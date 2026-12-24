@@ -10,7 +10,7 @@ derived from the records; if they disagree, the record is right.
 
 | Record | Title | Decision in one line | Status in the record | What it changes in an earlier record | Replaced by |
 | --- | --- | --- | --- | --- | --- |
-| [0001](0001-connectivity-from-symmetry.md) | Compute the edges of a net from its symmetry and prove them | Expand edges with their ends by the space group and check coordination numbers and sequences | Proposed | — | — |
+| [0001](0001-connectivity-from-symmetry.md) | Compute the edges of a net from its symmetry and check them | Expand edges with their ends by the space group and compare with the published coordination numbers, sequences and number of nets | Proposed | — | — |
 | [0002](0002-rcsr-as-downloaded.md) | Download the RCSR files as they are and keep them | Fetch whole files on first use, cache them unchanged, update on request | Proposed | — | — |
 | [0003](0003-orientation-as-discrete-choice.md) | Choose orientations from a finite list on the relaxed net | Combine the equally good fits so that flat groups along each linker lie in one plane | Proposed | — | — |
 | [0004](0004-periodic-blocks-as-nodes.md) | Treat rods and sheets as nodes of a net that repeats in fewer directions | A rod is a node of a layer, a sheet a node of a chain | Proposed | — | — |

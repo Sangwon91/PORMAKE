@@ -6,7 +6,7 @@
 | Status | Proposed. The owner accepts it by merging the pull request |
 | Decision date | 2026-12-24 |
 | Decider | The owner of the project |
-| Source | [Design of 0.3](../superpowers/specs/2026-12-24-v0.3-design.md), decision 4; commit `d647ac1` |
+| Source | [Design of 0.3](../superpowers/specs/2026-12-24-v0.3-design.md), decision 4; commits `d647ac1`, `513b3bf` |
 
 ## Context
 
@@ -35,7 +35,8 @@ not change while a study is running.
 
 **Against:** The first use of such a net needs the network. Two people can have
 files of different dates. RCSR has misprints, so PORMAKE has to carry a list of
-corrections.
+corrections. The second server has no HTTPS, so data from there is not protected against
+changes on the way; PORMAKE warns when it had to use it.
 
 ## Alternatives
 
