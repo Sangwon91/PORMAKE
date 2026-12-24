@@ -286,8 +286,6 @@ _ERRATA: dict[str, list[tuple[str, str]]] = {
     "qqr": [("E1 -0.0864 -0.0388 0.0", "E1 -0.1864 -0.0388 0.0")],
 }
 
-_MONOCLINIC = re.compile(r"^([PABCI])(21?(?:/[mcna])?|[mcna])$")
-
 
 def normalize_space_group(symbol: str) -> str:
     """Convert an RCSR space group symbol to the notation of ``pymatgen``.
@@ -307,10 +305,6 @@ def normalize_space_group(symbol: str) -> str:
     symbol = symbol.replace("(", "").replace(")", "")
     if symbol.startswith("R"):
         return f"{symbol}:H"
-    if match := _MONOCLINIC.match(symbol):
-        return f"{match[1]}1{match[2]}1"
-    if symbol == "Cmca":  # pymatgen only knows the current name
-        return "Cmce"
     return with_default_setting(symbol)
 
 
@@ -331,7 +325,7 @@ class _Lines:
 
     def take_count(self) -> int:
         tokens = self.take().split()
-        if not tokens or not tokens[0].isdigit():
+        if not tokens or not tokens[0].isdecimal():
             raise self.error("expected a count")
         return int(tokens[0])
 
@@ -435,7 +429,7 @@ def _copies(
 def _split_label(lines: _Lines) -> tuple[str, int, list[str]]:
     """Read a label, a coordination number and whatever follows them."""
     tokens = lines.take().split()
-    if len(tokens) < 2 or not tokens[1].isdigit():
+    if len(tokens) < 2 or not tokens[1].isdecimal():
         raise lines.error("expected a label and a coordination number")
     return tokens[0], int(tokens[1]), tokens[2:]
 
@@ -451,7 +445,7 @@ def _multiplicity(lines: _Lines) -> int:
 def _coordination_sequence(lines: _Lines) -> tuple[int, ...]:
     # The last number is the cumulative count, not a shell.
     shells = lines.take().split()[:-1]
-    if not shells or not all(shell.isdigit() for shell in shells):
+    if not shells or not all(shell.isdecimal() for shell in shells):
         raise lines.error("expected a coordination sequence")
     return tuple(map(int, shells))
 

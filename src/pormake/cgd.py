@@ -1,9 +1,9 @@
 """Read crystallographic net descriptions in the ``.cgd`` format of Systre.
 
 A ``.cgd`` file holds any number of ``CRYSTAL ... END`` records. Within a
-record every line starts with a keyword (in any case) followed by values; a
-line that does not start with a keyword continues the previous ``NODE`` or
-``EDGE`` list. ``#`` starts a comment.
+record, a line that starts with a letter starts with a keyword (in any case);
+any other line continues the previous list of ``NODE`` or ``EDGE`` entries.
+Numbers may be fractions. ``#`` starts a comment.
 
 ::
 
@@ -15,6 +15,8 @@ line that does not start with a keyword continues the previous ``NODE`` or
       EDGE  0.00000 0.00000 0.00000   0.00000 0.00000 1.00000
     END
 
+The label of a node may stand for its coordinates at either end of an edge.
+
 Layers use one of the 17 plane groups with two coordinates per point, and
 rods one of the two line groups ``op1`` and ``opm`` with one coordinate. Both
 are embedded in three dimensions here: layers in the plane of the cell
@@ -24,11 +26,15 @@ This module knows syntax only. Connectivity is worked out by
 :mod:`~pormake.connectivity`.
 """
 
+import contextlib
+import io
+import math
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .log import logger
 from .net import (
     SPACING,
     Cell,
@@ -62,16 +68,21 @@ _PLANE_GROUPS = {
     "p6mm": "P6mm",
 }
 _LINE_GROUPS = {"op1": "P1", "opm": "P11m"}
-_RENAMED_GROUPS = {"Cmca": "Cmce"}  # pymatgen only knows the current name
 
-_KEYWORDS = {
-    "NAME": "NAME",
-    "GROUP": "GROUP",
+# The words that Systre accepts for each keyword.
+_SYNONYMS = {
+    "NAME": "NAME ID",
+    "GROUP": "GROUP SPACEGROUP SPACE_GROUP",
     "CELL": "CELL",
-    "NODE": "NODE",
-    "ATOM": "NODE",
-    "EDGE": "EDGE",
-    "EDGE_CENTER": "EDGE_CENTER",
+    "NODE": "NODE NODES VERTEX VERTICES VERTEXES ATOM ATOMS",
+    "EDGE": "EDGE EDGES BOND BONDS",
+    "EDGE_CENTER": "EDGE_CENTER EDGE_CENTERS EDGE_CENTRE EDGE_CENTRES "
+    "EDGECENTER EDGECENTERS EDGECENTRE EDGECENTRES",
+}
+_KEYWORDS = {
+    word: keyword
+    for keyword, words in _SYNONYMS.items()
+    for word in words.split()
 }
 _LIST_KEYWORDS = frozenset({"NODE", "EDGE", "EDGE_CENTER"})
 _END_KEYWORDS = frozenset({"END", "ENDCRYSTAL"})
@@ -89,13 +100,16 @@ class _Line:
         """Return an error that names this line."""
         return NetFormatError(f"{self.source}:{self.number}: {message}")
 
-    def floats(self, start: int = 0) -> tuple[float, ...]:
-        """Return the values from ``start`` on as numbers."""
+    def floats(
+        self, start: int = 0, stop: int | None = None
+    ) -> tuple[float, ...]:
+        """Return the values from ``start`` to ``stop`` as numbers."""
+        values = self.values[start:stop]
         try:
-            return tuple(float(value) for value in self.values[start:])
-        except ValueError:
+            return tuple(map(_number, values))
+        except (ValueError, ZeroDivisionError):
             raise self.error(
-                f"expected numbers, got {' '.join(self.values[start:])!r}"
+                f"expected numbers, got {' '.join(values)!r}"
             ) from None
 
     def single(self) -> str:
@@ -135,6 +149,17 @@ class _Record:
         return line
 
 
+def _number(text: str) -> float:
+    """Read a decimal number or a fraction such as ``5/8``."""
+    numerator, slash, denominator = text.partition("/")
+    value = float(numerator)
+    if slash:
+        value /= float(denominator)
+    if not math.isfinite(value):
+        raise ValueError(text)
+    return value
+
+
 def read_cgd_nets(path: str | Path) -> list[NetDescription]:
     """Read every net in a ``.cgd`` file.
 
@@ -153,8 +178,12 @@ def read_cgd_nets(path: str | Path) -> list[NetDescription]:
     NetFormatError
         If the file is malformed; the message names the file and line.
     """
-    path = Path(path)
-    return parse_cgd(path.read_text(encoding="utf-8"), source=str(path))
+    data = Path(path).read_bytes()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("latin-1")  # defined for all bytes
+    return parse_cgd(text, source=str(path))
 
 
 def parse_cgd(text: str, source: str = "") -> list[NetDescription]:
@@ -188,7 +217,10 @@ def _records(text: str, source: str) -> Iterator[_Record]:
     """Split the text into records, resolving keywords and continuations."""
     record: _Record | None = None
     current = ""
-    for number, raw in enumerate(text.splitlines(), start=1):
+    stray: NetFormatError | None = None
+    complete = 0
+    lines = io.StringIO(text, newline=None)  # breaks lines like an editor
+    for number, raw in enumerate(lines, start=1):
         tokens = _tokenize(raw)
         if not tokens:
             continue
@@ -196,22 +228,37 @@ def _records(text: str, source: str) -> Iterator[_Record]:
         word = tokens[0].upper()
         if record is None:
             if word != "CRYSTAL":
-                raise line.error(f"expected CRYSTAL, got {tokens[0]!r}")
+                stray = stray or line.error(
+                    f"expected CRYSTAL, got {tokens[0]!r}"
+                )
+                continue
+            if stray:
+                raise stray
             record, current = _Record(line), ""
         elif word in _END_KEYWORDS:
             yield record
             record = None
-        elif word in _KEYWORDS:
+            complete += 1
+        elif raw.lstrip()[0].isalpha():
+            if word not in _KEYWORDS:
+                raise line.error(
+                    f"unknown keyword {tokens[0]!r} (the label of a node may "
+                    "only start a line if it is quoted)"
+                )
             current = _KEYWORDS[word]
             # A keyword alone on its line introduces a list.
-            if line.values or current not in _LIST_KEYWORDS:
+            if line.values:
                 record.add(current, line)
         elif current in _LIST_KEYWORDS:
             record.add(current, _Line(tuple(tokens), source, number))
         else:
-            raise line.error(f"unknown keyword {tokens[0]!r}")
+            raise line.error(f"expected a keyword, got {tokens[0]!r}")
     if record is not None:
         raise record.start.error("the record has no END")
+    if stray:
+        if not complete:
+            raise stray
+        logger.warning("%s; ignored the text after the last record", stray)
 
 
 def _tokenize(line: str) -> list[str]:
@@ -235,12 +282,11 @@ def _net(record: _Record) -> NetDescription:
         positions[node.label] = node.position
     edges = [_edge(line, periodicity, positions) for line in record.all("EDGE")]
     edges += [
-        NetEdge(_embed(line, line.floats(), periodicity))
-        for line in record.all("EDGE_CENTER")
+        _edge_center(line, periodicity) for line in record.all("EDGE_CENTER")
     ]
     cell = record.optional("CELL")
     return NetDescription(
-        name=name.single(),
+        name=" ".join(name.values),
         space_group=space_group,
         cell=None if cell is None else _cell(cell, periodicity),
         nodes=tuple(nodes),
@@ -257,9 +303,8 @@ def _space_group(line: _Line) -> tuple[str, int]:
         return _PLANE_GROUPS[symbol], 2
     if symbol in _LINE_GROUPS:
         return _LINE_GROUPS[symbol], 1
-    if not symbol[0].isupper():
+    if not symbol[:1].isupper():
         raise line.error(f"unknown plane or line group {symbol!r}")
-    symbol = _RENAMED_GROUPS.get(symbol, symbol)
     return with_default_setting(symbol), 3
 
 
@@ -292,7 +337,7 @@ def _cell(line: _Line, periodicity: int) -> Cell:
 
 def _node(line: _Line, periodicity: int) -> NetNode:
     """Parse ``label coordination_number coordinates``."""
-    if len(line.values) < 2 or not line.values[1].isdigit():
+    if len(line.values) < 2 or not line.values[1].isdecimal():
         raise line.error("expected a label and a coordination number")
     return NetNode(
         label=line.values[0],
@@ -302,18 +347,46 @@ def _node(line: _Line, periodicity: int) -> NetNode:
 
 
 def _edge(line: _Line, periodicity: int, nodes: dict[str, Vector]) -> NetEdge:
-    """Parse two points, the first of which may be given as a node label."""
-    values = line.values
-    if len(values) == periodicity + 1 and values[0] in nodes:
-        start = nodes[values[0]]
-        end = _embed(line, line.floats(1), periodicity)
-    elif len(values) == 2 * periodicity:
-        numbers = line.floats()
-        start = _embed(line, numbers[:periodicity], periodicity)
-        end = _embed(line, numbers[periodicity:], periodicity)
-    elif len(values) == periodicity + 1:
-        raise line.error(f"no node is labeled {values[0]!r}")
-    else:
+    """Parse two points, each given by coordinates or as a node label."""
+    # The number of values tells which ends are labels.
+    first_end = {2 * periodicity: periodicity, periodicity + 1: 1, 2: 1}
+    split = first_end.get(len(line.values))
+    if split is None:
         raise line.error("expected two end points")
+    start = _end_point(line, 0, split, periodicity, nodes)
+    end = _end_point(line, split, None, periodicity, nodes)
     center = tuple(0.5 * (p + q) for p, q in zip(start, end, strict=True))
     return NetEdge(center, (start, end))
+
+
+def _end_point(
+    line: _Line,
+    start: int,
+    stop: int | None,
+    periodicity: int,
+    nodes: dict[str, Vector],
+) -> Vector:
+    """Return the point that some values of an ``EDGE`` line stand for."""
+    label, *others = line.values[start:stop]
+    if others:
+        return _embed(line, line.floats(start, stop), periodicity)
+    if periodicity == 1:
+        # One value may be either; Systre reads numbers as coordinates.
+        with contextlib.suppress(NetFormatError):
+            return _embed(line, line.floats(start, stop), periodicity)
+    if label not in nodes:
+        raise line.error(f"no node is labeled {label!r}")
+    return nodes[label]
+
+
+def _edge_center(line: _Line, periodicity: int) -> NetEdge:
+    """Parse the coordinates of a midpoint.
+
+    Systre wants a label and a coordination number ahead of them.
+    """
+    if len(line.values) != periodicity + 2:
+        return NetEdge(_embed(line, line.floats(), periodicity))
+    center = _node(line, periodicity)
+    if center.coordination_number != 2:
+        raise line.error("an edge center has two neighbors")
+    return NetEdge(center.position)

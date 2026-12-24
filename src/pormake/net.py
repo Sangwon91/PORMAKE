@@ -10,6 +10,7 @@ fewer than three directions are described by the 3D space group and cell of
 their embedding; ``periodicity`` records how many directions really repeat.
 """
 
+import re
 from dataclasses import dataclass, field
 
 Vector = tuple[float, float, float]
@@ -22,12 +23,17 @@ SPACING = 10.0
 # Groups for which the International Tables list two origin choices.
 # fmt: off
 _TWO_ORIGIN_GROUPS = frozenset({
-    "Pnnn", "Pban", "Pmmn", "Ccca", "Fddd", "P4/n", "P42/n", "I41/a",
-    "P4/nbm", "P4/nnc", "P4/nmm", "P4/ncc", "P42/nbc", "P42/nnm", "P42/nmc",
-    "P42/ncm", "I41/amd", "I41/acd", "Pn-3", "Fd-3", "Pn-3n", "Pn-3m",
-    "Fd-3m", "Fd-3c",
+    "Pnnn", "Pban", "Pncb", "Pcna", "Pmmn", "Pnmm", "Pmnm", "Ccca", "Fddd",
+    "P4/n", "P42/n", "I41/a", "P4/nbm", "P4/nnc", "P4/nmm", "P4/ncc",
+    "P42/nbc", "P42/nnm", "P42/nmc", "P42/ncm", "I41/amd", "I41/acd", "Pn-3",
+    "Fd-3", "Pn-3n", "Pn-3m", "Fd-3m", "Fd-3c",
 })
 # fmt: on
+
+# Monoclinic symbols without the axis, e.g. "P21/c".
+_SHORT_MONOCLINIC = re.compile(r"([PABCI])(21?(?:/[mcna])?|[mcna])")
+# Cubic symbols from before 1983, e.g. "Fm3m".
+_OLD_CUBIC = re.compile(r"([PFI][mnda])3([mncd]?)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,8 +131,9 @@ def with_default_setting(space_group: str) -> str:
     """Name the setting that net files mean when they leave it out.
 
     Both RCSR and Systre use the second origin choice (inversion center at
-    the origin) and hexagonal axes, whereas ``pymatgen`` reads a bare
-    symbol of a two-origin group as the first choice.
+    the origin), hexagonal axes, and b as the unique axis of monoclinic
+    groups. ``pymatgen`` reads a bare symbol of a two-origin group as the
+    first choice, and knows few monoclinic groups by their short symbol.
 
     Parameters
     ----------
@@ -136,10 +143,18 @@ def with_default_setting(space_group: str) -> str:
     Returns
     -------
     str
-        The symbol, with ``:2`` appended where the origin was ambiguous.
-        Bare rhombohedral symbols already mean hexagonal axes to
-        ``pymatgen`` and are returned unchanged.
+        The symbol in the notation of ``pymatgen``, with ``:2`` appended
+        where the origin was ambiguous and with all three axes of a
+        monoclinic group (``"P121/c1"`` for ``"P21/c"``). Bare rhombohedral
+        symbols already mean hexagonal axes to ``pymatgen`` and are returned
+        unchanged.
     """
+    if match := _SHORT_MONOCLINIC.fullmatch(space_group):
+        return f"{match[1]}1{match[2]}1"
+    if match := _OLD_CUBIC.fullmatch(space_group):
+        space_group = f"{match[1]}-3{match[2]}"
+    if space_group == "Cmca":  # pymatgen only knows the current name
+        return "Cmce"
     if space_group in _TWO_ORIGIN_GROUPS:
         return f"{space_group}:2"
     return space_group
