@@ -215,9 +215,14 @@ symmetry still leaves a choice. For symmetric blocks it does not matter, but the
 of a paddle wheel from a crystal are no exact square. So the arrangement that was
 found is compared with its images under all operations of the net.
 
-32 nets were each described in three ways, with bent and straight linkers. 31 gave the same
-structure each time. The other one is `nbo` with paddle wheel `N409` and a single oxygen atom, which
+The arrangements that the builder made on 32 nets, with bent and straight linkers, were each
+described in three ways. 31 settled to the same structure each time. The other one is `nbo` with paddle wheel `N409` and a single oxygen atom, which
 folds up: its strain is 0.23 or 0.27, and the volumes differ by 5 %.
+
+This is so for settling alone. The arrangement it starts from can depend on the names, too, because
+the builder has to choose between two ways to lay a paddle wheel into its slot that fit nearly equally
+well, and settling keeps that choice. Built from the start with other names, `nbo` with `N409` and
+`E6` has a volume between 17,261 and 18,073 Å³.
 
 If the blocks do not suit the net and no symmetry is left, there are more sides to try than
 `MAX_COMBINATIONS`, and it depends on the description which of them are. `ecf` with `N348` and `E198`
