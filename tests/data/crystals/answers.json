@@ -1,0 +1,186 @@
+{
+ "crystals": {
+  "MOF-5": {
+   "recipe": {
+    "metal_distance": 3.4
+   }
+  },
+  "HKUST-1": {
+   "recipe": {
+    "metal_distance": 3
+   }
+  },
+  "UiO-66": {
+   "recipe": {
+    "metal_distance": 3.9
+   }
+  },
+  "UiO-67": {
+   "recipe": {
+    "metal_distance": 3.9
+   }
+  },
+  "MOF-177-NH2": {
+   "recipe": {
+    "metal_distance": 3.4
+   }
+  },
+  "ZIF-8": {
+   "recipe": {}
+  },
+  "ZIF-4-cp-II": {
+   "recipe": {}
+  },
+  "CPO-27-Mg": {
+   "recipe": {
+    "metal_distance": 3.3
+   }
+  },
+  "MIL-53-Cr": {
+   "recipe": {
+    "metal_distance": 3.6
+   }
+  },
+  "MIL-68-In": {
+   "recipe": {
+    "metal_distance": 3.8
+   }
+  },
+  "MIL-47-V": {
+   "recipe": {
+    "metal_distance": 3.6
+   }
+  },
+  "MIL-100-Fe": {
+   "recipe": {
+    "metal_distance": 3.6
+   }
+  },
+  "MOF-801": {
+   "recipe": {
+    "metal_distance": 3.9
+   }
+  },
+  "MOF-808": {
+   "recipe": {
+    "metal_distance": 3.9
+   }
+  },
+  "NU-1000": {
+   "recipe": {
+    "metal_distance": 3.9
+   }
+  },
+  "MIL-88B-4CH3": {
+   "recipe": {
+    "metal_distance": 3.6,
+    "leave_out": [
+     "[CH]5[ABC]?"
+    ]
+   }
+  },
+  "DUT-148": {
+   "recipe": {
+    "metal_distance": 3
+   }
+  },
+  "DUT-64": {
+   "recipe": {
+    "metal_distance": 3
+   }
+  },
+  "Zn2-bdc2-dabco": {
+   "recipe": {
+    "metal_distance": 3.2
+   }
+  },
+  "PCN-223": {
+   "recipe": {
+    "metal_distance": 3.9,
+    "linker_metal": "Fe1"
+   }
+  },
+  "PCN-225": {
+   "recipe": {
+    "metal_distance": 3.9
+   }
+  },
+  "COF-300": {
+   "recipe": {
+    "cut": [
+     [
+      "N1",
+      "C8"
+     ]
+    ],
+    "node_atom": "C1"
+   }
+  },
+  "COF-320": {
+   "recipe": {
+    "cut": [
+     [
+      "N8",
+      "C9"
+     ]
+    ],
+    "node_atom": "C1"
+   }
+  },
+  "Cd-CN2": {
+   "recipe": {
+    "metal_carbon_bonds": true
+   }
+  },
+  "DMA-Zn-formate": {
+   "recipe": {}
+  },
+  "Zn-bdc-dmf": {
+   "recipe": {
+    "metal_distance": 3.2
+   }
+  },
+  "rho-ZMOF-Mg": {
+   "recipe": {}
+  },
+  "bio-MOF-1": {
+   "recipe": {
+    "metal_distance": 3.6,
+    "node_ligands": [
+     "C5 H4 N5"
+    ]
+   }
+  },
+  "MFU-4-Co": {
+   "recipe": {
+    "metal_distance": 3.8
+   }
+  },
+  "Co-BDP": {
+   "recipe": {
+    "metal_distance": 3.8
+   }
+  },
+  "STA-12-Ni": {
+   "recipe": {
+    "metal_distance": 3.3
+   }
+  },
+  "qtz-Zn-mIm2": {
+   "recipe": {}
+  },
+  "CFA-7": {
+   "recipe": {
+    "metal_distance": 3.8
+   }
+  },
+  "SCU-100": {
+   "recipe": {}
+  },
+  "soc-MOF-Fe": {
+   "recipe": {
+    "metal_distance": 3.6
+   }
+  }
+ }
+}

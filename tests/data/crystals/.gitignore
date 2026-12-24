@@ -1,0 +1,2 @@
+# The repository ignores CIF files; these are test data.
+!*.cif
