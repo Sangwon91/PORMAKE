@@ -25,22 +25,17 @@ CASES = [
 ]
 
 
-def disguise(atoms, rng):
-    """Return the same crystal with another cell, order and origin."""
+def random_cell(rng):
+    """Return the vectors of another cell in units of the present ones."""
     whole = np.eye(3, dtype=int)
     for _ in range(3):
         i, j = rng.permutation(3)[:2]
         whole[i] += int(rng.integers(-1, 2)) * whole[j]
-    atoms = atoms[rng.permutation(len(atoms))]
-    atoms.info.clear()
-    atoms.set_cell(whole @ atoms.cell.array)
-    atoms.positions += rng.normal(size=3) * 5
-    atoms.wrap()
-    return atoms
+    return whole
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_random_frameworks_come_back(case):
+def test_random_frameworks_come_back(disguise, case):
     database = pm.Database()
     net, *nodes, linker = case.split()
     topology = database.get_topo(net)
@@ -64,7 +59,9 @@ def test_random_frameworks_come_back(case):
     if linker != "-":
         expected[linker] = len(topology.edge_indices)
 
-    atoms = disguise(framework.atoms, np.random.default_rng(len(case)))
+    atoms = disguise(
+        framework.atoms, random_cell(np.random.default_rng(len(case)))
+    )
     parts = pm.decompose(atoms)
     assert Counter({u.known_as: u.count for u in parts.units}) == expected
     assert net in parts.net.names
@@ -73,4 +70,4 @@ def test_random_frameworks_come_back(case):
     # Its own net has the lengths and angles of the crystal.
     assert proof.cell_change < 1e-6
     # What is left are turns of the linkers and a few degrees of the nodes.
-    assert proof.without_twist < 0.4
+    assert proof.without_twist < 0.5

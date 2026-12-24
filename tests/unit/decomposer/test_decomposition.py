@@ -50,19 +50,6 @@ def mof5():
     return build(*MOFS["mof5"])
 
 
-def disguise(framework, whole, seed=0):
-    """Return the atoms in another cell and order, without any bonds."""
-    rng = np.random.default_rng(seed)
-    atoms = framework.atoms
-    larger = ase.build.make_supercell(atoms, np.array(whole))
-    order = rng.permutation(len(larger))
-    larger = larger[order]
-    larger.positions += rng.integers(-2, 3, (len(larger), 3)) @ larger.cell
-    larger.positions += rng.random(3) * 10
-    larger.info.clear()
-    return larger
-
-
 SHEARED = [[1, 1, 0], [0, 1, 0], [2, -1, 1]]
 DOUBLED = [[1, 1, 0], [1, -1, 0], [0, 0, 1]]
 
@@ -83,9 +70,9 @@ def test_same_blocks_and_net_come_back(name):
 
 @pytest.mark.parametrize("whole", [SHEARED, DOUBLED])
 @pytest.mark.parametrize("name", ["uio67", "hkust1"])
-def test_cell_order_and_origin_do_not_matter(name, whole):
+def test_cell_order_and_origin_do_not_matter(disguise, name, whole):
     net, nodes, linkers = MOFS[name]
-    atoms = disguise(build(net, nodes, linkers), whole)
+    atoms = disguise(build(net, nodes, linkers).atoms, whole)
     parts = pm.decompose(atoms)
     cells = round(abs(np.linalg.det(whole)))
     wanted = expected(net, nodes, linkers)
@@ -99,10 +86,10 @@ def test_cell_order_and_origin_do_not_matter(name, whole):
 @pytest.mark.parametrize(
     "case", [MOFS["mof5"], ("reo", {0: "N212"}, {(0, 0): "E15"})]
 )
-def test_twist_of_linkers_is_told_apart(case):
+def test_twist_of_linkers_is_told_apart(disguise, case):
     """A straight linker turns on its axis, a bent one swings around it."""
     framework = build(*case)
-    parts = pm.decompose(disguise(framework, np.eye(3, dtype=int)))
+    parts = pm.decompose(disguise(framework.atoms, np.eye(3, dtype=int)))
     atoms = parts.crystal.atoms.copy()
     # Turn one linker about the line between its connection points.
     fragment = next(
@@ -201,8 +188,8 @@ def test_linker_is_exchanged_on_the_ideal_net(mof5):
 
 
 @pytest.mark.parametrize("name", ["uio67", "hkust1"])
-def test_ideal_net_gives_the_crystal_back(name):
-    atoms = disguise(build(*MOFS[name]), SHEARED)
+def test_ideal_net_gives_the_crystal_back(disguise, name):
+    atoms = disguise(build(*MOFS[name]).atoms, SHEARED)
     check = pm.decompose(atoms).verify().worst("ideal net")
     assert check.net == MOFS[name][0]
     assert not check.reason

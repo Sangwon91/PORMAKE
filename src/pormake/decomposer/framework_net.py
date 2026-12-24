@@ -109,6 +109,11 @@ class FrameworkNet:
         DecompositionError
             If there is none, with the reason.
         """
+        if self.has_parallel_edges:
+            raise DecompositionError(
+                "several linkers join the same two nodes, for which a known "
+                "net has a single edge"
+            )
         if self.name is None:
             raise DecompositionError("its net has no known name")
         if self.has_rods:
@@ -120,11 +125,6 @@ class FrameworkNet:
         if correspondence is None:
             raise DecompositionError(
                 "it is not known which unit belongs into which slot"
-            )
-        if with_single_edges(self.network) is not self.network:
-            raise DecompositionError(
-                "several linkers join the same two nodes, for which the net "
-                "has a single edge"
             )
         try:
             return ideal_net(
@@ -145,6 +145,29 @@ class FrameworkNet:
     def name(self):
         """str or None: The most common name of the net."""
         return self.names[0] if self.names else None
+
+    @property
+    def has_parallel_edges(self):
+        """bool: Whether several linkers join the same two nodes."""
+        if self.has_rods:
+            return False
+        graph = self.network.graph
+        return graph.without_parallel_edges().n_edges < graph.n_edges
+
+    @cached_property
+    def simplified_names(self):
+        """tuple of str: Names if linkers between the same nodes were one."""
+        if not self.has_parallel_edges:
+            return ()
+        cell, positions = place_vertices(self.crystal, self.network)
+        return tuple(
+            identify(
+                self.network.graph.without_parallel_edges(),
+                self.database,
+                cell=cell,
+                positions=positions,
+            ).names
+        )
 
     @property
     def certainty(self):
@@ -188,10 +211,16 @@ class FrameworkNet:
             return f"none, {self.certainty}"
         kind = {3: "net", 2: "layer", 1: "chain"}.get(self.periodicity, "net")
         degrees = sorted({n for _, n in self.coordination})
-        return (
+        text = (
             f"a {kind} without a known name ({self.certainty}), "
             f"{','.join(map(str, degrees))}-connected"
         )
+        if self.simplified_names:
+            text += (
+                f", which is {self.simplified_names[0]} if linkers that join "
+                "the same two nodes count as one edge"
+            )
+        return text
 
     def __repr__(self):
         """Return the name of the net and its size."""

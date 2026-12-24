@@ -353,9 +353,10 @@ def _check_net(kind, name, crystal, framework):
     check = _describe(kind, name, crystal, framework, whole, result, 1, known)
     if not check.is_reproduced:
         # A net that can fold may have got another cell, and where blocks may
-        # turn either way the result may be the mirror image.
+        # turn either way the result may be the mirror image. The comparison
+        # does not know which atom is which, so hydrogen has to fit as well.
         other = _judge(kind, name, crystal, framework, [whole])
-        if other.is_reproduced:
+        if other.max_displacement <= REPRODUCED:
             return other
     return check
 
