@@ -639,15 +639,47 @@ def _mount(edge, cell, bbs, groups, permutations):
 
 @dataclass(frozen=True, slots=True)
 class _Crowd:
-    """The real atoms of all placed blocks.
+    """The real atoms of all placed blocks, one block after the other.
 
-    ``atoms``, ``radii`` and ``positions`` map the slot of a block to the
-    indices of its real atoms, their radii and where they currently are.
+    Attributes
+    ----------
+    rows : dict
+        Maps the slot of a block to the slice of the arrays with its atoms.
+    atoms : dict
+        Maps the slot to the indices that these atoms have in the block.
+    radii : numpy.ndarray of shape (n,)
+        See :func:`~pormake.contacts.clash_radii`.
+    positions : numpy.ndarray of shape (n, 3)
+        Where the atoms currently are.
     """
 
+    rows: dict
     atoms: dict
-    radii: dict
-    positions: dict
+    radii: np.ndarray
+    positions: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class _Surroundings:
+    """The atoms that a linker might touch in the course of a turn.
+
+    Attributes
+    ----------
+    slots : set of int
+        The blocks they belong to.
+    rows : numpy.ndarray of int, shape (n,)
+        Their places in the :class:`_Crowd`.
+    shifts : numpy.ndarray of shape (n, 3)
+        Lattice translations (angstrom) of the copies that are close.
+    bonded : numpy.ndarray of int, shape (2, m)
+        Pairs of atoms that are at most two bonds apart: places among the
+        real atoms of the linker and in ``rows``.
+    """
+
+    slots: set
+    rows: np.ndarray
+    shifts: np.ndarray
+    bonded: np.ndarray
 
 
 def _avoid_clashes(rods, cell, bbs):
@@ -661,20 +693,20 @@ def _avoid_clashes(rods, cell, bbs):
     twists = [
         0.0 if is_straight(bbs[rod.slot]) else rod.best_twist() for rod in rods
     ]
-    preferred = list(twists)
     turnable = [
         n for n, rod in enumerate(rods) if not is_straight(bbs[rod.slot])
     ]
     crowd = _gather(rods, twists, bbs)
-    if not turnable or not has_room(
-        sum(len(atoms) for atoms in crowd.atoms.values()), cell
-    ):
+    if not turnable or not has_room(len(crowd.radii), cell):
         return twists
-    neighbors = _find_neighbors(rods, crowd, cell)
-    turnable = [n for n in turnable if neighbors[n]]
+    surroundings = _find_surroundings(rods, crowd, cell)
+    turnable = [n for n in turnable if surroundings[n] is not None]
 
-    steps = np.radians(np.arange(0, 360, CLASH_SCAN_STEP))
-    fine_steps = np.radians(np.arange(1 - CLASH_SCAN_STEP, CLASH_SCAN_STEP))
+    coarse = np.arange(0, 360, CLASH_SCAN_STEP)
+    fine = np.arange(1 - CLASH_SCAN_STEP, CLASH_SCAN_STEP)
+    trials = {n: twists[n] + np.radians(np.arange(360)) for n in turnable}
+    turns = dict.fromkeys(turnable, 0)
+    energies = {}
 
     # A linker only needs another look after one beside it was turned.
     can_turn = {rods[n].slot for n in turnable}
@@ -685,24 +717,28 @@ def _avoid_clashes(rods, cell, bbs):
             if rod.slot not in unsettled:
                 continue
             unsettled.remove(rod.slot)
-            clash = _clash_function(rod, crowd, neighbors[n], cell)
-            now = clash(twists[n])
+            clash = _clash_function(rod, crowd, surroundings[n])
+            now = clash(trials[n][turns[n]])
             if now == 0:
                 continue
-            lowest = rod.energy([twists[n]])[0] + CLASH_WEIGHT * now
-            start = preferred[n]
-            for turns in (steps, fine_steps):
-                trials = start + turns
-                costs = rod.energy(trials) + CLASH_WEIGHT * clash(trials)
+            if n not in energies:
+                energies[n] = rod.energy(trials[n])
+            lowest = energies[n][turns[n]] + CLASH_WEIGHT * now
+            turn = 0
+            for steps in (coarse, fine):
+                tried = (turn + steps) % 360
+                costs = energies[n][tried]
+                costs = costs + CLASH_WEIGHT * clash(trials[n][tried])
                 # The first of equal ones, whatever the rounding errors.
                 best = int(np.argmax(costs <= costs.min() + 1e-3))
-                start = trials[best]
+                turn = tried[best]
             if costs[best] < lowest - 1e-3:
-                twists[n] = start
-                crowd.positions[rod.slot] = rod.positions(start)[
-                    crowd.atoms[rod.slot]
-                ]
-                unsettled |= can_turn & {slot for slot, _ in neighbors[n]}
+                turns[n] = turn
+                twists[n] = trials[n][turn]
+                crowd.positions[crowd.rows[rod.slot]] = rod.positions(
+                    twists[n]
+                )[crowd.atoms[rod.slot]]
+                unsettled |= can_turn & surroundings[n].slots
         if not unsettled:
             break
     return twists
@@ -714,35 +750,34 @@ def _gather(rods, twists, bbs):
         rod.slot: rod.positions(twist)
         for rod, twist in zip(rods, twists, strict=True)
     }
-    crowd = _Crowd({}, {}, {})
+    rows, atoms, radii, positions = {}, {}, [], []
+    n_atoms = 0
     for slot, bb in enumerate(bbs):
         if bb is not None:
             real = np.flatnonzero(~(bb.atoms.symbols == "X"))
-            crowd.atoms[slot] = real
-            crowd.radii[slot] = clash_radii(bb.atoms.numbers[real])
-            crowd.positions[slot] = placed.get(slot, bb.atoms.positions)[real]
-    return crowd
+            rows[slot] = slice(n_atoms, n_atoms + len(real))
+            n_atoms += len(real)
+            atoms[slot] = real
+            radii.append(clash_radii(bb.atoms.numbers[real]))
+            positions.append(placed.get(slot, bb.atoms.positions)[real])
+    return _Crowd(rows, atoms, np.concatenate(radii), np.concatenate(positions))
 
 
-def _find_neighbors(rods, crowd, cell):
-    """Return the blocks that each linker might touch in the course of a turn.
-
-    Returns
-    -------
-    list of list
-        For every rod, slots and lattice translations of the blocks that are
-        close.
-    """
-    centers = {slot: np.mean(p, axis=0) for slot, p in crowd.positions.items()}
+def _find_surroundings(rods, crowd, cell):
+    """Return the :class:`_Surroundings` of every rod, or None without any."""
+    centers = {
+        slot: np.mean(crowd.positions[rows], axis=0)
+        for slot, rows in crowd.rows.items()
+    }
     # Turning does not move the center of a linker.
     centers |= {rod.slot: rod.center for rod in rods}
     slots = list(centers)
     reaches = [
         np.max(
-            np.linalg.norm(crowd.positions[slot] - centers[slot], axis=1)
-            + crowd.radii[slot]
+            np.linalg.norm(crowd.positions[rows] - centers[slot], axis=1)
+            + crowd.radii[rows]
         )
-        for slot in slots
+        for slot, rows in crowd.rows.items()
     ]
     first, second, shifts = primitive_neighbor_list(
         "ijS", (True,) * 3, cell, np.array(list(centers.values())), reaches
@@ -751,37 +786,76 @@ def _find_neighbors(rods, crowd, cell):
     for i, j, shift in zip(first, second, shifts.tolist(), strict=True):
         if i != j:
             found[slots[i]].append((slots[j], tuple(shift)))
-    return [found[rod.slot] for rod in rods]
+    return [
+        _surround(rod, crowd, cell, found[rod.slot])
+        if found[rod.slot]
+        else None
+        for rod in rods
+    ]
 
 
-def _clash_function(rod, crowd, neighbors, cell):
+def _surround(rod, crowd, cell, near):
+    """Return the :class:`_Surroundings` of a rod.
+
+    ``near`` lists the slot and the lattice translation of all blocks close by.
+    """
+    shifts = np.array([shift for _, shift in near]) @ cell
+    sizes = [len(crowd.atoms[slot]) for slot, _ in near]
+    starts = dict(zip(near, np.cumsum([0, *sizes]).tolist(), strict=False))
+    own_atoms = crowd.atoms[rod.slot].tolist()
+    bonded = [
+        (own_atoms.index(own), starts[node, image] + int(place))
+        for own, node, image, atom in rod.adjacent
+        if own in own_atoms and (node, image) in starts
+        for place in np.flatnonzero(crowd.atoms[node] == atom)
+    ]
+    rows = np.arange(len(crowd.radii))
+    return _Surroundings(
+        {slot for slot, _ in near},
+        np.concatenate([rows[crowd.rows[slot]] for slot, _ in near]),
+        np.repeat(shifts, sizes, axis=0),
+        np.reshape(bonded, (-1, 2)).astype(int).T,
+    )
+
+
+def _clash_function(rod, crowd, around):
     """Return a function from twists of a linker to its overlap with others.
 
     On a full turn, most atoms never come near any other. Only the pairs that
     do are kept, with the terms of their squared distance
     ``base - 2 * (cosine * cos(twist) + sine * sin(twist))``.
     """
-    own_atoms, own_radii = crowd.atoms[rod.slot], crowd.radii[rod.slot]
-    along, right, up = rod.body[own_atoms].T[:, :, np.newaxis]
-    others = np.concatenate(
-        [crowd.positions[slot] + shift @ cell for slot, shift in neighbors]
+    own_radii = crowd.radii[crowd.rows[rod.slot]]
+    along, right, up = rod.body[crowd.atoms[rod.slot]].T[:, :, np.newaxis]
+    distance = np.hypot(right, up)
+
+    radii = crowd.radii[around.rows]
+    others = crowd.positions[around.rows] + around.shifts - rod.center
+    other_along, other_right, other_up = (others @ rod.frame.T).T
+    other_distance = np.hypot(other_right, other_up)
+    # Most atoms are outside of the cylinder in which the linker turns.
+    reach = own_radii.max() + radii
+    inside = (
+        (other_along > along.min() - reach)
+        & (other_along < along.max() + reach)
+        & (other_distance < distance.max() + reach)
     )
-    other_along, other_right, other_up = ((others - rod.center) @ rod.frame.T).T
-    limits = own_radii[:, np.newaxis] + np.concatenate(
-        [crowd.radii[slot] for slot, _ in neighbors]
+    radii, other_along, other_right, other_up, other_distance = (
+        values[inside]
+        for values in (
+            radii,
+            other_along,
+            other_right,
+            other_up,
+            other_distance,
+        )
     )
 
+    limits = own_radii[:, np.newaxis] + radii
     apart = (along - other_along) ** 2
-    distance = np.hypot(right, up)
-    other_distance = np.hypot(other_right, other_up)
     close = apart + (distance - other_distance) ** 2 < limits**2
-    for own_atom, *block, atom in rod.adjacent:
-        close[own_atoms == own_atom] &= ~np.concatenate(
-            [
-                (crowd.atoms[near[0]] == atom) & (near == tuple(block))
-                for near in neighbors
-            ]
-        )
+    own, other = around.bonded[:, inside[around.bonded[1]]]
+    close[own, (np.cumsum(inside) - 1)[other]] = False
 
     limits = limits[close]
     base = (apart + distance**2 + other_distance**2)[close]
