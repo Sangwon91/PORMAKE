@@ -123,6 +123,49 @@ def test_block_with_a_stereocenter_keeps_its_hand(build, stereocenter, caplog):
     assert framework.info["mirrored"] == mirrored
 
 
+class TestOverlap:
+    """On ``bcu`` both hands of N337 fit equally well, but one alone is tight.
+
+    A block without stereocenter exists in both hands, while overlapping
+    atoms make a structure useless.
+    """
+
+    @pytest.fixture
+    def build_bcu(self, builder, database):
+        def build(**kwargs):
+            return builder.build_by_type(
+                database.get_topo("bcu"),
+                {0: database.get_bb("N337")},
+                {(0, 0): database.get_bb("E14")},
+                **kwargs,
+            ).info
+
+        return build
+
+    def test_mirror_image_is_the_last_resort(self, build_bcu, caplog):
+        kept = build_bcu(mirror=False)
+        assert kept["mirrored"] == ()
+        assert kept["min_contact"] < 0.6
+        with caplog.at_level(logging.INFO):
+            info = build_bcu()
+        assert len(info["mirrored"]) == 1
+        assert info["min_contact"] > 0.7
+        assert any(
+            "the mirror image of N337" in message
+            for message in messages(caplog, logging.INFO)
+        )
+
+    def test_a_stereocenter_forbids_it_nevertheless(
+        self, build_bcu, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "pormake.fits.find_stereocenters", lambda numbers, bonds: [0]
+        )
+        info = build_bcu()
+        assert info["mirrored"] == ()
+        assert info["min_contact"] < 0.6
+
+
 def test_mirrored_nodes_that_equal_the_block_are_not_listed(builder, database):
     """Every other cluster of MOF-5 is the mirror image of its neighbors."""
     topology = database.get_topo("pcu") * 2

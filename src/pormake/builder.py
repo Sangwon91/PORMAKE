@@ -83,6 +83,10 @@ MIN_GAIN_OF_SUPERCELL = 0.1
 MAX_EXCESS_RMSD = 0.1
 MAX_EXCESS_RATIO = 2.0
 
+# If atoms overlap, mirror images are used if they raise the closest contact by
+# this much, or remove the overlap.
+MIN_CONTACT_GAIN = 0.05
+
 # Blocks that fit worse than this do not suit their slot at all, and advice
 # on how to arrange them would be misleading.
 MAX_RMSD_FOR_ADVICE = 0.3
@@ -147,6 +151,13 @@ class _Draft:
         atoms. It is infinite if the cell has collapsed.
         """
         return self.joints.strain + CLASH_WEIGHT * total_overlap(
+            self.atoms, self.bonds, self.bond_images, self.owners
+        )
+
+    @cached_property
+    def contact(self):
+        """The closest contact, see :func:`~pormake.contacts.closest_contact`."""
+        return closest_contact(
             self.atoms, self.bonds, self.bond_images, self.owners
         )
 
@@ -379,8 +390,8 @@ class Builder:
             Whether node blocks may be placed as their mirror images. This
             matters for chiral blocks, the others equal their mirror images.
             By default a chiral block is mirrored only if the nodes fit
-            clearly better in the end, by an RMSD of 0.03, and never if it has
-            a stereocenter. Log messages
+            clearly better in the end, by an RMSD of 0.03, or if atoms overlap
+            otherwise, and never if it has a stereocenter. Log messages
             tell about both. ``True`` allows the mirror image wherever it
             fits equally well, ``False`` forbids it. Linkers are never
             mirrored.
@@ -463,11 +474,12 @@ class Builder:
         for edge in edges:
             permutations[edge.slot] = _order_linker(topology, edge, bbs, given)
 
+        # Reorienting blocks would overrule a locator with ideas of its own.
+        optimize = optimize_orientation and type(self.locator) is Locator
+
         def find_draft(gains):
             """Return the best structure, and a larger cell to try."""
-            # Reorienting blocks would overrule a locator with ideas of its
-            # own.
-            if optimize_orientation and type(self.locator) is Locator:
+            if optimize:
                 return self._arrange_nodes(
                     topology, edges, bbs, permutations, given, gains, gap
                 )
@@ -488,6 +500,18 @@ class Builder:
                 own.rmsds.max() < draft.rmsds.max() + MIN_MIRROR_GAIN
             ):
                 draft, supercell = own, own_supercell
+        if optimize and draft.contact < CLASH_FRACTION:
+            # Both hands of a block without stereocenter exist, so using them
+            # is better than atoms that overlap.
+            free = {
+                key: gain if np.isinf(gain) else 0.0
+                for key, gain in gains.items()
+            }
+            if free != gains:
+                other, other_supercell = find_draft(free)
+                wanted = min(CLASH_FRACTION, draft.contact + MIN_CONTACT_GAIN)
+                if other.contact >= wanted and other.strain < draft.strain:
+                    draft, supercell = other, other_supercell
         chiral = tuple(i for i in draft.mirrored if not is_achiral(bbs[i]))
         if chiral:
             logger.info(
@@ -495,16 +519,13 @@ class Builder:
                 "mirror=False to keep all blocks as they are.",
                 " and ".join(sorted({bbs[i].name for i in chiral})),
             )
-        contact = closest_contact(
-            draft.atoms, draft.bonds, draft.bond_images, draft.owners
-        )
         if draft.has_room:
             _warn_long_joints(topology, draft.joint_lengths)
-            if contact < CLASH_FRACTION:
+            if draft.contact < CLASH_FRACTION:
                 logger.warning(
                     "Atoms overlap: the closest are at %.0f%% of their van "
                     "der Waals distance.",
-                    100 * contact,
+                    100 * draft.contact,
                 )
         else:
             self._warn_no_room(topology, draft)
@@ -536,7 +557,7 @@ class Builder:
             "max_rmsd": np.max(draft.rmsds),
             "mean_rmsd": np.mean(draft.rmsds),
             "max_joint_length": np.max(draft.joint_lengths),
-            "min_contact": contact,
+            "min_contact": draft.contact,
             "twist_residuals": residuals,
             "max_twist": np.max(measured) if measured.size else np.nan,
             "mean_twist": np.mean(measured) if measured.size else np.nan,
