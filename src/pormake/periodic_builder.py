@@ -122,6 +122,10 @@ LATTICE_TOLERANCE = 5e-3
 SCORE_TOLERANCE = 1e-4
 VOLUME_TOLERANCE = 1e-3
 
+# Joints that fit badly can span a cell that is flat. Its volume, relative to
+# that of a box with the same edges, is then zero but for rounding errors.
+FLAT_CELL = 1e-6
+
 # Closest contacts are equal within this (relative to the van der Waals radii).
 SAME_CONTACT = 0.01
 
@@ -791,13 +795,17 @@ class _Assembly:
     def distinct(self, layouts, limit=None):
         """Return layouts without those that are copies of earlier ones.
 
-        A copy may be mirrored as a whole.
+        A copy may be mirrored as a whole. Layouts with a flat cell, which
+        holds no crystal, are left out, too.
         """
         kept, crystals = [], []
         for layout in layouts:
             if len(kept) == limit:
                 break
             volume = abs(np.linalg.det(layout.cell))
+            box = np.prod(np.linalg.norm(layout.cell, axis=1))
+            if volume <= FLAT_CELL * box:
+                continue
             crystal = self._crystal(layout)
             if not any(
                 abs(layout.score - other.score) < SCORE_TOLERANCE
@@ -1156,6 +1164,11 @@ class _Assembly:
                 (lambda solution: solution.score, SAME_MISFIT),
             )
         )
+        if not solutions:
+            raise PeriodicBuildError(
+                f"the blocks do not fit together on {self.topology.name}: "
+                f"the unit cell would be flat"
+            )
         possible = [s for s in solutions if _is_joined(self._measure(s))]
         if not possible:
             self._refuse(solutions[0])

@@ -2,6 +2,7 @@
 
 from collections import Counter
 from copy import deepcopy
+from dataclasses import replace
 
 import ase
 import ase.neighborlist
@@ -21,6 +22,7 @@ from pormake.periodic_block import load_periodic_block as load
 from pormake.periodic_builder import (
     PeriodicBuilder,
     PeriodicBuildError,
+    _Assembly,
     find_doubts,
     stack,
 )
@@ -1131,6 +1133,23 @@ def test_connection_points_that_stay_apart_are_refused():
     )
     with pytest.raises(PeriodicBuildError, match=r"is 1\.00 angstrom away"):
         build(stack(), sheet)
+
+
+def test_arrangements_with_a_flat_cell_are_left_out(sql):
+    """Joints that fit badly can span a cell without a volume."""
+    assembly = _Assembly(sql, blocks(sql, load("Al-MIL-53")), mirror=None)
+    start = assembly.search()[0]
+    flat = start.cell.copy()
+    flat[assembly.net_axes[0]] = 0.9 * flat[assembly.block_axes[0]]
+    starts = [replace(start, cell=flat), replace(start, cell=flat), start]
+
+    (kept,) = assembly.distinct(starts)
+    assert kept is start
+
+    assembly.search = lambda crosswise=False: starts[:2]
+    assembly.refine = lambda start: start
+    with pytest.raises(PeriodicBuildError, match="would be flat"):
+        assembly.arrangements()
 
 
 def test_linkers_that_would_have_to_bend_are_refused(database):
