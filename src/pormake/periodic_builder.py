@@ -32,8 +32,11 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 import ase
+import ase.neighborlist
 import numpy as np
 import scipy.optimize
+import scipy.sparse
+from ase.data import vdw_radii
 
 from .builder import Builder
 from .framework import Framework
@@ -56,15 +59,27 @@ from .topology import Topology
 
 # Blocks with different periods are stretched to a common one by at most this.
 MAX_STRAIN = 0.02
-MAX_REPEATS = 6
+MAX_REPEATS = 4
 
 # Joints that fit worse than this are not bonds any more (angstrom, degrees).
 MAX_GAP = 0.5
 MAX_BEND = 30.0
 
+# Atoms that are not bonded overlap below this fraction of the sum of their
+# van der Waals radii. Metals without a tabulated radius get the default.
+MIN_CONTACT = 0.75
+DEFAULT_RADIUS = 2.0
+
 # Combinations of orientations kept during the search, and refined after it.
 BEAM_WIDTH = 100
 N_REFINED = 8
+# Pairings of connection points tried per edge and pair of orientations.
+MAX_JOINTS = 4
+
+# Arrangements are different if their scores or volumes per cell differ by
+# more than this (square angstrom, relative).
+SCORE_TOLERANCE = 1e-4
+VOLUME_TOLERANCE = 1e-3
 
 # Two orientations of a block are the same if its atoms agree this well.
 SYMMETRY_TOLERANCE = 0.05
@@ -203,6 +218,10 @@ class PeriodicBuilder:
                 A :class:`Junction` for each side of every new bond.
             ``max_gap``, ``max_bend``, ``max_twist``
                 Largest values among the junctions.
+            ``min_contact``
+                Shortest distance between atoms more than two bonds apart, as
+                a fraction of the sum of their van der Waals radii. Values
+                below about 0.75 mean that atoms overlap.
             ``strains``
                 Per slot, the relative change of the period of a node.
             ``relax_obj``
@@ -217,15 +236,52 @@ class PeriodicBuilder:
             connection points unpaired or cannot be joined without large
             gaps or bends.
         """
+        return self._frameworks(topology, bbs, wrap, only_best=True)[0]
+
+    def build_all(self, topology, bbs, *, wrap=True):
+        """Build every distinct way in which the blocks fit together.
+
+        Rods and sheets can often be joined in several ways, for example with
+        neighboring rods of equal or of opposite handedness, and which one a
+        material adopts may depend on more than the fit of its bonds.
+
+        Parameters
+        ----------
+        topology, bbs, wrap
+            See :meth:`build`.
+
+        Returns
+        -------
+        list of Framework
+            The frameworks that were found, best first. The first is the
+            result of :meth:`build`. Mirror images are left out.
+
+        Raises
+        ------
+        PeriodicBuildError
+            See :meth:`build`.
+        """
+        return self._frameworks(topology, bbs, wrap, only_best=False)
+
+    def _frameworks(self, topology, bbs, wrap, only_best):
+        """Return the frameworks for :meth:`build` and :meth:`build_all`."""
         assembly = _Assembly(topology, bbs)
-        candidates = [assembly.refine(state) for state in assembly.search()]
-        best = min(candidates, key=lambda c: round(c.score, 6))
-        logger.info(
-            "Best of %d arrangements: %s",
-            len(candidates),
-            [round(c.score, 6) for c in candidates],
+        solutions = sorted(
+            (assembly.refine(state) for state in assembly.search()),
+            key=lambda solution: round(solution.score, 6),
         )
-        return assembly.framework(best, wrap)
+        # Reports the misfit if not even the best arrangement is acceptable.
+        frameworks = [assembly.framework(solutions[0], wrap)]
+        distinct = solutions[:1]
+        for solution in [] if only_best else solutions[1:]:
+            if any(solution.is_like(other) for other in distinct):
+                continue
+            distinct.append(solution)
+            try:
+                frameworks.append(assembly.framework(solution, wrap))
+            except PeriodicBuildError as error:
+                logger.info("Arrangement left out: %s", error)
+        return frameworks
 
 
 @dataclass(frozen=True)
@@ -281,6 +337,16 @@ class _Solution:
     links: dict
     misfit: float
     score: float
+
+    def is_like(self, other):
+        """Return whether two solutions are most likely mirror images."""
+        volume, other_volume = (
+            abs(np.linalg.det(solution.cell)) for solution in (self, other)
+        )
+        return (
+            abs(self.score - other.score) < SCORE_TOLERANCE
+            and abs(volume / other_volume - 1.0) < VOLUME_TOLERANCE
+        )
 
 
 class _Assembly:
@@ -450,7 +516,7 @@ class _Assembly:
                     two.ports[edge.ends[1]],
                     self.linkers[edge.slot],
                     self.lattice,
-                )
+                )[:MAX_JOINTS]
             return cache[key]
 
         states = [_State({}, {}, 0.0)]
@@ -795,11 +861,18 @@ class _Assembly:
             "max_gap": max(j.gap for j in junctions),
             "max_bend": max(j.bend for j in junctions),
             "max_twist": max(twists) if twists else np.nan,
+            "min_contact": _min_contact(atoms, bonds),
             "strains": self.strains,
             "relax_obj": solution.misfit,
             "max_rmsd": max(rmsds),
             "mean_rmsd": float(np.mean(rmsds)),
         }
+        if info["min_contact"] < MIN_CONTACT:
+            logger.warning(
+                "Atoms overlap: the closest are at %.0f%% of their van der "
+                "Waals distance.",
+                100 * info["min_contact"],
+            )
         return Framework(atoms, bonds, bond_types, info, wrap=wrap)
 
     def _measure(self, solution):
@@ -964,6 +1037,28 @@ def _best_turn(vectors, targets):
 def _volume(vectors):
     """Return the volume spanned by integer vectors, as an integer."""
     return abs(round(np.linalg.det(np.array(vectors))))
+
+
+def _min_contact(atoms, bonds):
+    """Return the shortest contact between atoms that are not bonded.
+
+    Atoms at most two bonds apart are left out, as they are close anyway. The
+    result is relative to the van der Waals radii and 1 at most.
+    """
+    radii = vdw_radii[atoms.numbers]
+    radii = np.where(np.isnan(radii), DEFAULT_RADIUS, radii)
+    first, second, distances = ase.neighborlist.neighbor_list(
+        "ijd", atoms, radii
+    )
+    n = len(atoms)
+    links = scipy.sparse.coo_array(
+        (np.ones(len(bonds), dtype=int), bonds.T), (n, n)
+    ).tocsr()
+    links = links + links.T
+    near = scipy.sparse.coo_array(links + links @ links)
+    apart = ~np.isin(first * n + second, near.row * n + near.col)
+    ratios = distances / (radii[first] + radii[second])
+    return float(ratios[apart].min(initial=1.0))
 
 
 def _twist_angles(linker, own, targets):
