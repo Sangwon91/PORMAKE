@@ -697,6 +697,27 @@ def test_build_returns_the_structure(client, tmp_path):
     assert result["warnings"] == []
 
 
+def test_warnings_of_the_builder_are_passed_on(client, monkeypatch):
+    """The visitor sees the warnings of this build and of no other."""
+
+    class WarningBuilder(pormake.Builder):
+        """Warn twice here and once in another thread, then build."""
+
+        def build_by_type(self, *args):
+            """Build a framework."""
+            logger.warning("The cell of %s is too small.", "srs")
+            logger.warning("The cell of %s is too small.", "srs")
+            other = threading.Thread(target=logger.warning, args=("Other.",))
+            other.start()
+            other.join()
+            return super().build_by_type(*args)
+
+    monkeypatch.setattr(builds, "Builder", WarningBuilder)
+    body = {"topology": "srs", "nodes": {"0": "N10"}}
+    [result] = client.post("/api/builds", body).lines
+    assert result["warnings"] == ["The cell of srs is too small."]
+
+
 def test_poor_fit_is_put_into_words(client):
     """A number alone does not tell that the structure is distorted."""
     # A triangular prism on an octahedral node, the example of the README.
