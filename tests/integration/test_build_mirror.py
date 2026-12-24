@@ -166,6 +166,36 @@ class TestOverlap:
         assert info["min_contact"] < 0.6
 
 
+def test_no_arrangement_is_built_twice(database):
+    """The search is repeated with mirror images, but starts from its results.
+
+    Scaling is the slowest step, and every arrangement needs it once.
+    """
+    seen = []
+
+    class Recorder(pormake.Scaler):
+        def scale(self, topology, bbs, perms, **kwargs):
+            seen.append(
+                tuple(
+                    (tuple(perms[i]), bbs[i].atoms.positions.tobytes())
+                    for i in topology.node_indices
+                )
+            )
+            return super().scale(topology, bbs, perms, **kwargs)
+
+    info = (
+        pormake.Builder(scaler=Recorder())
+        .build_by_type(
+            database.get_topo("bcu"),
+            {0: database.get_bb("N337")},
+            {(0, 0): database.get_bb("E14")},
+        )
+        .info
+    )
+    assert info["mirrored"]
+    assert len(seen) == len(set(seen))
+
+
 def test_mirrored_nodes_that_equal_the_block_are_not_listed(builder, database):
     """Every other cluster of MOF-5 is the mirror image of its neighbors."""
     topology = database.get_topo("pcu") * 2
