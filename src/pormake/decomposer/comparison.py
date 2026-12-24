@@ -50,6 +50,8 @@ _MAX_TRIALS = 3000
 _MAX_FULL_TRIALS = 60
 _MAX_PAIRED_ATOMS = 60000
 _MAX_VECTORS = 3000
+# Atoms whose offset is tried as that of all others, if the partners are known.
+_MAX_FIRST_GUESSES = 50
 
 
 @dataclass(frozen=True, eq=False)
@@ -286,15 +288,8 @@ def compare(
     if partners is not None:
         matrix = np.linalg.inv(rebuilt.frame) @ crystal.frame
         offsets = crystal.positions[partners] - rebuilt.positions @ matrix
-        # All offsets are equal up to lattice vectors and displacements.
-        lattice = _short_basis(crystal.lattice)
-        inverse = np.linalg.pinv(lattice)
-        for _ in range(3):
-            middle = np.median(offsets, axis=0)
-            steps = np.rint((offsets - middle) @ inverse)
-            offsets -= steps @ lattice
         whole = np.eye(k, dtype=int)
-        shift = np.median(offsets, axis=0)
+        shift = _common_shift(offsets, _short_basis(crystal.lattice))
         known = np.argsort(partners), groups or []
         return _pair(rebuilt, crystal, matrix, shift, whole, whole, known)
 
@@ -313,6 +308,23 @@ def compare(
             if best.max_displacement < _GOOD_ENOUGH:
                 break
     return best
+
+
+def _common_shift(offsets, lattice):
+    """Return the vector that all offsets have in common.
+
+    They are equal to it up to lattice vectors and small displacements.
+    """
+    inverse = np.linalg.pinv(lattice)
+    trials = offsets[:: max(len(offsets) // _MAX_FIRST_GUESSES, 1)]
+    best = None
+    for trial in trials:
+        rest = offsets - trial
+        rest -= np.rint(rest @ inverse) @ lattice
+        size = np.linalg.norm(rest, axis=1).mean()
+        if best is None or size < best[0]:
+            best = size, trial + np.median(rest, axis=0)
+    return best[1]
 
 
 def _pair(

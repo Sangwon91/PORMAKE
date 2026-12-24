@@ -190,6 +190,20 @@ def test_known_partners(mof5):
     assert not result.is_mirrored
 
 
+def test_known_partners_in_different_cells(low_symmetry):
+    """One half of the atoms was written down almost a cell away."""
+    n = len(low_symmetry.numbers)
+    cells = np.zeros((n, 3))
+    cells[: n // 2, 0] = 0.98
+    shifted = Periodic(
+        low_symmetry.numbers,
+        low_symmetry.positions + cells @ low_symmetry.lattice + 2,
+        low_symmetry.lattice,
+    )
+    result = compare(shifted, low_symmetry, np.arange(n))
+    assert result.max_displacement == pytest.approx(0.09, abs=0.001)
+
+
 def test_atoms_between_two_places_get_partners():
     """Every atom is as close to four partners as to any other."""
     square = np.stack(np.meshgrid(range(12), range(12), [0.0]), -1)
