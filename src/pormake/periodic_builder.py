@@ -947,20 +947,31 @@ class _Assembly:
         return best
 
     def _turned(self, solution, angle):
-        """Return a solution with all straight linkers turned by an angle."""
-        links = {}
-        for slot, laid in solution.links.items():
-            linker = self.linkers[slot]
-            links[slot] = laid
-            if linker.is_straight and linker.sites is not NO_LINKER:
-                links[slot] = [
-                    (
-                        link,
-                        targets,
-                        *linker.turned(link.order, matrix, shift, angle),
-                    )
-                    for link, targets, matrix, shift in laid
-                ]
+        """Return a solution with all straight linkers turned by an angle.
+
+        Around every node, all turn in the same sense if the net can be
+        divided into two kinds of nodes that are neighbors of each other only.
+        """
+        kinds = {}
+        for node, edges in self._growth():
+            others = [i for edge in edges for i in edge.nodes if i != node]
+            kinds[node] = 1 - kinds[others[0]] if others else 0
+
+        links = dict(solution.links)
+        for edge in self.edges:
+            linker = self.linkers[edge.slot]
+            if not linker.is_straight or linker.sites is NO_LINKER:
+                continue
+            i, j = edge.nodes
+            signed = -angle if kinds[i] > kinds[j] else angle
+            links[edge.slot] = [
+                (
+                    link,
+                    targets,
+                    *linker.turned(link.order, matrix, shift, signed),
+                )
+                for link, targets, matrix, shift in links[edge.slot]
+            ]
         return replace(solution, links=links)
 
     def _locate(self, solution):

@@ -346,6 +346,14 @@ def test_bulky_linkers_turn_about_their_axis_to_make_room(
     assert_sound(framework)
 
 
+def test_linkers_turn_in_the_same_sense_around_a_rod(hcb):
+    """A turn costs mirror planes, but no rotations and no inversions."""
+    framework = build(hcb, load("Zn-IRMOF-74"), load("phenylene"))
+    assert_sound(framework)
+    assert framework.info["max_twist"] > 10.0
+    assert symmetry(framework.atoms)[0] == 148
+
+
 def test_linkers_with_parallel_but_offset_ends_keep_their_fit(sql, database):
     """They cannot turn about the line between their ends without bending."""
     # HC=CH, which gives aluminum fumarate.
