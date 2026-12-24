@@ -624,7 +624,7 @@ class Builder:
             linkers = self._place_linkers(net, edges, located_bbs, permutations)
         for slot, linker in linkers.items():
             located_bbs[slot] = linker
-        pack(net, located_bbs, gap)
+        pack(net, located_bbs, gap, topology.atoms.cell[:])
 
         atoms, bonds, bond_types, bond_images, n_joints = _join_blocks(
             located_bbs, edges, permutations
