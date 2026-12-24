@@ -9,7 +9,7 @@ PORMAKE builds crystal structures of porous materials such as MOFs and COFs. You
 
 - **Topologies**: 2404 nets come with the package. Nearly all others that [RCSR](http://rcsr.net) lists, including layers for 2D COFs, are downloaded when you ask for them.
 - **Building blocks**: 648 nodes and 219 linkers come with the package. You can add your own as XYZ files.
-- **Orientation**: linkers and nodes are turned so that neighboring groups lie in one plane. MOF-5 comes out as in the crystal.
+- **Orientation**: linkers and nodes are turned to suit their neighbors. A carboxylate lies in the plane of the benzene ring next to it, and two rings are twisted against each other. MOF-5 comes out as in the crystal.
 - **Rods and sheets**: infinite building units, as in MOF-74 and MIL-53.
 - **Three ways to use it**: Python, the `pormake` command, and a web page on your own computer.
 
@@ -86,15 +86,22 @@ print("largest RMSD: %.3f" % HKUST1.info["max_rmsd"])
 
 ```text
 624 C288H96Cu48O192
-[26.4 26.4 26.4 89.7 90.7 90.1]
+[26.4 26.4 26.4 89.7 90.8 90.2]
 largest RMSD: 0.009
 ```
 
 The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/10.1126/science.283.5405.1148)).
 
-`info` tells how well the blocks fit: `max_rmsd` is the largest deviation of a node from its place in the net (in Å), and `max_twist` the largest angle between groups that should lie in one plane (in degrees).
+`info` tells how well the blocks fit:
 
-PORMAKE reports every step on the screen. After `pm.log.disable_print()`, only warnings and errors appear, and `pm.log.start_file_log("build.log")` writes it to a file.
+| Entry | Meaning |
+| --- | --- |
+| `max_rmsd` | Largest deviation of a node from the shape its place in the net asks for (Å) |
+| `max_joint_length` | Longest bond between two blocks (Å). Far more than about 1.6 for a C–C bond means that the blocks do not suit the net. A good filter when you build many structures |
+| `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
+| `better_supercell` | A larger cell that may allow a better arrangement, or `None`. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
+
+PORMAKE reports each build on the screen. After `pm.log.disable_print()`, only warnings and errors appear, and `pm.log.start_file_log("build.log")` writes it to a file.
 
 ## Command line and web page
 
@@ -697,34 +704,31 @@ net sql-ww (2dall.txt): its edges are ambiguous: they fit 2 or 4 interpenetratin
 
 ### 8. Layers
 
-Layers such as `hcb` and `sql` are the nets of 2D COFs. They are built like any other net. A layer repeats along `a` and `b`. The distance between layers is not part of the net, so the length of `c` has no meaning until you set it:
+Layers such as `hcb` and `sql` are the nets of 2D COFs. They are built like any other net. A layer repeats along `a` and `b`. The distance to the next layer is not part of the net. PORMAKE puts the next layer right above, and leaves a gap of 3.4 Å between the outermost atoms. The option `gap` changes it:
 
 ```python
 layer = builder.build_by_type(
     topology=hcb,
     node_bbs={0: N10},
     edge_bbs={(0, 0): database.get_bb("E14")},
-    wrap=False,
+    gap=3.0,
 )
-
-cell = layer.atoms.cell[:].copy()
-cell[2] = [0, 0, 3.4]  # distance between the layers in Å
-layer.atoms.set_cell(cell)
-layer.wrap()
 layer.write_cif("layer.cif")
 
 print(layer.atoms.get_chemical_formula(), layer.atoms.cell.cellpar().round(1))
 ```
 
 ```text
-C30H18 [ 14.9  14.9   3.4  90.   90.  120. ]
+C30H18 [ 14.9  14.9   5.8  90.   90.  120. ]
 ```
+
+The cell is higher than the gap because the benzene rings are twisted against each other, so this layer is not flat. The `gap` works in the same way for nets that repeat along one direction only.
 
 ### 9. Orientation of linkers and nodes: MOF-5
 
-Connection points fix the axis of a linker, but not its rotation about the axis. Some nodes, such as the Zn<sub>4</sub>O cluster of MOF-5, also fit their slot in two ways. `Builder` chooses both so that groups next to each other, such as a carboxylate and a benzene ring, lie in one plane.
+Connection points fix the axis of a linker, but not its rotation about the axis. Some nodes, such as the Zn<sub>4</sub>O cluster of MOF-5, also fit their slot in two ways. `Builder` chooses both so that flat groups next to each other have the angle they prefer: 0 degrees for a carboxylate on a benzene ring, and about 40 degrees for two benzene rings, whose hydrogen atoms would touch otherwise.
 
-In MOF-5, neighboring clusters are mirror images of each other. One cell of `pcu` has only one node and cannot hold this pattern. Then a warning names the cell to use:
+In MOF-5, neighboring clusters are mirror images of each other. One cell of `pcu` has only one node and cannot hold this pattern. Then `info["better_supercell"]` names a larger cell to try:
 
 ```python
 node_bbs = {0: database.get_bb("N16")}  # Zn4O(CO2)6
@@ -732,17 +736,17 @@ edge_bbs = {(0, 0): database.get_bb("E14")}  # benzene ring
 
 small = builder.build_by_type(topology=pcu, node_bbs=node_bbs, edge_bbs=edge_bbs)
 print("largest twist: %.0f degrees" % small.info["max_twist"])
+print(small.info["better_supercell"])
 ```
 
 ```text
 largest twist: 90 degrees
+(2, 2, 2)
 ```
 
-```text
->>> The unit cell of pcu is too small for the best arrangement of these nodes, so neighboring blocks stay twisted against each other. Build on the supercell `topology * 2` to avoid that.
-```
+This is an estimate, so compare both structures. `None` means that no larger cell is expected to help.
 
-Multiplying a topology repeats its cell. With `pcu * 2`, the clusters and rings are arranged as in the crystal, whose cell length is 25.82 Å ([COD 1516287](https://www.crystallography.net/cod/1516287.html)):
+Multiplying a topology repeats its cell; `pcu * 2` is the same as `pcu * (2, 2, 2)`. With it, the clusters and rings are arranged as in the crystal, whose cell length is 25.82 Å ([COD 1516287](https://www.crystallography.net/cod/1516287.html)):
 
 ```python
 MOF5 = builder.build_by_type(topology=pcu * 2, node_bbs=node_bbs, edge_bbs=edge_bbs)
@@ -757,7 +761,7 @@ largest twist: 0 degrees
 C192H96O104Zn32 [25.9 25.9 25.9]
 ```
 
-The bonds do not depend on the orientation. `optimize_orientation=False` leaves it arbitrary, as before version 0.3.
+The bonds do not depend on the orientation. `optimize_orientation=False` leaves it arbitrary, as before version 0.3. If you know better how a block should be placed, give the order of its connection points for each slot: `permutations={0: [0, 1, 2, 3, 4, 5]}`. They are never changed. `info["permutations"]` holds the ones that were used, so you can repeat a build with them.
 
 ### 10. More freedom by lowering the symmetry
 
@@ -855,7 +859,7 @@ C22H20N2O8Zn2 [10.94 10.94  9.62] largest gap: 0.00
 
 Rods can fit together in several ways that are equally good. `build` returns one of them and says so on the screen; `build_all` returns all that were found.
 
-A rod can also be a helix. The crystal of MOF-74 contains helices of both hands, so `PeriodicBuilder` may use the mirror image of a rod. `info["mirrored"]` lists the nodes where it did, and `mirror=False` prevents it. Rods and sheets with a stereocenter are not mirrored unless you pass `mirror=True`:
+A rod can also be a helix. The crystal of MOF-74 contains helices of both hands, so `PeriodicBuilder` may use the mirror image of a rod. `info["mirrored"]` lists the nodes where it did, and `mirror=False` prevents it. Rods and sheets with a stereocenter are not mirrored unless you pass `mirror=True`. A message names the atoms that are stereocenters:
 
 ```python
 print(MOF74.info["mirrored"])
