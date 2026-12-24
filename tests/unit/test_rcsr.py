@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+import pormake
 from pormake import rcsr
 from pormake.log import logger
 from pormake.net import NetDescription, NetFormatError
@@ -475,6 +476,21 @@ def test_concurrent_writers_all_succeed(server, cache):
     assert names == ["pcu"] * 16
     assert (cache / "3dall.txt").read_bytes() == default_files()["3dall.txt"]
     assert cached_files(cache) == ["3dall.txt", "3dall.txt.json"]
+
+
+def test_database_downloads_an_unbundled_topology(server, monkeypatch):
+    monkeypatch.setattr(
+        pormake.Topology,
+        "from_net",
+        staticmethod(lambda net, local_structure_func=None: net),
+        raising=False,
+    )
+    database = pormake.Database()
+
+    assert database.get_topology("srs-c*").name == "srs-c*"
+    assert "hcb" in database.rcsr_topology_list
+    database.update_topologies()
+    assert server.requests[-1][2]["If-None-Match"] == '"v1-1dall.txt"'
 
 
 @pytest.mark.network
