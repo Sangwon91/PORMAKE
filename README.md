@@ -150,7 +150,11 @@ pormake build stack -n 0=Zn2-bdc2 -e 0-0=dabco -o pillared.cif
 
 They often fit together in several ways. The command writes the best one and tells how many it found; `--arrangement 2` writes the second one, and `--mirror forbid` keeps every rod as it is instead of using mirror images.
 
-`pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. You can add your own building blocks, rods and sheets as `.xyz` files. If rods or sheets fit together in several ways, the page lists all that were found, and you can look at each and download it. The page runs on your own computer and works without internet for the nets that come with the package.
+`pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. You can add your own building blocks, rods and sheets as `.xyz` files. If rods or sheets fit together in several ways, the page lists all that were found, and you can look at each and download it.
+
+Click a node or an edge in the 3D view to give it a block of its own, or to turn its block. You can also open a net of your own from a `.cgd` file, lower the symmetry, stack different sheets, use the mirror image of a block, and change the options of the builder. The nets and blocks can be downloaded as files too.
+
+The page runs on your own computer and works without internet for the nets that come with the package.
 
 ```bash
 pormake web
