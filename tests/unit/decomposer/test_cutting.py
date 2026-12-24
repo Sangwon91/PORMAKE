@@ -247,8 +247,8 @@ def test_a_longer_linker_leaves_its_chelate_rings_with_the_metal():
     assert sketch.cut()[0] == {("C15", "C5")}
 
 
-def test_a_metalloporphyrin_is_one_unit():
-    """The metal atom belongs to the ring, and the arms are linkers."""
+def test_a_porphyrin_is_cut_in_the_same_way_with_and_without_metal():
+    """The metal atom belongs to the ligand like any other atom of it."""
     names, bonds = [], []
     for k in range(4):
         pyrrole = [f"N{k}", f"C{k}1", f"C{k}2", f"C{k}3", f"C{k}4"]
@@ -263,13 +263,10 @@ def test_a_metalloporphyrin_is_one_unit():
     bonds.append("O1 Cu1, O2 Cu2, Cu1 Cu2, O3 Cu1+a, O4 Cu2+a")
 
     pairs, _ = Sketch(", ".join(bonds)).cut()
+    without = [bond for bond in bonds if not bond.startswith("Zn1")]
 
-    assert pairs == {
-        ("C05", "C60"),
-        ("C63", "C66"),
-        ("C25", "C70"),
-        ("C73", "C76"),
-    }
+    assert pairs == {("C63", "C66"), ("C73", "C76")}
+    assert Sketch(", ".join(without)).cut()[0] == pairs
 
 
 ROD = f"""Al1 O9, O9 Al1+c, Al1 O1, O1 C1, C1 O2, O2 Al1+c, C1 C2, {RING},

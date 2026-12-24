@@ -70,7 +70,8 @@ class Framework:
     Attributes
     ----------
     cores : set of int
-        Metal atoms, and hydrogen atoms between two molecules.
+        Metal atoms, and hydrogen atoms between two molecules. Those that hold
+        nothing but one ligand belong to it and are not among them.
     metals : list of int
         The same in the order of the piece.
     ligands : list of Piece
@@ -89,12 +90,13 @@ class Framework:
             if is_metal(numbers[i]) or is_hydrogen_bonded(graph, numbers, i)
         }
         self.ligands = self._pieces_without_cores()
-        self.warnings = []
-        self._rings = {}
-        if self._holds_without_cores():
-            self.cores = set()
+        inner = self._cores_in_ligands()
+        if inner:
+            self.cores -= inner
             self.ligands = self._pieces_without_cores()
         self.metals = [i for i in piece.cells if i in self.cores]
+        self.warnings = []
+        self._rings = {}
 
     def _pieces_without_cores(self):
         """Return the parts of the framework between the metal atoms."""
@@ -102,38 +104,41 @@ class Framework:
             [i for i in self.piece.cells if i not in self.cores]
         )
 
-    def _holds_without_cores(self):
-        """Return whether no metal atom is needed to hold the framework.
+    def _cores_in_ligands(self):
+        """Return the metal atoms that hold nothing but a single ligand.
 
-        In layers of porphyrins, for example, covalent bonds do so, and the metal
-        atoms sit in the ligand like any other atom of it.
+        The metal atom of a porphyrin sits in the ligand like any other atom of
+        it, unless something that leads further is bonded to it as well.
         """
-        if not self.cores:
-            return False
-        whole = [
-            ligand
+        copies, owner = Clusters(self.graph.n_vertices), {}
+        for ligand in self.ligands:
+            first = next(iter(ligand.cells))
+            for i, cell in ligand.cells.items():
+                copies.join(first, i, cell)
+                owner[i] = ligand
+            for period in ligand.lattice:
+                copies.join(first, first, period)
+        single = {
+            id(ligand)
             for ligand in self.ligands
-            if ligand.rank == self.piece.rank and self.has_carbon(ligand)
-        ]
-        if len(whole) != 1:
-            return False
-        (ligand,) = whole
-        copies = Clusters(self.graph.n_vertices)
-        first = next(iter(ligand.cells))
-        for i, cell in ligand.cells.items():
-            copies.join(first, i, cell)
-        for period in ligand.lattice:
-            copies.join(first, first, period)
+            if len({(m, cell) for _, m, cell, _ in self.holds(ligand)}) == 1
+            and not ligand.rank
+        }
+        inner = set()
         for i in self.cores:
-            holding = set()
-            for j, image, _ in self.graph.neighbors[i]:
-                if j in ligand.cells:
-                    holding.add(copies.instance(j, image))
-                elif self.links(j):
-                    return False
-            if len(holding) != 1:
-                return False
-        return True
+            around = [(j, image) for j, image, _ in self.graph.neighbors[i]]
+            if any(j in self.cores for j, _ in around):
+                continue
+            holding = {
+                copies.instance(j, image)
+                for j, image in around
+                if id(owner[j]) not in single
+            }
+            if len(holding) == 1:
+                ((root, _),) = holding
+                if self.has_carbon(owner[root]):
+                    inner.add(i)
+        return inner
 
     def formula(self, atoms):
         """Return the formula of some atoms, carbon and hydrogen first."""
