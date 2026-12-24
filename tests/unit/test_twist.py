@@ -14,6 +14,7 @@ from pormake.twist import (
     _find_surroundings,
     _gather,
     _mount,
+    axis_frame,
     connection_groups,
     connection_normals,
     joint_energy,
@@ -123,7 +124,9 @@ def facing(first, second):
     for bb, side in ((first, 1), (second, -1)):
         atom = bb.atoms.positions[bb.attached_atoms[0]]
         outward = bb.connection_points[0] - atom
-        tips.append(connection_groups(bb).tips(0, side * outward, side))
+        tips.append(
+            connection_groups(bb).tips(0, axis_frame(side * outward), side)
+        )
     here, there = tips
     start = _coplanar_twist(here, there) or 0.0
     return here, there.turned([start]), there.turned(start + TWISTS)

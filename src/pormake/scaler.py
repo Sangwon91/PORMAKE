@@ -303,12 +303,15 @@ def _strain(x, spokes, pairs, targets, weights):
         Its derivative with respect to ``x``.
     """
     s = x[:-9].reshape(-1, 3)
-    cell = x[-9:].reshape(3, 3)
-    a, b = pairs
-
     fractional = s[spokes.stop] - s[spokes.start] + spokes.image
-    vectors = fractional @ cell
+    vectors = fractional @ x[-9:].reshape(3, 3)
+    value, d_vectors = _misfit(vectors, pairs, targets, weights)
+    return value, _chain(x, spokes, fractional, d_vectors)
 
+
+def _misfit(vectors, pairs, targets, weights):
+    """Return the misfit and its derivative with respect to the spokes."""
+    a, b = pairs
     errors = np.sum(vectors[a] * vectors[b], axis=-1) - targets
     value = np.mean(weights * errors**2)
 
@@ -316,24 +319,24 @@ def _strain(x, spokes, pairs, targets, weights):
     slopes = 4.0 * weights * errors / len(errors)
     d_vectors = np.zeros_like(vectors)
     np.add.at(d_vectors, a, slopes[:, np.newaxis] * vectors[b])
-    return value, _chain(x, spokes, fractional, d_vectors)
+    return value, d_vectors
 
 
-def _objective(x, min_volume, regular, *problem):
+def _objective(x, min_volume, regular, spokes, *problem):
     """Return the quantity to minimize, and its gradient.
 
     To the misfit of :func:`_strain` it adds the pull towards the regular net,
     and a penalty on volumes below a minimum.
     """
-    value, gradient = _strain(x, *problem)
-    spokes = problem[0]
     s = x[:-9].reshape(-1, 3)
     cell = x[-9:].reshape(3, 3)
     fractional = s[spokes.stop] - s[spokes.start] + spokes.image
-    deviations = fractional @ cell - regular
+    vectors = fractional @ cell
+    value, d_vectors = _misfit(vectors, *problem)
+    deviations = vectors - regular
     value += SHAPE_WEIGHT * np.mean(np.sum(deviations**2, axis=1))
-    slopes = 2 * SHAPE_WEIGHT / len(deviations) * deviations
-    gradient += _chain(x, spokes, fractional, slopes)
+    d_vectors += 2 * SHAPE_WEIGHT / len(deviations) * deviations
+    gradient = _chain(x, spokes, fractional, d_vectors)
 
     if min_volume > 0:
         shortfall = np.log(_volume(x) / min_volume)

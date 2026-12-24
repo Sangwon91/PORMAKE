@@ -155,6 +155,8 @@ class Groups:
         Three atoms that tell how the block is oriented.
     frame : numpy.ndarray of shape (3, 3)
         Axes defined by them, as rows.
+    is_straight : bool
+        Whether the block is a linker with all atoms on its axis.
     """
 
     normals: np.ndarray
@@ -165,6 +167,7 @@ class Groups:
     bonded: list
     corners: tuple
     frame: np.ndarray
+    is_straight: bool
 
     def moved(self, bb):
         """Return the groups of a copy of the block that was turned or shifted.
@@ -180,15 +183,16 @@ class Groups:
             frame=frame,
         )
 
-    def tips(self, points, axis, side, rotations=None):
+    def tips(self, points, frame, side, rotations=None):
         """Return what a neighbor sees of some connection points.
 
         Parameters
         ----------
         points : int or numpy.ndarray of int, shape (...)
             Which connection points.
-        axis : numpy.ndarray of shape (3,)
-            Axis of the joint, the same for the blocks on both sides.
+        frame : numpy.ndarray of shape (3, 3)
+            Result of :func:`axis_frame` for the axis of the joint, which is
+            the same for the blocks on both sides.
         side : int
             1 if the neighbor lies in the direction of the axis, else -1.
         rotations : numpy.ndarray of shape (..., 3, 3), optional
@@ -203,7 +207,7 @@ class Groups:
         vectors = self.vectors[points]
         if rotations is not None:
             normals, vectors = normals @ rotations, vectors @ rotations
-        along, right, up = _axis_frame(axis)
+        along, right, up = frame
         return Tips(
             ((normals @ right + 1j * (normals @ up)) ** 2)[..., 0],
             -side * (vectors @ along),
@@ -245,6 +249,7 @@ def connection_groups(bb):
         bonded,
         corners,
         _frame_of(bb.atoms.positions, corners),
+        bb.is_edge and is_straight(bb),
     )
 
 
@@ -265,7 +270,7 @@ def _frame_of(positions, corners):
     first, second, third = positions[list(corners)]
     across = cross(second - first, third - first)
     if across @ across < 1e-12:
-        return _axis_frame(second - first)
+        return axis_frame(second - first)
     axis, up = unit(second - first), unit(across)
     return np.array([axis, cross(up, axis), up])
 
@@ -451,7 +456,7 @@ def stand_up(linker):
     linker = linker.copy()
     linker.atoms.positions = np.column_stack(
         [along, across.real, across.imag]
-    ) @ _axis_frame([1, 0, 0])
+    ) @ axis_frame([1, 0, 0])
     return linker
 
 
@@ -462,7 +467,7 @@ def _split(linker):
     """
     first, second = linker.connection_points
     body = linker.atoms.positions - linker.centroid
-    along, right, up = (body @ _axis_frame(second - first).T).T
+    along, right, up = (body @ axis_frame(second - first).T).T
     return along, right + 1j * up
 
 
@@ -487,6 +492,8 @@ class _Rod:
     ----------
     slot : int
         Edge slot of the linker.
+    is_straight : bool
+        Whether all its atoms lie on the axis, so that turning it does nothing.
     center : numpy.ndarray of shape (3,)
         Midpoint of the edge.
     frame : numpy.ndarray of shape (3, 3)
@@ -506,6 +513,7 @@ class _Rod:
     """
 
     slot: int
+    is_straight: bool
     center: np.ndarray
     frame: np.ndarray
     body: np.ndarray
@@ -605,6 +613,7 @@ def _mount(edge, cell, bbs, groups, permutations):
 
     joints, adjacent = [], []
     own = groups[edge.slot]
+    frame, own_frame = axis_frame(stop - start), axis_frame(second - first)
     for node, image, point, own_point, side in zip(
         edge.nodes,
         ((0, 0, 0), edge.image),
@@ -615,8 +624,8 @@ def _mount(edge, cell, bbs, groups, permutations):
     ):
         joints.append(
             (
-                groups[node].tips(point, stop - start, side),
-                own.tips(own_point, second - first, -side),
+                groups[node].tips(point, frame, side),
+                own.tips(own_point, own_frame, -side),
             )
         )
         atom = groups[node].attached[point]
@@ -627,10 +636,10 @@ def _mount(edge, cell, bbs, groups, permutations):
 
     return _Rod(
         slot=edge.slot,
+        is_straight=own.is_straight,
         center=(start + stop) / 2,
-        frame=_axis_frame(stop - start),
-        body=(linker.atoms.positions - linker.centroid)
-        @ _axis_frame(second - first).T,
+        frame=frame,
+        body=(linker.atoms.positions - linker.centroid) @ own_frame.T,
         joints=tuple(joints),
         adjacent=adjacent,
         side=_heavier_side(linker),
@@ -690,12 +699,8 @@ def _avoid_clashes(rods, cell, bbs):
     improves any more. In a cell without room they stay as they are, since
     everything overlaps there.
     """
-    twists = [
-        0.0 if is_straight(bbs[rod.slot]) else rod.best_twist() for rod in rods
-    ]
-    turnable = [
-        n for n, rod in enumerate(rods) if not is_straight(bbs[rod.slot])
-    ]
+    twists = [0.0 if rod.is_straight else rod.best_twist() for rod in rods]
+    turnable = [n for n, rod in enumerate(rods) if not rod.is_straight]
     crowd = _gather(rods, twists, bbs)
     if not turnable or not has_room(len(crowd.radii), cell):
         return twists
@@ -958,17 +963,18 @@ def measure_joints(topology, edges, bbs, permutations, groups=None):
             shape(starts, ends[0], 0.0)
             shape(ends[1], stops, shift)
 
+        frame = axis_frame(axis)
         nodes = [
-            groups[slot].tips(point, axis, side)
+            groups[slot].tips(point, frame, side)
             for (slot, point), side in ((starts, 1), (stops, -1))
         ]
         if linker is None:
             residuals[edge.slot] = twist(*nodes)
-        elif is_straight(linker):
+        elif groups[edge.slot].is_straight:
             residuals[edge.slot] = twist(*nodes, np.linalg.norm(axis))
         else:
             residuals[edge.slot] = [
-                twist(node, groups[slot].tips(point, axis, side))
+                twist(node, groups[slot].tips(point, frame, side))
                 for node, (slot, point), side in zip(
                     nodes, ends, (-1, 1), strict=True
                 )
@@ -1007,7 +1013,7 @@ def _hook(bb, groups, point):
     return here, unit(here - bb.atoms.positions[groups.attached[point]])
 
 
-def _axis_frame(axis):
+def axis_frame(axis):
     """Return a right-handed frame, as rows, whose first vector is an axis.
 
     The other two follow from a fixed direction in space, so parallel axes
