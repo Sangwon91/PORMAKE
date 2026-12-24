@@ -160,9 +160,10 @@ class Catalog:
 
         The directory may be one of the user, in which anything can be.
         """
+        taken = periodic_block_names()
         blocks, problems = {}, []
         for name in self.database.building_block_list:
-            if name in periodic_block_names():
+            if name in taken:
                 problems.append(
                     f"{name}.xyz has the name of a block that comes with "
                     "PORMAKE. Give it another one."
