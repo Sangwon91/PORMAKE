@@ -23,6 +23,10 @@ export const countMissing = (place, missing) => slotsOf(place).filter((slot) => 
 const choiceOf = (value, textContent) => make("option", { value, textContent });
 const edgeName = (type) => (type.startsWith("-") ? `edge class ${type}` : `edge ${type}`);
 
+// A class that is drawn from for itself no longer counts for its type.
+const isShared = (type) => state.net.edge_types.some((each) => each.type === type
+  && each.classes.some((one) => one.type in state.drawn));
+
 export function drawDefects() {
   $("defects").hidden = Boolean(repeatingKind());
   $("defects").open ||= state.removed.size > 0 || Object.keys(state.drawn).length > 0;
@@ -53,8 +57,9 @@ function drawOut() {
   const drawn = Object.entries(state.drawn).map(([type, amount]) => {
     const [n, all] = state.missing?.drawn[type] ?? [];
     const share = amount.endsWith("%") ? `, ${amount}` : "";
-    const text = n === undefined ? `Linkers of ${edgeName(type)}: ${amount}`
-      : `${n} of ${plural(all, "linker")} of ${edgeName(type)}${share}`;
+    const name = edgeName(type) + (isShared(type) ? " (its other classes)" : "");
+    const text = n === undefined ? `Linkers of ${name}: ${amount}`
+      : `${n} of ${plural(all, "linker")} of ${name}${share}`;
     return makeRow(text, () => { delete state.drawn[type]; });
   });
   const single = [...state.removed].sort((a, b) => a - b).map((slot) => {
@@ -80,10 +85,10 @@ function drawCaps() {
   $("cap").value = state.cap;
 }
 
-// Says at once what a build would refuse.
+// Says at once what a build would refuse, and what was asked for in vain.
 function drawProblem() {
-  const { problem = "", choices = {} } = state.missing ?? {};
-  $("defects-problem").textContent = problem;
+  const { problem = "", choices = {}, notes = [] } = state.missing ?? {};
+  $("defects-problem").textContent = [problem, ...notes].filter(Boolean).join(" ");
   const cells = choices.cells?.every((n) => n <= 9) ? choices.cells : null;
   $("defects-cells").hidden = !cells;
   if (cells) $("defects-cells").textContent = `Use ${cells.join(" × ")} cells`;

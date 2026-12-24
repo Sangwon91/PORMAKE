@@ -122,7 +122,7 @@ def _make_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         help="leave out linkers of an edge type at random, such as 0-1=10%% "
-        "or 0-1=5",
+        "or 0-1=5; types with the same share are rounded together",
     )
     build.add_argument(
         "--seed",
@@ -484,6 +484,8 @@ def _report_missing(missing) -> None:
             f"of edge type {format_edge_type(edge_type)}"
             + (f", slots {', '.join(map(str, slots))}" if slots else "")
         )
+    for note in missing.notes:
+        print(f"pormake: warning: {note}", file=sys.stderr)
 
 
 def _show_only_warnings() -> None:
@@ -536,8 +538,9 @@ def _build(args: argparse.Namespace) -> None:
             )
         if blocks.missing and 0 in blocks.missing.pools.values():
             raise SelectionError(
-                "--remove-linkers is about an edge type without linkers. "
-                "Choose one with --edge"
+                "--remove-linkers is about an edge type without linkers that "
+                "could still be left out. Choose one with --edge, or leave "
+                "out less"
             )
         bbs = blocks.by_slot(topology)
     except SelectionError as error:

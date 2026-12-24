@@ -719,6 +719,7 @@ class Application:
         selection = _read_selection(body)
         _, opened, _ = self._open_net(body)
         missing, facts = _find_missing(selection, opened.topology)
+        selection = selection.without_idle(missing).numbered(_read_taken(body))
         code = python_code(
             selection,
             opened.topology,
@@ -755,6 +756,8 @@ class Application:
         _, opened, _ = self._open_net(body)
         topology = opened.topology
         blocks = resolve_blocks(selection, topology, load)
+        selection = selection.without_idle(blocks.missing)
+        selection = selection.numbered(_read_taken(body))
         limit = self._limits.atoms
         builds.check_size(
             topology, blocks, limit, selection.packing.most_copies
@@ -788,6 +791,10 @@ class Application:
         # fit in the others is said in the table.
         first = combinations.first
         check_places(first, opened.topology)
+        missing, _ = _find_missing(
+            combinations.with_most_linkers, opened.topology
+        )
+        combinations = combinations.without_idle(missing)
         names = {
             split_reference(reference)[0]
             for references in (
@@ -819,7 +826,7 @@ class Application:
             combinations.with_most_linkers, opened.topology
         )
         code = python_code_of_all(
-            combinations,
+            combinations.without_idle(missing),
             opened.topology,
             missing=missing,
             periodic=_flag(body, "periodic", False),
@@ -895,8 +902,12 @@ def _find_missing(
         format_edge_type(t): [len(slots), missing.pools[t]]
         for t, slots in missing.drawn.items()
     }
-    facts = {"slots": sorted(missing.slots), "drawn": drawn} | problem
-    return missing, {"missing": facts}
+    facts = {
+        "slots": sorted(missing.slots),
+        "drawn": drawn,
+        "notes": missing.notes,
+    }
+    return missing, {"missing": facts | problem}
 
 
 def _explain_failure(failure: Failure) -> dict:
@@ -1217,6 +1228,16 @@ def _read_packing(body: dict) -> Packing:
     )
 
 
+def _read_taken(body: dict) -> set[str]:
+    """Read the titles that belong to other structures."""
+    taken = body.get("taken", [])
+    if not isinstance(taken, list) or not all(
+        isinstance(title, str) for title in taken
+    ):
+        raise _bad_request("taken must be a list of names.")
+    return set(taken)
+
+
 def _read_selection(body: dict) -> Selection:
     """Read a selection the way the page writes it."""
 
@@ -1226,18 +1247,13 @@ def _read_selection(body: dict) -> Selection:
             raise _bad_request(f"{key} must be an object.")
         return {parse_type(t): _text(group, t) for t in group}
 
-    taken = body.get("taken", [])
-    if not isinstance(taken, list) or not all(
-        isinstance(title, str) for title in taken
-    ):
-        raise _bad_request("taken must be a list of names.")
     turns = body.get("turns", {})
     if not isinstance(turns, dict) or not all(
         isinstance(turn, list) and all(type(n) is int for n in turn)
         for turn in turns.values()
     ):
         raise _bad_request("turns must be an object of lists of numbers.")
-    selection = Selection(
+    return Selection(
         net=_read_net(body),
         nodes=blocks("nodes", parse_node_type),
         edges=blocks("edges", parse_edge_type),
@@ -1253,4 +1269,3 @@ def _read_selection(body: dict) -> Selection:
         defects=_read_defects(body),
         packing=_read_packing(body),
     )
-    return selection.numbered(set(taken))

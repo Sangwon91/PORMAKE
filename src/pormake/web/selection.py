@@ -145,8 +145,8 @@ class Selection:
             parts.append("x".join(map(str, self.net.supercell)))
         if self.mirror != "auto":
             parts.append(f"{self.mirror}-mirror")
-        if self.defects:
-            parts.append(self.defects.describe())
+        if missing := self.defects.describe():
+            parts.append(missing)
         if self.packing:
             parts.append(self.packing.describe())
         return plain_text("-".join(parts))[:100]
@@ -186,6 +186,17 @@ class Selection:
     def turns_without(self, missing: Collection[int]) -> dict:
         """Return the turns of the slots that keep their block."""
         return {i: t for i, t in self.turns.items() if i not in missing}
+
+    def without_idle(self, missing: Missing | None) -> "Selection":
+        """Return the same with a title that names only what is really out.
+
+        Whether a share is too small to draw anything is known only with the
+        net.
+        """
+        if missing is None:
+            return self
+        defects = replace(self.defects, idle=tuple(missing.idle))
+        return replace(self, defects=defects)
 
     def numbered(self, taken: Collection[str]) -> "Selection":
         """Return the same selection with a title that is not taken yet."""

@@ -187,6 +187,18 @@ SELECTIONS = {
         "cap": "methyl.xyz (mirror image)",
         "uploads": {"methyl.xyz": METHYL},
     },
+    "linkers of a type and of one of its classes left out": {
+        "topology": "pcu",
+        "supercell": "2",
+        "symmetry": "0.0",
+        "nodes": {"0": "N16", "1": "N16"},
+        "edges": {"0-1": "E14"},
+        "slots": {"9": "", "13": ""},
+        "removed": [10],
+        "drawn": {"0-1": "30%", "-1": "4"},
+        "seed": 3,
+    },
+    "a share too small for a linker": PCU | {"drawn": {"0-0": "1%"}},
     "layers that slip": {
         "topology": "hcb",
         "nodes": {"0": "N10"},

@@ -11,7 +11,7 @@ from ..periodic_block import periodic_block_names
 from ..topology import Topology
 from .blocks import is_file, split_reference
 from .combinations import Combinations
-from .defects import Missing, edges_by_type
+from .defects import Missing
 from .nets import P1, STACK, Net, node_coordination
 from .selection import MIRROR, Selection, edge_order
 
@@ -91,7 +91,7 @@ def python_code(
     if missing:
         imports = _imports_for(missing) + imports
         by_slot += _write_cap(selection)
-        by_slot += _write_missing(selection, topology, missing)
+        by_slot += _write_missing(selection, missing)
         turns = selection.turns_without(missing.slots)
         selection = replace(selection, turns=turns)
 
@@ -199,7 +199,7 @@ def python_code_of_all(
             "            bbs[i] = block and block.copy()",
         ]
     if missing:
-        taking_out = _write_missing(selection, topology, missing)
+        taking_out = _write_missing(selection, missing)
         lines += [f"        {line}" for line in taking_out]
     options = selection.builder_options()
     if periodic:
@@ -286,8 +286,8 @@ def _imports_for(missing: Missing) -> list[str]:
     if missing.nodes:
         functions.append("remove_nodes")
     return [
-        *(["import random"] if missing.drawn else []),
         f"from pormake.capping import {', '.join(functions)}",
+        *(["from pormake.draws import draw_linkers"] if missing.drawn else []),
     ]
 
 
@@ -297,9 +297,7 @@ def _write_cap(selection: Selection) -> list[str]:
     return [f"cap = {write_load(reference)}"] if reference else []
 
 
-def _write_missing(
-    selection: Selection, topology: Topology, missing: Missing
-) -> list[str]:
+def _write_missing(selection: Selection, missing: Missing) -> list[str]:
     """Return the lines that take linkers and nodes out of ``bbs``."""
     defects = selection.defects
     cap = "" if defects.cap == "H" else f", {quote(defects.cap)}"
@@ -313,32 +311,25 @@ def _write_missing(
     lines = []
     if missing.linkers:
         lines.append(remove("remove_linkers", missing.linkers))
-    edges = edges_by_type(topology)
-    known = {*missing.linkers, *missing.beside}
-    for edge_type in missing.drawn:
-        kind = f"tuple(topology.edge_types[i]) == {edge_type}"
-        if isinstance(edge_type, int):
-            kind = f"topology.node_types[i] == {edge_type}"
-        gone = [i for i in edges[edge_type] if i in known]
-        conditions = f"    if {kind} and bbs[i] is not None"
+    if missing.drawn:
+        # Those that go anyway are not drawn, nor are empty edges.
+        gone = sorted({*missing.linkers, *missing.beside})
         if gone:
-            conditions = (
-                f"    if {kind}\n    and bbs[i] is not None\n"
-                f"    and i not in {wrap(gone, 17)}"
-            )
-        amount = defects.drawn[edge_type]
-        if amount.endswith("%"):
-            share = f"{float(amount[:-1]):g}"
-            amount = f" round(len(linkers) * {share} / 100)"
+            lines.append(f"without = {wrap(gone, 10)}")
         lines += [
-            "linkers = [",
-            "    i",
-            "    for i in topology.edge_indices",
-            conditions,
-            "]",
-            f"chance = random.Random({defects.seed})",
-            "linkers.sort(key=lambda i: chance.random())",
-            f"bbs = remove_linkers(topology, bbs, linkers[:{amount}]{cap})",
+            f"without {'+=' if gone else '='} "
+            "[i for i in topology.edge_indices if bbs[i] is None]",
+            "amounts = {",
+            *(
+                f"    {t}: {quote(amount) if '%' in amount else amount},"
+                for t in sorted(defects.drawn, key=edge_order)
+                for amount in [defects.drawn[t]]
+            ),
+            "}",
+            "linkers = draw_linkers(",
+            f"    topology, amounts, seed={defects.seed}, without=without",
+            ")",
+            f"bbs = remove_linkers(topology, bbs, linkers{cap})",
         ]
     if missing.nodes:
         lines.append(remove("remove_nodes", missing.nodes))
