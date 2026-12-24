@@ -357,21 +357,33 @@ def _chain(x, spokes, fractional, d_vectors):
     return np.concatenate([d_s.reshape(-1), d_cell.reshape(-1)])
 
 
-def _minimize(start, *args):
+def _minimize(start, min_volume, regular, spokes, *problem):
     """Return the result of minimizing :func:`_objective`.
 
     A symmetric net can be on the ridge between two equal optima, where
     rounding errors would choose one. So it starts a little beside it.
     """
-    aside = START_OFFSET * np.cos(np.arange(len(start)) ** 2)
-    return scipy.optimize.minimize(
-        _objective,
-        x0=start + aside,
-        args=args,
+    x = start + START_OFFSET * np.cos(np.arange(len(start)) ** 2)
+    # The slots of edges have no part in this, and leaving them out saves time.
+    nodes = np.unique(spokes.start)[:, np.newaxis]
+    free = np.append(3 * nodes + np.arange(3), np.arange(len(x) - 9, len(x)))
+
+    def objective(values):
+        """Return the objective and its gradient for the free variables."""
+        x[free] = values
+        value, gradient = _objective(x, min_volume, regular, spokes, *problem)
+        return value, gradient[free]
+
+    result = scipy.optimize.minimize(
+        objective,
+        x0=x[free],
         jac=True,
         method="L-BFGS-B",
         options=SOLVER_OPTIONS,
     )
+    x[free] = result.x
+    result.x = x
+    return result
 
 
 def _cell_stiffness(x, finite, spokes, pairs, _targets, weights):
