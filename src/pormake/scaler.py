@@ -97,8 +97,8 @@ class Scaler:
     optimization over the scaled atomic positions and the 3x3 cell matrix
     to match those targets. Of several shapes that match them equally well,
     it takes the one closest to the regular net. If the net folds up on the
-    way, the optimization is repeated with a penalty on small volumes. It
-    finishes by rebuilding the topology's neighbor list with the rescaled
+    way, the optimization is repeated with a penalty on small volumes, and if
+    it turns into its mirror image, it is turned back. The method finishes by rebuilding the topology's neighbor list with the rescaled
     edge geometry.
 
     Parameters
@@ -177,7 +177,8 @@ class Scaler:
         regular = spokes.regular / np.sqrt(unit)
         natural = _natural_volume(start, spokes, np.sqrt(unit))
 
-        result = _minimize(start, 0.0, regular, *problem)
+        min_volume = 0.0
+        result = _minimize(start, min_volume, regular, *problem)
         fraction = _volume(result.x) / natural
         shape, volume = _cell_stiffness(
             result.x, finite_axes(topology), *problem
@@ -186,6 +187,12 @@ class Scaler:
         if can_fold and fraction < FOLDING_VOLUME_FRACTION:
             min_volume = FOLDING_VOLUME_FRACTION * natural
             result = _minimize(start, min_volume, regular, *problem)
+        if _signed_volume(result.x) * _signed_volume(start) < 0:
+            # The search went through a flat cell and ended at the mirror
+            # image of the net. The scalar products are the same there, but
+            # the blocks do not fit. So it goes on from the reflected cell.
+            result.x[[-7, -4, -1]] *= -1
+            result = _minimize(result.x, min_volume, regular, *problem)
         result.fun, _ = _strain(result.x, *problem)
         result.loose_cell = None
         if can_fold:
@@ -423,9 +430,17 @@ def _cell_stiffness(x, finite, spokes, pairs, _targets, weights):
     )
 
 
+def _signed_volume(x):
+    """Return the volume of the cell among the variables of the scaler.
+
+    It is negative if the cell vectors are left-handed.
+    """
+    return np.linalg.det(x[-9:].reshape(3, 3))
+
+
 def _volume(x):
-    """Return the volume of the cell among the variables of the scaler."""
-    return abs(np.linalg.det(x[-9:].reshape(3, 3)))
+    """Return the volume of the cell without its sign."""
+    return abs(_signed_volume(x))
 
 
 def _natural_volume(start, spokes, unit):
