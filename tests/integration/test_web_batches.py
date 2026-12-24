@@ -200,7 +200,8 @@ def test_batch_goes_on_after_a_build_that_was_stopped(monkeypatch):
     assert end == ""
     assert [rows[n]["error"] for n in (1, 2, 3, 4)] == [
         "This was number 1.",
-        "The build was stopped after 3 seconds.",
+        "The build was stopped after 3 seconds. To allow more, start the "
+        "page with 'pormake web --max-seconds'.",
         "This was number 3.",
         "This was number 4.",
     ]
