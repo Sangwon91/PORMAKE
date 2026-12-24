@@ -273,13 +273,19 @@ def test_no_atom_is_on_a_foreign_connection_point(blocks):
 
 @pytest.mark.parametrize(
     ("name", "size"),
-    [("E14", 4.30), ("E34", 8.65), ("E44", 2.70), ("N10", 3.72)],
+    [
+        ("E14", 4.30),
+        ("E18", 4.21),
+        ("E34", 8.65),
+        ("E44", 2.70),
+        ("N10", 3.72),
+    ],
 )
 def test_size_of_common_blocks(blocks, name, size):
     """Largest distance between connection points, from measured molecules.
 
     Benzene has 1.397 A, the bond between the rings of biphenyl 1.49 A,
-    acetylene 1.203 A; each connection point adds 0.75 A.
+    acetylene 1.203 A, cubane 1.571 A; each connection point adds 0.75 A.
     """
     [block] = [b for b in blocks if b.name == name]
     points = block.connection_points
