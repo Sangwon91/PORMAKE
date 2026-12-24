@@ -326,21 +326,58 @@ def test_update_replaces_what_the_fallback_served(server):
     assert "forged" not in client.names(3)
 
 
-def test_etag_of_the_main_server_is_not_sent_to_the_fallback(server):
-    """It would let the mirror claim that nothing has changed."""
+@pytest.mark.parametrize("origin", ["main server", "by hand", "read-only"])
+def test_update_keeps_a_good_copy_while_the_main_server_is_down(
+    server, cache, origin
+):
+    """The mirror may lag behind; its file must not replace a newer one."""
+    server.files["primary"]["3dall.txt"] = data_file(
+        net_record, ["pcu", "new-net"], 1000
+    )
+    if origin == "read-only":
+        cache.write_text("a file where the directory should be")
     client = rcsr.RcsrClient()
-    client.get("pcu")
+    client.get("new-net")
+    if origin == "by hand":
+        (cache / "3dall.txt.etag").unlink()
+        client = rcsr.RcsrClient()
     server.status["primary"] = 503
     server.requests.clear()
 
+    with pytest.raises(
+        rcsr.RcsrDownloadError, match="older than the copy at hand"
+    ):
+        client.update()
+
+    assert client.get("new-net").name == "new-net"
+    assert server.requested() == [("primary", "3dall.txt")]
+    if origin != "read-only":
+        assert rcsr.RcsrClient().get("new-net").name == "new-net"
+
+
+def test_update_from_the_fallback_repairs_a_damaged_copy(server, cache):
+    rcsr.RcsrClient().get("pcu")
+    (cache / "3dall.txt").write_bytes(b"cut off")
+    server.status["primary"] = 503
+
+    client = rcsr.RcsrClient()
     client.update()
 
-    sent = {
-        (mirror, name): headers.get("If-None-Match")
-        for mirror, name, headers in server.requests
-    }
-    assert sent["primary", "3dall.txt"] == '"v1-3dall.txt"'
-    assert sent["fallback", "3dall.txt"] is None
+    assert client.get("pcu").name == "pcu"
+
+
+def test_update_from_the_fallback_replaces_its_own_older_copy(server):
+    server.status["primary"] = 503
+    client = rcsr.RcsrClient()
+    client.get("pcu")
+    server.files["fallback"]["3dall.txt"] = data_file(
+        net_record, ["pcu", "new-net"], 1000
+    )
+    server.versions["fallback"] = "v2"
+
+    client.update()
+
+    assert client.get("new-net").name == "new-net"
 
 
 @pytest.mark.parametrize(

@@ -188,6 +188,9 @@ class RcsrClient:
     def update(self) -> None:
         """Download every data file that changed or is not cached yet.
 
+        Only the main server is sure to have the latest files. The other one
+        is asked for files that are missing or damaged, or that came from it.
+
         Raises
         ------
         RcsrOfflineError
@@ -248,6 +251,16 @@ class RcsrClient:
         failures = []
         for base_url in BASE_URLS:
             url = base_url + data_file.name
+            if (
+                base_url != BASE_URLS[0]
+                and url != source
+                and self._has_good_copy(data_file)
+            ):
+                failures.append(
+                    f"  {url}: not used, as it may be older than the copy at "
+                    "hand, which is kept"
+                )
+                continue
             try:
                 # An ETag says nothing about the file of another server.
                 response = _fetch(url, etag if url == source else None)
@@ -287,6 +300,18 @@ class RcsrClient:
         )
         self._failed[data_file.name] = time.monotonic(), message
         raise RcsrDownloadError(message)
+
+    def _has_good_copy(self, data_file: _DataFile) -> bool:
+        """Tell whether the file can be read without a download."""
+        if data_file.name in self._loaded:
+            return True
+        try:
+            _read_nets(
+                (self.cache_dir / data_file.name).read_bytes(), data_file
+            )
+        except (OSError, ValueError):
+            return False
+        return True
 
     def _store(self, path: Path, body: bytes, origin: str) -> None:
         """Cache a checked download together with its URL and ETag.
