@@ -1,0 +1,396 @@
+"""Rotation of linkers and nodes in real frameworks.
+
+The angles are measured on the finished atoms and bonds, not with the
+functions that choose the orientations.
+"""
+
+import logging
+from collections import Counter
+
+import numpy as np
+import pytest
+from ase.data import vdw_radii
+from ase.neighborlist import neighbor_list
+from scipy.spatial.transform import Rotation
+
+import pormake
+
+
+def joint_dihedrals(framework):
+    """Return the angle between the planes at both ends of every joint.
+
+    A joint is the bond between two blocks. The plane at each end is spanned
+    by the joint and one more bond of the atom there. Joints to an atom
+    without a planar environment are left out.
+
+    Returns
+    -------
+    numpy.ndarray
+        Angles between 0 and 90 degrees, one per joint.
+    """
+    atoms, bonds = framework.atoms, framework.bonds
+    cell = atoms.cell[:]
+
+    def bond_vector(i, j):
+        span = (atoms.positions[j] - atoms.positions[i]) @ np.linalg.inv(cell)
+        return (span - np.rint(span)) @ cell
+
+    bonded = {i: [] for i in range(len(atoms))}
+    for i, j in bonds.tolist():
+        bonded[i].append(j)
+        bonded[j].append(i)
+
+    # The builder lists the joints after all bonds within the blocks.
+    located = [bb for bb in framework.info["located_bbs"] if bb is not None]
+    n_within = sum(
+        not {i, j} & {*bb.connection_point_indices.tolist()}
+        for bb in located
+        for i, j in bb.bonds.tolist()
+    )
+
+    angles = []
+    for i, j in bonds[n_within:].tolist():
+        axis = bond_vector(i, j)
+        sides = [
+            [bond_vector(end, k) for k in bonded[end] if k != other]
+            for end, other in ((i, j), (j, i))
+        ]
+        if any(len(side) != 2 for side in sides):
+            continue
+        normals = [np.cross(axis, side[0] - side[1]) for side in sides]
+        cosine = abs(normals[0] @ normals[1]) / np.prod(
+            np.linalg.norm(normals, axis=1)
+        )
+        angles.append(np.degrees(np.arccos(min(cosine, 1))))
+    return np.array(angles)
+
+
+def closest_contact(framework):
+    """Return the smallest distance between atoms over three bonds apart.
+
+    It is given relative to the sum of the van der Waals radii.
+    """
+    atoms = framework.atoms
+    n = len(atoms)
+    linked = np.eye(n, dtype=bool)
+    linked[tuple(framework.bonds.T)] = True
+    linked |= linked.T
+    near = linked
+    for _ in range(2):
+        near = (near.astype(np.float32) @ linked.astype(np.float32)) > 0
+    radii = np.nan_to_num(vdw_radii[atoms.numbers], nan=2.0)
+    i, j, distances = neighbor_list("ijd", atoms, 4.0)
+    apart = ~near[i, j]
+    return (distances / (radii[i] + radii[j]))[apart].min()
+
+
+def build(builder, database, net, nodes, linker, repeats=1, **kwargs):
+    topology = database.get_topo(net)
+    if repeats != 1:
+        topology = topology * repeats
+    node_bbs = {t: database.get_bb(name) for t, name in enumerate(nodes)}
+    edge_bbs = None
+    if linker is not None:
+        edge_bbs = {
+            tuple(t): database.get_bb(linker)
+            for t in topology.unique_edge_types
+        }
+    return builder.build_by_type(topology, node_bbs, edge_bbs, **kwargs)
+
+
+HKUST1 = ("tbo", ("N10", "N409"))
+
+
+@pytest.fixture(scope="module")
+def stretched_hkust1(builder, database):
+    """HKUST-1 with a phenylene ring in every edge."""
+    return build(builder, database, *HKUST1, "E14")
+
+
+class TestLinkerRotation:
+    def test_rings_are_coplanar_with_both_neighbors(self, stretched_hkust1):
+        angles = joint_dihedrals(stretched_hkust1)
+        assert len(angles) == 2 * 96
+        # The rest is the paddlewheel, whose carboxylates are not quite flat.
+        assert angles.max() < 6
+
+    def test_before_they_were_not(self, builder, database):
+        old = build(
+            builder, database, *HKUST1, "E14", optimize_orientation=False
+        )
+        assert joint_dihedrals(old).max() > 60
+
+    def test_info_reports_the_angles(self, stretched_hkust1):
+        info = stretched_hkust1.info
+        topology = info["topology"]
+        residuals = info["twist_residuals"]
+        assert residuals.shape == (topology.n_slots, 2)
+        assert np.isnan(residuals[topology.node_indices]).all()
+        edges = residuals[topology.edge_indices]
+        assert (edges >= 0).all() and (edges <= 90).all()
+        assert info["max_twist"] == edges.max() < 2.5
+        assert info["mean_twist"] == pytest.approx(edges.mean())
+        assert set(info) >= {
+            "topology",
+            "located_bbs",
+            "permutations",
+            "relax_obj",
+            "max_rmsd",
+            "mean_rmsd",
+        }
+
+    def test_nodes_across_a_straight_linker_are_coplanar(
+        self, builder, database
+    ):
+        """E41 is a chain of carbons without any atom beside its axis."""
+        framework = build(builder, database, *HKUST1, "E41")
+        assert framework.info["max_twist"] < 4
+        assert not np.isnan(framework.info["mean_twist"])
+
+    def test_asymmetric_linker(self, builder, database):
+        """E220 is a ring with one nitro group."""
+        framework = build(builder, database, "pcu", ["N16"], "E220", 2)
+        assert Counter(framework.atoms.symbols)["N"] == 24
+        assert joint_dihedrals(framework).max() < 3
+
+    def test_linker_with_different_ends_settles_in_between(
+        self, builder, database
+    ):
+        """The rings of E121 are 56 degrees apart, the nodes 90 or 0."""
+        framework = build(builder, database, "pcu", ["N16"], "E121", 2)
+        edges = framework.info["topology"].edge_indices
+        first, second = framework.info["twist_residuals"][edges].T
+        np.testing.assert_allclose(first, second, atol=0.5)
+        np.testing.assert_allclose(first, (90 - 56) / 2, atol=0.5)
+
+    def test_saturated_end_has_no_say(self, builder, database):
+        """One end of E142 is a ring, the other a CH2 group."""
+        framework = build(builder, database, "pcu", ["N16"], "E142", 2)
+        edges = framework.info["topology"].edge_indices
+        residuals = framework.info["twist_residuals"][edges]
+        np.testing.assert_array_equal(
+            np.isnan(residuals), [[False, True]] * len(edges)
+        )
+
+    def test_linker_without_any_plane(self, builder, database):
+        framework = build(builder, database, "pcu", ["N16"], "E50", 2)
+        assert np.isnan(framework.info["twist_residuals"]).all()
+        assert np.isnan(framework.info["max_twist"])
+        # 8 Zn4O(CO2)6 clusters and 24 C2H4 linkers.
+        assert len(framework.atoms) == 8 * 23 + 24 * 6
+
+
+class TestClashes:
+    def test_bulky_linker_turns_away_from_the_nodes(self, builder, database):
+        """Tetrabromoterephthalate is twisted because coplanar is too tight."""
+        framework = build(builder, database, "pcu", ["N16"], "E185", 2)
+        old = build(
+            builder,
+            database,
+            "pcu",
+            ["N16"],
+            "E185",
+            2,
+            optimize_orientation=False,
+        )
+        assert joint_dihedrals(framework).min() > 30
+        assert closest_contact(framework) > 0.70 > closest_contact(old)
+
+    def test_linkers_take_each_other_into_account(self, builder, database):
+        """Around the 8-connected N362 the chlorine atoms are close."""
+        framework = build(builder, database, "bcu", ["N362"], "E206")
+        assert closest_contact(framework) > 0.74
+
+    def test_no_new_clash_where_there_was_none(self, builder, database):
+        """Coplanar linkers alone would bring atoms to within 0.9 angstrom."""
+        framework = build(builder, database, "pcu", ["N694"], "E26")
+        assert closest_contact(framework) > 0.70
+
+
+# (net, node blocks, linker) with regular, irregular and chiral blocks.
+VARIED = [
+    ("tbo", ("N10", "N409"), None),
+    ("pcu", ("N577",), "E14"),
+    ("dia", ("N156",), "E220"),
+    ("ith", ("N3", "N114"), "E41"),
+    ("ith", ("N601", "N452"), "E1"),
+    ("hxg", ("N506",), "E23"),
+    ("srs", ("N117",), "E14"),
+    ("lvt", ("N330",), "E206"),
+    ("she", ("N424", "N269"), "E41"),
+]
+
+
+@pytest.mark.parametrize(("net", "nodes", "linker"), VARIED)
+def test_everything_but_the_twist_stays_as_good(
+    builder, database, net, nodes, linker
+):
+    new = build(builder, database, net, nodes, linker)
+    old = build(
+        builder, database, net, nodes, linker, optimize_orientation=False
+    )
+
+    assert Counter(new.atoms.symbols) == Counter(old.atoms.symbols)
+    assert len(new.bonds) == len(old.bonds)
+    np.testing.assert_array_equal(
+        np.bincount(new.bonds.ravel()), np.bincount(old.bonds.ravel())
+    )
+    assert new.info["max_rmsd"] <= old.info["max_rmsd"] + 1e-3
+    assert new.info["mean_rmsd"] <= old.info["mean_rmsd"] + 1e-3
+    assert new.info["relax_obj"] <= old.info["relax_obj"] + 5e-3
+    volumes = new.atoms.get_volume(), old.atoms.get_volume()
+    assert volumes[0] == pytest.approx(volumes[1], rel=0.03)
+
+
+def test_nodes_are_chosen_for_their_fit_as_well(builder, database):
+    """Twists alone would leave the skewed N93 at an RMSD of 0.095."""
+    framework = build(builder, database, "dia", ("N93",), "E9")
+    assert framework.info["max_rmsd"] < 0.08
+
+
+def test_mirror_images_of_an_achiral_block_are_used(builder, database):
+    """N577 is a Zn4O cluster whose symmetry is not quite exact.
+
+    Its rotations alone leave twists of 7 degrees on average.
+    """
+    framework = build(builder, database, "pcu", ["N577"], "E14", 2)
+    assert joint_dihedrals(framework).max() < 3
+
+
+def test_chiral_blocks_keep_their_hand(builder, database):
+    """The enantiomer of N93 would fit better, but it is another molecule."""
+    framework = build(builder, database, "dia", ("N93",), "E9")
+    block = database.get_bb("N93")
+    shape = block.atoms.positions - block.centroid
+    for i in framework.info["topology"].node_indices:
+        located = framework.info["located_bbs"][i]
+        found = located.atoms.positions - located.centroid
+        _, rssd = Rotation.align_vectors(shape, found)
+        assert rssd == pytest.approx(0, abs=1e-3)
+
+
+def test_first_end_of_a_linker_goes_to_the_node_of_lower_type(
+    builder, database
+):
+    framework = build(builder, database, *HKUST1, "E142")
+    info = framework.info
+    first_atom, second_atom = database.get_bb("E142").connection_point_indices
+    for edge in info["topology"].edge_indices:
+        ends = info["topology"].neighbor_list[edge]
+        types = [info["topology"].node_types[end.index] for end in ends]
+        atoms = info["located_bbs"][edge].atoms
+        axis = atoms.positions[second_atom] - atoms.positions[first_atom]
+        towards_higher = ends[int(np.argmax(types))].distance_vector
+        assert axis @ towards_higher > 0
+
+
+class TestInterface:
+    def test_unknown_option_is_rejected(self, builder, database):
+        with pytest.raises(TypeError):
+            build(builder, database, "pcu", ["N16"], None, optimise=True)
+
+    def test_optimization_can_be_switched_off(self, builder, database):
+        """Nodes then keep the first fit that the locator finds."""
+        framework = build(
+            builder,
+            database,
+            "pcu",
+            ["N16"],
+            "E14",
+            2,
+            optimize_orientation=False,
+        )
+        topology = database.get_topo("pcu") * 2
+        for i in topology.node_indices:
+            _, expected, _ = builder.locator.locate(
+                topology.local_structure(i), database.get_bb("N16")
+            )
+            np.testing.assert_array_equal(
+                framework.info["permutations"][i], expected
+            )
+
+    def test_given_permutations_are_respected(self, builder, database):
+        """Even if they force neighboring clusters to be perpendicular."""
+        old = build(
+            builder,
+            database,
+            "pcu",
+            ["N16"],
+            "E14",
+            2,
+            optimize_orientation=False,
+        )
+        given = {
+            i: permutation
+            for i, permutation in enumerate(old.info["permutations"])
+            if i % 2 == 0
+        }
+        for slot, permutation in given.items():
+            if slot in old.info["topology"].edge_indices:
+                given[slot] = permutation[::-1]
+
+        new = build(
+            builder,
+            database,
+            "pcu",
+            ["N16"],
+            "E14",
+            2,
+            permutations=given,
+        )
+        for slot, permutation in given.items():
+            np.testing.assert_array_equal(
+                new.info["permutations"][slot], permutation
+            )
+        nodes = set(old.info["topology"].node_indices.tolist())
+        assert nodes & set(given)
+
+    def test_builds_are_reproducible(self, builder, database):
+        first, second = (
+            build(builder, database, "she", ("N424", "N269"), "E220")
+            for _ in range(2)
+        )
+        np.testing.assert_array_equal(
+            first.atoms.positions, second.atoms.positions
+        )
+        np.testing.assert_array_equal(first.bonds, second.bonds)
+
+    def test_inconsistent_search_raises_a_specific_error(self, database):
+        class Careless(pormake.Locator):
+            def calculate_rmsd(self, *args, **kwargs):
+                return 1.0
+
+        with pytest.raises(
+            pormake.builder.PlacementError, match="MIN_RMSD is not correct"
+        ):
+            build(pormake.Builder(Careless()), database, "pcu", ["N16"], None)
+
+
+class TestSupercellHint:
+    def hints(self, caplog):
+        return [r.getMessage() for r in caplog.records if r.levelno >= 30]
+
+    def test_single_cell_that_is_too_small(self, builder, database, caplog):
+        with caplog.at_level(logging.WARNING):
+            build(builder, database, "pcu", ["N16"], "E14")
+        (hint,) = self.hints(caplog)
+        assert "pcu" in hint
+        assert "`topology * 2`" in hint
+
+    @pytest.mark.parametrize(
+        ("net", "nodes", "repeats"), [("pcu", ["N16"], 2), (*HKUST1, 1)]
+    )
+    def test_no_hint_without_need(
+        self, builder, database, caplog, net, nodes, repeats
+    ):
+        with caplog.at_level(logging.WARNING):
+            build(builder, database, net, nodes, "E14", repeats)
+        assert self.hints(caplog) == []
+
+    def test_no_hint_for_blocks_that_do_not_fit(
+        self, builder, database, caplog
+    ):
+        """N197 is a prism and does not belong on an octahedral slot."""
+        with caplog.at_level(logging.WARNING):
+            build(builder, database, "pcu", ["N197"], "E14")
+        assert self.hints(caplog) == []
