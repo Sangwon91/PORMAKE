@@ -560,7 +560,6 @@ function drawPicker() {
   const { place } = state;
   const isNode = place.kind === "node";
   $("picker-body").hidden = false;
-  $("filter").placeholder = isNode ? "Name or element, such as Zn" : "Name, element or hydrogen bond";
   $("tick").hidden = !takesSeveral(place);
   $("tick-good").hidden = !isNode;
   const type = place.index === undefined ? "" : ` (${placeName({ ...place, index: undefined })})`;
@@ -570,6 +569,9 @@ function drawPicker() {
   for (const [name, facts] of [...state.uploads, ...state.blocks]) {
     if (isOffered(place, name)) rowOf.set(name, makeRow(name, facts, place));
   }
+  const hasNotes = [...rowOf.keys()].some((name) => factsOf(name).note);
+  $("filter").placeholder = !hasNotes ? "Name or element, such as Zn"
+    : isNode ? "Such as Zn, ZIF or silica" : "Such as ZIF, hydrogen bond";
   const measure = isNode ? "RMSD of fit" : "Length (Å)";
   const special = [...rowOf.keys()].map(kindOf).find(Boolean);
   headings = special ? [
@@ -677,7 +679,7 @@ function makeRow(name, facts, place) {
   }
   return make(
     "label",
-    {},
+    { className: isLong(name) ? "long" : "" },
     makeRadio(name, place),
     make("span", { className: "name", textContent: name }),
     make("span", { className: "formula" }, ...breakable(facts.formula || "no atoms"),
@@ -685,6 +687,9 @@ function makeRow(name, facts, place) {
     measure,
   );
 }
+
+// Such a name does not fit into its column; the formula then goes below it.
+const isLong = (name) => name.length > 10;
 
 // What the formula does not tell.
 const noteOf = ({ note, open_ends: open }) => [note, open && plural(open, "open end")].filter(Boolean).join(", ");

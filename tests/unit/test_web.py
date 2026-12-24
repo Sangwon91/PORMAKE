@@ -917,17 +917,38 @@ def test_upload_may_have_open_ends(client, text, facts):
 def test_hydrogen_bonded_linkers_can_be_told(client):
     """Their formulas do not show that they are pairs of molecules."""
     blocks = client.get("/api/building-blocks").json["blocks"]
-    noted = {
-        block["name"]: block["note"] for block in blocks if "note" in block
+    pairs = {b["name"] for b in blocks if "hydrogen" in b.get("note", "")}
+    assert pairs == {
+        "E_carboxylic_acid_pair",
+        "E_diaminotriazine_pair",
+        "E_primary_amide_pair",
     }
-    assert noted == dict.fromkeys(
-        (
-            "E_carboxylic_acid_pair",
-            "E_diaminotriazine_pair",
-            "E_primary_amide_pair",
-        ),
-        "hydrogen-bonded pair",
-    )
+
+
+@pytest.mark.parametrize(
+    ("words", "nodes", "n_linkers"),
+    [
+        ("ZIF", {"Zn", "Co", "Cd"}, 4),
+        ("imidazole", set(), 4),
+        ("zeolite", {"Si", "Al", "P", "Ge", "B"}, 1),
+        ("silica", {"Si"}, 1),
+        ("SiO2", {"Si"}, 1),
+    ],
+)
+def test_blocks_are_found_by_what_they_are_for(client, words, nodes, n_linkers):
+    """People look for a material, and not for one tetrahedral atom."""
+    blocks = client.get("/api/building-blocks").json["blocks"]
+    found = {b["name"] for b in blocks if words in b.get("note", "")}
+    atoms = {f"N_tetrahedral_{symbol}" for symbol in nodes}
+    assert atoms <= found
+    linkers = found - atoms
+    assert len(linkers) == n_linkers
+    assert all(name.startswith("E_") for name in linkers)
+
+
+def test_all_blocks_with_a_use_are_there(database):
+    """A block that gets another name keeps its label only if it moves, too."""
+    assert set(catalog.USES) <= set(database.building_block_list)
 
 
 def test_upload_leaves_nothing_behind(client, tmp_path, monkeypatch):
