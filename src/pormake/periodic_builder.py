@@ -43,7 +43,7 @@ from ase.geometry import minkowski_reduce
 from scipy.spatial import cKDTree
 
 from .builder import Builder
-from .contacts import CLASH_FRACTION, clash_radii, total_overlap
+from .contacts import CLASH_FRACTION, clash_radii, has_room
 from .framework import Framework
 from .log import logger
 from .net import NetDescription, NetEdge, NetNode
@@ -248,12 +248,14 @@ class PeriodicBuilder:
             ``min_contact``
                 Shortest distance between atoms more than two bonds apart, as
                 a fraction of the sum of their van der Waals radii. Values
-                below about 0.75 mean that atoms overlap. Straight linkers
-                are turned about their axes, away from the coplanar
-                arrangement, where that prevents it. Bent linkers with two
-                connection points are turned about the line between them,
-                but only if all arrangements overlap otherwise, because it
-                bends their bonds to the blocks.
+                below about 0.75 mean that atoms overlap. Atoms of the same
+                rod, sheet or linker do not count, as blocks are rigid, but
+                those of its periodic images do. Straight linkers are turned
+                about their axes, away from the coplanar arrangement, where
+                that prevents overlap. Bent linkers with two connection points
+                are turned about the line between them, but only if all
+                arrangements overlap otherwise, because it bends their bonds
+                to the blocks.
             ``mirrored``
                 The node slots with the mirror image of a chiral block.
             ``strains``
@@ -424,6 +426,47 @@ class _Solution(_Layout):
     """A refined arrangement with its misfit without the twists."""
 
     misfit: float
+
+
+@dataclass(frozen=True)
+class _Merged:
+    """The atoms of all placed blocks, joined by bonds.
+
+    ``vectors`` point from the first to the second atom of every bond, which
+    tells which of its periodic images an atom is bonded to. ``owners`` numbers
+    the block of every atom, those on the nodes first.
+    """
+
+    atoms: ase.Atoms
+    bonds: np.ndarray
+    vectors: np.ndarray
+    bond_types: list[str]
+    owners: np.ndarray
+
+    @cached_property
+    def near(self):
+        """set of tuple: Pairs of atoms at most two bonds apart.
+
+        Two atoms may be joined through several images, so the three numbers
+        of the cell of the second atom follow the two indices.
+        """
+        first, second = self.atoms.positions[self.bonds.T]
+        inverse = np.linalg.inv(self.atoms.cell.array)
+        cells = np.rint((self.vectors - second + first) @ inverse).astype(int)
+        bonded = defaultdict(list)
+        for (i, j), cell in zip(
+            self.bonds.tolist(), cells.tolist(), strict=True
+        ):
+            bonded[i].append((j, *cell))
+            bonded[j].append((i, *(-n for n in cell)))
+        pairs = {
+            (i, *other) for i, others in bonded.items() for other in others
+        }
+        for others in bonded.values():
+            for (i, *from_i), (j, *from_j) in itertools.permutations(others, 2):
+                cell = (n - m for m, n in zip(from_i, from_j, strict=True))
+                pairs.add((i, j, *cell))
+        return pairs
 
 
 @dataclass(frozen=True)
@@ -1143,7 +1186,7 @@ class _Assembly:
         junctions = self._measure(solution)
 
         located = self._locate(solution)
-        atoms, bonds, vectors, bond_types = self._fuse(solution, located)
+        merged = self._fuse(solution, located)
         twists = [j.twist for j in junctions if not np.isnan(j.twist)]
         gaps = defaultdict(list)
         for junction in junctions:
@@ -1156,14 +1199,16 @@ class _Assembly:
             "max_gap": max(j.gap for j in junctions),
             "max_bend": max(j.bend for j in junctions),
             "max_twist": max(twists) if twists else np.nan,
-            "min_contact": _min_contact(atoms, bonds, vectors),
+            "min_contact": self._closest(merged),
             "mirrored": self._mirrored(solution),
             "strains": self.strains,
             "relax_obj": solution.misfit,
             "max_rmsd": max(rmsds),
             "mean_rmsd": float(np.mean(rmsds)),
         }
-        return Framework(atoms, bonds, bond_types, info, wrap=wrap)
+        return Framework(
+            merged.atoms, merged.bonds, merged.bond_types, info, wrap=wrap
+        )
 
     def _mirrored(self, solution):
         """Return the nodes with a block that differs from the original."""
@@ -1245,13 +1290,58 @@ class _Assembly:
 
     def _overlap(self, solution):
         """Return how much atoms overlap, 0 if the closest have room."""
-        atoms, bonds, vectors, _ = self._fuse(solution, self._locate(solution))
-        return total_overlap(atoms, bonds, _bond_images(atoms, bonds, vectors))
+        merged = self._fuse(solution, self._locate(solution))
+        if not has_room(len(merged.atoms), merged.atoms.cell.array):
+            return np.inf
+        depths = 1.0 - self._contacts(merged, CLASH_FRACTION) / CLASH_FRACTION
+        # Every pair is listed in both directions.
+        return 0.5 * float(np.sum(depths**2))
 
     def _contact(self, solution):
-        """Return the closest contact between atoms that are not bonded."""
-        atoms, *fused, _ = self._fuse(solution, self._locate(solution))
-        return _min_contact(atoms, *fused)
+        """Return the closest contact, see :meth:`_closest`."""
+        return self._closest(self._fuse(solution, self._locate(solution)))
+
+    def _closest(self, merged):
+        """Return the closest contact between blocks, 1 at most.
+
+        It is 0 if the cell is far too small for the atoms.
+        """
+        if not has_room(len(merged.atoms), merged.atoms.cell.array):
+            return 0.0
+        return float(np.min(self._contacts(merged, 1.0), initial=1.0))
+
+    def _contacts(self, merged, limit):
+        """Return how close the atoms of different blocks come.
+
+        Blocks are rigid, so what is close inside one of them says nothing
+        about the arrangement: it may be a pair of acids with hydrogen bonds.
+        A rod or sheet is one block however far it goes on, but not the same
+        as its images next to it. Atoms at most two bonds apart are left out,
+        too.
+
+        Returns
+        -------
+        numpy.ndarray
+            The distance of every pair relative to the sum of the van der
+            Waals radii if it is below ``limit``, in both directions.
+        """
+        radii = clash_radii(merged.atoms.numbers) / CLASH_FRACTION
+        first, second, distances, cells = ase.neighborlist.neighbor_list(
+            "ijdS", merged.atoms, limit * radii
+        )
+        owners = merged.owners
+        beyond = cells != 0
+        beyond[np.ix_(owners[first] < len(self.nodes), self.block_axes)] = False
+        near = merged.near
+        chosen = [
+            k
+            for k in np.flatnonzero(
+                (owners[first] != owners[second]) | beyond.any(axis=1)
+            )
+            if (first[k], second[k], *cells[k]) not in near
+        ]
+        sums = radii[first[chosen]] + radii[second[chosen]]
+        return distances[chosen] / sums
 
     @cached_property
     def _turnable(self):
@@ -1380,17 +1470,7 @@ class _Assembly:
         )
 
     def _fuse(self, solution, located):
-        """Merge all blocks, replacing connection points by bonds.
-
-        Returns
-        -------
-        atoms : ase.Atoms
-        bonds : numpy.ndarray of int, shape (n_bonds, 2)
-        vectors : numpy.ndarray of shape (n_bonds, 3)
-            From the first to the second atom of every bond. They tell which
-            of its periodic images an atom is bonded to.
-        bond_types : list of str
-        """
+        """Merge all blocks, replacing connection points by bonds."""
         pieces = [located[i] for i in self.nodes]
         offsets, total = {}, 0
         for i, piece in zip(self.nodes, pieces, strict=True):
@@ -1445,8 +1525,14 @@ class _Assembly:
         renumbered[real] = np.arange(len(real))
         bonds = renumbered[bonds]
         kept = (bonds >= 0).all(axis=1)
-        bond_types = [t for t, k in zip(bond_types, kept, strict=True) if k]
-        return atoms[real], bonds[kept], vectors[kept], bond_types
+        owners = np.repeat(np.arange(len(pieces)), [p.n_atoms for p in pieces])
+        return _Merged(
+            atoms=atoms[real],
+            bonds=bonds[kept],
+            vectors=vectors[kept],
+            bond_types=[t for t, k in zip(bond_types, kept, strict=True) if k],
+            owners=owners[real],
+        )
 
     def _final_net(self, solution):
         """Return a copy of the net with its nodes on the blocks."""
@@ -1495,47 +1581,6 @@ def _volume(vectors):
 def _is_joined(junctions):
     """Return whether all joints fit well enough to be bonds."""
     return all(j.gap <= MAX_GAP and j.bend <= MAX_BEND for j in junctions)
-
-
-def _bond_images(atoms, bonds, vectors):
-    """Return the cell in which the second atom of every bond lies.
-
-    ``vectors`` point from the first to the second atom.
-    """
-    spans = atoms.positions[bonds[:, 1]] - atoms.positions[bonds[:, 0]]
-    inverse = np.linalg.inv(atoms.cell.array)
-    return np.rint((vectors - spans) @ inverse).astype(int)
-
-
-def _min_contact(atoms, bonds, vectors):
-    """Return the shortest contact between atoms that are not bonded.
-
-    Atoms at most two bonds apart are left out, as they are close anyway, but
-    not the other periodic images of such atoms. The result is relative to
-    the van der Waals radii and 1 at most.
-    """
-    # Two atoms of a framework may be joined through several images, so an
-    # atom is its index and its cell.
-    cells = _bond_images(atoms, bonds, vectors).tolist()
-    bonded = defaultdict(list)
-    for (i, j), cell in zip(bonds.tolist(), cells, strict=True):
-        bonded[i].append((j, cell))
-        bonded[j].append((i, [-n for n in cell]))
-
-    radii = clash_radii(atoms.numbers)
-    first, second, distances, cells = ase.neighborlist.neighbor_list(
-        "ijdS", atoms, radii / CLASH_FRACTION
-    )
-    ratios = CLASH_FRACTION * distances / (radii[first] + radii[second])
-    for k in np.argsort(ratios):
-        target = (int(second[k]), cells[k].tolist())
-        near = bonded[int(first[k])]
-        if target not in near and not any(
-            (target[0], np.subtract(target[1], cell).tolist()) in bonded[j]
-            for j, cell in near
-        ):
-            return float(ratios[k])
-    return 1.0
 
 
 def _twist_angles(linker, own, targets):

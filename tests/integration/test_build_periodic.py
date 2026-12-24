@@ -424,6 +424,44 @@ def test_joints_are_not_bent_in_vain(hcb, database, caplog, name, contact):
     assert "Atoms overlap" in caplog.text
 
 
+def test_a_hydrogen_bond_inside_a_linker_is_no_overlap(sql, caplog, tmp_path):
+    """Blocks are rigid, so it says nothing about how they are arranged."""
+    # Two acid groups, X-C(=O)-O-H and its image, as in the dimer of an acid.
+    half = [
+        ("X", 2.70, 0.00),
+        ("C", 1.95, 0.00),
+        ("O", 1.35, 1.10),
+        ("O", 1.35, -1.12),
+        ("H", 0.35, -1.10),
+    ]
+    rows = [(e, x, y, 0.0) for e, x, y in half]
+    rows += [(e, -x, -y, 0.0) for e, x, y in half]
+    bonds = [(0, 1), (1, 2), (1, 3), (3, 4)]
+    bonds += [(i + 5, j + 5) for i, j in bonds]
+    linker = write_linker(tmp_path / "acid-dimer.xyz", rows, bonds)
+    inside = linker.atoms.get_distance(4, 7)
+    assert inside < 0.65 * (1.20 + 1.52)
+
+    framework = build(sql, load("Al-MIL-53"), linker)
+    assert framework.info["min_contact"] >= 0.75
+    # Nor is the linker turned out of the plane of the carboxylates.
+    assert framework.info["max_twist"] < 1.0
+    assert "overlap" not in caplog.text
+
+
+def test_images_of_one_linker_can_overlap(sql, tmp_path):
+    """Only what is inside a block is left out, not its periodic images."""
+    # The period of the rod is 6.6 angstrom, and this is 8 angstrom wide.
+    rows = [("X", 1.40, 0.0, 0.0), ("C", 0.65, 0.0, 0.0)]
+    rows += [("C", -0.65, 0.0, 0.0), ("X", -1.40, 0.0, 0.0)]
+    rows += [("Br", 0.65, 0.0, 4.0), ("Br", 0.65, 0.0, -4.0)]
+    rows += [("Br", 0.65, 4.0, 0.0), ("Br", 0.65, -4.0, 0.0)]
+    bonds = [(0, 1), (1, 2), (2, 3), (1, 4), (1, 5), (1, 6), (1, 7)]
+    linker = write_linker(tmp_path / "wide.xyz", rows, bonds)
+    framework = build(sql, load("Al-MIL-53"), linker)
+    assert framework.info["min_contact"] < 0.75
+
+
 def test_linkers_with_parallel_but_offset_ends_keep_their_fit(sql, database):
     """They cannot turn about the line between their ends without bending."""
     # HC=CH, which gives aluminum fumarate.
