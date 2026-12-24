@@ -30,8 +30,16 @@ Starts
 Choice
     The least strain wins. Differences below ``SAME_STRAIN`` say nothing,
     because blocks are not known better than that, and then the more
-    symmetric arrangement is taken. If the gain over the given arrangement is
-    that small, nothing is changed at all.
+    symmetric arrangement is taken. The given arrangement is kept if the
+    gain over it is that small, unless its cell is not as symmetric. A block
+    that is not quite symmetric itself, like a paddle wheel from a crystal,
+    strains a lopsided cell a little less than the symmetric one, which says
+    something about the block and not about the framework.
+
+Atoms that are pushed against each other end a little closer than what counts
+as overlap, where the forces are in balance. So they are moved apart in the
+end, as far as that costs no noticeable strain. An arrangement whose atoms
+overlap more than in the given one is never taken.
 
 Some nets fold up like a scissor lift when their linkers are bent, and lose
 their pores without any strain. The positions at the mean of the neighbors
@@ -52,6 +60,7 @@ from .joint_symmetry import (
     kept_directions,
     kept_strains,
     put_in_order,
+    skew,
     symmetric_motions,
     symmetrized,
 )
@@ -67,6 +76,14 @@ SAME_STRAIN = 0.01
 # of these limits (degrees). The first that gives a group is used, and the
 # next ones as alternatives.
 TURN_LIMITS = (20.0, 5.0, 1.0)
+
+# A cell is symmetric if its lattice vectors deviate from it by less than this
+# fraction, which corresponds to 0.06 degrees.
+SAME_CELL = 1e-3
+
+# Atoms that overlap are kept apart by these factors more than necessary, one
+# after the other, until the balance of forces leaves them clear.
+CLEARANCES = (1.01, 1.02, 1.04, 1.08)
 
 # Bounds of the search over groups: groups looked at, steps down from the
 # full group, and blocks relaxed, counted once for each start.
@@ -98,7 +115,9 @@ class Settled:
     changed : bool
         False if the given arrangement was kept.
     strain_before, strain : float
-        Strain of all joints and contacts, before and after.
+        Strain of all joints and contacts, before and after. It may rise by
+        what the shapes of blocks are not known better, if the cell becomes
+        symmetric thereby.
     space_group : str
         Symbol of the symmetry that was kept while the blocks moved.
     folded : bool
@@ -127,6 +146,8 @@ class _Candidate(NamedTuple):
         What the cell may do without losing the symmetry.
     order : int
         Number of operations.
+    skew : float
+        How far the given cell is from having the symmetry.
     space_group : str
     """
 
@@ -134,6 +155,7 @@ class _Candidate(NamedTuple):
     strain: float
     strains: np.ndarray
     order: int
+    skew: float
     space_group: str
 
 
@@ -171,10 +193,10 @@ def settle(blocks, joints, cell):
     candidates = _settle_bends(given, same) if model.bent.any() else []
     if not any(c.strain <= same for c in candidates):
         candidates += _settle_as_placed(given, freely=not candidates)
-    best = _choose(candidates, same)
-    arrangement, strain = _with_own_shapes(model, best, same)
-    if not strain < before - same:
+    chosen = _choose_improvement(model, candidates, before, same)
+    if chosen is None:
         return unchanged
+    best, arrangement, strain = chosen
     arrangement = model.lay_hinges(arrangement)
     placed = model.placed_blocks(arrangement)
     return Settled(
@@ -188,7 +210,106 @@ def settle(blocks, joints, cell):
     )
 
 
-def _with_own_shapes(model, candidate, same):
+def _choose_improvement(model, candidates, before, same):
+    """Return the best candidate that improves the given arrangement.
+
+    Candidates are compared with symmetric blocks, and the best one is judged
+    by what it is worth with the blocks at hand. If they are too irregular
+    for it, the next one is tried.
+
+    Parameters
+    ----------
+    model : RigidBlocks
+        The joined blocks.
+    candidates : list of _Candidate
+        What was found.
+    before : float
+        Strain of the given arrangement.
+    same : float
+        Strain that is not noticeable.
+
+    Returns
+    -------
+    tuple of (_Candidate, Arrangement, float) or None
+        The candidate, and arrangement and strain with the blocks at hand.
+    """
+    # A symmetric cell is worth a little strain if there would be none to pay
+    # with symmetric blocks. Strain is a sum of squares, so the unknown part of
+    # the shapes, which alone would strain the joints by ``same``, adds to the
+    # root.
+    limit = (before**0.5 + same**0.5) ** 2
+    closest = min(1.0, model.closest(model.placed))
+    while candidates:
+        best = _choose(candidates, same)
+        motions = scipy.sparse.block_diag(
+            [scipy.sparse.identity(6 * model.n), best.strains.T], "csr"
+        )
+        arrangement, strain = _with_own_shapes(model, best, motions, same)
+        accepted = before - same
+        if best.strain < before and best.skew > SAME_CELL:
+            accepted = limit
+        elif best.strain < before and accepted <= strain < limit:
+            # The given arrangement is as good and as symmetric.
+            return None
+        if strain < accepted:
+            arrangement, strain = _clear(
+                model, arrangement, strain, motions, (closest, accepted, same)
+            )
+            if not _is_worse(model, arrangement, closest):
+                return best, arrangement, strain
+        candidates = [
+            c for c in candidates if c is not best and c.strain < before - same
+        ]
+    return None
+
+
+def _is_worse(model, arrangement, closest):
+    """Return whether atoms overlap more than they did."""
+    return model.closest(arrangement) < closest
+
+
+def _clear(model, arrangement, strain, motions, limits):
+    """Move atoms apart that overlap a little.
+
+    Parameters
+    ----------
+    model : RigidBlocks
+        The joined blocks.
+    arrangement : Arrangement
+        Where they are.
+    strain : float
+        Their strain.
+    motions : scipy.sparse.csr_matrix
+        How they may move.
+    limits : tuple of float
+        How close atoms may be if they cannot be cleared, how much strain is
+        accepted then, and how much of it is not noticeable.
+
+    Returns
+    -------
+    arrangement : Arrangement
+        The given one if nothing better is found.
+    strain : float
+    """
+    closest, accepted, same = limits
+    found = model.closest(arrangement)
+    if found >= 1.0:
+        return arrangement, strain
+    best = arrangement, strain
+    for clearance in CLEARANCES:
+        model.clearance = clearance
+        moved, _ = model.relax(arrangement, motions, FIRST_STEPS)
+        model.clearance = 1.0
+        moved = moved, model.strain(moved)
+        apart = model.closest(moved[0])
+        if apart >= 1.0 and moved[1] < min(accepted, strain + same):
+            return moved
+        if found < closest <= apart and moved[1] < accepted:
+            best, found = moved, apart
+    return best
+
+
+def _with_own_shapes(model, candidate, motions, same):
     """Let the blocks find their own place in a cell that stays symmetric.
 
     Returns
@@ -199,9 +320,6 @@ def _with_own_shapes(model, candidate, same):
     strain = model.strain(candidate.arrangement)
     if strain <= candidate.strain + same:
         return candidate.arrangement, strain
-    motions = scipy.sparse.block_diag(
-        [scipy.sparse.identity(6 * model.n), candidate.strains.T], "csr"
-    )
     return model.relax(candidate.arrangement, motions, FIRST_STEPS)
 
 
@@ -253,6 +371,9 @@ class _Given:
 def _settle_as_placed(given, freely):
     """Relax the given arrangement with the symmetry that it nearly has.
 
+    The symmetry may only show once the worst strain is gone, so the best
+    result is examined once more.
+
     Parameters
     ----------
     given : _Given
@@ -264,34 +385,75 @@ def _settle_as_placed(given, freely):
     -------
     list of _Candidate
     """
-    model, symmetry, shapes = given.model, given.symmetry, given.shapes
-    turns = given.comparison.turns.max(axis=1)
+    done = set()
+    candidates = _settle_from(
+        given, given.model.placed, given.action, given.comparison, freely, done
+    )
+    if candidates:
+        best = min(candidates, key=lambda c: c.strain)
+        if best.order < len(given.action.bodies):
+            action = given.symmetry.action(
+                given.symmetry.full.members, best.arrangement.cell
+            )
+            comparison = given.shapes.compare(action, best.arrangement)
+            candidates += _settle_from(
+                given, best.arrangement, action, comparison, False, done
+            )
+    return candidates
+
+
+def _settle_from(given, arrangement, action, comparison, freely, done):
+    """Relax an arrangement with every symmetry that it nearly has.
+
+    Parameters
+    ----------
+    given : _Given
+        The blocks and their symmetry.
+    arrangement : Arrangement
+        Where to start.
+    action : Action
+        All operations of the joints.
+    comparison : Comparison
+        The arrangement compared with its images under them.
+    freely : bool
+        Whether to relax it without any symmetry, too.
+    done : set of bytes
+        Groups that are left out. Those used are added.
+
+    Returns
+    -------
+    list of _Candidate
+    """
+    symmetry = given.symmetry
+    turns = comparison.turns.max(axis=1)
     chosen = [np.flatnonzero(turns <= limit) for limit in TURN_LIMITS]
     if freely:
         chosen.append(np.array([0]))
 
-    candidates, done = [], set()
+    candidates = []
     for members in symmetry.closed_groups(chosen):
         if members.tobytes() in done:
             continue
         done.add(members.tobytes())
-        action, comparison = given.action, given.comparison
         if len(members) < len(turns):
-            action = symmetry.action(members, model.placed.cell)
-            comparison = shapes.compare(action, model.placed)
-        start = symmetrized(symmetry, action, comparison, model.placed)
-        relaxed = _relax(model, symmetry, shapes, action, start, MAX_STEPS)
-        candidates.append(_candidate(symmetry, members, action, relaxed))
+            action = symmetry.action(members, arrangement.cell)
+            comparison = given.shapes.compare(action, arrangement)
+        start = symmetrized(symmetry, action, comparison, arrangement)
+        relaxed = _relax(
+            given.model, symmetry, given.shapes, action, start, MAX_STEPS
+        )
+        candidates.append(_candidate(given, members, action, relaxed))
     return candidates
 
 
-def _candidate(symmetry, members, action, relaxed):
+def _candidate(given, members, action, relaxed):
     """Describe a relaxed arrangement and the group it was relaxed with."""
     return _Candidate(
         *relaxed,
-        kept_strains(action, symmetry.layers),
+        kept_strains(action, given.symmetry.layers),
         len(members),
-        symmetry.symbol(members),
+        skew(given.model.placed.cell, action.rotations),
+        given.symmetry.symbol(members),
     )
 
 
@@ -510,7 +672,7 @@ class _Bends:
         if best is None:
             return _Attempt(least, None, n_relaxed)
         relaxed = self._relax(action, best, MAX_STEPS)
-        candidate = _candidate(given.symmetry, members, action, relaxed)
+        candidate = _candidate(given, members, action, relaxed)
         return _Attempt(candidate.strain, candidate, n_relaxed + 1)
 
     def _try(self, action, start):

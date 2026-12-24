@@ -3,7 +3,7 @@ import pytest
 import scipy.sparse
 from settling_tools import bonds_and_angles, build, joined_blocks
 
-from pormake.contacts import total_overlap
+from pormake.contacts import CLASH_FRACTION, total_overlap
 from pormake.edge_ends import resolve_edge_ends
 from pormake.rigid_blocks import MIN_BEND, RigidBlocks
 from pormake.twist import CLASH_WEIGHT, measure_joints
@@ -47,6 +47,25 @@ def test_strain_equals_that_of_the_builder(case):
     assert model.strain(model.placed) == pytest.approx(
         joints.strain + CLASH_WEIGHT * overlap, abs=1e-6
     )
+
+
+@pytest.mark.parametrize("case", [BIPHENYL, UIO66, ("stu", ("N610", "N409"))])
+def test_closest_atoms_are_those_of_the_builder(case):
+    framework, model = build(*case), model_of(case)
+    contact = framework.info["min_contact"] / CLASH_FRACTION
+    closest = model.closest(model.placed)
+    # Farther ones are not listed.
+    assert closest == pytest.approx(contact) or min(closest, contact) > 1.1
+
+
+def test_clearance_keeps_atoms_farther_apart():
+    model = model_of(BIPHENYL)
+    limit = 1.05 * model.closest(model.placed)
+    before = model.strain(model.placed)
+    model.clearance = limit
+    assert model.strain(model.placed) > before
+    relaxed, _ = model.relax(model.placed)
+    assert model.closest(relaxed) > model.closest(model.placed) * 1.02
 
 
 @pytest.mark.parametrize("case", [BIPHENYL, HKUST1, ZIF8, SODALITE])

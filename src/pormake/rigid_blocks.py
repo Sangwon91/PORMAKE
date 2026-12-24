@@ -281,6 +281,9 @@ class RigidBlocks:
         Cells smaller than this are strained. A cell that is too small by a
         few percent counts like atoms that overlap by the same fraction at
         every joint. There is no limit at first.
+    clearance : float
+        Atoms overlap if they are closer than the smallest distance that is
+        tolerated times this factor, 1 at first and at most 1.1.
     """
 
     def __init__(self, blocks, joints, cell):
@@ -292,6 +295,7 @@ class RigidBlocks:
         self.n = len(blocks)
         self.n_motions = 6 * self.n + 6
         self.min_volume = 0.0
+        self.clearance = 1.0
 
         # Blocks of a type are copies of each other, but turned.
         self.groups = [connection_groups(block) for block in blocks]
@@ -688,7 +692,7 @@ class RigidBlocks:
             + self._turned(b, arrangement)
             - self._turned(a, arrangement)
         )
-        limits = self._radii[first] + self._radii[second]
+        limits = self.clearance * (self._radii[first] + self._radii[second])
         _add_closeness(rows, apart, limits, CLASH_WEIGHT**0.5 / limits)
 
     def _add_shortfall(self, rows, arrangement):
@@ -744,6 +748,25 @@ class RigidBlocks:
             cell,
         )
         return True
+
+    def closest(self, arrangement):
+        """Return how close atoms of different blocks come to each other.
+
+        Returns
+        -------
+        float
+            The smallest distance as a fraction of what is tolerated. Atoms
+            overlap if it is below 1. It is 0 without room for the atoms, and
+            infinite if no atoms are near each other.
+        """
+        if not self.find_pairs(arrangement):
+            return 0.0
+        first, second, images, positions, cell = self._pairs
+        apart = positions[second] + images @ cell - positions[first]
+        limits = self._radii[first] + self._radii[second]
+        return float(
+            np.min(np.linalg.norm(apart, axis=1) / limits, initial=np.inf)
+        )
 
     def _pair_codes(self, first, second, images):
         """Return an integer for each pair of atoms and lattice translation.

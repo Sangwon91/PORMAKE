@@ -427,6 +427,25 @@ def _symmetric_cell(cell, rotations):
     return symmetric @ (left @ right)
 
 
+def skew(cell, rotations):
+    """Return how far a cell is from having a symmetry.
+
+    Parameters
+    ----------
+    cell : numpy.ndarray of shape (3, 3)
+        Lattice vectors as rows.
+    rotations : numpy.ndarray of int, shape (g, 3, 3)
+        The operations, acting on fractional coordinates as columns.
+
+    Returns
+    -------
+    float
+        Largest relative change of a length that makes the cell symmetric.
+    """
+    strained = np.linalg.solve(cell, _symmetric_cell(cell, rotations))
+    return float(np.linalg.norm(strained - np.eye(3), 2))
+
+
 def _codes(vectors, modulus):
     """Return one integer for each translation modulo the cell."""
     return (vectors % modulus) @ np.array([modulus**2, modulus, 1])
