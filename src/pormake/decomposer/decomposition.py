@@ -20,6 +20,7 @@ from .errors import DecompositionError
 from .framework_net import FrameworkNet
 from .graph import copies_per_cell
 from .hydrogen import with_hydrogen
+from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
 from .matching import Colors
 from .network import find_network
 from .periods import with_shortest_periods
@@ -40,6 +41,7 @@ def decompose(
     bonds="auto",
     solvent="keep",
     hydrogen="report",
+    hydrogen_bonds=False,
     ambiguous="raise",
     database=None,
     name=None,
@@ -67,6 +69,10 @@ def decompose(
     hydrogen : {"report", "add"}, optional
         Whether to add the hydrogen atoms that the shape of a carbon atom
         defines. Others are never added.
+    hydrogen_bonds : bool, optional
+        Whether hydrogen bonds between N and O connect molecules that make up
+        no framework otherwise. Pairs of carboxylic acids, for example, become
+        linkers.
     ambiguous : {"raise", "accept"}, optional
         What happens if the file leaves open how the atoms of a framework are
         arranged. ``"accept"`` takes the most likely arrangement and warns.
@@ -103,6 +109,12 @@ def decompose(
                 f"{what} must be one of {', '.join(choices)}, not {value!r}"
             )
     crystal = read_crystal(source, block=block, bonds=bonds, name=name)
+    if (
+        hydrogen_bonds
+        and not any(piece.rank for piece in crystal.graph.whole)
+        and (found := find_hydrogen_bonds(crystal))
+    ):
+        crystal = with_hydrogen_bonds(crystal, found)
     stock = take_stock(crystal)
     doubts = _judge_conflicts(crystal, stock, ambiguous)
     if solvent == "remove" and stock.solvent:

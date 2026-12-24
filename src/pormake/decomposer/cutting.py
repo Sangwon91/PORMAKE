@@ -4,7 +4,8 @@ Only elements and bonds count here, never coordinates. The rules follow from a
 few terms:
 
 * A **core** is a set of metal atoms that are bonded to each other or share a
-  neighbor.
+  neighbor. The hydrogen atom of a hydrogen bond counts like a metal atom, so that
+  two carboxylic acids that share two of them come out as one unit.
 * The atoms of a ligand that hold metal atoms form **donor groups**: a donor
   with the atom it sits on (a carboxylate, a phosphonate, a nitrile), the
   whole ring system if one of them is part of a ring (pyridine, a phenolate),
@@ -30,6 +31,7 @@ from ase.data import chemical_symbols
 from .elements import CARBON, HYDROGEN, is_metal
 from .errors import DecompositionError
 from .graph import HOME, Clusters, add, subtract
+from .hydrogen_bonds import is_hydrogen_bonded
 
 CONVENTIONS = ("blocks", "single-node", "all-node", "ligand")
 
@@ -134,8 +136,13 @@ class _Framework:
         self.graph = graph
         self.numbers = numbers
         self.piece = piece
-        self.metals = [i for i in piece.cells if is_metal(numbers[i])]
-        others = [i for i in piece.cells if not is_metal(numbers[i])]
+        self.cores = {
+            i
+            for i in piece.cells
+            if is_metal(numbers[i]) or is_hydrogen_bonded(graph, numbers, i)
+        }
+        self.metals = [i for i in piece.cells if i in self.cores]
+        others = [i for i in piece.cells if i not in self.cores]
         self.ligands = graph.pieces(others)
         self.warnings = []
         self._rings = {}
@@ -201,8 +208,13 @@ class _Framework:
         n = self.piece.rank
         where = f"{n} direction" + "s" * (n > 1)
         if self.metals:
+            what = (
+                "metal atoms"
+                if any(is_metal(self.numbers[i]) for i in self.metals)
+                else "hydrogen bonds"
+            )
             reason = (
-                "its metal atoms are joined through single atoms in "
+                f"its {what} are joined through single atoms in "
                 f"{where}, so there are no separate clusters, rods or sheets"
             )
         else:
@@ -251,9 +263,7 @@ class _Framework:
             i
             for bond in cut
             for i in self.graph.bonds[bond][:2]
-            if not any(
-                is_metal(self.numbers[j]) for j in self.graph.bonds[bond][:2]
-            )
+            if self.cores.isdisjoint(self.graph.bonds[bond][:2])
         }
         fragments = []
         for ligand in self.ligands:
@@ -276,7 +286,7 @@ class _Framework:
             (i, j, add(cell, image), bond)
             for i, cell in piece.cells.items()
             for j, image, bond in self.graph.neighbors[i]
-            if is_metal(self.numbers[j]) and bond not in cut
+            if j in self.cores and bond not in cut
         )
 
     def _has_carbon(self, piece):
@@ -516,7 +526,7 @@ class _Framework:
 
     def _links(self, i):
         """Return whether an atom belongs to a ligand of several metal atoms."""
-        if is_metal(self.numbers[i]):
+        if i in self.cores:
             return True
         ligand = next(piece for piece in self.ligands if i in piece.cells)
         holds = self._holds(ligand)

@@ -16,6 +16,7 @@ from .crystal import Crystal, SetAside
 from .elements import CARBON, HYDROGEN, is_metal
 from .errors import DecompositionError
 from .graph import copies_per_cell
+from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
 from .units import formula
 from .valence import OXYGEN, find_missing_hydrogen, formal_charge
 
@@ -200,7 +201,7 @@ def take_stock(crystal):
                 f"{crystal.labels[i]}-{crystal.labels[j]} with "
                 f"{distance:.2f} Å."
             )
-        raise DecompositionError(text)
+        raise DecompositionError(text + _hint_at_hydrogen_bonds(crystal))
 
     ligands, solvent, total = [], [], Counter()
     contents = []
@@ -236,6 +237,26 @@ def take_stock(crystal):
     if not warnings and not total["unknown"]:
         warnings += _balance(crystal, frameworks, total["ligands"], guests)
     return Inventory(contents, frameworks, tuple(solvent), missing, warnings)
+
+
+def _hint_at_hydrogen_bonds(crystal):
+    """Say whether hydrogen bonds join the molecules to a framework."""
+    found = find_hydrogen_bonds(crystal)
+    if not found:
+        return ""
+    rank = max(
+        piece.rank for piece in with_hydrogen_bonds(crystal, found).graph.whole
+    )
+    if not rank:
+        return ""
+    d, h, a, _, length = min(found, key=lambda bond: bond[4])
+    labels = crystal.labels
+    return (
+        f" The molecules are linked in {rank} direction{'s' * (rank > 1)} by "
+        f"hydrogen bonds, the shortest one is {labels[d]}-{labels[h]}...{labels[a]} "
+        f"with {length:.2f} Å. Pass hydrogen_bonds=True to take them as "
+        "connections."
+    )
 
 
 class _Judge:
