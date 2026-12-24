@@ -1,0 +1,157 @@
+// The studio: where the light comes from, and on what the model stands. The
+// light is set like for the photograph of a small product: a key light on the
+// left above, a wide weak one on the right to open the shadows, and a strip
+// behind that draws bright edges.
+
+import { cross, dot, mix, scale, smoothstep, unit } from "./math.js";
+
+// Directions are x to the right, y up, z to the camera. Sizes are the half
+// width and height that a soft box would have at distance 1.
+const SCENES = {
+  bright: {
+    boxes: [
+      { from: [-0.62, 0.95, 0.55], size: [0.24, 0.24], color: [1, 0.965, 0.92], power: 23 },
+      { from: [0.95, 0.42, 0.62], size: [0.42, 0.6], color: [0.93, 0.965, 1], power: 1.0 },
+      { from: [0.35, 0.55, -0.95], size: [0.75, 0.13], color: [1, 1, 1], power: 4.5 },
+    ],
+    room: { back: [0.42, 0.425, 0.435], front: [0.03, 0.032, 0.037], top: [0.2, 0.203, 0.21] },
+    floor: { radiance: 0.72, roughness: 1, index: 1 },
+    backdrop: { high: 0.86, glow: 0 },
+    exposure: 1,
+  },
+  dark: {
+    boxes: [
+      { from: [-0.62, 0.95, 0.55], size: [0.24, 0.24], color: [1, 0.965, 0.92], power: 14 },
+      { from: [0.95, 0.42, 0.62], size: [0.42, 0.6], color: [0.86, 0.93, 1], power: 1.1 },
+      { from: [0.35, 0.55, -0.95], size: [0.75, 0.13], color: [0.95, 0.98, 1], power: 7 },
+    ],
+    room: { back: [0.05, 0.052, 0.056], front: [0.02, 0.021, 0.024], top: [0.3, 0.305, 0.315] },
+    floor: { radiance: 0.018, roughness: 0.22, index: 1.5 },
+    backdrop: { low: [0.014, 0.015, 0.018], high: 0.7, glow: 0.035 },
+    exposure: 1,
+  },
+};
+// Without a table, some light still comes from below.
+const GROUND = 0.42;
+
+export const SCENE_NAMES = ["bright", "dark", "transparent"];
+
+const boxShape = (x, y) => {
+  const [p, q] = [x * x, y * y];
+  return (1 - smoothstep(0.82, 1, (p * p + q * q) ** 0.25)) * (1 - 0.175 * (p + q));
+};
+
+function makeBox({ from, size, color, power }) {
+  const direction = unit(from);
+  // Upright, as if it hung from a stand.
+  const right = unit(cross([0, 1, 0], direction));
+  return { direction, right, up: cross(direction, right), size, color: scale(color, power) };
+}
+
+// The light that arrives from the boxes on a surface with the given normal.
+export function boxIrradiance(box, normal, steps = 24) {
+  const sum = [0, 0, 0];
+  const area = (4 * box.size[0] * box.size[1]) / (steps * steps);
+  for (let i = 0; i < steps * steps; i += 1) {
+    const x = (2 * ((i % steps) + 0.5)) / steps - 1;
+    const y = (2 * (Math.floor(i / steps) + 0.5)) / steps - 1;
+    const w = box.direction.map((v, k) => v + x * box.size[0] * box.right[k] + y * box.size[1] * box.up[k]);
+    const d2 = dot(w, w);
+    const share = (area * boxShape(x, y) * Math.max(0, dot(w, normal))) / (d2 * d2);
+    for (let k = 0; k < 3; k += 1) sum[k] += share * box.color[k];
+  }
+  return sum;
+}
+
+// The light of the room in a direction, the same as `room` in glsl-common.js
+// for the upper half.
+function roomAt({ back, front, top }, [, y, z]) {
+  return mix(mix(back, front, smoothstep(-0.75, 0.35, z)), top, smoothstep(0.15, 0.95, y));
+}
+
+// Of the upper half: what arrives on a table, and the mean.
+function measureRoom(room, steps = 48) {
+  const onTable = [0, 0, 0];
+  const mean = [0, 0, 0];
+  for (let i = 0; i < steps * steps; i += 1) {
+    const y = ((i % steps) + 0.5) / steps;
+    const angle = (2 * Math.PI * (Math.floor(i / steps) + 0.5)) / steps;
+    const s = Math.sqrt(1 - y * y);
+    const color = roomAt(room, [s * Math.cos(angle), y, s * Math.sin(angle)]);
+    for (let k = 0; k < 3; k += 1) {
+      onTable[k] += (2 * Math.PI * y * color[k]) / steps ** 2;
+      mean[k] += color[k] / steps ** 2;
+    }
+  }
+  return { onTable, mean };
+}
+
+// Everything that the shaders need to know about a scene. `hasTable` is false
+// when the camera is inside of a structure.
+export function makeStudio(name, { hasTable = true } = {}) {
+  const isTransparent = name === "transparent";
+  const { boxes, room: walls, floor, backdrop, exposure } = SCENES[isTransparent ? "bright" : name];
+  const lights = boxes.map(makeBox);
+  const table = hasTable && !isTransparent;
+  const room = { back: [1, 1, 1].map(() => floor.radiance), ...walls };
+  const { onTable, mean } = measureRoom(room);
+  const irradiance = lights.map((box) => boxIrradiance(box, [0, 1, 0])).concat([onTable])
+    .reduce((sum, one) => sum.map((v, k) => v + one[k]));
+  // The table gets the paint that gives it the brightness asked for, so that
+  // it passes into the backdrop without an edge.
+  const paint = irradiance.map((v) => Math.min(0.95, (Math.PI * floor.radiance) / v));
+  const radiance = irradiance.map((v, k) => (v * paint[k]) / Math.PI);
+  const low = backdrop.low ?? radiance;
+  room.ground = table ? radiance : mean.map((v) => v * GROUND);
+  room.mean = mean.map((v, k) => 0.5 * (v + room.ground[k]));
+  const powers = lights.map(({ size, color }) => size[0] * size[1] * color[1]);
+  const chances = powers.map((power) => power / powers.reduce((a, b) => a + b));
+  return {
+    name,
+    hasTable: table,
+    isTransparent,
+    lights,
+    exposure,
+    paint,
+    floor,
+    room,
+    irradiance,
+    backdrop: { low, high: low.map((v) => v * backdrop.high), glow: [1, 1.04, 1.12].map((v) => v * backdrop.glow) },
+    uniforms() {
+      return {
+        uBoxDirection: lights.map((box) => box.direction),
+        uBoxRight: lights.map((box) => box.right),
+        uBoxUp: lights.map((box) => box.up),
+        uBoxSize: lights.map((box) => box.size),
+        uBoxColor: lights.map((box) => box.color),
+        uBoxChance: chances,
+        uRoomBack: this.room.back,
+        uRoomFront: this.room.front,
+        uRoomTop: this.room.top,
+        uGround: this.room.ground,
+        uBackdropLow: this.backdrop.low,
+        uBackdropHigh: this.backdrop.high,
+        uGlow: this.backdrop.glow,
+        uPaint: paint,
+        uTableRoughness: floor.roughness,
+        uTableIndex: floor.index,
+        uHasTable: table,
+        uIsTransparent: isTransparent,
+      };
+    },
+  };
+}
+
+// An even light from everywhere, for the test of the materials: whatever
+// absorbs nothing cannot be seen in it.
+export function makeFurnace() {
+  const studio = makeStudio("transparent");
+  const one = [1, 1, 1];
+  Object.assign(studio, { name: "furnace", isTransparent: false, room: { back: one, front: one, top: one, ground: one, mean: one } });
+  studio.backdrop = { low: one, high: one, glow: [0, 0, 0] };
+  for (const light of studio.lights) light.color = [0, 0, 0];
+  const uniforms = studio.uniforms.bind(studio);
+  studio.uniforms = () => ({ ...uniforms(), uIsTransparent: false });
+  return studio;
+}
+

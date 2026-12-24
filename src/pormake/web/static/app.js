@@ -712,19 +712,34 @@ function show(view) {
   drawTabs();
   if (view === "net") {
     $("caption").textContent = `Net ${state.net.name}. The colors are those of the node types.`;
-    viewer?.showNet(state.net);
+    viewer?.showNet(withSlots(state.net));
   } else if (view === "block") {
     $("caption").textContent = describeShownBlock();
     viewer?.showBlock(state.structure);
   } else {
     const { title, cif } = shownStructure();
-    const { kind } = state.result;
-    const cells = viewer?.showFramework(cif, kind) ?? [1, 1, 1];
+    const { kind, owners } = state.result;
+    const cells = viewer?.showStructure({ cif, kind, owners }) ?? [1, 1, 1];
     const along = kind === "rod" ? " Seen along the rods." : "";
     const several = cells.some((n) => n > 1) ? ` ${cells.join(" × ")} cells are drawn.` : "";
     $("caption").textContent = `${title}.${along}${several} `
-      + "Atoms bonded across a cell face are repeated outside the cell.";
+      + "Building blocks on the faces of the cell are drawn whole.";
   }
+}
+
+// The server does not number the nodes and edges yet.
+function withSlots(net) {
+  if (net.nodes) return net;
+  const nodes = new Map();
+  const edges = net.edges.map((ends, i) => ({
+    slot: -1 - i,
+    ends: ends.map(([type, ...position]) => {
+      const key = position.map((v) => v.toFixed(2)).join();
+      if (!nodes.has(key)) nodes.set(key, { slot: nodes.size, type, position });
+      return { slot: nodes.get(key).slot, position };
+    }),
+  }));
+  return { ...net, nodes: [...nodes.values()], edges };
 }
 
 function describeShownBlock() {
@@ -991,7 +1006,7 @@ function openFromAddress() {
 
 async function start() {
   try {
-    viewer = new Viewer($("viewer"));
+    viewer = new Viewer($("viewer"), { tools: $("view-tools") });
   } catch (error) {
     $("caption").textContent = error.message;
   }

@@ -44,8 +44,14 @@ MAX_CONCURRENT_COMPARISONS = 4
 STATIC_FILES = {
     "app.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "viewer.css": "text/css; charset=utf-8",
     "viewer.js": "text/javascript; charset=utf-8",
     "icon.svg": "image/svg+xml",
+    **{
+        f"render/{file.name}": "text/javascript; charset=utf-8"
+        for file in files(__package__).joinpath("static", "render").iterdir()
+        if file.name.endswith(".js")
+    },
     "vendor/3Dmol.es6-min.js": "text/javascript; charset=utf-8",
     "vendor/3Dmol.LICENSE.txt": "text/plain; charset=utf-8",
 }
@@ -54,7 +60,8 @@ _SECURITY_HEADERS = [
     (
         "Content-Security-Policy",
         "default-src 'none'; script-src 'self'; style-src 'self'; "
-        "img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; "
+        "worker-src 'self'; img-src 'self' data: blob:; "
+        "connect-src 'self'; base-uri 'none'; "
         "form-action 'none'; frame-ancestors 'none'",
     ),
     ("X-Content-Type-Options", "nosniff"),

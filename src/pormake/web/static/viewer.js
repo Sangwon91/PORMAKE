@@ -1,242 +1,383 @@
-// Draws nets, building blocks and structures with 3Dmol.js.
+// The 3D view: shows nets, building blocks and structures, and lets the user
+// turn them. See render/ for how the picture is made.
 
-import { createViewer } from "./vendor/3Dmol.es6-min.js";
+import { compute } from "./render/background.js";
+import { Camera, Controls } from "./render/camera.js";
+import { readCif, turnUpright } from "./render/cif.js";
+import { Finish } from "./render/finish.js";
+import { Gpu } from "./render/gl.js";
+import { hexToRgb, multiply, quasiRandom, turnAbout } from "./render/math.js";
+import { PathTracer } from "./render/path.js";
+import { drawCrystal } from "./render/pieces.js";
+import { Raster } from "./render/raster.js";
+import { blockScene, netScene, structureScene, typeColor } from "./render/scene.js";
+import { makeStudio } from "./render/studio.js";
 
-// Colors that stay apart for color-blind readers (Okabe and Ito).
-const TYPE_COLORS = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#b5a800", "#7a7a7a"];
-const CONNECTION_COLOR = "#ff3fa4";
-// The default colors make copper look like oxygen.
-const COLORS = { colorscheme: "Jmol" };
-// Above this number, atoms are drawn without spheres to keep turning smooth.
+export { typeColor };
+
+// Structures of rods and sheets are repeated, unless this many atoms result.
 const MANY_ATOMS = 6000;
+const REPEATS = { rod: [3, 3, 1], sheet: [2, 2, 2] };
+// Frames without a change until the full number of pixels is drawn, and until
+// the picture for motion is smooth.
+const PAUSE_FRAMES = 3;
+const STILL_FRAMES = 24;
+// Samples of path tracing before they are shown, and seconds to blend over.
+const FIRST_SAMPLES = 8;
+const BLEND = 0.5;
+// Milliseconds that a frame in motion may take the graphics processor.
+const FRAME_GOAL = 11;
+const LEAST_SCALE = 0.4;
 
-export function typeColor(type) {
-  return TYPE_COLORS[type % TYPE_COLORS.length];
-}
+// How much work a picture is worth. `scale` limits the pixels in motion
+// relative to those of the screen, `rest` those at rest.
+const QUALITIES = {
+  auto: { isTraced: true, scale: 1, rest: 1, samples: 1024, noise: 0.012 },
+  fast: { isTraced: false, scale: 0.7, rest: 0.7, samples: 0, noise: 0 },
+  best: { isTraced: true, scale: 1, rest: 1, samples: 8192, noise: 0.004 },
+};
 
-const point = ([x, y, z]) => ({ x, y, z });
-const add = (a, b) => a.map((v, i) => v + b[i]);
-const toCartesian = (f, cell) => [0, 1, 2].map((k) => f[0] * cell[0][k] + f[1] * cell[1][k] + f[2] * cell[2][k]);
+const DEGREE = Math.PI / 180;
+// Look along b with c upright, then a little from the side and above.
+const ALONG_B = multiply(turnAbout([1, 0, 0], 6 * DEGREE), multiply(turnAbout([0, 1, 0], 18 * DEGREE), turnAbout([1, 0, 0], -90 * DEGREE)));
+const ALONG_C = multiply(turnAbout([1, 0, 0], -4 * DEGREE), turnAbout([0, 1, 0], 6 * DEGREE));
 
 export class Viewer {
-  constructor(element) {
+  constructor(element, { tools = null } = {}) {
     this.element = element;
-    this.viewer = createViewer(element, { antialias: true });
-    if (!this.viewer) throw new Error("The browser cannot show 3D graphics (WebGL is off).");
-    const dark = window.matchMedia("(prefers-color-scheme: dark)");
-    dark.addEventListener("change", () => this.#paintBackground());
-    this.#paintBackground();
-    element.addEventListener("keydown", (event) => this.#onKey(event));
+    this.tools = tools;
+    this.onPick = () => {};
+    this.canvas = document.createElement("canvas");
+    this.canvas.className = "view-canvas";
+    this.canvas.setAttribute("role", "img");
+    this.choices = { style: "ball", material: "model", scene: "auto", depthOfField: true, quality: "auto" };
+    this.marks = { selected: [], used: new Map() };
+    this.dark = window.matchMedia("(prefers-color-scheme: dark)");
+    this.camera = new Camera();
+    this.still = 0; // frames since the last change
+    this.scale = 1; // of the picture in motion, as measured
+    this.#start();
+    element.append(this.canvas);
+    this.controls = new Controls(element, this.camera, {
+      moved: () => this.#wake(),
+      picked: (x, y) => this.#pick(x, y),
+      centered: (x, y) => this.#centerAt(x, y),
+      reset: () => this.#fit({ isGliding: true }),
+    });
+    this.dark.addEventListener("change", () => this.choose({}));
+    this.canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault(); // or it is never given back
+      cancelAnimationFrame(this.request);
+      this.request = null;
+      this.isLost = true;
+    });
+    this.canvas.addEventListener("webglcontextrestored", () => {
+      this.isLost = false;
+      this.#start();
+      if (this.scene) this.#useScene(this.scene);
+    });
+    new ResizeObserver(() => this.#resize()).observe(element);
+    document.addEventListener("visibilitychange", () => this.#go());
+    this.#resize();
   }
 
-  #paintBackground() {
-    // Transparent, so that the color of the page shows.
-    this.viewer.setBackgroundColor("#000000", 0);
-    this.lineColor = getComputedStyle(this.element).getPropertyValue("--muted").trim();
-    this.redraw?.();
+  // Sets up everything that lives in the graphics processor.
+  #start() {
+    this.gpu = new Gpu(this.canvas);
+    const { gl } = this.gpu;
+    // Without a graphics processor, less has to be enough.
+    this.isSlow = /swiftshader|llvmpipe|software/i.test(rendererName(gl));
+    this.raster = new Raster(this.gpu, { isSmall: this.isSlow });
+    this.finish = new Finish(this.gpu);
+    this.path = this.gpu.hasFloatTargets ? new PathTracer(this.gpu, this.isSlow ? { tile: 32, budget: 60 } : {}) : null;
+    this.traced = null;
+    this.#setStudio();
   }
 
-  #onKey(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const actions = {
-      ArrowLeft: () => this.viewer.rotate(-10, "vy"),
-      ArrowRight: () => this.viewer.rotate(10, "vy"),
-      ArrowUp: () => this.viewer.rotate(-10, "vx"),
-      ArrowDown: () => this.viewer.rotate(10, "vx"),
-      "+": () => this.viewer.zoom(1.2),
-      "=": () => this.viewer.zoom(1.2),
-      "-": () => this.viewer.zoom(1 / 1.2),
-      0: () => this.viewer.zoomTo(),
-    };
-    if (!actions[event.key]) return;
-    event.preventDefault();
-    actions[event.key]();
-    this.viewer.render();
+  #setStudio() {
+    const { scene } = this.choices;
+    this.studio = makeStudio(scene === "auto" ? (this.dark.matches ? "dark" : "bright") : scene);
+    this.raster.setStudio(this.studio);
   }
 
-  // Runs `draw` now, and again without moving the camera when colors change.
-  #show(draw, { alongC = false } = {}) {
-    this.redraw = () => {
-      this.viewer.removeAllModels();
-      this.viewer.removeAllShapes();
-      draw();
-      this.viewer.render();
-    };
-    this.redraw();
-    this.viewer.setView([0, 0, 0, 0, 0, 0, 0, 1]);
-    if (alongC) {
-      this.viewer.rotate(6, "vy");
-      this.viewer.rotate(-6, "vx");
-    } else {
-      // Look along b with c upright, then a little from the side and above.
-      this.viewer.rotate(-90, "vx");
-      this.viewer.rotate(18, "vy");
-      this.viewer.rotate(12, "vx");
-    }
-    this.viewer.zoomTo();
-    this.viewer.render();
+  #resize() {
+    const ratio = window.devicePixelRatio || 1;
+    const { clientWidth, clientHeight } = this.element;
+    if (!clientWidth || !clientHeight || this.isLost) return;
+    const width = Math.round(clientWidth * ratio);
+    const height = Math.round(clientHeight * ratio);
+    if (this.canvas.width === width && this.canvas.height === height) return;
+    Object.assign(this.canvas, { width, height });
+    this.camera.aspect = width / height;
+    this.#wake();
   }
+
+  // -------------------------------------------------------------- contents
 
   showNet(net) {
-    this.#show(() => {
-      const ends = net.edges.map((edge) => edge.map(([, ...position]) => position));
-      const lengths = ends.map(([a, b]) => Math.hypot(...a.map((v, i) => v - b[i])));
-      const size = Math.min(...lengths);
-      const edges = this.viewer.addShape({ color: this.lineColor });
-      for (const [a, b] of ends) {
-        edges.addCylinder({ start: point(a), end: point(b), radius: 0.035 * size, fromCap: 1, toCap: 1 });
-      }
-      const shapes = new Map();
-      const nodes = new Map(net.edges.flat().map((node) => [node.join(), node]));
-      for (const [type, ...position] of nodes.values()) {
-        const color = typeColor(type);
-        if (!shapes.has(color)) shapes.set(color, this.viewer.addShape({ color }));
-        shapes.get(color).addSphere({ center: point(position), radius: 0.14 * size });
-      }
-      this.#drawCell(net.cell);
-    });
+    this.marks = { selected: [], used: new Map() };
+    this.#show({ home: ALONG_B, make: () => netScene(net, this.marks) });
   }
 
-  showBlock({ atoms, bonds, open_bonds: openBonds }) {
-    this.#show(() => {
-      const model = this.#addModel(atoms, bonds);
-      model.setStyle({}, { stick: { radius: 0.12, ...COLORS }, sphere: { scale: 0.25, ...COLORS } });
-      model.setStyle({ elem: "X" }, {
-        stick: { radius: 0.06, color: CONNECTION_COLOR },
-        sphere: { radius: 0.3, color: CONNECTION_COLOR },
-      });
-      // The bonds with which a rod or a sheet goes on.
-      const open = this.viewer.addShape({ color: this.lineColor });
-      for (const [start, end] of openBonds) {
-        open.addDashedCylinder({
-          start: point(start), end: point(end), radius: 0.08, dashLength: 0.2, gapLength: 0.15, color: this.lineColor,
-        });
-      }
-    });
+  showBlock(block) {
+    this.#show({ home: ALONG_B, make: () => blockScene(block, this.choices) });
   }
 
   // Structures of rods are seen along the rods, which run along c. What a net
   // of rods or sheets looks like takes more than one cell to see. Returns how
   // many are drawn along each axis.
-  showFramework(cif, kind) {
-    let { cell, atoms, bonds } = readCif(cif);
-    if (kind === "rod") ({ cell, atoms } = turnUpright(cell, atoms));
-    let repeats = { rod: [2, 2, 1], sheet: [2, 2, 2] }[kind] ?? [1, 1, 1];
-    if (8 * atoms.length > MANY_ATOMS) repeats = [1, 1, 1];
-    ({ atoms, bonds } = repeat(atoms, bonds, cell, repeats));
-    this.#show(() => {
-      const model = this.#addModel(atoms, bonds);
-      const style = { stick: { radius: 0.14, ...COLORS } };
-      if (atoms.length <= MANY_ATOMS) style.sphere = { scale: 0.22, ...COLORS };
-      model.setStyle({}, style);
-      this.#drawCell(cell);
-    }, { alongC: kind === "rod" });
+  showStructure({ cif, kind = null, owners = null }) {
+    const crystal = readCif(cif);
+    if (kind === "rod") crystal.cell = turnUpright(crystal.cell);
+    let repeats = REPEATS[kind] ?? [1, 1, 1];
+    if (repeats.reduce((n, count) => n * count, crystal.atoms.length) > MANY_ATOMS) repeats = [1, 1, 1];
+    const drawn = drawCrystal(crystal, { owners, repeats });
+    this.marks = { selected: [], used: new Map() };
+    this.#show({ home: kind === "rod" ? ALONG_C : ALONG_B, make: () => structureScene(drawn, this.choices) });
     return repeats;
   }
 
-  #addModel(atoms, bonds) {
-    const partners = atoms.map(() => []);
-    for (const [i, j] of bonds) {
-      partners[i].push(j);
-      partners[j].push(i);
-    }
-    const model = this.viewer.addModel();
-    model.addAtoms(atoms.map(([elem, x, y, z], i) => ({
-      elem, x, y, z, serial: i, bonds: partners[i], bondOrder: partners[i].map(() => 1),
-    })));
-    return model;
+  // Marks slots: the selected ones by a line around them, and in a net those
+  // with a block of their own by its color.
+  markSlots({ selected = [], used = new Map() }) {
+    const isRecolored = this.scene?.kind === "net" && String([...this.marks.used]) !== String([...used]);
+    this.marks = { selected, used };
+    if (!this.scene) return;
+    if (isRecolored) this.#rebuild();
+    else this.#drawMarks();
   }
 
-  #drawCell(cell) {
-    const shape = this.viewer.addShape({ color: this.lineColor, wireframe: true });
-    for (const axis of [0, 1, 2]) {
-      const [u, v] = [0, 1, 2].filter((k) => k !== axis);
-      for (const [i, j] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
-        const start = [0, 0, 0];
-        start[u] = i;
-        start[v] = j;
-        const end = [...start];
-        end[axis] = 1;
-        shape.addLine({ start: point(toCartesian(start, cell)), end: point(toCartesian(end, cell)) });
-      }
+  // Changes some of the choices for how things look.
+  choose(changes) {
+    const before = this.choices;
+    this.choices = { ...before, ...changes };
+    const isChanged = (...keys) => keys.some((key) => before[key] !== this.choices[key]);
+    this.#setStudio();
+    if (isChanged("style", "material") && this.scene) this.#rebuild();
+    this.#wake();
+  }
+
+  #show(content) {
+    this.content = content;
+    this.#useScene(content.make());
+    this.#fit();
+  }
+
+  // The same thing in another look, seen from the same side.
+  #rebuild() {
+    this.#useScene(this.content.make());
+  }
+
+  #useScene(scene) {
+    this.scene = scene;
+    this.#mark();
+    this.raster.setScene(scene);
+    this.path?.setTree(null);
+    if (this.path && QUALITIES[this.choices.quality].isTraced) this.#plantTree(scene);
+    this.controls.limits = [0.5, 12 * scene.radius];
+    this.canvas.setAttribute("aria-label", scene.describe());
+    this.#wake();
+  }
+
+  async #plantTree(scene) {
+    const tree = await compute("tree", scene.solids());
+    if (scene !== this.scene || this.isLost) return;
+    this.path.setTree(tree);
+    this.#go();
+  }
+
+  #mark() {
+    const selected = new Set(this.marks.selected);
+    return this.scene.mark((source) => selected.has(source.slot));
+  }
+
+  // Marks are drawn on the finished picture, so nothing starts again.
+  #drawMarks() {
+    if (!this.#mark()) return;
+    this.raster.updateScene();
+    this.isStale = true;
+    this.#go();
+  }
+
+  #fit({ isGliding = false } = {}) {
+    if (!this.scene) return;
+    const goal = this.camera.fit(this.scene, { turn: this.content.home });
+    if (isGliding && !this.controls.isReduced) this.camera.glide(goal);
+    else this.camera.jump(goal);
+    this.#wake();
+  }
+
+  // -------------------------------------------------------------- pointer
+
+  #pick(x, y) {
+    if (!this.scene) return;
+    const { origin, direction } = this.camera.ray(x, y);
+    const hit = this.scene.pick(origin, direction, (source) => source && source.kind !== "cell");
+    this.onPick(hit ? this.scene.sources[hit.id] : null);
+  }
+
+  #centerAt(x, y) {
+    const { origin, direction } = this.camera.ray(x, y);
+    const hit = this.scene?.pick(origin, direction);
+    if (hit) this.camera.glide({ target: origin.map((v, i) => v + hit.t * direction[i]) });
+    this.#wake();
+  }
+
+  // --------------------------------------------------------------- picture
+
+  // To be called after every change: draws frames until nothing changes.
+  #wake() {
+    if (this.path?.isRunning || this.traced) this.#leaveRest();
+    this.still = 0;
+    this.#go();
+  }
+
+  // The picture for motion goes on from the traced one, so nothing jumps.
+  #leaveRest() {
+    this.path.stop();
+    if (this.traced && this.share >= 1) {
+      this.raster.continueFrom(this.traced);
+      this.trust = 2;
     }
+    this.traced = null;
+  }
+
+  #go() {
+    if (this.request || document.hidden || this.isLost) return;
+    this.lastTime = performance.now();
+    this.request = requestAnimationFrame((time) => this.#frame(time));
+  }
+
+  #frame(time) {
+    this.request = null;
+    if (!this.scene || document.hidden || this.isLost || !this.canvas.width) return;
+    this.gpu.timer.poll();
+    const seconds = Math.min(0.1, Math.max(0, time - this.lastTime) / 1000);
+    this.lastTime = time;
+    if (this.camera.advance(seconds)) {
+      if (this.path?.isRunning || this.traced) this.#leaveRest();
+      this.still = 0;
+    }
+    if (this.#draw(time)) this.request = requestAnimationFrame((t) => this.#frame(t));
+  }
+
+  // Draws one frame. Returns whether there is more to do.
+  #draw(time) {
+    if (this.still < STILL_FRAMES) {
+      this.#drawMoving();
+      return true;
+    }
+    if (this.isStale && !this.traced) this.#develop(this.moving);
+    const quality = QUALITIES[this.choices.quality];
+    if (!this.path || !quality.isTraced || !this.path.nodes) return this.#rest(); // until the tree is there
+    if (!this.path.isReady) return true;
+    if (this.path.isDone && this.share >= 1 && this.traced) {
+      if (this.isStale) this.#develop(this.traced);
+      return this.#rest();
+    }
+    this.#drawResting(time, quality);
+    return true;
+  }
+
+  #rest() {
+    this.onRest?.();
+    return false;
+  }
+
+  // Light to the picture on the screen.
+  #develop(light, options = {}) {
+    this.isStale = false;
+    this.finish.develop(null, light, { exposure: this.studio.exposure, marks: this.#marks(), ...options });
+  }
+
+  // One frame of the picture for motion.
+  #drawMoving() {
+    const { raster, gpu, canvas } = this;
+    const quality = QUALITIES[this.choices.quality];
+    const isFull = this.still >= PAUSE_FRAMES;
+    const scale = isFull ? quality.rest : Math.min(quality.scale, this.scale);
+    raster.resize(Math.round(scale * canvas.width), Math.round(scale * canvas.height));
+    const isStill = this.still > 0;
+    this.trust = Math.max(1, (this.trust ?? 1) * 0.93);
+    const draw = () => {
+      const isProbed = raster.probe(isStill ? 8 : 4);
+      const [jx, jy] = quasiRandom(raster.nFrames % 1024);
+      const { width, height } = raster.screens;
+      const view = this.#view([(2 * jx - 1) / width, (2 * jy - 1) / height]);
+      raster.render(view, { isStill, share: isStill ? Math.max(1 / (this.still + 1), 1 / 32) : 0.12, trust: this.trust });
+      this.moving = raster.focus(view, this.#lens());
+      this.#develop(this.moving);
+      return isProbed;
+    };
+    let isProbed = false;
+    if (isStill || gpu.timer.isBusy) isProbed = draw();
+    else gpu.timer.measure(() => { isProbed = draw(); }, (time) => this.#adapt(time, scale));
+    this.still = isProbed || !isStill ? this.still + 1 : this.still;
+  }
+
+  // Fewer pixels when the graphics processor is too slow, and more when it is
+  // not. Small differences do not count, or the size would never be at rest.
+  #adapt(time, scale) {
+    if (!time) return;
+    const wanted = Math.min(1, Math.max(LEAST_SCALE, scale * Math.sqrt(FRAME_GOAL / time)));
+    if (wanted < 0.92 * this.scale || wanted > 1.2 * this.scale || (wanted === 1 && this.scale > 0.85)) this.scale = wanted;
+  }
+
+  #view(shift = [0, 0]) {
+    return this.camera.view(this.scene, { hasTable: this.studio.hasTable, shift });
+  }
+
+  // Some more samples of path tracing, blended over the picture for motion.
+  #drawResting(time, { samples, noise }) {
+    const { path } = this;
+    if (!path.isRunning) {
+      path.begin(this.#traceUniforms(), { width: this.canvas.width, height: this.canvas.height, samples, noise });
+      this.share = 0;
+      this.shownSamples = 0;
+    }
+    const isComplete = path.step();
+    if (path.pass < FIRST_SAMPLES) return;
+    if (!this.shownSamples) this.blendStart = time;
+    const share = Math.min(1, (time - this.blendStart) / 1000 / BLEND);
+    // The picture changes less and less, so it is shown less and less often.
+    const isNews = isComplete && (path.isDone || path.pass >= 1.2 * this.shownSamples);
+    if (!isNews && share === this.share && !this.isStale) return;
+    if (isNews) {
+      this.shownSamples = path.pass;
+      this.traced = path.develop();
+    }
+    this.share = share;
+    this.#develop(this.traced, { from: this.moving, share });
+  }
+
+  #traceUniforms() {
+    const view = this.#view();
+    const lens = this.#lens();
+    return {
+      ...this.raster.lightUniforms(view), uEye: view.eye, uRight: view.right, uUp: view.up, uBack: view.back,
+      uTan: view.tan, uShift: [0, 0], uParallel: false, uAperture: lens.aperture, uFocus: lens.focus,
+    };
+  }
+
+  #lens() {
+    const { distance } = this.camera;
+    const { radius } = this.scene;
+    // Sharp in the front third, and a little soft at the far end.
+    const focus = Math.max(0.3 * distance, distance - 0.35 * radius);
+    return { focus, aperture: this.choices.depthOfField ? 0.0055 * focus : 0 };
+  }
+
+  #marks() {
+    if (!this.scene.hasMarks) return null;
+    const color = getComputedStyle(this.element).getPropertyValue("--accent").trim() || "#0b5cad";
+    return {
+      ids: this.raster.screens.ids.texture, primitives: this.raster.primitives, color: hexToRgb(color),
+      width: 2.5 * (window.devicePixelRatio || 1),
+    };
   }
 }
 
-// Turns a cell and its atoms so that c points along z.
-function turnUpright(cell, atoms) {
-  const cross = ([a, b, c], [d, e, f]) => [b * f - c * e, c * d - a * f, a * e - b * d];
-  const unit = (v) => v.map((x) => x / Math.hypot(...v));
-  const z = unit(cell[2]);
-  const y = unit(cross(z, cell[0]));
-  const axes = [cross(y, z), y, z];
-  const turn = (v) => axes.map((axis) => axis.reduce((sum, x, k) => sum + x * v[k], 0));
-  return { cell: cell.map(turn), atoms: atoms.map(([symbol, ...position]) => [symbol, ...turn(position)]) };
-}
-
-function repeat(atoms, bonds, cell, [na, nb, nc]) {
-  const all = { atoms: [], bonds: [] };
-  for (let i = 0; i < na * nb * nc; i += 1) {
-    const shift = toCartesian([i % na, Math.floor(i / na) % nb, Math.floor(i / (na * nb))], cell);
-    const first = all.atoms.length;
-    for (const [symbol, ...position] of atoms) all.atoms.push([symbol, ...add(position, shift)]);
-    for (const [j, k] of bonds) all.bonds.push([first + j, first + k]);
-  }
-  return all;
-}
-
-// Reads the CIF files that PORMAKE writes, so that the view shows exactly what
-// is downloaded. Atoms bonded across a face of the cell are repeated outside.
-export function readCif(text) {
-  const lines = text.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
-  const number = (key) => Number(lines.find((line) => line.startsWith(key)).split(/\s+/)[1]);
-  const [a, b, c] = ["a", "b", "c"].map((k) => number(`_cell_length_${k}`));
-  const [alpha, beta, gamma] = ["alpha", "beta", "gamma"].map((k) => number(`_cell_angle_${k}`) * Math.PI / 180);
-  const cx = Math.cos(beta);
-  const cy = (Math.cos(alpha) - Math.cos(beta) * Math.cos(gamma)) / Math.sin(gamma);
-  const cell = [
-    [a, 0, 0],
-    [b * Math.cos(gamma), b * Math.sin(gamma), 0],
-    [c * cx, c * cy, c * Math.sqrt(1 - cx * cx - cy * cy)],
-  ];
-
-  const rows = (first) => {
-    const start = lines.indexOf(first);
-    if (start < 0) return [];
-    let i = start;
-    while (lines[i].startsWith("_")) i += 1;
-    const found = [];
-    for (; i < lines.length && !/^(loop_|_|data_)/.test(lines[i]); i += 1) found.push(lines[i].split(/\s+/));
-    return found;
-  };
-
-  const index = new Map();
-  const fractions = [];
-  const atoms = rows("_atom_site_label").map(([label, symbol, ...rest], i) => {
-    index.set(label, i);
-    fractions.push(rest.slice(0, 3).map(Number));
-    return [symbol, ...toCartesian(fractions[i], cell)];
-  });
-
-  const outside = new Map();
-  const copyOutside = (i, image) => {
-    const key = `${i} ${image}`;
-    if (!outside.has(key)) {
-      outside.set(key, atoms.length);
-      atoms.push([atoms[i][0], ...toCartesian(add(fractions[i], image), cell)]);
-    }
-    return outside.get(key);
-  };
-  const bonds = [];
-  for (const [label1, label2, , symmetry] of rows("_geom_bond_atom_site_label_1")) {
-    const [i, j] = [index.get(label1), index.get(label2)];
-    if (symmetry === ".") {
-      bonds.push([i, j]);
-    } else {
-      const image = [...symmetry.split("_")[1]].map((digit) => Number(digit) - 5);
-      bonds.push([i, copyOutside(j, image)]);
-      bonds.push([copyOutside(i, image.map((n) => -n)), j]);
-    }
-  }
-  return { cell, atoms, bonds };
+function rendererName(gl) {
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "";
 }

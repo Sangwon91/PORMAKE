@@ -1,0 +1,10 @@
+/* The 3D view inside of #viewer. The page decides about its place and size. */
+
+.view-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.view-canvas:active { cursor: grabbing; }
