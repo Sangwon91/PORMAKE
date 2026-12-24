@@ -5,7 +5,7 @@ import pytest
 import scipy.sparse
 from ase.geometry import cell_to_cellpar
 from packing_checks import layer_net
-from settling_tools import bonds_and_angles, build, joined_blocks
+from settling_tools import bonds_and_angles, build, joined_blocks, passages
 
 import pormake
 from pormake import settling, subgroups
@@ -649,6 +649,23 @@ class TestUnusualNets:
         )
         assert settled.changed
         assert settled.strain < settled.strain_before
+
+    @pytest.mark.parametrize("linker", ["E6", "E_benzimidazolate"])
+    def test_nets_do_not_pass_through_each_other(self, linker):
+        """Atoms do so for some steps, but the nets stay where they are."""
+        structure = joined_blocks(on_all_edges(two_cubic_nets(), linker))
+        blocks, joints, cell = structure
+        model = RigidBlocks(*structure)
+        parts = Symmetry(model).net.parts
+        settled = settle(*structure)
+        assert settled.changed
+        before, after = (blocks, cell), (settled.blocks, settled.cell)
+        assert not passages(before, after, joints, parts)
+
+        pushed = [block.copy() for block in settled.blocks]
+        for block, part in zip(pushed, parts, strict=True):
+            block.atoms.translate(part * np.array([0.9, 0.5, 0.2]) @ cell)
+        assert passages(before, (pushed, settled.cell), joints, parts)
 
     def test_double_layer(self):
         """The mean of the neighbors is the same for both of its nodes."""
