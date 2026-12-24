@@ -138,8 +138,8 @@ methods are the same as well. Please check these points:
 - `pormake.decompose` takes the CIF file of a crystal apart into building blocks and their
   net, and accounts for every other atom in it: guests, ions, disorder, missing hydrogen.
   `verify` builds the crystal again from the parts and compares all atoms, `replace`
-  exchanges blocks, `nets` names the net under four conventions of cutting, and `write`
-  saves everything. Rods, sheets, frameworks without metal atoms, interpenetrating
+  exchanges blocks, `nets` names the net under five conventions, among them the points of
+  extension by which frameworks with rods are usually named, and `write` saves everything. Rods, sheets, frameworks without metal atoms, interpenetrating
   frameworks and, as an option, frameworks held by hydrogen bonds are included.
 - `pormake.decomposer.Library` does this for many files, with limits on time and memory for
   each, and collects their distinct blocks.

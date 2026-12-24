@@ -17,6 +17,7 @@ from .contents import Inventory, take_stock, without
 from .crystal import read_crystal
 from .cutting import CONVENTIONS, find_cuts
 from .errors import DecompositionError
+from .extension import POINTS_OF_EXTENSION, find_extension_net
 from .framework_net import FrameworkNet
 from .graph import add, copies_per_cell, reduce_cell, subtract
 from .hydrogen import with_hydrogen
@@ -57,7 +58,8 @@ def decompose(
         building blocks of PORMAKE: a cluster keeps the groups that hold its
         metal atoms, such as carboxylates. ``"single-node"`` makes one vertex
         of every inorganic and every organic unit, ``"all-node"`` one of every
-        branch point, and ``"ligand"`` cuts at the metal atoms.
+        branch point (a system of fused rings is one of them), and ``"ligand"``
+        cuts at the metal atoms.
     block : str or int, optional
         Data block of the CIF file, by default the first one with atoms.
     bonds : {"auto", "file", "distances"}, optional
@@ -104,6 +106,12 @@ def decompose(
         (hydrogen, ("report", "add"), "hydrogen"),
         (ambiguous, ("raise", "accept"), "ambiguous"),
     ):
+        if value == POINTS_OF_EXTENSION:
+            raise ValueError(
+                f"{POINTS_OF_EXTENSION!r} names a net only, its vertices are no "
+                "building blocks: decompose with another convention and "
+                f"look at nets()[{POINTS_OF_EXTENSION!r}]"
+            )
         if value not in choices:
             raise ValueError(
                 f"{what} must be one of {', '.join(choices)}, not {value!r}"
@@ -372,7 +380,9 @@ class Decomposition:
         -------
         dict
             By convention the :class:`FrameworkNet` of the first framework, or
-            a sentence why there is none.
+            a sentence why there is none. ``"points-of-extension"`` has an
+            :class:`ExtensionNet`, by which frameworks with rods are usually
+            named. There are no blocks for it.
         """
         found = {}
         for convention in CONVENTIONS:
@@ -391,6 +401,12 @@ class Decomposition:
                 found[convention] = str(error)
             else:
                 found[convention] = other.net
+        try:
+            found[POINTS_OF_EXTENSION] = find_extension_net(
+                self.crystal, self.net.database
+            )
+        except DecompositionError as error:
+            found[POINTS_OF_EXTENSION] = str(error)
         return found
 
     def replace(self, blocks):
@@ -446,6 +462,11 @@ class Decomposition:
                 text += f", {framework.copies} copies"
             lines.append(f"  framework {k + 1}: {text}")
             lines += [f"    {note}" for note in framework.notes]
+            if framework.has_rods:
+                lines.append(
+                    "    Frameworks with rods are often named by their points "
+                    "of extension, see nets()."
+                )
         if self.n_frameworks > 1:
             lines.append(
                 f"  {self.n_frameworks} separate frameworks interpenetrate or "

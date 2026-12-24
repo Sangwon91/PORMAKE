@@ -148,9 +148,10 @@ Values that are not listed only limit the time of a search. They are at the top 
 | `_APART`, `_APART_CH`, `_APART_HH` | 2.05, 1.7, 1.2 | `disorder.py` | Atoms that are not bonded are at least this far apart. Two positions that are closer exclude each other below `_AVERAGED` = 0.85 of it, in between it speaks against having both |
 | `FULL` | 0.99 | `disorder.py` | An atom with this occupancy is always there |
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
-| `MAX_CHELATE_RING` | 7 | `cutting.py` | Atoms in the largest ring that one metal atom closes with a ligand |
-| `MAX_TIE_RING` | 8 | `cutting.py` | Atoms in the largest ring that ties two metal atoms together, that of two carboxylates |
-| `MOLECULAR_RINGS` | 20 to 6 | `cutting.py` | Largest ring that belongs to a molecule. Larger ones are pores. An 18-crown-6 has 18 atoms. The next value counts when the rings do not separate into molecules with the one before |
+| `MAX_CHELATE_RING` | 7 | `ligands.py` | Atoms in the largest ring that one metal atom closes with a ligand |
+| `MAX_TIE_RING` | 8 | `ligands.py` | Atoms in the largest ring that ties two metal atoms together, that of two carboxylates |
+| `MOLECULAR_RINGS` | 20 to 6 | `ligands.py` | Largest ring that belongs to a molecule. Larger ones are pores. An 18-crown-6 has 18 atoms. The next value counts when the rings do not separate into molecules with the one before |
+| `_DETOUR` | 1.64 | `extension.py` | Two points of extension are neighbors unless the way over a third one, closer to both, is less than this many times as long. Values from 1.60 to 1.68 give the names in print for 12 frameworks |
 | `MAX_LENGTH`, `MIN_ANGLE` | 3.1, 140 | `hydrogen_bonds.py` | Strong and medium hydrogen bonds between N and O |
 | `SAME_SHAPE` | 0.3 | `units.py` | Copies of which some atom except hydrogen is farther from its counterpart have another shape and become a unit of their own. Wider limits give few units less, and a rod that is wrong by half an angstrom already makes other arrangements of the rods fit better than that of the crystal (MIL-68) |
 | `_SAME_FORM` | 0.25 | `recognition.py` | Bundled blocks that fit a unit this equally well have the same form; then the one of the main collection is named |

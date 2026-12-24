@@ -307,6 +307,7 @@ def test_written_files_can_be_read_again(mof5, tmp_path):
 
 def test_net_under_every_convention(mof5):
     nets = pm.decompose(mof5).nets()
+    assert nets.pop("points-of-extension").name == "cab"
     assert set(nets) == {"blocks", "single-node", "all-node", "ligand"}
     assert all(net.name == "pcu" for net in nets.values())
 

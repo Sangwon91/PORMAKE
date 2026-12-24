@@ -169,15 +169,22 @@ A **unit** is a part of a crystal between cuts, for example one of its clusters.
 units become one building block, made from the copy that is closest to all the others.
 Units with three or more connection points are nodes, those with two are linkers.
 
-A **convention** says where to cut. All four answers are right, but they are different
-nets, so a result always names its convention:
+A **convention** says where to cut. All answers are right, but they are different nets,
+so a result always names its convention:
 
 | Convention | What becomes a vertex |
 | --- | --- |
 | `blocks` | What the bundled blocks contain: a cluster with the groups that hold its metal atoms, such as carboxylates |
-| `single-node` | Every inorganic and every organic unit |
-| `all-node` | Also every branch point inside an organic unit |
+| `single-node` | Every inorganic and every organic unit. Without metal atoms, branch points that a bond between carbon atoms joins count as one molecule |
+| `all-node` | Also every branch point inside an organic unit. A system of fused rings is one branch point, so pyrene with four arms has four neighbors |
 | `ligand` | Metal atoms or clusters without organic atoms, and whole ligands |
+| `points-of-extension` | The places where ligands leave the clusters and rods, and the branch points of the ligands |
+
+A **point of extension** is the carbon atom of a carboxylate, the phosphorus atom of a
+phosphonate, or an azolate ring. The points of one cluster or rod are neighbors unless a
+third one lies between them. Frameworks with rods are usually named this way: MIL-53 is
+`sra` and MOF-74 is `etb`. The metal atoms are no vertices, so this convention gives a name
+and no blocks. It is an entry of `Decomposition.nets` and no option of `decompose`.
 
 The **own net** of a crystal has its vertices, lengths and angles. The **ideal net** is the
 known net of the same name with all lengths taken from the blocks.

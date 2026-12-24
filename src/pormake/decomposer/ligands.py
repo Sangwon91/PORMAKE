@@ -202,6 +202,17 @@ class Framework:
         holds = self.holds(ligand)
         return len({(metal, cell) for _, metal, cell, _ in holds}) > 1
 
+    def is_shared(self, metal, cell, piece):
+        """Return whether a metal atom at a ligand joins it to others.
+
+        It does not if it holds no other ligand that leads further, like the
+        metal atom of a porphyrin. ``cell`` is relative to the ligand.
+        """
+        return any(
+            piece.cells.get(j) != add(cell, image) and self.links(j)
+            for j, image, _ in self.graph.neighbors[metal]
+        )
+
     def seat(self, donor, piece):
         """Return the only heavy neighbor of a donor in its ligand, if any.
 

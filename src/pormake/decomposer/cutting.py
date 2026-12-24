@@ -25,7 +25,7 @@ import itertools
 from collections import defaultdict
 from dataclasses import dataclass
 
-from .elements import is_metal
+from .elements import CARBON, is_metal
 from .errors import DecompositionError
 from .graph import HOME, Clusters, add, subtract
 from .ligands import Fragment, Framework
@@ -213,16 +213,51 @@ class _Cutting(Framework):
 
     def _cut_covalent(self, convention):
         """Separate a framework without metal atoms at its branch points."""
-        if convention not in ("blocks", "all-node"):
+        if convention == "ligand":
             raise DecompositionError(
                 f"the convention {convention!r} refers to metal atoms, and "
                 f"the framework {self.formula(self.piece.cells)} has none; "
-                "use 'blocks' or 'all-node'"
+                "use another one"
             )
         cut = self._cuts_in_ligand(self.piece, convention)
+        clusters = self._clusters_without(cut)
+        if convention == "single-node":
+            whole = self._clusters_without(
+                cut - self._bonds_in_molecules(cut, clusters)
+            )
+            if not self._is_too_large(whole):
+                return whole
+        return clusters
+
+    def _clusters_without(self, cut):
+        """Return the parts of a framework without metal atoms."""
         clusters = Clusters(self.graph.n_vertices)
         self._hold_together(clusters, self.fragments(cut))
         return clusters
+
+    def _bonds_in_molecules(self, cut, clusters):
+        """Return the cuts between two branch points of the same molecule.
+
+        Covalent frameworks are made by forming bonds to nitrogen, oxygen or
+        boron, so branch points that a bond between carbon atoms joins were one
+        molecule before.
+        """
+        around = defaultdict(set)
+        for bond in cut:
+            i, j, image = self.graph.bonds[bond]
+            back = subtract(HOME, image)
+            for a, b, step in ((i, j, image), (j, i, back)):
+                root, inner = clusters.find(a)
+                around[root].add(clusters.instance(b, add(inner, step)))
+        return {
+            bond
+            for bond in cut
+            if all(
+                self.numbers[i] == CARBON
+                and len(around[clusters.find(i)[0]]) > 2
+                for i in self.graph.bonds[bond][:2]
+            )
+        }
 
     def _cut_ligands(self, convention):
         """Cut between donor groups and the rest of the ligands."""
@@ -293,10 +328,7 @@ class _Cutting(Framework):
             if len(metals) > 1 or not all(h[0] in on_ring for h in holds):
                 continue
             ((metal, cell),) = metals
-            if any(
-                ligand.piece.cells.get(j) != add(cell, image) and self.links(j)
-                for j, image, _ in self.graph.neighbors[metal]
-            ):
+            if self.is_shared(metal, cell, ligand.piece):
                 yield group, {bond for *_, bond in holds}
 
     def _take_arms(self, skeleton, groups, held, branches, on_ring):

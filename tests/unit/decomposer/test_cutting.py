@@ -284,6 +284,23 @@ def test_a_covalent_framework_is_cut_at_its_branch_points():
         sketch.cut("ligand")
 
 
+def test_branch_points_of_one_molecule_are_a_single_node():
+    """Two rings with a bond between them and two bridges each, as in a COF."""
+    ring = benzene("C1", "C2", "C3", "C4", "C5", "C6")
+    other = benzene("C11", "C12", "C13", "C14", "C15", "C16")
+    bridges = [
+        f"C{a} C2{k}, C2{k} N{k}, N{k} N{k}', N{k}' C3{k}, C3{k} C1{b}+{cell}"
+        for k, (a, b, cell) in enumerate([(3, 3, "a"), (5, 5, "b")])
+    ]
+    sketch = Sketch(f"{ring}, {other}, C1 C11, {', '.join(bridges)}")
+
+    split, _ = sketch.cut("blocks")
+    whole, _ = sketch.cut("single-node")
+
+    assert split - whole == {("C1", "C11")}
+    assert whole < split
+
+
 def test_the_order_of_atoms_and_bonds_does_not_matter():
     sketch = Sketch(SALICYLATES)
     expected = {

@@ -15,8 +15,62 @@ from .rebuild import (
 from .rods import net_between_rods, place_rods, shrink
 
 
+class NamedNet:
+    """What can be said about a net once it was compared with the known ones.
+
+    Those that inherit from it have the attributes ``identity``, ``problem``,
+    ``periodicity`` and ``coordination``.
+    """
+
+    simplified_names = ()
+
+    @property
+    def names(self):
+        """tuple of str: All names of the net, the most common one first."""
+        return () if self.identity is None else tuple(self.identity.names)
+
+    @property
+    def name(self):
+        """str or None: The most common name of the net."""
+        return self.names[0] if self.names else None
+
+    @property
+    def certainty(self):
+        """str: What the name, or that there is none, is worth."""
+        if self.identity is None:
+            return self.problem
+        return str(self.identity.certainty)
+
+    @property
+    def notes(self):
+        """tuple of str: What limits the search for the name."""
+        return () if self.identity is None else tuple(self.identity.notes)
+
+    def describe(self):
+        """Return the net in a few words."""
+        if self.name:
+            text = f"{self.name} ({self.certainty})"
+            if others := self.names[1:]:
+                text += f", also called {', '.join(others)}"
+            return text
+        if self.identity is None:
+            return f"none, {self.certainty}"
+        kind = {3: "net", 2: "layer", 1: "chain"}.get(self.periodicity, "net")
+        degrees = sorted({n for _, n in self.coordination})
+        text = (
+            f"a {kind} without a known name ({self.certainty}), "
+            f"{','.join(map(str, degrees))}-connected"
+        )
+        if self.simplified_names:
+            text += (
+                f", which is {self.simplified_names[0]} if linkers that join "
+                "the same two nodes count as one edge"
+            )
+        return text
+
+
 @dataclass(eq=False)
-class FrameworkNet:
+class FrameworkNet(NamedNet):
     """One framework of a crystal: its units and how they are joined.
 
     Attributes
@@ -137,16 +191,6 @@ class FrameworkNet:
             raise DecompositionError(str(error.args[0])) from error
 
     @property
-    def names(self):
-        """tuple of str: All names of the net, the most common one first."""
-        return () if self.identity is None else tuple(self.identity.names)
-
-    @property
-    def name(self):
-        """str or None: The most common name of the net."""
-        return self.names[0] if self.names else None
-
-    @property
     def has_parallel_edges(self):
         """bool: Whether several linkers join the same two nodes."""
         if self.has_rods:
@@ -170,18 +214,6 @@ class FrameworkNet:
         )
 
     @property
-    def certainty(self):
-        """str: What the name, or that there is none, is worth."""
-        if self.identity is None:
-            return self.problem
-        return str(self.identity.certainty)
-
-    @property
-    def notes(self):
-        """tuple of str: What limits the search for the name."""
-        return () if self.identity is None else tuple(self.identity.notes)
-
-    @property
     def periodicity(self):
         """int: Number of directions in which the net repeats."""
         blocks = max((len(unit.shape.lattice) for unit, _ in self.units))
@@ -199,28 +231,6 @@ class FrameworkNet:
             for v, f in enumerate(self.network.vertices)
         )
         return dict(sorted(found.items()))
-
-    def describe(self):
-        """Return the net in a few words."""
-        if self.name:
-            text = f"{self.name} ({self.certainty})"
-            if others := self.names[1:]:
-                text += f", also called {', '.join(others)}"
-            return text
-        if self.identity is None:
-            return f"none, {self.certainty}"
-        kind = {3: "net", 2: "layer", 1: "chain"}.get(self.periodicity, "net")
-        degrees = sorted({n for _, n in self.coordination})
-        text = (
-            f"a {kind} without a known name ({self.certainty}), "
-            f"{','.join(map(str, degrees))}-connected"
-        )
-        if self.simplified_names:
-            text += (
-                f", which is {self.simplified_names[0]} if linkers that join "
-                "the same two nodes count as one edge"
-            )
-        return text
 
     def __repr__(self):
         """Return the name of the net and its size."""
