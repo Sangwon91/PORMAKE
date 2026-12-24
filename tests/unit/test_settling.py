@@ -8,7 +8,7 @@ from settling_tools import bonds_and_angles, build, joined_blocks
 import pormake
 from pormake import settling
 from pormake.fits import good_fits
-from pormake.joint_symmetry import Symmetry
+from pormake.joint_symmetry import STEPS, Symmetry, _place_codes
 from pormake.rigid_blocks import RigidBlocks
 from pormake.settling import SAME_STRAIN, settle
 
@@ -153,6 +153,16 @@ def test_equally_good_sides_do_not_depend_on_the_numbers():
     np.testing.assert_allclose(
         cell_parameters(again), cell_parameters(first), atol=2e-3
     )
+
+
+def test_places_have_distinct_codes_with_short_integers():
+    kinds, steps = np.arange(5), np.full((5, 3), STEPS - 1)
+    codes = _place_codes(kinds, steps)
+    # The default integers of a web browser have 32 bits.
+    short = _place_codes(kinds.astype(np.int32), steps.astype(np.int32))
+
+    assert (np.diff(codes) > 0).all()
+    np.testing.assert_array_equal(short, codes)
 
 
 def test_result_is_reproducible(structure, settled):

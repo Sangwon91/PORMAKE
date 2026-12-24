@@ -144,7 +144,7 @@ class PeriodicGraph:
         # A vertex of the infinite graph is one integer: the origin its shell
         # grows from, its cell and its index. Adding a constant follows an
         # edge.
-        strides = np.array([base * base, base, 1]) * n
+        strides = np.array([base * base, base, 1], dtype=np.int64) * n
         starts, stops = self.ends.T
         jumps = self.images @ strides
         tails = np.concatenate([starts, stops])
@@ -164,7 +164,9 @@ class PeriodicGraph:
                 "a less skewed cell"
             )
         shell = (
-            np.arange(len(origins)) * block + reach * strides.sum() + origins
+            np.arange(len(origins), dtype=np.int64) * block
+            + reach * strides.sum()
+            + origins
         )
         previous = np.empty(0, dtype=np.int64)
         sizes = []

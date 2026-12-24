@@ -793,8 +793,10 @@ class RigidBlocks:
         Only translations by up to 511 cells differ, which is far more than
         any two neighbors are apart.
         """
-        shifts = (images + 512) @ np.array([1 << 20, 1 << 10, 1])
-        return (first * len(self.numbers) + second) * (1 << 30) + shifts
+        # The default integers of some platforms are too short.
+        strides = np.array([1 << 20, 1 << 10, 1], dtype=np.int64)
+        pairs = first.astype(np.int64) * len(self.numbers) + second
+        return pairs * (1 << 30) + (images + 512) @ strides
 
     def _is_outdated(self, arrangement):
         """Return whether atoms moved too far for the list of pairs."""

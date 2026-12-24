@@ -84,7 +84,7 @@ def put_in_order(blocks, joints):
     def keys(origin):
         # No simple fraction is on the border between two steps.
         steps = np.floor(((x - x[origin]) % 1.0 + BORDER) * STEPS) % STEPS
-        return kinds * STEPS**3 + steps.astype(int) @ [STEPS**2, STEPS, 1]
+        return _place_codes(kinds, steps)
 
     best = min(origins, key=lambda origin: np.sort(keys(origin)).tolist())
     order = np.argsort(keys(best), kind="stable")
@@ -98,6 +98,19 @@ def put_in_order(blocks, joints):
     ]
     joints[swapped] = back[swapped]
     return order, joints[np.lexsort(joints.T[::-1])]
+
+
+def _place_codes(kinds, steps):
+    """Return an integer for each block that sorts by kind and position.
+
+    Parameters
+    ----------
+    kinds : numpy.ndarray of int, shape (n,)
+    steps : numpy.ndarray of shape (n, 3)
+        Whole numbers from 0 to ``STEPS - 1``.
+    """
+    strides = np.array([STEPS**2, STEPS, 1], dtype=np.int64)
+    return kinds.astype(np.int64) * STEPS**3 + steps.astype(np.int64) @ strides
 
 
 class JointNet(_Net):
