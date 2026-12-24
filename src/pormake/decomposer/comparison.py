@@ -52,7 +52,7 @@ _MAX_POOL = 60
 _MAX_RELATIONS = 400
 _MAX_SHIFTS = 20000
 _MAX_TRIALS = 3000
-_MAX_FULL_TRIALS = 60
+_MAX_FULL_TRIALS = 200
 _MAX_PAIRED_ATOMS = 60000
 _MAX_VECTORS = 3000
 # Atoms whose offset is tried as that of all others, if the partners are known.

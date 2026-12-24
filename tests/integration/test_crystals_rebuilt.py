@@ -3,6 +3,8 @@
 import pytest
 from reference_crystals import ANSWERS, crystals, taken_apart
 
+from pormake.decomposer.proof import SETTLED
+
 # Without hydrogen, and with linkers turned as in the crystal (angstrom).
 _LIMITS = {
     # Nodes that are turned against the directions of their neighbors.
@@ -38,6 +40,17 @@ def test_crystal_is_built_again(name):
     assert not own.reason
     assert own.without_twist < _LIMITS.get(name, 0.3)
     assert own.cell_change < 0.01
+
+
+@pytest.mark.parametrize(
+    "name", crystals(["COF-300", "MOF-801", "PCN-225", "ZIF-8"])
+)
+def test_blocks_settle_on_the_ideal_net_to_where_they_are(name):
+    """Bent linkers and turned nodes are off before they settle."""
+    proof = taken_apart(name).verify()
+
+    assert proof.worst("ideal net").max_heavy_displacement > 0.5
+    assert proof.worst(SETTLED).max_heavy_displacement < 0.4
 
 
 def test_parts_of_the_largest_crystal_are_complete():
