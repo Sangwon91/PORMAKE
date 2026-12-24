@@ -16,11 +16,13 @@ The build proceeds in stages:
    (:mod:`~pormake.twist`), drop the "X" connection points and fuse the bonds
    they stood for;
 3. where nodes fit equally well in several orientations, pick the ones that
-   let the planes along the edges line up (:mod:`~pormake.orientation`),
-   assemble the structure again and keep the better one.
+   suit their neighbors and the shape of the net
+   (:mod:`~pormake.orientation`), assemble the structure again and keep the
+   best one.
 """
 
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import compress
 from numbers import Integral
 
@@ -33,20 +35,24 @@ from .framework import MAX_BOND_LENGTH, Framework
 from .local_structure import LocalStructure
 from .locator import Locator
 from .log import logger
-from .orientation import choose_node_fits
+from .orientation import NodeOrientations
 from .scaler import Scaler
 from .topology import Topology
-from .twist import CLASH_WEIGHT, lay_linkers, measure_twists
+from .twist import CLASH_WEIGHT, JointReport, lay_linkers, measure_joints
 
-# Weights to try for the squared bend (radians) of an edge against the
-# mismatch of the planes at its ends, see `choose_node_fits`.
-BEND_WEIGHTS = (10.0, 100.0)
+# A structure with less strain per edge than this needs no further attempts to
+# improve it.
+SMALL_STRAIN = 1.0
+
+# A larger cell is worth mentioning when it promises to save at least this much
+# strain per edge, and at least this fraction of all strain.
+MIN_GAIN_OF_SUPERCELL = 0.1
 
 # Orientations are never improved at the expense of the fit of the nodes or
 # of the cell. Changes of the RMSD and of the misfit of the scaled net below
 # these values do not count.
-MAX_RMSD_INCREASE = 1e-3
-MAX_MISFIT_INCREASE = 5e-3
+MAX_RMSD_INCREASE = 0.01
+MAX_MISFIT_INCREASE = 0.02
 
 # A given permutation is reported when its fit exceeds the best one by this
 # value and by this factor.
@@ -58,7 +64,7 @@ MAX_EXCESS_RATIO = 2.0
 MAX_RMSD_FOR_ADVICE = 0.3
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class _Draft:
     """An assembled framework and how well it came out.
 
@@ -80,8 +86,8 @@ class _Draft:
         The structure without connection points.
     joint_lengths : numpy.ndarray
         Lengths of the bonds between blocks.
-    twists : numpy.ndarray
-        Result of :func:`~pormake.twist.measure_twists`.
+    joints : JointReport
+        How well the blocks meet.
     """
 
     blocks: list
@@ -96,7 +102,7 @@ class _Draft:
     bond_types: list
     bond_images: np.ndarray
     joint_lengths: np.ndarray
-    twists: np.ndarray
+    joints: JointReport
 
     @property
     def has_room(self):
@@ -111,21 +117,15 @@ class _Draft:
             and self.relax_obj <= other.relax_obj + MAX_MISFIT_INCREASE
         )
 
+    @cached_property
     def strain(self):
-        """Return one number for everything that is wrong with the structure.
+        """One number for everything that is wrong with the structure.
 
-        It adds up twisted joints, overlapping atoms and nodes that do not
-        fit their slots, with the weights used to choose the orientations.
-        It is infinite if the cell has collapsed.
+        It adds up twists, gaps and bends of the joints, and overlapping
+        atoms. It is infinite if the cell has collapsed.
         """
-        coordination = [
-            len(self.net.neighbor_list[i]) for i in self.net.node_indices
-        ]
-        return (
-            np.nansum(1 - np.cos(2 * np.radians(self.twists)))
-            + CLASH_WEIGHT
-            * total_overlap(self.atoms, self.bonds, self.bond_images)
-            + BEND_WEIGHTS[0] * np.sum(coordination * self.rmsds**2)
+        return self.joints.strain + CLASH_WEIGHT * total_overlap(
+            self.atoms, self.bonds, self.bond_images
         )
 
 
@@ -307,13 +307,17 @@ class Builder:
 
         Connection points alone do not fix the rotation of a linker about
         its axis, nor which of several equally good fits of a node to use.
-        By default both are chosen so that the planar groups meeting at each
-        joint (carboxylates, aromatic rings) are as coplanar as the net
-        allows. Bonds and the quality of the fits do not depend on it.
+        By default both are chosen so that every joint is as close to its
+        preferred twist as the net allows. Conjugation favors coplanar groups
+        (a carboxylate on an aromatic ring), and atoms that would come too
+        close turn them away from each other (two aromatic rings, or a
+        carboxylate next to bulky substituents). Where nodes fit equally well
+        in several orientations, those are preferred that strain the net
+        least.
 
         Some arrangements need more than one cell: in MOF-5 neighboring
         clusters are mirror images, which a ``pcu`` cell with its single
-        node cannot hold. A warning then names the supercell to build on.
+        node cannot hold. The result then names a larger cell to try.
 
         Parameters
         ----------
@@ -362,14 +366,21 @@ class Builder:
                 Blocks that do not suit the net leave gaps, so this is a
                 good filter for unusable structures.
             ``twist_residuals``
-                Array of shape ``(n_slots, 2)``. Row ``e`` holds, for edge
-                slot ``e``, the angle in degrees between the planes that
-                meet at the first and at the second end of the edge: 0 is
-                coplanar, 90 perpendicular. Without a linker, or with a
-                straight one, both are the angle between the two nodes. NaN
-                marks node slots and ends without a planar group.
+                Array of shape ``(n_slots, 2)``. Row ``e`` holds, for the
+                first and the second end of edge slot ``e``, how far the
+                angle between the planes that meet there is from the angle
+                they prefer, in degrees. The preferred angle is 0 for a
+                carboxylate on an aromatic ring and about 40 for two such
+                rings. Without a linker, or with a straight one, both values
+                are those of the two nodes. NaN marks node slots and ends
+                without a planar group.
             ``max_twist``, ``mean_twist``
-                Largest and average of these angles, NaN without any.
+                Largest and average of these deviations, NaN without any.
+            ``better_supercell``
+                Repeats of the net, such as ``(2, 2, 2)``, that may allow a
+                better arrangement of the blocks, or ``None``. To try it,
+                build on ``topology * repeats``. This is an estimate and
+                does not mean that anything is wrong with the structure.
 
         Raises
         ------
@@ -394,8 +405,9 @@ class Builder:
         draft = self._assemble(
             topology, edges, blocks, chosen, optimize_orientation
         )
+        supercell = None
         if optimize_orientation:
-            draft = self._turn_nodes(topology, edges, draft, given)
+            draft, supercell = self._turn_nodes(topology, edges, draft, given)
         if draft.has_room:
             _warn_long_joints(topology, draft.joint_lengths)
         else:
@@ -408,7 +420,8 @@ class Builder:
                 topology.name,
             )
 
-        measured = draft.twists[~np.isnan(draft.twists)]
+        residuals = draft.joints.residuals
+        measured = residuals[~np.isnan(residuals)]
         info = {
             "topology": draft.net,
             "located_bbs": draft.located_bbs,
@@ -417,9 +430,10 @@ class Builder:
             "max_rmsd": np.max(draft.rmsds),
             "mean_rmsd": np.mean(draft.rmsds),
             "max_joint_length": np.max(draft.joint_lengths),
-            "twist_residuals": draft.twists,
+            "twist_residuals": residuals,
             "max_twist": np.max(measured) if measured.size else np.nan,
             "mean_twist": np.mean(measured) if measured.size else np.nan,
+            "better_supercell": supercell,
         }
 
         framework = Framework(
@@ -441,6 +455,12 @@ class Builder:
             info["relax_obj"],
             info["max_joint_length"],
         )
+        if supercell is not None:
+            logger.info(
+                "The blocks may suit each other better in a larger cell. "
+                "Build on `topology * %s` to find out.",
+                supercell,
+            )
         return framework
 
     def _match_nodes(self, topology, bbs, given, accuracy):
@@ -613,38 +633,33 @@ class Builder:
             bond_types=bond_types,
             bond_images=bond_images,
             joint_lengths=np.linalg.norm(joints, axis=1),
-            twists=measure_twists(net, edges, located_bbs, permutations),
+            joints=measure_joints(net, edges, located_bbs, permutations),
         )
 
     def _turn_nodes(self, topology, edges, draft, given):
-        """Return a draft with better node orientations, if there is one.
+        """Return the draft with the best node orientations that were found.
 
-        The orientations are chosen edge by edge, which does not foresee how
-        irregular blocks distort the net together. So the result is built
-        and only accepted if the whole structure is better and the nodes fit
-        as well as before. Otherwise the choice is repeated with more regard
-        for the shape of the net.
+        The orientations are chosen with simple models of the net. So the
+        result is built and only accepted if the whole structure is better
+        and the nodes fit about as well as before.
+
+        Returns
+        -------
+        draft : _Draft
+            The given one if there is none better.
+        supercell : tuple of int or None
+            Repeats of the net that promise a better arrangement.
         """
-        strain = draft.strain()
-        for attempt, bend_weight in enumerate(BEND_WEIGHTS):
-            choice = choose_node_fits(
-                topology,
-                draft.net,
-                edges,
-                draft.blocks,
-                draft.permutations,
-                bend_weight=bend_weight,
-                fixed=given,
-            )
-            if (
-                attempt == 0
-                and choice.supercell is not None
-                and draft.rmsds.max() < MAX_RMSD_FOR_ADVICE
-            ):
-                _suggest_supercell(topology, choice.supercell)
-            if not choice.fits:
-                break
-
+        orientations = NodeOrientations(
+            topology,
+            draft.net,
+            edges,
+            draft.blocks,
+            draft.permutations,
+            fixed=given,
+        )
+        best = draft
+        for choice in orientations.choices():
             blocks = list(draft.blocks)
             permutations = list(draft.permutations)
             for i, fit in choice.fits.items():
@@ -655,13 +670,30 @@ class Builder:
             candidate = self._assemble(
                 topology, edges, blocks, permutations, align=True
             )
-            if candidate.fits_like(draft) and candidate.strain() < strain:
-                logger.debug(
-                    "Turned over nodes %s to align neighboring blocks.",
-                    list(choice.fits),
-                )
-                return candidate
-        return draft
+            accepted = (
+                candidate.fits_like(draft) and candidate.strain < best.strain
+            )
+            logger.debug(
+                "Turned over nodes %s to suit their neighbors. It is %sproven "
+                "that no other choice suits them better. The strain changes "
+                "from %.3g to %.3g, so the result is %s.",
+                list(choice.fits),
+                "" if choice.is_optimal else "not ",
+                best.strain,
+                candidate.strain,
+                "kept" if accepted else "discarded",
+            )
+            if accepted:
+                best = candidate
+            if best.strain < SMALL_STRAIN * len(edges):
+                break
+
+        # Blocks that do not suit their slots at all need no advice on how to
+        # arrange them, and without strain there is nothing to gain.
+        min_gain = MIN_GAIN_OF_SUPERCELL * max(len(edges), best.strain)
+        if best.rmsds.max() > MAX_RMSD_FOR_ADVICE or best.strain < min_gain:
+            return best, None
+        return best, orientations.find_better_supercell(min_gain)
 
     def _warn_no_room(self, topology, draft):
         """Name the node block that made the cell collapse.
@@ -814,19 +846,6 @@ def _order_linker(topology, edge, bbs, given):
         return None
     first, second = (topology.node_types[i] for i in edge.nodes)
     return np.array([0, 1] if first <= second else [1, 0])
-
-
-def _suggest_supercell(topology, supercell):
-    """Tell the user which supercell would avoid twisted linkers."""
-    a, b, c = supercell
-    factor = a if a == b == c else (a, b, c)
-    logger.warning(
-        "The unit cell of %s is too small for the best arrangement of these "
-        "nodes, so neighboring blocks stay twisted against each other. "
-        "Build on the supercell `topology * %s` to avoid that.",
-        topology.name,
-        factor,
-    )
 
 
 def _warn_long_joints(topology, lengths):

@@ -195,12 +195,14 @@ def draft(**changes):
     [
         ({}, True),
         ({"rmsds": np.array([0.05, 0.02]), "relax_obj": 0.01}, True),
+        # Differences that nobody would notice do not count.
+        ({"rmsds": np.array([0.105, 0.025]), "relax_obj": 0.06}, True),
         # One node fits worse although the average improves.
-        ({"rmsds": np.array([0.11, 0.00])}, False),
+        ({"rmsds": np.array([0.12, 0.00])}, False),
         # The worst node is as before but the average is higher.
         ({"rmsds": np.array([0.10, 0.06])}, False),
         # The nodes fit, but the cell had to give way.
-        ({"relax_obj": 0.06}, False),
+        ({"relax_obj": 0.08}, False),
     ],
 )
 def test_draft_must_not_fit_worse_in_any_respect(changes, accepted):

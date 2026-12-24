@@ -8,12 +8,26 @@ points the same way, the two carboxylates across a linker are perpendicular.
 If neighboring clusters are mirror images of each other, as in the crystal of
 MOF-5, all of them are coplanar.
 
-:func:`choose_node_fits` lists the good fits of every node, rates every
-combination at both ends of every edge, and searches for the choice that is
-best for the net as a whole. The number of combinations is finite, so there
-is no need to perturb and relax anything, and the result is reproducible.
+:class:`NodeOrientations` lists the good fits of every node and searches for
+the combination that is best for the net as a whole. Two things count:
+
+- the energy of the joints (:func:`~pormake.twist.joint_energy`), which is a
+  table for every edge over the orientations of its two nodes;
+- the shape of the net. Real blocks are not regular, so their orientation
+  decides which way every edge leads and how long it is.
+
+What the shape costs is only known once the net is scaled, so there are two
+estimates. One looks at the net as a whole: all paths around a ring must lead
+back to where they started, and what no positions of the nodes and no cell can
+absorb is a strain. The other one looks at every edge alone, which should leave
+its two nodes in opposite directions. The first is right more often, but where
+it fails the second one frequently does not. The builder tries both.
+
+The number of combinations is finite, so there is no need to perturb and relax
+anything, and the result is reproducible.
 """
 
+import math
 from collections import deque
 from dataclasses import dataclass, replace
 from itertools import product
@@ -22,11 +36,12 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from .twist import (
-    connection_normals,
+    BEND_WEIGHT,
+    TWISTS,
+    connection_groups,
     cross,
-    linker_twists,
-    mismatch,
-    twist_about,
+    is_straight,
+    joint_energy,
     unit,
 )
 
@@ -39,16 +54,25 @@ ABSOLUTE_RMSD_TOLERANCE = 1e-3
 # atoms can have changed places.
 MAX_MIRROR_DISPLACEMENT = 1.0
 
-# Smallest improvement of the total mismatch worth turning a node over for.
-# Two planes at right angles count as 2, planes 4 degrees apart as 0.01.
+# Two orientations look the same to the neighbors when the arms and the atoms
+# around the connection points differ by less than this (angstrom).
+SAME_ORIENTATION = 0.02
+
+# Smallest improvement of the total cost worth turning a node over for. Two
+# planes at right angles cost 2, planes 4 degrees apart 0.01.
 MIN_GAIN = 0.01
 
-# A supercell is worth a hint when it brings the average mismatch per edge
-# from above the first value to below the second. It must remove the twists,
-# not just reduce them: with irregular blocks a partial gain on paper is
-# often lost to the fit of the nodes.
-MIN_MISMATCH_FOR_SUPERCELL = 0.1
-MAX_MISMATCH_IN_SUPERCELL = 0.02
+# Weight of the strain on the net (per square angstrom) against the energy of the
+# joints.
+CLOSURE_WEIGHT = 10.0
+
+# All choices are tried if there are at most this many.
+MAX_LISTED_CHOICES = 5000
+
+# How many times the search may force a node into another orientation. It is a
+# limit on the work and not on the time, so that results are the same
+# everywhere.
+MAX_FORCED_MOVES = 50
 
 # Largest net (in nodes) for which supercells are tried.
 MAX_SUPERCELL_NODES = 2000
@@ -75,68 +99,46 @@ class Fit:
 
 @dataclass(frozen=True, slots=True)
 class NodeChoice:
-    """Outcome of :func:`choose_node_fits`.
+    """A choice of one orientation for every node.
 
     Attributes
     ----------
+    states : tuple of int
+        Number of the orientation of every node, 0 for the current one.
     fits : dict
         Maps the slots of the nodes that should be placed differently to
         their new :class:`Fit`.
-    supercell : tuple of int or None
-        Smallest supercell in which the twists that this cell forces on the
-        edges would vanish, or ``None`` when there is none.
+    is_optimal : bool
+        Whether it is proven that no other choice is better.
     """
 
+    states: tuple[int, ...]
     fits: dict
-    supercell: tuple[int, int, int] | None
-
-
-@dataclass(frozen=True, slots=True)
-class _Orientation:
-    """A fit together with what the neighbors of the node see of it.
-
-    ``planes`` holds the normal of the planar group at each connection of the
-    slot and ``arms`` the direction in which the connection point lies.
-    """
-
-    fit: Fit
-    planes: np.ndarray
-    arms: np.ndarray
+    is_optimal: bool
 
 
 @dataclass(frozen=True, slots=True)
 class _Joint:
     """An edge, rated for every pair of orientations of its nodes.
 
-    ``twists[s, t]`` is the mismatch of planes left on the edge from node
-    ``first`` in orientation ``s`` to node ``second``, ``image`` cells away,
-    in orientation ``t``. ``costs`` adds the bend of the edge.
+    ``energies[s, t]`` is what the joint costs from node ``first`` in
+    orientation ``s`` to node ``second``, ``image`` cells away, in orientation
+    ``t``, compared with the best twist it could have. The blocks want the
+    edge to run along ``starts[s] - stops[t]``, and ``bends[s, t]`` is the
+    square of the angle between the directions in which they send it off.
     """
 
     first: int
     second: int
     image: tuple[int, int, int]
-    twists: np.ndarray
-    costs: np.ndarray
+    energies: np.ndarray
+    bends: np.ndarray
+    starts: np.ndarray
+    stops: np.ndarray
 
 
-def choose_node_fits(
-    topology,
-    scaled_topology,
-    edges,
-    bbs,
-    permutations,
-    *,
-    bend_weight,
-    fixed=(),
-):
-    """Pick node orientations that let the blocks along the edges line up.
-
-    Among the fits that are equally good for their slots, those are chosen
-    that leave the planes at the joints with the smallest twists. A block
-    whose connection points are not perfectly regular also bends the edges
-    of its slot a little, so at the same time both ends of an edge should
-    bend it in opposite ways and leave it straight.
+class NodeOrientations:
+    """All good orientations of the nodes of a net, and how they combine.
 
     A block may be replaced by its mirror image only if the two are the same.
     The builder must not turn a chiral molecule into its enantiomer for the
@@ -148,129 +150,253 @@ def choose_node_fits(
         The net before scaling. Its regular slots tell which orientations
         fit equally well.
     scaled_topology : Topology
-        The net after scaling, on which the planes are compared.
+        The net after scaling, on which the joints are compared.
     edges : list of EdgeEnds
         Ends of all edge slots.
     bbs : list of BuildingBlock or None
         Building blocks by slot.
     permutations : list
         Current connection-point permutations by slot.
-    bend_weight : float
-        Weight of the squared bend (radians) of an edge against the mismatch
-        of its planes.
     fixed : collection of int, optional
         Node slots that keep their permutation.
-
-    Returns
-    -------
-    NodeChoice
-        The nodes to turn over. It is empty when the current orientations
-        are already as good as any.
     """
-    nodes = [int(i) for i in topology.node_indices]
-    orientations = [
-        _distinct_orientations(
-            topology.local_structure(slot).positions,
-            scaled_topology.local_structure(slot).positions,
-            bbs[slot],
-            permutations[slot],
-            keep=slot in fixed,
-        )
-        for slot in nodes
-    ]
-    if all(len(options) == 1 for options in orientations):
-        return NodeChoice({}, None)
 
-    options_by_slot = dict(zip(nodes, orientations, strict=True))
-    number = {slot: n for n, slot in enumerate(nodes)}
-    joints = []
-    for edge in edges:
-        i, a = edge.nodes[0], edge.connections[0]
-        axis = scaled_topology.neighbor_list[i][a].distance_vector
-        twists, bends = _rate_edge(
-            [options_by_slot[node] for node in edge.nodes],
-            edge.connections,
-            axis,
-            linker_twists(bbs[edge.slot], permutations[edge.slot]),
-        )
-        joints.append(
-            _Joint(
-                *(number[node] for node in edge.nodes),
-                edge.image,
-                twists,
-                twists + bend_weight * bends,
+    def __init__(
+        self, topology, scaled_topology, edges, bbs, permutations, fixed=()
+    ):
+        """List the orientations of every node and rate every edge."""
+        self.slots = [int(i) for i in topology.node_indices]
+        # Slots often share a block.
+        achiral = {}
+        for slot in self.slots:
+            if slot not in fixed and id(bbs[slot]) not in achiral:
+                achiral[id(bbs[slot])] = is_achiral(bbs[slot])
+        views = {
+            slot: _View(
+                topology.local_structure(slot).positions,
+                scaled_topology.local_structure(slot).positions,
+                bbs[slot],
+                permutations[slot],
+                keep=slot in fixed,
+                mirror=achiral.get(id(bbs[slot]), False),
             )
+            for slot in self.slots
+        }
+        self.fits = [views[slot].fits for slot in self.slots]
+        self._sizes = [len(fits) for fits in self.fits]
+        self._joints = []
+        if max(self._sizes) == 1:
+            return
+        number = {slot: n for n, slot in enumerate(self.slots)}
+        self._joints = [
+            _rate_edge(
+                [number[node] for node in edge.nodes],
+                [views[node] for node in edge.nodes],
+                edge,
+                scaled_topology.neighbor_list[edge.slot][1].distance_vector,
+                bbs[edge.slot],
+                permutations[edge.slot],
+            )
+            for edge in edges
+        ]
+
+    def choices(self):
+        """Yield promising choices of one orientation for every node.
+
+        Yields
+        ------
+        NodeChoice
+            At most one for each estimate of the shape. Choices that repeat an
+            earlier one or change nothing are left out.
+        """
+        if not self._joints:
+            return
+        bent = [
+            replace(joint, energies=joint.energies + BEND_WEIGHT * joint.bends)
+            for joint in self._joints
+        ]
+        seen = {(0,) * len(self._sizes)}
+        for joints, weight in ((self._joints, CLOSURE_WEIGHT), (bent, 0.0)):
+            states, _, is_optimal = _Problem(
+                self._sizes, joints, weight
+            ).solve()
+            if states in seen:
+                continue
+            seen.add(states)
+            yield NodeChoice(
+                states,
+                {
+                    slot: fits[state]
+                    for slot, fits, state in zip(
+                        self.slots, self.fits, states, strict=True
+                    )
+                    if state != 0
+                },
+                is_optimal,
+            )
+
+    def find_better_supercell(self, min_gain):
+        """Return the smallest supercell that allows a better arrangement.
+
+        Only doublings are tried. They cover alternating arrangements, which
+        a cell cannot hold when it links a node to its own image.
+
+        Parameters
+        ----------
+        min_gain : float
+            How much the cost must decrease per cell of the net.
+
+        Returns
+        -------
+        tuple of int or None
+            ``None`` if there is none.
+        """
+        if not self._joints or 8 * len(self.slots) > MAX_SUPERCELL_NODES:
+            return None
+        problem = _Problem(self._sizes, self._joints, CLOSURE_WEIGHT)
+        _, cost = problem.solve_quickly()
+        wanted = cost - min_gain
+        if problem.least_energy > wanted:
+            return None
+
+        def cost_per_cell(repeats):
+            """Return the lowest cost found in a supercell, per small cell."""
+            _, cost = problem.repeated(repeats).solve_quickly()
+            return cost / np.prod(repeats)
+
+        # The full doubling contains all the others.
+        best = cost_per_cell((2, 2, 2))
+        if best > wanted:
+            return None
+        doublings = sorted(product((1, 2), repeat=3), key=np.prod)
+        return next(
+            (
+                repeats
+                for repeats in doublings[1:-1]
+                if cost_per_cell(repeats) < best + 0.1 * (cost - best)
+            ),
+            (2, 2, 2),
         )
 
-    sizes = [len(options) for options in orientations]
-    states = _settle(sizes, joints)
-    return NodeChoice(
-        {
-            slot: orientations[n][states[n]].fit
-            for n, slot in enumerate(nodes)
-            if states[n] != 0
-        },
-        _find_better_supercell(sizes, joints, states),
-    )
 
+class _View:
+    """The good orientations of one node, the current one first.
 
-def _rate_edge(options, connections, axis, linker):
-    """Rate an edge for every pair of orientations of its two nodes.
-
-    Returns
-    -------
-    twists : numpy.ndarray of shape (n_first, n_second)
-        Mismatch of the planes along the edge.
-    bends : numpy.ndarray of shape (n_first, n_second)
-        Squared angle by which the arms of both nodes miss a straight line.
+    Attributes
+    ----------
+    fits : list of Fit
+        Fits related by a symmetry of the block look the same to the
+        neighbors, so only the first of them is listed.
+    rotations : numpy.ndarray of shape (m, 3, 3)
+        Matrices that orient the block on the scaled net, reflections for
+        mirror images.
+    arms : numpy.ndarray of shape (m, n, 3)
+        Vectors from the center of the node to its connection points, in the
+        order of the neighbors of the slot, on the regular net.
+    groups : Groups
+        The atoms around the connection points.
     """
+
+    def __init__(self, slot, scaled_slot, bb, permutation, keep, mirror):
+        points = bb.local_structure().positions
+        self.groups = connection_groups(bb)
+        fits = [Fit(np.asarray(permutation), False, 0.0)]
+        if not keep:
+            fits += good_fits(slot, points, mirror=mirror)
+
+        hands = np.array([-1.0 if fit.mirrored else 1.0 for fit in fits])
+        hands = hands[:, np.newaxis, np.newaxis]
+        orders = np.array([fit.permutation for fit in fits])
+        turns, _ = _superimpose(slot, hands * points[orders])
+        arms = (hands * (bb.connection_points - bb.centroid)[orders]) @ turns
+        turns, _ = _superimpose(scaled_slot, hands * points[orders])
+        rotations = hands * turns
+
+        looks = np.concatenate(
+            [arms, *self._describe_groups(orders, rotations)], axis=2
+        )
+        kept = []
+        for n, look in enumerate(looks):
+            if all(
+                np.abs(look - looks[m]).max() > SAME_ORIENTATION for m in kept
+            ):
+                kept.append(n)
+        self.fits = [fits[n] for n in kept]
+        self.rotations = rotations[kept]
+        self.arms = arms[kept]
+
+    def _describe_groups(self, orders, rotations):
+        """Return numbers that are equal for groups that look the same.
+
+        These are the first and second moments of the atoms, weighted with
+        their atomic numbers.
+        """
+        weights = self.groups.numbers * (self.groups.bonds > 0)
+        weights = weights / np.maximum(weights.sum(axis=1, keepdims=True), 1)
+        weights = weights[orders][..., np.newaxis]
+        vectors = self.groups.vectors[orders] @ rotations[:, np.newaxis]
+        first = np.sum(weights * vectors, axis=2)
+        second = np.swapaxes(weights * vectors, 2, 3) @ vectors
+        # Of the order of 1 angstrom like the others.
+        return first, second.reshape(*first.shape[:2], 9) / 3
+
+    def tips(self, connection, axis, side):
+        """Return what the neighbor at a connection sees."""
+        points = np.array([fit.permutation[connection] for fit in self.fits])
+        return self.groups.tips(points, axis, side, self.rotations)
+
+
+def _rate_edge(numbers, views, edge, axis, linker, permutation):
+    """Return the :class:`_Joint` of an edge."""
     first, second = (
-        twist_about(axis, np.array([o.planes[k] for o in nodes]))
-        for nodes, k in zip(options, connections, strict=True)
+        view.tips(connection, axis, side)
+        for view, connection, side in zip(
+            views, edge.connections, (1, -1), strict=True
+        )
     )
-    twists = mismatch(first[:, np.newaxis], second[np.newaxis, :], linker)
+    length = 0.0
+    if linker is not None:
+        order = np.asarray(permutation)
+        start, stop = linker.connection_points[order]
+        length = np.linalg.norm(stop - start)
 
-    first, second = (
-        np.array([o.arms[k] for o in nodes])
-        for nodes, k in zip(options, connections, strict=True)
-    )
-    gaps = first[:, np.newaxis] + second[np.newaxis, :]
-    return twists, np.sum(gaps**2, axis=-1)
-
-
-def _distinct_orientations(slot, scaled_slot, bb, permutation, keep):
-    """Return the good orientations of a node, the current one first.
-
-    Fits related by a symmetry of the block look the same to the neighbors,
-    so only the first of them is listed.
-    """
-    points = bb.local_structure().positions
-    normals = connection_normals(bb)
-
-    fits = [Fit(np.asarray(permutation), False, 0.0)]
-    if not keep:
-        fits += good_fits(slot, points, mirror=is_achiral(bb))
-
-    distinct = []
-    for fit in fits:
-        hand = (-points if fit.mirrored else points)[fit.permutation]
-        turn, _ = _superimpose(scaled_slot, hand)
-        planes = normals[fit.permutation] @ turn
-        turn, _ = _superimpose(slot, hand)
-        arms = unit(hand @ turn)
-        # Normals have no sign, their squares are compared instead.
-        squares = planes[:, :, np.newaxis] * planes[:, np.newaxis, :]
-        if not any(
-            np.abs(arms - other.arms).max() < 1e-2
-            and np.abs(
-                squares
-                - other.planes[:, :, np.newaxis] * other.planes[:, np.newaxis]
-            ).max()
-            < 1e-2
-            for other in distinct
+    if linker is None or is_straight(linker):
+        # The nodes face each other.
+        energies = joint_energy(
+            first[:, np.newaxis], second[np.newaxis], length
+        )
+        best = joint_energy(first[:1], second[0].turned(TWISTS), length).min()
+    else:
+        # The linker is free to turn, so every angle between the nodes and
+        # the linker is possible, but not independently of each other.
+        groups = connection_groups(linker)
+        energies = []
+        for tips, point, side in zip(
+            (first, second), order, (-1, 1), strict=True
         ):
-            distinct.append(_Orientation(fit, planes, arms))
-    return distinct
+            own = groups.tips(point, stop - start, side).turned(TWISTS)
+            energies.append(joint_energy(tips[:, np.newaxis], own))
+        best = energies[0].min() + energies[1].min()
+        energies = np.min(energies[0][:, np.newaxis] + energies[1], axis=-1)
+
+    starts, stops = (
+        view.arms[:, connection]
+        for view, connection in zip(views, edge.connections, strict=True)
+    )
+    bends = unit(starts)[:, np.newaxis] + unit(stops)[np.newaxis]
+    return _Joint(
+        *numbers,
+        edge.image,
+        np.maximum(energies - best, 0.0),
+        np.sum(bends**2, axis=-1),
+        _reach(starts, length / 2),
+        _reach(stops, length / 2),
+    )
+
+
+def _reach(arms, extra):
+    """Return vectors made longer by a fixed amount."""
+    return arms * (1 + extra / np.linalg.norm(arms, axis=1, keepdims=True))
 
 
 def good_fits(target, points, mirror=False):
@@ -400,171 +526,283 @@ def _superimpose(target, points):
     return rotations, np.sqrt(np.mean(np.sum(deviations**2, -1), -1))
 
 
-def _settle(sizes, joints):
-    """Choose one orientation per node so that the total cost is small.
+class _Problem:
+    """Choose one orientation per node so that the total cost is smallest.
 
-    Finding the true minimum is a hard problem in general. Growing the
-    choice from one node outwards solves it whenever all joints can be
-    satisfied one after the other, and improving node by node afterwards
-    repairs most of the rest. Everything is tried in a fixed order, so the
-    result is reproducible.
+    The cost of a choice is the sum of the energies of all joints plus the
+    strain on the net: the sum of the squared deviations between the vectors
+    that the blocks want for the edges and those of the best possible net.
+    Finding the best net is a linear least-squares problem whose matrix does
+    not depend on the choice, so the strain is a fixed quadratic function of
+    the wanted vectors.
 
     Parameters
     ----------
     sizes : list of int
         Number of orientations of every node.
     joints : list of _Joint
-        Ratings of the edges.
-
-    Returns
-    -------
-    list of int
-        Chosen orientation of every node. All zero, the current orientations,
-        unless something else is better by ``MIN_GAIN``.
+        Ratings of the edges, at least one.
+    shape_weight : float
+        Weight of the strain (square angstrom) against the energies.
     """
-    own = [np.zeros(size) for size in sizes]
-    neighbors = [[] for _ in sizes]
-    for joint in joints:
-        if joint.first == joint.second:
-            own[joint.first] += np.diagonal(joint.costs)
-        else:
-            neighbors[joint.first].append((joint.second, joint.costs))
-            neighbors[joint.second].append((joint.first, joint.costs.T))
 
-    states = {}
-    for seed in range(len(sizes)):
-        if seed in states:
-            continue
-        members = _reachable(seed, neighbors)
-        best = dict.fromkeys(members, 0)
-        lowest = _total(best, own, neighbors)
+    def __init__(self, sizes, joints, shape_weight):
+        self.sizes = sizes
+        self.joints = joints
+        self.shape_weight = shape_weight
+        #: Sum of the lowest energy of every joint.
+        self.least_energy = sum(joint.energies.min() for joint in joints)
 
+        # Energies of a node with itself, and tables towards its neighbors.
+        self.own = [np.zeros(size) for size in sizes]
+        self.tables = [{} for _ in sizes]
+        self.edges = [[] for _ in sizes]
+        for e, joint in enumerate(joints):
+            i, j = joint.first, joint.second
+            self.edges[i].append(e)
+            if i == j:
+                self.own[i] += np.diagonal(joint.energies)
+                continue
+            self.edges[j].append(e)
+            for n, m, table in (
+                (i, j, joint.energies),
+                (j, i, joint.energies.T),
+            ):
+                self.tables[n][m] = self.tables[n].get(m, 0.0) + table
+
+        # Wanted vectors of the edges of a node for each of its orientations,
+        # as far as the node itself contributes to them.
+        self.shares = []
+        for n, edges in enumerate(self.edges):
+            share = np.zeros((sizes[n], len(edges), 3))
+            for k, e in enumerate(edges):
+                if joints[e].first == n:
+                    share[:, k] += joints[e].starts
+                if joints[e].second == n:
+                    share[:, k] -= joints[e].stops
+            self.shares.append(share)
+
+        # An edge runs from its first node to an image of its second one. The
+        # projection removes from the wanted vectors what such a net can have.
+        design = np.zeros((len(joints), len(sizes) + 3))
+        rows = np.arange(len(joints))
+        np.add.at(design, (rows, [joint.second for joint in joints]), 1.0)
+        np.add.at(design, (rows, [joint.first for joint in joints]), -1.0)
+        design[:, -3:] = [joint.image for joint in joints]
+        self._design = design
+        self._solver = np.linalg.pinv(design.T @ design, hermitian=True)
+        self._blocks = [
+            np.eye(len(edges)) - design[edges] @ self._solver @ design[edges].T
+            for edges in self.edges
+        ]
+
+    def _residuals(self, wanted, edges=slice(None)):
+        """Return the part of the wanted vectors that no net can have.
+
+        ``wanted`` has shape ``(..., n_edges, 3)`` and holds the vectors of
+        the given edges, while the others are zero.
+        """
+        design = self._design
+        residuals = -design @ (self._solver @ (design[edges].T @ wanted))
+        residuals[..., edges, :] += wanted
+        return residuals
+
+    def _wanted(self, choices):
+        """Return the wanted vectors of all edges for each of some choices."""
+        wanted = np.zeros((len(choices), len(self.joints), 3))
+        for n, states in enumerate(np.transpose(choices)):
+            wanted[:, self.edges[n]] += self.shares[n][states]
+        return wanted
+
+    def _strain_changes(self, node, shares, residuals):
+        """Return how the strain changes when a node contributes shares.
+
+        Parameters
+        ----------
+        node : int
+            The node.
+        shares : numpy.ndarray of shape (m, n_edges_of_node, 3)
+            Changes of its contribution to the wanted vectors.
+        residuals : numpy.ndarray of shape (n_edges, 3)
+            Residuals before the change.
+        """
+        slopes = 2 * residuals[self.edges[node]]
+        slopes = slopes + self._blocks[node] @ shares
+        return np.sum(shares * slopes, axis=(1, 2))
+
+    def costs(self, choices):
+        """Return the total cost of each of some choices.
+
+        Parameters
+        ----------
+        choices : array_like of int, shape (m, n_nodes)
+            Orientations of all nodes, one choice per row.
+
+        Returns
+        -------
+        numpy.ndarray of shape (m,)
+        """
+        states = np.transpose(choices)
+        energies = sum(
+            joint.energies[states[joint.first], states[joint.second]]
+            for joint in self.joints
+        )
+        residuals = self._residuals(self._wanted(choices))
+        return energies + self.shape_weight * np.sum(residuals**2, axis=(1, 2))
+
+    def solve(self):
+        """Search for the best choice.
+
+        If there are few, all are tried. Otherwise the search starts from the
+        result of :meth:`solve_quickly`. Every node is once put into each of
+        its other orientations while the rest settles around it. This gets
+        out of most choices that no single change improves.
+
+        Returns
+        -------
+        states : tuple of int
+            Chosen orientation of every node. All zero, the current
+            orientations, unless something else is better by ``MIN_GAIN``.
+        cost : float
+            Its total cost.
+        is_optimal : bool
+            Whether it is proven that nothing else is better, because all
+            choices were tried, or because no joint could have less energy
+            and the net is not strained.
+        """
+        if math.prod(self.sizes) <= MAX_LISTED_CHOICES:
+            choices = list(product(*map(range, self.sizes)))
+            costs = self.costs(choices)
+            # Of equally good choices the first is taken.
+            best = int(np.argmin(costs.round(6)))
+            if costs[best] >= costs[0] - MIN_GAIN:
+                best = 0
+            return choices[best], costs[best], True
+
+        best, lowest = self.solve_quickly()
+        moves = deque(
+            (n, state)
+            for n, size in enumerate(self.sizes)
+            for state in range(size)
+            if size > 1
+        )
+        failed = 0
+        for _ in range(MAX_FORCED_MOVES):
+            if lowest <= self.least_energy + MIN_GAIN:
+                return best, lowest, True
+            if failed == len(moves):
+                break
+            node, state = move = moves.popleft()
+            moves.append(move)
+            failed += 1
+            if state == best[node]:
+                continue
+            states = [*best[:node], state, *best[node + 1 :]]
+            states = self._improve(states, fixed=node)
+            states = self._improve(states)
+            (cost,) = self.costs([states])
+            if cost < lowest - MIN_GAIN:
+                best, lowest = states, cost
+                failed = 0
+        return best, lowest, lowest <= self.least_energy + MIN_GAIN
+
+    def solve_quickly(self):
+        """Search for a good choice.
+
+        The choice is grown from one node outwards, which finds the best one
+        whenever all joints can be satisfied one after the other, and then
+        improved node by node.
+
+        Returns
+        -------
+        states : tuple of int
+            Chosen orientation of every node.
+        cost : float
+            Its total cost.
+        """
+        best = (0,) * len(self.sizes)
+        (lowest,) = self.costs([best])
+
+        order = self._order()
         starts = [best]
         starts += [
-            _grow(seed, state, members, own, neighbors)
-            for state in range(sizes[seed])
+            self._grow(order, state) for state in range(self.sizes[order[0]])
         ]
         for start in starts:
-            candidate = _improve(start, own, neighbors)
-            cost = _total(candidate, own, neighbors)
+            states = self._improve(start)
+            (cost,) = self.costs([states])
             if cost < lowest - MIN_GAIN:
-                best, lowest = candidate, cost
-        states.update(best)
-    return [states[n] for n in range(len(sizes))]
+                best, lowest = states, cost
+        return best, lowest
 
+    def _order(self):
+        """Return the nodes so that each one is next to earlier ones."""
+        order = []
+        for seed in range(len(self.sizes)):
+            if seed in order:
+                continue
+            order.append(seed)
+            queue = deque([seed])
+            while queue:
+                for other in self.tables[queue.popleft()]:
+                    if other not in order:
+                        order.append(other)
+                        queue.append(other)
+        return order
 
-def _reachable(seed, neighbors):
-    """Return the nodes connected to a seed, nearest first."""
-    order, queue = [seed], deque([seed])
-    seen = {seed}
-    while queue:
-        for other, _ in neighbors[queue.popleft()]:
-            if other not in seen:
-                seen.add(other)
-                order.append(other)
-                queue.append(other)
-    return order
+    def _grow(self, order, state):
+        """Choose node by node the best orientation next to earlier ones."""
+        states = {order[0]: state}
+        for n in order[1:]:
+            costs = self.own[n].copy()
+            for other, table in self.tables[n].items():
+                if other in states:
+                    costs += table[:, states[other]]
+            states[n] = int(np.argmin(costs.round(6)))
+        return [states[n] for n in range(len(states))]
 
+    def _improve(self, states, fixed=None):
+        """Change single nodes for the better until none is left to change.
 
-def _grow(seed, state, members, own, neighbors):
-    """Choose node by node the best orientation next to those chosen before."""
-    states = {seed: state}
-    for node in members[1:]:
-        costs = _costs(node, states, own, neighbors)
-        states[node] = int(np.argmin(costs.round(6)))
-    return states
+        The node ``fixed`` keeps its orientation.
+        """
+        states = list(states)
+        (residuals,) = self._residuals(self._wanted([states]))
+        changed = True
+        while changed:
+            changed = False
+            for n, now in enumerate(states):
+                if self.sizes[n] == 1 or n == fixed:
+                    continue
+                costs = self.own[n].copy()
+                for other, table in self.tables[n].items():
+                    costs += table[:, states[other]]
+                shares = self.shares[n] - self.shares[n][now]
+                costs += self.shape_weight * self._strain_changes(
+                    n, shares, residuals
+                )
+                best = int(np.argmin(costs))
+                if costs[best] < costs[now] - 1e-6:
+                    states[n] = best
+                    residuals += self._residuals(shares[best], self.edges[n])
+                    changed = True
+        return tuple(states)
 
+    def repeated(self, repeats):
+        """Return the problem for a supercell."""
+        cells = list(product(*(range(n) for n in repeats)))
+        offset = {cell: k * len(self.sizes) for k, cell in enumerate(cells)}
 
-def _improve(states, own, neighbors):
-    """Change single nodes for the better until none is left to change."""
-    states = dict(states)
-    changed = True
-    while changed:
-        changed = False
-        for node in states:
-            costs = _costs(node, states, own, neighbors)
-            best = int(np.argmin(costs))
-            if costs[best] < costs[states[node]] - 1e-6:
-                states[node] = best
-                changed = True
-    return states
-
-
-def _costs(node, states, own, neighbors):
-    """Return the cost around a node for each of its orientations.
-
-    Neighbors without an orientation in ``states`` are left out.
-    """
-    costs = own[node].copy()
-    for other, table in neighbors[node]:
-        if other in states:
-            costs += table[:, states[other]]
-    return costs
-
-
-def _total(states, own, neighbors):
-    """Return the cost summed over all joints between given nodes."""
-    total = 0.0
-    for node, state in states.items():
-        total += own[node][state]
-        # Joints between two nodes are listed at both of them.
-        total += 0.5 * sum(
-            table[state, states[other]] for other, table in neighbors[node]
-        )
-    return total
-
-
-def _find_better_supercell(sizes, joints, states):
-    """Return the smallest supercell that removes the remaining twists.
-
-    Only doublings are tried. They cover alternating arrangements, which a
-    cell cannot hold when it links a node to its own image.
-    """
-    if (
-        _twist_per_edge(joints, states) < MIN_MISMATCH_FOR_SUPERCELL
-        or 8 * len(sizes) > MAX_SUPERCELL_NODES
-    ):
-        return None
-
-    def removes_twists(repeats):
-        """Return whether a supercell leaves next to no twist."""
-        repeated = _repeat(sizes, joints, repeats)
-        twist = _twist_per_edge(repeated[1], _settle(*repeated))
-        return twist < MAX_MISMATCH_IN_SUPERCELL
-
-    # The full doubling contains all the others.
-    if not removes_twists((2, 2, 2)):
-        return None
-    doublings = sorted(product((1, 2), repeat=3), key=np.prod)
-    return next(
-        (repeats for repeats in doublings[1:-1] if removes_twists(repeats)),
-        (2, 2, 2),
-    )
-
-
-def _twist_per_edge(joints, states):
-    """Return the average mismatch of planes over all joints."""
-    return np.mean(
-        [j.twists[states[j.first], states[j.second]] for j in joints]
-    )
-
-
-def _repeat(sizes, joints, repeats):
-    """Return the nodes and joints of a supercell."""
-    cells = list(product(*(range(n) for n in repeats)))
-    offset = {cell: k * len(sizes) for k, cell in enumerate(cells)}
-
-    repeated = []
-    for joint, cell in product(joints, cells):
-        reached = tuple(
-            (c + n) % m
-            for c, n, m in zip(cell, joint.image, repeats, strict=True)
-        )
-        repeated.append(
-            replace(
-                joint,
-                first=joint.first + offset[cell],
-                second=joint.second + offset[reached],
+        joints = []
+        for cell, joint in product(cells, self.joints):
+            reached = np.add(cell, joint.image)
+            image, home = np.divmod(reached, repeats)
+            joints.append(
+                replace(
+                    joint,
+                    first=joint.first + offset[cell],
+                    second=joint.second + offset[tuple(home.tolist())],
+                    image=tuple(image.tolist()),
+                )
             )
-        )
-    return sizes * len(cells), repeated
+        return _Problem(self.sizes * len(cells), joints, self.shape_weight)

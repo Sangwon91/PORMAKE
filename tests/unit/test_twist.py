@@ -1,22 +1,25 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 import pormake
 from pormake.contacts import total_overlap
-from pormake.edge_ends import resolve_edge_ends
+from pormake.edge_ends import EdgeEnds, resolve_edge_ends
 from pormake.twist import (
-    _bonded,
+    TWISTS,
     _clash_function,
+    _coplanar_twist,
     _find_neighbors,
     _gather,
     _mount,
+    connection_groups,
     connection_normals,
-    linker_twists,
-    mismatch,
-    twist_about,
+    joint_energy,
+    lay_linkers,
+    measure_joints,
+    preferred_twist,
 )
-
-X_AXIS = np.array([1.0, 0.0, 0.0])
 
 
 def make_block(tmp_path, name, atoms, bonds):
@@ -25,12 +28,6 @@ def make_block(tmp_path, name, atoms, bonds):
     path = tmp_path / f"{name}.xyz"
     path.write_text("\n".join([str(len(atoms)), name, *lines]) + "\n")
     return pormake.BuildingBlock(path)
-
-
-def normal_at(degrees):
-    """Return the normal of a plane through the x axis at a given twist."""
-    angle = np.radians(degrees)
-    return np.array([0.0, np.cos(angle), np.sin(angle)])
 
 
 def test_normals_of_an_aromatic_ring_are_perpendicular_to_it(database):
@@ -73,15 +70,26 @@ def test_saturated_carbon_has_no_plane(tmp_path):
     np.testing.assert_array_equal(connection_normals(ch2), np.zeros((2, 3)))
 
 
-def test_plane_is_that_of_the_atom_the_neighbor_is_bonded_to(database):
-    """N484 also lists a bond between a connection point and a hydrogen.
+def test_plane_is_that_of_the_atom_the_neighbor_is_bonded_to(tmp_path):
+    """A file may list a bond from a connection point to a hydrogen as well.
 
     The carbon next to both is a CH2 group and has no plane, while the
     hydrogen, its carbon and the connection point span one.
     """
-    block = database.get_bb("N484")
-    k = list(block.connection_point_indices).index(29)
-    np.testing.assert_array_equal(connection_normals(block)[k], np.zeros(3))
+    h = 0.63
+    ch2 = make_block(
+        tmp_path,
+        "ch2",
+        [
+            ("X", h, h, h),
+            ("X", -h, -h, h),
+            ("H", h, -h, -h),
+            ("H", -h, h, -h),
+            ("C", 0, 0, 0),
+        ],
+        [(0, 2), (0, 4), (1, 4), (2, 4), (3, 4)],
+    )
+    np.testing.assert_array_equal(connection_normals(ch2)[0], np.zeros(3))
 
 
 def test_alkyne_passes_on_the_plane_behind_it(tmp_path):
@@ -103,59 +111,247 @@ def test_alkyne_passes_on_the_plane_behind_it(tmp_path):
     np.testing.assert_allclose(np.abs(normals), [[0, 1, 0]] * 2, atol=1e-9)
 
 
-def test_twist_doubles_the_angle_and_forgets_the_sign_of_the_normal():
-    normals = np.array([normal_at(a) for a in (10, 40, 190)])
-    twists = twist_about(X_AXIS, normals)
-    np.testing.assert_allclose(np.abs(twists), 1)
-    turned = np.degrees(np.angle(twists[1:] / twists[0]))
-    np.testing.assert_allclose(turned, [2 * 30, 0], atol=1e-9)
+def facing(first, second):
+    """Return what two blocks see of each other across a joint.
+
+    Both use their first connection point, and the second one is turned so
+    that the planes at the joint coincide.
+    """
+    tips = []
+    for bb, side in ((first, 1), (second, -1)):
+        atom = bb.atoms.positions[bb.attached_atoms[0]]
+        outward = bb.connection_points[0] - atom
+        tips.append(connection_groups(bb).tips(0, side * outward, side))
+    here, there = tips
+    start = _coplanar_twist(here, there) or 0.0
+    return here, there.turned([start]), there.turned(start + TWISTS)
 
 
-def test_plane_across_the_axis_has_no_twist():
-    assert abs(twist_about(X_AXIS, X_AXIS)) == pytest.approx(0)
-    assert twist_about(X_AXIS, np.zeros(3)) == 0
+def preferred_angle(first, second):
+    """Return the angle between the planes that two blocks prefer."""
+    here, _, there = facing(first, second)
+    angle = np.degrees(preferred_twist(joint_energy(here, there))) % 180
+    return min(angle, 180 - angle)
 
 
-@pytest.mark.parametrize("angle", [0, 25, 90])
-def test_mismatch_without_linker_is_that_of_the_nodes(angle):
-    first, second = twist_about(
-        X_AXIS, np.array([normal_at(0), normal_at(angle)])
+def ring(tmp_path, name, others="CH CH CH CH", nitrogen=()):
+    """Return a phenylene with other groups next to its connection points.
+
+    ``others`` lists what is attached to the carbon atoms beside the first
+    and the second connection point, and ``nitrogen`` which of them are
+    nitrogen atoms without anything attached.
+    """
+    lengths = {"H": 1.08, "Cl": 1.74, "Br": 1.90}
+    angles = np.radians([0, 60, -60, 180, 120, -120])
+    out = np.column_stack([np.cos(angles), np.sin(angles), np.zeros(6)])
+    atoms = [("C", *(1.39 * v)) for v in out]
+    bonds = [(0, 1), (0, 2), (1, 4), (2, 5), (3, 4), (3, 5)]
+    for k in (0, 3):
+        bonds.append((k, len(atoms)))
+        atoms.append(("X", *(2.14 * out[k])))
+    for k, group in zip((1, 2, 4, 5), others.split(), strict=True):
+        symbol = group.removeprefix("C")
+        if k in nitrogen:
+            atoms[k] = ("N", *atoms[k][1:])
+            continue
+        bonds.append((k, len(atoms)))
+        atoms.append((symbol, *((1.39 + lengths[symbol]) * out[k])))
+    return make_block(tmp_path, name, atoms, bonds)
+
+
+class TestPreferredTwist:
+    """Compare with what is known about small molecules."""
+
+    def test_benzoate_is_planar(self, tmp_path, database):
+        carboxylate = database.get_bb("N16")
+        angle = preferred_angle(carboxylate, ring(tmp_path, "phenylene"))
+        assert angle == pytest.approx(0, abs=0.5)
+
+    def test_biphenyl_is_not(self, tmp_path):
+        """Electron diffraction gives 44 degrees."""
+        phenylene = ring(tmp_path, "phenylene")
+        assert preferred_angle(phenylene, phenylene) == pytest.approx(42, abs=4)
+
+    def test_nitrogen_leaves_more_room_than_ch(self, tmp_path):
+        """2-Phenylpyridine is flatter than biphenyl, but not planar."""
+        phenylene = ring(tmp_path, "phenylene")
+        pyridine = ring(tmp_path, "pyridine", nitrogen=(1,))
+        assert 15 < preferred_angle(phenylene, pyridine) < 38
+
+    @pytest.mark.parametrize(
+        ("others", "least"), [("CCl CCl CH CH", 50), ("CBr CBr CH CH", 60)]
     )
-    expected = 1 - np.cos(2 * np.radians(angle))
-    assert mismatch(first, second, None) == pytest.approx(expected)
+    def test_bulky_neighbors_turn_a_carboxylate(
+        self, tmp_path, database, others, least
+    ):
+        """2,6-Dihalobenzoic acids are far from planar."""
+        crowded = ring(tmp_path, "crowded", others)
+        assert preferred_angle(database.get_bb("N16"), crowded) > least
+
+    def test_alkyne_keeps_the_groups_behind_it_apart(self, tmp_path):
+        """Without contacts, conjugation alone decides."""
+        phenylene = ring(tmp_path, "phenylene")
+        here, _, there = facing(phenylene, phenylene)
+        energy = joint_energy(here, there, gap=4.0)
+        assert np.degrees(preferred_twist(energy)) == pytest.approx(0, abs=0.5)
+        np.testing.assert_allclose(energy, 1 - np.cos(2 * TWISTS), atol=1e-6)
 
 
-@pytest.mark.parametrize("own", [0, 35, 90])
-def test_mismatch_with_linker_is_what_the_best_rotation_leaves(own):
-    """Compare with trying all rotations of a linker whose ends differ."""
-    nodes = twist_about(X_AXIS, np.array([normal_at(5), normal_at(75)]))
-    ends = twist_about(X_AXIS, np.array([normal_at(0), normal_at(own)]))
-
-    turn = np.exp(2j * np.radians(np.arange(0, 180, 0.1)))
-    total = sum(
-        1 - np.real(np.conj(end * turn) * node)
-        for node, end in zip(nodes, ends, strict=True)
-    )
-    assert mismatch(*nodes, tuple(ends)) == pytest.approx(total.min(), abs=1e-4)
-
-
-def test_twist_between_the_ends_is_the_same_from_either_side(database):
-    # The two ends of E121 are 58 degrees apart. Like the handedness of a
-    # screw, that does not depend on the side one looks from.
-    linker = database.get_bb("E121")
-    first, second = linker_twists(linker, [0, 1])
-    assert np.degrees(np.angle(second / first)) / 2 == pytest.approx(
-        58.4, abs=0.5
-    )
-    first, second = linker_twists(linker, [1, 0])
-    assert np.degrees(np.angle(second / first)) / 2 == pytest.approx(
-        58.4, abs=0.5
+def test_energy_does_not_depend_on_which_block_comes_first(tmp_path, database):
+    first = ring(tmp_path, "one", "CCl CH CH CH")
+    second = database.get_bb("N16")
+    here, aligned, _ = facing(first, second)
+    there, back, _ = facing(second, first)
+    assert joint_energy(here, aligned) == pytest.approx(
+        joint_energy(there, back), abs=1e-6
     )
 
 
-def test_straight_linker_has_no_twist_of_its_own(database):
-    assert linker_twists(database.get_bb("E41"), [0, 1]) is None
-    assert linker_twists(None, [0, 1]) is None
+def test_block_of_a_single_atom_has_no_preference(tmp_path):
+    atom = make_block(
+        tmp_path, "atom", [("X", 1, 0, 0), ("Zn", 0, 0, 0)], [(0, 1)]
+    )
+    here, _, there = facing(atom, ring(tmp_path, "phenylene"))
+    np.testing.assert_array_equal(joint_energy(here, there), 0)
+
+
+def test_preferred_twist_lies_between_the_samples():
+    for angle in (0.0, 40.4, 121.7, 359.2):
+        energy = 1 - np.cos(TWISTS - np.radians(angle))
+        found = np.degrees(preferred_twist(energy)) % 360
+        # Energies are rounded so that noise does not decide between equals.
+        assert found == pytest.approx(angle, abs=0.4)
+
+
+def test_noise_does_not_decide_between_equal_twists():
+    """The second minimum is slightly lower, and there is a high one."""
+    energy = 1 - np.cos(3 * (TWISTS - np.radians(42)))
+    n = len(TWISTS) // 3
+    energy[:n] += 0.2
+    assert np.degrees(preferred_twist(energy)) == pytest.approx(42, abs=0.1)
+    energy[:n] += 0.2
+    assert np.degrees(preferred_twist(energy)) == pytest.approx(162, abs=0.1)
+
+
+def test_preferred_twist_is_the_first_of_equal_ones():
+    twist = preferred_twist(1 - np.cos(4 * TWISTS))
+    assert twist == pytest.approx(0, abs=1e-9)
+    assert preferred_twist(np.zeros(len(TWISTS))) == 0
+
+
+class TwoRings:
+    """Two phenylene nodes with a third one as the linker between them."""
+
+    def __init__(self, tmp_path, twist=0.0):
+        phenylene = ring(tmp_path, "phenylene")
+        self.cell = 40 * np.eye(3)
+        x = phenylene.connection_points[0, 0]
+        first, second = phenylene.copy(), phenylene.copy()
+        # The linker reaches from -x to x.
+        first.atoms.positions += [10 - 2 * x, 10, 10]
+        c, s = np.cos(twist), np.sin(twist)
+        second.atoms.positions = second.atoms.positions @ np.array(
+            [[1, 0, 0], [0, c, s], [0, -s, c]]
+        ) + [10 + 2 * x, 10, 10]
+        self.bbs = [first, second, phenylene]
+        # The first connection point of a ring lies towards +x.
+        self.edge = EdgeEnds(2, (0, 1), (0, 0), (0, 0, 0))
+        self.permutations = [[0], [1], [1, 0]]
+
+    def reversed(self):
+        """Return the same edge, but listed from its other end."""
+        other = replace(self.edge, nodes=self.edge.nodes[::-1])
+        return other, [*self.permutations[:2], self.permutations[2][::-1]]
+
+    def lay(self, edge, permutations):
+        (linker,) = lay_linkers(
+            [edge], self.cell, self.bbs, permutations
+        ).values()
+        return linker
+
+    def angle(self, linker, node):
+        """Return the signed angle from the plane of a node to the linker."""
+        planes = []
+        for bb in (self.bbs[node], linker):
+            normal = connection_normals(bb)[0]
+            planes.append((normal[1] + 1j * normal[2]) ** 2)
+        return np.degrees(np.angle(planes[1] / planes[0])) / 2
+
+
+def test_linker_takes_the_twist_that_both_of_its_ends_prefer(tmp_path):
+    rings = TwoRings(tmp_path)
+    linker = rings.lay(rings.edge, rings.permutations)
+    assert abs(rings.angle(linker, 0)) == pytest.approx(42, abs=4)
+
+
+def test_linkers_turn_the_same_way_whichever_end_is_listed_first(tmp_path):
+    """Both senses are equally good, so only a rule gives a regular crystal."""
+    rings = TwoRings(tmp_path)
+    linkers = [
+        rings.lay(*ends)
+        for ends in ((rings.edge, rings.permutations), rings.reversed())
+    ]
+    first, second = (rings.angle(linker, 0) for linker in linkers)
+    assert first == pytest.approx(second, abs=0.1)
+
+
+class TestMeasureJoints:
+    """The numbers that decide which of two structures is better."""
+
+    def measure(self, tmp_path, twist, change=lambda linker: None):
+        rings = TwoRings(tmp_path)
+        linker = rings.bbs[2].copy()
+        c, s = np.cos(np.radians(twist)), np.sin(np.radians(twist))
+        linker.atoms.positions = linker.atoms.positions @ np.array(
+            [[1, 0, 0], [0, c, s], [0, -s, c]]
+        ) + [10, 10, 10]
+        change(linker)
+        topology = pormake.Database().get_topo("pcu").copy()
+        topology.atoms = topology.atoms[:3]
+        topology.atoms.set_cell(rings.cell)
+        return measure_joints(
+            topology, [rings.edge], [*rings.bbs[:2], linker], rings.permutations
+        )
+
+    def test_residuals_count_from_the_preferred_angle(self, tmp_path):
+        flat = self.measure(tmp_path, 0).residuals[2]
+        best = self.measure(tmp_path, 42).residuals[2]
+        perpendicular = self.measure(tmp_path, 90).residuals[2]
+        np.testing.assert_allclose(flat, 42, atol=4)
+        np.testing.assert_allclose(best, 0, atol=4)
+        np.testing.assert_allclose(perpendicular, 48, atol=4)
+        np.testing.assert_allclose(flat + perpendicular, 90, atol=0.1)
+
+    def test_nodes_have_no_residuals(self, tmp_path):
+        assert np.isnan(self.measure(tmp_path, 0).residuals[:2]).all()
+
+    def test_strain_vanishes_for_a_perfect_joint(self, tmp_path):
+        angle = 42 + self.measure(tmp_path, 42).residuals[2, 0]
+        perfect = min(
+            self.measure(tmp_path, a).strain for a in (angle, 84 - angle)
+        )
+        assert perfect == pytest.approx(0, abs=0.03)
+
+    def test_strain_counts_gaps_and_bends(self, tmp_path):
+        reference = self.measure(tmp_path, 42).strain
+
+        def shift(linker):
+            linker.atoms.positions += [0, 0, 0.3]
+
+        # 0.3 angstrom at both ends, 100 per square angstrom.
+        gap = self.measure(tmp_path, 42, shift).strain - reference
+        assert gap == pytest.approx(2 * 100 * 0.3**2, rel=0.05)
+
+        def tilt(linker):
+            # The connection points stay, the atoms they belong to move.
+            offsets = linker.atoms.positions - linker.centroid
+            bent = np.tan(np.radians(10)) * 0.75
+            for k, atom in enumerate(linker.attached_atoms):
+                offsets[atom] += [0, 0, bent * (-1) ** k]
+            linker.atoms.positions = offsets + linker.centroid
+
+        bend = self.measure(tmp_path, 42, tilt).strain - reference
+        assert bend == pytest.approx(2 * 15 * np.radians(10) ** 2, rel=0.4)
 
 
 @pytest.fixture(scope="module")
@@ -172,9 +368,9 @@ def crowded(database):
         for key in ("topology", "located_bbs", "permutations")
     )
     cell = net.atoms.cell[:]
-    bonded = [_bonded(bb) for bb in bbs]
+    groups = [connection_groups(bb) for bb in bbs]
     rods = [
-        _mount(edge, cell, bbs, bonded, permutations)
+        _mount(edge, cell, bbs, groups, permutations)
         for edge in resolve_edge_ends(net)
     ]
     return rods, bbs, cell, framework
@@ -230,18 +426,3 @@ def test_clash_function_counts_every_pair_except_bonds_and_angles(
         np.testing.assert_allclose(
             _clash_function(rod, crowd, near, cell)(twists), expected, atol=1e-9
         )
-
-
-def test_linker_is_turned_out_of_the_way_of_an_atom(database):
-    """Two planes at right angles are better than two atoms in one place."""
-    topology = database.get_topo("tbo")
-    nodes = {0: database.get_bb("N10"), 1: database.get_bb("N409")}
-
-    def twist(linker):
-        framework = pormake.Builder().build_by_type(
-            topology, nodes, {(0, 1): database.get_bb(linker)}
-        )
-        return framework.info["mean_twist"]
-
-    assert twist("E14") < 5
-    assert twist("E176") > 20
