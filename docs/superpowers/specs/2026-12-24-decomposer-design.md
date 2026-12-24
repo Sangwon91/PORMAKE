@@ -32,7 +32,7 @@ verifiability as the open problem and advises to run two programs and compare.
 
 1. **Proof.** `verify()` rebuilds the framework from the extracted blocks and the net,
    and reports the largest distance between matching atoms and the change of the cell.
-   A result that was not verified says so. See [The four checks](#the-four-checks).
+   A result that was not verified says so. See [The five checks](#the-five-checks).
 2. **Nothing disappears silently.** Every atom of the file is accounted for: framework,
    coordinated solvent or terminal ligand, free guest, counter-ion, second position of a
    disordered atom, dropped duplicate. Missing hydrogen atoms and an unbalanced charge
@@ -116,7 +116,8 @@ Errors are `DecompositionError` (a `ValueError`) with a sentence that names the 
 | `decomposer/network.py`, `framework_net.py` | The graph of units and linkers, and what is known about it. |
 | `net_identity.py` | Periodic graphs: components, copies, exact isomorphism with known nets, a `Topology` for any graph. Knows nothing of chemistry. |
 | `decomposer/rebuild.py`, `rods.py`, `crystal_scaler.py`, `closing.py` | Build again, with finite nodes and with rods or sheets, and [close joints of several bonds](#joints-of-several-bonds). |
-| `decomposer/comparison.py`, `movement.py`, `proof.py` | Compare two crystals atom by atom, say which units moved, and draw up the four checks. |
+| `decomposer/laying_back.py` | Measure the blocks and follow the edges of the net in the crystal, without trust in the modules above. |
+| `decomposer/comparison.py`, `movement.py`, `proof.py` | Compare two crystals atom by atom, say which units moved, and draw up the five checks. |
 | `decomposer/redesign.py` | Exchange blocks. |
 | `decomposer/library.py` | Many files. Each runs in a process of its own (`bounded.py`, shared with the web page). |
 
@@ -244,21 +245,34 @@ Known nets have at most one edge between two nodes and the same image. For the n
 crystal, each such linker becomes a vertex with two edges, so it can be built. The ideal net
 is refused with this reason, and the summary says which net it is if they count as one edge.
 
-## The four checks
+## The five checks
 
-`verify()` answers four questions, because one number would hide where a difference comes
+`verify()` answers five questions, because one number would hide where a difference comes
 from:
 
 1. **Parts.** Every block is laid back on each of its copies in the crystal. This shows what
    it costs that one copy stands for all. The copy closest to the mean of all is taken.
-2. **Own net.** The framework is built on the net of the crystal, whose edges keep the
+2. **Net.** Every edge is followed through the crystal from bond to bond. The name is checked
+   by a map between all edges of this net and those of the known one.
+3. **Own net.** The framework is built on the net of the crystal, whose edges keep the
    lengths and angles that they have there.
-3. **Ideal net.** The framework is built on the known net of the same name, with all lengths
+4. **Ideal net.** The framework is built on the known net of the same name, with all lengths
    and angles from the blocks. This is where the names alone put the blocks.
-4. **Ideal net, blocks settled.** The same, after the blocks moved to where the bonds between
+5. **Ideal net, blocks settled.** The same, after the blocks moved to where the bonds between
    them fit best. This is what `build(net="ideal")` returns.
 
-Only the first two decide whether blocks and net are right.
+Only the first two decide whether blocks and net are right, each for itself. They must be
+able to fail, so they believe nothing that was noted when the crystal was taken apart, except
+which atom belongs to which: the block is taken as it is now, moved as a rigid body, and
+measured. An atom except hydrogen or a connection point more than 0.5 Å from its place, a bond
+that is missing, occurs twice or leads into another cell, or a name of another net makes them
+fail. The last three say how far PORMAKE gets with the parts, and a failure there is no
+verdict on them. The conclusion says for each what was not shown.
+
+A structure that fits only the mirror image of a chiral crystal does not count as the
+crystal. `PeriodicBuilder` may mirror rods without a stereocentre, and builds Co-BDP
+(P222<sub>1</sub>) that way. Whether the crystal is chiral follows from its symmetry
+operations, without hydrogen.
 
 The own net keeps lengths and angles because the scaler assumes that the bond between two
 units continues the arm of each. Real joints are bent. With the plain scaler, the cells of
@@ -282,7 +296,7 @@ to the crystal is reported, with the number of ways.
 ### Settling
 
 `Builder.build` lets the blocks settle in the end: it moves them and the cell until the bonds
-between them are as straight and as long as they can be. The first three checks switch this
+between them are as straight and as long as they can be. The other checks switch this
 off (`settle=False`), because they ask where the parts and the net put the atoms. Settling could
 hide a wrong unit, and it moves blocks that are right if the crystal has bonds that no rule
 knows: in the rubidium framework ETEPID, whose own net gives the crystal within 0.01 Å, it
@@ -306,7 +320,7 @@ So a new material settles if it is built on the known net,
 `replace(...).build(net="ideal")`. On the net of the crystal nothing settles, since its edges
 have the lengths and angles that they are meant to have.
 
-The fourth check tells the settled result, because a user who builds on the ideal net gets
+The last check tells the settled result, because a user who builds on the ideal net gets
 it. The conclusion mentions it only if it is close to the crystal, and never judges the
 blocks and the net by it. It comes last, so that it is the one that is missing if the time is
 over. Settling is a search inside of `Builder.build`, which has no argument for a time limit,
