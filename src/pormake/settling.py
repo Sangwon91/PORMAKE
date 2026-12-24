@@ -8,7 +8,7 @@ moves and turns rigid blocks, and strains the cell, until the joints are as
 good as they can be (:mod:`pormake.rigid_blocks`). Joints, bonds and their
 lattice translations stay as they are, and so does the hand of every block.
 
-Three things make the result more than the nearest minimum.
+Four things make the result more than the nearest minimum.
 
 Symmetry
     The joints alone tell which operations could map the structure onto
@@ -26,12 +26,25 @@ Starts
     those directions that the operations keep that map it onto itself. So
     the groups are tried downwards from all operations that the shapes of the
     blocks allow, and in each of them the linkers start towards the other arms
-    of the neighboring nodes, away from them, and to either side.
+    of the neighboring nodes, away from them, and to either side. Atoms in the
+    way can hold a linker back that would fit behind them. So every start is
+    relaxed for some steps with and without contacts, and goes on from the
+    better of the two arrangements.
+
+Ridges
+    The least strain that a symmetry allows can be a ridge between two better
+    arrangements without this symmetry. All forces along the ridge are in
+    balance, and only rounding errors would decide whether a relaxation falls
+    off. So the strain of the best arrangement is examined for directions
+    that break its symmetry and lead down, and the blocks are pushed there.
 
 Choice
-    The least strain wins. Differences below ``SAME_STRAIN`` say nothing,
-    because blocks are not known better than that, and then the more
-    symmetric arrangement is taken. The given arrangement is kept if the
+    The least strain wins. Differences that ``SAME_STRAIN`` can explain say
+    nothing, because blocks are not known better than that. Then the more
+    symmetric arrangement is taken, and the larger cell of two that are
+    equally symmetric. If the best one nearly has more symmetry than it was
+    relaxed with, it is relaxed with that, too, so that it does not matter
+    which groups were tried. The given arrangement is kept if the
     gain over it is that small, unless its cell or the turns of its linkers
     are not as symmetric. A block that is not quite symmetric itself, like a
     paddle wheel from a crystal, strains a lopsided cell a little less than
@@ -72,9 +85,8 @@ from .joint_symmetry import (
 from .rigid_blocks import MAX_STEPS, Arrangement, RigidBlocks
 from .twist import REFERENCE, unit
 
-# Strains per joint that differ by less than this are equal. It is the strain
-# of a gap of 0.01 angstrom or a bend of 1.5 degrees, about the accuracy of
-# the shapes of blocks.
+# Strain per joint that the shapes of blocks can cause alone, since they are
+# not known better: that of a gap of 0.01 angstrom or a bend of 1.5 degrees.
 SAME_STRAIN = 0.01
 
 # An arrangement is made symmetric if no block has to turn farther than one
@@ -91,7 +103,8 @@ SAME_CELL = 1e-3
 CLEARANCES = (1.01, 1.02, 1.04, 1.08)
 
 # Bounds of the search over groups: groups looked at, steps down from the
-# full group, and blocks relaxed, counted once for each start.
+# full group, and blocks relaxed, counted once for each start. The first one
+# also bounds how many arrangements are found below ridges.
 MAX_GROUPS = 40
 MAX_DEPTH = 3
 MAX_RELAXED_BLOCKS = 3000
@@ -247,7 +260,7 @@ def settle(blocks, joints, cell, *, keep_volume=False):
     candidates = _settle_bends(given, same) if leaning else []
     if not any(c.strain <= same for c in candidates):
         candidates += _settle_as_placed(given, freely=not candidates)
-        candidates += _leave_ridges(given, candidates, same)
+        candidates = _leave_ridges(given, candidates, same)
     candidates += _with_hidden_symmetry(given, candidates, same)
     chosen = _choose_improvement(given, candidates, before, same)
     if chosen is None:
@@ -449,8 +462,9 @@ def _with_own_shapes(model, candidate, motions, same):
 def _choose(candidates, same):
     """Return the most symmetric of the candidates with the least strain.
 
-    Among equally symmetric ones the largest cell wins, since the pores of a
-    crystal are filled when it grows.
+    Those count whose strain differs from the least one by no more than the
+    shapes of blocks can explain. Among equally symmetric ones the largest
+    cell wins, since the pores of a crystal are filled when it grows.
     """
     limit = _tolerated(min(c.strain for c in candidates), same)
     good = [c for c in candidates if c.strain <= limit]
@@ -601,17 +615,20 @@ def _leave_ridges(given, candidates, same):
     Returns
     -------
     list of _Candidate
-        Those found below the best one.
+        The same ones, the best of them relaxed to its end, and those found
+        below it.
     """
-    found = []
-    while candidates and len(found) < MAX_GROUPS:
-        best = _choose(candidates, same)
-        if best.strain <= same:
+    found, latest = [*candidates], candidates
+    while latest and len(found) < len(candidates) + MAX_GROUPS:
+        best = _choose(latest, same)
+        if best.strain <= same or best.order == 1:
             break
-        candidates = _pushed(given, _finished(given, best))
-        found += candidates
+        finished = _finished(given, best)
+        found = [finished if c is best else c for c in found]
+        latest = _pushed(given, finished)
+        found += latest
         if not any(
-            _tolerated(c.strain, same) < best.strain for c in candidates
+            _tolerated(c.strain, same) < finished.strain for c in latest
         ):
             break
     return found
@@ -682,11 +699,11 @@ def _settle_bends(given, same):
     """Lay bent and stepped linkers anew in every way that is worth trying.
 
     The groups are visited downwards from that of all operations that the
-    shapes of the blocks allow. An arrangement
-    without noticeable strain ends the search after the groups of the same
-    size, as no smaller one can do better. Otherwise it goes on below the
-    best group of a step, as long as that is noticeably better than those
-    above it, and below all groups that the blocks cannot have.
+    shapes of the blocks allow. An arrangement without noticeable strain ends
+    the search after the groups of the same size, as no smaller one can do
+    better. Otherwise it goes on below the best group of a step, as long as
+    that is noticeably better than those above it, and below all groups that
+    the blocks cannot have.
 
     Parameters
     ----------
