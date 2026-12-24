@@ -46,7 +46,8 @@ methods are the same as well. Please check these points:
 - **Structures have another geometry.** Linkers, and nodes that fit their slot in
   several ways, are now turned so that neighboring groups have the angle they prefer: a
   carboxylate lies in the plane of a benzene ring, and two rings are twisted by about
-  40°. Node blocks can lie slightly off the node positions of the net if that closes gaps
+  40°. Bent linkers such as imidazolate turn so that their bonds continue those of the
+  nodes. Node blocks can lie slightly off the node positions of the net if that closes gaps
   between blocks, but not if it pushes atoms into each other. Which atoms are bonded does
   not change. *What to do:* nothing, or pass
   `optimize_orientation=False` to `Builder.build` or `build_by_type` to keep the
@@ -191,6 +192,17 @@ methods are the same as well. Please check these points:
 - `info["min_contact"]`, the closest contact relative to the van der Waals radii. Atoms in
   the same block do not count, but those in its periodic images do. Below about 0.75, atoms
   overlap, and a warning says so.
+- `pormake.decompose` takes the CIF file of a crystal apart into building blocks and their
+  net, and accounts for every other atom in it: guests, ions, disorder, missing hydrogen.
+  `verify` builds the crystal again from the parts and compares all atoms, `replace`
+  exchanges blocks, `nets` names the net under five conventions, among them the points of
+  extension by which frameworks with rods are usually named, and `write` saves
+  everything. Rods, sheets, frameworks without metal atoms, interpenetrating frameworks
+  and, as an option, frameworks held by hydrogen bonds are included. Of a disordered
+  crystal it takes the arrangement that agrees with the occupancies, and refuses the file
+  if there is none. Tests compare the nets and units of 35 crystals with the publications.
+- `pormake.decomposer.Library` does this for many files, with limits on time and memory for
+  each, and collects their distinct blocks.
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
   that runs on your own computer and needs no other package. Both build with rods and
   sheets, too: the page shows every arrangement that was found, and the command chooses one

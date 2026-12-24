@@ -22,6 +22,10 @@ The project serves two kinds of use:
 - **People who build one structure.** They use the README examples, the
   `pormake` command or the local web page.
 
+The reverse is possible too: `pormake.decompose` takes a crystal apart into building
+blocks and a net, proves the answer by building the crystal again, and lets the user
+exchange parts.
+
 The Python API is the primary interface. The command and the web page only pass
 the choices of the user to it.
 
@@ -82,4 +86,12 @@ of them are in the [roadmap](../../ROADMAP.md).
 | For woven and interpenetrating nets, nothing in the source tells how the parts are entangled | The net has the right connections, but strands may pass each other differently than in RCSR | `src/pormake/connectivity.py` |
 | Some bundled blocks come from disordered or poorly refined crystals | Bond lengths or hydrogen atoms in them are wrong, see [the list](data-sources.md#blocks-with-doubtful-geometry) | `src/pormake/database/bbs/` |
 | Windows is not tested | It may work; nobody checks it | `.github/workflows/test.yaml` |
-| The decomposer is experimental | Its functions may change in any release | `src/pormake/experimental/decomposer/` |
+| How linkers are turned about their axes follows from neither the blocks nor the net | `verify` reports large distances for crystals whose linkers are turned out of the plane, and says separately how close the atoms would be if they were turned as in the crystal | `src/pormake/decomposer/movement.py` |
+| Neither the blocks nor the net tell how a linker bends or how a node is turned: the builder points the arms of a node at its neighbors | Crystals with bent linkers, such as MOF-801 or zeolitic imidazolates, are built again with atoms 0.5 Å to 3.5 Å from their places. Blocks and net are right, which `verify` says first. It compares the blocks where the net puts them. Settling, which `Builder.build` does by default, brings most of them to their places | `src/pormake/decomposer/rebuild.py`; the design names [what the builders would need](../superpowers/specs/2026-12-24-decomposer-design.md) |
+| `PeriodicBuilder` does not find every arrangement of rods | For about one in fifty frameworks of a random sample, all arrangements that it finds differ from the crystal, and `verify` says so. Ligands that hold the same rod in several places, as in STA-12, are not built at all | `src/pormake/periodic_joints.py` |
+| Files that list several positions of disordered atoms with full occupancy | `decompose` leaves out the second position if it is equal to the first one. Otherwise it refuses the file and names the crowded atoms, as nothing tells which belong together | `src/pormake/decomposer/disorder.py` |
+| Known nets have no parallel edges | Several linkers between the same two nodes are reported as such. The net of the crystal can be built, the known net without them is only named | `src/pormake/decomposer/framework_net.py` |
+| Chains, rods that cross, and rods together with finite nodes or sheets | `decompose` names the parts or refuses, but cannot build such frameworks again | `src/pormake/decomposer/rods.py` |
+| Frameworks whose metal atoms are joined through single atoms in every direction in which they repeat, such as dense oxides | `decompose` refuses them: they have no separate clusters, rods or sheets | `src/pormake/decomposer/cutting.py` |
+| Defects are not named as such | A cluster next to a missing linker becomes a unit of its own with fewer connection points. The framework is built again correctly, but its net has no known name, and nothing says that it is `fcu` with a gap. Partial occupancies are counted as present, which the summary says | `src/pormake/decomposer/units.py` |
+| The older decomposer in `pormake.experimental` is not developed further | It finds blocks, but no net, and handles no disorder | `src/pormake/experimental/decomposer/` |

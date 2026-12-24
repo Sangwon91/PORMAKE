@@ -1,0 +1,196 @@
+"""Run tasks in a process of their own, with limits on time and memory.
+
+Whatever goes wrong in such a task, an endless loop, a crash of a library or a
+structure that fills the memory, the program that asked for it goes on.
+"""
+
+import ctypes
+import logging
+import multiprocessing
+import os
+import signal
+import sys
+import threading
+import time
+import types
+import warnings
+from contextlib import contextmanager
+from pathlib import Path
+
+from .log import console_log_handler
+
+# Pause between two looks at the limits (seconds).
+_PAUSE = 0.1
+
+# Copying this process instead would copy its threads' locks as they are.
+_PROCESSES = multiprocessing.get_context("spawn")
+
+
+class TaskError(RuntimeError):
+    """A task gave no result. The message says why."""
+
+
+class BoundedWorker:
+    """A process that does one task after another, each within limits.
+
+    A task that exceeds a limit is stopped, and the next one gets a new process.
+    Use it in a ``with`` statement.
+
+    Parameters
+    ----------
+    task : callable
+        A function on the top level of a module, but not of the script that is
+        being run, because the process does not load that.
+    seconds : float
+        Longest time for one task.
+    gigabytes : float
+        Most memory of the process. It is not limited on systems other than Linux
+        and macOS.
+    """
+
+    def __init__(self, task, *, seconds, gigabytes):
+        """Remember the limits. The process starts with the first task."""
+        self.task = task
+        self.seconds = seconds
+        self.gigabytes = gigabytes
+        self._process = None
+        self._connection = None
+
+    def __enter__(self):
+        """Return the worker itself."""
+        return self
+
+    def __exit__(self, *exception):
+        """End the process."""
+        self.close()
+
+    def run(self, *arguments):
+        """Do the task and wait for its result.
+
+        Parameters
+        ----------
+        *arguments
+            What to call the function with.
+
+        Returns
+        -------
+        object
+            What the function returned.
+
+        Raises
+        ------
+        TaskError
+            If the function raised an error, exceeded a limit or crashed.
+        """
+        if self._process is None or not self._process.is_alive():
+            self.close()
+            self._start()
+        self._connection.send(arguments)
+        deadline = time.monotonic() + self.seconds
+        while not self._connection.poll(_PAUSE):
+            if memory_of(self._process.pid) > self.gigabytes * 2**30:
+                self.close()
+                raise TaskError(f"stopped at {self.gigabytes:g} GB of memory")
+            if time.monotonic() > deadline:
+                self.close()
+                raise TaskError(f"stopped after {self.seconds:g} seconds")
+        try:
+            succeeded, outcome = self._connection.recv()
+        except EOFError:
+            # Usually a library, or the system ran out of memory.
+            self._process.join()
+            code = self._process.exitcode
+            self.close()
+            raise TaskError(f"crashed (exit code {code})") from None
+        if not succeeded:
+            raise TaskError(outcome)
+        return outcome
+
+    def close(self):
+        """End the process. A further task starts a new one."""
+        if self._process is not None:
+            self._process.kill()
+            self._process.join()
+            self._connection.close()
+            self._process = self._connection = None
+
+    def _start(self):
+        """Start the process."""
+        self._connection, theirs = _PROCESSES.Pipe()
+        self._process = _PROCESSES.Process(
+            target=_serve, args=(theirs, self.task), daemon=True
+        )
+        with _script_hidden():
+            self._process.start()
+        # The process now holds the only one, so its end is noticed.
+        theirs.close()
+
+
+@contextmanager
+def _script_hidden():
+    """Keep a new process from running the script of the user again.
+
+    Python loads it in the new process in case the task is defined there. Without
+    ``if __name__ == "__main__":`` in it, everything in it would be done twice.
+    """
+    script = sys.modules["__main__"]
+    sys.modules["__main__"] = types.ModuleType("__main__")
+    try:
+        yield
+    finally:
+        sys.modules["__main__"] = script
+
+
+def _serve(connection, task):
+    """Do the tasks that arrive, in the new process."""
+    # Ctrl+C in the terminal reaches this process, too. The other one ends it.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    console_log_handler.setLevel(logging.ERROR)
+    warnings.simplefilter("ignore")
+    threading.Thread(target=_end_with_parent, daemon=True).start()
+    while True:
+        try:
+            arguments = connection.recv()
+        except EOFError:
+            return
+        try:
+            outcome = True, task(*arguments)
+        except Exception as error:
+            outcome = False, f"{type(error).__name__}: {error}"
+        connection.send(outcome)
+
+
+def _end_with_parent():
+    """End this process when the other one is gone, however that ended."""
+    multiprocessing.parent_process().join()
+    os._exit(0)
+
+
+def memory_of(pid):
+    """Return the bytes of memory that a process occupies.
+
+    Only Linux and macOS tell it without a further package.
+
+    Parameters
+    ----------
+    pid : int
+        Number of the process.
+
+    Returns
+    -------
+    int
+        0 if it is unknown or the process has ended.
+    """
+    if sys.platform == "linux":
+        try:
+            pages = Path(f"/proc/{pid}/statm").read_text().split()[1]
+        except OSError:  # it has ended
+            return 0
+        return int(pages) * os.sysconf("SC_PAGE_SIZE")
+    if sys.platform == "darwin":
+        # struct rusage_info_v0: a 16-byte identifier, then ten numbers. The
+        # eighth, the footprint, includes what was compressed or swapped out.
+        usage = (ctypes.c_uint64 * 12)()
+        failed = ctypes.CDLL(None).proc_pid_rusage(pid, 0, usage)
+        return 0 if failed else usage[9]
+    return 0

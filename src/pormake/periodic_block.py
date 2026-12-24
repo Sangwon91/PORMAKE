@@ -26,7 +26,6 @@ different images is listed twice.
 
 import copy
 import itertools
-import tempfile
 from collections import defaultdict
 from pathlib import Path
 
@@ -723,7 +722,7 @@ def _unit(name, crystal, cells, periods, kept, ends):
         ]
         owners = [index[i] for i in members for _ in ends[i]]
         bonds += zip(owners, itertools.count(len(members)), strict=False)
-        return _finite_block(name, atoms, bonds)
+        return BuildingBlock.from_atoms(atoms, name, bonds)
 
     lattice = _shortest_basis(periods @ crystal.cell.array, dimension)
     cell = np.zeros((3, 3))
@@ -736,26 +735,6 @@ def _unit(name, crystal, cells, periods, kept, ends):
     block.atoms.positions -= np.mean(
         block.connection_points if points else block.atoms.positions, axis=0
     )
-    return block
-
-
-def _finite_block(name, atoms, bonds):
-    """Return an ordinary building block, which only a file can define."""
-    lines = [str(len(atoms)), ""]
-    lines += [
-        f"{symbol} {x:.10f} {y:.10f} {z:.10f}"
-        for symbol, (x, y, z) in zip(
-            atoms.symbols, atoms.positions, strict=True
-        )
-    ]
-    lines += [f"{i} {j} S" for i, j in bonds]
-    with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
-        # The given name need not suit a file, or could name one elsewhere.
-        # Warnings about the atoms show this one.
-        path = Path(directory, "unit cut from a crystal.xyz")
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        block = BuildingBlock(path)
-    block.name = block.atoms.info["name"] = name
     return block
 
 

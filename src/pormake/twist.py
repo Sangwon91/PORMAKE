@@ -3,15 +3,17 @@
 A linker has two connection points. They fix its axis; the rotation about
 that axis, its *twist*, does not move them at all, so no fit of connection
 points can decide it. What decides it are the joints between the blocks, and
-two effects compete there:
+these effects compete there:
 
 - The atoms next to a connection point usually lie in a plane (a carboxylate,
   the edge of an aromatic ring). Two such groups joined by a single bond
   prefer to be coplanar, because that keeps them conjugated.
 - The atoms on either side of the bond keep their distance. In biphenyl the
   hydrogens next to the bond touch if the rings are coplanar.
+- The bond continues straight from one block into the other. This matters for
+  bent linkers such as imidazolate, whose bonds leave at an angle to the axis.
 
-:func:`joint_energy` adds up both. A carboxylate on a benzene ring comes out
+:func:`joint_energy` adds up the first two. A carboxylate on a benzene ring comes out
 coplanar with it, two benzene rings at an angle of about 40 degrees, and a
 ring between two chlorine atoms at a right angle to its neighbor, as in real
 molecules.
@@ -56,6 +58,10 @@ TWIST_STEP = 3
 # Minima whose energies differ by less than this are equally good. Two planes at
 # right angles have an energy of 2.
 SAME_ENERGY = 0.3
+# Of these minima, the one with the straightest bonds is taken if it is better by
+# this. Turning a linker around costs as much if its bonds leave the axis by 1
+# degree at both ends.
+SAME_BEND = 0.05
 TWISTS = np.radians(np.arange(0, 360, TWIST_STEP))
 
 # Weights of the squared gap (angstrom) and bend (radians) of the bond between
@@ -67,6 +73,10 @@ BEND_WEIGHT = 15.0
 # Weight of the overlap between atoms of the whole structure against the
 # energy of the joints. It is so large that overlaps are always avoided first.
 CLASH_WEIGHT = 1000.0
+# If only the bonds of a bent linker have to bend to avoid the last bit of overlap,
+# they may cost this much more. It is what one bond costs that is bent by 25
+# degrees. Without a limit, a linker would turn to its wrong side for it.
+MAX_BEND_FOR_ROOM = 3.0
 # Steps (degrees) of the scan for the best twist. It is refined in steps of 1.
 CLASH_SCAN_STEP = 5
 MAX_CLASH_SWEEPS = 5
@@ -417,7 +427,7 @@ def joint_energy(first, second, gap=0.0):
     return energy + CONTACT_WEIGHT * np.sum(contacts, axis=(-2, -1))
 
 
-def preferred_twist(energy):
+def preferred_twist(energy, bends=0.0):
     """Return the first angle at which an energy is about as low as possible.
 
     Turning to one side is often as good as turning to the other. Slight
@@ -428,13 +438,17 @@ def preferred_twist(energy):
     ----------
     energy : numpy.ndarray of shape (len(TWISTS),)
         Its values at ``TWISTS``.
+    bends : numpy.ndarray of shape (len(TWISTS),), optional
+        The part due to bent bonds. Unlike the rest it is never the same on both
+        sides of a bent linker, so small differences count.
     """
     energy = energy.round(3)
     is_minimum = (energy <= np.roll(energy, 1)) & (
         energy <= np.roll(energy, -1)
     )
-    is_low = energy <= energy.min() + SAME_ENERGY
-    best = int(np.argmax(is_minimum & is_low))
+    is_good = is_minimum & (energy <= energy.min() + SAME_ENERGY)
+    bends = np.where(is_good, bends, np.inf)
+    best = int(np.argmax(bends <= bends.min() + SAME_BEND))
     before, here, after = energy[[best - 1, best, (best + 1) % len(energy)]]
     # The bottom of a parabola through the three points.
     curvature = before - 2 * here + after
@@ -524,6 +538,9 @@ class _Rod:
     joints : tuple
         For both ends the :class:`Tips` of the node and of the untwisted
         linker.
+    bonds : list of tuple of numpy.ndarray
+        For both ends the directions, in ``frame``, in which the bond leaves
+        the node and the untwisted linker. Ends that only touch have none.
     adjacent : list of tuple
         A linker atom, a node slot, the lattice translation of the node and
         one of its atoms, for all pairs of atoms at most two bonds apart.
@@ -539,6 +556,7 @@ class _Rod:
     frame: np.ndarray
     body: np.ndarray
     joints: tuple
+    bonds: list
     adjacent: list
     side: complex
 
@@ -550,15 +568,31 @@ class _Rod:
 
     def energy(self, twists):
         """Return the energy of both joints for an array of angles."""
-        return sum(
+        return self.bend_energy(twists) + sum(
             joint_energy(node, linker.turned(twists))
             for node, linker in self.joints
         )
 
+    def bend_energy(self, twists):
+        """Return the part of the energy that is due to bent bonds.
+
+        The bonds of a bent linker leave it at an angle to the axis, and only
+        one twist continues those of the nodes.
+        """
+        turns = np.exp(1j * np.asarray(twists))
+        energy = np.zeros(len(turns))
+        for node, linker in self.bonds:
+            across = (linker[1] + 1j * linker[2]) * turns
+            cosines = np.column_stack([across.real, across.imag]) @ node[1:]
+            bends = _bend(cosines + linker[0] * node[0])
+            energy += BEND_WEIGHT * bends**2
+        return energy
+
     def best_twist(self):
         """Return the twist of lowest energy.
 
-        Twists to both sides are often equally good. The one is taken that
+        Twists to both sides are often equally good. If the bonds are bent
+        less on one side, it is taken, and otherwise the one that
         turns away from the plane of the first node in the same sense for
         all parallel linkers. They also turn the same side to ``REFERENCE``,
         however they lie in their files.
@@ -572,8 +606,10 @@ class _Rod:
             # be.
             start += np.pi
         sense = 1 if self.frame[0] @ REFERENCE > 0 else -1
-        energy = self.energy(start + sense * TWISTS)
-        return start + sense * preferred_twist(energy)
+        twists = start + sense * TWISTS
+        return start + sense * preferred_twist(
+            self.energy(twists), self.bend_energy(twists)
+        )
 
 
 def lay_linkers(edges, cell, bbs, permutations, groups=None):
@@ -632,7 +668,7 @@ def _mount(edge, cell, bbs, groups, permutations):
     )
     stop = stop + np.array(edge.image) @ cell
 
-    joints, adjacent = [], []
+    joints, bonds, adjacent = [], [], []
     own = groups[edge.slot]
     frame, own_frame = axis_frame(stop - start), axis_frame(second - first)
     for node, image, point, own_point, side in zip(
@@ -653,6 +689,9 @@ def _mount(edge, cell, bbs, groups, permutations):
         own_atom = own.attached[own_point]
         if atom < 0 or own_atom < 0:
             continue
+        _, out = _hook(bbs[node], groups[node], point)
+        _, back = _hook(linker, own, own_point)
+        bonds.append((frame @ out, own_frame @ back))
         near = (atom, *groups[node].bonded[atom])
         adjacent += [(own_atom, node, image, k) for k in near]
         adjacent += [(k, node, image, atom) for k in own.bonded[own_atom]]
@@ -664,6 +703,7 @@ def _mount(edge, cell, bbs, groups, permutations):
         frame=frame,
         body=(linker.atoms.positions - linker.centroid) @ own_frame.T,
         joints=tuple(joints),
+        bonds=bonds,
         adjacent=adjacent,
         side=_heavier_side(linker),
     )
@@ -719,8 +759,9 @@ def _avoid_clashes(rods, cell, bbs):
 
     Linkers start with the best twist for their joints. Those that overlap
     with a node or another linker are turned one by one, until nothing
-    improves any more. In a cell without room they stay as they are, since
-    everything overlaps there.
+    improves any more. Twists without any overlap are preferred as long as
+    only bonds have to bend for them, and not too much. In a cell without room
+    all linkers stay as they are, since everything overlaps there.
     """
     twists = [0.0 if rod.is_straight else rod.best_twist() for rod in rods]
     turnable = [n for n, rod in enumerate(rods) if not rod.is_straight]
@@ -734,7 +775,7 @@ def _avoid_clashes(rods, cell, bbs):
     fine = np.arange(1 - CLASH_SCAN_STEP, CLASH_SCAN_STEP)
     trials = {n: twists[n] + np.radians(np.arange(360)) for n in turnable}
     turns = dict.fromkeys(turnable, 0)
-    energies = {}
+    energies, bends = {}, {}
 
     # A linker only needs another look after one beside it was turned.
     can_turn = {rods[n].slot for n in turnable}
@@ -751,16 +792,26 @@ def _avoid_clashes(rods, cell, bbs):
                 continue
             if n not in energies:
                 energies[n] = rod.energy(trials[n])
+                bends[n] = rod.bend_energy(trials[n])
             lowest = energies[n][turns[n]] + CLASH_WEIGHT * now
             turn = 0
             for steps in (coarse, fine):
                 tried = (turn + steps) % 360
                 costs = energies[n][tried]
-                costs = costs + CLASH_WEIGHT * clash(trials[n][tried])
+                clashes = CLASH_WEIGHT * clash(trials[n][tried])
+                others = costs - bends[n][tried] + clashes
+                costs = costs + clashes
+                is_clear = (
+                    (clashes < 1e-9)
+                    & (others <= others.min() + 1e-3)
+                    & (costs <= min(lowest, costs.min()) + MAX_BEND_FOR_ROOM)
+                )
+                if is_clear.any():
+                    costs = np.where(is_clear, costs, np.inf)
                 # The first of equal ones, whatever the rounding errors.
                 best = int(np.argmax(costs <= costs.min() + 1e-3))
                 turn = tried[best]
-            if costs[best] < lowest - 1e-3:
+            if is_clear[best] or costs[best] < lowest - 1e-3:
                 turns[n] = turn
                 twists[n] = trials[n][turn]
                 crowd.positions[crowd.rows[rod.slot]] = rod.positions(
@@ -966,8 +1017,7 @@ def measure_joints(topology, edges, bbs, permutations, groups=None):
         strain += STRETCH_WEIGHT * np.sum((there + shift - here) ** 2)
         # Blocks that only touch have a distance but no angle.
         if out is not None and back is not None:
-            bend = np.arccos(np.clip(-out @ back, -1.0, 1.0))
-            strain += BEND_WEIGHT * bend**2
+            strain += BEND_WEIGHT * _bend(out @ back) ** 2
 
     for edge in edges:
         starts, stops = (
@@ -1032,6 +1082,11 @@ def _compare_with_preferred(first, second, gap):
     angles = np.degrees([start, preferred_twist(scan)]) % 180
     angles = np.minimum(angles, 180 - angles)
     return abs(angles[0] - angles[1]), energy
+
+
+def _bend(cosine):
+    """Return the angle between two halves of a bond and a straight line."""
+    return np.arccos(np.clip(-cosine, -1.0, 1.0))
 
 
 def _hook(bb, groups, point):

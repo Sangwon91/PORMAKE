@@ -136,6 +136,21 @@ def test_connection_point_without_a_bond_is_an_error(tmp_path):
         _ = bb.attached_atoms
 
 
+def test_block_from_atoms_is_independent_and_finds_bonds(database):
+    original = database.get_bb("E1")
+    block = pormake.BuildingBlock.from_atoms(original.atoms, "copy")
+    block.atoms.positions += 1.0
+
+    assert len(block.bonds) >= len(original.atoms) - 1
+    assert block.atoms.positions[0, 0] == pytest.approx(
+        original.atoms.positions[0, 0] + 1.0
+    )
+    with pytest.raises(ValueError, match="1 types were given for 2 bonds"):
+        pormake.BuildingBlock.from_atoms(
+            original.atoms, "x", [(0, 1), (1, 2)], ["S"]
+        )
+
+
 @pytest.mark.parametrize("charged", [False, True])
 def test_a_written_block_is_read_back_unchanged(database, tmp_path, charged):
     """Atoms, bonds and partial charges survive, and the name is that of the file."""

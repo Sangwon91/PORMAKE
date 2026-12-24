@@ -36,6 +36,7 @@ Rods are parallel, and finite nodes cannot be mixed with periodic ones.
 """
 
 import itertools
+import time
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from functools import cached_property
@@ -296,7 +297,7 @@ class PeriodicBuilder:
         """
         return self._frameworks(topology, bbs, mirror, wrap, only_best=True)[0]
 
-    def build_all(self, topology, bbs, *, mirror=None, wrap=True):
+    def build_all(self, topology, bbs, *, mirror=None, wrap=True, seconds=None):
         """Build every distinct way in which the blocks fit together.
 
         Rods and sheets can often be joined in several ways, for example with
@@ -307,6 +308,9 @@ class PeriodicBuilder:
         ----------
         topology, bbs, mirror, wrap
             See :meth:`build`.
+        seconds : float, optional
+            Longest time for the search, unlimited by default. Nothing is
+            returned if it does not suffice.
 
         Returns
         -------
@@ -322,13 +326,15 @@ class PeriodicBuilder:
         Raises
         ------
         PeriodicBuildError
-            See :meth:`build`.
+            See :meth:`build`. Also if the time is over.
         """
-        return self._frameworks(topology, bbs, mirror, wrap, only_best=False)
+        return self._frameworks(
+            topology, bbs, mirror, wrap, only_best=False, seconds=seconds
+        )
 
-    def _frameworks(self, topology, bbs, mirror, wrap, only_best):
+    def _frameworks(self, topology, bbs, mirror, wrap, only_best, seconds=None):
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
-        assembly = _Assembly(topology, bbs, mirror)
+        assembly = _Assembly(topology, bbs, mirror, seconds)
         free, overlapping = assembly.arrangements()
         chosen = (free + overlapping)[: 1 if only_best else N_REFINED]
         frameworks = [assembly.framework(found, wrap) for found in chosen]
@@ -574,8 +580,10 @@ def _isometries(cell, other):
 class _Assembly:
     """The working state of one build."""
 
-    def __init__(self, topology, bbs, mirror):
+    def __init__(self, topology, bbs, mirror, seconds=None):
         """Check the input and derive everything that does not change."""
+        self.seconds = np.inf if seconds is None else seconds
+        self.deadline = time.monotonic() + self.seconds
         self.topology = topology
         self.linker_bbs = {int(e): bbs[e] for e in topology.edge_indices}
         self.nodes = [int(i) for i in topology.node_indices]
@@ -606,6 +614,14 @@ class _Assembly:
             self.may_mirror = {i: not found for i, found in centers.items()}
             _report_unused_mirror_images(bbs, centers)
         self.poses = {i: self._find_poses(i, directions[i]) for i in self.nodes}
+
+    def _check_time(self):
+        """Stop the search if it took too long."""
+        if time.monotonic() > self.deadline:
+            raise PeriodicBuildError(
+                "the search for an arrangement of the blocks was given up "
+                f"after {self.seconds:.0f} s"
+            )
 
     # Stage 2: orientations.
 
@@ -648,6 +664,7 @@ class _Assembly:
         for _, matrix, ends in sorted(
             found.values(), key=lambda item: item[0].round(6)
         ):
+            self._check_time()
             image = block.transformed(matrix)
             if any(image.coincides_with(other) for other in images):
                 continue
@@ -710,6 +727,7 @@ class _Assembly:
 
         def joints(edge, pose, other_pose):
             """Return the joints of an edge for two poses, given by index."""
+            self._check_time()
             key = (edge.slot, pose, other_pose)
             if key not in cache:
                 i, j = edge.nodes
@@ -722,6 +740,7 @@ class _Assembly:
                     self.linkers[edge.slot],
                     self.lattice,
                     crosswise,
+                    self._check_time,
                 )[:MAX_JOINTS]
             return cache[key]
 
@@ -1029,6 +1048,7 @@ class _Assembly:
 
     def refine(self, start):
         """Move the blocks and change the cell until the joints fit best."""
+        self._check_time()
         poses = start.poses
         positions = np.array([start.positions[i] for i in self.nodes])
         refinement = _Refinement(
@@ -1349,6 +1369,7 @@ class _Assembly:
 
     def _contact(self, solution):
         """Return the closest contact, see :meth:`_closest`."""
+        self._check_time()
         return self._closest(self._fuse(solution, self._locate(solution)))
 
     def _closest(self, merged):

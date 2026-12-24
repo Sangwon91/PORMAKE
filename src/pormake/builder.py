@@ -1027,7 +1027,10 @@ class Builder:
             for edge in edges
             if bbs[edge.slot] is not None
         }
-        bbs = [linkers.get(id(bb), bb) for bb in bbs]
+        # The same block may be a node elsewhere.
+        bbs = list(bbs)
+        for edge in edges:
+            bbs[edge.slot] = linkers.get(id(bbs[edge.slot]))
         fits = _list_fits(topology, bbs, given, gains)
         orientations = NodeOrientations(
             topology, edges, bbs, permutations, fits

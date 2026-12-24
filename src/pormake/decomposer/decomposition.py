@@ -1,0 +1,627 @@
+"""Take a crystal apart and put it together again.
+
+:func:`decompose` goes through all steps and returns a :class:`Decomposition`:
+the building blocks of a crystal, the net they lie on, and everything else that is
+in the crystal. :meth:`Decomposition.verify` proves the answer, and
+:meth:`Decomposition.replace` starts a new material from it.
+"""
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from ..net_identity import _default_database
+from .contents import Inventory, take_stock, without
+from .crystal import read_crystal
+from .cutting import CONVENTIONS, find_cuts
+from .errors import DecompositionError
+from .extension import POINTS_OF_EXTENSION, find_extension_net
+from .framework_net import FrameworkNet
+from .graph import add, copies_per_cell, reduce_cell, subtract
+from .hydrogen import with_hydrogen
+from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
+from .matching import Colors
+from .network import find_network
+from .periods import with_shortest_periods
+from .proof import prove
+from .recognition import recognize, recognize_without_hydrogen
+from .redesign import Design
+from .units import find_units, take_apart
+
+# Copies of a unit that differ by more than this (angstrom) are mentioned.
+_WORTH_MENTIONING = 0.1
+
+
+def decompose(
+    source,
+    *,
+    convention="blocks",
+    block=None,
+    bonds="auto",
+    solvent="keep",
+    hydrogen="report",
+    hydrogen_bonds=False,
+    ambiguous="raise",
+    database=None,
+    name=None,
+):
+    """Take a crystal apart into building blocks and their net.
+
+    Parameters
+    ----------
+    source : str, pathlib.Path, ase.Atoms or Framework
+        A CIF file or a structure that repeats in three directions.
+    convention : {"blocks", "single-node", "all-node", "ligand"}, optional
+        Where linkers and nodes are separated. ``"blocks"`` cuts like the
+        building blocks of PORMAKE: a cluster keeps the groups that hold its
+        metal atoms, such as carboxylates. ``"single-node"`` makes one vertex
+        of every inorganic and every organic unit, ``"all-node"`` one of every
+        branch point (a system of fused rings is one of them), and ``"ligand"``
+        cuts at the metal atoms.
+    block : str or int, optional
+        Data block of the CIF file, by default the first one with atoms.
+    bonds : {"auto", "file", "distances"}, optional
+        Whether bonds are taken from the file. By default they are if it lists
+        them with their types, as files written by PORMAKE do.
+    solvent : {"keep", "remove"}, optional
+        What happens to neutral molecules that end on a metal atom. They are
+        part of the cluster unless they are removed.
+    hydrogen : {"report", "add"}, optional
+        Whether to add the hydrogen atoms that the shape of a carbon atom
+        defines. Others are never added.
+    hydrogen_bonds : bool, optional
+        Whether hydrogen bonds between N and O connect molecules that make up
+        no framework otherwise. Pairs of carboxylic acids, for example, become
+        linkers.
+    ambiguous : {"raise", "accept"}, optional
+        What happens if the file leaves open how the atoms of a framework are
+        arranged. ``"accept"`` takes the most likely arrangement and warns.
+    database : Database, optional
+        Known nets, by default the bundled ones and those of RCSR.
+    name : str, optional
+        Name of the crystal, by default that of the file.
+
+    Returns
+    -------
+    Decomposition
+        Blocks, nets, and what else the crystal contains.
+
+    Raises
+    ------
+    DecompositionError
+        If there is no answer, with the reason.
+
+    Examples
+    --------
+    >>> import pormake as pm
+    >>> parts = pm.decompose("HKUST-1.cif")
+    >>> print(parts.summary())
+    >>> parts.verify().max_displacement
+    """
+    for value, choices, what in (
+        (convention, CONVENTIONS, "convention"),
+        (solvent, ("keep", "remove"), "solvent"),
+        (hydrogen, ("report", "add"), "hydrogen"),
+        (ambiguous, ("raise", "accept"), "ambiguous"),
+    ):
+        if value == POINTS_OF_EXTENSION:
+            raise ValueError(
+                f"{POINTS_OF_EXTENSION!r} names a net only, its vertices are no "
+                "building blocks: decompose with another convention and "
+                f"look at nets()[{POINTS_OF_EXTENSION!r}]"
+            )
+        if value not in choices:
+            raise ValueError(
+                f"{what} must be one of {', '.join(choices)}, not {value!r}"
+            )
+    crystal = read_crystal(source, block=block, bonds=bonds, name=name)
+    if (
+        hydrogen_bonds
+        and not any(piece.rank for piece in crystal.graph.whole)
+        and (found := find_hydrogen_bonds(crystal))
+    ):
+        crystal = with_hydrogen_bonds(crystal, found)
+    stock = take_stock(crystal)
+    doubts = _judge_conflicts(crystal, stock, ambiguous)
+    if doubts:
+        stock = take_stock(crystal, certain=False)
+    if solvent == "remove" and stock.solvent:
+        crystal = without(
+            crystal, stock.solvent, "removed from the metal atoms"
+        )
+        stock = take_stock(crystal, certain=not doubts)
+    if hydrogen == "add" and stock.missing_hydrogen:
+        crystal = with_hydrogen(crystal, stock.missing_hydrogen)
+        stock = take_stock(crystal, certain=not doubts)
+    return _take_apart(crystal, stock, doubts, convention, database)
+
+
+def _judge_conflicts(crystal, stock, ambiguous):
+    """Refuse a framework whose atoms are not known, or say so.
+
+    Returns
+    -------
+    list of str
+        Warnings.
+    """
+    members = {i for piece in stock.frameworks for i in piece.cells}
+    warnings = []
+    for atoms, text in crystal.conflicts:
+        if not members.intersection(atoms):
+            crystal.notes.append(f"In the pores: {text}")
+        elif ambiguous == "raise":
+            raise DecompositionError(
+                f"The file does not tell which atoms the framework of "
+                f"{crystal.name} consists of. {text} Pass ambiguous='accept' "
+                "to take the most likely arrangement."
+            )
+        else:
+            warnings.append(text)
+    return warnings
+
+
+def _take_apart(crystal, stock, doubts, convention, database):
+    """Cut a crystal and describe its parts."""
+    whole = crystal
+    cuts = find_cuts(crystal.graph, crystal.atoms.numbers, convention)
+    parts = take_apart(crystal, cuts)
+    crystal, n_cells = with_shortest_periods(crystal, parts)
+    if n_cells > 1:
+        cuts = find_cuts(crystal.graph, crystal.atoms.numbers, convention)
+        parts = take_apart(crystal, cuts)
+    colors = Colors()
+    units = find_units(crystal, parts, colors)
+    with_rods = any(unit.is_periodic for unit in units)
+    for unit in units:
+        unit.count *= n_cells
+        known = recognize(unit.shape, colors, with_rods=with_rods)
+        unit.known_as = known[0] if known else None
+        if not known and (
+            near := recognize_without_hydrogen(unit.shape, colors)
+        ):
+            name, more = near[0]
+            unit.remark = (
+                f"{name} with {abs(more)} hydrogen atoms "
+                f"{'less' if more > 0 else 'more'}"
+            )
+    owners = [[None] * len(part.fragments) for part in parts]
+    for unit in units:
+        for member in unit.members:
+            owners[member.part][member.fragment] = (unit, member)
+    if database is None:
+        database = _default_database()
+    frameworks = [
+        FrameworkNet(
+            crystal,
+            find_network(part, [unit.kind == "node" for unit, _ in owned]),
+            owned,
+            copies_per_cell(part.piece.lattice),
+            database,
+        )
+        for part, owned in zip(parts, owners, strict=True)
+    ]
+    return Decomposition(
+        whole,
+        convention,
+        units,
+        frameworks,
+        stock.contents,
+        [
+            *doubts,
+            *crystal.warnings,
+            *stock.warnings,
+            *cuts.warnings,
+            *_contacts_between_units(crystal, parts),
+        ],
+        doubts=doubts,
+    )
+
+
+def _contacts_between_units(crystal, parts):
+    """Name long contacts that would change the net if they were bonds."""
+    owner = {
+        i: (p, fragment)
+        for p, part in enumerate(parts)
+        for fragment in part.fragments
+        for i in fragment.atoms
+    }
+    found = {}
+    for i, j, image, distance in crystal.contacts:
+        if i not in owner or j not in owner:
+            continue
+        (p, one), (q, other) = owner[i], owner[j]
+        if p != q:
+            continue
+        if one is other:
+            step = subtract(add(one.cell_of[i], image), one.cell_of[j])
+            if reduce_cell(step, one.lattice) == (0, 0, 0):
+                continue
+        key = crystal.labels[i], crystal.labels[j]
+        found[key] = min(distance, found.get(key, 9.0))
+    if not found:
+        return []
+    listed = ", ".join(
+        f"{a}-{b} {distance:.2f} Å"
+        for (a, b), distance in sorted(found.items(), key=lambda x: x[1])[:4]
+    )
+    return [
+        "Some units are a little too far apart for a bond. The net is another "
+        f"one if these are bonds: {listed}."
+    ]
+
+
+@dataclass(eq=False)
+class Decomposition:
+    """The parts of a crystal.
+
+    Attributes
+    ----------
+    crystal : Crystal
+        Atoms and bonds as they were understood.
+    convention : str
+        Where linkers and nodes were separated.
+    units : list of Unit
+        All distinct building units, nodes first.
+    frameworks : list of FrameworkNet
+        The separate frameworks with their nets. Interpenetrating ones are
+        listed one by one, unless a lattice vector maps them onto each other.
+    contents : list of Content
+        Everything in the crystal and in the file.
+    warnings : list of str
+        What is uncertain, in sentences.
+    proof : Proof or None
+        Result of :meth:`verify`, ``None`` until it was called.
+    doubts : list of str
+        Those of the warnings that concern the atoms themselves: how the
+        chosen arrangement of a disordered framework disagrees with the file.
+        Without ``ambiguous="accept"`` there are none.
+    """
+
+    crystal: object
+    convention: str
+    units: list
+    frameworks: list
+    contents: list
+    warnings: list
+    proof: object = field(default=None, repr=False)
+    doubts: list = field(default_factory=list)
+
+    @property
+    def name(self):
+        """str: Name of the crystal."""
+        return self.crystal.name
+
+    @property
+    def nodes(self):
+        """list of Unit: The units on the vertices of the net."""
+        return [unit for unit in self.units if unit.kind == "node"]
+
+    @property
+    def linkers(self):
+        """list of Unit: The units that join two others."""
+        return [unit for unit in self.units if unit.kind == "linker"]
+
+    @property
+    def net(self):
+        """FrameworkNet: The net of the first framework."""
+        return self.frameworks[0]
+
+    @property
+    def n_frameworks(self):
+        """int: Number of separate frameworks that fill the crystal."""
+        return sum(framework.copies for framework in self.frameworks)
+
+    @property
+    def set_aside(self):
+        """list of SetAside: Positions in the file that are not atoms."""
+        return self.crystal.set_aside
+
+    def find(self, name):
+        """Return the units with a name.
+
+        Parameters
+        ----------
+        name : str
+            ``"node1"``, or the name of the bundled block it equals.
+
+        Returns
+        -------
+        list of Unit
+            Several if a unit occurs in several shapes, or if several units
+            equal this block.
+
+        Raises
+        ------
+        KeyError
+            If there is none.
+        """
+        found = [
+            unit
+            for unit in self.units
+            if name in (unit.name, unit.family, unit.known_as)
+        ]
+        if found:
+            return found
+        names = ", ".join(
+            unit.name + (f" = {unit.known_as}" if unit.known_as else "")
+            for unit in self.units
+        )
+        raise KeyError(f"{name!r} is no unit of {self.name}: {names}")
+
+    def verify(self, seconds=60.0):
+        """Build the crystal again and compare every atom.
+
+        Parameters
+        ----------
+        seconds : float, optional
+            About the longest time. Whether the blocks account for all atoms
+            and bonds is checked in any case. A search that is not finished by
+            then is given up, and the result says so.
+
+        Returns
+        -------
+        Proof
+            For every framework, whether the blocks account for all atoms and
+            bonds, and how close PORMAKE comes to the crystal on its own net
+            and on the ideal one.
+        """
+        if self.proof is None or (
+            self.proof.is_cut and self.proof.seconds < seconds
+        ):
+            self.proof = prove(self.frameworks, seconds)
+        return self.proof
+
+    def nets(self):
+        """Return the net under every convention.
+
+        Returns
+        -------
+        dict
+            By convention the :class:`FrameworkNet` of the first framework, or
+            a sentence why there is none. ``"points-of-extension"`` has an
+            :class:`ExtensionNet`, by which frameworks with rods are usually
+            named. There are no blocks for it.
+        """
+        found = {}
+        for convention in CONVENTIONS:
+            if convention == self.convention:
+                found[convention] = self.net
+                continue
+            try:
+                other = _take_apart(
+                    self.crystal,
+                    Inventory(self.contents, []),
+                    self.doubts,
+                    convention,
+                    self.net.database,
+                )
+            except DecompositionError as error:
+                found[convention] = str(error)
+            else:
+                found[convention] = other.net
+        try:
+            found[POINTS_OF_EXTENSION] = find_extension_net(
+                self.crystal, self.net.database
+            )
+        except DecompositionError as error:
+            found[POINTS_OF_EXTENSION] = str(error)
+        return found
+
+    def replace(self, blocks):
+        """Exchange building units for others.
+
+        Parameters
+        ----------
+        blocks : dict
+            New blocks by the name of the unit (``"linker1"``) or of the
+            bundled block it equals (``"E14"``). They need as many connection
+            points as the unit has.
+
+        Returns
+        -------
+        Design
+            The new material. Its method ``build`` makes the structure.
+        """
+        return Design(self, {}).replace(blocks)
+
+    def build(self, **options):
+        """Build the framework from its blocks.
+
+        Parameters
+        ----------
+        **options
+            See :meth:`Design.build`.
+
+        Returns
+        -------
+        Framework
+        """
+        return Design(self, {}).build(**options)
+
+    def summary(self):
+        """Return the result as text.
+
+        Returns
+        -------
+        str
+            Units, nets, contents, notes, warnings, and the proof.
+        """
+        lines = [f"{self.name}, cut by the convention {self.convention!r}"]
+        if self.doubts:
+            lines += ["", "It is not certain which atoms the framework has"]
+            lines += [f"  {text}" for text in self.doubts]
+        lines.append("")
+        lines.append("Building units")
+        lines += [f"  {_line_of(unit)}" for unit in self.units]
+        lines += ["", "Nets"]
+        for k, framework in enumerate(self.frameworks):
+            text = framework.describe()
+            if framework.copies > 1:
+                text += f", {framework.copies} copies"
+            lines.append(f"  framework {k + 1}: {text}")
+            lines += [f"    {note}" for note in framework.notes]
+            if framework.has_rods:
+                lines.append(
+                    "    Frameworks with rods are often named by their points "
+                    "of extension, see nets()."
+                )
+        if self.n_frameworks > 1:
+            lines.append(
+                f"  {self.n_frameworks} separate frameworks interpenetrate or "
+                "lie next to each other."
+            )
+        lines += ["", "Contents of the unit cell"]
+        lines += [f"  {c.kind}: {c}" for c in self.contents]
+        for title, texts in (
+            ("Assumptions", self.crystal.notes),
+            ("Warnings", [w for w in self.warnings if w not in self.doubts]),
+        ):
+            if texts:
+                lines += ["", title, *(f"  {text}" for text in texts)]
+        lines += ["", "Proof"]
+        if self.proof is None:
+            lines.append("  This result was not verified, call verify().")
+        else:
+            lines += [f"  {line}" for line in str(self.proof).splitlines()]
+        return "\n".join(lines)
+
+    def as_dict(self):
+        """Return the result as plain data, for example for JSON.
+
+        Returns
+        -------
+        dict
+        """
+        data = {
+            "name": self.name,
+            "convention": self.convention,
+            "units": [
+                {
+                    "name": unit.name,
+                    "kind": unit.kind,
+                    "known_as": unit.known_as,
+                    "remark": unit.remark,
+                    "formula": unit.formula,
+                    "connection_points": unit.n_connection_points,
+                    "periodicity": len(unit.shape.lattice),
+                    "count": unit.count,
+                    "spread": round(unit.spread, 4),
+                }
+                for unit in self.units
+            ],
+            "nets": [
+                {
+                    "names": list(framework.names),
+                    "certainty": framework.certainty,
+                    "notes": list(framework.notes),
+                    "periodicity": framework.periodicity,
+                    "copies": framework.copies,
+                    "vertices": len(framework.network.vertices),
+                    "edges": len(framework.network.edges),
+                }
+                for framework in self.frameworks
+            ],
+            "contents": [
+                {
+                    "kind": content.kind,
+                    "formula": content.formula,
+                    "name": content.name,
+                    "count": content.count,
+                    "charge": content.charge,
+                    "note": content.note,
+                }
+                for content in self.contents
+            ],
+            "notes": list(self.crystal.notes),
+            "warnings": list(self.warnings),
+            "doubts": list(self.doubts),
+            "proof": None,
+            "conclusion": self.proof.conclusion if self.proof else "",
+        }
+        if self.proof is not None:
+            data["proof"] = [
+                [
+                    {
+                        "kind": check.kind,
+                        "net": check.net,
+                        "reason": check.reason,
+                        "max_displacement": _number(check.max_displacement),
+                        "max_heavy_displacement": _number(
+                            check.max_heavy_displacement
+                        ),
+                        "without_twist": _number(check.without_twist),
+                        "rms_displacement": _number(check.rms_displacement),
+                        "cell_change": _number(check.cell_change),
+                    }
+                    for check in checks
+                ]
+                for checks in self.proof.checks
+            ]
+        return data
+
+    def write(self, folder):
+        """Write the building blocks, the nets and a summary into a folder.
+
+        Parameters
+        ----------
+        folder : str or pathlib.Path
+            Is made if necessary. Files of the same names are overwritten.
+
+        Returns
+        -------
+        list of pathlib.Path
+            The files: one ``.xyz`` file per unit, one ``.cgd`` file per net,
+            ``decomposition.json`` and ``summary.txt``.
+        """
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        files = []
+        for unit in self.units:
+            files.append(folder / f"{unit.name}.xyz")
+            unit.block.write(files[-1])
+        for k, framework in enumerate(self.frameworks):
+            try:
+                topology = framework.topology
+            except DecompositionError:
+                continue
+            files.append(folder / f"net{k + 1}.cgd")
+            topology.write_cgd(files[-1])
+        files.append(folder / "decomposition.json")
+        text = json.dumps(self.as_dict(), indent=2, ensure_ascii=False)
+        files[-1].write_text(text + "\n", encoding="utf-8")
+        files.append(folder / "summary.txt")
+        files[-1].write_text(self.summary() + "\n", encoding="utf-8")
+        return files
+
+    def __repr__(self):
+        """Return units and net in one line."""
+        units = ", ".join(
+            f"{unit.known_as or unit.formula} ({unit.n_connection_points} X)"
+            for unit in self.units
+        )
+        return f"Decomposition: {self.name}, {units}, {self.net.describe()}"
+
+
+def _line_of(unit):
+    """Return a unit as a line of the summary."""
+    text = f"{unit.name}: {unit.formula}"
+    if unit.known_as:
+        text += f" = {unit.known_as}"
+    elif unit.remark:
+        text += f", {unit.remark}"
+    if unit.is_periodic:
+        text += {1: ", a rod", 2: ", a sheet"}[len(unit.shape.lattice)]
+        text += f" with {unit.n_connection_points} connection points per period"
+    else:
+        text += f", {unit.n_connection_points} connection points"
+    text += f", {unit.count} per cell"
+    if unit.spread > _WORTH_MENTIONING:
+        text += f", copies differ by up to {unit.spread:.2f} Å"
+    return text
+
+
+def _number(value):
+    """Return a number for JSON, which has no NaN."""
+    return None if np.isnan(value) else round(float(value), 4)

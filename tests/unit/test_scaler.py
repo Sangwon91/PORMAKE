@@ -6,7 +6,12 @@ import pytest
 from pormake import Builder, Scaler, Topology
 from pormake.edge_ends import resolve_edge_ends
 from pormake.net import NetDescription, NetNode
-from pormake.scaler import _collect_spokes, _pair_spokes, _strain
+from pormake.scaler import (
+    _collect_spokes,
+    _pair_spokes,
+    _resize,
+    _strain,
+)
 
 
 def place(topology, locator, node_bbs, linker=None):
@@ -104,6 +109,23 @@ def test_scaling_keeps_connections_and_leaves_the_input_alone(hkust1):
     np.testing.assert_array_equal(topology.atoms.positions, positions)
     np.testing.assert_array_equal(
         [n.distance_vector for n in topology.neighbor_list[0]], vectors
+    )
+
+
+@pytest.mark.parametrize("size", [0.05, 13.0])
+def test_size_of_the_net_does_not_matter(hkust1, size):
+    """Nets of crystals are in angstrom, those of RCSR have edges of 1."""
+    topology, blocks, permutations = hkust1
+    expected = Scaler().scale(topology, blocks, permutations)
+    resized = _resize(
+        topology,
+        resolve_edge_ends(topology),
+        topology.atoms.get_scaled_positions(wrap=False),
+        topology.atoms.cell[:] * size,
+    )
+    scaled = Scaler().scale(resized, blocks, permutations)
+    np.testing.assert_allclose(
+        scaled.atoms.cell[:], expected.atoms.cell[:], atol=1e-3
     )
 
 

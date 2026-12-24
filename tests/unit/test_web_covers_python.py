@@ -20,6 +20,7 @@ from pormake.web.app import Application
 #: Modules that nobody has to import to build a structure.
 INTERNAL_MODULES = {
     "__main__": "starts the command line",
+    "bounded": "limits the time and memory of tasks for Library and the page",
     "choice": "finds the best turns of all nodes together for Builder",
     "cif": "writes the files behind every write_cif",
     "cli": "the command line",
@@ -132,6 +133,7 @@ _ANOTHER_NAME = "an older name for the same thing"
 _CHECK = "a check that loading or building runs by itself"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
+_OPEN = "open: the page does not offer it yet and should"
 _OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
 
 #: What the page leaves out, with the reason.
@@ -183,6 +185,9 @@ NOT_NEEDED = {
     "PeriodicBlock.transformed(shift)": _PART_OF_BUILD,
     "PeriodicBuilder": "the page has one",
     "PeriodicBuilder.build(wrap)": _WRAPPED,
+    "PeriodicBuilder.build_all(seconds)": (
+        "the page stops a build that takes too long by itself"
+    ),
     "PeriodicBuilder.build_all(wrap)": _WRAPPED,
     "nearest": _PART_OF_BUILD,
     "rotation": _PART_OF_BUILD,
@@ -199,6 +204,7 @@ NOT_NEEDED = {
     "did_you_mean": "part of the messages",
     "Scaler": _PART_OF_BUILD,
     "Scaler(length_weight)": _OWN_OBJECTS,
+    "Scaler.collect_spokes": _PART_OF_BUILD,
     "Scaler.scale": _PART_OF_BUILD,
     "Scaler.scale(return_result)": _PART_OF_BUILD,
     "SymmetryReduction": "an entry in the list of subgroups",
@@ -236,6 +242,38 @@ NOT_NEEDED = {
     "parse_cgd(source)": "only changes the messages",
     "interpenetrate(shift)": "places nets by hand; the page finds the most room",
     "max_interpenetration(limit)": "no net on the page has room for more",
+    "Decomposition": _OPEN,
+    "Decomposition.as_dict": _FOR_PROGRAMS,
+    "Decomposition.build": _OPEN,
+    "Decomposition.find": _OPEN,
+    "Decomposition.nets": _OPEN,
+    "Decomposition.replace": _OPEN,
+    "Decomposition.summary": _OPEN,
+    "Decomposition.verify": _OPEN,
+    "Decomposition.verify(seconds)": _OPEN,
+    "Decomposition.write": _OPEN,
+    "Design": _OPEN,
+    "Design.build": _OPEN,
+    "Design.build(framework)": _OPEN,
+    "Design.build(net)": _OPEN,
+    "Design.replace": _OPEN,
+    "Library": _OPEN,
+    "Library.add": _OPEN,
+    "Library.add(again)": _OPEN,
+    "Library.add(gigabytes)": _OPEN,
+    "Library.add(seconds)": _OPEN,
+    "Library.add(verify)": _OPEN,
+    "Library.summary": _OPEN,
+    "decompose": _OPEN,
+    "decompose(ambiguous)": _OPEN,
+    "decompose(block)": _OPEN,
+    "decompose(bonds)": _OPEN,
+    "decompose(convention)": _OPEN,
+    "decompose(database)": "the page compares with all nets that it offers",
+    "decompose(hydrogen)": _OPEN,
+    "decompose(hydrogen_bonds)": _OPEN,
+    "decompose(name)": "the page takes the name of the file",
+    "decompose(solvent)": _OPEN,
 }
 
 
@@ -268,7 +306,11 @@ def _public_interface():
         for name, value in vars(module).items():
             if name.startswith("_") or value is getattr(pm, "log", None):
                 continue
-            if getattr(value, "__module__", None) != module.__name__:
+            home = getattr(value, "__module__", None) or ""
+            exported = home.startswith(f"{module.__name__}.") and (
+                name in getattr(module, "__all__", ())
+            )
+            if home != module.__name__ and not exported:
                 continue
             if inspect.isfunction(value):
                 yield from _options(name, value)

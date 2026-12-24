@@ -1,0 +1,597 @@
+"""Turn the parts between cuts into building blocks.
+
+Every connected part of a crystal between the cuts is a :class:`Fragment`. Equal
+fragments make up a :class:`Unit`, which has one building block: the copy that is
+closest to the mean of all, with a connection point at the middle of every bond that
+was cut. How far the other copies are from it is part of the result.
+"""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from functools import cached_property
+
+import ase
+import numpy as np
+
+from ..building_block import BuildingBlock
+from ..periodic_block import PeriodicBlock
+from .elements import HYDROGEN, formula, is_metal
+from .graph import HOME, add, reduce_cell, subtract
+from .matching import Colors, Placement, Shape, superpose
+
+# Copies of a unit of which some atom except hydrogen is farther than this
+# (angstrom) from its counterpart, after they were laid on top of each other, have
+# another shape and become a unit of their own.
+SAME_SHAPE = 0.3
+# Connection points may be this far apart (angstrom) in units with at least
+# _ATOMS_WITH_SHAPE heavy atoms. A neighbor that is bent aside moves them, although
+# the unit is the same.
+SAME_ENDS = 0.5
+_ATOMS_WITH_SHAPE = 4
+
+
+@dataclass(frozen=True)
+class End:
+    """The side of a cut bond that belongs to a fragment.
+
+    Attributes
+    ----------
+    bond : int
+        Number of the bond in the crystal.
+    side : int
+        0 or 1, which end of the bond this is.
+    """
+
+    bond: int
+    side: int
+
+
+@dataclass(frozen=True, eq=False)
+class Fragment:
+    """One unit of the crystal at its place.
+
+    Attributes
+    ----------
+    atoms : tuple of int
+        Atoms of the crystal.
+    cells : tuple of (int, int, int)
+        Unit cell in which each atom lies.
+    lattice : tuple of (int, int, int)
+        Translations that map the fragment onto itself.
+    ends : tuple of End
+        The cut bonds, one per connection point.
+    ties : tuple of (int, int)
+        Atoms that belong together although no bonds connect them.
+    """
+
+    atoms: tuple
+    cells: tuple
+    lattice: tuple
+    ends: tuple
+    ties: tuple = ()
+
+    @cached_property
+    def cell_of(self):
+        """dict: Cell of every atom."""
+        return dict(zip(self.atoms, self.cells, strict=True))
+
+    @property
+    def rank(self):
+        """int: Number of directions in which the fragment repeats."""
+        return len(self.lattice)
+
+
+@dataclass(frozen=True, eq=False)
+class Joint:
+    """All cut bonds between two fragments.
+
+    Attributes
+    ----------
+    fragments : (int, int)
+        Numbers of the two fragments in their part.
+    image : (int, int, int)
+        Cell of the second fragment relative to the first, in unit cells of
+        the crystal.
+    bonds : tuple of (int, int)
+        For every bond the connection point at the first and at the second
+        fragment.
+    """
+
+    fragments: tuple
+    image: tuple
+    bonds: tuple
+
+
+@dataclass(frozen=True, eq=False)
+class Part:
+    """One framework of the crystal, taken apart.
+
+    Attributes
+    ----------
+    piece : Piece
+        Its atoms and translations.
+    fragments : list of Fragment
+        One copy of each unit per translation of the framework.
+    joints : list of Joint
+        How they are bonded.
+    """
+
+    piece: object
+    fragments: list
+    joints: list
+
+    @cached_property
+    def neighbors(self):
+        """list of set: The distinct copies of fragments next to each one."""
+        near = [set() for _ in self.fragments]
+        for joint in self.joints:
+            (a, b), image = joint.fragments, joint.image
+            back = subtract(HOME, image)
+            near[a].add((b, self._reduced(image, a, b)))
+            near[b].add((a, self._reduced(back, a, b)))
+        return near
+
+    def _reduced(self, image, a, b):
+        """Return an image up to the translations of both fragments."""
+        lattice = self.fragments[a].lattice or self.fragments[b].lattice
+        return reduce_cell(image, lattice)
+
+
+def take_apart(crystal, cuts):
+    """Return the frameworks of a crystal as fragments and joints.
+
+    Parameters
+    ----------
+    crystal : Crystal
+        Atoms and bonds.
+    cuts : Cuts
+        Which bonds separate the units.
+
+    Returns
+    -------
+    list of Part
+        One per framework. Pieces that do not repeat are left out.
+    """
+    graph, cut = crystal.graph, cuts.bonds
+    ties = sorted(cuts.ties)
+    tied = graph.with_bonds(ties) if ties else graph
+    parts = []
+    for piece in graph.whole:
+        if piece.rank == 0:
+            continue
+        fragments, owner = [], {}
+        for unit in tied.pieces(piece.cells, cut):
+            # Place it so that it is a part of the framework as given.
+            first = next(iter(unit.cells))
+            shift = subtract(piece.cells[first], unit.cells[first])
+            atoms = tuple(sorted(unit.cells))
+            ends = []
+            for i in atoms:
+                for bond in sorted({b for *_, b in graph.neighbors[i]}):
+                    if bond in cut:
+                        i0, j0, _ = graph.bonds[bond]
+                        ends += [
+                            End(bond, side)
+                            for side, k in enumerate((i0, j0))
+                            if k == i
+                        ]
+            for i in atoms:
+                owner[i] = len(fragments)
+            fragments.append(
+                Fragment(
+                    atoms,
+                    tuple(add(unit.cells[i], shift) for i in atoms),
+                    unit.lattice,
+                    tuple(ends),
+                    tuple((i, j) for i, j, _ in ties if i in unit.cells),
+                )
+            )
+        parts.append(Part(piece, fragments, _joints(graph, fragments, owner)))
+    return parts
+
+
+def _joints(graph, fragments, owner):
+    """Collect the cut bonds between the same two fragments."""
+    points = {
+        end: (f, k)
+        for f, fragment in enumerate(fragments)
+        for k, end in enumerate(fragment.ends)
+    }
+    joined = defaultdict(list)
+    for bond in sorted({end.bond for end in points}):
+        i, j, image = graph.bonds[bond]
+        a, b = owner[i], owner[j]
+        step = subtract(
+            add(fragments[a].cell_of[i], image), fragments[b].cell_of[j]
+        )
+        pair = points[End(bond, 0)][1], points[End(bond, 1)][1]
+        lattice = fragments[a].lattice or fragments[b].lattice
+        step = reduce_cell(step, lattice)
+        back = reduce_cell(subtract(HOME, step), lattice)
+        if (b, a, back) < (a, b, step):
+            a, b, step, pair = b, a, back, pair[::-1]
+        joined[a, b, step].append(pair)
+    return [
+        Joint((a, b), step, tuple(pairs))
+        for (a, b, step), pairs in sorted(joined.items())
+    ]
+
+
+@dataclass(frozen=True, eq=False)
+class Member:
+    """One copy of a unit in the crystal.
+
+    Attributes
+    ----------
+    part, fragment : int
+        Its place in the list of parts and among the fragments there.
+    atoms : numpy.ndarray of int
+        Atoms of the crystal in the order of the atoms of the block.
+    points : numpy.ndarray of int
+        For every connection point of the block, the end of the fragment.
+    is_mirrored : bool
+        Whether this copy is the mirror image of the block.
+    distances : numpy.ndarray
+        How far its atoms and connection points are from those of the block
+        (angstrom).
+    """
+
+    part: int
+    fragment: int
+    atoms: np.ndarray
+    points: np.ndarray
+    is_mirrored: bool
+    distances: np.ndarray
+
+
+@dataclass(eq=False)
+class Unit:
+    """A building unit of the crystal.
+
+    Attributes
+    ----------
+    name : str
+        ``"node1"``, ``"linker1"`` and so on. Units with the same atoms and
+        bonds but another shape are ``"linker1a"``, ``"linker1b"``.
+    kind : str
+        ``"node"``, or ``"linker"`` if it joins two other units.
+    block : BuildingBlock or PeriodicBlock
+        The copy that represents the unit.
+    members : list of Member
+        All copies.
+    count : int
+        Number of copies in the unit cell of the crystal.
+    known_as : str or None
+        Name of the bundled block with the same atoms and bonds.
+    remark : str
+        What else there is to know, for example the bundled block that differs
+        only by hydrogen atoms.
+    family : str
+        The name without the letter for the shape.
+    """
+
+    name: str
+    kind: str
+    block: object
+    members: list
+    count: int
+    known_as: str | None = None
+    remark: str = ""
+    shape: Shape = field(default=None, repr=False)
+    family: str = ""
+
+    @property
+    def is_periodic(self):
+        """bool: Whether the unit is a rod or a sheet."""
+        return isinstance(self.block, PeriodicBlock)
+
+    @property
+    def formula(self):
+        """str: Its atoms, those of one period for rods and sheets."""
+        return formula(self.block.atoms.numbers)
+
+    @property
+    def n_connection_points(self):
+        """int: Number of bonds to other units, per period."""
+        return self.block.n_connection_points
+
+    @property
+    def has_metal(self):
+        """bool: Whether it contains metal atoms."""
+        return any(is_metal(n) for n in self.block.atoms.numbers)
+
+    @property
+    def spread(self):
+        """float: Largest distance of an atom from its place in the block.
+
+        This compares each copy in the crystal with the representative one
+        (angstrom), and is what one block for all copies costs.
+        """
+        return max(float(member.distances.max()) for member in self.members)
+
+    def __repr__(self):
+        """Return the name, the formula, and how often it occurs."""
+        known = f" = {self.known_as}" if self.known_as else ""
+        return (
+            f"Unit: {self.name}{known}, {self.formula}, "
+            f"{self.n_connection_points} connection points, {self.count} "
+            "per cell"
+        )
+
+
+def shape_of(crystal, fragment):
+    """Return the atoms and connection points of a fragment in space.
+
+    Parameters
+    ----------
+    crystal : Crystal
+        Atoms and bonds.
+    fragment : Fragment
+        One unit.
+
+    Returns
+    -------
+    Shape
+        The atoms in the order of the fragment, then one connection point at
+        the middle of every cut bond.
+    """
+    cell = crystal.atoms.cell.array
+    atoms = np.array(fragment.atoms)
+    positions = crystal.atoms.positions[atoms] + np.array(fragment.cells) @ cell
+    index = {i: k for k, i in enumerate(fragment.atoms)}
+    cut = {end.bond for end in fragment.ends}
+    inner = sorted(
+        {
+            bond
+            for i in fragment.atoms
+            for *_, bond in crystal.graph.neighbors[i]
+            if bond not in cut
+        }
+    )
+    bonds = [
+        tuple(index[k] for k in crystal.graph.bonds[bond][:2]) for bond in inner
+    ]
+    points = []
+    for end in fragment.ends:
+        atom = index[crystal.graph.bonds[end.bond][end.side]]
+        half = 0.5 * crystal.bond_vectors[end.bond]
+        points.append(positions[atom] + (-half if end.side else half))
+        bonds.append((atom, len(atoms) + len(points) - 1))
+    return Shape(
+        np.append(crystal.atoms.numbers[atoms], [0] * len(points)),
+        np.vstack([positions, *points]),
+        bonds,
+        np.array(fragment.lattice, dtype=float).reshape(-1, 3) @ cell,
+        ties=[(index[i], index[j]) for i, j in fragment.ties],
+    )
+
+
+def block_of(name, shape, info=None):
+    """Return a shape as a building block.
+
+    Parameters
+    ----------
+    name : str
+        Name of the block.
+    shape : Shape
+        Atoms, bonds, and the lattice of rods and sheets.
+    info : dict, optional
+        Entries for ``atoms.info``.
+
+    Returns
+    -------
+    BuildingBlock or PeriodicBlock
+        The block with its connection points around the origin.
+    """
+    is_point = shape.numbers == 0
+    center = shape.positions[is_point if is_point.any() else ...].mean(axis=0)
+    atoms = ase.Atoms(
+        numbers=shape.numbers,
+        positions=shape.positions - center,
+        info=info or {},
+    )
+    if not len(shape.lattice):
+        return BuildingBlock.from_atoms(atoms, name, shape.bonds)
+    cell = np.zeros((3, 3))
+    pbc = np.array(
+        [False, False, True] if len(shape.lattice) == 1 else [True, True, False]
+    )
+    cell[pbc] = shape.lattice
+    atoms.set_cell(cell)
+    atoms.set_pbc(pbc)
+    return PeriodicBlock.from_atoms(name, atoms, shape.bonds)
+
+
+def find_units(crystal, parts, colors=None):
+    """Sort the fragments of all frameworks into units.
+
+    Parameters
+    ----------
+    crystal : Crystal
+        Atoms and bonds.
+    parts : list of Part
+        Result of :func:`take_apart`.
+    colors : Colors, optional
+        Names of surroundings, to compare the units with others later.
+
+    Returns
+    -------
+    list of Unit
+        Nodes before linkers, and those with more connection points first.
+    """
+    colors = colors or Colors()
+    groups = defaultdict(list)
+    for p, part in enumerate(parts):
+        kinds = _kinds(crystal, part)
+        for f, fragment in enumerate(part.fragments):
+            shape = colors.paint(shape_of(crystal, fragment))
+            key = kinds[f], len(part.neighbors[f]), shape.signature
+            groups[key].append((p, f, shape, fragment.atoms))
+
+    families = [
+        (kind, copies[0][2], list(sort_by_shape(copies)))
+        for (kind, *_), copies in groups.items()
+    ]
+    families.sort(
+        key=lambda entry: (
+            entry[0] != "node",
+            -len(entry[1].lattice),
+            -np.count_nonzero(entry[1].numbers == 0),
+            -len(entry[1].numbers),
+        )
+    )
+    units, numbers = [], Counter()
+    for kind, _, shapes in families:
+        numbers[kind] += 1
+        family = f"{kind}{numbers[kind]}"
+        shapes.sort(key=lambda entry: -len(entry[1]))
+        for k, (shape, members) in enumerate(shapes):
+            name = family + (_letters(k) if len(shapes) > 1 else "")
+            units.append(
+                Unit(
+                    name,
+                    kind,
+                    block_of(name, shape),
+                    members,
+                    len(members),
+                    shape=shape,
+                    family=family,
+                )
+            )
+    return units
+
+
+def _letters(k):
+    """Return a, b, ..., z, aa, ab and so on."""
+    text = ""
+    while k >= 0:
+        text = chr(ord("a") + k % 26) + text
+        k = k // 26 - 1
+    return text
+
+
+def _kinds(crystal, part):
+    """Return for every fragment whether it is a node or a linker."""
+    kinds = [
+        "node" if fragment.rank or len(near) != 2 else "linker"
+        for fragment, near in zip(part.fragments, part.neighbors, strict=True)
+    ]
+    if "node" in kinds:
+        return kinds
+    # A chain has no branch points. Its metal atoms are the natural nodes.
+    with_metal = [
+        any(is_metal(n) for n in crystal.atoms.numbers[list(fragment.atoms)])
+        for fragment in part.fragments
+    ]
+    if any(with_metal):
+        return ["node" if metal else "linker" for metal in with_metal]
+    return ["node"] * len(kinds)
+
+
+def sort_by_shape(copies):
+    """Lay equal fragments on top of each other and pick one for all.
+
+    Parameters
+    ----------
+    copies : list of (int, int, Shape, tuple of int)
+        Part, fragment, shape and atoms of units with equal signatures.
+
+    Yields
+    ------
+    shape : Shape
+        The copy that represents the others.
+    members : list of Member
+        All copies of this shape, the representative one first.
+    """
+    while copies:
+        placed, rest = _lay_on(copies[0], copies)
+        if len(placed) > 2:
+            offsets = np.array([placement.offsets for _, placement in placed])
+            errors = np.sum((offsets - offsets.mean(axis=0)) ** 2, axis=(1, 2))
+            middle = placed[int(np.argmin(errors.round(3)))][0]
+            if middle is not copies[0]:
+                placed, others = _lay_on(middle, [copy for copy, _ in placed])
+                rest = others + rest
+        reference = placed[0][0][2]
+        n_atoms = int(np.count_nonzero(reference.numbers))
+        yield (
+            reference,
+            [
+                Member(
+                    part,
+                    fragment,
+                    np.array(atoms)[placement.order[:n_atoms]],
+                    placement.order[n_atoms:] - n_atoms,
+                    placement.is_mirrored,
+                    placement.distances,
+                )
+                for (part, fragment, _, atoms), placement in placed
+            ],
+        )
+        copies = rest
+
+
+def _lay_on(chosen, copies):
+    """Lay one fragment on every copy.
+
+    Returns
+    -------
+    placed : list of (copy, Placement)
+        The copies on which it fits, beginning with itself.
+    rest : list
+        The others.
+    """
+    reference = chosen[2]
+    n = len(reference.numbers)
+    itself = Placement(np.eye(3), np.zeros(3), np.arange(n), np.zeros((n, 3)))
+    placed, rest = [(chosen, itself)], []
+    for copy in copies:
+        if copy is chosen:
+            continue
+        placement = lay_on(reference, copy[2])
+        if placement is not None:
+            placed.append((copy, placement))
+        else:
+            rest.append(copy)
+    return placed, rest
+
+
+def lay_on(shape, other, within=SAME_SHAPE):
+    """Lay a unit on another one of the same shape.
+
+    Parameters
+    ----------
+    shape, other : Shape
+        Units painted by the same :class:`Colors`.
+    within : float, optional
+        Largest distance of corresponding atoms (angstrom). Hydrogen atoms may
+        be up to 1 angstrom apart in any case, and connection points up to
+        ``SAME_ENDS`` if the other atoms are enough to tell the shape.
+
+    Returns
+    -------
+    Placement or None
+        ``None`` if they have other atoms, bonds or shapes.
+    """
+    limits = np.full(len(shape.numbers), within)
+    limits[shape.numbers == HYDROGEN] = np.inf
+    ends = shape.numbers == 0
+    if (np.isfinite(limits) & ~ends).sum() >= _ATOMS_WITH_SHAPE:
+        limits[ends] = max(within, SAME_ENDS)
+    good = [
+        placement
+        for placement in superpose(shape, other)
+        if placement is not None
+        and (placement.distances <= limits).all()
+        and _keeps_bonds(shape, other, placement.order.tolist())
+    ]
+    # Prefer a rotation unless the mirror image fits clearly better.
+    return min(good, key=lambda p: p.rmsd + 0.02 * p.is_mirrored, default=None)
+
+
+def _keeps_bonds(a, b, order):
+    """Return whether corresponding atoms have corresponding neighbors."""
+    return all(
+        sorted(order[j] for j in near) == sorted(b.neighbors[order[i]])
+        for i, near in enumerate(a.neighbors)
+    )
