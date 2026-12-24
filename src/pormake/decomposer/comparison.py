@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from ase.data import chemical_symbols
+from scipy.optimize import linear_sum_assignment
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import min_weight_full_bipartite_matching
 
@@ -20,8 +21,6 @@ from .graph import lattice_basis, reduce_cell
 
 # Atoms farther apart (angstrom) are not partners.
 MAX_DISPLACEMENT = 3.0
-# Unless it is known which atoms belong together.
-_WIDE = 5.0
 
 # Lengths and volumes of corresponding cells may differ by this share.
 MAX_STRAIN = 0.12
@@ -220,7 +219,7 @@ def composition_difference(rebuilt, crystal):
     )
 
 
-def compare(rebuilt, crystal, partners=None):
+def compare(rebuilt, crystal, partners=None, groups=None):
     """Lay a rebuilt framework on the crystal and measure the difference.
 
     Parameters
@@ -230,15 +229,17 @@ def compare(rebuilt, crystal, partners=None):
     partners : numpy.ndarray of int, optional
         For every atom of the rebuilt framework an atom of the crystal, if both
         have the same lattice vectors in the same order. This gives the
-        relation of the cells and a first shift. The pairs are found anew,
-        because a symmetric unit may lie on itself in another way, and the given
-        ones are kept only if that fails. Without them, the relation is searched
-        for, and mirror images count as equal.
+        relation of the cells. Without it, the relation is searched for, and
+        mirror images count as equal.
+    groups : list of numpy.ndarray of int, optional
+        Atoms of the crystal that can stand for each other, together with
+        ``partners``. A symmetric unit may lie on itself in several ways, and
+        the closest partner within the group counts.
 
     Returns
     -------
     Comparison or None
-        ``None`` if no partners are known and there is no way to give each atom
+        ``None`` if no partners are given and there is no way to give each atom
         one of its element within 3 Å.
     """
     k = len(crystal.lattice)
@@ -253,9 +254,8 @@ def compare(rebuilt, crystal, partners=None):
             offsets -= steps @ crystal.lattice
         whole = np.eye(k, dtype=int)
         shift = np.median(offsets, axis=0)
-        return _pair(
-            rebuilt, crystal, matrix, shift, whole, whole, np.argsort(partners)
-        )
+        known = np.argsort(partners), groups or []
+        return _pair(rebuilt, crystal, matrix, shift, whole, whole, known)
 
     best = None
     for trial in _relations(rebuilt, crystal):
@@ -281,8 +281,9 @@ def _pair(rebuilt, crystal, matrix, shift, ours, theirs, known=None):
     ours, theirs : numpy.ndarray of int, shape (k, k)
         A cell that both have in common, in units of the lattice of the rebuilt
         framework and of the crystal.
-    known : numpy.ndarray of int, optional
-        The partner of every atom of the crystal if there are none in reach.
+    known : tuple, optional
+        The partner of every atom of the crystal, and the groups of atoms that
+        may exchange them.
     """
     rebuilt, _ = rebuilt.repeated(ours)
     n_atoms = len(crystal.numbers)
@@ -293,16 +294,13 @@ def _pair(rebuilt, crystal, matrix, shift, ours, theirs, known=None):
         return None
     cell, moved = crystal.cell, rebuilt.positions @ matrix + shift
     for attempt in range(4):
-        found = _match(crystal, rebuilt.numbers, moved, cell)
-        if found is None and known is not None:
-            found = _match(crystal, rebuilt.numbers, moved, cell, _WIDE)
-        if found is not None:
-            partners, offsets = found
-        elif known is not None:
-            partners, offsets = known, moved[known] - crystal.positions
-            offsets -= np.rint(offsets @ np.linalg.inv(cell)) @ cell
+        if known is not None:
+            found = _match_groups(crystal.positions, moved, cell, *known)
         else:
+            found = _match(crystal, rebuilt.numbers, moved, cell)
+        if found is None:
             return None
+        partners, offsets = found
         drift = offsets.mean(axis=0)
         if np.linalg.norm(drift) < 1e-3 or attempt == 3:
             break
@@ -323,7 +321,27 @@ def _pair(rebuilt, crystal, matrix, shift, ours, theirs, known=None):
     )
 
 
-def _match(crystal, numbers, moved, cell, reach=MAX_DISPLACEMENT):
+def _match_groups(positions, moved, cell, partners, groups):
+    """Let the atoms of each group exchange their partners.
+
+    Returns
+    -------
+    tuple
+        The partners and the vectors to them.
+    """
+    inverse = np.linalg.inv(cell)
+    partners = partners.copy()
+    for group in groups:
+        theirs = partners[group]
+        gaps = moved[theirs] - positions[group, np.newaxis]
+        gaps -= np.rint(gaps @ inverse) @ cell
+        _, order = linear_sum_assignment(np.sum(gaps**2, axis=-1))
+        partners[group] = theirs[order]
+    offsets = moved[partners] - positions
+    return partners, offsets - np.rint(offsets @ inverse) @ cell
+
+
+def _match(crystal, numbers, moved, cell):
     """Give each atom of the crystal its own partner of the same element.
 
     Returns
@@ -333,7 +351,7 @@ def _match(crystal, numbers, moved, cell, reach=MAX_DISPLACEMENT):
     """
     n = len(numbers)
     first, second, distances, images = _nearest_pairs(
-        crystal, numbers, moved, cell, reach
+        crystal, numbers, moved, cell
     )
     weights = csr_matrix((distances**2 + 1e-6, (first, second)), (n, n))
     try:
@@ -350,7 +368,7 @@ def _match(crystal, numbers, moved, cell, reach=MAX_DISPLACEMENT):
     )
 
 
-def _nearest_pairs(crystal, numbers, moved, cell, reach):
+def _nearest_pairs(crystal, numbers, moved, cell):
     """Return all pairs of equal atoms near each other, sorted and once each.
 
     Returns
@@ -367,7 +385,7 @@ def _nearest_pairs(crystal, numbers, moved, cell, reach):
     first, second, distances, images = touching_pairs(
         np.vstack([crystal.positions, moved]),
         cell,
-        np.full(2 * n, reach / 2),
+        np.full(2 * n, MAX_DISPLACEMENT / 2),
     )
     wanted = (
         (first < n)

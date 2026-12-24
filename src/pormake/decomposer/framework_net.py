@@ -153,6 +153,11 @@ class FrameworkNet:
         return str(self.identity.certainty)
 
     @property
+    def notes(self):
+        """tuple of str: What limits the search for the name."""
+        return () if self.identity is None else tuple(self.identity.notes)
+
+    @property
     def periodicity(self):
         """int: Number of directions in which the net repeats."""
         blocks = max((len(unit.shape.lattice) for unit, _ in self.units))

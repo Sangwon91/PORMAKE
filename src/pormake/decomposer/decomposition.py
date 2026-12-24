@@ -407,6 +407,7 @@ class Decomposition:
             if framework.copies > 1:
                 text += f", {framework.copies} copies"
             lines.append(f"  framework {k + 1}: {text}")
+            lines += [f"    {note}" for note in framework.notes]
         if self.n_frameworks > 1:
             lines.append(
                 f"  {self.n_frameworks} separate frameworks interpenetrate or "
@@ -455,6 +456,7 @@ class Decomposition:
                 {
                     "names": list(framework.names),
                     "certainty": framework.certainty,
+                    "notes": list(framework.notes),
                     "periodicity": framework.periodicity,
                     "copies": framework.copies,
                     "vertices": len(framework.network.vertices),

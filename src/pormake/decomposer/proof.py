@@ -19,14 +19,14 @@ Atoms are compared one by one. Where a unit ends up in another place, the report
 how far it moved and turned.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from .comparison import compare, composition_difference
 from .errors import DecompositionError
-from .matching import fit
+from .matching import Colors, Shape, fit
 from .rebuild import (
     as_periodic,
     build_again,
@@ -75,6 +75,16 @@ class Movement:
     shift: float
     turn: float
     change: float
+
+    @property
+    def is_twist(self):
+        """bool: Whether a linker turned without moving."""
+        return (
+            self.unit.startswith("linker")
+            and self.turn > _SMALL_TURN
+            and self.shift <= _SMALL_SHIFT
+            and self.change <= _RIGID
+        )
 
     def explain(self):
         """Return a sentence, or nothing if the unit stayed in its place."""
@@ -141,7 +151,7 @@ class Check:
         what = {
             "parts": "Blocks laid back into the crystal",
             "own net": "Built on the net of the crystal",
-            "ideal net": f"Built on the ideal net {self.net}",
+            "ideal net": f"Built on the ideal net {self.net}".rstrip(),
         }[self.kind]
         if self.reason:
             return f"{what}: no result, {self.reason}."
@@ -161,6 +171,11 @@ class Check:
         if self.max_displacement > _SMALL_SHIFT:
             moved = [m.explain() for m in self.movements]
             text += "".join(f" {sentence}" for sentence in moved if sentence)
+            if any(m.is_twist for m in self.movements):
+                text += (
+                    " How a linker is turned about its axis follows from "
+                    "neither the blocks nor the net."
+                )
         return text
 
 
@@ -365,17 +380,49 @@ def _check_net(kind, name, crystal, framework):
         return Check(kind, name, str(error))
     target, order = crystal_of(crystal, network)
     partners = np.searchsorted(order, atoms)
-    result = compare(as_periodic(whole.atoms, network.rank), target, partners)
+    result = compare(
+        as_periodic(whole.atoms, network.rank),
+        target,
+        partners,
+        _interchangeable(crystal, network, order),
+    )
     known = np.argsort(partners)
     check = _describe(kind, name, crystal, framework, whole, result, 1, known)
     if not check.is_reproduced:
         # A net that can fold may have got another cell, and where blocks may
-        # turn either way the result may be the mirror image. A slightly better
-        # match is no gain, because it does not tell which unit went where.
+        # turn either way the result may be the mirror image.
         other = _judge(kind, name, crystal, framework, [whole])
-        if other.rms_displacement < 0.5 * check.rms_displacement:
+        if other.is_reproduced:
             return other
     return check
+
+
+def _interchangeable(crystal, network, order):
+    """Return atoms of one unit that have the same surroundings.
+
+    Parameters
+    ----------
+    crystal, network
+        The framework.
+    order : numpy.ndarray of int
+        Its atoms.
+
+    Returns
+    -------
+    list of numpy.ndarray of int
+        Positions in ``order``, for all groups of more than one atom.
+    """
+    index = {i: k for k, i in enumerate(order.tolist())}
+    bonds = [
+        (index[i], index[j]) for i, j, _ in crystal.graph.bonds if i in index
+    ]
+    numbers = crystal.atoms.numbers[order]
+    colors = Colors().paint(Shape(numbers, None, bonds, None)).colors
+    groups = defaultdict(list)
+    for f, fragment in enumerate(network.part.fragments):
+        for i in fragment.atoms:
+            groups[f, colors[index[i]]].append(index[i])
+    return [np.array(group) for group in groups.values() if len(group) > 1]
 
 
 def _judge(kind, net, crystal, framework, built):
