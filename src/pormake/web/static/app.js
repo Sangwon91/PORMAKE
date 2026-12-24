@@ -970,10 +970,9 @@ function show(view) {
   drawTabs();
   $("view-message").textContent = "";
   if (view === "net") {
-    $("caption").textContent = `Net ${state.net.name}. The colors are those of the node types. `
-      + "Click a node or an edge to choose a block for it alone, or to take it out.";
     viewer?.showNet(state.net);
     if (state.place) markSlots();
+    colorNets();
   } else if (view === "block") {
     $("caption").textContent = describeShownBlock();
     drawBlockActions();
@@ -994,7 +993,8 @@ function show(view) {
     const along = kind === "rod" ? " Seen along the rods." : "";
     const several = cells.some((n) => n > 1) ? ` ${cells.join(" × ")} cells are drawn.` : "";
     $("caption").textContent = `${title}.${along}${several} `
-      + "Building blocks on the faces of the cell are drawn whole.";
+      + (owners.length ? "Building blocks on the faces of the cell are drawn whole."
+        : "Atoms outside the cell are bonded across its faces.");
     if (isCurrent()) markSlots();
   }
   if (viewer?.nHydrogenBonds) $("caption").textContent += " Fine dashed lines: hydrogen bonds.";
@@ -1003,10 +1003,24 @@ function show(view) {
 // Layers say how they are stacked only next to each other.
 const repeatsOf = ({ packing }) => (packing?.kind === "layers" ? [2, 2, packing.copies > 1 ? 2 : 3] : undefined);
 
-// Gives every layer or net a color of its own, if the viewer can do that.
+// The nodes have the colors of their types, or those of the nets if several go
+// through each other.
+function colorNets() {
+  const { name, periodicity } = state.net;
+  const one = periodicity === 3 ? "net" : "layer";
+  const hasSeveral = viewer?.nParts > 1;
+  const isByNet = hasSeveral && $("color-nets").checked;
+  $("color-nets-choice").hidden = !hasSeveral;
+  $("color-nets-label").textContent = `A color for each ${one}`;
+  $("caption").textContent = `Net ${name}. ${isByNet ? `Each ${one} has its own color.` : "The colors are those of the node types."} `
+    + "Click a node or an edge to choose a block for it alone, or to take it out.";
+  viewer?.colorBy(isByNet ? "part" : null);
+}
+
+// Gives every layer or net of a structure a color of its own.
 function colorCopies() {
   const { packing } = shownStructure();
-  const canColor = packing?.copies > 1 && Boolean(viewer?.colorBy);
+  const canColor = Boolean(viewer) && packing?.copies > 1;
   $("structure-actions").hidden = !canColor;
   if (!canColor) return;
   $("color-copies-label").textContent = `A color for each ${packing.kind === "layers" ? "layer" : "net"}`;
@@ -1590,6 +1604,7 @@ function connectControls() {
   });
   connectPacking({ change: changePacking, isComplete });
   $("color-copies").addEventListener("change", colorCopies);
+  $("color-nets").addEventListener("change", colorNets);
   connectCrystal({
     showCrystal: () => { if (state.area === "crystal") show("crystal"); },
     markBonds: () => {
