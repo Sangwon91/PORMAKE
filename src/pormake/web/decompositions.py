@@ -7,7 +7,6 @@ done is returned, not raised, with a sentence for the visitor.
 
 import base64
 import io
-import re
 import tempfile
 import zipfile
 from collections import Counter, defaultdict
@@ -41,11 +40,6 @@ MAX_SECONDS = 200
 MAX_UNITS = 60
 #: A net with more nodes would fill the page with types of nodes.
 _MAX_OWN_NODES = 60
-#: What an error of the decomposer may ask for, and the option that does it.
-_WAYS_OUT = {
-    r"Pass ambiguous='accept'[^.]*\.": {"ambiguous": "accept"},
-    r"Pass hydrogen_bonds=True[^.]*\.": {"hydrogen_bonds": True},
-}
 
 
 @dataclass(frozen=True)
@@ -241,12 +235,12 @@ def _decompose(filename, text, options, max_atoms):
         try:
             parts = decompose(path, name=Path(filename).stem, **asdict(options))
         except DecompositionError as error:
-            text, choices = _find_ways_out(str(error))
             raise SelectionError(
                 _sentence(
-                    text.replace(path.name, filename), Path(filename).stem
+                    error.reason.replace(path.name, filename),
+                    Path(filename).stem,
                 ),
-                choices,
+                error.options,
             ) from error
     n_atoms = len(parts.crystal.atoms)
     if n_atoms > max_atoms:
@@ -255,16 +249,6 @@ def _decompose(filename, text, options, max_atoms):
             f"most {max_atoms}." + allow_more("--max-atoms")
         )
     return parts
-
-
-def _find_ways_out(text: str) -> tuple[str, dict]:
-    """Take advice for Python out of an error; return it as options."""
-    choices = {}
-    for advice, option in _WAYS_OUT.items():
-        text, n = re.subn(advice, "", text)
-        if n:
-            choices |= option
-    return " ".join(text.split()), choices
 
 
 def _sentence(text: str, name: str = "") -> str:
@@ -404,168 +388,98 @@ def _find_selection(parts) -> dict:
     Blocks are given by their place in the list of units. If there is no such
     choice, ``problem`` says why.
     """
+    from ..decomposer import DecompositionError
+
     if len(parts.units) > MAX_UNITS:
         return {"problem": "There are too many different units."}
-    framework = parts.net
+    numbers = {id(unit): k for k, unit in enumerate(parts.units)}
     try:
-        placed = _Placed(framework, parts.units)
-        if framework.name:
-            topology = framework.database.get_topology(framework.name)
-            lie = framework.identity.correspondences.get(framework.name)
-            if lie and (chosen := placed.on(topology, lie)):
-                return {"topology": framework.name} | chosen
-        return placed.on_own_net()
-    except (SelectionError, KeyError, ValueError) as error:
-        return {"problem": _sentence(str(error.args[0]))}
+        return _choose_known_net(parts.net, numbers)
+    except DecompositionError:
+        # Without a name, or with different units on slots of one type.
+        pass
+    try:
+        return _choose_own_net(parts.net, numbers)
+    except (DecompositionError, SelectionError) as error:
+        return {"problem": _sentence(str(error))}
 
 
-class _Placed:
-    """The units of a framework as blocks on the slots of a net.
+def _choose_known_net(framework, numbers) -> dict:
+    """Return the blocks by the types of a known net."""
+    choice = framework.blocks_by_type
+    return {
+        "topology": framework.name,
+        "nodes": {
+            str(t): numbers[id(unit)] for t, unit in choice.nodes.items()
+        },
+        "edges": {
+            format_edge_type(t): numbers[id(unit)]
+            for t, unit in choice.edges.items()
+        },
+    } | _name_replaced(choice.replaced)
 
-    Raises
-    ------
-    pormake.web.messages.SelectionError
-        If they are joined in a way that cannot be chosen on the page.
-    """
 
-    def __init__(self, framework, units):
-        """Find out what is on every vertex and every edge."""
-        self.framework = framework
-        self.units = units
-        self._numbers = {id(unit): k for k, unit in enumerate(units)}
-        network = framework.network
-        if framework.has_rods:
-            from ..decomposer.rods import shrink
-
-            net = shrink(network)
-            bundles, ends = net.bundles, net.ends
-        else:
-            bundles = [[edge] for edge in network.edges]
-            ends = [edge.ends for edge in network.edges]
-        self.vertices = [self._number_of(f) for f in network.vertices]
-        self.edges = [self._linker_of(bundle) for bundle in bundles]
-        if framework.has_parallel_edges:
-            raise SelectionError(
-                "Several linkers join the same two units, and an edge of a "
-                "net takes one."
-            )
-        degrees = Counter(v for pair in ends for v in pair)
-        for v, k in enumerate(self.vertices):
-            points = units[k].n_connection_points
-            if not framework.has_rods and points != degrees[v]:
-                raise SelectionError(
-                    f"{units[k].name} has {points} connection points for "
-                    f"{degrees[v]} neighbors, and an edge of a net takes one."
-                )
-
-    def _number_of(self, fragment):
-        unit, _ = self.framework.units[fragment]
-        return self._numbers[id(unit)]
-
-    def _linker_of(self, bundle):
-        """Return the linker on an edge, ``None`` if there is none."""
-        if any(len(edge.steps) > 1 for edge in bundle):
-            raise SelectionError(
-                "Several linkers follow each other between two units, and an "
-                "edge of a net takes one."
-            )
-        steps = [[s.fragment for s in edge.steps] for edge in bundle]
-        linkers = {self._number_of(f) for each in steps for f in each}
-        if len(linkers) > 1 or (linkers and not all(steps)):
-            raise SelectionError(
-                "Different linkers join the same two units, and an edge of a "
-                "net takes one kind."
-            )
-        return linkers.pop() if linkers else None
-
-    def on(self, topology, lie):
-        """Return the blocks by the types of a known net.
-
-        ``None`` if units of different kinds are on slots of one type.
-        """
-        nodes, edges = defaultdict(Counter), defaultdict(Counter)
-        types = topology.node_types.tolist()
-        lies = lie.by_vertex
-        for v, slot in zip(lies.elements, lies.slots, strict=True):
-            nodes[str(types[slot])][self.vertices[v]] += 1
-        lies = lie.by_edge
-        for e, slot in zip(lies.elements, lies.slots, strict=True):
-            name = format_edge_type(topology.edge_types[slot].tolist())
-            edges[name][self.edges[e]] += 1
-        if not all(map(self._are_alike, [*nodes.values(), *edges.values()])):
-            return None
-        return self._choose(nodes, edges)
-
-    def on_own_net(self):
-        """Return the blocks on the net as it is in the crystal."""
-        topology = self.framework.topology
-        if topology.n_nodes > _MAX_OWN_NODES:
-            raise SelectionError(
-                f"The net has no known name and {topology.n_nodes} nodes per "
-                "cell, which are too many to choose blocks one by one."
-            )
-        nodes = {str(v): Counter([k]) for v, k in enumerate(self.vertices)}
-        # Reading the file gives every node a type of its own.
-        types = [
-            format_edge_type(sorted(topology.get_edge_ends(e)[:2]))
-            for e in topology.edge_indices
-        ]
-        edges = defaultdict(Counter)
-        for name, k in zip(types, self.edges, strict=True):
-            edges[name][k] += 1
-        slots = {
-            str(topology.n_nodes + number): k
-            for number, (name, k) in enumerate(
-                zip(types, self.edges, strict=True)
-            )
-            if not self._are_alike(edges[name])
-        }
-        name = "".join(c if c.isalnum() else "-" for c in topology.name)
-        chosen = self._choose(nodes, edges)
-        return {
-            "topology": f"{name[:60]}.cgd",
-            "net_text": net_cgd(topology),
-            "slots": slots,
-        } | chosen
-
-    def _are_alike(self, found):
-        """Tell whether units differ by no more than their shape."""
-        return (
-            len({None if k is None else self.units[k].family for k in found})
-            == 1
+def _choose_own_net(framework, numbers) -> dict:
+    """Return the blocks on the net as it is in the crystal."""
+    units, topology = framework.units_by_slot, framework.topology
+    n = topology.n_nodes
+    if n > _MAX_OWN_NODES:
+        raise SelectionError(
+            f"The net has no known name and {n} nodes per cell, which are too "
+            "many to choose blocks one by one."
         )
-
-    def _choose(self, nodes, edges):
-        """Take the most frequent shape of the units on each type."""
-        chosen = {
-            "nodes": {
-                t: found.most_common(1)[0][0] for t, found in nodes.items()
-            },
-            "edges": {
-                t: found.most_common(1)[0][0]
-                for t, found in edges.items()
-                if set(found) != {None}
-            },
+    # Reading the file gives every node a type of its own.
+    types = [
+        format_edge_type(sorted(topology.get_edge_ends(e)[:2]))
+        for e in topology.edge_indices
+    ]
+    linkers = units[n:]
+    found = defaultdict(Counter)
+    for name, unit in zip(types, linkers, strict=True):
+        found[name][unit] += 1
+    edges = {
+        name: min(set(each) - {None}, key=lambda u: (-each[u], u.name))
+        for name, each in found.items()
+        if set(each) != {None}
+    }
+    # Edges between the same two nodes may hold linkers that differ by more.
+    mixed = {
+        name
+        for name, each in found.items()
+        if len({unit and unit.family for unit in each}) > 1
+    }
+    slots = {
+        str(n + k): None if unit is None else numbers[id(unit)]
+        for k, (name, unit) in enumerate(zip(types, linkers, strict=True))
+        if name in mixed
+    }
+    name = "".join(c if c.isalnum() else "-" for c in topology.name)
+    return {
+        "topology": f"{name[:60]}.cgd",
+        "net_text": net_cgd(topology),
+        "slots": slots,
+        "nodes": {
+            str(v): numbers[id(unit)] for v, unit in enumerate(units[:n])
+        },
+        "edges": {name: numbers[id(unit)] for name, unit in edges.items()},
+    } | _name_replaced(
+        {
+            unit
+            for name, unit in zip(types, linkers, strict=True)
+            if unit and name not in mixed and unit is not edges[name]
         }
-        given_up = sorted(
-            {
-                self.units[k].name
-                for found in [*nodes.values(), *edges.values()]
-                for k in found
-                if k is not None
-            }
-            - {
-                self.units[k].name
-                for group in chosen.values()
-                for k in group.values()
-            }
-        )
-        if given_up:
-            chosen["note"] = (
-                "Units that differ only in their shape are replaced by the "
-                f"most frequent one: {', '.join(given_up)}."
-            )
-        return chosen
+    )
+
+
+def _name_replaced(units) -> dict:
+    """Return a note about units whose shape is not on the net."""
+    if not units:
+        return {}
+    names = ", ".join(sorted(unit.name for unit in units))
+    return {
+        "note": "Units that differ only in their shape are replaced by the "
+        f"most frequent one: {names}."
+    }
 
 
 def _check_size(framework, blocks: dict[str, Block], max_atoms: int) -> None:

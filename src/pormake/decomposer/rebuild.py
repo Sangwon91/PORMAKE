@@ -518,12 +518,8 @@ def build_from_slots(topology, slots, originals=None, *, settle=True):
     return framework
 
 
-def build_again(topology, slots, *, keep_cell):
+def build_again(topology, slots, *, keep_cell, settle=False):
     """Build with the blocks of the crystal.
-
-    They do not settle. This would bring them to where the bonds between them are
-    best, but a crystal is what it is, so it is compared with what the blocks and
-    the net say.
 
     Parameters
     ----------
@@ -531,6 +527,9 @@ def build_again(topology, slots, *, keep_cell):
         See :func:`build_from_slots`. No block is exchanged.
     keep_cell : bool
         Whether the net keeps the lengths and angles that it has.
+    settle : bool, optional
+        Whether the blocks may move to where the bonds between them are best. By
+        default they stay where the net puts them.
 
     Returns
     -------
@@ -541,7 +540,7 @@ def build_again(topology, slots, *, keep_cell):
     """
     with without_messages():
         framework = build_from_slots(
-            topology, slots, slots if keep_cell else None, settle=False
+            topology, slots, slots if keep_cell else None, settle=settle
         )
     return framework, np.concatenate([slot.atoms for slot in slots])
 

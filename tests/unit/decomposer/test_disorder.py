@@ -3,8 +3,11 @@
 from collections import Counter
 
 import numpy as np
+import pytest
 
+from pormake.decomposer import disorder
 from pormake.decomposer.crystal import read_crystal
+from pormake.decomposer.selection import select
 
 
 def ring(turn, start=(1.4, 0.0, 0.0), axis_only=False):
@@ -88,6 +91,25 @@ def test_turned_ring_without_groups(tmp_path):
             assert not crystal.conflicts
 
 
+@pytest.mark.parametrize("columns", [["occupancy", "disorder_group"], []])
+def test_search_that_was_given_up_is_mentioned(tmp_path, monkeypatch, columns):
+    rows = [
+        row if columns else row[:3] for row in disordered_ring(40, 0.6, False)
+    ]
+    path = write(tmp_path / "a.cif", rows, columns)
+    before = read_crystal(path)
+    monkeypatch.setattr(
+        disorder, "select", lambda problem: (select(problem)[0], False)
+    )
+    crystal = read_crystal(path)
+
+    assert not any("given up" in text for text in before.warnings)
+    assert len(crystal.atoms) == len(before.atoms)
+    (warning,) = [w for w in crystal.warnings if w not in before.warnings]
+    assert "given up" in warning
+    assert "C1A" in warning
+
+
 def test_equal_groups_are_named(tmp_path):
     rows = disordered_ring(50, 0.5, labelled=True)
     columns = ["occupancy", "disorder_group"]
@@ -123,7 +145,7 @@ def test_hydrogen_goes_with_its_carrier(tmp_path):
     ]
     crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
 
-    assert crystal.labels[:3] == ["C1", "O1A", "H1A"]
+    assert crystal.labels[:3] == ["C1", "H1A", "O1A"]
     assert "H1B" not in crystal.labels or "O1B" in crystal.labels
 
 
@@ -223,7 +245,7 @@ def test_equal_parts_that_do_not_match_atom_by_atom(tmp_path):
 
     assert crystal.atoms.symbols.formula.count() == {"N": 2, "C": 6}
     degrees = np.bincount(crystal.bonds.ravel()).tolist()
-    assert degrees == [3, 3, 2, 2, 2, 2, 2, 2]
+    assert degrees == [2, 2, 2, 2, 2, 2, 3, 3]
     assert not crystal.conflicts
     (warning,) = crystal.warnings
     assert "6 atoms are only 0.72 to 0.72" in warning
@@ -235,6 +257,10 @@ def test_parts_with_other_elements_are_a_conflict(tmp_path):
     crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
 
     assert len(crystal.conflicts) == 1
+
+
+def test_parts_are_told_apart_without_their_hashes(tmp_path, equal_hashes):
+    test_parts_with_other_elements_are_a_conflict(tmp_path)
 
 
 def test_positions_that_seem_to_be_bonded_are_found(tmp_path):
@@ -338,3 +364,17 @@ def test_equal_conflicts_are_described_once(tmp_path):
     ((atoms, text),) = crystal.conflicts
     assert Counter(crystal.atoms.symbols[i] for i in atoms).total() == 3
     assert "3 such places" in text
+
+
+@pytest.mark.parametrize("turn", [40, 90])
+def test_the_order_of_the_lines_does_not_decide(tmp_path, turn):
+    rows = disordered_ring(turn, 0.5, labelled=False)
+    columns = ["occupancy", "disorder_group"]
+    found = []
+    for seed in range(6):
+        order = np.random.default_rng(seed).permutation(len(rows))
+        path = write(tmp_path / "a.cif", [rows[i] for i in order], columns)
+        crystal = read_crystal(path)
+        found.append((crystal.labels, crystal.atoms.positions.tolist()))
+
+    assert found == found[:1] * len(found)

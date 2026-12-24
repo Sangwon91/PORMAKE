@@ -197,3 +197,44 @@ def test_every_atom_belongs_to_one_entry(hkust1):
     ]
     assert sorted(counted) == list(range(len(atoms)))
     assert ("guest", "methanol", 1, 0) in kinds(parts)
+
+
+@pytest.fixture(scope="module")
+def two_nets():
+    """Return a cell that holds MOF-5 in eight cells and HKUST-1 between them."""
+    first = build("pcu", {0: "N16"}, {(0, 0): "E14"}).repeat(2)
+    second = build("tbo", {0: "N10", 1: "N17"})
+    length = 26.0
+    for atoms in (first, second):
+        atoms.set_cell(np.eye(3) * length, scale_atoms=True)
+    second.positions += np.array([0.0, 0.0, 0.5]) * length
+    return first, second
+
+
+def test_two_different_nets_in_one_cell(two_nets):
+    first, second = two_nets
+    parts = pm.decompose(first + second)
+
+    assert sorted(net.name for net in parts.frameworks) == ["pcu", "tbo"]
+    proof = parts.verify()
+    assert proof.is_complete
+    assert proof.without_twist < 0.5
+
+
+def test_a_framework_that_falls_apart_beside_another_one_is_mentioned():
+    atoms = build("pcu", {0: "N16"}, {(0, 0): "E34"})
+    broken = atoms.copy()
+    # Every linker is moved along its axis until it hangs at one end only.
+    for member in pm.decompose(atoms).linkers[0].members:
+        first = member.atoms[0]
+        gaps = atoms.get_distances(first, member.atoms, mic=True, vector=True)
+        broken.positions[member.atoms, np.ptp(gaps, axis=0).argmax()] += 0.36
+    broken.positions += atoms.cell.array.sum(axis=0) / 2
+    parts = pm.decompose(atoms + broken)
+
+    assert parts.n_frameworks == 1
+    (warning,) = (w for w in parts.warnings if "another framework" in w)
+    assert "1.8" in warning
+    assert not any(
+        "another framework" in w for w in pm.decompose(atoms).warnings
+    )

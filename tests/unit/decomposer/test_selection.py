@@ -71,7 +71,7 @@ def test_the_first_of_equal_things_is_taken():
 
 
 def test_a_problem_that_is_too_large_gets_a_valid_answer(monkeypatch):
-    monkeypatch.setattr(selection, "_MAX_THINGS", 5)
+    monkeypatch.setattr(selection, "_MAX_CONDITIONS", 5)
     n = 12
     problem = Problem(np.zeros(n), counts=[(list(range(n)), 4.0, 1.0)])
     problem.clashes = [(i, i + 1) for i in range(n - 1)] + [(0,)]
@@ -82,3 +82,19 @@ def test_a_problem_that_is_too_large_gets_a_valid_answer(monkeypatch):
     assert not is_best
     assert cost(problem, chosen) is not None
     assert chosen.sum() >= 3
+
+
+def test_the_limit_of_a_search_is_its_work(monkeypatch):
+    """The same answer on every computer, however long it takes there."""
+    seen = {}
+
+    def record(costs, **settings):
+        seen.update(settings["options"])
+        return solve(costs, **settings)
+
+    solve = selection.milp
+    monkeypatch.setattr(selection, "milp", record)
+    select(random_problem(np.random.default_rng(0)))
+
+    assert "time_limit" not in seen
+    assert seen["node_limit"] > 0

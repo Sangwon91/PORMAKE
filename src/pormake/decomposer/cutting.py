@@ -31,8 +31,7 @@ from .elements import CARBON, HYDROGEN, is_metal
 from .errors import DecompositionError
 from .graph import HOME, Clusters, add, subtract
 from .ligands import Fragment, Framework
-
-CONVENTIONS = ("blocks", "single-node", "all-node", "ligand")
+from .options import check_options
 
 
 @dataclass(frozen=True)
@@ -68,7 +67,7 @@ def find_cuts(graph, numbers, convention="blocks"):
     numbers : sequence of int
         Atomic numbers.
     convention : str, optional
-        One of :data:`CONVENTIONS`.
+        Where linkers and nodes are separated, see :func:`decompose`.
 
     Returns
     -------
@@ -81,11 +80,7 @@ def find_cuts(graph, numbers, convention="blocks"):
         If a framework cannot be separated into units that repeat in fewer
         directions than itself.
     """
-    if convention not in CONVENTIONS:
-        raise ValueError(
-            f"unknown convention {convention!r}, there are "
-            + ", ".join(CONVENTIONS)
-        )
+    check_options({"convention": convention})
     numbers = [int(n) for n in numbers]
     bonds, ties, warnings = set(), set(), []
     for piece in graph.whole:
@@ -557,10 +552,11 @@ class _Cutting(Framework):
             for side in self.sides(fragment, clusters):
                 for one, two in itertools.combinations(side, 2):
                     (_, a, here, _), (_, b, there, _) = one, two
-                    if b < a:
-                        a, here, b, there = b, there, a, here
                     if (a, here) != (b, there):
-                        self.ties.add((a, b, subtract(there, here)))
+                        # The same tie, seen from its two ends.
+                        ahead = a, b, subtract(there, here)
+                        back = b, a, subtract(here, there)
+                        self.ties.add(min(ahead, back))
 
     # Cuts at the metal atoms.
 

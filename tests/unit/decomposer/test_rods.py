@@ -9,6 +9,7 @@ import pytest
 
 import pormake as pm
 from pormake.decomposer import DecompositionError
+from pormake.decomposer.proof import SETTLED
 from pormake.decomposer.rods import build_rods, shrink
 
 FRAMEWORKS = {
@@ -109,7 +110,8 @@ def test_linkers_between_rods_are_exchanged(build):
 def pillared_sheets():
     """Return layers of zinc and oxygen atoms with bipyridine in between."""
     a, zn_n, cc = 3.9, 2.1, 1.48
-    # One pyridine ring, its nitrogen atom at the origin and its axis along z.
+    # One pyridine ring, its nitrogen atom at the origin and its axis along z. It
+    # stands on the diagonal of the layer, where it has the most room.
     ring = [("N", 0, 0), ("C", 1.14, 0.69), ("C", -1.14, 0.69)]
     ring += [("C", 1.19, 2.08), ("C", -1.19, 2.08), ("C", 0, 2.80)]
     ring += [("H", 2.05, 0.10), ("H", -2.05, 0.10)]
@@ -120,7 +122,8 @@ def pillared_sheets():
     for sign in (1, -1):
         for symbol, x, z in ring:
             symbols.append(symbol)
-            positions.append((x, 0, sign * (zn_n + z)))
+            across = x / np.sqrt(2)
+            positions.append((across, across, sign * (zn_n + z)))
     return ase.Atoms(symbols, positions, cell=[a, a, c], pbc=True)
 
 
@@ -139,6 +142,7 @@ def test_sheets_come_out_whole(disguise, whole):
     proof = parts.verify()
     assert proof.is_complete
     assert proof.max_displacement < 0.05
+    assert proof.worst(SETTLED).reason == "rods and sheets do not settle"
 
 
 def test_the_search_for_an_arrangement_can_be_given_up(framework):
@@ -149,6 +153,7 @@ def test_the_search_for_an_arrangement_can_be_given_up(framework):
     assert late.is_cut
     assert not late.is_reproduced
     assert "the time of 0 s was over" in late.worst("own net").reason
+    assert not late.worst("ideal net").is_cut
     assert "did not build the crystal" in late.conclusion
     # What was given up is tried again if there is more time.
     proof = parts.verify()

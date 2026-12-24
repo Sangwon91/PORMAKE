@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+import numpy as np
 import pytest
 from ase.data import atomic_numbers
 from ase.formula import Formula
@@ -85,3 +86,17 @@ def test_only_disorder_that_the_file_does_not_resolve_is_refused():
 )
 def test_disorder_with_a_clear_answer_is_accepted(name):
     assert not pm.decompose(FOLDER / f"{name}.cif").doubts
+
+
+@pytest.mark.parametrize("name", ["STA-12-Ni", "MIL-53-Cr", "MOF-801"])
+def test_the_order_of_the_atoms_does_not_matter(name):
+    """In STA-12, a tie leads from nickel atoms to their own copies."""
+    parts = taken_apart(name)
+    atoms = parts.crystal.atoms
+    expected = [(unit.name, unit.formula, unit.count) for unit in parts.units]
+    rng = np.random.default_rng(1)
+    for _ in range(4):
+        other = pm.decompose(atoms[rng.permutation(len(atoms))])
+        found = [(unit.name, unit.formula, unit.count) for unit in other.units]
+        assert found == expected
+        assert other.net.names == parts.net.names

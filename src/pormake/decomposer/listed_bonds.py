@@ -1,0 +1,210 @@
+"""Bonds that a CIF file lists, compared with those from the distances.
+
+Files with the types of their bonds usually list all of them, and these are better
+than any rule: a joint that is stretched in a structure that was built is still a
+bond. But a list can have gaps, and a single missing line gives other building units
+and another net. So both sources are compared, and a warning names every pair of
+atoms for which they disagree.
+"""
+
+from collections import defaultdict
+
+import numpy as np
+from ase.data import covalent_radii
+
+from .bonding import BOND_SCALE, CONTACT_SCALE, find_bonds
+from .elements import CARBON, HYDROGEN, is_metal
+from .errors import DecompositionError
+from .graph import add, subtract
+from .valence import find_missing_hydrogen
+
+# Largest error (angstrom) of the bond lengths that a file gives.
+_LENGTH_ERROR = 0.1
+
+
+def choose_bonds(content, atoms, labels, wanted, warnings):
+    """Find the bonds of a crystal from its file and the distances.
+
+    Parameters
+    ----------
+    content : CifStructure
+        What the file says.
+    atoms : ase.Atoms
+        The atoms of the crystal.
+    labels : list of str
+        Their names in the file.
+    wanted : {"auto", "file", "distances"}
+        See :func:`~pormake.decomposer.crystal.read_crystal`.
+    warnings : list of str
+        Gets a sentence for every disagreement.
+
+    Returns
+    -------
+    ends : numpy.ndarray of int, shape (m, 2)
+        The two atoms of each bond.
+    images : numpy.ndarray of int, shape (m, 3)
+        Cell of the second atom relative to the first.
+    types : list of str or None
+        Types of the bonds if they are from the file.
+    contacts : list
+        See :class:`~pormake.decomposer.bonding.Bonds`. A list that is used
+        leaves none open.
+    """
+    found = find_bonds(atoms.numbers, atoms.positions, atoms.cell.array)
+    by_distance = found.ends, found.images, None, found.contacts
+    if wanted == "distances":
+        return by_distance
+    listed, problem = _listed_bonds(content, atoms, labels)
+    if problem:
+        if wanted == "file":
+            raise DecompositionError(f"the file {problem}")
+        if content.bonds:
+            warnings.append(
+                f"The file {problem}. So its bonds were not used, but found "
+                f"from the distances ({BOND_SCALE} times the covalent radii)."
+            )
+        return by_distance
+
+    lacking = [
+        bond
+        for i, j, image in zip(*found.ends.T, found.images, strict=True)
+        if (bond := _one_way(i, j, image)) not in listed
+    ]
+    too_long = [
+        bond
+        for bond in listed
+        if _length(atoms, bond)
+        > CONTACT_SCALE * covalent_radii[atoms.numbers[list(bond[:2])]].sum()
+    ]
+    colliding = []
+    if wanted == "auto" and lacking:
+        colliding = _find_collisions(atoms, listed, lacking)
+        lacking = [bond for bond in lacking if bond not in colliding]
+    for bonds, outcome in (
+        (
+            lacking,
+            ". Its list was used as it is."
+            if wanted == "file"
+            else ". The list seems to have gaps, so they were taken as bonded.",
+        ),
+        (
+            colliding,
+            ", but have all their bonds. They were not taken as bonded.",
+        ),
+    ):
+        if bonds:
+            warnings.append(
+                "The file lists no bond between "
+                f"{_name_pairs(atoms, labels, bonds)}, which are as close as "
+                f"bonded atoms{outcome}"
+            )
+    if too_long:
+        warnings.append(
+            f"The file lists a bond between "
+            f"{_name_pairs(atoms, labels, too_long)}, which are too far apart "
+            "for one. They were taken as bonded."
+        )
+    if wanted == "auto":
+        listed |= dict.fromkeys(lacking, "S")
+    return (
+        np.array([bond[:2] for bond in listed], dtype=int).reshape(-1, 2),
+        np.array([bond[2] for bond in listed], dtype=int).reshape(-1, 3),
+        list(listed.values()),
+        [],
+    )
+
+
+def _find_collisions(atoms, listed, lacking):
+    """Return close pairs of atoms that are not bonded although they are close.
+
+    Atoms of different blocks can be too close in a structure that was built. They
+    differ from atoms whose bond is missing in the list: one of them already has all
+    its bonds, or both have a neighbor in common, so that a bond would make a ring
+    of three. Metal atoms can have any number of bonds.
+    """
+    around = [set() for _ in atoms]
+    for i, j, image in listed:
+        around[i].add((j, image))
+        around[j].add((i, subtract((0, 0, 0), image)))
+    is_full = _find_full_atoms(atoms, listed)
+    metal = [is_metal(n) for n in atoms.numbers.tolist()]
+    return [
+        (i, j, image)
+        for i, j, image in lacking
+        if is_full[i]
+        or is_full[j]
+        or (
+            not (metal[i] or metal[j])
+            and around[i] & {(k, add(image, step)) for k, step in around[j]}
+        )
+    ]
+
+
+def _find_full_atoms(atoms, listed):
+    """Return which hydrogen and carbon atoms need no more bonds."""
+    ends = np.array([bond[:2] for bond in listed], dtype=int).reshape(-1, 2)
+    vectors = np.array([_vector(atoms, bond) for bond in listed]).reshape(-1, 3)
+    degrees = np.bincount(ends.ravel(), minlength=len(atoms))
+    is_open = np.ones(len(atoms), dtype=bool)
+    is_open[(atoms.numbers == HYDROGEN) & (degrees >= 1)] = False
+    is_open[(atoms.numbers == CARBON) & (degrees >= 2)] = False
+    for lack in find_missing_hydrogen(atoms.numbers, ends, vectors):
+        is_open[lack.atom] = True
+    return ~is_open
+
+
+def _one_way(i, j, image):
+    """Return a bond the same way whichever of its atoms comes first."""
+    i, j, image = int(i), int(j), tuple(int(x) for x in image)
+    return min((i, j, image), (j, i, subtract((0, 0, 0), image)))
+
+
+def _vector(atoms, bond):
+    """Return the vector from the first to the second atom of a bond."""
+    i, j, image = bond
+    step = np.array(image) @ atoms.cell.array
+    return atoms.positions[j] + step - atoms.positions[i]
+
+
+def _length(atoms, bond):
+    """Return the length of a bond in angstrom."""
+    return float(np.linalg.norm(_vector(atoms, bond)))
+
+
+def _name_pairs(atoms, labels, bonds):
+    """Name some pairs of atoms with their distances."""
+    names = [
+        f"{labels[bond[0]]} and {labels[bond[1]]} "
+        f"({_length(atoms, bond):.2f} Å)"
+        for bond in bonds
+    ]
+    more = f" and {len(names) - 4} more pairs" if len(names) > 4 else ""
+    return ", ".join(names[:4]) + more
+
+
+def _listed_bonds(content, atoms, labels):
+    """Return the bonds that a file lists, or why they cannot be used.
+
+    Returns
+    -------
+    listed : dict
+        The type of each bond ``(i, j, image)``.
+    problem : str or None
+        What is wrong with the list, as the rest of a sentence about the file.
+    """
+    if not content.bonds:
+        return {}, "lists no bonds with their types for all atoms"
+    index = defaultdict(list)
+    for k, label in enumerate(labels):
+        index[label].append(k)
+    listed = {}
+    for a, b, image, length, kind in content.bonds:
+        if len(index[a]) != 1 or len(index[b]) != 1:
+            return {}, f"lists a bond from {a} to {b}, which are not two atoms"
+        bond = _one_way(index[a][0], index[b][0], image)
+        if abs(_length(atoms, bond) - length) > _LENGTH_ERROR:
+            return {}, (
+                f"gives a length for {a}-{b} that is not their distance"
+            )
+        listed[bond] = kind
+    return listed, None

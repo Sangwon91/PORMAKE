@@ -278,6 +278,17 @@ def test_a_real_crystal_tells_what_was_in_its_pores(ask):
     assert len(parts["structure"]["owners"]) == parts["n_atoms"]
 
 
+def test_linkers_of_one_type_are_placed_one_by_one(ask):
+    """The net has two linkers between the same nodes, and none is left out."""
+    parts = ask("/api/decompositions", real("Zn2-bdc2-dabco") | {"seconds": 0})
+    chosen = parts[0]["selection"]
+    linkers = [
+        k for k, u in enumerate(parts[0]["units"]) if u["kind"] == "linker"
+    ]
+    assert sorted(set(chosen["slots"].values())) == linkers
+    assert "note" not in chosen
+
+
 def test_a_search_out_of_time_offers_more(ask):
     """Nobody takes an unfinished comparison for a failed one."""
     answer = ask("/api/decompositions", real("MOF-5") | {"seconds": 0.001})

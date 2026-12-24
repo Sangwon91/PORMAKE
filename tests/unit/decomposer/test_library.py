@@ -1,6 +1,7 @@
 """Many crystals become one collection of distinct blocks."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -98,8 +99,10 @@ def test_changed_files_and_options_are_read_again(cifs, tmp_path):
         library.add([source], database=pm.Database())
 
 
-def test_new_blocks_get_files_that_can_be_built_with(tmp_path):
-    """A block unlike all bundled ones, found in two crystals."""
+@pytest.fixture(scope="module")
+def new_blocks(tmp_path_factory):
+    """Return a folder with two crystals of a linker unlike all bundled ones."""
+    folder = tmp_path_factory.mktemp("new")
     database = pm.Database()
     linker = database.get_bb("E14")
     other = linker.copy()
@@ -109,9 +112,13 @@ def test_new_blocks_get_files_that_can_be_built_with(tmp_path):
         node = database.get_bb({"p": "N16", "f": "N419"}[name])
         pm.Builder().build_by_type(
             database.get_topo(net), {0: node}, {(0, 0): other}
-        ).write_cif(tmp_path / f"{name}.cif")
+        ).write_cif(folder / f"{name}.cif")
+    return folder
+
+
+def test_new_blocks_get_files_that_can_be_built_with(new_blocks, tmp_path):
     library = Library(tmp_path / "library")
-    library.add(tmp_path, verify=False)
+    library.add(new_blocks, verify=False)
     (new,) = (block for block in library.blocks if not block.is_bundled)
     assert new.name == "C6H3Cl-1"
     assert len(new.files) == 2
@@ -157,3 +164,116 @@ def test_files_that_failed_get_another_chance_with_wider_limits(cifs, tmp_path):
     (entry,) = Library(tmp_path).add(cifs / "a.cif", seconds=60).values()
     assert entry["status"] == "done"
     assert not Library(tmp_path).add(cifs / "a.cif", seconds=120)
+
+
+def test_files_read_by_another_version_are_read_again(
+    cifs, tmp_path, monkeypatch, caplog
+):
+    Library(tmp_path).add([cifs / "a.cif", cifs / "d.cif"], verify=False)
+    monkeypatch.setattr(pm, "__version__", "99.0")
+    library = Library(tmp_path)
+    assert "2 files were read by another version of PORMAKE" in (
+        library.summary()
+    )
+
+    monkeypatch.setattr(library_module.logger, "propagate", True)
+    with caplog.at_level("INFO"):
+        new = library.add(cifs, verify=False)
+
+    assert len(new) == 4
+    assert {entry["version"] for entry in new.values()} == {"99.0"}
+    assert "2 files are read again" in caplog.text
+    assert "another version" not in library.summary()
+    assert library.add(cifs, verify=False) == {}
+
+
+def test_files_that_cannot_be_read_are_entered_as_failed(cifs, tmp_path):
+    missing, locked = tmp_path / "missing.cif", tmp_path / "locked.cif"
+    locked.write_bytes((cifs / "a.cif").read_bytes())
+    locked.chmod(0)
+    library = Library(tmp_path / "library")
+    files = [missing, locked, cifs / "a.cif"]
+    library.add(files, verify=False)
+
+    states = {name: e["status"] for name, e in library.entries.items()}
+    assert states == {
+        missing.as_posix(): "failed",
+        locked.as_posix(): "failed",
+        files[2].as_posix(): "done",
+    }
+    assert "cannot be read" in library.entries[missing.as_posix()]["reason"]
+    assert library.add(files, verify=False) == {}
+
+    locked.chmod(0o600)
+    (entry,) = library.add(files, verify=False).values()
+    assert entry["status"] == "done"
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        b"[]",
+        b"null",
+        b'{"file": "x.cif"}',
+        b'{"file": "x.cif", "status": "done", "units": [{}]}',
+        '{"file": "caf\u00e9'.encode()[:-1],
+    ],
+)
+def test_damaged_lines_do_not_lock_the_library(library, cifs, tmp_path, damage):
+    whole = (library.folder / "index.jsonl").read_bytes()
+    (tmp_path / "index.jsonl").write_bytes(damage + b"\n" + whole + damage)
+
+    continued = Library(tmp_path)
+
+    assert continued.summary() == library.summary()
+    assert continued.add(cifs) == {}
+
+
+def test_files_whose_blocks_are_gone_are_read_again(cifs, tmp_path):
+    library = Library(tmp_path)
+    library.add(cifs / "a.cif", verify=False)
+    path = tmp_path / "index.jsonl"
+    path.write_text(path.read_text().replace('"block": "E14"', '"block": "-"'))
+
+    library = Library(tmp_path)
+
+    assert not library.entries
+    assert len(library.add(cifs / "a.cif", verify=False)) == 1
+
+
+@pytest.mark.parametrize(
+    "option, error, text",
+    [
+        ({"solvnt": "remove"}, TypeError, "solvnt.*solvent"),
+        ({"solvent": "none"}, ValueError, "solvent must be one of keep"),
+        ({"bonds": "list"}, ValueError, "bonds must be one of auto"),
+        ({"hydrogen_bonds": "yes"}, ValueError, "hydrogen_bonds must be"),
+    ],
+)
+def test_wrong_options_are_refused_once(cifs, tmp_path, option, error, text):
+    library = Library(tmp_path / "library")
+    with pytest.raises(error, match=text):
+        library.add(cifs, **option)
+    assert not library.entries
+    assert not library.folder.exists()
+
+
+def test_an_interruption_leaves_no_half_of_a_block(
+    new_blocks, tmp_path, monkeypatch
+):
+    write = pm.BuildingBlock.write
+
+    def stop_half_way(self, filename):
+        write(self, filename)
+        text = Path(filename).read_text()
+        Path(filename).write_text(text[: len(text) // 2])
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pm.BuildingBlock, "write", stop_half_way)
+        with pytest.raises(KeyboardInterrupt):
+            Library(tmp_path).add(new_blocks, verify=False)
+
+    library = Library(tmp_path)
+    assert not library.entries
+    assert len(library.add(new_blocks, verify=False)) == 2

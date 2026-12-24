@@ -1,6 +1,7 @@
 """Frameworks that PORMAKE builds must come apart into the same blocks."""
 
 import json
+import pickle
 import time
 from collections import Counter
 from dataclasses import replace
@@ -129,17 +130,38 @@ def test_the_conclusion_comes_first(mof5):
     assert first.startswith("The blocks and the net are right")
     assert "PORMAKE builds the crystal from them" in first
 
-    parts_check, own, ideal = proof.checks[0]
+    *right, own, ideal, settled = proof.checks[0]
     turned = replace(own, max_heavy_displacement=1.5, without_twist=0.1)
-    text = Proof([[parts_check, turned, ideal]], 60.0).conclusion
+    text = Proof([[*right, turned, ideal]], 60.0).conclusion
     assert "are right" in text
     assert "turned about their axes" in text
     moved = replace(own, max_heavy_displacement=1.5, without_twist=1.5)
-    text = Proof([[parts_check, moved, ideal]], 60.0).conclusion
+    text = Proof([[*right, moved, ideal]], 60.0).conclusion
     assert "differs from the crystal by up to 1.5 Å" in text
-    wrong = replace(parts_check, reason="atoms are missing or occur twice")
-    text = Proof([[wrong, own, ideal]], 60.0).conclusion
-    assert text.startswith("The blocks and the net do not describe")
+    # Where settling leads says nothing about the blocks and the net.
+    far = replace(settled, max_heavy_displacement=6.0)
+    for checks in (
+        [*right, own, ideal],
+        [*right, turned, ideal],
+        [*right, moved, ideal],
+    ):
+        without = Proof([checks], 60.0).conclusion
+        assert Proof([[*checks, far]], 60.0).conclusion == without
+        close = Proof([[*checks, settled]], 60.0).conclusion
+        assert close.startswith(without) and "blocks settled" in close
+    # Only what was shown is called right.
+    wrong = [replace(c, reason="something is missing") for c in right]
+    for checks, start in (
+        (wrong, "The blocks and the net do not describe"),
+        ([wrong[0], right[1]], "The blocks do not describe"),
+        ([right[0], wrong[1]], "The blocks are right"),
+    ):
+        text = Proof([[*checks, own, ideal]], 60.0).conclusion
+        assert text.startswith(start) and "something is missing" in text
+    failed = replace(own, reason="the search was given up")
+    text = Proof([[*right, failed, ideal]], 60.0).conclusion
+    assert text.startswith("The blocks and the net are right")
+    assert "not shown that this is possible: the search was given up" in text
 
 
 def test_interpenetrating_frameworks_are_told_apart(mof5):
@@ -239,16 +261,22 @@ def test_refusal_names_the_atoms_that_do_not_fit_together(tmp_path):
 
     assert "no framework" in str(error.value)
     assert "probably due to disorder" in str(error.value)
-    assert "N0, O1, F1" in str(error.value)
+    assert "F1, N0, O1" in str(error.value)
 
 
 def test_doubts_about_the_atoms_come_first(tmp_path):
     # Oxygen and carbon at almost the same place.
     path = write_cyanide(tmp_path / "a.cif", 1, ("O1", "O", 0.42, 1))
 
-    with pytest.raises(pm.decomposer.DecompositionError, match="C0, O1"):
+    with pytest.raises(
+        pm.decomposer.DecompositionError,
+        match=r"C0, O1.*Pass ambiguous='accept'",
+    ) as error:
         pm.decompose(path)
-    parts = pm.decompose(path, ambiguous="accept")
+    assert "Pass" not in error.value.reason
+    copy = pickle.loads(pickle.dumps(error.value))
+    assert (str(copy), copy.options) == (str(error.value), error.value.options)
+    parts = pm.decompose(path, **error.value.options)
 
     assert parts.net.names == ("pcu",)
     (doubt,) = parts.doubts
@@ -405,8 +433,41 @@ def test_the_result_as_plain_data_says_what_the_proof_says():
     proof = parts.verify()
     data = json.loads(json.dumps(parts.as_dict()))
     assert data["conclusion"] == proof.conclusion
-    ((*_, check),) = data["proof"]
+    ((*_, check, settled),) = data["proof"]
     assert check["kind"] == "ideal net" and check["net"] == "pcu"
     assert check["without_twist"] == pytest.approx(
         proof.worst("ideal net").without_twist, abs=1e-3
     )
+    assert settled["kind"] == "ideal net, blocks settled"
+    assert settled.keys() == check.keys() and not settled["is_cut"]
+
+
+def test_reasons_are_not_told_twice(mof5):
+    """Without a known net there is neither a plain nor a settled build."""
+    *right, own, ideal, settled = pm.decompose(mof5).verify().checks[0]
+    assert "did not have to move" in settled.explain()
+    same = [replace(c, reason="its net has no name") for c in (ideal, settled)]
+    text = str(Proof([[*right, own, *same]], 60.0))
+    assert text.count("its net has no name") == 1
+    other = replace(settled, reason="rods and sheets do not settle")
+    assert "do not settle" in str(Proof([[*right, own, ideal, other]], 1))
+
+
+def test_units_with_fewer_connections_hint_at_defects():
+    database = pm.Database(download=False)
+    net = database.get_topo("pcu") * (2, 1, 1)
+    blocks = [None] * net.n_slots
+    for slot in net.node_indices:
+        blocks[slot] = database.get_bb("N16")
+    for slot in net.edge_indices:
+        blocks[slot] = database.get_bb("E14")
+    whole = pm.Builder().build(net, blocks, settle=False)
+    blocks = pm.remove_linkers(net, blocks, int(net.edge_indices[0]))
+    parts = pm.decompose(pm.Builder().build(net, blocks, settle=False).atoms)
+
+    # The net is that of the gaps, which has a name of its own by chance.
+    assert parts.net.name == "fsg"
+    (warning,) = parts.warnings
+    assert "node2 has the atoms of node1" in warning
+    assert "4 connection points instead of 6" in warning
+    assert pm.decompose(whole.atoms).warnings == []

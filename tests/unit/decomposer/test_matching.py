@@ -121,7 +121,7 @@ def test_bundled_block_is_recognized(database, name):
     colors = Colors()
     copy = moved(shape_of_block(block))
 
-    assert recognize(colors.paint(copy), colors)[0] == name
+    assert recognize(colors.paint(copy), colors)[0].name == name
 
 
 def test_block_without_hydrogen_is_found_as_similar(database):

@@ -1032,20 +1032,22 @@ Proof
   This result was not verified, call verify().
 ```
 
-`verify` builds the framework again from these parts and compares it with the crystal atom by atom. The first sentence is the conclusion. Then follow three steps, so that you can see where a difference comes from:
+`verify` builds the framework again from these parts and compares it with the crystal atom by atom. The conclusion comes first. Then follow five steps, so that you can see where a difference comes from:
 
 ```python
 print(parts.verify())
 ```
 
 ```text
-The blocks and the net are right: they hold every atom and every bond of the crystal exactly once, and PORMAKE builds the crystal from them, with all atoms except hydrogen within 0.5 Å.
+The blocks and the net are right: they hold every atom and every bond of the crystal exactly once, and PORMAKE builds the crystal from them, with all atoms except hydrogen within 0.5 Å. On the ideal net, with the blocks settled, all atoms except hydrogen are within 0.5 Å of the crystal.
 Blocks laid back into the crystal: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square).
+Net compared with the bonds between the blocks: every edge is there, and connection points that meet are at most 0.00 Å apart. It is pcu.
 Built on the net of the crystal: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %.
 Built on the ideal net pcu: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %.
+Built on the ideal net pcu, with the blocks settled to where the bonds between them fit best: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %. They did not have to move.
 ```
 
-In a real crystal, linkers are often turned about their axes in a way that neither the blocks nor the net determine. Both are right all the same, and `verify` says how close the atoms are without this rotation. It compares the blocks where the net puts them, before they settle. It takes a minute at most, `parts.verify(seconds=10)` gives up earlier and says what it did not finish.
+In a real crystal, linkers are often turned about their axes in a way that neither the blocks nor the net determine. Both are right all the same, and `verify` says how close the atoms are without this rotation. The third and the fourth step leave the blocks where the net puts them. The last one is what `parts.build(net="ideal")` gives. It takes a minute at most, `parts.verify(seconds=10)` gives up earlier and says what it did not finish.
 
 Exchange a block to get a new material. The names are those of the summary, either `linker1` or `E14`:
 
@@ -1063,17 +1065,37 @@ parts.write("MOF-5")
 
 `write` puts the blocks, the net and the summary into a folder. PORMAKE can read the blocks and the net again.
 
+To go on with `Builder.build_by_type`, ask for the net and the units that belong on its types of nodes and edges:
+
+```python
+choice = parts.net.blocks_by_type
+print(choice.topology.name, choice.nodes, choice.edges)
+
+framework = pm.Builder().build_by_type(
+    topology=choice.topology,
+    node_bbs=choice.node_bbs,
+    edge_bbs=choice.edge_bbs,
+)
+```
+
+```text
+pcu {0: Unit: node1 = N16, C6O13Zn4, 6 connection points, 1 per cell} {(0, 0): Unit: linker1 = E14, C6H4, 2 connection points, 3 per cell}
+```
+
+If a crystal cannot be described that way, for example because two linkers join the same two nodes, this raises a `DecompositionError` with the reason. `parts.net.units_by_slot` gives the unit for each slot of `parts.net.topology` when units of one type differ.
+
 Some options for real crystals:
 
 - `convention` says where to cut. The same crystal has another net under another convention: MIL-53 is `sql` with rods, `bpq` with `"single-node"` and `rna` with `"all-node"`. `parts.nets()` lists them all, together with the net of the points of extension, by which frameworks with rods are usually named (`sra` for MIL-53).
 - `solvent="remove"` takes away neutral molecules that end on a metal atom.
 - `hydrogen="add"` adds missing hydrogen atoms where the shape of a carbon atom defines their place. Without it, they are only reported.
 - `ambiguous="accept"` takes the most likely arrangement of a disordered crystal. Without it, `decompose` stops with a `DecompositionError` if the file leaves the arrangement open, or if its composition does not follow from the occupancies. With it, the summary begins with what is uncertain, and `parts.doubts` lists it.
+- `bonds="file"` takes the bonds that a file lists as they are, and `bonds="distances"` ignores them. By default, a list with bond types is used, gaps in it are filled from the distances, and a warning names the pairs.
 - `hydrogen_bonds=True` joins molecules through their hydrogen bonds if they make up no framework otherwise.
 
 Read `parts.warnings` before you use a result. `decompose` refuses a crystal with a reason when it finds no answer, for example a crystal of separate molecules.
 
-A `Library` takes many files apart and collects their distinct blocks. It works in a folder, remembers which file each block came from, and goes on where it stopped:
+A `Library` takes many files apart and collects their distinct blocks. It works in a folder, remembers which file each block came from, and goes on where it stopped. A file is read again if its content, the options or the version of PORMAKE changed, and one that cannot be read is entered with the reason:
 
 ```python
 library = pm.decomposer.Library("my_blocks")
@@ -1090,6 +1112,8 @@ Nets: 2 pcu
   E14: 1 files
   E34: 1 files
 ```
+
+If another option would give an answer, the error has it in `options`, for example `{"ambiguous": "accept"}`, so that a script can pass it on.
 
 The [web page](#command-line-and-web-page) takes one crystal at a time apart under **Crystal to blocks**. It offers the options for convention, solvent, hydrogen, hydrogen bonds and ambiguous files; `block` and `bonds` need Python.
 

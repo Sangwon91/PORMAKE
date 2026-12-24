@@ -228,11 +228,16 @@ and no blocks. It is an entry of `Decomposition.nets` and no option of `decompos
 The **own net** of a crystal has its vertices, lengths and angles. The **ideal net** is the
 known net of the same name with all lengths taken from the blocks.
 
-A **proof** consists of three **checks**, each with the largest distance between an atom
-and its place in the crystal: the blocks laid back into the crystal, the framework built
-on the own net, and the one built on the ideal net. The first shows how much the copies
-of a unit differ, the second adds the angles of the joints, and the third shows what the
-net alone predicts.
+A **proof** consists of five **checks**. The first two say whether the decomposition is
+right. The blocks are laid back into the crystal, where they have to hold every atom and bond
+once and every atom has to be near its place. The edges of the net are followed through the
+crystal from bond to bond, and compared with those of the known net of that name.
+
+The other three build the framework again and tell the largest distance between an atom and
+its place in the crystal: on the own net, on the ideal net, and there with the blocks
+settled, which is what `Decomposition.build(net="ideal")` returns. The first of them adds the
+angles of the joints to the differences between copies, and the second shows what the net
+alone predicts. A chiral crystal is not reproduced by its mirror image.
 
 ## Framework
 

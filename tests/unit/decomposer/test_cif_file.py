@@ -40,6 +40,17 @@ def write(path, atoms, columns=(), header="", name="test"):
         (None, "HO1", "C2 H8 O2", 1),
         (None, "D2", "C2 D8 O2", 1),
         ("?", "N1", "", 7),
+        ("O2-", "O1", "", 8),
+        ("Zn2+", "Zn1", "", 30),
+        ("CL1-", "Cl1", "", 17),
+        ("C_R", "C1", "", 6),
+        ("C12A", "C12A", "", 6),
+        ("OW", "O1", "", 8),
+        (None, "C12A", "", 6),
+        (None, "CB", "C12 H8 Zn", 6),
+        (None, "DW1", "C2 D8 O2", 1),
+        # Superheavy elements are in no crystal.
+        (None, "CN1", "C12 H8 N2 Zn", 6),
     ],
 )
 def test_element_of_an_atom(tmp_path, symbol, label, formula, expected):
@@ -52,6 +63,78 @@ def test_element_of_an_atom(tmp_path, symbol, label, formula, expected):
     )
 
     assert [s.number for s in read_cif(path).sites] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "label", "formula"),
+    [
+        ("Wat", "OW1", ""),
+        ("Du", "Du1", ""),
+        ("Cg", "Cg1", "C12 H8 Zn"),
+        (None, "Du1", ""),
+        (None, "Du1", "C12 H8 Zn"),
+        (None, "DUM1", ""),
+        (None, "Wat1", "C12 H8 O2 Zn"),
+        (None, "X1", ""),
+    ],
+)
+def test_what_names_no_element_is_no_atom(tmp_path, symbol, label, formula):
+    columns = ["type_symbol"] if symbol else []
+    path = write(
+        tmp_path / "a.cif",
+        [
+            f"C1 0.5 0.5 0.5 {'C' if symbol else ''}",
+            f"{label} 0.1 0.2 0.3 {symbol or ''}",
+        ],
+        columns,
+        f"_chemical_formula_sum '{formula or '?'}'",
+    )
+    content = read_cif(path)
+
+    assert [site.label for site in content.sites] == ["C1"]
+    ((name, reason),) = content.skipped
+    assert name == label
+    assert "is no element" in reason
+    assert any(label in note for note in content.notes)
+
+
+def test_columns_of_different_lengths_are_refused(tmp_path):
+    path = write(tmp_path / "a.cif", ["C1 0 0 0", "C2 0.5 0 0"])
+    text = path.read_text().replace("_atom_site_label\n", "")
+    text = text.replace("C1 ", "").replace("C2 ", "")
+    path.write_text(text + "loop_\n_atom_site_label\nC1\n")
+
+    with pytest.raises(DecompositionError, match="but 1 labels"):
+        read_cif(path)
+
+
+def test_more_operations_than_any_space_group_are_refused(tmp_path):
+    lines = "".join(f"'x+{k}/1000,y,z'\n" for k in range(193))
+    header = "loop_\n_symmetry_equiv_pos_as_xyz\n" + lines
+    path = write(tmp_path / "a.cif", ["C1 0 0 0"], header=header)
+
+    with pytest.raises(DecompositionError, match="193 symmetry operations"):
+        read_cif(path)
+
+
+def test_operations_that_are_repeated_count_once(tmp_path):
+    lines = "'x,y,z'\n'-x,-y,-z'\n" * 200
+    header = "loop_\n_symmetry_equiv_pos_as_xyz\n" + lines
+    path = write(tmp_path / "a.cif", ["C1 0.1 0 0"], header=header)
+
+    assert len(read_crystal(path).atoms) == 2
+
+
+def test_more_atoms_than_can_be_handled_are_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr("pormake.decomposer.cif_file._MAX_POSITIONS", 100)
+    path = write(
+        tmp_path / "a.cif",
+        ["C1 0.1 0.2 0.3"],
+        header="_symmetry_space_group_name_H-M 'F m -3 m'",
+    )
+
+    with pytest.raises(DecompositionError, match="192 positions"):
+        read_cif(path)
 
 
 def test_what_is_no_atom_is_listed_with_the_reason(tmp_path):
@@ -69,7 +152,7 @@ def test_what_is_no_atom_is_listed_with_the_reason(tmp_path):
     content = read_cif(path)
 
     assert [site.label for site in content.sites] == ["C1"]
-    assert [label for label, _ in content.skipped] == ["Q1", "C2", "C3", "C4"]
+    assert [label for label, _ in content.skipped] == ["C2", "C3", "C4", "Q1"]
 
 
 @pytest.mark.parametrize("value", [".", "?"])

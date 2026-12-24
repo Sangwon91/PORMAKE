@@ -12,6 +12,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
+import spglib
 from ase.data import chemical_symbols, covalent_radii
 from scipy.optimize import linear_sum_assignment
 from scipy.sparse import coo_matrix
@@ -33,6 +34,10 @@ _REACHES = (0.75, 1.5, MAX_DISPLACEMENT)
 # Most atoms whose partners depend on each other.
 _MAX_ENTANGLED = 3000
 
+# Atoms may be this far (angstrom) from where a symmetry operation puts them. Coordinates
+# of crystals have about three decimals.
+_SYMMETRY_ERROR = 0.05
+
 # A structure that fits as well as this (angstrom) need not be improved.
 _GOOD_ENOUGH = 0.05
 # Atoms of a first guess may be this far (angstrom) from their partners.
@@ -47,7 +52,7 @@ _MAX_POOL = 60
 _MAX_RELATIONS = 400
 _MAX_SHIFTS = 20000
 _MAX_TRIALS = 3000
-_MAX_FULL_TRIALS = 60
+_MAX_FULL_TRIALS = 200
 _MAX_PAIRED_ATOMS = 60000
 _MAX_VECTORS = 3000
 # Atoms whose offset is tried as that of all others, if the partners are known.
@@ -253,8 +258,41 @@ def composition_difference(rebuilt, crystal):
     )
 
 
+def equals_mirror_image(structure):
+    """Return whether a structure can be laid on its own mirror image.
+
+    Parameters
+    ----------
+    structure : Periodic
+        Atoms that repeat in two or three directions.
+
+    Returns
+    -------
+    bool
+        Whether a symmetry operation that mirrors maps it onto itself. Hydrogen
+        does not count, whose places are often disordered. Without such an
+        operation the structure is chiral.
+    """
+    is_heavy = structure.numbers != 1
+    fractional = structure.positions[is_heavy] @ np.linalg.inv(structure.cell)
+    found = spglib.get_symmetry(
+        (structure.cell, fractional, structure.numbers[is_heavy]),
+        symprec=_SYMMETRY_ERROR,
+    )
+    return found is not None and bool(
+        (np.linalg.det(found["rotations"]) < 0).any()
+    )
+
+
 def compare(
-    rebuilt, crystal, partners=None, groups=None, within=None, effort=None
+    rebuilt,
+    crystal,
+    partners=None,
+    groups=None,
+    within=None,
+    effort=None,
+    *,
+    may_mirror=True,
 ):
     """Lay a rebuilt framework on the crystal and measure the difference.
 
@@ -265,8 +303,7 @@ def compare(
     partners : numpy.ndarray of int, optional
         For every atom of the rebuilt framework an atom of the crystal, if both
         have the same lattice vectors in the same order. This gives the
-        relation of the cells. Without it, the relation is searched for, and
-        mirror images count as equal.
+        relation of the cells. Without it, the relation is searched for.
     groups : list of numpy.ndarray of int, optional
         Atoms of the crystal that can stand for each other, together with
         ``partners``. A symmetric unit may lie on itself in several ways, and
@@ -277,6 +314,9 @@ def compare(
     effort : Effort, optional
         When to stop the search. It is told if not everything was tried, which
         can also be because of the limits in this module.
+    may_mirror : bool, optional
+        Whether the search also lays the mirror image of the rebuilt framework on
+        the crystal.
 
     Returns
     -------
@@ -299,7 +339,7 @@ def compare(
     coarse, reaches = _COARSE, _REACHES
     if within is not None:
         coarse, reaches = min(_COARSE, 2 * within), (2 * within,)
-    for trial in _relations(rebuilt, crystal, coarse, effort):
+    for trial in _relations(rebuilt, crystal, coarse, effort, may_mirror):
         result = _pair(rebuilt, crystal, *trial, reaches=reaches)
         if result is not None and (
             best is None or result.rms_displacement < best.rms_displacement
@@ -531,7 +571,7 @@ def _frame(lattice):
     return np.vstack([lattice, normal / np.linalg.norm(normal)])
 
 
-def _relations(rebuilt, crystal, coarse, effort):
+def _relations(rebuilt, crystal, coarse, effort, may_mirror):
     """Yield likely relations between two structures, the best ones first.
 
     The rarest atoms must lie closer than ``coarse`` to others of their kind.
@@ -566,6 +606,8 @@ def _relations(rebuilt, crystal, coarse, effort):
             if len(vectors) == 2:
                 target = np.vstack([vectors, sign * _frame(vectors)[2]])
             matrix = np.linalg.inv(_frame(short)) @ target
+            if not may_mirror and np.linalg.det(matrix) < 0:
+                continue
             moved = ours @ matrix
             for point in theirs:
                 shift = point - moved[0]
@@ -631,9 +673,13 @@ def _landmarks(rebuilt, crystal):
 
 
 def _kinds(structure, shells):
-    """Return for every atom its element and a number for its surroundings."""
+    """Return for every atom its element and those of its surroundings.
+
+    Kinds are compared in full, because hashes and their order are others where
+    Python has 32 bits, as in a browser.
+    """
     numbers = structure.numbers.tolist()
-    kinds = [(n, 0) for n in numbers]
+    kinds = [(n, ()) for n in numbers]
     if not shells:
         return kinds
     first, second, *_ = _touching_pairs(
@@ -645,9 +691,8 @@ def _kinds(structure, shells):
     for i, j in zip(first.tolist(), second.tolist(), strict=True):
         around[i].append(j)
     for _ in range(shells):
-        # Hashes of numbers are the same in every run.
         kinds = [
-            (n, hash((kinds[i], *sorted(kinds[j] for j in around[i]))))
+            (n, tuple(sorted(kinds[j] for j in around[i])))
             for i, n in enumerate(numbers)
         ]
     return kinds
