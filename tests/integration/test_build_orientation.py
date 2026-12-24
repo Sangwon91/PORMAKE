@@ -252,6 +252,22 @@ class TestClashes:
         )
         assert closest_contact(framework) > 0.70
 
+    def test_gaps_are_not_closed_by_pushing_blocks_into_each_other(
+        self, builder, database
+    ):
+        """Shorter joints would bring atoms to 53% of their distance."""
+        case = ("acs-a", ["N93"], "E43")
+        framework = build(builder, database, *case)
+        assert framework.info["min_contact"] > 0.58
+        # The nodes are where the net has them.
+        net = framework.info["topology"]
+        for i in net.node_indices:
+            np.testing.assert_allclose(
+                framework.info["located_bbs"][i].centroid,
+                net.atoms.positions[i],
+                atol=1e-6,
+            )
+
     def test_bulky_linker_turns_away_from_the_nodes(
         self, builder, database, skewed_block
     ):

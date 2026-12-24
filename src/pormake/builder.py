@@ -645,7 +645,15 @@ class Builder:
         return rmsd
 
     def _assemble(
-        self, topology, edges, blocks, permutations, mirrored, align, gap
+        self,
+        topology,
+        edges,
+        blocks,
+        permutations,
+        mirrored,
+        align,
+        gap,
+        close_gaps=True,
     ):
         """Put the framework together for given node orientations.
 
@@ -666,6 +674,9 @@ class Builder:
             neighbors.
         gap : float
             Distance between layers or rods.
+        close_gaps : bool, optional
+            ``False`` leaves the blocks at their nodes, although ``align`` is
+            set.
 
         Returns
         -------
@@ -684,7 +695,8 @@ class Builder:
             located_bbs[edge.slot] = blocks[edge.slot]
 
         if align:
-            _close_gaps(net, edges, located_bbs, permutations)
+            if close_gaps:
+                _close_gaps(net, edges, located_bbs, permutations)
             linkers = lay_linkers(
                 edges, net.atoms.cell[:], located_bbs, permutations
             )
@@ -813,6 +825,21 @@ class Builder:
                 or best.strain < enough
             ):
                 break
+
+        if best.has_room and best.strain > best.joints.strain:
+            # Closing the gaps may have pushed blocks into each other.
+            unshifted = self._assemble(
+                topology,
+                edges,
+                best.blocks,
+                best.permutations,
+                best.mirrored,
+                True,
+                gap,
+                close_gaps=False,
+            )
+            if unshifted.strain < best.strain * (1 - SAME_STRAIN):
+                best = unshifted
 
         # Blocks that do not suit their slots at all need no advice on how to
         # arrange them, and without strain there is nothing to gain.
