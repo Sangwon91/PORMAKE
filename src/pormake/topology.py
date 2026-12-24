@@ -2,8 +2,9 @@
 
 This module defines :class:`Topology`, the blueprint that says how many
 building-block slots exist and how they connect, without any chemistry
-attached yet. Read from a ``.cgd`` file, it classifies slots into node and
-edge types, exposes each slot's local structure for the
+attached yet. Built from a ``.cgd`` file or any other
+:class:`~pormake.net.NetDescription`, it classifies slots into node and edge
+types, exposes each slot's local structure for the
 :class:`~pormake.locator.Locator`, and is rescaled by the
 :class:`~pormake.scaler.Scaler` before the :class:`~pormake.builder.Builder`
 populates it with real building blocks.
@@ -11,33 +12,32 @@ populates it with real building blocks.
 
 import copy
 import functools
-import os
+import itertools
 import sys
-import traceback
-from pathlib import Path
 
 import ase
 import ase.visualize
 import numpy as np
+from ase.data import chemical_symbols
 
+from .cgd import read_cgd_nets
+from .cif import Bond, cif_path, write_cif
+from .connectivity import expand, wrap
 from .local_structure import LocalStructure
-from .log import logger
 from .neighbor_list import NeighborList
-from .utils import read_cgd
+from .net import NetConnectivityError, NetFormatError
 
 
 class Topology:
     """Represent an abstract periodic net that scaffolds a framework.
 
     A ``Topology`` is the blueprint stage of the PORMAKE pipeline: it is
-    read from a ``.cgd`` file describing a reticular net and holds the
-    positions, unit cell, and connectivity of that net. Geometry lives in
-    an ``ase.Atoms`` object where carbon ("C") atoms are node (vertex)
-    slots and oxygen ("O") atoms are edge-center slots; integer tags on
-    each atom encode its type (tag ``>= 0`` for a node type, tag ``< 0``
-    for an edge). On construction the net's connectivity is built into a
-    ``NeighborList`` and validated (coordination numbers and edge
-    zero-sum), then per-slot and per-type properties are cached.
+    read from a ``.cgd`` file (or built from a ``NetDescription`` with
+    :meth:`from_net`) and holds the positions, unit cell, and
+    connectivity of a net. Geometry lives in an ``ase.Atoms`` object
+    where carbon ("C") atoms are node (vertex) slots and oxygen ("O")
+    atoms are edge-center slots; integer tags on each atom encode its
+    type (tag ``>= 0`` for a node type, tag ``< 0`` for an edge).
 
     Downstream stages consume this object: the ``Scaler`` rescales its
     cell to fit chosen building blocks, the ``Locator`` aligns each
@@ -45,6 +45,19 @@ class Topology:
     and the ``Builder`` assembles the result into a ``Framework``. A
     "slot" is any node or edge position a building block can fill; an
     "edge type" is the sorted pair of node-types an edge connects.
+
+    The order of slots is part of the interface: nodes by type, then
+    edges by tag, each in the order in which the space group generates
+    them. So is the order of the neighbors of a slot, which building-block
+    permutations refer to: a node lists its edges by ascending slot index,
+    an edge its two nodes in the direction the source gives, carried over
+    to equivalent edges by the space group.
+
+    Layers and rods are three-dimensional too. Layers repeat along the
+    cell vectors ``a`` and ``b`` and rods along ``c``; the remaining cell
+    vectors only keep neighboring images apart. No path of edges leads from
+    a slot to its image along them, but single edges may cross the cell
+    boundary, because layers and rods often lie on it.
 
     Parameters
     ----------
@@ -62,6 +75,9 @@ class Topology:
         Net geometry: "C" atoms are node slots, "O" atoms are
         edge-centers, integer tags encode node/edge type, and
         ``atoms.info`` carries ``"name"``, ``"spacegroup"`` and ``"cn"``.
+    net : NetDescription
+        The description this topology was built from. It keeps describing
+        one unit cell of the original net after replication or scaling.
     name : str
         Net identifier read from the ``.cgd`` file.
     spacegroup : str
@@ -72,85 +88,143 @@ class Topology:
     local_structure_func : callable or None
         Normalization function applied when constructing each slot's
         ``LocalStructure``.
-    cn : numpy.ndarray
+    cn : list of int
         Per-slot coordination numbers (from ``atoms.info["cn"]``).
     unique_cn : numpy.ndarray
         One coordination number per unique node type, aligned with
         ``unique_node_types``.
+
+    Raises
+    ------
+    NetFormatError
+        If the file is malformed or does not hold exactly one net.
+    NetConnectivityError
+        If the edges in the file do not give the nodes their declared
+        coordination numbers.
     """
 
     def __init__(self, cgd_file, local_structure_func=None):
-        """Parse ``cgd_file`` and build/validate the net's properties."""
-        self.atoms = read_cgd(filename=cgd_file)
-        self.update_properties()
-        self.local_structure_func = local_structure_func
+        """Read the only net in ``cgd_file`` and build its slots."""
+        nets = read_cgd_nets(cgd_file)
+        if len(nets) > 1:
+            raise NetFormatError(
+                f"{cgd_file} holds {len(nets)} nets; read it with "
+                "pormake.cgd.read_cgd_nets and pick one for Topology.from_net"
+            )
+        self._build(nets[0], local_structure_func)
 
-    def update_properties(self):
-        """Parse, validate, and cache all net properties from ``self.atoms``.
+    @classmethod
+    def from_net(cls, net, local_structure_func=None):
+        """Build a topology from a net description.
 
-        Reads the net name and space group, builds a ``NeighborList`` with
-        the fast distance method and, if validation fails, retries with
-        the more tolerant nearest-two method. Once a valid connectivity is
-        found, ``calculate_properties`` is called to derive node/edge
-        indices, types, and counts. This is the single entry point that
-        refreshes everything after the geometry changes (e.g. after
-        ``__mul__`` replaces ``self.atoms``).
+        Parameters
+        ----------
+        net : NetDescription
+            Net to build, from any source.
+        local_structure_func : callable, optional
+            See the class documentation.
+
+        Returns
+        -------
+        Topology
+            The topology of the net.
 
         Raises
         ------
-        Exception
-            If neither connectivity method yields a valid net (i.e. the
-            ``.cgd`` file is malformed).
+        NetConnectivityError
+            If the description is not consistent.
         """
+        topology = cls.__new__(cls)
+        topology._build(net, local_structure_func)
+        return topology
 
-        # Save additional information.
+    def _build(self, net, local_structure_func):
+        """Expand ``net`` into slots and neighbors and cache properties."""
+        expanded = expand(net)
+        ends = expanded.ends
+        vectors = expanded.edge_vectors
+        centers = expanded.positions[ends[:, 0]] + 0.5 * vectors
+        n_nodes, n_edges = len(expanded.positions), len(ends)
+
+        self.net = net
+        self.local_structure_func = local_structure_func
+        self.atoms = ase.Atoms(
+            symbols=["C"] * n_nodes + ["O"] * n_edges,
+            scaled_positions=wrap(np.vstack([expanded.positions, centers])),
+            cell=expanded.cell,
+            tags=np.concatenate(
+                [expanded.node_types, -1 - expanded.edge_types]
+            ),
+            pbc=True,
+            info={
+                "spacegroup": net.space_group,
+                "name": net.name,
+                "cn": [
+                    *expanded.coordination_numbers.tolist(),
+                    *[2] * n_edges,
+                ],
+            },
+        )
+
+        half = 0.5 * vectors @ expanded.cell
+        records = [[] for _ in range(n_nodes + n_edges)]
+        for e, ((i, j), d) in enumerate(
+            zip(ends.tolist(), half, strict=True), start=n_nodes
+        ):
+            records[e] = [(i, -d), (j, d)]
+            records[i].append((e, d))
+            records[j].append((e, -d))
+        self.neighbor_list = NeighborList(records)
+        self.update_properties()
+
+    @property
+    def periodicity(self):
+        """Return in how many directions the net repeats.
+
+        Returns
+        -------
+        int
+            3 for nets, 2 for layers (repeating along the cell vectors
+            ``a`` and ``b``), 1 for rods (repeating along ``c``).
+        """
+        return self.net.periodicity
+
+    def update_properties(self):
+        """Validate the connectivity and refresh everything derived.
+
+        Call this after changing ``atoms`` or ``neighbor_list``. The
+        neighbor list is taken as it is: positions alone do not determine
+        which nodes an edge joins, so it is never rebuilt from them.
+
+        Raises
+        ------
+        NetConnectivityError
+            If the neighbor list does not match ``atoms``.
+        """
         self.name = self.atoms.info["name"]
         self.spacegroup = self.atoms.info["spacegroup"]
-
-        self.neighbor_list = NeighborList(self.atoms, method="distance")
         if not self.check_validity():
-            logger.debug(
-                f"{self.name}: Distance based parsing fails.. "
-                "Try nearest two method."
+            raise NetConnectivityError(
+                f"net {self.name}: the neighbor list does not match the "
+                "coordination numbers"
             )
-            self.neighbor_list = NeighborList(self.atoms, method="nearest")
-
-        if not self.check_validity():
-            logger.error(f"Topology parsing fails: {self.name}")
-            raise Exception(f"Invalid cgd file: {self.name}")
-        else:
-            logger.debug(f"All coordination numbers are proper: {self.name}")
-
-        # Calculate properties.
         self.calculate_properties()
 
     def check_coordination_numbers(self):
         """Verify each slot's neighbor count matches its expected CN.
 
-        Compares the coordination numbers declared in the ``.cgd`` file
-        (``atoms.info["cn"]``) against the number of neighbors the
-        ``NeighborList`` actually found for each slot. A mismatch means
-        the connectivity was parsed incorrectly.
-
         Returns
         -------
         bool
-            ``True`` if every slot's neighbor count equals its declared
-            coordination number, ``False`` otherwise.
+            ``True`` if every slot has as many neighbors as declared in
+            ``atoms.info["cn"]``, ``False`` otherwise.
         """
-        for cn, ns in zip(self.atoms.info["cn"], self.neighbor_list):
-            if cn != len(ns):
-                return False
-        return True
+        return [len(ns) for ns in self.neighbor_list] == list(
+            self.atoms.info["cn"]
+        )
 
     def check_edge_zerosum(self):
         """Verify each edge-center sits midway between its two nodes.
-
-        A correctly parsed edge-center has exactly two node neighbors
-        whose displacement vectors are equal and opposite, so they sum to
-        zero (within a small tolerance). A non-zero sum signals that the
-        edge-center is not centered on its bond and the connectivity is
-        wrong.
 
         Returns
         -------
@@ -158,25 +232,17 @@ class Topology:
             ``True`` if every edge-center's two neighbor displacements
             cancel to within ``1e-3``, ``False`` otherwise.
         """
-        eps = 1e-3
-        edge_indices = np.argwhere(self.atoms.get_tags() == -1).reshape(-1)
-        for e in edge_indices:
-            n1, n2 = self.neighbor_list[e]
-
-            zerosum = n1.distance_vector + n2.distance_vector
-            zerosum = np.abs(zerosum)
-
-            if (zerosum > eps).any():
-                return False
-        return True
+        sums = [
+            n1.distance_vector + n2.distance_vector
+            for n1, n2 in (
+                self.neighbor_list[e]
+                for e in np.flatnonzero(self.atoms.get_tags() < 0)
+            )
+        ]
+        return bool((np.abs(sums) < 1e-3).all())
 
     def check_validity(self):
-        """Check that the parsed connectivity is self-consistent.
-
-        Combines the two structural checks: coordination numbers must
-        match the declared values and every edge-center must be balanced
-        between its two nodes. ``update_properties`` uses the result to
-        decide whether the current connectivity method succeeded.
+        """Check that the connectivity is self-consistent.
 
         Returns
         -------
@@ -184,9 +250,7 @@ class Topology:
             ``True`` only if both ``check_coordination_numbers`` and
             ``check_edge_zerosum`` pass.
         """
-        if not self.check_coordination_numbers():
-            return False
-        return self.check_edge_zerosum()
+        return self.check_coordination_numbers() and self.check_edge_zerosum()
 
     def copy(self):
         """Return a deep, independent copy of this topology.
@@ -522,6 +586,43 @@ class Topology:
         diff = n1.distance_vector - n2.distance_vector
         return np.linalg.norm(diff)
 
+    def get_edge_ends(self, i):
+        """Return the two nodes edge slot ``i`` joins and how.
+
+        The vector along the edge, from the first node to the second, is
+        ``positions[j] - positions[i] + image @ cell``.
+
+        Parameters
+        ----------
+        i : int
+            Edge slot index (an edge-center with exactly two neighbors).
+
+        Returns
+        -------
+        first, second : int
+            Slot indices of the nodes, in the order of the neighbor list.
+            They are equal if the edge joins a node to its own image.
+        image : numpy.ndarray of int, shape (3,)
+            Lattice vector from the unit cell of the first node to the
+            unit cell of the second.
+        """
+        n1, n2 = self.neighbor_list[i]
+        positions = self.atoms.positions
+        image = self._images(
+            n2.distance_vector - n1.distance_vector,
+            positions[n2.index] - positions[n1.index],
+        )
+        return int(n1.index), int(n2.index), image
+
+    def _images(self, vectors, displacements):
+        """Return the lattice vectors by which two sets of vectors differ.
+
+        ``vectors`` run between two slots through whichever images are
+        neighbors, ``displacements`` between the same slots in the cell.
+        """
+        shift = (vectors - displacements) @ np.linalg.inv(self.atoms.cell[:])
+        return np.rint(shift).astype(int)
+
     def view(self, show_edge_centers=True, *args, **kwargs):
         """Open an interactive ASE viewer of the net.
 
@@ -576,14 +677,13 @@ class Topology:
 
         return msg
 
-    def write_cif(self, filename, with_edge_atoms=False, *args, **kwargs):
+    def write_cif(self, filename, with_edge_atoms=False, scale=1.0):
         """Write the abstract net to a CIF file for visualization.
 
         Serializes the net (in P1 symmetry) so it can be inspected in
-        crystallography viewers. Each slot type is mapped to a distinct
-        chemical symbol and node-edge connectivity is emitted as CIF
-        bonds. The ``.cif`` suffix is added if missing; if writing fails,
-        the partially written file is removed and the error is logged.
+        crystallography viewers. Slots of different types get different
+        chemical symbols as long as there are enough elements, and
+        connectivity is emitted as CIF bonds.
 
         Parameters
         ----------
@@ -593,317 +693,66 @@ class Topology:
             If ``True``, write both node and edge-center atoms; if
             ``False`` (default), write only nodes and connect them
             directly through the edge midpoints.
-        *args, **kwargs
-            Forwarded to the underlying ``_write_cif_*`` helper (e.g.
-            ``scale``).
-        """
-        path = Path(filename).resolve()
-        if not path.parent.exists():
-            logger.error(f"Path {path} does not exist.")
-
-        # Add suffix if not exists.
-        if path.suffix != ".cif":
-            path = path.with_suffix(".cif")
-
-        try:
-            if with_edge_atoms:
-                self._write_cif_with_edge_atoms(path, *args, **kwargs)
-            else:
-                self._write_cif_without_edge_atoms(path, *args, **kwargs)
-        except Exception as e:
-            logger.exception(e)
-            logger.error(
-                "CIF writing fails with error: %s",
-                traceback.format_exc(),
-            )
-            # Remove invalid cif file.
-            logger.error("Remove invalid CIF: %s", path)
-            os.remove(str(path))
-
-    def _write_cif_with_edge_atoms(self, path, scale=1.0):
-        """Write a CIF containing both node and edge-center atoms.
-
-        Emits every slot (nodes and edge-centers) as an atom and records
-        each node-to-edge-center bond, with periodic image labels for
-        bonds that cross the cell boundary. Used by ``write_cif`` when
-        ``with_edge_atoms=True``.
-
-        Parameters
-        ----------
-        path : pathlib.Path
-            Resolved output path (already suffixed ``.cif``).
         scale : float, optional
-            Multiplier applied to cell lengths and bond distances
-            (default ``1.0``).
-        """
-        # stem = path.stem.replace(" ", "_")
-
-        with path.open("w") as f:
-            # Write information comments.
-            f.write(f"# Topology {self.name}\n")
-
-            # Real CIF information starts.
-            f.write(f"data_{self.name}\n")
-
-            f.write("_symmetry_space_group_name_H-M    P1\n")
-            f.write("_symmetry_Int_Tables_number       1\n")
-            f.write("_symmetry_cell_setting            triclinic\n")
-
-            f.write("loop_\n")
-            f.write("_symmetry_equiv_pos_as_xyz\n")
-            f.write("'x, y, z'\n")
-
-            (
-                a,
-                b,
-                c,
-                alpha,
-                beta,
-                gamma,
-            ) = self.atoms.get_cell_lengths_and_angles()
-
-            f.write(f"_cell_length_a     {a * scale:.3f}\n")
-            f.write(f"_cell_length_b     {b * scale:.3f}\n")
-            f.write(f"_cell_length_c     {c * scale:.3f}\n")
-            f.write(f"_cell_angle_alpha  {alpha:.3f}\n")
-            f.write(f"_cell_angle_beta   {beta:.3f}\n")
-            f.write(f"_cell_angle_gamma  {gamma:.3f}\n")
-
-            f.write("loop_\n")
-            f.write("_atom_site_label\n")
-            f.write("_atom_site_type_symbol\n")
-            f.write("_atom_site_fract_x\n")
-            f.write("_atom_site_fract_y\n")
-            f.write("_atom_site_fract_z\n")
-            f.write("_atom_type_partial_charge\n")
-
-            def tag2symbol(tag):
-                """Map a slot tag to a distinct chemical symbol."""
-                # 57: atomic number of the first lanthanide element.
-                # 7: Nitrogen.
-                return ase.Atom(tag + 7).symbol
-
-            def tags2symbols(tags):
-                """Map a sequence of slot tags to chemical symbols."""
-                return [tag2symbol(tag) for tag in tags]
-
-            tags = self.atoms.get_tags()
-            symbols = tags2symbols(tags)
-            frac_coords = self.atoms.get_scaled_positions()
-            for i, (sym, pos) in enumerate(zip(symbols, frac_coords)):
-                label = f"{sym}{i}"
-                f.write(
-                    "{} {} {:.5f} {:.5f} {:.5f} 0.0\n".format(label, sym, *pos)
-                )
-
-            f.write("loop_\n")
-            f.write("_geom_bond_atom_site_label_1\n")
-            f.write("_geom_bond_atom_site_label_2\n")
-            f.write("_geom_bond_distance\n")
-            f.write("_geom_bond_site_symmetry_2\n")
-            f.write("_ccdc_geom_bond_type\n")  # ?????????
-
-            origin = np.array([5, 5, 5])
-
-            # eps = 1e-3
-            invcell = np.linalg.inv(self.atoms.get_cell())
-            bond_info = []
-            for i in self.node_indices:
-                for edge in self.neighbor_list[i]:
-                    j = edge.index
-                    d = edge.distance_vector
-
-                    rj = self.atoms[j].position
-                    ri = self.atoms[i].position
-                    rij = rj - ri
-
-                    image = np.dot(d - rij, invcell)
-                    image = np.around(image).astype(np.int32)
-
-                    distance = np.linalg.norm(d)
-
-                    bond_info.append((i, j, image, distance))
-
-            for i, j, image, distance in bond_info:
-                sym = symbols[i]
-                label_i = f"{sym}{i}"
-
-                sym = symbols[j]
-                label_j = f"{sym}{j}"
-
-                bond_type = "S"
-
-                image = origin + image
-                distance *= scale
-
-                if (image == origin).all():
-                    f.write(
-                        f"{label_i} {label_j} {distance:.3f} . {bond_type}\n"
-                    )
-                else:
-                    f.write(
-                        "{} {} {:.3f} 1_{}{}{} {}\n".format(
-                            label_i, label_j, distance, *image, bond_type
-                        )
-                    )
-
-    def _write_cif_without_edge_atoms(self, path, scale=1.0):
-        """Write a CIF containing only node atoms.
-
-        Emits just the node (vertex) slots and connects each pair of
-        nodes that share an edge-center directly, doubling the
-        node-to-edge displacement to span the full node-node bond and
-        labeling periodic images as needed. Used by ``write_cif`` when
-        ``with_edge_atoms=False``.
-
-        Parameters
-        ----------
-        path : pathlib.Path
-            Resolved output path (already suffixed ``.cif``).
-        scale : float, optional
-            Multiplier applied to cell lengths and bond distances
-            (default ``1.0``).
+            Multiplier applied to all lengths (default ``1.0``).
 
         Raises
         ------
-        Exception
-            If an edge-center's reciprocal node neighbor cannot be matched
-            while reconstructing node-node bonds.
+        OSError
+            If the file cannot be written.
+        ValueError
+            If an edge reaches five or more cells away, for which the
+            format has no code.
         """
-        # stem = path.stem.replace(" ", "_")
-
-        with path.open("w") as f:
-            # Write information comments.
-            f.write(f"# Topology {self.name}\n")
-
-            # Real CIF information starts.
-            f.write(f"data_{self.name}\n")
-
-            f.write("_symmetry_space_group_name_H-M    P1\n")
-            f.write("_symmetry_Int_Tables_number       1\n")
-            f.write("_symmetry_cell_setting            triclinic\n")
-
-            f.write("loop_\n")
-            f.write("_symmetry_equiv_pos_as_xyz\n")
-            f.write("'x, y, z'\n")
-
-            (
-                a,
-                b,
-                c,
-                alpha,
-                beta,
-                gamma,
-            ) = self.atoms.get_cell_lengths_and_angles()
-
-            f.write(f"_cell_length_a     {a * scale:.3f}\n")
-            f.write(f"_cell_length_b     {b * scale:.3f}\n")
-            f.write(f"_cell_length_c     {c * scale:.3f}\n")
-            f.write(f"_cell_angle_alpha  {alpha:.3f}\n")
-            f.write(f"_cell_angle_beta   {beta:.3f}\n")
-            f.write(f"_cell_angle_gamma  {gamma:.3f}\n")
-
-            f.write("loop_\n")
-            f.write("_atom_site_label\n")
-            f.write("_atom_site_type_symbol\n")
-            f.write("_atom_site_fract_x\n")
-            f.write("_atom_site_fract_y\n")
-            f.write("_atom_site_fract_z\n")
-            f.write("_atom_type_partial_charge\n")
-
-            def tag2symbol(tag):
-                """Map a slot tag to a distinct chemical symbol."""
-                # 57: atomic number of the first lanthanide element.
-                # 7: Nitrogen.
-                return ase.Atom(tag + 7).symbol
-
-            def tags2symbols(tags):
-                """Map a sequence of slot tags to chemical symbols."""
-                return [tag2symbol(tag) for tag in tags]
-
-            node_indices = self.node_indices
-            tags = self.atoms.get_tags()[node_indices]
-            symbols = tags2symbols(tags)
-            frac_coords = self.atoms.get_scaled_positions()[node_indices]
-            for i, (sym, pos) in enumerate(zip(symbols, frac_coords)):
-                label = f"{sym}{i}"
-                f.write(
-                    "{} {} {:.5f} {:.5f} {:.5f} 0.0\n".format(label, sym, *pos)
+        slots = (
+            np.arange(self.n_slots) if with_edge_atoms else self.node_indices
+        )
+        # Nodes and edges alternate in a supercell.
+        rows = {slot: row for row, slot in enumerate(slots.tolist())}
+        positions = self.atoms.positions
+        bonds = []
+        for i in self.node_indices.tolist():
+            for edge in self.neighbor_list[i]:
+                j, vector = int(edge.index), edge.distance_vector
+                if not with_edge_atoms:
+                    j = self._opposite_node(j, vector)
+                    vector = 2 * vector
+                    if i > j:
+                        continue  # written from the other end
+                image = self._images(vector, positions[j] - positions[i])
+                length = scale * float(np.linalg.norm(vector))
+                bonds.append(
+                    Bond(rows[i], rows[j], length, tuple(image.tolist()))
                 )
 
-            f.write("loop_\n")
-            f.write("_geom_bond_atom_site_label_1\n")
-            f.write("_geom_bond_atom_site_label_2\n")
-            f.write("_geom_bond_distance\n")
-            f.write("_geom_bond_site_symmetry_2\n")
-            f.write("_ccdc_geom_bond_type\n")  # ?????????
+        write_cif(
+            cif_path(filename),
+            name=self.name,
+            cell=scale * self.atoms.cell.array,
+            symbols=[_symbol(tag) for tag in self.atoms.get_tags()[slots]],
+            fractional=self.atoms.get_scaled_positions()[slots],
+            bonds=bonds,
+            comments=[f"Topology {self.name}"],
+        )
 
-            origin = np.array([5, 5, 5])
+    def _opposite_node(self, edge, vector):
+        """Return the node reached by going on through an edge center.
 
-            eps = 1e-3
-            invcell = np.linalg.inv(self.atoms.get_cell())
-            bond_info = []
-            for i in self.node_indices:
-                for edge in self.neighbor_list[i]:
-                    k = edge.index
-                    d = edge.distance_vector
-                    found = False
-                    for node in self.neighbor_list[k]:
-                        abs_diff = np.abs(d - node.distance_vector)
-                        if (abs_diff < eps).all():
-                            found = True
-                            break
-
-                    if not found:
-                        raise Exception("..?")
-
-                    j = node.index
-
-                    if i > j:
-                        continue
-
-                    rj = self.atoms[j].position
-                    ri = self.atoms[i].position
-                    rij = rj - ri
-
-                    image = np.dot(2 * d - rij, invcell)
-                    image = np.around(image).astype(np.int32)
-
-                    distance = np.linalg.norm(2 * d)
-
-                    bond_info.append((i, j, image, distance))
-
-            for i, j, image, distance in bond_info:
-                sym = symbols[i]
-                label_i = f"{sym}{i}"
-
-                sym = symbols[j]
-                label_j = f"{sym}{j}"
-
-                bond_type = "S"
-
-                image = origin + image
-                distance *= scale
-
-                if (image == origin).all():
-                    f.write(
-                        f"{label_i} {label_j} {distance:.3f} . {bond_type}\n"
-                    )
-                else:
-                    f.write(
-                        "{} {} {:.3f} 1_{}{}{} {}\n".format(
-                            label_i, label_j, distance, *image, bond_type
-                        )
-                    )
+        ``vector`` leads from a node to the center of the edge slot
+        ``edge``. A node may be both ends of an edge, so the index of the
+        first node does not tell which end is the other one.
+        """
+        n1, n2 = self.neighbor_list[edge]
+        forward = np.allclose(n1.distance_vector, vector, rtol=0, atol=1e-3)
+        return int(n1.index if forward else n2.index)
 
     def __mul__(self, m):
         """Return a supercell of this net replicated along the cell axes.
 
-        Multiplies the underlying ``ase.Atoms`` to tile the net, carries
-        each slot's coordination number over to the replicated slots, and
-        rebuilds all derived properties on the new (larger) topology.
         Useful for generating frameworks bigger than the primitive net.
-        The original topology is left unchanged.
+        Every copy of a slot keeps its type and the order of its
+        neighbors, so permutations stay valid for all copies. The
+        original topology is left unchanged.
 
         Parameters
         ----------
@@ -914,27 +763,47 @@ class Topology:
         Returns
         -------
         Topology
-            A new topology representing the requested supercell.
+            A new topology representing the requested supercell. Slot
+            ``i`` of the unit cell at ``(a, b, c)`` has the index
+            ``((a * m[1] + b) * m[2] + c) * n_slots + i``.
         """
-        atoms = self.atoms.copy()
+        repeats = np.array([m] * 3 if isinstance(m, int | np.integer) else m)
+        n = self.n_slots
+        counts = [len(neighbors) for neighbors in self.neighbor_list]
+        owners = np.repeat(np.arange(n), counts)
+        indices, vectors = zip(
+            *(
+                (record.index, record.distance_vector)
+                for neighbors in self.neighbor_list
+                for record in neighbors
+            ),
+            strict=True,
+        )
+        indices = np.array(indices)
+        positions = self.atoms.positions
+        images = self._images(
+            np.array(vectors), positions[indices] - positions[owners]
+        )
 
-        old_cn = atoms.info["cn"]
-        old_tags = atoms.get_tags()
+        starts = np.cumsum([0, *counts])
+        strides = np.array([repeats[1] * repeats[2], repeats[2], 1])
+        records = []
+        for block in np.ndindex(*repeats):
+            cells = (block + images) % repeats @ strides
+            neighbors = list(
+                zip((cells * n + indices).tolist(), vectors, strict=True)
+            )
+            records += [
+                neighbors[start:stop]
+                for start, stop in itertools.pairwise(starts)
+            ]
 
-        tag2cn = dict(zip(old_tags, old_cn))
-
-        # n = len(atoms)
-
-        atoms = atoms * m
-
-        new_cn = [tag2cn[i] for i in atoms.get_tags()]
-        atoms.info["cn"] = new_cn
-
-        new_topology = self.copy()
-        new_topology.atoms = atoms
-        new_topology.update_properties()
-
-        return new_topology
+        supercell = self.copy()
+        supercell.atoms = self.atoms * tuple(repeats.tolist())
+        supercell.atoms.info["cn"] = list(self.cn) * int(repeats.prod())
+        supercell.neighbor_list = NeighborList(records)
+        supercell.update_properties()
+        return supercell
 
     def __rmul__(self, m):
         """Return a supercell, supporting ``m * topology`` ordering.
@@ -978,18 +847,9 @@ class Topology:
             """Join numbers into a comma-separated string."""
             return ", ".join([str(n) for n in nums])
 
-        def split_list(l, size):
+        def split_list(items, size):
             """Chunk a list into sublists of at most ``size`` items."""
-            out = []
-            inner = []
-            for e in l:
-                inner.append(e)
-                if len(inner) == size:
-                    out.append(inner)
-                    inner = []
-            if inner:
-                out.append(inner)
-            return out
+            return [items[i : i + size] for i in range(0, len(items), size)]
 
         # Alias for print function.
         p = functools.partial(print, file=file)
@@ -1000,18 +860,18 @@ class Topology:
         p("-" * 79)
 
         p(
-            "# of slots: %d (%d nodes, %d edges)"
-            % (self.n_slots, self.n_nodes, self.n_edges)
+            f"# of slots: {self.n_slots} "
+            f"({self.n_nodes} nodes, {self.n_edges} edges)"
         )
-        p("# of node types: %d" % self.n_node_types)
-        p("# of edge types: %d" % self.n_edge_types)
+        p(f"# of node types: {self.n_node_types}")
+        p(f"# of edge types: {self.n_edge_types}")
         p("")
 
         p("-" * 79)
         p("Node type information")
         p("-" * 79)
-        for t, cn in zip(self.unique_node_types, self.unique_cn):
-            p("Node type: %d, CN: %d" % (t, cn))
+        for t, cn in zip(self.unique_node_types, self.unique_cn, strict=True):
+            p(f"Node type: {t}, CN: {cn}")
             indices = np.argwhere(self.node_types == t).reshape(-1).tolist()
             split_indices = split_list(indices, 10)
             p(f"  slot indices: {comma_numbers(split_indices[0])}")
@@ -1023,7 +883,7 @@ class Topology:
         p("Edge type information (adjacent node types) ")
         p("-" * 79)
         for t in self.unique_edge_types:
-            p("Edge type: (%d, %d)" % (*t,))
+            p(f"Edge type: ({t[0]}, {t[1]})")
             condition = self.edge_types == t
             condition = np.all(condition, axis=1)
             indices = np.argwhere(condition).reshape(-1).tolist()
@@ -1039,7 +899,7 @@ class Topology:
             p("-" * 79)
             for t in np.unique(-self.node_types[self.edge_indices]):
                 t = -t
-                p("Edge type: %d" % t)
+                p(f"Edge type: {t}")
                 condition = self.node_types == t
                 indices = np.argwhere(condition).reshape(-1).tolist()
                 split_indices = split_list(indices, 10)
@@ -1053,24 +913,31 @@ class Topology:
             p("Slot information")
             p("-" * 79)
             for i in range(self.n_slots):
-                p("[Slot %d]" % i, end=" ")
+                p(f"[Slot {i}]", end=" ")
                 adjacent_slot_indices = comma_numbers(
                     [n.index for n in self.neighbor_list[i]]
                 )
                 if i in self.node_indices:
                     cn = self.cn[i]
                     p(
-                        "node type: %d, CN: %d, adjecent slot: %s"
-                        % (self.node_types[i], cn, adjacent_slot_indices)
+                        f"node type: {self.node_types[i]}, CN: {cn}, "
+                        f"adjecent slot: {adjacent_slot_indices}"
                     )
                 if i in self.edge_indices:
+                    t0, t1 = self.edge_types[i]
                     p(
-                        "edge type: (%d, %d) or %d, adjecent slot: %s"
-                        % (
-                            *self.edge_types[i],
-                            self.node_types[i],
-                            adjacent_slot_indices,
-                        )
+                        f"edge type: ({t0}, {t1}) or {self.node_types[i]}, "
+                        f"adjecent slot: {adjacent_slot_indices}"
                     )
 
         p("=" * 79)
+
+
+def _symbol(tag):
+    """Map the tag of a slot to a chemical symbol.
+
+    Node types count up from nitrogen and edge types down from carbon. Nets
+    of low symmetry have more types than there are elements, so the
+    sequence starts over at its end.
+    """
+    return chemical_symbols[(tag + 6) % (len(chemical_symbols) - 1) + 1]

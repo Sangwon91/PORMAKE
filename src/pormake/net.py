@@ -13,6 +13,21 @@ their embedding; ``periodicity`` records how many directions really repeat.
 from dataclasses import dataclass, field
 
 Vector = tuple[float, float, float]
+Cell = tuple[float, float, float, float, float, float]
+
+# Length given to the cell vectors along which a layer or rod does not
+# repeat when its source leaves them out. RCSR uses the same for its layers.
+SPACING = 10.0
+
+# Groups for which the International Tables list two origin choices.
+# fmt: off
+_TWO_ORIGIN_GROUPS = frozenset({
+    "Pnnn", "Pban", "Pmmn", "Ccca", "Fddd", "P4/n", "P42/n", "I41/a",
+    "P4/nbm", "P4/nnc", "P4/nmm", "P4/ncc", "P42/nbc", "P42/nnm", "P42/nmc",
+    "P42/ncm", "I41/amd", "I41/acd", "Pn-3", "Fd-3", "Pn-3n", "Pn-3m",
+    "Fd-3m", "Fd-3c",
+})
+# fmt: on
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,12 +45,17 @@ class NetNode:
     coordination_sequence : tuple of int
         Sizes of the first topological neighbor shells, or empty when the
         source does not provide them. Used to verify the connectivity.
+    multiplicity : int or None
+        Number of equivalent vertices in the unit cell, or ``None`` when
+        the source does not provide it. Used to verify the space group
+        setting.
     """
 
     label: str
     coordination_number: int
     position: Vector
     coordination_sequence: tuple[int, ...] = ()
+    multiplicity: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,24 +87,56 @@ class NetDescription:
     space_group : str
         Hermann-Mauguin symbol of the 3D space group, with the setting
         suffix (``:1``, ``:2``, ``:H``, ``:R``) where one applies.
-    cell : tuple of float
-        ``(a, b, c, alpha, beta, gamma)`` in net units and degrees.
+    cell : tuple of float or None
+        ``(a, b, c, alpha, beta, gamma)`` in net units and degrees, or
+        ``None`` when the source gives no cell. ``Topology`` then derives
+        the cell in which the edges come closest to unit length, so
+        ``Topology.atoms.cell`` is always defined even if this is not.
     nodes, edges : tuple
         Symmetry-distinct vertices and edges. Their order defines the node
-        types ``0, 1, ...`` and the edge tags ``-1, -2, ...``.
+        types ``0, 1, ...`` and the edge tags ``-1, -2, ...``. ``edges``
+        is empty when the source leaves out the edges altogether.
     periodicity : int
-        3 for nets, 2 for layers, 1 for rods.
+        3 for nets, 2 for layers, 1 for rods. A description keeps the axes
+        of its source, which may stack layers along any of them;
+        ``Topology`` turns them so that layers repeat along ``a`` and ``b``
+        and rods along ``c``. The length of the other cell vectors is
+        spacing without meaning.
     source : str
         Where the description came from, for error messages.
     """
 
     name: str
     space_group: str
-    cell: tuple[float, float, float, float, float, float]
+    cell: Cell | None
     nodes: tuple[NetNode, ...]
     edges: tuple[NetEdge, ...]
     periodicity: int = 3
     source: str = field(default="", compare=False)
+
+
+def with_default_setting(space_group: str) -> str:
+    """Name the setting that net files mean when they leave it out.
+
+    Both RCSR and Systre use the second origin choice (inversion center at
+    the origin) and hexagonal axes, whereas ``pymatgen`` reads a bare
+    symbol of a two-origin group as the first choice.
+
+    Parameters
+    ----------
+    space_group : str
+        Hermann-Mauguin symbol with or without a setting suffix.
+
+    Returns
+    -------
+    str
+        The symbol, with ``:2`` appended where the origin was ambiguous.
+        Bare rhombohedral symbols already mean hexagonal axes to
+        ``pymatgen`` and are returned unchanged.
+    """
+    if space_group in _TWO_ORIGIN_GROUPS:
+        return f"{space_group}:2"
+    return space_group
 
 
 class NetFormatError(ValueError):

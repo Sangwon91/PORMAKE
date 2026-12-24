@@ -11,24 +11,276 @@ The files list edge *midpoints*, never endpoints, and layers list no edges at
 all, so the descriptions returned here leave the connectivity to be inferred
 by :class:`~pormake.topology.Topology`. They do carry coordination sequences,
 which make that inference verifiable.
+
+A few dozen records contain misprints that no reader could make sense of.
+``_ERRATA`` lists their corrections.
 """
 
+import dataclasses
 import itertools
 import re
 from collections.abc import Callable, Iterator
 
 from .log import logger
-from .net import NetDescription, NetEdge, NetFormatError, NetNode, Vector
+from .net import (
+    NetDescription,
+    NetEdge,
+    NetFormatError,
+    NetNode,
+    Vector,
+    with_default_setting,
+)
 
-# Hermann-Mauguin symbols for which RCSR uses the second origin choice.
-# fmt: off
-_TWO_ORIGIN_GROUPS = frozenset({
-    "Pnnn", "Pban", "Pmmn", "Ccca", "Fddd", "P4/n", "P42/n", "I41/a",
-    "P4/nbm", "P4/nnc", "P4/nmm", "P4/ncc", "P42/nbc", "P42/nnm", "P42/nmc",
-    "P42/ncm", "I41/amd", "I41/acd", "Pn-3", "Fd-3", "Pn-3n", "Pn-3m",
-    "Fd-3m", "Fd-3c",
-})
-# fmt: on
+# Misprinted lines and what they must read, by net symbol. A record is only
+# corrected while it still holds all of its misprints, so an entry stops
+# having an effect once RCSR repairs the record.
+#
+# Every correction of a net or layer is proven by the result: with it, the
+# listed vertices and edges give the published coordination sequences, with
+# edges of nearly equal length. RCSR publishes no sequences for rods; there,
+# the corrections make every edge center lie halfway between two vertices
+# and give every vertex its coordination number.
+_ERRATA: dict[str, list[tuple[str, str]]] = {
+    # 3dall.txt: vertex positions that differ from the symbolic position on
+    # the next line.
+    "cao": [("0.5000 0.0000 0.0000", "0.0000 0.0000 0.0000")],
+    "zim": [("0.5000 0.0000 0.2500", "0.5000 0.0000 0.0000")],
+    "tsj": [("0.0000 0.5000 0.2321", "0.0000 0.0000 0.2321")],
+    "urv": [
+        ("0.0000 0.0000 0.5000", "0.0000 0.0000 0.0000"),
+        ("0452 0.0452 0.1337", "0.0452 0.0452 0.1337"),
+    ],
+    "urw": [("0.2500 0.2500 0.5000", "0.2500 0.2500 0.2500")],
+    "epu": [
+        ("0.0000 0.0000 0.6000", "0.0000 0.0000 0.5000"),
+        ("0333 0.8666 0.9167", "0.0333 0.8666 0.9167"),
+    ],
+    "qnf": [("0.0000 0.2500 0.6000", "0.0000 0.2500 0.5000")],
+    "kna": [
+        ("0.9000 0.2369 0.0000", "0.0000 0.2369 0.0000"),
+        ("0.0000 0.0000 0.0005", "0.0000 0.0000 0.5000"),
+    ],
+    "bcu-c6": [("0.375 0.7500 0.25", "0.375 0.0000 0.25")],
+    "pcu-w*3": [("0.75 0.3818 0.1382", "0.75 0.3618 0.1382")],
+    # Vertex positions where the symbolic position is wrong as well.
+    "shb": [("0.0000 0.0000 0.0000", "0.0000 0.0000 0.5000")],
+    "alc": [("0.0000 0.0000 0.0000", "0.0000 0.0000 0.5000")],
+    "buh": [
+        ("0.0000 0.5000 0.5000", "0.0000 0.2500 0.5000"),
+        ("12500 0.40625 0.07813", "0.12500 0.40625 0.07813"),
+    ],
+    "lvz": [("0.25 0. 0.9134", "0.0 0.25 0.9134")],
+    "dia-b3**": [("0.5 0.5 0.25", "0.5 0.0 0.25")],
+    # Space groups: another group of the same class, or origin choice 1
+    # where all other records use choice 2.
+    "nip": [("I2/a 15", "C2/c 15")],
+    "dia-c6*": [("I-43d 220", "Ia-3d 230")],
+    "pcu-c21*": [("P-3 147", "R-3 148")],
+    "bor-c*": [("Pn-3m 224", "Pn-3m:1 224")],
+    "dia-c4**": [("P4/nnc 126", "P4/nnc:1 126")],
+    "dia-c12": [("Pn-3n 222", "Pn-3n:1 222")],
+    # Given in the setting of est, whose fourfold axis lies elsewhere.
+    "est-c": [
+        ("0.7500 0.7500 0.1036", "0.2500 0.7500 0.1036"),
+        ("0.7500 0.7500 0.2500", "0.2500 0.7500 0.2500"),
+        ("0.0000 0.0000 0.0000", "0.5000 0.0000 0.0000"),
+        ("0.2500 0.7500 0.1036", "0.7500 0.7500 0.1036"),
+    ],
+    "gwg-a": [
+        (
+            "663 4.5098 5.4258 90.000 105.681 90.000",
+            "4.663 4.5098 5.4258 90.000 105.681 90.000",
+        )
+    ],
+    "keb": [
+        (
+            "1.0000 1.0000 1.4142 90.000 90.000 90.000",
+            "1.0000 1.0000 3.4142 90.000 90.000 90.000",
+        )
+    ],
+    # Coordination sequences that contradict the sequence of the other
+    # vertex of the same finite ribbon or cage.
+    "pth-y": [("2 6 2 4 2 4 2 4 2 4 33", "2 5 2 4 2 4 2 4 2 4 32")],
+    "pts-y": [
+        ("0.0 0.0 0.35", "0.0 0.5 0.35"),
+        ("2 6 2 4 2 4 2 4 2 4 33", "2 5 2 4 2 4 2 4 2 4 32"),
+    ],
+    "bor-y": [
+        ("3 6 0 0 0 0 0 0 0 0 10", "3 3 3 0 0 0 0 0 0 0 10"),
+        ("2 4 3 0 0 0 0 0 0 0 10", "2 4 2 1 0 0 0 0 0 0 10"),
+    ],
+    # 2dall.txt: symbols that name no space group.
+    "bex": [("Pmmmm", "Pmmm")],
+    "bey": [("Cmmmm", "Cmmm")],
+    "car": [
+        ("Cmmmm", "Cmmm"),
+        ("0.0716 0.0000 0.0000", "0.0766 0.0000 0.0000"),
+    ],
+    "dhf": [("Pbamm", "Pbam")],
+    "dhh": [("Pmbm", "Pmam")],
+    "cqi": [("Pmbm", "Pmam")],
+    "hcb-w": [("P-321", "P321")],
+    "sql-ww*": [("P4b2", "P-4b2")],
+    # The glide plane is normal to a, not to the layer.
+    "tdx": [("Pmc2(1)", "Pcm2(1)")],
+    # Cells. The published ones give edges of very different length.
+    "cpc": [
+        ("Pmbm", "P4/mbm"),
+        (
+            "23461 3.3461 10.0000 90.0000 90.0000 90.0000",
+            "3.3461 3.3461 10.0000 90.0000 90.0000 90.0000",
+        ),
+    ],
+    "cpg": [
+        (
+            "46411 4.46411 10.0000 90.0000 90.00 120.0000",
+            "4.46411 4.46411 10.0000 90.0000 90.00 120.0000",
+        )
+    ],
+    "cpl": [
+        (
+            "3.58912 4.67850 10.0000 90.0000 90.00 120.0000",
+            "2.73206 2.73206 10.0000 90.0000 90.00 120.0000",
+        )
+    ],
+    "cqe": [
+        (
+            "1.83994 2 10.0 2.51486 90.0 71.4898 90.0",
+            "1.83994 10.0 2.51486 90.0 71.4898 90.0",
+        )
+    ],
+    "dhg": [
+        (
+            "4.3097 3.43097 10.0000 90.0000 90.0000 120.0000",
+            "3.43097 3.43097 10.0000 90.0000 90.0000 120.0000",
+        )
+    ],
+    "bex-d": [
+        (
+            "1.0 4.732 10.0 90.0 90.0 90.0",
+            "1.0 1.732 10.0 90.0 90.0 90.0",
+        )
+    ],
+    "cpf": [
+        (
+            "46409 2.0000 10.0000 90.0000 90.00 90.0000",
+            "5.46409 2.0000 10.0000 90.0000 90.00 90.0000",
+        )
+    ],
+    "cpi": [
+        (
+            "3.7321 3.7321 10.0000 90.0000 90.00 90.0000",
+            "2.36915 4.88141 10.0000 90.0000 90.00 90.0000",
+        )
+    ],
+    "cpm": [
+        (
+            "3.4641 3.4641 10.0000 90.0000 90.00 120.0000",
+            "5.4641 5.4641 10.0000 90.0000 90.00 120.0000",
+        )
+    ],
+    "cqz": [
+        (
+            "3.70726 4.28316 10.0 90.0 90.0 90.0",
+            "2.39673 4.37603 10.0 90.0 90.0 90.0",
+        )
+    ],
+    "crz": [
+        (
+            "4.95578 4.95578 10.0 90.0 90.0 120.0",
+            "3.46412 3.46412 10.0 90.0 90.0 120.0",
+        )
+    ],
+    "krs": [
+        (
+            "2.000 2.7321 10.0000 90.0000 90.0000 90.0000",
+            "2.000 5.4641 10.0000 90.0000 90.0000 90.0000",
+        )
+    ],
+    "sdc": [
+        (
+            "1.0000 10.0000 2.7321 90.0000 90.0000 90.0000",
+            "1.0000 10.0000 3.7321 90.0000 90.0000 90.0000",
+        )
+    ],
+    "sdd": [
+        (
+            "10.0000 1.0000 2.7321 90.0000 90.0000 90.0000",
+            "10.0000 1.0000 3.7321 90.0000 90.0000 90.0000",
+        )
+    ],
+    "sdi": [
+        (
+            "10.0000 1.0000 12.7321 90.0000 90.0000 90.0000",
+            "10.0000 1.0000 2.7321 90.0000 90.0000 90.0000",
+        )
+    ],
+    "sdn": [
+        (
+            "2.0000 4.7487 10.000 90.0000 90.0000 90.0000",
+            "2.0000 2.7487 10.000 90.0000 90.0000 90.0000",
+        )
+    ],
+    "tdv": [
+        (
+            "10.0000 1.7321 1.0000 90.0000 90.0000 90.0000",
+            "10.0000 1.7321 3.0000 90.0000 90.0000 90.0000",
+        )
+    ],
+    # Vertex positions.
+    "cqx": [("0.0 0.8709 0.30234", "0.0 0.08709 0.30234")],
+    "krd": [("0.0000 0.3170 0.0000", "0.5000 0.3170 0.0000")],
+    "krn": [
+        ("0.0000 0.2680 0.0000", "0.1547 0.5774 0.0000"),
+        ("0.1547 0.5774 0.0000", "0.0000 0.2680 0.0000"),
+    ],
+    "tth": [("0.6667 0.1334 0.0000", "0.6667 0.8334 0.0000")],
+    "sdv": [("0.10000 0.25000 0.0000", "0.00000 0.25000 0.0000")],
+    "sdh": [
+        ("0.0000 0.0323 0.3323", "0.0000 0.2946 0.0000"),
+        ("0.0000 0.2946 0.000", "0.0000 0.0323 0.3323"),
+    ],
+    # The label of the last vertex was overwritten by its vertex symbol.
+    "mtd-a": [("3.6^2", "V4 3")],
+    "mtg-a": [("3.8^2", "V6 3")],
+    # 1dall.txt: space groups whose twofold axes and mirror planes do not
+    # contain the listed edge centers.
+    "qab": [("P-4m2", "P-42m")],
+    "qbd": [
+        ("P42/mcm", "P42/mmc"),
+        ("V1 4 0.0 0.0 0.25", "V1 4 0.0 0.25 0.0"),
+    ],
+    # Vertices and edges that changed places.
+    "qac-z": [
+        ("V2 2 0.0 0.1 0.8125", "V2 2 0.8 0.0 0.5"),
+        ("E1 0.8 0.0 0.5", "E1 0.0 0.1 0.8125"),
+    ],
+    # Coordination numbers of tilings by hexagons, three at a vertex.
+    "qbk": [("V1 6 0.4 0.4 0.75", "V1 3 0.4 0.14 0.75")],
+    "qbl": [("V1 6 0.0 0.29 0.417", "V1 3 0.0 0.29 0.417")],
+    "qbj": [
+        ("V1 6 0.17 0.3 0.0", "V1 3 0.17 0.3 0.0"),
+        ("E1 0.765 0.235 0.75", "E1 0.765 0.235 0.5"),
+        ("E2 0.7 0.0 0.5", "E2 0.7 0.0 0.75"),
+    ],
+    "qbe-z*": [("V1 2 0.1 0.3 0.1", "V1 3 0.1 0.3 0.1")],
+    # Coordinates.
+    "qae": [("E2 0.025 0.0125 0.875", "E2 0.0125 0.025 0.875")],
+    "qai": [("V1 2 0.0470 0.0255 -0.2213", "V1 2 0.0470 0.0235 -0.2213")],
+    "qav": [("E1 0.0 0.0177 0.25", "E1 0.0 0.0177 0.5")],
+    "qbh": [("E2 0.9333 0.2667 .5", "E2 0.8 0.2 0.5")],
+    "qka": [
+        ("E2 -0.0318 -0.0011 0.6655", "E2 -0.0318 -0.0031 0.6655"),
+        ("E3 0.0049 -0.0311 0.0", "E3 0.0 -0.0311 0.0"),
+    ],
+    "qkb": [("E1 -0.0136 0.0201 0.6203", "E1 -0.0136 0.0064 0.6203")],
+    "qkt": [
+        ("E2 0.0 0.01389 0.75", "E2 0.0 0.1389 0.75"),
+        ("E3 0.0049 0.0800 0.4542", "E3 0.0049 0.0800 0.4642"),
+    ],
+    "qqr": [("E1 -0.0864 -0.0388 0.0", "E1 -0.1864 -0.0388 0.0")],
+}
+
 _MONOCLINIC = re.compile(r"^([PABCI])(21?(?:/[mcna])?|[mcna])$")
 
 
@@ -48,15 +300,13 @@ def normalize_space_group(symbol: str) -> str:
         e.g. ``"P63/mmc"``, ``"C12/c1"``, ``"Fd-3m:2"``, ``"R-3m:H"``.
     """
     symbol = symbol.replace("(", "").replace(")", "")
-    if symbol in _TWO_ORIGIN_GROUPS:
-        return f"{symbol}:2"
     if symbol.startswith("R"):
         return f"{symbol}:H"
     if match := _MONOCLINIC.match(symbol):
         return f"{match[1]}1{match[2]}1"
     if symbol == "Cmca":  # pymatgen only knows the current name
         return "Cmce"
-    return symbol
+    return with_default_setting(symbol)
 
 
 class _Lines:
@@ -111,8 +361,24 @@ def _records(text: str, source: str) -> Iterator[_Lines]:
     ]
     starts = [i for i, line in enumerate(lines) if line == "start"]
     for begin, end in itertools.pairwise([*starts, len(lines)]):
-        if lines[begin + 1] != "-1":
-            yield _Lines(lines[begin + 1 : end], source, begin + 1)
+        record = lines[begin + 1 : end]
+        if record and record[0] != "-1":
+            yield _Lines(_corrected(record), source, begin + 1)
+
+
+def _corrected(record: list[str]) -> list[str]:
+    """Apply the errata of a record, if it still contains the misprints."""
+    errata = _ERRATA.get(record[1], []) if len(record) > 1 else []
+    lines = [" ".join(line.split()) for line in record]
+    corrected = list(record)
+    k = 0
+    for misprint, correction in errata:
+        if misprint not in lines[k:]:
+            return record
+        k = lines.index(misprint, k)
+        corrected[k] = correction
+        k += 1
+    return corrected
 
 
 def _parse(
@@ -123,9 +389,10 @@ def _parse(
     """Parse every record, reporting and skipping the malformed ones."""
     nets = []
     for lines in _records(text, source):
-        lines.take()  # serial number
-        symbol = lines.take()
+        symbol = "without a symbol"
         try:
+            lines.take()  # serial number
+            symbol = lines.take()
             nets.append(parse_record(lines, symbol))
         except NetFormatError as error:
             logger.warning(
@@ -134,20 +401,65 @@ def _parse(
     return nets
 
 
-def _split_label(lines: _Lines) -> tuple[str, int]:
+def _space_group(lines: _Lines) -> str:
+    tokens = lines.take().split()  # may be followed by the group's number
+    if not tokens:
+        raise lines.error("expected a space group")
+    return normalize_space_group(tokens[0])
+
+
+def _split_label(lines: _Lines) -> tuple[str, int, list[str]]:
+    """Read a label, a coordination number and whatever follows them."""
     tokens = lines.take().split()
     if len(tokens) < 2 or not tokens[1].isdigit():
         raise lines.error("expected a label and a coordination number")
-    return tokens[0], int(tokens[1])
+    return tokens[0], int(tokens[1]), tokens[2:]
 
 
-def _coordination_sequence(line: str) -> tuple[int, ...]:
+def _multiplicity(lines: _Lines) -> int:
+    """Read a Wyckoff position such as ``24 h`` or ``24h``."""
+    match = re.match(r"\d+", lines.take())
+    if match is None:
+        raise lines.error("expected a Wyckoff position")
+    return int(match[0])
+
+
+def _coordination_sequence(lines: _Lines) -> tuple[int, ...]:
     # The last number is the cumulative count, not a shell.
-    return tuple(int(token) for token in line.split()[:-1])
+    shells = lines.take().split()[:-1]
+    if not shells or not all(shell.isdigit() for shell in shells):
+        raise lines.error("expected a coordination sequence")
+    return tuple(map(int, shells))
+
+
+def _reconcile(nodes: list[NetNode]) -> tuple[NetNode, ...]:
+    """Make coordination numbers agree with the coordination sequences.
+
+    The first shell of a vertex is its coordination number. A few records
+    list the sequences in another order than the vertices; a few others give
+    a wrong coordination number next to the right sequence.
+    """
+    numbers = [node.coordination_number for node in nodes]
+    sequences = [node.coordination_sequence for node in nodes]
+    if [sequence[0] for sequence in sequences] == numbers:
+        return tuple(nodes)
+    if sorted(sequence[0] for sequence in sequences) == sorted(numbers):
+        by_shell = sorted(sequences, key=lambda sequence: sequence[0])
+        ranks = sorted(range(len(nodes)), key=lambda k: numbers[k])
+        for k, sequence in zip(ranks, by_shell, strict=True):
+            sequences[k] = sequence
+    return tuple(
+        dataclasses.replace(
+            node,
+            coordination_number=sequence[0],
+            coordination_sequence=sequence,
+        )
+        for node, sequence in zip(nodes, sequences, strict=True)
+    )
 
 
 def parse_nets(text: str, source: str = "3dall.txt") -> list[NetDescription]:
-    """Parse ``3dall.txt``, the 3-periodic nets."""
+    """Parse ``3dall.txt``, the nets."""
     return _parse(text, source, _net)
 
 
@@ -155,14 +467,17 @@ def _net(lines: _Lines, symbol: str) -> NetDescription:
     lines.take()  # embed type
     for _ in range(5):  # symbols, names, other names, keywords, references
         lines.skip_list()
-    space_group = lines.take().split()[0]
+    space_group = _space_group(lines)
     cell = lines.take_floats(6)
     sites = []
     for _ in range(lines.take_count()):
-        label, coordination = _split_label(lines)
-        sites.append((label, coordination, lines.take_floats(3)))
-        for _ in range(4):  # symbolic position, Wyckoff, symmetry, order
-            lines.take()
+        label, coordination, _ = _split_label(lines)
+        position = lines.take_floats(3)
+        lines.take()  # symbolic position
+        multiplicity = _multiplicity(lines)
+        sites.append((label, coordination, position, multiplicity))
+        lines.take()  # site symmetry
+        lines.take()  # its order
     centers: list[Vector] = []
     for _ in range(lines.take_count()):
         _split_label(lines)
@@ -171,22 +486,25 @@ def _net(lines: _Lines, symbol: str) -> NetDescription:
             lines.take()
     for _ in range(5):  # faces, tiles, D-symbol size, tiling, dual
         lines.take()
-    sequences = [_coordination_sequence(lines.take()) for _ in sites]
+    sequences = [_coordination_sequence(lines) for _ in sites]
+    nodes = [
+        NetNode(label, coordination, position, sequence, multiplicity)
+        for (label, coordination, position, multiplicity), sequence in zip(
+            sites, sequences, strict=True
+        )
+    ]
     return NetDescription(
         name=symbol,
-        space_group=normalize_space_group(space_group),
+        space_group=space_group,
         cell=cell,
-        nodes=tuple(
-            NetNode(*site, sequence)
-            for site, sequence in zip(sites, sequences, strict=True)
-        ),
+        nodes=_reconcile(nodes),
         edges=tuple(NetEdge(center) for center in centers),
         source=lines.source,
     )
 
 
 def parse_layers(text: str, source: str = "2dall.txt") -> list[NetDescription]:
-    """Parse ``2dall.txt``, the 2-periodic nets (layers normal to c)."""
+    """Parse ``2dall.txt``, the layers."""
     return _parse(text, source, _layer)
 
 
@@ -194,21 +512,21 @@ def _layer(lines: _Lines, symbol: str) -> NetDescription:
     for _ in range(4):  # symbols, names, other names, keywords
         lines.skip_list()
     lines.take()  # plane group; the 3D group of the embedding follows
-    space_group = lines.take().split()[0]
+    space_group = _space_group(lines)
     cell = lines.take_floats(6)
     nodes = []
     for _ in range(lines.take_count()):
-        label, coordination = _split_label(lines)
+        label, coordination, _ = _split_label(lines)
         position = lines.take_floats(3)
         lines.take()  # symbolic position
-        sequence = _coordination_sequence(lines.take())
+        sequence = _coordination_sequence(lines)
         lines.take()  # vertex symbol
         nodes.append(NetNode(label, coordination, position, sequence))
     return NetDescription(
         name=symbol,
-        space_group=normalize_space_group(space_group),
+        space_group=space_group,
         cell=cell,
-        nodes=tuple(nodes),
+        nodes=_reconcile(nodes),
         edges=(),
         periodicity=2,
         source=lines.source,
@@ -216,7 +534,7 @@ def _layer(lines: _Lines, symbol: str) -> NetDescription:
 
 
 def parse_rods(text: str, source: str = "1dall.txt") -> list[NetDescription]:
-    """Parse ``1dall.txt``, the 1-periodic nets (rods along c)."""
+    """Parse ``1dall.txt``, the rods."""
     return _parse(text, source, _rod)
 
 
@@ -224,21 +542,19 @@ def _rod(lines: _Lines, symbol: str) -> NetDescription:
     lines.skip_list()  # names
     lines.skip_list()  # keywords
     lines.take()  # rod group; the 3D group of the embedding follows
-    space_group = lines.take().split()[0]
+    space_group = _space_group(lines)
     cell = lines.take_floats(6)
     nodes = []
     for _ in range(lines.take_count()):
-        label, coordination, *position = lines.take().split()
-        nodes.append(
-            NetNode(label, int(coordination), _vector(lines, position))
-        )
+        label, coordination, position = _split_label(lines)
+        nodes.append(NetNode(label, coordination, _vector(lines, position)))
     edges = []
     for _ in range(lines.take_count()):
-        _, *center = lines.take().split()
+        center = lines.take().split()[1:]  # follows the label
         edges.append(NetEdge(_vector(lines, center)))
     return NetDescription(
         name=symbol,
-        space_group=normalize_space_group(space_group),
+        space_group=space_group,
         cell=cell,
         nodes=tuple(nodes),
         edges=tuple(edges),
