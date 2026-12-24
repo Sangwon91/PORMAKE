@@ -24,6 +24,7 @@ from functools import cached_property
 import numpy as np
 
 from .periodic_block import PeriodicBlock
+from .twist import MAX_CHAIN_BEND, MAX_OUT_OF_PLANE_SPREAD, unit
 
 # Angstrom. Bending a bond by 0.1 rad costs roughly as much energy as
 # stretching it by 0.05 angstrom.
@@ -36,13 +37,6 @@ TWIST_WEIGHT = 0.01
 # A linker with several points at one end only fits connection points whose
 # mutual distances differ by less than this (angstrom).
 PORT_TOLERANCE = 0.3
-
-# The bonds next to a connection point count as planar when their spread out
-# of their best plane is below this fraction of their spread within it.
-MAX_OUT_OF_PLANE_SPREAD = 0.25
-
-# Bonds bent by less than this (degrees) continue a straight line.
-MAX_STRAIGHT_BEND = 15.0
 
 
 @dataclass(frozen=True)
@@ -148,7 +142,7 @@ def block_sites(block):
         anchor, inward = bonded[point][0]
         anchors.append(anchor)
         lengths.append(np.linalg.norm(inward))
-        directions.append(-_unit(inward))
+        directions.append(-unit(inward))
         normals.append(_group_normal(bonded, point))
     return Sites(
         positions[block.connection_point_indices],
@@ -169,16 +163,13 @@ def distinct_bonds(bb):
     return bonds, [bb.bond_types[k] for k in first]
 
 
-def _unit(vector):
-    """Return a vector scaled to length 1."""
-    return vector / np.linalg.norm(vector)
-
-
 def _group_normal(bonded, point):
     """Return the unit normal of the planar group next to a connection point.
 
     Straight chains such as an alkyne are followed to their end, since they
-    are conjugated with what comes after.
+    are conjugated with what comes after. The counterpart in
+    :mod:`~pormake.twist` goes by atoms instead of bonds, which cannot tell
+    the periodic images of a neighbor apart.
     """
     visited = {point}
     atom, inward = bonded[point][0]
@@ -191,9 +182,9 @@ def _group_normal(bonded, point):
         others.pop(back)
         if not others:
             break
-        bonds = np.array([_unit(-inward), *(_unit(v) for _, v in others)])
+        bonds = np.array([unit(-inward), *(unit(v) for _, v in others)])
         if len(others) == 1 and bonds[0] @ bonds[1] < -np.cos(
-            np.radians(MAX_STRAIGHT_BEND)
+            np.radians(MAX_CHAIN_BEND)
         ):
             atom, inward = others[0]
             continue
@@ -234,8 +225,8 @@ class Linker:
         if self.size != 1:
             return False
         axis = self.sites.points[1] - self.sites.points[0]
-        along = self.sites.directions @ _unit(axis)
-        limit = np.cos(np.radians(MAX_STRAIGHT_BEND))
+        along = self.sites.directions @ unit(axis)
+        limit = np.cos(np.radians(MAX_CHAIN_BEND))
         return bool(along[0] < -limit and along[1] > limit)
 
     @cached_property
@@ -287,7 +278,7 @@ class Linker:
         """Return the rotation of a straight linker with its best twist."""
         # The fit leaves the rotation about the axis to rounding errors, so
         # the linker is mounted in a frame that depends on the axis only.
-        axis = _unit(
+        axis = unit(
             own.directions[1] - own.directions[0]
             if self.sites is NO_LINKER
             else own.points[1] - own.points[0]
@@ -324,7 +315,7 @@ class Linker:
         shift : numpy.ndarray of shape (3,)
         """
         points = self.sites.points[list(order)]
-        frame = _axis_frame(_unit(points[1] - points[0]) @ matrix)
+        frame = _axis_frame(unit(points[1] - points[0]) @ matrix)
         new_matrix = matrix @ frame.T @ _turn(angle) @ frame
         center = points.mean(axis=0)
         return new_matrix, shift + center @ (matrix - new_matrix)
@@ -340,7 +331,7 @@ def _axis_frame(axis):
     """Return a right-handed frame, as rows, whose first vector is an axis."""
     # Rounding: nearly parallel axes must not flip between references.
     reference = np.eye(3)[np.argmin(np.abs(axis).round(3))]
-    up = _unit(np.cross(axis, reference))
+    up = unit(np.cross(axis, reference))
     return np.array([axis, up, np.cross(axis, up)])
 
 
