@@ -78,8 +78,8 @@ class _Draft:
         The scaled net.
     relax_obj : float
         Remaining misfit of the scaled net.
-    folded : bool
-        Whether the scaler had to keep the net from folding up.
+    loose_cell : str or None
+        What the blocks do not determine of the cell, see :class:`Scaler`.
     located_bbs : list
         Placed building blocks by slot.
     rmsds : numpy.ndarray
@@ -96,7 +96,7 @@ class _Draft:
     permutations: list
     net: Topology
     relax_obj: float
-    folded: bool
+    loose_cell: str | None
     located_bbs: list
     rmsds: np.ndarray
     atoms: ase.Atoms
@@ -367,6 +367,12 @@ class Builder:
                 every slot, ``None`` for empty edges.
             ``relax_obj``
                 Remaining misfit of the scaled net.
+            ``loose_cell``
+                What the building blocks do not determine of the cell. It is
+                ``"volume"`` for a net that can fold up freely, ``"shape"``
+                for one that can change its angles or proportions, and
+                ``None`` for most. The result has the shape closest to the
+                regular net, real materials may differ and change it easily.
             ``max_rmsd``, ``mean_rmsd``
                 Deviation of the node connection points from their slots.
             ``max_joint_length``
@@ -426,11 +432,19 @@ class Builder:
             _warn_long_joints(topology, draft.joint_lengths)
         else:
             self._warn_no_room(topology, draft)
-        if draft.folded:
+        if draft.loose_cell == "volume":
             logger.warning(
                 "%s can fold up with these building blocks, so they do not "
-                "determine its volume. It was held at about half of what the "
-                "regular net has. Check the structure before you use it.",
+                "determine its volume. Of the possible shapes the one closest "
+                "to the regular net was taken. Check the structure before you "
+                "use it.",
+                topology.name,
+            )
+        elif draft.loose_cell == "shape":
+            logger.info(
+                "%s is flexible with these building blocks, so they do not "
+                "determine the shape of the cell. Of the possible shapes the "
+                "one closest to the regular net was taken.",
                 topology.name,
             )
 
@@ -441,6 +455,7 @@ class Builder:
             "located_bbs": draft.located_bbs,
             "permutations": draft.permutations,
             "relax_obj": draft.relax_obj,
+            "loose_cell": draft.loose_cell,
             "max_rmsd": np.max(draft.rmsds),
             "mean_rmsd": np.mean(draft.rmsds),
             "max_joint_length": np.max(draft.joint_lengths),
@@ -644,7 +659,7 @@ class Builder:
             net=net,
             relax_obj=scaling.fun,
             # Custom scalers need not know about this.
-            folded=getattr(scaling, "folded", False),
+            loose_cell=getattr(scaling, "loose_cell", None),
             located_bbs=located_bbs,
             rmsds=np.array(rmsds),
             atoms=atoms,

@@ -10,20 +10,41 @@ gradient driving SciPy's L-BFGS-B optimizer.
 """
 
 from dataclasses import dataclass
+from itertools import combinations_with_replacement
 
 import numpy as np
 import scipy.optimize
+import scipy.sparse
+import scipy.sparse.linalg
 
 from .edge_ends import resolve_edge_ends
+from .layers import finite_axes
 from .log import logger
 
 # Some nets can fold up without changing any length or angle, until nodes
 # that share no edge lie on top of each other. The nets of sound frameworks
 # keep more than the first fraction of the volume they have with regular
-# nodes. Below it, the net is scaled again with resistance against volumes
-# under the second one.
+# nodes. Below it, or if the blocks do not determine the volume, the net is
+# scaled again with resistance against volumes under the second one.
 MIN_VOLUME_FRACTION = 0.3
 FOLDING_VOLUME_FRACTION = 0.5
+
+# Other nets can change their shape freely without folding up. Among shapes
+# that suit the blocks equally well, the one closest to the regular net is
+# wanted, so deviations from it are penalized with this small weight. It
+# raises the misfit by less than 0.001.
+SHAPE_WEIGHT = 0.01
+
+# The objective is almost flat along such changes of the shape, so it takes a
+# strict tolerance and a long memory to reach the same end from everywhere.
+SOLVER_OPTIONS = {"maxiter": 3000, "ftol": 1e-15, "gtol": 1e-8, "maxcor": 80}
+
+# Much more than rounding errors, much less than the changes by scaling.
+START_OFFSET = 1e-4
+
+# The blocks do not determine the cell if a strain of 10% raises the misfit by
+# less than 1% of this. For most nets it takes ten times as much.
+MIN_STIFFNESS = 0.2
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,12 +66,15 @@ class _Spokes:
     wanted : numpy.ndarray, shape (m, 3)
         Direction and length the building blocks ask for, in the frame of
         the building block at ``start``.
+    regular : numpy.ndarray, shape (m, 3)
+        The same length along the direction in the regular net.
     """
 
     start: np.ndarray
     stop: np.ndarray
     image: np.ndarray
     wanted: np.ndarray
+    regular: np.ndarray
 
 
 class Scaler:
@@ -71,9 +95,11 @@ class Scaler:
     between connection-point vectors (encoding both bond lengths and
     angles) from the building blocks, then runs an L-BFGS-B geometry
     optimization over the scaled atomic positions and the 3x3 cell matrix
-    to match those targets. If the net folds up on the way, the optimization
-    is repeated with a penalty on small volumes. It finishes by rebuilding the topology's
-    neighbor list with the rescaled edge geometry.
+    to match those targets. Of several shapes that match them equally well,
+    it takes the one closest to the regular net. If the net folds up on the
+    way, the optimization is repeated with a penalty on small volumes. It
+    finishes by rebuilding the topology's neighbor list with the rescaled
+    edge geometry.
 
     Parameters
     ----------
@@ -126,11 +152,11 @@ class Scaler:
         result : scipy.optimize.OptimizeResult
             The optimizer result, returned only when ``return_result``
             is ``True``. Its ``fun`` is the remaining misfit, and its
-            ``folded`` tells whether the net had to be kept from folding up,
-            so that the building blocks do not determine its volume.
+            ``loose_cell`` is what the building blocks do not determine of
+            the cell: its ``"volume"``, only its ``"shape"``, or ``None``.
         """
         edges = resolve_edge_ends(topology)
-        spokes = _collect_spokes(edges, bbs, perms)
+        spokes = _collect_spokes(topology, edges, bbs, perms)
         pairs = _pair_spokes(spokes)
         targets = np.sum(
             spokes.wanted[pairs[0]] * spokes.wanted[pairs[1]], axis=-1
@@ -148,18 +174,24 @@ class Scaler:
             ]
         )
         problem = (spokes, pairs, targets / unit, weights)
+        regular = spokes.regular / np.sqrt(unit)
         natural = _natural_volume(start, spokes, np.sqrt(unit))
 
-        result = _minimize(_strain, start, problem)
-        folded = _volume(result.x) < MIN_VOLUME_FRACTION * natural
-        if folded:
-            result = _minimize(
-                _strain_with_room,
-                start,
-                (FOLDING_VOLUME_FRACTION * natural, *problem),
-            )
-            result.fun, _ = _strain(result.x, *problem)
-        result.folded = folded
+        result = _minimize(start, 0.0, regular, *problem)
+        fraction = _volume(result.x) / natural
+        shape, volume = _cell_stiffness(
+            result.x, finite_axes(topology), *problem
+        )
+        can_fold = volume < MIN_STIFFNESS or fraction < MIN_VOLUME_FRACTION
+        if can_fold and fraction < FOLDING_VOLUME_FRACTION:
+            min_volume = FOLDING_VOLUME_FRACTION * natural
+            result = _minimize(start, min_volume, regular, *problem)
+        result.fun, _ = _strain(result.x, *problem)
+        result.loose_cell = None
+        if can_fold:
+            result.loose_cell = "volume"
+        elif shape < MIN_STIFFNESS:
+            result.loose_cell = "shape"
         logger.debug(
             "Scaled %s in %d steps to a misfit of %.3f: %s",
             topology.name,
@@ -191,13 +223,13 @@ class Scaler:
         return np.where(same, 2.0 * self.length_weight, 1.0)
 
 
-def _collect_spokes(edges, bbs, perms):
+def _collect_spokes(topology, edges, bbs, perms):
     """Return the spokes of all edges with the lengths and directions wanted.
 
     The wanted length of an edge is the sum of its parts: the reach of the
     connection point of both node blocks plus the length of the linker.
     """
-    start, stop, image, wanted = [], [], [], []
+    start, stop, image, wanted, regular = [], [], [], [], []
     for edge in edges:
         arms = []
         for node, connection in zip(edge.nodes, edge.connections, strict=True):
@@ -218,9 +250,16 @@ def _collect_spokes(edges, bbs, perms):
         wanted += [
             arm / r * length for arm, r in zip(arms, reaches, strict=True)
         ]
+        # From the middle of the edge to its two ends.
+        back, forth = (
+            n.distance_vector for n in topology.neighbor_list[edge.slot]
+        )
+        regular += [
+            vector / np.linalg.norm(vector) * length for vector in (forth, back)
+        ]
 
     return _Spokes(
-        np.array(start), np.array(stop), np.array(image), np.array(wanted)
+        *map(np.array, (start, stop, image, wanted, regular)),
     )
 
 
@@ -270,36 +309,117 @@ def _strain(x, spokes, pairs, targets, weights):
     slopes = 4.0 * weights * errors / len(errors)
     d_vectors = np.zeros_like(vectors)
     np.add.at(d_vectors, a, slopes[:, np.newaxis] * vectors[b])
-
-    d_fractional = d_vectors @ cell.T
-    d_s = np.zeros_like(s)
-    np.add.at(d_s, spokes.stop, d_fractional)
-    np.subtract.at(d_s, spokes.start, d_fractional)
-    d_cell = fractional.T @ d_vectors
-
-    return value, np.concatenate([d_s.reshape(-1), d_cell.reshape(-1)])
+    return value, _chain(x, spokes, fractional, d_vectors)
 
 
-def _strain_with_room(x, min_volume, *problem):
-    """Return :func:`_strain` plus a penalty on volumes below a minimum."""
+def _objective(x, min_volume, regular, *problem):
+    """Return the quantity to minimize, and its gradient.
+
+    To the misfit of :func:`_strain` it adds the pull towards the regular net,
+    and a penalty on volumes below a minimum.
+    """
     value, gradient = _strain(x, *problem)
-    shortfall = np.log(_volume(x) / min_volume)
-    if shortfall < 0:
-        value += shortfall**2
-        inverse = np.linalg.inv(x[-9:].reshape(3, 3))
-        gradient[-9:] += 2 * shortfall * inverse.T.reshape(-1)
+    spokes = problem[0]
+    s = x[:-9].reshape(-1, 3)
+    cell = x[-9:].reshape(3, 3)
+    fractional = s[spokes.stop] - s[spokes.start] + spokes.image
+    deviations = fractional @ cell - regular
+    value += SHAPE_WEIGHT * np.mean(np.sum(deviations**2, axis=1))
+    slopes = 2 * SHAPE_WEIGHT / len(deviations) * deviations
+    gradient += _chain(x, spokes, fractional, slopes)
+
+    if min_volume > 0:
+        shortfall = np.log(_volume(x) / min_volume)
+        if shortfall < 0:
+            value += shortfall**2
+            inverse = np.linalg.inv(cell)
+            gradient[-9:] += 2 * shortfall * inverse.T.reshape(-1)
     return value, gradient
 
 
-def _minimize(function, start, args):
-    """Return the result of minimizing a function that has a gradient."""
+def _chain(x, spokes, fractional, d_vectors):
+    """Turn the derivative by the spokes into the one by the variables."""
+    d_fractional = d_vectors @ x[-9:].reshape(3, 3).T
+    d_s = np.zeros((len(x) // 3 - 3, 3))
+    np.add.at(d_s, spokes.stop, d_fractional)
+    np.subtract.at(d_s, spokes.start, d_fractional)
+    d_cell = fractional.T @ d_vectors
+    return np.concatenate([d_s.reshape(-1), d_cell.reshape(-1)])
+
+
+def _minimize(start, *args):
+    """Return the result of minimizing :func:`_objective`.
+
+    A symmetric net can be on the ridge between two equal optima, where
+    rounding errors would choose one. So it starts a little beside it.
+    """
+    aside = START_OFFSET * np.cos(np.arange(len(start)) ** 2)
     return scipy.optimize.minimize(
-        function,
-        x0=start,
+        _objective,
+        x0=start + aside,
         args=args,
         jac=True,
         method="L-BFGS-B",
-        options={"maxiter": 1000},
+        options=SOLVER_OPTIONS,
+    )
+
+
+def _cell_stiffness(x, finite, spokes, pairs, _targets, weights):
+    """Return how fast the misfit rises when the cell is strained.
+
+    The nodes are free to move with it. Near the optimum the misfit is a
+    quadratic function of the changes of the scalar products, and these are
+    linear in small movements.
+
+    Returns
+    -------
+    shape : float
+        Misfit per square of the strain that raises it least.
+    volume : float
+        The same for the easiest way to change the volume.
+    """
+    cell = x[-9:].reshape(3, 3)
+    s = x[:-9].reshape(-1, 3)
+    vectors = (s[spokes.stop] - s[spokes.start] + spokes.image) @ cell
+    a, b = pairs
+    scale = np.sqrt(weights / len(weights))[:, np.newaxis]
+
+    # Layers and rods can only be strained along themselves.
+    axes, _ = np.linalg.qr(np.delete(cell, finite, axis=0).T)
+    by_strain, traces = [], []
+    for first, second in combinations_with_replacement(axes.T, 2):
+        strain = np.outer(first, second) + np.outer(second, first)
+        strain /= np.linalg.norm(strain)
+        by_strain.append(2 * np.sum(vectors[a] @ strain * vectors[b], axis=1))
+        traces.append(np.trace(strain))
+    by_strain = scale * np.transpose(by_strain)
+    traces = np.array(traces) / np.linalg.norm(traces)
+
+    pair = np.arange(len(a))
+    by_position = sum(
+        sign
+        * scipy.sparse.csc_array(
+            (
+                (scale * vectors[other]).ravel(),
+                (
+                    np.repeat(pair, 3),
+                    (3 * ends[spoke][:, np.newaxis] + np.arange(3)).ravel(),
+                ),
+            ),
+            shape=(len(a), s.size),
+        )
+        for spoke, other in ((a, b), (b, a))
+        for ends, sign in ((spokes.stop, 1.0), (spokes.start, -1.0))
+    )
+    # A little stiffness against any movement keeps the equations solvable.
+    normal = by_position.T @ by_position + 1e-9 * scipy.sparse.eye_array(s.size)
+    coupling = by_position.T @ by_strain
+    movement = scipy.sparse.linalg.splu(normal.tocsc()).solve(coupling)
+    stiffness = by_strain.T @ by_strain - coupling.T @ movement
+    stiffness += 1e-9 * np.eye(len(stiffness))
+    return (
+        np.linalg.eigvalsh(stiffness)[0],
+        1 / (traces @ np.linalg.solve(stiffness, traces)),
     )
 
 

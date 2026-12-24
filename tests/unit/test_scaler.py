@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
 
-from pormake import Builder, Scaler
+from pormake import Builder, Scaler, Topology
 from pormake.edge_ends import resolve_edge_ends
+from pormake.net import NetDescription, NetNode
 from pormake.scaler import _collect_spokes, _pair_spokes, _strain
 
 
@@ -26,7 +27,9 @@ def hkust1(database, locator):
 
 def test_gradient_agrees_with_finite_differences(hkust1):
     topology, blocks, permutations = hkust1
-    spokes = _collect_spokes(resolve_edge_ends(topology), blocks, permutations)
+    spokes = _collect_spokes(
+        topology, resolve_edge_ends(topology), blocks, permutations
+    )
     a, b = _pair_spokes(spokes)
     rng = np.random.default_rng(0)
     x = np.concatenate(
@@ -123,7 +126,7 @@ def test_length_weight_favors_lengths_over_angles(database, locator):
         topology, locator, {0: database.get_bb("N693")}, database.get_bb("E14")
     )
     edges = resolve_edge_ends(topology)
-    wanted = _collect_spokes(edges, blocks, permutations).wanted
+    wanted = _collect_spokes(topology, edges, blocks, permutations).wanted
 
     def length_error(weight):
         scaled = Scaler(length_weight=weight).scale(
@@ -171,7 +174,9 @@ def test_noise_at_the_cell_face_does_not_move_a_node(database, locator):
 def test_every_angle_and_length_counts_once(hkust1):
     """The pairs come in both orders, which must not favor the angles."""
     topology, blocks, permutations = hkust1
-    spokes = _collect_spokes(resolve_edge_ends(topology), blocks, permutations)
+    spokes = _collect_spokes(
+        topology, resolve_edge_ends(topology), blocks, permutations
+    )
     pairs = _pair_spokes(spokes)
     weights = Scaler()._weigh_pairs(spokes, pairs)
     x = np.concatenate(
@@ -211,7 +216,7 @@ def test_nodes_may_cross_the_faces_of_the_cell(database):
     """Where the cell begins is arbitrary, so it must not hold them back."""
     _, _, result = scale(database, "cor", ["N237", "N214"])
     assert result.fun < 0.2
-    assert not result.folded
+    assert result.loose_cell is None
 
 
 @pytest.mark.parametrize(
@@ -227,5 +232,63 @@ def test_net_that_can_fold_up_freely_stays_open(database, net, nodes, linker):
     ]
     natural = topology.atoms.cell.volume * (lengths[1] / lengths[0]) ** 3
     assert scaled.atoms.cell.volume > 0.4 * natural
-    assert result.fun < 0.005
-    assert result.folded
+    assert result.fun < 0.01
+    assert result.loose_cell == "volume"
+
+
+@pytest.mark.parametrize(
+    ("net", "names", "linker", "angles", "loose"),
+    [
+        # Rings of tetrahedra that turn against each other at no cost. The
+        # hexagonal net is as good as any other shape.
+        ("tfp", ("N10", "N409", "N10"), "E14", (90, 90, 120), "shape"),
+        # The net is cubic, but these blocks are not regular at all.
+        ("srs-a", ("N411",), "E1", (111, 90, 90), "volume"),
+    ],
+)
+def test_flexible_net_gets_a_defined_shape(
+    database, locator, net, names, linker, angles, loose
+):
+    """Among equally good shapes the one closest to the regular net counts.
+
+    Rounding errors decided before, and moving the net was enough to change
+    the cell by 10 angstrom.
+    """
+    topology = database.get_topo(net)
+    nodes = {t: database.get_bb(name) for t, name in enumerate(names)}
+    blocks, permutations = place(
+        topology, locator, nodes, database.get_bb(linker)
+    )
+    cells = []
+    for shift in (0.0, 1e-12, 0.3):
+        moved = topology.copy()
+        rng = np.random.default_rng(1)
+        moved.atoms.positions += shift * rng.normal(size=3)
+        moved.atoms.positions += 1e-12 * rng.normal(
+            size=moved.atoms.positions.shape
+        )
+        scaled, result = Scaler().scale(
+            moved, blocks, permutations, return_result=True
+        )
+        cells.append(scaled.atoms.cell.cellpar())
+        assert result.loose_cell == loose
+    np.testing.assert_allclose(cells[1:], cells[:1] * 2, atol=0.05)
+    np.testing.assert_allclose(cells[0][3:], angles, atol=1.0)
+
+
+def test_layer_determines_its_cell(database):
+    """That it does not repeat upwards is no matter of its blocks."""
+    layer = Topology.from_net(
+        NetDescription(
+            name="hcb",
+            space_group="P6/mmm",
+            cell=(3**0.5, 3**0.5, 10.0, 90.0, 90.0, 120.0),
+            nodes=(NetNode("V1", 3, (1 / 3, 2 / 3, 0.0)),),
+            edges=(),
+            periodicity=2,
+        )
+    )
+    blocks = [database.get_bb("N10")] * 2 + [None] * 3
+    order = [np.arange(3)] * 2 + [None] * 3
+    _, result = Scaler().scale(layer, blocks, order, return_result=True)
+    assert result.loose_cell is None
