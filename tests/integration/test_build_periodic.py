@@ -624,6 +624,93 @@ def test_an_enantiopure_rod_gives_an_enantiopure_framework(hcb):
     assert hands(racemic) == [3, 3]
 
 
+def with_phosphonates(rod):
+    """Return the MOF-74 rod with C-PO3 in place of C-CO2 and without O-C."""
+    atoms, bonds = rod.atoms.copy(), rod.bonds.tolist()
+    for point in rod.connection_point_indices:
+        ((anchor, outward),) = neighbor_vectors(rod, point)
+        if atoms.symbols[anchor] == "O":
+            atoms.symbols[point] = "H"
+            continue
+        oxygens = [
+            arm for k, arm in neighbor_vectors(rod, anchor) if k != point
+        ]
+        # Up along the rod, which its screw axis does not change.
+        upward = np.cross(*oxygens)
+        upward *= np.sign(upward[2]) / np.linalg.norm(upward)
+        outward = -outward / np.linalg.norm(outward)
+        atoms.symbols[anchor] = "P"
+        center = atoms.positions[anchor]
+        atoms.positions[point] = center + 0.9 * (0.58 * outward + 0.81 * upward)
+        bonds.append((anchor, len(atoms)))
+        atoms += ase.Atoms(
+            "O", [center + 1.5 * (0.58 * outward - 0.81 * upward)]
+        )
+    return PeriodicBlock.from_atoms("phosphonate", atoms, bonds)
+
+
+def neighbor_vectors(rod, atom):
+    """Return the neighbors of an atom with the vectors to them."""
+    return [
+        (int(j), vector) if i == atom else (int(i), -vector)
+        for (i, j), vector in zip(rod.bonds, rod.bond_vectors, strict=True)
+        if atom in (i, j)
+    ]
+
+
+def test_phosphonates_do_not_fix_the_hand_of_a_rod(hcb, database, caplog):
+    """Their oxygen atoms differ in the metal atoms they hold only.
+
+    Phosphonates with the rods of MOF-74 are centrosymmetric like MOF-74, for
+    example STA-12.
+    """
+    caplog.set_level("INFO", logger="pormake")
+    rod = with_phosphonates(load("Zn-MOF-74"))
+    framework = build(hcb, rod, database.get_bb("E44"))
+    assert symmetry(framework.atoms)[0] == 148
+    assert len(framework.info["mirrored"]) == 1
+    assert "stereocenter" not in caplog.text
+
+
+def test_the_atoms_that_forbid_a_mirror_image_are_named(hcb, caplog):
+    """The default excludes arrangements that may be the better ones."""
+    caplog.set_level("INFO", logger="pormake")
+    rod = with_stereocenters(load("Zn-MOF-74"))
+    bbs = blocks(hcb, rod, load("dobdc-ring"))
+    PeriodicBuilder().build(hcb, bbs)
+    # Two nodes have the same block.
+    (line,) = [m for m in caplog.messages if "stereocenter" in m]
+    assert "enantiopure" in line
+    assert "mirror=True" in line
+    carbons = np.flatnonzero(rod.atoms.numbers == 6)[-3:]
+    assert all(f"C{k}" in line for k in carbons)
+
+    # Nothing was decided by default.
+    for mirror in (True, False):
+        caplog.clear()
+        PeriodicBuilder().build(hcb, bbs, mirror=mirror)
+        assert "stereocenter" not in caplog.text
+
+
+def test_a_block_with_both_hands_excludes_nothing(caplog):
+    """Its mirror image is the block itself."""
+    caplog.set_level("INFO", logger="pormake")
+    atoms = load("Zn2-bdc2").atoms.copy()
+    tetrahedron = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+    # Bond lengths of 1.09, 1.36, 1.77 and 1.94 angstrom.
+    arms = tetrahedron * np.array([[0.63], [0.79], [1.02], [1.12]])
+    guest = ase.Atoms("CHFClBr", [[0, 0, 0], *arms])
+    guest.translate(atoms.cell.sum(axis=0) / 2 + [0, 0, 3])
+    atoms += guest
+    guest.positions[:, 2] *= -1
+    atoms += guest
+
+    sheet = PeriodicBlock.from_atoms("both hands", atoms)
+    assert len(sheet.stereocenters) == 2
+    build(stack(), sheet, load("dabco"))
+    assert "stereocenter" not in caplog.text
+
+
 def test_mirrored_rods_are_reported(hcb, caplog):
     """The rod of MOF-74 is a helix, and the crystal contains both hands."""
     bbs = blocks(hcb, load("Zn-MOF-74"), load("dobdc-ring"))

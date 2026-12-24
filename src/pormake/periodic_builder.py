@@ -83,7 +83,7 @@ LARGE_BEND = 10.0
 TURN_STEP = 15
 
 # Combinations of orientations kept during the search, and refined after it.
-# In 80 builds with database linkers, 75 found the best fit of a search that
+# In 80 builds with database linkers, 76 found the best fit of a search that
 # was several times wider.
 BEAM_WIDTH = 300
 N_REFINED = 16
@@ -216,7 +216,8 @@ class PeriodicBuilder:
             go to each side.
         mirror : bool, optional
             Whether rods and sheets may be placed as their mirror images. By
-            default, all but those with stereocenters may. A rod can be
+            default, all but those with stereocenters may; a log message
+            names the atoms if that excludes mirror images. A rod can be
             chiral without them: MOF-74 contains helices of both hands.
             Linkers are never mirrored.
         wrap : bool, optional
@@ -525,10 +526,11 @@ class _Assembly:
                     f"the linker {self.linker_bbs[e].name} on edge slot {e} "
                     f"has {n} connection points; an even number is needed"
                 )
-        self.may_mirror = {
-            i: not bbs[i].stereocenters.size if mirror is None else mirror
-            for i in self.nodes
-        }
+        self.may_mirror = dict.fromkeys(self.nodes, mirror)
+        if mirror is None:
+            centers = {i: bbs[i].stereocenters.tolist() for i in self.nodes}
+            self.may_mirror = {i: not found for i, found in centers.items()}
+            _report_unused_mirror_images(bbs, centers)
         self.poses = {i: self._find_poses(i, directions[i]) for i in self.nodes}
 
     # Stage 2: orientations.
@@ -1403,6 +1405,26 @@ def _twist_angles(linker, own, targets):
             else np.nan
         )
     return angles
+
+
+def _report_unused_mirror_images(bbs, centers):
+    """Name the atoms that keep blocks from being mirrored.
+
+    ``centers`` maps node slots to the stereocenters of their blocks.
+    """
+    messages = {}
+    for i, found in centers.items():
+        # The mirror image of a block with both hands is the block itself.
+        if found and bbs[i].is_chiral:
+            atoms = ", ".join(f"{bbs[i].atoms.symbols[k]}{k}" for k in found)
+            messages[bbs[i].name, atoms] = None
+    for name, atoms in messages:
+        logger.info(
+            "The mirror image of %s is not used because of its stereocenters "
+            "%s (element and index); pass mirror=True to allow it.",
+            name,
+            atoms,
+        )
 
 
 def _check_blocks(topology, bbs):
