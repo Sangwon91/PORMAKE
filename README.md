@@ -132,7 +132,18 @@ pormake build tbo -n 0=N10 -n 1=N409 -o HKUST-1.cif
 pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 -o MOF-5.cif
 ```
 
-`pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. The page runs on your own computer and works without internet for the nets that come with the package.
+If neighboring blocks may arrange better in a larger cell, the command says so and names the `--supercell` to try. This is an estimate, so compare both structures.
+
+[Rods and sheets](#11-rods-and-sheets) work in the same way. For layers such as `hcb`, `pormake topology` lists the rods that fit, and for the net `stack` the sheets:
+
+```bash
+pormake build hcb -n 0=Zn-MOF-74 -e 0-0=dobdc-ring -o MOF-74.cif
+pormake build stack -n 0=Zn2-bdc2 -e 0-0=dabco -o pillared.cif
+```
+
+They often fit together in several ways. The command writes the best one and tells how many it found; `--arrangement 2` writes the second one, and `--mirror forbid` keeps every rod as it is instead of using mirror images.
+
+`pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. You can add your own building blocks, rods and sheets as `.xyz` files. If rods or sheets fit together in several ways, the page lists all that were found, and you can look at each and download it. The page runs on your own computer and works without internet for the nets that come with the package.
 
 ```bash
 pormake web
@@ -865,7 +876,7 @@ print(MOF74.info["mirrored"])
 (1,)
 ```
 
-All rods in a structure are parallel, and rods cannot be mixed with ordinary nodes. The [example script](./example/script/6_make_rod_and_sheet_MOFs.py) shows more: longer linkers, several arrangements of the same blocks, and how to cut your own rod from a crystal structure.
+All rods in a structure are parallel, and rods cannot be mixed with ordinary nodes. The [example script](./example/script/6_make_rod_and_sheet_MOFs.py) shows more: longer linkers, several arrangements of the same blocks, and how to cut your own rod from a crystal structure. The [command line and the web page](#command-line-and-web-page) build with rods and sheets, too.
 
 ### 12. Partial charges and MOF decomposer
 
