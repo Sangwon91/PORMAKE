@@ -68,10 +68,11 @@ HINGE_WEIGHT = BEND_WEIGHT / 12
 # contact, so that the list stays valid for a few steps.
 SKIN = 0.8
 
-# Bounds of the search for a minimum: steps, attempts to shorten a step, and
-# the longest step of a block (angstrom or radians).
+# Bounds of the search for a minimum: steps, attempts to shorten a step,
+# enough to get from the least damping to the most, and the longest step of a
+# block (angstrom or radians).
 MAX_STEPS = 60
-MAX_ATTEMPTS = 12
+MAX_ATTEMPTS = 20
 MAX_MOVE = 0.6
 
 # The search ends when a step lowers the strain by less than this fraction.

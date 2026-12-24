@@ -145,6 +145,15 @@ def test_relaxing_never_adds_strain():
     assert strains == sorted(strains, reverse=True)
 
 
+def test_relaxing_ends_where_no_step_helps():
+    """Steps that went well for long are too long for where atoms touch."""
+    model = model_of(("fee", "N572", "E203"))
+    model.min_volume = abs(np.linalg.det(model.placed.cell))
+    relaxed, strain = model.relax(model.placed, steps=500)
+    _, again = model.relax(relaxed, steps=500)
+    assert again == pytest.approx(strain, rel=1e-6)
+
+
 def test_motions_restrict_the_relaxation():
     """Here only the volume of the cell may change."""
     model = model_of(MOF5)
