@@ -5,6 +5,8 @@ from ase.geometry import cell_to_cellpar
 from settling_tools import bonds_and_angles, build, joined_blocks
 
 import pormake
+from pormake import settling
+from pormake.fits import good_fits
 from pormake.joint_symmetry import Symmetry
 from pormake.rigid_blocks import RigidBlocks
 from pormake.settling import SAME_STRAIN, settle
@@ -55,7 +57,9 @@ class TestResult:
             assert strain_per_joint(*arrangement) == pytest.approx(
                 strain / len(joints), abs=1e-6
             )
-        assert settled.strain < settled.strain_before
+        assert settled.strain**0.5 < (
+            settled.strain_before**0.5 + (SAME_STRAIN * len(joints)) ** 0.5
+        )
 
     def test_no_small_motion_lowers_the_strain(self, structure, settled):
         """Neither do motions that break the symmetry."""
@@ -170,15 +174,180 @@ def test_good_joints_are_left_alone(case):
     assert settled.strain == settled.strain_before
 
 
-def test_hkust1_becomes_cubic():
+def wheel_fits(topology, block):
+    """Return the fits of the paddle wheel on each of its slots."""
+    points = block.local_structure().positions
+    return {
+        int(i): good_fits(topology.local_structure(i).positions, points, 0.0)
+        for i in topology.node_indices
+        if topology.node_types[i] == 1
+    }
+
+
+def turned_wheels(chosen):
+    """Build HKUST-1 with a given fit for every paddle wheel.
+
+    The four connection points of the wheel are no exact square. How the
+    wheels are turned therefore decides how the draft is strained.
+    """
+    database = pormake.Database()
+    net, (linker, wheel) = HKUST1
+    topology, wheel = database.get_topo(net), database.get_bb(wheel)
+    permutations = {
+        slot: chosen(topology.local_structure(slot).positions, fits)
+        for slot, fits in wheel_fits(topology, wheel).items()
+    }
+    return pormake.Builder().build_by_type(
+        topology,
+        {0: database.get_bb(linker), 1: wheel},
+        permutations=permutations,
+        settle=False,
+    )
+
+
+def at_random(seed):
+    random = np.random.default_rng(seed)
+    return lambda target, fits: random.choice(fits).permutation
+
+
+def aligned(direction):
+    """Lay the long diagonals of all wheels as near as possible to a line."""
+
+    def choose(target, fits):
+        def alignment(fit):
+            points = np.empty((4, 3))
+            points[fit.permutation] = target
+            long, short = points[0] - points[1], points[2] - points[3]
+            sides = np.abs([long @ direction, short @ direction])
+            return round(float(sides[0] - sides[1]), 6)
+
+        return max(fits, key=alignment).permutation
+
+    return choose
+
+
+def disturbed(size, degrees):
+    """Return the draft of the builder with shifted and turned blocks."""
+    blocks, joints, cell = joined_blocks(build(*HKUST1))
+    model = RigidBlocks(blocks, joints, cell)
+    random = np.random.default_rng(5)
+    step = np.zeros(model.n_motions)
+    shifts, turns = np.split(step[:-6], 2)
+    shifts[:] = random.normal(scale=size, size=len(shifts))
+    turns[:] = random.normal(scale=np.radians(degrees), size=len(turns))
+    return model.placed_blocks(model.moved(model.placed, step)), joints, cell
+
+
+def fully_relaxed():
+    """Return the lopsided cell that suits the irregular wheels best."""
+    blocks, joints, cell = joined_blocks(build(*HKUST1))
+    model = RigidBlocks(blocks, joints, cell)
+    relaxed, _ = model.relax(model.placed)
+    return model.placed_blocks(relaxed), joints, relaxed.cell
+
+
+DRAFTS = {
+    "as built": lambda: joined_blocks(build(*HKUST1)),
+    "first fits": lambda: joined_blocks(
+        turned_wheels(lambda _, fits: fits[0].permutation)
+    ),
+    "wheels at random": lambda: joined_blocks(turned_wheels(at_random(1))),
+    "wheels at random, too": lambda: joined_blocks(turned_wheels(at_random(2))),
+    # These cells give way to the irregular wheels as much as possible.
+    "wheels in line with 011": lambda: joined_blocks(
+        turned_wheels(aligned([0, 1, 1]))
+    ),
+    "wheels in line with 123": lambda: joined_blocks(
+        turned_wheels(aligned([1, 2, 3]))
+    ),
+    "disturbed by 0.001": lambda: disturbed(1e-3, 0.06),
+    "disturbed by 5 degrees": lambda: disturbed(0.1, 5.0),
+    "fully relaxed": fully_relaxed,
+}
+
+
+@pytest.mark.parametrize("draft", DRAFTS.values(), ids=DRAFTS)
+def test_hkust1_becomes_cubic(draft):
     """The paddle wheel was cut from a crystal and is not quite square."""
-    settled = settle(*joined_blocks(build(*HKUST1)))
+    settled = settle(*draft())
     a, b, c, *angles = cell_parameters(settled)
     assert settled.space_group == "Fm-3m"
     assert (b, c) == pytest.approx((a, a), abs=1e-6)
     assert angles == pytest.approx([90.0] * 3, abs=1e-6)
     # Chui et al., Science 1999, 283, 1148.
     assert a == pytest.approx(26.343, rel=5e-3)
+
+
+def test_a_symmetric_cell_costs_less_than_the_shapes_are_known():
+    """The strain may rise by a gap of 0.01 A or a bend of 1.5 degrees."""
+    settled = settle(*(structure := fully_relaxed()))
+    before, after = (
+        (strain / len(structure[1])) ** 0.5
+        for strain in (settled.strain_before, settled.strain)
+    )
+    assert before < after < before + SAME_STRAIN**0.5
+
+
+def test_very_irregular_blocks_get_the_cell_they_need():
+    """A symmetric cell must not cost more than it is worth."""
+    blocks, joints, cell = joined_blocks(build(*HKUST1))
+    for block in blocks:
+        if block.n_connection_points == 4:
+            # Lengthen one diagonal of the paddle wheel at the expense of the
+            # other.
+            points = block.connection_point_indices
+            attached = block.attached_atoms
+            for k, change in enumerate((0.15, 0.15, -0.15, -0.15)):
+                arm = block.connection_points[k] - block.centroid
+                shift = change * arm / np.linalg.norm(arm)
+                block.atoms.positions[[points[k], attached[k]]] += shift
+    settled = settle(blocks, joints, cell)
+    assert settled.changed
+    assert settled.space_group != "Fm-3m"
+    assert settled.strain < settled.strain_before
+
+
+def test_settling_twice_changes_nothing():
+    structure = joined_blocks(build(*HKUST1))
+    first = settle(*structure)
+    again = settle(first.blocks, structure[1], first.cell)
+    assert not again.changed
+    assert again.blocks is first.blocks
+
+
+class TestOverlap:
+    @pytest.mark.parametrize(
+        "case",
+        [
+            ("sod", "N_tetrahedral_Zn", "E_imidazolate"),
+            ("stu", ("N610", "N409")),
+            ("fni", "N383", "E1"),
+        ],
+        ids=lambda case: case[0],
+    )
+    def test_atoms_end_clear_of_each_other(self, case):
+        """The balance of forces alone would leave them a little too close."""
+        blocks, joints, cell = joined_blocks(build(*case))
+        settled = settle(blocks, joints, cell)
+        assert settled.changed
+        model = RigidBlocks(settled.blocks, joints, settled.cell)
+        assert model.closest(model.placed) >= 1.0
+
+    def test_clearing_costs_no_noticeable_strain(self, monkeypatch):
+        case = ("stu", ("N610", "N409"))
+        structure = joined_blocks(build(*case))
+        cleared = settle(*structure)
+        monkeypatch.setattr(settling, "CLEARANCES", ())
+        monkeypatch.setattr(settling, "_is_worse", lambda *_: False)
+        touching = settle(*structure)
+        same = SAME_STRAIN * len(structure[1])
+        assert touching.strain < cleared.strain < touching.strain + same
+
+    def test_new_overlap_is_refused(self, monkeypatch):
+        """Without a way to clear it, the blocks stay where they are."""
+        structure = joined_blocks(build("stu", ("N610", "N409")))
+        monkeypatch.setattr(settling, "CLEARANCES", ())
+        assert not settle(*structure).changed
 
 
 class TestSymmetry:

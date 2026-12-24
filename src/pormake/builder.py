@@ -19,14 +19,16 @@ The build proceeds in stages:
    (:mod:`~pormake.layers`), drop the "X" connection points and fuse the bonds
    they stood for;
 4. pick the orientations again now that the shape of the net is known, and
-   keep the best structure.
+   keep the best structure;
+5. let all blocks settle together with the cell (:mod:`~pormake.settling`).
 
 Without optimization, or with a custom locator, the
-:class:`~pormake.locator.Locator` alone decides how the nodes are placed.
+:class:`~pormake.locator.Locator` alone decides how the nodes are placed, and
+nothing settles.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from itertools import compress
 from numbers import Integral
@@ -34,6 +36,7 @@ from numbers import Integral
 import ase
 import numpy as np
 
+from . import settling
 from .chirality import find_stereocenters
 from .contacts import (
     CLASH_FRACTION,
@@ -49,7 +52,7 @@ from .local_structure import LocalStructure
 from .locator import Locator
 from .log import logger
 from .orientation import NodeOrientations
-from .scaler import Scaler
+from .scaler import Scaler, _resize
 from .topology import Topology
 from .twist import (
     CLASH_WEIGHT,
@@ -116,6 +119,8 @@ class _Draft:
         Lengths of the bonds between blocks.
     joints : JointReport
         How well the blocks meet.
+    settled : Settled or None
+        What moved the blocks and the cell afterwards, if anything did.
     """
 
     blocks: list
@@ -133,6 +138,7 @@ class _Draft:
     owners: np.ndarray
     joint_lengths: np.ndarray
     joints: JointReport
+    settled: settling.Settled | None = None
 
     @property
     def has_room(self):
@@ -147,6 +153,13 @@ class _Draft:
         atoms. It is infinite if the cell has collapsed.
         """
         return self.joints.strain + CLASH_WEIGHT * total_overlap(
+            self.atoms, self.bonds, self.bond_images, self.owners
+        )
+
+    @cached_property
+    def contact(self):
+        """The closest contact, see :func:`~pormake.contacts.closest_contact`."""
+        return closest_contact(
             self.atoms, self.bonds, self.bond_images, self.owners
         )
 
@@ -165,7 +178,9 @@ class Builder:
 
     A locator of any class but :class:`~pormake.locator.Locator` itself has
     the last word on every orientation, as if :meth:`build` were called with
-    ``optimize_orientation=False``.
+    ``optimize_orientation=False``. In the same way a scaler of any class but
+    :class:`~pormake.scaler.Scaler` has the last word on the cell, as if
+    ``settle`` were ``False``.
 
     Parameters
     ----------
@@ -303,7 +318,8 @@ class Builder:
             :meth:`make_bbs_by_type`. Defaults to no edge blocks.
         **kwargs
             Forwarded to :meth:`build` (``permutations``, ``accuracy``,
-            ``wrap``, ``optimize_orientation``, ``gap``).
+            ``wrap``, ``optimize_orientation``, ``gap``, ``mirror``,
+            ``settle``).
 
         Returns
         -------
@@ -324,6 +340,7 @@ class Builder:
         optimize_orientation=True,
         gap=3.4,
         mirror=None,
+        settle=True,
     ):
         """Assemble a framework from a per-slot list of building blocks.
 
@@ -384,6 +401,15 @@ class Builder:
             tell about both. ``True`` allows the mirror image wherever it
             fits equally well, ``False`` forbids it. Linkers are never
             mirrored.
+        settle : bool, optional
+            Whether to move and turn all blocks in the end, and to strain the
+            cell with them, until the bonds between blocks are as good as
+            they can be. Bent linkers need this: before it, every linker lies
+            on the straight line between its nodes. Blocks keep their shape
+            and their bonds. A structure that cannot be improved stays as it
+            is. ``False`` leaves the blocks where the scaled net has them, as
+            do ``optimize_orientation=False``, a custom locator and a custom
+            scaler.
 
         Returns
         -------
@@ -392,14 +418,15 @@ class Builder:
             and build metadata in ``info``:
 
             ``topology``
-                The scaled net.
+                The scaled net. Its nodes are at the centers of their blocks
+                and its edges are straight.
             ``located_bbs``, ``permutations``
                 Placed building block and connection-point permutation of
                 every slot, ``None`` for empty edges.
             ``mirrored``
                 The node slots with the mirror image of a chiral block.
             ``relax_obj``
-                Remaining misfit of the scaled net.
+                Remaining misfit of the scaled net, before anything settled.
             ``loose_cell``
                 What the building blocks do not determine of the cell. It is
                 ``"volume"`` for a net that can fold up freely, ``"shape"``
@@ -408,6 +435,21 @@ class Builder:
                 regular net, real materials may differ and change it easily.
             ``max_rmsd``, ``mean_rmsd``
                 Deviation of the node connection points from their slots.
+            ``settled``
+                Whether the blocks and the cell were moved in the end.
+            ``strain``, ``strain_before``
+                What is wrong with an average bond between two blocks, in the
+                end and before anything settled. A gap of 0.1 angstrom or a
+                bend of 15 degrees counts 1, and twists and atoms that overlap
+                count as well.
+            ``settled_symmetry``
+                Symbol of the space group that the blocks kept while they
+                settled, or ``None`` if nothing settled. Whether the atoms
+                have this symmetry depends on that of the blocks.
+            ``folded``
+                Whether the net had to be kept from folding up while the
+                blocks settled. Its volume means nothing then, and
+                ``loose_cell`` is ``"volume"``.
             ``max_joint_length``
                 Length in angstrom of the longest bond between two blocks.
                 Blocks that do not suit the net leave gaps, so this is a
@@ -488,6 +530,16 @@ class Builder:
                 own.rmsds.max() < draft.rmsds.max() + MIN_MIRROR_GAIN
             ):
                 draft, supercell = own, own_supercell
+        strain_before = draft.strain
+        if (
+            settle
+            and optimize_orientation
+            and type(self.locator) is Locator
+            and type(self.scaler) is Scaler
+        ):
+            draft = _settle(draft, edges, gap, topology.atoms.cell[:])
+            if draft.strain < MIN_GAIN_OF_SUPERCELL * len(edges):
+                supercell = None
         chiral = tuple(i for i in draft.mirrored if not is_achiral(bbs[i]))
         if chiral:
             logger.info(
@@ -495,20 +547,25 @@ class Builder:
                 "mirror=False to keep all blocks as they are.",
                 " and ".join(sorted({bbs[i].name for i in chiral})),
             )
-        contact = closest_contact(
-            draft.atoms, draft.bonds, draft.bond_images, draft.owners
-        )
         if draft.has_room:
             _warn_long_joints(topology, draft.joint_lengths)
-            if contact < CLASH_FRACTION:
+            if draft.contact < CLASH_FRACTION:
                 logger.warning(
                     "Atoms overlap: the closest are at %.0f%% of their van "
                     "der Waals distance.",
-                    100 * contact,
+                    100 * draft.contact,
                 )
         else:
             self._warn_no_room(topology, draft)
-        if draft.loose_cell == "volume":
+        if draft.settled is not None and draft.settled.folded:
+            logger.warning(
+                "%s folds up with these building blocks, so they do not "
+                "determine its volume. It was held at half the volume that "
+                "their bonds allow at most. Check the structure before you use "
+                "it.",
+                topology.name,
+            )
+        elif draft.loose_cell == "volume":
             logger.warning(
                 "%s can fold up with these building blocks, so they do not "
                 "determine its volume. Of the possible shapes the one closest "
@@ -533,10 +590,15 @@ class Builder:
             "mirrored": chiral,
             "relax_obj": draft.relax_obj,
             "loose_cell": draft.loose_cell,
+            "settled": draft.settled is not None,
+            "strain": draft.strain / len(draft.joint_lengths),
+            "strain_before": strain_before / len(draft.joint_lengths),
+            "settled_symmetry": draft.settled and draft.settled.space_group,
+            "folded": draft.settled is not None and draft.settled.folded,
             "max_rmsd": np.max(draft.rmsds),
             "mean_rmsd": np.mean(draft.rmsds),
             "max_joint_length": np.max(draft.joint_lengths),
-            "min_contact": contact,
+            "min_contact": draft.contact,
             "twist_residuals": residuals,
             "max_twist": np.max(measured) if measured.size else np.nan,
             "mean_twist": np.mean(measured) if measured.size else np.nan,
@@ -705,37 +767,22 @@ class Builder:
             linkers = self._place_linkers(net, edges, located_bbs, permutations)
         for slot, linker in linkers.items():
             located_bbs[slot] = linker
-        pack(net, located_bbs, gap, topology.atoms.cell[:])
-
-        atoms, owners, bonds, bond_types, bond_images, n_joints = _join_blocks(
-            located_bbs, edges, permutations
-        )
-        atoms.set_pbc(True)
-        atoms.set_cell(net.atoms.cell)
-        i, j = bonds[-n_joints:].T
-        joints = (
-            atoms.positions[j]
-            - atoms.positions[i]
-            + bond_images[-n_joints:] @ net.atoms.cell[:]
-        )
-
         return _Draft(
             blocks=blocks,
             permutations=permutations,
             mirrored=mirrored,
-            net=net,
             relax_obj=scaling.fun,
             # Custom scalers need not know about this.
             loose_cell=getattr(scaling, "loose_cell", None),
-            located_bbs=located_bbs,
             rmsds=np.array(rmsds),
-            atoms=atoms,
-            bonds=bonds,
-            bond_types=bond_types,
-            bond_images=bond_images,
-            owners=owners,
-            joint_lengths=np.linalg.norm(joints, axis=1),
-            joints=measure_joints(net, edges, located_bbs, permutations),
+            **_finish(
+                net,
+                edges,
+                located_bbs,
+                permutations,
+                gap,
+                topology.atoms.cell[:],
+            ),
         )
 
     def _arrange_nodes(
@@ -1207,6 +1254,160 @@ def _close_gaps(net, edges, bbs, permutations):
     shifts = np.linalg.solve(matrix, pulls)
     for slot, n in number.items():
         bbs[slot].set_centroid(bbs[slot].centroid + shifts[n])
+
+
+def _finish(net, edges, located_bbs, permutations, gap, regular_cell):
+    """Join placed blocks and measure the result.
+
+    Parameters
+    ----------
+    net : Topology
+        The scaled net. The cell of layers and rods is fitted to their atoms.
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    located_bbs : list of BuildingBlock or None
+        Placed blocks by slot. Those of layers and rods are moved.
+    permutations : list
+        Connection-point permutations by slot.
+    gap : float
+        Distance between layers or rods.
+    regular_cell : numpy.ndarray of shape (3, 3)
+        Cell of the net before scaling.
+
+    Returns
+    -------
+    dict
+        The attributes of :class:`_Draft` that follow from these.
+    """
+    pack(net, located_bbs, gap, regular_cell)
+    atoms, owners, bonds, bond_types, bond_images, n_joints = _join_blocks(
+        located_bbs, edges, permutations
+    )
+    atoms.set_pbc(True)
+    atoms.set_cell(net.atoms.cell)
+    i, j = bonds[-n_joints:].T
+    joints = (
+        atoms.positions[j]
+        - atoms.positions[i]
+        + bond_images[-n_joints:] @ net.atoms.cell[:]
+    )
+    return {
+        "net": net,
+        "located_bbs": located_bbs,
+        "atoms": atoms,
+        "bonds": bonds,
+        "bond_types": bond_types,
+        "bond_images": bond_images,
+        "owners": owners,
+        "joint_lengths": np.linalg.norm(joints, axis=1),
+        "joints": measure_joints(net, edges, located_bbs, permutations),
+    }
+
+
+def _settle(draft, edges, gap, regular_cell):
+    """Let the blocks of a structure settle together with its cell.
+
+    Parameters
+    ----------
+    draft : _Draft
+        The structure.
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    gap : float
+        Distance between layers or rods.
+    regular_cell : numpy.ndarray of shape (3, 3)
+        Cell of the net before scaling.
+
+    Returns
+    -------
+    _Draft
+        The given one if it cannot be improved, or if atoms would overlap
+        more than they did.
+    """
+    slots = [i for i, bb in enumerate(draft.located_bbs) if bb is not None]
+    settled = settling.settle(
+        [draft.located_bbs[slot] for slot in slots],
+        _list_joints(edges, draft.located_bbs, draft.permutations, slots),
+        draft.net.atoms.cell[:],
+    )
+    if not settled.changed:
+        return draft
+
+    located_bbs = list(draft.located_bbs)
+    for slot, bb in zip(slots, settled.blocks, strict=True):
+        located_bbs[slot] = bb
+    centers = draft.net.atoms.positions.copy()
+    nodes = draft.net.node_indices
+    centers[nodes] = [located_bbs[slot].centroid for slot in nodes]
+    net = _resize(
+        draft.net, edges, centers @ np.linalg.inv(settled.cell), settled.cell
+    )
+    result = replace(
+        draft,
+        settled=settled,
+        loose_cell="volume" if settled.folded else draft.loose_cell,
+        rmsds=np.array(
+            [
+                _deviation(net, slot, located_bbs, draft.permutations)
+                for slot in nodes
+            ]
+        ),
+        **_finish(
+            net, edges, located_bbs, draft.permutations, gap, regular_cell
+        ),
+    )
+    if result.contact < min(draft.contact, CLASH_FRACTION):
+        logger.debug(
+            "The blocks of %s do not settle, because atoms would overlap: the "
+            "closest contact would be %.2f instead of %.2f.",
+            net.name,
+            result.contact,
+            draft.contact,
+        )
+        return draft
+    return result
+
+
+def _list_joints(edges, bbs, permutations, slots):
+    """Return the bonds between blocks as :mod:`~pormake.settling` takes them.
+
+    Parameters
+    ----------
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    bbs : list of BuildingBlock or None
+        Placed blocks by slot.
+    permutations : list
+        Connection-point permutations by slot.
+    slots : list of int
+        The slots with a block, in the order in which these are counted.
+    """
+    number = {slot: n for n, slot in enumerate(slots)}
+    joints = []
+    for edge in edges:
+        start, stop = (
+            (number[node], permutations[node][connection])
+            for node, connection in zip(
+                edge.nodes, edge.connections, strict=True
+            )
+        )
+        if bbs[edge.slot] is None:
+            joints.append((*start, *stop, *edge.image))
+            continue
+        # A linker starts at the first node of its edge.
+        first, second = (
+            (number[edge.slot], point) for point in permutations[edge.slot]
+        )
+        joints.append((*first, *start, 0, 0, 0))
+        joints.append((*second, *stop, *edge.image))
+    return np.array(joints, dtype=int)
+
+
+def _deviation(net, slot, bbs, permutations):
+    """Return the RMSD of a placed node block from its slot."""
+    points = bbs[slot].local_structure().positions[permutations[slot]]
+    apart = points - net.local_structure(slot).positions
+    return np.sqrt(np.mean(np.sum(apart**2, axis=1)))
 
 
 def _join_blocks(bbs, edges, permutations):

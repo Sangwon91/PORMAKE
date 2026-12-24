@@ -35,7 +35,7 @@ class KeepsHand(Scaler):
 
 @functools.cache
 def build(net, nodes, linker=None, repeats=None):
-    """Build a framework with the same linker on all edges.
+    """Build a draft with the same linker on all edges, without settling.
 
     Parameters
     ----------
@@ -64,6 +64,7 @@ def build(net, nodes, linker=None, repeats=None):
         topology,
         {i: database.get_bb(nodes[i]) for i in types},
         linker and dict.fromkeys(edges, database.get_bb(linker)),
+        settle=False,
     )
 
 
