@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 import pormake
 from pormake.contacts import total_overlap
@@ -19,6 +20,7 @@ from pormake.twist import (
     lay_linkers,
     measure_joints,
     preferred_twist,
+    stand_up,
 )
 
 
@@ -293,6 +295,29 @@ def test_linkers_turn_the_same_way_whichever_end_is_listed_first(tmp_path):
     ]
     first, second = (rings.angle(linker, 0) for linker in linkers)
     assert first == pytest.approx(second, abs=0.1)
+
+
+@pytest.mark.parametrize("name", ["E1", "E14", "E34", "E185", "E203"])
+def test_linkers_stand_up_the_same_way_however_they_were_drawn(database, name):
+    linker = database.get_bb(name)
+    expected = stand_up(linker)
+    start, stop = expected.connection_points
+    np.testing.assert_allclose((stop - start)[1:], 0, atol=1e-9)
+    np.testing.assert_allclose(
+        expected.atoms.get_all_distances(),
+        linker.atoms.get_all_distances(),
+        atol=1e-9,
+    )
+    for seed in range(4):
+        turned = linker.copy()
+        turned.atoms.positions = Rotation.random(None, seed).apply(
+            linker.atoms.positions
+        )
+        np.testing.assert_allclose(
+            stand_up(turned).atoms.positions,
+            expected.atoms.positions,
+            atol=1e-6,
+        )
 
 
 class TestMeasureJoints:

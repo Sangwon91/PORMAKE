@@ -243,3 +243,131 @@ def test_pcu_built_from_a_one_atom_node_has_three_periodic_bonds(tmp_path):
         tuple(abs(k) for k in image) for *_, image, _ in written_bonds(path)
     }
     assert images == {(1, 0, 0), (0, 1, 0), (0, 0, 1)}
+
+
+# Two atoms that are bonded inside the cell and across its upper face along a.
+TWICE_BONDED = {
+    "fractional": [[0.1, 0.5, 0.5], [0.5, 0.5, 0.5]],
+    "cell": [4.0, 10.0, 10.0],
+    "bonds": [(0, 1), (0, 1)],
+    "images": [(0, 0, 0), (-1, 0, 0)],
+}
+
+
+def bond_lengths(built):
+    """Return the length of every bond through the image that it names."""
+    i, j = built.bonds.T
+    vectors = built.atoms.positions[j] - built.atoms.positions[i]
+    vectors = vectors + built.bond_images @ built.atoms.cell.array
+    return np.linalg.norm(vectors, axis=1)
+
+
+def test_bonds_stay_the_same_when_the_atoms_are_folded_with_ase(tmp_path):
+    """Relaxation programs return atoms that are moved, shifted and folded."""
+    path = tmp_path / "relaxed.cif"
+    built = framework(**TWICE_BONDED)
+    built.atoms.positions += [2.9, 7.0, -3.0]
+    built.atoms.positions[1] += [0.1, 0.0, 0.0]
+    built.atoms.wrap()
+
+    np.testing.assert_allclose(bond_lengths(built), [1.7, 2.3])
+    built.write_cif(path)
+    lengths = [bond[2] for bond in written_bonds(path)]
+    assert lengths == pytest.approx([1.7, 2.3])
+
+
+def test_images_follow_a_cell_that_grows():
+    built = framework(**TWICE_BONDED)
+    built.atoms.set_cell(1.5 * built.atoms.cell.array, scale_atoms=True)
+    built.atoms.positions += [4.0, 0.0, 0.0]
+    built.atoms.wrap()
+    np.testing.assert_allclose(bond_lengths(built), [2.4, 3.6])
+
+
+@pytest.mark.parametrize("wrap", [True, False])
+def test_a_bond_can_be_added(tmp_path, wrap):
+    """A new bond reaches the nearest copy, and the others stay."""
+    path = tmp_path / "added.cif"
+    built = framework(
+        [[0.1, 0.5, 0.5], [0.4, 0.5, 0.5], [0.95, 0.5, 0.5]],
+        [10.0] * 3,
+        [(0, 1), (1, 2)],
+        images=[(1, 0, 0), (0, 0, 0)],
+        wrap=wrap,
+    )
+    built.bonds = np.vstack([[2, 0], built.bonds])
+    built.bond_types.append("S")
+
+    built.wrap()
+    np.testing.assert_allclose(bond_lengths(built), [1.5, 13.0, 5.5])
+    built.write_cif(path)
+    lengths = [bond[2] for bond in written_bonds(path)]
+    assert lengths == pytest.approx([1.5, 13.0, 5.5])
+
+
+def test_a_bond_can_be_removed_or_turned_round():
+    built = framework(
+        [[0.1, 0.5, 0.5], [0.4, 0.5, 0.5], [0.95, 0.5, 0.5]],
+        [10.0] * 3,
+        [(0, 1), (1, 2), (2, 0)],
+        images=[(1, 0, 0), (0, 0, 0), (1, 0, 0)],
+    )
+    built.bonds = np.array([[0, 2], [0, 1]])
+    built.bond_types = ["S", "S"]
+    np.testing.assert_array_equal(built.bond_images, [[-1, 0, 0], [1, 0, 0]])
+
+
+def test_removed_atoms_leave_bonds_between_nearest_copies(tmp_path):
+    """The numbers of the atoms change, so the old images mean nothing."""
+    path = tmp_path / "removed.cif"
+    built = framework(
+        [[0.5, 0.5, 0.5], [0.95, 0.5, 0.5], [0.1, 0.5, 0.5]],
+        [10.0] * 3,
+        [(0, 1), (1, 2)],
+        images=[(0, 0, 0), (1, 0, 0)],
+    )
+    del built.atoms[0]
+    built.bonds = np.array([[0, 1]])
+    built.bond_types = ["S"]
+    built.write_cif(path)
+    assert written_bonds(path) == [(0, 1, 1.5, (1, 0, 0), "S")]
+
+
+def test_bond_images_can_be_set():
+    built = framework(**TWICE_BONDED)
+    built.bonds = built.bonds[1:]
+    built.bond_types = ["S"]
+    built.bond_images = [(-1, 0, 0)]
+    np.testing.assert_allclose(bond_lengths(built), [2.4])
+    with pytest.raises(ValueError, match=r"2 bond images .* 1 bond"):
+        built.bond_images = [(0, 0, 0), (0, 0, 0)]
+
+
+def test_too_few_bond_types_are_refused(tmp_path):
+    path = tmp_path / "types.cif"
+    built = framework(**TWICE_BONDED)
+    built.bond_types = ["S"]
+    with pytest.raises(ValueError, match=r"1 bond type.* 2 bonds"):
+        built.write_cif(path)
+    assert not path.exists()
+
+
+def test_a_framework_pickled_by_an_older_version_can_be_written(tmp_path):
+    """Version 0.2 knew nothing about images."""
+    path = tmp_path / "old.cif"
+    old = Framework.__new__(Framework)
+    old.__dict__.update(
+        atoms=ase.Atoms(
+            "C2",
+            scaled_positions=[[0.95, 0.5, 0.5], [0.1, 0.5, 0.5]],
+            cell=[10.0] * 3,
+            pbc=True,
+        ),
+        bonds=np.array([[0, 1]]),
+        bond_types=["S"],
+        info=NO_PROVENANCE,
+    )
+    assert old.bond_images is None
+    old.wrap()
+    old.write_cif(path)
+    assert written_bonds(path) == [(0, 1, 1.5, (1, 0, 0), "S")]

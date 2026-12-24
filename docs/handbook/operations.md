@@ -8,7 +8,7 @@
 
 ## Set up
 
-PORMAKE needs Python 3.11.5 or newer. The project is managed with
+PORMAKE needs Python 3.12 or newer. The project is managed with
 [uv](https://docs.astral.sh/uv/):
 
 ```bash
@@ -77,7 +77,7 @@ and `dev`:
 | --- | --- |
 | `lint` | `ruff check` and `ruff format --check` pass |
 | `build` | The wheel works in a clean environment, away from the sources |
-| `test` | The tests pass on Python 3.11, 3.12 and 3.13, on Ubuntu and macOS |
+| `test` | The tests pass on Python 3.12, 3.13 and 3.14, on Ubuntu and macOS |
 | `lowest-dependencies` | The tests pass with the oldest allowed versions |
 | `all-checks` | All jobs above succeeded. Require this one in the branch rules, so that the list there never has to change |
 
