@@ -5,6 +5,8 @@ import logging
 
 import numpy as np
 import pytest
+from packing_checks import layer_net
+from settling_tools import joined_blocks
 
 import pormake
 from pormake import settling
@@ -259,6 +261,20 @@ class TestChoices:
         heights = framework.atoms.positions @ normal
         assert abs(c @ normal) - np.ptp(heights) == pytest.approx(4.0)
         assert heights.min() == pytest.approx(2.0)
+
+    @pytest.mark.parametrize("gap", [1.0, 3.35])
+    @pytest.mark.parametrize("repeats", [(1, 1, 1), (1, 1, 2)])
+    def test_strain_is_that_of_the_layers_as_they_are_stacked(
+        self, build, gap, repeats
+    ):
+        """Atoms of neighboring layers overlap if the gap is small."""
+        square = (90.0, "P4/mmm")
+        net = layer_net("sql", square, 1.0, 4, (0.0, 0.0, 0.0)) * repeats
+        framework = build(net, "N409", "E_imidazolate", gap=gap)
+        assert framework.info["settled"]
+        blocks, joints, cell = joined_blocks(framework)
+        again = settling.unsettled(blocks, joints, cell).strain / len(joints)
+        assert framework.info["strain"] == pytest.approx(again, rel=1e-6)
 
 
 class TestSafety:

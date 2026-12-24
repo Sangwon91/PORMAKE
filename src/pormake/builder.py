@@ -56,7 +56,7 @@ from .fits import (
     superimpose,
 )
 from .framework import MAX_BOND_LENGTH, Framework
-from .layers import gather, pack
+from .layers import finite_axes, gather, pack
 from .local_structure import LocalStructure
 from .locator import Locator
 from .log import logger
@@ -1708,6 +1708,12 @@ def _settle(draft, edges, gap, regular_cell, may_settle):
         draft.net, edges, centers @ np.linalg.inv(settled.cell), settled.cell
     )
     pack(net, located_bbs, gap, regular_cell)
+    accepted = max(settled.strain_before, settled.strain)
+    if finite_axes(net):
+        # Layers and rods may touch now, or may not any more.
+        blocks = [located_bbs[slot] for slot in slots]
+        packed = settling.unsettled(blocks, structure[1], net.atoms.cell[:])
+        settled = replace(settled, strain=packed.strain)
     result = replace(
         draft,
         settled=settled,
@@ -1721,6 +1727,13 @@ def _settle(draft, edges, gap, regular_cell, may_settle):
             net.name,
             result.contact,
             draft.contact,
+        )
+        return replace(draft, settled=settling.unsettled(*structure))
+    if settled.strain > accepted * (1 + SAME_STRAIN):
+        logger.debug(
+            "The blocks of %s do not settle, because neighboring layers or "
+            "rods would be in each other's way.",
+            net.name,
         )
         return replace(draft, settled=settling.unsettled(*structure))
     return result
