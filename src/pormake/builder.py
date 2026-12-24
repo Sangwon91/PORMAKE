@@ -32,6 +32,7 @@ import numpy as np
 from .contacts import has_room, total_overlap
 from .edge_ends import resolve_edge_ends
 from .framework import MAX_BOND_LENGTH, Framework
+from .layers import gather, pack
 from .local_structure import LocalStructure
 from .locator import Locator
 from .log import logger
@@ -281,7 +282,7 @@ class Builder:
             :meth:`make_bbs_by_type`. Defaults to no edge blocks.
         **kwargs
             Forwarded to :meth:`build` (``permutations``, ``accuracy``,
-            ``wrap``, ``optimize_orientation``).
+            ``wrap``, ``optimize_orientation``, ``gap``).
 
         Returns
         -------
@@ -300,6 +301,7 @@ class Builder:
         accuracy=6,
         wrap=True,
         optimize_orientation=True,
+        gap=3.4,
     ):
         """Assemble a framework from a per-slot list of building blocks.
 
@@ -345,6 +347,12 @@ class Builder:
             ``False`` keeps the first fit found for every node and leaves
             the rotation of linkers arbitrary, as before version 0.3. A
             custom locator has the same effect.
+        gap : float, optional
+            Distance in angstrom between the outermost atoms of neighboring
+            layers or rods, measured along the directions in which such a net
+            does not repeat. By default flat layers are stacked like
+            graphite, one right above the other. Nets that repeat in all
+            directions ignore it.
 
         Returns
         -------
@@ -385,14 +393,18 @@ class Builder:
         Raises
         ------
         ValueError
-            If a slot has no suitable building block or permutation.
+            If a slot has no suitable building block or permutation, or if
+            ``gap`` is not positive.
         """
+        if not gap > 0:
+            raise ValueError(f"gap must be positive: {gap}")
         given = {
             int(i): np.array(permutation)
             for i, permutation in (permutations or {}).items()
             if permutation is not None
         }
         _check_input(topology, bbs, given)
+        topology = gather(topology)
         edges = resolve_edge_ends(topology)
         # Reorienting blocks would overrule a locator with ideas of its own.
         optimize_orientation &= type(self.locator) is Locator
@@ -403,11 +415,13 @@ class Builder:
             chosen[edge.slot] = _order_linker(topology, edge, bbs, given)
 
         draft = self._assemble(
-            topology, edges, blocks, chosen, optimize_orientation
+            topology, edges, blocks, chosen, optimize_orientation, gap
         )
         supercell = None
         if optimize_orientation:
-            draft, supercell = self._turn_nodes(topology, edges, draft, given)
+            draft, supercell = self._turn_nodes(
+                topology, edges, draft, given, gap
+            )
         if draft.has_room:
             _warn_long_joints(topology, draft.joint_lengths)
         else:
@@ -566,7 +580,7 @@ class Builder:
                 return mirrored
         return fit
 
-    def _assemble(self, topology, edges, blocks, permutations, align):
+    def _assemble(self, topology, edges, blocks, permutations, align, gap):
         """Put the framework together for given node orientations.
 
         Parameters
@@ -582,6 +596,8 @@ class Builder:
         align : bool
             Whether to shift the blocks and turn the linkers to match their
             neighbors.
+        gap : float
+            Distance between layers or rods.
 
         Returns
         -------
@@ -608,6 +624,7 @@ class Builder:
             linkers = self._place_linkers(net, edges, located_bbs, permutations)
         for slot, linker in linkers.items():
             located_bbs[slot] = linker
+        pack(net, located_bbs, gap)
 
         atoms, bonds, bond_types, bond_images, n_joints = _join_blocks(
             located_bbs, edges, permutations
@@ -638,7 +655,7 @@ class Builder:
             joints=measure_joints(net, edges, located_bbs, permutations),
         )
 
-    def _turn_nodes(self, topology, edges, draft, given):
+    def _turn_nodes(self, topology, edges, draft, given, gap):
         """Return the draft with the best node orientations that were found.
 
         The orientations are chosen with simple models of the net. So the
@@ -670,7 +687,7 @@ class Builder:
                     blocks[i] = blocks[i].make_chiral_building_block()
 
             candidate = self._assemble(
-                topology, edges, blocks, permutations, align=True
+                topology, edges, blocks, permutations, align=True, gap=gap
             )
             accepted = (
                 candidate.fits_like(draft) and candidate.strain < best.strain
