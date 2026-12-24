@@ -180,9 +180,11 @@ halves, single rings, or atoms). So the rule stays with what the bonds tell.
 
 A framework without metal atoms is cut at its branch points. Its pores are rings too, so
 rings are only taken for parts of a molecule up to 20 atoms. Where that joins everything,
-the next smaller limit counts, and a warning says so. A framework that covalent bonds hold
-without its metal atoms is cut in the same way: the zinc atom of a porphyrin layer is an
-atom of the linker.
+the next smaller limit counts, and a warning says so.
+
+A metal atom that holds nothing but a single ligand, such as the iron atom of a porphyrin,
+is an atom of this ligand. So a linker is cut in the same way with and without it, and a
+layer of porphyrins counts as a framework without metal atoms.
 
 Some covalent frameworks are ladders, their units are fused through rings such as dioxin or
 pyrazine. No bond outside of a ring separates them. Then these rings are opened, at the two
