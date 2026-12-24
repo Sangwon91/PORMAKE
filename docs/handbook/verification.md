@@ -106,6 +106,31 @@ For any other pair of blocks, look at `info["max_joint_length"]` first. Bonds be
 blocks are about 1.5 ångström long. Much longer ones mean that the blocks do not suit the
 net, even if `max_rmsd` is small.
 
+## How many crystals come out right
+
+`pormake.decompose` and `verify` were measured once with crystals that nobody had looked at
+during the development: 300 chosen at random from the CoRE MOF 2019 set (without solvent) and
+100 from the CURATED COFs. "Within 0.5 Å" means that no atom but hydrogen is farther from its
+place, which is stricter than a mean value.
+
+| | 300 MOFs | 100 COFs |
+| --- | --- | --- |
+| Taken apart | 258 | 97 |
+| Blocks and net proven right | 257 | 97 |
+| Built on the net of the crystal, within 0.5 Å | 101 | 28 |
+| The same, if linkers may be turned about their axis | 123 | 64 |
+| Built on the ideal net, without settling, within 0.5 Å | 31 | 17 |
+| Built on the ideal net, with settling, within 0.5 Å | 74 | 45 |
+| At least one of these three builds within 0.5 Å | 141 | 50 |
+
+Of the 45 that were refused, 30 are disordered in a way that the file does not resolve, 11 are
+oxides whose metal atoms are joined in all directions without a linker, 3 consist of
+molecules, and 1 has no branch point. In one of the others, bonds are missing or counted
+twice, and `verify` says so. The 400 crystals that were used during the development gave
+nearly the same shares, so the rules are not fitted to them.
+
+Do not use these 400 crystals to improve the rules. A new measurement needs a new sample.
+
 ## Check all nets of RCSR
 
 No test loads all nets of RCSR, because the data is not part of the repository. Do
