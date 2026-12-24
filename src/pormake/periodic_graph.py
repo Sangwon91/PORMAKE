@@ -367,7 +367,7 @@ def short_basis(basis: np.ndarray, cycles: np.ndarray) -> np.ndarray:
         Another basis of the same lattice.
     """
     multiples = reduce_modulo(cycles, basis)[1].astype(object)
-    products = _adjugate(multiples.T @ multiples)
+    products = adjugate(multiples.T @ multiples)
     basis = basis.astype(object)
     pairs = [
         (i, j) for i in range(len(basis)) for j in range(len(basis)) if i != j
@@ -386,16 +386,48 @@ def short_basis(basis: np.ndarray, cycles: np.ndarray) -> np.ndarray:
     return basis.astype(int)
 
 
-def _adjugate(matrix: np.ndarray) -> np.ndarray:
-    """Invert a symmetric integer matrix of up to three rows, times its determinant."""
+def coordinates(vectors: np.ndarray, basis: np.ndarray) -> np.ndarray:
+    """Express lattice vectors in a basis of the lattice.
+
+    Parameters
+    ----------
+    vectors : numpy.ndarray of int, shape (n, d)
+        Vectors of the lattice.
+    basis : numpy.ndarray of int, shape (r, d)
+        Any basis of it.
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (n, r)
+        ``vectors == coordinates @ basis``.
+    """
+    triangular = lattice_basis(basis)
+    change = reduce_modulo(basis, triangular)[1].astype(object)
+    multiples = reduce_modulo(vectors, triangular)[1].astype(object)
+    if not len(basis):
+        return multiples.astype(int)
+    # The determinant is 1 or -1, as both are bases of the same lattice.
+    inverse = adjugate(change) * determinant(change)
+    return (multiples @ inverse).astype(int)
+
+
+def adjugate(matrix: np.ndarray) -> np.ndarray:
+    """Return the inverse of a small integer matrix times its determinant."""
     match len(matrix):
         case 0 | 1:
             return np.ones_like(matrix)
         case 2:
-            (a, b), (_, d) = matrix
-            return np.array([[d, -b], [-b, a]], dtype=object)
+            (a, b), (c, d) = matrix
+            return np.array([[d, -b], [-c, a]], dtype=matrix.dtype)
     x, y, z = matrix
-    return np.array([_cross(y, z), _cross(z, x), _cross(x, y)], dtype=object)
+    return np.array(
+        [_cross(y, z), _cross(z, x), _cross(x, y)], dtype=matrix.dtype
+    ).T
+
+
+def determinant(matrix: np.ndarray) -> int:
+    """Return the determinant of an integer matrix of one to three rows."""
+    return int((matrix[0] * adjugate(matrix)[:, 0]).sum())
 
 
 def _cross(x: np.ndarray, y: np.ndarray) -> list[int]:

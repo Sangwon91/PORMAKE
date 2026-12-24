@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from sympy import Matrix
 
-from pormake.periodic_graph import PeriodicGraph, components
+from pormake.periodic_graph import PeriodicGraph, components, coordinates
 
 AXES = np.eye(3, dtype=int)
 # A change of cell that keeps the lattice and makes it hard to recognize.
@@ -72,8 +72,16 @@ def test_copies_do_not_depend_on_the_cell(vectors, periodicity, copies, change):
 def test_the_lattice_of_a_skewed_cell_gets_a_short_basis():
     (piece,) = components(one_vertex(AXES @ SKEWED))
     # In terms of the edges, no vector of the basis needs more than one step.
-    steps = piece.lattice @ np.rint(np.linalg.inv(SKEWED)).astype(int)
+    steps = coordinates(piece.lattice, SKEWED)
     assert np.abs(steps).sum(axis=1).tolist() == [1, 1, 1]
+
+
+@pytest.mark.parametrize("rank", [1, 2, 3])
+def test_coordinates_are_exact(rank):
+    basis = SKEWED[:rank]
+    given = np.random.default_rng(3).integers(-9, 9, (20, rank))
+    found = coordinates(given @ basis, basis)
+    assert found.tolist() == given.tolist()
 
 
 def test_cells_put_a_copy_together():
