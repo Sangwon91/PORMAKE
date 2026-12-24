@@ -176,3 +176,38 @@ def test_a_branching_atom_takes_its_rings_along(linker):
     assert parts.nodes[0].known_as == "N600"
     assert [unit.known_as for unit in parts.linkers] == [linker] * bool(linker)
     assert parts.net.name == "dia"
+
+
+def test_a_missing_linker_leaves_a_node_with_fewer_connection_points():
+    """UiO-66 without one of its 24 linkers, whose places take hydrogen."""
+    database = pm.Database()
+    whole = pm.Builder().build_by_type(
+        database.get_topo("fcu"),
+        {0: database.get_bb("N419")},
+        {(0, 0): database.get_bb("E14")},
+    )
+    atoms = whole.atoms.copy()
+    n = len(database.get_bb("E14").atoms) - 2
+    ring = range(len(atoms) - n, len(atoms))
+    assert sorted(atoms.numbers[ring]) == [1] * 4 + [6] * 6
+    for i, j in whole.bonds:
+        if (i in ring) != (j in ring):
+            carboxylate, carbon = (j, i) if i in ring else (i, j)
+            way = atoms.get_distance(
+                int(carboxylate), int(carbon), mic=True, vector=True
+            )
+            atoms.append("H")
+            atoms.positions[-1] = atoms.positions[
+                carboxylate
+            ] + 1.09 * way / np.linalg.norm(way)
+    del atoms[list(ring)]
+
+    parts = pm.decompose(atoms)
+
+    counts = {
+        unit.block.n_connection_points: unit.count for unit in parts.nodes
+    }
+    assert counts == {12: 2, 11: 2}
+    assert [unit.count for unit in parts.linkers] == [23]
+    assert not parts.net.names
+    assert parts.verify().worst("own net").max_displacement < 0.1
