@@ -230,7 +230,7 @@ def test_server_answers_while_a_build_runs(address, monkeypatch, tmp_path):
     """A long build does not freeze the page."""
     release = tmp_path / "release"
     monkeypatch.setattr(
-        builds, "build", functools.partial(waiting_build, str(release))
+        builds, "build_or_pack", functools.partial(waiting_build, str(release))
     )
     selection = {"topology": "srs", "nodes": {"0": "N10"}}
     answers = []
@@ -260,7 +260,9 @@ def test_cancelled_builds_do_not_stand_in_the_way(
 ):
     """Whoever cancels a build can start the next one at once."""
     monkeypatch.setattr(
-        builds, "build", functools.partial(waiting_build, str(tmp_path / "no"))
+        builds,
+        "build_or_pack",
+        functools.partial(waiting_build, str(tmp_path / "no")),
     )
     body = json.dumps({"topology": "srs", "nodes": {"0": "N10"}})
     for _ in range(MAX_CONCURRENT_BUILDS * 2):

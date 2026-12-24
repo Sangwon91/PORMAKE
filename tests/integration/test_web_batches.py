@@ -149,8 +149,14 @@ def test_results_can_be_saved_in_any_choice_and_order(client):
             "edges": {"0-0": ["", "phenylene"]},
             "mirror": "forbid",
         },
+        {
+            "topology": "pcu",
+            "nodes": {"0": ["N16"]},
+            "edges": {"0-0": ["", "E14", "E41"]},  # no room without a linker
+            "nets": 2,
+        },
     ],
-    ids=["ordinary blocks and slots", "missing linkers", "rods"],
+    ids=["ordinary blocks and slots", "missing linkers", "rods", "nets"],
 )
 def test_code_builds_the_same_files(
     client, tmp_path, monkeypatch, capsys, order

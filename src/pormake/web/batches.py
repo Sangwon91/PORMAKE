@@ -48,6 +48,7 @@ NUMBERS = [
     "max_gap",
     "max_bend",
     "min_contact",
+    "room",
     "n_arrangements",
     "charge",
 ]
@@ -83,7 +84,9 @@ def build_each(
     for number, selection in jobs:
         try:
             chosen = resolve_blocks(selection, topology, blocks.__getitem__)
-            builds.check_size(topology, chosen, max_atoms)
+            builds.check_size(
+                topology, chosen, max_atoms, selection.packing.most_copies
+            )
             result = builds.build(
                 selection, topology, chosen, max_atoms, max_arrangements=1
             )
@@ -103,6 +106,8 @@ def summarize(result: dict) -> dict:
     # Of rods and sheets, the best way to join them.
     [best] = result.get("arrangements", [result])
     facts = {**result, **best}
+    if packing := facts["packing"]:
+        facts["room"] = packing["room"]
     cell = Cell.fromcellpar(facts["cell"])
     summary = {name: facts[name] for name in NUMBERS if name in facts}
     warnings = dict.fromkeys([*best["warnings"], *result["warnings"]])

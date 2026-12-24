@@ -416,7 +416,7 @@ def test_host_name_is_accepted_when_it_was_asked_for(database):
 def test_requests_of_other_sites_are_refused_everywhere(client, marks):
     """No other site can use the interface through a visitor's browser."""
     routes = [r for r in concrete_paths(client.app) if "/api/" in r[1]]
-    assert len(routes) == 25
+    assert len(routes) == 26
     for method, path in routes:
         answer = client.request(method, path, **marks)
         assert_refused(answer, 403, "other web sites")
@@ -1159,7 +1159,7 @@ def crashing_build(*args):
 
 def test_failed_build_is_reported_in_the_stream(client, monkeypatch):
     """The status is long sent when a build fails, so the body says it."""
-    monkeypatch.setattr(builds, "build", failing_build)
+    monkeypatch.setattr(builds, "build_or_pack", failing_build)
     answer = client.post("/api/builds", HKUST1)
     assert answer.status == 200
     assert answer.lines == [{"error": "The build failed: no such luck"}]
@@ -1181,7 +1181,7 @@ def test_build_that_goes_wrong_is_stopped_and_explained(
     database, monkeypatch, task, limit, expected
 ):
     """A build can take down neither the computer nor the page."""
-    monkeypatch.setattr(builds, "build", task)
+    monkeypatch.setattr(builds, "build_or_pack", task)
     client = Client(Application(database, limits=Limits(**limit)))
     for _ in range(3):  # more often than builds may run at once
         [outcome] = client.post("/api/builds", HKUST1).lines
@@ -1199,7 +1199,7 @@ def test_limits_hold_while_a_library_keeps_the_interpreter(
     database, monkeypatch, task, limit, expected
 ):
     """The build cannot stop itself then, so the page has to."""
-    monkeypatch.setattr(builds, "build", task)
+    monkeypatch.setattr(builds, "build_or_pack", task)
     client = Client(Application(database, limits=Limits(**limit)))
     deadline = time.monotonic() + 12
     with contextlib.closing(client.post("/api/builds", HKUST1).body) as body:
@@ -1227,7 +1227,7 @@ def test_memory_of_another_process_is_known():
 
 def test_running_build_shows_signs_of_life(client, monkeypatch):
     """Browsers give up on a connection that stays silent for minutes."""
-    monkeypatch.setattr(builds, "build", endless_build)
+    monkeypatch.setattr(builds, "build_or_pack", endless_build)
     monkeypatch.setattr(processes, "_HEARTBEAT_SECONDS", 0.02)
     body = client.post("/api/builds", HKUST1).body
     chunks = iter(body)
@@ -1237,7 +1237,7 @@ def test_running_build_shows_signs_of_life(client, monkeypatch):
 
 def test_builds_are_limited_and_can_be_cancelled(client, monkeypatch):
     """Closing the connection ends the build and frees its place at once."""
-    monkeypatch.setattr(builds, "build", endless_build)
+    monkeypatch.setattr(builds, "build_or_pack", endless_build)
     monkeypatch.setattr(client.app._builds, "_patience", 0.01)
     for _ in range(2):
         running = [client.post("/api/builds", HKUST1).body for _ in range(2)]
@@ -1507,7 +1507,7 @@ def test_mirror_images_need_a_builder_that_offers_them(
 ):
     """The choice for ordinary blocks appears as soon as Builder has it."""
     monkeypatch.setattr(selection, "BUILDER_MIRRORS", offered)
-    monkeypatch.setattr(builds, "build", echo_options)
+    monkeypatch.setattr(builds, "build_or_pack", echo_options)
     answer = client.post("/api/builds", HKUST1 | {"mirror": "forbid"})
     if offered:
         assert answer.lines == [{"mirror": False}]
