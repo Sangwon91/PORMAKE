@@ -478,11 +478,13 @@ class Builder:
         # Reorienting blocks would overrule a locator with ideas of its own.
         optimize = optimize_orientation and type(self.locator) is Locator
 
+        built = {}
+
         def find_draft(gains):
-            """Return the best structure, and a larger cell to try."""
+            """Return the best structure and what it was chosen from."""
             if optimize:
                 return self._arrange_nodes(
-                    topology, edges, bbs, permutations, given, gains, gap
+                    topology, edges, bbs, permutations, given, gains, gap, built
                 )
             blocks, orders, mirrored = self._locate_nodes(
                 topology, bbs, permutations, given, gains, accuracy
@@ -491,16 +493,16 @@ class Builder:
                 topology, edges, blocks, orders, mirrored, False, gap
             ), None
 
-        draft, supercell = find_draft(gains)
+        draft, orientations = find_draft(gains)
         if any(gains[id(bbs[i])] > 0 for i in draft.mirrored):
             # The net adapts to its blocks, so what a mirror image gains is
             # only known in the end.
             own = {key: gain and np.inf for key, gain in gains.items()}
-            own, own_supercell = find_draft(own)
+            own, own_orientations = find_draft(own)
             if own.has_room >= draft.has_room and (
                 own.rmsds.max() < draft.rmsds.max() + MIN_MIRROR_GAIN
             ):
-                draft, supercell = own, own_supercell
+                draft, orientations = own, own_orientations
         if optimize and draft.contact < CLASH_FRACTION:
             # Both hands of a block without stereocenter exist, so using them
             # is better than atoms that overlap.
@@ -509,10 +511,11 @@ class Builder:
                 for key, gain in gains.items()
             }
             if free != gains:
-                other, other_supercell = find_draft(free)
+                other, other_orientations = find_draft(free)
                 wanted = min(CLASH_FRACTION, draft.contact + MIN_CONTACT_GAIN)
                 if other.contact >= wanted and other.strain < draft.strain:
-                    draft, supercell = other, other_supercell
+                    draft, orientations = other, other_orientations
+        supercell = _suggest_supercell(draft, orientations)
         chiral = tuple(i for i in draft.mirrored if not is_achiral(bbs[i]))
         if chiral:
             logger.info(
@@ -772,7 +775,7 @@ class Builder:
         )
 
     def _arrange_nodes(
-        self, topology, edges, bbs, permutations, given, gains, gap
+        self, topology, edges, bbs, permutations, given, gains, gap, built
     ):
         """Assemble the framework with the best orientations of its nodes.
 
@@ -780,12 +783,15 @@ class Builder:
         its regular shape and then for the one that the blocks give it. Each
         choice is built and judged by the whole structure.
 
+        Structures that are already in ``built`` are not built again, and new
+        ones are added to it.
+
         Returns
         -------
         draft : _Draft
             The best structure.
-        supercell : tuple of int or None
-            Repeats of the net that promise a better arrangement.
+        orientations : NodeOrientations
+            Those that the nodes could have.
         """
         linkers = {
             id(bbs[edge.slot]): stand_up(bbs[edge.slot])
@@ -802,6 +808,16 @@ class Builder:
 
         def build(choice):
             """Return the structure for a choice of fits."""
+            key = tuple(
+                (fit.mirrored, tuple(fit.permutation))
+                for fit in choice.fits.values()
+            )
+            if key not in built:
+                built[key] = assemble(choice)
+            return built[key]
+
+        def assemble(choice):
+            """Build the structure for a choice of fits."""
             blocks, orders = list(bbs), list(permutations)
             for i, fit in choice.fits.items():
                 orders[i] = fit.permutation
@@ -843,22 +859,17 @@ class Builder:
                     return
                 strains.append(draft.strain)
 
-        states, net = None, topology
+        states, best, net = None, None, topology
         for _ in range(MAX_ROUNDS):
-            n_known = len(drafts)
             for choices in orientations.choices(net, states):
                 try_choices(choices)
                 states = _find_best(drafts)
                 if drafts[states].strain < enough:
                     break
-            best = drafts[states]
-            net = best.net
-            if (
-                len(drafts) == n_known
-                or not best.has_room
-                or best.strain < enough
-            ):
+            last, best = best, drafts[states]
+            if best is last or not best.has_room or best.strain < enough:
                 break
+            net = best.net
 
         if best.has_room and best.strain > best.joints.strain:
             # Closing the gaps may have pushed blocks into each other.
@@ -874,13 +885,7 @@ class Builder:
             )
             if unshifted.strain < best.strain * (1 - SAME_STRAIN):
                 best = unshifted
-
-        # Blocks that do not suit their slots at all need no advice on how to
-        # arrange them, and without strain there is nothing to gain.
-        min_gain = MIN_GAIN_OF_SUPERCELL * max(len(edges), best.strain)
-        if best.rmsds.max() > MAX_RMSD_FOR_ADVICE or best.strain < min_gain:
-            return best, None
-        return best, orientations.find_better_supercell(net, min_gain)
+        return best, orientations
 
     def _warn_no_room(self, topology, draft):
         """Name the node block that made the cell collapse.
@@ -1192,6 +1197,21 @@ def _warn_long_joints(topology, lengths):
             MAX_BOND_LENGTH,
             lengths.max(),
         )
+
+
+def _suggest_supercell(draft, orientations):
+    """Return repeats of the net that promise a better arrangement, or None."""
+    # Blocks that do not suit their slots at all need no advice on how to
+    # arrange them, and without strain there is nothing to gain.
+    n_edges = len(draft.net.edge_indices)
+    min_gain = MIN_GAIN_OF_SUPERCELL * max(n_edges, draft.strain)
+    if (
+        orientations is None
+        or draft.rmsds.max() > MAX_RMSD_FOR_ADVICE
+        or draft.strain < min_gain
+    ):
+        return None
+    return orientations.find_better_supercell(draft.net, min_gain)
 
 
 def _close_gaps(net, edges, bbs, permutations):
