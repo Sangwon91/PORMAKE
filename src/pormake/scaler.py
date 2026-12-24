@@ -141,22 +141,21 @@ class Scaler:
         unit = np.mean(np.abs(targets))
 
         # Folding -1e-17 to 1 would contradict the edge images.
-        start = np.concatenate(
-            [
-                topology.atoms.get_scaled_positions(wrap=False).reshape(-1),
-                topology.atoms.cell[:].reshape(-1),
-            ]
-        )
+        scaled = topology.atoms.get_scaled_positions(wrap=False)
+        cell = topology.atoms.cell[:]
+        cell = cell * _resize_factor(scaled, cell, spokes) / np.sqrt(unit)
+        start = np.concatenate([scaled.reshape(-1), cell.reshape(-1)])
         problem = (spokes, pairs, targets / unit, weights)
-        natural = _natural_volume(start, spokes, np.sqrt(unit))
+        natural = _volume(start)
 
+        # A cell that turned inside out holds the mirror image of the net.
         result = _minimize(_strain, start, problem)
-        folded = _volume(result.x) < MIN_VOLUME_FRACTION * natural
+        folded = _volume(result.x) / natural < MIN_VOLUME_FRACTION
         if folded:
             result = _minimize(
                 _strain_with_room,
                 start,
-                (FOLDING_VOLUME_FRACTION * natural, *problem),
+                (FOLDING_VOLUME_FRACTION * abs(natural), *problem),
             )
             result.fun, _ = _strain(result.x, *problem)
         result.folded = folded
@@ -283,7 +282,7 @@ def _strain(x, spokes, pairs, targets, weights):
 def _strain_with_room(x, min_volume, *problem):
     """Return :func:`_strain` plus a penalty on volumes below a minimum."""
     value, gradient = _strain(x, *problem)
-    shortfall = np.log(_volume(x) / min_volume)
+    shortfall = np.log(abs(_volume(x)) / min_volume)
     if shortfall < 0:
         value += shortfall**2
         inverse = np.linalg.inv(x[-9:].reshape(3, 3))
@@ -304,23 +303,26 @@ def _minimize(function, start, args):
 
 
 def _volume(x):
-    """Return the volume of the cell among the variables of the scaler."""
-    return abs(np.linalg.det(x[-9:].reshape(3, 3)))
+    """Return the volume of the cell, negative if it is left-handed."""
+    return np.linalg.det(x[-9:].reshape(3, 3))
 
 
-def _natural_volume(start, spokes, unit):
-    """Return the volume of the net at its original shape.
+def _resize_factor(scaled_positions, cell, spokes):
+    """Return how much larger the net has to be for its building blocks.
 
-    It is resized as a whole so that the average edge has the length that
-    the building blocks ask for, in multiples of ``unit``.
+    A net resized by this factor has edges as long as the blocks ask for on
+    average, and its original shape.
     """
-    scaled = start[:-9].reshape(-1, 3)
-    fractional = scaled[spokes.stop] - scaled[spokes.start] + spokes.image
-    vectors = fractional @ start[-9:].reshape(3, 3)
-    length, wanted = (
-        np.mean(np.linalg.norm(v, axis=1)) for v in (vectors, spokes.wanted)
+    fractional = (
+        scaled_positions[spokes.stop]
+        - scaled_positions[spokes.start]
+        + spokes.image
     )
-    return _volume(start) * (wanted / unit / length) ** 3
+    length, wanted = (
+        np.mean(np.linalg.norm(vectors, axis=1))
+        for vectors in (fractional @ cell, spokes.wanted)
+    )
+    return wanted / length
 
 
 def _resize(topology, edges, scaled_positions, cell):

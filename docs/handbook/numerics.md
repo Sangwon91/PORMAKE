@@ -52,7 +52,10 @@ more than 1 % worse than the best fit of the same block. `Scaler.scale` stops
 after 1000 iterations of L-BFGS-B.
 
 The scaler minimizes the difference between the wanted and the actual scalar
-products of edge vectors, which contain lengths and angles together. Its gradient
+products of edge vectors, which contain lengths and angles together. It starts from
+the shape of the net in the size that the blocks ask for, whatever the unit of its
+lengths. Far from that size, the optimizer can overshoot into the mirror image, which
+has the same scalar products. Its gradient
 is written out by hand in `src/pormake/scaler.py`. If you change the objective,
 change the gradient too;
 `tests/unit/test_scaler.py::test_gradient_agrees_with_finite_differences` compares
