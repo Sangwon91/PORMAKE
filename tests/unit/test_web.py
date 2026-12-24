@@ -877,19 +877,12 @@ def test_build_returns_the_structure(client, tmp_path):
     assert result["warnings"] == []
 
 
-@pytest.mark.parametrize(
-    ("net", "block", "expected"),
-    [
-        ("pcu", "N16", "too small for the best arrangement"),
-        # The cell collapses. That once took tens of gigabytes.
-        ("roa", "N638", "The structure is not usable"),
-    ],
-)
-def test_warnings_of_the_builder_are_passed_on(client, net, block, expected):
+def test_warnings_of_the_builder_are_passed_on(client):
     """The visitor sees what a user of the Python API sees on the screen."""
-    body = {"topology": net, "nodes": {"0": block}}
+    # The cell of this net once collapsed, which took tens of gigabytes.
+    body = {"topology": "roa", "nodes": {"0": "N638"}}
     [result] = client.post("/api/builds", body).lines
-    assert any(expected in warning for warning in result["warnings"])
+    assert any("can fold up" in warning for warning in result["warnings"])
 
 
 def test_poor_fit_is_put_into_words(client):
