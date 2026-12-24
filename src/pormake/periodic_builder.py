@@ -503,27 +503,37 @@ class _Crystal:
         rare = kinds[np.argmin(counts)]
         anchor = np.argmax(self.numbers == rare)
         images = other.positions[other.numbers == rare]
-        for matrix in _isometries(self.reduced_cell, other.reduced_cell):
-            moved = self.positions @ matrix
-            shifts = images - moved[anchor]
-            # A few atoms rule out nearly all shifts.
-            shifts = shifts[other._holds(self.numbers[:8], moved[:8], shifts)]
-            if other._holds(self.numbers, moved, shifts).any():
-                return True
-        return False
+        matrices = _isometries(self.reduced_cell, other.reduced_cell)
+        shifts = images - (self.positions[anchor] @ matrices)[:, np.newaxis]
+        # A few atoms, taken from all blocks, rule out nearly all movements.
+        few = slice(None, None, len(self.numbers) // 8 + 1)
+        moved = (self.positions[few] @ matrices)[:, np.newaxis]
+        points = moved + shifts[:, :, np.newaxis]
+        return any(
+            other._holds(self.numbers, self.positions @ matrices[k] + shift)
+            for k, found in enumerate(other._holds(self.numbers[few], points))
+            for shift in shifts[k, found]
+        )
 
-    def _holds(self, numbers, positions, shifts):
-        """Return for each shift whether all atoms fall on atoms of theirs."""
-        points = positions + shifts[:, np.newaxis]
+    def _holds(self, numbers, points):
+        """Return whether all points of each group fall on its atoms.
+
+        Parameters
+        ----------
+        numbers : numpy.ndarray of int, shape (n,)
+            Atomic numbers of the points.
+        points : numpy.ndarray of shape (..., n, 3)
+            Any number of groups of points.
+        """
         _, found = self.tree.query(self._wrapped(points))
         offsets = (points - self.positions[found]) @ np.linalg.inv(self.cell)
         offsets = (offsets - np.rint(offsets)) @ self.cell
         close = np.linalg.norm(offsets, axis=-1) < SAME_PLACE
-        return (close & (self.numbers[found] == numbers)).all(axis=1)
+        return (close & (self.numbers[found] == numbers)).all(axis=-1)
 
 
 def _isometries(cell, other):
-    """Yield the rotations and reflections between two reduced lattices."""
+    """Return the rotations and reflections between two reduced lattices."""
     # The reduced vectors of one lattice are short vectors of the other.
     steps = np.array(list(itertools.product((-1, 0, 1), repeat=3))) @ other
     lengths = np.linalg.norm(steps, axis=1)
@@ -531,12 +541,11 @@ def _isometries(cell, other):
         steps[np.abs(lengths - length) < SAME_PLACE]
         for length in np.linalg.norm(cell, axis=1)
     ]
-    inverse = np.linalg.inv(cell)
-    for images in itertools.product(*candidates):
-        matrix = inverse @ np.array(images)
-        u, stretches, vt = np.linalg.svd(matrix)
-        if np.abs(stretches - 1.0).max() < LATTICE_TOLERANCE:
-            yield u @ vt
+    images = np.array(list(itertools.product(*candidates)))
+    matrices = np.linalg.inv(cell) @ images.reshape(-1, 3, 3)
+    u, stretches, vt = np.linalg.svd(matrices)
+    rigid = np.abs(stretches - 1.0).max(axis=1) < LATTICE_TOLERANCE
+    return u[rigid] @ vt[rigid]
 
 
 class _Assembly:
