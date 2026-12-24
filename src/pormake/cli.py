@@ -187,6 +187,15 @@ def _port(text: str) -> int:
     return int(text)
 
 
+def _explain(error: Exception) -> _UsageError:
+    """Turn a problem with the selection into a message for the terminal."""
+    from .web.selection import NetUnavailableError
+
+    if isinstance(error, NetUnavailableError):
+        return _UsageError(f"{error} Reason: {error.__cause__}")
+    return _UsageError(error)
+
+
 def _split_pairs(items: list[str], parse_type: Callable) -> dict:
     """Read ``TYPE=BLOCK`` options into a dictionary."""
     from .web.selection import SelectionError
@@ -240,7 +249,7 @@ def _build(args: argparse.Namespace) -> None:
             selection, topology, lambda name: s.load_block(database, name)
         )
     except s.SelectionError as error:
-        raise _UsageError(error) from error
+        raise _explain(error) from error
 
     if selection.supercell != (1, 1, 1):
         topology = topology * selection.supercell
@@ -279,7 +288,7 @@ def _describe(args: argparse.Namespace) -> None:
     try:
         topology = s.load_topology(database, args.topology)
     except s.SelectionError as error:
-        raise _UsageError(error) from error
+        raise _explain(error) from error
     topology.describe(file=sys.stdout)
     if not args.fits:
         return

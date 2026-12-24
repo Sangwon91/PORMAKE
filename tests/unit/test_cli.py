@@ -1,5 +1,6 @@
 """The command line, run in this process."""
 
+import os
 import shutil
 from pathlib import Path
 
@@ -103,6 +104,13 @@ def test_build_suggests_a_net_with_a_similar_name(tmp_path, capsys):
     message = fail(capsys, "build", "tboo", "-o", str(tmp_path / "x.cif"))
     assert "Did you mean" in message
     assert "tbo" in message.split("Did you mean")[1]
+
+
+def test_missing_rcsr_data_is_explained_with_what_to_do(capsys):
+    """Unlike the page, the command may name the directories of the user."""
+    message = fail(capsys, "topology", "hcb")
+    assert "RCSR" in message
+    assert os.environ["PORMAKE_CACHE_DIR"] in message
 
 
 def test_topology_lists_the_best_fitting_blocks(capsys):

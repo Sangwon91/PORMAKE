@@ -19,6 +19,7 @@ import ase.io
 import pytest
 
 import pormake
+from pormake.log import logger
 from pormake.web import builds, catalog, server
 from pormake.web.app import MAX_BODY_BYTES, STATIC_FILES, Application
 from pormake.web.selection import SelectionError
@@ -90,6 +91,7 @@ class Client:
             "PATH_INFO": urllib.parse.unquote(path, "latin-1"),
             "QUERY_STRING": "",
             "HTTP_HOST": "127.0.0.1:8357",
+            "HTTP_X_PORMAKE": "1",
             **environ,
         }
         if body is not None:
@@ -263,6 +265,22 @@ def test_requests_of_other_sites_are_refused_everywhere(client, marks):
         assert_refused(answer, 403, "other web sites")
 
 
+def test_requests_without_the_mark_of_the_page_are_refused(client):
+    """Over plain HTTP a browser does not say which site a request is from.
+
+    A site cannot add a header of its own without asking this server first,
+    which refuses. The page itself needs none, so that links to it work.
+    """
+    for method, path in concrete_paths(client.app):
+        if "/api/" in path:
+            answer = client.request(method, path, HTTP_X_PORMAKE="")
+            assert_refused(answer, 403, "X-Pormake")
+    asking = client.request("OPTIONS", "/api/topologies")
+    assert asking.status == 405
+    assert not any("Access-Control" in name for name in asking.headers)
+    assert client.get("/", HTTP_X_PORMAKE="").status == 200
+
+
 def test_own_requests_pass_the_check(client):
     """The marks that the page itself sends are fine."""
     answer = client.post(
@@ -323,6 +341,31 @@ def test_malformed_selections_are_refused(client, body):
     assert answer.json["error"]
 
 
+def test_body_that_does_not_arrive_is_no_error_of_ours(client, caplog):
+    """A visitor who loses the connection leaves no traceback."""
+
+    class LostConnection(io.BytesIO):
+        """Input of a client that went silent."""
+
+        def read(self, size=-1):
+            """Give up, as the socket does."""
+            raise TimeoutError("timed out")
+
+    environ = {
+        "REQUEST_METHOD": "POST",
+        "PATH_INFO": "/api/code",
+        "HTTP_HOST": "localhost",
+        "HTTP_X_PORMAKE": "1",
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": "10",
+        "wsgi.input": LostConnection(),
+    }
+    started = []
+    client.app(environ, lambda *args: started.append(args))
+    assert started[0][0].startswith("408")
+    assert caplog.text == ""
+
+
 def test_unknown_addresses_and_methods_are_refused(client):
     """Wrong addresses and wrong methods are told apart."""
     assert_refused(client.get("/nope"), 404)
@@ -359,12 +402,56 @@ def test_rcsr_nets_are_listed_from_the_cache(monkeypatch, tmp_path):
     (tmp_path / "2dall.txt").write_text(HCB)
     monkeypatch.setenv("PORMAKE_CACHE_DIR", str(tmp_path))
     client = Client(Application())
-    assert client.get("/api/rcsr-topologies").json == {"names": ["hcb"]}
+    answer = client.get("/api/rcsr-topologies").json
+    assert answer == {"names": ["hcb"], "warnings": []}
 
 
-def test_missing_rcsr_data_is_explained(client):
-    """Without network the page still works with the bundled nets."""
-    assert_refused(client.get("/api/rcsr-topologies"), 503, "not cached")
+def test_missing_rcsr_data_is_explained(client, caplog):
+    """The visitor learns what matters, the terminal shows the directory."""
+    cache = os.environ["PORMAKE_CACHE_DIR"]
+    for path in ("rcsr-topologies", "topologies/hcb"):
+        caplog.clear()
+        answer = client.get(f"/api/{path}")
+        assert_refused(answer, 503, "RCSR", "terminal")
+        assert cache not in answer.json["error"]
+        assert cache in caplog.text
+
+
+@pytest.mark.parametrize("path", ["rcsr-topologies", "topologies/hcb"])
+def test_warnings_about_the_data_reach_the_page(monkeypatch, database, path):
+    """The visitor should know that a net came over an insecure line."""
+
+    class WarningDatabase(pormake.Database):
+        """Warn as the RCSR client does when it uses the plain mirror."""
+
+        rcsr_topology_list = property(lambda self: self.get_topology("") and [])
+
+        def get_topology(self, name):
+            """Return some net."""
+            logger.warning("3dall.txt came over insecure HTTP.")
+            return database.get_topology("pcu")
+
+    answer = Client(Application(WarningDatabase())).get(f"/api/{path}")
+    assert answer.json["warnings"] == ["3dall.txt came over insecure HTTP."]
+
+
+def test_unknown_net_is_answered_with_names_of_rcsr(monkeypatch, tmp_path):
+    """The suggestions are those of the Python API."""
+    for name in ("3dall.txt", "1dall.txt"):
+        (tmp_path / name).write_text("start\n-1\n")
+    (tmp_path / "2dall.txt").write_text(HCB)
+    monkeypatch.setenv("PORMAKE_CACHE_DIR", str(tmp_path))
+    answer = Client(Application()).get("/api/topologies/hcbb")
+    assert_refused(answer, 404, "'hcbb'", "Did you mean: hcb")
+
+
+def test_damaged_net_is_explained_without_its_directory(tmp_path):
+    """The place of the database is none of the visitor's business."""
+    (tmp_path / "bad.cgd").write_text("CRYSTAL\nEND\n")
+    client = Client(Application(pormake.Database(topo_dir=tmp_path)))
+    answer = client.get("/api/topologies/bad")
+    assert_refused(answer, 400, "bad.cgd:1")
+    assert str(tmp_path) not in answer.json["error"]
 
 
 def test_net_is_described_by_its_types(client):

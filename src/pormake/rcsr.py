@@ -302,13 +302,14 @@ class RcsrClient:
             if self._warned_about_cache:
                 return
             self._warned_about_cache = True
+            # Without the directory: the web page shows warnings to visitors.
             logger.warning(
-                "Cannot write the RCSR cache %s: %s. The data will be "
-                "downloaded again next time. Set PORMAKE_CACHE_DIR to a "
-                "writable directory to avoid that.",
-                self.cache_dir,
-                error,
+                "Cannot write the RCSR cache (%s). The data will be downloaded "
+                "again next time. Set PORMAKE_CACHE_DIR to a writable "
+                "directory to avoid that.",
+                error.strerror,
             )
+            logger.info("The RCSR cache is %s.", self.cache_dir)
 
 
 def did_you_mean(name: str, known: Iterable[str]) -> str:
