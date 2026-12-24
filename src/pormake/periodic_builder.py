@@ -83,7 +83,7 @@ LARGE_BEND = 10.0
 TURN_STEP = 15
 
 # Combinations of orientations kept during the search, and refined after it.
-# In 80 builds with database linkers, 75 found the best fit of a search that
+# In 80 builds with database linkers, 76 found the best fit of a search that
 # was several times wider.
 BEAM_WIDTH = 300
 N_REFINED = 16

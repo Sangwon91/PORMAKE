@@ -133,8 +133,8 @@ predictions, except for the period of the block.
 | Zn-IRMOF-74, two rings | R-3 | 35.965, 6.796 | 36.594, 6.719 (COD 1547804) |
 | Zn2(dobpdc), 2nd arrangement, or `mirror=False` | P3_121 | 21.664, 6.796 | 21.598, 6.907 (COD 1567635) |
 | Zn-IRMOF-74 + `phenylene` | R-3 | 45.779, 6.796 | - |
-| MIL-53(Al) + `E34` | Imma | 6.629, 24.449, 19.326 | - |
-| Zn2(bdc)2 with bipyridine + `E14` | Cmmm | 15.471, 15.471, 18.667 | - |
+| MIL-53(Al) + `E34` | Imma | 6.629, 23.619, 18.679 | - |
+| Zn2(bdc)2 with bipyridine + `E14` | Cmmm | 15.471, 15.471, 18.385 | - |
 
 Zn2(bdc)2(dabco) is P4/mmm in experiment because of that disorder; so is the
 built one without the CH2 groups. In rows 4 and 5, the rod comes from Zn-MOF-74
@@ -155,8 +155,8 @@ and the experiment is another crystal. The last three have longer linkers.
   substituents, so a protonated phosphinate may need `mirror=True`.
 - Bent linkers often fit in a continuum of ways, of which one is returned, and
   bulky ones overlap at the short period of a rod. Of 55 database linkers (every
-  fourth) in 3 hosts, 107 of 165 builds are free of overlap, 44 overlap and 14 are
-  refused. Of the 151 that are built, 31 have a bend above 10 degrees and 61 have
+  fourth) in 3 hosts, 119 of 165 builds are free of overlap, 30 overlap and 16 are
+  refused. Of the 149 that are built, 29 have a bend above 10 degrees and 65 have
   another arrangement that fits as well.
 
 ## Tried and dropped
@@ -169,7 +169,7 @@ and the experiment is another crystal. The last three have longer linkers.
 - *Refining gaps and bends only, and turning the planes afterwards.* A linker
   whose bonds miss its axis by 3 degrees then fits in a continuum of ways, and the
   one that was found was not the crystal.
-- *Coplanar linkers in every case.* Only 76 of the 165 builds above are free of
+- *Coplanar linkers in every case.* Only 78 of the 165 builds above are free of
   overlap then.
 - *Turning linkers without regard to the direction of their edge.* The frameworks
   lost the threefold axis of the rods.
