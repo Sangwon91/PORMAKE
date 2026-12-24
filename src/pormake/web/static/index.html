@@ -134,6 +134,39 @@
           <p id="cap-message" class="message" role="alert"></p>
         </details>
 
+        <details id="packing" hidden>
+          <summary id="packing-title"></summary>
+          <div id="pack-layers">
+            <div id="stackings" role="radiogroup" aria-label="How the layers lie on each other, seen from the side"></div>
+            <div id="slip-choice">
+              <div class="choice-row">
+                <label for="slip">Slip of a layer (Å)</label>
+                <input id="slip" type="number" min="0" max="100" step="0.1">
+              </div>
+              <div class="choice-row">
+                <label for="direction">Its direction (° from a)</label>
+                <input id="direction" type="number" min="-360" max="360" step="any" placeholder="best">
+              </div>
+            </div>
+            <div class="choice-row">
+              <label for="spacing">Distance between layers (Å)</label>
+              <input id="spacing" type="number" min="0.1" max="1000" step="0.1" placeholder="as built">
+            </div>
+            <p class="hint">For offsets of your own, use pm.stack_layers() in Python.</p>
+          </div>
+          <div id="pack-nets">
+            <p class="hint">Large pores often hold further nets of the same kind.</p>
+            <div class="choice-row">
+              <label for="nets">Number of nets</label>
+              <input id="nets" type="number" min="1" max="20" step="1" value="1">
+            </div>
+            <label class="check"><input id="inverted" type="checkbox"> Every second one inverted</label>
+            <button id="room" type="button">How many have room?</button>
+            <p id="room-answer" class="hint" role="status"></p>
+          </div>
+          <p id="packing-message" class="message" role="alert"></p>
+        </details>
+
         <details id="options">
           <summary>More options</summary>
           <div id="mirror-choice" hidden>
@@ -167,6 +200,7 @@
           <button id="defects-cells" type="button" hidden></button>
           <p id="build-status" role="status"></p>
           <p id="build-message" class="message" role="alert"></p>
+          <button id="fewer-nets" type="button" hidden></button>
         </div>
       </div>
     </section>
@@ -278,6 +312,9 @@
         <button id="block-xyz" type="button">Download .xyz</button>
         <button id="block-cif" type="button">Download CIF</button>
         <label id="mirror-image-choice" class="check"><input id="mirror-image" type="checkbox"> Use the mirror image</label>
+      </div>
+      <div id="structure-actions" class="actions" hidden>
+        <label class="check"><input id="color-copies" type="checkbox" checked> <span id="color-copies-label"></span></label>
       </div>
       <p id="view-message" class="message" role="alert"></p>
 

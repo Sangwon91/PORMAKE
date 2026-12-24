@@ -338,6 +338,28 @@ def _find_dense_lattice(text: str) -> str:
     return ""
 
 
+#: What blocks are for whose names and formulas do not tell. People look for
+#: these words.
+_ZIF = "for ZIFs"
+_ZEOLITE = "for zeolites"
+_SILICA = "for zeolites and silica (SiO2)"
+USES = {
+    "N_tetrahedral_Zn": f"single atom, {_ZIF}",
+    "N_tetrahedral_Co": f"single atom, {_ZIF}",
+    "N_tetrahedral_Cd": f"single atom, {_ZIF}",
+    "N_tetrahedral_Si": f"single atom, {_SILICA}",
+    "N_tetrahedral_Al": f"single atom, {_ZEOLITE}",
+    "N_tetrahedral_P": f"single atom, {_ZEOLITE}",
+    "N_tetrahedral_Ge": f"single atom, {_ZEOLITE}",
+    "N_tetrahedral_B": f"single atom, {_ZEOLITE}",
+    "E_imidazolate": f"from imidazole, {_ZIF}",
+    "E_2-methylimidazolate": f"from 2-methylimidazole, {_ZIF}",
+    "E_2-nitroimidazolate": f"from 2-nitroimidazole, {_ZIF}",
+    "E_benzimidazolate": f"from benzimidazole, {_ZIF}",
+    "E_oxide": f"bridging oxygen, {_SILICA}",
+}
+
+
 def describe_block(block: Block) -> dict:
     """Return the facts that help to choose a block.
 
@@ -351,7 +373,7 @@ def describe_block(block: Block) -> dict:
         "connection_points": block.n_connection_points,
         "formula": real_atoms.get_chemical_formula(),
     }
-    if note := describe_bonding(block):
+    if note := describe_bonding(block) or USES.get(block.name):
         description["note"] = note
     charges = block.atoms.get_initial_charges()
     if charges.any():

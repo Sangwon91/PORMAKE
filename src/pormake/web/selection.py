@@ -43,6 +43,7 @@ from .nets import (
     list_edge_types,
     node_coordination,
 )
+from .packings import Packing
 
 #: Whether rods and sheets may be mirrored, as the builder takes it.
 MIRROR = {"auto": None, "allow": True, "forbid": False}
@@ -95,6 +96,8 @@ class Selection:
         One of :data:`MIRROR`.
     defects : Defects
         What is left out in the end.
+    packing : Packing
+        How the finished structure is packed.
     number : int
         Tells apart selections whose titles would be the same, from 1.
     name : str
@@ -109,6 +112,7 @@ class Selection:
     options: Options = field(default_factory=Options)
     mirror: str = "auto"
     defects: Defects = field(default_factory=Defects)
+    packing: Packing = field(default_factory=Packing)
     number: int = 1
     name: str = ""
 
@@ -142,6 +146,8 @@ class Selection:
             parts.append(f"{self.mirror}-mirror")
         if self.defects:
             parts.append(self.defects.describe())
+        if self.packing:
+            parts.append(self.packing.describe())
         return plain_text("-".join(parts))[:100]
 
     def builder_options(self) -> dict:

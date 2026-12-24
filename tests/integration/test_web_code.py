@@ -186,6 +186,30 @@ SELECTIONS = {
         "cap": "methyl.xyz (mirror image)",
         "uploads": {"methyl.xyz": METHYL},
     },
+    "layers that slip": {
+        "topology": "hcb",
+        "nodes": {"0": "N10"},
+        "edges": {"0-0": "E14"},
+        "supercell": "1x1x2",
+        "stacking": "serrated",
+        "slip": 2.25,
+        "direction": 40.125,
+        "spacing": 4.5,
+    },
+    "staggered layers": {
+        "topology": "hcb",
+        "nodes": {"0": "N10"},
+        "stacking": "staggered",
+    },
+    "nets with missing linkers": PCU
+    | {"supercell": "2", "removed": [1], "drawn": {"0-0": "10%"}, "nets": 2},
+    "inverted nets": PCU | {"nets": 2, "inverted": True},
+    "pillared layers in each other": {
+        "topology": "stack",
+        "nodes": {"0": "Zn2-bdc2"},
+        "edges": {"0-0": "E14"},
+        "nets": 2,
+    },
     "partial charges": PCU
     | {
         "nodes": {"0": "charged.xyz"},

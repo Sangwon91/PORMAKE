@@ -1,7 +1,8 @@
 """The web page as a WSGI application.
 
 The application keeps no state of its users: a request to build carries the
-whole selection, uploaded blocks included.
+whole selection, uploaded blocks included. The last builds stay in memory for a
+while, see :mod:`.kept`, but no answer depends on that.
 
 There is no login, so the application trusts everyone who can reach it with
 its computing time, and with nothing else. What it defends against is another
@@ -54,6 +55,7 @@ from .defects import (
     parse_amount,
 )
 from .identity import describe_identity, known_nets
+from .kept import Kept, key_of
 from .messages import (
     NetUnavailableError,
     SelectionError,
@@ -70,6 +72,7 @@ from .nets import (
     parse_supercell,
     parse_symmetry,
 )
+from .packings import MAX_NETS, SLIP, Packing
 from .processes import BusyError, Failure, Runner
 from .python_code import python_code, python_code_of_all, write_database
 from .selection import (
@@ -103,6 +106,7 @@ STATIC_FILES = {
     "choices.js": "text/javascript; charset=utf-8",
     "work.js": "text/javascript; charset=utf-8",
     "defects.js": "text/javascript; charset=utf-8",
+    "packing.js": "text/javascript; charset=utf-8",
     "common.js": "text/javascript; charset=utf-8",
     "viewer.js": "text/javascript; charset=utf-8",
     "icon.svg": "image/svg+xml",
@@ -233,6 +237,7 @@ class Application:
         self._builds = Runner(
             MAX_CONCURRENT_BUILDS, limits.bytes, limits.seconds
         )
+        self._kept = Kept()
         self._batches = Batches(limits.bytes, limits.seconds, limits.atoms)
         self._comparisons = threading.BoundedSemaphore(
             MAX_CONCURRENT_COMPARISONS
@@ -259,6 +264,7 @@ class Application:
             ("POST", r"/api/crystals/code", self._crystal_code),
             ("POST", r"/api/code", self._code),
             ("POST", r"/api/builds", self._build),
+            ("POST", r"/api/builds/room", self._count_room),
             ("POST", r"/api/batches", self._start_batch),
             ("POST", r"/api/batches/code", self._batch_code),
             ("GET", r"/api/batches/([\w-]+)", self._watch_batch),
@@ -432,6 +438,7 @@ class Application:
         try:
             with collect_warnings() as warnings:
                 names = self._catalog.update()
+            self._kept.clear()
         except RcsrOfflineError:
             raise SelectionError(
                 "PORMAKE was told to stay offline, so it cannot update the "
@@ -646,22 +653,47 @@ class Application:
         Blank lines show that the build is running. The last line is the
         result, or an object with an ``error``.
         """
+        return self._run_build(builds.build_or_pack, body)
+
+    def _count_room(self, body: dict) -> _Response:
+        """Tell how many nets like the chosen structure have room.
+
+        The answer is a stream like that of a build.
+        """
+        arrangement = _integer(body, "arrangement", 1, 1, 1000)
+        only_one = {**body, "nets": 1, "inverted": False}
+        return self._run_build(builds.count_room, only_one, arrangement)
+
+    def _run_build(self, task: Callable, body: dict, *arguments) -> _Response:
+        """Stream what a task finds out about the structure of a request."""
         selection = _read_selection(body)
         load = self._load_block(_uploads(body))
         _, opened, _ = self._open_net(body)
         topology = opened.topology
         blocks = resolve_blocks(selection, topology, load)
-        builds.check_size(topology, blocks, self._limits.atoms)
+        limit = self._limits.atoms
+        builds.check_size(
+            topology, blocks, limit, selection.packing.most_copies
+        )
+        key = key_of(body)
         try:
             events = self._builds.start(
-                builds.build, selection, topology, blocks, self._limits.atoms
+                task,
+                selection,
+                topology,
+                blocks,
+                limit,
+                self._kept.get(key),
+                *arguments,
             )
         except BusyError:
             raise _RequestError(
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 "Other builds are running. Try again when they are done.",
             ) from None
-        return _stream(events, _explain_failure)
+        return _stream(
+            events, _explain_failure, lambda built: self._kept.put(key, built)
+        )
 
     def _start_batch(self, body: dict) -> _Response:
         """Build every combination of some blocks, whoever is looking."""
@@ -802,11 +834,16 @@ def _compare(topology: Topology, block: Block) -> dict[int, float]:
     }
 
 
-def _stream(events: Iterator, explain: Callable[[Failure], dict]) -> _Response:
+def _stream(
+    events: Iterator,
+    explain: Callable[[Failure], dict],
+    keep: Callable[[bytes], None] | None = None,
+) -> _Response:
     """Answer with the events of a task as JSON lines.
 
     Blank lines show that it is running. The task ends when the visitor
-    leaves.
+    leaves. ``keep`` takes the entry ``kept`` of a result, which is not for
+    the visitor.
     """
 
     def lines():
@@ -815,6 +852,8 @@ def _stream(events: Iterator, explain: Callable[[Failure], dict]) -> _Response:
             for event in events:
                 if isinstance(event, Failure):
                     event = explain(event)
+                if keep and event and "kept" in event:
+                    keep(event.pop("kept"))
                 yield b"\n" if event is None else _to_json(event) + b"\n"
         finally:
             events.close()
@@ -905,9 +944,11 @@ def _integer(body: dict, key: str, default, low: int, high: int):
     return value
 
 
-def _number(body: dict, key: str, default: float, low: float, high: float):
+def _number(body: dict, key: str, default, low: float, high: float):
     """Return a number within bounds, or the default without one."""
     value = body.get(key, default)
+    if value is default:
+        return value
     if type(value) not in (int, float) or not low <= value <= high:
         raise _bad_request(f"{key} must be a number from {low} to {high}.")
     return float(value)
@@ -1037,6 +1078,18 @@ def _read_defects(body: dict) -> Defects:
     )
 
 
+def _read_packing(body: dict) -> Packing:
+    """Read how the pieces of a structure are to be packed."""
+    return Packing(
+        stacking=_text(body, "stacking") if "stacking" in body else "",
+        slip=_number(body, "slip", SLIP, 0, 100),
+        direction=_number(body, "direction", None, -360, 360),
+        spacing=_number(body, "spacing", None, 0.1, 1000),
+        nets=_integer(body, "nets", 1, 1, MAX_NETS),
+        inverted=_flag(body, "inverted", False),
+    )
+
+
 def _read_selection(body: dict) -> Selection:
     """Read a selection the way the page writes it."""
 
@@ -1070,5 +1123,6 @@ def _read_selection(body: dict) -> Selection:
         ),
         mirror=parse_mirror(str(body.get("mirror", "auto"))),
         defects=_read_defects(body),
+        packing=_read_packing(body),
     )
     return selection.numbered(set(taken))

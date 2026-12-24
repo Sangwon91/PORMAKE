@@ -22,7 +22,7 @@ import { Tools } from "./render/tools.js";
 
 export { typeColor };
 
-// Structures of rods and sheets are repeated, unless this many atoms result.
+// Structures of rods and sheets are repeated, as far as no more atoms result.
 const MANY_ATOMS = 6000;
 const REPEATS = { rod: [3, 3, 1], sheet: [2, 2, 2] };
 // Frames without a change until the full number of pixels is drawn, and until
@@ -189,13 +189,18 @@ export class Viewer {
   }
 
   // Structures of rods are seen along the rods, which run along c. What a net
-  // of rods or sheets looks like takes more than one cell to see. Returns how
-  // many are drawn along each axis.
-  showStructure({ cif, kind = null, owners = null }) {
+  // of rods or sheets looks like takes more than one cell to see. `repeats` asks
+  // for a number of cells along each axis, and the function returns how many
+  // are drawn. `owners` holds the slot of every atom, and nothing if some of
+  // the atoms belong to none.
+  showStructure({ cif, kind = null, owners: slots = null, repeats: wanted = REPEATS[kind] ?? [1, 1, 1] }) {
     const crystal = readCif(cif);
+    const owners = slots?.length ? slots : null;
     if (kind === "rod") crystal.cell = turnUpright(crystal.cell);
-    let repeats = REPEATS[kind] ?? [1, 1, 1];
-    if (repeats.reduce((n, count) => n * count, crystal.atoms.length) > MANY_ATOMS) repeats = [1, 1, 1];
+    const repeats = [...wanted];
+    while (Math.max(...repeats) > 1 && repeats.reduce((n, count) => n * count, crystal.atoms.length) > MANY_ATOMS) {
+      repeats[repeats.indexOf(Math.max(...repeats))] -= 1;
+    }
     const drawn = drawCrystal(crystal, { owners, repeats });
     this.marks = NO_MARKS;
     const content = { crystal, owners, home: kind === "rod" ? ALONG_C : ALONG_B };

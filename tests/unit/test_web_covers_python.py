@@ -99,8 +99,12 @@ ON_PAGE = {
     "find_bonds": "#bond-kinds",
     "find_doubts": "#warnings",
     "identify": "#net-identity",
+    "interpenetrate": "#pack-nets",
+    "interpenetrate(copies)": "#nets",
+    "interpenetrate(inverted)": "#inverted",
     "load_periodic_block": "#blocks",
     "lower_symmetry": "#subgroups",
+    "max_interpenetration": "#room",
     "maximal_subgroups": "#subgroups",
     "parse_cgd": "#net-text",
     "periodic_block_names": "#blocks",
@@ -110,6 +114,10 @@ ON_PAGE = {
     "remove_nodes": "#take-out",
     "remove_nodes(cap)": "#cap",
     "stack": "#net",
+    "stack_layers": "#stackings",
+    "stack_layers(direction)": "#direction",
+    "stack_layers(slip)": "#slip",
+    "stack_layers(spacing)": "#spacing",
     "stack(n_sheets)": "#sheets",
     "to_p1": "#subgroups",
 }
@@ -121,7 +129,6 @@ _CHECK = "a check that loading or building runs by itself"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
 _OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
-_OPEN = "open: the page does not offer it yet and should"
 
 #: What the page leaves out, with the reason.
 NOT_NEEDED = {
@@ -221,16 +228,8 @@ NOT_NEEDED = {
     "Topology.update_properties": "done while a net is read",
     "Topology.view(show_edge_centers)": "a click on an edge names its slot",
     "parse_cgd(source)": "only changes the messages",
-    "interpenetrate": _OPEN,
-    "interpenetrate(copies)": _OPEN,
-    "interpenetrate(inverted)": _OPEN,
-    "interpenetrate(shift)": _OPEN,
-    "max_interpenetration": _OPEN,
-    "max_interpenetration(limit)": _OPEN,
-    "stack_layers": _OPEN,
-    "stack_layers(direction)": _OPEN,
-    "stack_layers(slip)": _OPEN,
-    "stack_layers(spacing)": _OPEN,
+    "interpenetrate(shift)": "places nets by hand; the page finds the most room",
+    "max_interpenetration(limit)": "no net on the page has room for more",
 }
 
 

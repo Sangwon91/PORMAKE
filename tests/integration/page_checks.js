@@ -6,6 +6,35 @@ const send = window.fetch.bind(window);
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
+// Four atoms in a ring. Where Chrome can draw, the view reads this.
+const CIF = `data_ring
+_cell_length_a 9
+_cell_length_b 9
+_cell_length_c 9
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+C1 C 0.4 0.4 0.5
+O2 O 0.6 0.4 0.5
+C3 C 0.6 0.6 0.5
+C4 C 0.4 0.6 0.5
+loop_
+_geom_bond_atom_site_label_1
+_geom_bond_atom_site_label_2
+_geom_bond_distance
+_geom_bond_site_symmetry_2
+_ccdc_geom_bond_type
+C1 O2 1.8 . S
+O2 C3 1.8 . S
+C3 C4 1.8 . S
+`;
+
 const FACTS = { N1: 3, N2: 3, N3: 3, L1: 2, L2: 2 };
 const describe = (name, n) => ({ name, connection_points: n, formula: "C", length: 1 });
 const PAIR = { ...describe("P2", 2), note: "hydrogen-bonded pair" };
@@ -40,12 +69,15 @@ function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
   };
 }
 const describeResult = (title) => ({
-  title, cif: "", formula: "C", n_atoms: 1, cell: [1, 1, 1, 90, 90, 90],
+  title, cif: CIF, formula: "C", n_atoms: 1, cell: [1, 1, 1, 90, 90, 90],
   warnings: [], mean_rmsd: 0, max_rmsd: 0, max_joint_length: 1.5, larger_cell: null,
-  charge: null, relax_obj: 0, max_twist: null, mean_twist: null, owners: [], slots: [],
+  charge: null, relax_obj: 0, max_twist: null, mean_twist: null, owners: [], slots: [], packing: null,
+});
+const describePacked = (kind, copies) => ({
+  kind, copies, summary: `${copies} ${kind}`, room: 0.9, overlaps: false, copy_of_atom: Array(copies).fill(0),
 });
 const describeArrangement = (title, a, more = {}) => ({
-  title, cif: "", cell: [a, 1, 1, 90, 90, 90], max_gap: 0, max_bend: 0, min_contact: 0.8,
+  title, cif: CIF, cell: [a, 1, 1, 90, 90, 90], max_gap: 0, max_bend: 0, min_contact: 0.8,
   strain: 0, relax_obj: 0, max_twist: null, max_rmsd: 0, mean_rmsd: 0, overlaps: false, mirrored: [], warnings: [], ...more,
 });
 
@@ -59,7 +91,7 @@ const describeMissing = ({ removed = [], drawn = {}, seed }) => ({
 
 // A crystal with four atoms in a ring. Two of its bonds look the same.
 const describeCrystal = ({ filename }) => ({
-  name: filename.replace(".cif", ""), formula: "C4", n_atoms: 4, cell: [9, 9, 9, 90, 90, 90], cif: "", warnings: [],
+  name: filename.replace(".cif", ""), formula: "C4", n_atoms: 4, cell: [9, 9, 9, 90, 90, 90], cif: CIF, warnings: [],
   kinds: [
     { ends: ["C(CO)", "O(C2)"], pairs: [[0, 1], [2, 3]], n: 2, length: 1.4 },
     { ends: ["C(CO)", "C(CO)"], pairs: [[1, 2]], n: 1, length: 1.5 },
@@ -89,6 +121,7 @@ function normalAnswer({ path, body }) {
   if (path === "/api/code" && (body.removed || body.drawn)) return { code: "", missing: describeMissing(body) };
   if (path === "/api/code") return { code: `code for ${body.topology}` };
   if (path.startsWith("/api/building-blocks/")) return { atoms: [], bonds: [] };
+  if (path === "/api/builds/room") return [{ room_for: 4 }];
   if (path === "/api/turns") return { turns: [[0, 1, 2], [1, 2, 0], [2, 0, 1]] };
   if (path.startsWith("/api/topologies/subgroups")) return { subgroups: [{ step: "0", label: "P1", splits: true }] };
   if (path.startsWith("/api/topologies/fits")) return ["N1", "N2", "N3"].map((name) => ({ name, rmsd: 0.1 }));
@@ -408,8 +441,8 @@ const CHECKS = {
     build.line({
       title: "best", formula: "C", n_atoms: 1, charge: null, owners: [], slots: [], warnings: [], n_arrangements: 5, may_have_more: false,
       arrangements: [
-        describeArrangement("best", 11, { mirrored: ["R3"] }),
-        describeArrangement("second", 22, { overlaps: true, min_contact: 0.5, warnings: ["Atoms overlap."] }),
+        describeArrangement("best", 11, { number: 1, mirrored: ["R3"] }),
+        describeArrangement("second", 22, { number: 2, overlaps: true, min_contact: 0.5, warnings: ["Atoms overlap."] }),
       ],
     });
     build.end();
@@ -866,8 +899,11 @@ const CHECKS = {
     equal(isShown("net"), true, "view of the net");
     equal($("take-out").textContent, "Put it back", "the button");
     equal($("scope").selectedOptions[0].textContent, "only slot 3: taken out", "the slot in the list");
+    equal($("blocks").querySelector(":checked"), null, "the block that is marked in the list");
+    equal($("blocks").textContent.startsWith("Taken out"), true, "what the list says instead");
     $("take-out").click();
     equal(text([lastCode().removed, lastCode().cap]), "[null,null]", "what is out in the end");
+    equal($("blocks").querySelector(":checked").parentElement.textContent, "As the rest of its type: L1", "the mark");
     enter($("cap"), "F");
     $("take-out").click();
     equal(lastCode().cap, "F", "the cap");
@@ -978,6 +1014,89 @@ const CHECKS = {
     }
   },
 
+  async layers_can_be_stacked() {
+    await open("one");
+    equal($("pack-layers").hidden, true, "absence of layers in a net");
+    await open("layer");
+    equal([$("packing").hidden, $("pack-nets").hidden].join(), "false,true", "the choice for layers only");
+    row("N1").click();
+    equal("stacking" in lastCode(), false, "layers as they are built");
+    const stack = (name) => document.querySelector(`#stackings input[value="${name}"]`);
+    stack("staggered").click();
+    equal([lastCode().stacking, "slip" in lastCode(), $("slip-choice").hidden].join(), "staggered,false,true", "nodes over pores");
+    stack("inclined").click();
+    enter($("slip"), "2.5");
+    enter($("direction"), "-30");
+    enter($("spacing"), "3.46");
+    equal(location.search.endsWith("&stacking=inclined&slip=2.5&direction=-30&spacing=3.46"), true, "the address");
+    stack("").click();
+    equal(text([lastCode().stacking, lastCode().slip, lastCode().spacing]), '["eclipsed",null,3.46]', "the distance alone");
+    enter($("spacing"), "");
+    equal("stacking" in lastCode(), false, "layers as they are built again");
+    stack("abc").click();
+    row("R3").click();
+    equal("stacking" in lastCode(), false, "layers between rods");
+    equal($("pack-nets").hidden, false, "the choice for nets of rods");
+  },
+
+  async another_packing_is_built_at_once() {
+    await open("one");
+    row("N1").click();
+    enter($("nets"), "2");
+    equal(requests.some(({ path }) => path === "/api/builds"), false, "a build that nobody asked for");
+    held = /builds$/;
+    $("build").click();
+    let build = await requested(/builds$/);
+    const finish = async (result) => {
+      build.begin();
+      build.line(result);
+      build.end();
+      await until(() => $("build").disabled === false, "the end of the build");
+    };
+    const next = async () => { build = await until(() => requests.findLast((r) => r.path === "/api/builds" && r !== build), "a build"); };
+    await finish({ ...describeResult("two nets"), packing: describePacked("nets", 2) });
+    equal($("facts").textContent.includes("Packing2 netsBetween nets90%"), true, "the facts");
+
+    enter($("nets"), "3");
+    await until(() => requests.findLast((r) => r.path === "/api/builds").body.nets === 3, "the build of 3");
+    enter($("nets"), "9");
+    await until(() => requests.findLast((r) => r.path === "/api/builds").body.nets === 9, "the build of 9");
+    equal(requests.findLast((r) => r.body?.nets === 3 && r.path === "/api/builds").signal.aborted, true, "end of the build of 3");
+    await next();
+    await finish({ error: "There is no room.", choices: { nets: 4 } });
+    equal($("build-message").textContent, "There is no room.", "the message");
+    equal($("fewer-nets").textContent, "Use 4 nets", "the offer");
+    $("fewer-nets").click();
+    await until(() => requests.findLast((r) => r.path === "/api/builds").body.nets === 4, "the build of 4");
+    equal($("fewer-nets").hidden, true, "the offer that was taken");
+    await next();
+    await finish({ ...describeResult("four nets"), packing: describePacked("nets", 4) });
+    equal([$("nets").value, $("outdated").hidden].join(), "4,true", "the choice and the structure");
+    const { length } = requests.filter((r) => r.path === "/api/builds");
+    row("N2").click();
+    enter($("nets"), "5");
+    await sleep(50);
+    equal(requests.filter((r) => r.path === "/api/builds").length, length, "number of builds after another block");
+  },
+
+  async room_for_nets_is_told() {
+    await open("one");
+    $("room").click();
+    equal($("build-message").textContent.startsWith("Choose a building block"), true, "the message");
+    row("N1").click();
+    $("room").click();
+    await until(() => $("room-answer").textContent === "Up to 4 nets have room. Real materials often have fewer.", "it");
+    enter($("nets"), "2");
+    equal($("room-answer").textContent.startsWith("Up to 4"), true, "the answer for the same structure");
+    row("N2").click();
+    equal($("room-answer").textContent, "", "the answer for another one");
+    history.pushState(null, "", "?net=one&node.0=N1&nets=3&inverted=true&stacking=abc");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => lastCode().nets === 3, "the choice in an address");
+    equal([lastCode().inverted, $("inverted").checked, $("packing").open, "stacking" in lastCode()].join(),
+      "true,true,true,false", "the rest of it");
+  },
+
   async work_returns_from_a_file() {
     const wrong = { format: "pormake-web-1", address: "//elsewhere", files: {}, crystal: null };
     if (!sessionStorage.getItem("saved")) {
@@ -1002,7 +1121,7 @@ const CHECKS = {
       uploadText("work.json", saved, "work-file");
       await new Promise(() => {}); // the page is loaded again, see below
     }
-    equal(location.search, "?net=one&area=crystal&node.0=own.xyz", "the address");
+    await until(() => location.search === "?net=one&area=crystal&node.0=own.xyz", "the address");
     await until(() => $("cut").textContent === "Cut 2 bonds", "the crystal");
     area("one").click();
     await until(() => chosenFor("node-0") === "own.xyz", "the block after the start");

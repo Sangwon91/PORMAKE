@@ -5,12 +5,13 @@ import {
   cifOfCrystal, connectCrystal, crystalCode, markedBonds, pickBond, restoreCrystal,
 } from "./crystal.js";
 import { connectDefects, countMissing, drawDefects, missingSlots } from "./defects.js";
+import { connectPacking, drawPacking, offerNets } from "./packing.js";
 import { connectBatch, isRunning, progress, resumeBatch, startBatch } from "./many.js";
 import {
   MIRRORED, REPEATING, allChosen, batchOrder, blockOfType, chooseAll, countCombinations, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
   fitOf, hasDefects, isCap, isFile, isMirrored, isNetFile, isOffered, isSamePlace, isUsefulCell, join, kindOf, mayMirror, misfit, nameOf, netOrder,
   othersThan, pruneDefects, pruneExtra, readOrder,
-  newSpec, placeName, placeOfSlot, places, put, readAddress, removeMisfits, repeatingKind, repeats, selection, setDefects, setNet,
+  newSpec, placeName, placeOfSlot, places, put, readAddress, removeMisfits, repeatingKind, repeats, selection, setDefects, setNet, setPacking, withoutPacking,
   sharesEqually, slotsOf, state, storeFiles, storedFiles, suits, takenTitles, typeOfSlot, writeAddress,
   OPTIONS,
 } from "./choices.js";
@@ -31,6 +32,8 @@ let fitRequest = new AbortController(); // ends with the place it is for
 let blockRequest = new AbortController();
 let buildRequest = null;
 let isBuilding = false; // one structure; many are up to many.js
+let building = null; // settles when the last build is over
+let repacking = { last: 0, running: 0 }; // builds that only pack in another way
 
 const periodsOf = ({ periods }) => `${periods.map((length) => length.toFixed(2)).join(" × ")} Å`;
 const range = (n) => Array.from({ length: n }, (_, i) => i);
@@ -98,7 +101,7 @@ function changeNet(change) {
   openNet(spec, (net) => ({ ...carryOver(net, spec.cells), ...keptOptions(), at }));
 }
 
-const keptOptions = () => ({ options: state.options, mirror: state.mirror });
+const keptOptions = () => ({ options: state.options, packing: state.packing, mirror: state.mirror });
 
 const checkFile = (filename, text, spec, signal) => requestJson("/api/building-blocks", {
   body: { ...netOrder(spec), filename, text }, signal,
@@ -139,6 +142,7 @@ function applyNet(spec, net, wanted) {
   }
   pruneExtra();
   removed.push(...setDefects(wanted));
+  setPacking(wanted.packing);
   const kind = repeatingKind();
   state.mirror = (mayMirror() && wanted.mirror) || "auto";
   state.arrangement = (kind && wanted.arrangement) || 1;
@@ -307,6 +311,7 @@ function drawNet() {
   $("gap-choice").hidden = net.periodicity === 3;
   $("net-slots").open = false;
   $("defects").open = false;
+  $("packing").open = false;
   drawPlaces();
   drawSymmetry();
   identifyNet();
@@ -438,6 +443,7 @@ function setFit(element, rmsd, unit = "") {
 function clearStatus() {
   if (!isBuilding) $("build-status").textContent = "";
   $("build-message").textContent = "";
+  offerNets();
 }
 
 function drawChosen() {
@@ -474,6 +480,7 @@ function refresh() {
   drawOptions();
   drawTurn();
   drawDefects();
+  drawPacking();
   noteMixing();
   markSlots();
   markOutdated();
@@ -556,7 +563,6 @@ function drawPicker() {
   const { place } = state;
   const isNode = place.kind === "node";
   $("picker-body").hidden = false;
-  $("filter").placeholder = isNode ? "Name or element, such as Zn" : "Name, element or hydrogen bond";
   $("tick").hidden = !takesSeveral(place);
   $("tick-good").hidden = !isNode;
   const type = place.index === undefined ? "" : ` (${placeName({ ...place, index: undefined })})`;
@@ -566,6 +572,9 @@ function drawPicker() {
   for (const [name, facts] of [...state.uploads, ...state.blocks]) {
     if (isOffered(place, name)) rowOf.set(name, makeRow(name, facts, place));
   }
+  const hasNotes = [...rowOf.keys()].some((name) => factsOf(name).note);
+  $("filter").placeholder = !hasNotes ? "Name or element, such as Zn"
+    : isNode ? "Such as Zn, ZIF or silica" : "Such as ZIF, hydrogen bond";
   const measure = isNode ? "RMSD of fit" : "Length (Å)";
   const special = [...rowOf.keys()].map(kindOf).find(Boolean);
   headings = special ? [
@@ -576,15 +585,29 @@ function drawPicker() {
   $("measure").textContent = special ? "" : measure;
   const rows = [...headings, ...rowOf.values()];
   if (!isNode) rows.unshift(makePlainRow("No linker", "", place));
+  const isOut = missingSlots().has(place.index);
   if (place.index !== undefined) {
     const others = blockOfType(place) ?? (isNode ? "not chosen yet" : "no linker");
     rows.unshift(makePlainRow(`As the rest of its type: ${others}`, undefined, place));
+    if (isOut) rows.unshift(make("p", { className: "taken", textContent: describeTaken(place.index) }));
   }
   $("blocks").replaceChildren(...rows);
   sortRows();
   filterRows();
   describePicker(isNode ? "" : describeLinkers());
+  if (isOut) $("blocks").scrollTop = 0; // where it says so, as nothing is chosen
   $("blocks").querySelector(":checked")?.closest("label").scrollIntoView({ block: "nearest" });
+}
+
+const describeTaken = (slot) => (state.removed.has(slot) ? "Taken out. A block that you choose here goes in its place."
+  : "Taken out by chance or together with a node.");
+
+// Draws the list again after a change of what is out. The hint stays, as it
+// may tell how far a comparison is.
+function redrawPicker() {
+  const { textContent } = $("picker-hint");
+  drawPicker();
+  $("picker-hint").textContent = textContent;
 }
 
 // Offers the slots of the type one by one. A click in the 3D view does the same.
@@ -652,7 +675,7 @@ function makeRadio(name, place) {
     return box;
   }
   const radio = make("input", { type: "radio", name: "block", value: name ?? "" });
-  radio.checked = choiceIn(place) === name && (name !== undefined || place.index !== undefined);
+  radio.checked = !missingSlots().has(place.index) && choiceIn(place) === name && (name !== undefined || place.index !== undefined);
   radio.addEventListener("change", () => chooseBlock(place, name));
   return radio;
 }
@@ -673,7 +696,7 @@ function makeRow(name, facts, place) {
   }
   return make(
     "label",
-    {},
+    { className: isLong(name) ? "long" : "" },
     makeRadio(name, place),
     make("span", { className: "name", textContent: name }),
     make("span", { className: "formula" }, ...breakable(facts.formula || "no atoms"),
@@ -681,6 +704,9 @@ function makeRow(name, facts, place) {
     measure,
   );
 }
+
+// Such a name does not fit into its column; the formula then goes below it.
+const isLong = (name) => name.length > 10;
 
 // What the formula does not tell.
 const noteOf = ({ note, open_ends: open }) => [note, open && plural(open, "open end")].filter(Boolean).join(", ");
@@ -888,7 +914,7 @@ function setTurn(turn) {
   if (turn) state.turns[index] = turn;
   else delete state.turns[index];
   selectionChanged();
-  if (goOn) build();
+  if (goOn) startBuild();
 }
 
 function step(by) {
@@ -936,6 +962,7 @@ function drawTabs() {
   }
   $("net-actions").hidden = state.view !== "net";
   $("block-actions").hidden = state.view !== "block";
+  $("structure-actions").hidden = true; // see colorCopies()
 }
 
 function show(view) {
@@ -962,7 +989,8 @@ function show(view) {
   } else {
     const { title, cif } = shownStructure();
     const { kind, owners } = state.result;
-    const cells = viewer?.showStructure({ cif, kind, owners }) ?? [1, 1, 1];
+    const cells = viewer?.showStructure({ cif, kind, owners, repeats: repeatsOf(shownStructure()) }) ?? [1, 1, 1];
+    colorCopies();
     const along = kind === "rod" ? " Seen along the rods." : "";
     const several = cells.some((n) => n > 1) ? ` ${cells.join(" × ")} cells are drawn.` : "";
     $("caption").textContent = `${title}.${along}${several} `
@@ -970,6 +998,19 @@ function show(view) {
     if (isCurrent()) markSlots();
   }
   if (viewer?.nHydrogenBonds) $("caption").textContent += " Fine dashed lines: hydrogen bonds.";
+}
+
+// Layers say how they are stacked only next to each other.
+const repeatsOf = ({ packing }) => (packing?.kind === "layers" ? [2, 2, packing.copies > 1 ? 2 : 3] : undefined);
+
+// Gives every layer or net a color of its own, if the viewer can do that.
+function colorCopies() {
+  const { packing } = shownStructure();
+  const canColor = packing?.copies > 1 && Boolean(viewer?.colorBy);
+  $("structure-actions").hidden = !canColor;
+  if (!canColor) return;
+  $("color-copies-label").textContent = `A color for each ${packing.kind === "layers" ? "layer" : "net"}`;
+  viewer.colorBy($("color-copies").checked ? packing.copy_of_atom : null);
 }
 
 // A click on a node, an edge or an atom selects its slot alone.
@@ -1050,17 +1091,44 @@ async function buildAll() {
   revealIfNarrow("batch");
 }
 
-async function build() {
+// Tells whether everything is there that a build needs, or leads to what is not.
+function isComplete() {
   const missing = places().find((place) => place.kind === "node" && !chosen(place));
   if (missing) {
     selectPlace(missing);
     $("build-message").textContent = `Choose a building block for ${placeName(missing)} first.`;
-    return;
+    return false;
   }
-  if (state.missing?.problem) {
-    $("defects-cells").focus(); // the problem and its solution stand there
-    return;
+  if (state.missing?.problem) $("defects-cells").focus(); // the problem and its solution stand there
+  return !state.missing?.problem;
+}
+
+const startBuild = () => { building = build(); };
+
+// Changes the packing. The server still has the framework that was built last,
+// so a structure on the screen follows at once.
+async function changePacking(change) {
+  state.actions += 1;
+  change();
+  clearStatus();
+  refresh();
+  writeAddress();
+  const { result } = state;
+  const isSame = result && result.unpacked === fingerprint(withoutPacking(buildOrder()));
+  if (!isSame || state.area !== "one" || (isBuilding && !repacking.running)) return;
+  const number = ++repacking.last;
+  repacking.running += 1;
+  buildRequest?.abort();
+  await building;
+  if (number === repacking.last && !isCurrent()) {
+    startBuild();
+    await building;
   }
+  repacking.running -= 1;
+}
+
+async function build() {
+  if (!isComplete()) return;
   if (state.area === "many") {
     await buildAll();
     return;
@@ -1089,11 +1157,12 @@ async function build() {
     for await (const line of readLines(response)) result = line;
     if (!result) throw new Error("The build stopped without a result. The terminal may say why.");
     if (result.error) {
+      offerNets(result.choices?.nets);
       const earlier = fingerprint(order) === fingerprint(buildOrder()) ? ""
         : `Your earlier selection for the net ${order.topology}: `;
       throw new Error(earlier + result.error);
     }
-    const built = { ...result, kind, order: fingerprint(order), shown: 1, seconds: seconds() };
+    const built = { ...result, kind, ...fingerprintsOf(order), shown: result.arrangements?.[0].number ?? 1, seconds: seconds() };
     state.titles.set(result.title, built.order);
     status = `${result.title} is ready.`;
     if (state.area !== "one") {
@@ -1102,7 +1171,8 @@ async function build() {
     }
     state.result = built;
     // The address may ask for another than the best arrangement.
-    if (isCurrent()) state.result.shown = Math.min(state.arrangement, result.arrangements?.length ?? 1);
+    const hasNumber = ({ number }) => number === state.arrangement;
+    if (isCurrent() && result.arrangements?.some(hasNumber)) state.result.shown = state.arrangement;
     drawResult();
     markOutdated();
     writeAddress();
@@ -1124,7 +1194,8 @@ async function build() {
 }
 
 // Rods and sheets come in several arrangements, everything else in one.
-const shownStructure = () => state.result.arrangements?.[state.result.shown - 1] ?? state.result;
+const shownStructure = () => state.result.arrangements?.find(({ number }) => number === state.result.shown) ?? state.result;
+const fingerprintsOf = (order) => ({ order: fingerprint(order), unpacked: fingerprint(withoutPacking(order)) });
 const percent = (fraction) => (fraction === null ? "none" : `${(100 * fraction).toFixed(0)}%`);
 
 function drawResult() {
@@ -1136,22 +1207,24 @@ function drawResult() {
 }
 
 function drawArrangements() {
-  const { arrangements = [], n_arrangements: n, may_have_more: mayHaveMore, shown } = state.result;
+  const { arrangements = [], n_arrangements: n, may_have_more: mayHaveMore, n_without_room: noRoom, shown } = state.result;
   $("arrangements").hidden = arrangements.length < 2 && !(n > 1);
   $("arrangements-hint").textContent = `The ${state.result.kind}s fit together in ${n} ways, best first.`
     + (mayHaveMore ? " There may be more." : "")
-    + (n > arrangements.length ? ` Only the best ${arrangements.length} are shown, as the structures are large.` : "")
+    + (noRoom ? ` ${noRoom} of them have no room for this packing.` : "")
+    + (n > arrangements.length + (noRoom ?? 0) ? ` Only the best ${arrangements.length} are shown, as the structures are large.` : "")
     + " Contact: the closest atoms that are not bonded, relative to their van der Waals distance.";
-  $("arrangement-rows").replaceChildren(...arrangements.map((each, i) => {
-    const radio = make("input", { type: "radio", name: "arrangement", value: i + 1, checked: i + 1 === shown });
-    radio.addEventListener("change", () => chooseArrangement(i + 1));
+  $("arrangement-rows").replaceChildren(...arrangements.map((each) => {
+    const { number } = each;
+    const radio = make("input", { type: "radio", name: "arrangement", value: number, checked: number === shown });
+    radio.addEventListener("change", () => chooseArrangement(number));
     const cell = each.cell.map((x, k) => x.toFixed(k < 3 ? 2 : 1));
     const contact = make("td", { textContent: percent(each.min_contact) + (each.overlaps ? ", overlap" : "") });
     contact.classList.toggle("poor", each.overlaps);
     const row = make(
       "tr",
       {},
-      make("td", {}, make("label", {}, radio, String(i + 1))),
+      make("td", {}, make("label", {}, radio, String(number))),
       ...[cell.slice(0, 3).join(" "), cell.slice(3).join(" "), each.max_gap.toFixed(2), each.max_bend.toFixed(1)]
         .map((textContent) => make("td", { textContent })),
       contact,
@@ -1193,6 +1266,7 @@ function drawShown() {
     facts["Closest contact"] = `${percent(shown.min_contact)} of the van der Waals distance`
       + (shown.overlaps ? ", so atoms overlap" : "");
   }
+  if (shown.packing) Object.assign(facts, describePacking(shown.packing));
   if (shown.mirrored) facts["Mirror images"] = shown.mirrored.length ? `of ${shown.mirrored.join(", ")}` : "none";
   if (result.charge !== null) facts["Partial charges"] = `add up to ${result.charge.toFixed(3)} e per cell`;
   drawFacts("facts", facts);
@@ -1200,6 +1274,14 @@ function drawShown() {
   URL.revokeObjectURL($("download").href);
   $("download").href = URL.createObjectURL(new Blob([shown.cif], { type: "chemical/x-cif" }));
   $("download").download = `${shown.title}.cif`;
+}
+
+function describePacking({ kind, summary, room, overlaps, slip, direction }) {
+  const between = kind === "layers" ? "Between layers" : "Between nets";
+  const facts = { Packing: summary };
+  if (slip) facts.Slip = `${slip.toFixed(2)} Å, ${direction.toFixed(0)}° from a`;
+  if (room !== null) facts[between] = `${percent(room)} of the van der Waals distance${overlaps ? ", so atoms overlap" : ""}`;
+  return facts;
 }
 
 function drawFacts(id, facts) {
@@ -1297,7 +1379,7 @@ function openArea(area) {
 function viewOne(result, order) {
   const kind = Object.values(order.nodes).map(kindOf).find(Boolean);
   state.actions += 1;
-  state.result = { ...result, kind, from: order, order: fingerprint(order), shown: 1, seconds: Infinity };
+  state.result = { ...result, kind, from: order, ...fingerprintsOf(order), shown: result.arrangements?.[0].number ?? 1, seconds: Infinity };
   drawResult();
   show("framework");
 }
@@ -1361,7 +1443,7 @@ function showMissing() {
   drawDefects();
   drawTurn();
   markSlots();
-  if (state.place.index !== undefined) drawScope();
+  if (state.place.index !== undefined) redrawPicker();
 }
 
 async function copyCode() {
@@ -1417,7 +1499,7 @@ function connectNetControls() {
   $("symmetry").addEventListener("toggle", () => {
     if ($("symmetry").open && state.net && !$("subgroups").childElementCount) listSubgroups();
   });
-  for (const id of ["symmetry", "options"]) {
+  for (const id of ["symmetry", "packing", "options"]) {
     $(id).addEventListener("toggle", () => revealSection($(id)));
   }
   $("undo-step").addEventListener("click", () => changeNet({ symmetry: state.spec.symmetry.slice(0, -1) }));
@@ -1497,7 +1579,7 @@ function connectControls() {
     changed: () => {
       state.actions += 1;
       selectionChanged();
-      if (state.place.index !== undefined) drawScope();
+      if (state.place.index !== undefined) redrawPicker();
     },
     show: () => { if (state.view !== "net") show("net"); },
     addBlock: async (file) => {
@@ -1506,6 +1588,8 @@ function connectControls() {
     },
     useCells: (cells) => changeNet({ cells, symmetry: [] }),
   });
+  connectPacking({ change: changePacking, isComplete });
+  $("color-copies").addEventListener("change", colorCopies);
   connectCrystal({
     showCrystal: () => { if (state.area === "crystal") show("crystal"); },
     markBonds: () => {
@@ -1550,7 +1634,7 @@ function connectControls() {
   $("larger").addEventListener("click", async () => {
     changeNet({ cells: largerCell() });
     await opening;
-    build();
+    startBuild();
   });
   connectNetControls();
   connectBlockControls();
@@ -1566,7 +1650,7 @@ function connectControls() {
       $("net-form").requestSubmit();
     });
   }
-  $("build").addEventListener("click", build);
+  $("build").addEventListener("click", startBuild);
   $("cancel").addEventListener("click", () => buildRequest.abort());
   $("copy").addEventListener("click", copyCode);
   for (const button of document.querySelectorAll("#tabs button")) {
