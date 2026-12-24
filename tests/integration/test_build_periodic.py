@@ -737,7 +737,9 @@ def test_a_built_framework_can_be_cut_and_built_again(hcb):
     units = cut_blocks(atoms, cuts)
     rods = [unit for unit in units if isinstance(unit, PeriodicBlock)]
     assert [rod.n_connection_points for rod in rods] == [6, 6]
-    again = build(hcb, rods[0], load("dobdc-ring"))
+    linkers = [unit for unit in units if isinstance(unit, BuildingBlock)]
+    assert [unit.n_connection_points for unit in linkers] == [4, 4, 4]
+    again = build(hcb, rods[0], linkers[0])
     assert symmetry(again.atoms)[1] == pytest.approx(
         symmetry(atoms)[1], abs=0.01
     )

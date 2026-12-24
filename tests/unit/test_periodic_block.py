@@ -185,8 +185,23 @@ def test_cutting_a_crystal_gives_rods_and_linkers(crystal):
         [[-1, 0, 0], [1, 0, 0]],
         atol=1e-12,
     )
-    assert linker.get_chemical_formula() == "O2X2"
-    assert linker.get_distance(2, 3) == pytest.approx(3.4)
+    assert isinstance(linker, BuildingBlock)
+    assert linker.name == "linker"
+    assert linker.atoms.get_chemical_formula() == "O2X2"
+    assert linker.atoms.get_distance(2, 3) == pytest.approx(3.4)
+    assert sorted(map(sorted, linker.bonds.tolist())) == [
+        [0, 1],
+        [0, 2],
+        [1, 3],
+    ]
+
+
+def test_cutting_a_crystal_gives_its_guests_as_well(crystal):
+    """A unit does not need connection points."""
+    crystal += ase.Atoms("He", [[2.7, 3.5, 1.0]])
+    *_, guest = cut_blocks(crystal, [(0, 2), (3, 0)])
+    assert guest.atoms.get_chemical_formula() == "He"
+    assert guest.n_connection_points == 0
 
 
 def test_a_unit_that_repeats_twice_becomes_a_sheet(crystal):

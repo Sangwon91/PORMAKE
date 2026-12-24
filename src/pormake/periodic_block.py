@@ -26,6 +26,7 @@ different images is listed twice.
 
 import copy
 import itertools
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 
@@ -569,9 +570,9 @@ def cut_blocks(crystal, cuts, names=None):
 
     Returns
     -------
-    list of PeriodicBlock or ase.Atoms
+    list of PeriodicBlock or BuildingBlock
         All units of the unit cell, equivalent ones included. Finite units
-        are given as atoms with the ``X`` atoms last.
+        are ordinary building blocks and can be used as linkers.
 
     Raises
     ------
@@ -608,7 +609,7 @@ def cut_blocks(crystal, cuts, names=None):
         cells, periods = _unfold(start, kept)
         seen |= set(cells)
         name = names[len(units)] if names else f"block{len(units)}"
-        units.append(_unit(name, crystal, cells, periods, ends))
+        units.append(_unit(name, crystal, cells, periods, kept, ends))
     return units
 
 
@@ -637,7 +638,7 @@ def _unfold(start, bonded):
     return cells, np.array(sorted(periods))
 
 
-def _unit(name, crystal, cells, periods, ends):
+def _unit(name, crystal, cells, periods, kept, ends):
     """Return one connected unit of a crystal with its connection points."""
     dimension = np.linalg.matrix_rank(periods)
     if dimension == 3:
@@ -658,7 +659,13 @@ def _unit(name, crystal, cells, periods, ends):
         info=dict(crystal.info),
     )
     if dimension == 0:
-        return atoms
+        index = {i: k for k, i in enumerate(members)}
+        bonds = [
+            (index[i], index[j]) for i in members for j, _ in kept[i] if i < j
+        ]
+        owners = [index[i] for i in members for _ in ends[i]]
+        bonds += zip(owners, itertools.count(len(members)), strict=False)
+        return _finite_block(name, atoms, bonds)
 
     lattice = _shortest_basis(periods @ crystal.cell.array, dimension)
     cell = np.zeros((3, 3))
@@ -672,6 +679,22 @@ def _unit(name, crystal, cells, periods, ends):
         block.connection_points if points else block.atoms.positions, axis=0
     )
     return block
+
+
+def _finite_block(name, atoms, bonds):
+    """Return an ordinary building block, which only a file can define."""
+    lines = [str(len(atoms)), name]
+    lines += [
+        f"{symbol} {x:.10f} {y:.10f} {z:.10f}"
+        for symbol, (x, y, z) in zip(
+            atoms.symbols, atoms.positions, strict=True
+        )
+    ]
+    lines += [f"{i} {j} S" for i, j in bonds]
+    with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
+        path = Path(directory, f"{name}.xyz")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return BuildingBlock(path)
 
 
 def _shortest_basis(vectors, dimension):
