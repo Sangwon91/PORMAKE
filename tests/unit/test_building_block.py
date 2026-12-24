@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 import pormake
 
@@ -82,3 +83,24 @@ def test_xyz_parser_auto_generates_bonds_when_absent(tmp_path):
     pairs = {tuple(sorted(pair)) for pair in np.array(bb.bonds).tolist()}
     assert pairs == {(0, 3), (1, 3), (2, 3)}
     assert list(bb.bond_types) == ["S", "S", "S"]
+
+
+def test_has_metal_accepts_only_a_flag(database):
+    bb = database.get_bb("N409")
+    assert bb.has_metal
+    bb.has_metal = False
+    assert not bb.has_metal
+    bb.has_metal = None
+    assert bb.has_metal
+    with pytest.raises(TypeError, match="has_metal"):
+        bb.has_metal = "no"
+
+
+def test_inferred_bonds_are_those_listed_in_the_file(database):
+    bb = database.get_bb("N16")
+    listed = {tuple(sorted(pair)) for pair in bb.bonds.tolist()}
+    bb.calculate_bonds()
+    inferred = [tuple(pair) for pair in bb.bonds.tolist()]
+    assert all(i < j for i, j in inferred)
+    assert set(inferred) == listed
+    assert len(inferred) == len(bb.bond_types) == len(listed)

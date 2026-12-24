@@ -13,19 +13,11 @@ import copy
 import ase
 import ase.visualize
 import numpy as np
-
-try:
-    from ase.utils import natural_cutoffs
-except Exception:
-    from ase.neighborlist import natural_cutoffs
+from ase.neighborlist import natural_cutoffs
 
 from .local_structure import LocalStructure
 from .log import logger
-from .utils import (  # covalent_neighbor_list,
-    METAL_LIKE,
-    read_budiling_block_xyz,
-    write_molecule_cif,
-)
+from .utils import METAL_LIKE, read_budiling_block_xyz, write_molecule_cif
 
 
 class BuildingBlock:
@@ -136,9 +128,8 @@ class BuildingBlock:
             their original indices and using
             ``local_structure_func`` for normalization when provided.
         """
-        connection_points = self.atoms[self.connection_point_indices].positions
         return LocalStructure(
-            connection_points,
+            self.connection_points,
             self.connection_point_indices,
             normalization_func=self.local_structure_func,
         )
@@ -196,7 +187,7 @@ class BuildingBlock:
         numpy.ndarray of shape (n_connection_points, 3)
             Positions of the connection-point atoms.
         """
-        return self.atoms[self.connection_point_indices].positions
+        return self.atoms.positions[self.connection_point_indices]
 
     @property
     def n_connection_points(self):
@@ -270,14 +261,14 @@ class BuildingBlock:
 
         Raises
         ------
-        Exception
+        TypeError
             If ``v`` is neither a ``bool`` nor ``None``.
         """
         if isinstance(v, bool) or (v is None):
             logger.debug("New value is assigned for self._has_metal.")
             self._has_metal = v
         else:
-            raise Exception("Invalid value for has_metal.")
+            raise TypeError(f"has_metal must be a bool or None, not {v!r}.")
 
     @property
     def is_edge(self):
@@ -369,7 +360,6 @@ class BuildingBlock:
 
         # Check whether all atoms has bond or not.
         indices = set(np.array(self._bonds).reshape(-1))
-        # X_indices = set([a.index for a in self.atoms if a.symbol == "X"])
         atom_indices = {a.index for a in self.atoms}
 
         sub = list(atom_indices - indices)
@@ -381,7 +371,6 @@ class BuildingBlock:
                 self.name,
                 pair,
             )
-            # logger.warning("Make new bond for X.")
 
     def calculate_bonds(self):
         """Infer bonds from interatomic distances.
@@ -402,16 +391,7 @@ class BuildingBlock:
         norms = np.linalg.norm(diff, axis=-1)
         cutoffs = c[np.newaxis, :] + c[:, np.newaxis]
 
-        IJ = np.argwhere(norms < cutoffs)
-        I = IJ[:, 0]
-        J = IJ[:, 1]
-
-        indices = I < J
-
-        I = I[indices]
-        J = J[indices]
-
-        self._bonds = np.stack([I, J], axis=1)
+        self._bonds = np.argwhere(np.triu(norms < cutoffs, k=1))
         self._bond_types = ["S" for _ in self.bonds]
 
     def view(self, *args, **kwargs):
