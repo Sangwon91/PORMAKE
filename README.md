@@ -104,8 +104,11 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | --- | --- |
 | `max_rmsd` | Largest deviation of a node from the shape its place in the net asks for (Å) |
 | `max_joint_length` | Longest bond between two blocks (Å). Far more than about 1.6 for a C–C bond means that the blocks do not suit the net. A good filter when you build many structures |
+| `min_contact` | Closest contact between atoms of different blocks, as a fraction of their van der Waals distance. Below about 0.75 they overlap |
 | `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
 | `better_supercell` | A larger cell that may allow a better arrangement, or `None`. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
+| `loose_cell` | `"volume"` or `"shape"` if the blocks leave this property of the cell open, else `None`. The real material may then have another cell |
+| `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this |
 
 PORMAKE reports each build on the screen. After `pm.log.disable_print()`, only warnings and errors appear, and `pm.log.start_file_log("build.log")` writes it to a file.
 
