@@ -42,7 +42,7 @@ verifiability as the open problem and advises to run two programs and compare.
 4. **Exact net.** The name is given only when the net is isomorphic to the named one, not
    when some invariants agree. Unnamed nets come out as a usable `Topology` and `.cgd`.
    Nets with colliding vertices, layers, chains and interpenetrating copies included.
-5. **Every convention.** The same crystal is `rna`, `bpq` or `pcu` depending on where one
+5. **Every convention.** The same crystal is `rna`, `bpq` or `sra` depending on where one
    cuts (MIL-53). The result states its convention and can list the net under each one.
 6. **Recognition.** A unit that equals a bundled building block is named after it.
 7. **Editing.** Replace a linker or a node by another block and build the new framework.
@@ -74,7 +74,8 @@ parts.find("N409")                            # units by label or name, all shap
 parts.contents                                # what every atom belongs to
 parts.set_aside                               # positions of the file that were left out
 parts.warnings                                # what is uncertain, in sentences
-proof = parts.verify()                        # rebuilds and compares
+parts.doubts                                  # which atoms are uncertain, if accepted
+proof = parts.verify(seconds=60)              # rebuilds and compares
 proof.max_displacement, proof.cell_change
 proof.without_twist                           # the same if linkers were turned as they were
 print(parts.summary())
@@ -107,13 +108,14 @@ Errors are `DecompositionError` (a `ValueError`) with a sentence that names the 
 
 | Module | Task |
 |---|---|
-| `decomposer/crystal.py` | One arrangement of the atoms with bonds `(i, j, image)`. Uses `cif_file.py` (symmetry, occupancies, disorder groups), `disorder.py` (choice among alternatives) and `bonding.py` (bonds from distances). |
+| `decomposer/crystal.py` | One arrangement of the atoms with bonds `(i, j, image)`. Uses `cif_file.py` (symmetry, occupancies, disorder groups), `disorder.py` and `selection.py` ([choice among alternatives](#disorder)) and `bonding.py` (bonds from distances). |
 | `decomposer/contents.py` | Split the periodic graph into frameworks, guests, ions, coordinated solvent; count interpenetrating frameworks. `valence.py` finds charges and missing hydrogen, `hydrogen.py` adds it. |
-| `decomposer/cutting.py` | Decide which bonds to cut under a convention. Pure graph code. |
+| `decomposer/ligands.py`, `cutting.py` | Find the groups by which ligands hold metal atoms, and decide which bonds to cut under a convention. Pure graph code. |
+| `decomposer/extension.py` | The net of the [points of extension](#points-of-extension). |
 | `decomposer/units.py` | Turn atoms and cuts into blocks with connection points and group equal ones, with `matching.py` (graph isomorphism of units). `periods.py` finds the shortest period of rods and sheets, `recognition.py` the bundled block. |
 | `decomposer/network.py`, `framework_net.py` | The graph of units and linkers, and what is known about it. |
 | `net_identity.py` | Periodic graphs: components, copies, exact isomorphism with known nets, a `Topology` for any graph. Knows nothing of chemistry. |
-| `decomposer/rebuild.py`, `rods.py`, `crystal_scaler.py` | Build again, with finite nodes and with rods or sheets. |
+| `decomposer/rebuild.py`, `rods.py`, `crystal_scaler.py`, `closing.py` | Build again, with finite nodes and with rods or sheets, and [close joints of several bonds](#joints-of-several-bonds). |
 | `decomposer/comparison.py`, `movement.py`, `proof.py` | Compare two crystals atom by atom, say which units moved, and draw up the three checks. |
 | `decomposer/redesign.py` | Exchange blocks. |
 | `decomposer/library.py` | Many files. Each runs in a process of its own (`bounded.py`, shared with the web page). |
@@ -150,9 +152,10 @@ def topology_from_graph(graph, cell=None, positions=None, name="unnamed") -> Top
 | Name | Vertices |
 |---|---|
 | `"blocks"` (default) | What the bundled blocks use: the cluster keeps the groups that hold the metal atoms (carboxylate, azolate, phosphonate); a cut goes through the single bond that joins such a group to the rest. Linkers with two ends are edges, others nodes. |
-| `"single-node"` | Every inorganic and every organic unit is one vertex |
+| `"single-node"` | Every inorganic and every organic unit is one vertex. Without metal atoms, the units of `"blocks"`; branch points that a bond between carbon atoms joins are one, because covalent frameworks form through bonds to N, O or B |
 | `"all-node"` | Branch points inside organic units are vertices of their own |
 | `"ligand"` | Cuts at the bonds to the metal atoms; whole ligands |
+| `"points-of-extension"` | See [below](#points-of-extension). Only in `nets()`: it names a net and has no blocks |
 
 Principles instead of lists of materials: a group belongs to the cluster if it closes a
 short ring with metal atoms or bridges them; a donor that holds one metal atom through a
@@ -161,12 +164,56 @@ it; a bond is cut only if it is covalent, acyclic after the groups are contracte
 leads from a cluster to the rest or between branch points. Where the rule has a tie,
 the result carries a warning and names both answers.
 
+Metal atoms that neighboring donors of one ring hold (N–N in pyrazolate, triazolate,
+tetrazolate) belong to one cluster. If the ring is fused to the rest of the ligand, there is
+no bond to cut inside the ligand. Then the bonds between metal and ligand are the cut, and
+the metal atoms that lose their only connection stay together by a **tie**: a relation that
+units, matching and names respect, but that is no bond of the block. An imidazolate, whose
+donors are not neighbors, ties nothing and is a linker between single metal atoms.
+
+Under `"all-node"` a system of fused rings is one branch point. NU-1000 is therefore `csq`,
+with the pyrene as a vertex with four neighbors. A review prefers `xly`, with two vertices
+of three neighbors in the pyrene. That needs a cut through two or more bonds of a ring
+system. Every other cut goes through one bond and gives a part that exists as a block, and
+where a fused system with four or more arms would be divided is a matter of taste (into
+halves, single rings, or atoms). So the rule stays with what the bonds tell.
+
 A framework without metal atoms is cut at its branch points. Its pores are rings too, so
 rings are only taken for parts of a molecule up to 20 atoms. Where that joins everything,
 the next smaller limit counts, and a warning says so.
 
 A bundled block is named if it has the same atoms and bonds as the unit. If several have,
 the form decides, and then the main collection (`N…`, `E…`) comes first.
+
+### Points of extension
+
+This is the usual way to name frameworks with rods (`sra` for MIL-53, `etb` for MOF-74).
+A point is the place at which one ligand holds one cluster: the carbon atom of a
+carboxylate, the phosphorus atom of a phosphonate, the middle of two donors that are
+neighbors, or a single donor. A single donor that only completes the chelate ring of a group
+with more donors is none (the phenolate of MOF-74, with which the net would be `msf`). A
+group that holds several clusters by one donor each is one point (an imidazolate; ZIF-8 is
+`sod-e`).
+
+Ligands join their points, with a vertex where they branch. The points of a cluster or rod
+are joined like the corners of a polyhedron. The literature draws these by eye, so this is
+the only convention that needs coordinates: two points are neighbors unless a third one is
+closer to both, and the way over it less than 1.64 times as long. The metal atoms could not
+replace the distances: around the octahedra of MIL-53 and the tetrahedra of Co-BDP the
+points sit at the same metal atoms, but MIL-53 is drawn with four neighbors and Co-BDP with
+six. All 12 names in print among the test crystals come out; they would for any factor from
+1.60 to 1.68.
+
+### Disorder
+
+Each group of alternatives in the file, and each pair of positions that are too close,
+is a condition of an integer program: at most one of them is there. It is solved for the
+arrangement whose composition agrees best with the occupancies, whose fragments are
+complete, and in which nothing collides. The search has a limit, after which the choice is
+made one by one. What still disagrees with the file is a conflict: without
+`ambiguous="accept"` the crystal is refused, with it the conflicts come first in the
+warnings and in the summary (`doubts`). Files in which every atom of a molecule is listed
+twice with full occupancy lose one of the two, with a warning.
 
 ### Hydrogen bonds
 
@@ -214,6 +261,54 @@ answer counts only if all atoms, hydrogen included, are within 0.5 Å.
 Rods and sheets can often be joined in several ways that fit equally well. The one closest
 to the crystal is reported, with the number of ways.
 
+### Joints of several bonds
+
+A linker can hold a node by two or more bonds (a chelate, or both oxygen atoms of a
+carboxylate under `"ligand"`). For the builder, such a joint is one connection point in the
+middle of its bonds. This leaves open how far the node leans and how the linker is turned.
+After the build, `closing.py` moves all blocks as rigid bodies until the ends of these bonds
+meet. Joints of one bond are left alone: closing them, too, would hide how well the
+connection points alone predict the structure, and it does worse for several crystals.
+
+Units of one crystal are one block if they can be laid on each other within 0.3 Å, heavy
+atoms only. Two rods that differ by 0.4 Å (MIL-68) are two blocks.
+
+## What the builders would need
+
+Measured with the test crystals. Nothing of this is built here.
+
+**A given rotation of linkers.** `Builder.build` and `PeriodicBuilder.build` should accept
+one rotation for each edge slot. A bare angle is not enough, because it has no zero: a
+linker has no mark, and the slot of a net has only an axis. What defines it are two
+directions, one of the block and one of the net:
+
+```python
+Builder().build(topology, blocks, directions={slot: (in_block, in_net)})
+```
+
+`in_block` is a vector in the coordinates of the block, `in_net` one in fractional
+coordinates of the net, like the positions of its slots. The linker is turned about the
+line between its two connection points until the parts of both vectors across this line
+point the same way. That is one angle for each slot, it survives a change of the cell and
+of the node, and a slot without an entry is turned by the present rules. For a user who
+thinks in angles, `angles={slot: degrees}` could count from where the present rules put the
+linker. The decomposer has both vectors: the normal of the best plane through the linker,
+in the block and in the crystal. Without this, ZIF-8 is off by 3.5 Å, COF-320 by 3.1 Å and
+SCU-100 by 2.3 Å (heavy atoms), and by 0.3 Å, 1.2 Å and 0.9 Å with every linker turned as
+in the crystal.
+
+**Directions of the arms of a node.** The builder turns a node until its connection points
+face the neighboring nodes. In a net with straight linkers this is right. A fumarate leaves
+the cluster of MOF-801 beside the line to the next cluster, so every cluster comes out turned
+by 7° and the atoms are off by 0.66 Å. With the joints closed it would be 0.09 Å. The
+builder would need, for every pair of a node slot and an edge slot, the direction in which
+the arm leaves, which the net of a crystal could carry.
+
+**Rods that linkers wrap around.** `PeriodicBuilder` pairs the connection points of a rod
+with linkers by their direction from the axis. In STA-12 the arms leave the rod sideways and
+the pairs come out wrong, so it says that the distances do not occur in the blocks. The
+decomposer knows the pairs and could give them.
+
 ## Verification
 
 - Every framework built by PORMAKE from random bundled blocks must decompose into the same
@@ -227,8 +322,15 @@ to the crystal is reported, with the number of ways.
 
 ## Limits
 
-Every search has a bound on its steps. `Library` also limits time and memory for each file,
-and reports a file that exceeds them.
+Every search has a bound on its steps. `verify(seconds)` stops at a limit, 60 s by default,
+and says which of its checks it gave up; the parts and the net, which it tells first, are not
+affected. `Library` also limits time and memory for each file, and reports a file that
+exceeds them.
+
+The balance of charges is only a warning, and only if no reading of the bonds balances: a
+ligand that can be written as an aromatic anion or as a neutral quinone counts as both, and
+an amine without hydrogen atoms as amide, amine or ammonium. Nothing is said if the
+arrangement of the atoms is uncertain.
 
 Refused with a reason: crystals of separate molecules; frameworks whose metal atoms are
 joined through single atoms in every direction in which they repeat; files that leave the
