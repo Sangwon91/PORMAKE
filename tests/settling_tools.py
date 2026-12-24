@@ -8,7 +8,8 @@ import numpy as np
 import pormake
 from pormake.edge_ends import resolve_edge_ends
 
-NETS = Path(__file__).parent / "data" / "nets"
+DATA = Path(__file__).parent / "data"
+NETS = DATA / "nets"
 
 
 @functools.cache
@@ -22,7 +23,7 @@ def build(net, nodes, linker=None, repeats=None):
     nodes : str or tuple of str
         Name of the block for all nodes, or one for each type of node.
     linker : str, optional
-        Name of the block for all edges.
+        Name of the block for all edges, or the path of its file.
     repeats : tuple of int, optional
         Size of the supercell.
     """
@@ -38,10 +39,14 @@ def build(net, nodes, linker=None, repeats=None):
     if isinstance(nodes, str):
         nodes = (nodes,) * len(types)
     edges = [tuple(t) for t in topology.unique_edge_types]
+    if linker:
+        is_file = linker.endswith(".xyz")
+        read = pormake.BuildingBlock if is_file else database.get_bb
+        linker = read(linker)
     return pormake.Builder().build_by_type(
         topology,
         {i: database.get_bb(nodes[i]) for i in types},
-        linker and dict.fromkeys(edges, database.get_bb(linker)),
+        linker and dict.fromkeys(edges, linker),
         settle=False,
     )
 

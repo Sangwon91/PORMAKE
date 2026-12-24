@@ -1,12 +1,17 @@
 import numpy as np
 import pytest
 import scipy.sparse
-from settling_tools import bonds_and_angles, build, joined_blocks
+from settling_tools import DATA, bonds_and_angles, build, joined_blocks
 
 from pormake.contacts import CLASH_FRACTION, total_overlap
 from pormake.edge_ends import resolve_edge_ends
 from pormake.rigid_blocks import MIN_BEND, RigidBlocks
-from pormake.twist import CLASH_WEIGHT, measure_joints
+from pormake.twist import (
+    CLASH_WEIGHT,
+    connection_groups,
+    measure_joints,
+    unit,
+)
 
 # Planar linkers with and without neighbors on the ring, no linker, a large
 # and a single atom as bent linkers.
@@ -16,6 +21,11 @@ UIO66 = ("fcu", "N419", "E14")
 HKUST1 = ("tbo", ("N10", "N409"))
 ZIF8 = ("sod", "N_tetrahedral_Zn", "E_2-methylimidazolate")
 SODALITE = ("sod", "N_tetrahedral_Si", "E_oxide")
+# A single atom between planar groups. The bend at sulfur is so sharp that the
+# atom is far from the line between its connection points.
+ETHER = ("srs", "N10", "E_oxide")
+ETHER_WITHOUT_HYDROGEN = ("nbo", "N409", "E_oxide")
+THIOETHER = ("srs", "N10", str(DATA / "thioether.xyz"))
 
 
 def model_of(case):
@@ -68,7 +78,9 @@ def test_clearance_keeps_atoms_farther_apart():
     assert model.closest(relaxed) > model.closest(model.placed) * 1.02
 
 
-@pytest.mark.parametrize("case", [BIPHENYL, HKUST1, ZIF8, SODALITE])
+@pytest.mark.parametrize(
+    "case", [BIPHENYL, HKUST1, ZIF8, SODALITE, ETHER, THIOETHER]
+)
 def test_derivative_agrees_with_finite_differences(case):
     model = model_of(case)
     start = disturbed(model, 0.05)
@@ -126,15 +138,20 @@ def test_relaxed_blocks_stay_rigid(case):
     )
 
 
-def test_strain_of_the_placed_blocks_is_the_reported_one():
-    model = model_of(ZIF8)
-    arrangement, strain = model.relax(disturbed(model, 0.05), steps=3)
+def measured_again(model, arrangement):
+    """Return the strain of the blocks as they are placed."""
     again = RigidBlocks(
         model.placed_blocks(arrangement),
         np.hstack([model.first, model.second, model.images]),
         arrangement.cell,
     )
-    assert again.strain(again.placed) == pytest.approx(strain, rel=1e-9)
+    return again.strain(again.placed)
+
+
+def test_strain_of_the_placed_blocks_is_the_reported_one():
+    model = model_of(ZIF8)
+    arrangement, strain = model.relax(disturbed(model, 0.05), steps=3)
+    assert measured_again(model, arrangement) == pytest.approx(strain, rel=1e-9)
 
 
 def test_relaxing_never_adds_strain():
@@ -231,6 +248,44 @@ class TestLinkers:
             gap = blocks[b].connection_points[q] + shift
             gap -= blocks[a].connection_points[p]
             assert np.linalg.norm(gap) < 0.1
+
+    @pytest.mark.parametrize(
+        "case", [SODALITE, ETHER, ETHER_WITHOUT_HYDROGEN, THIOETHER]
+    )
+    def test_strain_does_not_depend_on_how_a_hinge_is_turned(self, case):
+        """Planar groups next to a single atom have a twist and contacts."""
+        model = model_of(case)
+        start = disturbed(model, 0.05)
+        arrangement, strain = model.relax(start, steps=5)
+        laid = model.lay_hinges(arrangement)
+
+        assert model.strain(laid) == pytest.approx(strain, rel=1e-9)
+        assert measured_again(model, laid) == pytest.approx(strain, rel=1e-9)
+        assert measured_again(model, arrangement) == pytest.approx(strain)
+        assert np.ptp([strain, model.strain(start)]) > 0.1
+
+    @pytest.mark.parametrize("case", [ETHER, ETHER_WITHOUT_HYDROGEN])
+    def test_a_twist_is_seen_across_a_single_atom(self, case):
+        """It is the one between the planes of the two neighbors."""
+        model = model_of(case)
+        relaxed, strain = model.relax(model.placed)
+        blocks = model.placed_blocks(model.lay_hinges(relaxed))
+        groups = [connection_groups(block) for block in blocks]
+        hinges = np.flatnonzero(model.hinges)
+        joints = np.vstack(
+            [
+                np.hstack([model.first, model.second]),
+                np.hstack([model.second, model.first]),
+            ]
+        )
+        loss = 0.0
+        for hinge in hinges:
+            near = joints[joints[:, 0] == hinge]
+            normals = [groups[b].normals[p] for b, p in near[:, 2:]]
+            first, second = blocks[hinge].connection_points
+            loss += 2 * np.dot(np.cross(*normals), unit(second - first)) ** 2
+        assert loss > 1
+        assert strain > 0.99 * loss
 
     def test_minimum_bend(self):
         """An angle of 165 degrees and more counts as straight."""

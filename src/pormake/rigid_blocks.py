@@ -17,7 +17,9 @@ A linker that is a single atom, like the oxygen of a zeolite, has no shape
 except the angle at that atom, and this angle is soft: from quartz to sodalite
 it goes from 144 to 160 degrees, while the tetrahedra hardly deform. Such an
 atom is a *hinge*. Its bonds keep their length and direction at the neighbor,
-and its own angle bends with a small weight.
+and its own angle bends with a small weight. How the atom itself is turned
+means nothing, so all that matters at a hinge follows from the bonds to its
+neighbors.
 
 Vectors are rows, so a rotation is applied as ``vector @ rotation``.
 """
@@ -80,6 +82,9 @@ CONVERGED = 1e-10
 
 # Step (angstrom, radians) for the differences that tell a curvature.
 CURVATURE_STEP = 1e-3
+
+# Curvatures closer to 0 than this are rounding errors.
+NO_CURVATURE = 1e-6
 
 # Equations with more unknowns than this are solved as sparse ones.
 MAX_DENSE = 400
@@ -160,6 +165,23 @@ class _Hinges:
 
 
 @dataclass(frozen=True, slots=True)
+class _AcrossHinges:
+    """What two neighbors of the same hinge see of each other.
+
+    Attributes
+    ----------
+    hinges : numpy.ndarray of int, shape (m,)
+        Which hinge it is, in the order of :class:`_Hinges`.
+    first, second : _Ends
+        A vector at the neighbor behind each of its two connection points.
+    """
+
+    hinges: np.ndarray
+    first: _Ends
+    second: _Ends
+
+
+@dataclass(frozen=True, slots=True)
 class _Moving:
     """Vectors in space and how they change with the motions of the blocks.
 
@@ -202,6 +224,14 @@ class _Moving:
             Its derivative with respect to each vector.
         """
         return [(c, matrices @ d) for c, d in self.changes]
+
+    def cross(self, other):
+        """Return the cross products with other vectors."""
+        return _Moving(
+            np.cross(self.value, other.value),
+            self.through(-_cross_matrix(other.value))
+            + other.through(_cross_matrix(self.value)),
+        )
 
     def normalized(self):
         """Return the directions of the vectors."""
@@ -332,6 +362,7 @@ class RigidBlocks:
         )
         self._collect_atoms(centers)
         self._collect_twists()
+        self._collect_hinge_twists()
         self.set_shapes(self.points, self.directions)
         self._pairs = None
 
@@ -475,12 +506,6 @@ class RigidBlocks:
                 planes.append((a, b, axis, *normals))
             contacts += self._close_atoms(a, b, axis, span)
 
-        def ends(rows, body, vector):
-            return _Ends(
-                np.array([row[body] for row in rows], dtype=int),
-                np.array([row[vector] for row in rows]).reshape(-1, 3),
-            )
-
         # The axis of a joint is that of its linker. Without a linker it is
         # the mean of the directions of both sides.
         halves = [
@@ -496,17 +521,66 @@ class RigidBlocks:
         ]
         sides = [(a[0], n, b[0], m) for a, b, _, n, m in planes]
         self._planes = (
-            ends(sides, 0, 1),
-            ends(sides, 2, 3),
-            ends(halves, 0, 1),
-            ends(halves, 2, 3),
+            _column(sides, 0),
+            _column(sides, 2),
+            _column(halves, 0),
+            _column(halves, 2),
         )
         self._contacts = (
-            ends(contacts, 0, 1),
-            ends(contacts, 2, 3),
-            ends(contacts, 4, 5),
+            _column(contacts, 0),
+            _column(contacts, 2),
+            _column(contacts, 4),
             np.array([row[6] for row in contacts]),
         )
+
+    def _collect_hinge_twists(self):
+        """List what faces each other around the atoms with a soft angle.
+
+        The planes of both neighbors are compared across an atom that is
+        nearly on the line between them. Otherwise each of them is compared
+        with the plane of the two bonds of the atom.
+        """
+        others = self._other_ends()
+        planes, contacts, beside = [], [], []
+        for hinge, body in enumerate(np.flatnonzero(self.hinges).tolist()):
+            a, b = others[body, 0], others[body, 1]
+            normals = [
+                (k, self.groups[k].normals[p], hinge)
+                for k, p in (a, b)
+                if self.groups[k].normals[p].any()
+            ]
+            if not self._straight[body]:
+                beside += normals
+                continue
+            if len(normals) == 2:
+                planes.append((*normals[0][:2], *normals[1]))
+            contacts += [
+                (*pair[:4], hinge, pair[6])
+                for pair in self._close_atoms(a, b, None, np.zeros(3))
+            ]
+
+        def hinges(rows, column):
+            return np.array([row[column] for row in rows], dtype=int)
+
+        self._planes_across = _AcrossHinges(
+            hinges(planes, 4), _column(planes, 0), _column(planes, 2)
+        )
+        self._contacts_across = _AcrossHinges(
+            hinges(contacts, 4), _column(contacts, 0), _column(contacts, 2)
+        )
+        self._reach_across = np.array([row[5] for row in contacts])
+        self._planes_beside = hinges(beside, 2), _column(beside, 0)
+
+    def _other_ends(self):
+        """Return what is joined to each connection point of a block."""
+        ends = {}
+        for a, b in zip(
+            map(tuple, self.first.tolist()),
+            map(tuple, self.second.tolist()),
+            strict=True,
+        ):
+            ends[a], ends[b] = b, a
+        return ends
 
     def _axis(self, linker):
         """Return the direction between the connection points of a linker."""
@@ -515,6 +589,8 @@ class RigidBlocks:
 
     def _facing(self):
         """Yield connection points whose surroundings see each other.
+
+        Those at a hinge are left out.
 
         Yields
         ------
@@ -525,22 +601,22 @@ class RigidBlocks:
         span : numpy.ndarray of shape (3,)
             From the first to the second point, in the frame of ``axis``.
         """
-        ends = {}
+        passed = self._straight | self.hinges
         for a, b in zip(
             map(tuple, self.first.tolist()),
             map(tuple, self.second.tolist()),
             strict=True,
         ):
-            ends[a], ends[b] = b, a
-            if self._straight[a[0]] or self._straight[b[0]]:
+            if passed[a[0]] or passed[b[0]]:
                 continue
             axis = next((k for k, _ in (a, b) if self.linkers[k]), None)
             yield a, b, axis, np.zeros(3)
         # A straight linker passes on the twist of the block behind it.
-        for k in np.flatnonzero(self._straight).tolist():
-            if (k, 0) in ends and (k, 1) in ends:
-                span = self.points[k][1] - self.points[k][0]
-                yield ends[k, 0], ends[k, 1], k, span
+        others = self._other_ends()
+        for k in np.flatnonzero(self._straight & ~self.hinges).tolist():
+            a, b = others.get((k, 0)), others.get((k, 1))
+            if a and b and not (self.hinges[a[0]] or self.hinges[b[0]]):
+                yield a, b, k, self.points[k][1] - self.points[k][0]
 
     def _close_atoms(self, a, b, axis, span):
         """Return the pairs of atoms whose distance across a joint counts."""
@@ -615,7 +691,9 @@ class RigidBlocks:
         rows = _Residuals(self.n_motions)
         self._add_joints(rows, arrangement)
         if len(self._hinges.bodies):
-            self._add_hinges(rows, arrangement)
+            bonds = self._hinge_bonds(arrangement)
+            self._add_hinges(rows, arrangement, bonds)
+            self._add_hinge_twists(rows, arrangement, bonds)
         self._add_planes(rows, arrangement)
         self._add_contacts(rows, arrangement)
         if self._pairs is not None:
@@ -647,10 +725,9 @@ class RigidBlocks:
             hinges.bodies, hinges.points.bodies, hinges.images, arrangement
         ) + self._turned(hinges.points, arrangement)
 
-    def _add_hinges(self, rows, arrangement):
+    def _add_hinges(self, rows, arrangement, bonds):
         """Add the bonds and the angles of atoms with a soft angle."""
         hinges = self._hinges
-        bonds = self._hinge_bonds(arrangement)
         lengths = np.linalg.norm(bonds.value, axis=1)
         weight = STRETCH_WEIGHT**0.5
         rows.add(
@@ -670,26 +747,47 @@ class RigidBlocks:
             + second.through((scale[:, None] * first.value)[:, None]),
         )
 
-    def _add_planes(self, rows, arrangement):
-        """Add the loss of conjugation between twisted planar groups.
+    def _add_hinge_twists(self, rows, arrangement, bonds):
+        """Add twists and contacts around the atoms with a soft angle.
 
-        It is ``1 - cos(2 * angle)``, twice the square of the sine.
+        The plane of the bonds of such an atom counts less the straighter
+        they are, by the sine of their angle, since it fades away then.
         """
+        spans = bonds[1::2] - bonds[::2]
+        pairs = self._planes_across
+        if len(pairs.hinges):
+            _add_twist(
+                rows,
+                spans[pairs.hinges].normalized(),
+                self._turned(pairs.first, arrangement),
+                self._turned(pairs.second, arrangement),
+            )
+        pairs = self._contacts_across
+        if len(pairs.hinges):
+            apart = (
+                spans[pairs.hinges]
+                + self._turned(pairs.second, arrangement)
+                - self._turned(pairs.first, arrangement)
+            )
+            _add_closeness(rows, apart, self._reach_across, CONTACT_WEIGHT**0.5)
+        hinges, normals = self._planes_beside
+        if len(hinges):
+            arms = bonds.normalized()
+            _add_twist(
+                rows,
+                spans[hinges].normalized(),
+                self._turned(normals, arrangement),
+                arms[::2].cross(arms[1::2])[hinges],
+            )
+
+    def _add_planes(self, rows, arrangement):
+        """Add the loss of conjugation between twisted planar groups."""
         if not len(self._planes[0].bodies):
             return
         first, second, *halves = (
             self._turned(ends, arrangement) for ends in self._planes
         )
-        axis = halves[0] + halves[1]
-        n, m, t = first.value, second.value, axis.value
-        weight = 2**0.5
-        across = np.cross(n, m)
-        rows.add(
-            weight * np.einsum("mi,mi->m", t, across)[:, None],
-            axis.through(weight * across[:, None])
-            + first.through(weight * np.cross(m, t)[:, None])
-            + second.through(weight * np.cross(t, n)[:, None]),
-        )
+        _add_twist(rows, halves[0] + halves[1], first, second)
 
     def _add_contacts(self, rows, arrangement):
         """Add atoms that come too close to each other across a joint."""
@@ -916,8 +1014,9 @@ class RigidBlocks:
             The step in which the block that moves farthest does so by 1
             angstrom or radian.
         curvature : float
-            Second derivative of the strain, for a step of length 1. The
-            arrangement is no minimum if it is negative.
+            Second derivative of the strain, for a step of length 1, or 0 if
+            it cannot be told from that. The arrangement is no minimum if it is
+            negative.
         """
         self.find_pairs(arrangement)
 
@@ -932,13 +1031,14 @@ class RigidBlocks:
         values, vectors = np.linalg.eigh((curvatures + curvatures.T) / 2)
         motion = motions @ vectors[:, 0]
         farthest = np.linalg.norm(motion.reshape(-1, 3), axis=1).max()
-        return motion / farthest, float(values[0])
+        lowest = float(values[0])
+        return motion / farthest, lowest if abs(lowest) > NO_CURVATURE else 0.0
 
     def lay_hinges(self, arrangement):
         """Turn the atoms with a soft angle towards their neighbors.
 
-        Their strain does not depend on it, only where their connection
-        points come to lie.
+        The strain does not depend on it, only where their connection points
+        come to lie.
         """
         hinges = self._hinges
         if not len(hinges.bodies):
@@ -977,6 +1077,39 @@ def _step(linker, directions):
     along = unit(directions[1] - directions[0])
     span = second - first
     return np.linalg.norm(span - (span @ along) * along)
+
+
+def _column(rows, start):
+    """Return blocks and vectors fixed to them from two columns of a table."""
+    return _Ends(
+        np.array([row[start] for row in rows], dtype=int),
+        np.array([row[start + 1] for row in rows]).reshape(-1, 3),
+    )
+
+
+def _add_twist(rows, axes, first, second):
+    """Add the loss of conjugation between planar groups.
+
+    It is ``1 - cos(2 * angle)``, twice the square of the sine.
+
+    Parameters
+    ----------
+    rows : _Residuals
+        Where to add it.
+    axes : _Moving
+        Directions of the bonds between the groups.
+    first, second : _Moving
+        Normals of the groups.
+    """
+    n, m, t = first.value, second.value, axes.value
+    weight = 2**0.5
+    across = np.cross(n, m)
+    rows.add(
+        weight * np.einsum("mi,mi->m", t, across)[:, None],
+        axes.through(weight * across[:, None])
+        + first.through(weight * np.cross(m, t)[:, None])
+        + second.through(weight * np.cross(t, n)[:, None]),
+    )
 
 
 def _add_bends(rows, sums):
