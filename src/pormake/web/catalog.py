@@ -24,6 +24,7 @@ from ..topology import Topology
 from . import nets
 from .blocks import (
     Block,
+    describe_bonding,
     is_file,
     iter_fits,
     kind_of,
@@ -350,6 +351,8 @@ def describe_block(block: Block) -> dict:
         "connection_points": block.n_connection_points,
         "formula": real_atoms.get_chemical_formula(),
     }
+    if note := describe_bonding(block):
+        description["note"] = note
     charges = block.atoms.get_initial_charges()
     if charges.any():
         description["charge"] = round(float(charges.sum()), 4)
@@ -359,7 +362,10 @@ def describe_block(block: Block) -> dict:
             "kind": kind_of(block),
             "periods": lengths.round(4).tolist(),
         }
-    elif block.is_edge:
+        return description
+    if n_open := len(block.open_ends):
+        description["open_ends"] = n_open
+    if block.is_edge:
         # Distance between the two connection points.
         description["length"] = float(block.lengths.sum())
     return description

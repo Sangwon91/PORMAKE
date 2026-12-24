@@ -11,6 +11,8 @@ from pathlib import Path
 import ase
 import numpy as np
 from ase.io.extxyz import key_val_str_to_dict
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from ..building_block import BuildingBlock
 from ..database import Database
@@ -31,6 +33,11 @@ from .nets import node_coordination
 GOOD_FIT = 0.3
 #: Ends a reference to the mirror image of a block.
 MIRRORED = " (mirror image)"
+
+#: Nitrogen, oxygen and fluorine, and the longest distance (angstrom) between
+#: one of them and the hydrogen of another that is a hydrogen bond.
+_POLAR = [7, 8, 9]
+_HYDROGEN_BOND = 2.3
 
 Block = BuildingBlock | PeriodicBlock
 #: Loads the block that a reference stands for.
@@ -152,9 +159,12 @@ def read_block_file(path: Path) -> Block:
             raise ValueError("the number of atoms must be positive")
         atoms = read_building_block_xyz(path)
         problem = _find_problem_in_file(atoms, n_declared)
-        if not problem:
-            block = PeriodicBlock(path) if repeats else BuildingBlock(path)
-            problem = _find_problem(block)
+        if not problem and repeats:
+            block = PeriodicBlock(path)
+            problem = _find_loose_point(block)
+        elif not problem:
+            block = BuildingBlock(path)
+            problem = _find_problem(block, atoms.info["bonds"] is not None)
     except Exception as error:
         detail = str(error) if isinstance(error, ValueError) else repr(error)
         detail = detail.removeprefix(f"{path.stem}: ")
@@ -213,22 +223,34 @@ def _find_problem_in_file(atoms: ase.Atoms, n_declared: int) -> str:
         return f"it announces {n_declared} atoms but lists {n_atoms}."
     if not np.isfinite(atoms.positions).all():
         return "a coordinate is not a finite number."
-    if (n := len(atoms.info["cpi"])) < 2:
-        return (
-            f"it has {n} connection points (atoms called X) and needs at "
-            "least 2."
-        )
+    if not len(atoms.info["cpi"]):
+        return "it has no connection points (atoms called X)."
     bonds = atoms.info["bonds"]
     if bonds is not None and ((bonds < 0) | (bonds >= n_atoms)).any():
         return f"a bond names an atom outside 0 to {n_atoms - 1}."
     return ""
 
 
-def _find_problem(block: Block) -> str:
-    """Return what makes a block unusable, or an empty string."""
-    if isinstance(block, BuildingBlock) and (block.lengths < 1e-3).any():
+def _find_problem(block: BuildingBlock, lists_bonds: bool) -> str:
+    """Return what makes an ordinary block unusable, or an empty string."""
+    if block.n_connection_points > 1 and (block.lengths < 1e-3).any():
         return "a connection point lies at the center of all of them."
+    # Nothing is bonded to an open end. Whoever wants that has to say so.
+    if (block.atoms.numbers == 0).all() or lists_bonds:
+        return ""
+    if block.open_ends.size:
+        index = block.connection_point_indices[block.open_ends[0]]
+        return (
+            f"connection point {index} is too far from all atoms for a bond. "
+            "Move it to the middle of the bond to the next block. If nothing "
+            "is to be bonded there, list the bonds of the block after its "
+            "atoms, so that it is clear."
+        )
+    return ""
 
+
+def _find_loose_point(block: PeriodicBlock) -> str:
+    """Return which point of a rod or sheet has no atom, if one has not."""
     # The builder replaces every X by a bond to the atom behind it.
     bonds = np.asarray(block.bonds, dtype=int).reshape(-1, 2)
     is_x = np.array(block.atoms.get_chemical_symbols()) == "X"
@@ -239,6 +261,31 @@ def _find_problem(block: Block) -> str:
                 f"connection point {index} has no bond to an atom that is "
                 "not a connection point."
             )
+    return ""
+
+
+def describe_bonding(block: Block) -> str:
+    """Say what the formula of a block does not tell, in a few words.
+
+    Two molecules that hydrogen bonds hold together make one linker.
+    """
+    if isinstance(block, PeriodicBlock):
+        return ""
+    bonds = np.asarray(block.bonds, dtype=int).reshape(-1, 2)
+    links = coo_matrix(
+        (np.ones(len(bonds)), bonds.T), shape=(block.n_atoms,) * 2
+    )
+    n_pieces, pieces = connected_components(links, directed=False)
+    if n_pieces < 2:
+        return ""
+    numbers = block.atoms.numbers
+    polar = np.isin(numbers, _POLAR)
+    first, second = np.concatenate([bonds, bonds[:, ::-1]]).T
+    donated = second[(numbers[second] == 1) & polar[first]]
+    distances = block.atoms.get_all_distances()[np.ix_(donated, polar)]
+    is_apart = pieces[donated][:, np.newaxis] != pieces[polar]
+    if (is_apart & (distances < _HYDROGEN_BOND)).any():
+        return "hydrogen-bonded pair"
     return ""
 
 

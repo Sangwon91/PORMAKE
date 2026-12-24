@@ -887,6 +887,49 @@ def test_upload_with_charges_names_their_sum(client, charge, expected):
     assert block.get("charge") == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "facts"),
+    [
+        # Bonds in the file make clear that nothing is bonded there.
+        (
+            "3\n\nC 0 0 0\nX 0.7 0 0\nX -9 0 0\n0 1 S\n",
+            {"formula": "C", "open_ends": 1, "length": 9.7},
+        ),
+        # A distance, for nodes that touch without a bond.
+        (
+            "2\n\nX 0 0 0\nX 3.4 0 0\n",
+            {"formula": "", "open_ends": 2, "length": 3.4},
+        ),
+        # A cap for the places of missing linkers.
+        ("2\n\nF 0.6 0 0\nX 0 0 0\n", {"formula": "F"}),
+    ],
+    ids=["one open end", "only connection points", "cap"],
+)
+def test_upload_may_have_open_ends(client, text, facts):
+    """Whoever adds one learns what the file means."""
+    body = {"filename": "open.xyz", "text": text}
+    block = client.post("/api/building-blocks", body).json
+    names = {"formula", "open_ends", "length"}
+    assert {k: v for k, v in block.items() if k in names} == facts
+    assert block["connection_points"] == text.count("X")
+
+
+def test_hydrogen_bonded_linkers_can_be_told(client):
+    """Their formulas do not show that they are pairs of molecules."""
+    blocks = client.get("/api/building-blocks").json["blocks"]
+    noted = {
+        block["name"]: block["note"] for block in blocks if "note" in block
+    }
+    assert noted == dict.fromkeys(
+        (
+            "E-carboxylic-acid-pair",
+            "E-diaminotriazine-pair",
+            "E-primary-amide-pair",
+        ),
+        "hydrogen-bonded pair",
+    )
+
+
 def test_upload_leaves_nothing_behind(client, tmp_path, monkeypatch):
     """The temporary file is removed, also when it cannot be read."""
     monkeypatch.setattr(catalog.tempfile, "tempdir", str(tmp_path))
@@ -910,12 +953,14 @@ def test_unsuitable_file_names_are_refused(client, filename):
         ("", "not a readable"),
         ("<html>", "not a readable"),
         ("2\n\nX 0 0 0\n", "announces 2 atoms but lists 1"),
-        ("1\n\nC 0 0 0\n", "has 0 connection points"),
+        ("1\n\nC 0 0 0\n", "has no connection points"),
         ("3\n\nX 0 0 0\nC nan 0 0\nX 2 0 0\n", "not a finite number"),
         ("3\n\nX 0 0 0\nQq 1 0 0\nX 2 0 0\n", "Qq"),
-        ("3\n\nX 0 0 0\nC 1 0 0\nX 9 0 0\n", "connection point 2 has no bond"),
+        (
+            "3\n\nX 0 0 0\nC 1 0 0\nX 9 0 0\n",
+            "connection point 2 is too far from all atoms for a bond. Move",
+        ),
         ("3\n\nX 0 0 0\nC 1 0 0\nX 2 0 0\n0 1 S\n1 7 S\n", "outside 0 to 2"),
-        ("2\n\nX 0 0 0\nX 1 0 0\n0 1 S\n", "connection point 0 has no bond"),
         ("3\n\nX 1 0 0\nC 1 1 0\nX 1 0 0\n0 1 S\n1 2 S\n", "at the center"),
         ("1001\n" + N10, "more than 1000 atoms"),
         ("99999999999\n", "more than 1000 atoms"),
@@ -952,7 +997,7 @@ def test_damaged_files_never_crash_the_reader():
         except SelectionError:
             refused += 1
         else:
-            assert block.n_connection_points >= 2
+            assert block.n_connection_points >= 1
     assert 0 < refused < 300
 
 
