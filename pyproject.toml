@@ -96,9 +96,7 @@ notebook = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# With -n, one worker runs all tests of a file, because they share what is slow
-# to make: every other worker would start the same browser again, for example.
-addopts = ["--strict-markers", "--dist=loadfile", "-m", "not network"]
+addopts = ["--strict-markers", "-m", "not network"]
 markers = [
     "network: needs internet access; deselected unless requested with -m",
     "slow: takes more than a few seconds",
