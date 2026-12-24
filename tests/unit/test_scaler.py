@@ -1,0 +1,143 @@
+import numpy as np
+import pytest
+
+from pormake import Scaler
+from pormake.edge_ends import resolve_edge_ends
+from pormake.scaler import _collect_spokes, _pair_spokes, _strain
+
+
+def place(topology, locator, node_bbs, linker=None):
+    """Return blocks and permutations for every slot of a topology."""
+    blocks = [linker] * topology.n_slots
+    permutations = [np.array([0, 1])] * topology.n_slots
+    for i in topology.node_indices:
+        blocks[i], permutations[i], _ = locator.locate(
+            topology.local_structure(i), node_bbs[topology.node_types[i]]
+        )
+    return blocks, permutations
+
+
+@pytest.fixture(scope="module")
+def hkust1(database, locator):
+    topology = database.get_topo("tbo")
+    nodes = {0: database.get_bb("N10"), 1: database.get_bb("N409")}
+    return topology, *place(topology, locator, nodes, database.get_bb("E14"))
+
+
+def test_gradient_agrees_with_finite_differences(hkust1):
+    topology, blocks, permutations = hkust1
+    spokes = _collect_spokes(resolve_edge_ends(topology), blocks, permutations)
+    a, b = _pair_spokes(spokes)
+    rng = np.random.default_rng(0)
+    x = np.concatenate(
+        [
+            topology.atoms.get_scaled_positions().reshape(-1),
+            topology.atoms.cell[:].reshape(-1) + rng.normal(0, 0.1, 9),
+        ]
+    )
+    targets = np.sum(spokes.wanted[a] * spokes.wanted[b], axis=1)
+    weights = Scaler(length_weight=1.7)._weigh_pairs(spokes, (a, b))
+    args = (spokes, (a, b), targets, weights)
+
+    value, gradient = _strain(x, *args)
+    assert value > 0
+    picked = [*rng.choice(np.flatnonzero(gradient[:-9]), 12), *range(-9, 0)]
+    for k in picked:
+        step = np.zeros_like(x)
+        step[k] = 1e-5
+        slope = (_strain(x + step, *args)[0] - _strain(x - step, *args)[0]) / (
+            2e-5
+        )
+        assert gradient[k] == pytest.approx(
+            slope, rel=1e-5, abs=1e-6 * np.abs(gradient).max()
+        )
+
+
+def test_cell_of_pcu_is_as_long_as_its_blocks(database, locator):
+    """One octahedral node: the cell edge is node plus linker."""
+    topology = database.get_topo("pcu")
+    node, linker = database.get_bb("N16"), database.get_bb("E14")
+    blocks, permutations = place(topology, locator, {0: node}, linker)
+    scaled, result = Scaler().scale(
+        topology, blocks, permutations, return_result=True
+    )
+
+    ends = linker.connection_points
+    length = 2 * node.lengths.mean() + np.linalg.norm(ends[0] - ends[1])
+    np.testing.assert_allclose(
+        scaled.atoms.cell.cellpar(), [length] * 3 + [90] * 3, rtol=1e-4
+    )
+    assert result.fun < 1e-8
+
+
+def test_edges_get_the_lengths_the_blocks_ask_for(hkust1):
+    topology, blocks, permutations = hkust1
+    scaled = Scaler().scale(topology, blocks, permutations)
+    for edge in resolve_edge_ends(scaled):
+        reach = sum(
+            blocks[node].lengths[permutations[node][connection]]
+            for node, connection in zip(
+                edge.nodes, edge.connections, strict=True
+            )
+        )
+        wanted = reach + 2 * blocks[edge.slot].lengths[0]
+        first, second = scaled.neighbor_list[edge.slot]
+        span = second.distance_vector - first.distance_vector
+        assert np.linalg.norm(span) == pytest.approx(wanted, rel=1e-2)
+
+
+def test_scaling_keeps_connections_and_leaves_the_input_alone(hkust1):
+    topology, blocks, permutations = hkust1
+    cell = topology.atoms.cell[:].copy()
+    positions = topology.atoms.positions.copy()
+    vectors = [n.distance_vector.copy() for n in topology.neighbor_list[0]]
+
+    scaled = Scaler().scale(topology, blocks, permutations)
+
+    assert resolve_edge_ends(scaled) == resolve_edge_ends(topology)
+    np.testing.assert_array_equal(topology.atoms.cell[:], cell)
+    np.testing.assert_array_equal(topology.atoms.positions, positions)
+    np.testing.assert_array_equal(
+        [n.distance_vector for n in topology.neighbor_list[0]], vectors
+    )
+
+
+def test_edge_slots_lie_halfway_between_their_nodes(hkust1):
+    scaled = Scaler().scale(*hkust1)
+    for edge in resolve_edge_ends(scaled):
+        first, second = scaled.neighbor_list[edge.slot]
+        np.testing.assert_allclose(
+            first.distance_vector, -second.distance_vector, atol=1e-9
+        )
+        # The slot itself may be any periodic image of the midpoint.
+        node = scaled.atoms.positions[first.index]
+        offset = scaled.atoms.positions[edge.slot] + first.distance_vector
+        images = (offset - node) @ np.linalg.inv(scaled.atoms.cell[:])
+        np.testing.assert_allclose(images, np.rint(images), atol=1e-4)
+
+
+def test_length_weight_favors_lengths_over_angles(database, locator):
+    """A tetrahedral block on square slots cannot have both."""
+    topology = database.get_topo("nbo")
+    blocks, permutations = place(
+        topology, locator, {0: database.get_bb("N693")}, database.get_bb("E14")
+    )
+    edges = resolve_edge_ends(topology)
+    wanted = _collect_spokes(edges, blocks, permutations).wanted
+
+    def length_error(weight):
+        scaled = Scaler(length_weight=weight).scale(
+            topology, blocks, permutations
+        )
+        spans = [
+            scaled.neighbor_list[edge.slot][1].distance_vector * 2
+            for edge in edges
+        ]
+        return np.mean(
+            np.abs(
+                np.linalg.norm(spans, axis=1)
+                - np.linalg.norm(wanted[::2], axis=1)
+            )
+        )
+
+    assert length_error(100.0) < 0.5 * length_error(1.0)
