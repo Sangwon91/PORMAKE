@@ -480,11 +480,19 @@ class Builder:
 
         built = {}
 
-        def find_draft(gains):
+        def find_draft(gains, net=topology):
             """Return the best structure and what it was chosen from."""
             if optimize:
                 return self._arrange_nodes(
-                    topology, edges, bbs, permutations, given, gains, gap, built
+                    topology,
+                    edges,
+                    bbs,
+                    permutations,
+                    given,
+                    gains,
+                    gap,
+                    built,
+                    net,
                 )
             blocks, orders, mirrored = self._locate_nodes(
                 topology, bbs, permutations, given, gains, accuracy
@@ -511,7 +519,7 @@ class Builder:
                 for key, gain in gains.items()
             }
             if free != gains:
-                other, other_orientations = find_draft(free)
+                other, other_orientations = find_draft(free, draft.net)
                 wanted = min(CLASH_FRACTION, draft.contact + MIN_CONTACT_GAIN)
                 if other.contact >= wanted and other.strain < draft.strain:
                     draft, orientations = other, other_orientations
@@ -781,16 +789,17 @@ class Builder:
         )
 
     def _arrange_nodes(
-        self, topology, edges, bbs, permutations, given, gains, gap, built
+        self, topology, edges, bbs, permutations, given, gains, gap, built, net
     ):
         """Assemble the framework with the best orientations of its nodes.
 
-        The orientations are chosen with simple models of the net, first for
-        its regular shape and then for the one that the blocks give it. Each
+        The orientations are chosen with simple models of the net, and then
+        again for the shape that the blocks give it. Each
         choice is built and judged by the whole structure.
 
         Structures that are already in ``built`` are not built again, and new
-        ones are added to it.
+        ones are added to it. The first choices are made for the shape of
+        ``net``.
 
         Returns
         -------
@@ -865,7 +874,7 @@ class Builder:
                     return
                 strains.append(draft.strain)
 
-        states, best, net = None, None, topology
+        states, best = None, None
         for _ in range(MAX_ROUNDS):
             for choices in orientations.choices(net, states):
                 try_choices(choices)
