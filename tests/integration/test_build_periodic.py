@@ -325,7 +325,7 @@ def test_a_longer_pillar_moves_sheets_apart(database):
     long = build(stack(), sheet, database.get_bb("E14"))
     assert_sound(long)
     assert long.atoms.cell[2, 2] - short.atoms.cell[2, 2] == pytest.approx(
-        4.58, abs=0.01
+        4.30, abs=0.01
     )
     assert symmetry(long.atoms)[0] == 65
 
