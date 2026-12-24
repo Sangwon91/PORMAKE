@@ -78,7 +78,7 @@ All weights below are relative to the first term.
 | `CONTACT_WEIGHT` | 2.0 | `src/pormake/twist.py` | Weight of the overlap (square ångström) across one joint. With it, biphenyl is twisted by 42 degrees, against 44 measured in the gas, and benzoic acid is flat |
 | `STRETCH_WEIGHT` | 100.0 | `src/pormake/twist.py` | Weight of the squared gap (ångström) of the bond between two blocks. Force fields have about this ratio to the barrier of a conjugated bond |
 | `BEND_WEIGHT` | 15.0 | `src/pormake/twist.py` | The same for the squared bend (radian) |
-| `CLASH_WEIGHT` | 1000.0 | `src/pormake/twist.py` | Weight of overlap in the whole structure. It is so large that overlap is always avoided first. `periodic_builder.py` weighs it against bent bonds before it turns bent linkers |
+| `CLASH_WEIGHT` | 1000.0 | `src/pormake/twist.py` | Weight of overlap in the whole structure. It is so large that overlap is always avoided first. If all arrangements overlap, `periodic_builder.py` weighs it against bent bonds |
 | `TWIST_STEP` | 3 | `src/pormake/twist.py` | Step of the angles at which energies are compared |
 | `SAME_ENERGY` | 0.3 | `src/pormake/twist.py` | Angles whose energies differ by less are equally good, so that noise in the coordinates does not decide |
 | `CLASH_SCAN_STEP` | 5 | `src/pormake/twist.py` | Step of the angle when a linker has to turn away from other atoms |
