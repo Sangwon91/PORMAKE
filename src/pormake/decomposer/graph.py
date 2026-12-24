@@ -117,6 +117,42 @@ def copies_per_cell(basis):
     return abs(basis[0][0] * basis[1][1] * basis[2][2])
 
 
+def unimodular_basis(rows):
+    """Complete some lattice vectors to a basis of all cells.
+
+    Parameters
+    ----------
+    rows : sequence of (int, int, int)
+        One or two independent vectors.
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (3, 3), or None
+        A basis whose first vectors span the same lattice as the given ones.
+        ``None`` if there is none, because a fraction of the given vectors
+        would have to be one of them.
+    """
+    left = np.array(rows, dtype=int)
+    basis = np.eye(3, dtype=int)
+    # Column operations make ``left`` triangular, and left @ basis stays.
+    for i in range(len(left)):
+        while True:
+            rest = [j for j in range(i, 3) if left[i, j]]
+            pivot = min(rest, key=lambda j: abs(left[i, j]))
+            others = [j for j in rest if j != pivot]
+            if not others:
+                break
+            for j in others:
+                factor = left[i, j] // left[i, pivot]
+                left[:, j] -= factor * left[:, pivot]
+                basis[pivot] += factor * basis[j]
+        left[:, [i, pivot]] = left[:, [pivot, i]]
+        basis[[i, pivot]] = basis[[pivot, i]]
+        if abs(left[i, i]) != 1:
+            return None
+    return basis
+
+
 @dataclass(frozen=True, eq=False)
 class Piece:
     """A connected part of a periodic graph.

@@ -1,0 +1,563 @@
+"""Compare two periodic structures atom by atom.
+
+One structure is stretched and turned so that its lattice falls on that of the other
+one, and shifted so that the atoms are as close as possible. Every atom then gets its
+own partner of the same element. What remains is the displacement of each atom, and
+how much the cell had to be stretched.
+"""
+
+import itertools
+from collections import Counter
+from dataclasses import dataclass
+
+import numpy as np
+from ase.data import chemical_symbols
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import min_weight_full_bipartite_matching
+
+from ..contacts import touching_pairs
+from .graph import lattice_basis, reduce_cell
+
+# Atoms farther apart (angstrom) are not partners.
+MAX_DISPLACEMENT = 3.0
+
+# Lengths and volumes of corresponding cells may differ by this share.
+MAX_STRAIN = 0.12
+
+# A structure that fits as well as this (angstrom) need not be improved.
+_GOOD_ENOUGH = 0.05
+# Atoms of a first guess may be this far (angstrom) from their partners.
+_COARSE = 1.8
+# The cells may be fractions of each other with these denominators.
+_DENOMINATORS = (1, 2, 3, 4, 6)
+_MAX_ROUNDING = 0.08
+# Relations between the two lattices that are tried, relations with a shift that
+# suit the rarest element, and atoms in all those that are tried in full.
+_MAX_RELATIONS = 400
+_MAX_TRIALS = 3000
+_MAX_FULL_TRIALS = 60
+_MAX_PAIRED_ATOMS = 60000
+_MAX_VECTORS = 3000
+
+
+@dataclass(frozen=True, eq=False)
+class Periodic:
+    """Atoms that repeat in two or three directions.
+
+    Attributes
+    ----------
+    numbers : numpy.ndarray of int
+        Atomic numbers.
+    positions : numpy.ndarray of shape (n, 3)
+        Cartesian coordinates.
+    lattice : numpy.ndarray of shape (k, 3)
+        Lattice vectors.
+    """
+
+    numbers: np.ndarray
+    positions: np.ndarray
+    lattice: np.ndarray
+
+    @property
+    def cell(self):
+        """numpy.ndarray of shape (3, 3): The lattice, with empty space."""
+        if len(self.lattice) == 3:
+            return self.lattice
+        height = np.ptp(self.positions @ self.frame[2]) + 4 * MAX_DISPLACEMENT
+        return np.vstack([self.lattice, height * self.frame[2]])
+
+    @property
+    def frame(self):
+        """numpy.ndarray of shape (3, 3): Lattice and unit normal vector."""
+        return _frame(self.lattice)
+
+    def repeated(self, whole):
+        """Return the same structure in a larger cell.
+
+        Parameters
+        ----------
+        whole : numpy.ndarray of int, shape (k, k)
+            Its lattice vectors in units of the present ones.
+
+        Returns
+        -------
+        structure : Periodic
+            All atoms of the first copy, then those of the next one.
+        steps : numpy.ndarray of int, shape (m, k)
+            The cell of every copy.
+        """
+        steps = _points_in_cell(whole)
+        shifts = steps @ self.lattice
+        return Periodic(
+            np.tile(self.numbers, len(shifts)),
+            (self.positions + shifts[:, np.newaxis]).reshape(-1, 3),
+            whole @ self.lattice,
+        ), steps
+
+
+@dataclass(frozen=True, eq=False)
+class Comparison:
+    """How a rebuilt framework differs from the crystal.
+
+    The atoms of the crystal are listed once for every cell in ``steps``.
+
+    Attributes
+    ----------
+    offsets : numpy.ndarray of shape (m, n, 3)
+        From every atom of the crystal, in its order, to its partner after the
+        cells were laid on top of each other (angstrom).
+    partners : numpy.ndarray of int, shape (m, n)
+        For every atom of the crystal its partner in the rebuilt framework.
+    is_heavy : numpy.ndarray of bool, shape (n,)
+        Whether an atom of the crystal is not hydrogen.
+    strains : numpy.ndarray of shape (3,)
+        Relative change of length along the principal directions, from the
+        crystal to the rebuilt framework.
+    steps : numpy.ndarray of int, shape (m, k)
+        Cells of the crystal that were compared. More than one if the cell of
+        the rebuilt framework is not a part of that of the crystal.
+    supercell : numpy.ndarray of int, shape (k, k)
+        The cell they make up.
+    is_mirrored : bool
+        Whether the mirror image of the rebuilt framework was compared.
+    positions : numpy.ndarray of shape (m * n, 3)
+        The atoms of the rebuilt framework, in its order, after it was laid on
+        the crystal.
+    """
+
+    offsets: np.ndarray
+    partners: np.ndarray
+    is_heavy: np.ndarray
+    strains: np.ndarray
+    steps: np.ndarray
+    supercell: np.ndarray
+    is_mirrored: bool
+    positions: np.ndarray
+
+    @property
+    def displacements(self):
+        """numpy.ndarray of shape (n,): Largest distance for every atom."""
+        return np.linalg.norm(self.offsets, axis=-1).max(axis=0)
+
+    @property
+    def max_displacement(self):
+        """float: Largest displacement (angstrom)."""
+        return float(self.displacements.max())
+
+    @property
+    def max_heavy_displacement(self):
+        """float: Largest displacement of an atom other than hydrogen."""
+        return float(self.displacements[self.is_heavy].max(initial=0.0))
+
+    @property
+    def rms_displacement(self):
+        """float: Root mean square displacement (angstrom)."""
+        return float(np.sqrt(np.mean(np.sum(self.offsets**2, axis=-1))))
+
+    @property
+    def cell_change(self):
+        """float: Largest relative change of a length in the crystal."""
+        return float(np.abs(self.strains).max())
+
+    def offsets_at(self, atoms, cells):
+        """Return the offsets of some copies of the atoms.
+
+        Parameters
+        ----------
+        atoms : sequence of int
+            Atoms of the crystal.
+        cells : numpy.ndarray of int, shape (len(atoms), k)
+            Cell of each, in units of the lattice of the crystal.
+
+        Returns
+        -------
+        numpy.ndarray of shape (len(atoms), 3)
+        """
+        basis = lattice_basis(_padded(self.supercell))
+        copy = {
+            reduce_cell(step, basis): m
+            for m, step in enumerate(_padded(self.steps))
+        }
+        wanted = [copy[reduce_cell(cell, basis)] for cell in _padded(cells)]
+        return self.offsets[wanted, atoms]
+
+
+def _padded(vectors):
+    """Return integer vectors with three components as tuples."""
+    vectors = np.asarray(vectors, dtype=int)
+    missing = 3 - vectors.shape[1]
+    return [
+        tuple(row) for row in np.pad(vectors, ((0, 0), (0, missing))).tolist()
+    ]
+
+
+def composition_difference(rebuilt, crystal):
+    """Say how the compositions differ, per atom of the crystal.
+
+    Parameters
+    ----------
+    rebuilt, crystal : numpy.ndarray of int
+        Atomic numbers.
+
+    Returns
+    -------
+    str
+        Empty if both consist of the same elements in the same ratio.
+    """
+    ours, theirs = Counter(rebuilt.tolist()), Counter(crystal.tolist())
+    shares = {
+        n: (ours[n] / len(rebuilt), theirs[n] / len(crystal))
+        for n in {*ours, *theirs}
+    }
+    if all(abs(a - b) < 1e-6 for a, b in shares.values()):
+        return ""
+    return ", ".join(
+        f"{chemical_symbols[n]}: {100 * a:.1f} % instead of {100 * b:.1f} %"
+        for n, (a, b) in sorted(shares.items())
+        if abs(a - b) >= 1e-6
+    )
+
+
+def compare(rebuilt, crystal, partners=None):
+    """Lay a rebuilt framework on the crystal and measure the difference.
+
+    Parameters
+    ----------
+    rebuilt, crystal : Periodic
+        The two structures. They repeat in equally many directions.
+    partners : numpy.ndarray of int, optional
+        For every atom of the rebuilt framework an atom of the crystal, if both
+        have the same lattice vectors in the same order. This gives the
+        relation of the cells and a first shift. The pairs are found anew,
+        because a symmetric unit may lie on itself in another way. Without it,
+        the relation is searched for, and mirror images count as equal.
+
+    Returns
+    -------
+    Comparison or None
+        ``None`` if there is no way to give each atom a partner of its element
+        within 3 Å.
+    """
+    k = len(crystal.lattice)
+    if partners is not None:
+        matrix = np.linalg.inv(rebuilt.frame) @ crystal.frame
+        offsets = crystal.positions[partners] - rebuilt.positions @ matrix
+        # All offsets are equal up to lattice vectors and displacements.
+        inverse = np.linalg.pinv(crystal.lattice)
+        for _ in range(3):
+            middle = np.median(offsets, axis=0)
+            steps = np.rint((offsets - middle) @ inverse)
+            offsets -= steps @ crystal.lattice
+        whole = np.eye(k, dtype=int)
+        shift = np.median(offsets, axis=0)
+        return _pair(rebuilt, crystal, matrix, shift, whole, whole)
+
+    best = None
+    for trial in _relations(rebuilt, crystal):
+        result = _pair(rebuilt, crystal, *trial)
+        if result is not None and (
+            best is None or result.rms_displacement < best.rms_displacement
+        ):
+            best = result
+            if best.max_displacement < _GOOD_ENOUGH:
+                break
+    return best
+
+
+def _pair(rebuilt, crystal, matrix, shift, ours, theirs):
+    """Find the partners of all atoms for a relation of the cells.
+
+    Parameters
+    ----------
+    rebuilt, crystal : Periodic
+        The two structures.
+    matrix, shift : numpy.ndarray
+        ``positions @ matrix + shift`` lays the rebuilt framework on the crystal.
+    ours, theirs : numpy.ndarray of int, shape (k, k)
+        A cell that both have in common, in units of the lattice of the rebuilt
+        framework and of the crystal.
+    """
+    rebuilt, _ = rebuilt.repeated(ours)
+    n_atoms = len(crystal.numbers)
+    is_heavy = crystal.numbers != 1
+    crystal, steps = crystal.repeated(theirs)
+    n = len(crystal.numbers)
+    if len(rebuilt.numbers) != n:
+        return None
+    cell, moved = crystal.cell, rebuilt.positions @ matrix + shift
+    for attempt in range(4):
+        pairs = _nearest_pairs(crystal, rebuilt.numbers, moved, cell)
+        first, second, distances, images = pairs
+        weights = csr_matrix((distances**2 + 1e-6, (first, second)), (n, n))
+        try:
+            rows, partners = min_weight_full_bipartite_matching(weights)
+        except ValueError:
+            return None
+        partners = partners[np.argsort(rows)]
+        chosen = np.searchsorted(
+            first.astype(np.int64) * n + second,
+            np.arange(n, dtype=np.int64) * n + partners,
+        )
+        offsets = moved[partners] + images[chosen] @ cell - crystal.positions
+        drift = offsets.mean(axis=0)
+        if np.linalg.norm(drift) < 1e-3 or attempt == 3:
+            break
+        moved = moved - drift
+    offsets -= drift
+    # The part of the relation that is no rotation, seen from the crystal.
+    stretch = np.linalg.svd(matrix, compute_uv=False)
+    shape = len(steps), n_atoms
+    return Comparison(
+        offsets.reshape(*shape, 3),
+        partners.reshape(shape),
+        is_heavy,
+        np.sort(1.0 / stretch - 1.0),
+        steps,
+        np.asarray(theirs),
+        bool(np.linalg.det(matrix) < 0),
+        moved - drift,
+    )
+
+
+def _nearest_pairs(crystal, numbers, moved, cell):
+    """Return all pairs of equal atoms near each other, sorted and once each.
+
+    Returns
+    -------
+    first, second : numpy.ndarray of int
+        Atom of the crystal and of the rebuilt framework.
+    distances : numpy.ndarray
+        Between the nearest images.
+    images : numpy.ndarray of int, shape (m, 3)
+        Cell of the second atom.
+    """
+    n = len(crystal.numbers)
+    all_numbers = np.append(crystal.numbers, numbers)
+    first, second, distances, images = touching_pairs(
+        np.vstack([crystal.positions, moved]),
+        cell,
+        np.full(2 * n, MAX_DISPLACEMENT / 2),
+    )
+    wanted = (
+        (first < n)
+        & (second >= n)
+        & (all_numbers[first] == all_numbers[second])
+    )
+    first, second = first[wanted], second[wanted] - n
+    distances, images = distances[wanted], images[wanted]
+    # Of several images of a pair only the nearest one counts.
+    order = np.lexsort([distances, second, first])
+    first, second = first[order], second[order]
+    is_new = np.ones(len(first), dtype=bool)
+    is_new[1:] = (np.diff(first) != 0) | (np.diff(second) != 0)
+    order = order[is_new]
+    return first[is_new], second[is_new], distances[order], images[order]
+
+
+def _points_in_cell(whole):
+    """Return the lattice points inside a cell given by integer vectors."""
+    whole = np.asarray(whole, dtype=int)
+    k = len(whole)
+    corners = np.array(list(itertools.product((0, 1), repeat=k))) @ whole
+    low, high = corners.min(axis=0), corners.max(axis=0)
+    ranges = [range(a, b + 1) for a, b in zip(low, high, strict=True)]
+    points = np.array(list(itertools.product(*ranges)))
+    inside = points @ np.linalg.inv(whole)
+    return points[((inside > -1e-6) & (inside < 1 - 1e-6)).all(axis=1)]
+
+
+def _frame(lattice):
+    """Return lattice vectors, completed by a unit normal for a layer."""
+    if len(lattice) == 3:
+        return lattice
+    normal = np.cross(*lattice)
+    return np.vstack([lattice, normal / np.linalg.norm(normal)])
+
+
+def _relations(rebuilt, crystal):
+    """Yield likely relations between two structures, the best ones first.
+
+    Yields
+    ------
+    tuple
+        ``matrix``, ``shift``, ``ours`` and ``theirs`` as in :func:`_pair`.
+    """
+    counts = Counter(crystal.numbers.tolist())
+    if set(counts) != set(rebuilt.numbers.tolist()):
+        return
+    rare = min(counts, key=lambda n: (n == 1, counts[n], -n))
+    theirs = crystal.positions[crystal.numbers == rare]
+    ours = rebuilt.positions[rebuilt.numbers == rare]
+    short = _short_basis(rebuilt.lattice)
+    # The short basis in units of the original lattice vectors.
+    change = np.rint(short @ np.linalg.pinv(rebuilt.lattice)).astype(int)
+    inverse = np.linalg.pinv(crystal.lattice)
+
+    trials = []
+    for vectors in _similar_bases(short, theirs, crystal.lattice):
+        common = _common_cell(crystal.lattice @ np.linalg.pinv(vectors))
+        if common is None:
+            continue
+        in_ours, in_theirs = common
+        # Make the relation exact, the vectors were read from single atoms.
+        vectors = np.linalg.inv(in_ours) @ in_theirs @ crystal.lattice
+        target = _frame(vectors)
+        signs = (1.0,) if len(vectors) == 3 else (1.0, -1.0)
+        for sign in signs:
+            if len(vectors) == 2:
+                target = np.vstack([vectors, sign * _frame(vectors)[2]])
+            matrix = np.linalg.inv(_frame(short)) @ target
+            moved = ours @ matrix
+            for point in theirs:
+                shift = point - moved[0]
+                misfit = 0.0
+                # A few atoms are enough to discard most of the shifts.
+                for some in (moved[:4], moved[4:]):
+                    if not len(some):
+                        continue
+                    gaps = (some + shift)[:, np.newaxis] - theirs
+                    gaps -= np.rint(gaps @ inverse) @ crystal.lattice
+                    nearest = np.sum(gaps**2, axis=-1).min(axis=1)
+                    if nearest.max() > _COARSE**2:
+                        break
+                    misfit += float(nearest.sum())
+                else:
+                    trials.append((misfit, matrix, shift, common))
+        if len(trials) > _MAX_TRIALS:
+            break
+    trials.sort(key=lambda trial: round(trial[0], 6))
+    n_left = _MAX_PAIRED_ATOMS
+    for _, matrix, shift, (in_ours, in_theirs) in trials[:_MAX_FULL_TRIALS]:
+        yield matrix, shift, in_ours @ change, in_theirs
+        n_left -= len(crystal.numbers) * round(abs(np.linalg.det(in_theirs)))
+        if n_left < 0:
+            return
+
+
+def _common_cell(ratio):
+    """Return a cell of whole cells of both structures.
+
+    Parameters
+    ----------
+    ratio : numpy.ndarray of shape (k, k)
+        Lattice vectors of the crystal in units of those rebuilt.
+
+    Returns
+    -------
+    (numpy.ndarray of int, numpy.ndarray of int) or None
+        The vectors of that cell in units of the rebuilt lattice and in units
+        of the lattice of the crystal.
+    """
+    k = len(ratio)
+    for q in _DENOMINATORS:
+        whole = np.rint(q * ratio).astype(int)
+        if np.abs(q * ratio - whole).max() > _MAX_ROUNDING:
+            continue
+        if abs(np.linalg.det(whole)) < 0.5:
+            return None
+        combinations = np.array(list(itertools.product(range(q), repeat=k)))
+        fitting = combinations[((combinations @ whole) % q == 0).all(axis=1)]
+        basis = lattice_basis(
+            _padded(np.vstack([fitting, q * np.eye(k, dtype=int)]))
+        )
+        theirs = np.array(basis)[:, :k]
+        return theirs @ whole // q, theirs
+    return None
+
+
+def _short_basis(lattice):
+    """Return a basis of short lattice vectors."""
+    basis = np.array(lattice, dtype=float)
+    k = len(basis)
+    while True:
+        order = np.argsort(np.linalg.norm(basis, axis=1), kind="stable")
+        basis = basis[order]
+        for i, j in itertools.combinations(range(k - 1, -1, -1), 2):
+            step = np.rint(basis[i] @ basis[j] / (basis[j] @ basis[j]))
+            shorter = basis[i] - step * basis[j]
+            if shorter @ shorter < basis[i] @ basis[i] * (1 - 1e-9):
+                basis[i] = shorter
+                break
+        else:
+            return basis
+
+
+def _similar_bases(basis, points, lattice):
+    """Yield translations of the crystal that are similar to some vectors.
+
+    The crystal may deviate a little from a structure with a smaller cell, so
+    every vector counts that brings all given points close to others.
+    """
+    k = len(basis)
+    lengths = np.linalg.norm(basis, axis=1)
+    reach = lengths.max() * (1 + MAX_STRAIN)
+    inverse = np.linalg.pinv(lattice)
+    between = points - points[0]
+    between -= np.rint(between @ inverse) @ lattice
+    # One cell more, because these differences may be half a cell long.
+    ranges = [
+        range(-n - 1, n + 2)
+        for n in np.ceil(reach * np.linalg.norm(inverse, axis=0)).astype(int)
+    ]
+    steps = np.array(list(itertools.product(*ranges))) @ lattice
+    if k == 2:
+        # Translations lie in the layer.
+        between = between - np.outer(
+            between @ _frame(lattice)[2], _frame(lattice)[2]
+        )
+    vectors = (between + steps[:, np.newaxis]).reshape(-1, 3)
+    norms = np.linalg.norm(vectors, axis=1)
+    fits = np.any(
+        np.abs(norms[:, np.newaxis] / lengths - 1) < MAX_STRAIN, axis=1
+    )
+    vectors = vectors[fits]
+    vectors = vectors[np.argsort(norms[fits].round(3), kind="stable")]
+    good = []
+    for vector in vectors[:_MAX_VECTORS]:
+        for some in (points[:4], points[4:]):
+            if not len(some):
+                continue
+            gaps = (some + vector)[:, np.newaxis] - points
+            gaps -= np.rint(gaps @ inverse) @ lattice
+            if np.sum(gaps**2, axis=-1).min(axis=1).max() > _COARSE**2:
+                break
+        else:
+            good.append(vector)
+    if not good:
+        return
+    good = np.array(good)
+    norms = np.linalg.norm(good, axis=1)
+    pools = [
+        good[np.abs(norms / length - 1) < MAX_STRAIN] for length in lengths
+    ]
+    metric = basis @ basis.T
+    cosines = metric / np.outer(lengths, lengths)
+    volume = np.sqrt(np.linalg.det(metric))
+
+    found = [[vector] for vector in pools[0]]
+    for i in range(1, k):
+        found = [
+            [*chosen, vector]
+            for chosen in found
+            for vector in pools[i]
+            if all(
+                abs(_cosine(other, vector) - cosines[j, i]) < MAX_STRAIN
+                for j, other in enumerate(chosen)
+            )
+        ]
+    ranked = []
+    for chosen in found:
+        vectors = np.array(chosen)
+        ours = vectors @ vectors.T
+        ratio = np.sqrt(max(np.linalg.det(ours), 0.0)) / volume
+        if abs(ratio - 1) < 3 * MAX_STRAIN:
+            misfit = float(np.abs(ours - metric).max())
+            ranked.append((round(misfit, 3), len(ranked), vectors))
+    ranked.sort(key=lambda entry: entry[:2])
+    for *_, vectors in ranked[:_MAX_RELATIONS]:
+        yield vectors
+
+
+def _cosine(a, b):
+    """Return the cosine of the angle between two vectors."""
+    return a @ b / np.sqrt((a @ a) * (b @ b))
