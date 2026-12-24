@@ -73,6 +73,8 @@ MAX_REPEATS = 4
 # Joints that fit worse than this are not bonds any more (angstrom, degrees).
 MAX_GAP = 0.5
 MAX_BEND = 30.0
+# A bend that relaxes without much strain; larger ones are reported.
+LARGE_BEND = 10.0
 
 # Where coplanar linkers would overlap, they are turned in steps of this
 # (degrees).
@@ -221,8 +223,10 @@ class PeriodicBuilder:
         Returns
         -------
         Framework
-            The framework. Rods run along the third cell vector, sheets
-            along the first two. ``info`` holds
+            The framework that fits best. Several may fit equally well, and
+            then it takes :meth:`build_all` to find the one that a material
+            adopts; a log message says so. Rods run along the third cell
+            vector, sheets along the first two. ``info`` holds
 
             ``topology``
                 The net in its final geometry.
@@ -290,8 +294,11 @@ class PeriodicBuilder:
             (assembly.refine(start) for start in assembly.search()),
             key=lambda solution: round(solution.score, 6),
         )
-        frameworks, refusal = [], None
+        frameworks, n_fitting, refusal = [], 0, None
+        worst = np.inf
         for solution in assembly.distinct(solutions):
+            if solution.misfit > worst:
+                continue
             try:
                 framework = assembly.framework(solution, wrap)
             except PeriodicBuildError as error:
@@ -299,26 +306,50 @@ class PeriodicBuilder:
                 refusal = refusal or error
                 continue
             frameworks.append(framework)
-            if only_best and framework.info["min_contact"] >= CLASH_FRACTION:
-                break
+            if framework.info["min_contact"] >= CLASH_FRACTION:
+                n_fitting += 1
+                if only_best:
+                    # Look on just to tell whether this choice is arbitrary.
+                    worst = solution.misfit + SCORE_TOLERANCE
+                    if n_fitting > 1:
+                        break
         if not frameworks:
             raise refusal
         # No fit makes up for atoms on top of each other.
         frameworks.sort(key=lambda f: f.info["min_contact"] < CLASH_FRACTION)
-        if (contact := frameworks[0].info["min_contact"]) < CLASH_FRACTION:
-            logger.warning(
-                "Atoms overlap: the closest are at %.0f%% of their van der "
-                "Waals distance.",
-                100 * contact,
-            )
-        used = frameworks[:1] if only_best else frameworks
-        if mirrored := {bbs[i].name for f in used for i in f.info["mirrored"]}:
+        _report_doubts(frameworks[0])
+        if only_best:
+            if n_fitting > 1:
+                logger.info(
+                    "The blocks fit equally well in another arrangement; "
+                    "build_all returns all of them."
+                )
+            frameworks = frameworks[:1]
+        if mirrored := {
+            bbs[i].name for f in frameworks for i in f.info["mirrored"]
+        }:
             logger.info(
                 "Contains the mirror image of %s, see info['mirrored']; pass "
                 "mirror=False to keep all blocks as they are.",
                 " and ".join(sorted(mirrored)),
             )
         return frameworks
+
+
+def _report_doubts(framework):
+    """Warn if atoms overlap or bonds are bent."""
+    if (contact := framework.info["min_contact"]) < CLASH_FRACTION:
+        logger.warning(
+            "Atoms overlap: the closest are at %.0f%% of their van der "
+            "Waals distance.",
+            100 * contact,
+        )
+    if (bend := framework.info["max_bend"]) > LARGE_BEND:
+        logger.warning(
+            "The linker does not suit the blocks: bonds between them are "
+            "bent by up to %.0f degrees.",
+            bend,
+        )
 
 
 @dataclass(frozen=True)

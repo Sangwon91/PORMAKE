@@ -512,6 +512,38 @@ def test_the_net_decides_how_rods_are_arranged(kgm):
     assert 10 < framework.info["max_bend"] < 30
 
 
+def test_an_arbitrary_choice_is_reported(hcb, sql, caplog):
+    """Two arrangements of this rod fit perfectly, and one is the crystal."""
+    caplog.set_level("INFO", logger="pormake")
+    first = build(hcb, load("Zn-dobpdc"))
+    assert "build_all" in caplog.text
+
+    found = PeriodicBuilder().build_all(hcb, blocks(hcb, load("Zn-dobpdc")))
+    assert np.allclose(found[0].atoms.positions, first.atoms.positions)
+    assert [symmetry(f.atoms)[0] for f in found] == [148, 152]
+
+    # Here all other arrangements fit worse, or their atoms overlap.
+    for net, rod, linker in (
+        (sql, "Al-MIL-53", load("phenylene")),
+        (hcb, "Zn-IRMOF-74", None),
+    ):
+        caplog.clear()
+        build(net, load(rod), linker)
+        assert "build_all" not in caplog.text
+
+
+def test_strongly_bent_joints_are_reported(database, caplog):
+    """The ends of E97 are not opposite to each other."""
+    net, sheet = stack(), load("Zn2-bdc2-py2")
+    bent = build(net, sheet, database.get_bb("E97"))
+    assert bent.info["max_bend"] > 20
+    assert "26 degrees" in caplog.text
+
+    caplog.clear()
+    build(net, sheet, database.get_bb("E14"))
+    assert caplog.text == ""
+
+
 # Handedness.
 
 
