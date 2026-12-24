@@ -773,10 +773,15 @@ def _join_nearest(
     give it more edges than that.
     """
     first_of_type = np.unique(vertices.types, return_index=True)[1]
+    pairs = [
+        pair
+        for node, vertex in zip(net.nodes, first_of_type, strict=True)
+        for pair in _nearest_pairs(net, node, vertex, vertices)
+    ]
+    # The edges are numbered from the shortest to the longest.
     orbits = [
         _edge_orbit(symmetry, vertices, index, image)
-        for node, vertex in zip(net.nodes, first_of_type, strict=True)
-        for _, index, image in _nearest_pairs(net, node, vertex, vertices)
+        for _, index, image in sorted(pairs, key=lambda pair: pair[0])
     ]
     if not orbits:
         raise _error(net, "none of its nodes has a neighbor")

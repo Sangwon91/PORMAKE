@@ -287,6 +287,8 @@ def test_nearest_neighbors_are_joined_if_the_file_means_that(database, name):
     assert edges_as_set(joined) == edges_as_set(expand(net))
     # Equivalent edges have the same number, and no number is left out.
     assert set(joined.edge_types) == set(range(len(net.edges)))
+    by_type = joined.edge_lengths[np.argsort(joined.edge_types)]
+    assert (np.diff(by_type) > -1e-3).all()
 
 
 @pytest.mark.parametrize(
