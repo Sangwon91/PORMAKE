@@ -1,0 +1,524 @@
+"""Building blocks that repeat in space: rods and sheets.
+
+Many frameworks contain inorganic units without an end, such as the metal
+oxide chains of MOF-74 and MIL-53 or the layers of a pillared-layer MOF. A
+:class:`PeriodicBlock` is one period of such a unit. It is the counterpart
+of :class:`~pormake.building_block.BuildingBlock`: its ``X`` atoms mark the
+connection points in the same way, but it also has one (rod) or two (sheet)
+lattice vectors. :mod:`~pormake.periodic_builder` joins these blocks.
+
+Blocks are read from the extended XYZ format, with the bond list that all
+building block files of the package may have at the end::
+
+    34
+    Lattice="0 0 0 0 0 0 0 0 6.63" pbc="F F T" source="where it is from"
+    Al   0.0000  0.0000  0.0000
+    ...
+    X    1.2345  2.3456  0.0000
+       0    1 S
+
+``pbc`` tells rods (``"F F T"``, repeating along the third lattice vector)
+from sheets (``"T T F"``, repeating along the first two). Vectors along
+which a block does not repeat are ignored. A bond may reach into the next
+period; it joins the nearest images, and a pair of atoms joined through two
+different images is listed twice.
+"""
+
+import copy
+import itertools
+from collections import defaultdict
+from pathlib import Path
+
+import ase
+import ase.neighborlist
+import ase.visualize
+import numpy as np
+from ase.data import atomic_numbers, covalent_radii
+from ase.io.extxyz import key_val_dict_to_str, key_val_str_to_dict
+
+from .utils import read_building_block_xyz
+
+# Atoms closer than this multiple of their covalent radii are bonded, unless
+# the bonds are given.
+BOND_SCALE = 1.2
+
+_ROD = (False, False, True)
+_SHEET = (True, True, False)
+
+
+class PeriodicBlock:
+    """One period of a rod or a sheet with its connection points.
+
+    Rods run along z. Sheets lie in the xy plane, with their first lattice
+    vector along x. Files may use any orientation; it is changed on reading.
+
+    Parameters
+    ----------
+    bb_file : str or pathlib.Path
+        Extended XYZ file, see the module documentation.
+
+    Attributes
+    ----------
+    atoms : ase.Atoms
+        The atoms of one period including the ``X`` atoms. ``atoms.cell``
+        has zero vectors along the directions without repetition, and
+        ``atoms.info`` holds the other entries of the file header.
+    name : str
+        Name of the block, taken from the file name.
+    connection_point_indices : numpy.ndarray of int
+        Indices of the ``X`` atoms.
+    bonds : numpy.ndarray of int, shape (n_bonds, 2)
+        Bonded pairs of atoms.
+    bond_types : list of str
+        Type of each bond.
+    bond_vectors : numpy.ndarray of shape (n_bonds, 3)
+        Vector from the first to the second atom of each bond.
+
+    Raises
+    ------
+    ValueError
+        If the file does not describe a rod or a sheet, or a connection
+        point is not bonded to exactly one atom.
+    """
+
+    def __init__(self, bb_file):
+        """Read a block from an extended XYZ file."""
+        path = Path(bb_file)
+        atoms = read_building_block_xyz(path)
+        with path.open(encoding="utf-8") as file:
+            next(file)
+            header = key_val_str_to_dict(next(file))
+        if "Lattice" not in header:
+            raise ValueError(f"{path}: the second line has no Lattice entry")
+
+        bonds, bond_types = atoms.info["bonds"], atoms.info["bond_types"]
+        atoms.info = {
+            key: value
+            for key, value in header.items()
+            if key not in ("Lattice", "pbc", "Properties")
+        }
+        # The extended XYZ format stores the lattice vectors as columns.
+        atoms.set_cell(np.asarray(header["Lattice"]).T)
+        atoms.set_pbc(header.get("pbc", True))
+        self._set(path.stem, atoms, bonds, bond_types)
+
+    @classmethod
+    def from_atoms(cls, name, atoms, bonds=None, bond_types=None):
+        """Make a block from atoms instead of a file.
+
+        Parameters
+        ----------
+        name : str
+            Name of the block.
+        atoms : ase.Atoms
+            One period. ``atoms.pbc`` tells rods from sheets as in a file.
+        bonds : array_like of int, shape (n_bonds, 2), optional
+            Bonded pairs. Found from the distances if omitted.
+        bond_types : list of str, optional
+            Type of each bond, single bonds if omitted.
+
+        Returns
+        -------
+        PeriodicBlock
+            The block.
+        """
+        block = cls.__new__(cls)
+        block._set(name, atoms.copy(), bonds, bond_types)
+        return block
+
+    def _set(self, name, atoms, bonds, bond_types):
+        """Bring ``atoms`` into the standard orientation and find bonds."""
+        self.name = name
+        if tuple(atoms.pbc) not in (_ROD, _SHEET):
+            raise ValueError(
+                f"{name}: pbc must be 'F F T' for a rod or 'T T F' for a "
+                f"sheet, not {atoms.pbc.tolist()}"
+            )
+        lattice = atoms.cell.array[atoms.pbc]
+        if np.linalg.matrix_rank(lattice, tol=1e-3) < len(lattice):
+            raise ValueError(f"{name}: the lattice vectors vanish or coincide")
+        if atoms.pbc[2]:
+            atoms.rotate(lattice[0], "z", rotate_cell=True)
+        else:
+            atoms.rotate(np.cross(*lattice), "z", rotate_cell=True)
+            atoms.rotate(atoms.cell[0], "x", rotate_cell=True)
+        cell = atoms.cell.array.copy()
+        cell[~atoms.pbc] = 0.0
+        # Components that vanish by orientation should not carry noise.
+        cell[np.abs(cell) < 1e-9] = 0.0
+        atoms.set_cell(cell)
+        self.atoms = atoms
+
+        self.connection_point_indices = np.flatnonzero(atoms.symbols == "X")
+        if bonds is None:
+            bonds = _find_bonds(atoms)
+        self.bonds = np.asarray(bonds, dtype=int).reshape(-1, 2)
+        self.bond_types = list(bond_types or ["S"] * len(self.bonds))
+        self.bond_vectors = _nearest_images(atoms, self.bonds)
+        for point in self.connection_point_indices:
+            if (n := np.count_nonzero(self.bonds == point)) != 1:
+                raise ValueError(
+                    f"{name}: connection point {point} has {n} bonds, not 1"
+                )
+
+    @property
+    def periodicity(self):
+        """int: Number of directions of repetition, 1 (rod) or 2 (sheet)."""
+        return int(self.atoms.pbc.sum())
+
+    @property
+    def lattice(self):
+        """numpy.ndarray of shape (periodicity, 3): The lattice vectors."""
+        return self.atoms.cell.array[self.atoms.pbc]
+
+    @property
+    def n_atoms(self):
+        """int: Number of atoms in one period, including ``X`` atoms."""
+        return len(self.atoms)
+
+    @property
+    def n_connection_points(self):
+        """int: Number of connection points in one period."""
+        return len(self.connection_point_indices)
+
+    @property
+    def connection_points(self):
+        """numpy.ndarray of shape (n, 3): Positions of the ``X`` atoms."""
+        return self.atoms.positions[self.connection_point_indices]
+
+    def copy(self):
+        """Return an independent copy.
+
+        Returns
+        -------
+        PeriodicBlock
+            A deep copy.
+        """
+        return copy.deepcopy(self)
+
+    def transformed(self, matrix, shift=(0.0, 0.0, 0.0)):
+        """Return the block after a rotation or reflection and a shift.
+
+        Parameters
+        ----------
+        matrix : array_like of shape (3, 3)
+            Orthogonal matrix, applied to row vectors from the right.
+        shift : array_like of shape (3,), optional
+            Translation applied afterwards.
+
+        Returns
+        -------
+        PeriodicBlock
+            The moved block. Its lattice is moved along.
+        """
+        block = self.copy()
+        block.atoms.set_positions(self.atoms.positions @ matrix + shift)
+        block.atoms.set_cell(self.atoms.cell.array @ matrix)
+        block.bond_vectors = self.bond_vectors @ matrix
+        return block
+
+    def fitted(self, repeats, lattice):
+        """Return several periods as one block, stretched to a lattice.
+
+        Parameters
+        ----------
+        repeats : sequence of int
+            Number of periods to join along each lattice vector.
+        lattice : array_like of shape (periodicity, 3)
+            New lattice vectors, which have to span the same line or plane.
+            The atoms keep their fractional coordinates along them.
+
+        Returns
+        -------
+        PeriodicBlock
+            The larger block.
+        """
+        shifts = np.array(list(itertools.product(*map(range, repeats))))
+        lattice = np.asarray(lattice, dtype=float)
+        # Maps each old lattice vector to the new one, and what is
+        # perpendicular to all of them to itself.
+        old = self.lattice * np.array(repeats)[:, np.newaxis]
+        strain = np.eye(3) + np.linalg.pinv(old) @ (lattice - old)
+
+        n, copies = self.n_atoms, len(shifts)
+        offsets = self.bond_vectors - (
+            self.atoms.positions[self.bonds[:, 1]]
+            - self.atoms.positions[self.bonds[:, 0]]
+        )
+        images = np.rint(offsets @ np.linalg.pinv(self.lattice)).astype(int)
+
+        atoms = ase.Atoms(
+            numbers=np.tile(self.atoms.numbers, copies),
+            charges=np.tile(self.atoms.get_initial_charges(), copies),
+            positions=(
+                (self.atoms.positions + (shifts @ self.lattice)[:, np.newaxis])
+                @ strain
+            ).reshape(-1, 3),
+            pbc=self.atoms.pbc,
+            info=self.atoms.info,
+        )
+        cell = np.zeros((3, 3))
+        cell[self.atoms.pbc] = lattice
+        atoms.set_cell(cell)
+
+        strides = np.cumprod([1, *repeats[:0:-1]])[::-1]
+        bonds = [
+            np.column_stack(
+                [
+                    self.bonds[:, 0] + n * k,
+                    self.bonds[:, 1]
+                    + n * (((shift + images) % repeats) @ strides),
+                ]
+            )
+            for k, shift in enumerate(shifts)
+        ]
+
+        block = PeriodicBlock.__new__(PeriodicBlock)
+        block.name = self.name
+        block.atoms = atoms
+        block.connection_point_indices = np.flatnonzero(atoms.symbols == "X")
+        block.bonds = np.concatenate(bonds)
+        block.bond_types = self.bond_types * copies
+        block.bond_vectors = np.tile(self.bond_vectors @ strain, (copies, 1))
+        return block
+
+    def write(self, filename):
+        """Write the block to a file that :class:`PeriodicBlock` reads.
+
+        Parameters
+        ----------
+        filename : str or pathlib.Path
+            Output path, by convention ending in ``.xyz``.
+        """
+        numbers = " ".join(f"{v:.6g}" for v in self.atoms.cell.array.ravel())
+        pbc = " ".join("FT"[int(p)] for p in self.atoms.pbc)
+        header = [f'Lattice="{numbers}" pbc="{pbc}"']
+        if self.atoms.info:
+            header.append(key_val_dict_to_str(self.atoms.info))
+        lines = [str(self.n_atoms), " ".join(header)]
+        lines += [
+            f"{symbol:<2} {x:12.6f} {y:12.6f} {z:12.6f}"
+            for symbol, (x, y, z) in zip(
+                self.atoms.symbols, self.atoms.positions, strict=True
+            )
+        ]
+        lines += [
+            f"{i:4d} {j:4d} {t}"
+            for (i, j), t in zip(self.bonds, self.bond_types, strict=True)
+        ]
+        Path(filename).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def view(self, *args, **kwargs):
+        """Open the block in the ASE viewer; arguments are passed on."""
+        ase.visualize.view(self.atoms, *args, **kwargs)
+
+    def __repr__(self):
+        """Return the name, the kind and the number of connection points."""
+        kind = {1: "rod", 2: "sheet"}[self.periodicity]
+        return (
+            f"PeriodicBlock: {self.name} ({kind}), "
+            f"# of connection points: {self.n_connection_points}"
+        )
+
+
+def _find_bonds(atoms):
+    """Return the bonded pairs of a periodic structure from its distances.
+
+    Connection points are not bonded to each other. A pair joined through
+    several images is listed once for each.
+    """
+    radii = covalent_radii.copy()
+    radii[atomic_numbers["X"]] = 0.45
+    first, second, shifts = ase.neighborlist.neighbor_list(
+        "ijS", atoms, BOND_SCALE * radii[atoms.numbers]
+    )
+    bonds = [
+        (i, j)
+        for i, j, shift in zip(first, second, shifts.tolist(), strict=True)
+        if (i < j or (i == j and shift > [0, 0, 0]))
+        and not atoms.numbers[i] == atoms.numbers[j] == 0
+    ]
+    return np.array(sorted(bonds), dtype=int).reshape(-1, 2)
+
+
+def _nearest_images(atoms, bonds):
+    """Return the vector of every bond.
+
+    A pair that is listed several times takes its nearest images in turn.
+    """
+    lattice = atoms.cell.array[atoms.pbc]
+    shifts = np.array(
+        list(itertools.product(range(-2, 3), repeat=len(lattice)))
+    )
+    offsets = shifts @ lattice
+    vectors = np.zeros((len(bonds), 3))
+    rank = defaultdict(int)
+    for n, (i, j) in enumerate(bonds.tolist()):
+        delta = atoms.positions[j] - atoms.positions[i]
+        home = np.rint(delta @ np.linalg.pinv(lattice))
+        images = delta - home @ lattice + offsets
+        if i == j:
+            # The images s and -s of an atom describe the same bond.
+            images = np.array(
+                [
+                    offset
+                    for shift, offset in zip(
+                        shifts.tolist(), offsets, strict=True
+                    )
+                    if shift > [0] * len(lattice)
+                ]
+            )
+        # Rounding keeps the choice between equal images free of noise.
+        order = np.argsort(
+            np.linalg.norm(images, axis=1).round(6), kind="stable"
+        )
+        pair = (min(i, j), max(i, j))
+        vectors[n] = images[order[rank[pair]]]
+        rank[pair] += 1
+    return vectors
+
+
+def cut_blocks(crystal, cuts, names=None):
+    """Cut a crystal into rods, sheets and finite blocks.
+
+    This is how a block is made from a published structure: list the bonds
+    between the units, and every unit comes out with connection points at the
+    middle of the bonds that were cut.
+
+    Parameters
+    ----------
+    crystal : ase.Atoms
+        An ordered periodic structure with all atoms of the unit cell.
+    cuts : iterable of (int, int)
+        Pairs of bonded atoms to separate, through every image in which they
+        are bonded.
+    names : sequence of str, optional
+        Names of the units, in the order of their first atoms. By default
+        ``"block0"``, ``"block1"`` and so on.
+
+    Returns
+    -------
+    list of PeriodicBlock or ase.Atoms
+        All units of the unit cell, equivalent ones included. Finite units
+        are given as atoms with the ``X`` atoms last.
+
+    Raises
+    ------
+    ValueError
+        If a cut is not a bond, or a unit repeats in all three directions.
+    """
+    first, second, shifts, vectors = ase.neighborlist.neighbor_list(
+        "ijSD", crystal, BOND_SCALE * covalent_radii[crystal.numbers]
+    )
+    cuts = {frozenset((int(i), int(j))) for i, j in cuts}
+    bonded = {
+        frozenset(pair)
+        for pair in zip(first.tolist(), second.tolist(), strict=True)
+    }
+    if cuts - bonded:
+        raise ValueError(
+            f"not bonded: {sorted(sorted(pair) for pair in cuts - bonded)}"
+        )
+
+    kept = defaultdict(list)
+    ends = defaultdict(list)
+    for i, j, shift, vector in zip(
+        first.tolist(), second.tolist(), shifts, vectors, strict=True
+    ):
+        if frozenset((i, j)) in cuts:
+            ends[i].append(vector)
+        else:
+            kept[i].append((j, shift))
+
+    units, seen = [], set()
+    for start in range(len(crystal)):
+        if start in seen:
+            continue
+        cells, periods = _unfold(start, kept)
+        seen |= set(cells)
+        name = names[len(units)] if names else f"block{len(units)}"
+        units.append(_unit(name, crystal, cells, periods, ends))
+    return units
+
+
+def _unfold(start, bonded):
+    """Collect the atoms connected to one atom, following its bonds.
+
+    Returns
+    -------
+    cells : dict
+        For every atom, the lattice translation of the copy that is reached
+        first.
+    periods : numpy.ndarray of int, shape (n, 3)
+        Translations between two copies of an atom in the same unit.
+    """
+    cells = {start: np.zeros(3, dtype=int)}
+    periods = {(0, 0, 0)}
+    queue = [start]
+    for i in queue:
+        for j, shift in bonded[i]:
+            cell = cells[i] + shift
+            if j not in cells:
+                cells[j] = cell
+                queue.append(j)
+            else:
+                periods.add(tuple((cell - cells[j]).tolist()))
+    return cells, np.array(sorted(periods))
+
+
+def _unit(name, crystal, cells, periods, ends):
+    """Return one connected unit of a crystal with its connection points."""
+    dimension = np.linalg.matrix_rank(periods)
+    if dimension == 3:
+        raise ValueError(
+            f"{name} still repeats in all three directions; cut more bonds"
+        )
+    members = sorted(cells)
+    place = np.array([cells[i] for i in members]) @ crystal.cell.array
+    positions = crystal.positions[members] + place
+    points = [
+        position + vector / 2
+        for i, position in zip(members, positions, strict=True)
+        for vector in ends[i]
+    ]
+    atoms = ase.Atoms(
+        [crystal[i].symbol for i in members] + ["X"] * len(points),
+        positions=np.vstack([positions, *points]),
+        info=dict(crystal.info),
+    )
+    if dimension == 0:
+        return atoms
+
+    lattice = _shortest_basis(periods @ crystal.cell.array, dimension)
+    cell = np.zeros((3, 3))
+    pbc = _ROD if dimension == 1 else _SHEET
+    cell[list(pbc)] = lattice
+    atoms.set_cell(cell)
+    atoms.set_pbc(pbc)
+    block = PeriodicBlock.from_atoms(name, atoms)
+    # Put the unit at the origin, where rotations about its axis are easy.
+    block.atoms.positions -= np.mean(
+        block.connection_points if points else block.atoms.positions, axis=0
+    )
+    return block
+
+
+def _shortest_basis(vectors, dimension):
+    """Return a short basis of the lattice generated by some translations."""
+    while True:
+        lengths = np.linalg.norm(vectors, axis=1).round(6)
+        # Among equally long vectors, prefer those along +x, then +y, +z.
+        order = np.lexsort([*(-vectors.round(6).T[::-1]), lengths])
+        basis = np.empty((0, 3))
+        for vector in vectors[order]:
+            trial = np.vstack([basis, vector])
+            if np.linalg.matrix_rank(trial, tol=1e-3) == len(trial):
+                basis = trial
+            if len(basis) == dimension:
+                break
+        rest = vectors - np.rint(vectors @ np.linalg.pinv(basis)) @ basis
+        rest = rest[np.linalg.norm(rest, axis=1) > 1e-3]
+        if len(rest) == 0:
+            return basis
+        # Some translations lie between the points of this lattice.
+        vectors = np.vstack([basis, rest])
