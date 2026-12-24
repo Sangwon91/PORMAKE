@@ -21,8 +21,9 @@ The build is a search followed by a refinement:
    position of every block, and the rotation of rods about their axis are
    chosen such that all joints fit as well as possible. Blocks and linkers
    stay rigid.
-5. Fuse the bonds of the best one into a
-   :class:`~pormake.framework.Framework`.
+5. Turn straight linkers about their axes where atoms would overlap, and fuse
+   the bonds into a :class:`~pormake.framework.Framework`. The best fit among
+   the arrangements without overlap wins.
 
 Rods are parallel, and finite nodes cannot be mixed with periodic ones.
 """
