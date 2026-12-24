@@ -63,13 +63,19 @@ def _count_linkers(node: Block, neighbors: int, linker: Block) -> int:
 
 
 def build(
-    selection: Selection, topology: Topology, blocks: Blocks, max_atoms: int
+    selection: Selection,
+    topology: Topology,
+    blocks: Blocks,
+    max_atoms: int,
+    max_arrangements: int | None = None,
 ) -> dict:
     """Build a structure and describe it for the page."""
     with collect_warnings() as warnings:
         bbs = blocks.by_slot(topology)
         if blocks.are_periodic:
-            result = _build_periodic(selection, topology, bbs, max_atoms)
+            result = _build_periodic(
+                selection, topology, bbs, max_atoms, max_arrangements
+            )
         else:
             framework = Builder().build(
                 topology,
@@ -92,7 +98,11 @@ def build(
 
 
 def _build_periodic(
-    selection: Selection, topology: Topology, bbs: list, max_atoms: int
+    selection: Selection,
+    topology: Topology,
+    bbs: list,
+    max_atoms: int,
+    max_arrangements: int | None,
 ) -> dict:
     """Join rods or sheets in every way that fits."""
     try:
@@ -103,10 +113,11 @@ def _build_periodic(
         return {"error": f"The build found no structure: {error}."}
     # Together they are no larger than the largest single structure.
     n_atoms = len(frameworks[0].atoms)
-    shown = frameworks[: max(1, max_atoms // n_atoms)]
+    shown = frameworks[: max(1, max_atoms // n_atoms)][:max_arrangements]
     return {
         "title": selection.title(),
         "n_atoms": n_atoms,
+        "mass": _total_mass(frameworks[0]),
         "formula": frameworks[0].atoms.get_chemical_formula(),
         "charge": _total_charge(frameworks[0]),
         "owners": list_owners(frameworks[0]),
@@ -146,6 +157,11 @@ def list_owners(framework: Framework) -> list[int]:
         )
         owners += [i] * n_atoms
     return owners
+
+
+def _total_mass(framework: Framework) -> float:
+    """Return the mass of a cell in atomic mass units."""
+    return round(float(framework.atoms.get_masses().sum()), 3)
 
 
 def _total_charge(framework: Framework) -> float | None:
@@ -206,6 +222,7 @@ def describe_framework(framework: Framework, title: str) -> dict:
         "title": title,
         "cif": _cif_text(framework, title),
         "n_atoms": len(framework.atoms),
+        "mass": _total_mass(framework),
         "formula": framework.atoms.get_chemical_formula(),
         "cell": framework.atoms.cell.cellpar().round(3).tolist(),
         "max_rmsd": round(worst, 4),

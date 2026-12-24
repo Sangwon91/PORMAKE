@@ -47,6 +47,10 @@ class Failure:
     what: str
 
 
+class _End:
+    """What a task of several parts sends after the last one."""
+
+
 class Runner:
     """Run a limited number of tasks, each in a process of its own.
 
@@ -74,7 +78,9 @@ class Runner:
         self._max_bytes = max_bytes
         self._max_seconds = max_seconds
 
-    def start(self, task: Callable, *arguments: Any) -> Iterator:
+    def start(
+        self, task: Callable, *arguments: Any, in_parts: bool = False
+    ) -> Iterator:
         """Start a task and return its events.
 
         Parameters
@@ -83,6 +89,9 @@ class Runner:
             Function of a module, which the new process finds by its name.
         *arguments
             What to call it with.
+        in_parts : bool, optional
+            Whether the task is a generator, whose parts are to be yielded
+            as they come. The limit of time then holds for each part.
 
         Returns
         -------
@@ -109,7 +118,7 @@ class Runner:
         except BaseException:
             self._places.release()
             raise
-        events = self._watch(process, receiver)
+        events = self._watch(process, receiver, in_parts)
         # Closing a generator that never ran would skip its ``finally``.
         next(events)
         return events
@@ -119,34 +128,41 @@ class Runner:
         *_, outcome = self.start(task, *arguments)
         return outcome
 
-    def _watch(self, process: BaseProcess, receiver: Connection) -> Iterator:
-        """Yield signs of life until there is an outcome or a limit is hit.
-
-        The limits are enforced from here, because no thread of the task can
-        run while a library holds its interpreter lock.
-        """
-        deadline = time.monotonic() + self._max_seconds
+    def _watch(
+        self, process: BaseProcess, receiver: Connection, in_parts: bool
+    ) -> Iterator:
+        """Yield signs of life, and parts, until the task ends."""
         try:
             yield None
-            while not receiver.poll(_HEARTBEAT_SECONDS):
-                if _memory_of(process.pid) > self._max_bytes:
-                    size = self._max_bytes / 2**30
-                    outcome = Failure(f"was stopped at {size:.3g} GB of memory")
-                    break
-                if time.monotonic() > deadline:
-                    outcome = Failure(
-                        f"was stopped after {self._max_seconds:g} seconds"
-                    )
-                    break
-                yield None
-            else:
-                outcome = _receive(process, receiver)
+            outcome = yield from self._await(process, receiver)
+            while in_parts and not isinstance(outcome, Failure | _End):
+                yield outcome
+                outcome = yield from self._await(process, receiver)
         finally:
             process.kill()
             process.join()
             receiver.close()
             self._places.release()
-        yield outcome
+        if not isinstance(outcome, _End):
+            yield outcome
+
+    def _await(self, process: BaseProcess, receiver: Connection) -> Iterator:
+        """Yield signs of life until the task sends something; return it.
+
+        The limits are enforced from here, because no thread of the task can
+        run while a library holds its interpreter lock.
+        """
+        deadline = time.monotonic() + self._max_seconds
+        while not receiver.poll(_HEARTBEAT_SECONDS):
+            if _memory_of(process.pid) > self._max_bytes:
+                size = self._max_bytes / 2**30
+                return Failure(f"was stopped at {size:.3g} GB of memory")
+            if time.monotonic() > deadline:
+                return Failure(
+                    f"was stopped after {self._max_seconds:g} seconds"
+                )
+            yield None
+        return _receive(process, receiver)
 
 
 def _receive(process: BaseProcess, receiver: Connection) -> Any:
@@ -189,6 +205,10 @@ def _work(sender: Connection, task: Callable, arguments: tuple) -> None:
     threading.Thread(target=_end_with_page, daemon=True).start()
     try:
         outcome = task(*arguments)
+        if isinstance(outcome, Iterator):
+            for part in outcome:
+                sender.send(part)
+            outcome = _End()
     except Exception as error:
         logger.exception("A task of the web page failed")
         outcome = Failure(f"failed: {error}")

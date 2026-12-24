@@ -24,12 +24,14 @@ from ..log import logger
 from ..rcsr import RcsrError
 from ..topology import Topology
 from . import builds
+from .batches import MAX_COMBINATIONS, Batch, Batches
 from .blocks import (
     Block,
     find_turns,
     is_file,
     iter_fits,
     resolve_reference,
+    split_reference,
 )
 from .catalog import (
     MAX_UPLOAD_BYTES,
@@ -40,6 +42,7 @@ from .catalog import (
     net_file,
     read_upload,
 )
+from .combinations import Combinations
 from .messages import (
     NetUnavailableError,
     SelectionError,
@@ -56,11 +59,12 @@ from .nets import (
     parse_symmetry,
 )
 from .processes import BusyError, Failure, Runner
-from .python_code import python_code
+from .python_code import python_code, python_code_of_all
 from .selection import (
     BUILDER_MIRRORS,
     Options,
     Selection,
+    check_places,
     parse_edge_type,
     parse_mirror,
     parse_node_type,
@@ -195,6 +199,7 @@ class Application:
         self._builds = Runner(
             MAX_CONCURRENT_BUILDS, limits.bytes, limits.seconds
         )
+        self._batches = Batches(limits.bytes, limits.seconds, limits.atoms)
         self._comparisons = threading.BoundedSemaphore(
             MAX_CONCURRENT_COMPARISONS
         )
@@ -215,6 +220,13 @@ class Application:
             ("POST", r"/api/turns", self._turns),
             ("POST", r"/api/code", self._code),
             ("POST", r"/api/builds", self._build),
+            ("POST", r"/api/batches", self._start_batch),
+            ("POST", r"/api/batches/code", self._batch_code),
+            ("GET", r"/api/batches/([\w-]+)", self._watch_batch),
+            ("POST", r"/api/batches/([\w-]+)/stop", self._stop_batch),
+            ("GET", r"/api/batches/([\w-]+)/([0-9]{1,6})", self._batch_result),
+            ("POST", r"/api/batches/([\w-]+)/table", self._batch_table),
+            ("POST", r"/api/batches/([\w-]+)/files", self._batch_files),
         ]
 
     def __call__(self, environ: dict, start_response: Callable):
@@ -529,6 +541,93 @@ class Application:
 
         return _Response(_started(lines()), "application/x-ndjson")
 
+    def _start_batch(self, body: dict) -> _Response:
+        """Build every combination of some blocks, whoever is looking."""
+        combinations = _read_combinations(body)
+        load = self._load_block(_uploads(body))
+        _, opened, _ = self._open_net(body)
+        # The first one shows whether the net has all places; what does not
+        # fit in the others is said in the table.
+        first = combinations.first
+        check_places(first, opened.topology)
+        names = {
+            split_reference(reference)[0]
+            for references in combinations.references
+            for reference in references
+            if reference
+        }
+        blocks = {name: load(name) for name in sorted(names)}
+        try:
+            batch = self._batches.start(
+                combinations, body, opened.topology, blocks
+            )
+        except BusyError:
+            raise _RequestError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "Other structures are being built. Stop that, or wait until "
+                "it is done.",
+            ) from None
+        return _json_response({"id": batch.id})
+
+    def _batch_code(self, body: dict) -> _Response:
+        """Write the Python code for many combinations."""
+        combinations = _read_combinations(body)
+        _, opened, _ = self._open_net(body)
+        check_places(combinations.first, opened.topology)
+        code = python_code_of_all(
+            combinations,
+            opened.topology,
+            periodic=_flag(body, "periodic", False),
+            steps=opened.steps,
+        )
+        return _json_response({"code": code})
+
+    def _batch(self, batch_id: str) -> Batch:
+        """Return a batch that is still there."""
+        batch = self._batches.get(batch_id)
+        if batch is None:
+            raise _RequestError(
+                HTTPStatus.NOT_FOUND,
+                "These structures are gone. PORMAKE keeps the last ones until "
+                "it is stopped. Build them again.",
+            )
+        return batch
+
+    def _watch_batch(self, batch_id: str) -> _Response:
+        """Stream what comes out of a batch, from its start."""
+        batch = self._batch(batch_id)
+
+        def lines():
+            yield b"\n"
+            for event in batch.watch():
+                yield b"\n" if event is None else _to_json(event) + b"\n"
+
+        return _Response(_started(lines()), "application/x-ndjson")
+
+    def _stop_batch(self, body: dict, batch_id: str) -> _Response:
+        """End a batch; what is finished stays."""
+        self._batch(batch_id).is_stopping = True
+        return _json_response({})
+
+    def _batch_result(self, batch_id: str, number: str) -> _Response:
+        """Return one structure of a batch."""
+        result = self._batch(batch_id).result(int(number))
+        if result is None:
+            raise _RequestError(
+                HTTPStatus.NOT_FOUND, "There is no such structure."
+            )
+        return _json_response(result)
+
+    def _batch_table(self, body: dict, batch_id: str) -> _Response:
+        """Write the numbers of structures as comma-separated values."""
+        table = self._batch(batch_id).table(_numbers(body))
+        return _json_response({"csv": table})
+
+    def _batch_files(self, body: dict, batch_id: str) -> _Response:
+        """Stream a ZIP file with structures and their numbers."""
+        parts = self._batch(batch_id).archive(_numbers(body))
+        return _Response(parts, "application/zip")
+
 
 def _explain_failure(failure: Failure) -> dict:
     """Make the last line of a build that brought no result."""
@@ -673,6 +772,51 @@ def _is_file_name(name: str) -> bool:
         and name.isprintable()
         and set(name).isdisjoint("/\\")
     )
+
+
+def _numbers(body: dict) -> list[int] | None:
+    """Return the structures that a request is about, ``None`` for all."""
+    numbers = body.get("numbers")
+    if numbers is None:
+        return None
+    if not isinstance(numbers, list) or not all(
+        type(number) is int for number in numbers
+    ):
+        raise _bad_request("numbers must be a list of whole numbers.")
+    return list(dict.fromkeys(numbers))
+
+
+def _read_combinations(body: dict) -> Combinations:
+    """Read a selection that has a list of blocks for every place."""
+    groups = {}
+    for name, parse in (
+        ("nodes", parse_node_type),
+        ("edges", parse_edge_type),
+        ("slots", parse_slot),
+    ):
+        group = body.get(name, {})
+        if not isinstance(group, dict) or not all(
+            isinstance(blocks, list)
+            and blocks
+            and all(isinstance(block, str) for block in blocks)
+            for blocks in group.values()
+        ):
+            raise _bad_request(f"{name} must be an object of lists of names.")
+        groups[name] = {
+            parse(key): tuple(dict.fromkeys(blocks))
+            for key, blocks in group.items()
+        }
+    combinations = Combinations(
+        _read_selection({k: v for k, v in body.items() if k not in groups}),
+        **groups,
+    )
+    n = len(combinations)
+    if n > MAX_COMBINATIONS:
+        raise SelectionError(
+            f"These are {n} combinations. At most {MAX_COMBINATIONS} are "
+            "built at once, so choose fewer blocks, or use the Python code."
+        )
+    return combinations
 
 
 def _read_selection(body: dict) -> Selection:

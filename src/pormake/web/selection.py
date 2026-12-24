@@ -85,6 +85,8 @@ class Selection:
         One of :data:`MIRROR`.
     number : int
         Tells apart selections whose titles would be the same, from 1.
+    name : str
+        Title to use instead of one that is made from the choice.
     """
 
     net: Net
@@ -95,6 +97,7 @@ class Selection:
     options: Options = field(default_factory=Options)
     mirror: str = "auto"
     number: int = 1
+    name: str = ""
 
     def title(self, arrangement: int = 1) -> str:
         """Return a short name for the structure, usable as a file name.
@@ -103,6 +106,15 @@ class Selection:
         counted from 1. Not every choice shows in the name, so it is up to
         the caller to give different selections different numbers.
         """
+        title = self.name or self._describe()
+        if self.number != 1:
+            title += f"-{self.number}"
+        if arrangement != 1:
+            title += f"-arrangement-{arrangement}"
+        return title
+
+    def _describe(self) -> str:
+        """Join the names of the net and the blocks."""
         references = [
             *(self.nodes[t] for t in sorted(self.nodes)),
             *(self.edges[t] for t in sorted(self.edges, key=edge_order)),
@@ -115,12 +127,7 @@ class Selection:
             parts.append("x".join(map(str, self.net.supercell)))
         if self.mirror != "auto":
             parts.append(f"{self.mirror}-mirror")
-        title = re.sub(r"[^A-Za-z0-9_.+-]+", "_", "-".join(parts))[:100]
-        if self.number != 1:
-            title += f"-{self.number}"
-        if arrangement != 1:
-            title += f"-arrangement-{arrangement}"
-        return title
+        return plain_text("-".join(parts))[:100]
 
     def builder_options(self) -> dict:
         """Return the arguments of Builder.build that differ from its own."""
@@ -163,6 +170,11 @@ class Blocks(NamedTuple):
         for i, block in self.slots.items():
             bbs[i] = None if block is None else block.copy()
         return bbs
+
+
+def plain_text(text: str) -> str:
+    """Return a text in characters that suit the names of all files."""
+    return re.sub(r"[^A-Za-z0-9_.+-]+", "_", text)
 
 
 def edge_order(edge_type: EdgeType | int) -> tuple:
@@ -263,7 +275,7 @@ def resolve_blocks(
         are used where they cannot be.
     """
     coordination = node_coordination(topology)
-    _check_places(selection, topology, coordination)
+    check_places(selection, topology)
 
     @functools.cache
     def resolve(reference):
@@ -313,10 +325,15 @@ def resolve_blocks(
     return blocks
 
 
-def _check_places(
-    selection: Selection, topology: Topology, coordination: dict[int, int]
-) -> None:
-    """Check that the net has what blocks were chosen for."""
+def check_places(selection: Selection, topology: Topology) -> None:
+    """Check that the net has what blocks were chosen for.
+
+    Raises
+    ------
+    SelectionError
+        If a type or slot does not exist, or a node has no block.
+    """
+    coordination = node_coordination(topology)
     for t in selection.nodes:
         if t not in coordination:
             raise SelectionError(
