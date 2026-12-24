@@ -161,8 +161,14 @@ class Builder:
         Specifying blocks by type (rather than per slot) is the
         ergonomic way to describe a structure, since all nodes of the
         same type and all edges of the same type usually share a block.
-        Edge types absent from ``edge_bbs`` are logged and left empty
-        (``None``), producing direct node-to-node bonds.
+
+        Edges between nodes of the same types need not be equivalent by
+        symmetry. ``topology.node_types`` holds a negative number for every
+        edge slot that tells such classes apart. It can be used as a key
+        too, and takes priority over the pair of node types.
+
+        Edges covered by neither key are logged and left empty (``None``),
+        producing direct node-to-node bonds.
 
         Parameters
         ----------
@@ -173,9 +179,10 @@ class Builder:
             Maps a node type (int) to the building block to place on
             every node of that type.
         edge_bbs : dict, optional
-            Maps an edge type (a tuple of two ints) to the linker
-            building block for those edges. A value of ``None`` for a
-            type leaves those edges empty. Defaults to no edge blocks.
+            Maps an edge type (a tuple of two ints) or an edge class (a
+            negative int) to the linker building block for those edges. A
+            value of ``None`` leaves those edges empty. Defaults to no edge
+            blocks.
 
         Returns
         -------
@@ -194,20 +201,18 @@ class Builder:
             # Empty dictionary.
             edge_bbs = {}
 
-        # Log undefined edge building blocks.
-        for t in topology.unique_edge_types:
-            t = tuple(t)
-            if t not in edge_bbs:
-                logger.info(
-                    "No edge building block for type %s in edge_bbs.", t
-                )
-
+        undefined = set()
         for i in topology.edge_indices:
-            t = tuple(topology.edge_types[i])
-            if t in edge_bbs:
-                if edge_bbs[t] is None:
-                    continue
+            t = int(topology.node_types[i])
+            if t not in edge_bbs:
+                t = tuple(int(n) for n in topology.edge_types[i])
+            if t not in edge_bbs:
+                undefined.add(t)
+            elif edge_bbs[t] is not None:
                 bbs[i] = edge_bbs[t].copy()
+
+        for t in sorted(undefined):
+            logger.info("No edge building block for type %s in edge_bbs.", t)
 
         return bbs
 
@@ -227,8 +232,9 @@ class Builder:
         node_bbs : dict
             Maps node type (int) to its building block.
         edge_bbs : dict, optional
-            Maps edge type (tuple of two ints) to its linker building
-            block. Defaults to no edge blocks.
+            Maps edge type (tuple of two ints) or edge class (negative
+            int) to its linker building block, see
+            :meth:`make_bbs_by_type`. Defaults to no edge blocks.
         **kwargs
             Forwarded to :meth:`build` (``permutations``, ``accuracy``,
             ``wrap``, ``optimize_orientation``).
