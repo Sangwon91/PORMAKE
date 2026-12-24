@@ -254,7 +254,7 @@ from:
 2. **Own net.** The framework is built on the net of the crystal, whose edges keep the
    lengths and angles that they have there.
 3. **Ideal net.** The framework is built on the known net of the same name, with all lengths
-   and angles from the blocks. This is what a user would get who knows only the names.
+   and angles from the blocks. This is where the names alone put the blocks.
 
 The own net keeps lengths and angles because the scaler assumes that the bond between two
 units continues the arm of each. Real joints are bent. With the plain scaler, the cells of
@@ -275,6 +275,36 @@ answer counts only if all atoms, hydrogen included, are within 0.5 Å.
 Rods and sheets can often be joined in several ways that fit equally well. The one closest
 to the crystal is reported, with the number of ways.
 
+### Settling
+
+`Builder.build` lets the blocks settle in the end: it moves them and the cell until the bonds
+between them are as straight and as long as they can be. The checks switch this off
+(`settle=False`), because they ask where the parts and the net put the atoms. Settling could
+hide a wrong unit, and it moves blocks that are right if the crystal has bonds that no rule
+knows: in the rubidium framework ETEPID, whose own net gives the crystal within 0.01 Å, it
+moves atoms by 6 Å.
+
+As a prediction it is much better than the plain build. For frameworks without rods and
+sheets, atoms within 0.5 Å of the crystal (heavy atoms only):
+
+| Built on | Sample | Plain | Settled |
+|---|---|---|---|
+| the own net | 23 test crystals | 13 | 20 |
+| the known net | 22 test crystals | 10 | 17 |
+| the known net | 107 MOFs of CoRE MOF | 19 | 64 |
+| the known net | 88 COFs of CURATED COFs | 16 | 45 |
+
+ZIF-8 comes from 3.4 Å to 0.2 Å, NU-1000 on `csq` from 0.4 Å to 0.0 Å. Zinc
+2-methylimidazolate with the net `qtz` is the only test crystal that gets worse, from 1.2 Å
+to 2.5 Å on its own net.
+
+So a new material settles if it is built on the known net,
+`replace(...).build(net="ideal")`. On the net of the crystal nothing settles, since its edges
+have the lengths and angles that they are meant to have.
+
+Open: whether the third check should tell the settled result as well. It is what a user gets
+who builds with the names.
+
 ### Joints of several bonds
 
 A linker can hold a node by two or more bonds (a chelate, or both oxygen atoms of a
@@ -294,6 +324,23 @@ atom, they are the shape.
 
 Measured with the test crystals. Nothing of this is built here.
 
+**Blocks that keep their hand.** The builder may use the mirror image of a block that nearly
+equals it, if that suits the neighbors better. For blocks from a crystal this question is
+answered, so `rebuild.py` overrides `Builder._arrange_nodes` and forbids it for every node
+whose permutation is given. A public way would be to let `mirror` also take the slots whose
+blocks are to be mirrored:
+
+```python
+Builder().build(topology, blocks, permutations=permutations, mirror=())   # none
+again = Builder().build(topology, blocks, permutations=framework.info["permutations"],
+                        mirror=framework.info["mirrored"])                # as before
+```
+
+`True` and `False` keep their meaning. `info["mirrored"]` lists chiral blocks only and would
+have to list all that were mirrored. Then any framework could be built again from its `info`,
+and the override could go. To take given permutations as a sign that nothing may be mirrored
+would be simpler, but wrong: they do not say that the builder had mirrored a block.
+
 **A given rotation of linkers.** `Builder.build` and `PeriodicBuilder.build` should accept
 one rotation for each edge slot. A bare angle is not enough, because it has no zero: a
 linker has no mark, and the slot of a net has only an axis. What defines it are two
@@ -310,15 +357,16 @@ point the same way. That is one angle for each slot, it survives a change of the
 of the node, and a slot without an entry is turned by the present rules. For a user who
 thinks in angles, `angles={slot: degrees}` could count from where the present rules put the
 linker. The decomposer has both vectors: the normal of the best plane through the linker,
-in the block and in the crystal. Without this, ZIF-8 is off by 3.5 Å, COF-320 by 3.1 Å and
+in the block and in the crystal. Without this, ZIF-8 is off by 3.4 Å, COF-320 by 3.2 Å and
 SCU-100 by 2.3 Å (heavy atoms), and by 0.3 Å, 1.2 Å and 0.9 Å with every linker turned as
-in the crystal.
+in the crystal. Settling finds the rotations of these three, but not where both sides of a
+linker suit its neighbors equally well: then neither the blocks nor the net decide.
 
 **Directions of the arms of a node.** The builder turns a node until its connection points
 face the neighboring nodes. In a net with straight linkers this is right. A fumarate leaves
 the cluster of MOF-801 beside the line to the next cluster, so every cluster comes out turned
-by 7° and the atoms are off by 0.66 Å. With the joints closed it would be 0.09 Å. The
-builder would need, for every pair of a node slot and an edge slot, the direction in which
+by 7° and the atoms are off by 0.66 Å. Settling turns it back, to 0.02 Å. To place it at
+once, the builder would need, for every pair of a node slot and an edge slot, the direction in which
 the arm leaves, which the net of a crystal could carry.
 
 **Rods that linkers wrap around.** `PeriodicBuilder` pairs the connection points of a rod
