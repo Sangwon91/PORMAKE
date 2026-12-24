@@ -58,6 +58,10 @@ TWIST_STEP = 3
 # Minima whose energies differ by less than this are equally good. Two planes at
 # right angles have an energy of 2.
 SAME_ENERGY = 0.3
+# Of these minima, the one with the straightest bonds is taken if it is better by
+# this. Turning a linker around costs as much if its bonds leave the axis by 1
+# degree at both ends.
+SAME_BEND = 0.05
 TWISTS = np.radians(np.arange(0, 360, TWIST_STEP))
 
 # Weights of the squared gap (angstrom) and bend (radians) of the bond between
@@ -419,7 +423,7 @@ def joint_energy(first, second, gap=0.0):
     return energy + CONTACT_WEIGHT * np.sum(contacts, axis=(-2, -1))
 
 
-def preferred_twist(energy):
+def preferred_twist(energy, bends=0.0):
     """Return the first angle at which an energy is about as low as possible.
 
     Turning to one side is often as good as turning to the other. Slight
@@ -430,13 +434,17 @@ def preferred_twist(energy):
     ----------
     energy : numpy.ndarray of shape (len(TWISTS),)
         Its values at ``TWISTS``.
+    bends : numpy.ndarray of shape (len(TWISTS),), optional
+        The part due to bent bonds. Unlike the rest it is never the same on both
+        sides of a bent linker, so small differences count.
     """
     energy = energy.round(3)
     is_minimum = (energy <= np.roll(energy, 1)) & (
         energy <= np.roll(energy, -1)
     )
-    is_low = energy <= energy.min() + SAME_ENERGY
-    best = int(np.argmax(is_minimum & is_low))
+    is_good = is_minimum & (energy <= energy.min() + SAME_ENERGY)
+    bends = np.where(is_good, bends, np.inf)
+    best = int(np.argmax(bends <= bends.min() + SAME_BEND))
     before, here, after = energy[[best - 1, best, (best + 1) % len(energy)]]
     # The bottom of a parabola through the three points.
     curvature = before - 2 * here + after
@@ -555,27 +563,32 @@ class _Rod:
         return self.center + self.body @ turn @ self.frame
 
     def energy(self, twists):
-        """Return the energy of both joints for an array of angles.
+        """Return the energy of both joints for an array of angles."""
+        return self.bend_energy(twists) + sum(
+            joint_energy(node, linker.turned(twists))
+            for node, linker in self.joints
+        )
+
+    def bend_energy(self, twists):
+        """Return the part of the energy that is due to bent bonds.
 
         The bonds of a bent linker leave it at an angle to the axis, and only
         one twist continues those of the nodes.
         """
-        energy = sum(
-            joint_energy(node, linker.turned(twists))
-            for node, linker in self.joints
-        )
         turns = np.exp(1j * np.asarray(twists))
+        energy = np.zeros(len(turns))
         for node, linker in self.bonds:
             across = (linker[1] + 1j * linker[2]) * turns
             cosines = np.column_stack([across.real, across.imag]) @ node[1:]
             bends = _bend(cosines + linker[0] * node[0])
-            energy = energy + BEND_WEIGHT * bends**2
+            energy += BEND_WEIGHT * bends**2
         return energy
 
     def best_twist(self):
         """Return the twist of lowest energy.
 
-        Twists to both sides are often equally good. The one is taken that
+        Twists to both sides are often equally good. If the bonds are bent
+        less on one side, it is taken, and otherwise the one that
         turns away from the plane of the first node in the same sense for
         all parallel linkers. They also turn the same side to ``REFERENCE``,
         however they lie in their files.
@@ -589,8 +602,10 @@ class _Rod:
             # be.
             start += np.pi
         sense = 1 if self.frame[0] @ REFERENCE > 0 else -1
-        energy = self.energy(start + sense * TWISTS)
-        return start + sense * preferred_twist(energy)
+        twists = start + sense * TWISTS
+        return start + sense * preferred_twist(
+            self.energy(twists), self.bend_energy(twists)
+        )
 
 
 def lay_linkers(edges, cell, bbs, permutations, groups=None):
