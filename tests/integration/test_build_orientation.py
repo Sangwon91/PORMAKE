@@ -14,6 +14,7 @@ from ase.neighborlist import neighbor_list
 from scipy.spatial.transform import Rotation
 
 import pormake
+from pormake.edge_ends import resolve_edge_ends
 
 
 def joint_dihedrals(framework):
@@ -437,3 +438,47 @@ class TestFlatCell:
         with caplog.at_level(logging.WARNING):
             build(builder, database, *HKUST1, None)
         assert caplog.records == []
+
+
+class TestJoints:
+    """Blocks that do not suit the net leave long joints behind."""
+
+    # The linker is too long for its edge, whose two nodes are bonded to
+    # nearer copies of each other as well.
+    BADLY_FITTING = ("tnn", ("N671", "N572"))
+
+    def misfit(self, builder, database, **kwargs):
+        net, nodes = self.BADLY_FITTING
+        return builder.build_by_type(
+            database.get_topo(net),
+            {t: database.get_bb(name) for t, name in enumerate(nodes)},
+            {(1, 1): database.get_bb("E110")},
+            **kwargs,
+        )
+
+    def test_bonds_lead_to_the_copies_that_the_net_joins(
+        self, builder, database
+    ):
+        """The offsets around every closed path of bonds must match the net."""
+        framework = self.misfit(builder, database, wrap=False)
+        images = framework.bond_images
+        topology = framework.info["topology"]
+        expected = Counter(
+            tuple(np.abs(edge.image)) for edge in resolve_edge_ends(topology)
+        )
+        found = Counter(tuple(np.abs(image)) for image in images)
+        del expected[0, 0, 0], found[0, 0, 0]
+        assert found == expected
+
+    def test_long_joints_are_reported(self, builder, database, caplog):
+        with caplog.at_level(logging.WARNING):
+            framework = self.misfit(builder, database)
+        (warning,) = [r.getMessage() for r in caplog.records]
+        assert "longer than 3.5" in warning
+        assert framework.info["max_joint_length"] > 6
+
+    def test_sound_joints_are_not(self, builder, database, caplog):
+        with caplog.at_level(logging.WARNING):
+            framework = build(builder, database, *HKUST1, "E14")
+        assert caplog.records == []
+        assert 1.3 < framework.info["max_joint_length"] < 1.8

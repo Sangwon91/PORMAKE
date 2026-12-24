@@ -27,7 +27,7 @@ import numpy as np
 
 from .contacts import total_overlap
 from .edge_ends import resolve_edge_ends
-from .framework import Framework
+from .framework import MAX_BOND_LENGTH, Framework
 from .local_structure import LocalStructure
 from .locator import Locator
 from .log import logger
@@ -80,8 +80,10 @@ class _Draft:
         Placed building blocks by slot.
     rmsds : numpy.ndarray
         Deviation of every node from its slot.
-    atoms, bonds, bond_types
+    atoms, bonds, bond_types, bond_images
         The structure without connection points.
+    joint_lengths : numpy.ndarray
+        Lengths of the bonds between blocks.
     twists : numpy.ndarray
         Result of :func:`~pormake.twist.measure_twists`.
     """
@@ -95,6 +97,8 @@ class _Draft:
     atoms: ase.Atoms
     bonds: np.ndarray
     bond_types: list
+    bond_images: np.ndarray
+    joint_lengths: np.ndarray
     twists: np.ndarray
 
     @property
@@ -325,6 +329,10 @@ class Builder:
                 Remaining misfit of the scaled net.
             ``max_rmsd``, ``mean_rmsd``
                 Deviation of the node connection points from their slots.
+            ``max_joint_length``
+                Length in angstrom of the longest bond between two blocks.
+                Blocks that do not suit the net leave gaps, so this is a
+                good filter for unusable structures.
             ``twist_residuals``
                 Array of shape ``(n_slots, 2)``. Row ``e`` holds, for edge
                 slot ``e``, the angle in degrees between the planes that
@@ -358,10 +366,12 @@ class Builder:
         draft = self._assemble(
             topology, edges, blocks, chosen, optimize_orientation
         )
+        if optimize_orientation and not draft.is_flat:
+            draft = self._turn_nodes(topology, edges, draft, given)
         if draft.is_flat:
             self._warn_flat(topology, draft)
-        elif optimize_orientation:
-            draft = self._turn_nodes(topology, edges, draft, given)
+        else:
+            _warn_long_joints(topology, draft.joint_lengths)
 
         measured = draft.twists[~np.isnan(draft.twists)]
         info = {
@@ -371,6 +381,7 @@ class Builder:
             "relax_obj": draft.relax_obj,
             "max_rmsd": np.max(draft.rmsds),
             "mean_rmsd": np.mean(draft.rmsds),
+            "max_joint_length": np.max(draft.joint_lengths),
             "twist_residuals": draft.twists,
             "max_twist": np.max(measured) if measured.size else np.nan,
             "mean_twist": np.mean(measured) if measured.size else np.nan,
@@ -378,7 +389,12 @@ class Builder:
 
         logger.info("Start making Framework instance.")
         framework = Framework(
-            draft.atoms, draft.bonds, draft.bond_types, info=info, wrap=wrap
+            draft.atoms,
+            draft.bonds,
+            draft.bond_types,
+            info=info,
+            wrap=wrap,
+            bond_images=draft.bond_images,
         )
         logger.info("Construction of framework done.")
 
@@ -519,11 +535,17 @@ class Builder:
         for slot, linker in linkers.items():
             located_bbs[slot] = linker
 
-        atoms, bonds, bond_types = _join_blocks(
+        atoms, bonds, bond_types, bond_images, n_joints = _join_blocks(
             located_bbs, edges, permutations
         )
         atoms.set_pbc(True)
         atoms.set_cell(net.atoms.cell)
+        i, j = bonds[-n_joints:].T
+        joints = (
+            atoms.positions[j]
+            - atoms.positions[i]
+            + bond_images[-n_joints:] @ net.atoms.cell[:]
+        )
 
         return _Draft(
             blocks=blocks,
@@ -535,6 +557,8 @@ class Builder:
             atoms=atoms,
             bonds=bonds,
             bond_types=bond_types,
+            bond_images=bond_images,
+            joint_lengths=np.linalg.norm(joints, axis=1),
             twists=measure_twists(net, edges, located_bbs, permutations),
         )
 
@@ -725,6 +749,22 @@ def _suggest_supercell(topology, supercell):
     )
 
 
+def _warn_long_joints(topology, lengths):
+    """Tell the user about bonds between blocks that are too long for one."""
+    n_long = np.count_nonzero(lengths > MAX_BOND_LENGTH)
+    if n_long:
+        logger.warning(
+            "%d of %d bonds between building blocks of %s are longer than "
+            "%.1f angstrom, the longest measures %.2f. The blocks do not suit "
+            "the net and the structure is not usable.",
+            n_long,
+            len(lengths),
+            topology.name,
+            MAX_BOND_LENGTH,
+            lengths.max(),
+        )
+
+
 def _node_atoms(edge, bbs, permutations):
     """Return the connection-point atom that each node offers to an edge."""
     return tuple(
@@ -747,6 +787,11 @@ def _join_blocks(bbs, edges, permutations):
         Bonded pairs: first those within the blocks, then the joints.
     bond_types : list of str
         One label per bond.
+    bond_images : numpy.ndarray of int, shape (n_bonds, 3)
+        Lattice translation of the copy of the second atom that is bonded to
+        the first one.
+    n_joints : int
+        Number of joints.
     """
     offsets = np.cumsum([0] + [0 if bb is None else bb.n_atoms for bb in bbs])
 
@@ -762,7 +807,9 @@ def _join_blocks(bbs, edges, permutations):
         bonds += [(int(i), int(j)) for i, j in bb.bonds + offset]
         bond_types += bb.bond_types
 
-    joints = []
+    # A linker starts at the first node of its edge and ends at the copy of
+    # the second one.
+    joints, joint_images = [], []
     for edge in edges:
         node_atoms = [
             atom + offsets[node]
@@ -773,6 +820,7 @@ def _join_blocks(bbs, edges, permutations):
         linker = bbs[edge.slot]
         if linker is None:
             joints.append(node_atoms)
+            joint_images.append(edge.image)
         else:
             linker_atoms = linker.connection_point_indices[
                 permutations[edge.slot]
@@ -780,6 +828,7 @@ def _join_blocks(bbs, edges, permutations):
             joints += zip(
                 linker_atoms + offsets[edge.slot], node_atoms, strict=True
             )
+            joint_images += [(0, 0, 0), edge.image]
 
     is_x = atoms.symbols == "X"
     attached_to = {}
@@ -796,6 +845,10 @@ def _join_blocks(bbs, edges, permutations):
         kept_bonds.append((attached_to[int(x)], attached_to[int(y)]))
         kept_types.append("S")
 
+    bond_images = np.zeros((len(kept_bonds), 3), dtype=int)
+    bond_images[-len(joints) :] = joint_images
+
     new_index = np.cumsum(~is_x) - 1
     del atoms[is_x]
-    return atoms, new_index[np.array(kept_bonds)], kept_types
+    bonds = new_index[np.array(kept_bonds)]
+    return atoms, bonds, kept_types, bond_images, len(joints)
