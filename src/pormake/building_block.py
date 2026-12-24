@@ -25,6 +25,10 @@ from .utils import (
     write_molecule_cif,
 )
 
+# A block has not been moved if its connection points are within this
+# (angstrom) of where they were.
+SAME_PLACE = 1e-6
+
 
 class BuildingBlock:
     """Represent a molecular fragment placed onto a topology slot.
@@ -126,6 +130,7 @@ class BuildingBlock:
         self._bond_types = self.atoms.info["bond_types"]
         self._has_metal = None
         self.local_structure_func = local_structure_func
+        self._replaces = None
 
         self.check_bonds()
 
@@ -160,6 +165,8 @@ class BuildingBlock:
         """
         _bb = self.copy()
         _bb.atoms.set_positions(-_bb.atoms.get_positions())
+        if self.replaces is not None:
+            _bb.replaces = self.replaces.make_chiral_building_block()
         return _bb
 
     def local_structure(self):
@@ -310,6 +317,30 @@ class BuildingBlock:
             ``n_connection_points - 1``, in ascending order.
         """
         return np.flatnonzero(self.anchors < 0)
+
+    @property
+    def replaces(self):
+        """The block whose place this one takes, if any.
+
+        It has the same connection points in the same places. The functions of
+        :mod:`pormake.capping` set it, and the builder arranges a framework as
+        if that block were there.
+
+        Returns
+        -------
+        BuildingBlock or None
+            ``None`` also if this block was moved since, because it is not
+            known any more how the two lie to each other.
+        """
+        if self._replaces is None:
+            return None
+        moves = self._replaces.connection_points - self.connection_points
+        return self._replaces if np.abs(moves).max() < SAME_PLACE else None
+
+    @replaces.setter
+    def replaces(self, bb):
+        """Set the block, which must lie in the same place."""
+        self._replaces = bb
 
     @property
     def n_connection_points(self):

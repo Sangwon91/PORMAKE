@@ -87,14 +87,9 @@ def pack(net, bbs, gap, regular_cell):
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
 
     parts = [[slot for slot, *_ in part] for part in _connected_parts(net)]
-    # Connection points are not atoms, and they do not stay.
     atoms = [
         np.concatenate(
-            [
-                bbs[slot].atoms.positions[bbs[slot].atoms.numbers > 0]
-                for slot in part
-                if bbs[slot] is not None
-            ]
+            [_extent(bbs[slot]) for slot in part if bbs[slot] is not None]
         )
         for part in parts
     ]
@@ -121,6 +116,16 @@ def pack(net, bbs, gap, regular_cell):
         for slot in part:
             if bbs[slot] is not None:
                 bbs[slot].set_centroid(bbs[slot].centroid + shift)
+
+
+def _extent(bb):
+    """Return the positions of the atoms that need room.
+
+    Connection points are not atoms, and they do not stay. Only a vacancy keeps
+    their place.
+    """
+    is_real = bb.atoms.numbers > 0
+    return bb.atoms.positions[is_real if is_real.any() else ~is_real]
 
 
 def finite_axes(topology):

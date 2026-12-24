@@ -170,7 +170,7 @@ points away from the other bonds of the atom.
 
 Many bundled blocks were cut from published crystals, and some of these are disordered
 or have no hydrogen atoms. `tests/unit/test_block_data.py` checks bond lengths and
-directions of all 867 blocks and names the exceptions. In the following ones something
+directions of all 883 blocks and names the exceptions. In the following ones something
 is wrong, but the file does not tell what the right structure is, so they are left as
 they are. Do not take bond lengths or a composition from them.
 

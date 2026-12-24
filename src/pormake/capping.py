@@ -10,10 +10,13 @@ hardly anything else:
 - where the neighbor is gone too, the end is left open. See ``open_ends`` of
   :class:`~pormake.building_block.BuildingBlock`.
 
-The cell stays the same, because the net sees the same connection points. All
-functions return new objects and leave their arguments alone.
+The new block remembers the one that it ``replaces``. The builder arranges the
+whole structure first and then exchanges these blocks, so that everything else
+stays where it is without the defect. All functions return new objects and
+leave their arguments alone.
 """
 
+from collections.abc import Iterable
 from numbers import Integral
 
 import ase
@@ -91,14 +94,16 @@ def cap_ends(linker, cap="H", ends=None):
     what = f"{linker.name} without atoms"
     if len(ends):
         what = f"{linker.name} replaced by {len(ends)} {cap.name}"
-    return BuildingBlock.from_atoms(atoms, what, bonds, bond_types)
+    block = BuildingBlock.from_atoms(atoms, what, bonds, bond_types)
+    block.replaces = (linker.replaces or linker).copy()
+    return block
 
 
 def vacancy(node):
     """Return a block with the connection points of another one and no atom.
 
-    All its ends are open, so it is bonded to nothing. Its neighbors keep the
-    distances they would have with the block.
+    All its ends are open, so it is bonded to nothing. Its neighbors stay where
+    they would be with the block.
 
     Parameters
     ----------
@@ -211,7 +216,7 @@ def _check_slots(topology, bbs, slots, kind):
             f"{len(bbs)} building blocks were given for the "
             f"{topology.n_slots} slots of {topology.name}"
         )
-    slots = [slots] if np.ndim(slots) == 0 else list(slots)
+    slots = list(slots) if isinstance(slots, Iterable) else [slots]
     if not all(isinstance(slot, Integral) for slot in slots):
         raise ValueError(f"Slots must be whole numbers, not {slots}")
     nodes = set(topology.node_indices.tolist())

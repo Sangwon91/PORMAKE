@@ -16,13 +16,6 @@ PCU = {
     "edges": {"0-0": "E14"},
 }
 
-#: Every test that builds with a removed node. ``strict`` tells when the
-#: builder has learned it, and this mark can go.
-removes_nodes = pytest.mark.xfail(
-    strict=True,
-    reason="the builder still refuses blocks with open ends",
-)
-
 
 def ask(app, path, body):
     """Send a request to the page and return the last line of its answer."""
@@ -119,7 +112,6 @@ def test_large_caps_count_for_the_size(app):
     assert "at most 30000" in ask(app, "/api/builds", body)["error"]
 
 
-@removes_nodes
 @pytest.mark.parametrize(
     "changes",
     [
@@ -160,7 +152,6 @@ def check_code_and_page(app, tmp_path, monkeypatch, body):
     return result
 
 
-@removes_nodes
 def test_the_command_line_removes_nodes(tmp_path):
     output = tmp_path / "out.cif"
     args = ["build", "pcu", "-n", "0=N16", "-e", "0-0=E14", "-s", "2x1x1"]

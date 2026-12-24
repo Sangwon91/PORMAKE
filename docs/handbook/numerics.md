@@ -93,7 +93,7 @@ All weights below are relative to the first term.
 | `BEND_WEIGHT` | 15.0 | `src/pormake/twist.py` | The same for the squared bend (radian) |
 | `CLASH_WEIGHT` | 1000.0 | `src/pormake/twist.py` | Weight of overlap in the whole structure. It is so large that overlap is always avoided first. If all arrangements overlap, `periodic_builder.py` weighs it against bent bonds |
 | `TWIST_STEP` | 3 | `src/pormake/twist.py` | Step of the angles at which energies are compared |
-| `SAME_ENERGY` | 0.3 | `src/pormake/twist.py` | Angles whose energies differ by less are equally good, so that noise in the coordinates does not decide |
+| `SAME_ENERGY` | 0.3 | `src/pormake/twist.py` | Angles whose energies differ by less are equally good, so that noise in the coordinates does not decide. A cap leaves the plane of its linker only for a larger gain |
 | `SAME_SIDE` | 1e-3 | `src/pormake/twist.py` | A linker whose atoms are balanced within this (ångström) looks the same after half a turn |
 | `CLASH_SCAN_STEP` | 5 | `src/pormake/twist.py` | Step of the angle when a linker has to turn away from other atoms. The best angle is then refined to 1 degree |
 | `MAX_CLASH_SWEEPS` | 5 | `src/pormake/twist.py` | How often all linkers are turned in this way, since one can get in the way of another |
@@ -119,12 +119,21 @@ All weights below are relative to the first term.
 | `SAME_ORIENTATION` | 0.02 | `src/pormake/orientation.py` | Two orientations that differ by less than this at the connection points look the same to the neighbours and count once |
 | `N_CHOICES` | 3 | `src/pormake/orientation.py` | Combinations that are built for each of the two estimates. With only the first one of each, 33 of 282 searches ended with more strain, by up to a factor of 2.5, also where the estimates of the others were clearly higher |
 | `CLOSURE_WEIGHT` | 10.0 | `src/pormake/orientation.py` | Weight of the strain on the net (square ångström) against the energy of the joints |
+| `LONELY_WEIGHT` | 100.0 | `src/pormake/orientation.py` | What an atom costs that has no partner because its neighbour has an open end. It is as bad as a gap of 1 ångström, so open ends meet each other wherever the blocks allow it |
 | `MAX_LISTED_CHOICES` | 5000 | `src/pormake/choice.py` | Up to this many combinations of orientations, all are tried and the best one is certain. Above, the search is a heuristic. A debug message says which it was |
 | `MAX_FORCED_MOVES` | 50 | `src/pormake/choice.py` | How often the heuristic forces a node into another orientation. It limits the work and not the time, so that every computer gives the same result |
 | `MIN_GAIN` | 0.01 | `src/pormake/choice.py` | The search does not follow smaller improvements |
 | `SAME_COST` | 1e-3 | `src/pormake/choice.py` | Combinations whose costs differ by less are equal, and the first one is taken |
 | `MIN_GAIN_PER_EDGE` | 0.01 | `src/pormake/orientation.py` | Average improvement per edge worth building a structure for. Two planes 6 degrees apart cost 0.02 |
 | `MAX_SUPERCELL_NODES` | 2000 | `src/pormake/orientation.py` | Largest net for which a larger cell is considered; limits time |
+
+## Caps and open ends
+
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `RADII` | H 0.33, C 0.75 | `src/pormake/capping.py` | Distance of a cap from its connection point. Two of them add up to 1.08 for C–H, 0.99 for O–H and 1.50 for C–C. Other elements have their covalent radius |
+| `BOND_SCALE` | 1.2 | `src/pormake/capping.py` | Two caps on one linker must not come closer than this many times the sum of their covalent radii |
+| `SAME_PLACE` | 1e-6 | `src/pormake/building_block.py` | If the connection points of a block and of the one it replaces are farther apart, it was moved, and it is treated like any other block |
 
 ## Rods and sheets
 

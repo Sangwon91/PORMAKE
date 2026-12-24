@@ -5,7 +5,12 @@ import numpy as np
 import pytest
 
 import pormake as pm
-from pormake.capping import cap_ends, remove_linkers, remove_nodes, vacancy
+from pormake.capping import (
+    cap_ends,
+    remove_linkers,
+    remove_nodes,
+    vacancy,
+)
 
 
 @pytest.fixture
@@ -344,3 +349,32 @@ def test_functions_are_public():
     for name in ("cap_ends", "vacancy", "remove_linkers", "remove_nodes"):
         assert name in pm.__all__
         assert getattr(pm, name) is getattr(pm.capping, name)
+
+
+def test_slots_can_be_a_set(fcu):
+    net, bbs = fcu
+    by_set, by_list = (
+        remove_linkers(net, bbs, slots) for slots in ({7, 5}, [5, 7])
+    )
+    assert [bb.name for bb in by_set] == [bb.name for bb in by_list]
+
+
+def test_a_block_knows_which_one_it_replaces(database):
+    """Also if it is replaced once more, or if it is a mirror image."""
+    linker = database.get_bb("E14")
+    assert linker.replaces is None
+    capped = cap_ends(linker)
+    linker.atoms.positions += 1.0  # The original is remembered as it was.
+    for block in (capped, vacancy(capped), capped.make_chiral_building_block()):
+        assert block.replaces.name == "E14"
+        np.testing.assert_allclose(
+            block.replaces.connection_points, block.connection_points
+        )
+
+
+def test_a_block_that_was_moved_replaces_no_other_one(database):
+    """How it lies to the other one is lost."""
+    capped = cap_ends(database.get_bb("E14"))
+    capped.set_centroid([1, 2, 3])
+    assert capped.replaces is None
+    assert vacancy(capped).replaces.atoms == capped.atoms

@@ -66,6 +66,48 @@ def resolve_edge_ends(topology):
     return ends
 
 
+def list_joints(edges, bbs, permutations):
+    """Return the pairs of connection points at which blocks meet.
+
+    Whether there is a bond depends on the blocks: at an open end, there is
+    none.
+
+    Parameters
+    ----------
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    bbs : list of BuildingBlock or None
+        Blocks by slot, ``None`` for edges without a linker.
+    permutations : list
+        Connection-point permutations by slot.
+
+    Returns
+    -------
+    list of tuple
+        For every joint the slot of a block and the number of its connection
+        point, both of the block on the other side, and the lattice
+        translation of that block. A linker comes before its nodes, and its
+        joint with the first node before that with the second one.
+    """
+    joints = []
+    for edge in edges:
+        start, stop = (
+            (node, permutations[node][connection])
+            for node, connection in zip(
+                edge.nodes, edge.connections, strict=True
+            )
+        )
+        if bbs[edge.slot] is None:
+            joints.append((*start, *stop, edge.image))
+        else:
+            # A linker starts at the first node of its edge and ends at the
+            # copy of the second one.
+            first, second = permutations[edge.slot]
+            joints.append((edge.slot, first, *start, (0, 0, 0)))
+            joints.append((edge.slot, second, *stop, edge.image))
+    return joints
+
+
 def _connection_towards(topology, slot, end):
     """Return which connection of node ``end.index`` leads to edge ``slot``.
 
