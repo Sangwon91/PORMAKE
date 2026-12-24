@@ -797,17 +797,21 @@ def _maximal_sublattices(group):
     characters : numpy.ndarray
         ``d`` independent characters (rows) evaluated for every translation.
     """
-    n = group.modulus
-    # Every character is a phase k.t with an integer reciprocal vector k.
-    k = np.array(list(itertools.product(range(n), repeat=3)))
-    phases = np.unique(k @ group.t.T % n, axis=0)
+    translations = group.operations.translations
+    to_primitive = np.linalg.inv(_primitive_basis(translations))
+    coordinates = np.rint(translations @ to_primitive).astype(int)
+    cell = np.rint(to_primitive).astype(int)
 
-    for prime in _prime_factors(n):
-        of_order_p = phases[
-            (phases * prime % n == 0).all(axis=1) & phases.any(axis=1)
-        ]
+    for prime in _prime_factors(group.modulus):
+        # Any three values for the primitive vectors define a character, if
+        # it vanishes for the vectors of the unit cell.
+        values = _null_space(*_row_reduce(cell, prime), prime)
+        factors = itertools.product(range(prime), repeat=len(values))
+        all_characters = np.unique(
+            np.array(list(factors)) @ values @ coordinates.T % prime, axis=0
+        )
         spans = {}
-        for character in of_order_p * prime // n:
+        for character in all_characters[all_characters.any(axis=1)]:
             span, _ = _row_reduce(character[group.rotated], prime)
             spans[span.tobytes()] = span
         spans = sorted(spans.values(), key=len)
@@ -866,10 +870,7 @@ def _complements(group, prime, characters):
 
     particular = np.zeros(n_p * d, dtype=int)
     particular[pivots] = reduced[:, -1]
-    free = [c for c in range(n_p * d) if c not in set(pivots)]
-    kernel = np.zeros((len(free), n_p * d), dtype=int)
-    kernel[np.arange(len(free)), free] = 1
-    kernel[:, pivots] = -reduced[:, free].T % prime
+    kernel = _null_space(reduced[:, :-1], pivots, prime)
 
     origin_shifts = (unit - action).transpose(2, 0, 1).reshape(d, -1)
     shifts, _ = _row_reduce(origin_shifts, prime)
@@ -943,3 +944,13 @@ def _row_reduce(matrix, prime):
         matrix = (matrix - np.outer(factors, matrix[row])) % prime
         pivots.append(column)
     return matrix[: len(pivots)], pivots
+
+
+def _null_space(reduced, pivots, prime):
+    """Return a basis (rows) of the vectors that a reduced matrix maps to 0."""
+    n = reduced.shape[1]
+    free = [c for c in range(n) if c not in set(pivots)]
+    basis = np.zeros((len(free), n), dtype=int)
+    basis[np.arange(len(free)), free] = 1
+    basis[:, pivots] = -reduced[:, free].T % prime
+    return basis

@@ -3,6 +3,7 @@
 import itertools
 import pickle
 import random
+import tracemalloc
 from collections import Counter
 from types import SimpleNamespace
 
@@ -403,6 +404,21 @@ def test_first_steps_are_the_same_in_a_larger_supercell(load):
         for m in (2, 4)
     )
     assert fourfold == twofold
+
+
+def test_unequal_repeats_need_no_table_of_all_wave_vectors(load):
+    """A cell with 60 translations has 60 characters, not 60**3."""
+    topology = load("pcu") * (3, 4, 5)
+    tracemalloc.start()
+    try:
+        reductions = maximal_subgroups(topology)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 20e6
+    # A repeat is divided by 2, 3 or 5. Only the first leaves a choice.
+    found = Counter((r.index, r.n_conjugates) for r in reductions)
+    assert found == {(2, 1): 7 + 8, (3, 3): 1, (5, 5): 1}
 
 
 def test_types_keep_the_order_of_their_parents(load):
