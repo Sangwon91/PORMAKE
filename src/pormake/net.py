@@ -97,9 +97,11 @@ class NetDescription:
         types ``0, 1, ...`` and the edge tags ``-1, -2, ...``. ``edges``
         is empty when the source leaves out the edges altogether.
     periodicity : int
-        3 for nets, 2 for layers, 1 for rods. Layers repeat along the
-        cell vectors ``a`` and ``b``, rods along ``c``; the length of the
-        other cell vectors is spacing without meaning.
+        3 for nets, 2 for layers, 1 for rods. A description keeps the axes
+        of its source, which may stack layers along any of them;
+        ``Topology`` turns them so that layers repeat along ``a`` and ``b``
+        and rods along ``c``. The length of the other cell vectors is
+        spacing without meaning.
     source : str
         Where the description came from, for error messages.
     """

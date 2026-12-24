@@ -56,7 +56,9 @@ class Topology:
 
     Layers and rods are three-dimensional too. Layers repeat along the
     cell vectors ``a`` and ``b`` and rods along ``c``; the remaining cell
-    vectors only keep neighboring images apart and no edge crosses them.
+    vectors only keep neighboring images apart. No path of edges leads from
+    a slot to its image along them, but single edges may cross the cell
+    boundary, because layers and rods often lie on it.
 
     Parameters
     ----------
