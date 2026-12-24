@@ -538,6 +538,7 @@ class Decomposition:
             "warnings": list(self.warnings),
             "doubts": list(self.doubts),
             "proof": None,
+            "conclusion": self.proof.conclusion if self.proof else "",
         }
         if self.proof is not None:
             data["proof"] = [
@@ -550,6 +551,7 @@ class Decomposition:
                         "max_heavy_displacement": _number(
                             check.max_heavy_displacement
                         ),
+                        "without_twist": _number(check.without_twist),
                         "rms_displacement": _number(check.rms_displacement),
                         "cell_change": _number(check.cell_change),
                     }

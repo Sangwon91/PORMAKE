@@ -395,3 +395,18 @@ def test_arrangements_without_room_are_not_compared(mof5, monkeypatch):
     )
     assert len(compared) == 1
     assert "none of the 2 results" in check.reason
+
+
+def test_the_result_as_plain_data_says_what_the_proof_says():
+    """A page or a script needs no other call to show it."""
+    parts = pm.decompose(build(*MOFS["mof5"]).atoms)
+    data = parts.as_dict()
+    assert data["proof"] is None and data["conclusion"] == ""
+    proof = parts.verify()
+    data = json.loads(json.dumps(parts.as_dict()))
+    assert data["conclusion"] == proof.conclusion
+    ((*_, check),) = data["proof"]
+    assert check["kind"] == "ideal net" and check["net"] == "pcu"
+    assert check["without_twist"] == pytest.approx(
+        proof.worst("ideal net").without_twist, abs=1e-3
+    )
