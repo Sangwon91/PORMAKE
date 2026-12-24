@@ -148,9 +148,9 @@ def stack_layers(
     stacking : str or sequence of (float, float)
         A name from the table, or the offset from each layer to the next in
         fractions of the two repeating cell vectors, which are the first two of
-        the result. The cell gets as many layers as there are offsets, and the last one leads to the first layer of the
-        next cell: ``[(0.1, 0)]`` slants the cell, ``[(0.1, 0), (-0.1, 0)]`` goes
-        back and forth.
+        the result. The cell gets as many layers as there are offsets, and the
+        last one leads to the first layer of the next cell: ``[(0.1, 0)]``
+        slants the cell, ``[(0.1, 0), (-0.1, 0)]`` goes back and forth.
     slip : float, optional
         Length of the offset in angstrom for ``inclined`` and ``serrated``.
     direction : float, optional

@@ -21,8 +21,25 @@ SIGNALS = [
 ]
 
 
+@pytest.fixture
+def heeded_signals():
+    """Let programs that a test starts notice the signals.
+
+    What a shell runs in the background ignores Ctrl+C, and so does all that
+    is started from there.
+    """
+    before = {
+        name: signal.signal(getattr(signal, name), signal.default_int_handler)
+        for name in SIGNALS
+    }
+    yield
+    for name, handler in before.items():
+        signal.signal(getattr(signal, name), handler)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="signals end it at once")
 @pytest.mark.parametrize("name", SIGNALS)
+@pytest.mark.usefixtures("heeded_signals")
 def test_nothing_is_left_on_the_disk(tmp_path, name):
     """Whoever stops the page or closes its terminal gets the room back."""
     process = subprocess.Popen(
