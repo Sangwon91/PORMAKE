@@ -37,6 +37,8 @@ MAX_BUILD_BYTES = 2 * 2**30
 MAX_BUILD_SECONDS = 300
 #: Pause between signs of life. A visitor who left is noticed at the second one.
 _HEARTBEAT_SECONDS = 0.25
+#: Wait for a place, long enough for a build that was just cancelled to end.
+_PATIENCE_SECONDS = 1.5
 
 # Copying this process instead would copy its threads' locks as they are.
 _PROCESSES = multiprocessing.get_context("spawn")
@@ -140,7 +142,7 @@ class BuildRunner:
         TooManyBuildsError
             If the limit is reached.
         """
-        if not self._places.acquire(blocking=False):
+        if not self._places.acquire(timeout=_PATIENCE_SECONDS):
             raise TooManyBuildsError
         try:
             receiver, sender = _PROCESSES.Pipe(duplex=False)

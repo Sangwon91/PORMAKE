@@ -113,19 +113,21 @@ def test_server_answers_while_a_build_runs(address, monkeypatch, tmp_path):
     assert b"done waiting" in answers[0][1]
 
 
-def test_leaving_visitor_ends_the_build_soon(address, monkeypatch, tmp_path):
-    """Whoever cancels a build can start the next one."""
+def test_cancelled_builds_do_not_stand_in_the_way(
+    address, monkeypatch, tmp_path
+):
+    """Whoever cancels a build can start the next one at once."""
     monkeypatch.setattr(
         builds, "build", functools.partial(waiting_build, str(tmp_path / "no"))
     )
     body = json.dumps({"topology": "srs", "nodes": {"0": "N10"}})
-    connection = http.client.HTTPConnection(*address, timeout=60)
-    connection.request("POST", "/api/builds", body, HEADERS)
-    response = connection.getresponse()
-    assert multiprocessing.active_children()
-
-    response.close()
-    connection.close()
+    for _ in range(builds.MAX_CONCURRENT_BUILDS * 2):
+        connection = http.client.HTTPConnection(*address, timeout=60)
+        connection.request("POST", "/api/builds", body, HEADERS)
+        response = connection.getresponse()
+        assert response.status == 200
+        response.close()
+        connection.close()
 
     deadline = time.monotonic() + 5
     while multiprocessing.active_children():

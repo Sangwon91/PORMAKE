@@ -725,7 +725,7 @@ def test_uploads_are_checked_again_when_building(client):
 
 def endless_build(*args):
     """Stand in for a build that hangs."""
-    time.sleep(60)
+    time.sleep(20)
 
 
 def failing_build(*args):
@@ -792,6 +792,7 @@ def test_running_build_shows_signs_of_life(client, monkeypatch):
 def test_builds_are_limited_and_can_be_cancelled(client, monkeypatch):
     """Closing the connection ends the build and frees its place at once."""
     monkeypatch.setattr(builds, "build", endless_build)
+    monkeypatch.setattr(builds, "_PATIENCE_SECONDS", 0.01)
     for _ in range(2):
         running = [client.post("/api/builds", HKUST1).body for _ in range(2)]
         assert_refused(client.post("/api/builds", HKUST1), 503, "Other builds")
