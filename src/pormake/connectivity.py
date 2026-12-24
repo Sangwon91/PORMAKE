@@ -218,6 +218,8 @@ def expand(net: NetDescription) -> ExpandedNet:
     NetConnectivityError
         If no set of edges is consistent with the description.
     """
+    if not net.nodes:
+        raise _error(net, "it has no nodes")
     symmetry = _symmetry(net)
     if net.cell is not None:
         net = dataclasses.replace(net, cell=_checked_cell(net, symmetry))
@@ -653,7 +655,11 @@ def _infer_edges(
                 return result
             doubts = [long.tolist()]
 
-    by_distance = _options_by_distance(net, symmetry, vertices)
+    by_distance = [
+        option
+        for option in _options_by_distance(net, symmetry, vertices)
+        if option.length <= limit
+    ]
     for doubt in doubts:
         suspects = sorted({*misprinted, *doubt})
         expanded, reason = _first_consistent(
@@ -777,7 +783,9 @@ def _choices_by_distance(
     If the source lists no edges, any number of them is tried.
     """
     target = np.array([node.coordination_number for node in net.nodes])
-    degrees = np.array([option.degrees for option in by_distance])
+    degrees = np.array([option.degrees for option in by_distance]).reshape(
+        -1, len(target)
+    )
     trusted = [k for k in range(len(options)) if k not in suspects]
     picks = _cheapest_picks([options[k] for k in trusted])
     for picked in itertools.islice(picks, _MAX_CHOICES):

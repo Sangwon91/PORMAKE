@@ -408,11 +408,12 @@ def _space_group(lines: _Lines) -> str:
     return normalize_space_group(tokens[0])
 
 
-def _split_label(lines: _Lines) -> tuple[str, int]:
+def _split_label(lines: _Lines) -> tuple[str, int, list[str]]:
+    """Read a label, a coordination number and whatever follows them."""
     tokens = lines.take().split()
     if len(tokens) < 2 or not tokens[1].isdigit():
         raise lines.error("expected a label and a coordination number")
-    return tokens[0], int(tokens[1])
+    return tokens[0], int(tokens[1]), tokens[2:]
 
 
 def _multiplicity(lines: _Lines) -> int:
@@ -458,7 +459,7 @@ def _reconcile(nodes: list[NetNode]) -> tuple[NetNode, ...]:
 
 
 def parse_nets(text: str, source: str = "3dall.txt") -> list[NetDescription]:
-    """Parse ``3dall.txt``, the 3-periodic nets."""
+    """Parse ``3dall.txt``, the nets."""
     return _parse(text, source, _net)
 
 
@@ -470,7 +471,7 @@ def _net(lines: _Lines, symbol: str) -> NetDescription:
     cell = lines.take_floats(6)
     sites = []
     for _ in range(lines.take_count()):
-        label, coordination = _split_label(lines)
+        label, coordination, _ = _split_label(lines)
         position = lines.take_floats(3)
         lines.take()  # symbolic position
         multiplicity = _multiplicity(lines)
@@ -503,7 +504,7 @@ def _net(lines: _Lines, symbol: str) -> NetDescription:
 
 
 def parse_layers(text: str, source: str = "2dall.txt") -> list[NetDescription]:
-    """Parse ``2dall.txt``, the 2-periodic nets (layers normal to c)."""
+    """Parse ``2dall.txt``, the layers."""
     return _parse(text, source, _layer)
 
 
@@ -515,7 +516,7 @@ def _layer(lines: _Lines, symbol: str) -> NetDescription:
     cell = lines.take_floats(6)
     nodes = []
     for _ in range(lines.take_count()):
-        label, coordination = _split_label(lines)
+        label, coordination, _ = _split_label(lines)
         position = lines.take_floats(3)
         lines.take()  # symbolic position
         sequence = _coordination_sequence(lines)
@@ -533,7 +534,7 @@ def _layer(lines: _Lines, symbol: str) -> NetDescription:
 
 
 def parse_rods(text: str, source: str = "1dall.txt") -> list[NetDescription]:
-    """Parse ``1dall.txt``, the 1-periodic nets (rods along c)."""
+    """Parse ``1dall.txt``, the rods."""
     return _parse(text, source, _rod)
 
 
@@ -545,13 +546,11 @@ def _rod(lines: _Lines, symbol: str) -> NetDescription:
     cell = lines.take_floats(6)
     nodes = []
     for _ in range(lines.take_count()):
-        label, coordination, *position = lines.take().split()
-        nodes.append(
-            NetNode(label, int(coordination), _vector(lines, position))
-        )
+        label, coordination, position = _split_label(lines)
+        nodes.append(NetNode(label, coordination, _vector(lines, position)))
     edges = []
     for _ in range(lines.take_count()):
-        _, *center = lines.take().split()
+        center = lines.take().split()[1:]  # follows the label
         edges.append(NetEdge(_vector(lines, center)))
     return NetDescription(
         name=symbol,
