@@ -28,6 +28,8 @@ SAME_SHAPE = 0.3
 # the unit is the same.
 SAME_ENDS = 0.5
 _ATOMS_WITH_SHAPE = 4
+# How often a copy closer to the middle of a group is made its representative.
+_MAX_MOVES = 5
 
 
 @dataclass(frozen=True)
@@ -442,6 +444,10 @@ def find_units(crystal, parts, colors=None):
             -len(entry[1].lattice),
             -np.count_nonzero(entry[1].numbers == 0),
             -len(entry[1].numbers),
+            # What is left must not depend on the order of the atoms.
+            formula(entry[1].numbers),
+            -sum(len(members) for _, members in entry[2]),
+            entry[1].extent,
         )
     )
     units, numbers = [], Counter()
@@ -495,6 +501,10 @@ def _kinds(crystal, part):
 def sort_by_shape(copies):
     """Lay equal fragments on top of each other and pick one for all.
 
+    The result depends on the shapes alone, not on the order of the copies. The
+    search begins in the middle of them and moves the representative to the mean of
+    its group until it stays. Of the groups on this way the largest one is taken.
+
     Parameters
     ----------
     copies : list of (int, int, Shape, tuple of int)
@@ -507,15 +517,15 @@ def sort_by_shape(copies):
     members : list of Member
         All copies of this shape, the representative one first.
     """
+    copies = sorted(copies, key=lambda copy: copy[2].extent)
     while copies:
-        placed, rest = _lay_on(copies[0], copies)
-        if len(placed) > 2:
-            offsets = np.array([placement.offsets for _, placement in placed])
-            errors = np.sum((offsets - offsets.mean(axis=0)) ** 2, axis=(1, 2))
-            middle = placed[int(np.argmin(errors.round(3)))][0]
-            if middle is not copies[0]:
-                placed, others = _lay_on(middle, [copy for copy, _ in placed])
-                rest = others + rest
+        chosen, placed, rest, tried = copies[len(copies) // 2], [], [], []
+        while len(tried) < _MAX_MOVES and all(chosen is not t for t in tried):
+            tried.append(chosen)
+            group, others = _lay_on(chosen, copies)
+            if len(group) >= len(placed):
+                placed, rest = group, others
+            chosen = _middle(group)
         reference = placed[0][0][2]
         n_atoms = int(np.count_nonzero(reference.numbers))
         yield (
@@ -534,6 +544,15 @@ def sort_by_shape(copies):
             ],
         )
         copies = rest
+
+
+def _middle(placed):
+    """Return the copy that is closest to the mean of a group."""
+    if len(placed) < 3:
+        return placed[0][0]
+    offsets = np.array([placement.offsets for _, placement in placed])
+    errors = np.sum((offsets - offsets.mean(axis=0)) ** 2, axis=(1, 2))
+    return placed[int(np.argmin(errors.round(3)))][0]
 
 
 def _lay_on(chosen, copies):

@@ -13,7 +13,7 @@ from functools import cached_property
 
 import numpy as np
 
-from .elements import is_metal
+from .elements import HYDROGEN, is_metal
 
 # Steps after which a search for an isomorphism gives up.
 MAX_STEPS = 200_000
@@ -69,6 +69,17 @@ class Shape:
             neighbors[i].append(j)
             neighbors[j].append(i)
         return neighbors
+
+    @cached_property
+    def extent(self):
+        """float: Sum of the distances between all atoms except hydrogen.
+
+        The same for all copies of a unit, whatever the order of their atoms,
+        and for mirror images. In rods and sheets the nearest images count.
+        """
+        places = self.positions[self.numbers != HYDROGEN]
+        gaps = _to_nearest_image(places[:, np.newaxis] - places, self.lattice)
+        return float(np.linalg.norm(gaps, axis=-1).sum())
 
     @property
     def signature(self):

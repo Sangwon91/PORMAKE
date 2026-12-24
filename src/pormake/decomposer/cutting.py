@@ -557,10 +557,11 @@ class _Cutting(Framework):
             for side in self.sides(fragment, clusters):
                 for one, two in itertools.combinations(side, 2):
                     (_, a, here, _), (_, b, there, _) = one, two
-                    if b < a:
-                        a, here, b, there = b, there, a, here
                     if (a, here) != (b, there):
-                        self.ties.add((a, b, subtract(there, here)))
+                        # The same tie, seen from its two ends.
+                        ahead = a, b, subtract(there, here)
+                        back = b, a, subtract(here, there)
+                        self.ties.add(min(ahead, back))
 
     # Cuts at the metal atoms.
 
