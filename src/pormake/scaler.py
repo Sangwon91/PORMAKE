@@ -412,7 +412,10 @@ def _cell_stiffness(x, finite, spokes, pairs, _targets, weights):
         for ends, sign in ((spokes.stop, 1.0), (spokes.start, -1.0))
     )
     # A little stiffness against any movement keeps the equations solvable.
-    normal = by_position.T @ by_position + 1e-9 * scipy.sparse.eye_array(s.size)
+    diagonal = np.arange(s.size)
+    normal = by_position.T @ by_position + scipy.sparse.csc_array(
+        (np.full(s.size, 1e-9), (diagonal, diagonal))
+    )
     coupling = by_position.T @ by_strain
     movement = scipy.sparse.linalg.splu(normal.tocsc()).solve(coupling)
     stiffness = by_strain.T @ by_strain - coupling.T @ movement
