@@ -287,7 +287,7 @@ def identify(
             correspondences={},
             notes=("The graph is finite.",),
         )
-    database = default_database() if nets is None else nets
+    database = _default_database() if nets is None else nets
     candidates, notes = _candidates(database, piece.periodicity, sequences)
     found: dict[str, Correspondence] = {}
     undecided = []
@@ -682,7 +682,7 @@ def _overlaps(vectors: np.ndarray, others: np.ndarray) -> tuple[float, float]:
     return sum(rest) + sign * last, sum(rest) - sign * last
 
 
-def default_database() -> Database:
+def _default_database() -> Database:
     """Return the same database for all calls, as reading RCSR takes time."""
     settings = map(os.environ.get, ("PORMAKE_CACHE_DIR", "PORMAKE_OFFLINE"))
     return _database_for(*settings)
