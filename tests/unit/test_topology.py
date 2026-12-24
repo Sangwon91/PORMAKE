@@ -1,3 +1,4 @@
+import contextlib
 import io
 import itertools
 import json
@@ -327,6 +328,31 @@ def cif_section(path, header):
     lines = path.read_text().splitlines()
     rows = lines[lines.index(header) + 1 :]
     return list(itertools.takewhile(lambda row: row != "loop_", rows))
+
+
+def test_topologies_pickled_by_version_0_2_stay_usable(database):
+    """They have no description of the net, which was always 3-periodic."""
+    topo = make_topology(database, "tbo")
+    state = {**vars(topo)}
+    del state["net"]
+    old = Topology.__new__(Topology)
+    old.__setstate__(state)
+    assert old.periodicity == 3
+    assert old.net is None
+    assert as_records(old * 2) == as_records(topo * 2)
+    assert as_records(pickle.loads(pickle.dumps(old))) == as_records(topo)
+
+
+def test_describe_prints_to_the_current_stdout(database):
+    """Notebooks and tests replace ``sys.stdout`` after the import."""
+    topo = make_topology(database, "pcu")
+    replacement = io.StringIO()
+    with contextlib.redirect_stdout(replacement):
+        topo.describe()
+    explicit = io.StringIO()
+    topo.describe(file=explicit)
+    assert replacement.getvalue() == explicit.getvalue()
+    assert "Topology pcu" in explicit.getvalue()
 
 
 @pytest.mark.parametrize(

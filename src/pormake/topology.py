@@ -13,7 +13,6 @@ populates it with real building blocks.
 import copy
 import functools
 import itertools
-import sys
 
 import ase
 import ase.visualize
@@ -75,9 +74,10 @@ class Topology:
         Net geometry: "C" atoms are node slots, "O" atoms are
         edge-centers, integer tags encode node/edge type, and
         ``atoms.info`` carries ``"name"``, ``"spacegroup"`` and ``"cn"``.
-    net : NetDescription
+    net : NetDescription or None
         The description this topology was built from. It keeps describing
         one unit cell of the original net after replication or scaling.
+        ``None`` for topologies pickled by version 0.2, which had none.
     name : str
         Net identifier read from the ``.cgd`` file.
     spacegroup : str
@@ -187,7 +187,12 @@ class Topology:
             3 for nets, 2 for layers (repeating along the cell vectors
             ``a`` and ``b``), 1 for rods (repeating along ``c``).
         """
-        return self.net.periodicity
+        # Version 0.2, whose topologies have no description, read nets only.
+        return 3 if self.net is None else self.net.periodicity
+
+    def __setstate__(self, state):
+        """Restore a pickled topology, including those of version 0.2."""
+        self.__dict__.update({"net": None, **state})
 
     def update_properties(self):
         """Validate the connectivity and refresh everything derived.
@@ -820,9 +825,7 @@ class Topology:
         """
         return self * m
 
-    def describe(
-        self, symmetry_edge_type=False, slot_info=False, file=sys.stdout
-    ):
+    def describe(self, symmetry_edge_type=False, slot_info=False, file=None):
         """Print a human-readable summary of the net's structure.
 
         Writes a formatted report covering the net name and space group,
@@ -840,7 +843,8 @@ class Topology:
             If ``True``, also print a line per slot with its type and
             adjacent slots. Default ``False``.
         file : file-like, optional
-            Destination stream for the report (default ``sys.stdout``).
+            Destination stream for the report. If ``None`` (default),
+            ``sys.stdout``.
         """
 
         def comma_numbers(nums):
