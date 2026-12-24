@@ -67,6 +67,15 @@ void main() {
   float t;
   cameraRay((gl_FragCoord.xy - uCorner) / uSize, o, d);
   if (!meetPrimitive(vId, o, d, t, normal)) discard;
+#ifdef MIDDLE
+  // Half way through: seen from any side, a ball hides what a disk through its
+  // middle hides, not one through its top (Woo, "The shadow depth map
+  // revisited", 1992).
+  vec4 start = fetchRow(uPrimitives, 3 * vId);
+  vec3 axis = vId < uSpheres ? vec3(0.0) : normalize(fetchRow(uPrimitives, 3 * vId + 1).xyz - start.xyz);
+  vec3 across = d - dot(d, axis) * axis;
+  t += clamp(dot(start.xyz - o, across) / max(dot(across, across), 1e-6) - t, 0.0, 2.0 * start.w);
+#endif
   vec3 p = o + t * d;
   vec4 at = uProjection * vec4(p, 1.0);
   gl_FragDepth = 0.5 + 0.5 * at.z / at.w;
@@ -423,12 +432,13 @@ vec4 studioAt(vec3 w, float roughness) {
 
 // Height of the model above a place, as seen from the light; far below where
 // there is nothing. The smaller map serves for wide looks, which would be slow
-// in the large one.
+// in the large one. Number 3 is the lowest part under the main light, which has
+// a smaller map only.
 float topAt(int i, vec2 place, bool isWide) {
   if (any(greaterThan(abs(place), vec2(uRadius)))) return -1e6;
   vec2 at = 0.5 + 0.5 * place / uRadius;
   float depth = textureLod(uShadows, isWide ? vec3((at + vec2(i, 0)) / SMALLER, 3) : vec3(at, i), 0.0).r;
-  return depth < 1.0 ? uRadius * (1.0 - 2.0 * depth) : -1e6;
+  return depth > 0.0 && depth < 1.0 ? uRadius * (1.0 - 2.0 * depth) : -1e6;
 }
 
 // Which of the 5 x 5 parts of a light lie within a rectangle.
@@ -449,8 +459,9 @@ int countBits(int v) {
 // further away. Each square hides those parts of the light that lie behind it
 // as seen from the point (Schwarz and Stamminger, "Bitmask soft shadows",
 // 2007). So the edges get wider with the distance, and things that hide the
-// same part of the light do not count twice.
-float litShare(int i, vec3 p, vec3 normal, float turn) {
+// same part of the light do not count twice. On the table, the lowest parts of
+// the model hide the main light too, where higher ones cover them.
+float litShare(int i, vec3 p, vec3 normal, float turn, bool isTable) {
   float texel = 2.0 * uRadius / float(textureSize(uShadows, 0).x);
   vec3 f = p + 1.5 * texel * normal - uCenter;
   vec3 q = vec3(dot(f, uShadowRight[i]), dot(f, uShadowUp[i]), dot(f, uShadowToward[i]));
@@ -468,8 +479,11 @@ float litShare(int i, vec3 p, vec3 normal, float turn) {
       if (k == 4 && ring < rings - 1) continue;
       vec2 square_ = wide * vec2(2 * (k % 3) - 2, 2 * (k / 3) - 2);
       vec2 at = square_ + wide * (2.0 * fract(turn * vec2(5.3, 17.9) + float(9 * ring + k) * vec2(0.754878, 0.569840)) - 1.0);
-      float above = topAt(i, q.xy + at * size, ring < 3) - q.z;
-      if (above > 1.5 * texel) hidden |= partsWithin((square_ - wide) / above, (square_ + wide) / above, shift);
+      for (int one = i; one < 4; one += 3) {
+        float above = topAt(one, q.xy + at * size, ring < 3 || one == 3) - q.z;
+        if (above > 1.5 * texel) hidden |= partsWithin((square_ - wide) / above, (square_ + wide) / above, shift);
+        if (!isTable) break;
+      }
     }
   }
   return 1.0 - float(countBits(hidden)) / 25.0;
@@ -513,12 +527,12 @@ Probe probeAt(int id, vec3 p) {
 
 // The light of each box that gets to a point, in the columns. Points inside of
 // the model have only some of the glass above them.
-mat3 litAt(vec3 p, vec3 normal, vec3 isNeeded, float turn, float shareOfGlass) {
+mat3 litAt(vec3 p, vec3 normal, vec3 isNeeded, float turn, bool isTable) {
   mat3 lit;
   for (int i = 0; i < 3; i += 1) {
-    lit[i] = isNeeded[i] > 0.0 ? litShare(i, p, normal, turn) * uBoxColor[i] : vec3(0.0);
+    lit[i] = isNeeded[i] > 0.0 ? litShare(i, p, normal, turn, isTable) * uBoxColor[i] : vec3(0.0);
 #ifdef TINT
-    if (isNeeded[i] > 0.0) lit[i] *= pow(tintAt(i, p, turn), vec3(shareOfGlass));
+    if (isNeeded[i] > 0.0) lit[i] *= pow(tintAt(i, p, turn), vec3(isTable ? 1.0 : 0.5));
 #endif
   }
   return lit;
@@ -536,7 +550,7 @@ vec3 shade(Surface s, Probe probe, vec3 p, vec3 v, vec3 flatNormal, float ao, fl
   // Some light finds its way from everywhere.
   mat3 lit = mat3(0.22 * uBoxColor[0], 0.7 * uBoxColor[1], 0.4 * uBoxColor[2]);
 #else
-  mat3 lit = litAt(p, flatNormal, vec3(greaterThan(matte.gba, vec3(1e-4))), turn, 0.5);
+  mat3 lit = litAt(p, flatNormal, vec3(greaterThan(matte.gba, vec3(1e-4))), turn, false);
 #endif
 
   // The room, as far as it is visible, and light from the parts in its way.
@@ -703,7 +717,7 @@ vec3 tableLight(vec3 p, vec3 d, vec2 place, float t, float ao, float turn, vec3 
     * (1.0 - smoothstep(0.7, 1.0, max(abs(inStudio.x), abs(inStudio.z)) / uTableReach));
   float open = (1.0 - shaded) * ao;
   vec3 color = uPaint * (mix(0.6 * uModelColor * uMeanLight, uRoomTint * matte.r, open)
-    + litAt(p, n, vec3(1.0), turn, 1.0) * matte.gba);
+    + litAt(p, n, vec3(1.0), turn, true) * matte.gba);
   if (uTableIndex > 1.0) {
     vec3 gain;
     vec3 share = layerAlbedo(vec3(normalReflectance(uTableIndex)), clamp(dot(n, -d), 0.02, 1.0), uTableRoughness, gain);

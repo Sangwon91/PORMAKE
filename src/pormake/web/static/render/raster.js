@@ -24,6 +24,7 @@ export class Raster {
     this.programs = {
       ids: make("ids", PRIMITIVE_FRAGMENT, drawn),
       depths: make("depths", PRIMITIVE_FRAGMENT, { ...drawn, defines: { OUTPUT_NOTHING: 1 } }),
+      middles: make("middles", PRIMITIVE_FRAGMENT, { ...drawn, defines: { OUTPUT_NOTHING: 1, MIDDLE: 1 } }),
       colors: make("colors", PRIMITIVE_FRAGMENT, { ...drawn, defines: { OUTPUT_COLOR: 1 } }),
       geometry: make("geometry", GEOMETRY),
       occlusion: make("occlusion", OCCLUSION),
@@ -61,7 +62,8 @@ export class Raster {
     this.screens = null;
   }
 
-  // One layer for each box, and one with smaller maps of all three.
+  // A layer for the highest parts that each box sees, and one with smaller maps
+  // of the same, with the lowest parts under the main light beside them.
   #makeShadows() {
     this.gpu.release(this.shadows, ...(this.shadowLayers ?? []));
     this.shadows = this.gpu.texture({
@@ -274,15 +276,15 @@ export class Raster {
       const from = this.#from(rotate(inverse, light.direction), rotate(inverse, light.right));
       gpu.bind(this.shadowLayers[i]);
       gl.clear(gl.DEPTH_BUFFER_BIT);
-      this.#draw(this.programs.depths, from.uniforms(this.shadowSize));
-      const small = this.shadowSize / SMALLER;
-      gpu.bind(this.shadowLayers[3]);
-      gl.viewport(i * small, 0, small, small);
-      gl.enable(gl.SCISSOR_TEST);
-      gl.scissor(i * small, 0, small, small);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      this.#draw(this.programs.depths, { ...from.uniforms(small), uCorner: [i * small, 0] });
-      gl.disable(gl.SCISSOR_TEST);
+      this.#draw(this.programs.middles, from.uniforms(this.shadowSize));
+      this.#castSmaller(i, from);
+      if (i === 0 && studio.hasTable) {
+        gl.clearDepth(0);
+        gl.depthFunc(gl.GREATER);
+        this.#castSmaller(3, from);
+        gl.depthFunc(gl.LESS);
+        gl.clearDepth(1);
+      }
       if (this.hasTint) this.#castTint(this.tintLayers[i], from);
       this.shadowAxes[i] = from;
     });
@@ -301,6 +303,19 @@ export class Raster {
       uUnderside: this.underside.texture, uHalf: scene.radius, uReach: this.tableReach,
       uSize: [this.shadeSize, this.shadeSize],
     });
+  }
+
+  #castSmaller(place, from) {
+    const { gpu } = this;
+    const { gl } = gpu;
+    const small = this.shadowSize / SMALLER;
+    gpu.bind(this.shadowLayers[3]);
+    gl.viewport(place * small, 0, small, small);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(place * small, 0, small, small);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    this.#draw(this.programs.middles, { ...from.uniforms(small), uCorner: [place * small, 0] });
+    gl.disable(gl.SCISSOR_TEST);
   }
 
   #castTint(target, from) {

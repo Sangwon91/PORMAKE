@@ -300,6 +300,26 @@ const CHECKS = {
     }
   },
 
+  // Of two balls in a line with the main light, only the upper one is seen from
+  // there. The lower one is close to the table and makes its shadow dark.
+  async what_the_light_does_not_see_has_a_shadow_too() {
+    const studio = makeStudio("bright");
+    const { direction } = studio.lights[0];
+    const foot = { center: [-3, -1, 0], radius: 0.2 }; // the table is at -1.2
+    const scene = spheres({ radius: 0.5 }, { center: direction.map((v) => 3 * v), radius: 0.5 }, foot);
+    const size = [96, 72];
+    const stage = setUp(scene, studio, { size, distance: 14, elevation: 0.6 });
+    const lightAt = (picture, x, z) => {
+      const place = stage.camera.project([x, -1.2, z]);
+      return picture.at(Math.floor((0.5 + 0.5 * place[0]) * size[0]), Math.floor((0.5 + 0.5 * place[1]) * size[1]))[1];
+    };
+    const below = direction.map((v) => (-1.2 * v) / direction[1]);
+    const [moving, traced] = [draw(stage), trace(stage)].map((picture) => (
+      lightAt(picture, below[0], below[2]) / lightAt(picture, 3, 1)));
+    equal(traced < 0.45, true, `share of light in the traced shadow, ${traced}`);
+    near(moving, traced, 0.1, "share of light in the shadow");
+  },
+
   // A ray through the middle plane of a ball of glass, against Snell's law and
   // Fresnel's formulas. The room is bright on one side only, so the light
   // tells where the ray went.
