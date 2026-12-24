@@ -185,7 +185,7 @@ Click a node or an edge in the 3D view to give it a block of its own, to turn it
 
 **Many structures** builds every combination of the blocks that you tick. A table shows the numbers of each structure and why one failed. You can sort and filter it, look at each structure, and download the table (CSV) and the CIF files (ZIP).
 
-**Crystal to blocks** opens the CIF file of a known structure. Click the bonds between its units to get building blocks, rods and sheets, and use them at once.
+**Crystal to blocks** takes the CIF file of a known structure apart, see [this example](#14-taking-a-crystal-apart). It shows the net, the building blocks and what is in the pores, and then builds the crystal again as a proof. You can exchange a block and build, or go on with net and blocks under **One structure**. With **Cut by hand** you click the bonds between the units yourself.
 
 **Save work** writes all your choices and files to one file, which **Open work** reads again.
 
@@ -1090,6 +1090,8 @@ Nets: 2 pcu
   E14: 1 files
   E34: 1 files
 ```
+
+The [web page](#command-line-and-web-page) takes one crystal at a time apart under **Crystal to blocks**. It offers the options for convention, solvent, hydrogen, hydrogen bonds and ambiguous files; `block` and `bonds` need Python.
 
 The [older decomposer](./src/pormake/experimental/decomposer/README.md) in `pormake.experimental` still works. If you have blocks that version 0.2 extracted from a cell with other angles than 90°, extract them again: their connection points are in the wrong place.
 
