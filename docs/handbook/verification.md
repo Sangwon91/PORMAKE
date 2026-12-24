@@ -17,6 +17,8 @@ uv run pytest -n auto
 ```
 
 All three must succeed. The test suite takes 30 to 90 seconds with two processes.
+On Linux, set `OPENBLAS_NUM_THREADS=1` first, as the workflow does; otherwise it takes
+several times as long.
 It needs no network: `tests/conftest.py` gives the tests an empty cache and sets
 `PORMAKE_OFFLINE`, so that they neither use nor change the files of the developer.
 
