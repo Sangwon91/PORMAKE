@@ -40,6 +40,7 @@ import ase
 import numpy as np
 
 from . import settling
+from .capping import cap_ends
 from .chirality import find_stereocenters
 from .contacts import (
     CLASH_FRACTION,
@@ -909,9 +910,15 @@ class Builder:
             if slot in draft.mirrored:
                 bb = bb.make_chiral_building_block()
             blocks[slot] = bb
-            located_bbs[slot] = _put_in_place(bb, located_bbs[slot])
-
         old_permutations = draft.permutations
+        # A given permutation says how the linker lay. Which of its ends has a
+        # neighbor, and so gets the cap, was not known without it.
+        for slot in _find_turned_away(edges, blocks, old_permutations):
+            if slot in given and slot in stand_ins:
+                blocks[slot] = _cap_other_end(blocks[slot])
+        for slot in stand_ins:
+            located_bbs[slot] = _put_in_place(blocks[slot], located_bbs[slot])
+
         permutations = _turn_to_open_ends(
             edges, blocks, old_permutations, given
         )
@@ -1489,11 +1496,23 @@ def _turn_to_open_ends(edges, blocks, permutations, given):
     list
         Permutations by slot, the same objects but for the linkers turned.
     """
+    turned = list(permutations)
+    for slot in _find_turned_away(edges, blocks, permutations):
+        if slot not in given:
+            turned[slot] = permutations[slot][::-1]
+    return turned
+
+
+def _find_turned_away(edges, blocks, permutations):
+    """Return slots of linkers with one open end that is not at another one.
+
+    More open ends would meet each other if these linkers were turned.
+    """
     anchors = {id(bb): bb.anchors for bb in blocks if bb is not None}
-    permutations = list(permutations)
+    slots = []
     for edge in edges:
         linker = blocks[edge.slot]
-        if linker is None or edge.slot in given:
+        if linker is None:
             continue
         is_open = anchors[id(linker)][permutations[edge.slot]] < 0
         if is_open[0] == is_open[1]:
@@ -1505,8 +1524,13 @@ def _turn_to_open_ends(edges, blocks, permutations, given):
             )
         ]
         if np.sum(is_open != opposite) > np.sum(is_open[::-1] != opposite):
-            permutations[edge.slot] = permutations[edge.slot][::-1]
-    return permutations
+            slots.append(edge.slot)
+    return slots
+
+
+def _cap_other_end(linker):
+    """Return a linker with one cap that has it on its other end instead."""
+    return cap_ends(linker.replaces, linker.cap, linker.open_ends)
 
 
 def _warn_lonely_atoms(topology, draft):

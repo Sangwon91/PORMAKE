@@ -48,6 +48,14 @@ def with_one_end(linker, symbol=None):
     )
 
 
+def unit_bond(block, end):
+    """Return the direction of the bond at one connection point."""
+    vector = (
+        block.connection_points[end] - block.atoms.positions[block.anchors[end]]
+    )
+    return vector / np.linalg.norm(vector)
+
+
 def bond_directions(block):
     """Return the unit vectors from the atoms to the connection points."""
     vectors = block.connection_points - block.atoms.positions[block.anchors]
@@ -306,6 +314,45 @@ def test_caps_in_the_place_of_a_node_are_told_apart(tbo, builder):
     # The van der Waals radius of bromine is 1.85 angstrom.
     contact = builder.build(net, capped).info["min_contact"]
     assert contact <= closest / 3.7 + 1e-6
+
+
+@pytest.mark.parametrize("linker", ["E14", "E_2-methylimidazolate"])
+@pytest.mark.parametrize("which", [0, 1])
+@pytest.mark.parametrize("optimize", [True, False])
+def test_caps_are_at_the_nodes_that_are_there_for_given_permutations(
+    builder, one_removed, caplog, monkeypatch, linker, which, optimize
+):
+    """A given permutation says how the linker lay, not where a node is."""
+    monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
+    net, bbs, cut = one_removed(linker, "F", which)
+    given = {int(i): [1, 0] for i in net.edge_indices}
+    options = {"wrap": False, "optimize_orientation": optimize}
+    whole = builder.build(net, bbs, given, **options)
+    # Those of the nodes come from the whole framework, too.
+    given = dict(enumerate(whole.info["permutations"]))
+    caplog.clear()
+    framework = builder.build(net, cut, given, **options)
+    assert "bonded to nothing" not in caplog.text
+
+    fluorine = framework.atoms.numbers == 9
+    n_bonds = np.bincount(
+        framework.bonds.ravel(), minlength=len(framework.atoms)
+    )
+    assert fluorine.sum() == 2
+    assert set(n_bonds[fluorine]) == {1}
+    for slot, permutation in given.items():
+        assert list(framework.info["permutations"][slot]) == list(permutation)
+        if cut[slot] is None or len(cut[slot].open_ends) != 1:
+            continue
+        own, other = (f.info["located_bbs"][slot] for f in (framework, whole))
+        [end] = np.flatnonzero(own.anchors >= 0)
+        # The cap lies in the bond of the linker.
+        np.testing.assert_allclose(
+            own.connection_points, other.connection_points, atol=1e-6
+        )
+        np.testing.assert_allclose(
+            unit_bond(own, end), unit_bond(other, end), atol=1e-6
+        )
 
 
 def test_removing_linkers_leaves_the_given_list_alone(fcu):

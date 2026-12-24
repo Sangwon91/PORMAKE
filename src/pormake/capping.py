@@ -297,7 +297,8 @@ def _is_left_over(block):
 def _cap_towards_neighbors(topology, bbs, slot, cap):
     """Replace a linker by caps on the nodes that are there."""
     first, second, _ = topology.get_edge_ends(slot)
-    # The builder lays the first connection point to the node of lower type.
+    # The builder lays the first connection point to the node of lower type. If
+    # a permutation says otherwise, it caps the other end.
     if topology.node_types[first] > topology.node_types[second]:
         first, second = second, first
     bbs[slot] = cap_ends(

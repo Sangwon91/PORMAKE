@@ -131,12 +131,17 @@ def test_nodes_turn_their_open_ends_to_gaps(database, builder, warnings_of):
 def test_the_given_direction_of_a_linker_is_respected(
     uio66, builder, warnings_of
 ):
+    """A cap goes to the end that has a neighbor, if its linker is known."""
     fcu, bbs = uio66
     bbs = pm.remove_nodes(fcu, bbs, 0)
     slot = fcu.neighbor_list[0][0].index
     right = builder.build(fcu, bbs).info["permutations"][slot]
+    turned = {slot: right[::-1]}
+    framework = builder.build(fcu, bbs, permutations=turned)
+    assert list(framework.info["permutations"][slot]) == list(turned[slot])
     assert warnings_of() == []
-    builder.build(fcu, bbs, permutations={slot: right[::-1]})
+    bbs[slot] = by_hand(bbs[slot])
+    builder.build(fcu, bbs, permutations=turned)
     [message] = warnings_of()
     assert message.startswith("2 atoms")
 

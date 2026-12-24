@@ -155,6 +155,9 @@ Where the neighbour is missing too, the end is open.
 
 Such a block remembers the one it `replaces`. `Builder` arranges the whole structure
 without defects and exchanges these blocks at the end. So a defect moves nothing but the caps.
+Permutations given by the user say how the original linker lies, and the cap goes to
+the end that has a neighbour. Every cap was made on its own, so two caps in one slot can
+overlap, unlike the atoms of any other block.
 In a real crystal, the atoms next to a defect relax a little; this is left to the programs
 that relax the whole structure.
 
