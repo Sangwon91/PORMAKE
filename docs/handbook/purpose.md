@@ -31,7 +31,7 @@ the choices of the user to it.
   of the atoms. Blocks are rigid. Relax the result with another program before
   you compute properties from it.
 - **Judging stability.** PORMAKE reports how well blocks fit (`max_rmsd`,
-  `relax_obj`, `max_twist`), not whether a material can be made.
+  `relax_obj`, `max_joint_length`, `max_twist`), not whether a material can be made.
 - **Hosting.** The web page has no login. It is meant for the computer it runs
   on.
 - **Inventing nets.** Nets come from RCSR or from files of the user.
@@ -58,15 +58,16 @@ of them are in the [roadmap](../../ROADMAP.md).
 
 | Limit | What a user sees | Where |
 | --- | --- | --- |
-| The scaler moves nodes and cell freely and does not keep the symmetry of the net | HKUST-1 comes out with cell angles between 89.7 and 90.7 degrees instead of 90 | `src/pormake/scaler.py` |
-| Layers and rods of a net have no spacing term | The cell length across a layer is arbitrary; the user sets it | `src/pormake/scaler.py` |
-| The choice of node orientations is a heuristic search | The result is reproducible and replaces the first fit only when it is better, but it may not be the best one | `src/pormake/orientation.py` |
-| A better arrangement may need a larger cell | A warning names the supercell; it is not used automatically, and only doubled cells are tried | `src/pormake/orientation.py` |
+| The scaler moves nodes and cell freely and does not keep the symmetry of the net | HKUST-1 comes out with cell angles between 89.7 and 90.8 degrees instead of 90 | `src/pormake/scaler.py` |
+| Layers and rods of a net are stacked right above each other | The distance between them is the `gap` of `Builder.build`. Other ways of stacking, such as shifted layers, have to be made by hand | `src/pormake/layers.py` |
+| Some nets can fold up without changing a length or an angle, so the blocks do not determine their volume | The net is held at about half of its regular volume, and a warning says so | `src/pormake/scaler.py` |
+| Node orientations are chosen with simple models of the net, and above 5000 combinations not all are tried | The result is reproducible and replaces the first fit only when the finished structure is better, but it may not be the best one | `src/pormake/orientation.py` |
+| A better arrangement may need a larger cell | `info["better_supercell"]` and a log line name one; it is not used automatically. It is an estimate, and only doubled cells are tried | `src/pormake/orientation.py` |
 | A node block may be replaced by its mirror image when only that image fits its slot | A chiral node can appear with the other hand | `Builder._match_nodes` in `src/pormake/builder.py` |
 | All rods in one build are parallel, and finite nodes cannot be mixed with rods or sheets | `PeriodicBuildError` | `src/pormake/periodic_builder.py` |
 | Building blocks are rigid | Flexible frameworks such as MIL-53 get the ideal angles of their blocks. One cell length of MIL-53(Al) comes out 3.7 % too long | `src/pormake/periodic_builder.py` |
 | Rods and sheets often fit in several ways that are equally good | `PeriodicBuilder.build` returns one of them and says so in the log; `build_all` returns all that were found | `src/pormake/periodic_builder.py` |
-| A rod or sheet keeps its hand only if it has a stereocentre: a C, Si, P or S atom with four different groups | Other blocks may be mirrored. `info["mirrored"]` lists them, and `mirror=False` prevents it | `PeriodicBlock.stereocenters` in `src/pormake/periodic_block.py` |
+| A rod or sheet keeps its hand only if it has a stereocentre: a C, Si, P or S atom with four different groups. Groups that differ only in the metal atoms they hold do not count | Other blocks may be mirrored. `info["mirrored"]` lists them, and `mirror=False` prevents it | `PeriodicBlock.stereocenters` in `src/pormake/periodic_block.py` |
 | The command and the web page build from finite blocks only | Rods and sheets need Python | `src/pormake/cli.py`, `src/pormake/web/` |
 | 14 RCSR records contradict themselves and are refused: the nets `kpc-a`, `laf`, `qyc`, the layers `cmi-c*`, `cmt`, `hcb-c3**`, `hcb-c7*`, and the rods `qal`, `qbe-z`, `qca`, `qcb`, `qkb`, `qkt`, `qqs` | `NetConnectivityError` with the reason (RCSR data of 2026-12-24) | `src/pormake/connectivity.py` |
 | 12 RCSR records do not say how many separate nets they describe, and fit two answers: the layers `kgm-ww`, `sql-c**`, `sql-w12`, `sql-ww`, `sql-ww*`, `sql-ww**`, `wvs`, `wvx`, `zza`, `zzb`, `zzd`, and the rod `qaa` | `NetConnectivityError` that names both numbers. The user chooses one: `database.get_topo("sql-ww", copies=2)` | `src/pormake/connectivity.py` |

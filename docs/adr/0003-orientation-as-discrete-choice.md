@@ -6,7 +6,7 @@
 | Status | Proposed. The owner accepts it by merging the pull request |
 | Decision date | 2026-12-24 |
 | Decider | The owner of the project |
-| Source | [Design of 0.3](../superpowers/specs/2026-12-24-v0.3-design.md), decision 5; the study on the branch `origin/docs/edge-twist-research`; commits `57e7fa0`, `2844da5`, `17e0249` |
+| Source | [Design of 0.3](../superpowers/specs/2026-12-24-v0.3-design.md), decision 5; the study on the branch `origin/docs/edge-twist-research` |
 
 ## Context
 
@@ -29,22 +29,32 @@ Two facts limit the solutions:
 ## Decision
 
 PORMAKE lists all orientations of every node block that fit equally well on the
-scaled net, and chooses the combination that lets the flat groups at both ends of
-each linker lie in one plane.
+scaled net, and chooses one combination for the net as a whole.
 
-The rotation of a linker follows from its two neighbours by a formula. A scan of the
-angle is used only when atoms would overlap. The new structure is kept only if nodes
-and cell fit as well as before.
+- **Angle.** Two flat groups that are bonded have a preferred angle. It weighs
+  conjugation, which wants them in one plane, against contacts between their atoms.
+  This gives 0 degrees for a carboxylate on a benzene ring and about 40 for two rings.
+  A linker is turned to the angle that suits its two neighbours best, and turned further
+  only when atoms would overlap.
+- **Combination.** Two estimates rate a combination without building it: how well the
+  angles fit, and how well the blocks close the edges of the net. Up to 5000
+  combinations all are rated. Above, a heuristic looks for the best one.
+- **Check.** The best combination of each estimate is built, and the structure with the
+  least strain is kept. Nodes and cell may fit slightly worse than in the first
+  structure, by an amount that cannot be seen (`MAX_RMSD_INCREASE` and
+  `MAX_MISFIT_INCREASE` in the [Handbook](../handbook/numerics.md#placing-nodes-and-scaling)).
 
 ## Trade-off
 
-**For:** The result is the same in every run and needs no energy model. MOF-5 on
-`pcu * 2` agrees with the crystal within 0.03 ångström for every atom. Different
-linkers on edges of the same type are no special case.
+**For:** The result is the same in every run and needs no force field. MOF-5 on
+`pcu * 2`, built from blocks that were cut from its crystal, agrees with this crystal
+within 0.03 ångström for every atom. Different linkers on edges of the same type are no
+special case.
 
-**Against:** Flat is not always the best geometry. Biphenyl, for example, is twisted
-in reality. The search over combinations is a heuristic and may miss the best one on
-large nets. MOF-5 needs a doubled cell, and the user has to ask for it.
+**Against:** The energies are simple estimates with a few chosen weights, not a force
+field. They cannot tell apart angles of nearly equal energy. The heuristic may miss the
+best combination on large nets. MOF-5 needs a doubled cell, and the user has to ask
+for it.
 
 ## Alternatives
 
@@ -59,6 +69,10 @@ large nets. MOF-5 needs a doubled cell, and the user has to ask for it.
 ## Consequences
 
 - Builds with the same input as in 0.2.3 give another geometry with the same bonds.
-  `optimize_orientation=False` gives the old placement.
-- `info` reports the remaining angles, so that a user can judge them.
-- When a cell is too small for the best arrangement, a warning names a supercell.
+  `optimize_orientation=False` leaves the orientation as arbitrary as it was.
+- `info` reports how far the angles are from the preferred ones, so that a user can
+  judge them.
+- When a larger cell may allow a better arrangement, `info["better_supercell"]` and the
+  log name it. This is an estimate: of 95 such hints, 72 led to a clearly better
+  structure and 8 to a worse one. PORMAKE does not enlarge the cell by itself, because
+  that changes the slot numbers.
