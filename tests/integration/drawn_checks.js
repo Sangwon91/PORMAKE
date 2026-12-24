@@ -104,6 +104,7 @@ const CHECKS = {
     const files = new DataTransfer();
     files.items.add(new File([cif], "crystal.cif"));
     document.querySelector('[data-area="crystal"]').click();
+    document.querySelector('#ways [data-way=hand]').click();
     $("crystal-file").files = files.files;
     $("crystal-file").dispatchEvent(new Event("change"));
     await until(() => $("bond-kinds").childElementCount, "the bonds");

@@ -54,7 +54,9 @@ def python_code(
     lines += ["", "node_bbs = {"]
     for t in node_coordination(topology):
         if t in selection.nodes:
-            lines.append(f"    {t}: {_load(selection.nodes[t], node_class)},")
+            lines.append(
+                f"    {t}: {write_load(selection.nodes[t], node_class)},"
+            )
         else:
             lines.append(f"    {t}: None,  # choose a building block")
     lines.append("}")
@@ -63,7 +65,9 @@ def python_code(
         lines.append("edge_bbs = {")
         for t in sorted(selection.edges, key=edge_order):
             reference = selection.edges[t]
-            lines.append(f"    {t}: {_load(reference) if reference else None},")
+            lines.append(
+                f"    {t}: {write_load(reference) if reference else None},"
+            )
         lines.append("}")
         blocks += ", edge_bbs"
 
@@ -75,7 +79,7 @@ def python_code(
     for reference, slots in slots_of.items():
         is_node = topology.node_types[slots[0]] >= 0
         file_class = node_class if is_node else "BuildingBlock"
-        call = _load(reference, file_class) if reference else "None"
+        call = write_load(reference, file_class) if reference else "None"
         if len(slots) == 1:
             by_slot.append(f"bbs[{slots[0]}] = {call}")
         else:
@@ -140,7 +144,7 @@ def python_code_of_all(
             if periodic and reference in on_nodes
             else "BuildingBlock"
         )
-        call = _load(reference, file_class) if reference else "None"
+        call = write_load(reference, file_class) if reference else "None"
         lines.append(f"    {quote(label)}: {call},")
     lines.append("}")
     for group in ("nodes", "edges", "slots"):
@@ -250,7 +254,7 @@ def _is_periodic(references: Iterable[str]) -> bool:
     return not set(periodic_block_names()).isdisjoint(references)
 
 
-def _load(reference: str, file_class: str = "BuildingBlock") -> str:
+def write_load(reference: str, file_class: str = "BuildingBlock") -> str:
     """Write the call that loads a block; ``file_class`` is for files."""
     name, mirrored = split_reference(reference)
     if is_file(name):
@@ -290,7 +294,7 @@ def _imports_for(missing: Missing) -> list[str]:
 def _write_cap(selection: Selection) -> list[str]:
     """Return the line that loads the cap, if that is a block."""
     reference = selection.defects.cap_block
-    return [f"cap = {_load(reference)}"] if reference else []
+    return [f"cap = {write_load(reference)}"] if reference else []
 
 
 def _write_missing(

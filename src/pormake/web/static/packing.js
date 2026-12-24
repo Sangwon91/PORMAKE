@@ -7,7 +7,7 @@
 import {
   MAX_NETS, PACKING, SLIPPED, buildOrder, fingerprint, packable, state, withoutPacking,
 } from "./choices.js";
-import { $, make, plural, readLines, reportTo, request } from "./common.js";
+import { $, make, makeSvg, plural, readLines, reportTo, request } from "./common.js";
 
 // The nodes of the drawings are 20 apart, and `steps` says how far to the right
 // the second and the third layer are.
@@ -22,13 +22,6 @@ const NUMBERS = { slip: [0, 100], direction: [-360, 360], spacing: [0.1, 1000] }
 
 let page = {}; // what the page does for this module, see connectPacking()
 let counting = { key: "", request: new AbortController() }; // what room was asked for
-
-function makeSvg(tag, attributes, ...children) {
-  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
-  element.append(...children);
-  return element;
-}
 
 // Three layers seen from the side, with their nodes as dots.
 function drawStacking(steps) {

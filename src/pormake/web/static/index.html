@@ -248,35 +248,138 @@
 
     <section id="crystal" aria-labelledby="crystal-title" hidden>
       <h2 id="crystal-title">Crystal</h2>
-      <p class="hint">Cut the bonds between the units of a known structure to get building blocks, rods and sheets.</p>
-      <button id="crystal-open" type="button">Open a CIF file</button>
-      <input id="crystal-file" type="file" accept=".cif" hidden>
-      <div id="crystal-details" hidden>
-        <p id="crystal-facts"></p>
-        <ul id="crystal-warnings" class="warnings"></ul>
-        <h3>Bonds to cut</h3>
-        <p class="hint">Each atom is named with those bonded to it. A click on a bond in the 3D view cuts all of its
-          kind.</p>
-        <label class="check"><input id="cut-single" type="checkbox"> Only the bond that I click</label>
-        <ul id="bond-kinds" class="kinds"></ul>
+      <div id="drop">
+        <button id="crystal-open" type="button">Open a CIF file</button>
+        <span class="hint">or drop it here</span>
+        <input id="crystal-file" type="file" accept=".cif" hidden>
       </div>
-      <div class="bar">
-        <div id="cut-row" class="row" hidden>
-          <button id="cut" class="primary" type="button" disabled>Cut</button>
-          <button id="cut-none" type="button">None</button>
+      <p id="crystal-examples" class="hint">Or try it with a structure that PORMAKE builds: </p>
+      <p id="crystal-message" class="message" role="alert"></p>
+      <div id="ways" class="switch" role="group" aria-label="How to take it apart">
+        <button type="button" data-way="auto">Automatic</button>
+        <button type="button" data-way="hand">Cut by hand</button>
+      </div>
+
+      <div id="apart">
+        <p id="apart-hint" class="hint">Finds the building blocks and the net of a crystal, and builds it again from
+          them as a proof.</p>
+        <div id="doubts" hidden>
+          <h3>It is not certain which atoms the framework has</h3>
+          <ul class="warnings"></ul>
         </div>
-        <p id="crystal-status" role="status"></p>
-        <p id="crystal-message" class="message" role="alert"></p>
+        <p id="apart-facts"></p>
+        <div id="apart-details" hidden>
+          <h3>Net</h3>
+          <ul id="apart-nets" class="plain"></ul>
+          <h3>In one unit cell</h3>
+          <ul id="contents" class="plain"></ul>
+          <ul id="apart-warnings" class="warnings"></ul>
+          <details id="assumptions" hidden>
+            <summary>Assumptions</summary>
+            <ul></ul>
+          </details>
+          <h3>Proof</h3>
+        </div>
+        <div class="row">
+          <p id="apart-status" role="status"></p>
+          <button id="apart-cancel" type="button" hidden>Cancel</button>
+        </div>
+        <p id="apart-message" class="message" role="alert"></p>
+        <div id="ways-out"></div>
+        <div id="proof" hidden>
+          <p id="conclusion" role="status" tabindex="-1"></p>
+          <ul id="checks"></ul>
+        </div>
+        <div id="more-time-choice" hidden>
+          <p id="more-time-hint" class="hint"></p>
+          <button id="more-time" type="button"></button>
+        </div>
+        <details id="other-nets" hidden>
+          <summary>Nets under other conventions</summary>
+          <dl></dl>
+        </details>
+        <details id="ways-options">
+          <summary>More options</summary>
+          <label for="convention">Where to cut</label>
+          <select id="convention" aria-describedby="convention-hint">
+            <option value="blocks">Around clusters with their carboxylates</option>
+            <option value="single-node">Between inorganic and organic units</option>
+            <option value="all-node">At every branch point</option>
+            <option value="ligand">At the metal atoms</option>
+          </select>
+          <p id="convention-hint" class="hint">The first one gives blocks like those of PORMAKE. The same crystal can
+            have another net under each.</p>
+          <label class="check"><input id="solvent" type="checkbox"> Remove solvent molecules that end on a metal
+            atom</label>
+          <label class="check"><input id="hydrogen" type="checkbox"> Add missing hydrogen atoms to carbon</label>
+          <label class="check"><input id="hydrogen-bonds" type="checkbox"> Join molecules through hydrogen bonds if
+            there is no framework otherwise</label>
+          <label class="check"><input id="ambiguous" type="checkbox"> Take the most likely arrangement if the file
+            leaves it open</label>
+        </details>
+      </div>
+
+      <div id="by-hand" hidden>
+        <p class="hint">Cut the bonds between the units yourself to get building blocks, rods and sheets.</p>
+        <div id="crystal-details" hidden>
+          <p id="crystal-facts"></p>
+          <ul id="crystal-warnings" class="warnings"></ul>
+          <h3>Bonds to cut</h3>
+          <p class="hint">Each atom is named with those bonded to it. A click on a bond in the 3D view cuts all of its
+            kind.</p>
+          <label class="check"><input id="cut-single" type="checkbox"> Only the bond that I click</label>
+          <ul id="bond-kinds" class="kinds"></ul>
+        </div>
+        <div class="bar">
+          <div id="cut-row" class="row" hidden>
+            <button id="cut" class="primary" type="button" disabled>Cut</button>
+            <button id="cut-none" type="button">None</button>
+          </div>
+          <p id="crystal-status" role="status"></p>
+        </div>
       </div>
     </section>
 
     <section id="units" aria-labelledby="units-title" hidden>
       <h2 id="units-title">Blocks from the crystal</h2>
-      <p id="units-hint" class="hint">Open a crystal first.</p>
-      <ul id="units-warnings" class="warnings"></ul>
-      <ul id="unit-list" class="kinds"></ul>
-      <p id="units-done" role="status"></p>
-      <p id="units-message" class="message" role="alert"></p>
+      <div id="found">
+        <p id="found-hint" class="hint">Open a crystal first.</p>
+        <ul id="found-units" class="kinds"></ul>
+        <div id="go-on" class="bar" hidden>
+          <div id="rebuild" hidden>
+            <p id="rebuild-hint"></p>
+            <div class="choice-row">
+              <label for="rebuild-net">Shape of the net</label>
+              <select id="rebuild-net">
+                <option value="crystal">as in the crystal</option>
+                <option value="ideal">regular</option>
+              </select>
+            </div>
+            <div id="rebuild-framework-choice" class="choice-row" hidden>
+              <label for="rebuild-framework">Framework</label>
+              <select id="rebuild-framework"></select>
+            </div>
+            <div class="row">
+              <button id="rebuild-start" type="button">Build</button>
+              <button id="rebuild-cancel" type="button" hidden>Cancel</button>
+            </div>
+            <p id="found-status" role="status"></p>
+            <p id="found-message" class="message" role="alert"></p>
+          </div>
+          <div class="row">
+            <button id="to-one" class="primary" type="button">Open in “One structure”</button>
+            <button id="save-parts" type="button" disabled>Download all (.zip)</button>
+          </div>
+          <p id="to-one-hint" class="hint"></p>
+        </div>
+      </div>
+      <div id="cut-units" hidden>
+        <p id="units-hint" class="hint">Open a crystal first.</p>
+        <ul id="units-warnings" class="warnings"></ul>
+        <ul id="unit-list" class="kinds"></ul>
+        <p id="units-done" role="status"></p>
+        <p id="units-message" class="message" role="alert"></p>
+      </div>
     </section>
 
     <section id="view" aria-labelledby="view-title">
@@ -285,9 +388,9 @@
         <div id="tabs" class="switch" role="group" aria-label="Show">
           <button type="button" data-view="net" aria-pressed="true" disabled>Net</button>
           <button type="button" data-view="block" aria-pressed="false" disabled>Block</button>
-          <button type="button" data-view="framework" aria-pressed="false" disabled>Structure</button>
           <button type="button" data-view="crystal" aria-pressed="false" disabled hidden>Crystal</button>
           <button type="button" data-view="unit" aria-pressed="false" disabled hidden>Block</button>
+          <button type="button" data-view="framework" aria-pressed="false" disabled>Structure</button>
         </div>
       </div>
       <div id="viewer" tabindex="0" role="application"

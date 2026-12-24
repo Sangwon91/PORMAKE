@@ -2,7 +2,7 @@
 // needs chemistry.
 
 import {
-  cifOfCrystal, connectCrystal, crystalCode, markedBonds, pickBond, restoreCrystal,
+  connectCrystal, crystalCode, drawExamples as drawCrystals, pickInCrystal, restoreCrystal, shownCrystal,
 } from "./crystal.js";
 import { connectDefects, countMissing, drawDefects, missingSlots } from "./defects.js";
 import { connectPacking, drawPacking, offerNets } from "./packing.js";
@@ -958,10 +958,11 @@ async function showBlock(reference) {
 
 function drawTabs() {
   const available = {
-    net: state.net, block: state.block, framework: state.result, crystal: cifOfCrystal(), unit: state.unit,
+    net: state.net, block: state.block, framework: state.result, crystal: shownCrystal(), unit: state.unit,
   };
+  const inArea = state.area === "crystal" ? ["crystal", "unit", ...(state.result ? ["framework"] : [])] : ["net", "block", "framework"];
   for (const button of document.querySelectorAll("#tabs button")) {
-    button.hidden = ["crystal", "unit"].includes(button.dataset.view) !== (state.area === "crystal");
+    button.hidden = !inArea.includes(button.dataset.view);
     button.disabled = !available[button.dataset.view];
     button.ariaPressed = String(button.dataset.view === state.view);
   }
@@ -983,10 +984,12 @@ function show(view) {
     drawBlockActions();
     viewer?.showBlock(state.structure);
   } else if (view === "crystal") {
-    $("caption").textContent = cifOfCrystal() ? "Click a bond to cut it. Pink: the bonds to cut." : "";
-    if (cifOfCrystal()) viewer?.showStructure({ cif: cifOfCrystal() });
+    const crystal = shownCrystal();
+    $("caption").textContent = crystal?.caption ?? "";
+    if (crystal) viewer?.showStructure(crystal);
     else viewer?.clear();
-    viewer?.markBonds(markedBonds());
+    colorCopies();
+    viewer?.markBonds(crystal?.marks ?? []);
   } else if (view === "unit") {
     $("caption").textContent = state.unit.caption;
     viewer?.showBlock(state.unit.structure);
@@ -1022,20 +1025,29 @@ function colorNets() {
   viewer?.colorBy(isByNet ? "part" : null);
 }
 
-// Gives every layer or net of a structure a color of its own.
+// Gives every unit of a crystal, or every layer or net of a structure, a color
+// of its own.
 function colorCopies() {
-  const { packing } = shownStructure();
-  const canColor = Boolean(viewer) && packing?.copies > 1;
+  let colors;
+  let what = "unit";
+  if (state.view === "crystal") {
+    colors = shownCrystal()?.colors;
+  } else {
+    const { packing } = shownStructure();
+    if (packing?.copies > 1) colors = packing.copy_of_atom;
+    what = packing?.kind === "layers" ? "layer" : "net";
+  }
+  const canColor = Boolean(viewer && colors);
   $("structure-actions").hidden = !canColor;
   if (!canColor) return;
-  $("color-copies-label").textContent = `A color for each ${packing.kind === "layers" ? "layer" : "net"}`;
-  viewer.colorBy($("color-copies").checked ? packing.copy_of_atom : null);
+  $("color-copies-label").textContent = `A color for each ${what}`;
+  viewer.colorBy($("color-copies").checked ? colors : null);
 }
 
 // A click on a node, an edge or a part of a block selects its slot alone.
 function pick(hit) {
   if (state.area === "crystal") {
-    if (hit?.kind === "bond" && state.view === "crystal") pickBond(hit.atoms);
+    if (state.view === "crystal") pickInCrystal(hit);
     return;
   }
   const slot = hit?.slot;
@@ -1338,7 +1350,7 @@ function drawNumbers() {
   ])));
 }
 
-const isCurrent = () => state.result?.order === fingerprint(buildOrder());
+const isCurrent = () => state.area !== "crystal" && state.result?.order === fingerprint(buildOrder());
 
 // The result stays when the user goes on, but nobody should take it for the
 // current selection, whose Python code is shown below it.
@@ -1384,13 +1396,17 @@ function openArea(area) {
   drawAreas();
   $("result").hidden = !result;
   if (area === "crystal" || !state.net) {
+    if (result) {
+      drawResult();
+      markOutdated();
+    }
     writeAddress();
     updateCode();
     drawTabs();
     $("caption").textContent = "";
     if (area === "crystal") {
       restoreCrystal();
-      show(view === "unit" ? view : "crystal");
+      show(view === "net" ? "crystal" : view);
     } else {
       viewer?.clear();
     }
@@ -1409,6 +1425,40 @@ function viewOne(result, order) {
   state.result = { ...result, kind, from: order, ...fingerprintsOf(order), shown: result.arrangements?.[0].number ?? 1, seconds: Infinity };
   drawResult();
   show("framework");
+}
+
+// Shows what was built from the parts of a crystal.
+function showRebuilt(result) {
+  kept.crystal = { result: { ...result, shown: result.arrangements?.[0].number }, view: "framework" };
+  if (state.area !== "crystal") return;
+  state.actions += 1;
+  state.result = kept.crystal.result;
+  drawResult();
+  markOutdated();
+  show("framework");
+  revealIfNarrow("view");
+}
+
+// What came out of one crystal is not to be taken for a part of the next one.
+function forgetCrystal() {
+  state.unit = null;
+  delete kept.crystal;
+  if (state.area !== "crystal") return;
+  state.result = null;
+  $("result").hidden = true;
+}
+
+// Opens a net with the units of a crystal on it.
+async function openParts(topology, wanted, files) {
+  openArea("one");
+  for (const [name, text] of Object.entries(files)) {
+    if (isNetFile(name)) state.netFiles.set(name, text);
+    else state.uploads.set(name, { ...state.uploads.get(name), text });
+  }
+  storeFiles();
+  openNet(newSpec(topology), wanted);
+  await opening;
+  $("net-form").scrollIntoView({ block: "nearest" });
 }
 
 // Goes on with one of many structures alone.
@@ -1619,9 +1669,10 @@ function connectControls() {
   $("color-copies").addEventListener("change", colorCopies);
   $("color-nets").addEventListener("change", colorNets);
   connectCrystal({
+    isOpen: () => state.area === "crystal",
     showCrystal: () => { if (state.area === "crystal") show("crystal"); },
     markBonds: () => {
-      if (state.view === "crystal") viewer?.markBonds(markedBonds());
+      if (state.view === "crystal") viewer?.markBonds(shownCrystal().marks);
       else show("crystal");
     },
     showUnit: (structure, caption) => {
@@ -1630,6 +1681,11 @@ function connectControls() {
     },
     codeChanged: () => { if (state.area === "crystal") updateCode(); },
     use: useBlock,
+    blocks: () => [...[...state.uploads].map(([name, facts]) => ({ ...facts, name })), ...state.blocks.values()],
+    filesOf,
+    showResult: showRebuilt,
+    forget: forgetCrystal,
+    openInOne: openParts,
   });
   $("net-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1722,6 +1778,7 @@ async function start() {
     // Such as files in a directory of the user that hold no block.
     $("blocks-note").textContent = warnings.slice(0, 5).join(" ") + (warnings.length > 5 ? ` And ${warnings.length - 5} more.` : "");
     if (!readAddress().spec) drawExamples();
+    drawCrystals(factsOf);
     addNetNames(names);
     openFromAddress();
     resumeBatch();

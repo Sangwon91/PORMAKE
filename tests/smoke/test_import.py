@@ -75,7 +75,7 @@ import sys
 for missing in ("spglib", "_multiprocessing"):
     sys.modules[missing] = None
 import pormake
-from pormake.web import builds, catalog, python_code, selection
+from pormake.web import builds, catalog, decompositions, python_code, selection
 database = pormake.Database()
 node, linker = map(
     database.get_building_block, ("N_tetrahedral_Zn", "E_2-methylimidazolate")
