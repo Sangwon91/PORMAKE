@@ -1,5 +1,7 @@
 """Crystals in other descriptions, and nets that are not bundled."""
 
+import builtins
+
 import ase.build
 import numpy as np
 import pytest
@@ -31,6 +33,17 @@ def disguise():
         return larger
 
     return change
+
+
+@pytest.fixture
+def equal_hashes(monkeypatch):
+    """Let everything have the same hash.
+
+    Two hashes are equal more often where Python has 32 bits, as in a browser.
+    """
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "hash", lambda value: 0)
+        yield
 
 
 @pytest.fixture(scope="session")

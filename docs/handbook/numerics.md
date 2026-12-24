@@ -15,6 +15,9 @@
 - Integers that number pairs or places are made with 64 bits, `np.int64`. The default integer
   of NumPy has 32 bits in web browsers (Pyodide), where the number of a pair of atoms
   overflowed without an error. Overlaps went unnoticed, and blocks settled elsewhere.
+- No result depends on `hash()`. Python has other hashes in a browser, in another order, so
+  that a choice among equal atoms by their hashes was another one there. Name what is equal
+  by its content or by a number from a dictionary.
 - An RMSD of a node compares *directions* before scaling (no unit) and positions
   of connection points in ångström after it. `info["max_rmsd"]` is the second one.
 

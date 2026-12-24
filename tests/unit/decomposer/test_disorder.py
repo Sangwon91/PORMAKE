@@ -259,6 +259,10 @@ def test_parts_with_other_elements_are_a_conflict(tmp_path):
     assert len(crystal.conflicts) == 1
 
 
+def test_parts_are_told_apart_without_their_hashes(tmp_path, equal_hashes):
+    test_parts_with_other_elements_are_a_conflict(tmp_path)
+
+
 def test_positions_that_seem_to_be_bonded_are_found(tmp_path):
     # Two positions of a ring are as far from each other as bonded atoms, but
     # then the atoms on its axis have five neighbors.

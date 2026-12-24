@@ -673,9 +673,13 @@ def _landmarks(rebuilt, crystal):
 
 
 def _kinds(structure, shells):
-    """Return for every atom its element and a number for its surroundings."""
+    """Return for every atom its element and those of its surroundings.
+
+    Kinds are compared in full, because hashes and their order are others where
+    Python has 32 bits, as in a browser.
+    """
     numbers = structure.numbers.tolist()
-    kinds = [(n, 0) for n in numbers]
+    kinds = [(n, ()) for n in numbers]
     if not shells:
         return kinds
     first, second, *_ = _touching_pairs(
@@ -687,9 +691,8 @@ def _kinds(structure, shells):
     for i, j in zip(first.tolist(), second.tolist(), strict=True):
         around[i].append(j)
     for _ in range(shells):
-        # Hashes of numbers are the same in every run.
         kinds = [
-            (n, hash((kinds[i], *sorted(kinds[j] for j in around[i]))))
+            (n, tuple(sorted(kinds[j] for j in around[i])))
             for i, n in enumerate(numbers)
         ]
     return kinds

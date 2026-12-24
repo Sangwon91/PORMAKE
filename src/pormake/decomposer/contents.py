@@ -307,6 +307,7 @@ class _Judge:
         self.crystal = crystal
         self.incomplete = {m.atom for m in missing}
         self._known = {}
+        self._names = {}
 
     def charge(self, atoms):
         """Return the ``Charge`` of a part without metal atoms, or None."""
@@ -339,7 +340,9 @@ class _Judge:
         # An atom on a metal atom differs from others of its element.
         marked = np.array(numbers)
         marked[bound] += 1000
-        key = _fingerprint(marked.tolist(), bonds, lengths.round(1).tolist())
+        key = _fingerprint(
+            marked.tolist(), bonds, lengths.round(1).tolist(), self._names
+        )
         if key not in self._known:
             result = formal_charge(numbers, bonds, lengths, bound)
             # Cyanide and carbonyl ligands lack no hydrogen.
@@ -383,16 +386,23 @@ class _Judge:
         return Content(kind, text, name, 1, charge, atoms, note)
 
 
-def _fingerprint(numbers, bonds, lengths):
-    """Return a value that is equal for equal molecules."""
+def _fingerprint(numbers, bonds, lengths, names):
+    """Return a value that is equal for equal molecules.
+
+    `names` numbers the surroundings of atoms. Fingerprints with the same `names`
+    can be compared, which grows with new surroundings.
+    """
     near = [[] for _ in numbers]
     for (i, j), length in zip(bonds, lengths, strict=True):
         near[i].append((j, length))
         near[j].append((i, length))
-    colors = list(numbers)
+    colors = [names.setdefault(n, len(names)) for n in numbers]
     for _ in range(6):
         colors = [
-            hash((colors[i], *sorted((colors[j], d) for j, d in near[i])))
+            names.setdefault(
+                (colors[i], *sorted((colors[j], d) for j, d in near[i])),
+                len(names),
+            )
             for i in range(len(numbers))
         ]
     return tuple(sorted(colors))

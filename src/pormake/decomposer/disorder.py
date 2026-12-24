@@ -575,8 +575,9 @@ class _Arrangement:
         gone = {i for i in heavy if i not in chosen}
         elements = set(self.numbers[list(gone)].tolist())
         part = {i for i in heavy if i in chosen and self.numbers[i] in elements}
-        here, around = self._sort_by_surroundings(part, gone)
-        left, around_left = self._sort_by_surroundings(gone, part)
+        names = {}
+        here, around = self._sort_by_surroundings(part, gone, names)
+        left, around_left = self._sort_by_surroundings(gone, part, names)
         if (
             around != around_left
             or here.keys() != left.keys()
@@ -595,7 +596,7 @@ class _Arrangement:
             }
         return twins
 
-    def _sort_by_surroundings(self, part, others):
+    def _sort_by_surroundings(self, part, others, names):
         """Sort atoms by their elements and those up to a few bonds away.
 
         Parameters
@@ -604,6 +605,9 @@ class _Arrangement:
             The atoms to sort.
         others : set of int
             Atoms that are there instead of them.
+        names : dict
+            Numbers the surroundings, and grows with new ones. Groups with the
+            same `names` can be compared.
 
         Returns
         -------
@@ -617,17 +621,21 @@ class _Arrangement:
             for i in part
         }
         around = {j for near in bonds.values() for j in near} - part
-        colors = {i: int(self.numbers[i]) for i in bonds}
+        # Atoms outside of the part have the element with a minus sign.
+        colors = {
+            i: names.setdefault(int(self.numbers[i]), len(names)) for i in bonds
+        }
         for _ in range(_ROUNDS):
             colors = {
-                i: hash(
+                i: names.setdefault(
                     (
                         colors[i],
                         *sorted(
                             colors.get(j, -int(self.numbers[j]))
                             for j in bonds[i]
                         ),
-                    )
+                    ),
+                    len(names),
                 )
                 for i in bonds
             }
