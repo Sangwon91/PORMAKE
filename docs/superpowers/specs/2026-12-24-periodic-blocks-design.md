@@ -73,7 +73,15 @@ not built.
    linkers included, to within 0.05 angstrom.
 6. **Room.** If atoms overlap, all straight linkers are turned about their
    axes by the smallest common angle (steps of 15 degrees) that prevents it.
-   Arrangements that still overlap are ranked behind all others.
+   Where this is not enough, bent linkers are turned, too, about the line between
+   their two connection points. This bends their joints, so of all angles that
+   make enough room while every joint still holds, the one with the smallest
+   misfit is taken (steps of 5 degrees, then of 1). It must cost less than the
+   overlap of the best arrangement without it, with the weights of the finite
+   builder; otherwise the linkers stay as they are.
+   Arrangements that need no bent joints come first, then those that do, by their
+   misfit after the turn, and those that still overlap last. So joints are never
+   bent if any arrangement fits without.
 
 The result is a `Framework`. `info` holds the gap, bend and twist of every
 junction, their maxima, the closest contact, the strain of every block, and
@@ -155,9 +163,12 @@ and the experiment is another crystal. The last three have longer linkers.
   substituents, so a protonated phosphinate may need `mirror=True`.
 - Bent linkers often fit in a continuum of ways, of which one is returned, and
   bulky ones overlap at the short period of a rod. Of 55 database linkers (every
-  fourth) in 3 hosts, 119 of 165 builds are free of overlap, 30 overlap and 16 are
-  refused. Of the 149 that are built, 29 have a bend above 10 degrees and 65 have
+  fourth) in 3 hosts, 130 of 165 builds are free of overlap, 19 overlap and 16 are
+  refused. Of the 149 that are built, 32 have a bend above 10 degrees and 67 have
   another arrangement that fits as well.
+- Making room bends joints by up to 29 degrees, for instance by 21 for the linker
+  E58 between rods of Zn-IRMOF-74. All linkers turn by the same angle, and neither
+  the rods nor the cell give way.
 
 ## Tried and dropped
 
@@ -171,6 +182,12 @@ and the experiment is another crystal. The last three have longer linkers.
   one that was found was not the crystal.
 - *Coplanar linkers in every case.* Only 78 of the 165 builds above are free of
   overlap then.
+- *Turning only straight linkers.* 119 of these builds are free of overlap then.
+- *Ranking all arrangements by their fit after the turn.* 20 of the 119 changed,
+  and in two of them joints were bent although another arrangement had room.
+- *Turning bent linkers whenever that makes enough room.* E119 between rods of
+  Zn-IRMOF-74 was bent by 23 degrees to raise its closest contact from 0.746 to
+  0.76 of the van der Waals distance.
 - *Turning linkers without regard to the direction of their edge.* The frameworks
   lost the threefold axis of the rods.
 - *An analytic best angle for every rod orientation.* No gain over the grid once

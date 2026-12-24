@@ -131,10 +131,15 @@ methods are the same as well. Please check these points:
   blocks cut from published crystals of MOF-74, MIL-53 and pillared-layer MOFs.
   `cut_blocks` makes others from a crystal; units that do not repeat become an ordinary
   `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
-  where, and the option `mirror=False` prevents it.
+  where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
+  overlap otherwise. `pormake.periodic_builder.find_doubts` tells what speaks against an
+  arrangement.
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
-  that runs on your own computer and needs no other package. Programs that use its
-  addresses under `/api/` must send the header `X-Pormake: 1`.
+  that runs on your own computer and needs no other package. Both build with rods and
+  sheets, too: the page shows every arrangement that was found, and the command chooses one
+  with `--arrangement` and `--mirror`. Both suggest a larger cell where neighboring blocks
+  may arrange better in it. Programs that use the addresses of the page under `/api/` must
+  send the header `X-Pormake: 1`.
 - `Topology.from_net` builds a topology from a description that is not in a file, and
   `Topology.get_edge_ends` tells which nodes an edge joins.
 - `Framework.bond_images`: the cell in which the second atom of each bond lies.
