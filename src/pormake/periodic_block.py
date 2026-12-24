@@ -38,7 +38,11 @@ from ase.data import atomic_numbers, covalent_radii
 from ase.io.extxyz import key_val_dict_to_str, key_val_str_to_dict
 
 from .building_block import BuildingBlock
-from .utils import METAL_LIKE, read_building_block_xyz
+from .utils import (
+    METAL_LIKE,
+    read_building_block_xyz,
+    write_building_block_xyz,
+)
 
 # Bundled rods and sheets, and the linkers that belong to them.
 BLOCK_DIR = Path(__file__).parent / "database" / "periodic_bbs"
@@ -406,18 +410,9 @@ class PeriodicBlock:
         header = [f'Lattice="{numbers}" pbc="{pbc}"']
         if self.atoms.info:
             header.append(key_val_dict_to_str(self.atoms.info))
-        lines = [str(self.n_atoms), " ".join(header)]
-        lines += [
-            f"{symbol:<2} {x:12.6f} {y:12.6f} {z:12.6f}"
-            for symbol, (x, y, z) in zip(
-                self.atoms.symbols, self.atoms.positions, strict=True
-            )
-        ]
-        lines += [
-            f"{i:4d} {j:4d} {t}"
-            for (i, j), t in zip(self.bonds, self.bond_types, strict=True)
-        ]
-        Path(filename).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        write_building_block_xyz(
+            filename, self.atoms, self.bonds, self.bond_types, " ".join(header)
+        )
 
     def view(self, *args, **kwargs):
         """Open the block in the ASE viewer; arguments are passed on."""

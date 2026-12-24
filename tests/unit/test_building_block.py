@@ -131,3 +131,28 @@ def test_connection_point_without_a_bond_is_an_error(tmp_path):
     bb = pormake.BuildingBlock(xyz)
     with pytest.raises(ValueError, match="X atom 2 of loose has no bond"):
         _ = bb.attached_atoms
+
+
+@pytest.mark.parametrize("charged", [False, True])
+def test_a_written_block_is_read_back_unchanged(database, tmp_path, charged):
+    """Atoms, bonds and partial charges survive, and the name is that of the file."""
+    block = database.get_building_block("N10").make_chiral_building_block()
+    if charged:
+        block.atoms.set_initial_charges(np.linspace(-1, 1, block.n_atoms))
+    path = tmp_path / "N10.xyz"
+    block.write(path)
+    again = pormake.BuildingBlock(path)
+    assert again.name == block.name
+    assert str(again.atoms.symbols) == str(block.atoms.symbols)
+    np.testing.assert_allclose(
+        again.atoms.positions, block.atoms.positions, atol=1e-5
+    )
+    np.testing.assert_array_equal(again.bonds, block.bonds)
+    assert list(again.bond_types) == list(block.bond_types)
+    np.testing.assert_allclose(
+        again.atoms.get_initial_charges(),
+        block.atoms.get_initial_charges(),
+        atol=1e-5,
+    )
+    n_columns = len(path.read_text().split("\n")[2].split())
+    assert n_columns == (5 if charged else 4)

@@ -157,6 +157,7 @@ OPEN = {
     "Builder.build(gap)": "#gap",
     "Builder.build(optimize_orientation)": "#optimize",
     "Builder.build(permutations)": "#turn",
+    "BuildingBlock.write": "#block-xyz",
     "BuildingBlock.make_chiral_building_block": "#mirror-image",
     "BuildingBlock.write_cif": "#block-cif",
     "Database(bb_dir)": "pormake web --building-blocks",

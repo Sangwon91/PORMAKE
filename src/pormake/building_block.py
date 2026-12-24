@@ -18,7 +18,12 @@ from ase.neighborlist import natural_cutoffs
 
 from .local_structure import LocalStructure
 from .log import logger
-from .utils import METAL_LIKE, read_building_block_xyz, write_molecule_cif
+from .utils import (
+    METAL_LIKE,
+    read_building_block_xyz,
+    write_building_block_xyz,
+    write_molecule_cif,
+)
 
 
 class BuildingBlock:
@@ -457,6 +462,20 @@ class BuildingBlock:
         """
         msg = f"BuildingBlock: {self.name}, # of connection points: {self.n_connection_points}"
         return msg
+
+    def write(self, filename):
+        """Write the block to a file that :class:`BuildingBlock` reads.
+
+        The file holds atoms, bonds and, if there are any, partial charges.
+
+        Parameters
+        ----------
+        filename : str or pathlib.Path
+            Output path, by convention ending in ``.xyz``.
+        """
+        write_building_block_xyz(
+            filename, self.atoms, self.bonds, self.bond_types, self.name
+        )
 
     def write_cif(self, filename):
         """Write the fragment to a CIF file.
