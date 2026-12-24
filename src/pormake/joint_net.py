@@ -30,7 +30,7 @@ from ase.geometry import minkowski_reduce
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from .subgroups import _Net, _wrap
+from .subgroups import _Net, _Operations, _wrap
 
 # Positions are compared in steps of this many to a lattice vector, and the
 # borders between the steps are shifted by this fraction of it.
@@ -215,7 +215,7 @@ def standard_frame(blocks, joints, cell):
     their kind and by their position from one of them. The names of the
     vectors and the first block are chosen so that the list of these keys
     comes first. If this leaves a choice, a symmetry of the net connects the
-    possible ones.
+    possible ones. That which changes the names least is taken.
 
     Parameters
     ----------
@@ -240,7 +240,8 @@ def standard_frame(blocks, joints, cell):
     places = np.vstack([net.x, middles])
     labels = np.append(kinds, np.full(len(joints), kinds.max() + 1))
 
-    origins = _different_origins(net)
+    operations = _proper_operations(net)
+    origins = _different_origins(net, operations)
     best = None
     for basis in _shortest_bases(_metric(net, cell), np.linalg.det(cell)):
         moved = places @ np.linalg.inv(basis)
@@ -253,6 +254,14 @@ def standard_frame(blocks, joints, cell):
                 best = key, codes[: len(kinds)], basis
     _, codes, basis = best
     order = np.argsort(codes, kind="stable")
+    if operations is not None:
+        bases = basis @ np.swapaxes(operations.rotations, 1, 2)
+        changes = np.abs(bases - np.eye(3)).sum(axis=(1, 2))
+        least = int(np.argmin(changes))
+        moved = net.permutation(
+            operations.rotations[least], operations.offsets[least]
+        )
+        order, basis = moved[order], bases[least]
     axes, upright = np.linalg.qr((basis @ cell).T)
     turn = axes * np.sign(np.diag(upright))
     return Frame(order, _renamed(joints, order, basis), basis, turn)
@@ -326,20 +335,29 @@ def _shortest_bases(metric, hand):
     return triples[sums <= limit]
 
 
-def _different_origins(net):
+def _proper_operations(net):
+    """Return the operations of a net that keep every hand, None if unknown."""
+    identity = np.eye(3, dtype=int)
+    if not net.is_simple or net.permutation(identity, np.zeros(3)) is None:
+        return None
+    found = net.symmetry()
+    proper = np.linalg.det(found.rotations) > 0
+    return _Operations(
+        found.rotations[proper], found.offsets[proper], found.translations
+    )
+
+
+def _different_origins(net, operations):
     """Return blocks of the rarest kind that no rotation maps to each other."""
     kinds = net.node_types
     rarest = np.flatnonzero(kinds == np.argmin(np.bincount(kinds)))
-    identity = np.eye(3, dtype=int)
-    if not net.is_simple or net.permutation(identity, np.zeros(3)) is None:
+    if operations is None:
         return rarest
-    found = net.symmetry()
-    proper = np.linalg.det(found.rotations) > 0
     first = np.arange(len(kinds))
     for rotation, offset in zip(
-        found.rotations[proper], found.offsets[proper], strict=True
+        operations.rotations, operations.offsets, strict=True
     ):
-        for shift in found.translations:
+        for shift in operations.translations:
             moved = net.permutation(rotation, offset + shift)
             first = np.minimum(first, moved[: len(kinds)])
     return np.unique(first[rarest])

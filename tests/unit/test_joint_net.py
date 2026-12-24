@@ -77,6 +77,13 @@ class TestStandardFrame:
             lengths(blocks, joints, cell),
         )
 
+    def test_names_do_not_change_without_reason(self):
+        """All axes of a cubic net are equivalent."""
+        case = ("sod", "N_tetrahedral_Zn", "E_imidazolate")
+        frame = standard_frame(*joined_blocks(build(*case)))
+        np.testing.assert_array_equal(frame.basis, np.eye(3))
+        np.testing.assert_allclose(frame.turn, np.eye(3), atol=1e-3)
+
     def test_only_the_net_decides(self):
         """Any names of the lattice vectors lead to the same new ones."""
         blocks, joints, cell = joined_blocks(build(*QUARTZ))
