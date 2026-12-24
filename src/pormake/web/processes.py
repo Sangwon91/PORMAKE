@@ -4,21 +4,19 @@ Unlike a thread, a process can be stopped at any moment, and whatever goes
 wrong in it leaves the page running.
 """
 
-import ctypes
 import logging
 import multiprocessing
 import os
 import signal
-import sys
 import threading
 import time
 import warnings
 from collections.abc import Callable, Iterator
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
-from pathlib import Path
 from typing import Any
 
+from ..bounded import memory_of
 from ..log import console_log_handler, logger
 from .messages import BusyError, Failure
 
@@ -137,7 +135,7 @@ class Runner:
         """
         deadline = time.monotonic() + self._max_seconds
         while not receiver.poll(_HEARTBEAT_SECONDS):
-            if _memory_of(process.pid) > self._max_bytes:
+            if memory_of(process.pid) > self._max_bytes:
                 size = self._max_bytes / 2**30
                 return Failure(
                     f"was stopped at {size:.3g} GB of memory", "--max-memory"
@@ -159,27 +157,6 @@ def _receive(process: BaseProcess, receiver: Connection) -> Any:
         # Usually a crash of a library, or the system ran out of memory.
         process.join()
         return Failure(f"crashed (exit code {process.exitcode})")
-
-
-def _memory_of(pid: int) -> int:
-    """Return the bytes of memory that a process occupies, 0 if unknown.
-
-    Only Linux and macOS tell it without a further package. Elsewhere a task
-    is limited in time alone.
-    """
-    if sys.platform == "linux":
-        try:
-            pages = Path(f"/proc/{pid}/statm").read_text().split()[1]
-        except OSError:  # it has ended
-            return 0
-        return int(pages) * os.sysconf("SC_PAGE_SIZE")
-    if sys.platform == "darwin":
-        # struct rusage_info_v0: a 16-byte identifier, then ten numbers. The
-        # eighth, the footprint, includes what was compressed or swapped out.
-        usage = (ctypes.c_uint64 * 12)()
-        failed = ctypes.CDLL(None).proc_pid_rusage(pid, 0, usage)
-        return 0 if failed else usage[9]
-    return 0
 
 
 def _work(sender: Connection, task: Callable, arguments: tuple) -> None:

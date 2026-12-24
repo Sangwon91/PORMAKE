@@ -77,22 +77,54 @@ Without stage 4, about two thirds of the time of a build go into stage 3, and ne
 this into the scaler. How long it takes depends most on the number of structures: 8 on
 average and up to 25 in 240 random builds.
 
+`pormake.decompose` goes the other way, from a CIF file to blocks and a net:
+
+```text
+CIF file ──> crystal.py    one arrangement of the atoms, bonds as (i, j, image)
+                 │
+             contents.py   framework, guests, ions, ligands, missing hydrogen
+                 │
+             cutting.py    which bonds separate units (a convention, no coordinates)
+                 │
+             units.py      equal parts become one block ──> recognition.py: its name
+                 │
+             network.py    vertices and edges ──> net_identity.py: the name of the net
+                 │
+             proof.py      build again with Builder or PeriodicBuilder, compare atoms
+```
+
+The net is named and the crystal is built again only when the user asks for it.
+
 ## Modules
 
 A module may import modules from its own group and from the groups above it.
 
 | Group | Modules in `src/pormake/` | Responsibility |
 | --- | --- | --- |
-| 1. Base | `log.py`, `net.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py`, `chirality.py` | Logging; the description of a net; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot; stereocentres |
+| 1. Base | `log.py`, `bounded.py`, `net.py`, `periodic_graph.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py`, `chirality.py` | Logging; work in a process with limits on time and memory; the description of a net; graphs that repeat; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot; stereocentres |
 | 2. Readers | `cgd.py`, `rcsr_format.py` | Text to `NetDescription`. No symmetry, no slots |
 | 3. Net | `connectivity.py`, `topology.py`, `subgroups.py` | Description to a full cell with checked edges; slots and types; lower symmetry |
 | 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `database.py` | Download and cache; blocks; names to objects |
-| 5. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `capping.py`, `choice.py`, `orientation.py`, `rigid_blocks.py`, `joint_symmetry.py`, `settling.py`, `periodic_joints.py` | One geometric question each |
-| 6. Assembly | `framework.py`, `builder.py`, `periodic_builder.py` | Run the stages and return a `Framework` |
-| 7. Clients | `cli.py`, `web/` | Pass the choices of a user to the Python API and show the result |
+| 5. Names of nets | `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py` | Which known net a graph is, with proof, and a `Topology` for any graph. No chemistry |
+| 6. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `capping.py`, `choice.py`, `orientation.py`, `rigid_blocks.py`, `joint_symmetry.py`, `settling.py`, `periodic_joints.py` | One geometric question each |
+| 7. Assembly | `framework.py`, `builder.py`, `periodic_builder.py`, `packing.py` | Run the stages and return a `Framework`; stack layers and interpenetrate finished frameworks |
+| 8. Taking apart | `decomposer/` | From a crystal to blocks and net, the proof, and the exchange of blocks |
+| 9. Clients | `cli.py`, `web/` | Pass the choices of a user to the Python API and show the result |
 
-The decomposer in `src/pormake/experimental/` stands alone and uses only
-`utils.py`.
+The older decomposer in `src/pormake/experimental/` stands alone and uses only
+`utils.py`. It is kept for old scripts.
+
+Inside `src/pormake/decomposer/` the same rule holds, a module imports only from the
+groups above it:
+
+| Group | Modules in `src/pormake/decomposer/` | Responsibility |
+| --- | --- | --- |
+| 1. Base | `errors.py`, `elements.py`, `graph.py` | The error; what is a metal; graphs whose bonds carry an image |
+| 2. Reading | `cif_file.py`, `selection.py`, `disorder.py`, `bonding.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds |
+| 3. Taking stock | `valence.py`, `contents.py`, `hydrogen.py` | What every atom belongs to; charges; hydrogen atoms |
+| 4. Units | `ligands.py`, `cutting.py`, `matching.py`, `units.py`, `periods.py`, `recognition.py`, `network.py` | Cuts, blocks, their names, and how they are joined |
+| 5. Building again | `comparison.py`, `closing.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `movement.py`, `framework_net.py`, `extension.py`, `proof.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal |
+| 6. Entrance | `decomposition.py`, `library.py` | One crystal; many files |
 
 Three details of the dependencies matter in practice:
 
@@ -129,6 +161,9 @@ Three details of the dependencies matter in practice:
 | **An open end has no bond.** `BuildingBlock.anchors` holds -1 there, which must be tested for before it is used as an index. | -1 would mean the last atom, and a wrong bond would follow without an error. | `tests/integration/test_build_open_ends.py`, `tests/unit/test_building_block.py` |
 | **A bond carries the lattice image it leads to**, from the slot to the CIF file. Folding atoms into the cell moves them by whole lattice vectors only. | The nearest copy of an atom is the wrong one when a bond is stretched, and a shifted atom changes bond lengths. | `tests/integration/test_build_orientation.py::TestJoints::test_bonds_lead_to_the_copies_that_the_net_joins`, `tests/unit/test_framework.py::test_wrap_changes_no_distance` |
 | **Input that cannot be right is an error; a poor fit is a warning.** A block needs one connection point per neighbour of its slot. Blocks that fit badly are built, and the log and `info` say how badly. | Users screen many combinations and sort them by the numbers in `info`. | `tests/unit/test_builder.py::test_node_block_must_have_one_connection_point_per_neighbor`, `tests/integration/test_build_orientation.py::TestJoints::test_long_joints_are_reported` |
+| **A decomposition accounts for every atom.** Each atom of the unit cell is in exactly one entry of `Decomposition.contents`, and what was left out of the file is in `set_aside` with the reason. | An atom that disappears silently makes a wrong answer look right. | `tests/unit/decomposer/test_contents.py::test_every_atom_belongs_to_one_entry` |
+| **A decomposition does not depend on how the crystal is written down**: cell, origin, order of the atoms. | They are choices of the author of the file, not properties of the crystal. | `tests/unit/decomposer/test_roundtrip.py::test_random_frameworks_come_back` |
+| **Cutting sees elements and bonds, never coordinates or names of materials.** | A rule for one material breaks another one. | Review |
 | **Permutations given by the user are never changed.** | They are the way to repeat or to control a build. | `tests/integration/test_build_orientation.py::TestInterface::test_given_permutations_are_respected`, `tests/integration/test_build_orientation.py::TestGivenPermutations::test_those_of_a_framework_reproduce_it` |
 | **Inputs stay unchanged.** Scaling, lowering the symmetry and building return new objects. | Users build many frameworks from one `Topology` and one block. | `tests/unit/test_scaler.py::test_scaling_keeps_connections_and_leaves_the_input_alone`, `tests/unit/test_subgroups.py::test_lowering_leaves_the_original_alone` |
 | **Importing the package writes no file.** Loading a net does not write into the package either. | Packages are often installed in read-only places and used by several processes at once. | `tests/unit/test_log.py::test_import_creates_no_file`, `tests/unit/test_database.py::test_loading_writes_nothing_into_topo_dir` |
@@ -179,12 +214,15 @@ Four rules hold it together:
 
 ## Trust boundaries
 
-Three inputs come from outside:
+Four inputs come from outside:
 
 - **Files from RCSR.** `rcsr.py` limits their size and checks that they are
   complete. The second address has no HTTPS, so a file from there could have been
   changed on the way; a warning says so. `rcsr_format.py` skips a damaged record with a warning and never
   executes anything from it.
+- **Crystals.** CIF files are read as text and never executed. Every search in the
+  decomposer has a limit, and `Library.add` handles each file in a process of its own
+  with limits on time and memory, so that one file cannot stop the others.
 - **Names.** `Database.get_topology` refuses names that contain a path, because a
   name becomes part of a file name.
 - **Requests to the web page.** There is no login. Every request passes the host

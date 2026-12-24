@@ -106,11 +106,16 @@ class BuildingBlock:
         Returns
         -------
         BuildingBlock
+            The block. It holds copies of everything that was given.
         """
         atoms = atoms.copy()
         if bonds is not None:
             bonds = np.array(bonds, dtype=int).reshape(-1, 2)
             bond_types = list(bond_types or ["S"] * len(bonds))
+            if len(bonds) != len(bond_types):
+                raise ValueError(
+                    f"{len(bond_types)} types were given for {len(bonds)} bonds"
+                )
         atoms.info = {
             "name": name,
             "cpi": np.flatnonzero(atoms.symbols == "X"),

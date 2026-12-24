@@ -24,7 +24,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Command line and web page](#command-line-and-web-page)
-- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [partial charges and decomposer](#13-partial-charges-and-mof-decomposer) · [bent linkers](#14-bent-linkers-zif-8)
+- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [bent linkers](#13-bent-linkers-zif-8) · [taking a crystal apart](#14-taking-a-crystal-apart) · [partial charges](#15-partial-charges)
 - [How to cite](#how-to-cite)
 - [Contributions](#contributions)
 
@@ -110,7 +110,7 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | `min_contact` | Closest contact between atoms of different blocks, as a fraction of their van der Waals distance. Below about 0.75 they overlap |
 | `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
 | `strain` | What is wrong with an average bond between two blocks, `strain_before` before they settled. A bend of 15 degrees or a gap of 0.1 Å counts 1. Above 4, the blocks do not suit the net |
-| `settled` | Whether the blocks moved off the slots of the net to fit better. See [example 14](#14-bent-linkers-zif-8) |
+| `settled` | Whether the blocks moved off the slots of the net to fit better. See [example 13](#13-bent-linkers-zif-8) |
 | `better_supercell` | A larger cell that may allow a better arrangement, or `None`. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
 | `loose_cell` | `"volume"` or `"shape"` if the blocks leave this property of the cell open, else `None`. The real material may then have another cell |
 | `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this |
@@ -153,7 +153,7 @@ pormake build tbo -n 0=N10 -n 1=N409 -o HKUST-1.cif
 pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 -o MOF-5.cif
 ```
 
-If neighboring blocks may arrange better in a larger cell, the command says so and names the `--supercell` to try. This is an estimate, so compare both structures. `--no-settle` keeps all linkers on the straight lines of the net, see [example 14](#14-bent-linkers-zif-8).
+If neighboring blocks may arrange better in a larger cell, the command says so and names the `--supercell` to try. This is an estimate, so compare both structures. `--no-settle` keeps all linkers on the straight lines of the net, see [example 13](#13-bent-linkers-zif-8).
 
 [Rods and sheets](#11-rods-and-sheets) work in the same way. For layers such as `hcb`, `pormake topology` lists the rods that fit, and for the net `stack` the sheets:
 
@@ -963,15 +963,7 @@ C108H60O96Zr18 [20.72 20.72 20.72]
 
 Everything that is not next to a defect stays where it is in the whole structure. The last framework has the missing clusters that [Cliffe et al.](https://doi.org/10.1038/ncomms5176) found in UiO-66(Hf). For defects that are farther apart, start from a larger cell such as `fcu * 2`.
 
-### 13. Partial charges and MOF decomposer
-
-Building block files can hold partial charges, which are written to the CIF file: [example](./example/notebook/test_charged.py).
-
-An experimental module extracts building blocks from MOFs: [MOF Decomposer README](./src/pormake/experimental/decomposer/README.md). If you have blocks that version 0.2 extracted from a cell with other angles than 90°, extract them again: their connection points are in the wrong place.
-
-<img src="docs/assets/decomposer.png" width="500px">
-
-### 14. Bent linkers: ZIF-8
+### 13. Bent linkers: ZIF-8
 
 An edge of a net is a straight line, but the two bonds of an imidazolate or of the oxygen in a zeolite are at an angle. So `Builder` lets all blocks settle in the end: they move and turn as a whole, and the cell changes with them, until the bonds between them have the right length and direction. `settle=False` leaves them on the lines.
 
@@ -1002,6 +994,108 @@ I-43m
 The crystal has a cell length of 17.10 Å, a Zn–N bond of 1.99 Å and the space group I-43m ([COD 7236367](https://www.crystallography.net/cod/7236367.html)). Blocks that fit already stay where they are, such as those of MOF-5 and UiO-66.
 
 The blocks named `N_tetrahedral_...`, `E_oxide` and `E_...imidazolate` build zeolites and ZIFs. Some nets have several shapes without any strain, and the crystal may have another one than PORMAKE finds, as ZIF-4 does. If `info["folded"]` is true, the blocks do not determine the volume at all.
+
+### 14. Taking a crystal apart
+
+`pm.decompose` does the reverse of a build. It reads the CIF file of a crystal, finds the building blocks and the net, and accounts for every other atom in the file.
+
+<img src="docs/assets/decomposer.png" width="500px">
+
+To have a file to start with, this example builds MOF-5 first:
+
+```python
+MOF5 = pm.Builder().build_by_type(
+    topology=database.get_topo("pcu"),
+    node_bbs={0: database.get_bb("N16")},
+    edge_bbs={(0, 0): database.get_bb("E14")},
+)
+MOF5.write_cif("MOF-5.cif")
+
+parts = pm.decompose("MOF-5.cif")
+print(parts.summary())
+```
+
+```text
+MOF-5, cut by the convention 'blocks'
+
+Building units
+  node1: C6O13Zn4 = N16, 6 connection points, 1 per cell
+  linker1: C6H4 = E14, 2 connection points, 3 per cell
+
+Nets
+  framework 1: pcu (proven), also called pcu-b, pcu-z, pcu-b3, pcu-b4, pcu-b3*
+
+Contents of the unit cell
+  framework: 1 C24H12O13Zn4
+
+Proof
+  This result was not verified, call verify().
+```
+
+`verify` builds the framework again from these parts and compares it with the crystal atom by atom. The first sentence is the conclusion. Then follow three steps, so that you can see where a difference comes from:
+
+```python
+print(parts.verify())
+```
+
+```text
+The blocks and the net are right: they hold every atom and every bond of the crystal exactly once, and PORMAKE builds the crystal from them, with all atoms except hydrogen within 0.5 Å.
+Blocks laid back into the crystal: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square).
+Built on the net of the crystal: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %.
+Built on the ideal net pcu: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %.
+```
+
+In a real crystal, linkers are often turned about their axes in a way that neither the blocks nor the net determine. Both are right all the same, and `verify` says how close the atoms are without this rotation. It compares the blocks where the net puts them, before they settle. It takes a minute at most, `parts.verify(seconds=10)` gives up earlier and says what it did not finish.
+
+Exchange a block to get a new material. The names are those of the summary, either `linker1` or `E14`:
+
+```python
+IRMOF10 = parts.replace({"E14": database.get_bb("E34")}).build()
+IRMOF10.write_cif("IRMOF-10.cif")
+print(IRMOF10.atoms.cell.lengths().round(1))
+
+parts.write("MOF-5")
+```
+
+```text
+[17.3 17.3 17.3]
+```
+
+`write` puts the blocks, the net and the summary into a folder. PORMAKE can read the blocks and the net again.
+
+Some options for real crystals:
+
+- `convention` says where to cut. The same crystal has another net under another convention: MIL-53 is `sql` with rods, `bpq` with `"single-node"` and `rna` with `"all-node"`. `parts.nets()` lists them all, together with the net of the points of extension, by which frameworks with rods are usually named (`sra` for MIL-53).
+- `solvent="remove"` takes away neutral molecules that end on a metal atom.
+- `hydrogen="add"` adds missing hydrogen atoms where the shape of a carbon atom defines their place. Without it, they are only reported.
+- `ambiguous="accept"` takes the most likely arrangement of a disordered crystal. Without it, `decompose` stops with a `DecompositionError` if the file leaves the arrangement open, or if its composition does not follow from the occupancies. With it, the summary begins with what is uncertain, and `parts.doubts` lists it.
+- `hydrogen_bonds=True` joins molecules through their hydrogen bonds if they make up no framework otherwise.
+
+Read `parts.warnings` before you use a result. `decompose` refuses a crystal with a reason when it finds no answer, for example a crystal of separate molecules.
+
+A `Library` takes many files apart and collects their distinct blocks. It works in a folder, remembers which file each block came from, and goes on where it stopped:
+
+```python
+library = pm.decomposer.Library("my_blocks")
+library.add(["MOF-5.cif", "IRMOF-10.cif"])
+print(library.summary())
+```
+
+```text
+2 files: 2 done
+2 of 2 were built again with all atoms in place
+Nets: 2 pcu
+3 distinct blocks
+  N16: 2 files
+  E14: 1 files
+  E34: 1 files
+```
+
+The [older decomposer](./src/pormake/experimental/decomposer/README.md) in `pormake.experimental` still works. If you have blocks that version 0.2 extracted from a cell with other angles than 90°, extract them again: their connection points are in the wrong place.
+
+### 15. Partial charges
+
+Building block files can hold partial charges, which are written to the CIF file: [example](./example/notebook/test_charged.py).
 
 ## How to cite
 

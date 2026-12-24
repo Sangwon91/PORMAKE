@@ -43,6 +43,8 @@ cap_ends, vacancy, remove_linkers, remove_nodes
 cut_blocks, load_periodic_block, stack
     Make a rod or sheet from a crystal, load a bundled one, and arrange
     sheets without connection points.
+decompose
+    Take a crystal apart into building blocks and their net.
 interpenetrate, max_interpenetration
     Put copies of a finished framework into each other, and count how many
     have room.
@@ -64,6 +66,7 @@ if TYPE_CHECKING:
     from .building_block import BuildingBlock
     from .capping import cap_ends, remove_linkers, remove_nodes, vacancy
     from .database import Database
+    from .decomposer import decompose
     from .locator import Locator
     from .packing import interpenetrate, max_interpenetration, stack_layers
     from .periodic_block import PeriodicBlock, cut_blocks, load_periodic_block
@@ -87,6 +90,7 @@ _MODULE_OF = {
     "Topology": "topology",
     "cap_ends": "capping",
     "cut_blocks": "periodic_block",
+    "decompose": "decomposer",
     "interpenetrate": "packing",
     "load_periodic_block": "periodic_block",
     "max_interpenetration": "packing",
@@ -108,6 +112,7 @@ __all__ = [
     "Topology",
     "cap_ends",
     "cut_blocks",
+    "decompose",
     "interpenetrate",
     "load_periodic_block",
     # Scripts use this and ``utils`` after ``from pormake import *``.

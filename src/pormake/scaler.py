@@ -156,7 +156,7 @@ class Scaler:
             the cell: its ``"volume"``, only its ``"shape"``, or ``None``.
         """
         edges = resolve_edge_ends(topology)
-        spokes = _collect_spokes(topology, edges, bbs, perms)
+        spokes = self.collect_spokes(topology, edges, bbs, perms)
         pairs = _pair_spokes(spokes)
         targets = np.sum(
             spokes.wanted[pairs[0]] * spokes.wanted[pairs[1]], axis=-1
@@ -167,12 +167,12 @@ class Scaler:
         unit = np.mean(np.abs(targets))
 
         # Folding -1e-17 to 1 would contradict the edge images.
-        start = np.concatenate(
-            [
-                topology.atoms.get_scaled_positions(wrap=False).reshape(-1),
-                topology.atoms.cell[:].reshape(-1),
-            ]
-        )
+        scaled = topology.atoms.get_scaled_positions(wrap=False)
+        # Nets of crystals are in angstrom. From there the search can miss the
+        # shape that it finds with edges of 1, which the nets of RCSR have.
+        cell = topology.atoms.cell[:]
+        cell = cell / np.mean(_edge_lengths(scaled, cell, spokes))
+        start = np.concatenate([scaled.reshape(-1), cell.reshape(-1)])
         problem = (spokes, pairs, targets / unit, weights)
         regular = spokes.regular / np.sqrt(unit)
         natural = _natural_volume(start, spokes, np.sqrt(unit))
@@ -215,6 +215,26 @@ class Scaler:
             return scaled_topology, result
         else:
             return scaled_topology
+
+    def collect_spokes(self, topology, edges, bbs, perms):
+        """Return the edges as seen from their nodes, with their targets.
+
+        Subclasses that know more about the wanted geometry than what the
+        connection points of the building blocks say can override this.
+
+        Parameters
+        ----------
+        topology, bbs, perms
+            See :meth:`scale`.
+        edges : list of EdgeEnds
+            The edges of the topology.
+
+        Returns
+        -------
+        _Spokes
+            Two for every edge.
+        """
+        return _collect_spokes(topology, edges, bbs, perms)
 
     def _weigh_pairs(self, spokes, pairs):
         """Return the weight of every pair of spokes in the objective.
@@ -467,13 +487,16 @@ def _natural_volume(start, spokes, unit):
     It is resized as a whole so that the average edge has the length that
     the building blocks ask for, in multiples of ``unit``.
     """
-    scaled = start[:-9].reshape(-1, 3)
-    fractional = scaled[spokes.stop] - scaled[spokes.start] + spokes.image
-    vectors = fractional @ start[-9:].reshape(3, 3)
-    length, wanted = (
-        np.mean(np.linalg.norm(v, axis=1)) for v in (vectors, spokes.wanted)
-    )
+    cell = start[-9:].reshape(3, 3)
+    length = np.mean(_edge_lengths(start[:-9].reshape(-1, 3), cell, spokes))
+    wanted = np.mean(np.linalg.norm(spokes.wanted, axis=1))
     return _volume(start) * (wanted / unit / length) ** 3
+
+
+def _edge_lengths(scaled, cell, spokes):
+    """Return the length of every spoke for given positions and cell."""
+    fractional = scaled[spokes.stop] - scaled[spokes.start] + spokes.image
+    return np.linalg.norm(fractional @ cell, axis=1)
 
 
 def _resize(topology, edges, scaled_positions, cell):

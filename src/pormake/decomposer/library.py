@@ -1,0 +1,442 @@
+"""Collect the building blocks of many crystals.
+
+A :class:`Library` is a folder. It holds every distinct block once, and an index
+with one line for each file that was read: what came out, which blocks were in it,
+or why there is no result. Work that was interrupted continues where it stopped.
+"""
+
+import hashlib
+import json
+import os
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+
+from ..bounded import BoundedWorker, TaskError
+from ..building_block import BuildingBlock
+from ..database import Database
+from ..log import logger
+from ..periodic_block import (
+    PeriodicBlock,
+    load_periodic_block,
+    periodic_block_names,
+)
+from .decomposition import decompose
+from .elements import formula
+from .matching import Colors
+from .recognition import shape_of_block
+from .units import lay_on
+
+# Units of different crystals whose atoms are within this distance (angstrom) are
+# one block.
+_SAME_BLOCK = 1.0
+
+# The part of the time for one file after which no further check begins.
+_SHARE_OF_TIME = 0.7
+
+_INDEX = "index.jsonl"
+_FOLDERS = {BuildingBlock: "blocks", PeriodicBlock: "periodic_blocks"}
+
+
+@dataclass(frozen=True)
+class Source:
+    """Where a block was found.
+
+    Attributes
+    ----------
+    file : str
+        Name of the file in the index.
+    unit : str
+        Name of the unit in that crystal.
+    count : int
+        Copies per unit cell.
+    distance : float
+        Largest distance of its atoms from those of the block in the library
+        (angstrom).
+    """
+
+    file: str
+    unit: str
+    count: int
+    distance: float
+
+
+@dataclass(eq=False)
+class LibraryBlock:
+    """A distinct block of a library.
+
+    Attributes
+    ----------
+    name : str
+        The name of the bundled block that it equals, otherwise its formula
+        and a number.
+    path : pathlib.Path or None
+        Its file, ``None`` for bundled blocks.
+    sources : list of Source
+        All units that equal it.
+    """
+
+    name: str
+    path: Path | None
+    sources: list = field(default_factory=list)
+
+    @cached_property
+    def block(self):
+        """BuildingBlock or PeriodicBlock: The block."""
+        if self.path is None:
+            if self.name in periodic_block_names():
+                return load_periodic_block(self.name)
+            return Database(download=False).get_bb(self.name)
+        kinds = {folder: kind for kind, folder in _FOLDERS.items()}
+        return kinds[self.path.parent.name](self.path)
+
+    @cached_property
+    def shape(self):
+        """Shape: Its atoms with their bonds."""
+        return shape_of_block(self.block)
+
+    @property
+    def is_bundled(self):
+        """bool: Whether it is a block that comes with PORMAKE."""
+        return self.path is None
+
+    @property
+    def files(self):
+        """list of str: The files in which it was found."""
+        return sorted({source.file for source in self.sources})
+
+    def __repr__(self):
+        """Return the name and how often it was found."""
+        return f"LibraryBlock: {self.name}, in {len(self.files)} files"
+
+
+class Library:
+    """A folder with the building blocks of many crystals.
+
+    Only one program at a time may add files to it.
+
+    Parameters
+    ----------
+    folder : str or pathlib.Path
+        Where the library is or will be. The finite blocks are in its folder
+        ``blocks``, which ``Database(bb_dir=...)`` can read, and rods and sheets
+        in ``periodic_blocks``.
+
+    Attributes
+    ----------
+    folder : pathlib.Path
+        The folder.
+    entries : dict
+        By file name, what is known about each file: ``status`` is ``"done"``,
+        ``"refused"`` or ``"failed"``. The latter two come with a ``reason``. The
+        others have the content of :meth:`Decomposition.as_dict`, where every
+        unit names its block in the library.
+
+    Examples
+    --------
+    >>> from pormake.decomposer import Library
+    >>> library = Library("my-library")
+    >>> library.add("folder-with-cif-files")
+    >>> print(library.summary())
+    >>> library["E14"].files
+    """
+
+    def __init__(self, folder):
+        """Read the index if there is one."""
+        self.folder = Path(folder)
+        self.entries = {}
+        self._blocks = {}
+        self._colors = Colors()
+        self._by_signature = defaultdict(list)
+        path = self.folder / _INDEX
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    # The program was stopped while it wrote this line.
+                    continue
+                self.entries[entry["file"]] = entry
+        for name in _FOLDERS.values():
+            for path in sorted((self.folder / name).glob("*.xyz")):
+                self._remember(LibraryBlock(path.stem, path))
+        for entry in self.entries.values():
+            self._note_sources(entry)
+
+    @property
+    def blocks(self):
+        """list of LibraryBlock: All blocks, the most common ones first."""
+        found = [block for block in self._blocks.values() if block.sources]
+        return sorted(found, key=lambda b: (-len(b.files), b.name))
+
+    def __getitem__(self, name):
+        """Return the block with a name."""
+        return self._blocks[name]
+
+    def __len__(self):
+        """Return the number of distinct blocks."""
+        return len(self.blocks)
+
+    def add(
+        self,
+        files,
+        *,
+        seconds=120.0,
+        gigabytes=2.0,
+        verify=True,
+        again=False,
+        **options,
+    ):
+        """Take crystals apart and keep their blocks.
+
+        One file is read after the other, in a separate process that is stopped
+        if it takes too long. A file that is in the index with the same content
+        and options is skipped, so an interrupted run continues. Files that
+        failed, or that could not be built again in time, are read again if they
+        get more time or memory than before.
+
+        Parameters
+        ----------
+        files : str, pathlib.Path or iterable of them
+            A folder, whose files ending in ``.cif`` are read including those of
+            its subfolders, or single files. The index names them as they are
+            given here.
+        seconds : float, optional
+            Longest time for one file.
+        gigabytes : float, optional
+            Most memory for one file.
+        verify : bool, optional
+            Whether to build every framework again, see
+            :meth:`Decomposition.verify`.
+        again : bool, optional
+            Whether to read files again that are in the index.
+        **options
+            See :func:`decompose`. All but ``database`` are possible.
+
+        Returns
+        -------
+        dict
+            The new entries by file name.
+        """
+        settings = {"verify": verify, **options}
+        try:
+            json.dumps(settings)
+        except TypeError as error:
+            raise TypeError(
+                f"only options that the index can hold are possible: {error}"
+            ) from error
+        new = {}
+        with BoundedWorker(
+            _analyze, seconds=seconds, gigabytes=gigabytes
+        ) as worker:
+            for path in _all_files(files):
+                name = path.as_posix()
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                known = self.entries.get(name)
+                if (
+                    known is not None
+                    and not again
+                    and (known["sha256"], known["options"])
+                    == (digest, settings)
+                    and not _deserves_more(known, seconds, gigabytes)
+                ):
+                    continue
+                start = time.monotonic()
+                try:
+                    entry, blocks = worker.run(
+                        str(path), verify, options, seconds
+                    )
+                except TaskError as error:
+                    entry, blocks = (
+                        {
+                            "status": "failed",
+                            "reason": str(error),
+                            "limits": [seconds, gigabytes],
+                        },
+                        [],
+                    )
+                entry = {
+                    "file": name,
+                    "sha256": digest,
+                    "options": settings,
+                    "seconds": round(time.monotonic() - start, 2),
+                    **entry,
+                }
+                for unit, block in zip(
+                    entry.get("units", ()), blocks, strict=True
+                ):
+                    unit["block"], unit["distance"] = self._keep(
+                        block, unit["known_as"]
+                    )
+                if verify and entry.get("reproduced", True) is None:
+                    entry["limits"] = [seconds, gigabytes]
+                self._write(entry)
+                new[name] = entry
+                logger.info(
+                    "%s: %s",
+                    name,
+                    entry.get("reason") or f"{len(blocks)} building units",
+                )
+        return new
+
+    def summary(self):
+        """Return the content as text.
+
+        Returns
+        -------
+        str
+            How many files gave a result, the nets, the blocks, and why some
+            files gave none.
+        """
+        states = Counter(entry["status"] for entry in self.entries.values())
+        done = [e for e in self.entries.values() if e["status"] == "done"]
+        nets = Counter(
+            (net["names"] or ["without a known name"])[0]
+            for entry in done
+            for net in entry["nets"]
+        )
+        rebuilt = sum(entry["reproduced"] is True for entry in done)
+        open_ones = sum(
+            entry["reproduced"] is None and entry["options"]["verify"]
+            for entry in done
+        )
+        lines = [
+            f"{len(self.entries)} files: "
+            + ", ".join(f"{n} {state}" for state, n in states.most_common()),
+            f"{rebuilt} of {len(done)} were built again with all atoms in place"
+            + (
+                f", for {open_ones} the time was too short" if open_ones else ""
+            ),
+            "Nets: " + ", ".join(f"{n} {net}" for net, n in nets.most_common()),
+            f"{len(self)} distinct blocks",
+        ]
+        lines += [
+            f"  {block.name}: {len(block.files)} files" for block in self.blocks
+        ]
+        lines += [
+            f"{entry['file']}, {entry['status']}: {entry['reason']}"
+            for entry in self.entries.values()
+            if entry["status"] != "done"
+        ]
+        return "\n".join(lines)
+
+    def _remember(self, block):
+        """Make a block known, so that equal ones are found."""
+        shape = self._colors.paint(block.shape)
+        self._blocks[block.name] = block
+        self._by_signature[shape.signature].append(block)
+
+    def _keep(self, block, known_as):
+        """Return the name of an equal block, after adding it if necessary.
+
+        Returns
+        -------
+        name : str
+            Name of the block in the library.
+        distance : float
+            Largest distance of corresponding atoms (angstrom).
+        """
+        shape = self._colors.paint(shape_of_block(block))
+        if known_as is not None and known_as not in self._blocks:
+            self._remember(LibraryBlock(known_as, None))
+        for known in self._by_signature[shape.signature]:
+            placement = lay_on(known.shape, shape, _SAME_BLOCK)
+            if placement is not None:
+                return known.name, round(float(placement.distances.max()), 4)
+        text, number = formula(block.atoms.numbers), 1
+        while f"{text}-{number}" in self._blocks:
+            number += 1
+        name = f"{text}-{number}"
+        folder = self.folder / _FOLDERS[type(block)]
+        folder.mkdir(parents=True, exist_ok=True)
+        block.write(folder / f"{name}.xyz")
+        self._remember(LibraryBlock(name, folder / f"{name}.xyz"))
+        return name, 0.0
+
+    def _write(self, entry):
+        """Add a line to the index."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path = self.folder / _INDEX
+        line = json.dumps(entry, ensure_ascii=False) + "\n"
+        with path.open("ab+") as file:
+            # An interruption may have cut off the last line.
+            if file.tell():
+                file.seek(-1, os.SEEK_END)
+                if file.read() != b"\n":
+                    file.write(b"\n")
+            file.write(line.encode())
+        if entry["file"] in self.entries:
+            for block in self._blocks.values():
+                block.sources = [
+                    s for s in block.sources if s.file != entry["file"]
+                ]
+        self.entries[entry["file"]] = entry
+        self._note_sources(entry)
+
+    def _note_sources(self, entry):
+        """Tell the blocks of a file where they come from."""
+        for unit in entry.get("units", ()):
+            name = unit["block"]
+            if name not in self._blocks:
+                self._remember(LibraryBlock(name, None))
+            self._blocks[name].sources.append(
+                Source(
+                    entry["file"], unit["name"], unit["count"], unit["distance"]
+                )
+            )
+
+    def __repr__(self):
+        """Return the size of the library."""
+        return (
+            f"Library: {len(self.entries)} files, {len(self)} distinct blocks"
+        )
+
+
+def _deserves_more(entry, seconds, gigabytes):
+    """Return whether less time or memory than this was not enough for a file."""
+    if "limits" not in entry:
+        return False
+    time_then, memory_then = entry["limits"]
+    return seconds > time_then or gigabytes > memory_then
+
+
+def _all_files(files):
+    """Yield single files and those in folders."""
+    for path in map(Path, [files] if isinstance(files, (str, Path)) else files):
+        if path.is_dir():
+            for inner in sorted(path.rglob("*")):
+                if inner.suffix.lower() == ".cif" and inner.is_file():
+                    yield inner
+        else:
+            yield path
+
+
+def _analyze(path, verify, options, seconds):
+    """Take one crystal apart, in the process of the worker.
+
+    The check ends before the process is stopped after `seconds`, so that the
+    blocks are not lost with it.
+
+    Returns
+    -------
+    entry : dict
+        What belongs into the index.
+    blocks : list of BuildingBlock or PeriodicBlock
+        The block of every unit.
+    """
+    end = time.monotonic() + _SHARE_OF_TIME * seconds
+    try:
+        parts = decompose(path, **options)
+    except ValueError as error:
+        return {"status": "refused", "reason": str(error)}, []
+    reproduced = None
+    if verify:
+        proof = parts.verify(max(0.0, end - time.monotonic()))
+        if proof.is_reproduced or not proof.worst("own net").is_cut:
+            reproduced = proof.is_reproduced
+    return (
+        {"status": "done", **parts.as_dict(), "reproduced": reproduced},
+        [unit.block for unit in parts.units],
+    )

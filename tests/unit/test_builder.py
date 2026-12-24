@@ -7,6 +7,8 @@ import numpy as np
 import pytest
 
 from pormake.builder import _find_best, _share_equal_blocks
+from pormake.net import NetDescription, NetNode
+from pormake.topology import Topology
 
 
 @pytest.fixture(scope="module")
@@ -220,3 +222,24 @@ def test_equal_blocks_are_shared(database):
     other.name = one.name
     bbs = [one, other, None, one.copy(), other.copy()]
     assert _share_equal_blocks(bbs) == [one, other, None, one, other]
+
+
+def test_a_linker_may_be_a_node_as_well(builder, database):
+    """It is one where a net has nodes with two neighbors."""
+    topology = Topology.from_net(
+        NetDescription(
+            name="pcu with nodes on its edges",
+            space_group="Pm-3m",
+            cell=(2.0, 2.0, 2.0, 90.0, 90.0, 90.0),
+            nodes=(
+                NetNode("V1", 6, (0.0, 0.0, 0.0)),
+                NetNode("V2", 2, (0.5, 0.0, 0.0)),
+            ),
+            edges=(),
+        )
+    )
+    node, linker = database.get_bb("N16"), database.get_bb("E1")
+    framework = builder.build_by_type(
+        topology, {0: node, 1: linker}, {(0, 1): linker}
+    )
+    assert framework.info["max_joint_length"] < 2

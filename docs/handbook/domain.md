@@ -124,7 +124,9 @@ at a **joint**. Flat groups prefer to lie in one plane, because this keeps them
 conjugated. Atoms on both sides of the joint need room. PORMAKE weighs one against the
 other and finds a **preferred angle** between the two planes: 0 degrees for a
 carboxylate on a benzene ring, about 40 for two benzene rings, as in biphenyl, and up
-to 90 for a carboxylate between two bulky groups.
+to 90 for a carboxylate between two bulky groups. The bonds of a bent linker, for example
+an imidazolate, leave it at an angle to the axis, and then the twist also has to continue
+the bonds of the nodes.
 
 `info["twist_residuals"]` says how far each joint is from its preferred angle, in
 degrees, and `info["max_twist"]` is the largest of these values. 0 means that every
@@ -188,6 +190,46 @@ A rod can be **chiral**, which means that it differs from its mirror image. The 
 of MOF-74 is chiral, and the crystal contains both hands. `PeriodicBuilder` therefore
 may mirror a rod or sheet, unless it has a **stereocentre**, whose hand is a property
 of the molecule. Linkers are never mirrored.
+
+## Taking a crystal apart
+
+A **unit** is a part of a crystal between cuts, for example one of its clusters. Equal
+units become one building block, made from the copy that is closest to all the others.
+Units with three or more connection points are nodes, those with two are linkers.
+
+A metal atom that holds nothing but one ligand is a part of this ligand, for example the
+one in the middle of a porphyrin. It joins nothing, so the net is the same with and
+without it.
+
+A **convention** says where to cut. All answers are right, but they are different nets,
+so a result always names its convention:
+
+| Convention | What becomes a vertex |
+| --- | --- |
+| `blocks` | What the bundled blocks contain: a cluster with the groups that hold its metal atoms, such as carboxylates |
+| `single-node` | Every inorganic and every organic unit. Without metal atoms, branch points that a bond between carbon atoms joins count as one molecule |
+| `all-node` | Also every branch point inside an organic unit. A system of fused rings is one branch point, so pyrene with four arms has four neighbors |
+| `ligand` | Metal atoms or clusters without organic atoms, and whole ligands |
+| `points-of-extension` | The places where ligands leave the clusters and rods, and the branch points of the ligands |
+
+Covalent frameworks are cut at bonds between branch points and linkers. If the two are
+fused by a ring, as in COFs with dioxin or pyrazine rings, the ring is opened at the side
+of the branch point, and a warning says so.
+
+A **point of extension** is the carbon atom of a carboxylate, the phosphorus atom of a
+phosphonate, or an azolate ring. The points of one cluster or rod are neighbors unless a
+third one lies between them. Frameworks with rods are usually named this way: MIL-53 is
+`sra` and MOF-74 is `etb`. The metal atoms are no vertices, so this convention gives a name
+and no blocks. It is an entry of `Decomposition.nets` and no option of `decompose`.
+
+The **own net** of a crystal has its vertices, lengths and angles. The **ideal net** is the
+known net of the same name with all lengths taken from the blocks.
+
+A **proof** consists of three **checks**, each with the largest distance between an atom
+and its place in the crystal: the blocks laid back into the crystal, the framework built
+on the own net, and the one built on the ideal net. The first shows how much the copies
+of a unit differ, the second adds the angles of the joints, and the third shows what the
+net alone predicts.
 
 ## Framework
 
