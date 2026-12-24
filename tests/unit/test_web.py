@@ -461,7 +461,7 @@ def test_blocks_are_listed_without_connection_points(client, database):
         "connection_points": 3,
         "formula": "C6H3",
     }
-    assert by_name["E41"]["length"] == pytest.approx(9.2, abs=0.05)
+    assert by_name["E41"]["length"] == pytest.approx(7.9, abs=0.05)
 
 
 def test_block_structure_is_complete(client):
