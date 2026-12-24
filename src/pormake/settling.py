@@ -26,10 +26,11 @@ Starts
     those directions that the operations keep that map it onto itself. So
     the groups are tried downwards from all operations that the shapes of the
     blocks allow, and in each of them the linkers start towards the other arms
-    of the neighboring nodes, away from them, and to either side. Atoms in the
-    way can hold a linker back that would fit behind them. So every start is
-    relaxed for some steps with and without contacts, and goes on from the
-    better of the two arrangements.
+    of the neighboring nodes, away from them, and to either side. If several
+    linkers can choose independently, all combinations are tried as long as
+    they are few. Atoms in the way can hold a linker back that would fit
+    behind them. So every start is relaxed for some steps with and without
+    contacts, and goes on from the better of the two arrangements.
 
 Ridges
     The least strain that a symmetry allows can be a ridge between two better
@@ -39,23 +40,28 @@ Ridges
     that break its symmetry and lead down, and the blocks are pushed there.
 
 Choice
-    The least strain wins. Differences that ``SAME_STRAIN`` can explain say
-    nothing, because blocks are not known better than that. Then the more
-    symmetric arrangement is taken, and the larger cell of two that are
-    equally symmetric. If the best one nearly has more symmetry than it was
-    relaxed with, it is relaxed with that, too, so that it does not matter
-    which groups were tried. The given arrangement is kept if the
-    gain over it is that small, unless its cell or the turns of its linkers
-    are not as symmetric. A block that is not quite symmetric itself, like a
-    paddle wheel from a crystal, strains a lopsided cell a little less than
-    the symmetric one, which says something about the block and not about the
-    framework. For the same reason the cell keeps the symmetry that it has
-    when linkers without symmetry pull it a little askew.
+    The least strain wins, but a symmetry may cost what ``SAME_STRAIN`` can
+    explain, because blocks are not known better than that. Of two equally
+    symmetric arrangements with the same strain, the one with the larger cell
+    is taken, and of equally large ones the one that keeps the symmetry of
+    the given arrangement. Blocks that are not quite symmetric can suit one
+    place of a symmetry in the net better than another, so all are compared.
+    If the best one nearly has more symmetry than it was relaxed with, it is
+    relaxed with that, too, so that it does not matter which groups were
+    tried. The given arrangement is kept if the gain over it is that small,
+    unless its cell or the turns of its linkers are not as symmetric. A block
+    that is not quite symmetric itself, like a paddle wheel from a crystal,
+    strains a lopsided cell a little less than the symmetric one, which says
+    something about the block and not about the framework. For the same reason
+    the cell keeps the symmetry that it has when linkers without symmetry pull
+    it a little askew.
 
 Atoms that are pushed against each other end a little closer than what counts
 as overlap, where the forces are in balance. So they are moved apart in the
-end, as far as that costs no noticeable strain. An arrangement whose atoms
-overlap more than in the given one is never taken.
+end, as far as that costs no noticeable strain, and without a loss of symmetry
+if that is possible. An arrangement whose atoms overlap more than in the given
+one is never taken, and neither is one whose nets would be linked in another
+way (:mod:`pormake.strands`).
 
 Some nets fold up like a scissor lift when their linkers are bent, and lose
 their pores without any strain. The positions at the mean of the neighbors
@@ -63,12 +69,15 @@ tell the largest volume that the joints allow, and less than half of it is not
 taken for a framework any more.
 """
 
+import itertools
+import math
 from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
 import scipy.sparse
 
+from .joint_net import standard_frame
 from .joint_symmetry import (
     Shapes,
     Symmetry,
@@ -77,12 +86,12 @@ from .joint_symmetry import (
     cell_operations,
     kept_directions,
     kept_strains,
-    put_in_order,
     skew,
     symmetric_motions,
     symmetrized,
 )
 from .rigid_blocks import MAX_STEPS, Arrangement, RigidBlocks
+from .strands import is_relinked
 from .twist import REFERENCE, unit
 
 # Strain per joint that the shapes of blocks can cause alone, since they are
@@ -108,6 +117,17 @@ CLEARANCES = (1.01, 1.02, 1.04, 1.08)
 MAX_GROUPS = 40
 MAX_DEPTH = 3
 MAX_RELAXED_BLOCKS = 3000
+
+# Linkers that no operation connects can lean to their sides independently. If
+# there are no more combinations than this in a group, all of them are tried.
+MAX_COMBINATIONS = 16
+
+# A symmetry can be kept in several places of a net, such as along each diagonal
+# of a cube. At most this many are compared. Two of them are the same for the
+# blocks if the roots of their strains differ by less than a fraction of what
+# is noticeable.
+MAX_PLACES = 48
+SAME_PLACE = 0.01
 
 # How far (angstrom or radians) the block that moves farthest is pushed from a
 # ridge, and how many motions may lead down from it.
@@ -208,15 +228,26 @@ def unsettled(blocks, joints, cell):
     Settled
         With the given blocks and cell.
     """
-    order, joints = put_in_order(blocks, joints)
-    model = RigidBlocks([blocks[i] for i in order], joints, cell)
-    return _unchanged(blocks, model)
+    _, model = _in_standard_frame(blocks, joints, cell)
+    return _unchanged(blocks, model, cell)
 
 
-def _unchanged(blocks, model):
+def _in_standard_frame(blocks, joints, cell):
+    """Return the standard frame of joined blocks and a model in it."""
+    frame = standard_frame(blocks, joints, cell)
+    turned = []
+    for i in frame.order:
+        block = blocks[i].copy()
+        block.atoms.positions = block.atoms.positions @ frame.turn
+        turned.append(block)
+    cell = frame.basis @ cell @ frame.turn
+    return frame, RigidBlocks(turned, frame.joints, cell)
+
+
+def _unchanged(blocks, model, cell):
     """Return the given blocks and cell as the result."""
     strain = model.strain(model.placed)
-    return Settled(blocks, model.placed.cell, False, strain, strain, "", False)
+    return Settled(blocks, cell, False, strain, strain, "", False)
 
 
 def settle(blocks, joints, cell, *, keep_volume=False):
@@ -242,9 +273,9 @@ def settle(blocks, joints, cell, *, keep_volume=False):
     Settled
         Has the given blocks and cell if they cannot be improved noticeably.
     """
-    order, joints = put_in_order(blocks, joints)
-    model = RigidBlocks([blocks[i] for i in order], joints, cell)
-    unchanged = _unchanged(blocks, model)
+    cell = np.array(cell, dtype=float)
+    frame, model = _in_standard_frame(blocks, joints, cell)
+    unchanged = _unchanged(blocks, model, cell)
     before = unchanged.strain
     same = SAME_STRAIN * len(model.first)
     if before <= same:
@@ -268,9 +299,11 @@ def settle(blocks, joints, cell, *, keep_volume=False):
     best, arrangement, strain = chosen
     arrangement = model.lay_hinges(arrangement)
     placed = model.placed_blocks(arrangement)
+    for block in placed:
+        block.atoms.positions = block.atoms.positions @ frame.turn.T
     return Settled(
-        [placed[i] for i in np.argsort(order)],
-        arrangement.cell,
+        [placed[i] for i in np.argsort(frame.order)],
+        np.linalg.solve(frame.basis, arrangement.cell @ frame.turn.T),
         True,
         before,
         strain,
@@ -284,7 +317,8 @@ def _choose_improvement(given, candidates, before, same):
 
     Candidates are compared with symmetric blocks, and the best one is judged
     by what it is worth with the blocks at hand. If they are too irregular
-    for it, the next one is tried.
+    for it, or if its strands were pulled through each other, the next one is
+    tried.
 
     Parameters
     ----------
@@ -309,11 +343,9 @@ def _choose_improvement(given, candidates, before, same):
     closest = min(1.0, model.closest(model.placed))
     while candidates:
         found = _choose(candidates, same)
-        best = _finished(given, found)
-        motions = scipy.sparse.block_diag(
-            [scipy.sparse.identity(6 * model.n), best.strains.T], "csr"
-        )
-        moved = *_with_own_shapes(model, best, motions, same), motions
+        best = _in_best_place(given, _finished(given, found), same)
+        motions = _motions_of(given, best)
+        moved = *_with_own_shapes(model, best, motions[-1], same), motions
         if best.skew <= SAME_CELL:
             moved = _in_given_lattice(given, moved, same)
         arrangement, strain, motions = moved
@@ -328,7 +360,10 @@ def _choose_improvement(given, candidates, before, same):
             arrangement, strain = _clear(
                 model, arrangement, strain, motions, (closest, accepted, same)
             )
-            if not _is_worse(model, arrangement, closest):
+            if not (
+                _is_worse(model, arrangement, closest)
+                or is_relinked(model, arrangement)
+            ):
                 return best, arrangement, strain
         candidates = [
             c for c in candidates if c is not found and c.strain < before - same
@@ -344,6 +379,55 @@ def _finished(given, candidate):
         given.model, symmetry, given.shapes, action, start, LAST_STEPS
     )
     return candidate._replace(arrangement=arrangement, strain=strain)
+
+
+def _in_best_place(given, candidate, same):
+    """Return the best of all places in the net where a symmetry can be kept.
+
+    For symmetric blocks they are the same structure. A paddle wheel from a
+    crystal is no exact square, though, and suits one diagonal of a cubic net
+    better than another. Which of them the search came across depends on how
+    the net is described.
+    """
+    model, symmetry = given.model, given.symmetry
+    possible = np.isfinite(given.comparison.turns).all(axis=1)
+    places = [candidate]
+    for element, members in itertools.islice(
+        symmetry.images(candidate.members), MAX_PLACES - 1
+    ):
+        if not possible[element]:
+            continue
+        start = symmetry.image(given.shapes, element, candidate.arrangement)
+        action = symmetry.action(members, start.cell)
+        model.set_shapes(*given.shapes.average(action, start))
+        strain = model.strain(start)
+        model.set_shapes(model.points, model.directions)
+        if all(
+            abs(strain**0.5 - place.strain**0.5) > SAME_PLACE * same**0.5
+            for place in places
+        ):
+            places.append(_candidate(given, members, action, (start, strain)))
+    if len(places) == 1:
+        return candidate
+    others = [_finished(given, place) for place in places[1:]]
+    return _choose([candidate, *others], same)
+
+
+def _motions_of(given, candidate):
+    """Return the motions that keep all of a symmetry, or that of the cell.
+
+    Returns
+    -------
+    list of scipy.sparse.csr_matrix
+        The narrower choice first.
+    """
+    symmetry = given.symmetry
+    action = symmetry.action(candidate.members, candidate.arrangement.cell)
+    blocks = scipy.sparse.identity(6 * given.model.n)
+    return [
+        symmetric_motions(action, symmetry.layers),
+        scipy.sparse.block_diag([blocks, candidate.strains.T], "csr"),
+    ]
 
 
 def _tolerated(strain, same):
@@ -366,14 +450,14 @@ def _in_given_lattice(given, found, same):
     ----------
     given : _Given
         The given arrangement.
-    found : tuple of (Arrangement, float, scipy.sparse.csr_matrix)
+    found : tuple of (Arrangement, float, list of scipy.sparse.csr_matrix)
         A better arrangement, its strain and how it may move.
     same : float
         Strain that is not noticeable.
 
     Returns
     -------
-    tuple of (Arrangement, float, scipy.sparse.csr_matrix)
+    tuple of (Arrangement, float, list of scipy.sparse.csr_matrix)
     """
     model, symmetry = given.model, given.symmetry
     arrangement, strain, _ = found
@@ -396,7 +480,7 @@ def _in_given_lattice(given, found, same):
         centers=fractional @ action.cell, cell=action.cell
     )
     held, cost = model.relax(start, motions, LAST_STEPS)
-    return (held, cost, motions) if cost < _tolerated(strain, same) else found
+    return (held, cost, [motions]) if cost < _tolerated(strain, same) else found
 
 
 def _is_worse(model, arrangement, closest):
@@ -415,8 +499,9 @@ def _clear(model, arrangement, strain, motions, limits):
         Where they are.
     strain : float
         Their strain.
-    motions : scipy.sparse.csr_matrix
-        How they may move.
+    motions : list of scipy.sparse.csr_matrix
+        How they may move. The first choice that helps is taken: without a
+        symmetry, blocks on a ridge would slide off it by chance.
     limits : tuple of float
         How close atoms may be if they cannot be cleared, how much strain is
         accepted then, and how much of it is not noticeable.
@@ -432,9 +517,9 @@ def _clear(model, arrangement, strain, motions, limits):
     if found >= 1.0:
         return arrangement, strain
     best = arrangement, strain
-    for clearance in CLEARANCES:
+    for allowed, clearance in itertools.product(motions, CLEARANCES):
         model.clearance = clearance
-        moved, _ = model.relax(arrangement, motions, FIRST_STEPS)
+        moved, _ = model.relax(arrangement, allowed, FIRST_STEPS)
         model.clearance = 1.0
         moved = moved, model.strain(moved)
         apart = model.closest(moved[0])
@@ -462,16 +547,23 @@ def _with_own_shapes(model, candidate, motions, same):
 def _choose(candidates, same):
     """Return the most symmetric of the candidates with the least strain.
 
-    Those count whose strain differs from the least one by no more than the
-    shapes of blocks can explain. Among equally symmetric ones the largest
-    cell wins, since the pores of a crystal are filled when it grows.
+    A symmetry may cost as much strain as the shapes of blocks can explain,
+    since blocks are never quite symmetric, but crystals are. Among equally
+    symmetric ones the least strain wins. If that differs by no more than
+    the shapes alone would strain perfect joints, the largest cell does, since
+    the pores of a crystal are filled when it grows. What is left differs in
+    nothing but its orientation, so one with a symmetry that the given
+    arrangement has already is preferred.
     """
     limit = _tolerated(min(c.strain for c in candidates), same)
     good = [c for c in candidates if c.strain <= limit]
     order = max(c.order for c in good)
     good = [c for c in good if c.order == order]
+    limit = min(c.strain for c in good) + same
+    good = [c for c in good if c.strain <= limit]
     volumes = np.array([abs(np.linalg.det(c.arrangement.cell)) for c in good])
-    return good[int(np.argmax(volumes > volumes.max() * (1 - 1e-4)))]
+    good = [good[i] for i in np.flatnonzero(volumes > volumes.max() * 0.9999)]
+    return next((c for c in good if c.turn <= TURN_LIMITS[0]), good[0])
 
 
 # --- Candidates -------------------------------------------------------------
@@ -735,8 +827,7 @@ def _settle_bends(given, same):
                 impossible.append(group)
                 continue
             possible.append((attempt.strain, group))
-            if attempt.candidate is not None:
-                candidates.append(attempt.candidate)
+            candidates += attempt.candidates
             if attempt.strain <= same:
                 fitting = len(group.members)
             if budget < 0:
@@ -765,15 +856,14 @@ class _Attempt(NamedTuple):
     ----------
     strain : float or None
         The least strain, or None if the blocks cannot have the symmetry.
-    candidate : _Candidate or None
-        The arrangement with this strain, unless a larger group led to it
-        already.
+    candidates : list of _Candidate
+        Those arrangements that a larger group did not lead to already.
     n_relaxed : int
         How many arrangements were relaxed.
     """
 
     strain: float | None
-    candidate: _Candidate | None
+    candidates: list
     n_relaxed: int
 
 
@@ -909,7 +999,7 @@ class _Bends:
         bodies = [int(k) for k in self.linkers if first[k] == k]
         choices = [self._choices(members, action, body) for body in bodies]
         if not all(choices):
-            return _Attempt(None, None, 0)
+            return _Attempt(None, [], 0)
 
         placed = symmetrized(
             given.symmetry,
@@ -917,21 +1007,20 @@ class _Bends:
             given.comparison.subset(members),
             self.model.placed,
         )
-        best, least, n_relaxed = None, np.inf, 0
-        for k in range(max(map(len, choices))):
-            sides = [directions[k % len(directions)] for directions in choices]
+        found, least = [], np.inf
+        for sides in _combinations(choices):
             start = self._laid(
                 action, element, placed, dict(zip(bodies, sides, strict=True))
             )
-            if k == 0 and not self._obeys(action, start):
-                return _Attempt(None, None, 0)
+            if least == np.inf and not self._obeys(action, start):
+                return _Attempt(None, [], 0)
             strain, relaxed = self._try(action, start, same)
-            n_relaxed += relaxed is not None
-            if strain < least - same:
-                best, least = relaxed, strain
-        if best is not None:
-            best = _candidate(given, members, action, (best, least))
-        return _Attempt(least, best, n_relaxed)
+            least = min(least, strain)
+            if relaxed is not None:
+                found.append(
+                    _candidate(given, members, action, (relaxed, strain))
+                )
+        return _Attempt(least, found, len(found))
 
     def _try(self, action, start, same):
         """Relax a start unless it was tried before.
@@ -1054,6 +1143,28 @@ class _Bends:
         shapes = (self.given.shapes.points, self.given.shapes.directions)
         products = sum(v[target].T @ v[source] for v in shapes) @ turn
         return best_rotations(products[None])[0]
+
+
+def _combinations(choices):
+    """Return which sides are tried together, one for each linker.
+
+    Parameters
+    ----------
+    choices : list of list of numpy.ndarray
+        The sides of each linker, best guess first.
+
+    Returns
+    -------
+    list of tuple of numpy.ndarray
+        All combinations if they are few. Otherwise all linkers go on to
+        their next side at the same time.
+    """
+    if math.prod(map(len, choices)) <= MAX_COMBINATIONS:
+        return [*itertools.product(*choices)]
+    return [
+        tuple(directions[k % len(directions)] for directions in choices)
+        for k in range(max(map(len, choices)))
+    ]
 
 
 def _axes_of(along, towards):

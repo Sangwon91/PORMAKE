@@ -1,14 +1,23 @@
+import sys
+
 import numpy as np
 import pytest
 import scipy.sparse
 from ase.geometry import cell_to_cellpar
 from packing_checks import layer_net
-from settling_tools import bonds_and_angles, build, joined_blocks
+from settling_tools import (
+    bonds_and_angles,
+    build,
+    joined_blocks,
+    on_all_edges,
+    passages,
+    two_cubic_nets,
+)
 
 import pormake
 from pormake import settling, subgroups
 from pormake.fits import good_fits
-from pormake.joint_symmetry import STEPS, Symmetry, _place_codes
+from pormake.joint_symmetry import Shapes, Symmetry
 from pormake.rigid_blocks import RigidBlocks
 from pormake.settling import SAME_STRAIN, settle
 
@@ -133,15 +142,51 @@ def rounded(blocks, joints, cell, rng):
     return copies, joints, cell + 1e-10 * rng.normal(size=(3, 3))
 
 
-@pytest.mark.parametrize("change", [renumbered, turned, rounded])
+def relabelled(blocks, joints, cell, rng):
+    """Give the lattice vectors other names, as another source of a net may."""
+    while True:
+        basis = rng.integers(-1, 2, size=(3, 3))
+        if np.linalg.det(basis) == pytest.approx(1):
+            break
+    joints = joints.copy()
+    joints[:, 4:] = np.rint(joints[:, 4:] @ np.linalg.inv(basis))
+    return blocks, joints, basis @ cell
+
+
+@pytest.mark.parametrize("change", [renumbered, turned, rounded, relabelled])
 def test_result_does_not_depend_on_the_description(structure, settled, change):
     rng = np.random.default_rng(4)
     again = settle(*change(*structure, rng))
     assert again.space_group == settled.space_group
     assert again.strain == pytest.approx(settled.strain, abs=1e-4)
+    if change is relabelled:
+        volumes = [abs(np.linalg.det(s.cell)) for s in (again, settled)]
+        assert volumes[0] == pytest.approx(volumes[1], rel=1e-6)
+        return
     np.testing.assert_allclose(
         cell_parameters(again), cell_parameters(settled), atol=2e-3
     )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        # Oxygen bends to either side of each of four independent edges.
+        ("dia", "N305", "E_oxide"),
+        # Any diagonal of the cube can stay a threefold axis. Paddle wheels
+        # are not quite square, so it matters a little which one does.
+        ("nbo", "N409", "E6"),
+    ],
+    ids=["dia", "nbo"],
+)
+def test_the_cell_does_not_depend_on_names(case):
+    structure = joined_blocks(build(*case))
+    volumes = []
+    for seed in range(3):
+        change = np.random.default_rng(seed)
+        settled = settle(*relabelled(*turned(*structure, change), change))
+        volumes.append(abs(np.linalg.det(settled.cell)))
+    assert np.ptp(volumes) < 1e-3 * max(volumes)
 
 
 class TestRidge:
@@ -221,16 +266,6 @@ def test_equally_good_sides_do_not_depend_on_the_numbers():
     )
 
 
-def test_places_have_distinct_codes_with_short_integers():
-    kinds, steps = np.arange(5), np.full((5, 3), STEPS - 1)
-    codes = _place_codes(kinds, steps)
-    # The default integers of a web browser have 32 bits.
-    short = _place_codes(kinds.astype(np.int32), steps.astype(np.int32))
-
-    assert (np.diff(codes) > 0).all()
-    np.testing.assert_array_equal(short, codes)
-
-
 def test_result_is_reproducible(structure, settled):
     again = settle(*structure)
     assert np.array_equal(again.cell, settled.cell)
@@ -249,6 +284,14 @@ def test_good_joints_are_left_alone(case):
     assert settled.blocks is blocks
     assert np.array_equal(settled.cell, cell)
     assert settled.strain == settled.strain_before
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_other_names_do_not_change_a_good_arrangement(seed):
+    """It has one of four equivalent symmetries, whichever is found first."""
+    structure = joined_blocks(build("pcu", "N16", "E_2-methylimidazolate"))
+    rng = np.random.default_rng(seed)
+    assert not settle(*relabelled(*structure, rng)).changed
 
 
 def wheel_fits(topology, block):
@@ -493,6 +536,13 @@ class TestSymmetry:
         symmetry = Symmetry(model)
         assert symmetry.symbol(symmetry.full.members) == symbol
 
+    def test_only_the_identity_has_a_name_without_spglib(self, monkeypatch):
+        """There is no spglib for web browsers."""
+        monkeypatch.setitem(sys.modules, "spglib", None)
+        symmetry = Symmetry(RigidBlocks(*joined_blocks(build(*QUARTZ))))
+        assert symmetry.symbol(symmetry.full.members[:1]) == "P1"
+        assert symmetry.symbol(symmetry.full.members) == ""
+
     def test_different_blocks_are_not_equivalent(self):
         blocks, joints, cell = joined_blocks(build(*QUARTZ))
         germanium = pormake.Database().get_bb("N_tetrahedral_Ge")
@@ -501,6 +551,58 @@ class TestSymmetry:
         blocks = [*blocks[:first], germanium, *blocks[first + 1 :]]
         symmetry = Symmetry(RigidBlocks(blocks, joints, cell))
         assert len(symmetry.full.members) == 4
+
+    def test_a_cube_has_four_threefold_axes(self):
+        """A group that keeps one of them has three images."""
+        symmetry = Symmetry(RigidBlocks(*joined_blocks(build(*ZIF8))))
+        full = symmetry.full.members
+        n_translations = symmetry.full.group.n_t
+        rotations = symmetry.full.group.operations.rotations
+        diagonals = rotations @ np.ones(3, dtype=int)
+        kept = np.abs(diagonals.sum(axis=1)) == 3
+        members = full[np.repeat(kept, n_translations)]
+        assert symmetry.symbol(members) == "R-3m"
+        images = [group for _, group in symmetry.images(members)]
+        assert len({g.tobytes() for g in [members, *images]}) == 4
+        assert {symmetry.symbol(g) for g in images} == {"R-3m"}
+        assert len([*symmetry.closed_groups(images)]) == len(images)
+
+    @pytest.mark.parametrize(
+        "case", [("sod", "N_tetrahedral_Zn", "E_imidazolate"), QUARTZ]
+    )
+    def test_images_of_a_structure_are_the_same_structure(self, case):
+        """Its blocks are symmetric, so only the names of the axes change."""
+        model = RigidBlocks(*joined_blocks(build(*case)))
+        symmetry, shapes = Symmetry(model), Shapes(model)
+        push = np.random.default_rng(3).normal(size=model.n_motions)
+        given = model.moved(model.placed, 0.02 * push)
+        for element in symmetry.full.members[1::7]:
+            image = symmetry.image(shapes, element, given)
+            assert model.strain(image) == pytest.approx(
+                model.strain(given), rel=1e-4
+            )
+
+    def test_layers_are_equivalent(self):
+        """Operations that exchange them come on top of those of one layer."""
+        square = layer_net("sql", (90.0, "P4/mmm"), 1.0, 4, (0.0, 0.0, 0.0))
+        orders, cells, strains = [], [], []
+        for n_layers in (1, 2):
+            net = square * (1, 1, n_layers)
+            structure = joined_blocks(on_all_edges(net, "E_imidazolate"))
+            symmetry = Symmetry(RigidBlocks(*structure))
+            orders.append(len(symmetry.full.members))
+            settled = settle(*structure)
+            strains.append(settled.strain / len(structure[1]))
+            cells.append(cell_parameters(settled) / [1, 1, n_layers, 1, 1, 1])
+        assert orders == [16, 32]
+        assert strains[0] == pytest.approx(strains[1], abs=1e-4)
+        np.testing.assert_allclose(*cells, atol=2e-3)
+
+    def test_nets_that_interpenetrate_are_equivalent(self):
+        """The net pcu-c of RCSR has the symmetry of a centered cube."""
+        structure = joined_blocks(on_all_edges(two_cubic_nets(), "E14"))
+        symmetry = Symmetry(RigidBlocks(*structure))
+        assert symmetry.symbol(symmetry.full.members) == "Im-3m"
 
 
 class TestVolume:
@@ -544,19 +646,23 @@ class TestUnusualNets:
         )
         assert height == pytest.approx(before, rel=1e-6)
 
-    def test_separate_nets(self):
-        """Two nets that go through each other share a cell."""
-        blocks, joints, cell = joined_blocks(build(*ZIF8))
-        copies = [block.copy() for block in blocks]
-        for block in copies:
-            block.atoms.translate([30.0, 0, 0])
-        other = joints.copy()
-        other[:, [0, 2]] += len(blocks)
-        settled = settle(
-            [*blocks, *copies], np.vstack([joints, other]), 2.0 * cell
-        )
+    @pytest.mark.parametrize("linker", ["E6", "E_benzimidazolate"])
+    def test_nets_do_not_pass_through_each_other(self, linker):
+        """Atoms do so for some steps, but the nets stay where they are."""
+        structure = joined_blocks(on_all_edges(two_cubic_nets(), linker))
+        blocks, joints, cell = structure
+        model = RigidBlocks(*structure)
+        parts = Symmetry(model).net.parts
+        settled = settle(*structure)
         assert settled.changed
         assert settled.strain < settled.strain_before
+        before, after = (blocks, cell), (settled.blocks, settled.cell)
+        assert not passages(before, after, joints, parts)
+
+    def test_other_links_are_refused(self, monkeypatch):
+        structure = joined_blocks(on_all_edges(two_cubic_nets(), "E6"))
+        monkeypatch.setattr(settling, "is_relinked", lambda *_: True)
+        assert not settle(*structure).changed
 
     def test_double_layer(self):
         """The mean of the neighbors is the same for both of its nodes."""

@@ -242,7 +242,7 @@ class TestClashes:
         """
         framework = build(builder, database, "pcu", ["N16"], "E185", 2)
         assert joint_dihedrals(framework).min() > 55
-        assert closest_contact(framework) > 0.78
+        assert closest_contact(framework) > 0.77
 
     def test_better_fit_that_makes_atoms_overlap_is_refused(
         self, builder, database

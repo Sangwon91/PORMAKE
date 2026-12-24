@@ -1,14 +1,17 @@
 """What the tests of settling share: frameworks as joined blocks, and angles."""
 
 import functools
+import itertools
 from pathlib import Path
 
 import numpy as np
 
 import pormake
 from pormake.edge_ends import resolve_edge_ends
+from pormake.net import NetDescription, NetEdge, NetNode
 
-NETS = Path(__file__).parent / "data" / "nets"
+DATA = Path(__file__).parent / "data"
+NETS = DATA / "nets"
 
 
 @functools.cache
@@ -22,7 +25,7 @@ def build(net, nodes, linker=None, repeats=None):
     nodes : str or tuple of str
         Name of the block for all nodes, or one for each type of node.
     linker : str, optional
-        Name of the block for all edges.
+        Name of the block for all edges, or the path of its file.
     repeats : tuple of int, optional
         Size of the supercell.
     """
@@ -38,10 +41,41 @@ def build(net, nodes, linker=None, repeats=None):
     if isinstance(nodes, str):
         nodes = (nodes,) * len(types)
     edges = [tuple(t) for t in topology.unique_edge_types]
+    if linker:
+        is_file = linker.endswith(".xyz")
+        read = pormake.BuildingBlock if is_file else database.get_bb
+        linker = read(linker)
     return pormake.Builder().build_by_type(
         topology,
         {i: database.get_bb(nodes[i]) for i in types},
-        linker and dict.fromkeys(edges, database.get_bb(linker)),
+        linker and dict.fromkeys(edges, linker),
+        settle=False,
+    )
+
+
+def two_cubic_nets():
+    """Return primitive cubic nets with the nodes of one in the other."""
+    return pormake.Topology.from_net(
+        NetDescription(
+            name="pcu-c",
+            space_group="Im-3m",
+            cell=(1.0, 1.0, 1.0, 90.0, 90.0, 90.0),
+            nodes=(NetNode("V1", 6, (0.0, 0.0, 0.0)),),
+            edges=(
+                NetEdge((0.5, 0.0, 0.0), ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0))),
+            ),
+        )
+    )
+
+
+def on_all_edges(net, linker):
+    """Build a draft with nodes that fit a net with one type of node."""
+    database = pormake.Database()
+    node = {4: "N_tetrahedral_Zn", 6: "N16"}[len(net.neighbor_list[0])]
+    return pormake.Builder().build_by_type(
+        net,
+        {0: database.get_bb(node)},
+        {(0, 0): database.get_bb(linker)},
         settle=False,
     )
 
@@ -105,3 +139,70 @@ def bonds_and_angles(blocks, joints, cell, symbol):
             chosen = cosines[np.triu_indices(len(found), 1)]
             angles += np.degrees(np.arccos(np.clip(chosen, -1, 1))).tolist()
     return np.array(lengths), np.array(angles)
+
+
+def _strands(blocks, joints, cell):
+    """Return a line from the center of a block to each of its joints.
+
+    Returns
+    -------
+    numpy.ndarray of shape (2 m, 2, 3)
+        Fractional positions of both ends, for the first side of all joints
+        and then for the second one.
+    """
+    centers = np.array(
+        [b.atoms.positions[b.atoms.numbers > 0].mean(axis=0) for b in blocks]
+    )
+    first, second, images = joints[:, :2], joints[:, 2:4], joints[:, 4:] @ cell
+    points = [
+        np.array([blocks[body].connection_points[p] for body, p in side])
+        for side in (first, second)
+    ]
+    middles = (points[0] + points[1] + images) / 2
+    strands = [
+        np.stack([centers[first[:, 0]], middles], axis=1),
+        np.stack([centers[second[:, 0]], middles - images], axis=1),
+    ]
+    return np.vstack(strands) @ np.linalg.inv(cell)
+
+
+def passages(before, after, joints, parts, n_steps=40):
+    """Count how often strands of separate parts pass through each other.
+
+    Every strand moves on a straight way, in the axes of the cell, from one
+    arrangement to the other. Without a passage, the parts are linked in the
+    same way in both.
+
+    Parameters
+    ----------
+    before, after : tuple
+        Blocks and cell.
+    joints : numpy.ndarray of int, shape (m, 7)
+    parts : numpy.ndarray of int, shape (n,)
+        To which part each block belongs.
+    n_steps : int, optional
+        Number of steps on the way.
+    """
+    start, stop = (_strands(b, joints, cell) for b, cell in (before, after))
+    owners = parts[np.append(joints[:, 0], joints[:, 2])]
+    one, other = np.nonzero(owners[:, None] < owners)
+    # Symmetric strands could meet right at a step.
+    start = start + 1e-6 * owners[:, None, None] * [0.3, 1.0, 0.6]
+    count, last = 0, None
+    images = np.array([*itertools.product((-2, -1, 0, 1, 2), repeat=3)])
+    for t in np.linspace(0, 1, n_steps + 1):
+        now = (1 - t) * start + t * stop
+        p, q = now[one][:, None], now[other][:, None] + images[:, None]
+        u, v = p[:, :, 1] - p[:, :, 0], q[:, :, 1] - q[:, :, 0]
+        apart = q[:, :, 0] - p[:, :, 0]
+        normal = np.cross(u, v)
+        side = np.sum(normal * apart, axis=-1) > 0
+        square = np.sum(normal**2, axis=-1)
+        meet = np.ones_like(side)
+        for line in (u, v):
+            place = np.sum(np.cross(apart, line) * normal, axis=-1) / square
+            meet &= (place > 0) & (place < 1)
+        if last is not None:
+            count += np.count_nonzero((side != last[0]) & (meet | last[1]))
+        last = side, meet
+    return count
