@@ -358,8 +358,8 @@ def test_second_estimate_helps_where_the_first_one_fails(builder, database):
     assert framework.info["max_rmsd"] < 0.4
 
 
-def test_no_structure_is_built_twice(database, monkeypatch):
-    """Both estimates often lead to the same choice."""
+def test_no_structure_is_built_in_vain(database, monkeypatch):
+    """Both estimates often lead to the same choice, or to no better one."""
     builder = pormake.Builder()
     n_calls = 0
     scale = builder.scaler.scale
@@ -374,6 +374,9 @@ def test_no_structure_is_built_twice(database, monkeypatch):
     assert n_calls == 1
     build(builder, database, "pcu", ["N16"], "E14", 2)
     assert n_calls == 1 + 2
+    # Here all orientations are nearly the same.
+    build(builder, database, *HKUST1, None)
+    assert n_calls == 1 + 2 + 1
 
 
 def test_mirror_images_of_an_achiral_block_are_used(builder, database):
@@ -731,10 +734,9 @@ class TestCollapsedCell:
         assert f"{net} can fold up" in warning
 
     def test_candidate_that_collapses_is_not_considered(
-        self, builder, database, monkeypatch
+        self, builder, database
     ):
-        """The nodes of this net are turned over if nothing stops it."""
-        nodes = {t: database.get_bb(n) for t, n in enumerate(HKUST1[1])}
+        """Every other node of this net is turned over if nothing stops it."""
         scaler = builder.scaler
         n_calls = 0
 
@@ -746,11 +748,13 @@ class TestCollapsedCell:
                     *args, **kwargs
                 )
 
-        framework = pormake.Builder(scaler=PressSecond()).build_by_type(
-            database.get_topo(HKUST1[0]), nodes
+        framework = build(
+            pormake.Builder(scaler=PressSecond()),
+            database,
+            *("pcu", ["N16"], "E14", 2),
         )
         assert n_calls > 1
-        assert framework.atoms.cell.volume > 1000
+        assert framework.atoms.cell.volume > 10_000
 
     def test_no_warning_for_blocks_that_fit(self, builder, database, caplog):
         with caplog.at_level(logging.WARNING):

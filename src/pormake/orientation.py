@@ -58,9 +58,12 @@ MAX_MIRROR_DISPLACEMENT = 1.0
 # around the connection points differ by less than this (angstrom).
 SAME_ORIENTATION = 0.02
 
-# Smallest improvement of the total cost worth turning a node over for. Two
-# planes at right angles cost 2, planes 4 degrees apart 0.01.
+# The search does not follow improvements of the total cost below this.
 MIN_GAIN = 0.01
+
+# A choice is only worth building if it improves the edges by this much on
+# average. Two planes at right angles cost 2, planes 6 degrees apart 0.02.
+MIN_GAIN_PER_EDGE = 0.01
 
 # Weight of the strain on the net (per square angstrom) against the energy of the
 # joints.
@@ -207,7 +210,7 @@ class NodeOrientations:
         ------
         NodeChoice
             At most one for each estimate of the shape. Choices that repeat an
-            earlier one or change nothing are left out.
+            earlier one or hardly improve anything are left out.
         """
         if not self._joints:
             return
@@ -215,12 +218,14 @@ class NodeOrientations:
             replace(joint, energies=joint.energies + BEND_WEIGHT * joint.bends)
             for joint in self._joints
         ]
-        seen = {(0,) * len(self._sizes)}
+        current = (0,) * len(self._sizes)
+        min_gain = MIN_GAIN_PER_EDGE * len(self._joints)
+        seen = set()
         for joints, weight in ((self._joints, CLOSURE_WEIGHT), (bent, 0.0)):
-            states, _, is_optimal = _Problem(
-                self._sizes, joints, weight
-            ).solve()
-            if states in seen:
+            problem = _Problem(self._sizes, joints, weight)
+            states, cost, is_optimal = problem.solve()
+            (now,) = problem.costs([current])
+            if states in seen or now - cost < min_gain:
                 continue
             seen.add(states)
             yield NodeChoice(
