@@ -212,6 +212,7 @@ function applyNet(net, wanted) {
       }
     }
   }
+  clearStatus();
   drawSlots();
   document.querySelectorAll("#cells input").forEach((input, i) => { input.value = state.cells[i]; });
   selectSlot(slots()[0]);
@@ -271,11 +272,17 @@ function drawSlots() {
   }
 }
 
-function setFit(element, rmsd) {
+function setFit(element, rmsd, unit = "") {
   const known = rmsd !== undefined;
   const poor = known && (rmsd === null || rmsd > GOOD_FIT);
   element.classList.toggle("poor", poor);
-  element.textContent = known ? `${poor ? "poor " : ""}${rmsd === null ? "?" : rmsd.toFixed(3)}` : "";
+  element.textContent = known ? `${poor ? "poor " : ""}${unit}${rmsd === null ? "?" : rmsd.toFixed(3)}` : "";
+}
+
+// Forgets the outcome of a build that no longer matches the selection.
+function clearStatus() {
+  if (!$("build").disabled) $("build-status").textContent = "";
+  $("build-message").textContent = "";
 }
 
 // Updates everything that depends on the chosen blocks.
@@ -290,8 +297,7 @@ function refresh() {
     button.ariaPressed = String(active);
     const fit = button.querySelector(".fit");
     if (slot.kind === "node") {
-      setFit(fit, block && fitOf(slot, block));
-      if (fit.textContent) fit.textContent = `RMSD ${fit.textContent}`;
+      setFit(fit, block && fitOf(slot, block), "RMSD ");
     } else {
       fit.textContent = block ? `${factsOf(block).length.toFixed(1)} Å` : "";
     }
@@ -334,6 +340,9 @@ function describePicker(text) {
   $("picker-hint").textContent = text;
 }
 
+// Lets a long formula break between elements, not inside "O13".
+const breakable = (formula) => formula.split(/(?=[A-Z])/).flatMap((part) => [make("wbr"), part]);
+
 function makeRow(name, facts, slot) {
   const radio = make("input", { type: "radio", name: "block", value: name });
   radio.checked = (chosen(slot) ?? "") === name && (name !== "" || slot.kind === "edge");
@@ -347,7 +356,7 @@ function makeRow(name, facts, slot) {
     {},
     radio,
     make("span", { className: "name", textContent: name }),
-    make("span", { className: "formula", textContent: facts.formula }),
+    make("span", { className: "formula" }, ...breakable(facts.formula)),
     measure,
   );
 }
@@ -414,6 +423,7 @@ function chooseBlock(slot, name) {
   const group = slot.kind === "node" ? state.nodes : state.edges;
   if (name) group[slot.type] = name;
   else delete group[slot.type];
+  clearStatus();
   writeAddress();
   refresh();
   if (name) showBlock(name);
@@ -528,7 +538,7 @@ function drawResult() {
   const { result } = state;
   const [a, b, c, alpha, beta, gamma] = result.cell;
   $("result").hidden = false;
-  $("result-title").textContent = result.title;
+  $("result-title").textContent = `Built: ${result.title}`;
   $("warnings").replaceChildren(...result.warnings.map((textContent) => make("li", { textContent })));
   const facts = {
     Atoms: `${result.n_atoms.toLocaleString("en")} (${result.formula})`,
@@ -594,6 +604,7 @@ function connectControls() {
     const inputs = [...document.querySelectorAll("#cells input")];
     state.cells = inputs.map((input) => Math.min(9, Math.max(1, Math.round(Number(input.value)) || 1)));
     inputs.forEach((input, i) => { input.value = state.cells[i]; });
+    clearStatus();
     writeAddress();
     refresh();
   });
