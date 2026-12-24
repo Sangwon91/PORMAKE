@@ -63,8 +63,10 @@ def connection_normals(bb):
     bonded = _bonded(bb)
     return np.array(
         [
-            _group_normal(bb.atoms.positions, bonded, point)
-            for point in bb.connection_point_indices
+            _group_normal(bb.atoms.positions, bonded, point, atom)
+            for point, atom in zip(
+                bb.connection_point_indices, bb.attached_atoms, strict=True
+            )
         ]
     )
 
@@ -78,24 +80,13 @@ def _bonded(bb):
     return bonded
 
 
-def _attachment(positions, bonded, point):
-    """Return the atom a connection point is attached to and its neighbors.
+def _group_normal(positions, bonded, point, atom):
+    """Return the unit normal of the group next to a connection point.
 
-    The atom is ``None`` when the connection point has no bond.
+    ``atom`` is the one that ``point`` is attached to.
     """
-    if not bonded[point]:
-        return None, []
-    atom = min(
-        bonded[point],
-        key=lambda k: np.linalg.norm(positions[k] - positions[point]),
-    )
-    return atom, [k for k in bonded[atom] if k != point]
-
-
-def _group_normal(positions, bonded, point):
-    """Return the unit normal of the group next to a connection point."""
     previous = point
-    atom, others = _attachment(positions, bonded, point)
+    others = [k for k in bonded[atom] if k != previous]
     while others:
         bonds = positions[[previous, *others]] - positions[atom]
         bonds /= np.linalg.norm(bonds, axis=1, keepdims=True)
@@ -292,24 +283,22 @@ def _mount(edge, cell, bbs, bonded, permutations):
     order = np.asarray(permutations[edge.slot])
 
     ends, planes, adjacent = [], [], []
-    for node, connection, own_point in zip(
+    for node, connection, own_atom in zip(
         edge.nodes,
         edge.connections,
-        linker.connection_point_indices[order],
+        linker.attached_atoms[order],
         strict=True,
     ):
         bb = bbs[node]
-        point = bb.connection_point_indices[permutations[node][connection]]
+        k = permutations[node][connection]
+        point, atom = bb.connection_point_indices[k], bb.attached_atoms[k]
         positions = bb.atoms.positions
         ends.append(positions[point])
-        planes.append(_group_normal(positions, bonded[node], point))
+        planes.append(_group_normal(positions, bonded[node], point, atom))
 
-        atom, around = _attachment(positions, bonded[node], point)
-        own_atom, own_around = _attachment(
-            linker.atoms.positions, bonded[edge.slot], own_point
-        )
-        adjacent += [(own_atom, node, k) for k in (atom, *around)]
-        adjacent += [(k, node, atom) for k in own_around]
+        near = (atom, *bonded[node][atom])
+        adjacent += [(own_atom, node, k) for k in near]
+        adjacent += [(k, node, atom) for k in bonded[edge.slot][own_atom]]
 
     start, stop = ends
     stop = stop + np.array(edge.image) @ cell

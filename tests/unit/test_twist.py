@@ -66,6 +66,17 @@ def test_saturated_carbon_has_no_plane(tmp_path):
     np.testing.assert_array_equal(connection_normals(ch2), np.zeros((2, 3)))
 
 
+def test_plane_is_that_of_the_atom_the_neighbor_is_bonded_to(database):
+    """N484 also lists a bond between a connection point and a hydrogen.
+
+    The carbon next to both is a CH2 group and has no plane, while the
+    hydrogen, its carbon and the connection point span one.
+    """
+    block = database.get_bb("N484")
+    k = list(block.connection_point_indices).index(29)
+    np.testing.assert_array_equal(connection_normals(block)[k], np.zeros(3))
+
+
 def test_alkyne_passes_on_the_plane_behind_it(tmp_path):
     # X-C#C-CH=X: the plane belongs to the last carbon.
     block = make_block(

@@ -21,6 +21,7 @@ The build proceeds in stages:
 """
 
 from dataclasses import dataclass
+from itertools import compress
 
 import ase
 import numpy as np
@@ -693,11 +694,9 @@ class Builder:
             if bbs[edge.slot] is None:
                 continue
             start, stop = (
-                bbs[node].atoms.positions[atom]
-                for node, atom in zip(
-                    edge.nodes,
-                    _node_atoms(edge, bbs, permutations),
-                    strict=True,
+                bbs[node].connection_points[permutations[node][connection]]
+                for node, connection in zip(
+                    edge.nodes, edge.connections, strict=True
                 )
             )
             stop = stop + np.array(edge.image) @ net.atoms.cell[:]
@@ -765,14 +764,6 @@ def _warn_long_joints(topology, lengths):
         )
 
 
-def _node_atoms(edge, bbs, permutations):
-    """Return the connection-point atom that each node offers to an edge."""
-    return tuple(
-        bbs[node].connection_point_indices[permutations[node][connection]]
-        for node, connection in zip(edge.nodes, edge.connections, strict=True)
-    )
-
-
 def _join_blocks(bbs, edges, permutations):
     """Merge placed blocks into one structure without connection points.
 
@@ -809,12 +800,13 @@ def _join_blocks(bbs, edges, permutations):
 
     # A linker starts at the first node of its edge and ends at the copy of
     # the second one.
+    attached = [None if bb is None else bb.attached_atoms for bb in bbs]
     joints, joint_images = [], []
     for edge in edges:
         node_atoms = [
-            atom + offsets[node]
-            for atom, node in zip(
-                _node_atoms(edge, bbs, permutations), edge.nodes, strict=True
+            attached[node][permutations[node][connection]] + offsets[node]
+            for node, connection in zip(
+                edge.nodes, edge.connections, strict=True
             )
         ]
         linker = bbs[edge.slot]
@@ -822,33 +814,20 @@ def _join_blocks(bbs, edges, permutations):
             joints.append(node_atoms)
             joint_images.append(edge.image)
         else:
-            linker_atoms = linker.connection_point_indices[
-                permutations[edge.slot]
-            ]
+            linker_atoms = attached[edge.slot][permutations[edge.slot]]
             joints += zip(
                 linker_atoms + offsets[edge.slot], node_atoms, strict=True
             )
             joint_images += [(0, 0, 0), edge.image]
 
     is_x = atoms.symbols == "X"
-    attached_to = {}
-    kept_bonds, kept_types = [], []
-    for (i, j), bond_type in zip(bonds, bond_types, strict=True):
-        if is_x[i]:
-            attached_to[i] = j
-        elif is_x[j]:
-            attached_to[j] = i
-        else:
-            kept_bonds.append((i, j))
-            kept_types.append(bond_type)
-    for x, y in joints:
-        kept_bonds.append((attached_to[int(x)], attached_to[int(y)]))
-        kept_types.append("S")
-
-    bond_images = np.zeros((len(kept_bonds), 3), dtype=int)
+    kept = [not (is_x[i] or is_x[j]) for i, j in bonds]
+    bonds = [*compress(bonds, kept), *joints]
+    bond_types = [*compress(bond_types, kept), *["S"] * len(joints)]
+    bond_images = np.zeros((len(bonds), 3), dtype=int)
     bond_images[-len(joints) :] = joint_images
 
     new_index = np.cumsum(~is_x) - 1
     del atoms[is_x]
-    bonds = new_index[np.array(kept_bonds)]
-    return atoms, bonds, kept_types, bond_images, len(joints)
+    bonds = new_index[np.array(bonds)]
+    return atoms, bonds, bond_types, bond_images, len(joints)
