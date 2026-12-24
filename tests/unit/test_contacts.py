@@ -8,6 +8,7 @@ from ase.neighborlist import neighbor_list
 from pormake.contacts import (
     CLASH_FRACTION,
     clash_radii,
+    closest_contact,
     has_room,
     total_overlap,
 )
@@ -150,3 +151,55 @@ def test_empty_space_costs_no_memory():
         tracemalloc.stop()
     assert overlap > 0
     assert peak < 10e6
+
+
+NO_BONDS = np.zeros((0, 2), dtype=int)
+NO_IMAGES = np.zeros((0, 3), dtype=int)
+
+
+def test_closest_contact_is_a_fraction_of_the_van_der_waals_distance():
+    # Bondi radii: He 1.40, O 1.52 angstrom.
+    atoms = ase.Atoms(
+        "HeOHe", [[0, 0, 0], [2.0, 0, 0], [6, 0, 0]], cell=[20] * 3, pbc=True
+    )
+    contact = closest_contact(atoms, NO_BONDS, NO_IMAGES)
+    assert contact == pytest.approx(2.0 / 2.92)
+    # Atoms at most two bonds apart do not count.
+    contact = closest_contact(atoms, [[0, 1]], [[0, 0, 0]])
+    assert contact == 1.0
+
+
+def test_atoms_of_one_block_are_no_contacts_but_its_copies_are():
+    """A block can be two molecules that touch, like a pair of acids."""
+    atoms = ase.Atoms(
+        "He2", [[0, 5, 5], [1.6, 5, 5]], cell=[3.0, 20, 20], pbc=True
+    )
+    arguments = atoms, NO_BONDS, NO_IMAGES
+    assert closest_contact(*arguments, blocks=[0, 1]) == pytest.approx(
+        1.4 / 2.8
+    )
+    # What remains is each atom with the next copy of the other one.
+    assert closest_contact(*arguments, blocks=[0, 0]) == pytest.approx(
+        1.4 / 2.8
+    )
+    atoms.set_cell([20, 20, 20])
+    assert closest_contact(*arguments, blocks=[0, 1]) == pytest.approx(
+        1.6 / 2.8
+    )
+    assert closest_contact(*arguments, blocks=[0, 0]) == 1.0
+    assert total_overlap(*arguments, blocks=[0, 1]) > 0
+    assert total_overlap(*arguments, blocks=[0, 0]) == 0
+
+
+def test_crushed_cell_has_no_contact_to_measure():
+    atoms = ase.Atoms("He2", [[0, 0, 0], [0.5, 0, 0]], cell=[1] * 3, pbc=True)
+    assert closest_contact(atoms, NO_BONDS, NO_IMAGES) == 0.0
+
+
+def test_blocks_without_any_contact_are_as_far_apart_as_can_be():
+    """Nothing is left to compare if all atoms belong to one block."""
+    atoms = ase.Atoms("CO", [[5, 5, 5], [5, 5, 7]], cell=[30] * 3, pbc=True)
+    no_bonds = np.empty((0, 2), dtype=int), np.empty((0, 3), dtype=int)
+    assert closest_contact(atoms, *no_bonds) < 1
+    assert closest_contact(atoms, *no_bonds, blocks=[0, 0]) == 1
+    assert total_overlap(atoms, *no_bonds, blocks=[0, 0]) == 0
