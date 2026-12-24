@@ -526,6 +526,10 @@ def test_unsuitable_file_names_are_refused(client, filename):
         ("3\n\nX 1 0 0\nC 1 1 0\nX 1 0 0\n0 1 S\n1 2 S\n", "at the center"),
         ("1001\n" + N10, "more than 1000 atoms"),
         ("99999999999\n", "more than 1000 atoms"),
+        # Python reads these as line ends in a file, so they count as such.
+        (N10.replace("12\n", "1001\n", 1).replace("\n", "\r"), "1000 atoms"),
+        # The reader would take this for "all atoms but the last".
+        (N10.replace("12\n", "-3\n", 1), "must be positive"),
         (
             "30\n\nC 0 0 0\n" + "X 1 0 0\nX -1 0 0\n" * 14 + "X 0 1 0\n",
             "At most",

@@ -185,6 +185,8 @@ def read_block_file(path: Path) -> BuildingBlock:
         raise UnknownNameError(f"There is no file {str(path)!r}.")
     try:
         n_declared = int(path.read_text(encoding="utf-8").split("\n", 1)[0])
+        if n_declared < 1:
+            raise ValueError("the number of atoms must be positive")
         block = BuildingBlock(path)
     except Exception as error:
         detail = str(error) if isinstance(error, ValueError) else repr(error)
