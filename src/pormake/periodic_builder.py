@@ -22,10 +22,10 @@ The build is a search followed by a refinement:
    of every linker are chosen such that all joints fit as well as possible.
    Blocks and linkers stay rigid.
 5. Drop copies of the same crystal. Where atoms would overlap, turn straight
-   linkers about their axes, and only if no arrangement fits then, bent ones
-   about the line between their ends. Fuse the bonds into a
-   :class:`~pormake.framework.Framework`. The best fit among the arrangements
-   without overlap wins.
+   linkers about their axes, and where that is not enough, bent ones about the
+   line between their ends, which bends their joints. The best fit among the
+   arrangements without overlap wins. Fuse the bonds into a
+   :class:`~pormake.framework.Framework`.
 
 Blocks are symmetric, so many choices are equally good and only rounding
 errors tell them apart, which differ from one library for linear algebra to
@@ -115,8 +115,9 @@ MAX_STEPS = 100
 # Lattices are the same if their vectors agree this well (relative).
 LATTICE_TOLERANCE = 5e-3
 
-# Crystals are compared only if their scores (square angstrom) and volumes
-# per cell (relative) agree this well.
+# Two arrangements fit equally well, and one has no gaps and bends, within this
+# (square angstrom). Atoms are compared only if the scores and the volumes per
+# cell (relative) agree this well.
 SCORE_TOLERANCE = 1e-4
 VOLUME_TOLERANCE = 1e-3
 
@@ -273,9 +274,9 @@ class PeriodicBuilder:
                 those of its periodic images do. Straight linkers are turned
                 about their axes, away from the coplanar arrangement, where
                 that prevents overlap. Bent linkers with two connection points
-                are turned about the line between them, but only if all
-                arrangements overlap otherwise, because it bends their bonds
-                to the blocks.
+                are turned about the line between them, which bends their bonds
+                to the blocks. Such an arrangement is returned only if it fits
+                better than all that have room without.
             ``mirrored``
                 The node slots with the mirror image of a chiral block.
             ``strains``
@@ -310,12 +311,13 @@ class PeriodicBuilder:
         Returns
         -------
         list of Framework
-            The frameworks that were found, by how well the blocks fit. Those
-            that avoid overlapping atoms only with bonds bent on purpose come
-            after all others without overlap, and those with overlapping atoms
-            come last. The first is the result of :meth:`build`. Mirror images
-            are left out, and a linker with two different ends is placed in
-            one direction only.
+            The frameworks that were found, at most 48. Those without
+            overlapping atoms come first, by how well the blocks fit: first
+            those without gaps and bends, then by the bends and twists of all
+            joints. One whose bonds were bent on purpose to make room comes
+            after all that fit as well without. The first is the result of
+            :meth:`build`. Mirror images are left out, and a linker with two
+            different ends is placed in one direction only.
 
         Raises
         ------
@@ -327,12 +329,15 @@ class PeriodicBuilder:
     def _frameworks(self, topology, bbs, mirror, wrap, only_best):
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
         assembly = _Assembly(topology, bbs, mirror)
-        fitting, overlapping = assembly.arrangements(only_best)
-        chosen = (fitting + overlapping)[: 1 if only_best else N_REFINED]
+        free, overlapping = assembly.arrangements()
+        chosen = (free + overlapping)[: 1 if only_best else N_REFINED]
         frameworks = [assembly.framework(found, wrap) for found in chosen]
         for doubt in find_doubts(frameworks[0]):
             logger.warning("%s", doubt)
-        if only_best and len(fitting) > 1:
+        equal = [
+            s for s in free if s.misfit <= free[0].misfit + SCORE_TOLERANCE
+        ]
+        if only_best and len(equal) > 1:
             logger.info(
                 "The blocks fit equally well in another arrangement; "
                 "build_all returns all of them."
@@ -1108,19 +1113,13 @@ class _Assembly:
 
     # Stage 5: the framework.
 
-    def arrangements(self, only_best):
+    def arrangements(self):
         """Return the arrangements without and with overlapping atoms.
-
-        Parameters
-        ----------
-        only_best : bool
-            Whether to leave out those that do not fit as well as the best.
 
         Returns
         -------
-        fitting, overlapping : list of _Solution
-            The best comes first. An arrangement that has to bend joints to
-            avoid overlap comes after all that do not.
+        free, overlapping : list of _Solution
+            The best comes first.
 
         Raises
         ------
@@ -1141,69 +1140,89 @@ class _Assembly:
         if not possible:
             self._refuse(solutions[0])
 
-        fitting, tight, limit = [], [], np.inf
+        free, tight = [], []
         for solution in possible:
-            # Its score is higher still, so it cannot be the best one.
-            if only_best and solution.misfit > limit:
-                continue
             turned = self._without_overlap(solution)
             if self._contact(turned) < CLASH_FRACTION:
                 tight.append((solution, turned))
             else:
-                fitting.append(turned)
-                limit = min(limit, turned.score + SCORE_TOLERANCE)
-        fitting = self._ranked(fitting, lambda solution: solution.score)
-        bent, overlapping = [], []
-        if tight and not (fitting and only_best):
-            bent, overlapping = self._make_room(tight)
-        found = fitting + bent
-        if found and only_best:
-            # More than one tells that the choice is arbitrary.
-            limit = found[0].misfit + SCORE_TOLERANCE
-            found = [solution for solution in found if solution.misfit <= limit]
-        return found, overlapping
+                free.append(turned)
+        bent, overlapping = self._make_room(tight, vital=not free)
+        return self._ordered(free, bent), overlapping
 
-    def _ranked(self, solutions, cost, tolerance=SCORE_TOLERANCE):
-        """Sort arrangements by a cost, and by their room if it is equal.
+    def _ordered(self, free, bent):
+        """Rank all arrangements without overlap.
+
+        Those without gaps and bends come first. Among the others, twists
+        count as well. Bending joints on purpose has to pay: it often trades
+        bends for twists, so such an arrangement comes after all others whose
+        joints fit as well or whose score is as good.
+
+        Parameters
+        ----------
+        free, bent : list of _Solution
+            Arrangements that have room as they are, and those whose joints
+            were bent to make room.
+        """
+        order = self._ranked(
+            free,
+            (lambda solution: solution.misfit > SCORE_TOLERANCE, 0),
+            (lambda solution: solution.score, SCORE_TOLERANCE),
+        )
+        for option in self._ranked(
+            bent,
+            (lambda solution: solution.misfit, SCORE_TOLERANCE),
+            (lambda solution: solution.score, SCORE_TOLERANCE),
+        ):
+            as_good = [
+                other.misfit <= option.misfit + SCORE_TOLERANCE
+                or other.score <= option.score + SCORE_TOLERANCE
+                for other in order
+            ]
+            last = max(np.flatnonzero(as_good), default=-1)
+            order.insert(last + 1, option)
+        return order
+
+    def _ranked(self, solutions, *criteria):
+        """Sort arrangements as :func:`ranked` does, equal ones by their room.
 
         Any of them would do if that is equal, too, but not a different one
         each time, so the densest comes first.
         """
         return ranked(
             solutions,
-            (cost, tolerance),
+            *criteria,
             (lambda solution: -self._contact(solution), SAME_CONTACT),
             (lambda solution: abs(np.linalg.det(solution.cell)), 1e-2),
         )
 
-    def _make_room(self, tight):
+    def _make_room(self, tight, vital):
         """Bend the joints of arrangements that overlap otherwise.
 
         Parameters
         ----------
         tight : list of tuple of _Solution
             Every arrangement before and after turning its straight linkers.
+        vital : bool
+            Whether all arrangements overlap. Bent joints must then be a gain
+            over the best of them, which may overlap by next to nothing.
 
         Returns
         -------
         bent, overlapping : list of _Solution
-            Those that are free of overlap now, by the misfit of their bent
-            joints, and those that were better left as they are.
+            Those that are free of overlap now, and the others as they were.
         """
         overlapping = self._ranked(
-            [turned for _, turned in tight], self._strain
+            [turned for _, turned in tight], (self._strain, SCORE_TOLERANCE)
         )
-        # Bent joints must be a gain over what is found without them, which
-        # may overlap by next to nothing.
-        limit = self._strain(overlapping[0])
+        limit = self._strain(overlapping[0]) if vital else np.inf
         bent = []
         for solution, turned in tight:
             found = self._bent_to_fit(solution)
             if found is not None and self._strain(found) < limit:
                 bent.append(found)
                 overlapping = [s for s in overlapping if s is not turned]
-        # What fitted best before is not what has to be bent least.
-        return self._ranked(bent, lambda s: s.misfit), overlapping
+        return bent, overlapping
 
     def framework(self, solution, wrap):
         """Turn a refined arrangement into a framework."""
@@ -1270,7 +1289,9 @@ class _Assembly:
                 elif room > most_room + 1e-6:
                     best, most_room = turned, room
             if roomy:
-                return self._ranked(roomy, lambda s: s.score, SAME_MISFIT)[0]
+                return self._ranked(
+                    roomy, (lambda option: option.score, SAME_MISFIT)
+                )[0]
         return best
 
     def _bent_to_fit(self, solution):
@@ -1306,7 +1327,9 @@ class _Assembly:
                     roomy.append(option)
             if not roomy:
                 return None
-            solution = self._ranked(roomy, lambda s: s.misfit, SAME_MISFIT)[0]
+            solution = self._ranked(
+                roomy, (lambda option: option.misfit, SAME_MISFIT)
+            )[0]
         return solution
 
     def _strain(self, solution):
