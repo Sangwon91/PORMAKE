@@ -378,6 +378,51 @@ def test_linkers_turn_in_the_same_sense_around_a_rod(hcb):
     assert symmetry(framework.atoms)[0] == 148
 
 
+def test_bent_linkers_turn_about_the_line_between_their_ends(hcb, database):
+    """This bends their joints, but no more than a bond allows."""
+    framework = build(hcb, load("Zn-IRMOF-74"), database.get_bb("E58"))
+    assert framework.info["min_contact"] >= 0.75
+    assert 10 < framework.info["max_bend"] < 24
+    assert framework.info["max_gap"] < 0.05
+    assert_sound(framework)
+
+
+def test_the_arrangement_that_bends_least_to_make_room_wins(hcb, database):
+    """One that fits better at first has to be bent by 20 degrees."""
+    bbs = blocks(hcb, load("Zn-IRMOF-74"), database.get_bb("E110"))
+    framework = PeriodicBuilder().build(hcb, bbs)
+    assert framework.info["min_contact"] >= 0.75
+    assert framework.info["max_bend"] < 2
+
+    found = PeriodicBuilder().build_all(hcb, bbs)
+    assert np.allclose(found[0].atoms.positions, framework.atoms.positions)
+    free = [f.info for f in found if f.info["min_contact"] >= 0.75]
+    assert max(info["max_bend"] for info in free) > 15
+
+
+def test_joints_are_not_bent_where_an_arrangement_fits(hcb, database):
+    """Not even if the joints of that one are bent more by themselves."""
+    bbs = blocks(hcb, load("Zn-IRMOF-74"), database.get_bb("E154"))
+    found = [f.info for f in PeriodicBuilder().build_all(hcb, bbs)]
+    bends = [i["max_bend"] for i in found if i["min_contact"] >= 0.75]
+    assert bends[0] > 9
+    assert 1 < bends[-1] < 3
+
+
+@pytest.mark.parametrize(
+    "name, contact",
+    [
+        pytest.param("E173", 0.13, id="no turn makes enough room"),
+        pytest.param("E119", 0.74, id="the overlap is too small to matter"),
+    ],
+)
+def test_joints_are_not_bent_in_vain(hcb, database, caplog, name, contact):
+    framework = build(hcb, load("Zn-IRMOF-74"), database.get_bb(name))
+    assert contact < framework.info["min_contact"] < 0.75
+    assert framework.info["max_bend"] < 0.1
+    assert "Atoms overlap" in caplog.text
+
+
 def test_linkers_with_parallel_but_offset_ends_keep_their_fit(sql, database):
     """They cannot turn about the line between their ends without bending."""
     # HC=CH, which gives aluminum fumarate.
