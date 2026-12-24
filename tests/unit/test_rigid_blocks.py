@@ -3,7 +3,7 @@ import pytest
 import scipy.sparse
 from settling_tools import bonds_and_angles, build, joined_blocks
 
-from pormake.contacts import total_overlap
+from pormake.contacts import CLASH_FRACTION, total_overlap
 from pormake.edge_ends import resolve_edge_ends
 from pormake.rigid_blocks import MIN_BEND, RigidBlocks
 from pormake.twist import CLASH_WEIGHT, measure_joints
@@ -47,6 +47,25 @@ def test_strain_equals_that_of_the_builder(case):
     assert model.strain(model.placed) == pytest.approx(
         joints.strain + CLASH_WEIGHT * overlap, abs=1e-6
     )
+
+
+@pytest.mark.parametrize("case", [BIPHENYL, UIO66, ("stu", ("N610", "N409"))])
+def test_closest_atoms_are_those_of_the_builder(case):
+    framework, model = build(*case), model_of(case)
+    contact = framework.info["min_contact"] / CLASH_FRACTION
+    closest = model.closest(model.placed)
+    # Farther ones are not listed.
+    assert closest == pytest.approx(contact) or min(closest, contact) > 1.1
+
+
+def test_clearance_keeps_atoms_farther_apart():
+    model = model_of(BIPHENYL)
+    limit = 1.05 * model.closest(model.placed)
+    before = model.strain(model.placed)
+    model.clearance = limit
+    assert model.strain(model.placed) > before
+    relaxed, _ = model.relax(model.placed)
+    assert model.closest(relaxed) > model.closest(model.placed) * 1.02
 
 
 @pytest.mark.parametrize("case", [BIPHENYL, HKUST1, ZIF8, SODALITE])
@@ -126,6 +145,15 @@ def test_relaxing_never_adds_strain():
     assert strains == sorted(strains, reverse=True)
 
 
+def test_relaxing_ends_where_no_step_helps():
+    """Steps that went well for long are too long for where atoms touch."""
+    model = model_of(("fee", "N572", "E203"))
+    model.min_volume = abs(np.linalg.det(model.placed.cell))
+    relaxed, strain = model.relax(model.placed, steps=500)
+    _, again = model.relax(relaxed, steps=500)
+    assert again == pytest.approx(strain, rel=1e-6)
+
+
 def test_motions_restrict_the_relaxation():
     """Here only the volume of the cell may change."""
     model = model_of(MOF5)
@@ -168,6 +196,15 @@ class TestLinkers:
         assert (model.bent[model.linkers] == bent).all()
         assert (model.hinges[model.linkers] == hinge).all()
         assert not (model.bent | model.hinges)[~model.linkers].any()
+
+    @pytest.mark.parametrize(
+        ("linker", "stepped"), [("E14", False), ("E6", True), ("E1", False)]
+    )
+    def test_parallel_connections_side_by_side(self, linker, stepped):
+        model = model_of(("pcu", "N16", linker))
+        assert not model.bent.any()
+        assert (model.stepped[model.linkers] == stepped).all()
+        assert not model.stepped[~model.linkers].any()
 
     def test_a_soft_angle_takes_up_the_strain(self):
         """Bonds and tetrahedra hardly change, the angles at oxygen do."""

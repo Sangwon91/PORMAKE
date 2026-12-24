@@ -1082,6 +1082,7 @@ def test_code_quotes_names(client, name):
         ({"gap": -1}, 400, "gap must be a number"),
         ({"gap": True}, 400, "gap must be a number"),
         ({"optimize_orientation": "no"}, 400, "true or false"),
+        ({"settle": "no"}, 400, "true or false"),
         ({"symmetry": "99"}, 400, "so there is no number 99"),
         ({"symmetry": "0,1"}, 400, "no steps down in symmetry"),
         ({"copies": 2}, 400, "1 separate net(s), not 2"),

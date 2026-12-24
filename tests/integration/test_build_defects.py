@@ -384,3 +384,59 @@ def test_the_node_that_is_bonded_directly(database, builder):
             (Formula("H"), 8),
         ),
     )
+
+
+@pytest.mark.parametrize("missing", ["linker", "node"])
+def test_zif8_settles_as_if_it_were_whole(database, builder, missing):
+    """The linkers are bent, so clusters and linkers leave their slots."""
+    net = database.get_topo("sod")
+    bbs = builder.make_bbs_by_type(
+        net,
+        {0: database.get_bb("N_tetrahedral_Zn")},
+        {(0, 0): database.get_bb("E_2-methylimidazolate")},
+    )
+    whole = build(builder, net, bbs)
+    assert whole.info["settled"] and whole.info["strain"] < 1e-3
+    if missing == "linker":
+        touched = {int(net.edge_indices[3])}
+        bbs = pm.remove_linkers(net, bbs, touched)
+    else:
+        gone = int(net.node_indices[0])
+        touched = {gone} | beside(net, gone)
+        bbs = pm.remove_nodes(net, bbs, gone)
+    framework = build(builder, net, bbs)
+    for key in ("settled", "strain", "strain_before", "settled_symmetry"):
+        assert framework.info[key] == whole.info[key]
+    assert framework.info["min_contact"] >= CLASH_FRACTION
+    np.testing.assert_allclose(
+        framework.atoms.cell[:], whole.atoms.cell[:], atol=1e-6
+    )
+    placed = (f.info["located_bbs"] for f in (framework, whole))
+    for slot, (own, other) in enumerate(zip(*placed, strict=True)):
+        if slot not in touched:
+            np.testing.assert_allclose(
+                own.atoms.positions, other.atoms.positions, atol=1e-6
+            )
+    assert kept_bonds(framework, touched) == kept_bonds(whole, touched)
+
+
+def test_blocks_with_open_ends_do_not_settle(database, builder):
+    """Nothing is known about the angle of a bond that is not there."""
+    net = database.get_topo("sod")
+    bbs = builder.make_bbs_by_type(
+        net,
+        {0: database.get_bb("N_tetrahedral_Zn")},
+        {(0, 0): database.get_bb("E_2-methylimidazolate")},
+    )
+    gone = net.node_indices[0]
+    bbs = [
+        block
+        and pm.BuildingBlock.from_atoms(
+            block.atoms, block.name, block.bonds, block.bond_types
+        )
+        for block in pm.remove_nodes(net, bbs, gone)
+    ]
+    info = build(builder, net, bbs).info
+    assert not info["settled"] and not info["folded"]
+    assert info["settled_symmetry"] is None
+    assert np.isnan(info["strain"]) and np.isnan(info["strain_before"])

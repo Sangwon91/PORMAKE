@@ -1120,6 +1120,7 @@ def _read_selection(body: dict) -> Selection:
             accuracy=_integer(body, "accuracy", 6, 1, 12),
             optimize_orientation=_flag(body, "optimize_orientation", True),
             gap=_number(body, "gap", 3.4, 0.1, 100),
+            settle=_flag(body, "settle", True),
         ),
         mirror=parse_mirror(str(body.get("mirror", "auto"))),
         defects=_read_defects(body),

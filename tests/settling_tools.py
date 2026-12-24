@@ -7,35 +7,13 @@ import numpy as np
 
 import pormake
 from pormake.edge_ends import resolve_edge_ends
-from pormake.scaler import Scaler, _resize
 
 NETS = Path(__file__).parent / "data" / "nets"
 
 
-class KeepsHand(Scaler):
-    """Undoes the reflection that the scaler makes of a few nets.
-
-    The steps of its search may pass through a flat cell, as they do for MFI,
-    and end at the mirror image of the net, which the blocks do not fit.
-    """
-
-    def scale(self, topology, bbs, perms, return_result=False):
-        """Scale a topology and turn a mirrored one back."""
-        scaled, result = super().scale(topology, bbs, perms, return_result=True)
-        cells = scaled.atoms.cell[:], topology.atoms.cell[:]
-        if np.prod([np.linalg.det(cell) for cell in cells]) < 0:
-            scaled = _resize(
-                topology,
-                resolve_edge_ends(topology),
-                scaled.atoms.get_scaled_positions(wrap=False),
-                cells[0] @ np.diag([1.0, 1.0, -1.0]),
-            )
-        return (scaled, result) if return_result else scaled
-
-
 @functools.cache
 def build(net, nodes, linker=None, repeats=None):
-    """Build a framework with the same linker on all edges.
+    """Build a draft with the same linker on all edges, without settling.
 
     Parameters
     ----------
@@ -60,10 +38,11 @@ def build(net, nodes, linker=None, repeats=None):
     if isinstance(nodes, str):
         nodes = (nodes,) * len(types)
     edges = [tuple(t) for t in topology.unique_edge_types]
-    return pormake.Builder(scaler=KeepsHand()).build_by_type(
+    return pormake.Builder().build_by_type(
         topology,
         {i: database.get_bb(nodes[i]) for i in types},
         linker and dict.fromkeys(edges, database.get_bb(linker)),
+        settle=False,
     )
 
 

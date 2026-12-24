@@ -11,7 +11,7 @@
 | Data | Place | Amount | Format |
 | --- | --- | --- | --- |
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
-| Node blocks and linkers | `src/pormake/database/bbs/` | 648 and 219 | XYZ with `X` atoms and a bond list |
+| Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 227 | XYZ with `X` atoms and a bond list |
 | Rods, sheets and their linkers | `src/pormake/database/periodic_bbs/` | 9 | The same, rods and sheets as extended XYZ with a lattice |
 
 `Database` finds the first two by file name. `load_periodic_block` in
@@ -165,6 +165,11 @@ the published crystal they were cut from in `source=`.
 An `X` stands on the bond that will join the two blocks, at the covalent radius of its
 atom: 0.75 ångström from a carbon atom, so that two of them make a bond of 1.50. It
 points away from the other bonds of the atom.
+
+The blocks `N_tetrahedral_...`, `E_oxide` and `E_...imidazolate` are for zeolites and ZIFs.
+They were made from the mean bond lengths and angles of several crystals, which the comment
+line of each file names. Only their shape is given. The angle between two nodes, and so the
+cell, follows when the blocks settle.
 
 ### Blocks with doubtful geometry
 

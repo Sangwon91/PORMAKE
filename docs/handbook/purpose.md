@@ -27,11 +27,11 @@ the choices of the user to it.
 
 ## What is out of scope
 
-- **Energies.** There is no force field, no charge calculation and no relaxation
-  of the atoms. Blocks are rigid. Relax the result with another program before
-  you compute properties from it.
+- **Energies.** There is no force field, no charge calculation and no relaxation of the
+  atoms. Blocks are moved and turned as a whole, but stay rigid. Relax the result with
+  another program before you compute properties from it.
 - **Judging stability.** PORMAKE reports how well blocks fit (`max_rmsd`,
-  `relax_obj`, `max_joint_length`, `max_twist`), not whether a material can be made.
+  `relax_obj`, `max_joint_length`, `max_twist`, `strain`), not whether a material can be made.
 - **Hosting.** The web page has no login. It is meant for the computer it runs
   on.
 - **Inventing nets.** Nets come from RCSR or from files of the user.
@@ -58,9 +58,13 @@ of them are in the [roadmap](../../ROADMAP.md).
 
 | Limit | What a user sees | Where |
 | --- | --- | --- |
-| The scaler moves nodes and cell freely and does not keep the symmetry of the net | HKUST-1 comes out with cell angles between 90.3 and 91.2 degrees instead of 90 | `src/pormake/scaler.py` |
+| The scaler moves nodes and cell freely and does not keep the symmetry of the net. Only settling restores it | Without settling, HKUST-1 has cell angles between 90.3 and 91.2 degrees instead of 90 | `src/pormake/scaler.py` |
+| Some nets have several shapes without any strain, because blocks can turn together. One of them is taken | The crystal may have another one, so the cell can be wrong although `info["strain"]` is 0. This is so for ZIF-4 on `cag` and Zn(mIm)₂ on `qtz`. Zinc imidazolate on `zni` has a soft cell and is up to 4 % off | `src/pormake/settling.py` |
+| Guests, other nets and charges are not known when blocks settle | One of the interpenetrated nets of COF-300, built alone, is 15 % too long along *c*. The tetrahedra of ZIF-65 are flattened in the crystal, and its cell comes out 1.9 % too small | `src/pormake/settling.py` |
+| Nothing settles with `optimize_orientation=False`, a custom locator, a custom scaler, or a block with open ends. Rods and sheets have a refinement of their own | `info["settled"]` is `False`. With open ends, `info["strain"]` is `nan` | `Builder.build` in `src/pormake/builder.py` |
+| Large cells take time to settle | 5000 atoms can take 15 seconds instead of 2 | `src/pormake/settling.py` |
 | Layers and rods of a net are stacked right above each other | The distance between them is the `gap` of `Builder.build`. Other ways of stacking, such as shifted layers, have to be made by hand | `src/pormake/layers.py` |
-| Some nets can fold up without changing a length or an angle, so the blocks do not determine their volume | The net is held at about half of its regular volume, and a warning says so | `src/pormake/scaler.py` |
+| Some nets can fold up without changing a length or an angle, so the blocks do not determine their volume | The net is held at about half of its regular volume, and a warning says so. When blocks settle, such a net keeps its volume; one that folds up only then, which `info["folded"]` tells, is held at half of the largest volume that its bonds allow. If its atoms have no symmetry either, the last digits of a computer can decide between shapes that are nearly as good | `src/pormake/scaler.py`, `src/pormake/settling.py` |
 | Node orientations are chosen with simple models of the net, and above 5000 combinations not all are tried | The structure with the least strain among up to 18 finished ones is taken. The result is reproducible, but it may not be the best one | `src/pormake/orientation.py` |
 | A better arrangement may need a larger cell | `info["better_supercell"]` and a log line name one; it is not used automatically. It is an estimate, and only doubled cells are tried | `src/pormake/orientation.py` |
 | A chiral node block without a stereocentre may be replaced by its mirror image: if that fits its slot better by an RMSD of 0.03 in the finished structure, or as a last resort if atoms overlap otherwise | `info["mirrored"]` lists these nodes, and `mirror=False` prevents it | `Builder.build` in `src/pormake/builder.py`, `mirror_gain` in `src/pormake/fits.py` |

@@ -48,7 +48,8 @@ def test_net_of_a_tetrahedral_acid(database, builder):
     """COD 4518592 consists of six interpenetrating dia nets.
 
     One of them has 12760 cubic angstrom per molecule, and the centers of
-    neighbors are 20.48 A from each other.
+    neighbors are 20.48 A from each other. The other nets press it a little
+    flatter than it is on its own.
     """
     dia = database.get_topo("dia")
     node = pm.BuildingBlock(DATA / "zju-node.xyz")
@@ -56,7 +57,7 @@ def test_net_of_a_tetrahedral_acid(database, builder):
         dia, {0: node}, {(0, 0): database.get_bb(ACIDS)}
     )
     volume = framework.atoms.get_volume() / dia.n_nodes
-    assert volume == pytest.approx(12760, rel=0.01)
+    assert volume == pytest.approx(12760, rel=0.025)
     assert framework.info["max_rmsd"] < 0.1
 
     net = framework.info["topology"]
@@ -64,7 +65,7 @@ def test_net_of_a_tetrahedral_acid(database, builder):
         2 * np.linalg.norm(net.neighbor_list[slot][0].distance_vector)
         for slot in net.edge_indices
     ]
-    assert lengths == pytest.approx([20.48] * len(lengths), rel=0.015)
+    assert lengths == pytest.approx([20.48] * len(lengths), rel=0.005)
 
 
 def test_hydrogen_bonds_are_no_bonds(trimesic_acid, tmp_path):

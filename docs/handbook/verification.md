@@ -40,7 +40,8 @@ uv run pytest -m network
 | The distance of layers and rods | `tests/unit/test_layers.py`, `tests/integration/test_build_layers.py` | The space between the atoms of neighbouring layers equals `gap` |
 | The preferred twist | `tests/unit/test_twist.py`, `tests/unit/test_contacts.py` | Benzoate is flat and biphenyl twisted, as measured |
 | Fitting or orientation of blocks | `tests/unit/test_orientation.py`, `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms and bonds of the other builds stay the same, and their fit gets worse by no more than the limits in [numerics.md](numerics.md#placing-nodes-and-scaling) |
-| Caps, open ends or the exchange of blocks | `tests/integration/test_build_defects.py`, `tests/integration/test_build_open_ends.py`, `tests/unit/test_capping.py` | UiO-66, MOF-5 and HKUST-1 with defects equal the whole structures within 1e-6 ångström, but for the slots beside a defect |
+| How blocks settle, or a weight of the strain | `tests/unit/test_settling.py`, `tests/unit/test_rigid_blocks.py`, `tests/integration/test_settled_crystals.py`, `tests/integration/test_build_settled.py` | ZIFs, zeolites and quartz have the cells, bonds and angles of their crystals [below](#check-a-build-by-hand); HKUST-1 is cubic from every start; MOF-5 and UiO-66 stay as they are; two versions of NumPy with another BLAS give the same cells |
+| Caps, open ends or the exchange of blocks | `tests/integration/test_build_defects.py`, `tests/integration/test_build_open_ends.py`, `tests/unit/test_capping.py` | UiO-66, MOF-5, HKUST-1 and ZIF-8 with defects equal the whole structures within 1e-6 ångström, but for the slots beside a defect |
 | Rods and sheets | `tests/integration/test_build_periodic.py`, `tests/unit/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
 | A building block | `tests/unit/test_block_data.py`, `tests/integration/test_build_hkust1.py`, `tests/integration/test_build_uio66.py` | Bond lengths and connection points are possible, and the cells of known materials are within 1 % of the experiment |
 | Lowering the symmetry | `tests/unit/test_subgroups.py` | The subgroups equal those in International Tables A1 |
@@ -56,10 +57,16 @@ blocks of the database, so the difference to the crystal shows how good the bloc
 
 | Material | Net, nodes, linker | Cell length built | Cell length in the crystal |
 | --- | --- | --- | --- |
-| HKUST-1 | `tbo`, `N10` and `N409` | 26.39 | 26.34 (Chui et al., *Science* 1999, 283, 1148) |
+| HKUST-1 | `tbo`, `N10` and `N409` | 26.41 | 26.34 (Chui et al., *Science* 1999, 283, 1148) |
 | MOF-5 | `pcu * 2`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
 | UiO-66 | `fcu`, `N419`, `E14` | 20.72 | 20.75 (COD 4512072) |
 | UiO-67 | `fcu`, `N419`, `E34` | 26.90 | 26.88 (COD 4512073) |
+| ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.10 (COD 7236367) |
+| ZIF-7 | `sod`, `N_tetrahedral_Zn`, `E_benzimidazolate` | *a* 22.86, *c* 15.70 | 22.99, 15.76 (COD 4121899) |
+| Co(nIm)₂ | `rho`, `N_tetrahedral_Co`, `E_2-nitroimidazolate` | 29.18 | 29.03 (COD 7108644) |
+| Faujasite, SiO₂ | `fau`, `N_tetrahedral_Si`, `E_oxide` | 24.35 | 24.26 (COD 7224240) |
+| LTA, SiO₂ | `lta`, the same blocks | 11.92 | 11.86 (COD 4003210) |
+| Quartz | `qtz`, the same blocks | *a* 4.96, *c* 5.38 | 4.91, 5.41 (COD 9013321) |
 
 COD is the [Crystallography Open Database](https://www.crystallography.net/cod/). HKUST-1
 has 624 atoms per cell. MOF-5 has 424 atoms and no twist:
@@ -87,8 +94,8 @@ print(f"{framework.info['max_rmsd']:.3f} {abs(framework.info['max_twist']):.1f}"
 0.000 0.0
 ```
 
-Then compare with `optimize_orientation=False`, which skips the third stage of the
-build and the choice of the twist. The number of atoms and bonds must be equal, and `max_rmsd` must not be better
+Then compare with `optimize_orientation=False`, which skips the repeated search, the
+choice of the twist and the settling. The number of atoms and bonds must be equal, and `max_rmsd` must not be better
 there by more than 0.01.
 
 For any other pair of blocks, look at `info["max_joint_length"]` first. Bonds between
@@ -166,10 +173,10 @@ graphics processor when it gets `--use-angle=metal`.
 
 ## What the tests do not show
 
-- **Whether a framework is chemically sensible** beyond the materials that are
-  compared with crystals: MOF-5, HKUST-1, UiO-66, UiO-67, MOF-74, MIL-53, and a pillared
-  layer. For the two UiO materials only the cell is compared, for HKUST-1 the cell and
-  the composition.
+- **Whether a framework is chemically sensible** beyond the materials that are compared with
+  crystals: MOF-5, HKUST-1, UiO-66, UiO-67, MOF-74, MIL-53, a pillared layer, several ZIFs
+  and forms of silica. For the two UiO materials only the cell is compared, for HKUST-1 the
+  cell and the composition.
 - **All combinations of nets and blocks.** 2404 nets are loaded, but only a few
   dozen are built on.
 - **Slot numbers of all nets.** Only the 14 nets in `tests/data/slots.json` are
@@ -177,6 +184,10 @@ graphics processor when it gets `--use-angle=metal`.
 - **That the best arrangement of the nodes is found.** The tests compare the search with
   trying all combinations on small nets. The estimates behind it are only shown to
   help, not to be right in every net.
+- **That settled blocks have the shape of the crystal.** Some nets have several shapes
+  without strain. In a survey of 114 random builds, most of which are no real materials, the
+  strain fell in all that changed but HKUST-1, and no overlap grew; the only comparison with
+  measurements are the crystals of the tests.
 - **That a hint about a larger cell is right.** It is an estimate. In a comparison of 95
   hints, 72 led to a clearly better structure and 8 to a worse one.
 - **That `Builder.build` leaves the blocks it is given unchanged.** It does, but

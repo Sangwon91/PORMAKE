@@ -10,6 +10,7 @@ PORMAKE builds crystal structures of porous materials such as MOFs and COFs. You
 - **Topologies**: 2404 nets come with the package. Nearly all others that [RCSR](http://rcsr.net) lists, including layers for 2D COFs, are downloaded when you ask for them.
 - **Building blocks**: 656 nodes and 227 linkers come with the package. You can add your own as XYZ files.
 - **Orientation**: linkers and nodes are turned to suit their neighbors. A carboxylate lies in the plane of the benzene ring next to it, and two rings are twisted against each other. MOF-5 comes out as in the crystal.
+- **Bent linkers**: blocks and cell settle together until the bonds between them are right. The cells of ZIF-8, ZIF-7 and faujasite come out within 1 % of the crystals.
 - **Defects**: linkers and nodes can be left out, and caps such as hydrogen atoms close what they leave open.
 - **Rods and sheets**: infinite building units, as in MOF-74 and MIL-53.
 - **Three ways to use it**: Python, the `pormake` command, and a web page on your own computer.
@@ -23,7 +24,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Command line and web page](#command-line-and-web-page)
-- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [partial charges and decomposer](#13-partial-charges-and-mof-decomposer)
+- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [partial charges and decomposer](#13-partial-charges-and-mof-decomposer) · [bent linkers](#14-bent-linkers-zif-8)
 - [How to cite](#how-to-cite)
 - [Contributions](#contributions)
 
@@ -94,7 +95,7 @@ print("largest RMSD: %.3f" % HKUST1.info["max_rmsd"])
 
 ```text
 624 C288H96Cu48O192
-[26.4 26.4 26.4 91.2 90.3 90.3]
+[26.4 26.4 26.4 90.  90.  90. ]
 largest RMSD: 0.008
 ```
 
@@ -108,6 +109,8 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | `max_joint_length` | Longest bond between two blocks (Å). Far more than about 1.6 for a C–C bond means that the blocks do not suit the net. A good filter when you build many structures |
 | `min_contact` | Closest contact between atoms of different blocks, as a fraction of their van der Waals distance. Below about 0.75 they overlap |
 | `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
+| `strain` | What is wrong with an average bond between two blocks, `strain_before` before they settled. A bend of 15 degrees or a gap of 0.1 Å counts 1. Above 4, the blocks do not suit the net |
+| `settled` | Whether the blocks moved off the slots of the net to fit better. See [example 14](#14-bent-linkers-zif-8) |
 | `better_supercell` | A larger cell that may allow a better arrangement, or `None`. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
 | `loose_cell` | `"volume"` or `"shape"` if the blocks leave this property of the cell open, else `None`. The real material may then have another cell |
 | `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this |
@@ -150,7 +153,7 @@ pormake build tbo -n 0=N10 -n 1=N409 -o HKUST-1.cif
 pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 -o MOF-5.cif
 ```
 
-If neighboring blocks may arrange better in a larger cell, the command says so and names the `--supercell` to try. This is an estimate, so compare both structures.
+If neighboring blocks may arrange better in a larger cell, the command says so and names the `--supercell` to try. This is an estimate, so compare both structures. `--no-settle` keeps all linkers on the straight lines of the net, see [example 14](#14-bent-linkers-zif-8).
 
 [Rods and sheets](#11-rods-and-sheets) work in the same way. For layers such as `hcb`, `pormake topology` lists the rods that fit, and for the net `stack` the sheets:
 
@@ -967,6 +970,38 @@ Building block files can hold partial charges, which are written to the CIF file
 An experimental module extracts building blocks from MOFs: [MOF Decomposer README](./src/pormake/experimental/decomposer/README.md). If you have blocks that version 0.2 extracted from a cell with other angles than 90°, extract them again: their connection points are in the wrong place.
 
 <img src="docs/assets/decomposer.png" width="500px">
+
+### 14. Bent linkers: ZIF-8
+
+An edge of a net is a straight line, but the two bonds of an imidazolate or of the oxygen in a zeolite are at an angle. So `Builder` lets all blocks settle in the end: they move and turn as a whole, and the cell changes with them, until the bonds between them have the right length and direction. `settle=False` leaves them on the lines.
+
+```python
+sod = database.get_topo("sod")
+zinc = database.get_bb("N_tetrahedral_Zn")
+linker = database.get_bb("E_2-methylimidazolate")
+
+for settle in (False, True):
+    ZIF8 = builder.build_by_type(sod, {0: zinc}, {(0, 0): linker}, settle=settle)
+    print(
+        "cell: %.2f, Zn-N: %.2f, strain: %.2f"
+        % (
+            ZIF8.atoms.cell.lengths()[0],
+            ZIF8.info["max_joint_length"],
+            ZIF8.info["strain"],
+        )
+    )
+print(ZIF8.info["settled_symmetry"])
+```
+
+```text
+cell: 16.78, Zn-N: 1.90, strain: 2.88
+cell: 16.97, Zn-N: 1.99, strain: 0.00
+I-43m
+```
+
+The crystal has a cell length of 17.10 Å, a Zn–N bond of 1.99 Å and the space group I-43m ([COD 7236367](https://www.crystallography.net/cod/7236367.html)). Blocks that fit already stay where they are, such as those of MOF-5 and UiO-66.
+
+The blocks named `N_tetrahedral_...`, `E_oxide` and `E_...imidazolate` build zeolites and ZIFs. Some nets have several shapes without any strain, and the crystal may have another one than PORMAKE finds, as ZIF-4 does. If `info["folded"]` is true, the blocks do not determine the volume at all.
 
 ## How to cite
 

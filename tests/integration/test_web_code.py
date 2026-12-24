@@ -124,6 +124,7 @@ SELECTIONS = {
     },
     "fixed turns": PCU | {"turns": {"0": [2, 3, 1, 0, 4, 5], "2": [1, 0]}},
     "options": PCU | {"accuracy": 4, "optimize_orientation": False},
+    "blocks that do not settle": TBO | {"settle": False},
     "gap between layers": {
         "topology": "hcb",
         "nodes": {"0": "N10"},

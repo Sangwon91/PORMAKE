@@ -127,7 +127,8 @@ class TestOverlap:
     """On ``bcu`` both hands of N337 fit equally well, but one alone is tight.
 
     A block without stereocenter exists in both hands, while overlapping
-    atoms make a structure useless.
+    atoms make a structure useless. The choice is made before the blocks
+    settle, which takes a part of the overlap away.
     """
 
     @pytest.fixture
@@ -137,6 +138,7 @@ class TestOverlap:
                 database.get_topo("bcu"),
                 {0: database.get_bb("N337")},
                 {(0, 0): database.get_bb("E14")},
+                settle=False,
                 **kwargs,
             ).info
 

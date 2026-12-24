@@ -20,12 +20,14 @@ The build proceeds in stages:
    they stood for;
 4. pick the orientations again now that the shape of the net is known, and
    keep the best structure;
-5. exchange the blocks that only take the place of others, such as the caps of
+5. let all blocks settle together with the cell (:mod:`~pormake.settling`);
+6. exchange the blocks that only take the place of others, such as the caps of
    a missing linker (:mod:`~pormake.capping`). Up to here the others stand in
    their slots, so a defect moves nothing else.
 
 Without optimization, or with a custom locator, the
-:class:`~pormake.locator.Locator` alone decides how the nodes are placed.
+:class:`~pormake.locator.Locator` alone decides how the nodes are placed, and
+nothing settles.
 """
 
 import math
@@ -37,6 +39,7 @@ from numbers import Integral
 import ase
 import numpy as np
 
+from . import settling
 from .chirality import find_stereocenters
 from .contacts import (
     CLASH_FRACTION,
@@ -58,9 +61,10 @@ from .local_structure import LocalStructure
 from .locator import Locator
 from .log import logger
 from .orientation import LONELY_WEIGHT, NodeOrientations
-from .scaler import Scaler
+from .scaler import Scaler, _resize
 from .topology import Topology
 from .twist import (
+    BEND_WEIGHT,
     CLASH_WEIGHT,
     SAME_ENERGY,
     JointReport,
@@ -103,6 +107,11 @@ MIN_CONTACT_GAIN = 0.05
 # on how to arrange them would be misleading.
 MAX_RMSD_FOR_ADVICE = 0.3
 
+# Blocks do not suit a net if the bonds between them stay more strained than
+# this after they settled. It corresponds to a bend of 30 degrees at each of
+# them. Those of the crystals in the tests stay below 1.
+MAX_SOUND_STRAIN = 4.0
+
 
 @dataclass(frozen=True)
 class _Draft:
@@ -123,7 +132,7 @@ class _Draft:
     located_bbs : list
         Placed building blocks by slot.
     rmsds : numpy.ndarray
-        Deviation of every node from its slot.
+        Deviation of every node from its slot before anything settled.
     atoms, bonds, bond_types, bond_images
         The structure without connection points.
     owners : numpy.ndarray of int
@@ -135,6 +144,8 @@ class _Draft:
         an open end: the slot of its block and that of the other one.
     joints : JointReport
         How well the blocks meet.
+    settled : Settled or None
+        How the blocks and the cell moved in the end.
     """
 
     blocks: list
@@ -153,6 +164,7 @@ class _Draft:
     joint_lengths: np.ndarray
     lonely: list
     joints: JointReport
+    settled: settling.Settled | None = None
 
     @property
     def has_room(self):
@@ -197,7 +209,9 @@ class Builder:
 
     A locator of any class but :class:`~pormake.locator.Locator` itself has
     the last word on every orientation, as if :meth:`build` were called with
-    ``optimize_orientation=False``.
+    ``optimize_orientation=False``. In the same way a scaler of any class but
+    :class:`~pormake.scaler.Scaler` has the last word on the cell, as if
+    ``settle`` were ``False``.
 
     Parameters
     ----------
@@ -335,7 +349,8 @@ class Builder:
             :meth:`make_bbs_by_type`. Defaults to no edge blocks.
         **kwargs
             Forwarded to :meth:`build` (``permutations``, ``accuracy``,
-            ``wrap``, ``optimize_orientation``, ``gap``).
+            ``wrap``, ``optimize_orientation``, ``gap``, ``mirror``,
+            ``settle``).
 
         Returns
         -------
@@ -356,6 +371,7 @@ class Builder:
         optimize_orientation=True,
         gap=3.4,
         mirror=None,
+        settle=True,
     ):
         """Assemble a framework from a per-slot list of building blocks.
 
@@ -420,6 +436,17 @@ class Builder:
             tell about both. ``True`` allows the mirror image wherever it
             fits equally well, ``False`` forbids it. Linkers are never
             mirrored.
+        settle : bool, optional
+            Whether to move and turn all blocks in the end, and to strain the
+            cell with them, until the bonds between blocks are as good as
+            they can be. Bent linkers need this: before it, every linker lies
+            on the straight line between its nodes. Blocks keep their shape
+            and their bonds. A structure that cannot be improved stays as it
+            is. ``False`` leaves the blocks where the scaled net has them, as
+            do ``optimize_orientation=False``, a custom locator, a custom
+            scaler and blocks with open ends. Caps and vacancies made with
+            :mod:`~pormake.capping` are no such blocks: they take their places
+            in the settled structure.
 
         Returns
         -------
@@ -428,14 +455,15 @@ class Builder:
             and build metadata in ``info``:
 
             ``topology``
-                The scaled net.
+                The scaled net. Its nodes are at the centers of their blocks
+                and its edges are straight.
             ``located_bbs``, ``permutations``
                 Placed building block and connection-point permutation of
                 every slot, ``None`` for empty edges.
             ``mirrored``
                 The node slots with the mirror image of a chiral block.
             ``relax_obj``
-                Remaining misfit of the scaled net.
+                Remaining misfit of the scaled net, before anything settled.
             ``loose_cell``
                 What the building blocks do not determine of the cell. It is
                 ``"volume"`` for a net that can fold up freely, ``"shape"``
@@ -443,8 +471,29 @@ class Builder:
                 ``None`` for most. The result has the shape closest to the
                 regular net, real materials may differ and change it easily.
             ``max_rmsd``, ``mean_rmsd``
-                Deviation of the node connection points from their slots.
+                Deviation of the node connection points from their slots in
+                the scaled net, before anything settled. It tells how well the
+                blocks suit the net. Once they have settled, even a perfect
+                framework with bent linkers deviates from straight edges.
                 Vacancies without any atom do not count.
+            ``settled``
+                Whether the blocks and the cell were moved in the end.
+            ``strain``, ``strain_before``
+                What is wrong with an average bond between two blocks, in the
+                end and before anything settled. A gap of 0.1 angstrom or a
+                bend of 15 degrees counts 1. Twists and atoms that are too
+                close count as well, so that a bond between two rings that
+                have no room to be coplanar is never without strain. Missing
+                linkers and nodes count as if they were there. ``nan`` if a
+                block has open ends.
+            ``settled_symmetry``
+                Symbol of the space group that the blocks kept while they
+                settled, or ``None`` if nothing settled. Whether the atoms
+                have this symmetry depends on that of the blocks.
+            ``folded``
+                Whether the net had to be kept from folding up while the
+                blocks settled. Its volume means nothing then, and
+                ``loose_cell`` is ``"volume"``.
             ``max_joint_length``
                 Length in angstrom of the longest bond between two blocks.
                 Blocks that do not suit the net leave gaps, so this is a
@@ -552,6 +601,18 @@ class Builder:
                 if other.contact >= wanted and other.strain < draft.strain:
                     draft, orientations = other, other_orientations
         supercell = _suggest_supercell(draft, orientations)
+        loose_cell = draft.loose_cell
+        # Objects with ideas of their own have the last word.
+        may_settle = settle and optimize and type(self.scaler) is Scaler
+        draft = _settle(draft, edges, gap, topology.atoms.cell[:], may_settle)
+        settled = draft.settled
+        if settled.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
+            edges
+        ):
+            supercell = None
+        # Nothing is missing yet. Only blocks with open ends may have none.
+        n_joints = max(len(draft.joint_lengths), 1)
+        strain = settled.strain / n_joints
         if stand_ins:
             draft = self._exchange(draft, edges, stand_ins, given, optimize)
         chiral = tuple(i for i in draft.mirrored if not is_achiral(bbs[i]))
@@ -572,7 +633,17 @@ class Builder:
                 )
         else:
             self._warn_no_room(topology, draft)
-        if draft.loose_cell == "volume":
+        if may_settle and draft.has_room:
+            _warn_strain(topology, strain)
+        if draft.loose_cell == "volume" != loose_cell:
+            logger.warning(
+                "%s folds up with these building blocks, so they do not "
+                "determine its volume. It was held at half the volume that "
+                "their bonds allow at most. Check the structure before you use "
+                "it.",
+                topology.name,
+            )
+        elif draft.loose_cell == "volume":
             logger.warning(
                 "%s can fold up with these building blocks, so they do not "
                 "determine its volume. Of the possible shapes the one closest "
@@ -604,6 +675,11 @@ class Builder:
             "mirrored": chiral,
             "relax_obj": draft.relax_obj,
             "loose_cell": draft.loose_cell,
+            "settled": settled.changed,
+            "strain": strain,
+            "strain_before": settled.strain_before / n_joints,
+            "settled_symmetry": settled.space_group or None,
+            "folded": settled.folded,
             "max_rmsd": np.max(rmsds) if rmsds else 0.0,
             "mean_rmsd": np.mean(rmsds) if rmsds else 0.0,
             "max_joint_length": np.max(draft.joint_lengths, initial=0.0),
@@ -1565,6 +1641,119 @@ def _connect(net, edges, located_bbs, permutations, groups=None):
         "lonely": lonely,
         "joints": measure_joints(net, edges, located_bbs, permutations, groups),
     }
+
+
+def _settle(draft, edges, gap, regular_cell, may_settle):
+    """Let the blocks of a structure settle together with its cell.
+
+    Parameters
+    ----------
+    draft : _Draft
+        The structure.
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    gap : float
+        Distance between layers or rods.
+    regular_cell : numpy.ndarray of shape (3, 3)
+        Cell of the net before scaling.
+    may_settle : bool
+        Otherwise only the strain is measured.
+
+    Returns
+    -------
+    _Draft
+        The given one, with its strain, if it cannot be improved, or if atoms
+        would overlap more than they did. Blocks with open ends stay where
+        they are, and their strain is not known.
+    """
+    slots = [i for i, bb in enumerate(draft.located_bbs) if bb is not None]
+    different = {id(bb): bb for bb in draft.blocks if bb is not None}
+    if any(bb.open_ends.size for bb in different.values()):
+        cell = draft.net.atoms.cell[:]
+        return replace(
+            draft,
+            settled=settling.Settled(
+                [], cell, False, np.nan, np.nan, "", False
+            ),
+        )
+    structure = (
+        [draft.located_bbs[slot] for slot in slots],
+        _list_joints(edges, draft.located_bbs, draft.permutations, slots),
+        draft.net.atoms.cell[:],
+    )
+    if may_settle:
+        # A net that can fold up freely got its volume from the scaler.
+        keep_volume = draft.loose_cell == "volume"
+        settled = settling.settle(*structure, keep_volume=keep_volume)
+    else:
+        settled = settling.unsettled(*structure)
+    if not settled.changed:
+        return replace(draft, settled=settled)
+
+    located_bbs = list(draft.located_bbs)
+    for slot, bb in zip(slots, settled.blocks, strict=True):
+        located_bbs[slot] = bb
+    centers = draft.net.atoms.positions.copy()
+    nodes = draft.net.node_indices
+    centers[nodes] = [located_bbs[slot].centroid for slot in nodes]
+    net = _resize(
+        draft.net, edges, centers @ np.linalg.inv(settled.cell), settled.cell
+    )
+    pack(net, located_bbs, gap, regular_cell)
+    result = replace(
+        draft,
+        settled=settled,
+        loose_cell="volume" if settled.folded else draft.loose_cell,
+        **_connect(net, edges, located_bbs, draft.permutations),
+    )
+    if result.contact < min(draft.contact, CLASH_FRACTION):
+        logger.debug(
+            "The blocks of %s do not settle, because atoms would overlap: the "
+            "closest contact would be %.2f instead of %.2f.",
+            net.name,
+            result.contact,
+            draft.contact,
+        )
+        return replace(draft, settled=settling.unsettled(*structure))
+    return result
+
+
+def _warn_strain(topology, strain):
+    """Tell the user about blocks that settled and still do not fit."""
+    if strain > MAX_SOUND_STRAIN:
+        logger.warning(
+            "The building blocks do not suit %s: after they settled, the bonds "
+            "between them are still strained as if each was bent by %.0f "
+            "degrees.",
+            topology.name,
+            np.degrees((strain / BEND_WEIGHT) ** 0.5),
+        )
+
+
+def _list_joints(edges, bbs, permutations, slots):
+    """Return the bonds between blocks as :mod:`~pormake.settling` takes them.
+
+    Parameters
+    ----------
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    bbs : list of BuildingBlock or None
+        Placed blocks by slot.
+    permutations : list
+        Connection-point permutations by slot.
+    slots : list of int
+        The slots with a block, in the order in which these are counted.
+    """
+    number = {slot: n for n, slot in enumerate(slots)}
+    return np.array(
+        [
+            (number[slot], point, number[other], other_point, *image)
+            for slot, point, other, other_point, image in list_joints(
+                edges, bbs, permutations
+            )
+        ],
+        dtype=int,
+    )
 
 
 def _join_blocks(bbs, edges, permutations):

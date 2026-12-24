@@ -56,6 +56,21 @@ def test_build_uses_the_supercell(tmp_path, capsys):
     assert "atoms: 144 " in capsys.readouterr().out
 
 
+def test_blocks_settle_unless_told_otherwise(tmp_path, capsys):
+    """Sodalite gets its real size, and the report says why."""
+    output = tmp_path / "out.cif"
+    args = ["build", "sod", "-n", "0=N_tetrahedral_Si", "-e", "0-0=E_oxide"]
+    lengths = []
+    for option in ([], ["--no-settle"]):
+        assert cli.main([*args, "-o", str(output), *option]) == 0
+        lengths.append(ase.io.read(output).cell.cellpar()[0])
+        out = capsys.readouterr().out
+        assert ("blocks settled: strain per bond" in out) is (not option)
+    # COD 1541168.
+    assert lengths[0] == pytest.approx(8.827, rel=0.02)
+    assert lengths[1] < lengths[0]
+
+
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
@@ -136,6 +151,13 @@ def test_topology_lists_the_best_fitting_blocks(capsys):
     values = [float(line.split()[1]) for line in fits[first + 1 : second]]
     assert values == sorted(values)
     assert values[-1] < 0.01
+
+
+def test_long_names_of_blocks_stay_apart_from_their_fit(capsys):
+    assert cli.main(["topology", "dia", "--fits", "4"]) == 0
+    lines = capsys.readouterr().out.split("CN: 4")[-1].splitlines()[1:5]
+    assert any("N_tetrahedral_" in line for line in lines)
+    assert len({line.rindex(" ") for line in lines}) == 1
 
 
 def test_topology_can_skip_the_comparison(capsys):
