@@ -65,6 +65,10 @@ MIN_GAIN_PER_EDGE = 0.01
 # joints.
 CLOSURE_WEIGHT = 10.0
 
+# Weight of an atom that has no partner, because the other block has an open end
+# there. It is as bad as a gap of 1 angstrom.
+LONELY_WEIGHT = 100.0
+
 # Largest net (in nodes) for which supercells are tried.
 MAX_SUPERCELL_NODES = 2000
 
@@ -374,6 +378,8 @@ class _View:
         bonds = np.full((len(points), len(real)), 2)
         for row, point in zip(bonds, points, strict=True):
             atom = self.groups.attached[point]
+            if atom < 0:
+                continue
             row[self.groups.bonded[atom]] = 1
             row[atom] = 0
         return (
@@ -381,6 +387,11 @@ class _View:
             clash_radii(self._bb.atoms.numbers[real]),
             bonds[:, real],
         )
+
+    def is_open(self, connection):
+        """Return for every orientation if an open end is at a connection."""
+        attached = np.array(self.groups.attached)
+        return attached[self._orders[:, connection]] < 0
 
     def tips(self, connection, frame, side, rotations):
         """Return what the neighbor at a connection sees."""
@@ -426,7 +437,7 @@ def _rate_edge(ends, edge, axis, linker, groups, permutation):
         start, stop = linker.connection_points[order]
         length = np.linalg.norm(stop - start)
 
-    if linker is None or groups.is_straight:
+    if linker is None or groups.joins_nodes:
         # The nodes face each other.
         energies = joint_energy(
             first[:, np.newaxis], second[np.newaxis], length
@@ -453,10 +464,30 @@ def _rate_edge(ends, edge, axis, linker, groups, permutation):
     )
     bends = unit(starts)[:, np.newaxis] + unit(stops)[np.newaxis]
     return (
-        np.maximum(energies - best, 0.0),
+        np.maximum(energies - best, 0.0) + _count_lonely(ends, edge, groups),
         np.sum(bends**2, axis=-1),
         _reach(starts, length / 2),
         _reach(stops, length / 2),
+    )
+
+
+def _count_lonely(ends, edge, groups):
+    """Return what the atoms cost that lose their partner on an edge.
+
+    The table has the form of that of :func:`_overlap`. A linker is turned so
+    that there are as few as possible.
+    """
+    first, second = (
+        view.is_open(connection)
+        for (_, view, _), connection in zip(ends, edge.connections, strict=True)
+    )
+    first, second = first[:, np.newaxis], second[np.newaxis]
+    if groups is None:
+        return LONELY_WEIGHT * (first != second)
+    one, other = (atom < 0 for atom in groups.attached)
+    return LONELY_WEIGHT * np.minimum(
+        (first != one) + 1 * (second != other),
+        (first != other) + 1 * (second != one),
     )
 
 

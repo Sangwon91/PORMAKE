@@ -148,7 +148,7 @@ class Groups:
     bonds, numbers : numpy.ndarray of int, shape (n_points, n)
         See :class:`Tips`.
     attached : list of int
-        The atom each connection point is attached to.
+        The atom each connection point is attached to, -1 at an open end.
     bonded : list of list of int
         The atoms every atom of the block is bonded to.
     corners : tuple of int
@@ -157,6 +157,9 @@ class Groups:
         Axes defined by them, as rows.
     is_straight : bool
         Whether the block is a linker with all atoms on its axis.
+    joins_nodes : bool
+        Whether it is also bonded from end to end, so that the groups on both
+        sides are conjugated with each other. Two caps are not.
     """
 
     normals: np.ndarray
@@ -168,6 +171,7 @@ class Groups:
     corners: tuple
     frame: np.ndarray
     is_straight: bool
+    joins_nodes: bool
 
     def moved(self, bb):
         """Return the groups of a copy of the block that was turned or shifted.
@@ -222,10 +226,10 @@ def connection_groups(bb):
     bonded = _bonded(bb)
     hidden = set(bb.connection_point_indices.tolist())
 
-    attached = bb.attached_atoms.tolist()
+    attached = bb.anchors.tolist()
     members = []
     for atom in attached:
-        near = dict.fromkeys(bonded[atom], 1)
+        near = {} if atom < 0 else dict.fromkeys(bonded[atom], 1)
         for k in bonded[atom]:
             for m in bonded[k]:
                 near.setdefault(m, 2)
@@ -240,6 +244,7 @@ def connection_groups(bb):
     ).reshape(len(members), size, 2)
     atoms, bonds = filled[..., 0], filled[..., 1]
     corners = _find_corners(bb.atoms.positions)
+    straight = bb.is_edge and is_straight(bb)
     return Groups(
         connection_normals(bb),
         bb.atoms.positions[atoms] - bb.connection_points[:, np.newaxis],
@@ -249,8 +254,21 @@ def connection_groups(bb):
         bonded,
         corners,
         _frame_of(bb.atoms.positions, corners),
-        bb.is_edge and is_straight(bb),
+        straight,
+        straight and _is_bonded_through(attached, bonded),
     )
+
+
+def _is_bonded_through(attached, bonded):
+    """Return whether bonds lead from one end of a linker to the other."""
+    first, second = attached
+    if first < 0 or second < 0:
+        return False
+    reached = [first]
+    # The list grows while it is walked through.
+    for atom in reached:
+        reached += [k for k in bonded[atom] if k not in reached]
+    return second in reached
 
 
 def _find_corners(positions):
@@ -299,14 +317,17 @@ def connection_normals(bb):
     numpy.ndarray of shape (n_connection_points, 3)
         Unit normals in the frame of the block, in the order of
         ``bb.connection_point_indices``. The sign is arbitrary. The row is
-        zero where the group is not planar, like a CH2 group or a metal.
+        zero where the group is not planar, like a CH2 group or a metal, and
+        at open ends.
     """
     bonded = _bonded(bb)
     return np.array(
         [
-            _group_normal(bb.atoms.positions, bonded, point, atom)
+            np.zeros(3)
+            if atom < 0
+            else _group_normal(bb.atoms.positions, bonded, point, atom)
             for point, atom in zip(
-                bb.connection_point_indices, bb.attached_atoms, strict=True
+                bb.connection_point_indices, bb.anchors, strict=True
             )
         ]
     )
@@ -630,6 +651,8 @@ def _mount(edge, cell, bbs, groups, permutations):
         )
         atom = groups[node].attached[point]
         own_atom = own.attached[own_point]
+        if atom < 0 or own_atom < 0:
+            continue
         near = (atom, *groups[node].bonded[atom])
         adjacent += [(own_atom, node, image, k) for k in near]
         adjacent += [(k, node, image, atom) for k in own.bonded[own_atom]]
@@ -648,7 +671,7 @@ def _mount(edge, cell, bbs, groups, permutations):
 
 @dataclass(frozen=True, slots=True)
 class _Crowd:
-    """The real atoms of all placed blocks, one block after the other.
+    """The real atoms of all placed blocks that have any, one after the other.
 
     Attributes
     ----------
@@ -760,6 +783,8 @@ def _gather(rods, twists, bbs):
     for slot, bb in enumerate(bbs):
         if bb is not None:
             real = np.flatnonzero(~(bb.atoms.symbols == "X"))
+            if not real.size:
+                continue
             rows[slot] = slice(n_atoms, n_atoms + len(real))
             n_atoms += len(real)
             atoms[slot] = real
@@ -775,7 +800,7 @@ def _find_surroundings(rods, crowd, cell):
         for slot, rows in crowd.rows.items()
     }
     # Turning does not move the center of a linker.
-    centers |= {rod.slot: rod.center for rod in rods}
+    centers |= {rod.slot: rod.center for rod in rods if rod.slot in centers}
     slots = list(centers)
     reaches = [
         np.max(
@@ -793,7 +818,7 @@ def _find_surroundings(rods, crowd, cell):
             found[slots[i]].append((slots[j], tuple(shift)))
     return [
         _surround(rod, crowd, cell, found[rod.slot])
-        if found[rod.slot]
+        if found.get(rod.slot)
         else None
         for rod in rods
     ]
@@ -938,9 +963,11 @@ def measure_joints(topology, edges, bbs, permutations, groups=None):
             _hook(bbs[slot], groups[slot], point)
             for slot, point in (first, second)
         )
-        bend = np.arccos(np.clip(-out @ back, -1.0, 1.0))
         strain += STRETCH_WEIGHT * np.sum((there + shift - here) ** 2)
-        strain += BEND_WEIGHT * bend**2
+        # Blocks that only touch have a distance but no angle.
+        if out is not None and back is not None:
+            bend = np.arccos(np.clip(-out @ back, -1.0, 1.0))
+            strain += BEND_WEIGHT * bend**2
 
     for edge in edges:
         starts, stops = (
@@ -970,7 +997,7 @@ def measure_joints(topology, edges, bbs, permutations, groups=None):
         ]
         if linker is None:
             residuals[edge.slot] = twist(*nodes)
-        elif groups[edge.slot].is_straight:
+        elif groups[edge.slot].joins_nodes:
             residuals[edge.slot] = twist(*nodes, np.linalg.norm(axis))
         else:
             residuals[edge.slot] = [
@@ -1008,8 +1035,13 @@ def _compare_with_preferred(first, second, gap):
 
 
 def _hook(bb, groups, point):
-    """Return a connection point and the direction of the bond through it."""
+    """Return a connection point and the direction of the bond through it.
+
+    There is no direction at an open end.
+    """
     here = bb.connection_points[point]
+    if groups.attached[point] < 0:
+        return here, None
     return here, unit(here - bb.atoms.positions[groups.attached[point]])
 
 

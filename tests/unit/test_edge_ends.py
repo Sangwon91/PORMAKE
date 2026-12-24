@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from pormake.edge_ends import resolve_edge_ends
+from pormake.edge_ends import list_joints, resolve_edge_ends
 
 # pcu, bcu: edges between a node and its own image. dia, hxg: several edges
 # between the same two nodes. tbo, she: two kinds of nodes.
@@ -62,3 +62,32 @@ def test_pcu_joins_its_only_node_to_its_neighboring_images(database):
     np.testing.assert_array_equal(
         images[np.argsort(-images @ [4, 2, 1])], np.eye(3)
     )
+
+
+def test_joints_lead_from_every_linker_to_its_nodes(topology):
+    """One edge is left without a linker, so its nodes meet each other."""
+    edges = resolve_edge_ends(topology)
+    bbs = [object()] * topology.n_slots
+    bbs[edges[0].slot] = None
+    permutations = [
+        list(reversed(range(len(topology.neighbor_list[i]))))
+        for i in range(topology.n_slots)
+    ]
+    joints = list_joints(edges, bbs, permutations)
+    assert len(joints) == 2 * len(edges) - 1
+    slot, _, other, _, image = joints[0]
+    assert ((slot, other), image) == (edges[0].nodes, edges[0].image)
+    # Every connection point is used once.
+    used = [joint[:2] for joint in joints] + [joint[2:4] for joint in joints]
+    assert sorted(used) == [
+        (slot, point)
+        for slot, bb in enumerate(bbs)
+        if bb is not None
+        for point in sorted(permutations[slot])
+    ]
+    for edge, (slot, point, *_), (_, _, *second) in zip(
+        edges[1:], joints[1::2], joints[2::2], strict=True
+    ):
+        assert (slot, point) == (edge.slot, 1)
+        connection = permutations[edge.nodes[1]][edge.connections[1]]
+        assert second == [edge.nodes[1], connection, edge.image]

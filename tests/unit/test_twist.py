@@ -472,3 +472,29 @@ def test_clash_function_counts_every_pair_except_bonds_and_angles(
         np.testing.assert_allclose(
             _clash_function(rod, crowd, around)(twists), expected, atol=1e-9
         )
+
+
+def test_only_a_linker_in_one_piece_joins_its_nodes(database, tmp_path):
+    """Two caps on the same axis pass on no plane."""
+    ethyne = database.get_bb("E44")
+    assert connection_groups(ethyne).joins_nodes
+    caps = pormake.cap_ends(ethyne, ends=[0])
+    groups = connection_groups(caps)
+    assert groups.is_straight and not groups.joins_nodes
+    assert groups.attached == [0, -1]
+    atoms = [("H", 0.33, 0, 0), ("X", 0, 0, 0)]
+    atoms += [("H", 4.67, 0, 0), ("X", 5, 0, 0)]
+    two = make_block(tmp_path, "two", atoms, [(0, 1), (2, 3)])
+    assert connection_groups(two).is_straight
+    assert not connection_groups(two).joins_nodes
+
+
+def test_open_ends_have_no_plane(database):
+    """The ring is still there, but it is not bonded to the neighbor."""
+    linker = database.get_bb("E14")
+    point = linker.connection_point_indices[1]
+    bonds = linker.bonds[(linker.bonds != point).all(axis=1)]
+    block = pormake.BuildingBlock.from_atoms(linker.atoms, "open", bonds)
+    first, second = connection_normals(block)
+    np.testing.assert_allclose(np.linalg.norm(first), 1)
+    np.testing.assert_array_equal(second, 0)
