@@ -1369,6 +1369,7 @@ class _Assembly:
 
     def _contact(self, solution):
         """Return the closest contact, see :meth:`_closest`."""
+        self._check_time()
         return self._closest(self._fuse(solution, self._locate(solution)))
 
     def _closest(self, merged):

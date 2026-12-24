@@ -30,6 +30,10 @@ from .twist import MAX_CHAIN_BEND, MAX_OUT_OF_PLANE_SPREAD, unit
 # stretching it by 0.05 angstrom.
 BEND_LENGTH = 0.5
 
+# Unit vectors with a smaller cross product are parallel. The ends of a bent but
+# symmetric linker lie exactly along the difference of its bonds.
+PARALLEL = 1e-3
+
 # Square angstrom. Decides between arrangements that fit equally well, but
 # weighs no more than a gap of 0.1 angstrom.
 TWIST_WEIGHT = 0.01
@@ -467,9 +471,10 @@ def _best_angles(bend, pull):
 def _axis_frame(axis, up=None):
     """Return a right-handed frame, as rows, whose first vector is an axis.
 
-    The second one is at right angles to ``up``, if given.
+    The second one is at right angles to ``up``, if given and not parallel to
+    the axis.
     """
-    if up is None:
+    if up is None or np.linalg.norm(np.cross(axis, unit(up))) < PARALLEL:
         # Rounding: nearly parallel axes must not flip between references.
         up = np.eye(3)[np.argmin(np.abs(axis).round(3))]
     side = unit(np.cross(axis, up))

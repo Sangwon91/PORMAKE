@@ -90,6 +90,22 @@ def sites(points):
     return Sites(points, zeros, zeros, zeros, np.ones(n))
 
 
+@pytest.mark.parametrize("error", [0.0, ROUNDING])
+def test_symmetric_bent_linker_can_be_turned(error):
+    """The line between its ends does not say how it is turned."""
+    points = np.array([[-1.0, 0.0, 0.0], [1.0, error, 0.0]])
+    directions = np.array([[-0.8, 0.0, 0.6], [0.8, 0.0, 0.6]])
+    planes = np.array([[0.0, 1.0, 0.0]] * 2)
+    linker = Linker(Sites(points, directions, planes, np.arange(2), np.ones(2)))
+    assert linker.has_offset
+    blocks = Sites(points, -directions, planes, np.arange(2), np.ones(2))
+    for along in np.eye(3):
+        found = linker.orientations((0, 1), blocks, along)
+        assert found
+        for matrix in found:
+            np.testing.assert_allclose(matrix @ matrix.T, np.eye(3), atol=1e-9)
+
+
 @pytest.mark.parametrize("seed", range(4))
 def test_every_place_for_an_end_is_found(seed):
     """Compare with a search through all combinations."""
