@@ -1,0 +1,263 @@
+"""Whoever uses the web page instead of Python must not miss anything.
+
+The public functions and their options are collected from the package itself.
+Each has to be found in one of three tables: with the control of the page
+that offers it, with the reason why the page does not need it, or among the
+gaps that are still open.
+"""
+
+import importlib
+import inspect
+import pkgutil
+import re
+from importlib.resources import files
+
+import pytest
+
+import pormake as pm
+from pormake.web.app import Application
+
+#: Modules that nobody has to import to build a structure.
+INTERNAL_MODULES = {
+    "__main__": "starts the command line",
+    "cif": "writes the files behind every write_cif",
+    "cli": "the command line",
+    "connectivity": "finds the edges of a net for Topology",
+    "contacts": "judges overlaps for the builders",
+    "edge_ends": "resolves the ends of edges for the builders",
+    "layers": "stacks layers for Builder",
+    "log": "messages in the terminal; the page shows warnings by itself",
+    "neighbor_list": "holds the neighbors of a slot for Topology",
+    "net": "data that the readers of nets return",
+    "orientation": "chooses the turns of nodes for Builder",
+    "periodic_joints": "joins rods and sheets for PeriodicBuilder",
+    "rcsr_format": "reads the files of RCSR for Database",
+    "twist": "turns linkers for Builder",
+    "utils": "helpers without results of their own",
+    "web": "the page itself",
+}
+
+#: What the page offers: the id of a control, or a part of its interface.
+ON_PAGE = {
+    "Builder.build": "#build",
+    "Builder.build_by_type": "#build",
+    "Builder.build_by_type(edge_bbs)": "#edge-types",
+    "Builder.make_bbs_by_type": "#node-types",
+    "Builder.make_bbs_by_type(edge_bbs)": "#edge-types",
+    "BuildingBlock": "#upload",
+    "Database": "#net",
+    "Database.get_building_block": "#blocks",
+    "Database.get_topology": "#net",
+    "Framework.view": "#viewer",
+    "Framework.write_cif": "#download",
+    "BuildingBlock.view": "#viewer",
+    "PeriodicBlock.view": "#viewer",
+    "Topology.view": "#viewer",
+    "Locator.calculate_rmsd": "/api/topologies/([^/]+)/fits/([^/]+)",
+    "PeriodicBlock": "#upload",
+    "PeriodicBuilder.build": "#build",
+    "PeriodicBuilder.build(mirror)": "#mirror",
+    "PeriodicBuilder.build_all": "#arrangement-rows",
+    "PeriodicBuilder.build_all(mirror)": "#mirror",
+    "PeriodicBuilder.build_by_type": "#build",
+    "PeriodicBuilder.build_by_type(edge_bbs)": "#edge-types",
+    "Topology.__mul__": "#cells",
+    "find_doubts": "#warnings",
+    "load_periodic_block": "#blocks",
+    "periodic_block_names": "#blocks",
+    "stack": "#net",
+}
+
+_OWN_OBJECTS = "takes an object that somebody programs; that needs Python"
+_PART_OF_BUILD = "a step of the build, which the page runs as a whole"
+_ANOTHER_NAME = "an older name for the same thing"
+_CHECK = "a check that loading or building runs by itself"
+_WRAPPED = "the CIF file holds the atoms inside the cell either way"
+_FOR_PROGRAMS = "gives a program the data that the page shows"
+
+#: What the page leaves out, with the reason.
+NOT_NEEDED = {
+    "Builder": "the page has one",
+    "Builder(locator)": _OWN_OBJECTS,
+    "Builder(scaler)": _OWN_OBJECTS,
+    "Builder.build(wrap)": _WRAPPED,
+    "BuildingBlock(local_structure_func)": _OWN_OBJECTS,
+    "BuildingBlock.calculate_bonds": "done while a file is read",
+    "BuildingBlock.check_bonds": _CHECK,
+    "BuildingBlock.copy": _FOR_PROGRAMS,
+    "BuildingBlock.local_structure": _FOR_PROGRAMS,
+    "BuildingBlock.set_centroid": "builders place the blocks",
+    "Database.get_bb": _ANOTHER_NAME,
+    "Database.get_topo": _ANOTHER_NAME,
+    "Database.get_topo(copies)": _ANOTHER_NAME,
+    "Database.serialize": "does nothing since version 0.3",
+    "Framework": "the result of a build",
+    "Framework(wrap)": _WRAPPED,
+    "Framework(bond_images)": "the result of a build",
+    "Framework.wrap": _WRAPPED,
+    "LocalStructure": "the directions of the neighbors, which the view shows",
+    "LocalStructure(normalization_func)": _OWN_OBJECTS,
+    "LocalStructure.normalize_positions": _PART_OF_BUILD,
+    "LocalStructure.view": "the net and the blocks show the same directions",
+    "LocalStructure.view(show_origin)": "the net and the blocks show the same",
+    "LocalStructure.write_cif": "the files of the net and the blocks hold it",
+    "Locator": _PART_OF_BUILD,
+    "Locator.calculate_rmsd(max_n_slices)": "accuracy sets it for a build",
+    "Locator.locate": _PART_OF_BUILD,
+    "Locator.locate(max_n_slices)": _PART_OF_BUILD,
+    "Locator.locate_with_permutation": _PART_OF_BUILD,
+    "find_best_orientation": _PART_OF_BUILD,
+    "find_best_permutation": _PART_OF_BUILD,
+    "Junction": "a part of the result of a build",
+    "PeriodicBlock.coincides_with": _FOR_PROGRAMS,
+    "PeriodicBlock.copy": _FOR_PROGRAMS,
+    "PeriodicBlock.fitted": _PART_OF_BUILD,
+    "PeriodicBlock.from_atoms": "an added file gives the same block",
+    "PeriodicBlock.from_atoms(bond_types)": "an added file lists them",
+    "PeriodicBlock.from_atoms(bonds)": "an added file lists them",
+    "PeriodicBlock.transformed": _PART_OF_BUILD,
+    "PeriodicBlock.transformed(shift)": _PART_OF_BUILD,
+    "PeriodicBuilder": "the page has one",
+    "PeriodicBuilder.build(wrap)": _WRAPPED,
+    "PeriodicBuilder.build_all(wrap)": _WRAPPED,
+    "rotation": _PART_OF_BUILD,
+    "sheet_symmetries": _PART_OF_BUILD,
+    "RcsrClient": "Database has one",
+    "RcsrClient.get": "Database calls it",
+    "RcsrClient.names": "Database calls it",
+    "RcsrClient.names(periodicity)": "the page offers all of them",
+    "did_you_mean": "part of the messages",
+    "Scaler": _PART_OF_BUILD,
+    "Scaler(length_weight)": _OWN_OBJECTS,
+    "Scaler.scale": _PART_OF_BUILD,
+    "Scaler.scale(return_result)": _PART_OF_BUILD,
+    "SymmetryReduction": "an entry in the list of subgroups",
+    "Topology(local_structure_func)": _OWN_OBJECTS,
+    "Topology.calculate_properties": "done while a net is read",
+    "Topology.check_coordination_numbers": _CHECK,
+    "Topology.check_edge_zerosum": _CHECK,
+    "Topology.check_validity": _CHECK,
+    "Topology.copy": _FOR_PROGRAMS,
+    "Topology.describe(file)": "the page shows it instead of printing it",
+    "Topology.from_net(local_structure_func)": _OWN_OBJECTS,
+    "Topology.get_edge_ends": _FOR_PROGRAMS,
+    "Topology.get_edge_length": _FOR_PROGRAMS,
+    "Topology.get_edge_type": _FOR_PROGRAMS,
+    "Topology.get_neighbor_indices": _FOR_PROGRAMS,
+    "Topology.get_node_type": _FOR_PROGRAMS,
+    "Topology.local_structure": _FOR_PROGRAMS,
+    "Topology.update_properties": "done while a net is read",
+    "Topology.view(show_edge_centers)": "a click on an edge names its slot",
+    "parse_cgd(source)": "only changes the messages",
+}
+
+#: What is still missing on the page, with what will offer it.
+OPEN = {
+    "Builder.build(accuracy)": "#accuracy",
+    "Builder.build(gap)": "#gap",
+    "Builder.build(optimize_orientation)": "#optimize",
+    "Builder.build(permutations)": "#turn",
+    "BuildingBlock.make_chiral_building_block": "#mirror-image",
+    "BuildingBlock.write_cif": "#block-cif",
+    "Database(bb_dir)": "pormake web --building-blocks",
+    "Database(download)": "pormake web --offline",
+    "Database(topo_dir)": "pormake web --nets",
+    "Database.get_topology(copies)": "#copies",
+    "Database.update_topologies": "#update",
+    "PeriodicBlock.write": "#block-xyz",
+    "RcsrClient(cache_dir)": "pormake web --cache",
+    "RcsrClient(offline)": "pormake web --offline",
+    "RcsrClient.update": "#update",
+    "Topology": "#net-file",
+    "Topology(copies)": "#copies",
+    "Topology.describe": "#net-slots",
+    "Topology.describe(slot_info)": "#net-slots",
+    "Topology.describe(symmetry_edge_type)": "#edge-types .divide",
+    "Topology.from_net": "#entry",
+    "Topology.from_net(copies)": "#copies",
+    "Topology.write_cif": "#net-cif",
+    "Topology.write_cif(scale)": "#net-scale",
+    "Topology.write_cif(with_edge_atoms)": "#net-edge-atoms",
+    "cut_blocks": "#cut",
+    "cut_blocks(names)": "#cut",
+    "lower_symmetry": "#subgroups",
+    "maximal_subgroups": "#subgroups",
+    "parse_cgd": "#net-text",
+    "read_cgd_nets": "#net-file",
+    "stack(n_sheets)": "#sheets",
+    "to_p1": "#subgroups",
+}
+
+
+def _public_modules():
+    """Import the modules that a script may use."""
+    names = {module.name for module in pkgutil.iter_modules(pm.__path__)}
+    assert set(INTERNAL_MODULES) <= names
+    return [
+        importlib.import_module(f"pormake.{name}")
+        for name in sorted(names - set(INTERNAL_MODULES))
+    ]
+
+
+def _is_data(cls):
+    """Tell whether nobody calls a class: it is raised or returned."""
+    return issubclass(cls, Exception) or hasattr(cls, "__dataclass_fields__")
+
+
+def _options(name, function):
+    """Name a callable and every argument that can be left out."""
+    yield name
+    for parameter in inspect.signature(function).parameters.values():
+        if parameter.default is not parameter.empty:
+            yield f"{name}({parameter.name})"
+
+
+def _public_interface():
+    """Yield the names of all public callables and of their options."""
+    for module in _public_modules():
+        for name, value in vars(module).items():
+            if name.startswith("_") or value is getattr(pm, "log", None):
+                continue
+            if getattr(value, "__module__", None) != module.__name__:
+                continue
+            if inspect.isfunction(value):
+                yield from _options(name, value)
+            elif inspect.isclass(value) and not issubclass(value, Exception):
+                yield from [name] if _is_data(value) else _options(name, value)
+                for method, function in vars(value).items():
+                    if method == "__mul__" or not method.startswith("_"):
+                        function = getattr(value, method)
+                        if callable(function):
+                            yield from _options(f"{name}.{method}", function)
+
+
+def test_every_option_of_python_is_accounted_for():
+    """A new option cannot be forgotten: it has to enter one of the tables."""
+    interface = set(_public_interface())
+    tables = [set(ON_PAGE), set(NOT_NEEDED), set(OPEN)]
+    accounted = set().union(*tables)
+
+    assert interface - accounted == set(), "add it to the page or say why not"
+    assert accounted - interface == set(), "it is gone from Python"
+    assert len(accounted) == sum(map(len, tables)), "it is listed twice"
+
+
+def test_the_controls_exist():
+    """What the page is said to offer is there."""
+    html = files("pormake.web").joinpath("static", "index.html").read_text()
+    ids = set(re.findall(r'id="([^"]+)"', html))
+    routes = {pattern for _, pattern, _ in Application().routes}
+
+    missing = {
+        name: control
+        for name, control in ON_PAGE.items()
+        if not (control in routes or control.removeprefix("#") in ids)
+    }
+
+    assert not missing
+
+
+@pytest.mark.xfail(strict=True, reason="the page is not finished")
+def test_nothing_is_open():
+    """The page does everything that Python can do."""
+    assert not OPEN
