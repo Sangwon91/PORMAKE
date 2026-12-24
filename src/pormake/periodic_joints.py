@@ -538,6 +538,9 @@ def find_joints(first, first_ports, second, second_ports, linker, lattice):
         Different pairings of the connection points, best first. Empty if
         there is none.
     """
+    # Every linker takes as many connection points of one block as of the other.
+    if len(first_ports) != len(second_ports) or len(first_ports) % linker.size:
+        return []
     trials = _trials(first, first_ports, second, second_ports, linker, lattice)
     joints = []
     for reference in trials:
