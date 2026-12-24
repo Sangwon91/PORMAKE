@@ -457,16 +457,15 @@ class _Arrangement:
                         self.kept[i] = True
                         del self.reasons[i]
         self.crowded = {
-            i: len(around)
-            for i, around in self._find_crowds(hydrogen=False).items()
+            i: len(around) for i, around in self._find_crowds().items()
         }
 
-    def _find_crowds(self, hydrogen=True):
+    def _find_crowds(self):
         """Return the neighbors of all atoms that have too many.
 
-        Neighbors are given as ``(atom, image)``. Metal atoms do not count, and
-        neither do hydrogen atoms if `hydrogen` is false. Boron has more
-        neighbors in the cages of boranes, and so has carbon next to it.
+        Neighbors are given as ``(atom, image)``. Metal atoms do not count.
+        Boron has more neighbors in the cages of boranes, and so has carbon
+        next to it.
         """
         crowds = {}
         for i in np.flatnonzero(self.kept).tolist():
@@ -479,7 +478,6 @@ class _Arrangement:
                 if self.kept[j]
                 and ratio <= MAX_BOND
                 and not is_metal(int(self.numbers[j]))
-                and (hydrogen or self.numbers[j] != HYDROGEN)
             }
             elements = {int(self.numbers[j]) for j, _ in around}
             if len(around) > most and BORON not in elements:
@@ -654,7 +652,7 @@ class _Arrangement:
                 f"{chemical_symbols[self.numbers[i]]} can have"
             )
             if len(self.crowded) > 1:
-                text += f", and so have {len(self.crowded) - 1} other atoms"
+                text += f" (one of {len(self.crowded)} such atoms)"
             described.append(
                 (
                     sorted(self.crowded),
