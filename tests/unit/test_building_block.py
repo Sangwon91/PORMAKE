@@ -107,17 +107,22 @@ def test_inferred_bonds_are_those_listed_in_the_file(database):
 
 
 @pytest.mark.parametrize(
-    ("name", "point", "atom"), [("N484", 29, 26), ("N684", 37, 19)]
+    ("other", "distance"), [("H", 0.7), ("C", 1.1)], ids=["H", "C"]
 )
 def test_connection_point_belongs_to_the_atom_it_replaces_a_bond_of(
-    database, name, point, atom
+    tmp_path, other, distance
 ):
-    """Both blocks also list a bond to an atom that is there by accident."""
-    bb = database.get_bb(name)
-    bonded = {int(k) for pair in bb.bonds if point in pair for k in pair}
-    assert len(bonded) == 3
-    row = list(bb.connection_point_indices).index(point)
-    assert bb.attached_atoms[row] == atom
+    """A bond may be listed to an atom that is there by accident as well.
+
+    The hydrogen is even closer than the right atom, but not for its size.
+    """
+    xyz = tmp_path / "doubtful.xyz"
+    xyz.write_text(
+        f"4\ndoubtful\n{other} 0 {distance} 0\nC 0 0 0.75\nX 0 0 0\n"
+        "X 0 0 1.5\n0 2 S\n1 2 S\n1 3 S\n"
+    )
+    bb = pormake.BuildingBlock(xyz)
+    assert bb.attached_atoms.tolist() == [1, 1]
 
 
 def test_connection_point_without_a_bond_is_an_error(tmp_path):
