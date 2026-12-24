@@ -30,6 +30,10 @@ with tempfile.TemporaryDirectory() as directory:
     if not path.stat().st_size:
         raise SystemExit("the CIF file is empty")
 
+for name in ("web/static/index.html", "database/periodic_bbs"):
+    if not (package / name).exists():
+        raise SystemExit(f"{name} is missing from the wheel")
+
 print(
     f"pormake {pormake.__version__}: {len(database.topo_list)} nets, "
     f"{len(database.bb_list)} building blocks, "
