@@ -136,8 +136,9 @@ def serve(
 ) -> None:
     """Serve the page until the process is interrupted or asked to end.
 
-    Structures that the page keeps in files are removed then. Takes the arguments of :func:`make_server`, and whether to open the page
-    in the browser.
+    Structures that the page keeps in files are removed then. Takes the
+    arguments of :func:`make_server`, and whether to open the page in the
+    browser.
 
     Raises
     ------
