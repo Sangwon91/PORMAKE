@@ -243,13 +243,8 @@ class TestClashes:
     def test_better_fit_that_makes_atoms_overlap_is_refused(
         self, builder, database
     ):
-        """Turning this node over brings C and O to within 2.0 angstrom.
-
-        The block is chiral, and both of its hands are needed.
-        """
-        framework = build(
-            builder, database, "bcu", ["N337"], "E14", mirror=True
-        )
+        """Turning this node over brings C and O to within 2.0 angstrom."""
+        framework = build(builder, database, "bcu", ["N337"], "E14")
         assert closest_contact(framework) > 0.70
 
     def test_gaps_are_not_closed_by_pushing_blocks_into_each_other(

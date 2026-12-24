@@ -41,8 +41,9 @@ from .twist import (
     BEND_WEIGHT,
     CLASH_WEIGHT,
     TWISTS,
+    axis_frame,
     connection_groups,
-    is_straight,
+    groups_by_slot,
     joint_energy,
     unit,
 )
@@ -111,6 +112,10 @@ class NodeOrientations:
         self._edges = edges
         self._bbs = bbs
         self._permutations = permutations
+        linkers = [None] * len(bbs)
+        for edge in edges:
+            linkers[edge.slot] = bbs[edge.slot]
+        self._linker_groups = groups_by_slot(linkers)
         views = {}
         for slot in self.slots:
             key = id(fits[slot])
@@ -255,7 +260,8 @@ class NodeOrientations:
                 None if order is None else tuple(order),
             )
             if key not in rated:
-                rated[key] = _rate_edge(ends, edge, axis, linker, order)
+                groups = self._linker_groups[edge.slot]
+                rated[key] = _rate_edge(ends, edge, axis, linker, groups, order)
             joints.append(Joint(*nodes, edge.image, *rated[key]))
         return joints
 
@@ -376,10 +382,10 @@ class _View:
             bonds[:, real],
         )
 
-    def tips(self, connection, axis, side, rotations):
+    def tips(self, connection, frame, side, rotations):
         """Return what the neighbor at a connection sees."""
         return self.groups.tips(
-            self._orders[:, connection], axis, side, rotations
+            self._orders[:, connection], frame, side, rotations
         )
 
 
@@ -401,14 +407,15 @@ def _describe_atoms(bb, rotations):
     return turned.reshape(len(rotations), -1)
 
 
-def _rate_edge(ends, edge, axis, linker, permutation):
+def _rate_edge(ends, edge, axis, linker, groups, permutation):
     """Return all but the place of the joint that an edge makes.
 
     ``ends`` holds a number, the :class:`_View` and the rotations of the nodes
-    at both ends.
+    at both ends, and ``groups`` are those of the linker.
     """
+    frame = axis_frame(axis)
     first, second = (
-        view.tips(connection, axis, side, rotations)
+        view.tips(connection, frame, side, rotations)
         for (_, view, rotations), connection, side in zip(
             ends, edge.connections, (1, -1), strict=True
         )
@@ -419,7 +426,7 @@ def _rate_edge(ends, edge, axis, linker, permutation):
         start, stop = linker.connection_points[order]
         length = np.linalg.norm(stop - start)
 
-    if linker is None or is_straight(linker):
+    if linker is None or groups.is_straight:
         # The nodes face each other.
         energies = joint_energy(
             first[:, np.newaxis], second[np.newaxis], length
@@ -430,12 +437,12 @@ def _rate_edge(ends, edge, axis, linker, permutation):
     else:
         # The linker is free to turn, so every angle between the nodes and
         # the linker is possible, but not independently of each other.
-        groups = connection_groups(linker)
         energies = []
+        own_frame = axis_frame(stop - start)
         for tips, point, side in zip(
             (first, second), order, (-1, 1), strict=True
         ):
-            own = groups.tips(point, stop - start, side).turned(TWISTS)
+            own = groups.tips(point, own_frame, side).turned(TWISTS)
             energies.append(joint_energy(tips[:, np.newaxis], own))
         best = energies[0].min() + energies[1].min()
         energies = np.min(energies[0][:, np.newaxis] + energies[1], axis=-1)
