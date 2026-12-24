@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from ..contacts import has_room
 from .comparison import Effort, compare, composition_difference
 from .errors import DecompositionError
 from .matching import Colors, Shape
@@ -43,9 +44,6 @@ from .rods import build_rods, shrink
 # A framework is reproduced if no atom except hydrogen is farther than this
 # (angstrom) from its place in the crystal.
 REPRODUCED = 0.5
-
-# Arrangements of rods and sheets that are compared with the crystal.
-_MAX_ARRANGEMENTS = 24
 
 
 @dataclass(frozen=True, eq=False)
@@ -456,9 +454,13 @@ def _interchangeable(crystal, network, order):
 def _judge(kind, net, crystal, framework, built, deadline, within=None):
     """Return the check for the structure that is closest to the crystal."""
     target, _ = crystal_of(crystal, framework.network)
-    effort = Effort(deadline, len(built) > _MAX_ARRANGEMENTS)
+    effort = Effort(deadline)
     best = None
-    for whole in built[:_MAX_ARRANGEMENTS]:
+    for whole in built:
+        # Blocks can also meet in a cell that is almost flat. All its atoms
+        # touch each other, and listing these contacts takes forever.
+        if not has_room(len(whole.atoms), whole.atoms.cell[:]):
+            continue
         ours = as_periodic(whole.atoms, framework.network.rank)
         result = compare(ours, target, within=within, effort=effort)
         if result is not None and (

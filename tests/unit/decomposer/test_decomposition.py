@@ -1,8 +1,10 @@
 """Frameworks that PORMAKE builds must come apart into the same blocks."""
 
 import json
+import time
 from collections import Counter
 from dataclasses import replace
+from types import SimpleNamespace
 
 import ase
 import ase.build
@@ -10,7 +12,7 @@ import numpy as np
 import pytest
 
 import pormake as pm
-from pormake.decomposer import DecompositionError
+from pormake.decomposer import DecompositionError, proof
 from pormake.decomposer.proof import Proof
 from pormake.decomposer.units import shape_of
 
@@ -371,3 +373,23 @@ def test_known_nets_are_read_once_for_all_crystals(mof5):
     first, second = pm.decompose(mof5.atoms), pm.decompose(mof5.atoms)
 
     assert first.net.database is second.net.database
+
+
+def test_arrangements_without_room_are_not_compared(mof5, monkeypatch):
+    """All atoms touch each other there, too many contacts to list them."""
+    parts = pm.decompose(mof5)
+    compared = []
+    monkeypatch.setattr(
+        proof, "compare", lambda ours, *others, **options: compared.append(ours)
+    )
+    flat = parts.crystal.atoms.copy()
+    flat.set_cell(flat.cell[:] * [[1.0], [1.0], [1e-3]], scale_atoms=True)
+    both = (flat, parts.crystal.atoms)
+    built = [SimpleNamespace(atoms=atoms) for atoms in both]
+    (framework,) = parts.frameworks
+    deadline = time.monotonic() + 10
+    check = proof._judge(
+        "own net", "", parts.crystal, framework, built, deadline
+    )
+    assert len(compared) == 1
+    assert "none of the 2 results" in check.reason
