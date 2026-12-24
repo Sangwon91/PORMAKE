@@ -516,8 +516,9 @@ class TestInterface:
             build(builder, database, "she", ("N424", "N269"), "E220")
             for _ in range(2)
         )
-        np.testing.assert_array_equal(
-            first.atoms.positions, second.atoms.positions
+        # NumPy 1.26 does not round the same way every time.
+        np.testing.assert_allclose(
+            first.atoms.positions, second.atoms.positions, rtol=0, atol=1e-6
         )
         np.testing.assert_array_equal(first.bonds, second.bonds)
 

@@ -47,13 +47,16 @@ def bond_lengths(framework, images):
 
 
 def assert_identical(first, second):
-    """Check that two frameworks are the same to the last digit.
+    """Check that two frameworks are the same but for rounding.
 
-    What is measured on them may differ by rounding, because some versions of
-    NumPy do not add up in the same order every time.
+    NumPy 1.26 does not round the same way every time, not even for the same
+    input. Newer versions do.
     """
-    assert np.array_equal(first.atoms.positions, second.atoms.positions)
-    assert np.array_equal(first.atoms.cell[:], second.atoms.cell[:])
+    for one, other in (
+        (first.atoms.positions, second.atoms.positions),
+        (first.atoms.cell[:], second.atoms.cell[:]),
+    ):
+        np.testing.assert_allclose(one, other, rtol=0, atol=1e-9)
     assert np.array_equal(first.bonds, second.bonds)
     assert np.array_equal(first.bond_images, second.bond_images)
     for key, value in first.info.items():
