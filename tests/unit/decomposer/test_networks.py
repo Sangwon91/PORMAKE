@@ -150,3 +150,29 @@ def test_rods_in_different_directions_are_not_built():
     proof = parts.verify()
     assert proof.is_complete
     assert "different directions" in str(proof)
+
+
+def test_small_nodes_without_linkers_are_separated():
+    """The pores of this framework are rings of 16 atoms."""
+    database = pm.Database()
+    built = pm.Builder().build_by_type(
+        database.get_topo("nbo"), {0: database.get_bb("N4")}
+    )
+    parts = pm.decompose(built.atoms)
+    assert {unit.known_as for unit in parts.units} == {"N4"}
+    assert parts.net.name == "nbo"
+    assert any("pores of the framework" in w for w in parts.warnings)
+
+
+@pytest.mark.parametrize("linker", [None, "E14", "E34"])
+def test_a_branching_atom_takes_its_rings_along(linker):
+    """Tetraphenylmethane is one node, not a carbon atom with four linkers."""
+    database = pm.Database()
+    edges = {(0, 0): database.get_bb(linker)} if linker else {}
+    built = pm.Builder().build_by_type(
+        database.get_topo("dia"), {0: database.get_bb("N600")}, edges
+    )
+    parts = pm.decompose(built.atoms)
+    assert parts.nodes[0].known_as == "N600"
+    assert [unit.known_as for unit in parts.linkers] == [linker] * bool(linker)
+    assert parts.net.name == "dia"

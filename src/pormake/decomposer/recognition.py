@@ -25,6 +25,11 @@ from .matching import Shape, isomorphism, superpose
 _MARGIN = 15.0
 
 
+# Blocks whose deviations from a unit differ by less than this (angstrom) have the same
+# form.
+_SAME_FORM = 0.25
+
+
 def shape_of_block(block):
     """Return a building block as a shape, with bonds from its distances.
 
@@ -115,7 +120,7 @@ def _block(name):
     return Database(download=False).get_bb(name)
 
 
-def recognize(shape, colors):
+def recognize(shape, colors, *, with_rods=False):
     """Return the names of the bundled blocks that equal a unit.
 
     Parameters
@@ -124,6 +129,9 @@ def recognize(shape, colors):
         The unit.
     colors : Colors
         The names of surroundings that the unit was painted with.
+    with_rods : bool, optional
+        Whether the framework of the unit contains rods or sheets. Some linkers
+        of these have twins in the main collection.
 
     Returns
     -------
@@ -142,10 +150,14 @@ def recognize(shape, colors):
         placements = [
             p.rmsd for p in superpose(shape, other, tolerance=3.0) if p
         ]
-        # Among twins, the name from the main collection comes first.
         rmsd = round(min(placements, default=np.inf), 1)
         found.append((rmsd, name in periodic_block_names(), name))
-    return [name for *_, name in sorted(found)]
+    # Among twins, the name from the main collection comes first. Between rods it has to
+    # fit equally well, because the others are made for this place.
+    tolerance = 0.0 if with_rods else _SAME_FORM
+    limit = min(found, default=(np.inf,))[0] + tolerance
+    found.sort(key=lambda x: (x[0] > limit, x[1], x[0], x[2]))
+    return [name for *_, name in found]
 
 
 def recognize_without_hydrogen(shape, colors):

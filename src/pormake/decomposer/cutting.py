@@ -41,9 +41,11 @@ MAX_CHELATE_RING = 7
 # carboxylates between two metal atoms close a ring of eight.
 MAX_TIE_RING = 8
 
-# Atoms in the largest ring inside a unit. The inner ring of a porphyrin has
-# 16, an 18-crown-6 has 18, and the pores of covalent frameworks have more.
-MAX_MOLECULAR_RING = 20
+# Atoms in the largest ring inside a unit. The inner ring of a porphyrin has 16, an
+# 18-crown-6 has 18, and the pores of most covalent frameworks have more. Small nodes that
+# are bonded directly make smaller pores. The next limit counts if the atoms on rings
+# are not separate molecules with the one before.
+MOLECULAR_RINGS = (20, 16, 12, 10, 8, 6)
 
 
 @dataclass(frozen=True)
@@ -286,7 +288,7 @@ class _Framework:
         if piece not in self._rings:
             inside = piece.cells
             if piece.rank:
-                bonds = self.graph.ring_bonds(inside, MAX_MOLECULAR_RING)
+                bonds = self._molecular_ring_bonds(inside)
             else:
                 bridges = self.graph.bridges(piece)
                 bonds = {
@@ -297,6 +299,24 @@ class _Framework:
                 }
             self._rings[piece] = bonds
         return self._rings[piece]
+
+    def _molecular_ring_bonds(self, atoms):
+        """Return the bonds on rings that do not run through the framework."""
+        largest = None
+        for limit in MOLECULAR_RINGS:
+            bonds = self.graph.ring_bonds(atoms, limit)
+            rings = Clusters(self.graph.n_vertices)
+            for bond in bonds:
+                rings.join(*self.graph.bonds[bond])
+            if not any(map(rings.lattice, atoms)):
+                if largest is not None:
+                    self._warn(
+                        f"Rings of more than {limit} atoms were taken for "
+                        "pores of the framework, not for parts of its units."
+                    )
+                return bonds
+            largest = largest or bonds
+        return largest
 
     def _seat(self, donor, piece):
         """Return the only heavy neighbor of a donor in its ligand, if any.

@@ -11,12 +11,13 @@ from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
-from ase.data import chemical_symbols
+from ase.data import chemical_symbols, covalent_radii
 from scipy.optimize import linear_sum_assignment
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import min_weight_full_bipartite_matching
 
 from ..contacts import touching_pairs
+from .bonding import BOND_SCALE
 from .graph import lattice_basis, reduce_cell
 
 # Atoms farther apart (angstrom) are not partners.
@@ -32,9 +33,12 @@ _COARSE = 1.8
 # The cells may be fractions of each other with these denominators.
 _DENOMINATORS = (1, 2, 3, 4, 6)
 _MAX_ROUNDING = 0.08
-# Relations between the two lattices that are tried, relations with a shift that
-# suit the rarest element, and atoms in all those that are tried in full.
+# Limits of the search: translations that are tried, those kept for every cell vector,
+# relations between the two lattices, shifts, relations with a shift that suit the
+# rarest kind of atom, and atoms in all those that are tried in full.
+_MAX_POOL = 60
 _MAX_RELATIONS = 400
+_MAX_SHIFTS = 20000
 _MAX_TRIALS = 3000
 _MAX_FULL_TRIALS = 60
 _MAX_PAIRED_ATOMS = 60000
@@ -433,18 +437,16 @@ def _relations(rebuilt, crystal):
     tuple
         ``matrix``, ``shift``, ``ours`` and ``theirs`` as in :func:`_pair`.
     """
-    counts = Counter(crystal.numbers.tolist())
-    if set(counts) != set(rebuilt.numbers.tolist()):
+    landmarks = _landmarks(rebuilt, crystal)
+    if landmarks is None:
         return
-    rare = min(counts, key=lambda n: (n == 1, counts[n], -n))
-    theirs = crystal.positions[crystal.numbers == rare]
-    ours = rebuilt.positions[rebuilt.numbers == rare]
+    ours, theirs = landmarks
     short = _short_basis(rebuilt.lattice)
     # The short basis in units of the original lattice vectors.
     change = np.rint(short @ np.linalg.pinv(rebuilt.lattice)).astype(int)
     inverse = np.linalg.pinv(crystal.lattice)
 
-    trials = []
+    trials, n_shifts = [], 0
     for vectors in _similar_bases(short, theirs, crystal.lattice):
         common = _common_cell(crystal.lattice @ np.linalg.pinv(vectors))
         if common is None:
@@ -474,7 +476,8 @@ def _relations(rebuilt, crystal):
                     misfit += float(nearest.sum())
                 else:
                     trials.append((misfit, matrix, shift, common))
-        if len(trials) > _MAX_TRIALS:
+            n_shifts += len(theirs)
+        if len(trials) > _MAX_TRIALS or n_shifts > _MAX_SHIFTS:
             break
     trials.sort(key=lambda trial: round(trial[0], 6))
     n_left = _MAX_PAIRED_ATOMS
@@ -483,6 +486,59 @@ def _relations(rebuilt, crystal):
         n_left -= len(crystal.numbers) * round(abs(np.linalg.det(in_theirs)))
         if n_left < 0:
             return
+
+
+def _landmarks(rebuilt, crystal):
+    """Return the positions of the rarest kind of atom in both structures.
+
+    Atoms are of one kind if they have the same element and the same bonds up to
+    the next but one atom. If the two structures differ in that, only the element
+    counts.
+
+    Returns
+    -------
+    tuple of numpy.ndarray or None
+        ``None`` if the structures consist of different elements.
+    """
+    for shells in (2, 0):
+        ours, theirs = (_kinds(x, shells) for x in (rebuilt, crystal))
+        counts, others = Counter(theirs), Counter(ours)
+        # As many per atom in both.
+        if all(
+            counts[kind] * len(ours) == others[kind] * len(theirs)
+            for kind in {*counts, *others}
+        ):
+            rare = min(
+                counts, key=lambda kind: (kind[0] == 1, counts[kind], kind)
+            )
+            return tuple(
+                structure.positions[[kind == rare for kind in kinds]]
+                for structure, kinds in ((rebuilt, ours), (crystal, theirs))
+            )
+    return None
+
+
+def _kinds(structure, shells):
+    """Return for every atom its element and a number for its surroundings."""
+    numbers = structure.numbers.tolist()
+    kinds = [(n, 0) for n in numbers]
+    if not shells:
+        return kinds
+    first, second, *_ = touching_pairs(
+        structure.positions,
+        structure.cell,
+        BOND_SCALE * covalent_radii[structure.numbers],
+    )
+    around = [[] for _ in numbers]
+    for i, j in zip(first.tolist(), second.tolist(), strict=True):
+        around[i].append(j)
+    for _ in range(shells):
+        # Hashes of numbers are the same in every run.
+        kinds = [
+            (n, hash((kinds[i], *sorted(kinds[j] for j in around[i]))))
+            for i, n in enumerate(numbers)
+        ]
+    return kinds
 
 
 def _common_cell(ratio):
@@ -578,9 +634,11 @@ def _similar_bases(basis, points, lattice):
         return
     good = np.array(good)
     norms = np.linalg.norm(good, axis=1)
-    pools = [
-        good[np.abs(norms / length - 1) < MAX_STRAIN] for length in lengths
-    ]
+    pools = []
+    for length in lengths:
+        strain = np.abs(norms / length - 1)
+        closest = np.argsort(strain.round(4), kind="stable")[:_MAX_POOL]
+        pools.append(good[closest[strain[closest] < MAX_STRAIN]])
     metric = basis @ basis.T
     cosines = metric / np.outer(lengths, lengths)
     volume = np.sqrt(np.linalg.det(metric))

@@ -153,9 +153,10 @@ def _take_apart(crystal, contents, warnings, convention, database):
         parts = take_apart(crystal, cuts.bonds)
     colors = Colors()
     units = find_units(crystal, parts, colors)
+    with_rods = any(unit.is_periodic for unit in units)
     for unit in units:
         unit.count *= n_cells
-        known = recognize(unit.shape, colors)
+        known = recognize(unit.shape, colors, with_rods=with_rods)
         unit.known_as = known[0] if known else None
         if not known and (
             near := recognize_without_hydrogen(unit.shape, colors)
