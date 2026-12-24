@@ -22,7 +22,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Command line and web page](#command-line-and-web-page)
-- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [partial charges and decomposer](#12-partial-charges-and-mof-decomposer)
+- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [taking a crystal apart](#12-taking-a-crystal-apart) · [partial charges](#13-partial-charges)
 - [Contributions](#contributions)
 
 ## Installation
@@ -867,13 +867,104 @@ print(MOF74.info["mirrored"])
 
 All rods in a structure are parallel, and rods cannot be mixed with ordinary nodes. The [example script](./example/script/6_make_rod_and_sheet_MOFs.py) shows more: longer linkers, several arrangements of the same blocks, and how to cut your own rod from a crystal structure.
 
-### 12. Partial charges and MOF decomposer
+### 12. Taking a crystal apart
 
-Building block files can hold partial charges, which are written to the CIF file: [example](./example/notebook/test_charged.py).
-
-An experimental module extracts building blocks from MOFs: [MOF Decomposer README](./src/pormake/experimental/decomposer/README.md). If you have blocks that version 0.2 extracted from a cell with other angles than 90°, extract them again: their connection points are in the wrong place.
+`pm.decompose` does the reverse of a build. It reads the CIF file of a crystal, finds the building blocks and the net, and accounts for every other atom in the file.
 
 <img src="docs/assets/decomposer.png" width="500px">
+
+To have a file to start with, this example builds MOF-5 first:
+
+```python
+MOF5 = pm.Builder().build_by_type(
+    topology=database.get_topo("pcu"),
+    node_bbs={0: database.get_bb("N16")},
+    edge_bbs={(0, 0): database.get_bb("E14")},
+)
+MOF5.write_cif("MOF-5.cif")
+
+parts = pm.decompose("MOF-5.cif")
+print(parts.summary())
+```
+
+```text
+MOF-5, cut by the convention 'blocks'
+
+Building units
+  node1: C6O13Zn4 = N16, 6 connection points, 1 per cell
+  linker1: C6H4 = E14, 2 connection points, 3 per cell
+
+Nets
+  framework 1: pcu (proven), also called pcu-b, pcu-z, pcu-b3, pcu-b4, pcu-b3*
+
+Contents of the unit cell
+  framework: 1 C24H12O13Zn4
+
+Proof
+  This result was not verified, call verify().
+```
+
+`verify` builds the framework again from these parts and compares it with the crystal atom by atom. It does so in three steps, so that you can see where a difference comes from:
+
+```python
+print(parts.verify())
+```
+
+```text
+Blocks laid back into the crystal: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square).
+Built on the net of the crystal: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %.
+Built on the ideal net pcu: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %.
+```
+
+Exchange a block to get a new material. The names are those of the summary, either `linker1` or `E14`:
+
+```python
+IRMOF10 = parts.replace({"E14": database.get_bb("E34")}).build()
+IRMOF10.write_cif("IRMOF-10.cif")
+print(IRMOF10.atoms.cell.lengths().round(1))
+
+parts.write("MOF-5")
+```
+
+```text
+[17.3 17.3 17.3]
+```
+
+`write` puts the blocks, the net and the summary into a folder. PORMAKE can read the blocks and the net again.
+
+Some options for real crystals:
+
+- `convention` says where to cut. The same crystal has another net under another convention: MIL-53 is `sql` with rods, `bpq` with `"single-node"` and `rna` with `"all-node"`. `parts.nets()` lists them all.
+- `solvent="remove"` takes away neutral molecules that end on a metal atom.
+- `hydrogen="add"` adds missing hydrogen atoms where the shape of a carbon atom defines their place. Without it, they are only reported.
+- `ambiguous="accept"` takes the most likely arrangement of a disordered crystal. Without it, `decompose` stops with a `DecompositionError` if the file leaves the arrangement open.
+- `hydrogen_bonds=True` joins molecules through their hydrogen bonds if they make up no framework otherwise.
+
+Read `parts.warnings` before you use a result. `decompose` refuses a crystal with a reason when it finds no answer, for example a crystal of separate molecules.
+
+A `Library` takes many files apart and collects their distinct blocks. It works in a folder, remembers which file each block came from, and goes on where it stopped:
+
+```python
+library = pm.decomposer.Library("my_blocks")
+library.add(["MOF-5.cif", "IRMOF-10.cif"])
+print(library.summary())
+```
+
+```text
+2 files: 2 done
+2 of 2 were built again with all atoms in place
+Nets: 2 pcu
+3 distinct blocks
+  N16: 2 files
+  E14: 1 files
+  E34: 1 files
+```
+
+The [older decomposer](./src/pormake/experimental/decomposer/README.md) in `pormake.experimental` still works. If you have blocks that version 0.2 extracted from a cell with other angles than 90°, extract them again: their connection points are in the wrong place.
+
+### 13. Partial charges
+
+Building block files can hold partial charges, which are written to the CIF file: [example](./example/notebook/test_charged.py).
 
 ## Contributions
 

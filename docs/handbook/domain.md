@@ -153,6 +153,31 @@ of MOF-74 is chiral, and the crystal contains both hands. `PeriodicBuilder` ther
 may mirror a rod or sheet, unless it has a **stereocentre**, whose hand is a property
 of the molecule. Linkers are never mirrored.
 
+## Taking a crystal apart
+
+A **unit** is a part of a crystal between cuts, for example one of its clusters. Equal
+units become one building block, made from the copy that is closest to all the others.
+Units with three or more connection points are nodes, those with two are linkers.
+
+A **convention** says where to cut. All four answers are right, but they are different
+nets, so a result always names its convention:
+
+| Convention | What becomes a vertex |
+| --- | --- |
+| `blocks` | What the bundled blocks contain: a cluster with the groups that hold its metal atoms, such as carboxylates |
+| `single-node` | Every inorganic and every organic unit |
+| `all-node` | Also every branch point inside an organic unit |
+| `ligand` | Metal atoms or clusters without organic atoms, and whole ligands |
+
+The **own net** of a crystal has its vertices, lengths and angles. The **ideal net** is the
+known net of the same name with all lengths taken from the blocks.
+
+A **proof** consists of three **checks**, each with the largest distance between an atom
+and its place in the crystal: the blocks laid back into the crystal, the framework built
+on the own net, and the one built on the ideal net. The first shows how much the copies
+of a unit differ, the second adds the angles of the joints, and the third shows what the
+net alone predicts.
+
 ## Framework
 
 A `Framework` (`src/pormake/framework.py`) is the result: atoms with a cell,

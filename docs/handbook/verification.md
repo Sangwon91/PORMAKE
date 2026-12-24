@@ -37,6 +37,8 @@ uv run pytest -m network
 | The scaler | `tests/unit/test_scaler.py`, `tests/integration/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow |
 | Fitting or orientation of blocks | `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms, bonds and fit of the other builds do not get worse |
 | Rods and sheets | `tests/integration/test_build_periodic.py`, `tests/unit/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
+| The decomposer | `tests/unit/decomposer/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |
+| Names of nets | `tests/unit/test_net_identity.py` | A name is given only with a proof |
 | A building block | `tests/unit/test_block_data.py`, `tests/integration/test_build_hkust1.py`, `tests/integration/test_build_uio66.py` | Bond lengths and connection points are possible, and the cells of known materials are within 1 % of the experiment |
 | Lowering the symmetry | `tests/unit/test_subgroups.py` | The subgroups equal those in International Tables A1 |
 | Bonds or CIF files | `tests/unit/test_cif.py`, `tests/unit/test_framework.py`, `tests/integration/test_cif_roundtrip.py` | Another program reads back the same atoms and cell |

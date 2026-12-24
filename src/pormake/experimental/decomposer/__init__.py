@@ -5,6 +5,9 @@ finished MOF crystal it identifies the metal nodes and organic linkers,
 cuts the bonds between them, and emits capped fragments that can be reused
 as PORMAKE building blocks. It is refactored from the legacy code used in
 the PORMAKE paper and may not be stable.
+
+It stays for existing scripts. :func:`pormake.decompose` also finds the net, accounts for
+every atom, and proves its answer by building the crystal again.
 """
 
 import collections

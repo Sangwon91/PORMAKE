@@ -105,6 +105,14 @@ methods are the same as well. Please check these points:
   `cut_blocks` makes others from a crystal; units that do not repeat become an ordinary
   `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
   where, and the option `mirror=False` prevents it.
+- `pormake.decompose` takes the CIF file of a crystal apart into building blocks and their
+  net, and accounts for every other atom in it: guests, ions, disorder, missing hydrogen.
+  `verify` builds the crystal again from the parts and compares all atoms, `replace`
+  exchanges blocks, `nets` names the net under four conventions of cutting, and `write`
+  saves everything. Rods, sheets, frameworks without metal atoms, interpenetrating
+  frameworks and, as an option, frameworks held by hydrogen bonds are included.
+- `pormake.decomposer.Library` does this for many files, with limits on time and memory for
+  each, and collects their distinct blocks.
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
   that runs on your own computer and needs no other package. Programs that use its
   addresses under `/api/` must send the header `X-Pormake: 1`.

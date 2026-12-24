@@ -103,6 +103,35 @@ them.
 | `TWIST_WEIGHT` | 0.01 | `src/pormake/periodic_joints.py` | Decides between arrangements that fit equally well, and never outweighs a gap of 0.1 ångström |
 | `PORT_TOLERANCE` | 0.3 | `src/pormake/periodic_joints.py` | How well the distances between connection points must agree when a linker has several at one end |
 
+## Taking crystals apart
+
+Values that are not listed only limit the time of a search. They are at the top of
+`src/pormake/decomposer/comparison.py`, `matching.py`, `disorder.py` and `valence.py`.
+
+| Constant | Value | Place in `src/pormake/decomposer/` | Meaning and reason |
+| --- | --- | --- | --- |
+| `BOND_SCALE` | 1.2 | `bonding.py` | Atoms closer than this multiple of the sum of their covalent radii are bonded |
+| `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | The same between two metal atoms, and at most this long. The wide limit would join the metal atoms of an oxide cluster across its oxygen atoms |
+| `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
+| `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded |
+| `MIN_BOND`, `_MIN_BOND_DISORDERED` | 0.6, 0.82 | `disorder.py` | Shorter distances are no bonds. The second value holds for atoms that are not always there: positions of a disordered ring can be as close as the shortest real bonds |
+| `FULL` | 0.99 | `disorder.py` | An atom with this occupancy is always there |
+| `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
+| `MAX_CHELATE_RING` | 7 | `cutting.py` | Atoms in the largest ring that one metal atom closes with a ligand |
+| `MAX_TIE_RING` | 8 | `cutting.py` | Atoms in the largest ring that ties two metal atoms together, that of two carboxylates |
+| `MOLECULAR_RINGS` | 20 to 6 | `cutting.py` | Largest ring that belongs to a molecule. Larger ones are pores. An 18-crown-6 has 18 atoms. The next value counts when the rings do not separate into molecules with the one before |
+| `MAX_LENGTH`, `MIN_ANGLE` | 3.1, 140 | `hydrogen_bonds.py` | Strong and medium hydrogen bonds between N and O |
+| `SAME_SHAPE` | 1.0 | `units.py` | Copies whose atoms are farther apart have another shape and become a unit of their own |
+| `_SAME_FORM` | 0.25 | `recognition.py` | Bundled blocks that fit a unit this equally well have the same form; then the one of the main collection is named |
+| `_WORTH_MENTIONING` | 0.3 | `decomposition.py` | Copies that differ by more are mentioned in the warnings |
+| `REPRODUCED` | 0.5 | `proof.py` | A framework is reproduced if no atom except hydrogen is farther from its place. It is a third of a bond length |
+| `MAX_DISPLACEMENT` | 3.0 | `comparison.py` | Atoms farther apart are not partners |
+| `MAX_STRAIN` | 0.12 | `comparison.py` | Largest difference of lengths between two cells that are compared |
+| `CH_BOND` | 1.09 | `valence.py` | Length of the bonds to added hydrogen atoms |
+
+The number of missing hydrogen atoms follows from the lengths and angles of the bonds of
+a carbon atom. The limits are in `valence.py`.
+
 ## Bonds and output
 
 - Bonds guessed from distances use 1.2 times the sum of the covalent radii: the
