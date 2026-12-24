@@ -172,3 +172,7 @@ class NetFormatError(ValueError):
 
 class NetConnectivityError(ValueError):
     """The edges of a net do not reproduce its declared coordination."""
+
+
+class AmbiguousNetError(NetConnectivityError):
+    """The description fits several nets, e.g. two or four copies of one."""

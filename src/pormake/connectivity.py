@@ -40,6 +40,7 @@ from pymatgen.symmetry.groups import SpaceGroup
 from .log import logger
 from .net import (
     SPACING,
+    AmbiguousNetError,
     Cell,
     NetConnectivityError,
     NetDescription,
@@ -333,6 +334,12 @@ def _error(net: NetDescription, reason: str) -> NetConnectivityError:
     """Return an error that names the net and its source."""
     where = f" ({net.source})" if net.source else ""
     return NetConnectivityError(f"net {net.name}{where}: {reason}")
+
+
+def _ambiguous(net: NetDescription, difference: str) -> AmbiguousNetError:
+    """Return an error that tells how the possible nets differ."""
+    message = str(_error(net, f"its edges are ambiguous: {difference}"))
+    return AmbiguousNetError(message)
 
 
 @functools.cache
@@ -826,7 +833,7 @@ def _with_doubts(
             _log_replaced(net, suspects)
             return rival
         if difference := _difference(result, rival):
-            raise _error(net, f"its edges are ambiguous: {difference}")
+            raise _ambiguous(net, difference)
         logger.warning(
             "Net %s: the edge center %s may be misprinted. It gives edges of "
             "length %.4g, while none is longer than %.4g in another net with "
@@ -901,7 +908,7 @@ def _first_consistent(
         if _is_settled(net):
             return expanded, ""
         if result and (difference := _difference(result, expanded)):
-            raise _error(net, f"its edges are ambiguous: {difference}")
+            raise _ambiguous(net, difference)
         if longest * _LENGTH_TOLERANCE < shortest:
             result, shortest = expanded, longest
     return result, reason or (

@@ -15,6 +15,7 @@ started from, and these lattice vectors generate all translations that map the
 piece onto itself.
 """
 
+import functools
 from dataclasses import dataclass
 
 import numpy as np
@@ -93,6 +94,22 @@ class PeriodicGraph:
         return PeriodicGraph(
             len(vertices), numbers[self.ends[edges]], self.images[edges]
         )
+
+    def without_parallel_edges(self) -> "PeriodicGraph":
+        """Return the graph with one edge where several join two vertices.
+
+        The first of them stays. The vertices keep their numbers.
+        """
+        ends, images = self.ends, self.images
+        # An edge read from its other end is the same edge.
+        rows = np.column_stack([ends, images])
+        backward = np.column_stack([ends[:, ::-1], -images])
+        different = rows != backward
+        first = different.argmax(axis=1)[:, np.newaxis]
+        swap = np.take_along_axis(rows > backward, first, axis=1)
+        rows = np.where(swap, backward, rows)
+        kept = np.sort(np.unique(rows, axis=0, return_index=True)[1])
+        return self.subgraph(np.arange(self.n_vertices), kept)
 
     def shell_sizes(
         self, shells: int, origins: np.ndarray | None = None
@@ -196,6 +213,27 @@ class Component:
     def periodicity(self) -> int:
         """In how many directions the piece repeats, 0 to 3."""
         return len(self.lattice)
+
+    @functools.cached_property
+    def steps(self) -> np.ndarray:
+        """Images of the edges of ``graph`` in terms of ``lattice``.
+
+        They refer to the vertices of one copy, i.e. those in ``cells``. The
+        shape is ``(graph.n_edges, periodicity)``.
+        """
+        starts, stops = self.graph.ends.T
+        return coordinates(
+            self.cells[starts] + self.graph.images - self.cells[stops],
+            self.lattice,
+        )
+
+    def shell_sizes(self, shells: int) -> np.ndarray:
+        """Return ``graph.shell_sizes(shells)``, even for a skewed cell."""
+        steps = np.zeros_like(self.graph.images)
+        steps[:, : self.periodicity] = self.steps
+        return PeriodicGraph(
+            self.graph.n_vertices, self.graph.ends, steps
+        ).shell_sizes(shells)
 
 
 def components(graph: PeriodicGraph) -> list[Component]:

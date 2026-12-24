@@ -146,12 +146,8 @@ class _Net:
 
     def __init__(self, component: Component):
         """Express the edges of a component in the basis of its lattice."""
-        graph = component.graph
+        graph, steps = component.graph, component.steps
         starts, stops = graph.ends.T
-        steps = coordinates(
-            component.cells[starts] + graph.images - component.cells[stops],
-            component.lattice,
-        )
         rows = np.vstack(
             [
                 np.column_stack([starts, stops, steps]),
@@ -937,11 +933,14 @@ def match_edges(
         If it is not an isomorphism.
     """
     map_ = isomorphism
-    rows = _numbered(map_.first, map_.first_cells, map_.first_periods)
-    if len(rows) < len(map_.first) or len(map_.second) > len(
-        _numbered(map_.second, map_.second_cells, map_.second_periods)
-    ):
-        raise ValueError("two vertices have the same image")
+    if len(lattice_basis(map_.second_periods)) < len(map_.first_periods):
+        raise ValueError("two translations have the same image")
+    for vertices, cells, periods in [
+        (map_.first, map_.first_cells, map_.first_periods),
+        (map_.second, map_.second_cells, map_.second_periods),
+    ]:
+        if len(_numbered(vertices, cells, periods)) < len(vertices):
+            raise ValueError("two vertices have the same image")
     degrees = [
         np.bincount(graph.ends.ravel(), minlength=graph.n_vertices)
         for graph in (first, second)
@@ -949,33 +948,7 @@ def match_edges(
     if (degrees[0][map_.first] != degrees[1][map_.second]).any():
         raise ValueError("a vertex and its image have different edges")
 
-    # Every edge of the first graph from each row that its first end is.
-    by_vertex = np.argsort(map_.first, kind="stable")
-    starts = np.searchsorted(map_.first[by_vertex], first.ends[:, 0])
-    counts = np.bincount(map_.first, minlength=first.n_vertices)
-    counts = counts[first.ends[:, 0]]
-    edges = np.repeat(np.arange(first.n_edges), counts)
-    offsets = np.arange(len(edges)) - np.repeat(
-        np.cumsum(counts) - counts, counts
-    )
-    tails = by_vertex[starts[edges] + offsets]
-    far_cells = map_.first_cells[tails] + first.images[edges]
-    residues = reduce_modulo(far_cells, lattice_basis(map_.first_periods))[0]
-    try:
-        heads = np.array(
-            [
-                rows[key]
-                for key in zip(
-                    first.ends[edges, 1].tolist(),
-                    map(tuple, residues.tolist()),
-                    strict=True,
-                )
-            ],
-            dtype=int,
-        )
-    except KeyError:
-        raise ValueError("a vertex has no image") from None
-    moves = coordinates(far_cells - map_.first_cells[heads], map_.first_periods)
+    edges, tails, heads, moves = edge_rows(first, map_)
     near_cells = map_.second_cells[tails]
     far_cells = map_.second_cells[heads] + moves @ map_.second_periods
 
@@ -1022,6 +995,63 @@ def match_edges(
         second_cells=np.where(flipped[:, np.newaxis], far_cells, near_cells),
         flipped=flipped,
     )
+
+
+def edge_rows(
+    graph: PeriodicGraph, isomorphism: Isomorphism
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """List the edges of the first graph between the rows of an isomorphism.
+
+    Parameters
+    ----------
+    graph : PeriodicGraph
+        The first graph.
+    isomorphism : Isomorphism
+        Its rows.
+
+    Returns
+    -------
+    edges : numpy.ndarray of int, shape (k,)
+        Every edge, once for each row that holds its first end.
+    tails, heads : numpy.ndarray of int, shape (k,)
+        Rows of its first and second end.
+    moves : numpy.ndarray of int, shape (k, r)
+        By how many periods the second end has to be moved from its row.
+
+    Raises
+    ------
+    ValueError
+        If no row holds the second end of an edge.
+    """
+    map_ = isomorphism
+    rows = _numbered(map_.first, map_.first_cells, map_.first_periods)
+    by_vertex = np.argsort(map_.first, kind="stable")
+    starts = np.searchsorted(map_.first[by_vertex], graph.ends[:, 0])
+    counts = np.bincount(map_.first, minlength=graph.n_vertices)
+    counts = counts[graph.ends[:, 0]]
+    edges = np.repeat(np.arange(graph.n_edges), counts)
+    offsets = np.arange(len(edges)) - np.repeat(
+        np.cumsum(counts) - counts, counts
+    )
+    tails = by_vertex[starts[edges] + offsets]
+    far_cells = map_.first_cells[tails] + graph.images[edges]
+    residues = reduce_modulo(far_cells, lattice_basis(map_.first_periods))[0]
+    try:
+        heads = np.array(
+            [
+                rows[key]
+                for key in zip(
+                    graph.ends[edges, 1].tolist(),
+                    map(tuple, residues.tolist()),
+                    strict=True,
+                )
+            ],
+            dtype=int,
+        )
+    except KeyError:
+        raise ValueError("a vertex has no image") from None
+    moves = coordinates(far_cells - map_.first_cells[heads], map_.first_periods)
+    return edges, tails, heads, moves
 
 
 def _numbered(
