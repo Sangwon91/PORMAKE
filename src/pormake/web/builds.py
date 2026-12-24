@@ -388,6 +388,17 @@ def _describe_contacts(info: dict) -> dict:
     return described
 
 
+def _describe_settling(info: dict) -> dict:
+    """Return whether the blocks settled and what it did to their bonds."""
+    return {
+        "settled": bool(info["settled"]),
+        "settled_symmetry": info["settled_symmetry"],
+        "joint_strain": _finite(info["strain"], 4),
+        "joint_strain_before": _finite(info["strain_before"], 4),
+        "folded": bool(info["folded"]),
+    }
+
+
 def describe_framework(
     framework: Framework, title: str, unpacked: Framework | None = None
 ) -> dict:
@@ -415,6 +426,7 @@ def describe_framework(
         "relax_obj": round(float(framework.info["relax_obj"]), 4),
         "max_twist": _finite(framework.info["max_twist"]),
         "mean_twist": _finite(framework.info["mean_twist"]),
+        **_describe_settling(framework.info),
         **_describe_contacts(framework.info),
         "warnings": warnings,
     }

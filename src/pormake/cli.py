@@ -194,6 +194,14 @@ def _make_parser() -> argparse.ArgumentParser:
         "%(default)s)",
     )
     build.add_argument(
+        "--no-settle",
+        dest="settle",
+        action="store_false",
+        help="leave the blocks where the scaled net has them. By default they "
+        "move and turn in the end, together with the cell, until the bonds "
+        "between them are as good as they can be; rods and sheets never do",
+    )
+    build.add_argument(
         "--arrangement",
         metavar="N",
         type=_position,
@@ -511,6 +519,7 @@ def _build(args: argparse.Namespace) -> None:
             nets.Net(args.topology, nets.parse_supercell(args.supercell)),
             nodes=_split_pairs(args.node, s.parse_node_type),
             edges=_split_pairs(args.edge, s.parse_edge_type),
+            options=s.Options(settle=args.settle),
             mirror=args.mirror,
             defects=_read_defects(args),
             packing=_read_packing(args),
@@ -575,6 +584,7 @@ def _build(args: argparse.Namespace) -> None:
     print(f"  RMSD:  {framework.info['mean_rmsd']:.3f} mean, {worst:.3f} max")
     longest = framework.info["max_joint_length"]
     print(f"  bonds between blocks: at most {longest:.2f} Å")
+    _report_settled(framework.info)
     if "min_contact" in framework.info:
         print(f"  {_describe_contact(framework)}")
     _report_mirrored(framework)
@@ -606,6 +616,15 @@ def _describe_contact(framework) -> str:
     """Say how close atoms come that are not bonded."""
     contact = framework.info["min_contact"]
     return f"closest contact {100 * contact:.0f}% of the van der Waals distance"
+
+
+def _report_settled(info: dict) -> None:
+    """Print what the blocks gained when they settled, if they did."""
+    if info["settled"]:
+        print(
+            f"  blocks settled: strain per bond between them "
+            f"{info['strain_before']:.2f} -> {info['strain']:.2f}"
+        )
 
 
 def _report_mirrored(framework) -> None:
@@ -669,8 +688,10 @@ def _print_fits(database, topology, n_shown: int) -> None:
     for t, cn in node_coordination(topology).items():
         fits = sorted(iter_fits(topology, t, blocks), key=lambda f: f[1])
         print(f"Node type: {t}, CN: {cn}, {len(fits)} building blocks")
-        for name, rmsd in fits[:n_shown]:
-            print(f"  {name:<8} {rmsd:.3f}")
+        shown = fits[:n_shown]
+        width = max((len(name) for name, _ in shown), default=0)
+        for name, rmsd in shown:
+            print(f"  {name:<{width}}  {rmsd:.3f}")
         sys.stdout.flush()
     n_linkers = sum(block.is_edge for block in blocks)
     print(f"Edge types: any of {n_linkers} linkers, or none")
