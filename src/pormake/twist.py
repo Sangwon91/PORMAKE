@@ -770,7 +770,7 @@ def _avoid_clashes(rods, cell, bbs):
     fine = np.arange(1 - CLASH_SCAN_STEP, CLASH_SCAN_STEP)
     trials = {n: twists[n] + np.radians(np.arange(360)) for n in turnable}
     turns = dict.fromkeys(turnable, 0)
-    energies = {}
+    energies, bends = {}, {}
 
     # A linker only needs another look after one beside it was turned.
     can_turn = {rods[n].slot for n in turnable}
@@ -787,16 +787,23 @@ def _avoid_clashes(rods, cell, bbs):
                 continue
             if n not in energies:
                 energies[n] = rod.energy(trials[n])
+                bends[n] = rod.bend_energy(trials[n])
             lowest = energies[n][turns[n]] + CLASH_WEIGHT * now
             turn = 0
             for steps in (coarse, fine):
                 tried = (turn + steps) % 360
                 costs = energies[n][tried]
-                costs = costs + CLASH_WEIGHT * clash(trials[n][tried])
+                clashes = CLASH_WEIGHT * clash(trials[n][tried])
+                # Bonds bend as far as it takes to make room.
+                others = costs - bends[n][tried] + clashes
+                is_clear = (clashes < 1e-9) & (others <= others.min() + 1e-3)
+                costs = costs + clashes
+                if is_clear.any():
+                    costs = np.where(is_clear, costs, np.inf)
                 # The first of equal ones, whatever the rounding errors.
                 best = int(np.argmax(costs <= costs.min() + 1e-3))
                 turn = tried[best]
-            if costs[best] < lowest - 1e-3:
+            if is_clear[best] or costs[best] < lowest - 1e-3:
                 turns[n] = turn
                 twists[n] = trials[n][turn]
                 crowd.positions[crowd.rows[rod.slot]] = rod.positions(

@@ -5,7 +5,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 import pormake
-from pormake.contacts import total_overlap
+from pormake.contacts import CLASH_FRACTION, total_overlap
 from pormake.edge_ends import EdgeEnds, resolve_edge_ends
 from pormake.twist import (
     TWISTS,
@@ -466,6 +466,18 @@ def test_groups_can_be_moved_with_their_block(database, name):
         np.einsum("ni,nj->nij", expected.normals, expected.normals),
         atol=1e-9,
     )
+
+
+def test_overlap_is_not_traded_for_slightly_straighter_bonds(database):
+    """The methyl groups in ZIF-8 touch where its bonds are straightest."""
+    net = database.get_topo("sod")
+    framework = pormake.Builder().build_by_type(
+        net,
+        {0: database.get_bb("N_tetrahedral_Zn")},
+        {(0, 0): database.get_bb("E_2-methylimidazolate")},
+        settle=False,
+    )
+    assert framework.info["min_contact"] >= CLASH_FRACTION
 
 
 @pytest.mark.parametrize("squeeze", [1.0, 0.25])
