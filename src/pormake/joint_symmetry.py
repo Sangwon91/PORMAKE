@@ -420,7 +420,8 @@ class Symmetry:
     def symbol(self, members):
         """Return the symbol of the group with the given elements.
 
-        It is empty where there is no spglib, as in web browsers.
+        It is empty where there is no spglib, as in web browsers, but for
+        the group of the identity alone.
         """
         if self.full.group is None or len(members) == 1:
             return "P1"

@@ -488,11 +488,13 @@ class Builder:
                 block has open ends.
             ``settled_symmetry``
                 Symbol of the space group that the cell and the movement of
-                the blocks were kept to, or ``None`` if nothing settled or if
-                spglib is missing. It is not that of the atoms, unless every
-                block is as symmetric as its slot. Blocks from crystals seldom
-                are exactly: the cell of HKUST-1 settles in Fm-3m, and its
-                atoms have no symmetry within 0.1 angstrom.
+                the blocks were kept to, ``"P1"`` if there was no symmetry. It
+                is ``None`` if nothing settled, or if there was a symmetry but
+                spglib, which knows its name, is missing. It is not that of
+                the atoms, unless every block is as symmetric as its slot.
+                Blocks from crystals seldom are exactly: the cell of HKUST-1
+                settles in Fm-3m, and its atoms have no symmetry within 0.1
+                angstrom.
             ``folded``
                 Whether the net had to be kept from folding up while the
                 blocks settled. Its volume means nothing then, and
