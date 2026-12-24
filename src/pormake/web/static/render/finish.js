@@ -15,7 +15,7 @@ export class Finish {
       film: new Program(gpu, { name: "film", fragment: FILM }),
     };
     // Stand-ins, because every sampler of a program needs a texture of its type.
-    this.noIds = gpu.texture({ width: 1, height: 1, format: "R32UI" });
+    this.noGeometry = gpu.texture({ width: 1, height: 1, format: "RGBA32UI" });
     this.noPrimitives = gpu.texture({ width: 1, height: 1, format: "RGBA32F" });
   }
 
@@ -35,7 +35,7 @@ export class Finish {
   }
 
   // Writes `color`, or a mixture of it and `from`, to a target or the canvas.
-  // `marks` holds the numbers and primitives of what may have a line around.
+  // `marks` holds what is seen in each pixel, and the primitives with their marks.
   // Files begin with the upper row, and their colors do not contain the alpha.
   develop(target, color, { from = color, share = 1, exposure = 1, marks = null, isForFile = false } = {}) {
     const { gpu, programs } = this;
@@ -55,7 +55,7 @@ export class Finish {
     gpu.fill(target, programs.film, {
       uColor: color, uFrom: from, uMix: share, uBloom: source, uGlare: this.levels.length ? GLARE : 0,
       uExposure: exposure, uSize: [width, height], uIsForFile: isForFile, uIsLinear: false,
-      uHasMarks: Boolean(marks), uIds: marks?.ids ?? this.noIds, uPrimitives: marks?.primitives ?? this.noPrimitives,
+      uHasMarks: Boolean(marks), uGeometry: marks?.geometry ?? this.noGeometry, uPrimitives: marks?.primitives ?? this.noPrimitives,
       uMark: marks?.color ?? [0, 0, 0], uMarkWidth: marks?.width ?? 0,
     });
   }

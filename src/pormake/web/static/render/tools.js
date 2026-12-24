@@ -29,7 +29,9 @@ export class Tools {
     const choice = (key, label, options) => {
       const select = make("select", {}, ...options.map(([value, text]) => make("option", { value }, text)));
       select.addEventListener("change", () => viewer.choose({ [key]: select.value }));
-      return { key, select, node: make("label", { className: "view-choice" }, `${label} `, select) };
+      if (label) return { key, select, node: make("label", { className: "view-choice" }, `${label} `, select) };
+      select.setAttribute("aria-label", "Style");
+      return { key, select, node: select };
     };
     const check = (key, label, title = "") => {
       const input = make("input", { type: "checkbox" });
@@ -41,8 +43,17 @@ export class Tools {
       node.addEventListener("click", act);
       return node;
     };
+    // Shows one of the groups of controls below the row, or none.
+    const opener = (text, title = "") => {
+      const node = button(text, () => {
+        this.opened = this.opened === node ? null : node;
+        this.update();
+      }, { title });
+      return node;
+    };
+    this.opened = null;
     this.selects = [
-      choice("style", "Style", STYLES), choice("material", "Material", MATERIALS),
+      choice("style", "", STYLES), choice("material", "Material", MATERIALS),
       choice("scene", "Light", SCENES), choice("quality", "Quality", QUALITIES),
     ];
     this.checks = [
@@ -52,7 +63,9 @@ export class Tools {
     ];
     this.measure = button("Measure", () => viewer.measure(!viewer.isMeasuring), { title: "Distances and angles between atoms" });
     this.fly = button("Fly through", () => this.#try(() => viewer.fly(!viewer.isFlying)), { title: "Fly through the pores" });
-    this.open = button("Save…", () => { this.panel.hidden = !this.panel.hidden; this.update(); });
+    this.look = opener("Look");
+    this.pores = opener("Pores", "Their surface, the largest sphere, and a flight through them");
+    this.open = opener("Save view", "As a picture, a film or a 3D model");
 
     this.size = make("select", {}, ...SIZES.map(([value, text]) => make("option", { value }, text)));
     this.isTransparent = make("input", { type: "checkbox" });
@@ -64,18 +77,25 @@ export class Tools {
         title: "For Blender, presentations and augmented reality on phones; 1 Å becomes 1 cm",
       }),
     ];
-    this.panel = make(
+    const [style, ...looks] = this.selects.map(({ node }) => node);
+    const [depthOfField, ...ofPores] = this.checks.map(({ node }) => node);
+    const saving = make(
       "div", { className: "view-bar", hidden: true },
       make("label", { className: "view-choice" }, "Size ", this.size),
       make("label", { className: "view-check" }, this.isTransparent, " Without background"),
       ...this.actions, this.cancel,
     );
+    // What each of the buttons opens.
+    this.groups = new Map([
+      [this.look, make("div", { className: "view-bar", hidden: true }, ...looks, depthOfField)],
+      [this.pores, make("div", { className: "view-bar", hidden: true }, ...ofPores, this.fly)],
+      [this.open, saving],
+    ]);
     this.note = make("p", { className: "view-note", role: "status" });
     element.classList.add("view-tools");
     element.replaceChildren(
-      make("div", { className: "view-bar" }, ...this.selects.map(({ node }) => node)),
-      make("div", { className: "view-bar" }, ...this.checks.map(({ node }) => node), this.measure, this.fly, this.open),
-      this.panel, this.note,
+      make("div", { className: "view-bar" }, style, this.look, this.pores, this.measure, this.open),
+      ...this.groups.values(), this.note,
     );
     this.update();
   }
@@ -90,19 +110,21 @@ export class Tools {
       select.value = choices[key];
       node.hidden = isNet && (key === "style" || key === "material");
     }
-    for (const { key, input, node } of this.checks) {
+    for (const { key, input } of this.checks) {
       input.checked = choices[key];
-      node.hidden = !isStructure && key !== "depthOfField";
       input.disabled = isFlying;
     }
     this.measure.hidden = isNet || !kind;
     this.measure.disabled = isFlying;
     this.measure.setAttribute("aria-pressed", viewer.isMeasuring);
-    this.fly.hidden = !isStructure;
+    this.pores.hidden = !isStructure;
     this.fly.setAttribute("aria-pressed", isFlying);
     this.open.disabled = !kind;
-    if (!kind) this.panel.hidden = true;
-    this.open.setAttribute("aria-expanded", !this.panel.hidden);
+    if (this.opened?.hidden || this.opened?.disabled) this.opened = null;
+    for (const [node, group] of this.groups) {
+      group.hidden = node !== this.opened;
+      node.setAttribute("aria-expanded", node === this.opened);
+    }
     for (const node of this.actions) node.disabled = Boolean(this.work);
     this.cancel.hidden = !this.work;
     if (!this.work) this.#say(viewer.message());

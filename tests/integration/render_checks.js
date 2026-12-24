@@ -441,6 +441,7 @@ const CHECKS = {
     const drawn = drawCrystal(crystal, { owners });
     // Two layers of four corners and four sides each.
     equal(sizesOfParts(drawn).join(), "12,12", "atoms in each part");
+    equal([drawn.nParts, drawn.periodicity].join(), "2,2", "two layers");
     equal(drawn.bonds.length, 24, "bonds");
     equal(drawn.origins.every(({ index, slot }) => slot === owners[index]), true, "slots");
     for (const slot of [1, 2]) equal(drawn.origins.filter((origin) => origin.slot === slot).length, 8, `atoms of slot ${slot}`);
@@ -456,6 +457,10 @@ const CHECKS = {
   async layers_are_framed_without_their_tall_cell() {
     const drawn = drawNet(SQUARES);
     equal(drawn.filter(({ nodes }) => !nodes).length, 16, "nodes");
+    const { viewer } = theViewer();
+    viewer.showNet(SQUARES);
+    // The camera looks down by 13 degrees, and the layer leans by 32 more.
+    near(rotate(viewer.camera.turn, [0, 0, 1])[2], Math.sin((32 * Math.PI) / 180), 1e-6, "a layer leans toward the camera");
     equal(drawn.filter(({ nodes }) => nodes).length, 24, "edges");
     const { radius, factor } = netScene(SQUARES);
     equal(radius < 3 * factor, true, "size without the cell");
@@ -654,6 +659,16 @@ const CHECKS = {
     await rest("after the loss of the context");
   },
 
+  async structures_show_enough_cells() {
+    const { viewer } = theViewer();
+    const owners = [0, 1, 1, 2, 2];
+    equal(viewer.showStructure({ cif: CIF, owners }).join(), "2,2,2", "layers that were built");
+    equal(viewer.showStructure({ cif: CIF, owners, repeats: [2, 1, 3] }).join(), "2,1,3", "what was asked for");
+    equal(viewer.showStructure({ cif: CIF }).join(), "1,1,1", "a crystal, as it is in its file");
+    equal(viewer.showStructure({ cif: CIF, owners: [] }).join(), "1,1,1", "some atoms belong to no slot");
+    equal(viewer.scene.sources.every((source) => (source?.slot ?? null) === null), true, "so none tells one");
+  },
+
   async bonds_of_a_crystal_can_be_clicked_and_marked() {
     const { viewer, rest, click } = theViewer();
     // One layer, seen from above, so that nothing hides anything.
@@ -683,6 +698,36 @@ const CHECKS = {
     equal(click([0, 0, 0]), null, "nothing to click");
     viewer.showBlock(MOLECULE);
     await rest("after it was empty");
+  },
+
+  // Around both atoms and the bond of one block, and smooth: no pixel is as
+  // blue as the line next to one that has nothing of it.
+  async line_around_a_block_is_drawn_once() {
+    const { viewer, rest } = theViewer();
+    viewer.showStructure({ cif: CIF, owners: [0, 1, 1, 2, 2] });
+    await rest("structure");
+    const bonds = viewer.scene.sources.filter((source) => source?.kind === "bond");
+    equal(new Set(bonds.map(({ atoms, slot }) => `${atoms}:${slot}`)).has("1,2:1"), true, "a bond belongs to its block");
+    equal(bonds.some(({ atoms, slot }) => atoms.includes(0) && slot !== null), false, "one between blocks does not");
+    const look = () => {
+      const { gl } = viewer.gpu;
+      const { width, height } = viewer.canvas;
+      const target = viewer.gpu.target({ width, height, formats: ["RGBA8"] });
+      viewer.finish.develop(target, viewer.moving, { exposure: viewer.studio.exposure, marks: viewer.scene.hasMarks ? { ...viewer.marksOnPicture(), color: [0, 0, 1] } : null });
+      const pixels = new Uint8Array(4 * width * height);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      viewer.gpu.release(target);
+      return pixels;
+    };
+    const plain = look();
+    viewer.markSlots({ selected: [1] });
+    const marked = look();
+    const blue = Array.from({ length: plain.length / 4 }, (_, i) => marked[4 * i + 2] - marked[4 * i] - plain[4 * i + 2] + plain[4 * i]);
+    const [strong, weak] = [blue.filter((v) => v > 160).length, blue.filter((v) => v > 20 && v < 160).length];
+    equal(strong > 20 && weak > 0.3 * strong, true, `pixels of the line: ${strong} full, ${weak} at its sides`);
+    viewer.markSlots({});
+    equal(look().join(), plain.join(), "no line is left");
   },
 
   async blocks_away_from_the_origin_are_framed() {
@@ -882,7 +927,7 @@ const CHECKS = {
     equal(find("button", "Save").disabled, true, "nothing to save yet");
     viewer.showStructure({ cif: CIF, owners: [0, 1, 1, 2, 2] });
     await rest("structure");
-    const style = find("label", "Style").querySelector("select");
+    const style = tools.querySelector('select[aria-label="Style"]');
     style.value = "polyhedra";
     style.dispatchEvent(new Event("change"));
     equal(viewer.choices.style, "polyhedra", "style");
@@ -892,12 +937,17 @@ const CHECKS = {
     equal(/^Zn1–C2 \d+\.\d{3} Å$/.test(viewer.message()), true, viewer.message());
     element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     equal(viewer.isMeasuring, false, "Escape ends measuring");
+    equal(isShown(find("button", "Fly")), false, "the row is short");
+    find("button", "Pores").click();
+    equal(isShown(find("button", "Fly")), true, "what has to do with pores");
+    find("button", "Look").click();
+    equal([find("button", "Fly"), find("label", "Light")].map(isShown).join(), "false,true", "one group at a time");
     find("button", "Fly").click();
     for (let i = 0; i < 100 && !tools.querySelector(".view-bad") && !viewer.isFlying; i += 1) await sleep(50);
     equal(viewer.isFlying || Boolean(tools.querySelector(".view-bad")), true, "flies or says why not");
     viewer.fly(false);
     viewer.showBlock(MOLECULE);
-    equal(isShown(find("button", "Fly")), false, "no flight through a block");
+    equal(isShown(find("button", "Pores")), false, "a block has no pores");
     equal(isShown(find("button", "Measure")), true, "measuring in a block");
   },
 };

@@ -567,7 +567,11 @@ export function structureScene(crystal, {
     sourceOf: (i) => ({
       kind: "atom", index: origins[i].index, element: atoms[i][0], slot: origins[i].slot, position: atoms[i].slice(1),
     }),
-    bondSourceOf: (k) => ({ kind: "bond", ...bondOrigins[k] }),
+    // A bond inside of a building block belongs to its slot, too.
+    bondSourceOf: (k) => {
+      const [slot, other] = bonds[k].map((i) => origins[i].slot);
+      return { kind: "bond", slot: slot === other ? slot : null, ...bondOrigins[k] };
+    },
   });
   const size = Math.cbrt(crystal.cell.reduce((product, v) => product * norm(v), 1));
   const cutLook = parts.look(paint(toLinear(hexToRgb(CUT_COLOR))), { roughness: 0.42, coat: 0.35 });

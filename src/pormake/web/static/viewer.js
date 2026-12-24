@@ -25,6 +25,7 @@ export { typeColor };
 // Structures of rods and sheets are repeated, as far as no more atoms result.
 const MANY_ATOMS = 6000;
 const REPEATS = { rod: [3, 3, 1], sheet: [2, 2, 2] };
+const REPEATS_OF_LAYERS = [2, 2, 2];
 // Frames without a change until the full number of pixels is drawn, and until
 // the picture for motion is smooth.
 const PAUSE_FRAMES = 3;
@@ -50,6 +51,8 @@ const QUALITIES = {
   best: { isTraced: true, scale: 1, rest: 1, samples: 8192, noise: 0.004 },
 };
 
+// Width of the line around what is selected, in pixels of the page.
+const MARK_WIDTH = 2;
 // Pixels beside a thin bond where a click still means it.
 const NEAR = 5;
 // Radius in angstrom that a way through the pores needs for the camera.
@@ -63,6 +66,11 @@ const DEGREE = Math.PI / 180;
 const ASIDE = turnAbout([0, 1, 0], 18 * DEGREE);
 const ALONG_B = multiply(ASIDE, turnAbout([1, 0, 0], -90 * DEGREE));
 const ALONG_C = turnAbout([0, 1, 0], 6 * DEGREE);
+
+// Layers lean toward the camera: one of them a lot, so that its meshes can be
+// seen, and several a little, so that the gaps between them can be seen, too.
+const LAYER = multiply(turnAbout([1, 0, 0], 32 * DEGREE), ALONG_B);
+const LAYERS = multiply(turnAbout([1, 0, 0], 16 * DEGREE), ALONG_B);
 
 // Blocks this much thinner than long show their broad side.
 const FLAT = 0.35;
@@ -179,7 +187,7 @@ export class Viewer {
 
   showNet(net) {
     this.marks = NO_MARKS;
-    const content = { home: ALONG_B };
+    const content = { home: net.periodicity === 2 ? LAYER : ALONG_B };
     content.make = () => netScene(net, { ...this.marks, copies: content.copies });
     this.#show(content);
   }
@@ -193,17 +201,23 @@ export class Viewer {
   // for a number of cells along each axis, and the function returns how many
   // are drawn. `owners` holds the slot of every atom, and nothing if some of
   // the atoms belong to none.
-  showStructure({ cif, kind = null, owners: slots = null, repeats: wanted = REPEATS[kind] ?? [1, 1, 1] }) {
+  showStructure({ cif, kind = null, owners: slots = null, repeats: wanted = REPEATS[kind] }) {
     const crystal = readCif(cif);
     const owners = slots?.length ? slots : null;
     if (kind === "rod") crystal.cell = turnUpright(crystal.cell);
-    const repeats = [...wanted];
-    while (Math.max(...repeats) > 1 && repeats.reduce((n, count) => n * count, crystal.atoms.length) > MANY_ATOMS) {
-      repeats[repeats.indexOf(Math.max(...repeats))] -= 1;
-    }
-    const drawn = drawCrystal(crystal, { owners, repeats });
+    const draw = (cells) => {
+      const repeats = [...cells];
+      while (Math.max(...repeats) > 1 && repeats.reduce((n, count) => n * count, crystal.atoms.length) > MANY_ATOMS) {
+        repeats[repeats.indexOf(Math.max(...repeats))] -= 1;
+      }
+      return drawCrystal(crystal, { owners, repeats });
+    };
+    let drawn = draw(wanted ?? [1, 1, 1]);
+    // One cell of a layer that PORMAKE built is not even one mesh.
+    if (!wanted && owners && drawn.periodicity === 2) drawn = draw(REPEATS_OF_LAYERS);
     this.marks = NO_MARKS;
-    const content = { crystal, owners, home: kind === "rod" ? ALONG_C : ALONG_B };
+    const layers = drawn.periodicity === 2 && (drawn.nParts > 1 ? LAYERS : LAYER);
+    const content = { crystal, owners, home: kind === "rod" ? ALONG_C : layers || ALONG_B };
     content.make = () => {
       const { poreSurface, largestSphere } = this.choices;
       return structureScene(drawn, {
@@ -211,7 +225,7 @@ export class Viewer {
       });
     };
     this.#show(content);
-    return repeats;
+    return drawn.repeats;
   }
 
   // Colors bonds of the structure, each given by the numbers of its atoms in
@@ -602,7 +616,7 @@ export class Viewer {
   // Light to the picture on the screen.
   #develop(light, options = {}) {
     this.isStale = false;
-    this.finish.develop(null, light, { exposure: this.studio.exposure, marks: this.#marks(), ...options });
+    this.finish.develop(null, light, { exposure: this.studio.exposure, marks: this.marksOnPicture(), ...options });
   }
 
   // One frame of the picture for motion.
@@ -697,12 +711,14 @@ export class Viewer {
     return { focus, aperture: this.choices.depthOfField ? 0.0055 * focus : 0 };
   }
 
-  #marks() {
+  // What the line around the selected slots needs.
+  marksOnPicture() {
     if (!this.scene.hasMarks) return null;
     const color = getComputedStyle(this.element).getPropertyValue("--accent").trim() || "#0b5cad";
     return {
-      ids: this.raster.screens.ids.texture, primitives: this.raster.primitives, color: hexToRgb(color),
-      width: 2.5 * (window.devicePixelRatio || 1),
+      geometry: this.raster.screens.geometry.texture, primitives: this.raster.primitives, color: hexToRgb(color),
+      // In pixels of the geometry, which is smaller in motion.
+      width: (MARK_WIDTH * this.raster.screens.width) / this.element.clientWidth,
     };
   }
 }

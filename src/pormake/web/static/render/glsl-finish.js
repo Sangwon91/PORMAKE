@@ -176,7 +176,7 @@ uniform vec2 uSize;
 uniform bool uIsForFile;
 uniform bool uIsLinear;   // no film at all, for tests
 uniform bool uHasMarks;
-uniform usampler2D uIds;
+uniform usampler2D uGeometry;
 uniform sampler2D uPrimitives;
 uniform vec3 uMark;       // color of marks, as on the screen
 uniform float uMarkWidth;
@@ -187,11 +187,48 @@ float film(float x) {
   x = x * x / (x + 0.006);
   return x < straight ? x : 1.0 - (1.0 - straight) * exp(-(x - straight) / (1.0 - straight));
 }
-bool isMarked(ivec2 pixel) {
-  uint id = texelFetch(uIds, clamp(pixel, ivec2(0), textureSize(uIds, 0) - 1), 0).r;
-  if (id == 0u) return false;
+const uint TABLE = 0xffffffffu; // as in glsl-raster.js
+bool isMarked(uint id) {
+  if (id == 0u || id == TABLE) return false;
   int row = 3 * int(id) - 1;
   return texelFetch(uPrimitives, ivec2(row & 2047, row >> 11), 0).w > 0.5;
+}
+// How much of a pixel the line around all marked things covers. The share of
+// marked pixels nearby tells how far away their edge is, as if it was blurred;
+// so the line is smooth although a pixel is either marked or not.
+float lineAt(vec2 at) {
+  ivec2 size = textureSize(uGeometry, 0);
+  ivec2 pixel = ivec2(at);
+  uvec4 here = texelFetch(uGeometry, clamp(pixel, ivec2(0), size - 1), 0);
+  float spread = 0.5 * uMarkWidth;
+  int reach = int(ceil(uMarkWidth + 0.5));
+  float marked = 0.0;
+  float all = 0.0;
+  float nearest = 1e9;
+  uint id = 0u;
+  bool isIn = false;
+  for (int y = -reach; y <= reach; y += 1) {
+    for (int x = -reach; x <= reach; x += 1) {
+      ivec2 other = pixel + ivec2(x, y);
+      uvec4 there = texelFetch(uGeometry, clamp(other, ivec2(0), size - 1), 0);
+      if (there.z != id) {
+        id = there.z;
+        isIn = isMarked(id);
+      }
+      vec2 away = vec2(other) + 0.5 - at;
+      float weight = exp(-0.5 * dot(away, away) / (spread * spread));
+      all += weight;
+      if (!isIn) continue;
+      marked += weight;
+      nearest = min(nearest, uintBitsToFloat(there.y));
+    }
+  }
+  if (marked == 0.0) return 0.0;
+  // Not over what is in front of them.
+  if (here.z != 0u && !isMarked(here.z) && uintBitsToFloat(here.y) < nearest) return 0.0;
+  float share = clamp(marked / all, 1e-4, 1.0 - 1e-4);
+  float outside = spread * log((1.0 - share) / share) / 1.7; // of a straight edge, about
+  return smoothstep(-0.5, 0.4, outside) * (1.0 - smoothstep(uMarkWidth - 0.5, uMarkWidth + 0.5, outside));
 }
 void main() {
   vec2 place = gl_FragCoord.xy / uSize;
@@ -210,16 +247,7 @@ void main() {
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   c += grain / 255.0;
   if (uHasMarks) {
-    vec2 at = place * vec2(textureSize(uIds, 0));
-    ivec2 pixel = ivec2(at);
-    int reach = int(ceil(uMarkWidth));
-    float nearest = 1e3;
-    for (int y = -reach; y <= reach; y += 1) {
-      for (int x = -reach; x <= reach; x += 1) {
-        if (isMarked(pixel + ivec2(x, y))) nearest = min(nearest, length(vec2(pixel + ivec2(x, y)) + 0.5 - at));
-      }
-    }
-    float line = (1.0 - smoothstep(uMarkWidth - 1.0, uMarkWidth, nearest)) * (nearest < 0.75 ? 0.18 : 1.0);
+    float line = lineAt(place * vec2(textureSize(uGeometry, 0)));
     c = mix(c, uMark, line);
     alpha = mix(alpha, 1.0, line);
   }

@@ -496,8 +496,10 @@ function drawBuildButton() {
 }
 
 function markSlots() {
-  const { place } = state;
-  const selected = place.index === undefined ? slotsOf(place) : [place.index];
+  const { place, view } = state;
+  // Half of a structure with a line around it would be hard to look at.
+  const all = view === "framework" ? [] : slotsOf(place);
+  const selected = place.index === undefined ? all : [place.index];
   const blocks = [...new Set(Object.values(state.slots))];
   // Colors that no type of nodes has, as far as there are enough.
   const first = state.net.node_types.length;
@@ -1027,14 +1029,14 @@ function colorCopies() {
   viewer.colorBy($("color-copies").checked ? packing.copy_of_atom : null);
 }
 
-// A click on a node, an edge or an atom selects its slot alone.
+// A click on a node, an edge or a part of a block selects its slot alone.
 function pick(hit) {
   if (state.area === "crystal") {
     if (hit?.kind === "bond" && state.view === "crystal") pickBond(hit.atoms);
     return;
   }
   const slot = hit?.slot;
-  if (!state.slotInfo.has(slot) || (hit.kind === "atom" && !isCurrent())) return;
+  if (!state.slotInfo.has(slot) || (state.view === "framework" && !isCurrent())) return;
   state.actions += 1;
   selectPlace(placeOfSlot(slot));
 }

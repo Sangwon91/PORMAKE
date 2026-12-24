@@ -17,8 +17,9 @@ const NET_NODES = 100;
 // is `shift` cells away. `isClosed` tells along which axes the pieces on the
 // first face of the drawn cells are repeated on the last one.
 //
-// Returns [piece, image, part] for each copy, where `part` counts what is not
-// joined to each other.
+// Returns `chosen`, [piece, image, part] for each copy, where `part` counts what
+// is not joined to each other; how many such parts there are; and in how many
+// directions they go on without end, 2 for layers.
 function choosePieces(centers, links, repeats, isClosed = [true, true, true]) {
   const neighbors = centers.map(() => []);
   for (const [u, v, shift] of links) {
@@ -26,7 +27,7 @@ function choosePieces(centers, links, repeats, isClosed = [true, true, true]) {
     neighbors[v].push([u, subtract(NONE, shift)]);
   }
   const chosen = [];
-  const strandOf = findStrands(neighbors);
+  const { strandOf, periodicity } = findStrands(neighbors);
   const strands = new Map();
   const keyOf = (u, image) => `${u} ${image}`;
   centers.forEach((center, u) => {
@@ -49,12 +50,12 @@ function choosePieces(centers, links, repeats, isClosed = [true, true, true]) {
   [...strands.values()].forEach((copies, part) => {
     for (const [u, image] of joinPieces(copies, neighbors, keyOf).values()) chosen.push([u, image, part]);
   });
-  return chosen;
+  return { chosen, nParts: strands.size, periodicity };
 }
 
 // Structures may consist of parts that are separate by nature: layers, rods,
 // nets that go through each other. Returns a function that names the part to
-// which a copy of a piece belongs.
+// which a copy of a piece belongs, and in how many directions the parts repeat.
 function findStrands(neighbors) {
   const place = neighbors.map(() => null); // of a piece, seen from the first one
   const lattice = []; // for each group, the shifts that lead back to the same part
@@ -81,7 +82,10 @@ function findStrands(neighbors) {
     }
     lattice.push(basis);
   });
-  return (u, image) => `${group[u]} ${reduce(lattice[group[u]], subtract(image, place[u]))}`;
+  return {
+    strandOf: (u, image) => `${group[u]} ${reduce(lattice[group[u]], subtract(image, place[u]))}`,
+    periodicity: lattice.reduce((most, basis) => Math.max(most, basis.length), 0),
+  };
 }
 
 // Adds a vector of whole numbers to a basis in echelon form: every row has its
@@ -207,7 +211,8 @@ function growToward(main, drawn, wanted, around, keyOf) {
 //
 // Atoms are [symbol, x, y, z] and bonds [i, j]. `origins` tells for each atom
 // its index in the crystal, its slot and its cell, and `bondOrigins` the bond
-// of the crystal. `hydrogenBonds` are pairs of atoms like `bonds`.
+// of the crystal. `hydrogenBonds` are pairs of atoms like `bonds`, `nParts` and
+// `periodicity` are those of `choosePieces`.
 export function drawCrystal(crystal, { owners = null, repeats = [1, 1, 1] } = {}) {
   const { cell, atoms: all, bonds: links } = crystal;
   const contacts = findHydrogenBonds(crystal);
@@ -218,7 +223,8 @@ export function drawCrystal(crystal, { owners = null, repeats = [1, 1, 1] } = {}
   const joints = links.map(([i, j, image]) => [pieceOf[i], pieceOf[j], subtract(add(shifts[i], image), shifts[j])])
     .filter(([u, v, shift]) => u !== v || shift.some((n) => n !== 0));
 
-  const drawn = { cell, repeats, atoms: [], bonds: [], hydrogenBonds: [], origins: [], bondOrigins: [] };
+  const { chosen, ...facts } = choosePieces(centers, joints, repeats);
+  const drawn = { cell, repeats, ...facts, atoms: [], bonds: [], hydrogenBonds: [], origins: [], bondOrigins: [] };
   const places = new Map();
   const addAtom = (i, place) => {
     if (places.has(`${i} ${place}`)) return;
@@ -226,7 +232,7 @@ export function drawCrystal(crystal, { owners = null, repeats = [1, 1, 1] } = {}
     drawn.atoms.push([all[i].symbol, ...toCartesian(add(all[i].fraction, place), cell)]);
     drawn.origins.push({ index: i, slot: owners?.[i] ?? null, image: place });
   };
-  for (const [u, image] of choosePieces(centers, joints, repeats)) {
+  for (const [u, image] of chosen) {
     for (const i of pieces[u]) addAtom(i, add(image, shifts[i]));
   }
   if (!owners) showEveryBond(links, drawn.origins.slice(), places, addAtom);
@@ -322,7 +328,7 @@ export function drawNet({ cell, periodicity, nodes, edges }) {
   // One layer is enough.
   const isFlat = periodicity === 2;
   const repeats = isFlat ? [0, 1].map(() => (nodes.length > 8 ? 1 : 3)).concat(1) : repeatsOf(cell, nodes.length, edges);
-  const chosen = nodes.length ? choosePieces(centers, links, repeats, [true, true, !isFlat]) : [];
+  const { chosen } = nodes.length ? choosePieces(centers, links, repeats, [true, true, !isFlat]) : { chosen: [] };
   return chosen.map(([k, image, part]) => {
     const shift = toCartesian(image, cell);
     if (k < nodes.length) return { slot: nodes[k].slot, part, positions: [add(nodes[k].position, shift)] };

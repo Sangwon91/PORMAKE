@@ -30,7 +30,8 @@
 /* Controls */
 
 .view-tools { margin-top: 0.4rem; font-size: 0.93rem; }
-.view-bar { display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; align-items: center; }
+.view-bar { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; align-items: center; }
+.view-bar + .view-bar { column-gap: 0.9rem; }
 .view-bar + .view-bar { margin-top: 0.35rem; }
 .view-tools label { display: inline-flex; gap: 0.35rem; align-items: center; margin: 0; font-weight: 400; }
 .view-choice { color: var(--muted); }
@@ -41,7 +42,8 @@
   background: var(--selected);
 }
 .view-tools input[type="checkbox"] { min-height: 0; margin: 0; accent-color: var(--accent); }
-.view-note { min-height: 1.45em; margin-top: 0.3rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.view-note:not(:empty) { margin-top: 0.3rem; }
+.view-note { color: var(--muted); font-variant-numeric: tabular-nums; }
 .view-bad { color: var(--bad); }
 
 @media (max-width: 1023px) {
