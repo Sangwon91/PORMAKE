@@ -1,0 +1,346 @@
+"""Removing linkers and nodes, and closing what they leave open."""
+
+import ase
+import numpy as np
+import pytest
+
+import pormake as pm
+from pormake.capping import cap_ends, remove_linkers, remove_nodes, vacancy
+
+
+@pytest.fixture
+def methyl():
+    """Return a methyl group with its connection point on the x axis."""
+    turns = np.radians([0, 120, 240])
+    hydrogens = np.column_stack(
+        [np.full(3, 0.363), 1.028 * np.cos(turns), 1.028 * np.sin(turns)]
+    )
+    return pm.BuildingBlock.from_atoms(
+        ase.Atoms("CH3X", [[0, 0, 0], *hydrogens, [-0.75, 0, 0]]),
+        "methyl",
+        [(0, 1), (0, 2), (0, 3), (0, 4)],
+    )
+
+
+def bond_directions(block):
+    """Return the unit vectors from the atoms to the connection points."""
+    vectors = block.connection_points - block.atoms.positions[block.anchors]
+    return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+
+
+@pytest.fixture
+def fcu(database):
+    """Return a net of one node with twelve edges, and its blocks."""
+    net = database.get_topo("fcu")
+    edges = {
+        e: database.get_bb("E14") for e in map(tuple, net.unique_edge_types)
+    }
+    nodes = {0: database.get_bb("N419")}
+    return net, pm.Builder().make_bbs_by_type(net, nodes, edges)
+
+
+@pytest.fixture
+def tbo(database):
+    """Return a net whose nodes are joined without linkers."""
+    net = database.get_topo("tbo")
+    nodes = {0: database.get_bb("N10"), 1: database.get_bb("N409")}
+    return net, pm.Builder().make_bbs_by_type(net, nodes)
+
+
+# E52 is bent.
+@pytest.mark.parametrize("name", ["E14", "E52", "N419", "N10"])
+def test_caps_stand_where_the_removed_block_was_bonded(database, name):
+    block = database.get_bb(name)
+    capped = cap_ends(block)
+    n = block.n_connection_points
+    assert sorted(capped.atoms.symbols) == ["H"] * n + ["X"] * n
+    assert capped.open_ends.size == 0
+    np.testing.assert_allclose(
+        capped.connection_points, block.connection_points
+    )
+    # The bond of the neighbor keeps its direction.
+    np.testing.assert_allclose(
+        bond_directions(capped), bond_directions(block), atol=1e-6
+    )
+
+
+@pytest.mark.parametrize(
+    ("cap", "neighbor_radius", "length"),
+    [("H", 0.75, 1.08), ("F", 0.75, 1.32), ("H", 0.66, 0.99), ("C", 0.75, 1.5)],
+)
+def test_bonds_to_caps_have_the_usual_length(
+    database, cap, neighbor_radius, length
+):
+    """Each half of a joint has the covalent radius of its atom."""
+    capped = cap_ends(database.get_bb("E14"), cap)
+    half = np.linalg.norm(
+        capped.connection_points - capped.atoms.positions[capped.anchors],
+        axis=1,
+    )
+    assert neighbor_radius + half == pytest.approx(length, abs=0.01)
+
+
+def test_one_end_can_stay_open(database):
+    linker = database.get_bb("E14")
+    for end in (0, 1):
+        capped = cap_ends(linker, "H", ends=(end,))
+        assert capped.open_ends.tolist() == [1 - end]
+        assert capped.atoms.symbols.count("H") == 1
+        np.testing.assert_allclose(
+            capped.connection_points, linker.connection_points
+        )
+
+
+def test_a_vacancy_is_a_node_without_atoms(database):
+    node = database.get_bb("N419")
+    empty = vacancy(node)
+    assert set(empty.atoms.symbols) == {"X"}
+    assert empty.open_ends.tolist() == list(range(12))
+    np.testing.assert_allclose(empty.connection_points, node.connection_points)
+
+
+def test_a_molecule_can_be_the_cap(database, methyl):
+    linker = database.get_bb("E63")  # bent
+    capped = cap_ends(linker, methyl)
+    assert capped.atoms.symbols.count("C") == 2
+    assert capped.atoms.symbols.count("H") == 6
+    np.testing.assert_allclose(
+        bond_directions(capped), bond_directions(linker), atol=1e-6
+    )
+    # The cap has kept its shape and its hand.
+    shape = methyl.atoms.get_all_distances()
+    for own in ([0, 1, 2, 3, 8], [4, 5, 6, 7, 9]):
+        found = capped.atoms[own].get_all_distances()
+        np.testing.assert_allclose(found, shape, atol=1e-6)
+
+
+def test_the_plane_of_a_cap_is_that_of_the_linker(database):
+    """A formate in place of a carboxylate lies as the ring did."""
+    formyl = pm.BuildingBlock.from_atoms(
+        ase.Atoms(
+            "CO2X", [[0, 0, 0], [0.6, 0, 1.1], [0.6, 0, -1.1], [-0.75, 0, 0]]
+        ),
+        "carboxylate",
+        [(0, 1), (0, 2), (0, 3)],
+    )
+    linker = database.get_bb("E14")  # benzene in the plane of its hydrogens
+    ring = linker.atoms.positions[linker.atoms.numbers > 0]
+    normal = np.linalg.svd(ring - ring.mean(axis=0))[2][2]
+    capped = cap_ends(linker, formyl)
+    across = (capped.atoms.positions - linker.centroid) @ normal
+    assert np.abs(across).max() < 0.05
+
+
+def test_bonds_belong_to_the_right_copy_of_the_cap(database, methyl):
+    capped = cap_ends(database.get_bb("N10"), methyl, ends=[0, 2])
+    lengths = [
+        round(float(capped.atoms.get_distance(*bond)), 2)
+        for bond in capped.bonds
+    ]
+    assert sorted(lengths) == [0.75] * 2 + [1.09] * 6
+    assert capped.open_ends.tolist() == [1]
+
+
+@pytest.mark.parametrize(
+    ("cap", "ends", "message"),
+    [
+        ("Xx", None, "no chemical element"),
+        ("X", None, "no chemical element"),
+        ("CH3", None, "no chemical element"),
+        ("H", (2,), "has the ends 0 to 1"),
+        ("H", (-1,), "has the ends 0 to 1"),
+    ],
+)
+def test_impossible_caps_are_refused(database, cap, ends, message):
+    with pytest.raises(ValueError, match=message):
+        cap_ends(database.get_bb("E14"), cap, ends)
+
+
+def test_a_cap_has_one_connection_point(database):
+    with pytest.raises(ValueError, match="E9 has 2 connection points"):
+        cap_ends(database.get_bb("E14"), database.get_bb("E9"))
+
+
+def test_a_linker_without_room_for_its_caps_is_refused(tmp_path):
+    atoms = ase.Atoms("XOX", [[-0.66, 0, 0], [0, 0, 0], [0.66, 0, 0]])
+    oxide = pm.BuildingBlock.from_atoms(atoms, "oxide", [(0, 1), (1, 2)])
+    with pytest.raises(ValueError, match="oxide is too short"):
+        cap_ends(oxide)
+    assert cap_ends(oxide, ends=(0,)).open_ends.tolist() == [1]
+
+
+def test_removing_linkers_leaves_the_given_list_alone(fcu):
+    net, bbs = fcu
+    before = list(bbs)
+    slots = net.edge_indices[[0, 3]]
+    changed = remove_linkers(net, bbs, [*slots, slots[0]])
+    assert all(a is b for a, b in zip(bbs, before, strict=True))
+    different = [
+        i
+        for i, (a, b) in enumerate(zip(bbs, changed, strict=True))
+        if a is not b
+    ]
+    assert different == slots.tolist()
+    assert all(changed[i].atoms.symbols.count("H") == 2 for i in slots)
+
+
+def test_framework_with_missing_linkers(fcu, builder):
+    """Each of them leaves two formates, and the cell stays the same."""
+    net, bbs = fcu
+    perfect = builder.build(net, bbs)
+    slot = int(net.edge_indices[0])
+    defective = builder.build(net, remove_linkers(net, bbs, slot))
+
+    ring = {"C": 6, "H": 4}
+    change = {
+        s: perfect.atoms.symbols.count(s) - defective.atoms.symbols.count(s)
+        for s in ("C", "H", "O", "Zr")
+    }
+    assert change == {"C": ring["C"], "H": ring["H"] - 2, "O": 0, "Zr": 0}
+    np.testing.assert_allclose(
+        defective.atoms.cell.cellpar(), perfect.atoms.cell.cellpar(), atol=0.02
+    )
+
+
+def ends_of(net, node):
+    """Return the edges of a node."""
+    return [n.index for n in net.neighbor_list[node]]
+
+
+def test_a_removed_node_takes_its_linkers_along(database, fcu):
+    net, _ = fcu
+    net = net * (2, 1, 1)
+    nodes = {0: database.get_bb("N419")}
+    edges = {
+        e: database.get_bb("E14") for e in map(tuple, net.unique_edge_types)
+    }
+    bbs = pm.Builder().make_bbs_by_type(net, nodes, edges)
+    changed = remove_nodes(net, bbs, [0])
+
+    assert changed[0].open_ends.size == 12
+    assert changed[1] is bbs[1]
+    for slot in net.edge_indices:
+        first, second, _ = net.get_edge_ends(slot)
+        # The first connection point is laid to the first node here.
+        expected = [end for end, n in enumerate((first, second)) if n == 0]
+        if expected:
+            assert changed[slot].open_ends.tolist() == expected
+            assert changed[slot].atoms.symbols.count("H") == 2 - len(expected)
+        else:
+            assert changed[slot] is bbs[slot]
+
+
+def test_the_cap_is_on_the_side_of_the_neighbor(database):
+    """The first connection point goes to the node of lower type."""
+    net = database.get_topo("tbo")
+    nodes = {0: database.get_bb("N10"), 1: database.get_bb("N409")}
+    bbs = pm.Builder().make_bbs_by_type(
+        net, nodes, {(0, 1): database.get_bb("E14")}
+    )
+    node = {t: int(np.flatnonzero(net.node_types == t)[0]) for t in (0, 1)}
+    for t in (0, 1):
+        changed = remove_nodes(net, bbs, node[t])
+        for slot in ends_of(net, node[t]):
+            assert changed[slot].open_ends.tolist() == [t]
+
+
+def test_linkers_between_removed_nodes_become_empty(database):
+    net = database.get_topo("pcu") * (2, 1, 1)
+    linker = database.get_bb("E14")
+    bbs = pm.Builder().make_bbs_by_type(
+        net, {0: database.get_bb("N16")}, {(0, 0): linker}
+    )
+    changed = remove_nodes(net, bbs, 0)
+    states = sorted(len(changed[s].open_ends) for s in ends_of(net, 0))
+    # Along y and z the node is bonded to its own copies.
+    assert states == [1, 1, 2, 2, 2, 2]
+
+
+def test_nodes_can_be_removed_one_after_the_other(database):
+    net = database.get_topo("pcu") * (3, 1, 1)
+    bbs = pm.Builder().make_bbs_by_type(
+        net, {0: database.get_bb("N16")}, {(0, 0): database.get_bb("E14")}
+    )
+    first, second, _ = net.node_indices
+    at_once = remove_nodes(net, bbs, [first, second])
+    in_turn = remove_nodes(net, remove_nodes(net, bbs, first), second)
+    for a, b in zip(at_once, in_turn, strict=True):
+        assert list(a.atoms.symbols) == list(b.atoms.symbols)
+        np.testing.assert_allclose(a.atoms.positions, b.atoms.positions)
+    # Neither does it matter if a linker of a removed node is removed again.
+    again = remove_linkers(net, at_once, ends_of(net, 0))
+    for a, b in zip(at_once, again, strict=True):
+        assert a.open_ends.tolist() == b.open_ends.tolist()
+
+
+def test_neighbors_that_are_joined_directly_are_capped(tbo, builder):
+    """Without linkers, the caps take the place of the node itself."""
+    net, bbs = tbo
+    node = int(net.node_indices[0])
+    n = len(net.neighbor_list[node])
+    changed = remove_nodes(net, bbs, node)
+    assert changed[node].atoms.symbols.count("H") == n
+    assert changed[node].open_ends.size == 0
+
+    perfect, defective = builder.build(net, bbs), builder.build(net, changed)
+    lost = bbs[node].atoms.symbols
+    for s in ("C", "H", "Cu", "O"):
+        assert perfect.atoms.symbols.count(s) - defective.atoms.symbols.count(
+            s
+        ) == lost.count(s) - (n if s == "H" else 0)
+
+
+@pytest.mark.parametrize(
+    ("function", "slots", "message"),
+    [
+        (remove_linkers, 0, "Slot 0 of fcu is a node, not an edge"),
+        (remove_linkers, 99, "fcu has the slots 0 to 27, but no 99"),
+        (remove_linkers, -1, "fcu has the slots 0 to 27, but no -1"),
+        (remove_nodes, 4, "Slot 4 of fcu is an edge, not a node"),
+        (remove_nodes, range(4), "every node of fcu"),
+        (remove_nodes, 1.5, "whole numbers"),
+    ],
+)
+def test_slots_that_cannot_be_removed(fcu, function, slots, message):
+    net, bbs = fcu
+    with pytest.raises(ValueError, match=message):
+        function(net, bbs, slots)
+
+
+def test_an_edge_without_linker_cannot_be_removed(tbo):
+    net, bbs = tbo
+    slot = int(net.edge_indices[0])
+    with pytest.raises(ValueError, match=f"Edge slot {slot} of tbo is empty"):
+        remove_linkers(net, bbs, slot)
+
+
+def test_removed_nodes_that_are_joined_directly_are_refused(tbo):
+    """Nobody knows before the build which ends of the block meet."""
+    net, bbs = tbo
+    node = int(net.node_indices[0])
+    other, *_ = {
+        i for i in net.get_edge_ends(ends_of(net, node)[0])[:2] if i != node
+    }
+    with pytest.raises(ValueError, match="bonded without a linker"):
+        remove_nodes(net, bbs, [node, other])
+    with pytest.raises(ValueError, match="bonded without a linker"):
+        remove_nodes(net, remove_nodes(net, bbs, node), other)
+
+
+def test_a_node_that_is_bonded_to_its_own_copy_is_refused(database):
+    net = database.get_topo("pcu") * (2, 1, 1)
+    bbs = pm.Builder().make_bbs_by_type(net, {0: database.get_bb("N16")})
+    with pytest.raises(ValueError, match="or to its own copy"):
+        remove_nodes(net, bbs, net.node_indices[0])
+
+
+def test_blocks_must_belong_to_the_net(fcu):
+    net, bbs = fcu
+    with pytest.raises(ValueError, match="27 building blocks"):
+        remove_linkers(net, bbs[:-1], net.edge_indices[0])
+
+
+def test_functions_are_public():
+    for name in ("cap_ends", "vacancy", "remove_linkers", "remove_nodes"):
+        assert name in pm.__all__
+        assert getattr(pm, name) is getattr(pm.capping, name)
