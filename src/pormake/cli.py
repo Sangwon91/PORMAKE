@@ -172,17 +172,19 @@ class _VersionAction(argparse.Action):
 
 
 def _count(text: str) -> int:
-    """Parse a number of items."""
-    if (value := int(text)) < 0:
-        raise ValueError
-    return value
+    """Parse a number of building blocks."""
+    if not text.isdecimal():
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of blocks")
+    return int(text)
 
 
 def _port(text: str) -> int:
     """Parse a TCP port."""
-    if not 0 <= (value := int(text)) <= 65535:
-        raise ValueError
-    return value
+    if not text.isdecimal() or int(text) > 65535:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a port from 0 to 65535"
+        )
+    return int(text)
 
 
 def _split_pairs(items: list[str], parse_type: Callable) -> dict:

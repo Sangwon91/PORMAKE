@@ -159,6 +159,21 @@ def test_wrong_usage_exits_with_2(args, capsys):
     assert "usage: pormake" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["topology", "tbo", "--fits", "-1"], "'-1' is not a number of blocks"),
+        (["web", "--port", "abc"], "'abc' is not a port from 0 to 65535"),
+        (["web", "--port", "99999"], "'99999' is not a port from 0 to 65535"),
+    ],
+)
+def test_wrong_numbers_are_explained(args, expected, capsys):
+    """The message is for the user and names no function."""
+    with pytest.raises(SystemExit):
+        cli.main(args)
+    assert expected in capsys.readouterr().err
+
+
 def test_version_is_the_installed_one(capsys):
     """``--version`` prints the version of the package."""
     with pytest.raises(SystemExit) as error:
