@@ -14,18 +14,19 @@ import copy
 import dataclasses
 import functools
 import itertools
+from pathlib import Path
 
 import ase
 import ase.visualize
 import numpy as np
 from ase.data import chemical_symbols
 
-from .cgd import read_cgd_nets
+from .cgd import format_cgd, read_cgd_nets
 from .cif import Bond, cif_path, write_cif
 from .connectivity import expand, wrap
 from .local_structure import LocalStructure
 from .neighbor_list import NeighborList
-from .net import NetConnectivityError, NetFormatError
+from .net import NetConnectivityError, NetFormatError, plain_net
 
 
 class Topology:
@@ -762,6 +763,39 @@ class Topology:
             bonds=bonds,
             comments=[f"Topology {self.name}"],
         )
+
+    def write_cgd(self, filename):
+        """Write the net to a ``.cgd`` file, which ``Topology`` reads.
+
+        All nodes and edges are listed, without symmetry. Reading the file
+        gives the same nodes and edges in the same order, but every node is a
+        type of its own. The slots of a supercell get other numbers, because
+        all nodes come before all edges.
+
+        Parameters
+        ----------
+        filename : str or pathlib.Path
+            Output path; a ``.cgd`` suffix is appended when absent.
+
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
+        """
+        numbers = {slot: k for k, slot in enumerate(self.node_indices)}
+        edges = [self.get_edge_ends(e) for e in self.edge_indices]
+        net = plain_net(
+            self.name,
+            self.atoms.cell.cellpar(),
+            self.atoms.get_scaled_positions(wrap=False)[self.node_indices],
+            [(numbers[i], numbers[j]) for i, j, _ in edges],
+            [image for *_, image in edges],
+            self.periodicity,
+        )
+        path = Path(filename)
+        if path.suffix.lower() != ".cgd":
+            path = path.with_name(path.name + ".cgd")
+        path.write_text(format_cgd(net), encoding="utf-8")
 
     def __mul__(self, m):
         """Return a supercell of this net replicated along the cell axes.
