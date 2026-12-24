@@ -5,9 +5,9 @@ creates no file. ``INFO`` messages are printed with a ``>>>`` prefix so
 that scripts and notebooks see the progress of a build without any setup.
 :func:`disable_print` turns that off.
 
-An application that configures :mod:`logging` itself (the root logger has
-a handler) receives the records through its own handlers instead, so
-nothing is printed twice. A file trace is written only after
+An application that prints log records itself (the root logger has a
+handler other than a file) receives them through its own handlers instead,
+so nothing appears twice. A file trace is written only after
 :func:`start_file_log` (or :func:`enable_file_print`).
 """
 
@@ -17,15 +17,16 @@ from pathlib import Path
 logger = logging.getLogger("pormake")
 
 
-def _root_is_unconfigured(record):
-    """Return whether no application handler will print ``record``."""
-    return not logging.getLogger().handlers
+def _application_does_not_print(record):
+    """Return whether the root logger has no handler that shows ``record``."""
+    silent = (logging.FileHandler, logging.NullHandler)
+    return all(isinstance(h, silent) for h in logging.getLogger().handlers)
 
 
 console_log_handler = logging.StreamHandler()
 console_log_handler.setLevel(logging.INFO)
 console_log_handler.setFormatter(logging.Formatter(fmt=">>> %(message)s"))
-console_log_handler.addFilter(_root_is_unconfigured)
+console_log_handler.addFilter(_application_does_not_print)
 logger.addHandler(console_log_handler)
 
 #: Handler of the active file log, or ``None`` when nothing is written.
@@ -63,7 +64,9 @@ def start_file_log(path="runtime.log", level=logging.DEBUG):
     """Append PORMAKE's messages to a file.
 
     Only one file log is active at a time; calling this again closes the
-    previous one.
+    previous one. PORMAKE's own console output keeps its level, but the
+    handlers of an application that configures :mod:`logging` see every
+    record the file gets, unless they set a level of their own.
 
     Parameters
     ----------

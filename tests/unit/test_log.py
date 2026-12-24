@@ -97,6 +97,20 @@ def test_an_application_with_logging_configured_gets_each_record_once(
     assert stderr == "app pormake working\n"
 
 
+def test_an_application_that_only_logs_to_a_file_keeps_the_console(tmp_path):
+    """A root file handler prints nothing, so it does not replace ours."""
+    stderr = run(
+        """
+        logging.basicConfig(filename="app.log", level="INFO")
+        log.logger.info('working')
+        """,
+        tmp_path,
+    )
+
+    assert stderr == ">>> working\n"
+    assert "working" in (tmp_path / "app.log").read_text()
+
+
 def test_disable_print_also_silences_the_application_handlers(tmp_path):
     """Where a notebook host owns the handlers, the switch still works."""
     stderr = run(
