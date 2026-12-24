@@ -40,7 +40,6 @@ long, :class:`SearchLimitError` says that nothing is known.
 """
 
 import dataclasses
-import math
 import operator
 from collections import Counter
 from collections.abc import Iterator
@@ -585,17 +584,18 @@ class _Search:
             zip(b.net.tails.tolist(), b.vectors.tolist(), strict=True)
         ):
             self.leading[tail].setdefault(tuple(vector), []).append(h)
-        # Half-edge of a -> those before it that start from the same vertex
-        # and lead along the same vector.
+        # Half-edge of a -> all that start from the same vertex and lead along
+        # the same vector.
         self.twins: list[list[int]] = []
         groups: dict[tuple[int, ...], list[int]] = {}
-        for tail, vector in zip(
-            a.net.tails.tolist(), a.vectors.tolist(), strict=True
+        for h, (tail, vector) in enumerate(
+            zip(a.net.tails.tolist(), a.vectors.tolist(), strict=True)
         ):
             group = groups.setdefault((tail, *vector), [])
-            self.twins.append(group.copy())
-            group.append(len(self.twins) - 1)
+            group.append(h)
+            self.twins.append(group)
         self._supercells: dict[bytes, _Supercell] = {}
+        self._surroundings: set[tuple[int, tuple[int, ...]]] | None = None
 
     def spend(self, steps: int) -> None:
         """Count some steps, and stop the search if they were too many."""
@@ -609,6 +609,24 @@ class _Search:
         if key not in self._supercells:
             self._supercells[key] = _supercell(self.a.net, basis)
         return self._supercells[key]
+
+    def surroundings(self) -> set[tuple[int, tuple[int, ...]]]:
+        """Return the vertices around the root, as numbers and cells."""
+        if self._surroundings is None:
+            net = self.a.net
+            steps = list(map(tuple, net.steps.tolist()))
+            heads = net.heads.tolist()
+            order = [(self.root, (0,) * net.steps.shape[1])]
+            found = set(order)
+            limit = 4 * net.n + _LEAST_SURROUNDINGS
+            for vertex, cell in order:
+                for h in range(net.first[vertex], net.first[vertex + 1]):
+                    other = (heads[h], _sum(cell, steps[h]))
+                    if other not in found and len(order) < limit:
+                        found.add(other)
+                        order.append(other)
+            self._surroundings = found
+        return self._surroundings
 
 
 def _affine_maps(search: _Search, target: int) -> Iterator[np.ndarray]:
@@ -802,75 +820,95 @@ def _spread(
     shifts = steps if periods is None else supercell.shifts @ periods
     if periods is not None:
         shifts = list(map(tuple, shifts.tolist()))
-    limit = math.inf if folded else 4 * a.net.n + _LEAST_SURROUNDINGS
 
     origin = (0,) * len(vectors[0])
     root = search.root * size
     # A vertex is its number in the supercell or, if there is no assumption
     # about translations, that and its cell.
-    images = {root if folded else (root, origin): (target, origin)}
-    order = list(images)
-    chosen: dict[tuple[int, int], int] = {}
-    choices: list[tuple[int, int, list[int], int]] = []
+    start = root if folded else (root, origin)
+    region = None if folded else search.surroundings()
+    images: dict = {}
+    chosen: dict[tuple, int] = {}
+    agenda: list[tuple] = []
     certain = True
-    position, h = 0, first[root]
-    options: list[int] | None = None
-    while position < min(len(order), limit):
-        vertex = order[position]
-        number = vertex if folded else vertex[0]
-        if h == first[number + 1]:
-            position += 1
-            if position < len(order):
-                following = order[position]
-                h = first[following if folded else following[0]]
-            continue
-        search.spend(1)
+
+    def enter(vertex, image: tuple[int, tuple[int, ...]]) -> None:
+        """Set the image of a vertex and plan to follow its edges."""
+        images[vertex] = image
+        if folded or vertex in region:
+            number = vertex if folded else vertex[0]
+            edges = range(first[number], first[number + 1])
+            agenda.extend((vertex, h) for h in edges)
+
+    def head_of(vertex, h: int):
+        """Return where a half-edge leads and by how much its cell differs."""
+        if folded:
+            return supercell.heads[h], shifts[h]
+        return (supercell.heads[h], _sum(vertex[1], steps[h])), origin
+
+    def possible_images(vertex, h: int) -> list[int]:
+        """List the half-edges of b that one of a may be mapped to."""
+        nonlocal certain
         half_edge = supercell.half_edges[h]
         image, cell = images[vertex]
-        if folded:
-            head, shift = supercell.heads[h], shifts[h]
+        taken = [chosen.get((vertex, twin)) for twin in search.twins[half_edge]]
+        options = [
+            g
+            for g in search.leading[image].get(vectors[half_edge], ())
+            if b.kinds[g] == a.kinds[half_edge] and g not in taken
+        ]
+        head, shift = head_of(vertex, h)
+        if head not in images:
+            return options
+        other, other_cell = images[head]
+        place = (other, _sum(other_cell, shift))
+        fitting = [
+            g for g in options if (b.heads[g], _sum(cell, b.steps[g])) == place
+        ]
+        # Without translations, there might be another way.
+        certain = certain and not (folded and fitting != options)
+        return fitting
+
+    # A half-edge with several possible images has to wait until everything
+    # that follows from the last choice is known. So a wrong choice is noticed
+    # early, however the colliding vertices are joined.
+    waiting: list[tuple] = []
+    choices: list[tuple] = []
+    n_seen = n_done = 0
+    enter(start, (target, origin))
+    while True:
+        search.spend(1)
+        if n_seen < len(agenda):
+            edge = agenda[n_seen]
+            n_seen += 1
+            options = possible_images(*edge)
+            if len(options) > 1:
+                waiting.append(edge)
+                continue
+        elif n_done < len(waiting):
+            edge = waiting[n_done]
+            n_done += 1
+            options = possible_images(*edge)
         else:
-            head = (supercell.heads[h], _sum(vertex[1], steps[h]))
-            shift = origin
-        if options is None:
-            twins = [chosen[position, twin] for twin in search.twins[half_edge]]
-            options = [
-                g
-                for g in search.leading[image].get(vectors[half_edge], ())
-                if b.kinds[g] == a.kinds[half_edge] and g not in twins
-            ]
-            if head in images:
-                other, other_cell = images[head]
-                place = (other, _sum(other_cell, shift))
-                fitting = [
-                    g
-                    for g in options
-                    if (b.heads[g], _sum(cell, b.steps[g])) == place
-                ]
-                # Without translations, there might be another way.
-                certain = certain and not (folded and fitting != options)
-                options = fitting
+            return images, True
         if not options:
             if not choices:
                 return {}, certain
-            position, h, options, known = choices.pop()
-            for vertex in order[known:]:
-                del images[vertex]
-            del order[known:]
-            continue
+            edge, options, n_done, n_seen, n_waiting, *sizes = choices.pop()
+            del agenda[n_seen:], waiting[n_waiting:]
+            for record, size in zip((images, chosen), sizes, strict=True):
+                while len(record) > size:
+                    record.popitem()  # the last one
         if len(options) > 1:
-            choices.append((position, h, options[1:], len(order)))
+            sizes = map(len, (waiting, images, chosen))
+            choices.append((edge, options[1:], n_done, n_seen, *sizes))
+        vertex, h = edge
         g = options[0]
-        chosen[position, half_edge] = g
+        chosen[vertex, supercell.half_edges[h]] = g
+        head, shift = head_of(vertex, h)
         if head not in images:
-            images[head] = (
-                b.heads[g],
-                _difference(_sum(cell, b.steps[g]), shift),
-            )
-            order.append(head)
-        h += 1
-        options = None
-    return images, True
+            place = _difference(_sum(images[vertex][1], b.steps[g]), shift)
+            enter(head, (b.heads[g], place))
 
 
 def _sum(x: tuple[int, ...], y: tuple[int, ...]) -> tuple[int, ...]:

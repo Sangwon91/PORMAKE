@@ -200,6 +200,25 @@ def test_leaves_can_be_exchanged():
     assert count_maps(PeriodicGraph(14, ends, images), graph) == 0
 
 
+def test_each_chain_is_followed_to_its_end():
+    """Chains side by side do not multiply the number of possibilities."""
+    ends, images = [], []
+    n = 1
+    for direction in np.eye(3, dtype=int).tolist():
+        for _ in range(4):
+            ends += [[0, n], [n, n + 1], [n + 1, 0]]
+            images += [[0, 0, 0], [0, 0, 0], direction]
+            n += 2
+    ends += [[0, n + k] for k in range(4)]
+    images += [[0, 0, 0]] * 4
+    first = PeriodicGraph(n + 4, ends, images)
+    for seed in range(5):
+        second = disguised(first, np.random.default_rng(seed))
+        pieces = only_piece(first), only_piece(second)
+        isomorphism = next(isomorphisms(*pieces, max_steps=5000))
+        match_edges(first, second, isomorphism)
+
+
 def test_parallel_edges_count():
     single = PeriodicGraph(1, [[0, 0]] * 2, [[1, 0, 0], [0, 1, 0]])
     double = PeriodicGraph(
