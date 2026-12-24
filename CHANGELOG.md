@@ -147,7 +147,15 @@ methods are the same as well. Please check these points:
 - Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
   and caps (hydrogen, another element, or a block with one connection point) close the ends
   of the neighbors. Everything that is not next to a defect stays where it is in the whole
-  structure. `cap_ends` and `vacancy` make the single blocks.
+  structure. `cap_ends` and `vacancy` make the single blocks. The command and the web page
+  take out a number or a share of the linkers at random, always the same ones for the same
+  seed; `pormake.draws.draw_linkers` chooses them in Python.
+- `interpenetrate` puts copies of a finished framework into each other, where they have the
+  most room, and `max_interpenetration` tells how many fit. `stack_layers` stacks the layers
+  of a 2D framework in another way: eclipsed, inclined, serrated, staggered or with an offset
+  of your own. The command has `--interpenetrate`, `--inverted` and `--stacking` for this.
+- `pormake.net_identity.identify` finds the names of a net that has none, for example of one
+  from your own file. It compares all connections, not only the coordination sequences.
 - Open ends of building blocks: an `X` to which the bond list of the file joins no atom.
   The block touches its neighbor there, and no bond is made. Nodes and linkers turn so that
   open ends meet each other, and a warning counts the atoms that lose their partner.

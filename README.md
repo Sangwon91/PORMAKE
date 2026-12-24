@@ -168,7 +168,7 @@ Real crystals have defects. `--remove-linkers` leaves out some linkers at random
 pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 --remove-linkers 0-0=10% --seed 1 -o defects.cif
 ```
 
-A structure of layers can be stacked in other ways than right above each other, and large pores can hold further nets of the same kind. If you ask for more nets than have room, the message names the largest number that has:
+A structure of layers can be stacked in other ways than right above each other, and large pores can hold further nets of the same kind. If you ask for more nets than have room, the message names the largest number that has. In Python, `pm.stack_layers` and `pm.interpenetrate` do the same with a finished framework:
 
 ```bash
 pormake build hcb -n 0=N10 -e 0-0=E14 --stacking staggered -o layers.cif
