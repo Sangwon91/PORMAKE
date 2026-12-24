@@ -1,0 +1,266 @@
+import numpy as np
+import pytest
+import scipy.sparse
+from ase.geometry import cell_to_cellpar
+from settling_tools import bonds_and_angles, build, joined_blocks
+
+import pormake
+from pormake.rigid_blocks import RigidBlocks
+from pormake.settling import SAME_STRAIN, _Symmetry, settle
+
+HKUST1 = ("tbo", ("N10", "N409"))
+ZIF8 = ("sod", "N_tetrahedral_Zn", "E_2-methylimidazolate")
+QUARTZ = ("qtz", "N_tetrahedral_Si", "E_oxide")
+CHABAZITE = ("cha", "N_tetrahedral_Si", "E_oxide")
+# Its node has no symmetry, and neither does the result.
+CARBOXYLATE = ("dia", "N305", "E14")
+
+CASES = {
+    "HKUST-1": HKUST1,
+    "ZIF-8": ZIF8,
+    "quartz": QUARTZ,
+    "chabazite": CHABAZITE,
+    "carboxylate": CARBOXYLATE,
+}
+
+
+def cell_parameters(settled):
+    return cell_to_cellpar(settled.cell)
+
+
+def strain_per_joint(blocks, joints, cell):
+    model = RigidBlocks(blocks, joints, cell)
+    return model.strain(model.placed) / len(joints)
+
+
+@pytest.fixture(scope="module", params=CASES.values(), ids=CASES)
+def structure(request):
+    return joined_blocks(build(*request.param))
+
+
+@pytest.fixture(scope="module")
+def settled(structure):
+    return settle(*structure)
+
+
+class TestResult:
+    def test_reported_strain_is_that_of_the_blocks(self, structure, settled):
+        blocks, joints, cell = structure
+        assert settled.changed
+        for arrangement, strain in (
+            ((blocks, joints, cell), settled.strain_before),
+            ((settled.blocks, joints, settled.cell), settled.strain),
+        ):
+            assert strain_per_joint(*arrangement) == pytest.approx(
+                strain / len(joints), abs=1e-6
+            )
+        assert settled.strain < settled.strain_before
+
+    def test_no_small_motion_lowers_the_strain(self, structure, settled):
+        """Neither do motions that break the symmetry."""
+        _, joints, _ = structure
+        model = RigidBlocks(settled.blocks, joints, settled.cell)
+        # The paddle wheels of HKUST-1 are not quite square and pull at the
+        # cell, which stays cubic all the same.
+        n_free = model.n_motions - 6 * (settled.space_group == "Fm-3m")
+        motions = scipy.sparse.eye_array(model.n_motions, n_free, format="csr")
+        for seed in range(2):
+            step = np.random.default_rng(seed).normal(size=n_free)
+            step[6 * model.n :] /= 10
+            start = model.moved(model.placed, 0.02 * (motions @ step))
+            _, strain = model.relax(start, motions)
+            assert strain > settled.strain - SAME_STRAIN * len(joints)
+
+    def test_the_input_is_not_modified(self, structure):
+        blocks, joints, cell = structure
+        before = [b.atoms.positions.copy() for b in blocks], cell.copy()
+        settle(blocks, joints, cell)
+        for block, positions in zip(blocks, before[0], strict=True):
+            assert np.array_equal(block.atoms.positions, positions)
+        assert np.array_equal(cell, before[1])
+
+    def test_blocks_keep_their_hand(self, structure, settled):
+        for old, new in zip(structure[0], settled.blocks, strict=True):
+            before, after = old.atoms.positions, new.atoms.positions
+            turn = np.linalg.lstsq(
+                before - before.mean(axis=0), after - after.mean(axis=0)
+            )[0]
+            distances = np.linalg.norm(before - before[0], axis=1)
+            np.testing.assert_allclose(
+                np.linalg.norm(after - after[0], axis=1), distances, atol=1e-9
+            )
+            if np.linalg.matrix_rank(before - before.mean(axis=0), 1e-3) == 3:
+                assert np.linalg.det(turn) == pytest.approx(1, abs=1e-6)
+
+
+def renumbered(blocks, joints, cell, rng):
+    """Change the order of blocks and joints and the sides of the joints."""
+    order = rng.permutation(len(blocks))
+    number = np.argsort(order)
+    joints = joints[rng.permutation(len(joints))]
+    joints[:, [0, 2]] = number[joints[:, [0, 2]]]
+    swapped = rng.random(len(joints)) < 0.5
+    joints[swapped] = joints[swapped][:, [2, 3, 0, 1, 4, 5, 6]]
+    joints[swapped, 4:] *= -1
+    return [blocks[i] for i in order], joints, cell
+
+
+def turned(blocks, joints, cell, rng):
+    """Turn and shift the whole structure."""
+    turn = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+    turn *= np.linalg.det(turn)
+    copies = [block.copy() for block in blocks]
+    for block in copies:
+        block.atoms.set_positions(block.atoms.positions @ turn + [1, 2, 3])
+    return copies, joints, cell @ turn
+
+
+def rounded(blocks, joints, cell, rng):
+    """Add errors like those of another library for linear algebra."""
+    copies = [block.copy() for block in blocks]
+    for block in copies:
+        noise = 1e-10 * rng.normal(size=3)
+        block.atoms.translate(noise)
+    return copies, joints, cell + 1e-10 * rng.normal(size=(3, 3))
+
+
+@pytest.mark.parametrize("change", [renumbered, turned, rounded])
+def test_result_does_not_depend_on_the_description(structure, settled, change):
+    rng = np.random.default_rng(4)
+    again = settle(*change(*structure, rng))
+    assert again.space_group == settled.space_group
+    assert again.strain == pytest.approx(settled.strain, abs=1e-4)
+    np.testing.assert_allclose(
+        cell_parameters(again), cell_parameters(settled), atol=2e-3
+    )
+
+
+def test_result_is_reproducible(structure, settled):
+    again = settle(*structure)
+    assert np.array_equal(again.cell, settled.cell)
+    for one, other in zip(again.blocks, settled.blocks, strict=True):
+        assert np.array_equal(one.atoms.positions, other.atoms.positions)
+
+
+@pytest.mark.parametrize(
+    "case", [("pcu", "N16", "E14", (2, 2, 2)), ("fcu", "N419", "E14")]
+)
+def test_good_joints_are_left_alone(case):
+    """MOF-5 and UiO-66 come out right without this step."""
+    blocks, joints, cell = joined_blocks(build(*case))
+    settled = settle(blocks, joints, cell)
+    assert not settled.changed
+    assert settled.blocks is blocks
+    assert np.array_equal(settled.cell, cell)
+    assert settled.strain == settled.strain_before
+
+
+def test_hkust1_becomes_cubic():
+    """The paddle wheel was cut from a crystal and is not quite square."""
+    settled = settle(*joined_blocks(build(*HKUST1)))
+    a, b, c, *angles = cell_parameters(settled)
+    assert settled.space_group == "Fm-3m"
+    assert (b, c) == pytest.approx((a, a), abs=1e-6)
+    assert angles == pytest.approx([90.0] * 3, abs=1e-6)
+    # Chui et al., Science 1999, 283, 1148.
+    assert a == pytest.approx(26.343, rel=5e-3)
+
+
+class TestSymmetry:
+    @pytest.mark.parametrize(
+        ("case", "symbol"),
+        [
+            (ZIF8, "Im-3m"),
+            (HKUST1, "Fm-3m"),
+            (QUARTZ, "P6222"),
+            (CHABAZITE, "R-3m"),
+            (CARBOXYLATE, "Fd-3m"),
+            (("mfi", "N_tetrahedral_Si", "E_oxide"), "Pnma"),
+        ],
+    )
+    def test_of_the_joints_is_that_of_the_net(self, case, symbol):
+        """The groups are those of the nets in RCSR, and of the zeolite MFI."""
+        model = RigidBlocks(*joined_blocks(build(*case)))
+        symmetry = _Symmetry(model)
+        assert symmetry.symbol(symmetry.full.members) == symbol
+
+    def test_different_blocks_are_not_equivalent(self):
+        blocks, joints, cell = joined_blocks(build(*QUARTZ))
+        germanium = pormake.Database().get_bb("N_tetrahedral_Ge")
+        first = next(i for i, b in enumerate(blocks) if b.name != "E_oxide")
+        germanium.atoms.translate(blocks[first].centroid)
+        blocks = [*blocks[:first], germanium, *blocks[first + 1 :]]
+        symmetry = _Symmetry(RigidBlocks(blocks, joints, cell))
+        assert len(symmetry.full.members) == 4
+
+
+class TestVolume:
+    def test_the_most_open_form_is_the_regular_net(self):
+        """Without a bend nothing can be larger than primitive cubic MOF-5."""
+        model = RigidBlocks(*joined_blocks(build("pcu", "N16", "E14")))
+        cell = model.placed.cell
+        assert _Symmetry(model).min_volume(cell) == pytest.approx(
+            0.5 * abs(np.linalg.det(cell)), rel=1e-3
+        )
+
+    def test_a_folded_cell_must_not_lose_more(self):
+        model = RigidBlocks(*joined_blocks(build("pcu", "N16", "E14")))
+        flat = model.placed.cell @ np.diag([1, 1, 0.3])
+        assert _Symmetry(model).min_volume(flat) == pytest.approx(
+            abs(np.linalg.det(flat))
+        )
+
+    def test_nets_that_fold_up_stay_open(self):
+        """Chains of bent joints would flatten this net without strain."""
+        blocks, joints, cell = joined_blocks(build("srs-a", "N411", "E1"))
+        settled = settle(blocks, joints, cell)
+        minimum = _Symmetry(RigidBlocks(blocks, joints, cell)).min_volume(cell)
+        assert settled.folded
+        assert abs(np.linalg.det(settled.cell)) > 0.97 * minimum
+
+    def test_crystals_are_not_held(self, settled):
+        assert not settled.folded
+
+
+class TestUnusualNets:
+    def test_layers_keep_their_distance(self, layers):
+        blocks, joints, cell = joined_blocks(
+            build.__wrapped__("sql", "N_tetrahedral_Zn", "E_imidazolate")
+        )
+        settled = settle(blocks, joints, cell)
+        assert settled.changed
+        height, before = (
+            abs(np.linalg.det(c)) / np.linalg.norm(np.cross(c[0], c[1]))
+            for c in (settled.cell, cell)
+        )
+        assert height == pytest.approx(before, rel=1e-6)
+
+    def test_separate_nets(self):
+        """Two nets that go through each other share a cell."""
+        blocks, joints, cell = joined_blocks(build(*ZIF8))
+        copies = [block.copy() for block in blocks]
+        for block in copies:
+            block.atoms.translate([30.0, 0, 0])
+        other = joints.copy()
+        other[:, [0, 2]] += len(blocks)
+        settled = settle(
+            [*blocks, *copies], np.vstack([joints, other]), 2.0 * cell
+        )
+        assert settled.changed
+        assert settled.strain < settled.strain_before
+
+    def test_nothing_is_joined(self):
+        blocks, _, cell = joined_blocks(build(*QUARTZ))
+        settled = settle(blocks[:1], [], cell)
+        assert not settled.changed
+
+
+def test_zif8():
+    blocks, joints, cell = joined_blocks(build(*ZIF8))
+    settled = settle(blocks, joints, cell)
+    lengths, angles = bonds_and_angles(
+        settled.blocks, joints, settled.cell, "Zn"
+    )
+    assert settled.space_group == "I-43m"
+    np.testing.assert_allclose(lengths, 1.99, atol=2e-3)
+    np.testing.assert_allclose(angles, 109.47, atol=0.2)
