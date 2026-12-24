@@ -25,9 +25,6 @@ from .units import Fragment, block_of, shape_of, sort_by_shape
 # Length (angstrom) of the cell vectors along which a layer does not repeat.
 _SPACING = 20.0
 
-# Largest structure that is built on an ideal net in a larger cell than needed.
-MAX_IDEAL_ATOMS = 5000
-
 
 @dataclass(frozen=True, eq=False)
 class Slot:
@@ -376,42 +373,91 @@ def crystal_of(crystal, network):
     ), atoms
 
 
-def build_in_geometry_of_crystal(crystal, network, slots):
-    """Build with given blocks on the net as it is in the crystal.
+def ideal_net(network, topology, correspondence, name):
+    """Return the net of a framework in the regular geometry of a known one.
+
+    The regular net is described by the vertices, edges and cell vectors of the
+    framework, however many cells of the known net that takes. Every unit so has
+    a slot of its own, and its connection points keep their neighbors.
 
     Parameters
     ----------
-    crystal : Crystal
-        Atoms and bonds.
     network : Network
-        The net of one framework.
+        The net of one framework, without parallel edges.
+    topology : Topology
+        The known net.
+    correspondence : Correspondence
+        How the framework lies on it.
+    name : str
+        Name for messages.
+
+    Returns
+    -------
+    Topology
+        Its slots are the vertices and then the edges of the network.
+    """
+    k = network.rank
+    known = topology.atoms.cell.array
+    # The same translations, first in one lattice and then in the other one.
+    cell = np.linalg.inv(np.asarray(correspondence.periods)[:, :k]) @ (
+        np.asarray(correspondence.slot_periods) @ known
+    )
+    if k == 2:
+        normal = np.cross(*cell)
+        cell = np.vstack([cell, known[2, 2] * normal / np.linalg.norm(normal)])
+    places = correspondence.by_vertex
+    places_in_known = topology.atoms.get_scaled_positions(wrap=False)
+    positions = (places_in_known[places.slots] + places.slot_cells) @ known
+    fractional = np.empty((len(network.vertices), 3))
+    fractional[places.elements] = positions @ np.linalg.inv(cell) - places.cells
+    if np.linalg.det(cell) < 0:
+        # The framework is the mirror image of the known net.
+        cell = -cell
+    return topology_from_graph(network.graph, cell, fractional, name)
+
+
+def build_from_slots(topology, slots):
+    """Build with given blocks on a net made from the framework.
+
+    Parameters
+    ----------
+    topology : Topology
+        From :func:`net_of_crystal` or :func:`ideal_net`.
     slots : list of Slot
-        Blocks for ``with_single_edges(network)``.
+        The block for each of its slots.
 
     Returns
     -------
     Framework
         The result, not wrapped into the unit cell.
+
+    Raises
+    ------
+    DecompositionError
+        If the blocks do not suit the net, with the reason.
     """
-    return Builder().build(
-        net_of_crystal(crystal, with_single_edges(network), crystal.name),
-        [slot.block for slot in slots],
-        permutations={
-            k: slot.permutation
-            for k, slot in enumerate(slots)
-            if slot.permutation is not None
-        },
-        wrap=False,
-    )
+    try:
+        return Builder().build(
+            topology,
+            [slot.block for slot in slots],
+            permutations={
+                k: slot.permutation
+                for k, slot in enumerate(slots)
+                if slot.permutation is not None
+            },
+            wrap=False,
+        )
+    except ValueError as error:
+        raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
 
 
-def build_on_net_of_crystal(crystal, network, units):
-    """Build a framework again on the net as it is in the crystal.
+def build_again(topology, slots):
+    """Build with the blocks of the crystal, including all bonds.
 
     Parameters
     ----------
-    crystal, network, units
-        See :func:`fill_slots`.
+    topology, slots
+        See :func:`build_from_slots`. No block is exchanged.
 
     Returns
     -------
@@ -419,77 +465,10 @@ def build_on_net_of_crystal(crystal, network, units):
         The result, not wrapped into the unit cell.
     atoms : numpy.ndarray of int
         For every atom the one of the crystal that it stands for.
-
-    Raises
-    ------
-    DecompositionError
-        If the framework cannot be built, with the reason.
     """
-    if network.rank < 2:
-        raise DecompositionError(
-            "it is a chain, and PORMAKE builds layers and frameworks only"
-        )
-    slots = fill_slots(crystal, with_single_edges(network), units)
-    framework = build_in_geometry_of_crystal(crystal, network, slots)
+    framework = build_from_slots(topology, slots)
     _add_further_bonds(framework, slots)
     return framework, np.concatenate([slot.atoms for slot in slots])
-
-
-def build_on_ideal_net(
-    crystal, network, units, topology, correspondence, replacements=None
-):
-    """Build a framework again on the net that its own one is named after.
-
-    Parameters
-    ----------
-    crystal, network, units
-        See :func:`fill_slots`.
-    topology : Topology
-        The named net in its regular geometry.
-    correspondence : Correspondence
-        Which vertex or edge of the network belongs into each of its slots.
-    replacements : dict, optional
-        See :func:`fill_slots`.
-
-    Returns
-    -------
-    list of Framework
-        The result on the net as it is, followed by that in a larger cell if
-        the blocks may suit each other better there.
-
-    Raises
-    ------
-    DecompositionError
-        If the framework cannot be built, with the reason.
-    """
-    slots = fill_slots(crystal, network, units, replacements)
-    blocks = [None] * topology.n_slots
-    for of_slots, offset in (
-        (correspondence.by_node_slot, 0),
-        (correspondence.by_edge_slot, len(network.vertices)),
-    ):
-        for slot, element in zip(
-            of_slots.slots.tolist(), of_slots.elements.tolist(), strict=True
-        ):
-            blocks[slot] = slots[offset + element].block
-    frameworks = []
-    try:
-        frameworks.append(Builder().build(topology, blocks, wrap=False))
-        repeats = frameworks[0].info["better_supercell"]
-        n_cells = 1 if repeats is None else int(np.prod(repeats))
-        if 1 < n_cells <= MAX_IDEAL_ATOMS / len(frameworks[0].atoms):
-            # The slots of all cells follow each other.
-            frameworks.append(
-                Builder().build(
-                    topology * repeats, blocks * n_cells, wrap=False
-                )
-            )
-    except ValueError as error:
-        if not frameworks:
-            raise DecompositionError(
-                f"PORMAKE cannot build it: {error}"
-            ) from error
-    return frameworks
 
 
 def _add_further_bonds(framework, slots):

@@ -265,7 +265,8 @@ class Unit:
     Attributes
     ----------
     name : str
-        ``"node1"``, ``"linker1"`` and so on.
+        ``"node1"``, ``"linker1"`` and so on. Units with the same atoms and
+        bonds but another shape are ``"linker1a"``, ``"linker1b"``.
     kind : str
         ``"node"``, or ``"linker"`` if it joins two other units.
     block : BuildingBlock or PeriodicBlock
@@ -279,6 +280,8 @@ class Unit:
     remark : str
         What else there is to know, for example the bundled block that differs
         only by hydrogen atoms.
+    family : str
+        The name without the letter for the shape.
     """
 
     name: str
@@ -289,6 +292,7 @@ class Unit:
     known_as: str | None = None
     remark: str = ""
     shape: Shape = field(default=None, repr=False)
+    family: str = ""
 
     @property
     def is_periodic(self):
@@ -437,32 +441,50 @@ def find_units(crystal, parts, colors=None):
             key = kinds[f], len(part.neighbors[f]), shape.signature
             groups[key].append((p, f, shape, fragment.atoms))
 
-    found = [
-        (kind, shape, members)
+    families = [
+        (kind, copies[0][2], list(sort_by_shape(copies)))
         for (kind, *_), copies in groups.items()
-        for shape, members in sort_by_shape(copies)
     ]
-    found.sort(
+    families.sort(
         key=lambda entry: (
             entry[0] != "node",
             -len(entry[1].lattice),
             -np.count_nonzero(entry[1].numbers == 0),
             -len(entry[1].numbers),
-            entry[2][0].part,
-            entry[2][0].fragment,
         )
     )
     units, numbers = [], Counter()
-    for kind, shape, members in found:
+    for kind, _, shapes in families:
         numbers[kind] += 1
-        name = f"{kind}{numbers[kind]}"
-        count = sum(
-            copies_per_cell(parts[member.part].piece.lattice)
-            for member in members
-        )
-        block = block_of(name, shape)
-        units.append(Unit(name, kind, block, members, count, shape=shape))
+        family = f"{kind}{numbers[kind]}"
+        shapes.sort(key=lambda entry: -len(entry[1]))
+        for k, (shape, members) in enumerate(shapes):
+            name = family + (_letters(k) if len(shapes) > 1 else "")
+            count = sum(
+                copies_per_cell(parts[member.part].piece.lattice)
+                for member in members
+            )
+            units.append(
+                Unit(
+                    name,
+                    kind,
+                    block_of(name, shape),
+                    members,
+                    count,
+                    shape=shape,
+                    family=family,
+                )
+            )
     return units
+
+
+def _letters(k):
+    """Return a, b, ..., z, aa, ab and so on."""
+    text = ""
+    while k >= 0:
+        text = chr(ord("a") + k % 26) + text
+        k = k // 26 - 1
+    return text
 
 
 def _kinds(crystal, part):

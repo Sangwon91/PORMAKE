@@ -288,8 +288,8 @@ class Decomposition:
         """list of SetAside: Positions in the file that are not atoms."""
         return self.crystal.set_aside
 
-    def unit(self, name):
-        """Return a unit by its name.
+    def find(self, name):
+        """Return the units with a name.
 
         Parameters
         ----------
@@ -298,24 +298,27 @@ class Decomposition:
 
         Returns
         -------
-        Unit
+        list of Unit
+            Several if a unit occurs in several shapes, or if several units
+            equal this block.
 
         Raises
         ------
         KeyError
-            If there is none, or several.
+            If there is none.
         """
         found = [
-            unit for unit in self.units if name in (unit.name, unit.known_as)
+            unit
+            for unit in self.units
+            if name in (unit.name, unit.family, unit.known_as)
         ]
-        if len(found) == 1:
-            return found[0]
+        if found:
+            return found
         names = ", ".join(
             unit.name + (f" = {unit.known_as}" if unit.known_as else "")
             for unit in self.units
         )
-        problem = "is several units" if found else "is no unit"
-        raise KeyError(f"{name!r} {problem} of {self.name}: {names}")
+        raise KeyError(f"{name!r} is no unit of {self.name}: {names}")
 
     def verify(self):
         """Build the crystal again and compare every atom.
@@ -328,7 +331,7 @@ class Decomposition:
             and on the ideal one.
         """
         if self.proof is None:
-            self.proof = prove(self.crystal, self.frameworks, self.net.database)
+            self.proof = prove(self.crystal, self.frameworks)
         return self.proof
 
     def nets(self):

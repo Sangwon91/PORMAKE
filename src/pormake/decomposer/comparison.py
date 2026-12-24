@@ -20,6 +20,8 @@ from .graph import lattice_basis, reduce_cell
 
 # Atoms farther apart (angstrom) are not partners.
 MAX_DISPLACEMENT = 3.0
+# Unless it is known which atoms belong together.
+_WIDE = 5.0
 
 # Lengths and volumes of corresponding cells may differ by this share.
 MAX_STRAIN = 0.12
@@ -229,14 +231,15 @@ def compare(rebuilt, crystal, partners=None):
         For every atom of the rebuilt framework an atom of the crystal, if both
         have the same lattice vectors in the same order. This gives the
         relation of the cells and a first shift. The pairs are found anew,
-        because a symmetric unit may lie on itself in another way. Without it,
-        the relation is searched for, and mirror images count as equal.
+        because a symmetric unit may lie on itself in another way, and the given
+        ones are kept only if that fails. Without them, the relation is searched
+        for, and mirror images count as equal.
 
     Returns
     -------
     Comparison or None
-        ``None`` if there is no way to give each atom a partner of its element
-        within 3 Å.
+        ``None`` if no partners are known and there is no way to give each atom
+        one of its element within 3 Å.
     """
     k = len(crystal.lattice)
     if partners is not None:
@@ -250,7 +253,9 @@ def compare(rebuilt, crystal, partners=None):
             offsets -= steps @ crystal.lattice
         whole = np.eye(k, dtype=int)
         shift = np.median(offsets, axis=0)
-        return _pair(rebuilt, crystal, matrix, shift, whole, whole)
+        return _pair(
+            rebuilt, crystal, matrix, shift, whole, whole, np.argsort(partners)
+        )
 
     best = None
     for trial in _relations(rebuilt, crystal):
@@ -264,7 +269,7 @@ def compare(rebuilt, crystal, partners=None):
     return best
 
 
-def _pair(rebuilt, crystal, matrix, shift, ours, theirs):
+def _pair(rebuilt, crystal, matrix, shift, ours, theirs, known=None):
     """Find the partners of all atoms for a relation of the cells.
 
     Parameters
@@ -276,6 +281,8 @@ def _pair(rebuilt, crystal, matrix, shift, ours, theirs):
     ours, theirs : numpy.ndarray of int, shape (k, k)
         A cell that both have in common, in units of the lattice of the rebuilt
         framework and of the crystal.
+    known : numpy.ndarray of int, optional
+        The partner of every atom of the crystal if there are none in reach.
     """
     rebuilt, _ = rebuilt.repeated(ours)
     n_atoms = len(crystal.numbers)
@@ -286,19 +293,16 @@ def _pair(rebuilt, crystal, matrix, shift, ours, theirs):
         return None
     cell, moved = crystal.cell, rebuilt.positions @ matrix + shift
     for attempt in range(4):
-        pairs = _nearest_pairs(crystal, rebuilt.numbers, moved, cell)
-        first, second, distances, images = pairs
-        weights = csr_matrix((distances**2 + 1e-6, (first, second)), (n, n))
-        try:
-            rows, partners = min_weight_full_bipartite_matching(weights)
-        except ValueError:
+        found = _match(crystal, rebuilt.numbers, moved, cell)
+        if found is None and known is not None:
+            found = _match(crystal, rebuilt.numbers, moved, cell, _WIDE)
+        if found is not None:
+            partners, offsets = found
+        elif known is not None:
+            partners, offsets = known, moved[known] - crystal.positions
+            offsets -= np.rint(offsets @ np.linalg.inv(cell)) @ cell
+        else:
             return None
-        partners = partners[np.argsort(rows)]
-        chosen = np.searchsorted(
-            first.astype(np.int64) * n + second,
-            np.arange(n, dtype=np.int64) * n + partners,
-        )
-        offsets = moved[partners] + images[chosen] @ cell - crystal.positions
         drift = offsets.mean(axis=0)
         if np.linalg.norm(drift) < 1e-3 or attempt == 3:
             break
@@ -319,7 +323,34 @@ def _pair(rebuilt, crystal, matrix, shift, ours, theirs):
     )
 
 
-def _nearest_pairs(crystal, numbers, moved, cell):
+def _match(crystal, numbers, moved, cell, reach=MAX_DISPLACEMENT):
+    """Give each atom of the crystal its own partner of the same element.
+
+    Returns
+    -------
+    tuple or None
+        The partners and the vectors to them. ``None`` if some atom gets none.
+    """
+    n = len(numbers)
+    first, second, distances, images = _nearest_pairs(
+        crystal, numbers, moved, cell, reach
+    )
+    weights = csr_matrix((distances**2 + 1e-6, (first, second)), (n, n))
+    try:
+        rows, partners = min_weight_full_bipartite_matching(weights)
+    except ValueError:
+        return None
+    partners = partners[np.argsort(rows)]
+    chosen = np.searchsorted(
+        first.astype(np.int64) * n + second,
+        np.arange(n, dtype=np.int64) * n + partners,
+    )
+    return partners, (
+        moved[partners] + images[chosen] @ cell - crystal.positions
+    )
+
+
+def _nearest_pairs(crystal, numbers, moved, cell, reach):
     """Return all pairs of equal atoms near each other, sorted and once each.
 
     Returns
@@ -336,7 +367,7 @@ def _nearest_pairs(crystal, numbers, moved, cell):
     first, second, distances, images = touching_pairs(
         np.vstack([crystal.positions, moved]),
         cell,
-        np.full(2 * n, MAX_DISPLACEMENT / 2),
+        np.full(2 * n, reach / 2),
     )
     wanted = (
         (first < n)

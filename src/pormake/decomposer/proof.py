@@ -24,15 +24,15 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..database import Database
 from .comparison import compare, composition_difference
 from .errors import DecompositionError
 from .matching import fit
 from .rebuild import (
     as_periodic,
-    build_on_ideal_net,
-    build_on_net_of_crystal,
+    build_again,
     crystal_of,
+    fill_slots,
+    with_single_edges,
 )
 from .rods import build_rods, shrink
 
@@ -239,7 +239,7 @@ class Proof:
         )
 
 
-def prove(crystal, frameworks, database=None):
+def prove(crystal, frameworks):
     """Check all frameworks of a crystal.
 
     Parameters
@@ -248,8 +248,6 @@ def prove(crystal, frameworks, database=None):
         Atoms and bonds.
     frameworks : list of FrameworkNet
         The frameworks with their nets and units.
-    database : Database, optional
-        Where the ideal nets come from.
 
     Returns
     -------
@@ -261,7 +259,7 @@ def prove(crystal, frameworks, database=None):
             [
                 _check_parts(crystal, framework),
                 _check_own_net(crystal, framework),
-                _check_ideal_net(crystal, framework, database or Database()),
+                _check_ideal_net(crystal, framework),
             ]
             for framework in frameworks
         ]
@@ -334,62 +332,50 @@ def _check_parts(crystal, framework):
 
 def _check_own_net(crystal, framework):
     """Build the framework on its net as it is in the crystal."""
-    network, units = framework.network, framework.units
+    if framework.has_rods:
+        try:
+            net = shrink(framework.network)
+            built = build_rods(crystal, net, framework.units)
+        except DecompositionError as error:
+            return Check("own net", reason=str(error))
+        return _judge("own net", "", crystal, framework, built)
+    if framework.network.rank < 2:
+        text = "it is a chain, and PORMAKE builds layers and frameworks only"
+        return Check("own net", reason=text)
+    return _check_net("own net", "", crystal, framework)
+
+
+def _check_ideal_net(crystal, framework):
+    """Build the framework on the net that its own is named after."""
+    return _check_net("ideal net", framework.name or "", crystal, framework)
+
+
+def _check_net(kind, name, crystal, framework):
+    """Build the framework on a net that has a slot for each of its units."""
+    network = framework.network
     try:
-        if framework.has_rods:
-            net = shrink(network)
-            built = build_rods(crystal, net, units)
-            return _judge("own net", "", crystal, framework, built)
-        whole, atoms = build_on_net_of_crystal(crystal, network, units)
+        topology = (
+            framework.topology
+            if kind == "own net"
+            else framework.ideal_topology
+        )
+        slots = fill_slots(crystal, with_single_edges(network), framework.units)
+        whole, atoms = build_again(topology, slots)
     except DecompositionError as error:
-        return Check("own net", reason=str(error))
+        return Check(kind, name, str(error))
     target, order = crystal_of(crystal, network)
     partners = np.searchsorted(order, atoms)
     result = compare(as_periodic(whole.atoms, network.rank), target, partners)
-    if result is None:
-        # The builder may have found another cell for a net that can fold.
-        return _judge("own net", "", crystal, framework, [whole])
-    return _describe(
-        "own net",
-        "",
-        crystal,
-        framework,
-        whole,
-        result,
-        known=np.argsort(partners),
-    )
-
-
-def _check_ideal_net(crystal, framework, database):
-    """Build the framework on the net that its own is named after."""
-    identity = framework.identity
-    if identity is None or not identity.names:
-        return Check("ideal net", reason="its net has no name")
-    name = identity.names[0]
-    if framework.has_rods:
-        text = (
-            "rods and sheets are built from the connections of a net alone, so "
-            "the result is that on the net of the crystal"
-        )
-        return Check("ideal net", name, text)
-    correspondence = identity.correspondences.get(name)
-    if correspondence is None:
-        text = "it is not known which unit belongs into which slot"
-        return Check("ideal net", name, text)
-    try:
-        topology = database.get_topology(name)
-        built = build_on_ideal_net(
-            crystal,
-            framework.network,
-            framework.units,
-            topology,
-            correspondence,
-        )
-    except KeyError as error:
-        return Check("ideal net", name, str(error.args[0]))
-    except DecompositionError as error:
-        return Check("ideal net", name, str(error))
-    return _judge("ideal net", name, crystal, framework, built)
+    known = np.argsort(partners)
+    check = _describe(kind, name, crystal, framework, whole, result, 1, known)
+    if not check.is_reproduced:
+        # A net that can fold may have got another cell, and where blocks may
+        # turn either way the result may be the mirror image. A slightly better
+        # match is no gain, because it does not tell which unit went where.
+        other = _judge(kind, name, crystal, framework, [whole])
+        if other.rms_displacement < 0.5 * check.rms_displacement:
+            return other
+    return check
 
 
 def _judge(kind, net, crystal, framework, built):

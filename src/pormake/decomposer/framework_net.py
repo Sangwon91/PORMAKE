@@ -6,7 +6,12 @@ from functools import cached_property
 
 from .errors import DecompositionError
 from .network import identify
-from .rebuild import net_of_crystal, place_vertices, with_single_edges
+from .rebuild import (
+    ideal_net,
+    net_of_crystal,
+    place_vertices,
+    with_single_edges,
+)
 from .rods import net_between_rods, place_rods, shrink
 
 
@@ -45,10 +50,11 @@ class FrameworkNet:
         """str: Why the framework has no net, empty if it has one."""
         if not self.network.edges:
             return "it has no edges"
-        try:
-            self._shrunk  # noqa: B018
-        except DecompositionError as error:
-            return str(error)
+        if self.has_rods:
+            try:
+                self._shrunk  # noqa: B018
+            except DecompositionError as error:
+                return str(error)
         return ""
 
     @cached_property
@@ -79,7 +85,7 @@ class FrameworkNet:
         DecompositionError
             If there is none, with the reason.
         """
-        if self.problem and (self.has_rods or not self.network.edges):
+        if self.problem:
             raise DecompositionError(f"There is no net, {self.problem}.")
         name = self.crystal.name
         try:
@@ -90,6 +96,44 @@ class FrameworkNet:
             )
         except ValueError as error:
             raise DecompositionError(f"There is no net, {error}.") from error
+
+    @cached_property
+    def ideal_topology(self):
+        """Topology: The same slots as in :attr:`topology`, but regular.
+
+        Its geometry is that of the known net with the first name.
+
+        Raises
+        ------
+        DecompositionError
+            If there is none, with the reason.
+        """
+        if self.name is None:
+            raise DecompositionError("its net has no known name")
+        if self.has_rods:
+            raise DecompositionError(
+                "rods and sheets are built from the connections of a net "
+                "alone, so the result is that on the net of the crystal"
+            )
+        correspondence = self.identity.correspondences.get(self.name)
+        if correspondence is None:
+            raise DecompositionError(
+                "it is not known which unit belongs into which slot"
+            )
+        if with_single_edges(self.network) is not self.network:
+            raise DecompositionError(
+                "several linkers join the same two nodes, for which the net "
+                "has a single edge"
+            )
+        try:
+            return ideal_net(
+                self.network,
+                self.database.get_topology(self.name),
+                correspondence,
+                self.name,
+            )
+        except (KeyError, ValueError) as error:
+            raise DecompositionError(str(error.args[0])) from error
 
     @property
     def names(self):

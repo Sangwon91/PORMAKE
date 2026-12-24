@@ -1,0 +1,239 @@
+"""Frameworks that PORMAKE builds must come apart into the same blocks."""
+
+import json
+from collections import Counter
+
+import ase
+import ase.build
+import numpy as np
+import pytest
+
+import pormake as pm
+from pormake.decomposer import DecompositionError
+from pormake.decomposer.network import identify
+
+needs_correspondences = pytest.mark.skipif(
+    identify.__module__.endswith("stand_in"),
+    reason="the stand-in does not say how a crystal lies on a known net",
+)
+
+MOFS = {
+    "mof5": ("pcu", {0: "N16"}, {(0, 0): "E14"}),
+    "uio67": ("fcu", {0: "N419"}, {(0, 0): "E34"}),
+    "hkust1": ("tbo", {0: "N10", 1: "N17"}, {}),
+    "bare": ("pcu", {0: "N16"}, {}),
+}
+
+
+def build(net, nodes, linkers):
+    database = pm.Database()
+    return pm.Builder().build_by_type(
+        database.get_topo(net),
+        {t: database.get_bb(name) for t, name in nodes.items()},
+        {t: database.get_bb(name) for t, name in linkers.items()},
+    )
+
+
+def expected(net, nodes, linkers):
+    topology = pm.Database().get_topo(net)
+    counts = Counter(
+        nodes[int(topology.node_types[i])] for i in topology.node_indices
+    )
+    for i in topology.edge_indices:
+        key = tuple(int(t) for t in topology.edge_types[i])
+        if key in linkers:
+            counts[linkers[key]] += 1
+    return counts
+
+
+def found(parts):
+    return Counter({u.known_as or u.formula: u.count for u in parts.units})
+
+
+@pytest.fixture(scope="module")
+def mof5():
+    return build(*MOFS["mof5"])
+
+
+def disguise(framework, whole, seed=0):
+    """Return the atoms in another cell and order, without any bonds."""
+    rng = np.random.default_rng(seed)
+    atoms = framework.atoms
+    larger = ase.build.make_supercell(atoms, np.array(whole))
+    order = rng.permutation(len(larger))
+    larger = larger[order]
+    larger.positions += rng.integers(-2, 3, (len(larger), 3)) @ larger.cell
+    larger.positions += rng.random(3) * 10
+    larger.info.clear()
+    return larger
+
+
+SHEARED = [[1, 1, 0], [0, 1, 0], [2, -1, 1]]
+DOUBLED = [[1, 1, 0], [1, -1, 0], [0, 0, 1]]
+
+
+@pytest.mark.parametrize("name", ["mof5", "uio67", "hkust1", "bare"])
+def test_same_blocks_and_net_come_back(name):
+    net, nodes, linkers = MOFS[name]
+    parts = pm.decompose(build(net, nodes, linkers))
+    assert found(parts) == expected(net, nodes, linkers)
+    assert parts.net.name == net
+    assert parts.n_frameworks == 1
+    proof = parts.verify()
+    assert proof.is_complete
+    assert proof.is_reproduced
+    assert proof.max_displacement < 0.05
+    assert proof.cell_change < 0.005
+
+
+@pytest.mark.parametrize("whole", [SHEARED, DOUBLED])
+@pytest.mark.parametrize("name", ["uio67", "hkust1"])
+def test_cell_order_and_origin_do_not_matter(name, whole):
+    net, nodes, linkers = MOFS[name]
+    atoms = disguise(build(net, nodes, linkers), whole)
+    parts = pm.decompose(atoms)
+    cells = round(abs(np.linalg.det(whole)))
+    wanted = expected(net, nodes, linkers)
+    assert found(parts) == Counter({k: n * cells for k, n in wanted.items()})
+    assert parts.net.name == net
+    proof = parts.verify()
+    assert proof.is_reproduced
+    assert proof.max_displacement < 0.05
+
+
+def test_what_a_net_does_not_say_is_named(mof5):
+    """Between perpendicular carboxylates a ring may turn either way."""
+    proof = pm.decompose(disguise(mof5, DOUBLED)).verify()
+    assert proof.is_complete
+    check = proof.worst("own net")
+    assert not check.reason
+    if not check.is_reproduced:
+        assert "linker1 is turned by up to 90°" in check.explain()
+
+
+def test_interpenetrating_frameworks_are_told_apart(mof5):
+    second = mof5.atoms.copy()
+    second.positions += mof5.atoms.cell.sum(axis=0) / 2
+    atoms = mof5.atoms + second
+    parts = pm.decompose(atoms)
+    assert parts.n_frameworks == 2
+    assert [framework.name for framework in parts.frameworks] == ["pcu"] * 2
+    assert found(parts) == {"N16": 2, "E14": 6}
+    assert parts.verify().is_reproduced
+
+
+def test_frameworks_related_by_a_lattice_vector(mof5):
+    """Two copies in half of the cell are one framework in twice the cell."""
+    atoms = mof5.atoms.copy()
+    a = atoms.cell[0, 0]
+    # The body-centered lattice maps one copy onto the other.
+    cell = np.array([[a, a, a], [0, 2 * a, 0], [0, 0, 2 * a]]) / 2
+    atoms.set_cell(np.vstack([cell[0], [0, a, 0], [0, 0, a]]))
+    parts = pm.decompose(atoms)
+    assert len(parts.frameworks) == 1
+    assert parts.net.copies == 2
+    assert parts.n_frameworks == 2
+    assert parts.net.name == "pcu"
+    assert parts.verify().is_reproduced
+
+
+def test_every_atom_is_accounted_for(mof5):
+    atoms = mof5.atoms.copy()
+    corner = np.array([6.4, 6.4, 6.4]) + mof5.atoms.positions[0]
+    water = ase.Atoms(
+        "OH2", np.array([[0, 0, 0], [0.96, 0, 0], [-0.24, 0.93, 0]]) + corner
+    )
+    parts = pm.decompose(atoms + water)
+    kinds = {content.kind: content for content in parts.contents}
+    assert kinds["guest"].name == "water"
+    assert kinds["guest"].count == 1
+    assert sum(len(content.atoms) for content in parts.contents) == len(
+        atoms
+    ) + len(water)
+    assert found(parts) == {"N16": 1, "E14": 3}
+
+
+def test_molecules_are_refused():
+    atoms = ase.build.molecule("C6H6", cell=[12] * 3, pbc=True)
+    with pytest.raises(
+        DecompositionError, match=r"No part of it repeats.*C6H6"
+    ):
+        pm.decompose(atoms)
+
+
+def test_linker_is_exchanged(mof5):
+    database = pm.Database()
+    parts = pm.decompose(mof5)
+    longer = parts.replace({"E14": database.get_bb("E34")})
+    again = pm.decompose(longer.build())
+    assert found(again) == {"N16": 1, "E34": 3}
+    # The same as if it had been built from the start.
+    reference = build("pcu", {0: "N16"}, {(0, 0): "E34"})
+    np.testing.assert_allclose(
+        longer.build().atoms.cell.volume, reference.atoms.cell.volume, rtol=0.01
+    )
+
+
+@needs_correspondences
+def test_linker_is_exchanged_on_the_ideal_net(mof5):
+    longer = pm.decompose(mof5).replace({"E14": pm.Database().get_bb("E34")})
+    reference = build("pcu", {0: "N16"}, {(0, 0): "E34"})
+    np.testing.assert_allclose(
+        longer.build(net="ideal").atoms.cell.volume,
+        reference.atoms.cell.volume,
+        rtol=0.01,
+    )
+
+
+@needs_correspondences
+@pytest.mark.parametrize("name", ["uio67", "hkust1"])
+def test_ideal_net_gives_the_crystal_back(name):
+    atoms = disguise(build(*MOFS[name]), SHEARED)
+    check = pm.decompose(atoms).verify().worst("ideal net")
+    assert check.net == MOFS[name][0]
+    assert not check.reason
+    assert check.max_displacement < 0.05
+
+
+def test_exchange_needs_a_block_that_fits(mof5):
+    database = pm.Database()
+    parts = pm.decompose(mof5)
+    with pytest.raises(ValueError, match="has 2 connection points"):
+        parts.replace({"linker1": database.get_bb("N10")})
+    with pytest.raises(KeyError, match="node1 = N16, linker1 = E14"):
+        parts.replace({"N17": database.get_bb("N17")})
+
+
+def test_written_files_can_be_read_again(mof5, tmp_path):
+    parts = pm.decompose(mof5, name="mine")
+    assert "not verified" in parts.summary()
+    parts.verify()
+    assert "not verified" not in parts.summary()
+    files = parts.write(tmp_path / "out")
+    assert [file.name for file in files] == [
+        "node1.xyz",
+        "linker1.xyz",
+        "net1.cgd",
+        "decomposition.json",
+        "summary.txt",
+    ]
+    node = pm.BuildingBlock(files[0])
+    linker = pm.BuildingBlock(files[1])
+    topology = pm.Topology(files[2])
+    data = json.loads(files[3].read_text(encoding="utf-8"))
+    assert data["units"][0]["known_as"] == "N16"
+    assert data["proof"][0][1]["max_displacement"] < 0.05
+    blocks = [node, linker, linker, linker]
+    again = pm.Builder().build(topology, blocks)
+    assert found(pm.decompose(again)) == {"N16": 1, "E14": 3}
+
+
+def test_net_under_every_convention(mof5):
+    nets = pm.decompose(mof5).nets()
+    assert set(nets) == {"blocks", "single-node", "all-node", "ligand"}
+    assert all(net.name == "pcu" for net in nets.values())
+
+
+def test_wrong_options_are_named(mof5):
+    with pytest.raises(ValueError, match="solvent must be one of"):
+        pm.decompose(mof5, solvent="drop")

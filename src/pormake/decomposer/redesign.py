@@ -2,13 +2,23 @@
 
 from ..periodic_builder import PeriodicBuilder, PeriodicBuildError
 from .errors import DecompositionError
-from .rebuild import (
-    build_in_geometry_of_crystal,
-    build_on_ideal_net,
-    fill_slots,
-    with_single_edges,
-)
+from .rebuild import build_from_slots, fill_slots, with_single_edges
 from .rods import blocks_of_rods, net_between_rods, shrink
+
+
+def _check_exchange(unit, block):
+    """Raise an error if a block cannot take the place of a unit."""
+    ours, theirs = getattr(block, "periodicity", 0), len(unit.shape.lattice)
+    if ours != theirs:
+        kinds = ("a finite unit", "a rod", "a sheet")
+        raise ValueError(
+            f"{unit.name} is {kinds[theirs]} and {block.name} is {kinds[ours]}"
+        )
+    if block.n_connection_points != unit.n_connection_points:
+        raise ValueError(
+            f"{unit.name} has {unit.n_connection_points} connection points "
+            f"and {block.name} has {block.n_connection_points}"
+        )
 
 
 class Design:
@@ -57,20 +67,9 @@ class Design:
         """
         chosen = dict(self.blocks)
         for name, block in blocks.items():
-            unit = self.decomposition.unit(name)
-            ours = getattr(block, "periodicity", 0)
-            if ours != len(unit.shape.lattice):
-                kinds = ("a finite unit", "a rod", "a sheet")
-                raise ValueError(
-                    f"{unit.name} is {kinds[len(unit.shape.lattice)]} and "
-                    f"{block.name} is {kinds[ours]}"
-                )
-            if block.n_connection_points != unit.n_connection_points:
-                raise ValueError(
-                    f"{unit.name} has {unit.n_connection_points} connection "
-                    f"points and {block.name} has {block.n_connection_points}"
-                )
-            chosen[unit.name] = block
+            for unit in self.decomposition.find(name):
+                _check_exchange(unit, block)
+                chosen[unit.name] = block
         return Design(self.decomposition, chosen)
 
     def build(self, *, net="crystal", framework=0):
@@ -112,24 +111,12 @@ class Design:
             raise DecompositionError(
                 "PORMAKE builds layers and frameworks, and this is a chain"
             )
-        if net == "crystal":
-            slots = fill_slots(
-                crystal, with_single_edges(network), units, self.blocks
-            )
-            return build_in_geometry_of_crystal(crystal, network, slots)
-        name = chosen.name
-        if name is None or name not in chosen.identity.correspondences:
-            raise DecompositionError(
-                "the net has no known name, so there is no ideal one"
-            )
-        return build_on_ideal_net(
-            crystal,
-            network,
-            units,
-            chosen.database.get_topology(name),
-            chosen.identity.correspondences[name],
-            self.blocks,
-        )[0]
+        ideal = net == "ideal"
+        topology = chosen.ideal_topology if ideal else chosen.topology
+        slots = fill_slots(
+            crystal, with_single_edges(network), units, self.blocks
+        )
+        return build_from_slots(topology, slots)
 
     def __repr__(self):
         """Return what is exchanged."""

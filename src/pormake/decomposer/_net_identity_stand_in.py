@@ -4,13 +4,13 @@ It has the part of the interface that the decomposer uses, with the smallest con
 that its tests need:
 
 * :func:`identify` compares coordination sequences with a short list of nets. It
-  proves nothing, and says so in ``certainty``. Its correspondences put onto every
-  slot some vertex or edge with the same sequences.
+  proves nothing, and says so in ``certainty``. It has no correspondences, so
+  nothing can be built on the ideal nets.
 * :func:`topology_from_graph` takes the graph over as it is.
 * :func:`format_cgd` belongs to ``pormake.cgd`` and writes nets without symmetry.
 """
 
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -38,22 +38,6 @@ class PeriodicGraph:
     n_vertices: int
     ends: np.ndarray
     images: np.ndarray
-
-
-@dataclass(frozen=True, eq=False)
-class SlotMap:
-    """The element of the graph that belongs into each slot."""
-
-    elements: np.ndarray
-    slots: np.ndarray
-
-
-@dataclass(frozen=True, eq=False)
-class Correspondence:
-    """A likely way to put the graph on a topology."""
-
-    by_node_slot: SlotMap
-    by_edge_slot: SlotMap
 
 
 @dataclass(frozen=True, eq=False)
@@ -143,39 +127,6 @@ def _graph_of(topology):
     )
 
 
-def _next(turns):
-    """Return the first element and put it at the end."""
-    turns.append(turns.pop(0))
-    return turns[-1]
-
-
-def _correspondence(graph, sequences, name):
-    """Return elements with the right sequences for every slot of a net."""
-    if name in ("hcb", "sql", "hxl"):
-        return None
-    topology = Database(download=False).get_topology(name)
-    net = _graph_of(topology)
-    # Vertices and edges with the same sequences take turns.
-    vertices, edges = defaultdict(list), defaultdict(list)
-    for v, s in enumerate(sequences):
-        vertices[s].append(v)
-    for e, pair in enumerate(np.asarray(graph.ends).tolist()):
-        edges[tuple(sorted(sequences[v] for v in pair))].append(e)
-    theirs = _sequences(net)
-    try:
-        of_nodes = [_next(vertices[s]) for s in theirs]
-        of_edges = [
-            _next(edges[tuple(sorted(theirs[v] for v in pair))])
-            for pair in net.ends.tolist()
-        ]
-    except IndexError:
-        return None
-    return Correspondence(
-        SlotMap(np.array(of_nodes), np.asarray(topology.node_indices)),
-        SlotMap(np.array(of_edges), np.asarray(topology.edge_indices)),
-    )
-
-
 def identify(graph, nets=None, *, cell=None, positions=None):
     """Return nets with the same coordination sequences.
 
@@ -196,13 +147,12 @@ def identify(graph, nets=None, *, cell=None, positions=None):
     (whole,) = BondGraph(graph.n_vertices, graph.ends, graph.images).whole
     sequences = _sequences(graph)
     names = _known().get((whole.rank, _shares(sequences)), [])
-    found = {name: _correspondence(graph, sequences, name) for name in names}
     return NetIdentity(
         tuple(names),
         "not proven (stand-in)",
         whole.rank,
         np.array(sequences),
-        {name: way for name, way in found.items() if way is not None},
+        {},
     )
 
 
