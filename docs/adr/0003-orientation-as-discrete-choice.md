@@ -6,7 +6,7 @@
 | Status | Proposed. The owner accepts it by merging the pull request |
 | Decision date | 2026-12-24 |
 | Decider | The owner of the project |
-| Source | [Design of 0.3](../superpowers/specs/2026-12-24-v0.3-design.md), decision 5; the study on the branch `origin/docs/edge-twist-research`; commits `57e7fa0`, `2844da5`, `17e0249` |
+| Source | [Design of 0.3](../superpowers/specs/2026-12-24-v0.3-design.md), decision 5; the study on the branch `origin/docs/edge-twist-research` |
 
 ## Context
 

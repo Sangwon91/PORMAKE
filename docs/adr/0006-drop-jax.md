@@ -6,7 +6,7 @@
 | Status | Proposed. The owner accepts it by merging the pull request |
 | Decision date | 2026-12-24 |
 | Decider | The owner of the project |
-| Source | Commits `bad7cc1`, `2ff931a` |
+| Source | Changelog of 0.3, "Removed" |
 
 ## Context
 

@@ -6,7 +6,7 @@
 | Status | Proposed. The owner accepts it by merging the pull request |
 | Decision date | 2026-12-24 |
 | Decider | The owner of the project |
-| Source | [Design of periodic blocks](../superpowers/specs/2026-12-24-periodic-blocks-design.md); commits `8fa7e13`, `85df507`, `50f04e1` |
+| Source | [Design of periodic blocks](../superpowers/specs/2026-12-24-periodic-blocks-design.md) |
 
 ## Context
 
