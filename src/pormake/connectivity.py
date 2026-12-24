@@ -64,7 +64,8 @@ _MAX_STEPS = 100_000
 _MAX_CHOICES = 100
 
 # How much longer the longest edge of a rival net must be before the net with
-# the shortest edges is accepted without coordination sequences to prove it.
+# the shortest edges is accepted, if its source does not tell both the
+# coordination sequences and the number of copies.
 _RIVAL_MARGIN = 1.2
 
 # Allowance for rounding when lengths are compared.
@@ -353,15 +354,15 @@ def _count_cosets(vectors: np.ndarray) -> int:
     greatest common divisor of all minors of its basis.
     """
     basis = _basis(vectors)
-    if len(basis) == 0:
-        return 1
-    if len(basis) == 1:
-        minors = basis[0]
-    elif len(basis) == 2:
-        minors = np.cross(*basis)
-    else:
-        minors = basis.diagonal()  # the basis is triangular
-        return abs(int(minors.prod()))
+    match len(basis):
+        case 0:
+            return 1
+        case 1:
+            minors = basis[0]
+        case 2:
+            minors = np.cross(*basis)
+        case _:  # the determinant of a triangular matrix
+            return abs(int(basis.diagonal().prod()))
     return int(np.gcd.reduce(minors))
 
 

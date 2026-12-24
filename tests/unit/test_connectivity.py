@@ -146,7 +146,7 @@ def test_a_choice_between_numbers_of_copies_is_not_made_silently(sequence):
     ],
 )
 def test_contradictory_records_are_refused(name, reason):
-    """A net that cannot be proven right must not load."""
+    """A net that contradicts its own record must not load."""
     with pytest.raises(NetConnectivityError, match=reason) as error:
         Topology.from_net(rcsr_nets()[name])
     assert f"net {name} (" in str(error.value)
@@ -166,7 +166,7 @@ def test_a_wrong_sequence_is_never_accepted(name):
 
 
 def test_midpoints_without_sequences_give_the_shortest_edges():
-    """Without proof the net with near-equal, short edges is taken."""
+    """Where no other net has edges of similar length, they are taken."""
     net = rcsr_nets()["cdh"]
     bare = dataclasses.replace(
         net,
