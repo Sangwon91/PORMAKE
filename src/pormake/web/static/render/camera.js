@@ -9,6 +9,7 @@ import {
 } from "./math.js";
 
 const HALF_ANGLE = (14 * Math.PI) / 180; // a long lens, as for products
+const TURN_SECONDS = 10; // of the model in a film
 const FRICTION = 0.22; // seconds until a turn has lost two thirds of its speed
 const EASE = 0.09; // seconds that zooming and keys take to catch up
 
@@ -17,7 +18,7 @@ export class Camera {
     this.turn = [0, 0, 0, 1]; // from the model to the studio
     this.target = [0, 0, 0]; // point of the model in the middle of the picture
     this.distance = 10;
-    this.elevation = 0.17; // of the camera above the table, in radians
+    this.elevation = 0.23; // of the camera above the table, in radians
     this.tan = Math.tan(HALF_ANGLE);
     this.spin = [0, 0]; // speed of turning about x and y, radians per second
     this.goal = null; // turn, target and distance to glide to
@@ -157,6 +158,14 @@ export class Camera {
     const target = add(this.target, scale(move, this.distance * this.tan));
     if (this.goal?.target) this.goal = { ...this.goal, target };
     this.target = target;
+  }
+
+  // One turn of the model as a film: the number of frames, and a function that
+  // goes to one of them.
+  film(rate) {
+    const { turn } = this;
+    const nFrames = TURN_SECONDS * rate;
+    return { nFrames, place: (i) => { this.turn = this.#turned(turn, 0, (2 * Math.PI * i) / nFrames); } };
   }
 
   // At once, between two fingers.

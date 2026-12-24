@@ -132,7 +132,7 @@ it, the number of strands.
 | What do both share? | `glsl-common.js` (shapes, materials, camera), `studio.js` (lamps, table, backdrop), `albedo.js`, `finish.js` (glare and film) |
 | Where does the user look? | `camera.js`, and `flight.js` for the way through the pores |
 | What can the user find out? | `pores.js`, `ruler.js` |
-| What can the user choose and keep? | `tools.js`, `picture.js` |
+| What can the user choose and keep? | `tools.js`, `picture.js`, `film.js` (MP4), `model.js` (GLB) |
 
 Four rules hold it together:
 

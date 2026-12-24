@@ -5,9 +5,11 @@ import { packPrimitives } from "/static/render/bvh.js";
 import { Camera } from "/static/render/camera.js";
 import { readCif } from "/static/render/cif.js";
 import { Finish } from "/static/render/finish.js";
+import { takeFilm } from "/static/render/film.js";
 import { FlightCamera } from "/static/render/flight.js";
 import { Gpu } from "/static/render/gl.js";
-import { distance, norm, quasiRandom, turnAbout } from "/static/render/math.js";
+import { cross, distance, dot, norm, quasiRandom, turnAbout } from "/static/render/math.js";
+import { makeGlb } from "/static/render/model.js";
 import { PathTracer } from "/static/render/path.js";
 import { takePicture } from "/static/render/picture.js";
 import { drawCrystal, drawNet } from "/static/render/pieces.js";
@@ -533,6 +535,85 @@ const CHECKS = {
     equal(whole[0] === 0 && Math.max(...whole) === 255, true, "a picture without background shows the model alone");
     near(mean(whole.map((v, i) => Math.abs(v - strips[i]))), 0, 3, "difference of the outlines");
     near(Math.max(...whole.map((v, i) => Math.abs(v - strips[i]))), 0, 90, "largest difference of the outlines");
+  },
+
+  // Plays the film again and compares it with what was drawn.
+  async films_can_be_played_and_show_the_frames() {
+    const [width, height, nFrames] = [160, 96, 5];
+    Object.assign(canvas, { width, height });
+    const stage = setUp(spheres({ color: [0.8, 0.05, 0.05] }), makeStudio("bright"), { size: [width, height] });
+    const finish = new Finish(gpu);
+    const context = Object.assign(document.createElement("canvas"), { width, height }).getContext("2d", { willReadFrequently: true });
+    const read = (source) => {
+      context.drawImage(source, 0, 0);
+      return [[80, 48], [5, 5], [150, 90]].map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]);
+    };
+    const drawn = [];
+    const film = await takeFilm({ ...stage, gpu, raster, finish, lens: { focus: 1, aperture: 0 } }, {
+      nFrames,
+      place: (i) => { stage.camera.target = [i, 0, 0]; }, // the ball leaves the middle
+      report: () => drawn.push(read(canvas)),
+      signal: null,
+    });
+    const video = Object.assign(document.createElement("video"), { src: URL.createObjectURL(film), muted: true });
+    const wait = (type) => new Promise((resolve, reject) => {
+      video.addEventListener(type, resolve, { once: true });
+      video.addEventListener("error", () => reject(new Error(video.error.message)), { once: true });
+      setTimeout(() => reject(new Error(`the film does not come to "${type}"`)), 10000);
+    });
+    await wait("loadeddata");
+    equal(`${video.videoWidth} ${video.videoHeight}`, `${width} ${height}`, "size");
+    near(video.duration, nFrames / 60, 1e-3, "duration");
+    for (const i of [0, nFrames - 1]) {
+      video.currentTime = (i + 0.5) / 60;
+      await wait("seeked");
+      read(video).forEach((color, k) => color.forEach((v, c) => near(v, drawn[i][k][c], 16, `frame ${i}, place ${k}, channel ${c}`)));
+    }
+    equal(drawn[0][0][0] > drawn[0][0][1] + 50 && drawn[4][0][0] < drawn[4][0][1] + 20, true, "the ball leaves the middle");
+  },
+
+  async model_file_holds_the_same_shapes() {
+    const scene = blockScene(MOLECULE);
+    const glb = new DataView(await makeGlb(scene, [0, 0, 0, 1]).arrayBuffer());
+    const word = (at) => glb.getUint32(at, true);
+    equal([word(0), word(4), word(8)].join(), [0x46546c67, 2, glb.byteLength].join(), "head of the file");
+    const size = word(12);
+    const json = JSON.parse(new TextDecoder().decode(new Uint8Array(glb.buffer, 20, size)));
+    const start = 28 + size;
+    const listOf = (index, Type) => {
+      const { bufferView, count, type } = json.accessors[index];
+      return new Type(glb.buffer.slice(start + json.bufferViews[bufferView].byteOffset), 0, count * (type === "VEC3" ? 3 : 1));
+    };
+    // The volume inside of the triangles is positive if all fronts are outside.
+    let volume = 0;
+    const [low, high] = [[1e9, 1e9, 1e9], [-1e9, -1e9, -1e9]];
+    for (const { attributes, indices } of json.meshes[0].primitives) {
+      const [points, normals, corners] = [listOf(attributes.POSITION, Float32Array), listOf(attributes.NORMAL, Float32Array), listOf(indices, Uint32Array)];
+      const at = (list, i) => [...list.subarray(3 * i, 3 * i + 3)];
+      for (let i = 0; i < corners.length; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => at(points, corners[i + k]));
+        const front = cross(b.map((v, k) => v - a[k]), c.map((v, k) => v - a[k]));
+        equal(dot(front, at(normals, corners[i])) > 0, true, "front of a triangle");
+        volume += dot(a, front) / 6;
+      }
+      for (let i = 0; i < points.length; i += 1) {
+        low[i % 3] = Math.min(low[i % 3], points[i]);
+        high[i % 3] = Math.max(high[i % 3], points[i]);
+      }
+    }
+    let expected = 0;
+    for (let i = 0; i < scene.count; i += 1) {
+      const [ax, ay, az, radius, bx, by, bz] = scene.primitives.subarray(12 * i, 12 * i + 7);
+      // Bonds are open at both ends, and the ends would add one third.
+      expected += i < scene.nSpheres
+        ? (4 / 3) * Math.PI * radius ** 3
+        : (2 / 3) * Math.PI * radius ** 2 * distance([ax, ay, az], [bx, by, bz]);
+    }
+    near(volume / (expected / 1e6), 1, 0.03, "volume");
+    near(low[1], 0, 1e-6, "it stands on the ground");
+    const wide = MOLECULE.atoms.map(([, x]) => x);
+    equal(high[0] - low[0] > (Math.max(...wide) - Math.min(...wide)) / 100, true, "width in meters");
+    near(high[0] + low[0], 0, 1e-6, "it is in the middle");
   },
 
   async tools_change_the_view_and_follow_it() {

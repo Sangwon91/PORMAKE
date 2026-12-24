@@ -4,7 +4,8 @@ const STYLES = [["ball", "Balls and sticks"], ["stick", "Sticks"], ["space", "Sp
 const MATERIALS = [["model", "Plastic and metal"], ["glass", "Glass"], ["matte", "Matte"]];
 const SCENES = [["auto", "Like the page"], ["bright", "Bright studio"], ["dark", "Dark studio"], ["transparent", "No background"]];
 const QUALITIES = [["auto", "Automatic"], ["fast", "Fast"], ["best", "Best"]];
-const SIZES = [["view", "As shown"], ["1920", "1920 pixels wide"], ["3840", "3840 pixels wide (4K)"]];
+const SIZES = [["view", "As shown"], ["1920", "1920 pixels"], ["3840", "3840 pixels (4K)"]];
+const WIDEST_FILM = 1920;
 
 function make(name, properties = {}, ...children) {
   const node = document.createElement(name);
@@ -56,7 +57,13 @@ export class Tools {
     this.size = make("select", {}, ...SIZES.map(([value, text]) => make("option", { value }, text)));
     this.isTransparent = make("input", { type: "checkbox" });
     this.cancel = button("Cancel", () => this.work?.abort(), { hidden: true });
-    this.actions = [button("Save picture (PNG)", () => this.#savePicture())];
+    this.actions = [
+      button("Picture (PNG)", () => this.#savePicture()),
+      button("Film (MP4)", () => this.#saveFilm(), { title: "The model turns round once, or the flight goes round once" }),
+      button("3D model (GLB)", () => this.#try(() => save(viewer.model(), "pormake.glb")), {
+        title: "For Blender, presentations and augmented reality on phones; 1 Å becomes 1 cm",
+      }),
+    ];
     this.panel = make(
       "div", { className: "view-bar", hidden: true },
       make("label", { className: "view-choice" }, "Size ", this.size),
@@ -93,8 +100,8 @@ export class Tools {
     this.measure.setAttribute("aria-pressed", viewer.isMeasuring);
     this.fly.hidden = !isStructure;
     this.fly.setAttribute("aria-pressed", isFlying);
-    this.open.disabled = !kind || isFlying;
-    if (isFlying) this.panel.hidden = true;
+    this.open.disabled = !kind;
+    if (!kind) this.panel.hidden = true;
     this.open.setAttribute("aria-expanded", !this.panel.hidden);
     for (const node of this.actions) node.disabled = Boolean(this.work);
     this.cancel.hidden = !this.work;
@@ -132,10 +139,19 @@ export class Tools {
     if (problem) this.#say(problem, true);
   }
 
-  #savePicture() {
+  #chosenSize(widest = Infinity) {
     const { width, height } = this.viewer.canvas;
-    const wide = this.size.value === "view" ? width : Number(this.size.value);
-    const options = { width: wide, height: Math.round((wide * height) / width), transparent: this.isTransparent.checked };
+    const wide = Math.min(widest, this.size.value === "view" ? width : Number(this.size.value));
+    return { width: wide, height: Math.round((wide * height) / width) };
+  }
+
+  #saveFilm() {
+    const size = this.#chosenSize(WIDEST_FILM);
+    return this.#work("Making the film:", async (work) => save(await this.viewer.film({ ...size, ...work }), "pormake.mp4"));
+  }
+
+  #savePicture() {
+    const options = { ...this.#chosenSize(), transparent: this.isTransparent.checked };
     return this.#work("Taking the picture:", async (work) => {
       save(await this.viewer.picture({ ...options, ...work }), "pormake.png");
     });

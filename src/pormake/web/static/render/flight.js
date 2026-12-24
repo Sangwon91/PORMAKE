@@ -69,6 +69,21 @@ export class FlightCamera extends Camera {
     return add(place, scale(this.shift, rounds));
   }
 
+  // To frame number `i` of a film of the whole way, of which this returns the
+  // number of frames.
+  film(rate) {
+    const from = this.way;
+    const nFrames = Math.round((this.total / SPEED) * rate);
+    this.look = [0, 0];
+    return {
+      nFrames,
+      place: (i) => {
+        this.way = from + (this.total * i) / nFrames;
+        this.#place();
+      },
+    };
+  }
+
   #place() {
     const eye = this.at(this.way);
     const forward = unit(subtract(mix(this.at(this.way + AHEAD), this.at(this.way + 2 * AHEAD), 0.4), eye));

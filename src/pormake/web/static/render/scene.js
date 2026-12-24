@@ -149,6 +149,7 @@ export class Scene {
     });
     // Four rows of four numbers for each face: three corners with their
     // normals, and the look.
+    this.meshes = parts.meshes;
     this.faces = packFaces(parts.meshes);
     this.nFaces = this.faces.length / 16;
     this.palette = new Float32Array(parts.looks.flat());

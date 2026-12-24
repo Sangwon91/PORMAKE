@@ -15,7 +15,7 @@ const BUDGET = 20; // milliseconds of each frame, more than usual, as someone wa
 const FRAMES = 32; // of the picture for motion, where path tracing is not possible
 
 // Waits for the next frame, and ends the work if it can no longer succeed.
-async function nextFrame({ gl }, signal) {
+export async function nextFrame({ gl }, signal) {
   await new Promise((resolve) => { requestAnimationFrame(resolve); });
   signal?.throwIfAborted();
   if (gl.isContextLost()) throw new Error("The graphics processor was reset. Please try again.");

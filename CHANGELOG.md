@@ -135,6 +135,13 @@ methods are the same as well. Please check these points:
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
   that runs on your own computer and needs no other package. Programs that use its
   addresses under `/api/` must send the header `X-Pormake: 1`.
+- The 3D view of this page shows nets, blocks and structures as if they existed: solid
+  spheres and bonds with measured colors of metals, soft shadows and reflections, and path
+  tracing as soon as the picture rests. Blocks on the faces of the cell are drawn whole.
+  You can choose the style, material and light, see coordination polyhedra, the pore
+  surface and the largest sphere that fits, fly through the pores, measure distances
+  and angles, and save pictures up to 4K (PNG), a film of a turn (MP4) and the model for
+  Blender or a phone (GLB). It needs a browser with WebGL2.
 - `Topology.from_net` builds a topology from a description that is not in a file, and
   `Topology.get_edge_ends` tells which nodes an edge joins.
 - `Framework.bond_images`: the cell in which the second atom of each bond lies.

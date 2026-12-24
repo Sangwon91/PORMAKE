@@ -4,10 +4,12 @@
 import { compute } from "./render/background.js";
 import { Camera, Controls } from "./render/camera.js";
 import { readCif, turnUpright } from "./render/cif.js";
+import { RATE, takeFilm } from "./render/film.js";
 import { Finish } from "./render/finish.js";
 import { FlightCamera, cellsAround } from "./render/flight.js";
 import { Gpu } from "./render/gl.js";
 import { hexToRgb, multiply, quasiRandom, turnAbout } from "./render/math.js";
+import { makeGlb } from "./render/model.js";
 import { PathTracer } from "./render/path.js";
 import { drawCrystal } from "./render/pieces.js";
 import { LARGEST, takePicture } from "./render/picture.js";
@@ -53,9 +55,10 @@ const NEAR = 5;
 const LEAST_PASSAGE = 0.8;
 
 const DEGREE = Math.PI / 180;
-// Look along b with c upright, then a little from the side and above.
-const ALONG_B = multiply(turnAbout([1, 0, 0], 6 * DEGREE), multiply(turnAbout([0, 1, 0], 18 * DEGREE), turnAbout([1, 0, 0], -90 * DEGREE)));
-const ALONG_C = multiply(turnAbout([1, 0, 0], -4 * DEGREE), turnAbout([0, 1, 0], 6 * DEGREE));
+// Look along b with c upright, or along c, and a little from the side. The model
+// stands flat on the table, and the camera is above it.
+const ALONG_B = multiply(turnAbout([0, 1, 0], 18 * DEGREE), turnAbout([1, 0, 0], -90 * DEGREE));
+const ALONG_C = turnAbout([0, 1, 0], 6 * DEGREE);
 
 export class Viewer {
   constructor(element, { tools = null } = {}) {
@@ -145,7 +148,7 @@ export class Viewer {
   #resize() {
     const ratio = window.devicePixelRatio || 1;
     const { clientWidth, clientHeight } = this.element;
-    if (!clientWidth || !clientHeight || this.isLost) return;
+    if (!clientWidth || !clientHeight || this.isLost || this.exposure) return;
     const width = Math.round(clientWidth * ratio);
     const height = Math.round(clientHeight * ratio);
     if (this.canvas.width === width && this.canvas.height === height) return;
@@ -289,13 +292,62 @@ export class Viewer {
 
   // A PNG of what is seen, as a Blob. `report` is told which share of the work
   // is done, and `signal` can end it.
-  async picture({
+  picture({
     width = this.canvas.width, height = this.canvas.height, transparent = false, samples, report = () => {}, signal = null,
   } = {}) {
-    const { gpu, raster, path, finish, scene } = this;
-    if (!scene) throw new Error("There is nothing to take a picture of.");
+    return this.#expose({ width, height, signal }, async (exposure) => {
+      const { gpu, raster, path, finish, scene } = this;
+      const studio = transparent ? makeStudio("transparent") : this.studio;
+      const isTraced = path && !this.isFlying;
+      if (isTraced && !raster.tree) {
+        const tree = await compute("tree", scene.solids());
+        exposure.throwIfAborted();
+        if (!raster.tree) raster.setTree(tree);
+      }
+      if (transparent) raster.setStudio(studio);
+      if (!raster.shadowAxes) {
+        raster.resize(this.canvas.width, this.canvas.height);
+        raster.render(this.#view());
+      }
+      const camera = this.#cameraFor(width / height);
+      const stage = { gpu, raster, path: isTraced ? path : null, finish, scene, camera, studio, lens: this.#lens() };
+      return takePicture(stage, { width, height, samples, noise: 0.02, report, signal: exposure });
+    });
+  }
+
+  // An MP4 as a Blob: the model turns round once, or the camera flies through
+  // the pores once.
+  film({ width = this.canvas.width, height = this.canvas.height, report = () => {}, signal = null } = {}) {
+    const size = { width: 2 * Math.round(width / 2), height: 2 * Math.round(height / 2) };
+    return this.#expose({ ...size, signal }, (exposure) => {
+      Object.assign(this.canvas, size);
+      const { gpu, raster, finish, scene, studio } = this;
+      const camera = this.isFlying ? this.camera : this.#cameraFor(size.width / size.height);
+      const stage = { gpu, raster, finish, scene, studio, camera, lens: this.#lens() };
+      return takeFilm(stage, { ...camera.film(RATE), report, signal: exposure });
+    });
+  }
+
+  // The model as a GLB file for other programs, as a Blob.
+  model() {
+    if (!this.scene) throw new Error("There is nothing to save.");
+    return makeGlb(this.scene, this.isFlying ? this.landing.camera.turn : this.camera.turn);
+  }
+
+  // The camera for a picture of another shape, on which nothing is cut off
+  // that is seen now.
+  #cameraFor(aspect) {
+    const camera = Object.assign(new Camera(), this.camera, { aspect, goal: null });
+    camera.tan *= Math.max(1, this.camera.aspect / aspect);
+    return camera;
+  }
+
+  // Does something that needs the graphics processor for itself, and returns
+  // to the view.
+  async #expose({ width, height, signal }, act) {
+    if (!this.scene) throw new Error("There is nothing to take a picture of.");
     if (this.exposure) throw new Error("Another picture is still being taken.");
-    const most = Math.min(LARGEST, gpu.maxSize);
+    const most = Math.min(LARGEST, this.gpu.maxSize);
     if (![width, height].every((v) => Number.isInteger(v) && v >= 16 && v <= most)) {
       throw new Error(`Pictures have 16 to ${most} pixels along each side.`);
     }
@@ -304,28 +356,13 @@ export class Viewer {
     signal?.addEventListener("abort", stop);
     try {
       signal?.throwIfAborted();
-      const studio = transparent ? makeStudio("transparent") : this.studio;
-      const camera = Object.assign(new Camera(), this.camera, { aspect: width / height, goal: null });
-      // Nothing that is seen now is cut off.
-      camera.tan *= Math.max(1, this.camera.aspect / camera.aspect);
-      const isTraced = path && !this.isFlying;
-      if (isTraced && !raster.tree) {
-        const tree = await compute("tree", scene.solids());
-        this.exposure.signal.throwIfAborted();
-        if (!raster.tree) raster.setTree(tree);
-      }
-      if (transparent) raster.setStudio(studio);
-      if (!raster.shadowAxes) {
-        raster.resize(this.canvas.width, this.canvas.height);
-        raster.render(this.#view());
-      }
-      const stage = { gpu, raster, path: isTraced ? path : null, finish, scene, camera, studio, lens: this.#lens() };
-      return await takePicture(stage, { width, height, samples, noise: 0.02, report, signal: this.exposure.signal });
+      return await act(this.exposure.signal);
     } finally {
       signal?.removeEventListener("abort", stop);
       this.exposure = null;
       if (!this.isLost) this.raster.setStudio(this.studio);
       this.traced = null;
+      this.#resize();
       this.#wake();
     }
   }
