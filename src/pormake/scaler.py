@@ -119,8 +119,6 @@ class Scaler:
             The optimizer result, returned only when ``return_result``
             is ``True``.
         """
-        logger.debug("Scaler.scale starts.")
-
         edges = resolve_edge_ends(topology)
         spokes = _collect_spokes(edges, bbs, perms)
         pairs = _pair_spokes(spokes)
@@ -132,7 +130,6 @@ class Scaler:
         # The optimizer converges best when the numbers are close to one.
         unit = np.mean(np.abs(targets))
 
-        logger.info("Topology optimization starts.")
         result = scipy.optimize.minimize(
             _strain,
             x0=np.concatenate(
@@ -149,10 +146,13 @@ class Scaler:
             bounds=[(0.0, 1.0)] * (3 * topology.n_slots) + [(None, None)] * 9,
             options={"maxiter": 1000},
         )
-        logger.info("MESSAGE: %s", result.message)
-        logger.info("SUCCESS: %s", result.success)
-        logger.info("ITER: %s", result.nit)
-        logger.info("OBJ: %.3f", result.fun)
+        logger.debug(
+            "Scaled %s in %d steps to a misfit of %.3f: %s",
+            topology.name,
+            result.nit,
+            result.fun,
+            result.message,
+        )
 
         scaled_positions = result.x[:-9].reshape(-1, 3)
         cell = result.x[-9:].reshape(3, 3) * np.sqrt(unit)

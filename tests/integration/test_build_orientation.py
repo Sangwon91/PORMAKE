@@ -85,6 +85,15 @@ def closest_contact(framework):
     return (distances / (radii[i] + radii[j]))[apart].min()
 
 
+def warnings(caplog):
+    """Return the captured messages a user sees by default."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.WARNING
+    ]
+
+
 def build(builder, database, net, nodes, linker, repeats=1, **kwargs):
     topology = database.get_topo(net)
     if repeats != 1:
@@ -366,25 +375,163 @@ class TestInterface:
         )
         np.testing.assert_array_equal(first.bonds, second.bonds)
 
-    def test_inconsistent_search_raises_a_specific_error(self, database):
-        class Careless(pormake.Locator):
-            def calculate_rmsd(self, *args, **kwargs):
-                return 1.0
 
-        with pytest.raises(
-            pormake.builder.PlacementError, match="MIN_RMSD is not correct"
-        ):
-            build(pormake.Builder(Careless()), database, "pcu", ["N16"], None)
+class TestGivenPermutations:
+    @pytest.mark.parametrize("optimize", [True, False])
+    def test_those_of_a_framework_reproduce_it(
+        self, builder, database, caplog, optimize
+    ):
+        """Every other node of this net holds the mirror image of N109."""
+        topology = database.get_topo("dia")
+        bbs = builder.make_bbs_by_type(topology, {0: database.get_bb("N109")})
+        framework = builder.build(topology, bbs)
+        assert framework.info["max_rmsd"] < 1e-3
+
+        with caplog.at_level(logging.WARNING):
+            again = builder.build(
+                topology,
+                bbs,
+                permutations=dict(enumerate(framework.info["permutations"])),
+                optimize_orientation=optimize,
+            )
+        assert warnings(caplog) == []
+        np.testing.assert_allclose(
+            again.atoms.positions, framework.atoms.positions, atol=1e-3
+        )
+
+    def test_those_in_another_order_are_reported(
+        self, builder, database, caplog
+    ):
+        """Files saved with older versions list the neighbors differently."""
+        topology = database.get_topo("pcu")
+        (node,) = topology.node_indices
+        framework = build(builder, database, "pcu", ["N16"], None)
+        permutation = framework.info["permutations"][node].copy()
+        # Exchanging two perpendicular neighbors is no symmetry.
+        directions = topology.local_structure(node).positions
+        other = np.argmin(np.abs(directions @ directions[0]))
+        permutation[[0, other]] = permutation[[other, 0]]
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            build(
+                builder,
+                database,
+                "pcu",
+                ["N16"],
+                None,
+                permutations={node: permutation},
+            )
+        message = warnings(caplog)[0]
+        assert "permutations given for 1 nodes of pcu" in message
+        assert "version 0.3" in message
+
+
+class TestReferenceFit:
+    """The best fit of a block is estimated once per node type."""
+
+    @pytest.mark.parametrize(
+        ("net", "node", "accuracy"), [("wfi", "N673", 6), ("vne", "N401", 8)]
+    )
+    def test_better_fit_found_later_is_welcome(
+        self, builder, database, net, node, accuracy
+    ):
+        framework = build(
+            builder, database, net, [node], None, accuracy=accuracy
+        )
+        reference = pormake.Locator().calculate_rmsd(
+            database.get_topo(net).unique_local_structures[0],
+            database.get_bb(node),
+            max_n_slices=8,
+        )
+        assert framework.info["max_rmsd"] < 1.2 * reference
+
+    def test_better_fit_raises_the_bar_for_later_slots(self, database):
+        """Slots that the quick search leaves behind are searched again."""
+
+        class Lucky(pormake.Locator):
+            """Underrates the first slot and finds the best fit once."""
+
+            quick = 0
+            thorough = 0
+
+            def calculate_rmsd(self, *args, **kwargs):
+                return 0.5
+
+            def locate(self, target, bb, max_n_slices=4):
+                bb, permutation, _ = super().locate(target, bb, max_n_slices)
+                if max_n_slices != 4:
+                    self.thorough += 1
+                    return bb, permutation, 0.1
+                self.quick += 1
+                return bb, permutation, 0.1 if self.quick == 1 else 0.4
+
+        locator = Lucky()
+        build(pormake.Builder(locator), database, "pcu", ["N16"], None, 2)
+        assert (locator.quick, locator.thorough) == (8, 7)
+
+    def test_mirror_image_is_used_where_the_block_does_not_fit(
+        self, builder, database
+    ):
+        framework = build(
+            builder, database, "qtz", ["N520"], None, optimize_orientation=False
+        )
+        assert framework.info["max_rmsd"] < 0.05
+
+    def test_blocks_are_not_told_apart_by_name(self, builder, database, caplog):
+        topology = database.get_topo("pcu") * 2
+        good, bad = database.get_bb("N16"), database.get_bb("N105")
+        bad.name = good.name
+        for first, second in ((good, bad), (bad, good)):
+            bbs = [None] * topology.n_slots
+            for n, i in enumerate(topology.node_indices):
+                bbs[i] = (first, second)[n % 2]
+            framework = builder.build(topology, bbs, optimize_orientation=False)
+            assert framework.info["max_rmsd"] < 0.3
+
+            # The worse block must not be measured against the better one.
+            caplog.clear()
+            builder.build(
+                topology,
+                bbs,
+                permutations=dict(enumerate(framework.info["permutations"])),
+                optimize_orientation=False,
+            )
+            assert not any("permutations" in w for w in warnings(caplog))
+
+
+class Recorder(pormake.Locator):
+    """A locator as a project may bring its own. Remembers its results."""
+
+    def __init__(self):
+        self.results = []
+
+    def locate_with_permutation(self, target, bb, permutation):
+        located, rmsd = super().locate_with_permutation(target, bb, permutation)
+        self.results.append(located.atoms.positions - located.centroid)
+        return located, rmsd
+
+
+def test_orientations_of_a_custom_locator_are_kept(database):
+    locator = Recorder()
+    framework = build(
+        pormake.Builder(locator), database, "dia", ["N305"], "E14"
+    )
+    blocks = framework.info["located_bbs"]
+    assert len(blocks) == 24
+    for bb in blocks:
+        shape = bb.atoms.positions - bb.centroid
+        assert any(
+            shape.shape == result.shape and np.abs(shape - result).max() < 1e-9
+            for result in locator.results
+        )
 
 
 class TestSupercellHint:
-    def hints(self, caplog):
-        return [r.getMessage() for r in caplog.records if r.levelno >= 30]
-
     def test_single_cell_that_is_too_small(self, builder, database, caplog):
         with caplog.at_level(logging.WARNING):
             build(builder, database, "pcu", ["N16"], "E14")
-        (hint,) = self.hints(caplog)
+        (hint,) = warnings(caplog)
         assert "pcu" in hint
         assert "`topology * 2`" in hint
 
@@ -396,7 +543,7 @@ class TestSupercellHint:
     ):
         with caplog.at_level(logging.WARNING):
             build(builder, database, net, nodes, "E14", repeats)
-        assert self.hints(caplog) == []
+        assert warnings(caplog) == []
 
     def test_no_hint_for_blocks_that_do_not_fit(
         self, builder, database, caplog
@@ -404,7 +551,7 @@ class TestSupercellHint:
         """N197 is a prism and does not belong on an octahedral slot."""
         with caplog.at_level(logging.WARNING):
             build(builder, database, "pcu", ["N197"], "E14")
-        assert self.hints(caplog) == []
+        assert warnings(caplog) == []
 
 
 class TestFlatCell:
@@ -414,7 +561,7 @@ class TestFlatCell:
     def test_build_finishes_and_warns(self, builder, database, caplog, linker):
         with caplog.at_level(logging.WARNING):
             framework = build(builder, database, "pcu", ["N5"], linker)
-        (warning,) = [r.getMessage() for r in caplog.records]
+        (warning,) = warnings(caplog)
         assert "flat" in warning
         assert "N5" in warning and "0.61" in warning
         assert len(framework.atoms) == 6 + (0 if linker is None else 30)
@@ -431,13 +578,13 @@ class TestFlatCell:
         with caplog.at_level(logging.WARNING):
             framework = build(builder, database, "roa", ["N638"], None)
         assert min(framework.atoms.cell.lengths()) < 0.01
-        (warning,) = [r.getMessage() for r in caplog.records]
+        (warning,) = warnings(caplog)
         assert "flat" in warning and "N638" in warning
 
     def test_no_warning_for_blocks_that_fit(self, builder, database, caplog):
         with caplog.at_level(logging.WARNING):
             build(builder, database, *HKUST1, None)
-        assert caplog.records == []
+        assert warnings(caplog) == []
 
 
 class TestJoints:
@@ -473,12 +620,19 @@ class TestJoints:
     def test_long_joints_are_reported(self, builder, database, caplog):
         with caplog.at_level(logging.WARNING):
             framework = self.misfit(builder, database)
-        (warning,) = [r.getMessage() for r in caplog.records]
+        (warning,) = warnings(caplog)
         assert "longer than 3.5" in warning
         assert framework.info["max_joint_length"] > 6
 
     def test_sound_joints_are_not(self, builder, database, caplog):
         with caplog.at_level(logging.WARNING):
             framework = build(builder, database, *HKUST1, "E14")
-        assert caplog.records == []
+        assert warnings(caplog) == []
         assert 1.3 < framework.info["max_joint_length"] < 1.8
+
+
+def test_a_build_reports_itself_in_one_line(builder, database, caplog):
+    with caplog.at_level(logging.INFO):
+        build(builder, database, *HKUST1, "E14")
+    (line,) = [r.getMessage() for r in caplog.records if r.levelno >= 20]
+    assert line.startswith("Built tbo with ")

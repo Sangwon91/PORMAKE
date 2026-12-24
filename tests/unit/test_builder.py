@@ -83,6 +83,106 @@ def test_every_slot_gets_its_own_copy(builder, database, two_edge_classes):
     assert all(bb is not e14 for bb in used)
 
 
+@pytest.fixture(scope="module")
+def tbo(database):
+    """A net with two node types and only one kind of edge, (0, 1)."""
+    return database.get_topo("tbo")
+
+
+def linkers(builder, database, topology, edge_bbs):
+    """Return the names of the linkers that the edges receive."""
+    nodes = {0: database.get_bb("N10"), 1: database.get_bb("N409")}
+    bbs = builder.make_bbs_by_type(topology, nodes, edge_bbs)
+    return {bbs[i] and bbs[i].name for i in topology.edge_indices}
+
+
+def test_order_of_the_node_types_in_an_edge_type_is_free(
+    builder, database, tbo
+):
+    e14 = database.get_bb("E14")
+    assert linkers(builder, database, tbo, {(1, 0): e14}) == {"E14"}
+    assert linkers(builder, database, tbo, {(1, 0): None}) == {None}
+
+
+def test_edge_type_given_twice_must_agree(builder, database, tbo):
+    e14, e41 = database.get_bb("E14"), database.get_bb("E41")
+    same = {(1, 0): e14, (0, 1): e14}
+    assert linkers(builder, database, tbo, same) == {"E14"}
+    with pytest.raises(ValueError, match="both"):
+        linkers(builder, database, tbo, {(1, 0): e14, (0, 1): e41})
+
+
+@pytest.mark.parametrize("key", [0, "01", (0,), (0, 1, 1), (0, "1"), 0.5])
+def test_malformed_edge_type_is_an_error(builder, database, tbo, key):
+    with pytest.raises(ValueError, match="edge_bbs"):
+        linkers(builder, database, tbo, {key: database.get_bb("E14")})
+
+
+@pytest.mark.parametrize("key", [(0, 0), (1, 1), (2, 3), -7])
+def test_linker_without_an_edge_is_an_error_if_edges_stay_empty(
+    builder, database, tbo, key
+):
+    """It is almost certainly meant for the edges that have none."""
+    with pytest.raises(ValueError, match=r"\(0, 1\)"):
+        linkers(builder, database, tbo, {key: database.get_bb("E14")})
+
+
+def test_linkers_may_be_shared_between_nets(builder, database, tbo):
+    """Entries for other nets do no harm once every edge has its own."""
+    e14, e41 = database.get_bb("E14"), database.get_bb("E41")
+    shared = {(0, 0): e41, (1, 1): e41, -7: e41}
+    assert linkers(builder, database, tbo, shared | {(0, 1): e14}) == {"E14"}
+    assert linkers(builder, database, tbo, shared | {(0, 1): None}) == {None}
+    # An entry that asks for nothing cannot be a mistake.
+    assert linkers(builder, database, tbo, {(0, 0): None}) == {None}
+
+
+def blocks_for(builder, database, net, names, linker=None):
+    topology = database.get_topo(net)
+    nodes = {t: database.get_bb(name) for t, name in enumerate(names)}
+    bbs = builder.make_bbs_by_type(topology, nodes)
+    for i in topology.edge_indices:
+        bbs[i] = linker and database.get_bb(linker)
+    return topology, bbs
+
+
+@pytest.mark.parametrize(
+    ("node", "count"), [("N10", 3), ("N409", 4), ("N337", 8), ("N107", 12)]
+)
+def test_node_block_must_have_one_connection_point_per_neighbor(
+    builder, database, node, count
+):
+    assert database.get_bb(node).n_connection_points == count
+    topology, bbs = blocks_for(builder, database, "pcu", [node])
+    with pytest.raises(
+        ValueError, match=rf"{node} has {count} .* slot 0 .* 6 neighbors"
+    ):
+        builder.build(topology, bbs)
+
+
+def test_linker_must_have_two_connection_points(builder, database):
+    topology, bbs = blocks_for(builder, database, "pcu", ["N16"], "N10")
+    with pytest.raises(ValueError, match=r"N10 has 3 .* 2 neighbors"):
+        builder.build(topology, bbs)
+
+
+def test_every_node_needs_a_block(builder, database):
+    topology, bbs = blocks_for(builder, database, "pcu", ["N16"])
+    with pytest.raises(ValueError, match="No building block for node slot 0"):
+        builder.build(topology, [None] * len(bbs))
+    with pytest.raises(ValueError, match=r"3 building blocks .* 4 slots"):
+        builder.build(topology, bbs[:3])
+
+
+@pytest.mark.parametrize(
+    "permutation", [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4, 4], [1, 2, 3, 4, 5, 6]]
+)
+def test_given_permutation_must_be_one(builder, database, permutation):
+    topology, bbs = blocks_for(builder, database, "pcu", ["N16"])
+    with pytest.raises(ValueError, match=r"slot 0 .* order .* 0 to 5"):
+        builder.build(topology, bbs, permutations={0: permutation})
+
+
 def draft(**changes):
     """Return a draft with only the numbers that acceptance looks at."""
     fields = dict.fromkeys(field.name for field in dataclasses.fields(_Draft))

@@ -22,6 +22,7 @@ The build proceeds in stages:
 
 from dataclasses import dataclass
 from itertools import compress
+from numbers import Integral
 
 import ase
 import numpy as np
@@ -56,13 +57,14 @@ MIN_CELL_FILL = 0.05
 # atom has a practically unlimited number of images nearby.
 MIN_CELL_HEIGHT = 1.0
 
+# A given permutation is reported when its fit exceeds the best one by this
+# value and by this factor.
+MAX_EXCESS_RMSD = 0.1
+MAX_EXCESS_RATIO = 2.0
+
 # Blocks that fit worse than this do not suit their slot at all, and advice
 # on how to arrange them would be misleading.
 MAX_RMSD_FOR_ADVICE = 0.3
-
-
-class PlacementError(RuntimeError):
-    """A building block could not be placed consistently on its slot."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +145,10 @@ class Builder:
     scaler injectable lets callers swap matching/scaling behavior without
     touching the orchestration logic.
 
+    A locator of any class but :class:`~pormake.locator.Locator` itself has
+    the last word on every orientation, as if :meth:`build` were called with
+    ``optimize_orientation=False``.
+
     Parameters
     ----------
     locator : Locator, optional
@@ -192,6 +198,10 @@ class Builder:
         Edges covered by neither key are logged and left empty (``None``),
         producing direct node-to-node bonds.
 
+        Entries for edges that the net does not have are ignored, so one
+        dictionary can serve several nets. If at the same time an edge of
+        the net has no entry, that is most likely a mistake and an error.
+
         Parameters
         ----------
         topology : Topology
@@ -201,10 +211,10 @@ class Builder:
             Maps a node type (int) to the building block to place on
             every node of that type.
         edge_bbs : dict, optional
-            Maps an edge type (a tuple of two ints) or an edge class (a
-            negative int) to the linker building block for those edges. A
-            value of ``None`` leaves those edges empty. Defaults to no edge
-            blocks.
+            Maps an edge type (a tuple of two ints, in either order) or an
+            edge class (a negative int) to the linker building block for
+            those edges. A value of ``None`` leaves those edges empty.
+            Defaults to no edge blocks.
 
         Returns
         -------
@@ -212,6 +222,12 @@ class Builder:
             Length ``topology.n_slots`` list whose entry ``i`` is the
             (copied) building block for slot ``i``, or ``None`` for empty
             edge slots.
+
+        Raises
+        ------
+        ValueError
+            If ``edge_bbs`` holds a key that is no edge type, contradicts
+            itself, or misses the edges of the net.
         """
         bbs = [None] * topology.n_slots
 
@@ -219,20 +235,30 @@ class Builder:
             t = topology.node_types[i]
             bbs[i] = node_bbs[t].copy()
 
-        if edge_bbs is None:
-            # Empty dictionary.
-            edge_bbs = {}
+        edge_bbs = _normalize_edge_types(edge_bbs or {})
 
-        undefined = set()
+        used, undefined = set(), set()
         for i in topology.edge_indices:
             t = int(topology.node_types[i])
             if t not in edge_bbs:
-                t = tuple(int(n) for n in topology.edge_types[i])
+                t = tuple(sorted(int(n) for n in topology.edge_types[i]))
             if t not in edge_bbs:
                 undefined.add(t)
-            elif edge_bbs[t] is not None:
+                continue
+            used.add(t)
+            if edge_bbs[t] is not None:
                 bbs[i] = edge_bbs[t].copy()
 
+        unused = [
+            t for t, bb in edge_bbs.items() if t not in used and bb is not None
+        ]
+        if undefined and unused:
+            raise ValueError(
+                f"{topology.name} has no edges of type {unused}, for which "
+                f"edge_bbs holds linkers, but edges of type "
+                f"{sorted(undefined)}, for which it holds none. Use None as "
+                "the value to leave edges empty."
+            )
         for t in sorted(undefined):
             logger.info("No edge building block for type %s in edge_bbs.", t)
 
@@ -305,7 +331,11 @@ class Builder:
         permutations : dict, optional
             Maps a slot index to a pre-determined connection-point
             permutation, bypassing the search for that slot. It is never
-            overridden. Defaults to no pre-set permutations.
+            overridden, and applied to the mirror image of the block if only
+            that fits. Defaults to no pre-set permutations. Those saved with
+            versions before 0.3 are not valid any more, because the order of
+            the neighbors of a slot has changed. A warning tells when they
+            fit badly.
         accuracy : int, optional
             Euler-angle grid resolution used when a coarse search does not
             find the best fit of a node.
@@ -313,7 +343,8 @@ class Builder:
             Whether to wrap the framework into the unit cell.
         optimize_orientation : bool, optional
             ``False`` keeps the first fit found for every node and leaves
-            the rotation of linkers arbitrary, as before version 0.3.
+            the rotation of linkers arbitrary, as before version 0.3. A
+            custom locator has the same effect.
 
         Returns
         -------
@@ -346,18 +377,18 @@ class Builder:
 
         Raises
         ------
-        PlacementError
-            If a node fits a slot clearly better than the same block fits
-            another slot of the same type, which indicates that
-            ``accuracy`` is too low.
+        ValueError
+            If a slot has no suitable building block or permutation.
         """
-        logger.debug("Builder.build starts.")
-
         given = {
             int(i): np.array(permutation)
             for i, permutation in (permutations or {}).items()
+            if permutation is not None
         }
+        _check_input(topology, bbs, given)
         edges = resolve_edge_ends(topology)
+        # Reorienting blocks would overrule a locator with ideas of its own.
+        optimize_orientation &= type(self.locator) is Locator
 
         blocks, chosen = self._match_nodes(topology, bbs, given, accuracy)
         for edge in edges:
@@ -388,7 +419,6 @@ class Builder:
             "mean_twist": np.mean(measured) if measured.size else np.nan,
         }
 
-        logger.info("Start making Framework instance.")
         framework = Framework(
             draft.atoms,
             draft.bonds,
@@ -397,8 +427,17 @@ class Builder:
             wrap=wrap,
             bond_images=draft.bond_images,
         )
-        logger.info("Construction of framework done.")
-
+        logger.info(
+            "Built %s with %d atoms per cell. RMSD of the nodes: at most "
+            "%.3f, %.3f on average. Misfit of the net: %.3f. Longest joint: "
+            "%.2f angstrom.",
+            topology.name,
+            len(framework.atoms),
+            info["max_rmsd"],
+            info["mean_rmsd"],
+            info["relax_obj"],
+            info["max_joint_length"],
+        )
         return framework
 
     def _match_nodes(self, topology, bbs, given, accuracy):
@@ -417,80 +456,92 @@ class Builder:
         permutations : list
             Connection-point permutations by slot, ``None`` for edges.
         """
-        locator = self.locator
         blocks = [None] * topology.n_slots
         permutations = [None] * topology.n_slots
 
-        min_rmsds = {}
+        best_rmsds = {}
+        misfits = []
         for i in topology.node_indices:
             bb = bbs[i]
             target = topology.local_structure(i)
 
-            if i in given:
-                permutations[i] = given[i]
-                blocks[i], rmsd = locator.locate_with_permutation(
-                    target, bb, given[i]
-                )
-                logger.info(
-                    "Use given permutation %s for node slot %d, RMSD: %.2E",
-                    given[i],
-                    i,
-                    rmsd,
-                )
-                continue
-
-            key = (topology.get_node_type(i), bb.name)
-            if key not in min_rmsds:
-                min_rmsds[key] = min(
-                    locator.calculate_rmsd(target, bb, max_n_slices=accuracy),
-                    locator.calculate_rmsd(
+            # Only the shape counts: names need not be unique.
+            shape = bb.local_structure().positions
+            key = (topology.get_node_type(i), shape.tobytes())
+            if key not in best_rmsds:
+                best_rmsds[key] = min(
+                    self.locator.calculate_rmsd(
+                        target, bb, max_n_slices=accuracy
+                    ),
+                    self.locator.calculate_rmsd(
                         target, bb.make_chiral_building_block()
                     ),
                 )
-                logger.info(
-                    "== Min RMSD of (node type: %s, node bb: %s): %.2E",
-                    *key,
-                    min_rmsds[key],
-                )
-            min_rmsd = min_rmsds[key]
+            best = best_rmsds[key]
 
             # Only orientation. Translations follow once the net is scaled.
-            located, permutation, rmsd = locator.locate(target, bb)
-            if rmsd > min_rmsd * 1.01:
-                located, permutation, rmsd = locator.locate(
-                    target, bb, max_n_slices=accuracy
+            if i in given:
+                permutations[i] = given[i]
+                blocks[i], rmsd = self._apply_permutation(
+                    target, bb, given[i], best
                 )
-            if rmsd < min_rmsd * 0.99 and min_rmsd > 1e-3:
-                message = (
-                    "MIN_RMSD is not correct. "
-                    f"Topology: {topology}; "
-                    f"Slot: {key}; "
-                    f"Building block: {bb}; "
-                    f"rmsd: {rmsd:.3E}."
+                if rmsd > max(best + MAX_EXCESS_RMSD, best * MAX_EXCESS_RATIO):
+                    misfits.append((rmsd, best))
+            else:
+                blocks[i], permutations[i], rmsd = self._search_fit(
+                    target, bb, best, accuracy
                 )
-                logger.error(message)
-                raise PlacementError(message)
-
-            if rmsd > min_rmsd * 1.01:
-                located, permutation, rmsd = locator.locate(
-                    target,
-                    bb.make_chiral_building_block(),
-                    max_n_slices=accuracy,
-                )
-                logger.info("Use mirror image of %s at slot %d.", bb.name, i)
-            logger.info(
-                "Pre-location at node slot %d"
-                ", (node type: %s, node bb: %s)"
-                ", RMSD: %.2E",
-                i,
-                *key,
-                rmsd,
+            # The search on the first slot may have missed the best fit.
+            best_rmsds[key] = min(best, rmsd)
+            logger.debug(
+                "Fitted %s to node slot %d with RMSD %.2E", bb.name, i, rmsd
             )
 
-            blocks[i] = located
-            permutations[i] = permutation
-
+        if misfits:
+            logger.warning(
+                "The permutations given for %d nodes of %s fit badly, with an "
+                "RMSD of up to %.2f where %.2f is possible. The order of the "
+                "neighbors of a slot changed in version 0.3, so permutations "
+                "saved with earlier versions cannot be used.",
+                len(misfits),
+                topology.name,
+                *max(misfits),
+            )
         return blocks, permutations
+
+    def _apply_permutation(self, target, bb, permutation, best):
+        """Fit a block or its mirror image with a given permutation.
+
+        A framework may contain mirror images, but its permutations do not
+        say so. The mirror image is used if the block itself does not fit.
+        """
+        located, rmsd = self.locator.locate_with_permutation(
+            target, bb, permutation
+        )
+        if rmsd > best * 1.01 + 1e-3:
+            mirrored, mirrored_rmsd = self.locator.locate_with_permutation(
+                target, bb.make_chiral_building_block(), permutation
+            )
+            if mirrored_rmsd < rmsd - 1e-3:
+                return mirrored, mirrored_rmsd
+        return located, rmsd
+
+    def _search_fit(self, target, bb, best, accuracy):
+        """Fit a block to a slot, with as little effort as is needed.
+
+        Returns the oriented block, its permutation and the RMSD.
+        """
+        fit = self.locator.locate(target, bb)
+        if fit[-1] > best * 1.01:
+            fit = self.locator.locate(target, bb, max_n_slices=accuracy)
+        if fit[-1] > best * 1.01:
+            mirrored = self.locator.locate(
+                target, bb.make_chiral_building_block(), max_n_slices=accuracy
+            )
+            if mirrored[-1] < fit[-1]:
+                logger.debug("Use the mirror image of %s.", bb.name)
+                return mirrored
+        return fit
 
     def _assemble(self, topology, edges, blocks, permutations, align):
         """Put the framework together for given node orientations.
@@ -526,7 +577,6 @@ class Builder:
         for edge in edges:
             located_bbs[edge.slot] = blocks[edge.slot]
 
-        logger.info("Start placing edges.")
         if align and not _is_flat(net.atoms.cell):
             linkers = lay_linkers(
                 edges, net.atoms.cell[:], located_bbs, permutations
@@ -607,7 +657,7 @@ class Builder:
                 and candidate.fits_like(draft)
                 and candidate.strain() < strain
             ):
-                logger.info(
+                logger.debug(
                     "Turned over nodes %s to align neighboring blocks.",
                     list(choice.fits),
                 )
@@ -657,15 +707,6 @@ class Builder:
                 net.local_structure(i), blocks[i], permutations[i]
             )
             located.set_centroid(net.atoms.positions[i])
-            logger.info(
-                "Location at node slot %d"
-                ", (node type: %s, node bb: %s)"
-                ", RMSD: %.2E",
-                i,
-                net.node_types[i],
-                blocks[i].name,
-                rmsd,
-            )
             located_bbs[i] = located
             rmsds.append(rmsd)
         return located_bbs, rmsds
@@ -720,6 +761,59 @@ def _is_flat(cell):
         volume < MIN_CELL_FILL * np.prod(cell.lengths())
         or volume < MIN_CELL_HEIGHT * faces.max()
     )
+
+
+def _normalize_edge_types(edge_bbs):
+    """Return linkers by edge class or by sorted pair of node types."""
+    normalized = {}
+    for key, bb in edge_bbs.items():
+        if isinstance(key, Integral) and key < 0:
+            t = int(key)
+        elif (
+            isinstance(key, tuple)
+            and len(key) == 2
+            and all(isinstance(n, Integral) for n in key)
+        ):
+            t = tuple(sorted(map(int, key)))
+        else:
+            raise ValueError(
+                f"The keys of edge_bbs must be pairs of node types like "
+                f"(0, 1), or negative edge classes, not {key!r}"
+            )
+        if normalized.get(t, bb) is not bb:
+            raise ValueError(
+                f"edge_bbs holds different linkers for both orders of {t}"
+            )
+        normalized[t] = bb
+    return normalized
+
+
+def _check_input(topology, bbs, given):
+    """Raise an error if blocks or permutations do not suit their slots."""
+    if len(bbs) != topology.n_slots:
+        raise ValueError(
+            f"{len(bbs)} building blocks were given for the "
+            f"{topology.n_slots} slots of {topology.name}"
+        )
+    nodes = set(topology.node_indices.tolist())
+    for i, bb in enumerate(bbs):
+        kind = "node" if i in nodes else "edge"
+        if bb is None:
+            if kind == "node":
+                raise ValueError(f"No building block for node slot {i}")
+            continue
+        n_neighbors = len(topology.neighbor_list[i])
+        if bb.n_connection_points != n_neighbors:
+            raise ValueError(
+                f"{bb.name} has {bb.n_connection_points} connection points, "
+                f"but {kind} slot {i} (type {topology.node_types[i]}) of "
+                f"{topology.name} has {n_neighbors} neighbors"
+            )
+        if i in given and sorted(given[i].tolist()) != [*range(n_neighbors)]:
+            raise ValueError(
+                f"The permutation for slot {i} must be an order of the "
+                f"numbers 0 to {n_neighbors - 1}, not {given[i].tolist()}"
+            )
 
 
 def _order_linker(topology, edge, bbs, given):
