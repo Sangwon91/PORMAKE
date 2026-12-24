@@ -12,30 +12,8 @@ from functools import cached_property
 
 import numpy as np
 
+from ..periodic_graph import PeriodicGraph
 from .graph import HOME, add, subtract
-
-try:
-    from ..cgd import format_cgd
-    from ..net_identity import PeriodicGraph, identify, topology_from_graph
-except ImportError:  # until that module is merged
-    from ._net_identity_stand_in import (
-        PeriodicGraph,
-        format_cgd,
-        identify,
-        topology_from_graph,
-    )
-
-__all__ = [
-    "NetEdge",
-    "Network",
-    "PeriodicGraph",
-    "Step",
-    "complete_basis",
-    "find_network",
-    "format_cgd",
-    "identify",
-    "topology_from_graph",
-]
 
 
 @dataclass(frozen=True, eq=False)

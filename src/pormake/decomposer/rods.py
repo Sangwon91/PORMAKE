@@ -11,10 +11,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..net_identity import topology_from_graph
 from ..periodic_builder import PeriodicBuilder, PeriodicBuildError
+from ..periodic_graph import PeriodicGraph
 from .errors import DecompositionError
 from .graph import unimodular_basis
-from .network import PeriodicGraph, topology_from_graph
 from .units import shape_of
 
 # Cell vectors (angstrom) along which the net of a stack of sheets is given room.

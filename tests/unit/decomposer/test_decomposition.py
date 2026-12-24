@@ -10,12 +10,6 @@ import pytest
 
 import pormake as pm
 from pormake.decomposer import DecompositionError
-from pormake.decomposer.network import identify
-
-needs_correspondences = pytest.mark.skipif(
-    identify.__module__.endswith("stand_in"),
-    reason="the stand-in does not say how a crystal lies on a known net",
-)
 
 MOFS = {
     "mof5": ("pcu", {0: "N16"}, {(0, 0): "E14"}),
@@ -174,7 +168,6 @@ def test_linker_is_exchanged(mof5):
     )
 
 
-@needs_correspondences
 def test_linker_is_exchanged_on_the_ideal_net(mof5):
     longer = pm.decompose(mof5).replace({"E14": pm.Database().get_bb("E34")})
     reference = build("pcu", {0: "N16"}, {(0, 0): "E34"})
@@ -185,7 +178,6 @@ def test_linker_is_exchanged_on_the_ideal_net(mof5):
     )
 
 
-@needs_correspondences
 @pytest.mark.parametrize("name", ["uio67", "hkust1"])
 def test_ideal_net_gives_the_crystal_back(name):
     atoms = disguise(build(*MOFS[name]), SHEARED)

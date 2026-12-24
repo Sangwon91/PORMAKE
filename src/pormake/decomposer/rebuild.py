@@ -15,11 +15,12 @@ import numpy as np
 from ..builder import Builder
 from ..building_block import BuildingBlock
 from ..edge_ends import resolve_edge_ends
+from ..net_identity import topology_from_graph
 from .comparison import Periodic
 from .errors import DecompositionError
 from .graph import HOME, add, subtract
 from .matching import Colors
-from .network import NetEdge, Network, topology_from_graph
+from .network import NetEdge, Network
 from .units import Fragment, block_of, shape_of, sort_by_shape
 
 # Length (angstrom) of the cell vectors along which a layer does not repeat.

@@ -21,7 +21,7 @@ from .framework_net import FrameworkNet
 from .graph import copies_per_cell
 from .hydrogen import with_hydrogen
 from .matching import Colors
-from .network import find_network, format_cgd
+from .network import find_network
 from .proof import prove
 from .recognition import recognize, recognize_without_hydrogen
 from .redesign import Design
@@ -525,7 +525,7 @@ class Decomposition:
             except DecompositionError:
                 continue
             files.append(folder / f"net{k + 1}.cgd")
-            files[-1].write_text(format_cgd(topology.net), encoding="utf-8")
+            topology.write_cgd(files[-1])
         files.append(folder / "decomposition.json")
         text = json.dumps(self.as_dict(), indent=2, ensure_ascii=False)
         files[-1].write_text(text + "\n", encoding="utf-8")

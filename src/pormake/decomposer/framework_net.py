@@ -4,8 +4,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
 
+from ..net_identity import identify
 from .errors import DecompositionError
-from .network import identify
 from .rebuild import (
     ideal_net,
     net_of_crystal,
