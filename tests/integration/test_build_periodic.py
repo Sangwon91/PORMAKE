@@ -1,0 +1,529 @@
+"""Frameworks from rods and sheets, compared with published crystals."""
+
+from collections import Counter
+
+import ase
+import ase.neighborlist
+import networkx as nx
+import numpy as np
+import pytest
+import spglib
+from ase.data import covalent_radii
+from ase.geometry import cell_to_cellpar
+from ase.spacegroup import crystal
+
+from pormake import Topology
+from pormake.net import NetDescription, NetNode
+from pormake.periodic_block import PeriodicBlock, cut_blocks
+from pormake.periodic_block import load_periodic_block as load
+from pormake.periodic_builder import (
+    PeriodicBuilder,
+    PeriodicBuildError,
+    stack,
+)
+
+HEXAGONAL = (120.0, "P6/mmm")
+TETRAGONAL = (90.0, "P4/mmm")
+
+# COD 1517474, Zn2(dobdc) at 10 K. The experimental cell is an R-3 one with
+# three times the content of the cell that is built.
+MOF_74 = crystal(
+    ["Zn", "O", "O", "O", "C", "C", "C", "C", "H"],
+    [
+        (0.3833, 0.3534, 0.1394),
+        (0.3305, 0.2968, 0.3816),
+        (0.2999, 0.2273, 0.6027),
+        (0.3541, 0.2723, 0.0013),
+        (0.3166, 0.2450, 0.4287),
+        (0.3267, 0.2058, 0.2859),
+        (0.3441, 0.2235, 0.0940),
+        (0.3521, 0.1845, -0.0294),
+        (0.3651, 0.1942, -0.158),
+    ],
+    spacegroup=148,
+    cellpar=[25.9292, 25.9292, 6.7962, 90, 90, 120],
+)
+
+# COD 4002106, Al(OH)(bdc) in the open form, without hydrogen.
+MIL_53 = crystal(
+    ["Al", "O", "O", "C", "C", "C"],
+    [
+        (0.25, 0.25, 0.75),
+        (0.0, 0.25, 0.6863),
+        (0.16551, 0.16834, 0.84281),
+        (-0.1908, 0.03541, 0.9673),
+        (0.0, 0.0629, 0.9459),
+        (0.0, 0.1369, 0.8703),
+    ],
+    spacegroup=74,
+    cellpar=[6.62905, 16.73997, 12.81723, 90, 90, 90],
+)
+
+# COD 7038645, Zn2(bdc)2(dabco), with split oxygen atoms at their mean and
+# without the CH2 groups, which are disordered over four orientations.
+PILLARED = crystal(
+    ["Zn", "O", "N", "C", "C", "C", "H"],
+    [
+        (0.0, 0.0, 0.34992),
+        (0.18272, 0.0, 0.38486),
+        (0.0, 0.0, 0.1337),
+        (0.2353, 0.0, 0.5),
+        (0.3728, 0.0, 0.5),
+        (0.43672, 0.0, 0.6214),
+        (0.3948, 0.0, 0.7055),
+    ],
+    spacegroup=123,
+    cellpar=[10.9399, 10.9399, 9.6140, 90, 90, 90],
+)
+
+
+def layer(name, lattice, a, coordination, position):
+    """Return a layer net with one kind of node and edges of unit length."""
+    angle, group = lattice
+    return Topology.from_net(
+        NetDescription(
+            name=name,
+            space_group=group,
+            cell=(a, a, 10.0, 90.0, 90.0, angle),
+            nodes=(NetNode("V1", coordination, position),),
+            edges=(),
+            periodicity=2,
+        )
+    )
+
+
+@pytest.fixture(scope="module")
+def hcb():
+    """Return the honeycomb net."""
+    return layer("hcb", HEXAGONAL, 3**0.5, 3, (1 / 3, 2 / 3, 0.0))
+
+
+@pytest.fixture(scope="module")
+def sql():
+    """Return the square net."""
+    return layer("sql", TETRAGONAL, 1.0, 4, (0.0, 0.0, 0.0))
+
+
+@pytest.fixture(scope="module")
+def kgm():
+    """Return the kagome net."""
+    return layer("kgm", HEXAGONAL, 2.0, 4, (0.5, 0.0, 0.0))
+
+
+def build(net, node, edge=None):
+    """Build a framework from one kind of node and linker."""
+    return PeriodicBuilder().build(net, blocks(net, node, edge))
+
+
+def blocks(net, node, edge=None):
+    """Return the same node and the same linker for all slots of a net."""
+    return [node if i in net.node_indices else edge for i in range(net.n_slots)]
+
+
+def symmetry(atoms, tolerance=0.05):
+    """Return the space group number and the conventional cell."""
+    data = spglib.get_symmetry_dataset(
+        (atoms.cell.array, atoms.get_scaled_positions(), atoms.numbers),
+        symprec=tolerance,
+    )
+    return data.number, cell_to_cellpar(data.std_lattice)
+
+
+def neighbors(atoms):
+    """Count the bonds between all pairs of atoms, going by distance."""
+    first, second = ase.neighborlist.neighbor_list(
+        "ij", atoms, 1.2 * covalent_radii[atoms.numbers]
+    )
+    pairs = Counter(
+        (min(pair), max(pair))
+        for pair in zip(first.tolist(), second.tolist(), strict=True)
+    )
+    return {pair: n // 2 for pair, n in pairs.items()}
+
+
+def bond_graph(atoms):
+    """Return the bond graph of a primitive cell without hydrogen.
+
+    Two crystals with equal graphs have the same atoms, each with the same
+    neighbors, second neighbors and so on.
+    """
+    cell, positions, numbers = spglib.find_primitive(
+        (atoms.cell.array, atoms.get_scaled_positions(), atoms.numbers),
+        symprec=0.05,
+    )
+    heavy = numbers != 1
+    atoms = ase.Atoms(
+        numbers=numbers[heavy],
+        scaled_positions=positions[heavy],
+        cell=cell,
+        pbc=True,
+    )
+    graph = nx.Graph()
+    graph.add_nodes_from(
+        (i, {"number": int(number)}) for i, number in enumerate(atoms.numbers)
+    )
+    graph.add_edges_from(
+        (i, j, {"bonds": n}) for (i, j), n in neighbors(atoms).items()
+    )
+    return graph
+
+
+def same_bonds(atoms, others):
+    """Return whether two crystals have the same bond graph."""
+    return nx.is_isomorphic(
+        bond_graph(atoms),
+        bond_graph(others),
+        node_match=lambda a, b: a["number"] == b["number"],
+        edge_match=lambda a, b: a["bonds"] == b["bonds"],
+    )
+
+
+def assert_sound(framework):
+    """Check that bonds are bonds, everything else is apart, joints fit."""
+    stored = Counter(
+        (min(pair), max(pair)) for pair in framework.bonds.tolist()
+    )
+    assert dict(stored) == neighbors(framework.atoms)
+    assert framework.info["min_contact"] > 0.75
+    assert "X" not in framework.atoms.get_chemical_symbols()
+    assert np.linalg.det(framework.atoms.cell.array) > 0
+
+
+# Real materials.
+
+
+def test_mof_74_equals_the_experiment(hcb):
+    """Rods alternate in handedness, and their heights give the R-3 cell."""
+    framework = build(hcb, load("Zn-MOF-74"), load("dobdc-ring"))
+    assert_sound(framework)
+    assert framework.atoms.get_chemical_formula() == "C24H6O18Zn6"
+    number, cell = symmetry(framework.atoms)
+    assert number == 148
+    np.testing.assert_allclose(
+        cell, [25.929, 25.929, 6.796, 90, 90, 120], atol=0.01
+    )
+    assert same_bonds(framework.atoms, MOF_74)
+    assert framework.info["max_gap"] < 1e-3
+
+
+def test_mil_53_equals_the_experiment(sql):
+    """The rods set the angle of the rhombic channels.
+
+    That angle is soft in the real material: the published diagonals vary by
+    more than an angstrom with temperature and guests. The distance between
+    neighboring rods depends on the linker only.
+    """
+    framework = build(sql, load("Al-MIL-53"), load("phenylene"))
+    assert_sound(framework)
+    assert framework.atoms.get_chemical_formula() == "C16H10Al2O10"
+    number, (a, b, c, *angles) = symmetry(framework.atoms)
+    assert number == 74
+    assert angles == pytest.approx([90, 90, 90])
+    assert a == pytest.approx(6.629, abs=1e-3)
+    assert [b, c] == pytest.approx([16.740, 12.817], rel=0.04)
+    assert np.hypot(b, c) / 2 == pytest.approx(10.542, rel=0.015)
+    assert same_bonds(framework.atoms, MIL_53)
+
+
+def test_a_pillared_layer_equals_the_experiment():
+    """Sheets stack through the pillars, straight above each other."""
+    framework = build(stack(), load("Zn2-bdc2"), load("dabco"))
+    assert_sound(framework)
+    assert framework.atoms.get_chemical_formula() == "C22H20N2O8Zn2"
+    np.testing.assert_allclose(
+        framework.atoms.cell.cellpar(),
+        [10.940, 10.940, 9.614, 90, 90, 90],
+        atol=0.01,
+    )
+    # The CH2 groups stand 1.35 angstrom off the axis through Zn and N. One
+    # ordered orientation of them breaks the fourfold axis of the rest.
+    assert symmetry(framework.atoms)[0] == 25
+    across = framework.atoms.get_scaled_positions()[:, :2]
+    off_axis = np.linalg.norm((across - np.rint(across)) * 10.940, axis=1)
+    pillar = np.isin(framework.atoms.numbers, [1, 6]) & (off_axis < 2.3)
+    assert np.count_nonzero(pillar) == 18
+    ordered = framework.atoms[~pillar]
+    assert symmetry(ordered)[0] == 123
+    assert same_bonds(ordered, PILLARED)
+
+
+@pytest.mark.parametrize(
+    ("rod", "numbers", "a"),
+    [
+        # COD 1547804, Zn2(pc-dobpdc) with an amine on every Zn.
+        ("Zn-IRMOF-74", {148}, 36.594),
+        # COD 1567635, Zn2(dobpdc) with an amine on every Zn; P3_121 or its
+        # mirror image P3_221.
+        ("Zn-dobpdc", {152, 154}, 21.598),
+    ],
+)
+def test_rods_from_one_material_predict_another(hcb, rod, numbers, a):
+    """Two isomers of a longer linker crystallize in different groups.
+
+    The rods come from MOF-74; nothing was taken from the materials that are
+    compared. Of the two ways to join the rods, the first material has the
+    better one, the second the other one.
+    """
+    found = {
+        symmetry(framework.atoms)[0]: framework
+        for framework in PeriodicBuilder().build_all(
+            hcb, blocks(hcb, load(rod))
+        )
+    }
+    assert set(found) in ({148, 152}, {148, 154})
+    (number,) = numbers & set(found)
+    assert symmetry(found[number].atoms)[1][0] == pytest.approx(a, rel=0.02)
+    if number == 148:
+        assert next(iter(found)) == 148
+
+
+# Other linkers.
+
+
+@pytest.mark.parametrize(
+    ("net", "rod", "linker", "number"),
+    [
+        ("hcb", "Zn-IRMOF-74", "E14", 148),
+        ("sql", "Al-MIL-53", "E34", 74),
+    ],
+)
+def test_longer_linkers_from_the_database_expand_rod_frameworks(
+    net, rod, linker, number, database, request
+):
+    """Rods move apart by the length of the linker and keep their symmetry."""
+    net = request.getfixturevalue(net)
+    short = None if rod == "Zn-IRMOF-74" else load("phenylene")
+    before = build(net, load(rod), short)
+    after = build(net, load(rod), database.get_bb(linker))
+    assert_sound(after)
+    assert symmetry(after.atoms, 0.1)[0] == number
+    assert after.atoms.cell[2] == pytest.approx(before.atoms.cell[2])
+    assert after.info["max_bend"] < 1.0
+
+    def distance(framework):
+        """Return the distance between neighboring rods."""
+        topology = framework.info["topology"]
+        edge = topology.edge_indices[0]
+        first, second = topology.neighbor_list[edge]
+        vector = second.distance_vector - first.distance_vector
+        return np.linalg.norm(vector[:2])
+
+    length = np.ptp(database.get_bb(linker).connection_points, axis=0)
+    length = np.linalg.norm(length)
+    if short is not None:
+        length -= np.linalg.norm(np.ptp(short.connection_points, axis=0))
+    # Arms and linkers are neither radial nor level, so somewhat less.
+    assert 0.7 * length < distance(after) - distance(before) < length + 0.01
+
+
+def test_a_longer_pillar_moves_sheets_apart(database):
+    """The cell grows by exactly the length of the inserted ring."""
+    sheet = load("Zn2-bdc2-py2")
+    # COD 4122745, a bipyridine-type pillar of the same length: c = 14.064.
+    short = build(stack(), sheet)
+    assert short.atoms.cell[2, 2] == pytest.approx(14.064, rel=0.01)
+    long = build(stack(), sheet, database.get_bb("E14"))
+    assert_sound(long)
+    assert long.atoms.cell[2, 2] - short.atoms.cell[2, 2] == pytest.approx(
+        4.58, abs=0.01
+    )
+    assert symmetry(long.atoms)[0] == 65
+
+
+def test_the_net_decides_how_rods_are_arranged(kgm):
+    """The chains of MIL-53 on a kagome net give MIL-68."""
+    framework = build(kgm, load("Al-MIL-53"), load("phenylene"))
+    assert_sound(framework)
+    assert symmetry(framework.atoms)[0] == 63
+    # The rods are made for rhombic channels; the misfit is reported.
+    assert 10 < framework.info["max_bend"] < 30
+
+
+# The report on the fit.
+
+
+def test_junctions_describe_the_actual_misfit(kgm):
+    """Gaps and bends agree with the placed blocks."""
+    framework = build(kgm, load("Al-MIL-53"), load("phenylene"))
+    info = framework.info
+    assert len(info["junctions"]) == 2 * 6 * 1
+    lattice = framework.atoms.cell.array
+    for junction in info["junctions"]:
+        node = info["located_bbs"][junction.node]
+        (linker,) = info["located_bbs"][junction.edge]
+        k = junction.connection_point
+        own = node.atoms.positions[k]
+        inward = node.bond_vectors[(node.bonds == k).any(axis=1)][0]
+        inward *= 1 if k in node.bonds[:, 0] else -1
+        offsets = (linker.connection_points - own) @ np.linalg.inv(lattice)
+        offsets = (offsets - np.rint(offsets)) @ lattice
+        gaps = np.linalg.norm(offsets, axis=1)
+        assert gaps.min() == pytest.approx(junction.gap, abs=1e-6)
+        x = linker.connection_point_indices[np.argmin(gaps)]
+        (bond,) = (b for b in linker.bonds.tolist() if x in b)
+        (carbon,) = set(bond) - {x}
+        outward = linker.atoms.positions[x] - linker.atoms.positions[carbon]
+        cosine = (outward @ inward) / (
+            np.linalg.norm(outward) * np.linalg.norm(inward)
+        )
+        assert np.degrees(np.arccos(cosine)) == pytest.approx(
+            junction.bend, abs=0.01
+        )
+    assert info["max_bend"] == max(j.bend for j in info["junctions"])
+
+
+def test_rods_with_different_periods_meet_in_the_middle(hcb):
+    """The strain is shared and reported."""
+    rod = load("Zn-MOF-74")
+    longer = rod.fitted((1,), rod.lattice * 1.01)
+    bbs = blocks(hcb, rod, load("dobdc-ring"))
+    bbs[hcb.node_indices[1]] = longer
+    framework = PeriodicBuilder().build(hcb, bbs)
+    assert framework.atoms.cell[2, 2] == pytest.approx(1.005 * 6.7962)
+    assert framework.info["strains"] == pytest.approx(
+        {0: 0.005, 1: 0.005}, abs=1e-4
+    )
+    assert 0 < framework.info["max_gap"] < 0.05
+
+
+def test_a_double_period_holds_two_linkers_per_edge(hcb):
+    """Connection points on one edge are paired up in the right order."""
+    rod = load("Zn-MOF-74")
+    double = rod.fitted((2,), 2 * rod.lattice)
+    bbs = blocks(hcb, rod, load("dobdc-ring"))
+    bbs[hcb.node_indices[1]] = double
+    framework = PeriodicBuilder().build(hcb, bbs)
+    assert_sound(framework)
+    assert framework.atoms.get_chemical_formula() == "C48H12O36Zn12"
+    number, cell = symmetry(framework.atoms)
+    assert number == 148
+    np.testing.assert_allclose(cell[:3], [25.929, 25.929, 6.796], atol=0.01)
+    assert all(
+        len(framework.info["located_bbs"][e]) == 2 for e in hcb.edge_indices
+    )
+
+
+# Properties of the build.
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_the_result_does_not_depend_on_how_a_rod_is_stored(hcb, seed):
+    """Turning, shifting or mirroring a rod gives the same crystal."""
+    random = np.random.default_rng(seed)
+    angle = random.uniform(0, 2 * np.pi)
+    cos, sin = np.cos(angle), np.sin(angle)
+    matrix = np.array([[cos, sin, 0], [-sin, cos, 0], [0, 0, 1.0]])
+    matrix = np.diag(random.choice([-1.0, 1.0], 3)) @ matrix
+    rod = load("Zn-MOF-74").transformed(matrix, random.uniform(-9, 9, 3))
+    # The lattice vector may now point down, which files allow as well.
+    rod = PeriodicBlock.from_atoms("moved", rod.atoms, rod.bonds)
+    framework = build(hcb, rod, load("dobdc-ring"))
+    number, cell = symmetry(framework.atoms)
+    assert number == 148
+    np.testing.assert_allclose(cell[:3], [25.929, 25.929, 6.796], atol=0.01)
+
+
+def test_two_builds_are_identical(sql):
+    """Nothing in the search is random."""
+    one, two = (
+        build(sql, load("Al-MIL-53"), load("phenylene")) for _ in range(2)
+    )
+    np.testing.assert_array_equal(one.atoms.positions, two.atoms.positions)
+    np.testing.assert_array_equal(one.bonds, two.bonds)
+
+
+def test_a_built_framework_can_be_cut_and_built_again(hcb):
+    """Cutting is the inverse of building."""
+    framework = build(hcb, load("Zn-MOF-74"), load("dobdc-ring"))
+    atoms = framework.atoms
+    is_carbon, is_oxygen = atoms.numbers == 6, atoms.numbers == 8
+    n_oxygen = np.zeros(len(atoms), dtype=int)
+    for i, j in framework.bonds:
+        n_oxygen[i] += is_oxygen[j]
+        n_oxygen[j] += is_oxygen[i]
+    # Separate rings from carboxylates (two oxygen atoms) and from oxides.
+    cuts = [
+        (i, j)
+        for i, j in framework.bonds
+        if (is_carbon[[i, j]].all() and 2 in n_oxygen[[i, j]])
+        or (
+            is_oxygen[[i, j]].any() and 1 in n_oxygen[[i, j]][is_carbon[[i, j]]]
+        )
+    ]
+    units = cut_blocks(atoms, cuts)
+    rods = [unit for unit in units if isinstance(unit, PeriodicBlock)]
+    assert [rod.n_connection_points for rod in rods] == [6, 6]
+    again = build(hcb, rods[0], load("dobdc-ring"))
+    assert symmetry(again.atoms)[1] == pytest.approx(
+        symmetry(atoms)[1], abs=0.01
+    )
+
+
+def test_the_framework_is_written_like_any_other(sql, tmp_path):
+    """The CIF file lists every bond with the image it reaches."""
+    framework = build(sql, load("Al-MIL-53"), load("phenylene"))
+    framework.write_cif(tmp_path / "mil53.cif")
+    text = (tmp_path / "mil53.cif").read_text()
+    assert "PeriodicBlock: Al-MIL-53 (rod)" in text
+    rows = text.split("_ccdc_geom_bond_type\n")[1].splitlines()
+    lengths = [float(row.split()[2]) for row in rows]
+    assert len(lengths) == len(framework.bonds)
+    assert min(lengths) > 0.9
+    assert max(lengths) < 2.0
+
+
+# What cannot be built.
+
+
+def test_rods_without_a_common_period_are_refused(hcb):
+    """The message has the periods and the strain they would need."""
+    rod = load("Zn-MOF-74")
+    bbs = blocks(hcb, rod, load("dobdc-ring"))
+    bbs[hcb.node_indices[1]] = rod.fitted((1,), rod.lattice * 1.2)
+    with pytest.raises(PeriodicBuildError, match=r"6\.796.*8\.155.*strain of"):
+        PeriodicBuilder().build(hcb, bbs)
+
+
+def test_sheets_with_different_angles_are_refused():
+    """A square and a slanted sheet have no lattice in common."""
+    sheet = load("Zn2-bdc2")
+    slanted = sheet.fitted((1, 1), [[10.94, 0, 0], [1.0, 10.89, 0]])
+    bbs = [sheet, slanted, load("dabco"), load("dabco")]
+    with pytest.raises(PeriodicBuildError, match=r"90\.0 degrees.*84\.8"):
+        PeriodicBuilder().build(stack(2), bbs)
+
+
+def test_blocks_have_to_repeat_where_the_net_does_not(hcb, database):
+    """Rods need a layer, sheets a chain, and finite blocks the Builder."""
+    with pytest.raises(PeriodicBuildError, match="three directions"):
+        build(database.get_topo("pcu"), load("Al-MIL-53"))
+    with pytest.raises(PeriodicBuildError, match=r"the other 1.*in 2"):
+        build(hcb, load("Zn2-bdc2"))
+    with pytest.raises(PeriodicBuildError, match=r"N10.*in 0"):
+        build(hcb, database.get_bb("N10"))
+
+
+def test_too_few_connection_points_are_refused(sql):
+    """Three arms cannot reach four neighbors."""
+    with pytest.raises(PeriodicBuildError, match="its 3 connection points"):
+        build(sql, load("Zn-IRMOF-74"))
+
+
+def test_connection_points_that_find_no_partner_are_refused(hcb):
+    """The counts on both sides of the edge are given."""
+    bbs = blocks(hcb, load("Zn-MOF-74"))
+    bbs[hcb.node_indices[1]] = load("Zn-IRMOF-74")
+    with pytest.raises(PeriodicBuildError, match=r"\[2\].*\[1\]"):
+        PeriodicBuilder().build(hcb, bbs)
+
+
+def test_a_linker_with_an_odd_number_of_points_is_refused(hcb, database):
+    """Half of the points have to go to each side."""
+    with pytest.raises(PeriodicBuildError, match="has 3 connection points"):
+        build(hcb, load("Zn-IRMOF-74"), database.get_bb("N10"))
+
+
+def test_linkers_that_would_have_to_bend_are_refused(database):
+    """A strongly bent linker cannot continue a straight pillar."""
+    with pytest.raises(PeriodicBuildError, match=r"bent by \d+ degrees"):
+        build(stack(), load("Zn2-bdc2-py2"), database.get_bb("E226"))
