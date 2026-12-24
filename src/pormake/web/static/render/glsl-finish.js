@@ -180,6 +180,7 @@ uniform usampler2D uGeometry;
 uniform sampler2D uPrimitives;
 uniform vec3 uMark;       // color of marks, as on the screen
 uniform float uMarkWidth;
+uniform vec2 uMarkShift;  // of uGeometry against the picture, as in uShift
 out vec4 result;
 
 float film(float x) {
@@ -247,7 +248,7 @@ void main() {
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   c += grain / 255.0;
   if (uHasMarks) {
-    float line = lineAt(place * vec2(textureSize(uGeometry, 0)));
+    float line = lineAt((place + 0.5 * uMarkShift) * vec2(textureSize(uGeometry, 0)));
     c = mix(c, uMark, line);
     alpha = mix(alpha, 1.0, line);
   }

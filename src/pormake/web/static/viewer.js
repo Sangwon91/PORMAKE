@@ -719,6 +719,7 @@ export class Viewer {
       geometry: this.raster.screens.geometry.texture, primitives: this.raster.primitives, color: hexToRgb(color),
       // In pixels of the geometry, which is smaller in motion.
       width: (MARK_WIDTH * this.raster.screens.width) / this.element.clientWidth,
+      shift: this.raster.shift,
     };
   }
 }

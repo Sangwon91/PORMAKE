@@ -402,6 +402,7 @@ export class Raster {
     const { gpu, screens, programs, studio } = this;
     const frame = this.nFrames;
     this.nFrames += 1;
+    this.shift = view.shift; // of what `screens` holds against the picture
     const isFirst = !this.shadowAxes;
     if (isFirst || (!studio.isInside && (!isStill || this.isShadowOld))) this.#castShadows(view, isStill || isFirst);
     this.isShadowOld = !isStill && !isFirst;

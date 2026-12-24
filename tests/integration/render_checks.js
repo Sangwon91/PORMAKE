@@ -704,7 +704,7 @@ const CHECKS = {
   // blue as the line next to one that has nothing of it.
   async line_around_a_block_is_drawn_once() {
     const { viewer, rest } = theViewer();
-    viewer.showStructure({ cif: CIF, owners: [0, 1, 1, 2, 2] });
+    viewer.showStructure({ cif: CIF, owners: [0, 1, 1, 2, 2], repeats: [1, 1, 1] });
     await rest("structure");
     const bonds = viewer.scene.sources.filter((source) => source?.kind === "bond");
     equal(new Set(bonds.map(({ atoms, slot }) => `${atoms}:${slot}`)).has("1,2:1"), true, "a bond belongs to its block");
@@ -723,9 +723,21 @@ const CHECKS = {
     const plain = look();
     viewer.markSlots({ selected: [1] });
     const marked = look();
-    const blue = Array.from({ length: plain.length / 4 }, (_, i) => marked[4 * i + 2] - marked[4 * i] - plain[4 * i + 2] + plain[4 * i]);
+    const bluer = (a, b) => Array.from({ length: a.length / 4 }, (_, i) => a[4 * i + 2] - a[4 * i] - b[4 * i + 2] + b[4 * i]);
+    const blue = bluer(marked, plain);
     const [strong, weak] = [blue.filter((v) => v > 160).length, blue.filter((v) => v > 20 && v < 160).length];
-    equal(strong > 20 && weak > 0.3 * strong, true, `pixels of the line: ${strong} full, ${weak} at its sides`);
+    equal(strong > 60 && weak > 0.15 * strong, true, `pixels of the line: ${strong} full, ${weak} at its sides`);
+    // Each frame takes its samples at other places in the pixels. The line stays
+    // where it is, or it would tremble.
+    const { width } = viewer.raster.screens;
+    const [left, right] = [-0.9, 0.9].map((shift) => {
+      const { hasTable } = viewer.studio;
+      viewer.raster.render(viewer.camera.view(viewer.scene, { hasTable, shift: [shift / width, 0] }), { isStill: false, share: 1, trust: 1 });
+      const line = bluer(look(), plain).map((v) => Math.max(0, v));
+      const total = line.reduce((a, b) => a + b);
+      return line.reduce((sum, v, i) => sum + v * (i % viewer.canvas.width), 0) / total;
+    });
+    near(right - left, 0, 0.4, "way of the line in pixels");
     viewer.markSlots({});
     equal(look().join(), plain.join(), "no line is left");
   },

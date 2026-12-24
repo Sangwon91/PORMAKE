@@ -56,7 +56,7 @@ export class Finish {
       uColor: color, uFrom: from, uMix: share, uBloom: source, uGlare: this.levels.length ? GLARE : 0,
       uExposure: exposure, uSize: [width, height], uIsForFile: isForFile, uIsLinear: false,
       uHasMarks: Boolean(marks), uGeometry: marks?.geometry ?? this.noGeometry, uPrimitives: marks?.primitives ?? this.noPrimitives,
-      uMark: marks?.color ?? [0, 0, 0], uMarkWidth: marks?.width ?? 0,
+      uMark: marks?.color ?? [0, 0, 0], uMarkWidth: marks?.width ?? 0, uMarkShift: marks?.shift ?? [0, 0],
     });
   }
 }
