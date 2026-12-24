@@ -8,7 +8,7 @@ touches: the topologies and building blocks it returns are the inputs the
 are not on disk come from RCSR through :mod:`pormake.rcsr`.
 """
 
-import functools
+import threading
 import warnings
 from pathlib import Path
 
@@ -21,6 +21,9 @@ from .rcsr import (
     did_you_mean,
 )
 from .topology import Topology
+
+# Not part of the database, which could not be pickled with a lock.
+_CREATING_CLIENT = threading.Lock()
 
 
 class BuildingBlockNotFoundError(KeyError):
@@ -109,11 +112,15 @@ class Database:
                 raise FileNotFoundError(f"{directory} does not exist.")
 
         self.download = download
+        self._rcsr_client = None
 
-    @functools.cached_property
+    @property
     def _rcsr(self):
         """RcsrClient: Created on first use, as most sessions need none."""
-        return RcsrClient()
+        with _CREATING_CLIENT:
+            if self._rcsr_client is None:
+                self._rcsr_client = RcsrClient()
+            return self._rcsr_client
 
     def _get_topology_list(self):
         """Return the names of all topologies in ``topo_dir``.
@@ -171,7 +178,7 @@ class Database:
         Raises
         ------
         pormake.rcsr.RcsrError
-            If offline, or the data cannot be downloaded or cached.
+            If offline, or the data cannot be downloaded.
         """
         self._rcsr.update()
 
@@ -236,8 +243,8 @@ class Database:
                     error.add_note(hint.strip())
                 raise
         raise TopologyNotFoundError(
-            f"there is no topology {name!r} {place}."
-            + did_you_mean(name, known)
+            f"there is no topology {name!r} {place}.",
+            did_you_mean(name, known),
         )
 
     def _get_rcsr_topology(self, name):

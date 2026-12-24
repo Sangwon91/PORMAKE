@@ -11,6 +11,8 @@ import http.client
 import importlib.metadata
 import os
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -29,7 +31,18 @@ BASE_URLS = (
 )
 # The largest published file is under 5 MiB.
 MAX_BYTES = 64 * 2**20
-TIMEOUT_SECONDS = 30
+# Shorter than the time to wait for data: a host has up to eight addresses, all
+# of which are tried when a firewall drops the packets without an answer.
+CONNECT_SECONDS = 5
+READ_SECONDS = 30
+# For a whole file. Enough for the largest one at 10 kB/s.
+DOWNLOAD_SECONDS = 600
+# Time after a failed download during which it is not tried again.
+RETRY_SECONDS = 300
+
+# Held while a file is loaded, so that threads that need the same one download
+# it once. It belongs to no client, because a lock could not be pickled.
+_LOADING = threading.RLock()
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +64,19 @@ _DATA_FILES = (
 
 
 class TopologyNotFoundError(KeyError):
-    """No topology has the requested name."""
+    """No topology has the requested name.
+
+    Attributes
+    ----------
+    suggestion : str
+        The part of the message that names similar topologies, as
+        :func:`did_you_mean` returns it.
+    """
+
+    def __init__(self, message: str, suggestion: str = ""):
+        """Append the suggestion to the message."""
+        super().__init__(message + suggestion)
+        self.suggestion = suggestion
 
     def __str__(self) -> str:
         """Return the message; ``KeyError`` would return its ``repr``."""
@@ -71,7 +96,7 @@ class RcsrDownloadError(RcsrError):
 
 
 class RcsrCacheError(RcsrError):
-    """The cache directory holds an unusable file or cannot be written."""
+    """The cache holds an unusable file, or there is no place for it."""
 
 
 class RcsrClient:
@@ -94,6 +119,11 @@ class RcsrClient:
         put there under their RCSR names.
     offline : bool
         Whether network use is forbidden.
+
+    Raises
+    ------
+    RcsrCacheError
+        If no directory is given and the user has no home directory.
     """
 
     def __init__(
@@ -106,6 +136,9 @@ class RcsrClient:
         self.offline = offline
         # File name -> net name -> net, for the files read so far.
         self._loaded: dict[str, dict[str, NetDescription]] = {}
+        # File name -> time and message of the last download, if it failed.
+        self._failed: dict[str, tuple[float, str]] = {}
+        self._warned_about_cache = False
 
     def names(self, periodicity: int | None = None) -> list[str]:
         """Return the sorted names of the nets published by RCSR.
@@ -148,8 +181,8 @@ class RcsrClient:
             if net := self._nets(data_file).get(name):
                 return net
         raise TopologyNotFoundError(
-            f"RCSR has no readable net {name!r}."
-            + did_you_mean(name, self.names())
+            f"RCSR has no readable net {name!r}.",
+            did_you_mean(name, self.names()),
         )
 
     def update(self) -> None:
@@ -161,15 +194,12 @@ class RcsrClient:
             If network use is forbidden.
         RcsrDownloadError
             If a file cannot be downloaded. Its cached copy is kept.
-        RcsrCacheError
-            If the cache directory cannot be written.
         """
         if self.offline:
             raise RcsrOfflineError("cannot update RCSR data while offline")
-        for data_file in _DATA_FILES:
-            # Another process may have changed the file since it was read.
-            self._loaded.pop(data_file.name, None)
-            self._download(data_file)
+        with _LOADING:
+            for data_file in _DATA_FILES:
+                self._download(data_file)
 
     def _is_missing(self, data_file: _DataFile) -> bool:
         """Tell whether reading the file would need the network."""
@@ -180,6 +210,11 @@ class RcsrClient:
 
     def _nets(self, data_file: _DataFile) -> dict[str, NetDescription]:
         """Return the nets of one file, fetching it if it is not cached."""
+        with _LOADING:
+            return self._load(data_file)
+
+    def _load(self, data_file: _DataFile) -> dict[str, NetDescription]:
+        """Do the work of ``_nets`` for one thread at a time."""
         path = self.cache_dir / data_file.name
         if self._is_missing(data_file):
             if self.offline:
@@ -188,6 +223,9 @@ class RcsrClient:
                     "disabled. Run once with network access, or download "
                     f"{BASE_URLS[0]}{data_file.name} and save it as {path}."
                 )
+            failed_at, message = self._failed.get(data_file.name, (0, ""))
+            if message and time.monotonic() - failed_at < RETRY_SECONDS:
+                raise RcsrDownloadError(message)
             self._download(data_file)
         # Even after a download: if a parallel process cached the file in the
         # meantime, the server only confirmed that it is up to date.
@@ -203,16 +241,20 @@ class RcsrClient:
         return self._loaded[data_file.name]
 
     def _download(self, data_file: _DataFile) -> None:
-        """Bring the cached copy of one file up to date."""
+        """Bring one file up to date, in the cache and in memory."""
         path = self.cache_dir / data_file.name
-        etag = _cached_etag(path)
+        source, etag = _cached_etag(path)
+        self._failed.pop(data_file.name, None)
         failures = []
         for base_url in BASE_URLS:
             url = base_url + data_file.name
             try:
-                response = _fetch(url, etag)
+                # An ETag says nothing about the file of another server.
+                response = _fetch(url, etag if url == source else None)
                 if response is None:
                     logger.debug("RCSR data is up to date: %s", url)
+                    # A parallel process may have changed it since it was read.
+                    self._loaded.pop(data_file.name, None)
                     return
                 body, new_etag = response
                 nets = _read_nets(body, data_file)
@@ -222,32 +264,51 @@ class RcsrClient:
                 logger.info("Cannot download %s: %s", url, error)
                 failures.append(f"  {url}: {error}")
                 continue
-            self._store(path, body, new_etag)
+            if base_url != BASE_URLS[0]:
+                logger.warning(
+                    "%s came over plain, insecure HTTP from %s, because the "
+                    "main server did not deliver it. "
+                    "Database.update_topologies() replaces it once that works.",
+                    data_file.name,
+                    url,
+                )
+            self._store(path, body, f"{url} {new_etag}")
             self._loaded[data_file.name] = nets
             return
-        raise RcsrDownloadError(
-            "\n".join(
-                [
-                    f"cannot download {data_file.name} from RCSR.",
-                    *failures,
-                    "Check the network connection, or download the file by "
-                    f"hand and save it as {path}.",
-                ]
-            )
+        message = "\n".join(
+            [
+                f"cannot download {data_file.name} from RCSR.",
+                *failures,
+                "Check the network connection, or download the file by hand "
+                f"and save it as {path}. The download is not tried again for "
+                f"{RETRY_SECONDS // 60} minutes, unless you call "
+                "Database.update_topologies().",
+            ]
         )
+        self._failed[data_file.name] = time.monotonic(), message
+        raise RcsrDownloadError(message)
 
-    def _store(self, path: Path, body: bytes, etag: str) -> None:
-        """Cache a checked download together with its ETag."""
+    def _store(self, path: Path, body: bytes, origin: str) -> None:
+        """Cache a checked download together with its URL and ETag.
+
+        Where that is impossible, the data still serves this session.
+        """
         digest = hashlib.sha256(body).hexdigest()
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             _write_atomically(path, body)
-            _write_atomically(_etag_path(path), f"{digest} {etag}".encode())
+            _write_atomically(_etag_path(path), f"{digest} {origin}".encode())
         except OSError as error:
-            raise RcsrCacheError(
-                f"cannot write the RCSR cache {self.cache_dir}: {error}. Set "
-                "PORMAKE_CACHE_DIR to a writable directory."
-            ) from error
+            if self._warned_about_cache:
+                return
+            self._warned_about_cache = True
+            logger.warning(
+                "Cannot write the RCSR cache %s: %s. The data will be "
+                "downloaded again next time. Set PORMAKE_CACHE_DIR to a "
+                "writable directory to avoid that.",
+                self.cache_dir,
+                error,
+            )
 
 
 def did_you_mean(name: str, known: Iterable[str]) -> str:
@@ -268,11 +329,18 @@ def _default_cache_dir() -> Path:
         return Path(own).expanduser()
     if xdg := os.environ.get("XDG_CACHE_HOME"):
         return Path(xdg) / "pormake"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Caches" / "pormake"
     if sys.platform == "win32" and (local := os.environ.get("LOCALAPPDATA")):
         return Path(local) / "pormake"
-    return Path.home() / ".cache" / "pormake"
+    try:
+        home = Path.home()
+    except RuntimeError as error:
+        raise RcsrCacheError(
+            "there is no home directory for the RCSR cache. Set "
+            "PORMAKE_CACHE_DIR to a writable directory."
+        ) from error
+    if sys.platform == "darwin":
+        return home / "Library" / "Caches" / "pormake"
+    return home / ".cache" / "pormake"
 
 
 def _read_nets(
@@ -297,32 +365,76 @@ def _read_nets(
     return {net.name: net for net in nets}
 
 
+class _QuickConnection:
+    """Mixin for a connection that waits longer for data than for a peer."""
+
+    def connect(self):
+        """Connect within ``CONNECT_SECONDS`` per address of the host."""
+        read_timeout, self.timeout = self.timeout, CONNECT_SECONDS
+        super().connect()
+        self.sock.settimeout(read_timeout)
+
+
+class _HTTPConnection(_QuickConnection, http.client.HTTPConnection):
+    """Plain connection with two timeouts."""
+
+
+class _HTTPSConnection(_QuickConnection, http.client.HTTPSConnection):
+    """Encrypted connection with two timeouts."""
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    """Make :mod:`urllib` use the connection above."""
+
+    def http_open(self, request):
+        """Open a plain connection."""
+        return self.do_open(_HTTPConnection, request)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    """Make :mod:`urllib` use the connection above."""
+
+    def https_open(self, request):
+        """Open an encrypted connection."""
+        return self.do_open(_HTTPSConnection, request)
+
+
 def _fetch(url: str, etag: str | None) -> tuple[bytes, str] | None:
     """Return the body and ETag of ``url``, or ``None`` if it has ``etag``.
 
     Raises
     ------
     OSError, http.client.HTTPException, ValueError
-        If the server cannot be reached, or sends an error or too much.
+        If the server cannot be reached, is too slow, or sends an error or
+        too much.
     """
+    deadline = time.monotonic() + DOWNLOAD_SECONDS
     note = "" if url.startswith("https:") else " over plain, insecure HTTP"
     logger.info("Fetching RCSR data%s: %s", note, url)
     request = urllib.request.Request(url, headers={"User-Agent": _user_agent()})
     if etag:
         request.add_header("If-None-Match", etag)
+    opener = urllib.request.build_opener(_HTTPHandler, _HTTPSHandler)
+    body = bytearray()
     try:
-        with urllib.request.urlopen(
-            request, timeout=TIMEOUT_SECONDS
-        ) as response:
-            body = response.read(MAX_BYTES + 1)
+        with opener.open(request, timeout=READ_SECONDS) as response:
             new_etag = response.headers.get("ETag", "")
+            # In pieces, as the timeout above only limits the wait for each.
+            while piece := response.read1(2**16):
+                body += piece
+                if len(body) > MAX_BYTES:
+                    raise ValueError(
+                        f"response is larger than {MAX_BYTES} bytes"
+                    )
+                if time.monotonic() > deadline:
+                    raise TimeoutError(
+                        f"it took longer than {DOWNLOAD_SECONDS} s"
+                    )
     except urllib.error.HTTPError as error:
         if error.code == 304 and etag:
             return None
         raise
-    if len(body) > MAX_BYTES:
-        raise ValueError(f"response is larger than {MAX_BYTES} bytes")
-    return body, new_etag
+    return bytes(body), new_etag
 
 
 def _user_agent() -> str:
@@ -334,22 +446,24 @@ def _user_agent() -> str:
 
 
 def _etag_path(path: Path) -> Path:
-    """Return where the digest and ETag of a cached file are kept."""
+    """Return where digest, URL and ETag of a cached file are kept."""
     return path.with_name(path.name + ".etag")
 
 
-def _cached_etag(path: Path) -> str | None:
-    """Return the ETag of a cached file, or ``None`` to fetch it anew.
+def _cached_etag(path: Path) -> tuple[str | None, str | None]:
+    """Return URL and ETag of a cached file, or ``None`` to fetch it anew.
 
     The ETag only counts while the file is the one it was sent with. It may
     have been replaced by hand, or by a parallel process.
     """
     try:
-        digest, etag = _etag_path(path).read_text().split(maxsplit=1)
+        digest, url, etag = _etag_path(path).read_text().split(maxsplit=2)
         content = path.read_bytes()
     except (OSError, ValueError):
-        return None
-    return etag if hashlib.sha256(content).hexdigest() == digest else None
+        return None, None
+    if hashlib.sha256(content).hexdigest() != digest:
+        return None, None
+    return url, etag
 
 
 def _write_atomically(path: Path, content: bytes) -> None:

@@ -1,11 +1,13 @@
 import pickle
 import shutil
+import time
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 import pormake
-from pormake.rcsr import RcsrOfflineError, TopologyNotFoundError
+from pormake.rcsr import RcsrClient, RcsrOfflineError, TopologyNotFoundError
 
 # A minimal layer record: enough for the lookup, which never builds it here.
 HCB = """start
@@ -117,6 +119,40 @@ def test_offline_error_still_suggests_bundled_names():
         pormake.Database().get_topology("pcuu")
 
     assert any("pcu" in note for note in caught.value.__notes__)
+
+
+def test_unknown_topology_carries_the_suggestion_on_its_own(cached_rcsr):
+    """Programs that write their own message need no second lookup."""
+    with pytest.raises(TopologyNotFoundError) as caught:
+        pormake.Database().get_topology("hcbb")
+
+    assert caught.value.suggestion.startswith(" Did you mean: ")
+    assert "hcb" in caught.value.suggestion
+    assert str(caught.value).endswith(caught.value.suggestion)
+
+
+def test_threads_share_one_rcsr_client(cached_rcsr, monkeypatch):
+    """Two clients would download the same files twice."""
+    created = []
+
+    class SlowClient(RcsrClient):
+        def __init__(self):
+            time.sleep(0.05)
+            created.append(self)
+            super().__init__()
+
+    monkeypatch.setattr(pormake.database, "RcsrClient", SlowClient)
+    database = pormake.Database()
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: database.rcsr_topology_list, range(4)))
+    assert len(created) == 1
+
+
+def test_database_can_be_sent_to_another_process(cached_rcsr):
+    """Generators hand it to the workers of a pool."""
+    database = pormake.Database()
+    assert database.rcsr_topology_list == ["hcb"]
+    assert pickle.loads(pickle.dumps(database)).topo_dir == database.topo_dir
 
 
 def test_download_disabled_never_consults_rcsr(cached_rcsr, built_from):
