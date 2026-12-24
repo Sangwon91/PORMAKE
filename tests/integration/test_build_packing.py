@@ -322,6 +322,9 @@ def test_frameworks_with_rods_keep_their_description(inverted, caplog):
     single = PeriodicBuilder().build(net, blocks)
     with pytest.raises(ValueError, match="no room for 2 copies"):
         pm.interpenetrate(single, 2)
+    # A rod is one block, however far it goes on.
+    same = pm.interpenetrate(single, 1).info["min_contact"]
+    assert same == pytest.approx(single.info["min_contact"])
     packed = pm.interpenetrate(
         single, 2, shift=(0.5, 0.5, 0.1), inverted=inverted
     )
@@ -344,4 +347,4 @@ def test_frameworks_with_rods_keep_their_description(inverted, caplog):
         mirrored,
         slots + (other if inverted else mirrored),
     )
-    assert new["min_contact"] == new["packing"]["room"]
+    assert new["min_contact"] == pytest.approx(new["packing"]["room"])

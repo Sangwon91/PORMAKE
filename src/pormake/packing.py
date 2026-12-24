@@ -18,6 +18,10 @@ adopts. *Room* is the smallest distance between atoms of different pieces, divid
 by the sum of their van der Waals radii. Below ``CLASH_FRACTION`` of
 :mod:`~pormake.contacts` the pieces overlap.
 
+If ``info`` of the given framework has ``min_contact``, that of the result is
+measured anew. It is left out if atoms were added or removed, because then nobody
+knows which of them are blocks.
+
 What was asked for and what was chosen is in ``info["packing"]``, a dictionary
 with these entries:
 
@@ -50,7 +54,7 @@ import numpy as np
 from scipy.optimize import linprog
 from scipy.spatial import Voronoi, cKDTree
 
-from .contacts import CLASH_FRACTION, clash_radii
+from .contacts import CLASH_FRACTION, clash_radii, closest_contact, number_parts
 from .fits import is_achiral
 from .framework import Framework
 from .log import logger
@@ -436,10 +440,34 @@ class _Owners:
         Where the atom is in the placed block, in fractions of the cell of the
         net. This differs from its place in the framework by lattice vectors, and
         by whatever the user has done to the atoms since.
+    parts : numpy.ndarray of int, shape (n_atoms,)
+        A number for the block of each atom. Every cap has its own.
+    lattices : dict
+        Maps the numbers of rods and sheets to the vectors along which they
+        repeat, in fractions of the same cell.
     """
 
     slots: np.ndarray
     places: np.ndarray
+    parts: np.ndarray
+    lattices: dict
+
+    def joined(self, framework, cells):
+        """Return cells from which every block is taken in one piece.
+
+        Parameters
+        ----------
+        framework : Framework
+        cells : numpy.ndarray of int, shape (n_atoms, 3)
+            The cell from which each atom is taken so far. It stays the same
+            for the first atom of every block.
+        """
+        _, first, group = np.unique(
+            self.slots, return_index=True, return_inverse=True
+        )
+        first = first[group.ravel()]
+        moves = self.places - framework.atoms.get_scaled_positions(wrap=False)
+        return cells[first] + np.rint(moves - moves[first]).astype(int)
 
 
 def _slot_order(info):
@@ -463,9 +491,10 @@ def _find_owners(framework):
     info = framework.info
     if info.get("topology") is None or info.get("located_bbs") is None:
         return None
-    slots, numbers, positions = [], [], []
+    slots, numbers, positions, blocks = [], [], [], []
     for slot in _slot_order(info).tolist():
         for block in _blocks_of(info["located_bbs"][slot]):
+            blocks.append(block)
             real = block.atoms.numbers != 0
             numbers.append(block.atoms.numbers[real])
             positions.append(block.atoms.positions[real])
@@ -509,7 +538,18 @@ def _find_owners(framework):
             order = found[1]
         elif moved > MAX_DISPLACEMENT:
             return None
-    return _Owners(slots[order], places[order])
+    parts = number_parts(blocks)
+    lattices = {
+        int(parts[start]): block.lattice @ inverse
+        for start, block in zip(
+            np.cumsum([0] + [block.n_atoms for block in blocks]),
+            blocks,
+            strict=False,
+        )
+        if isinstance(block, PeriodicBlock)
+    }
+    parts = parts[np.concatenate([b.atoms.numbers for b in blocks]) != 0]
+    return _Owners(slots[order], places[order], parts[order], lattices)
 
 
 def _translations(numbers, points, others, places, lattice, tolerance):
@@ -592,13 +632,10 @@ def _find_pieces(framework, owners):
         _, first, group = np.unique(
             owners.slots, return_index=True, return_inverse=True
         )
-        first = first[group.ravel()]
-        atoms = np.arange(len(first))
-        actual = framework.atoms.get_scaled_positions(wrap=False)
-        moves = owners.places - actual
-        links = np.column_stack([first, atoms])
-        reach = np.rint(moves[atoms] - moves[first]).astype(int)
-        bonds, images = np.vstack([bonds, links]), np.vstack([images, reach])
+        links = np.column_stack([first[group.ravel()], np.arange(len(group))])
+        bonds = np.vstack([bonds, links])
+        still = np.zeros((len(group), 3), dtype=int)
+        images = np.vstack([images, owners.joined(framework, still)])
     real = (bonds[:, 0] != bonds[:, 1]) | images.any(axis=1)
     return components(
         PeriodicGraph(len(framework.atoms), bonds[real], images[real])
@@ -809,15 +846,17 @@ class _Unit:
 
 
 def _whole(framework):
-    """Return a framework as a unit, as it is."""
+    """Return a framework as a unit, with every block in one piece."""
     net = framework.info.get("topology")
     n_slots = 0 if net is None else net.n_slots
     still = np.zeros((n_slots, 3), dtype=int)
+    owners = _find_owners(framework)
+    cells = np.zeros((len(framework.atoms), 3), dtype=int)
     return _Unit(
         atoms=np.arange(len(framework.atoms)),
-        cells=np.zeros((len(framework.atoms), 3), dtype=int),
+        cells=cells if owners is None else owners.joined(framework, cells),
         basis=np.eye(3, dtype=int),
-        owners=_find_owners(framework),
+        owners=owners,
         slots=None if net is None else np.arange(n_slots),
         slot_cells=still,
         block_cells=still,
@@ -941,6 +980,9 @@ def _find_layer(framework):
     cells = np.empty((len(framework.atoms), 3), dtype=int)
     for piece in pieces:
         cells[piece.vertices] = piece.cells
+    if owners is not None:
+        # The bonds lead to an atom on several ways, and to several images.
+        cells = owners.joined(framework, cells)
     fractional = framework.atoms.get_scaled_positions(wrap=False)
     lowest = []
     for piece in pieces:
@@ -1758,7 +1800,11 @@ def _assemble(framework, unit, placements, cell, packing):
     images = np.vstack([sign * images for sign, _ in placements])
     bond_types = [framework.bond_types[k] for k in inside] * n_copies
 
-    info = _carry_info(framework, unit, placements, cell, packing["room"])
+    info = _carry_info(framework, unit, placements, cell)
+    if "min_contact" in framework.info and unit.owners is not None:
+        info["min_contact"] = _closest_contact(
+            atoms, bonds, images, unit, copy_of_atom, old
+        )
     if unit.owners is not None and "junctions" in info:
         # Atoms are listed by slot as PeriodicBuilder does it.
         ranks = np.argsort(_slot_order(info))
@@ -1770,6 +1816,35 @@ def _assemble(framework, unit, placements, cell, packing):
     info["packing"] = {**packing, "copy_of_atom": copy_of_atom}
     return Framework(
         atoms, bonds, bond_types, info=info, wrap=True, bond_images=images
+    )
+
+
+def _closest_contact(atoms, bonds, images, unit, copy_of_atom, old):
+    """Return the closest contact between the blocks of a new structure.
+
+    That of the given one does not tell: its layers had other neighbors.
+
+    Parameters
+    ----------
+    atoms, bonds, images
+        The structure, with every block in one piece.
+    unit : _Unit
+        What was copied, with its owners.
+    copy_of_atom : numpy.ndarray of int
+        The number of the copy.
+    old : numpy.ndarray of shape (3, 3)
+        The given cell.
+    """
+    owners = unit.owners
+    n = owners.parts.max() + 1
+    parts = np.tile(owners.parts[unit.atoms], copy_of_atom[-1] + 1)
+    lattices = {
+        part + k * n: lattice @ old
+        for k in range(copy_of_atom[-1] + 1)
+        for part, lattice in owners.lattices.items()
+    }
+    return closest_contact(
+        atoms, bonds, images, parts + n * copy_of_atom, lattices
     )
 
 
@@ -1790,12 +1865,10 @@ _SAME_FOR_ALL = (
 )
 
 
-def _carry_info(framework, unit, placements, cell, room):
+def _carry_info(framework, unit, placements, cell):
     """Return the entries of ``info`` that are known for the new structure."""
     info = framework.info
     carried = {key: info[key] for key in _SAME_FOR_ALL if key in info}
-    if "min_contact" in info:
-        carried["min_contact"] = min(float(info["min_contact"]), room)
     if "better_supercell" in info and unit.keeps_axes:
         carried["better_supercell"] = info["better_supercell"]
     net = info.get("topology")
