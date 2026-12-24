@@ -101,6 +101,7 @@ def test_records_with_only_midpoints_give_the_published_net(name, longest):
         ("pcu-c21*", 21, 32.404),  # orthogonal edges, as pcu should have
         ("pcu-z", 1, 1.0),  # a shorter edge has the same center
         ("ced", 1, 1.0),  # misprinted vertex position
+        ("dmp-c", 2, 1.0),  # center that differs from the symbolic one
         ("qbj", 1, 1.5),  # misprinted group of a rod
         ("qbb", 1, 2.77),
     ],
@@ -128,6 +129,45 @@ def test_a_choice_between_numbers_of_copies_is_not_made_silently(sequence):
         NetConnectivityError, match="ambiguous: they fit 3 or 5 interpen"
     ):
         expand(unclear)
+
+
+def test_honeycombs_have_equal_sides():
+    """The center printed for ``hcb-c**`` fits, but makes one twice as long."""
+    topology = Topology.from_net(rcsr_nets()["hcb-c**"])
+    assert_published_sequences(topology)
+    assert edge_lengths(topology) == pytest.approx(5.67, abs=0.01)
+    assert count_copies(expand(topology.net)) == 4
+
+
+def test_a_long_edge_is_logged_if_a_shorter_one_fits(caplog, monkeypatch):
+    """A record like ``hcb-c**`` as printed must not go unnoticed."""
+    monkeypatch.setattr(logger, "propagate", True)
+    net = rcsr_nets()["hcb-c**"]
+    expand(net)
+    assert not caplog.messages
+    printed = (NetEdge((0.75, 0.25, 0.25)), net.edges[1])
+    expand(dataclasses.replace(net, edges=printed))
+    (message,) = caplog.messages
+    assert "edge center (0.75, 0.25, 0.25) may be misprinted" in message
+    assert "of length 11.02, while none is longer than 5.678" in message
+
+
+@pytest.mark.parametrize("copies", [2, 4])
+def test_a_long_edge_does_not_decide_the_number_of_copies(copies):
+    """RCSR's misprint in ``dmp-c`` gives a consistent net by accident.
+
+    One edge is then 1.6 times as long as in the net that was meant, which
+    has another number of copies. No sequence can tell.
+    """
+    net = rcsr_nets()["dmp-c"]
+    first = net.edges[0]
+    printed = dataclasses.replace(
+        net, edges=(first, NetEdge((0.0, 0.5, 0.0))), copies=None
+    )
+    with pytest.raises(NetConnectivityError, match="copies=2 or copies=4"):
+        expand(printed)
+    settled = expand(dataclasses.replace(printed, copies=copies))
+    assert count_copies(settled) == copies
 
 
 @pytest.mark.parametrize(
