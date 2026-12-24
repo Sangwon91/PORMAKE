@@ -409,6 +409,17 @@ class PeriodicBlock:
         """Open the block in the ASE viewer; arguments are passed on."""
         ase.visualize.view(self.atoms, *args, **kwargs)
 
+    def __getattr__(self, name):
+        """Explain why a rod or sheet lacks what a finite block has."""
+        if not name.startswith("_") and hasattr(BuildingBlock, name):
+            raise AttributeError(
+                f"{self.name} repeats in space and has no '{name}'; only "
+                "PeriodicBuilder can build with rods and sheets"
+            )
+        raise AttributeError(
+            f"'{type(self).__name__}' object has no attribute '{name}'"
+        )
+
     def __repr__(self):
         """Return the name, the kind and the number of connection points."""
         kind = {1: "rod", 2: "sheet"}[self.periodicity]

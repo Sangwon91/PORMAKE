@@ -1,16 +1,19 @@
 """The file format of rods and sheets, and how blocks are cut from crystals."""
 
+import pickle
+
 import ase
 import numpy as np
 import pytest
 
-from pormake import BuildingBlock
+from pormake import Builder, BuildingBlock, Locator
 from pormake.periodic_block import (
     PeriodicBlock,
     cut_blocks,
     load_periodic_block,
     periodic_block_names,
 )
+from pormake.periodic_builder import stack
 
 # A chain -Mg-O-Mg-O- with two connection points on the metal. Both neighbors
 # of an atom in the chain are images of the same atom.
@@ -252,6 +255,23 @@ def test_chiral_blocks_differ_from_their_mirror_images(name, is_chiral):
     if block.periodicity == 1:
         moved = block.transformed(turn, (1.0, 2.0, 3.0))
         assert moved.is_chiral == is_chiral
+
+
+def test_the_ordinary_builder_names_the_right_one(chain):
+    """Rods and sheets have no local structure to match with a node."""
+    net = stack()
+    with pytest.raises(AttributeError, match="PeriodicBuilder"):
+        Builder().build_by_type(net, {0: chain})
+    with pytest.raises(AttributeError, match="PeriodicBuilder"):
+        Locator().calculate_rmsd(net.unique_local_structures[0], chain)
+    with pytest.raises(AttributeError, match="no attribute 'colour'"):
+        _ = chain.colour
+
+
+def test_blocks_can_be_copied_and_pickled(chain):
+    """Both create a block without its attributes first."""
+    for twin in (chain.copy(), pickle.loads(pickle.dumps(chain))):
+        assert twin.coincides_with(chain)
 
 
 def test_only_centers_with_four_different_groups_are_stereocenters():
