@@ -21,9 +21,10 @@ The build is a search followed by a refinement:
    position of every block, and the rotation of rods about their axis are
    chosen such that all joints fit as well as possible. Blocks and linkers
    stay rigid.
-5. Turn straight linkers about their axes where atoms would overlap, and fuse
-   the bonds into a :class:`~pormake.framework.Framework`. The best fit among
-   the arrangements without overlap wins.
+5. Drop copies of the same crystal, turn straight linkers about their axes
+   where atoms would overlap, and fuse the bonds into a
+   :class:`~pormake.framework.Framework`. The best fit among the arrangements
+   without overlap wins.
 
 Rods are parallel, and finite nodes cannot be mixed with periodic ones.
 """
@@ -61,6 +62,7 @@ from .periodic_joints import (
     distinct_bonds,
     find_joints,
     joined,
+    joint_misfit,
     superpose,
     twist_mismatches,
 )
@@ -81,7 +83,7 @@ LARGE_BEND = 10.0
 TURN_STEP = 15
 
 # Combinations of orientations kept during the search, and refined after it.
-# In 60 builds with database linkers, 58 found the best fit of a search that
+# In 80 builds with database linkers, 75 found the best fit of a search that
 # was several times wider.
 BEAM_WIDTH = 300
 N_REFINED = 16
@@ -248,7 +250,9 @@ class PeriodicBuilder:
             ``strains``
                 Per slot, the relative change of the period of a node.
             ``relax_obj``
-                Sum of squares that was minimized (square angstrom).
+                Sum of the squared gaps and bends before linkers were turned
+                to make room, where a bend of 0.1 rad counts like a gap of
+                0.05 angstrom (square angstrom).
             ``max_rmsd``, ``mean_rmsd``
                 Root mean square gap of the linkers in angstrom.
 
@@ -278,7 +282,8 @@ class PeriodicBuilder:
         list of Framework
             The frameworks that were found, those without overlapping atoms
             first, and then by how well the blocks fit. The first is the
-            result of :meth:`build`. Mirror images are left out.
+            result of :meth:`build`. Mirror images are left out, and a linker
+            with two different ends is placed in one direction only.
 
         Raises
         ------
@@ -859,7 +864,7 @@ class _Assembly:
         rows, displacements = np.array(rows), np.array(displacements)
         solution = np.linalg.lstsq(rows, displacements, rcond=None)[0]
         misfit = np.sum((rows @ solution - displacements) ** 2)
-        layout, _ = self._lay(
+        layout, *_ = self._lay(
             state.poses,
             np.zeros(len(self.nodes)),
             np.vstack([np.zeros(3), solution[:n_free]]),
@@ -886,8 +891,10 @@ class _Assembly:
         -------
         layout : dict
             Fields of a :class:`_Layout` except for the score.
+        misfit : float
+            Sum of the squared gaps and bends of all joints.
         twist : float
-            Sum of the twist mismatches of all joints.
+            Sum of their twist mismatches.
         """
         turns = dict(zip(self.nodes, map(rotation, angles), strict=True))
         positions = dict(zip(self.nodes, positions, strict=True))
@@ -896,7 +903,7 @@ class _Assembly:
             i: pose.sites.moved(turns[i], positions[i])
             for i, pose in poses.items()
         }
-        laid, twist = {}, 0.0
+        laid, misfit, twist = {}, 0.0, 0.0
         for edge in self.edges:
             i, j = edge.nodes
             linker = self.linkers[edge.slot]
@@ -906,6 +913,7 @@ class _Assembly:
                 targets = joined(link, placed[i], far, self.lattice)
                 matrix, shift = linker.placed(link.order, targets)
                 own = linker.sites.ordered(link.order).moved(matrix, shift)
+                misfit += float(joint_misfit(own, targets))
                 twist += np.sum(twist_mismatches(linker, own, targets))
                 laid[edge.slot].append((link, targets, matrix, shift))
         layout = {
@@ -914,7 +922,7 @@ class _Assembly:
             "positions": positions,
             "links": laid,
         }
-        return layout, twist
+        return layout, misfit, twist
 
     def _cell(self, free):
         """Return the unit cell with the given free vectors."""
@@ -928,11 +936,10 @@ class _Assembly:
     def refine(self, start):
         """Move the blocks and change the cell until the joints fit best."""
         poses = start.poses
-        links = {e: [row[0] for row in rows] for e, rows in start.links.items()}
         positions = np.array([start.positions[i] for i in self.nodes])
         vectors = start.cell[self.net_axes]
         sites = [self.poses[i][poses[i]].sites for i in self.nodes]
-        groups = self._link_arrays(links, sites)
+        groups = self._link_arrays(start.links, sites)
         n_vectors, n_free = len(vectors), len(self.nodes) - 1
         turns = self.block_axes == [2]
 
@@ -958,7 +965,11 @@ class _Assembly:
                     + shifts[group.nodes]
                     + group.images @ free
                 )
-                directions = np.einsum("mkx,mkxy->mky", group.directions, turn)
+                directions = np.einsum(
+                    "mkx,mkxy->mky",
+                    group.directions,
+                    np.concatenate([turn, turn], axis=1),
+                )
                 matrices = superpose(
                     group.own_points,
                     group.own_directions,
@@ -985,27 +996,40 @@ class _Assembly:
         # A cell vector may be exchanged for one that is a period further.
         periods = np.rint(free @ np.linalg.pinv(self.lattice)).astype(int)
         free = free - periods @ self.lattice
+        links = {}
         for edge in self.edges:
             shift = edge.image[self.net_axes] @ periods
-            links[edge.slot] = [link.moved(shift) for link in links[edge.slot]]
+            links[edge.slot] = [
+                link.moved(shift) for link, *_ in start.links[edge.slot]
+            ]
 
-        layout, twist = self._lay(
+        layout, misfit, twist = self._lay(
             poses, angles, shifts, self._cell(free), links
         )
-        misfit = 2.0 * float(result.cost)
         return _Solution(
             **layout, score=misfit + TWIST_WEIGHT * twist, misfit=misfit
         )
 
     def _link_arrays(self, links, sites):
-        """Collect the links into arrays, grouped by the size of the linker."""
+        """Collect the links into arrays, grouped by the size of the linker.
+
+        A straight linker may turn about its axis to be coplanar with its
+        neighbors, so the normals of the planes count as directions that have
+        to match, too. They point to the side that is closer at the start.
+        """
         groups = defaultdict(list)
         for edge in self.edges:
             i, j = (self.nodes.index(node) for node in edge.nodes)
             linker = self.linkers[edge.slot]
-            for link in links[edge.slot]:
+            for link, _, matrix, _ in links[edge.slot]:
                 targets = joined(link, sites[i], sites[j], self.lattice)
                 own = linker.sites.ordered(link.order)
+                # Two unit normals are as far apart as their angle, and the
+                # mismatch 1 - cos(2 * angle) is twice its square.
+                weight = linker.is_straight * (2 * TWIST_WEIGHT) ** 0.5
+                normals = weight / BEND_LENGTH * own.normals
+                cosines = np.sum(normals @ matrix * targets.normals, axis=1)
+                sides = weight / BEND_LENGTH * np.sign(cosines)[:, np.newaxis]
                 q = linker.size
                 images = np.zeros((2 * q, len(self.net_axes)))
                 images[q:] = edge.image[self.net_axes]
@@ -1014,9 +1038,11 @@ class _Assembly:
                         np.array([i] * q + [j] * q),
                         images,
                         targets.points,
-                        targets.directions,
+                        np.vstack(
+                            [targets.directions, -sides * targets.normals]
+                        ),
                         own.points,
-                        own.directions,
+                        np.vstack([own.directions, normals]),
                     )
                 )
         return [
@@ -1093,7 +1119,8 @@ class _Assembly:
                 room = contact(turned)
                 # The ends of a linker are not exactly in line, so a turn may
                 # bend its bonds.
-                if room > most_room and _is_joined(self._measure(turned)):
+                gained = room > most_room + 1e-6
+                if gained and _is_joined(self._measure(turned)):
                     best, most_room = turned, room
         return best
 
@@ -1301,8 +1328,9 @@ class _Assembly:
 class _LinkGroup:
     """Arrays over ``m`` links with ``k`` connection points each.
 
-    ``nodes`` has shape ``(m, k)``, ``images`` ``(m, k, n_free)`` and all
-    others ``(m, k, 3)``.
+    ``nodes`` has shape ``(m, k)``, ``images`` ``(m, k, n_free)``, points
+    ``(m, k, 3)`` and directions, which include the scaled normals of planes,
+    ``(m, 2 * k, 3)``.
     """
 
     nodes: np.ndarray

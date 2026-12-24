@@ -296,7 +296,12 @@ class Linker:
                 np.conj(twist(own.normals, frame)[0])
                 * twist(targets.normals, new_frame)[0]
             )
-        angle = np.angle(pull) / 2 if abs(pull) > 1e-6 else 0.0
+        # Bonds that are not quite in line with the axis move with the turn.
+        bend = np.sum(
+            np.conj(_across(own.directions, frame))
+            * _across(targets.directions, new_frame)
+        )
+        angle = _best_angle(2 * BEND_LENGTH**2 * bend, TWIST_WEIGHT * pull)
         return frame.T @ _turn(angle) @ new_frame
 
     def turned(self, order, matrix, shift, angle):
@@ -327,12 +332,40 @@ def _turn(angle):
     return np.array([[1.0, 0.0, 0.0], [0.0, cos, sin], [0.0, -sin, cos]])
 
 
+def _best_angle(bend, pull):
+    """Return the angle that fits both the bonds and the planes at the ends.
+
+    It minimizes ``Re(bend * exp(-1j * angle) - pull * exp(-2j * angle))``. The
+    second term is the same after half a turn, the first one is not.
+    """
+    if abs(pull) < 1e-8:
+        pull = 0.0
+    if abs(bend) < 1e-6:
+        return np.angle(pull) / 2
+
+    def cost(angle):
+        z = np.exp(-1j * angle)
+        return np.real(bend * z - pull * z**2)
+
+    # The derivative vanishes at the roots of a polynomial in exp(1j * angle).
+    roots = np.roots([-2 * np.conj(pull), np.conj(bend), 0.0, -bend, 2 * pull])
+    return min(
+        np.angle(roots[roots != 0]).tolist(),
+        key=lambda angle: (cost(angle).round(6), round(abs(angle), 6), -angle),
+    )
+
+
 def _axis_frame(axis):
     """Return a right-handed frame, as rows, whose first vector is an axis."""
     # Rounding: nearly parallel axes must not flip between references.
     reference = np.eye(3)[np.argmin(np.abs(axis).round(3))]
     up = unit(np.cross(axis, reference))
     return np.array([axis, up, np.cross(axis, up)])
+
+
+def _across(vectors, frame):
+    """Return the parts of vectors across an axis as complex numbers."""
+    return vectors @ frame[1] + 1j * (vectors @ frame[2])
 
 
 def twist(normals, frame):
@@ -355,7 +388,7 @@ def twist(normals, frame):
         The absolute value decreases from 1 to 0 as a plane tilts away from
         the axis and its twist loses its meaning.
     """
-    return (normals @ frame[1] + 1j * (normals @ frame[2])) ** 2
+    return _across(normals, frame) ** 2
 
 
 def superpose(points, directions, target_points, target_directions, ends=None):
@@ -588,10 +621,15 @@ def joint_cost(linker, link, targets):
     """Return the misfit of a linker in square angstrom, twist included."""
     matrix, shift = linker.placed(link.order, targets)
     own = linker.sites.ordered(link.order).moved(matrix, shift)
-    return (
-        np.sum((own.points - targets.points) ** 2)
-        + BEND_LENGTH**2 * np.sum((own.directions + targets.directions) ** 2)
-        + TWIST_WEIGHT * np.sum(twist_mismatches(linker, own, targets))
+    return joint_misfit(own, targets) + TWIST_WEIGHT * np.sum(
+        twist_mismatches(linker, own, targets)
+    )
+
+
+def joint_misfit(own, targets):
+    """Return the squared gaps and bends of a placed linker (angstrom)."""
+    return np.sum((own.points - targets.points) ** 2) + BEND_LENGTH**2 * np.sum(
+        (own.directions + targets.directions) ** 2
     )
 
 

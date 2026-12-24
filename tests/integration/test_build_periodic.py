@@ -206,7 +206,7 @@ def test_mof_74_equals_the_experiment(hcb):
     assert framework.info["max_gap"] < 1e-3
 
 
-def test_mil_53_equals_the_experiment(sql):
+def test_mil_53_has_the_bonds_and_symmetry_of_the_experiment(sql):
     """The rods set the angle of the rhombic channels.
 
     That angle is soft in the real material: the published diagonals vary by
@@ -223,6 +223,30 @@ def test_mil_53_equals_the_experiment(sql):
     assert [b, c] == pytest.approx([16.740, 12.817], rel=0.04)
     assert np.hypot(b, c) / 2 == pytest.approx(10.542, rel=0.015)
     assert same_bonds(framework.atoms, MIL_53)
+
+
+def test_a_crystal_is_rebuilt_from_its_own_units(sql):
+    """The bonds at the ends of this linker miss its axis by some degrees.
+
+    It fits if its plane is turned the right way round, and not if turned by
+    180 degrees from there, which leaves the plane the same.
+    """
+    first, second, lengths = ase.neighborlist.neighbor_list("ijd", MIL_53, 1.7)
+    is_carbon = MIL_53.numbers == 6
+    cuts = [
+        (i, j)
+        for i, j, length in zip(first, second, lengths, strict=True)
+        if is_carbon[[i, j]].all() and length > 1.5
+    ]
+    units = cut_blocks(MIL_53, cuts)
+    rod = next(unit for unit in units if isinstance(unit, PeriodicBlock))
+    linker = next(unit for unit in units if isinstance(unit, BuildingBlock))
+
+    framework = build(sql, rod, linker)
+    assert framework.info["max_bend"] < 0.1
+    number, cell = symmetry(framework.atoms)
+    assert number == 74
+    assert cell == pytest.approx(symmetry(MIL_53)[1], abs=0.01)
 
 
 def test_a_pillared_layer_equals_the_experiment():
@@ -533,15 +557,18 @@ def test_an_arbitrary_choice_is_reported(hcb, sql, caplog):
 
 
 def test_strongly_bent_joints_are_reported(database, caplog):
-    """The ends of E97 are not opposite to each other."""
+    """The ends of E173 are not opposite to each other."""
     net, sheet = stack(), load("Zn2-bdc2-py2")
-    bent = build(net, sheet, database.get_bb("E97"))
-    assert bent.info["max_bend"] > 20
-    assert "26 degrees" in caplog.text
+    bent = build(net, sheet, database.get_bb("E173"))
+    assert 20 < bent.info["max_bend"] < 25
+    assert "22 degrees" in caplog.text
 
-    caplog.clear()
-    build(net, sheet, database.get_bb("E14"))
-    assert caplog.text == ""
+    # Those of E97 are, within a few degrees.
+    for linker in ("E14", "E97"):
+        caplog.clear()
+        straight = build(net, sheet, database.get_bb(linker))
+        assert straight.info["max_bend"] < 10
+        assert caplog.text == ""
 
 
 # Handedness.
