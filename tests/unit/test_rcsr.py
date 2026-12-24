@@ -613,19 +613,21 @@ def test_missing_home_directory_is_explained(server, monkeypatch):
         rcsr.RcsrClient()
 
 
-def test_failed_download_is_not_repeated_for_every_name(server, monkeypatch):
-    """Behind some firewalls each attempt takes a minute."""
+def test_failed_download_is_not_repeated_for_every_name(server):
+    """Behind some firewalls each attempt takes a minute.
+
+    Scripts tend to make a new database for every name.
+    """
     server.status.update(primary=503, fallback=503)
-    client = rcsr.RcsrClient()
 
     for name in ("a", "b", "c"):
         with pytest.raises(rcsr.RcsrDownloadError, match="cannot download"):
-            client.get(name)
+            rcsr.RcsrClient().get(name)
     assert len(server.requests) == 2
 
     server.status.clear()
-    client.update()
-    assert client.get("pcu").name == "pcu"
+    rcsr.RcsrClient().update()
+    assert rcsr.RcsrClient().get("pcu").name == "pcu"
 
 
 def test_failed_download_is_repeated_after_a_while(server, monkeypatch):
@@ -641,6 +643,22 @@ def test_failed_download_is_repeated_after_a_while(server, monkeypatch):
         rcsr.time, "monotonic", lambda: now + rcsr.RETRY_SECONDS + 1
     )
     assert client.get("pcu").name == "pcu"
+
+
+def test_failed_download_does_not_block_another_cache_or_server(
+    server, tmp_path, monkeypatch
+):
+    server.status.update(primary=503, fallback=503)
+    with pytest.raises(rcsr.RcsrDownloadError):
+        rcsr.RcsrClient().get("pcu")
+    server.status.clear()
+
+    # The message tells where to put the file, which differs.
+    other_cache = rcsr.RcsrClient(cache_dir=tmp_path / "other")
+    assert other_cache.get("pcu").name == "pcu"
+
+    monkeypatch.setattr(rcsr, "BASE_URLS", rcsr.BASE_URLS[:1])
+    assert rcsr.RcsrClient().get("pcu").name == "pcu"
 
 
 def test_error_of_a_remembered_failure_collects_no_notes(server):
