@@ -79,11 +79,11 @@ def test_all_blocks_are_checked(blocks):
     # Means of these crystals, from the Crystallography Open Database.
     [
         # 1555266, 7134136, 4518592: trimesic acid and two larger acids
-        ("E-carboxylic-acid-pair", "OO", 2.625, 3.81),
+        ("E_carboxylic_acid_pair", "OO", 2.625, 3.81),
         # 2101332: benzamide at 123 K
-        ("E-primary-amide-pair", "NO", 2.937, 4.173),
+        ("E_primary_amide_pair", "NO", 2.937, 4.173),
         # 7115824, 4124207: two frameworks with four such groups per molecule
-        ("E-diaminotriazine-pair", "NN", 2.98, 8.60),
+        ("E_diaminotriazine_pair", "NN", 2.98, 8.60),
     ],
 )
 def test_hydrogen_bonded_pairs_are_those_of_crystals(

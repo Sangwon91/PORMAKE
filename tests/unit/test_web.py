@@ -922,9 +922,9 @@ def test_hydrogen_bonded_linkers_can_be_told(client):
     }
     assert noted == dict.fromkeys(
         (
-            "E-carboxylic-acid-pair",
-            "E-diaminotriazine-pair",
-            "E-primary-amide-pair",
+            "E_carboxylic_acid_pair",
+            "E_diaminotriazine_pair",
+            "E_primary_amide_pair",
         ),
         "hydrogen-bonded pair",
     )

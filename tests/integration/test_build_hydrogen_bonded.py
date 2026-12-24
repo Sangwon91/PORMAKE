@@ -15,7 +15,7 @@ from scipy.sparse.csgraph import connected_components
 import pormake as pm
 
 DATA = Path(__file__).parent.parent / "data" / "hydrogen_bonded"
-ACIDS = "E-carboxylic-acid-pair"
+ACIDS = "E_carboxylic_acid_pair"
 
 
 @pytest.fixture
