@@ -42,7 +42,7 @@ uv run pytest -m network
 | A building block | `tests/unit/test_block_data.py`, `tests/integration/test_build_hkust1.py`, `tests/integration/test_build_uio66.py` | Bond lengths and connection points are possible, and the cells of known materials are within 1 % of the experiment |
 | Lowering the symmetry | `tests/unit/test_subgroups.py` | The subgroups equal those in International Tables A1 |
 | Bonds or CIF files | `tests/unit/test_cif.py`, `tests/unit/test_framework.py`, `tests/integration/test_cif_roundtrip.py` | Another program reads back the same atoms and cell |
-| The command or web page | `tests/unit/test_cli.py`, `tests/unit/test_web.py`, `tests/integration/test_web_build.py`, `tests/integration/test_web_page.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework |
+| The command or web page | `tests/unit/test_cli.py`, `tests/unit/test_web.py`, `tests/integration/test_web_build.py`, `tests/integration/test_web_page.py`, `tests/integration/test_web_render.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework |
 | Packaging or the lazy import | `uv build`, then `.github/scripts/check_wheel.py` in a clean environment | The script prints the number of nets and blocks and the 624 atoms of HKUST-1 |
 | Only documentation | The code blocks, by running them | The printed text is the real output |
 
@@ -149,6 +149,16 @@ RCSR or a mistake in your change.
 - Shared fixtures, such as `database`, `builder` and `locator`, are in
   `tests/conftest.py`. Do not change the objects they return.
 
+## Check the 3D view
+
+`tests/integration/render_checks.js` compares pictures with what physics says: a white
+object in even white light must disappear, a ball of glass must bend light as Snell and
+Fresnel say, shadows fall away from the lamp, and the picture in motion must have the same
+light and outline as the path-traced one. `tests/integration/test_web_render.py` runs it in
+Chrome with the software renderer, as on GitHub. Look at the page as well: numbers find lost
+light, but not an ugly picture. On a Mac, Chrome draws with the graphics processor when it
+gets `--use-angle=metal`.
+
 ## What the tests do not show
 
 - **Whether a framework is chemically sensible** beyond the materials that are
@@ -167,7 +177,9 @@ RCSR or a mistake in your change.
 - **That `Builder.build` leaves the blocks it is given unchanged.** It does, but
   only the topology is checked by a test.
 - **The look of the web page.** `tests/integration/test_web_page.py` runs its script in
-  Chrome or Chromium and checks that answers reach the right place. Without one of these
-  browsers, these tests are skipped.
+  Chrome or Chromium and checks that answers reach the right place, and the checks of the
+  3D view know nothing of beauty. Without one of these browsers, these tests are skipped.
+- **The 3D view in other browsers and on other graphics processors.** It was looked at in
+  Chrome on an Apple M4 only.
 - **Speed.** No test fails when a build becomes slower.
 - **Windows.**

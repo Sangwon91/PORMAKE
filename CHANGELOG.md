@@ -163,8 +163,6 @@ methods are the same as well. Please check these points:
 - `Database.serialize()` does nothing except to show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name.
-- The license of the package is `MIT AND BSD-3-Clause`. PORMAKE itself is still under MIT;
-  the web page contains a copy of 3Dmol.js, which is under BSD-3-Clause.
 - The wheel is smaller, and neither figures nor documents are in the source archive.
 - Lower bounds of the dependencies: `numpy>=1.26`, `scipy>=1.11.1` and
   `spglib>=2.7.0` are now listed because PORMAKE imports them directly.

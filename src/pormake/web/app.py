@@ -52,8 +52,6 @@ STATIC_FILES = {
         for file in files(__package__).joinpath("static", "render").iterdir()
         if file.name.endswith(".js")
     },
-    "vendor/3Dmol.es6-min.js": "text/javascript; charset=utf-8",
-    "vendor/3Dmol.LICENSE.txt": "text/plain; charset=utf-8",
 }
 
 _SECURITY_HEADERS = [

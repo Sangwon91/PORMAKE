@@ -280,14 +280,20 @@ def test_lost_connections_are_no_errors(address, monkeypatch, capsys):
         with socket.create_connection(address, timeout=10) as idle:
             idle.sendall(data)
             assert idle.recv(1) == b""
-    # A visitor who asks for much and reads nothing.
+    # A visitor who asks for more than fits on the way, and reads nothing.
+    setup = server._RequestHandler.setup
+
+    def set_up_with_little_room(handler):
+        handler.request.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024)
+        setup(handler)
+
+    monkeypatch.setattr(
+        server._RequestHandler, "setup", set_up_with_little_room
+    )
     with socket.socket() as deaf:
         deaf.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
         deaf.connect(address)
-        deaf.sendall(
-            b"GET /static/vendor/3Dmol.es6-min.js HTTP/1.1\r\n"
-            b"Host: localhost\r\n\r\n"
-        )
+        deaf.sendall(b"GET /static/app.js HTTP/1.1\r\nHost: localhost\r\n\r\n")
         time.sleep(0.5)
     assert capsys.readouterr().err == ""
 

@@ -1,6 +1,5 @@
 from importlib.metadata import metadata, version
 from importlib.resources import files
-from pathlib import Path
 
 import pytest
 
@@ -38,14 +37,11 @@ def test_version_is_the_one_in_the_distribution_metadata():
     assert pormake.__version__ == version("pormake")
 
 
-def test_metadata_names_every_license():
-    """The wheel contains 3Dmol.js, which is not under our license."""
+def test_metadata_names_the_license():
+    """The package contains nothing that is under another license."""
     package = metadata("pormake")
-    assert package["License-Expression"] == "MIT AND BSD-3-Clause"
-    assert {Path(name).name for name in package.get_all("License-File")} == {
-        "LICENSE.md",
-        "3Dmol.LICENSE.txt",
-    }
+    assert package["License-Expression"] == "MIT"
+    assert package.get_all("License-File") == ["LICENSE.md"]
 
 
 def test_package_is_marked_as_typed():

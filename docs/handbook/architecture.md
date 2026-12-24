@@ -119,6 +119,33 @@ In both cases PORMAKE takes the shorter edges. Rods are checked least, because R
 publishes no sequences for them: only coordination numbers and, where the name tells
 it, the number of strands.
 
+## The 3D view
+
+`src/pormake/web/static/viewer.js` is all that the page knows of the view. The files in
+`render/` behind it know neither the page nor the server:
+
+| Question | Files |
+| --- | --- |
+| What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
+| How does it look in motion? | `raster.js` with `glsl-raster.js`: visible surfaces, shadows, occlusion, light, smooth edges, depth of field |
+| How does it look at rest? | `path.js` with `glsl-path.js`: path tracing and its denoiser; `bvh.js` finds what a ray meets |
+| What do both share? | `glsl-common.js` (shapes, materials, camera), `studio.js` (lamps, table, backdrop), `albedo.js`, `finish.js` (glare and film) |
+| Where does the user look? | `camera.js`, and `flight.js` for the way through the pores |
+| What can the user find out? | `pores.js`, `ruler.js` |
+| What can the user choose and keep? | `tools.js`, `picture.js` |
+
+Four rules hold it together:
+
+- **Nothing is drawn when nothing changes.** `Viewer.#go` starts the frames, and they end
+  when the picture is finished.
+- **The computer stays usable.** The view measures how long its work takes and does less at
+  once if needed: fewer pixels in motion, smaller steps at rest. Long calculations on the
+  processor run in `worker.js`.
+- **Both pictures have the same light.** A material or lamp that changes in one of them
+  changes in the other, or the picture jumps when it comes to rest.
+- **The model turns, the studio does not.** The camera, the lamps and the table stay where
+  they are, as on a turntable, so the light falls well on every side.
+
 ## Trust boundaries
 
 Three inputs come from outside:
