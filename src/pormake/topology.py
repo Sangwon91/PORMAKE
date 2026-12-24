@@ -14,17 +14,16 @@ import copy
 import functools
 import itertools
 import sys
-import traceback
-from pathlib import Path
 
 import ase
 import ase.visualize
 import numpy as np
+from ase.data import chemical_symbols
 
 from .cgd import read_cgd_nets
+from .cif import Bond, cif_path, write_cif
 from .connectivity import expand, wrap
 from .local_structure import LocalStructure
-from .log import logger
 from .neighbor_list import NeighborList
 from .net import NetConnectivityError, NetFormatError
 
@@ -678,14 +677,13 @@ class Topology:
 
         return msg
 
-    def write_cif(self, filename, with_edge_atoms=False, *args, **kwargs):
+    def write_cif(self, filename, with_edge_atoms=False, scale=1.0):
         """Write the abstract net to a CIF file for visualization.
 
         Serializes the net (in P1 symmetry) so it can be inspected in
-        crystallography viewers. Each slot type is mapped to a distinct
-        chemical symbol and node-edge connectivity is emitted as CIF
-        bonds. The ``.cif`` suffix is added if missing; if writing fails,
-        the partially written file is removed and the error is logged.
+        crystallography viewers. Slots of different types get different
+        chemical symbols as long as there are enough elements, and
+        connectivity is emitted as CIF bonds.
 
         Parameters
         ----------
@@ -695,312 +693,58 @@ class Topology:
             If ``True``, write both node and edge-center atoms; if
             ``False`` (default), write only nodes and connect them
             directly through the edge midpoints.
-        *args, **kwargs
-            Forwarded to the underlying ``_write_cif_*`` helper (e.g.
-            ``scale``).
-        """
-        path = Path(filename).resolve()
-        if not path.parent.exists():
-            logger.error(f"Path {path} does not exist.")
-
-        # Add suffix if not exists.
-        if path.suffix != ".cif":
-            path = path.with_suffix(".cif")
-
-        try:
-            if with_edge_atoms:
-                self._write_cif_with_edge_atoms(path, *args, **kwargs)
-            else:
-                self._write_cif_without_edge_atoms(path, *args, **kwargs)
-        except Exception as e:
-            logger.exception(e)
-            logger.error(
-                "CIF writing fails with error: %s",
-                traceback.format_exc(),
-            )
-            # Remove invalid cif file.
-            logger.error("Remove invalid CIF: %s", path)
-            path.unlink(missing_ok=True)
-
-    def _write_cif_with_edge_atoms(self, path, scale=1.0):
-        """Write a CIF containing both node and edge-center atoms.
-
-        Emits every slot (nodes and edge-centers) as an atom and records
-        each node-to-edge-center bond, with periodic image labels for
-        bonds that cross the cell boundary. Used by ``write_cif`` when
-        ``with_edge_atoms=True``.
-
-        Parameters
-        ----------
-        path : pathlib.Path
-            Resolved output path (already suffixed ``.cif``).
         scale : float, optional
-            Multiplier applied to cell lengths and bond distances
-            (default ``1.0``).
-        """
-        # stem = path.stem.replace(" ", "_")
-
-        with path.open("w") as f:
-            # Write information comments.
-            f.write(f"# Topology {self.name}\n")
-
-            # Real CIF information starts.
-            f.write(f"data_{self.name}\n")
-
-            f.write("_symmetry_space_group_name_H-M    P1\n")
-            f.write("_symmetry_Int_Tables_number       1\n")
-            f.write("_symmetry_cell_setting            triclinic\n")
-
-            f.write("loop_\n")
-            f.write("_symmetry_equiv_pos_as_xyz\n")
-            f.write("'x, y, z'\n")
-
-            (
-                a,
-                b,
-                c,
-                alpha,
-                beta,
-                gamma,
-            ) = self.atoms.cell.cellpar()
-
-            f.write(f"_cell_length_a     {a * scale:.3f}\n")
-            f.write(f"_cell_length_b     {b * scale:.3f}\n")
-            f.write(f"_cell_length_c     {c * scale:.3f}\n")
-            f.write(f"_cell_angle_alpha  {alpha:.3f}\n")
-            f.write(f"_cell_angle_beta   {beta:.3f}\n")
-            f.write(f"_cell_angle_gamma  {gamma:.3f}\n")
-
-            f.write("loop_\n")
-            f.write("_atom_site_label\n")
-            f.write("_atom_site_type_symbol\n")
-            f.write("_atom_site_fract_x\n")
-            f.write("_atom_site_fract_y\n")
-            f.write("_atom_site_fract_z\n")
-            f.write("_atom_type_partial_charge\n")
-
-            def tag2symbol(tag):
-                """Map a slot tag to a distinct chemical symbol."""
-                # 57: atomic number of the first lanthanide element.
-                # 7: Nitrogen.
-                return ase.Atom(tag + 7).symbol
-
-            def tags2symbols(tags):
-                """Map a sequence of slot tags to chemical symbols."""
-                return [tag2symbol(tag) for tag in tags]
-
-            tags = self.atoms.get_tags()
-            symbols = tags2symbols(tags)
-            frac_coords = self.atoms.get_scaled_positions()
-            for i, (sym, pos) in enumerate(
-                zip(symbols, frac_coords, strict=True)
-            ):
-                label = f"{sym}{i}"
-                f.write(
-                    "{} {} {:.5f} {:.5f} {:.5f} 0.0\n".format(label, sym, *pos)
-                )
-
-            f.write("loop_\n")
-            f.write("_geom_bond_atom_site_label_1\n")
-            f.write("_geom_bond_atom_site_label_2\n")
-            f.write("_geom_bond_distance\n")
-            f.write("_geom_bond_site_symmetry_2\n")
-            f.write("_ccdc_geom_bond_type\n")  # ?????????
-
-            origin = np.array([5, 5, 5])
-
-            # eps = 1e-3
-            invcell = np.linalg.inv(self.atoms.get_cell())
-            bond_info = []
-            for i in self.node_indices:
-                for edge in self.neighbor_list[i]:
-                    j = edge.index
-                    d = edge.distance_vector
-
-                    rj = self.atoms[j].position
-                    ri = self.atoms[i].position
-                    rij = rj - ri
-
-                    image = np.dot(d - rij, invcell)
-                    image = np.around(image).astype(np.int32)
-
-                    distance = np.linalg.norm(d)
-
-                    bond_info.append((i, j, image, distance))
-
-            for i, j, image, distance in bond_info:
-                sym = symbols[i]
-                label_i = f"{sym}{i}"
-
-                sym = symbols[j]
-                label_j = f"{sym}{j}"
-
-                bond_type = "S"
-
-                image = origin + image
-                distance *= scale
-
-                if (image == origin).all():
-                    f.write(
-                        f"{label_i} {label_j} {distance:.3f} . {bond_type}\n"
-                    )
-                else:
-                    f.write(
-                        "{} {} {:.3f} 1_{}{}{} {}\n".format(
-                            label_i, label_j, distance, *image, bond_type
-                        )
-                    )
-
-    def _write_cif_without_edge_atoms(self, path, scale=1.0):
-        """Write a CIF containing only node atoms.
-
-        Emits just the node (vertex) slots and connects each pair of
-        nodes that share an edge-center directly, doubling the
-        node-to-edge displacement to span the full node-node bond and
-        labeling periodic images as needed. Used by ``write_cif`` when
-        ``with_edge_atoms=False``.
-
-        Parameters
-        ----------
-        path : pathlib.Path
-            Resolved output path (already suffixed ``.cif``).
-        scale : float, optional
-            Multiplier applied to cell lengths and bond distances
-            (default ``1.0``).
+            Multiplier applied to all lengths (default ``1.0``).
 
         Raises
         ------
-        Exception
-            If an edge-center's reciprocal node neighbor cannot be matched
-            while reconstructing node-node bonds.
+        OSError
+            If the file cannot be written.
+        ValueError
+            If an edge reaches five or more cells away, for which the
+            format has no code.
         """
-        # stem = path.stem.replace(" ", "_")
-
-        with path.open("w") as f:
-            # Write information comments.
-            f.write(f"# Topology {self.name}\n")
-
-            # Real CIF information starts.
-            f.write(f"data_{self.name}\n")
-
-            f.write("_symmetry_space_group_name_H-M    P1\n")
-            f.write("_symmetry_Int_Tables_number       1\n")
-            f.write("_symmetry_cell_setting            triclinic\n")
-
-            f.write("loop_\n")
-            f.write("_symmetry_equiv_pos_as_xyz\n")
-            f.write("'x, y, z'\n")
-
-            (
-                a,
-                b,
-                c,
-                alpha,
-                beta,
-                gamma,
-            ) = self.atoms.cell.cellpar()
-
-            f.write(f"_cell_length_a     {a * scale:.3f}\n")
-            f.write(f"_cell_length_b     {b * scale:.3f}\n")
-            f.write(f"_cell_length_c     {c * scale:.3f}\n")
-            f.write(f"_cell_angle_alpha  {alpha:.3f}\n")
-            f.write(f"_cell_angle_beta   {beta:.3f}\n")
-            f.write(f"_cell_angle_gamma  {gamma:.3f}\n")
-
-            f.write("loop_\n")
-            f.write("_atom_site_label\n")
-            f.write("_atom_site_type_symbol\n")
-            f.write("_atom_site_fract_x\n")
-            f.write("_atom_site_fract_y\n")
-            f.write("_atom_site_fract_z\n")
-            f.write("_atom_type_partial_charge\n")
-
-            def tag2symbol(tag):
-                """Map a slot tag to a distinct chemical symbol."""
-                # 57: atomic number of the first lanthanide element.
-                # 7: Nitrogen.
-                return ase.Atom(tag + 7).symbol
-
-            def tags2symbols(tags):
-                """Map a sequence of slot tags to chemical symbols."""
-                return [tag2symbol(tag) for tag in tags]
-
-            node_indices = self.node_indices
-            tags = self.atoms.get_tags()[node_indices]
-            symbols = tags2symbols(tags)
-            frac_coords = self.atoms.get_scaled_positions()[node_indices]
-            for i, (sym, pos) in enumerate(
-                zip(symbols, frac_coords, strict=True)
-            ):
-                label = f"{sym}{i}"
-                f.write(
-                    "{} {} {:.5f} {:.5f} {:.5f} 0.0\n".format(label, sym, *pos)
+        slots = (
+            np.arange(self.n_slots) if with_edge_atoms else self.node_indices
+        )
+        # Nodes and edges alternate in a supercell.
+        rows = {slot: row for row, slot in enumerate(slots.tolist())}
+        positions = self.atoms.positions
+        bonds = []
+        for i in self.node_indices.tolist():
+            for edge in self.neighbor_list[i]:
+                j, vector = int(edge.index), edge.distance_vector
+                if not with_edge_atoms:
+                    j = self._opposite_node(j, vector)
+                    vector = 2 * vector
+                    if i > j:
+                        continue  # written from the other end
+                image = self._images(vector, positions[j] - positions[i])
+                length = scale * float(np.linalg.norm(vector))
+                bonds.append(
+                    Bond(rows[i], rows[j], length, tuple(image.tolist()))
                 )
 
-            f.write("loop_\n")
-            f.write("_geom_bond_atom_site_label_1\n")
-            f.write("_geom_bond_atom_site_label_2\n")
-            f.write("_geom_bond_distance\n")
-            f.write("_geom_bond_site_symmetry_2\n")
-            f.write("_ccdc_geom_bond_type\n")  # ?????????
+        write_cif(
+            cif_path(filename),
+            name=self.name,
+            cell=scale * self.atoms.cell.array,
+            symbols=[_symbol(tag) for tag in self.atoms.get_tags()[slots]],
+            fractional=self.atoms.get_scaled_positions()[slots],
+            bonds=bonds,
+            comments=[f"Topology {self.name}"],
+        )
 
-            origin = np.array([5, 5, 5])
+    def _opposite_node(self, edge, vector):
+        """Return the node reached by going on through an edge center.
 
-            eps = 1e-3
-            invcell = np.linalg.inv(self.atoms.get_cell())
-            bond_info = []
-            for i in self.node_indices:
-                for edge in self.neighbor_list[i]:
-                    k = edge.index
-                    d = edge.distance_vector
-                    found = False
-                    for node in self.neighbor_list[k]:
-                        abs_diff = np.abs(d - node.distance_vector)
-                        if (abs_diff < eps).all():
-                            found = True
-                            break
-
-                    if not found:
-                        raise Exception("..?")
-
-                    j = node.index
-
-                    if i > j:
-                        continue
-
-                    rj = self.atoms[j].position
-                    ri = self.atoms[i].position
-                    rij = rj - ri
-
-                    image = np.dot(2 * d - rij, invcell)
-                    image = np.around(image).astype(np.int32)
-
-                    distance = np.linalg.norm(2 * d)
-
-                    bond_info.append((i, j, image, distance))
-
-            for i, j, image, distance in bond_info:
-                sym = symbols[i]
-                label_i = f"{sym}{i}"
-
-                sym = symbols[j]
-                label_j = f"{sym}{j}"
-
-                bond_type = "S"
-
-                image = origin + image
-                distance *= scale
-
-                if (image == origin).all():
-                    f.write(
-                        f"{label_i} {label_j} {distance:.3f} . {bond_type}\n"
-                    )
-                else:
-                    f.write(
-                        "{} {} {:.3f} 1_{}{}{} {}\n".format(
-                            label_i, label_j, distance, *image, bond_type
-                        )
-                    )
+        ``vector`` leads from a node to the center of the edge slot
+        ``edge``. A node may be both ends of an edge, so the index of the
+        first node does not tell which end is the other one.
+        """
+        n1, n2 = self.neighbor_list[edge]
+        forward = np.allclose(n1.distance_vector, vector, rtol=0, atol=1e-3)
+        return int(n1.index if forward else n2.index)
 
     def __mul__(self, m):
         """Return a supercell of this net replicated along the cell axes.
@@ -1187,3 +931,13 @@ class Topology:
                     )
 
         p("=" * 79)
+
+
+def _symbol(tag):
+    """Map the tag of a slot to a chemical symbol.
+
+    Node types count up from nitrogen and edge types down from carbon. Nets
+    of low symmetry have more types than there are elements, so the
+    sequence starts over at its end.
+    """
+    return chemical_symbols[(tag + 6) % (len(chemical_symbols) - 1) + 1]
