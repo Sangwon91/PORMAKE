@@ -24,9 +24,10 @@ import numpy as np
 from ase.data import atomic_numbers, covalent_radii
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial.distance import cdist
 
 from .building_block import BuildingBlock
-from .twist import connection_normals, unit
+from .twist import REFERENCE, connection_normals, unit
 
 # Distances (angstrom) between a connection point and its atom in the blocks of
 # the database. Two of them add up to the usual length of a single bond: 1.50
@@ -35,6 +36,13 @@ RADII = {"H": 0.33, "C": 0.75}
 
 # Atoms closer than this many times the sum of their covalent radii are bonded.
 BOND_SCALE = 1.2
+
+# Step (degrees) in which a cap that is not flat is turned about its bond.
+TURN_STEP = 10
+
+# Two turns of a cap are equally good if its atoms are as close to those of the
+# old block within this (angstrom).
+SAME_MISFIT = 1e-3
 
 
 def cap_ends(linker, cap="H", ends=None):
@@ -51,7 +59,8 @@ def cap_ends(linker, cap="H", ends=None):
     cap : str or BuildingBlock, optional
         Symbol of an atom, or a building block with one connection point, such
         as a methyl group or a water molecule. If it is planar, it takes the
-        plane of the group that it replaces.
+        plane of the group that it replaces. It is turned about its bond to
+        where its atoms are closest to those of the old block.
     ends : iterable of int, optional
         Which connection points get a cap, counted from 0. The others become
         open ends, where nothing is bonded. By default all get one.
@@ -74,13 +83,14 @@ def cap_ends(linker, cap="H", ends=None):
         )
     cap = _as_block(cap)
     points = linker.connection_points
+    original = linker.replaces or linker
 
     atoms, bonds, bond_types = ase.Atoms(), [], []
     is_real = cap.atoms.numbers > 0
     size = np.count_nonzero(is_real)
     for k, end in enumerate(ends):
         piece = cap.atoms.copy()
-        piece.positions = _place(cap, linker, end)
+        piece.positions = _place(cap, original, end)
         atoms += piece[is_real]
         # The connection points follow after the atoms of all caps.
         index = np.where(
@@ -95,7 +105,7 @@ def cap_ends(linker, cap="H", ends=None):
     if len(ends):
         what = f"{linker.name} replaced by {len(ends)} {cap.name}"
     block = BuildingBlock.from_atoms(atoms, what, bonds, bond_types)
-    block.replaces = (linker.replaces or linker).copy()
+    block.replaces = original.copy()
     return block
 
 
@@ -320,15 +330,34 @@ def _as_block(cap):
 
 
 def _place(cap, block, end):
-    """Return the positions of a cap on one end of a block."""
-    [start], [normal] = _directions(cap), _normals(cap)
-    turn = _frame(start, normal).T @ _frame(
-        _directions(block)[end], _normals(block)[end]
-    )
-    return (
-        block.connection_points[end]
-        + (cap.atoms.positions - cap.connection_points[0]) @ turn
-    )
+    """Return the positions of a cap on one end of a block.
+
+    The bond fixes the axis of the cap. A flat cap in the plane of a flat group
+    can still be turned over, any other one by any angle. The place of the old
+    block was free, so the cap is turned to where its atoms lie closest to
+    those of the block. If several turns are equally good, the first one is
+    taken; the frames that they are counted from do not depend on rounding.
+    """
+    [start], [normal] = _directions(cap), connection_normals(cap)
+    target = connection_normals(block)[end]
+    frame = _frame(start, normal)
+    axis, up, side = _frame(_directions(block)[end], target)
+    is_real = cap.atoms.numbers > 0
+    old = block.atoms.positions[block.atoms.numbers > 0]
+    body = (cap.atoms.positions - cap.connection_points[0]) @ frame.T
+
+    step = 180 if normal.any() and target.any() else TURN_STEP
+    placed, misfits = [], []
+    for angle in np.radians(np.arange(0, 360, step)):
+        turned = [
+            axis,
+            np.cos(angle) * up + np.sin(angle) * side,
+            np.cos(angle) * side - np.sin(angle) * up,
+        ]
+        placed.append(block.connection_points[end] + body @ turned)
+        distances = cdist(placed[-1][is_real], old)
+        misfits.append(np.sqrt(np.mean(distances.min(axis=1) ** 2)))
+    return placed[np.argmax(misfits <= min(misfits) + SAME_MISFIT)]
 
 
 def _directions(block):
@@ -341,24 +370,20 @@ def _directions(block):
     return unit(inner - points)
 
 
-def _normals(block):
-    """Return the normal of the group at every connection point, if any."""
-    if block.open_ends.size:
-        return np.zeros((block.n_connection_points, 3))
-    return connection_normals(block)
-
-
 def _frame(direction, normal):
     """Return a right-handed frame, as rows, that starts with a direction.
 
-    The second row is as close to ``normal`` as possible. If that is parallel
-    to the direction, or zero, any other one serves.
+    The second row is as close to ``normal`` as possible, or to its opposite: a
+    plane has no front, and the sign that comes with it is one of rounding. If
+    the normal is parallel to the direction, or zero, an axis takes its place.
     """
     normal = normal - (normal @ direction) * direction
     if np.linalg.norm(normal) < 0.5:
-        normal = np.eye(3)[np.argmin(np.abs(direction))]
+        normal = np.eye(3)[np.argmin(np.abs(direction).round(6))]
         normal = normal - (normal @ direction) * direction
     normal = unit(normal)
+    if normal @ REFERENCE < 0:
+        normal = -normal
     return np.array([direction, normal, np.cross(direction, normal)])
 
 

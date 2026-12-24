@@ -5,12 +5,14 @@ import numpy as np
 import pytest
 
 import pormake as pm
+from pormake import capping
 from pormake.capping import (
     cap_ends,
     remove_linkers,
     remove_nodes,
     vacancy,
 )
+from pormake.contacts import CLASH_FRACTION
 
 
 @pytest.fixture
@@ -24,6 +26,23 @@ def methyl():
         ase.Atoms("CH3X", [[0, 0, 0], *hydrogens, [-0.75, 0, 0]]),
         "methyl",
         [(0, 1), (0, 2), (0, 3), (0, 4)],
+    )
+
+
+def with_one_end(linker, symbol=None):
+    """Return a linker as a cap, with an atom or nothing at its second end."""
+    second = linker.connection_point_indices[1]
+    atoms = linker.atoms.copy()
+    atoms.symbols[second] = symbol or "X"
+    kept = [i for i in range(len(atoms)) if symbol or i != second]
+    return pm.BuildingBlock.from_atoms(
+        atoms[kept],
+        "cap",
+        [
+            (kept.index(i), kept.index(j))
+            for i, j in linker.bonds.tolist()
+            if i in kept and j in kept
+        ],
     )
 
 
@@ -134,6 +153,56 @@ def test_the_plane_of_a_cap_is_that_of_the_linker(database):
     capped = cap_ends(linker, formyl)
     across = (capped.atoms.positions - linker.centroid) @ normal
     assert np.abs(across).max() < 0.05
+
+
+def turn_normals(monkeypatch, block):
+    """Give the normals of a block the other sign, which is one of rounding."""
+    normals = capping.connection_normals
+    monkeypatch.setattr(
+        capping,
+        "connection_normals",
+        lambda bb: -normals(bb) if bb is block else normals(bb),
+    )
+
+
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("end", [0, 1])
+def test_a_flat_cap_is_not_turned_over(database, monkeypatch, end, turned):
+    """The linker itself, on one end, lies where it was."""
+    linker = database.get_bb("E_2-methylimidazolate")
+    cap = with_one_end(linker)
+    if turned:
+        turn_normals(monkeypatch, linker)
+    capped = cap_ends(linker, cap, ends=[end])
+    heavy = capped.atoms.positions[capped.atoms.numbers > 1]
+    old = linker.atoms.positions[linker.atoms.numbers > 1]
+    distances = np.linalg.norm(heavy[:, None] - old, axis=2)
+    assert len(heavy) == len(old) == 6
+    assert distances.min(axis=1).max() < 0.02
+
+
+@pytest.mark.parametrize("group", ["ring", "methyl"])
+def test_equal_turns_of_a_cap_do_not_depend_on_rounding(
+    database, monkeypatch, methyl, group
+):
+    """The atoms of a symmetric cap keep their order, too."""
+    linker = database.get_bb("E14")
+    cap = with_one_end(linker, "H") if group == "ring" else methyl
+    expected = cap_ends(linker, cap, ends=[0]).atoms.positions
+    turn_normals(monkeypatch, linker)
+    found = cap_ends(linker, cap, ends=[0]).atoms.positions
+    np.testing.assert_allclose(found, expected, atol=1e-6)
+
+
+def test_caps_that_are_in_the_way_either_way_are_reported(database, builder):
+    """Four chlorine atoms do not fit in the place of one zinc atom."""
+    net = database.get_topo("sod")
+    linker = database.get_bb("E_2-methylimidazolate")
+    bbs = builder.make_bbs_by_type(
+        net, {0: database.get_bb("N_tetrahedral_Zn")}, {(0, 0): linker}
+    )
+    bbs = remove_nodes(net, bbs, 0, with_one_end(linker, "Cl"))
+    assert builder.build(net, bbs).info["min_contact"] < CLASH_FRACTION
 
 
 def test_bonds_belong_to_the_right_copy_of_the_cap(database, methyl):
