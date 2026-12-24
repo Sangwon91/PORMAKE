@@ -23,6 +23,11 @@ from .matching import Colors, Placement, Shape, superpose
 # (angstrom) from its counterpart, after they were laid on top of each other, have
 # another shape and become a unit of their own.
 SAME_SHAPE = 0.3
+# Connection points may be this far apart (angstrom) in units with at least
+# _ATOMS_WITH_SHAPE heavy atoms. A neighbor that is bent aside moves them, although
+# the unit is the same.
+SAME_ENDS = 0.5
+_ATOMS_WITH_SHAPE = 4
 
 
 @dataclass(frozen=True)
@@ -560,19 +565,24 @@ def lay_on(shape, other, within=SAME_SHAPE):
         Units painted by the same :class:`Colors`.
     within : float, optional
         Largest distance of corresponding atoms (angstrom). Hydrogen atoms may
-        be up to 1 angstrom apart in any case.
+        be up to 1 angstrom apart in any case, and connection points up to
+        ``SAME_ENDS`` if the other atoms are enough to tell the shape.
 
     Returns
     -------
     Placement or None
         ``None`` if they have other atoms, bonds or shapes.
     """
-    heavy = shape.numbers != HYDROGEN
+    limits = np.full(len(shape.numbers), within)
+    limits[shape.numbers == HYDROGEN] = np.inf
+    ends = shape.numbers == 0
+    if (np.isfinite(limits) & ~ends).sum() >= _ATOMS_WITH_SHAPE:
+        limits[ends] = max(within, SAME_ENDS)
     good = [
         placement
         for placement in superpose(shape, other)
         if placement is not None
-        and placement.distances[heavy].max(initial=0.0) <= within
+        and (placement.distances <= limits).all()
         and _keeps_bonds(shape, other, placement.order.tolist())
     ]
     # Prefer a rotation unless the mirror image fits clearly better.

@@ -10,6 +10,7 @@ from pormake.decomposer.recognition import (
     recognize_without_hydrogen,
     shape_of_block,
 )
+from pormake.decomposer.units import SAME_ENDS, lay_on
 from pormake.periodic_block import load_periodic_block
 
 rng = np.random.default_rng(7)
@@ -141,3 +142,40 @@ def test_block_without_hydrogen_is_found_as_similar(database):
 
     assert recognize(bare, colors) == []
     assert ("E14", 4) in recognize_without_hydrogen(bare, colors)
+
+
+def bend_an_end(shape, by):
+    """Return a moved copy with one connection point off by some angstrom."""
+    bent = moved(shape)
+    end = int(np.flatnonzero(bent.numbers == 0)[0])
+    outwards = bent.positions[end] - bent.positions.mean(axis=0)
+    aside = np.cross(outwards, [0.0, 0.0, 1.0])
+    bent.positions[end] += by * aside / np.linalg.norm(aside)
+    return bent
+
+
+@pytest.mark.parametrize("bend, same", [(0.4, True), (0.8, False)])
+def test_a_bent_neighbor_makes_no_other_unit(database, bend, same):
+    colors = Colors()
+    shape = colors.paint(shape_of_block(database.get_bb("N409")))
+
+    bent = colors.paint(bend_an_end(shape, bend))
+
+    assert (lay_on(shape, bent) is not None) == same
+
+
+def test_the_ends_are_the_shape_of_a_single_atom():
+    corners = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+    shape = Shape(
+        np.array([30, 0, 0, 0, 0]),
+        np.vstack([np.zeros(3), 0.6 * corners]),
+        [(0, k) for k in range(1, 5)],
+        np.zeros((0, 3)),
+    )
+    colors = Colors()
+    colors.paint(shape)
+
+    bent = colors.paint(bend_an_end(shape, 0.8))
+
+    assert superpose(shape, bent)[0].distances.max() < SAME_ENDS
+    assert lay_on(shape, bent) is None
