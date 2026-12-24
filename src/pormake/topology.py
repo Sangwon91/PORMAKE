@@ -11,6 +11,7 @@ populates it with real building blocks.
 """
 
 import copy
+import dataclasses
 import functools
 import itertools
 
@@ -67,6 +68,11 @@ class Topology:
         produced for a slot; controls how raw neighbor directions are
         normalized before the ``Locator`` matches a building block. If
         ``None``, the ``LocalStructure`` default is used.
+    copies : int, optional
+        Number of separate, interpenetrating nets in the unit cell. Needed
+        only for a source whose edges fit several numbers of nets, as some
+        weavings in RCSR do; the error message then lists them. Otherwise it
+        is checked against the edges.
 
     Attributes
     ----------
@@ -103,7 +109,7 @@ class Topology:
         coordination numbers.
     """
 
-    def __init__(self, cgd_file, local_structure_func=None):
+    def __init__(self, cgd_file, local_structure_func=None, *, copies=None):
         """Read the only net in ``cgd_file`` and build its slots."""
         nets = read_cgd_nets(cgd_file)
         if len(nets) > 1:
@@ -111,10 +117,10 @@ class Topology:
                 f"{cgd_file} holds {len(nets)} nets; read it with "
                 "pormake.cgd.read_cgd_nets and pick one for Topology.from_net"
             )
-        self._build(nets[0], local_structure_func)
+        self._build(_with_copies(nets[0], copies), local_structure_func)
 
     @classmethod
-    def from_net(cls, net, local_structure_func=None):
+    def from_net(cls, net, local_structure_func=None, *, copies=None):
         """Build a topology from a net description.
 
         Parameters
@@ -122,6 +128,8 @@ class Topology:
         net : NetDescription
             Net to build, from any source.
         local_structure_func : callable, optional
+            See the class documentation.
+        copies : int, optional
             See the class documentation.
 
         Returns
@@ -135,7 +143,7 @@ class Topology:
             If the description is not consistent.
         """
         topology = cls.__new__(cls)
-        topology._build(net, local_structure_func)
+        topology._build(_with_copies(net, copies), local_structure_func)
         return topology
 
     def _build(self, net, local_structure_func):
@@ -940,6 +948,15 @@ class Topology:
                     )
 
         p("=" * 79)
+
+
+def _with_copies(net, copies):
+    """Return ``net`` with the number of copies, if one is given."""
+    if copies is None:
+        return net
+    if isinstance(copies, bool) or copies != int(copies) or copies < 1:
+        raise ValueError(f"copies must be a positive integer, not {copies!r}")
+    return dataclasses.replace(net, copies=int(copies))
 
 
 def _lift_from_faces(atoms):

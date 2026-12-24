@@ -142,7 +142,7 @@ def test_a_choice_between_numbers_of_copies_is_not_made_silently(sequence):
         ("qqs", "no two nodes lie opposite each other"),
         ("qca", "separate net.* not 4"),
         # A "braid" of one strand or of three.
-        ("qaa", "ambiguous: they fit 1 or 3 interpenetrating nets"),
+        ("qaa", "ambiguous: they fit 1 or 3 .*copies=1 or copies=3"),
     ],
 )
 def test_contradictory_records_are_refused(name, reason):
@@ -150,6 +150,26 @@ def test_contradictory_records_are_refused(name, reason):
     with pytest.raises(NetConnectivityError, match=reason) as error:
         Topology.from_net(rcsr_nets()[name])
     assert f"net {name} (" in str(error.value)
+
+
+@pytest.mark.parametrize("copies", [1, 3])
+def test_the_user_can_settle_the_number_of_copies(copies):
+    """RCSR does not tell whether ``qaa`` is one strand or three."""
+    topology = Topology.from_net(rcsr_nets()["qaa"], copies=copies)
+    assert topology.net.copies == copies
+
+
+def test_a_wrong_number_of_copies_is_refused():
+    """The option settles a doubt; it does not overrule the edges."""
+    with pytest.raises(NetConnectivityError, match=r"separate net.* not 2"):
+        Topology.from_net(rcsr_nets()["hcb"], copies=2)
+
+
+@pytest.mark.parametrize("copies", [0, -1, 1.5, True])
+def test_the_number_of_copies_must_be_a_count(copies):
+    """Anything else is a mistake of the caller."""
+    with pytest.raises(ValueError, match="positive integer"):
+        Topology.from_net(rcsr_nets()["hcb"], copies=copies)
 
 
 @pytest.mark.parametrize("name", ["cdh", "dia", "ecz", "nip", "hcb"])

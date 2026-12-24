@@ -194,7 +194,7 @@ class Database:
             stacklevel=2,
         )
 
-    def get_topology(self, name):
+    def get_topology(self, name, *, copies=None):
         """Load a topology by name.
 
         ``<name>.cgd`` in ``topo_dir`` is used if it exists, otherwise the
@@ -204,6 +204,9 @@ class Database:
         ----------
         name : str
             Topology name without extension (e.g. ``"pcu"``).
+        copies : int, optional
+            Number of interpenetrating nets, for the few sources that fit
+            several and do not say which. The error message lists them.
 
         Returns
         -------
@@ -224,7 +227,7 @@ class Database:
         path = self.topo_dir / (name + ".cgd")
         if path.is_file():
             try:
-                return Topology(path)
+                return Topology(path, copies=copies)
             except Exception as error:
                 error.add_note(f"While loading the topology file {path}")
                 raise
@@ -233,7 +236,7 @@ class Database:
         place = f"in {self.topo_dir}"
         if self.download:
             try:
-                return self._get_rcsr_topology(name)
+                return self._get_rcsr_topology(name, copies)
             except TopologyNotFoundError:
                 known += self._rcsr.names()
                 place += " or in RCSR"
@@ -247,18 +250,18 @@ class Database:
             did_you_mean(name, known),
         )
 
-    def _get_rcsr_topology(self, name):
+    def _get_rcsr_topology(self, name, copies):
         """Build the RCSR net called ``name``."""
         net = self._rcsr.get(name)
         try:
-            return Topology.from_net(net)
+            return Topology.from_net(net, copies=copies)
         except Exception as error:
             error.add_note(f"While building the RCSR net {name!r}")
             raise
 
-    def get_topo(self, name):
+    def get_topo(self, name, *, copies=None):
         """Convenience alias for :meth:`get_topology`."""
-        return self.get_topology(name)
+        return self.get_topology(name, copies=copies)
 
     def get_building_block(self, name):
         """Load a building block by name from the ``.xyz`` library.

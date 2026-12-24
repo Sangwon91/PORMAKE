@@ -674,7 +674,7 @@ def test_database_downloads_an_unbundled_topology(server, monkeypatch):
     monkeypatch.setattr(
         pormake.Topology,
         "from_net",
-        staticmethod(lambda net, local_structure_func=None: net),
+        staticmethod(lambda net, **options: net),
         raising=False,
     )
     database = pormake.Database()

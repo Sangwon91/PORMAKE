@@ -883,7 +883,10 @@ def _difference(first: ExpandedNet, second: ExpandedNet) -> str | None:
     """Tell how two nets that fit the same description differ."""
     fewer, more = sorted([count_copies(first), count_copies(second)])
     if fewer != more:
-        return f"they fit {fewer} or {more} interpenetrating nets"
+        return (
+            f"they fit {fewer} or {more} interpenetrating nets; "
+            f"choose with copies={fewer} or copies={more}"
+        )
     shells = (
         sorted(coordination_sequences(net, 6).tolist())
         for net in (first, second)

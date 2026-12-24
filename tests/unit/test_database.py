@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 import pormake
+from pormake.net import NetConnectivityError
 from pormake.rcsr import RcsrClient, RcsrOfflineError, TopologyNotFoundError
 
 # A minimal layer record: enough for the lookup, which never builds it here.
@@ -60,7 +61,7 @@ def built_from(monkeypatch):
     """Replace ``Topology.from_net`` and collect the nets it receives."""
     nets = []
 
-    def from_net(net, local_structure_func=None):
+    def from_net(net, local_structure_func=None, *, copies=None):
         nets.append(net)
         return f"topology of {net.name}"
 
@@ -164,6 +165,15 @@ def test_download_disabled_never_consults_rcsr(cached_rcsr, built_from):
 def test_unbundled_topology_is_built_from_rcsr(cached_rcsr, built_from):
     assert pormake.Database().get_topology("hcb") == "topology of hcb"
     assert [net.periodicity for net in built_from] == [2]
+
+
+def test_copies_reach_nets_from_files_and_from_rcsr(cached_rcsr, topo_dir):
+    """Both ways of loading a net accept the number of copies."""
+    database = pormake.Database(topo_dir=topo_dir)
+    for name in ("pcu", "hcb"):
+        assert database.get_topo(name, copies=1).net.copies == 1
+        with pytest.raises(NetConnectivityError, match="not 2"):
+            database.get_topo(name, copies=2)
 
 
 def test_file_in_topo_dir_wins_over_rcsr(offline_cache, topo_dir, built_from):
