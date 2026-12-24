@@ -21,6 +21,8 @@ from pormake.utils import METAL_LIKE
 
 BBS = Path(pormake.__file__).parent / "database" / "bbs"
 
+METALS = set(METAL_LIKE) - {"B", "Si", "Ge", "As"}
+
 # Mean length of all bonds of one kind in a block, in angstrom.
 MEAN_LENGTHS = {
     ("C", "C", "A"): (1.27, 1.45),
@@ -116,15 +118,71 @@ def test_each_bond_length_is_possible(blocks, kind):
     assert wrong == LENGTH_EXCEPTIONS.get(kind, set())
 
 
-def test_connection_points_are_half_a_bond_away(blocks):
-    """0.75 A for carbon; crystals with a tilted junction vary around it."""
-    wrong = {
+def missing_bond(block, x):
+    """Return the anchor of a connection point and where its bond should go.
+
+    The bonds of an atom keep away from each other, so the missing one points
+    away from the others. Its share of the bond is the covalent radius of the
+    anchor, 0.75 A for carbon. None if the other bonds do not tell.
+    """
+    symbols = block.atoms.symbols
+    pairs = block.bonds[(block.bonds == x).any(axis=1)]
+    anchor = int(pairs[pairs != x][0])
+    pairs = block.bonds[(block.bonds == anchor).any(axis=1)]
+    others = [i for i in pairs[pairs != anchor] if symbols[i] != "X"]
+    if symbols[anchor] != "N":
+        others = [i for i in others if symbols[i] not in METALS]
+    bonds = block.atoms.positions[others] - block.atoms.positions[anchor]
+    lengths = np.linalg.norm(bonds, axis=1)
+    bonds /= lengths[:, None]
+    if len(others) == 1:
+        # Only a triple bond has its continuation on the same line.
+        if symbols[anchor] != "C" or lengths[0] > 1.26:
+            return None
+        if symbols[others[0]] not in "CN":
+            return None
+    if len(others) == 2 and not -0.87 < bonds[0] @ bonds[1] < -0.09:
+        return None
+    direction = -bonds.sum(axis=0)
+    direction /= np.linalg.norm(direction)
+    radius = covalent_radii[atomic_numbers[symbols[anchor]]]
+    return anchor, direction, 0.75 if symbols[anchor] == "C" else radius
+
+
+def test_connection_points_continue_the_missing_bond(blocks):
+    """The halves of a joint add up to a real bond in the right direction.
+
+    The limits are the 99th percentile of the crystals themselves. Up to 0.2.3
+    most blocks from crystals with an oblique cell had them misplaced, by up
+    to 0.9 A.
+    """
+    # The lengths are exact, and no oblique cell explains the angles: these
+    # joints are bent in the crystal.
+    bent = {"N129", "N141", "N32", "N493", "N520"}
+    bent |= {"N564", "N568", "N599", "N671"}
+    wrong = set()
+    for block in blocks:
+        for x in block.connection_point_indices:
+            expected = missing_bond(block, x)
+            if expected is None:
+                continue
+            anchor, direction, radius = expected
+            bond = block.atoms.positions[x] - block.atoms.positions[anchor]
+            length = np.linalg.norm(bond)
+            angle = np.degrees(np.arccos(min(bond @ direction / length, 1)))
+            if abs(length - radius) > 0.061 or angle > 10.1:
+                wrong.add(block.name)
+    assert wrong == bent
+
+
+def test_few_connection_points_have_an_unknown_direction(blocks):
+    unknown = {
         block.name
         for block in blocks
-        for pair, _, length in bond_lengths(block)
-        if "X" in pair and not 0.5 <= length <= 1.07
+        for x in block.connection_point_indices
+        if missing_bond(block, x) is None
     }
-    assert wrong == {"E143", "N608", "N617"}
+    assert unknown == {"E223", "E27", "N356", "N514", "N546", "N595"}
 
 
 def test_bonds_and_distances_fit_the_covalent_radii(blocks):
@@ -169,7 +227,7 @@ def test_no_atom_is_on_a_foreign_connection_point(blocks):
             bonded = block.bonds[(block.bonds == x).any(axis=1)].ravel()
             if np.delete(row, bonded).min() < 0.8:
                 wrong.add(block.name)
-    assert wrong == {"N484"}
+    assert wrong == set()
 
 
 @pytest.mark.parametrize(
