@@ -44,6 +44,10 @@ BEND_WEIGHTS = (10.0, 100.0)
 # change of the RMSD below this is not a change.
 MAX_RMSD_INCREASE = 1e-3
 
+# A cell that fills less than this fraction of the box spanned by its edge
+# lengths has collapsed to a plane. All bundled nets fill more than 0.8.
+MIN_CELL_FILL = 0.05
+
 # Blocks that fit worse than this do not suit their slot at all, and advice
 # on how to arrange them would be misleading.
 MAX_RMSD_FOR_ADVICE = 0.3
@@ -85,6 +89,11 @@ class _Draft:
     bonds: np.ndarray
     bond_types: list
     twists: np.ndarray
+
+    @property
+    def is_flat(self):
+        """Whether the cell has collapsed to a plane."""
+        return _is_flat(self.atoms.cell)
 
     def fits_like(self, other):
         """Return whether the nodes fit at least as well as in another draft."""
@@ -341,7 +350,9 @@ class Builder:
         draft = self._assemble(
             topology, edges, blocks, chosen, optimize_orientation
         )
-        if optimize_orientation:
+        if draft.is_flat:
+            self._warn_flat(topology, draft)
+        elif optimize_orientation:
             draft = self._turn_nodes(topology, edges, draft, given)
 
         measured = draft.twists[~np.isnan(draft.twists)]
@@ -470,7 +481,9 @@ class Builder:
         permutations : list
             Connection-point permutations by slot.
         align : bool
-            Whether to turn the linkers to match their neighbors.
+            Whether to turn the linkers to match their neighbors. In a flat
+            cell they never are: everything overlaps there, and the number
+            of periodic images to check has no bound.
 
         Returns
         -------
@@ -489,7 +502,7 @@ class Builder:
             located_bbs[edge.slot] = blocks[edge.slot]
 
         logger.info("Start placing edges.")
-        if align:
+        if align and not _is_flat(net.atoms.cell):
             linkers = lay_linkers(
                 edges, net.atoms.cell[:], located_bbs, permutations
             )
@@ -556,13 +569,43 @@ class Builder:
             candidate = self._assemble(
                 topology, edges, blocks, permutations, align=True
             )
-            if candidate.fits_like(draft) and candidate.strain() < strain:
+            if (
+                not candidate.is_flat
+                and candidate.fits_like(draft)
+                and candidate.strain() < strain
+            ):
                 logger.info(
                     "Turned over nodes %s to align neighboring blocks.",
                     list(choice.fits),
                 )
                 return candidate
         return draft
+
+    def _warn_flat(self, topology, draft):
+        """Name the node block that made the cell collapse.
+
+        The nodes fit the flat net well, so ``max_rmsd`` does not give the
+        problem away. Their fit to the net before scaling does.
+        """
+        rmsd, slot = max(
+            (
+                self.locator.locate_with_permutation(
+                    topology.local_structure(i),
+                    draft.blocks[i],
+                    draft.permutations[i],
+                )[1],
+                int(i),
+            )
+            for i in topology.node_indices
+        )
+        logger.warning(
+            "The unit cell of %s became flat because building block %s does "
+            "not suit node type %d (RMSD %.2f). The structure is not usable.",
+            topology.name,
+            draft.blocks[slot].name,
+            topology.node_types[slot],
+            rmsd,
+        )
 
     def _place_nodes(self, net, blocks, permutations):
         """Fit the node blocks to the scaled net and move them into place.
@@ -633,6 +676,11 @@ class Builder:
             located.set_centroid((start + stop) / 2)
             laid[edge.slot] = located
         return laid
+
+
+def _is_flat(cell):
+    """Return whether a unit cell has next to no volume for its size."""
+    return abs(cell.volume) < MIN_CELL_FILL * np.prod(cell.lengths())
 
 
 def _order_linker(topology, edge, bbs, given):

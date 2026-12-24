@@ -394,3 +394,21 @@ class TestSupercellHint:
         with caplog.at_level(logging.WARNING):
             build(builder, database, "pcu", ["N197"], "E14")
         assert self.hints(caplog) == []
+
+
+class TestFlatCell:
+    """N5 is a flat hexagon, on ``pcu`` its angles only fit a flat cell."""
+
+    @pytest.mark.parametrize("linker", [None, "E14"])
+    def test_build_finishes_and_warns(self, builder, database, caplog, linker):
+        with caplog.at_level(logging.WARNING):
+            framework = build(builder, database, "pcu", ["N5"], linker)
+        (warning,) = [r.getMessage() for r in caplog.records]
+        assert "flat" in warning
+        assert "N5" in warning and "0.61" in warning
+        assert len(framework.atoms) == 6 + (0 if linker is None else 30)
+
+    def test_no_warning_for_blocks_that_fit(self, builder, database, caplog):
+        with caplog.at_level(logging.WARNING):
+            build(builder, database, *HKUST1, None)
+        assert caplog.records == []
