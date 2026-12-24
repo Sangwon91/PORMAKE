@@ -37,11 +37,9 @@ END
 
 
 @pytest.fixture(scope="module")
-def ask(layer_cache):
+def ask(app):
     """Return a function that asks which net a file holds."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
-        yield functools.partial(request, Application())
+    return functools.partial(request, app)
 
 
 def request(app, text, **options):

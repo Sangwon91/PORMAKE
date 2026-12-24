@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 
 import pormake
-from pormake.web.app import Application
 
 PCU = {"topology": "pcu", "nodes": {"0": "N16"}, "edges": {"0-0": "E14"}}
 TBO = {
@@ -46,14 +45,6 @@ END
 """
 
 
-@pytest.fixture(scope="module")
-def app(layer_cache):
-    """Share a page that finds the layers hcb and sql."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
-        yield Application()
-
-
 def ask(app, path, body):
     """Send a request to the page and return the last line of its answer."""
     data = json.dumps(body).encode()
@@ -69,6 +60,20 @@ def ask(app, path, body):
     setup_testing_defaults(environ)
     chunks = app(environ, lambda *args: None)
     return json.loads(b"".join(chunks).splitlines()[-1])
+
+
+@pytest.fixture(scope="module")
+def build(app):
+    """Return a function that builds a selection, each only once."""
+    known = {}
+
+    def build(selection):
+        key = json.dumps(selection, sort_keys=True)
+        if key not in known:
+            known[key] = ask(app, "/api/builds", selection)
+        return known[key]
+
+    return build
 
 
 def with_charges(name):
@@ -118,14 +123,15 @@ SELECTIONS = {
         "nodes": {"0": "Zn2-bdc2", "1": "Zn2-bdc2-py2"},
     },
     "a rod at one slot": {
-        "topology": "hcb",
-        "nodes": {"0": "Zn-MOF-74"},
-        "slots": {"1": "rod.xyz", "2": "phenylene"},
-        "edges": {"0-0": "dobdc-ring"},
+        "topology": "sql",
+        "supercell": "2x1x1",
+        "nodes": {"0": "Al-MIL-53"},
+        "slots": {"3": "rod.xyz", "4": "E73"},
+        "edges": {"0-0": "phenylene"},
         "uploads": {
             "rod.xyz": (
                 pormake.Database().bb_dir.with_name("periodic_bbs")
-                / "Zn-MOF-74.xyz"
+                / "Al-MIL-53.xyz"
             ).read_text()
         },
         "periodic": True,
@@ -157,10 +163,12 @@ SELECTIONS = {
 
 
 @pytest.mark.parametrize("name", SELECTIONS)
-def test_code_gives_the_file_of_the_page(app, tmp_path, monkeypatch, name):
+def test_code_gives_the_file_of_the_page(
+    app, build, tmp_path, monkeypatch, name
+):
     """Whoever goes on in Python starts from the structure on the screen."""
     selection = SELECTIONS[name]
-    result = ask(app, "/api/builds", selection)
+    result = build(selection)
     assert "error" not in result, result
     code = ask(app, "/api/code", selection)["code"]
     monkeypatch.chdir(tmp_path)
@@ -200,8 +208,8 @@ def test_examples_of_the_start_page_can_be_built(app):
 
 def test_a_name_that_is_taken_gets_a_number(app):
     """Different structures of the same blocks do not share a file name."""
-    names = ["tbo-N10-N409-E41", "tbo-N10-N409-E41-2"]
-    selection = TBO | {"slots": {"60": ""}}
+    names = ["pcu-N16-E14", "pcu-N16-E14-2"]
+    selection = PCU | {"slots": {"1": ""}}
     for taken, expected in ([], ""), (names[:1], "-2"), (names, "-3"):
         body = selection | {"taken": taken}
         title = names[0] + expected
@@ -210,14 +218,14 @@ def test_a_name_that_is_taken_gets_a_number(app):
         assert f'write_cif("{title}.cif")' in code
 
 
-def test_choices_change_the_structure(app):
+def test_choices_change_the_structure(build):
     """A choice that did nothing would pass the test above."""
     plain = {
-        "PCU": ask(app, "/api/builds", PCU),
-        "TBO": ask(app, "/api/builds", TBO),
+        "PCU": build(PCU),
+        "TBO": build(TBO),
     }
     changed = {
-        name: ask(app, "/api/builds", SELECTIONS[name])
+        name: build(SELECTIONS[name])
         for name in ("single slots", "fixed turns", "options", "mirror image")
     }
     files = {result["cif"] for result in [*plain.values(), *changed.values()]}
@@ -232,15 +240,15 @@ def test_choices_change_the_structure(app):
     turns = changed["fixed turns"]["slots"]
     assert turns[0]["turn"] == [2, 3, 1, 0, 4, 5]
     assert turns[2]["turn"] == [1, 0]
-    charged = ask(app, "/api/builds", SELECTIONS["partial charges"])
+    charged = build(SELECTIONS["partial charges"])
     assert charged["charge"] > 0
     assert plain["PCU"]["charge"] is None
 
 
 @pytest.mark.parametrize("name", ["single slots", "a rod at one slot"])
-def test_atoms_know_their_slots(app, name):
+def test_atoms_know_their_slots(build, name):
     """A click on an atom has to lead to the block that it belongs to."""
-    result = ask(app, "/api/builds", SELECTIONS[name])
+    result = build(SELECTIONS[name])
     shown = result.get("arrangements", [result])[0]
     lines = shown["cif"].split("\n")
     first = lines.index("_atom_type_partial_charge") + 1
@@ -263,7 +271,7 @@ def test_atoms_know_their_slots(app, name):
         if block in database.building_block_list:
             atoms = database.get_building_block(block).atoms
         else:
-            block = "Zn-MOF-74" if block == "rod" else block
+            block = "Al-MIL-53" if block == "rod" else block
             atoms = pormake.load_periodic_block(block).atoms
         expected = atoms[atoms.numbers != 0].get_chemical_symbols()
         # An edge between rods takes several linkers.

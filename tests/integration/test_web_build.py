@@ -49,10 +49,14 @@ def ask(address, method, path, body=None):
         connection.close()
 
 
-@pytest.fixture
-def address():
-    """Serve the page in this process on a free port."""
-    with server.make_server("127.0.0.1", 0) as httpd:
+@pytest.fixture(scope="module")
+def address(layer_cache):
+    """Serve the page, which finds hcb and sql, on a free port."""
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        server.make_server("127.0.0.1", 0) as httpd,
+    ):
+        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
         thread = threading.Thread(target=httpd.serve_forever)
         thread.start()
         yield httpd.server_address
@@ -74,13 +78,15 @@ def test_python_code_builds_what_the_page_builds(
     code = json.loads(ask(address, "POST", "/api/code", HKUST1)[1])["code"]
     monkeypatch.chdir(tmp_path)
     (tmp_path / "mine.xyz").write_text(own_block)
-    exec(compile(code, "code", "exec"), {})
+    names = {}
+    exec(compile(code, "code", "exec"), names)
 
     [path] = tmp_path.glob("*.cif")
     assert path.stem == result["title"] == "tbo-N10-mine-E41"
-    atoms = ase.io.read(path)
+    assert path.read_text() == result["cif"]
+    atoms = names["framework"].atoms
     assert atoms.get_chemical_formula() == result["formula"]
-    assert atoms.cell.cellpar() == pytest.approx(result["cell"], abs=0.1)
+    assert atoms.cell.cellpar() == pytest.approx(result["cell"], abs=1e-3)
 
 
 def build(address, body):

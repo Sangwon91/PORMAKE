@@ -10,7 +10,6 @@ import pytest
 
 import pormake
 from pormake.periodic_block import find_bonds
-from pormake.web.app import Application
 
 MOF_5 = {"topology": "pcu", "nodes": {"0": "N16"}, "edges": {"0-0": "E14"}}
 MOF_74 = {
@@ -43,11 +42,9 @@ C1 C 0.05 0.0 0.25 OCCUPANCY
 
 
 @pytest.fixture(scope="module")
-def ask(layer_cache):
+def ask(app):
     """Return a function that sends a request to one page."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
-        yield functools.partial(request, Application())
+    return functools.partial(request, app)
 
 
 def request(app, path, body):

@@ -24,14 +24,6 @@ TBO = {
 }
 
 
-@pytest.fixture(scope="module")
-def app(layer_cache):
-    """Share a page that finds the layers hcb and sql."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
-        yield Application()
-
-
 @pytest.fixture
 def client(app):
     """Return a function that sends a request to the page."""
@@ -128,16 +120,18 @@ def test_results_can_be_saved_in_any_choice_and_order(client):
 @pytest.mark.parametrize(
     "order",
     [
-        TBO
-        | {
-            "slots": {"60": ["E1", ""], "3": ["N19"]},
-            "supercell": "1",
+        {
+            "topology": "pcu",
+            "nodes": {"0": ["N16", "N10"]},  # the latter fails
+            "edges": {"0-0": ["", "E14"]},
+            "slots": {"1": ["E1", ""], "4": ["N9"]},
+            "supercell": "2x1x1",
             "accuracy": 5,
         },
         {
             "topology": "hcb",
-            "nodes": {"0": ["Zn-MOF-74", "Zn-dobpdc"]},
-            "edges": {"0-0": ["", "dobdc-ring"]},
+            "nodes": {"0": ["Zn-dobpdc", "Al-MIL-53"]},  # the latter fails
+            "edges": {"0-0": ["", "phenylene"]},
             "mirror": "forbid",
         },
     ],
@@ -163,14 +157,19 @@ def test_code_builds_the_same_files(
     assert capsys.readouterr().out.count(" failed: ") == n_failed
 
 
-def test_batch_can_be_stopped_and_seen_again(client, monkeypatch):
+def test_batch_can_be_stopped_and_seen_again(monkeypatch):
     """A page that is loaded again finds what is finished."""
+    client = functools.partial(request, Application())
     monkeypatch.setattr(batches, "build_each", slow_each)
     order = TBO | {"nodes": {"0": ["N10"], "1": ["N409", "N17", "N13"]}}
     batch_id = json.loads(client("/api/batches", order))["id"]
     answer = json.loads(client("/api/batches", order))
     assert "Other structures are being built" in answer["error"]
-    time.sleep(2.5)
+    rows = []
+    while not rows:
+        time.sleep(0.05)
+        table = json.loads(client(f"/api/batches/{batch_id}/table", {}))["csv"]
+        _, *rows = table.splitlines()
     client(f"/api/batches/{batch_id}/stop", {})
     _, rows, end = read(client(f"/api/batches/{batch_id}"))
     assert end == "stopped"
