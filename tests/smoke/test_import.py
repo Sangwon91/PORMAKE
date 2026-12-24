@@ -1,3 +1,6 @@
+from importlib.metadata import version
+from importlib.resources import files
+
 import pormake
 
 
@@ -26,3 +29,11 @@ def test_database_instantiates():
 def test_builder_instantiates():
     builder = pormake.Builder()
     assert builder is not None
+
+
+def test_version_is_the_one_in_the_distribution_metadata():
+    assert pormake.__version__ == version("pormake")
+
+
+def test_package_is_marked_as_typed():
+    assert (files("pormake") / "py.typed").is_file()

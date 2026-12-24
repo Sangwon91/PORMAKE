@@ -3,60 +3,107 @@ name = "pormake"
 version = "0.2.3"
 description = "Python library for the construction of porous materials using topology and building blocks"
 license = "MIT"
+license-files = ["LICENSE.md"]
 readme = "README.md"
 authors = [
     { name = "Sangwon Lee", email = "lsw91.main@gmail.com" }
 ]
+keywords = [
+    "building-block",
+    "cif",
+    "cof",
+    "crystal-structure",
+    "materials-science",
+    "metal-organic-framework",
+    "mof",
+    "porous-materials",
+    "rcsr",
+    "topology",
+]
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Typing :: Typed",
 ]
 requires-python = ">=3.11.5"
 dependencies = [
     "ase>=3.23.0",
-    "jax[cpu]>=0.4.13",
+    "jax[cpu]>=0.4.18",
     "networkx>=3.1",
-    "numpy>=2.4.6",
-    "pillow>=13.0.0",
+    "numpy>=1.26",
     "pymatgen>=2023.8.10",
-    "scipy>=1.17.1",
-    "soupsieve>=4.0.0",
+    "scipy>=1.11.1",
+    # Older versions misidentify subgroups, e.g. R-3m as P-1.
+    "spglib>=2.7.0",
 ]
 
 [project.urls]
-repository = "https://github.com/Sangwon91/PORMAKE"
-
-[project.optional-dependencies]
-web = [
-    "streamlit<=1.41.1",
-]
+Homepage = "https://github.com/Sangwon91/PORMAKE"
+Repository = "https://github.com/Sangwon91/PORMAKE"
+Issues = "https://github.com/Sangwon91/PORMAKE/issues"
+Changelog = "https://github.com/Sangwon91/PORMAKE/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# The package reads the bundled nets from the unpacked .cgd files only.
+[tool.hatch.build.targets.wheel]
+packages = ["src/pormake"]
+exclude = [
+    "src/pormake/database/topologies/RCSR_topology.zip",
+    "src/pormake/database/topologies/cgd_list.txt",
+    "src/pormake/database/topologies/rcsr_list.txt",
+]
+
+# Figures and design notes are 35 MB of the repository and not needed to build.
+[tool.hatch.build.targets.sdist]
+exclude = ["/.github", "/docs"]
 
 [tool.uv]
 index-strategy = "unsafe-best-match"
 link-mode = "symlink"
 native-tls = true
 python-preference = "only-managed"
+# Security floors for transitive dependencies. PORMAKE imports neither, so
+# they pin this repository's lock file without constraining users.
+constraint-dependencies = [
+    "pillow>=13.0.0",
+    "soupsieve>=4.0.0",
+]
 
 [dependency-groups]
 dev = [
-    "notebook>=7.3.2",
     "pytest>=8.0",
+    "pytest-cov>=5.0",
     "pytest-xdist>=3.5",
     "ruff>=0.17.8",
+]
+# Opt in with `uv sync --group notebook` to run the example notebooks.
+notebook = [
+    "notebook>=7.3.2",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = ["--strict-markers", "-m", "not network"]
+markers = [
+    "network: needs internet access; deselected unless requested with -m",
+    "slow: takes more than a few seconds",
+]
 
 [tool.ruff]
 line-length = 80
 target-version = "py311"
-extend-exclude = ["example"]
+# Markdown holds illustrative snippets and dated design notes, not code to lint.
+extend-exclude = ["example", "*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF", "NPY", "PTH"]
@@ -69,4 +116,3 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["B017"]
-

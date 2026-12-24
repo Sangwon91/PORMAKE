@@ -12,6 +12,8 @@ import copy
 from pathlib import Path
 
 import ase
+import ase.io
+import ase.visualize
 import networkx as nx
 import numpy as np
 
@@ -73,13 +75,13 @@ def estimate_atoms_dimension(atoms: ase.Atoms):
     int
         The estimated dimension.
     """
-    I, J, _ = covalent_neighbor_list(atoms)
-    graph = nx.Graph(zip(I, J))
+    first, second, _ = covalent_neighbor_list(atoms)
+    graph = nx.Graph(zip(first, second, strict=True))
     original_dim = len(list(nx.connected_components(graph)))
 
     # Apply 2 x 2 x 2 expansion.
-    I, J, _ = covalent_neighbor_list(atoms * 2)
-    graph = nx.Graph(zip(I, J))
+    first, second, _ = covalent_neighbor_list(atoms * 2)
+    graph = nx.Graph(zip(first, second, strict=True))
     new_dim = len(list(nx.connected_components(graph)))
 
     ratio = new_dim // original_dim
@@ -108,10 +110,10 @@ def remove_pbc_cuts(atoms):
     ase.Atoms
         The processed atoms object.
     """
-    I, J, D = covalent_neighbor_list(atoms)
+    first, second, vectors = covalent_neighbor_list(atoms)
 
     nl = [[] for _ in atoms]
-    for i, j, d in zip(I, J, D):
+    for i, j, d in zip(first, second, vectors, strict=True):
         nl[i].append((j, d))
 
     visited = [False for _ in atoms]
@@ -226,10 +228,10 @@ class MOFDecomposer:
             and isolated molecules but keep equal-sized interpenetrating nets.
         """
         # Get bond except metals.
-        I, J, _ = covalent_neighbor_list(self.atoms)
+        first, second, _ = covalent_neighbor_list(self.atoms)
 
         # Build MOF graph.
-        graph = nx.Graph(zip(I, J))
+        graph = nx.Graph(zip(first, second, strict=True))
 
         # Largest connected component is probably the MOF.
         ccs = sorted(nx.connected_components(graph), reverse=True, key=len)
@@ -299,7 +301,7 @@ class MOFDecomposer:
         """
 
         if not self.bb_found:
-            self._find_building_blocks()
+            self._find_building_block_atom_indices()
         return self._connecting_bonds
 
     def extract_building_blocks(self):
@@ -423,11 +425,11 @@ class MOFDecomposer:
         It is an experimental feature and may not be stable.
         """
         # Get full bond information.
-        I, J, _ = covalent_neighbor_list(self.atoms)
+        first, second, _ = covalent_neighbor_list(self.atoms)
         bond_list = [[] for _ in range(len(self.atoms))]
 
         # Build neighbor list as a list form.
-        for i, j in zip(I, J):
+        for i, j in zip(first, second, strict=True):
             bond_list[i].append(j)
 
         # Get indices of metal atoms.
@@ -442,7 +444,7 @@ class MOFDecomposer:
                 liking_atom_indices.append(i)
 
         # Build MOF graph.
-        graph = nx.Graph(zip(I, J))
+        graph = nx.Graph(zip(first, second, strict=True))
         # Remove metal containing edges.
         metal_containing_edges = list(graph.edges(metal_indices))
 
