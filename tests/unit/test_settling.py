@@ -189,6 +189,26 @@ def test_result_does_not_depend_on_the_description(structure, settled, change):
     )
 
 
+@pytest.mark.parametrize(
+    ("case", "tolerance"),
+    [
+        # Oxygen bends to either side of each of four independent edges.
+        (("dia", "N305", "E_oxide"), 1e-3),
+        # Its linkers are stepped. Paddle wheels are not quite square, and
+        # it matters a little how they lie.
+        (("nbo", "N409", "E6"), 0.03),
+    ],
+)
+def test_the_largest_cell_does_not_depend_on_names(case, tolerance):
+    structure = joined_blocks(build(*case))
+    volumes = []
+    for seed in range(3):
+        change = np.random.default_rng(seed)
+        settled = settle(*relabelled(*turned(*structure, change), change))
+        volumes.append(abs(np.linalg.det(settled.cell)))
+    assert np.ptp(volumes) < tolerance * max(volumes)
+
+
 class TestRidge:
     @pytest.fixture(scope="class")
     def structure(self):
@@ -284,6 +304,14 @@ def test_good_joints_are_left_alone(case):
     assert settled.blocks is blocks
     assert np.array_equal(settled.cell, cell)
     assert settled.strain == settled.strain_before
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_other_names_do_not_change_a_good_arrangement(seed):
+    """It has one of four equivalent symmetries, whichever is found first."""
+    structure = joined_blocks(build("pcu", "N16", "E_2-methylimidazolate"))
+    rng = np.random.default_rng(seed)
+    assert not settle(*relabelled(*structure, rng)).changed
 
 
 def wheel_fits(topology, block):

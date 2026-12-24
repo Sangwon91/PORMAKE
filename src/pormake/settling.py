@@ -63,6 +63,8 @@ tell the largest volume that the joints allow, and less than half of it is not
 taken for a framework any more.
 """
 
+import itertools
+import math
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -108,6 +110,10 @@ CLEARANCES = (1.01, 1.02, 1.04, 1.08)
 MAX_GROUPS = 40
 MAX_DEPTH = 3
 MAX_RELAXED_BLOCKS = 3000
+
+# Linkers that no operation connects can lean to their sides independently. If
+# there are no more combinations than this in a group, all of them are tried.
+MAX_COMBINATIONS = 16
 
 # How far (angstrom or radians) the block that moves farthest is pushed from a
 # ridge, and how many motions may lead down from it.
@@ -477,14 +483,17 @@ def _choose(candidates, same):
 
     Those count whose strain differs from the least one by no more than the
     shapes of blocks can explain. Among equally symmetric ones the largest
-    cell wins, since the pores of a crystal are filled when it grows.
+    cell wins, since the pores of a crystal are filled when it grows. What is
+    left differs in nothing but its orientation, so one with a symmetry that
+    the given arrangement has already is preferred.
     """
     limit = _tolerated(min(c.strain for c in candidates), same)
     good = [c for c in candidates if c.strain <= limit]
     order = max(c.order for c in good)
     good = [c for c in good if c.order == order]
     volumes = np.array([abs(np.linalg.det(c.arrangement.cell)) for c in good])
-    return good[int(np.argmax(volumes > volumes.max() * (1 - 1e-4)))]
+    good = [good[i] for i in np.flatnonzero(volumes > volumes.max() * 0.9999)]
+    return next((c for c in good if c.turn <= TURN_LIMITS[0]), good[0])
 
 
 # --- Candidates -------------------------------------------------------------
@@ -748,8 +757,7 @@ def _settle_bends(given, same):
                 impossible.append(group)
                 continue
             possible.append((attempt.strain, group))
-            if attempt.candidate is not None:
-                candidates.append(attempt.candidate)
+            candidates += attempt.candidates
             if attempt.strain <= same:
                 fitting = len(group.members)
             if budget < 0:
@@ -778,15 +786,14 @@ class _Attempt(NamedTuple):
     ----------
     strain : float or None
         The least strain, or None if the blocks cannot have the symmetry.
-    candidate : _Candidate or None
-        The arrangement with this strain, unless a larger group led to it
-        already.
+    candidates : list of _Candidate
+        Those arrangements that a larger group did not lead to already.
     n_relaxed : int
         How many arrangements were relaxed.
     """
 
     strain: float | None
-    candidate: _Candidate | None
+    candidates: list
     n_relaxed: int
 
 
@@ -922,7 +929,7 @@ class _Bends:
         bodies = [int(k) for k in self.linkers if first[k] == k]
         choices = [self._choices(members, action, body) for body in bodies]
         if not all(choices):
-            return _Attempt(None, None, 0)
+            return _Attempt(None, [], 0)
 
         placed = symmetrized(
             given.symmetry,
@@ -930,21 +937,20 @@ class _Bends:
             given.comparison.subset(members),
             self.model.placed,
         )
-        best, least, n_relaxed = None, np.inf, 0
-        for k in range(max(map(len, choices))):
-            sides = [directions[k % len(directions)] for directions in choices]
+        found, least = [], np.inf
+        for sides in _combinations(choices):
             start = self._laid(
                 action, element, placed, dict(zip(bodies, sides, strict=True))
             )
-            if k == 0 and not self._obeys(action, start):
-                return _Attempt(None, None, 0)
+            if least == np.inf and not self._obeys(action, start):
+                return _Attempt(None, [], 0)
             strain, relaxed = self._try(action, start, same)
-            n_relaxed += relaxed is not None
-            if strain < least - same:
-                best, least = relaxed, strain
-        if best is not None:
-            best = _candidate(given, members, action, (best, least))
-        return _Attempt(least, best, n_relaxed)
+            least = min(least, strain)
+            if relaxed is not None:
+                found.append(
+                    _candidate(given, members, action, (relaxed, strain))
+                )
+        return _Attempt(least, found, len(found))
 
     def _try(self, action, start, same):
         """Relax a start unless it was tried before.
@@ -1067,6 +1073,28 @@ class _Bends:
         shapes = (self.given.shapes.points, self.given.shapes.directions)
         products = sum(v[target].T @ v[source] for v in shapes) @ turn
         return best_rotations(products[None])[0]
+
+
+def _combinations(choices):
+    """Return which sides are tried together, one for each linker.
+
+    Parameters
+    ----------
+    choices : list of list of numpy.ndarray
+        The sides of each linker, best guess first.
+
+    Returns
+    -------
+    list of tuple of numpy.ndarray
+        All combinations if they are few. Otherwise all linkers go on to
+        their next side at the same time.
+    """
+    if math.prod(map(len, choices)) <= MAX_COMBINATIONS:
+        return [*itertools.product(*choices)]
+    return [
+        tuple(directions[k % len(directions)] for directions in choices)
+        for k in range(max(map(len, choices)))
+    ]
 
 
 def _axes_of(along, towards):
