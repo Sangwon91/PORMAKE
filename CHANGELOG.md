@@ -114,6 +114,20 @@ methods are the same as well. Please check these points:
   from its crystal, agrees with this crystal within 0.03 Å for every atom. `info` of a
   framework has the new entries `twist_residuals`, `max_twist` and `mean_twist`: how far
   the angles are from the preferred ones.
+- Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
+  and caps (hydrogen, another element, or a block with one connection point) close the ends
+  of the neighbors. Everything that is not next to a defect stays where it is in the whole
+  structure. `cap_ends` and `vacancy` make the single blocks.
+- Open ends of building blocks: an `X` to which the bond list of the file joins no atom.
+  The block touches its neighbor there, and no bond is made. Nodes and linkers turn so that
+  open ends meet each other, and a warning counts the atoms that lose their partner.
+  `BuildingBlock.open_ends` and `BuildingBlock.anchors` tell where they are,
+  `BuildingBlock.from_atoms` makes a block without a file, and `BuildingBlock.write` saves
+  one.
+- Three pairs of molecules with hydrogen bonds as linkers: `E_carboxylic_acid_pair`,
+  `E_primary_amide_pair` and `E_diaminotriazine_pair`. The hydrogen bonds are not in the bond
+  list of the framework or of the CIF file, because simulation programs would take them for
+  covalent bonds.
 - `info["max_joint_length"]`, the longest bond between two blocks, tells whether the blocks
   suit the net. `info["better_supercell"]` names a larger cell that may allow a better
   arrangement. This is an estimate: of 142 such hints, 99 led to a clearly better structure
