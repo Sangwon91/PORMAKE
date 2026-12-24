@@ -332,6 +332,31 @@ def cif_section(path, header):
 
 
 @pytest.mark.parametrize(
+    "name, repeats", [("tbo", (1, 1, 1)), ("srs", (1, 2, 1))]
+)
+def test_write_cgd(database, tmp_path, name, repeats):
+    """Reading the file gives the same nodes and edges in the same order."""
+    topo = make_topology(database, name) * repeats
+    topo.write_cgd(tmp_path / "again")
+    again = Topology(tmp_path / "again.cgd")
+    assert again.name == topo.name
+    assert again.periodicity == topo.periodicity
+    assert (again.n_nodes, again.n_edges) == (topo.n_nodes, topo.n_edges)
+    np.testing.assert_allclose(
+        again.atoms.cell.cellpar(), topo.atoms.cell.cellpar(), atol=1e-5
+    )
+    numbers = {slot: k for k, slot in enumerate(topo.node_indices.tolist())}
+    for old, new in zip(topo.edge_indices, again.edge_indices, strict=True):
+        i, j, _ = topo.get_edge_ends(old)
+        assert again.get_edge_ends(new)[:2] == (numbers[i], numbers[j])
+        vectors = [
+            t.neighbor_list[e][1].distance_vector @ np.linalg.inv(t.atoms.cell)
+            for t, e in ((topo, old), (again, new))
+        ]
+        np.testing.assert_allclose(*vectors, atol=1e-5)
+
+
+@pytest.mark.parametrize(
     "with_edge_atoms, n_atoms, n_bonds", [(False, 2, 6), (True, 8, 12)]
 )
 def test_write_cif_of_a_supercell(

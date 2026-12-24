@@ -40,12 +40,14 @@ from pymatgen.symmetry.groups import SpaceGroup
 from .log import logger
 from .net import (
     SPACING,
+    AmbiguousNetError,
     Cell,
     NetConnectivityError,
     NetDescription,
     NetEdge,
     NetNode,
 )
+from .periodic_graph import PeriodicGraph, components, walk
 
 # Two fractional coordinates closer than this in every component are the same
 # point. Sources print four or five decimals, and the images of a special
@@ -299,37 +301,8 @@ def coordination_sequences(net: ExpandedNet, shells: int) -> np.ndarray:
     numpy.ndarray of shape (number of node types, shells)
         Sizes of the shells around the first vertex of each type.
     """
-    n = len(net.positions)
     origins = np.unique(net.node_types, return_index=True)[1]
-    reach = shells * int(np.abs(net.images).max(initial=0)) + 1
-    base = 2 * reach + 1
-    # A vertex of the infinite net is one integer: the origin its shell grows
-    # from, its unit cell and its index. Adding a constant follows an edge.
-    strides = np.array([base * base, base, 1]) * n
-    starts, stops = net.ends.T
-    jumps = net.images @ strides
-    tails = np.concatenate([starts, stops])
-    steps = np.concatenate([stops - starts + jumps, starts - stops - jumps])
-    order = np.argsort(tails, kind="stable")
-    degrees = np.bincount(tails, minlength=n)
-    # Pad short rows with a repeated step, which adds no new vertex.
-    rows = np.cumsum(degrees) - degrees
-    columns = np.arange(degrees.max(initial=0))
-    padded = np.minimum(columns, np.maximum(degrees, 1)[:, np.newaxis] - 1)
-    table = steps[order][rows[:, np.newaxis] + padded]
-
-    block = base**3 * n
-    shell = np.arange(len(origins)) * block + reach * strides.sum() + origins
-    previous = np.empty(0, dtype=np.int64)
-    sizes = []
-    for _ in range(shells):
-        reached = np.unique(shell[:, np.newaxis] + table[shell % n])
-        # Neighbors of a shell lie in it, before it or after it.
-        reached = np.setdiff1d(reached, previous, assume_unique=True)
-        reached = np.setdiff1d(reached, shell, assume_unique=True)
-        previous, shell = shell, reached
-        sizes.append(np.bincount(shell // block, minlength=len(origins)))
-    return np.stack(sizes, axis=1)
+    return _graph(net).shell_sizes(shells, origins)
 
 
 def count_copies(net: ExpandedNet) -> int:
@@ -349,51 +322,12 @@ def count_copies(net: ExpandedNet) -> int:
         1 for an ordinary, connected net. Pieces that repeat along fewer
         axes than the cell, such as threads, are counted per unit cell.
     """
-    components, cycles = _cycles(net)
-    of_edges = components[net.ends[:, 0]]
-    return sum(
-        _count_cosets(cycles[of_edges == component])
-        for component in range(components.max() + 1)
-    )
+    return sum(piece.copies for piece in components(_graph(net)))
 
 
-def _count_cosets(vectors: np.ndarray) -> int:
-    """Count the lattice points per point of a sublattice.
-
-    Only points in the span of the sublattice count. Their number is the
-    greatest common divisor of all minors of its basis.
-    """
-    basis = _basis(vectors)
-    match len(basis):
-        case 0:
-            return 1
-        case 1:
-            minors = basis[0]
-        case 2:
-            minors = np.cross(*basis)
-        case _:  # the determinant of a triangular matrix
-            return abs(int(basis.diagonal().prod()))
-    return int(np.gcd.reduce(minors))
-
-
-def _basis(vectors: np.ndarray) -> np.ndarray:
-    """Reduce lattice vectors to a triangular basis of what they span."""
-    left = np.unique(vectors, axis=0)
-    basis = []
-    for axis in range(3):
-        # Euclid's algorithm on one coordinate of all vectors at once.
-        while len(left := left[left.any(axis=1)]):
-            size = np.abs(left[:, axis])
-            size[size == 0] = np.iinfo(size.dtype).max
-            pivot = left[size.argmin()].copy()
-            if pivot[axis] == 0:
-                break
-            left = left - left[:, axis, np.newaxis] // pivot[axis] * pivot
-            if not left[:, axis].any():
-                basis.append(pivot)
-                break
-            left = np.vstack([left, pivot])
-    return np.array(basis, dtype=int).reshape(-1, 3)
+def _graph(net: ExpandedNet) -> PeriodicGraph:
+    """Forget the coordinates of a net."""
+    return PeriodicGraph(len(net.positions), net.ends, net.images)
 
 
 def _error(net: NetDescription, reason: str) -> NetConnectivityError:
@@ -721,46 +655,7 @@ def _with_standard_axes(
 
 def _repeating_axes(net: ExpandedNet) -> np.ndarray:
     """Tell along which axes a walk over the edges leads to the next cell."""
-    return _cycles(net)[1].any(axis=0)
-
-
-def _cycles(net: ExpandedNet) -> tuple[np.ndarray, np.ndarray]:
-    """Find what is connected and how it repeats.
-
-    Returns
-    -------
-    components : numpy.ndarray of shape (n,)
-        Number of the connected piece each vertex of the cell belongs to.
-    vectors : numpy.ndarray of shape (m, 3)
-        Lattice vector between the ends of the cycle that each edge closes
-        with a spanning tree. Those of one piece generate all lattice
-        vectors along which it repeats.
-    """
-    neighbors: list[list[tuple[int, np.ndarray]]] = [[] for _ in net.positions]
-    for (i, j), image in zip(net.ends.tolist(), net.images, strict=True):
-        neighbors[i].append((j, image))
-        neighbors[j].append((i, -image))
-    # Place every vertex in the cell a walk reaches it in. The edges the
-    # walks did not use close cycles, which end where they began or in
-    # another cell.
-    cells: dict[int, np.ndarray] = {}
-    components = np.empty(len(neighbors), dtype=int)
-    n_components = 0
-    for origin in range(len(neighbors)):
-        if origin in cells:
-            continue
-        cells[origin] = np.zeros(3, dtype=int)
-        reached = [origin]
-        for i in reached:
-            for j, image in neighbors[i]:
-                if j not in cells:
-                    cells[j] = cells[i] + image
-                    reached.append(j)
-        components[reached] = n_components
-        n_components += 1
-    placed = np.stack([cells[i] for i in range(len(neighbors))])
-    starts, stops = net.ends.T
-    return components, placed[starts] + net.images - placed[stops]
+    return walk(_graph(net))[2].any(axis=0)
 
 
 def _join_nearest(
@@ -931,8 +826,8 @@ def _with_doubts(
         if settled:
             _log_replaced(net, suspects)
             return rival
-        if difference := _difference(result, rival):
-            raise _error(net, f"its edges are ambiguous: {difference}")
+        if error := _difference(net, result, rival):
+            raise error
         logger.warning(
             "Net %s: the edge center %s may be misprinted. It gives edges of "
             "length %.4g, while none is longer than %.4g in another net with "
@@ -1006,8 +901,8 @@ def _first_consistent(
             continue
         if _is_settled(net):
             return expanded, ""
-        if result and (difference := _difference(result, expanded)):
-            raise _error(net, f"its edges are ambiguous: {difference}")
+        if result and (error := _difference(net, result, expanded)):
+            raise error
         if longest * _LENGTH_TOLERANCE < shortest:
             result, shortest = expanded, longest
     return result, reason or (
@@ -1015,21 +910,28 @@ def _first_consistent(
     )
 
 
-def _difference(first: ExpandedNet, second: ExpandedNet) -> str | None:
-    """Tell how two nets that fit the same description differ."""
-    fewer, more = sorted([count_copies(first), count_copies(second)])
-    if fewer != more:
-        return (
+def _difference(
+    net: NetDescription, first: ExpandedNet, second: ExpandedNet
+) -> AmbiguousNetError | None:
+    """Return an error if two nets that fit a description differ."""
+    copies = tuple(sorted([count_copies(first), count_copies(second)]))
+    shells = (
+        sorted(coordination_sequences(expanded, 6).tolist())
+        for expanded in (first, second)
+    )
+    if copies[0] != copies[1]:
+        fewer, more = copies
+        reason = (
             f"they fit {fewer} or {more} interpenetrating nets; "
             f"choose with copies={fewer} or copies={more}"
         )
-    shells = (
-        sorted(coordination_sequences(net, 6).tolist())
-        for net in (first, second)
-    )
-    if operator.ne(*shells):
-        return "they fit nets with different coordination sequences"
-    return None
+    elif operator.ne(*shells):
+        copies = ()
+        reason = "they fit nets with different coordination sequences"
+    else:
+        return None
+    message = _error(net, f"its edges are ambiguous: {reason}")
+    return AmbiguousNetError(str(message), copies)
 
 
 def _options_of_edge(

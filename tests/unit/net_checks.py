@@ -7,6 +7,7 @@ import numpy as np
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 
+from pormake.periodic_graph import PeriodicGraph
 from pormake.rcsr_format import parse_layers, parse_nets, parse_rods
 
 DATA = Path(__file__).parents[1] / "data"
@@ -96,3 +97,64 @@ def edge_lengths(topology):
     return np.array(
         [topology.get_edge_length(e) for e in topology.edge_indices]
     )
+
+
+def graph_of(net):
+    """Return the periodic graph of an ``ExpandedNet``."""
+    return PeriodicGraph(len(net.positions), net.ends, net.images)
+
+
+def in_cell(graph, basis):
+    """Describe a graph in the cell with the given integer vectors."""
+    basis = np.array(basis)
+    inverse = np.linalg.inv(basis)
+    size = round(abs(np.linalg.det(basis)))
+
+    def split(cells):
+        whole = np.floor(cells @ inverse + 1e-6).astype(int)
+        return cells - whole @ basis, whole
+
+    reach = int(np.abs(basis).sum())
+    box = np.indices((min(size, reach) + 1,) * 3).reshape(3, -1).T
+    cosets = np.unique(split(box)[0], axis=0)
+    assert len(cosets) == size
+    numbers = {tuple(cell): k for k, cell in enumerate(cosets.tolist())}
+    ends, images = [], []
+    for (i, j), image in zip(graph.ends.tolist(), graph.images, strict=True):
+        rest, whole = split(cosets + image)
+        ends += [
+            (i * size + k, j * size + numbers[tuple(cell)])
+            for k, cell in enumerate(rest.tolist())
+        ]
+        images += whole.tolist()
+    return PeriodicGraph(graph.n_vertices * size, ends, images)
+
+
+def skewed(rng, size=3):
+    """Return a random change of cell that keeps the lattice."""
+    lower, upper = (
+        np.tril(rng.integers(-size, size + 1, (3, 3)), -1)
+        + np.eye(3, dtype=int)
+        for _ in range(2)
+    )
+    return lower @ upper.T
+
+
+def disguised(graph, rng, basis=((1, 0, 0), (0, 1, 0), (0, 0, 1))):
+    """Return the same graph, described as differently as possible.
+
+    The cell is the given supercell, skewed. Vertices and edges are numbered
+    at random, every vertex is taken from another cell, and half of the edges
+    are read from the other end.
+    """
+    graph = in_cell(graph, skewed(rng) @ basis)
+    order = rng.permutation(graph.n_vertices)
+    shifts = rng.integers(-2, 3, (graph.n_vertices, 3))
+    starts, stops = graph.ends.T
+    images = graph.images + shifts[stops] - shifts[starts]
+    ends = order[graph.ends]
+    back = rng.random(graph.n_edges) < 0.5
+    ends[back] = ends[back, ::-1]
+    images[back] *= -1
+    edges = rng.permutation(graph.n_edges)
+    return PeriodicGraph(graph.n_vertices, ends[edges], images[edges])

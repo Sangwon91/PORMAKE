@@ -13,6 +13,8 @@ their embedding; ``periodicity`` records how many directions really repeat.
 import re
 from dataclasses import dataclass, field
 
+import numpy as np
+
 Vector = tuple[float, float, float]
 Cell = tuple[float, float, float, float, float, float]
 
@@ -133,6 +135,65 @@ class NetDescription:
     source: str = field(default="", compare=False)
 
 
+def plain_net(
+    name: str,
+    cell: Cell,
+    positions: np.ndarray,
+    ends: np.ndarray,
+    images: np.ndarray,
+    periodicity: int,
+) -> NetDescription:
+    """Describe a net without symmetry, listing all vertices and edges.
+
+    Parameters
+    ----------
+    name : str
+        Name of the net.
+    cell : tuple of float
+        ``(a, b, c, alpha, beta, gamma)``.
+    positions : array_like of shape (n, 3)
+        Fractional coordinates of the vertices.
+    ends : array_like of int, shape (m, 2)
+        The two vertices each edge joins.
+    images : array_like of int, shape (m, 3)
+        Unit cell of the second end relative to that of the first.
+    periodicity : int
+        In how many directions the net repeats.
+
+    Returns
+    -------
+    NetDescription
+        The net in the space group P1. Vertices and edges keep their order
+        and are labeled 1, 2, ...
+    """
+    positions = np.asarray(positions, dtype=float)
+    ends = np.asarray(ends, dtype=int).reshape(-1, 2)
+    degrees = np.bincount(ends.ravel(), minlength=len(positions))
+    starts = positions[ends[:, 0]]
+    stops = positions[ends[:, 1]] + images
+    return NetDescription(
+        name=name,
+        space_group="P1",
+        cell=tuple(map(float, cell)),
+        nodes=tuple(
+            NetNode(str(k), degree, tuple(position))
+            for k, (degree, position) in enumerate(
+                zip(degrees.tolist(), positions.tolist(), strict=True), start=1
+            )
+        ),
+        edges=tuple(
+            NetEdge(tuple(center), (tuple(start), tuple(stop)))
+            for center, start, stop in zip(
+                ((starts + stops) / 2).tolist(),
+                starts.tolist(),
+                stops.tolist(),
+                strict=True,
+            )
+        ),
+        periodicity=periodicity,
+    )
+
+
 def with_default_setting(space_group: str) -> str:
     """Name the setting that net files mean when they leave it out.
 
@@ -171,4 +232,21 @@ class NetFormatError(ValueError):
 
 
 class NetConnectivityError(ValueError):
-    """The edges of a net do not reproduce its declared coordination."""
+    """The edges of a net do not reproduce its declared coordination.
+
+    Attributes
+    ----------
+    copies : tuple of int
+        The numbers of interpenetrating nets to choose from, if passing one of
+        them as ``copies`` settles the matter, and otherwise empty.
+    """
+
+    copies: tuple[int, ...] = ()
+
+
+class AmbiguousNetError(NetConnectivityError):
+    """The description fits several nets, e.g. two or four copies of one."""
+
+    def __init__(self, message: str, copies: tuple[int, ...] = ()):
+        super().__init__(message)
+        self.copies = copies
