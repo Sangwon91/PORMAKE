@@ -26,7 +26,8 @@ const state = {
 const $ = (id) => document.getElementById(id);
 let viewer = null;
 let netRequest = new AbortController();
-let fitRequest = new AbortController();
+let fitRequest = new AbortController(); // ends with the slot it is for
+let blockRequest = new AbortController();
 let buildRequest = null;
 
 // ---------------------------------------------------------------- helpers
@@ -92,6 +93,7 @@ async function reportTo(id, task) {
 const isFile = (reference) => reference.endsWith(".xyz");
 const factsOf = (reference) => (isFile(reference) ? state.uploads : state.blocks).get(reference);
 const chosen = (slot) => (slot.kind === "node" ? state.nodes : state.edges)[slot.type];
+const isSameSlot = (a, b) => a?.kind === b?.kind && a?.type === b?.type;
 const slotName = (slot) => `${slot.kind} type ${slot.type}`;
 const plural = (n, word) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
 const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
@@ -164,16 +166,21 @@ function storedUploads() {
 // -------------------------------------------------------------------- net
 
 let openedName = null; // the net that is open or being opened
+let isOpening = false;
+let opening = Promise.resolve(); // settles when the last net is open or refused
 
-async function openNet(name, wanted = {}, { push = true } = {}) {
+function openNet(...args) {
+  opening = replaceNet(...args);
+}
+
+async function replaceNet(name, wanted = {}, { push = true } = {}) {
   openedName = name;
+  isOpening = true;
   netRequest.abort();
-  fitRequest.abort();
   netRequest = new AbortController();
   const { signal } = netRequest;
   $("net").value = name;
-  $("net-count").textContent = netNames.has(name) ? "Opening the net…"
-    : "Opening the net… It does not come with PORMAKE, so data may have to be downloaded from RCSR first.";
+  showNetCount();
   await reportTo("net-message", async () => {
     try {
       const net = await requestJson(`/api/topologies/${encodeURIComponent(name)}`, { signal });
@@ -192,7 +199,10 @@ async function openNet(name, wanted = {}, { push = true } = {}) {
       if (!signal.aborted) openedName = state.net?.name;
       throw error;
     } finally {
-      if (!signal.aborted) showNetCount();
+      if (!signal.aborted) {
+        isOpening = false;
+        showNetCount();
+      }
     }
   });
 }
@@ -206,7 +216,8 @@ const checkFile = (filename, text, topology, signal) => requestJson("/api/buildi
 
 // Takes over a net and the blocks that fit it. Returns what does not.
 function applyNet(net, wanted) {
-  Object.assign(state, { net, nodes: {}, edges: {}, fits: new Map(), block: null });
+  blockRequest.abort();
+  Object.assign(state, { net, nodes: {}, edges: {}, fits: new Map(), block: null, slot: null });
   state.cells = wanted.cells ?? [1, 1, 1];
   const removed = [];
   for (const kind of ["node", "edge"]) {
@@ -235,7 +246,12 @@ function noteWarnings({ warnings }) {
 }
 
 function showNetCount() {
-  $("net-count").textContent = `${plural(netNames.size, "net")} to choose from. ${netNote}`;
+  let text = `${plural(netNames.size, "net")} to choose from. ${netNote}`;
+  if (isOpening) {
+    text = netNames.has(openedName) ? "Opening the net…"
+      : "Opening the net… It does not come with PORMAKE, so data may have to be downloaded from RCSR first.";
+  }
+  $("net-count").textContent = text;
 }
 
 function addNetNames(names) {
@@ -304,8 +320,7 @@ function refresh() {
     const choice = button.querySelector(".choice");
     choice.textContent = block ?? (slot.kind === "node" ? "choose" : "no linker");
     choice.classList.toggle("missing", !block);
-    const active = slot.kind === state.slot.kind && slot.type === state.slot.type;
-    button.ariaPressed = String(active);
+    button.ariaPressed = String(isSameSlot(slot, state.slot));
     const fit = button.querySelector(".fit");
     if (slot.kind === "node") {
       setFit(fit, block && fitOf(slot, block), "RMSD ");
@@ -318,6 +333,10 @@ function refresh() {
 }
 
 function selectSlot(slot) {
+  // Its answers belong to the list that is replaced here, as do its errors.
+  fitRequest.abort();
+  $("upload-message").textContent = "";
+  if (!isSameSlot(slot, state.slot)) $("filter").value = "";
   state.slot = slot;
   drawPicker();
   refresh();
@@ -334,7 +353,6 @@ function drawPicker() {
   $("picker-body").hidden = false;
   $("picker-title").textContent = `Building blocks for ${slotName(slot)}`;
   $("measure").textContent = isNode ? "RMSD of fit" : "Length (Å)";
-  $("filter").value = "";
   rowOf.clear();
   for (const [name, facts] of [...state.uploads, ...state.blocks]) {
     if (facts.connection_points === slot.connections) rowOf.set(name, makeRow(name, facts, slot));
@@ -400,7 +418,6 @@ function filterRows() {
 }
 
 async function compareBlocks(slot) {
-  fitRequest.abort();
   fitRequest = new AbortController();
   const { signal } = fitRequest;
   if (!state.fits.has(slot.type)) state.fits.set(slot.type, new Map());
@@ -452,49 +469,79 @@ function chooseBlock(slot, name) {
   if (name) showBlock(name);
 }
 
-async function addFile(file) {
-  await reportTo("upload-message", async () => {
-    if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than ${MAX_UPLOAD_BYTES / 1024} KB.`);
-    const text = await file.text();
-    const facts = await requestJson("/api/building-blocks", {
+let lastUpload = Promise.resolve();
+
+// One file after the other, so that the last one chosen counts.
+function addFile(file) {
+  const { net, slot } = state;
+  lastUpload = lastUpload.then(() => reportTo("upload-message", () => checkAndAdd(file, net, slot)));
+}
+
+async function checkAndAdd(file, net, slot) {
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than ${MAX_UPLOAD_BYTES / 1024} KB.`);
+  const text = await file.text();
+  let facts;
+  let current;
+  do { // again if another net was opened, as the block is compared with it
+    current = opening;
+    await current;
+    facts = await requestJson("/api/building-blocks", {
       body: { filename: file.name, text, topology: state.net.name },
     });
-    state.uploads.set(file.name, { ...facts, filename: file.name, text });
-    storeUploads();
-    const { slot } = state;
-    const fits = facts.connection_points === slot.connections;
-    if (fits) chooseBlock(slot, file.name);
-    else showBlock(file.name);
-    selectSlot(slot);
-    if (!fits) {
-      throw new Error(`${file.name} has ${plural(facts.connection_points, "connection point")}, but `
-        + `${slotName(slot)} needs ${slot.connections}. It is listed for the types it fits.`);
-    }
-  });
+  } while (opening !== current);
+  state.uploads.set(file.name, { ...facts, filename: file.name, text });
+  storeUploads();
+
+  const points = plural(facts.connection_points, "connection point");
+  if (net !== state.net || !isSameSlot(slot, state.slot)) {
+    selectSlot(state.slot);
+    throw new Error(`${file.name} has ${points} and is listed for the types it fits.`);
+  }
+  $("filter").value = "";
+  const fits = facts.connection_points === slot.connections;
+  if (fits) chooseBlock(slot, file.name);
+  else showBlock(file.name);
+  selectSlot(slot);
+  if (!fits) {
+    throw new Error(`${file.name} has ${points}, but ${slotName(slot)} needs ${slot.connections}. `
+      + "It is listed for the types it fits.");
+  }
 }
 
 // ---------------------------------------------------------------- 3D view
 
 async function showBlock(name) {
-  state.block = name;
-  const structure = isFile(name)
-    ? state.uploads.get(name)
-    : await requestJson(`/api/building-blocks/${encodeURIComponent(name)}`).catch((error) => {
-      $("caption").textContent = error.message;
-    });
-  // Another block may have been chosen while this one was loading.
-  if (!structure || state.block !== name) return;
-  state.structure = structure;
-  show("block");
+  blockRequest.abort();
+  blockRequest = new AbortController();
+  const { signal } = blockRequest;
+  const { actions } = state;
+  let structure = state.uploads.get(name);
+  if (!isFile(name)) {
+    try {
+      structure = await requestJson(`/api/building-blocks/${encodeURIComponent(name)}`, { signal });
+    } catch (error) {
+      if (!signal.aborted) $("caption").textContent = error.message;
+      return;
+    }
+  }
+  // Together, so that no view shows the atoms of one under the name of another.
+  Object.assign(state, { block: name, structure });
+  // Do not take the view away from someone who went on to something else.
+  if (state.actions === actions || state.view === "block") show("block");
+  else drawTabs();
+}
+
+function drawTabs() {
+  const available = { net: state.net, block: state.block, framework: state.result };
+  for (const button of document.querySelectorAll("#tabs button")) {
+    button.disabled = !available[button.dataset.view];
+    button.ariaPressed = String(button.dataset.view === state.view);
+  }
 }
 
 function show(view) {
   state.view = view;
-  const available = { net: state.net, block: state.block, framework: state.result };
-  for (const button of document.querySelectorAll("#tabs button")) {
-    button.disabled = !available[button.dataset.view];
-    button.ariaPressed = String(button.dataset.view === view);
-  }
+  drawTabs();
   if (view === "net") {
     $("caption").textContent = `Net ${state.net.name}. The colors are those of the node types.`;
     viewer?.showNet(state.net);
@@ -549,7 +596,11 @@ async function build() {
     let result;
     for await (const line of readLines(response)) result = line;
     if (!result) throw new Error("The build stopped without a result. The terminal may say why.");
-    if (result.error) throw new Error(result.error);
+    if (result.error) {
+      const earlier = fingerprint(order) === fingerprint(buildOrder()) ? ""
+        : `Your earlier selection for the net ${order.topology}: `;
+      throw new Error(earlier + result.error);
+    }
     state.result = { ...result, order: fingerprint(order) };
     drawResult();
     markOutdated();
@@ -601,9 +652,9 @@ let codeRequest = 0;
 async function updateCode() {
   const number = ++codeRequest;
   const answer = await requestJson("/api/code", { body: selection() }).catch(() => null);
-  if (!answer || number !== codeRequest) return;
-  $("code-panel").hidden = false;
-  $("code").textContent = answer.code;
+  if (number !== codeRequest) return;
+  $("code-panel").hidden = !answer;
+  $("code").textContent = answer?.code ?? "";
 }
 
 async function copyCode() {

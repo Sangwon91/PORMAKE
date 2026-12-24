@@ -4,6 +4,7 @@ Each build has a process of its own. Unlike a thread, it can be stopped at any
 moment, and whatever goes wrong in it leaves the page running.
 """
 
+import ctypes
 import logging
 import multiprocessing
 import os
@@ -35,17 +36,14 @@ MAX_ATOMS = 30000
 #: above allow take about 0.5 GB and 10 seconds.
 MAX_BUILD_BYTES = 2 * 2**30
 MAX_BUILD_SECONDS = 300
-#: Pause between signs of life. A visitor who left is noticed at the second one.
-_HEARTBEAT_SECONDS = 0.25
+#: Pause between signs of life, at each of which the limits are checked. A
+#: visitor who left is noticed at the second one.
+_HEARTBEAT_SECONDS = 0.1
 #: Wait for a place, long enough for a build that was just cancelled to end.
 _PATIENCE_SECONDS = 1.5
 
 # Copying this process instead would copy its threads' locks as they are.
 _PROCESSES = multiprocessing.get_context("spawn")
-
-# Exit codes by which a build says that it stopped itself.
-_TOO_LARGE = 80
-_TOO_LONG = 81
 
 
 class TooManyBuildsError(Exception):
@@ -150,7 +148,6 @@ class BuildRunner:
                 target=_work,
                 args=(
                     sender,
-                    (MAX_BUILD_BYTES, MAX_BUILD_SECONDS),
                     build,
                     (title, topology, supercell, node_bbs, edge_bbs),
                 ),
@@ -170,12 +167,29 @@ class BuildRunner:
     def _watch(
         self, process: BaseProcess, receiver: Connection
     ) -> Iterator[dict | None]:
-        """Yield signs of life until there is an outcome."""
+        """Yield signs of life until there is an outcome or a limit is hit.
+
+        The limits are enforced from here, because no thread of the build can
+        run while a library holds its interpreter lock.
+        """
+        deadline = time.monotonic() + MAX_BUILD_SECONDS
         try:
             yield None
             while not receiver.poll(_HEARTBEAT_SECONDS):
+                if _memory_of(process.pid) > MAX_BUILD_BYTES:
+                    size = MAX_BUILD_BYTES / 2**30
+                    outcome = _failure(
+                        f"was stopped at {size:.0f} GB of memory"
+                    )
+                    break
+                if time.monotonic() > deadline:
+                    outcome = _failure(
+                        f"was stopped after {MAX_BUILD_SECONDS} seconds"
+                    )
+                    break
                 yield None
-            outcome = _receive(process, receiver)
+            else:
+                outcome = _receive(process, receiver)
         finally:
             process.kill()
             process.join()
@@ -185,31 +199,51 @@ class BuildRunner:
 
 
 def _receive(process: BaseProcess, receiver: Connection) -> dict:
-    """Return what a build sent, or say why it ended without a word."""
+    """Return what a build sent, or how it ended without a word."""
     try:
         return receiver.recv()
     except EOFError:
-        process.join()
-    advice = "Check the fit of the blocks, or use the Python code instead."
-    if process.exitcode == _TOO_LARGE:
-        reason = f"was stopped at {MAX_BUILD_BYTES / 2**30:.0f} GB of memory"
-    elif process.exitcode == _TOO_LONG:
-        reason = f"was stopped after {MAX_BUILD_SECONDS} seconds"
-    else:
         # Usually a crash of a library, or the system ran out of memory.
-        reason = f"crashed (exit code {process.exitcode})"
-    return {"error": f"The build {reason}. {advice}"}
+        process.join()
+        return _failure(f"crashed (exit code {process.exitcode})")
 
 
-def _work(
-    sender: Connection, limits: tuple[int, float], task, arguments: tuple
-) -> None:
+def _failure(what: str) -> dict:
+    """Make the outcome of a build that did not end by itself."""
+    return {
+        "error": f"The build {what}. Check the fit of the blocks, or use the "
+        "Python code instead."
+    }
+
+
+def _memory_of(pid: int) -> int:
+    """Return the bytes of memory that a process occupies, 0 if unknown.
+
+    Only Linux and macOS tell it without a further package. Elsewhere a build
+    is limited in time alone.
+    """
+    if sys.platform == "linux":
+        try:
+            pages = Path(f"/proc/{pid}/statm").read_text().split()[1]
+        except OSError:  # it has ended
+            return 0
+        return int(pages) * os.sysconf("SC_PAGE_SIZE")
+    if sys.platform == "darwin":
+        # struct rusage_info_v0: a 16-byte identifier, then ten numbers. The
+        # eighth, the footprint, includes what was compressed or swapped out.
+        usage = (ctypes.c_uint64 * 12)()
+        failed = ctypes.CDLL(None).proc_pid_rusage(pid, 0, usage)
+        return 0 if failed else usage[9]
+    return 0
+
+
+def _work(sender: Connection, task, arguments: tuple) -> None:
     """Run ``task`` in this new process and send what comes out of it."""
     # Ctrl+C in the terminal reaches this process, too. The page ends it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     console_log_handler.setLevel(logging.WARNING)
     python_warnings.simplefilter("ignore")
-    threading.Thread(target=_enforce, args=limits, daemon=True).start()
+    threading.Thread(target=_end_with_page, daemon=True).start()
     try:
         outcome = task(*arguments)
     except Exception as error:
@@ -218,29 +252,10 @@ def _work(
     sender.send(outcome)
 
 
-def _enforce(max_bytes: int, max_seconds: float) -> None:
-    """End this process when it exceeds a limit or nobody waits for it."""
-    deadline = time.monotonic() + max_seconds
-    # Linux may start the count at the peak of the process that started this.
-    max_bytes += _peak_memory()
-    page = multiprocessing.parent_process()
-    while page.is_alive():
-        if _peak_memory() > max_bytes:
-            os._exit(_TOO_LARGE)
-        if time.monotonic() > deadline:
-            os._exit(_TOO_LONG)
-        time.sleep(0.05)
+def _end_with_page() -> None:
+    """End this process when the page is gone, however that ended."""
+    multiprocessing.parent_process().join()
     os._exit(0)
-
-
-def _peak_memory() -> int:
-    """Return the most memory that this process used so far, in bytes."""
-    try:
-        import resource
-    except ImportError:  # Windows
-        return 0
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return peak if sys.platform == "darwin" else peak * 1024
 
 
 def build(

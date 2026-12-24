@@ -3,12 +3,15 @@
 import contextlib
 import functools
 import io
+import itertools
 import json
 import multiprocessing
 import os
 import random
 import re
 import signal
+import subprocess
+import sys
 import time
 import urllib.parse
 from pathlib import Path
@@ -742,6 +745,25 @@ def growing_build(*args):
     raise RuntimeError("was not stopped")
 
 
+# These two spend about half a minute in one call into C code, during which no
+# other thread of their process can run.
+HALF_A_MINUTE = "a" * 30 + "b"
+
+
+def stuck_build(*args):
+    """Stand in for a build that hangs in a library."""
+    re.match(r"(a+)+$", HALF_A_MINUTE)
+
+
+def swollen_build(*args):
+    """Stand in for a library that takes 300 MB and goes on working."""
+    numbers = map(
+        random.Random(0).getrandbits, itertools.repeat(8 * 2**20, 300)
+    )
+    waiting = map(re.compile(r"(a+)+$").match, [HALF_A_MINUTE])
+    list(itertools.chain(numbers, waiting))
+
+
 def crashing_build(*args):
     """Stand in for a build that the operating system ends."""
     os.kill(os.getpid(), signal.SIGKILL)
@@ -777,6 +799,43 @@ def test_build_that_goes_wrong_is_stopped_and_explained(
     for _ in range(3):  # more often than builds may run at once
         [outcome] = client.post("/api/builds", HKUST1).lines
         assert expected in outcome["error"]
+
+
+@pytest.mark.parametrize(
+    ("task", "limit", "value", "expected"),
+    [
+        (stuck_build, "MAX_BUILD_SECONDS", 1, "stopped after 1 seconds"),
+        (swollen_build, "MAX_BUILD_BYTES", 200 * 2**20, "GB of memory"),
+    ],
+)
+def test_limits_hold_while_a_library_keeps_the_interpreter(
+    client, monkeypatch, task, limit, value, expected
+):
+    """The build cannot stop itself then, so the page has to."""
+    monkeypatch.setattr(builds, "build", task)
+    monkeypatch.setattr(builds, limit, value)
+    deadline = time.monotonic() + 12
+    with contextlib.closing(client.post("/api/builds", HKUST1).body) as body:
+        for line in body:
+            assert time.monotonic() < deadline, "the build was not stopped"
+            if line.strip():
+                break
+    assert expected in json.loads(line)["error"]
+
+
+def test_memory_of_another_process_is_known():
+    """The limit depends on it, and the systems tell it in different ways."""
+    code = "x = b'x' * 200_000_000; print(1, flush=True); input()"
+    with subprocess.Popen(
+        [sys.executable, "-c", code],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as process:
+        process.stdout.readline()
+        used = builds._memory_of(process.pid)
+        process.communicate(b"\n")
+    assert 200_000_000 < used < 300_000_000
+    assert builds._memory_of(process.pid) == 0
 
 
 def test_running_build_shows_signs_of_life(client, monkeypatch):
