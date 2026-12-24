@@ -16,7 +16,7 @@ import numpy as np
 from ..building_block import BuildingBlock
 from ..periodic_block import PeriodicBlock
 from .elements import HYDROGEN, formula, is_metal
-from .graph import HOME, add, copies_per_cell, reduce_cell, subtract
+from .graph import HOME, add, reduce_cell, subtract
 from .matching import Colors, Placement, Shape, superpose
 
 # Copies of a unit of which some atom except hydrogen is farther than this
@@ -442,17 +442,13 @@ def find_units(crystal, parts, colors=None):
         shapes.sort(key=lambda entry: -len(entry[1]))
         for k, (shape, members) in enumerate(shapes):
             name = family + (_letters(k) if len(shapes) > 1 else "")
-            count = sum(
-                copies_per_cell(parts[member.part].piece.lattice)
-                for member in members
-            )
             units.append(
                 Unit(
                     name,
                     kind,
                     block_of(name, shape),
                     members,
-                    count,
+                    len(members),
                     shape=shape,
                     family=family,
                 )
