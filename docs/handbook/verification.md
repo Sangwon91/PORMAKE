@@ -35,8 +35,9 @@ uv run pytest -m network
 | The RCSR reader or a correction | `tests/unit/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
 | Download or cache | `tests/unit/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
 | The scaler | `tests/unit/test_scaler.py`, `tests/integration/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow |
-| Fitting or orientation of blocks | `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | Every atom of MOF-5 is within 0.03 ångström of the crystal, in space group Fm-3m; atoms, bonds and fit of the other builds do not get worse |
-| Rods and sheets | `tests/integration/test_build_periodic.py`, `tests/unit/test_periodic_block.py` | MOF-74, MIL-53 and the pillared layer equal the experiment |
+| Fitting or orientation of blocks | `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms, bonds and fit of the other builds do not get worse |
+| Rods and sheets | `tests/integration/test_build_periodic.py`, `tests/unit/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
+| A building block | `tests/unit/test_block_data.py`, `tests/integration/test_build_hkust1.py`, `tests/integration/test_build_uio66.py` | Bond lengths and connection points are possible, and the cells of known materials are within 1 % of the experiment |
 | Lowering the symmetry | `tests/unit/test_subgroups.py` | The subgroups equal those in International Tables A1 |
 | Bonds or CIF files | `tests/unit/test_cif.py`, `tests/unit/test_framework.py`, `tests/integration/test_cif_roundtrip.py` | Another program reads back the same atoms and cell |
 | The command or web page | `tests/unit/test_cli.py`, `tests/unit/test_web.py`, `tests/integration/test_web_build.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework |
@@ -45,9 +46,18 @@ uv run pytest -m network
 
 ## Check a build by hand
 
-These numbers are quick to compare when you work on the builder. HKUST-1 has
-624 atoms per cell and a cell length of 27.1 ångström with the blocks of the
-database, against 26.3 in the crystal. MOF-5 has 424 atoms and no twist:
+These cells are quick to compare when you work on the builder or on blocks. All use
+blocks of the database, so the difference to the crystal shows how good the blocks are:
+
+| Material | Net, nodes, linker | Cell length built | Cell length in the crystal |
+| --- | --- | --- | --- |
+| HKUST-1 | `tbo`, `N10` and `N409` | 26.39 | 26.34 (Chui et al., *Science* 1999, 283, 1148) |
+| MOF-5 | `pcu * 2`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
+| UiO-66 | `fcu`, `N419`, `E14` | 20.72 | 20.75 (COD 4512072) |
+| UiO-67 | `fcu`, `N419`, `E34` | 26.90 | 26.88 (COD 4512073) |
+
+COD is the [Crystallography Open Database](https://www.crystallography.net/cod/). HKUST-1
+has 624 atoms per cell. MOF-5 has 424 atoms and no twist:
 
 ```python
 import pormake as pm
@@ -68,7 +78,7 @@ print(f"{framework.info['max_rmsd']:.3f} {abs(framework.info['max_twist']):.1f}"
 
 ```text
 424 C192H96O104Zn32
-[26.49 26.49 26.49 90.   90.   90.  ]
+[25.93 25.93 25.93 90.   90.   90.  ]
 0.000 0.0
 ```
 
@@ -100,9 +110,15 @@ for name, reason in refused.items():
 print(len(refused), "refused")
 ```
 
-With the data of 2026-12-24, exactly the nine nets listed in
-[purpose.md](purpose.md#known-limits) are refused. A new name in the list is
-either a new misprint in RCSR or a mistake in your change.
+With the data of 2026-12-24, exactly the 26 nets listed in
+[purpose.md](purpose.md#known-limits) are refused: 14 that contradict themselves, and
+12 whose message asks for `copies`. A new name in the list is either a new misprint in
+RCSR or a mistake in your change.
+
+> **Note**
+>
+> A net that loads has the published numbers, but this does not prove its geometry. See
+> [what the check does not show](architecture.md#what-the-check-of-a-net-does-not-show).
 
 ## Reference data
 
@@ -130,7 +146,9 @@ either a new misprint in RCSR or a mistake in your change.
 ## What the tests do not show
 
 - **Whether a framework is chemically sensible** beyond the materials that are
-  compared with crystals: MOF-5, MOF-74, MIL-53, and a pillared layer.
+  compared with crystals: MOF-5, HKUST-1, UiO-66, UiO-67, MOF-74, MIL-53, and a pillared
+  layer. For the two UiO materials only the cell is compared, for HKUST-1 the cell and
+  the composition.
 - **All combinations of nets and blocks.** 2404 nets are loaded, but only a few
   dozen are built on.
 - **Slot numbers of all nets.** Only the 14 nets in `tests/data/slots.json` are
