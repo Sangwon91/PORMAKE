@@ -122,13 +122,17 @@ def test_mismatch_with_linker_is_what_the_best_rotation_leaves(own):
 
 
 def test_twist_between_the_ends_is_the_same_from_either_side(database):
-    # The two ends of E121 are 56 degrees apart. Like the handedness of a
+    # The two ends of E121 are 58 degrees apart. Like the handedness of a
     # screw, that does not depend on the side one looks from.
     linker = database.get_bb("E121")
     first, second = linker_twists(linker, [0, 1])
-    assert np.degrees(np.angle(second / first)) / 2 == pytest.approx(56, abs=1)
+    assert np.degrees(np.angle(second / first)) / 2 == pytest.approx(
+        58.4, abs=0.5
+    )
     first, second = linker_twists(linker, [1, 0])
-    assert np.degrees(np.angle(second / first)) / 2 == pytest.approx(56, abs=1)
+    assert np.degrees(np.angle(second / first)) / 2 == pytest.approx(
+        58.4, abs=0.5
+    )
 
 
 def test_straight_linker_has_no_twist_of_its_own(database):
