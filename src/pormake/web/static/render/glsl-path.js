@@ -264,11 +264,12 @@ Layers layersOf(Surface s, vec3 v) {
   vec3 gain = vec3(1.0);
   if (s.coat > 0.0) y.coat = s.coat * layerAlbedo(vec3(0.04), cosine, s.coatRoughness, gain).g;
   y.coatGain = gain.g;
-  // Where to look next, about in proportion to what comes from there.
+  // Where to look next, about in proportion to what comes from there. The coat
+  // reflects little, but it is what shows the lamps, and they are bright.
   float body = s.kind == METAL ? 0.0 : brightness((1.0 - y.share) * s.color);
   float mirror = brightness(y.share);
-  y.pCoat = y.coat;
-  y.pMirror = (1.0 - y.coat) * (s.kind == METAL ? 1.0 : max(0.1, mirror / (mirror + body + 1e-4)));
+  y.pCoat = y.coat > 0.0 ? max(0.25, y.coat) : 0.0;
+  y.pMirror = (1.0 - y.pCoat) * (s.kind == METAL ? 1.0 : max(0.15, mirror / (mirror + body + 1e-4)));
   return y;
 }
 

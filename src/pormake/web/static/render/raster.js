@@ -4,7 +4,7 @@ import { ALBEDO_SIZE, albedoTable } from "./albedo.js";
 import { COPY, LENS, TEMPORAL } from "./glsl-finish.js";
 import {
   GEOMETRY, GLASS_SHADE, LIGHT, OCCLUSION, PANE_FRAGMENT, PANE_SHADE, PANE_VERTEX, PANES_OVER, PRIMITIVE_FRAGMENT,
-  PRIMITIVE_VERTEX, PROBES, SMOOTH_OCCLUSION, STUDIO_LAYERS, STUDIO_MAP, TABLE_SHADE, UNDERSIDE,
+  PRIMITIVE_VERTEX, PROBES, SMALLER, SMOOTH_OCCLUSION, STUDIO_LAYERS, STUDIO_MAP, TABLE_SHADE, UNDERSIDE,
 } from "./glsl-raster.js";
 import { Program } from "./gl.js";
 import {
@@ -61,10 +61,11 @@ export class Raster {
     this.screens = null;
   }
 
+  // One layer for each box, and one with smaller maps of all three.
   #makeShadows() {
     this.gpu.release(this.shadows, ...(this.shadowLayers ?? []));
     this.shadows = this.gpu.texture({
-      width: this.shadowSize, height: this.shadowSize, layers: 3, format: "DEPTH_COMPONENT32F",
+      width: this.shadowSize, height: this.shadowSize, layers: 4, format: "DEPTH_COMPONENT32F",
     });
     this.shadowLayers = this.gpu.layerTargets(this.shadows, { isDepth: true });
   }
@@ -212,7 +213,7 @@ export class Raster {
       uniforms(size) {
         return {
           uEye: add(center, scale(toward, radius)), uRight: x, uUp: up, uBack: toward, uTan: [radius, radius],
-          uShift: [0, 0], uParallel: true, uSize: [size, size], uProjection: this.projection,
+          uShift: [0, 0], uParallel: true, uSize: [size, size], uCorner: [0, 0], uProjection: this.projection,
         };
       },
     };
@@ -258,21 +259,34 @@ export class Raster {
     gl.disable(gl.BLEND);
   }
 
-  // Shadow maps of the three boxes, and the shade below the model.
-  #castShadows(view) {
+  // Shadow maps of the three boxes, and the shade below the model. In motion,
+  // only the main light has a new one in every frame; the others take turns,
+  // which nobody sees.
+  #castShadows(view, isAll) {
     const { gpu, studio, scene } = this;
     const { gl } = gpu;
     const inverse = conjugate(view.turn);
-    this.shadowAxes = studio.lights.map((light, i) => {
+    const isDue = (k) => isAll || this.nFrames % 3 === k;
+    this.shadowAxes ??= [];
+    studio.lights.forEach((light, i) => {
+      if (i > 0 && !isDue(i)) return;
       const from = this.#from(rotate(inverse, light.direction), rotate(inverse, light.right));
       gpu.bind(this.shadowLayers[i]);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       this.#draw(this.programs.depths, from.uniforms(this.shadowSize));
+      const small = this.shadowSize / SMALLER;
+      gpu.bind(this.shadowLayers[3]);
+      gl.viewport(i * small, 0, small, small);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(i * small, 0, small, small);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      this.#draw(this.programs.depths, { ...from.uniforms(small), uCorner: [i * small, 0] });
+      gl.disable(gl.SCISSOR_TEST);
       if (this.hasTint) this.#castTint(this.tintLayers[i], from);
-      return from;
+      this.shadowAxes[i] = from;
     });
     this.tableReach = 3 * scene.radius;
-    if (!studio.hasTable) return;
+    if (!studio.hasTable || !isDue(0)) return;
     const below = this.#from(scale(view.skyward, -1), rotate(inverse, [1, 0, 0]));
     gpu.bind(this.underDepth);
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -372,7 +386,9 @@ export class Raster {
     const { gpu, screens, programs, studio } = this;
     const frame = this.nFrames;
     this.nFrames += 1;
-    if (!isStill || !this.shadowAxes) this.#castShadows(view);
+    const isFirst = !this.shadowAxes;
+    if (!isStill || this.isShadowOld || isFirst) this.#castShadows(view, isStill || isFirst);
+    this.isShadowOld = !isStill && !isFirst;
     const light = this.lightUniforms(view);
     const { hasMirror } = this;
     if (hasMirror) {

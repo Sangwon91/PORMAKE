@@ -25,14 +25,17 @@ const STILL_FRAMES = 24;
 // Samples of path tracing before they are shown, and seconds to blend over.
 const FIRST_SAMPLES = 8;
 const BLEND = 0.5;
-// Milliseconds that a frame in motion may take the graphics processor.
-const FRAME_GOAL = 11;
+// Milliseconds between frames in motion that are still smooth, how many frames
+// are looked at together, and what one frame may take at the very most.
+const SMOOTH = 21;
+const WATCHED_FRAMES = 6;
+const FRAME_LIMIT = 34;
 const LEAST_SCALE = 0.4;
 
 // How much work a picture is worth. `scale` limits the pixels in motion
 // relative to those of the screen, `rest` those at rest.
 const QUALITIES = {
-  auto: { isTraced: true, scale: 1, rest: 1, samples: 1024, noise: 0.012 },
+  auto: { isTraced: true, scale: 1, rest: 1, samples: 512, noise: 0.02 },
   fast: { isTraced: false, scale: 0.7, rest: 0.7, samples: 0, noise: 0 },
   best: { isTraced: true, scale: 1, rest: 1, samples: 8192, noise: 0.004 },
 };
@@ -56,6 +59,7 @@ export class Viewer {
     this.camera = new Camera();
     this.still = 0; // frames since the last change
     this.scale = 1; // of the picture in motion, as measured
+    this.paces = []; // milliseconds between the last frames in motion
     this.#start();
     element.append(this.canvas);
     this.controls = new Controls(element, this.camera, {
@@ -262,6 +266,7 @@ export class Viewer {
     if (!this.scene || document.hidden || this.isLost || !this.canvas.width) return;
     this.gpu.timer.poll();
     const seconds = Math.min(0.1, Math.max(0, time - this.lastTime) / 1000);
+    this.#watch(time - this.lastTime);
     this.lastTime = time;
     if (this.camera.advance(seconds)) {
       if (this.path?.isRunning || this.traced) this.#leaveRest();
@@ -320,16 +325,30 @@ export class Viewer {
     };
     let isProbed = false;
     if (isStill || gpu.timer.isBusy) isProbed = draw();
-    else gpu.timer.measure(() => { isProbed = draw(); }, (time) => this.#adapt(time, scale));
+    else gpu.timer.measure(() => { isProbed = draw(); }, (time) => {
+      if (time > FRAME_LIMIT && scale === this.scale) this.#shrink(Math.sqrt(FRAME_LIMIT / 2 / time));
+    });
     this.still = isProbed || !isStill ? this.still + 1 : this.still;
   }
 
-  // Fewer pixels when the graphics processor is too slow, and more when it is
-  // not. Small differences do not count, or the size would never be at rest.
-  #adapt(time, scale) {
-    if (!time) return;
-    const wanted = Math.min(1, Math.max(LEAST_SCALE, scale * Math.sqrt(FRAME_GOAL / time)));
-    if (wanted < 0.92 * this.scale || wanted > 1.2 * this.scale || (wanted === 1 && this.scale > 0.85)) this.scale = wanted;
+  // Fewer pixels when frames come too late, and a few more with each new
+  // motion. The time between frames tells better than the clock of the
+  // graphics processor, which runs slower when there is little to do.
+  #watch(interval) {
+    if (this.still > 1) {
+      if (this.paces.length) this.scale = Math.min(1, 1.1 * this.scale);
+      this.paces = [];
+      return;
+    }
+    this.paces.push(interval);
+    if (this.paces.length < WATCHED_FRAMES) return;
+    const middle = this.paces.sort((a, b) => a - b)[WATCHED_FRAMES / 2];
+    this.paces = [];
+    if (middle > SMOOTH) this.#shrink(Math.max(0.6, Math.sqrt(SMOOTH / 1.3 / middle)));
+  }
+
+  #shrink(share) {
+    this.scale = Math.max(LEAST_SCALE, share * this.scale);
   }
 
   #view(shift = [0, 0]) {

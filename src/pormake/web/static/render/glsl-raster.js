@@ -53,7 +53,7 @@ void main() {
 }`;
 
 export const PRIMITIVE_FRAGMENT = `${HEAD}${CAMERA}${PRIMITIVES}
-uniform vec2 uSize;
+uniform vec2 uSize, uCorner;
 uniform mat4 uProjection;
 flat in int vId;
 #if defined(OUTPUT_COLOR)
@@ -65,7 +65,7 @@ out uint result;
 void main() {
   vec3 o, d, normal;
   float t;
-  cameraRay(gl_FragCoord.xy / uSize, o, d);
+  cameraRay((gl_FragCoord.xy - uCorner) / uSize, o, d);
   if (!meetPrimitive(vId, o, d, t, normal)) discard;
   vec3 p = o + t * d;
   vec4 at = uProjection * vec4(p, 1.0);
@@ -306,6 +306,23 @@ void main() {
     total += weight;
   }
   result = sum / total;
+  if (uLayer < 2) return;
+  // Few of the wide samples meet a box, so its light is summed over its area.
+  vec3 boxes = vec3(0.0);
+  for (int i = 0; i < 256; i += 1) {
+    vec2 at = (vec2(i & 15, i >> 4) + 0.5) / 8.0 - 1.0;
+    for (int k = 0; k < 3; k += 1) {
+      vec3 w = uBoxDirection[k] + at.x * uBoxSize[k].x * uBoxRight[k] + at.y * uBoxSize[k].y * uBoxUp[k];
+      float share = uBoxSize[k].x * uBoxSize[k].y / (64.0 * pow(dot(w, w), 1.5));
+      w = normalize(w);
+      float slope = dot(w, n);
+      if (slope <= 0.0) continue;
+      float nh2 = square(dot(normalize(w + n), n));
+      float lobe = isMatte ? 1.0 / PI : 0.25 * alpha * alpha / (PI * square(1.0 + (alpha * alpha - 1.0) * nh2)) * float(SAMPLES) / total;
+      boxes[k] += boxAt(k, w) * slope * lobe * share;
+    }
+  }
+  result.gba = boxes;
 }`;
 
 // How much of the sky every sphere sees, by looking at the model from one
@@ -380,9 +397,12 @@ void main() {
   result = vec4(min(1.0, sum * cell * cell / PI));
 }`;
 
+// How much smaller the second map of each shadow is.
+export const SMALLER = 4;
 const LIGHTING = `${MATERIALS}${OCTAHEDRON}${RANDOM}
 uniform sampler2DArray uStudioMap;
-uniform sampler2DArray uShadows;
+uniform sampler2DArray uShadows; // of the three boxes, and smaller ones side by side
+const float SMALLER = ${SMALLER}.0;
 uniform vec3 uShadowRight[3], uShadowUp[3], uShadowToward[3]; // in the model
 uniform vec3 uCenter;   // of the model
 uniform float uRadius;
@@ -401,47 +421,58 @@ vec4 studioAt(vec3 w, float roughness) {
   return mix(sharp, soft, smoothstep(0.04, 0.1, roughness));
 }
 
-const int LOOKS = 12;
-const int TAPS = 14;
-
-// Soft shadows: first the mean height of what is between a point and the
-// light, which gives the width of the shadow's edge, then the share of the
-// light that is covered (Fernando, "Percentage-closer soft shadows", 2005).
-// Only what lies within the cone of light rays counts in both steps.
 // Height of the model above a place, as seen from the light; far below where
-// there is nothing.
-float topAt(int i, vec2 place) {
-  float depth = textureLod(uShadows, vec3(0.5 + 0.5 * place / uRadius, i), 0.0).r;
-  return depth < 1.0 && all(lessThan(abs(place), vec2(uRadius))) ? uRadius * (1.0 - 2.0 * depth) : -1e6;
+// there is nothing. The smaller map serves for wide looks, which would be slow
+// in the large one.
+float topAt(int i, vec2 place, bool isWide) {
+  if (any(greaterThan(abs(place), vec2(uRadius)))) return -1e6;
+  vec2 at = 0.5 + 0.5 * place / uRadius;
+  float depth = textureLod(uShadows, isWide ? vec3((at + vec2(i, 0)) / SMALLER, 3) : vec3(at, i), 0.0).r;
+  return depth < 1.0 ? uRadius * (1.0 - 2.0 * depth) : -1e6;
 }
+
+// Which of the 5 x 5 parts of a light lie within a rectangle.
+int partsWithin(vec2 low, vec2 high, vec2 shift) {
+  ivec2 a = ivec2(clamp(ceil(2.5 + 2.5 * low - shift), 0.0, 5.0));
+  ivec2 b = ivec2(clamp(ceil(2.5 + 2.5 * high - shift), 0.0, 5.0));
+  return ((1 << b.x) - (1 << a.x)) * (((1 << (5 * b.y)) - (1 << (5 * a.y))) & 0x108421);
+}
+int countBits(int v) {
+  v = (v & 0x55555555) + ((v >> 1) & 0x55555555);
+  v = (v & 0x33333333) + ((v >> 2) & 0x33333333);
+  v = (v & 0x0f0f0f0f) + ((v >> 4) & 0x0f0f0f0f);
+  return (v * 0x01010101) >> 24;
+}
+
+// Soft shadows: the share of the light that is not hidden. What the light sees
+// of the model is cut into squares, small ones near the point and large ones
+// further away. Each square hides those parts of the light that lie behind it
+// as seen from the point (Schwarz and Stamminger, "Bitmask soft shadows",
+// 2007). So the edges get wider with the distance, and things that hide the
+// same part of the light do not count twice.
 float litShare(int i, vec3 p, vec3 normal, float turn) {
   float texel = 2.0 * uRadius / float(textureSize(uShadows, 0).x);
   vec3 f = p + 1.5 * texel * normal - uCenter;
   vec3 q = vec3(dot(f, uShadowRight[i]), dot(f, uShadowUp[i]), dot(f, uShadowToward[i]));
   float height = uRadius - q.z;
   if (height <= 0.0) return 1.0;
-  float bias = 1.5 * texel;
-  vec2 reach = 0.85 * uBoxSize[i] * height;
-  if (any(greaterThan(abs(q.xy) - reach, vec2(uRadius)))) return 1.0;
-  float sum = 0.0;
-  float count = 0.0;
-  for (int k = 0; k < LOOKS; k += 1) {
-    vec2 at = spiral(k, LOOKS, turn);
-    float above = topAt(i, q.xy + at * reach) - q.z;
-    if (above > max(bias, 0.7 * length(at) * height)) { sum += above; count += 1.0; }
+  vec2 size = 0.92 * uBoxSize[i]; // the light is weak at its edges
+  if (any(greaterThan(abs(q.xy) - size * height, vec2(uRadius)))) return 1.0;
+  vec2 shift = fract(turn * vec2(13.7, 31.3));
+  int hidden = 0;
+  float wide = height;
+  int rings = i == 0 ? 4 : 2; // the other lights are weak
+  for (int ring = 0; ring < rings; ring += 1) {
+    wide /= 3.0;
+    for (int k = 0; k < 9; k += 1) {
+      if (k == 4 && ring < rings - 1) continue;
+      vec2 square_ = wide * vec2(2 * (k % 3) - 2, 2 * (k / 3) - 2);
+      vec2 at = square_ + wide * (2.0 * fract(turn * vec2(5.3, 17.9) + float(9 * ring + k) * vec2(0.754878, 0.569840)) - 1.0);
+      float above = topAt(i, q.xy + at * size, ring < 3) - q.z;
+      if (above > 1.5 * texel) hidden |= partsWithin((square_ - wide) / above, (square_ + wide) / above, shift);
+    }
   }
-  // What is close is easily missed by a wide search.
-  float straight = topAt(i, q.xy) - q.z;
-  if (straight > bias && straight < 1.5) { sum += straight; count += 1.0; }
-  // Finding nothing does not mean that there is nothing.
-  float mean = count > 0.0 ? sum / count : 0.4 * height;
-  vec2 wide = max(0.85 * uBoxSize[i] * mean, vec2(0.75 * texel));
-  float lit = 0.0;
-  for (int k = 0; k < TAPS; k += 1) {
-    vec2 at = spiral(k, TAPS, turn + 0.37);
-    lit += topAt(i, q.xy + at * wide) - q.z > max(bias, 0.35 * length(at) * mean) ? 0.0 : 1.0;
-  }
-  return lit / float(TAPS);
+  return 1.0 - float(countBits(hidden)) / 25.0;
 }
 
 #ifdef TINT
