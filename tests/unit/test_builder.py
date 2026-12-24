@@ -200,10 +200,18 @@ def test_given_permutation_must_be_one(builder, database, permutation):
 )
 def test_best_of_several_structures(strains, rmsds, best):
     drafts = {
-        n: SimpleNamespace(strain=strain, rmsds=np.array(rmsd))
+        n: SimpleNamespace(strain=strain, rmsds=np.array(rmsd), relax_obj=0.1)
         for n, (strain, rmsd) in enumerate(zip(strains, rmsds, strict=True))
     }
     assert _find_best(drafts) == best
+
+
+def test_misfit_of_the_net_counts_like_that_of_the_nodes():
+    drafts = {
+        n: SimpleNamespace(strain=1.0, rmsds=np.array([rmsd]), relax_obj=misfit)
+        for n, (rmsd, misfit) in enumerate([(0.10, 0.09), (0.12, 0.05)])
+    }
+    assert _find_best(drafts) == 1
 
 
 def test_equal_blocks_are_shared(database):

@@ -68,10 +68,11 @@ SMALL_STRAIN = 1.0
 MAX_ROUNDS = 3
 
 # Structures whose strain differs by less than this fraction are equally good.
-# The one whose nodes fit their slots best is kept, or the first one if these
-# RMSDs differ by less than the second value.
+# The one is kept whose nodes fit their slots and whose net fits the blocks
+# best, or the first one if the sum of the two deviations differs by less than
+# the second value.
 SAME_STRAIN = 0.02
-SAME_RMSD = 1e-3
+SAME_FIT = 1e-3
 
 # A larger cell is worth mentioning when it promises to save at least this much
 # strain per edge, and at least this fraction of all strain.
@@ -1064,13 +1065,13 @@ def _find_best(drafts):
     lowest = min(draft.strain for draft in drafts.values())
     if not np.isfinite(lowest):
         return next(iter(drafts))
-    rmsds = {
-        key: draft.rmsds.max()
+    misfits = {
+        key: draft.rmsds.max() + draft.relax_obj
         for key, draft in drafts.items()
         if draft.strain <= lowest * (1 + SAME_STRAIN)
     }
-    limit = min(rmsds.values()) + SAME_RMSD
-    return next(key for key, rmsd in rmsds.items() if rmsd <= limit)
+    limit = min(misfits.values()) + SAME_FIT
+    return next(key for key, misfit in misfits.items() if misfit <= limit)
 
 
 def _check_permutations(topology, bbs, given, gains, mirror):

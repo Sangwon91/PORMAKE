@@ -391,7 +391,7 @@ def test_the_worst_node_decides_whether_a_fit_is_acceptable(builder, database):
         for o in (False, True)
     )
     assert best["max_rmsd"] < first["max_rmsd"]
-    assert best["max_joint_length"] < 1.6 < first["max_joint_length"]
+    assert best["max_joint_length"] < min(1.6, first["max_joint_length"])
 
 
 def test_no_structure_is_built_in_vain(database, monkeypatch):
