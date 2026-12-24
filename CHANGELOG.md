@@ -142,7 +142,9 @@ methods are the same as well. Please check these points:
   send the header `X-Pormake: 1`.
 - `Topology.from_net` builds a topology from a description that is not in a file, and
   `Topology.get_edge_ends` tells which nodes an edge joins.
-- `Framework.bond_images`: the cell in which the second atom of each bond lies.
+- `Framework.bond_images`: the cell in which the second atom of each bond lies. It stays
+  right when you edit `atoms` or `bonds`, for example when you copy relaxed coordinates
+  back into a framework and write it with `write_cif`.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - Type information for type checkers (`py.typed`).
 - A [Handbook](./docs/handbook/index.md) for contributors and
