@@ -50,6 +50,7 @@ tools. The last command lets ruff check every commit. Add `--group notebook` to
 | Change how layers and rods of a net are spaced | `src/pormake/layers.py` |
 | Change how nodes are chosen | `src/pormake/orientation.py` |
 | Report another number about a build | `info` in `Builder.build` and its docstring |
+| Change how the page shows structures in 3D | `src/pormake/web/static/viewer.js` and `render/`, see [architecture.md](architecture.md#the-3d-view) |
 | Add an option to the command or web page | The Python API first, then `src/pormake/web/selection.py`, which both share |
 
 ## Dependencies
@@ -62,11 +63,11 @@ because it blocks other packages of the user.
 A new dependency needs a strong reason, because every user has to install it. The
 scaler has its own gradient instead of using JAX
 ([ADR 0006](../adr/0006-drop-jax.md#decision)), and the web page uses the standard
-library only ([ADR 0005](../adr/0005-python-api-first.md#decision)). `3Dmol.js`, which draws the structures, is a copy in
-`src/pormake/web/static/vendor/`, so that the page works without internet. It has the
-licence BSD-3-Clause and PORMAKE has MIT, so `license` in `pyproject.toml` is
-`MIT AND BSD-3-Clause`. Name the licence of any further copy there, and add its text to
-`license-files`.
+library only ([ADR 0005](../adr/0005-python-api-first.md#decision)). The page uses no
+JavaScript library either, so that it works without internet and the package is under MIT
+alone ([ADR 0007](../adr/0007-own-3d-view.md#decision)). If you ever put a copy of
+something else into the package, name its licence in `license` and add its text to
+`license-files` in `pyproject.toml`.
 
 ## Checks on GitHub
 

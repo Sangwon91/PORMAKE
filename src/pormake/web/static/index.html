@@ -7,6 +7,7 @@
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/viewer.css">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
@@ -287,8 +288,10 @@
       </div>
       <div id="viewer" tabindex="0" role="application"
            aria-label="3D view. Arrow keys turn it, plus and minus zoom, 0 resets it."></div>
+      <div id="view-tools"></div>
       <p id="caption" class="hint"></p>
       <div id="net-actions" class="actions" hidden>
+        <label id="color-nets-choice" class="check" hidden><input id="color-nets" type="checkbox"> <span id="color-nets-label"></span></label>
         <button id="net-cif" type="button">Download net as CIF</button>
         <label class="check"><input id="net-edge-atoms" type="checkbox"> with edge centers</label>
         <label class="inline">Scale <input id="net-scale" type="number" min="0.001" max="1000" step="any" value="1"></label>

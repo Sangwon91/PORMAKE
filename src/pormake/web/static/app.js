@@ -496,18 +496,16 @@ function drawBuildButton() {
 }
 
 function markSlots() {
-  const { place } = state;
-  const selected = place.index === undefined ? slotsOf(place) : [place.index];
+  const { place, view } = state;
+  // Half of a structure with a line around it would be hard to look at.
+  const all = view === "framework" ? [] : slotsOf(place);
+  const selected = place.index === undefined ? all : [place.index];
   const blocks = [...new Set(Object.values(state.slots))];
   // Colors that no type of nodes has, as far as there are enough.
   const first = state.net.node_types.length;
   const used = Object.entries(state.slots).map(([slot, block]) => [Number(slot), typeColor(first + blocks.indexOf(block))]);
-  const missing = missingSlots();
-  viewer?.markSlots?.({ selected, used: new Map([...used, ...paleColors(missing)]), missing });
+  viewer?.markSlots({ selected, used: new Map(used), missing: missingSlots() });
 }
-
-// What is taken out is pale. A viewer that knows `missing` can do better.
-const paleColors = (slots) => (state.view === "net" ? [...slots].map((slot) => [slot, "#d5d9de"]) : []);
 
 function drawOptions() {
   const kind = repeatingKind();
@@ -974,10 +972,9 @@ function show(view) {
   drawTabs();
   $("view-message").textContent = "";
   if (view === "net") {
-    $("caption").textContent = `Net ${state.net.name}. The colors are those of the node types. `
-      + "Click a node or an edge to choose a block for it alone, or to take it out.";
     viewer?.showNet(state.net);
     if (state.place) markSlots();
+    colorNets();
   } else if (view === "block") {
     $("caption").textContent = describeShownBlock();
     drawBlockActions();
@@ -985,8 +982,8 @@ function show(view) {
   } else if (view === "crystal") {
     $("caption").textContent = cifOfCrystal() ? "Click a bond to cut it. Pink: the bonds to cut." : "";
     if (cifOfCrystal()) viewer?.showStructure({ cif: cifOfCrystal() });
-    else viewer?.clear?.();
-    viewer?.markBonds?.(markedBonds());
+    else viewer?.clear();
+    viewer?.markBonds(markedBonds());
   } else if (view === "unit") {
     $("caption").textContent = state.unit.caption;
     viewer?.showBlock(state.unit.structure);
@@ -998,32 +995,48 @@ function show(view) {
     const along = kind === "rod" ? " Seen along the rods." : "";
     const several = cells.some((n) => n > 1) ? ` ${cells.join(" × ")} cells are drawn.` : "";
     $("caption").textContent = `${title}.${along}${several} `
-      + "Atoms bonded across a cell face are repeated outside the cell.";
+      + (owners.length ? "Building blocks on the faces of the cell are drawn whole."
+        : "Atoms outside the cell are bonded across its faces.");
     if (isCurrent()) markSlots();
   }
+  if (viewer?.nHydrogenBonds) $("caption").textContent += " Fine dashed lines: hydrogen bonds.";
 }
 
 // Layers say how they are stacked only next to each other.
 const repeatsOf = ({ packing }) => (packing?.kind === "layers" ? [2, 2, packing.copies > 1 ? 2 : 3] : undefined);
 
-// Gives every layer or net a color of its own, if the viewer can do that.
+// The nodes have the colors of their types, or those of the nets if several go
+// through each other.
+function colorNets() {
+  const { name, periodicity } = state.net;
+  const one = periodicity === 3 ? "net" : "layer";
+  const hasSeveral = viewer?.nParts > 1;
+  const isByNet = hasSeveral && $("color-nets").checked;
+  $("color-nets-choice").hidden = !hasSeveral;
+  $("color-nets-label").textContent = `A color for each ${one}`;
+  $("caption").textContent = `Net ${name}. ${isByNet ? `Each ${one} has its own color.` : "The colors are those of the node types."} `
+    + "Click a node or an edge to choose a block for it alone, or to take it out.";
+  viewer?.colorBy(isByNet ? "part" : null);
+}
+
+// Gives every layer or net of a structure a color of its own.
 function colorCopies() {
   const { packing } = shownStructure();
-  const canColor = packing?.copies > 1 && Boolean(viewer?.colorBy);
+  const canColor = Boolean(viewer) && packing?.copies > 1;
   $("structure-actions").hidden = !canColor;
   if (!canColor) return;
   $("color-copies-label").textContent = `A color for each ${packing.kind === "layers" ? "layer" : "net"}`;
   viewer.colorBy($("color-copies").checked ? packing.copy_of_atom : null);
 }
 
-// A click on a node, an edge or an atom selects its slot alone.
+// A click on a node, an edge or a part of a block selects its slot alone.
 function pick(hit) {
   if (state.area === "crystal") {
     if (hit?.kind === "bond" && state.view === "crystal") pickBond(hit.atoms);
     return;
   }
   const slot = hit?.slot;
-  if (!state.slotInfo.has(slot) || (hit.kind === "atom" && !isCurrent())) return;
+  if (!state.slotInfo.has(slot) || (state.view === "framework" && !isCurrent())) return;
   state.actions += 1;
   selectPlace(placeOfSlot(slot));
 }
@@ -1368,7 +1381,7 @@ function openArea(area) {
       restoreCrystal();
       show(view === "unit" ? view : "crystal");
     } else {
-      viewer?.clear?.();
+      viewer?.clear();
     }
     return;
   }
@@ -1593,10 +1606,11 @@ function connectControls() {
   });
   connectPacking({ change: changePacking, isComplete });
   $("color-copies").addEventListener("change", colorCopies);
+  $("color-nets").addEventListener("change", colorNets);
   connectCrystal({
     showCrystal: () => { if (state.area === "crystal") show("crystal"); },
     markBonds: () => {
-      if (state.view === "crystal") viewer?.markBonds?.(markedBonds());
+      if (state.view === "crystal") viewer?.markBonds(markedBonds());
       else show("crystal");
     },
     showUnit: (structure, caption) => {
@@ -1678,7 +1692,7 @@ function openFromAddress() {
 
 async function start() {
   try {
-    viewer = new Viewer($("viewer"));
+    viewer = new Viewer($("viewer"), { tools: $("view-tools") });
     viewer.onPick = pick;
   } catch (error) {
     $("caption").textContent = error.message;

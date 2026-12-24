@@ -181,13 +181,19 @@ Click a node or an edge in the 3D view to give it a block of its own, to turn it
 
 **Save work** writes all your choices and files to one file, which **Open work** reads again.
 
+The 3D view can measure distances, show the pores, and save pictures, films and models for Blender.
+
 The page runs on your own computer and works without internet for the nets that come with the package.
 
 ```bash
 pormake web
 ```
 
-<img src="docs/assets/web-page.png" width=700>
+<img src="docs/assets/web-page.png" width=700 alt="The page with HKUST-1 in the 3D view">
+
+These two pictures were saved from the 3D view: HKUST-1 with its pore surface and the largest sphere that fits in, and Zn-MOF-74 as space-filling atoms.
+
+<img src="docs/assets/web-pores.webp" width=345 alt="HKUST-1 with its pore surface and largest free sphere"> <img src="docs/assets/web-MOF-74.webp" width=345 alt="Zn-MOF-74, space filling, seen along its channels">
 
 The page has no login. Do not make it reachable from other computers unless you trust everyone there. A build that needs more than 2 GB of memory or five minutes is stopped. Options change these limits, and let you use your own directories of nets (`.cgd`) and building blocks (`.xyz`) instead of the bundled ones:
 

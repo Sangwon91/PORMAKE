@@ -140,6 +140,14 @@ methods are the same as well. Please check these points:
   with `--arrangement` and `--mirror`. Both suggest a larger cell where neighboring blocks
   may arrange better in it. Programs that use the addresses of the page under `/api/` must
   send the header `X-Pormake: 1`.
+- The 3D view of this page shows nets, blocks and structures as if they existed: solid
+  spheres and bonds with measured colors of metals, soft shadows and reflections, and path
+  tracing as soon as the picture rests. Blocks on the faces of the cell are drawn whole,
+  hydrogen bonds as dashed lines, and layers or nets can each have a color of their own.
+  You can choose the style, material and light, see coordination polyhedra, the pore
+  surface and the largest sphere that fits, fly through the pores, measure distances
+  and angles, and save pictures up to 4K (PNG), a film of a turn (MP4) and the model for
+  Blender or a phone (GLB). It needs a browser with WebGL2.
 - `Topology.from_net` builds a topology from a description that is not in a file, and
   `Topology.get_edge_ends` tells which nodes an edge joins.
 - `Framework.bond_images`: the cell in which the second atom of each bond lies. It stays
@@ -170,8 +178,6 @@ methods are the same as well. Please check these points:
 - `Database.serialize()` does nothing except to show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name.
-- The license of the package is `MIT AND BSD-3-Clause`. PORMAKE itself is still under MIT;
-  the web page contains a copy of 3Dmol.js, which is under BSD-3-Clause.
 - The wheel is smaller, and neither figures nor documents are in the source archive.
 - Lower bounds of the dependencies: `numpy>=1.26`, `scipy>=1.11.2` and
   `spglib>=2.7.0` are now listed because PORMAKE imports them directly.
