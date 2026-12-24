@@ -8,6 +8,7 @@ from pormake.decomposer.matching import fit
 from pormake.decomposer.rebuild import (
     Slot,
     _without_settling,
+    build_again,
     build_from_slots,
 )
 from pormake.fits import good_fits
@@ -54,6 +55,13 @@ def test_nodes_of_a_crystal_keep_their_hand(nearly_achiral):
     assert farthest_atom(rebuilt, slots) < 1e-6
     for i, order in orders.items():
         np.testing.assert_array_equal(rebuilt.info["permutations"][i], order)
+
+
+def test_a_proof_judges_by_itself(nearly_achiral, caplog):
+    """The builder must not warn users about a structure they never see."""
+    with caplog.at_level("DEBUG"):
+        build_again(*nearly_achiral, keep_cell=False)
+    assert not caplog.records
 
 
 def test_blocks_do_not_settle():

@@ -542,7 +542,10 @@ def build_again(topology, slots, *, keep_cell):
     atoms : numpy.ndarray of int
         For every atom the one of the crystal that it stands for.
     """
-    framework = build_from_slots(topology, slots, slots if keep_cell else None)
+    with without_messages():
+        framework = build_from_slots(
+            topology, slots, slots if keep_cell else None
+        )
     return framework, np.concatenate([slot.atoms for slot in slots])
 
 
