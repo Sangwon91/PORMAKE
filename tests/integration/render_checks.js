@@ -5,11 +5,15 @@ import { packPrimitives } from "/static/render/bvh.js";
 import { Camera } from "/static/render/camera.js";
 import { readCif } from "/static/render/cif.js";
 import { Finish } from "/static/render/finish.js";
+import { FlightCamera } from "/static/render/flight.js";
 import { Gpu } from "/static/render/gl.js";
-import { distance, quasiRandom, turnAbout } from "/static/render/math.js";
+import { distance, norm, quasiRandom, turnAbout } from "/static/render/math.js";
 import { PathTracer } from "/static/render/path.js";
+import { takePicture } from "/static/render/picture.js";
 import { drawCrystal, drawNet } from "/static/render/pieces.js";
+import { findPassage, findPores, spaceOf } from "/static/render/pores.js";
 import { Raster } from "/static/render/raster.js";
+import { angleAt, torsion } from "/static/render/ruler.js";
 import { Parts, Scene, blockScene, netScene } from "/static/render/scene.js";
 import { makeFurnace, makeStudio } from "/static/render/studio.js";
 import { Viewer } from "/static/viewer.js";
@@ -145,6 +149,53 @@ function sizesOfParts({ atoms, bonds }) {
   const sizes = new Map();
   atoms.forEach((_, i) => sizes.set(find(i), (sizes.get(find(i)) ?? 0) + 1));
   return [...sizes.values()].sort((a, b) => b - a);
+}
+
+// One atom of carbon in a cubic cell.
+const LATTICE = 10;
+const RADIUS = 1.7;
+const cubic = () => {
+  const cell = [[LATTICE, 0, 0], [0, LATTICE, 0], [0, 0, LATTICE]];
+  return { ...spaceOf({ cell, atoms: [{ symbol: "C", fraction: [0.2, 0.3, 0.4] }] }), cell };
+};
+const roomAt = (place) => {
+  const away = place.map((v, k) => { const f = v / LATTICE - [0.2, 0.3, 0.4][k]; return LATTICE * (f - Math.round(f)); });
+  return norm(away) - RADIUS;
+};
+
+// The view as the page has it, as large as the pictures of the other checks. It
+// takes seconds to start without a graphics processor, so the checks share it.
+let shared = null;
+function theViewer() {
+  shared ??= addViewer();
+  shared.viewer.choose({ style: "ball", quality: "fast" });
+  return shared;
+}
+function addViewer() {
+  const element = document.createElement("div");
+  const tools = document.createElement("div");
+  Object.assign(element.style, { width: "96px", height: "64px" });
+  element.setPointerCapture = () => {}; // only real pointers can be captured
+  document.querySelector("main").append(element, tools);
+  const viewer = new Viewer(element, { tools });
+  const rest = async (what) => {
+    await new Promise((resolve, reject) => {
+      viewer.onRest = resolve;
+      setTimeout(() => reject(new Error(`${what}: the view does not come to rest`)), 20000);
+    });
+    equal(viewer.request, null, `${what}: a frame is waiting`);
+  };
+  const click = (point) => {
+    const [x, y] = viewer.camera.project(point);
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const place = { clientX: left + (0.5 + 0.5 * x) * width, clientY: top + (0.5 - 0.5 * y) * height, pointerId: 1, bubbles: true };
+    let hit = null;
+    viewer.onPick = (found) => { hit = found; };
+    element.dispatchEvent(new PointerEvent("pointerdown", place));
+    element.dispatchEvent(new PointerEvent("pointerup", place));
+    return hit;
+  };
+  return { element, tools, viewer, rest, click };
 }
 
 const CHECKS = {
@@ -318,10 +369,12 @@ const CHECKS = {
     equal(drawn.origins.every(({ index, slot }) => slot === owners[index]), true, "slots");
     for (const slot of [1, 2]) equal(drawn.origins.filter((origin) => origin.slot === slot).length, 8, `atoms of slot ${slot}`);
     equal(sizesOfParts(drawCrystal(crystal, { owners, repeats: [2, 2, 1] })).join(), "33,33", "atoms in four cells");
-    // Without owners every atom is there, and none is alone.
+    // Without owners every atom and every bond is there, and both layers hang
+    // together.
     const loose = drawCrystal(crystal);
     equal(new Set(loose.origins.map(({ index }) => index)).size, 5, "atoms of the file");
-    equal(sizesOfParts(loose).every((size) => size > 1), true, "no atom alone");
+    equal(new Set(loose.bondOrigins.map(({ atoms, image }) => `${atoms} ${image}`)).size, 6, "bonds of the file");
+    equal(sizesOfParts(loose).length, 2, "parts without owners");
   },
 
   async layers_are_framed_without_their_tall_cell() {
@@ -342,38 +395,171 @@ const CHECKS = {
   },
 
   async view_rests_when_it_is_finished_and_survives_a_lost_context() {
-    const element = document.createElement("div");
-    element.style.width = "96px";
-    element.style.height = "64px";
-    document.querySelector("main").append(element);
-    const viewer = new Viewer(element);
-    viewer.choose({ quality: "fast" });
-    const rest = async (what) => {
-      await new Promise((resolve, reject) => {
-        viewer.onRest = resolve;
-        setTimeout(() => reject(new Error(`${what}: the view does not come to rest`)), 20000);
-      });
-      equal(viewer.request, null, `${what}: a frame is waiting`);
-    };
+    const { viewer, rest, click } = theViewer();
     viewer.showBlock(MOLECULE);
     await rest("block");
     equal(viewer.canvas.getAttribute("aria-label"), "Building block with the atoms 1 C, 1 Cu, 1 H, 1 N, 2 O.", "description");
-    // Clicking the middle atom.
-    const [x, y] = viewer.camera.project([0, 0, 0]);
-    const { left, top, width, height } = element.getBoundingClientRect();
-    const place = { clientX: left + (0.5 + 0.5 * x) * width, clientY: top + (0.5 - 0.5 * y) * height, pointerId: 1, bubbles: true };
-    let hit = null;
-    viewer.onPick = (found) => { hit = found; };
-    element.setPointerCapture = () => {};
-    element.dispatchEvent(new PointerEvent("pointerdown", place));
-    element.dispatchEvent(new PointerEvent("pointerup", place));
+    const hit = click([0, 0, 0]);
     equal(`${hit?.kind} ${hit?.element} ${hit?.index}`, "atom Cu 0", "what was clicked");
     const lost = viewer.gpu.gl.getExtension("WEBGL_lose_context");
     lost.loseContext();
     await sleep(100);
     lost.restoreContext();
     await rest("after the loss of the context");
-    element.remove();
+  },
+
+  async bonds_of_a_crystal_can_be_clicked_and_marked() {
+    const { viewer, rest, click } = theViewer();
+    // One layer, seen from above, so that nothing hides anything.
+    viewer.showStructure({ cif: CIF.replace(/ 0\.0$/gm, " 0.3") });
+    viewer.camera.jump(viewer.camera.fit(viewer.scene, { turn: [0, 0, 0, 1] }));
+    await rest("crystal");
+    const { scene } = viewer;
+    const places = scene.sources.flatMap((source, i) => {
+      if (source.kind !== "bond") return [];
+      const at = scene.primitives.subarray(12 * i, 12 * i + 8);
+      return [{ atoms: source.atoms, middle: [0, 1, 2].map((k) => (at[k] + at[k + 4]) / 2) }];
+    });
+    const found = places.map(({ middle }) => click(middle));
+    equal(found.every((hit) => hit?.kind === "bond"), true, "bonds are found");
+    equal(found.map((hit) => hit.atoms.join("-")).join(), places.map(({ atoms }) => atoms.join("-")).join(), "their atoms");
+    const before = scene.primitives.slice();
+    const changed = () => new Set([...scene.primitives].flatMap((v, i) => (v === before[i] ? [] : [scene.sources[Math.floor(i / 12)].atoms.join("-")])));
+    viewer.markBonds([[2, 1], [0, 3]]);
+    equal([...changed()].sort().join(), "0-3,1-2", "marked bonds");
+    viewer.choose({ style: "stick" });
+    equal(viewer.scene.ownLooks.size > 0, true, "marks stay in another style");
+    viewer.choose({ style: "ball" });
+    viewer.markBonds([]);
+    equal(viewer.scene.primitives.join(), before.join(), "no marks");
+    viewer.clear();
+    equal(viewer.kind, null, "nothing is left");
+    equal(click([0, 0, 0]), null, "nothing to click");
+    viewer.showBlock(MOLECULE);
+    await rest("after it was empty");
+  },
+
+  async blocks_away_from_the_origin_are_framed() {
+    const away = [40, -25, 60];
+    const moved = { ...MOLECULE, atoms: MOLECULE.atoms.map(([symbol, ...p]) => [symbol, ...p.map((v, k) => v + away[k])]) };
+    const [a, b] = [MOLECULE, moved].map((block) => blockScene(block));
+    near(b.radius, a.radius, 1e-4, "size");
+    near(distance(b.center, a.center.map((v, k) => v + away[k])), 0, 1e-4, "place");
+  },
+
+  // Between the atoms of a simple cubic lattice the largest sphere sits in the
+  // middle of eight atoms, and the window has four around it.
+  async pores_of_a_simple_lattice_are_known() {
+    const { points, normals, sphere } = findPores(cubic());
+    near(sphere.radius, (Math.sqrt(3) / 2) * LATTICE - RADIUS, 0.01, "radius of the largest sphere");
+    [0.7, 0.8, 0.9].forEach((v, k) => near(sphere.center[k], v, 0.01, "its middle"));
+    equal(points.length > 3000 && points.length % 9 === 0, true, "triangles");
+    let [far, bent] = [0, 1];
+    for (let i = 0; i < points.length; i += 3) {
+      const p = points.subarray(i, i + 3);
+      far = Math.max(far, Math.abs(roomAt([...p]) - 1.4));
+      const out = [0, 1, 2].map((k) => { const f = p[k] / LATTICE - [0.2, 0.3, 0.4][k]; return f - Math.round(f); });
+      bent = Math.min(bent, Math.abs(out.reduce((sum, v, k) => sum + v * normals[i + k], 0)) / norm(out));
+    }
+    near(far, 0, 0.05, "distance of the surface from where the probe touches");
+    near(bent, 1, 0.02, "direction of the surface");
+    // Larger atoms close the windows first, and then fill everything.
+    equal(findPores({ ...cubic(), radii: [6] }).isOpen, false, "whether closed pores are open");
+    equal(findPores({ ...cubic(), radii: [8] }).points.length, 0, "surface of a dense crystal");
+  },
+
+  async flight_keeps_away_from_the_atoms_and_never_ends() {
+    const space = cubic();
+    const passage = findPassage({ ...space, center: [0.7, 0.8, 0.9] });
+    near(passage.narrowest, Math.SQRT1_2 * LATTICE - RADIUS, 0.05, "radius of the window");
+    near(norm(passage.shift), LATTICE, 1e-6, "way to the next pore");
+    const camera = new FlightCamera(passage, { cell: space.cell, repeats: [3, 3, 3], isReduced: false });
+    const eyeOf = () => camera.view({ center: [0, 0, 0], radius: 50, cell: space.cell }, { hasTable: false }).eye;
+    let before = eyeOf();
+    let nJumps = 0;
+    for (let i = 0; i < 400; i += 1) {
+      equal(camera.advance(0.05), true, "it flies on");
+      const eye = eyeOf();
+      equal(roomAt(eye) > passage.narrowest - 0.3, true, "room around the camera");
+      equal(eye.every((v) => v >= LATTICE - 1e-3 && v <= 2 * LATTICE + 1e-3), true, "in the cell in the middle");
+      // Coming in on the other side is a step of one cell.
+      const jump = camera.jumped ?? [0, 0, 0];
+      nJumps += norm(jump) > 0;
+      near(distance(eye, before.map((v, k) => v + jump[k])), 0, 0.5, "step");
+      before = eye;
+    }
+    equal(nJumps > 5, true, "it goes round");
+  },
+
+  async distances_and_angles_are_right() {
+    near(angleAt([1, 0, 0], [0, 0, 0], [0, 2, 0]), 90, 1e-9, "right angle");
+    near(angleAt([1, 0, 0], [0, 0, 0], [-1, Math.sqrt(3), 0]), 120, 1e-9, "angle of a hexagon");
+    // Looking along z with x upright, y points to the right. So this turns the
+    // last atom clockwise, which counts as positive (IUPAC Gold Book).
+    const last = (angle) => [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180), 1];
+    for (const angle of [60, -60, 111.5, 180]) {
+      near(Math.abs(torsion([1, 0, 0], [0, 0, 0], [0, 0, 1], last(angle)) - angle) % 360, 0, 1e-6, `torsion ${angle}`);
+    }
+  },
+
+  // Large pictures are drawn in strips, which must not be seen.
+  async saved_pictures_have_the_right_size_and_no_seams() {
+    const [width, height] = [40, 90];
+    const read = async (blob) => {
+      const image = await createImageBitmap(blob);
+      const context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, image.width, image.height);
+    };
+    const finish = new Finish(gpu);
+    const pictures = {};
+    for (const [name, look, strip] of [["whole", "transparent", 1e6], ["strips", "transparent", width * (128 + 20)], ["bright", "bright", 1e6]]) {
+      const stage = setUp(blockScene(MOLECULE), makeStudio(look), { size: [width, height] });
+      raster.resize(width, height);
+      raster.render(stage.view());
+      const lens = { focus: 1, aperture: 0 };
+      const shares = [];
+      const blob = await takePicture({ ...stage, gpu, raster, path: tracer, finish, lens }, {
+        width, height, strip, samples: 24, noise: 0, report: (share) => shares.push(share),
+      });
+      equal(blob.type, "image/png", "kind of file");
+      pictures[name] = await read(blob);
+      equal(`${pictures[name].width} ${pictures[name].height}`, `${width} ${height}`, "size");
+      equal(shares.every((share, i) => share >= (shares[i - 1] ?? 0)) && shares.at(-1) === 1, true, "what is reported");
+    }
+    const alpha = ({ data }) => [...data].filter((_, i) => i % 4 === 3);
+    const [whole, strips, bright] = [pictures.whole, pictures.strips, pictures.bright].map(alpha);
+    equal(bright.every((v) => v === 255), true, "a picture with a background covers everything");
+    equal(whole[0] === 0 && Math.max(...whole) === 255, true, "a picture without background shows the model alone");
+    near(mean(whole.map((v, i) => Math.abs(v - strips[i]))), 0, 3, "difference of the outlines");
+    near(Math.max(...whole.map((v, i) => Math.abs(v - strips[i]))), 0, 90, "largest difference of the outlines");
+  },
+
+  async tools_change_the_view_and_follow_it() {
+    const { element, tools, viewer, rest, click } = theViewer();
+    viewer.clear();
+    const find = (kind, text) => [...tools.querySelectorAll(kind)].find((node) => node.textContent.trim().startsWith(text));
+    const isShown = (node) => !node.closest("[hidden]");
+    equal(find("button", "Save").disabled, true, "nothing to save yet");
+    viewer.showStructure({ cif: CIF, owners: [0, 1, 1, 2, 2] });
+    await rest("structure");
+    const style = find("label", "Style").querySelector("select");
+    style.value = "polyhedra";
+    style.dispatchEvent(new Event("change"));
+    equal(viewer.choices.style, "polyhedra", "style");
+    find("button", "Measure").click();
+    const [zinc, carbon] = [0, 1].map((index) => viewer.scene.sources.find((source) => source?.kind === "atom" && source.index === index));
+    equal(click(zinc.position) ?? click(carbon.position), null, "clicks measure instead");
+    equal(/^Zn1–C2 \d+\.\d{3} Å$/.test(viewer.message()), true, viewer.message());
+    element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    equal(viewer.isMeasuring, false, "Escape ends measuring");
+    find("button", "Fly").click();
+    for (let i = 0; i < 100 && !tools.querySelector(".view-bad") && !viewer.isFlying; i += 1) await sleep(50);
+    equal(viewer.isFlying || Boolean(tools.querySelector(".view-bad")), true, "flies or says why not");
+    viewer.fly(false);
+    viewer.showBlock(MOLECULE);
+    equal(isShown(find("button", "Fly")), false, "no flight through a block");
+    equal(isShown(find("button", "Measure")), true, "measuring in a block");
   },
 };
 

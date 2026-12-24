@@ -6,7 +6,7 @@ const FLAT = 0.12; // angstrom that corners of one face may differ from its plan
 
 // The faces of the hull of a few points, each as its corners in order. Points
 // in one plane give both sides of it.
-export function hullFaces(points) {
+function hullFaces(points) {
   const faces = new Map();
   for (let i = 0; i < points.length; i += 1) {
     for (let j = i + 1; j < points.length; j += 1) {

@@ -18,6 +18,7 @@ const SCENES = {
     floor: { radiance: 0.72, roughness: 1, index: 1 },
     backdrop: { high: 0.86, glow: 0 },
     exposure: 1,
+    lamp: 2,
   },
   dark: {
     boxes: [
@@ -29,12 +30,11 @@ const SCENES = {
     floor: { radiance: 0.018, roughness: 0.22, index: 1.5 },
     backdrop: { low: [0.014, 0.015, 0.018], high: 0.7, glow: 0.035 },
     exposure: 1,
+    lamp: 2.2,
   },
 };
 // Without a table, some light still comes from below.
 const GROUND = 0.42;
-
-export const SCENE_NAMES = ["bright", "dark", "transparent"];
 
 const boxShape = (x, y) => {
   const [p, q] = [x * x, y * y];
@@ -49,7 +49,7 @@ function makeBox({ from, size, color, power }) {
 }
 
 // The light that arrives from the boxes on a surface with the given normal.
-export function boxIrradiance(box, normal, steps = 24) {
+function boxIrradiance(box, normal, steps = 24) {
   const sum = [0, 0, 0];
   const area = (4 * box.size[0] * box.size[1]) / (steps * steps);
   for (let i = 0; i < steps * steps; i += 1) {
@@ -86,13 +86,15 @@ function measureRoom(room, steps = 48) {
   return { onTable, mean };
 }
 
-// Everything that the shaders need to know about a scene. `hasTable` is false
-// when the camera is inside of a structure.
-export function makeStudio(name, { hasTable = true } = {}) {
+// Everything that the shaders need to know about a scene. `view` is how far one
+// sees inside of a structure; there is no table then, but a lamp beside the
+// camera and some haze, in which the end of the structure disappears.
+export function makeStudio(name, { view = Infinity } = {}) {
   const isTransparent = name === "transparent";
-  const { boxes, room: walls, floor, backdrop, exposure } = SCENES[isTransparent ? "bright" : name];
+  const { boxes, room: walls, floor, backdrop, exposure, lamp } = SCENES[isTransparent ? "bright" : name];
   const lights = boxes.map(makeBox);
-  const table = hasTable && !isTransparent;
+  const isInside = view < Infinity;
+  const table = !isInside && !isTransparent;
   const room = { back: [1, 1, 1].map(() => floor.radiance), ...walls };
   const { onTable, mean } = measureRoom(room);
   const irradiance = lights.map((box) => boxIrradiance(box, [0, 1, 0])).concat([onTable])
@@ -110,6 +112,7 @@ export function makeStudio(name, { hasTable = true } = {}) {
     name,
     hasTable: table,
     isTransparent,
+    isInside,
     lights,
     exposure,
     paint,
@@ -137,6 +140,8 @@ export function makeStudio(name, { hasTable = true } = {}) {
         uTableIndex: floor.index,
         uHasTable: table,
         uIsTransparent: isTransparent,
+        uHaze: isInside ? 1.6 / view : 0,
+        uLamp: lamp,
       };
     },
   };

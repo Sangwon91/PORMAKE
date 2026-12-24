@@ -4,7 +4,6 @@
 import { BLOOM_DOWN, BLOOM_UP, FILM } from "./glsl-finish.js";
 import { Program } from "./gl.js";
 
-const LEVELS = 5;
 const GLARE = 0.045;
 
 export class Finish {
@@ -26,7 +25,9 @@ export class Finish {
     gpu.release(...(this.levels ?? []).flat());
     Object.assign(this, { width, height, levels: [] });
     let [w, h] = [width, height];
-    for (let i = 0; i < LEVELS && Math.min(w, h) > 8; i += 1) {
+    // The glare is as wide as the same share of every picture.
+    const count = Math.round(Math.log2(Math.min(w, h) / 25));
+    for (let i = 0; i < count; i += 1) {
       [w, h] = [Math.ceil(w / 2), Math.ceil(h / 2)];
       const options = { width: w, height: h, formats: ["RGBA16F"], linear: true };
       this.levels.push([gpu.target(options), gpu.target(options)]);
@@ -35,7 +36,8 @@ export class Finish {
 
   // Writes `color`, or a mixture of it and `from`, to a target or the canvas.
   // `marks` holds the numbers and primitives of what may have a line around.
-  develop(target, color, { from = color, share = 1, exposure = 1, marks = null, isFlipped = false } = {}) {
+  // Files begin with the upper row, and their colors do not contain the alpha.
+  develop(target, color, { from = color, share = 1, exposure = 1, marks = null, isForFile = false } = {}) {
     const { gpu, programs } = this;
     this.#resize(color.width, color.height);
     gpu.gl.disable(gpu.gl.BLEND);
@@ -52,7 +54,7 @@ export class Finish {
     const { width, height } = target ?? gpu.canvas;
     gpu.fill(target, programs.film, {
       uColor: color, uFrom: from, uMix: share, uBloom: source, uGlare: this.levels.length ? GLARE : 0,
-      uExposure: exposure, uSize: [width, height], uIsFlipped: isFlipped, uIsLinear: false,
+      uExposure: exposure, uSize: [width, height], uIsForFile: isForFile, uIsLinear: false,
       uHasMarks: Boolean(marks), uIds: marks?.ids ?? this.noIds, uPrimitives: marks?.primitives ?? this.noPrimitives,
       uMark: marks?.color ?? [0, 0, 0], uMarkWidth: marks?.width ?? 0,
     });

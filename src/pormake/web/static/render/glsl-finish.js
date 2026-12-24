@@ -173,7 +173,7 @@ uniform sampler2D uColor, uFrom, uBloom;
 uniform float uMix;       // share of uColor, the rest is uFrom
 uniform float uExposure, uGlare;
 uniform vec2 uSize;
-uniform bool uIsFlipped;  // for pictures that are read back
+uniform bool uIsForFile;
 uniform bool uIsLinear;   // no film at all, for tests
 uniform bool uHasMarks;
 uniform usampler2D uIds;
@@ -195,9 +195,10 @@ bool isMarked(ivec2 pixel) {
 }
 void main() {
   vec2 place = gl_FragCoord.xy / uSize;
-  if (uIsFlipped) place.y = 1.0 - place.y;
+  if (uIsForFile) place.y = 1.0 - place.y;
   vec4 light = mix(texture(uFrom, place), texture(uColor, place), uMix);
   if (uIsLinear) { result = light; return; }
+  float alpha = light.a; // glare does not make anything see-through
   light = mix(light, texture(uBloom, place), uGlare);
   vec3 c = uExposure * light.rgb / max(light.a, 1e-4);
   float peak = max(largest(c), 1e-6);
@@ -208,7 +209,6 @@ void main() {
   // A trace of grain, against bands in smooth backgrounds.
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   c += grain / 255.0;
-  float alpha = light.a;
   if (uHasMarks) {
     vec2 at = place * vec2(textureSize(uIds, 0));
     ivec2 pixel = ivec2(at);
@@ -223,7 +223,7 @@ void main() {
     c = mix(c, uMark, line);
     alpha = mix(alpha, 1.0, line);
   }
-  result = vec4(c * alpha, alpha);
+  result = vec4(uIsForFile ? c : c * alpha, alpha);
 }`;
 
 // Takes a picture over, in another size.

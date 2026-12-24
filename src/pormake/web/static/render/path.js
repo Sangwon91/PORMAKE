@@ -5,7 +5,6 @@ import { PATH, PREPARE, REST, RESTORE, SMOOTH } from "./glsl-path.js";
 import { Program } from "./gl.js";
 
 const ROUNDS = 5; // of the denoiser
-const FIRST_CHECK = 64; // samples before the noise is judged
 
 export class PathTracer {
   constructor(gpu, { budget = 13, tile = 128 } = {}) {
@@ -25,10 +24,11 @@ export class PathTracer {
 
   // Starts a new picture. `uniforms` holds camera, studio and scene.
   // `noise` is what may be left at the end, relative to the brightness.
-  begin(uniforms, { width, height, samples = 1024, noise = 0.012 }) {
+  // It is judged for the first time after `check` samples.
+  begin(uniforms, { width, height, samples = 1024, noise = 0.012, check = 64 }) {
     this.#resize(width, height);
-    Object.assign(this, { uniforms, nSamples: samples, noise, isRunning: true, isDone: false, pass: 0 });
-    this.passStarted = performance.now();
+    Object.assign(this, { uniforms: { uWindow: [0, 0, 1, 1], ...uniforms }, nSamples: samples, noise, firstCheck: check });
+    Object.assign(this, { isRunning: true, isDone: false, pass: 0 });
     const { tiles } = this;
     for (const tile of tiles) Object.assign(tile, { samples: 0, isDone: false });
     this.next = 0;
@@ -70,11 +70,6 @@ export class PathTracer {
   dispose() {
     this.gpu.release(...(this.sums ?? []), this.scratch, this.counts, this.rest, ...(this.smoothed ?? []));
     this.sums = null;
-  }
-
-  // The number of samples that every pixel has at least.
-  get samples() {
-    return this.isDone ? this.pass : Math.max(0, this.pass);
   }
 
   #trace({ corner, size, samples }) {
@@ -133,7 +128,7 @@ export class PathTracer {
       this.pass += 1;
       isComplete = true;
       if (this.pass >= this.nSamples || tiles.every((tile) => tile.isDone)) this.isDone = true;
-      else if (this.pass >= FIRST_CHECK && this.pass % 16 === 0) this.#judge();
+      else if (this.pass >= this.firstCheck && this.pass % 8 === 0) this.#judge();
     }
     this.#readRest();
     return isComplete;
@@ -153,7 +148,7 @@ export class PathTracer {
     const { gl } = gpu;
     this.#writeCounts();
     gpu.fill(this.rest, this.programs.rest, {
-      uSum0: this.sums[0], uSum1: this.sums[1], uCounts: this.counts, uTile: this.tileSize,
+      uSum0: this.sums[0], uSum1: this.sums[1], uSum2: this.sums[2], uCounts: this.counts, uTile: this.tileSize,
     });
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);

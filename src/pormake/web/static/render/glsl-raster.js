@@ -532,7 +532,12 @@ vec3 shade(Surface s, Probe probe, vec3 p, vec3 v, vec3 flatNormal, float ao, fl
   vec3 wn = uStudio * n;
   vec3 wr = uStudio * r;
   vec4 matte = texture(uStudioMap, vec3(toSquare(wn), ${STUDIO_LAYERS - 1}.0));
+#ifdef INSIDE
+  // Some light finds its way from everywhere.
+  mat3 lit = mat3(0.22 * uBoxColor[0], 0.7 * uBoxColor[1], 0.4 * uBoxColor[2]);
+#else
   mat3 lit = litAt(p, flatNormal, vec3(greaterThan(matte.gba, vec3(1e-4))), turn, 0.5);
+#endif
 
   // The room, as far as it is visible, and light from the parts in its way.
   float open = clamp(0.282095 * probe.open.x + 0.325735 * dot(probe.open.yzw, n), 0.0, 1.0);
@@ -640,6 +645,25 @@ uniform sampler2D uTableShade;
 uniform float uTableReach;
 uniform vec3 uTablePlace; // below the middle of the model
 uniform bool uIsTransparent;
+#ifdef INSIDE
+uniform float uHaze, uLamp;
+
+// What a small lamp beside the camera adds.
+vec3 lampLight(Surface s, vec3 p, vec3 v) {
+  vec3 l = uEye - 1.2 * uRight + 1.6 * uUp - p;
+  float away = dot(l, l);
+  l = normalize(l);
+  float nl = max(0.0, dot(s.normal, l));
+  float nv = clamp(dot(s.normal, v), 0.02, 1.0);
+  vec3 h = normalize(l + v);
+  float nh = clamp(dot(s.normal, h), 0.0, 1.0);
+  float alpha = square(max(s.roughness, 0.15));
+  vec3 f0 = s.kind == METAL ? s.color : vec3(normalReflectance(s.index));
+  vec3 sum = lobe(alpha, nh) * visibility(alpha, nl, nv) * fresnel(f0, dot(v, h));
+  if (s.kind != METAL) sum += s.color / PI;
+  return uLamp * PI * sum * nl / (1.0 + away / 60.0);
+}
+#endif
 #ifdef MIRROR
 uniform sampler2D uMirror; // the model as the table reflects it
 uniform usampler2D uMirrorGeometry;
@@ -732,6 +756,14 @@ void main() {
 #endif
   if (id == -1) light += weight * behind;
   else if (id == -2) light += weight * tableLight(p, d, place, t, ao, turn, behind);
-  else light += weight * shade(surfaceOf(id, p, normal), probeAt(id, p), p, -d, normal, ao, turn);
+  else {
+    Surface s = surfaceOf(id, p, normal);
+#ifdef INSIDE
+    light += weight * (shade(s, Probe(vec4(2.6, 0.0, 0.0, 0.0), 0.5 * uModelColor), p, -d, normal, ao, turn) + lampLight(s, p, -d) * ao);
+    light = mix(behind, light, exp(-square(t * uHaze)));
+#else
+    light += weight * shade(s, probeAt(id, p), p, -d, normal, ao, turn);
+#endif
+  }
   result.rgb = light;
 }`;

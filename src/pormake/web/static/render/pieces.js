@@ -13,7 +13,7 @@ const NONE = [0, 0, 0];
 // first face of the drawn cells are repeated on the last one.
 //
 // Returns [piece, image] for each copy.
-export function choosePieces(centers, links, repeats, isClosed = [true, true, true]) {
+function choosePieces(centers, links, repeats, isClosed = [true, true, true]) {
   const neighbors = centers.map(() => []);
   for (const [u, v, shift] of links) {
     neighbors[u].push([v, shift]);
@@ -196,7 +196,8 @@ function growToward(main, drawn, wanted, around, keyOf) {
 }
 
 // The atoms and bonds to draw of a crystal: whole building blocks if `owners`
-// tells to which slot every atom belongs, else connected atoms.
+// tells to which slot every atom belongs, else connected atoms, and in that
+// case every bond.
 //
 // Atoms are [symbol, x, y, z] and bonds [i, j]. `origins` tells for each atom
 // its index in the crystal, its slot and its cell, and `bondOrigins` the bond
@@ -208,16 +209,18 @@ export function drawCrystal({ cell, atoms: all, bonds: links }, { owners = null,
   const joints = links.map(([i, j, image]) => [pieceOf[i], pieceOf[j], subtract(add(shifts[i], image), shifts[j])])
     .filter(([u, v, shift]) => u !== v || shift.some((n) => n !== 0));
 
-  const drawn = { cell, atoms: [], bonds: [], origins: [], bondOrigins: [] };
+  const drawn = { cell, repeats, atoms: [], bonds: [], origins: [], bondOrigins: [] };
   const places = new Map();
+  const addAtom = (i, place) => {
+    if (places.has(`${i} ${place}`)) return;
+    places.set(`${i} ${place}`, drawn.atoms.length);
+    drawn.atoms.push([all[i].symbol, ...toCartesian(add(all[i].fraction, place), cell)]);
+    drawn.origins.push({ index: i, slot: owners?.[i] ?? null, image: place });
+  };
   for (const [u, image] of choosePieces(centers, joints, repeats)) {
-    for (const i of pieces[u]) {
-      const place = add(image, shifts[i]);
-      places.set(`${i} ${place}`, drawn.atoms.length);
-      drawn.atoms.push([all[i].symbol, ...toCartesian(add(all[i].fraction, place), cell)]);
-      drawn.origins.push({ index: i, slot: owners?.[i] ?? null, image: place });
-    }
+    for (const i of pieces[u]) addAtom(i, add(image, shifts[i]));
   }
+  if (!owners) showEveryBond(links, drawn.origins.slice(), places, addAtom);
   const bondsOf = all.map(() => []);
   for (const bond of links) bondsOf[bond[0]].push(bond);
   drawn.origins.forEach(({ index, image: place }, from) => {
@@ -229,6 +232,17 @@ export function drawCrystal({ cell, atoms: all, bonds: links }, { owners = null,
     }
   });
   return drawn;
+}
+
+// Adds atoms until every bond of the crystal can be seen, and clicked, at least
+// once: also those with which a framework goes on.
+function showEveryBond(links, origins, places, addAtom) {
+  const copies = new Map();
+  for (const { index, image } of origins) copies.set(index, [...(copies.get(index) ?? []), image]);
+  for (const [i, j, image] of links) {
+    const here = copies.get(i);
+    if (!here.some((place) => places.has(`${j} ${add(place, image)}`))) addAtom(j, add(here[0], image));
+  }
 }
 
 // Connected atoms of the same slot belong together. `shifts` moves the atoms

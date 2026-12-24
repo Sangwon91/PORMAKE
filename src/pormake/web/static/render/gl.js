@@ -199,6 +199,14 @@ export class Gpu {
     gl.viewport(0, 0, target?.width ?? this.canvas.width, target?.height ?? this.canvas.height);
   }
 
+  // Empties the canvas.
+  clear() {
+    const { gl } = this;
+    this.bind(null);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
   // Fills a target by one triangle that covers it.
   fill(target, program, values) {
     const { gl } = this;

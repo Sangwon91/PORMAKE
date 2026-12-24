@@ -115,8 +115,9 @@ export class Raster {
     }
   }
 
-  // Sends changed primitives, such as marks or moving parts.
-  updateScene() {
+  // Sends changed primitives. If more than marks changed, a new tree is needed.
+  updateScene({ isMarkOnly = false } = {}) {
+    if (!isMarkOnly) this.#dropTree();
     this.gpu.write(this.primitives, padded(this.scene.primitives, this.primitives));
   }
 
@@ -222,7 +223,7 @@ export class Raster {
   // Looks at the model from some more directions, to learn how much of the
   // sky each atom sees. Returns whether that is done.
   probe(count) {
-    if (this.nProbed >= PROBE_DIRECTIONS || !this.scene.nSpheres) return true;
+    if (this.nProbed >= PROBE_DIRECTIONS || !this.scene.nSpheres || this.studio.isInside) return true;
     const { gpu } = this;
     const { gl } = gpu;
     const size = this.shadowSize < 1024 ? 128 : PROBE_PIXELS;
@@ -387,7 +388,7 @@ export class Raster {
     const frame = this.nFrames;
     this.nFrames += 1;
     const isFirst = !this.shadowAxes;
-    if (!isStill || this.isShadowOld || isFirst) this.#castShadows(view, isStill || isFirst);
+    if (isFirst || (!studio.isInside && (!isStill || this.isShadowOld))) this.#castShadows(view, isStill || isFirst);
     this.isShadowOld = !isStill && !isFirst;
     const light = this.lightUniforms(view);
     const { hasMirror } = this;
@@ -408,7 +409,7 @@ export class Raster {
       uGeometry: screens.geometry.texture, uOcclusion: screens.occlusion[0].texture, uFrame: frame,
     });
     const lightProgram = this.#lightProgram({
-      TINT: this.hasTint, MIRROR: hasMirror, GLASS_SEEN: this.scene.hasGlass && Boolean(this.tree),
+      TINT: this.hasTint, MIRROR: hasMirror, GLASS_SEEN: this.scene.hasGlass && Boolean(this.tree), INSIDE: studio.isInside,
     });
     gpu.fill(screens.light, lightProgram, {
       ...light, ...camera, uGeometry: screens.geometry.texture, uOcclusion: screens.occlusion[1].texture, uFrame: frame,
@@ -465,6 +466,13 @@ export class Raster {
     return screens.lens.texture;
   }
 
+  // The model moved by a way that nobody shall see, because it looks the same.
+  shiftHistory(way) {
+    if (!this.lastView) return;
+    const { steady } = this.lastView;
+    this.lastView = { ...this.lastView, steady: multiplyMatrices(steady, translation(scale(way, -1))) };
+  }
+
   // Takes another picture of the last view as the average so far.
   continueFrom(color) {
     const [target] = this.screens.history;
@@ -479,6 +487,8 @@ export class Raster {
     return this.whitePixel;
   }
 }
+
+const translation = (way) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...way, 1]);
 
 const padded = (data, { width }) => {
   const rows = Math.ceil(data.length / 4 / width);

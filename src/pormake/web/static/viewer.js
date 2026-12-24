@@ -5,13 +5,18 @@ import { compute } from "./render/background.js";
 import { Camera, Controls } from "./render/camera.js";
 import { readCif, turnUpright } from "./render/cif.js";
 import { Finish } from "./render/finish.js";
+import { FlightCamera, cellsAround } from "./render/flight.js";
 import { Gpu } from "./render/gl.js";
 import { hexToRgb, multiply, quasiRandom, turnAbout } from "./render/math.js";
 import { PathTracer } from "./render/path.js";
 import { drawCrystal } from "./render/pieces.js";
+import { LARGEST, takePicture } from "./render/picture.js";
+import { spaceOf } from "./render/pores.js";
 import { Raster } from "./render/raster.js";
+import { Ruler } from "./render/ruler.js";
 import { blockScene, netScene, structureScene, typeColor } from "./render/scene.js";
 import { makeStudio } from "./render/studio.js";
+import { Tools } from "./render/tools.js";
 
 export { typeColor };
 
@@ -22,8 +27,10 @@ const REPEATS = { rod: [3, 3, 1], sheet: [2, 2, 2] };
 // the picture for motion is smooth.
 const PAUSE_FRAMES = 3;
 const STILL_FRAMES = 24;
-// Samples of path tracing before they are shown, and seconds to blend over.
+// Samples of path tracing before they are shown, more of them for glass, and
+// seconds to blend over.
 const FIRST_SAMPLES = 8;
+const FIRST_GLASS_SAMPLES = 24;
 const BLEND = 0.5;
 // Milliseconds between frames in motion that are still smooth, how many frames
 // are looked at together, and what one frame may take at the very most.
@@ -40,6 +47,11 @@ const QUALITIES = {
   best: { isTraced: true, scale: 1, rest: 1, samples: 8192, noise: 0.004 },
 };
 
+// Pixels beside a thin bond where a click still means it.
+const NEAR = 5;
+// Radius in angstrom that a way through the pores needs for the camera.
+const LEAST_PASSAGE = 0.8;
+
 const DEGREE = Math.PI / 180;
 // Look along b with c upright, then a little from the side and above.
 const ALONG_B = multiply(turnAbout([1, 0, 0], 6 * DEGREE), multiply(turnAbout([0, 1, 0], 18 * DEGREE), turnAbout([1, 0, 0], -90 * DEGREE)));
@@ -48,12 +60,11 @@ const ALONG_C = multiply(turnAbout([1, 0, 0], -4 * DEGREE), turnAbout([0, 1, 0],
 export class Viewer {
   constructor(element, { tools = null } = {}) {
     this.element = element;
-    this.tools = tools;
     this.onPick = () => {};
     this.canvas = document.createElement("canvas");
     this.canvas.className = "view-canvas";
     this.canvas.setAttribute("role", "img");
-    this.choices = { style: "ball", material: "model", scene: "auto", depthOfField: true, quality: "auto" };
+    this.choices = { style: "ball", material: "model", scene: "auto", depthOfField: true, quality: "auto", poreSurface: false, largestSphere: false };
     this.marks = { selected: [], used: new Map() };
     this.dark = window.matchMedia("(prefers-color-scheme: dark)");
     this.camera = new Camera();
@@ -62,6 +73,7 @@ export class Viewer {
     this.paces = []; // milliseconds between the last frames in motion
     this.#start();
     element.append(this.canvas);
+    this.ruler = new Ruler(element);
     this.controls = new Controls(element, this.camera, {
       moved: () => this.#wake(),
       picked: (x, y) => this.#pick(x, y),
@@ -82,7 +94,32 @@ export class Viewer {
     });
     new ResizeObserver(() => this.#resize()).observe(element);
     document.addEventListener("visibilitychange", () => this.#go());
+    element.addEventListener("keydown", ({ key }) => { if (key === "Escape") this.#escape(); });
+    this.toolbar = tools && new Tools(tools, this);
     this.#resize();
+  }
+
+  // "net", "block" or "structure", or null as long as there is nothing.
+  get kind() {
+    return this.scene?.kind ?? null;
+  }
+
+  get isFlying() {
+    return Boolean(this.landing);
+  }
+
+  // What the controls say about the view.
+  message() {
+    if (this.isFlying) return "The wheel moves on or back, dragging looks around, Escape ends the flight.";
+    if (this.isMeasuring) return this.ruler.describe();
+    const { crystal, pores, passage, isSearching } = this.content ?? {};
+    if (!crystal || !(this.choices.poreSurface || this.choices.largestSphere)) return "";
+    if (isSearching && !pores) return "Looking for the pores…";
+    if (!pores?.sphere) return "";
+    const across = `The largest sphere that fits is ${(2 * pores.sphere.radius).toFixed(1)} Å across`;
+    if (passage === undefined) return `${across}.`;
+    if (!passage) return `${across}. It cannot leave its pore.`;
+    return `${across}. The widest way through has a narrowest place of ${(2 * passage.narrowest).toFixed(1)} Å.`;
   }
 
   // Sets up everything that lives in the graphics processor.
@@ -100,7 +137,8 @@ export class Viewer {
 
   #setStudio() {
     const { scene } = this.choices;
-    this.studio = makeStudio(scene === "auto" ? (this.dark.matches ? "dark" : "bright") : scene);
+    const name = scene === "auto" || (this.isFlying && scene === "transparent") ? (this.dark.matches ? "dark" : "bright") : scene;
+    this.studio = makeStudio(name, { view: this.landing?.view });
     this.raster.setStudio(this.studio);
   }
 
@@ -137,8 +175,38 @@ export class Viewer {
     if (repeats.reduce((n, count) => n * count, crystal.atoms.length) > MANY_ATOMS) repeats = [1, 1, 1];
     const drawn = drawCrystal(crystal, { owners, repeats });
     this.marks = { selected: [], used: new Map() };
-    this.#show({ home: kind === "rod" ? ALONG_C : ALONG_B, make: () => structureScene(drawn, this.choices) });
+    const content = { crystal, owners, home: kind === "rod" ? ALONG_C : ALONG_B };
+    content.make = () => {
+      const { poreSurface, largestSphere } = this.choices;
+      return structureScene(drawn, { ...this.choices, pores: content.pores, hasSurface: poreSurface, hasSphere: largestSphere });
+    };
+    this.#show(content);
     return repeats;
+  }
+
+  // Colors bonds of the structure, each given by the numbers of its atoms in
+  // the CIF, for example those that are to be cut.
+  markBonds(pairs) {
+    if (!this.content?.crystal) return;
+    this.exposure?.abort();
+    this.content.cuts = pairs;
+    if (!this.scene.paintBonds(pairs)) return;
+    this.raster.updateScene();
+    this.#plantTree();
+    this.#wake();
+  }
+
+  // Leaves nothing to see.
+  clear() {
+    this.#land();
+    this.measure(false);
+    this.exposure?.abort();
+    this.path?.stop();
+    this.marks = { selected: [], used: new Map() };
+    Object.assign(this, { content: null, scene: null, traced: null });
+    this.canvas.setAttribute("aria-label", "Nothing is shown.");
+    if (!this.isLost) this.gpu.clear();
+    this.toolbar?.update();
   }
 
   // Marks slots: the selected ones by a line around them, and in a net those
@@ -155,32 +223,163 @@ export class Viewer {
   choose(changes) {
     const before = this.choices;
     this.choices = { ...before, ...changes };
+    this.exposure?.abort();
     const isChanged = (...keys) => keys.some((key) => before[key] !== this.choices[key]);
     this.#setStudio();
-    if (isChanged("style", "material") && this.scene) this.#rebuild();
+    if (isChanged("style", "material", "poreSurface", "largestSphere") && this.scene) this.#rebuild();
     else if (this.scene) this.#plantTree();
+    this.toolbar?.update();
     this.#wake();
   }
 
+  // Clicks on atoms measure instead of choosing slots.
+  measure(isOn) {
+    this.isMeasuring = isOn;
+    this.element.classList.toggle("view-measuring", isOn);
+    this.ruler.clear();
+    this.toolbar?.update();
+  }
+
+  // Starts or ends a flight through the pores.
+  async fly(isOn) {
+    if (!isOn) {
+      this.#land();
+      this.#rebuild();
+      return;
+    }
+    const { content } = this;
+    if (!content?.crystal || this.isFlying) return;
+    this.measure(false);
+    await this.#findPassage(content);
+    if (content !== this.content || this.isFlying) return;
+    if (!content.passage || content.passage.narrowest < LEAST_PASSAGE) {
+      throw new Error("The pores of this structure are too narrow for a way through.");
+    }
+    const { cell, atoms } = content.crystal;
+    const { repeats, reach } = cellsAround(cell, atoms.length);
+    const drawn = drawCrystal(content.crystal, { owners: content.owners, repeats });
+    const make = () => structureScene(drawn, {
+      ...this.choices, material: this.choices.material === "glass" ? "model" : this.choices.material, hasCell: false,
+    });
+    this.landing = { camera: this.camera, view: reach, make };
+    this.#useCamera(new FlightCamera(content.passage, { cell, repeats, isReduced: this.controls.isReduced }));
+    this.#setStudio();
+    this.#useScene(make());
+  }
+
+  // Back to the camera outside.
+  #land() {
+    if (!this.landing) return;
+    const { camera } = this.landing;
+    this.landing = null;
+    this.#useCamera(camera);
+    this.#setStudio();
+  }
+
+  #useCamera(camera) {
+    camera.aspect = this.camera.aspect;
+    this.camera = camera;
+    this.controls.camera = camera;
+  }
+
+  #escape() {
+    if (this.isFlying) this.fly(false);
+    else if (this.isMeasuring) this.measure(false);
+  }
+
+  // A PNG of what is seen, as a Blob. `report` is told which share of the work
+  // is done, and `signal` can end it.
+  async picture({
+    width = this.canvas.width, height = this.canvas.height, transparent = false, samples, report = () => {}, signal = null,
+  } = {}) {
+    const { gpu, raster, path, finish, scene } = this;
+    if (!scene) throw new Error("There is nothing to take a picture of.");
+    if (this.exposure) throw new Error("Another picture is still being taken.");
+    const most = Math.min(LARGEST, gpu.maxSize);
+    if (![width, height].every((v) => Number.isInteger(v) && v >= 16 && v <= most)) {
+      throw new Error(`Pictures have 16 to ${most} pixels along each side.`);
+    }
+    this.exposure = new AbortController();
+    const stop = () => this.exposure?.abort();
+    signal?.addEventListener("abort", stop);
+    try {
+      signal?.throwIfAborted();
+      const studio = transparent ? makeStudio("transparent") : this.studio;
+      const camera = Object.assign(new Camera(), this.camera, { aspect: width / height, goal: null });
+      // Nothing that is seen now is cut off.
+      camera.tan *= Math.max(1, this.camera.aspect / camera.aspect);
+      const isTraced = path && !this.isFlying;
+      if (isTraced && !raster.tree) {
+        const tree = await compute("tree", scene.solids());
+        this.exposure.signal.throwIfAborted();
+        if (!raster.tree) raster.setTree(tree);
+      }
+      if (transparent) raster.setStudio(studio);
+      if (!raster.shadowAxes) {
+        raster.resize(this.canvas.width, this.canvas.height);
+        raster.render(this.#view());
+      }
+      const stage = { gpu, raster, path: isTraced ? path : null, finish, scene, camera, studio, lens: this.#lens() };
+      return await takePicture(stage, { width, height, samples, noise: 0.02, report, signal: this.exposure.signal });
+    } finally {
+      signal?.removeEventListener("abort", stop);
+      this.exposure = null;
+      if (!this.isLost) this.raster.setStudio(this.studio);
+      this.traced = null;
+      this.#wake();
+    }
+  }
+
   #show(content) {
+    this.#land();
+    this.ruler.clear();
     this.content = content;
     this.#useScene(content.make());
     this.#fit();
+    this.#findPores();
   }
 
   // The same thing in another look, seen from the same side.
   #rebuild() {
-    this.#useScene(this.content.make());
+    this.#useScene((this.landing ?? this.content).make());
+    this.#findPores();
+  }
+
+  // The empty space is measured when it is asked for, once for a structure.
+  async #findPores() {
+    const { content, choices } = this;
+    if (!content.crystal || !(choices.poreSurface || choices.largestSphere) || content.isSearching) return;
+    this.#findPassage(content).then(() => this.toolbar?.update());
+    await content.search;
+    if (content === this.content && !this.isFlying) this.#rebuild();
+  }
+
+  // `content.search` ends when the pores are known, the result of this
+  // function when the way through them is known, too.
+  #findPassage(content) {
+    if (!content.isSearching) {
+      content.isSearching = true;
+      const space = spaceOf(content.crystal);
+      content.search = compute("pores", space).then((pores) => { content.pores = pores; });
+      content.found = content.search
+        .then(() => content.pores.sphere && compute("passage", { ...space, center: content.pores.sphere.center }))
+        .then((passage) => { content.passage = passage; });
+      this.toolbar?.update();
+    }
+    return content.found;
   }
 
   #useScene(scene) {
+    this.exposure?.abort();
     this.scene = scene;
+    if (this.content.cuts?.length) scene.paintBonds(this.content.cuts);
     this.#mark();
     this.raster.setScene(scene);
     this.path?.stop();
     this.#plantTree();
     this.controls.limits = [0.5, 12 * scene.radius];
     this.canvas.setAttribute("aria-label", scene.describe());
+    this.toolbar?.update();
     this.#wake();
   }
 
@@ -196,7 +395,7 @@ export class Viewer {
   }
 
   get #isTraced() {
-    return Boolean(this.path) && QUALITIES[this.choices.quality].isTraced;
+    return Boolean(this.path) && !this.isFlying && QUALITIES[this.choices.quality].isTraced;
   }
 
   #mark() {
@@ -207,13 +406,13 @@ export class Viewer {
   // Marks are drawn on the finished picture, so nothing starts again.
   #drawMarks() {
     if (!this.#mark()) return;
-    this.raster.updateScene();
+    this.raster.updateScene({ isMarkOnly: true });
     this.isStale = true;
     this.#go();
   }
 
   #fit({ isGliding = false } = {}) {
-    if (!this.scene) return;
+    if (!this.scene || this.isFlying) return;
     const goal = this.camera.fit(this.scene, { turn: this.content.home });
     if (isGliding && !this.controls.isReduced) this.camera.glide(goal);
     else this.camera.jump(goal);
@@ -225,11 +424,22 @@ export class Viewer {
   #pick(x, y) {
     if (!this.scene) return;
     const { origin, direction } = this.camera.ray(x, y);
-    const hit = this.scene.pick(origin, direction, (source) => source && source.kind !== "cell");
-    this.onPick(hit ? this.scene.sources[hit.id] : null);
+    const isWanted = this.isMeasuring ? ({ kind }) => kind === "atom" : ({ kind }) => kind !== "cell";
+    const find = (spread) => this.scene.pick(origin, direction, (source) => source && isWanted(source), spread);
+    const hit = find(0) ?? find((2 * NEAR * this.camera.tan) / this.element.clientHeight);
+    const source = hit && this.scene.sources[hit.id];
+    if (!this.isMeasuring) {
+      this.onPick(source);
+      return;
+    }
+    if (source) this.ruler.add(source);
+    else this.ruler.clear();
+    this.ruler.draw(this.camera);
+    this.toolbar?.update();
   }
 
   #centerAt(x, y) {
+    if (this.isMeasuring) return;
     const { origin, direction } = this.camera.ray(x, y);
     const hit = this.scene?.pick(origin, direction);
     if (hit) this.camera.glide({ target: origin.map((v, i) => v + hit.t * direction[i]) });
@@ -240,6 +450,7 @@ export class Viewer {
 
   // To be called after every change: draws frames until nothing changes.
   #wake() {
+    if (this.exposure) return;
     if (this.path?.isRunning || this.traced) this.#leaveRest();
     this.still = 0;
     this.#go();
@@ -256,14 +467,14 @@ export class Viewer {
   }
 
   #go() {
-    if (this.request || document.hidden || this.isLost) return;
+    if (this.request || document.hidden || this.isLost || this.exposure) return;
     this.lastTime = performance.now();
     this.request = requestAnimationFrame((time) => this.#frame(time));
   }
 
   #frame(time) {
     this.request = null;
-    if (!this.scene || document.hidden || this.isLost || !this.canvas.width) return;
+    if (!this.scene || document.hidden || this.isLost || this.exposure || !this.canvas.width) return;
     this.gpu.timer.poll();
     const seconds = Math.min(0.1, Math.max(0, time - this.lastTime) / 1000);
     this.#watch(time - this.lastTime);
@@ -271,7 +482,9 @@ export class Viewer {
     if (this.camera.advance(seconds)) {
       if (this.path?.isRunning || this.traced) this.#leaveRest();
       this.still = 0;
+      if (this.camera.jumped) this.raster.shiftHistory(this.camera.jumped);
     }
+    this.ruler.draw(this.camera);
     if (this.#draw(time)) this.request = requestAnimationFrame((t) => this.#frame(t));
   }
 
@@ -364,7 +577,7 @@ export class Viewer {
       this.shownSamples = 0;
     }
     const isComplete = path.step();
-    if (path.pass < FIRST_SAMPLES) return;
+    if (path.pass < (this.scene.hasGlass || this.scene.nFaces ? FIRST_GLASS_SAMPLES : FIRST_SAMPLES)) return;
     if (!this.shownSamples) this.blendStart = time;
     const share = Math.min(1, (time - this.blendStart) / 1000 / BLEND);
     // The picture changes less and less, so it is shown less and less often.
@@ -388,6 +601,7 @@ export class Viewer {
   }
 
   #lens() {
+    if (this.isFlying) return { focus: 1, aperture: 0 };
     const { distance } = this.camera;
     const { radius } = this.scene;
     // Sharp in the front third, and a little soft at the far end.

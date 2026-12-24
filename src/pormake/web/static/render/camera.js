@@ -159,6 +159,12 @@ export class Camera {
     this.target = target;
   }
 
+  // At once, between two fingers.
+  scaleBy(factor, limits) {
+    this.distance = clamp(this.distance / factor, ...limits);
+    this.goal = null;
+  }
+
   zoomBy(factor, limits) {
     const distance = clamp((this.goal?.distance ?? this.distance) / factor, ...limits);
     this.glide({ distance });
@@ -223,7 +229,7 @@ export class Controls {
     if (event.target.closest("button, a, input, select")) return;
     this.element.setPointerCapture(event.pointerId);
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    this.camera.spin = [0, 0];
+    Object.assign(this.camera, { spin: [0, 0], isHeld: true });
     this.travel = this.pointers.size > 1 ? Infinity : 0;
     this.lastMove = event.timeStamp;
     this.speed = [0, 0];
@@ -255,14 +261,15 @@ export class Controls {
   #pinch([a, b], [c, d], height) {
     const [before, after] = [[b.x - a.x, b.y - a.y], [d.x - c.x, d.y - c.y]];
     const factor = Math.hypot(...after) / Math.max(1, Math.hypot(...before));
-    this.camera.distance = clamp(this.camera.distance / factor, ...this.limits);
+    this.camera.scaleBy(factor, this.limits);
     this.camera.rollBy(Math.atan2(before[1], before[0]) - Math.atan2(after[1], after[0]));
     this.camera.panBy((c.x + d.x - a.x - b.x) / height, -(c.y + d.y - a.y - b.y) / height);
-    this.camera.goal = null;
   }
 
   #up(event, isCanceled = false) {
-    if (!this.pointers.delete(event.pointerId) || isCanceled) return;
+    const isKnown = this.pointers.delete(event.pointerId);
+    this.camera.isHeld = this.pointers.size > 0;
+    if (!isKnown || isCanceled) return;
     if (this.travel < 4) {
       this.actions.picked(...this.#place(event));
     } else if (event.timeStamp - this.lastMove < 60 && !this.isReduced && !event.shiftKey && this.pointers.size === 0) {

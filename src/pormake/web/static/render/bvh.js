@@ -9,7 +9,7 @@ const VISIT = 1.2; // cost of opening a box, relative to meeting a primitive
 
 // Boxes of all primitives and faces as six numbers each: the lowest corner and
 // the highest one. See `Scene` for how both are stored.
-export function boundPrimitives(primitives, nSpheres, faces = new Float32Array()) {
+function boundPrimitives(primitives, nSpheres, faces = new Float32Array()) {
   const count = primitives.length / 12;
   const bounds = new Float32Array(6 * (count + faces.length / 16));
   for (let i = 0; i < count; i += 1) {
@@ -37,7 +37,7 @@ export function boundPrimitives(primitives, nSpheres, faces = new Float32Array()
 // Returns `nodes`, sixteen numbers for each: the corners of its two parts,
 // where the fourth number of the first two corners tells what is inside: a
 // node, or -(8 * first + number) of the primitives in `order`.
-export function buildTree(bounds) {
+function buildTree(bounds) {
   const count = bounds.length / 6;
   const order = new Uint32Array(count).map((_, i) => i);
   const nodes = new Float32Array(16 * Math.max(1, count));

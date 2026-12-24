@@ -330,10 +330,11 @@ vec3 sampleSurface(Surface s, Layers y, vec3 v, vec2 u, float choice) {
 }
 
 const int EVENTS = 28;
-struct Seen { vec3 light, color, normal; float t, cover; };
+// \`sheen\` is the part of the light that panes reflect, which has no noise.
+struct Seen { vec3 light, color, normal; float t, cover, sheen; };
 
 Seen follow(vec3 o, vec3 d, vec2 place) {
-  Seen seen = Seen(vec3(0.0), vec3(1.0), vec3(0.0), 0.0, 1.0);
+  Seen seen = Seen(vec3(0.0), vec3(1.0), vec3(0.0), 0.0, 1.0, 0.0);
   vec3 weight = vec3(1.0);
   float density = -1.0;  // of the last direction, negative if it was the only one
   int own = -1;          // the solid that the ray starts on
@@ -388,7 +389,7 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
       weight *= 1.0 - fade;
       if (fade >= 1.0) return seen;
     }
-    if (isFirst) { seen.normal = normal; seen.t = hit.t; }
+    path += hit.t;
     if (depth > 0) weight *= pow(tint, vec3(hit.t));
     o = p;
     own = hit.id;
@@ -397,11 +398,19 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
       // Panes reflect the studio alone. What they would show of the model is
       // too faint to be worth its noise.
       float share = thinGlass(-dot(d, normal), s.index);
-      seen.light += weight * share * studioLight(uStudio * reflect(d, normal));
+      vec3 light = weight * share * studioLight(uStudio * reflect(d, normal));
+      seen.light += light;
       weight *= (1.0 - share) * s.color;
+      if (isFirst) {
+        seen.color *= (1.0 - share) * s.color;
+        seen.normal += 0.25 * normal;
+        seen.sheen += brightness(light);
+      }
       isInside = false;
       continue;
     }
+    // What the denoiser tells surfaces apart by: panes count a little.
+    if (isFirst) { seen.normal += normal; seen.t = path; }
     if (s.kind == GLASS) {
       isFirst = false;
       isInside = !hit.isExit;
@@ -442,7 +451,7 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
     depth = 0;
     Layers y = layersOf(s, v);
     // How much light comes back in total: what is left without it is smooth.
-    if (isFirst) seen.color = mix(s.kind == METAL ? y.share : y.share + (1.0 - y.share) * s.color, vec3(1.0), y.coat);
+    if (isFirst) seen.color *= mix(s.kind == METAL ? y.share : y.share + (1.0 - y.share) * s.color, vec3(1.0), y.coat);
     isFirst = false;
     if (bounces < 7) {
       // Light straight from one of the boxes.
@@ -478,13 +487,14 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
 `;
 
 export const PATH = `${HEAD}${CAMERA}${PRIMITIVES}${SURFACES}${STUDIO}${MATERIALS}${FACES}${GLASSES}${SAMPLES}${TRACE}${PATHS}
+uniform vec4 uWindow; // the part of the picture that is drawn: place and size
 uniform sampler2D uSum0, uSum1, uSum2;
 uniform ivec2 uCorner;
 uniform vec2 uSize;
 uniform int uSample;
 layout(location = 0) out vec4 sum0; // light, share that is covered
 layout(location = 1) out vec4 sum1; // color, square of the brightness
-layout(location = 2) out vec4 sum2; // normal, inverse distance
+layout(location = 2) out vec4 sum2; // normal as seen, inverse distance, sheen
 void main() {
   ivec2 pixel = ivec2(gl_FragCoord.xy) + uCorner;
   gIndex = uint(uSample);
@@ -500,11 +510,11 @@ void main() {
     o += at.x * uRight + at.y * uUp;
     d = normalize(there - o);
   }
-  Seen seen = follow(o, d, place);
+  Seen seen = follow(o, d, uWindow.xy + place * uWindow.zw);
   if (any(isnan(seen.light)) || any(isinf(seen.light))) seen.light = vec3(0.0);
   sum0 = vec4(seen.light, seen.cover);
-  sum1 = vec4(seen.color, square(brightness(seen.light)));
-  sum2 = vec4(seen.normal, seen.t > 0.0 ? 1.0 / seen.t : 0.0);
+  sum1 = vec4(seen.color, square(brightness(seen.light) - seen.sheen));
+  sum2 = vec4(dot(seen.normal, uRight), dot(seen.normal, uUp), seen.t > 0.0 ? 1.0 / seen.t : 0.0, seen.sheen);
   if (uSample == 0) return; // the textures still hold another picture
   sum0 += texelFetch(uSum0, pixel, 0);
   sum1 += texelFetch(uSum1, pixel, 0);
@@ -517,7 +527,7 @@ void main() {
 // 2010; Schied et al., "Spatiotemporal variance-guided filtering", 2017). The
 // noise is known from the samples, so the more there are, the less it does.
 export const PREPARE = `${HEAD}
-uniform sampler2D uSum0, uSum1, uCounts;
+uniform sampler2D uSum0, uSum1, uSum2, uCounts;
 uniform float uTile;
 out vec4 result; // light without the color of the surface, variance
 void main() {
@@ -525,7 +535,8 @@ void main() {
   float n = max(1.0, texelFetch(uCounts, pixel / int(uTile), 0).r);
   vec4 light = texelFetch(uSum0, pixel, 0) / n;
   vec4 more = texelFetch(uSum1, pixel, 0) / n;
-  vec3 color = max(more.rgb, vec3(0.02));
+  vec3 color = max(more.rgb, vec3(0.05));
+  light.rgb -= texelFetch(uSum2, pixel, 0).a / n;
   float mean = brightness(light.rgb);
   float scale = brightness(color);
   result = vec4(light.rgb / color, max(0.0, more.a - mean * mean) / n / (scale * scale));
@@ -564,8 +575,8 @@ void main() {
       if (any(lessThan(other, ivec2(0))) || any(greaterThanEqual(other, size))) continue;
       vec4 there = texelFetch(uLight, other, 0);
       vec4 form = texelFetch(uSum2, other, 0) / countAt(other);
-      float far = abs(shape.w - form.w) / (0.004 * float(uStep) * max(shape.w, form.w) + 1e-6);
-      vec3 bend = shape.xyz - form.xyz;
+      float far = abs(shape.z - form.z) / (0.004 * float(uStep) * max(shape.z, form.z) + 1e-6);
+      vec2 bend = shape.xy - form.xy;
       float w = kernel[abs(x)] * kernel[abs(y)]
         * exp(-abs(brightness(there.rgb) - level) / (3.0 * noise) - min(far, 20.0) * 0.5 - 12.0 * dot(bend, bend));
       sum += vec4(there.rgb * w, there.a * w * w);
@@ -575,7 +586,7 @@ void main() {
   result = vec4(sum.rgb / total, sum.a / (total * total));
 }`;
 export const RESTORE = `${HEAD}
-uniform sampler2D uLight, uSum0, uSum1, uCounts;
+uniform sampler2D uLight, uSum0, uSum1, uSum2, uCounts;
 uniform float uTile;
 uniform bool uIsPlain;
 out vec4 result;
@@ -583,14 +594,15 @@ void main() {
   ivec2 pixel = ivec2(gl_FragCoord.xy);
   float n = max(1.0, texelFetch(uCounts, pixel / int(uTile), 0).r);
   vec4 plain = texelFetch(uSum0, pixel, 0) / n;
-  vec3 color = max(texelFetch(uSum1, pixel, 0).rgb / n, vec3(0.02));
-  result = uIsPlain ? plain : vec4(texelFetch(uLight, pixel, 0).rgb * color, plain.a);
+  vec3 color = max(texelFetch(uSum1, pixel, 0).rgb / n, vec3(0.05));
+  float sheen = texelFetch(uSum2, pixel, 0).a / n;
+  result = uIsPlain ? plain : vec4(max(texelFetch(uLight, pixel, 0).rgb * color + sheen, 0.0), plain.a);
 }`;
 
 // The noise that is left in each tile, relative to its brightness as the eye
 // sees it.
 export const REST = `${HEAD}
-uniform sampler2D uSum0, uSum1, uCounts;
+uniform sampler2D uSum0, uSum1, uSum2, uCounts;
 uniform float uTile;
 out vec4 result;
 void main() {
@@ -605,7 +617,8 @@ void main() {
     if (any(greaterThanEqual(pixel, size))) continue;
     float mean = brightness(texelFetch(uSum0, pixel, 0).rgb) / n;
     float square_ = texelFetch(uSum1, pixel, 0).a / n;
-    sum += max(0.0, square_ - mean * mean) / n / square(mean + 0.05);
+    float moving = mean - texelFetch(uSum2, pixel, 0).a / n;
+    sum += max(0.0, square_ - moving * moving) / n / square(mean + 0.05);
     total += 1.0;
   }
   result = vec4(total > 0.0 ? sqrt(sum / total) : 0.0);

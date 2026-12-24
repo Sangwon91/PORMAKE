@@ -15,14 +15,13 @@ const THIN = 3;
 // Panes reflect less than bare glass does, as if they were coated like lenses.
 // Otherwise the lamps in them would hide the color.
 const PANE_INDEX = 1.28;
+const PORE_INDEX = 1.22; // there is a lot of it, one behind the other
 
 // Colors that stay apart for color-blind readers (Okabe and Ito).
 const TYPE_COLORS = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#b5a800", "#7a7a7a"];
 export const typeColor = (type) => TYPE_COLORS[type % TYPE_COLORS.length];
 const CONNECTION_COLOR = "#ff3fa4";
-
-export const STYLES = ["ball", "stick", "space", "polyhedra"];
-export const MATERIALS = ["model", "glass", "matte"];
+const CUT_COLOR = "#ff2d95"; // of bonds that are marked, on the page "pink"
 
 const BOND_RADIUS = 0.135;
 const STICK_RADIUS = 0.17;
@@ -209,6 +208,32 @@ export class Scene {
     }
   }
 
+  // Colors the bonds between the given pairs of atoms and makes them thicker,
+  // and gives all others their own look again. Returns whether that changed
+  // anything.
+  paintBonds(pairs) {
+    const keyOf = ([i, j]) => (i < j ? `${i},${j}` : `${j},${i}`);
+    const wanted = new Set(pairs.map(keyOf));
+    this.ownLooks ??= new Map();
+    let isChanged = false;
+    for (let i = this.nSpheres; i < this.count; i += 1) {
+      const source = this.sources[i];
+      const isWanted = source?.kind === "bond" && wanted.has(keyOf(source.atoms));
+      if (isWanted === this.ownLooks.has(i)) continue;
+      const at = 12 * i;
+      if (isWanted) {
+        this.ownLooks.set(i, [this.primitives[at + 3], this.primitives[at + 7]]);
+        this.primitives[at + 3] *= 1.8;
+        this.primitives[at + 7] = 1025 * this.cutLook;
+      } else {
+        [this.primitives[at + 3], this.primitives[at + 7]] = this.ownLooks.get(i);
+        this.ownLooks.delete(i);
+      }
+      isChanged = true;
+    }
+    return isChanged;
+  }
+
   // Marks primitives with a line around them.
   mark(isMarked) {
     let changed = false;
@@ -221,24 +246,25 @@ export class Scene {
     return changed;
   }
 
-  // The first primitive on a ray, or null.
-  pick(origin, direction, isWanted = () => true) {
+  // The first primitive on a ray, or null. Everything is thicker by `spread`
+  // for each angstrom that it is away, for pointers that are not exact.
+  pick(origin, direction, isWanted = () => true, spread = 0) {
     let best = null;
     for (let i = 0; i < this.count; i += 1) {
-      const t = this.#meet(i, origin, direction);
+      const t = this.#meet(i, origin, direction, spread);
       if (t !== null && (!best || t < best.t) && isWanted(this.sources[i], i)) best = { t, id: i };
     }
     return best;
   }
 
   // The same calculation as `meetPrimitive` in glsl-common.js.
-  #meet(i, o, d) {
+  #meet(i, o, d, spread) {
     const p = this.primitives;
     const at = 12 * i;
     const f = [o[0] - p[at], o[1] - p[at + 1], o[2] - p[at + 2]];
-    const r = p[at + 3];
+    const b = -(f[0] * d[0] + f[1] * d[1] + f[2] * d[2]);
+    const r = p[at + 3] + spread * Math.max(0, b);
     if (i < this.nSpheres) {
-      const b = -(f[0] * d[0] + f[1] * d[1] + f[2] * d[2]);
       const h = r * r - (f[0] + b * d[0]) ** 2 - (f[1] + b * d[1]) ** 2 - (f[2] + b * d[2]) ** 2;
       if (h < 0) return null;
       const t = b - Math.sqrt(h);
@@ -353,6 +379,51 @@ function addPolyhedra(parts, atoms, bonds) {
   }
 }
 
+// The surface that a probe can reach, in every cell that is drawn, and the
+// largest sphere that fits, in the pore nearest to the middle.
+function addPores(parts, { points, normals, sphere }, { cell, repeats, hasSurface, hasSphere }) {
+  if (hasSurface && points.length) {
+    const look = parts.look([0.8, 0.935, 0.965], { kind: THIN, index: PORE_INDEX });
+    const triangles = Uint32Array.from({ length: points.length / 3 }, (_, i) => i);
+    for (let m = 0; m < repeats[0] * repeats[1] * repeats[2]; m += 1) {
+      const place = [m % repeats[0], Math.floor(m / repeats[0]) % repeats[1], Math.floor(m / (repeats[0] * repeats[1]))];
+      const shift = toCartesian(place, cell);
+      parts.mesh(m ? points.map((v, i) => v + shift[i % 3]) : points, normals, triangles, look);
+    }
+  }
+  if (hasSphere && sphere) {
+    const look = parts.look([1, 0.89, 0.55], { kind: THIN, index: PANE_INDEX });
+    const center = toCartesian(sphere.center.map((v, k) => v + Math.floor((repeats[k] - 1) / 2)), cell);
+    parts.mesh(...bubble(center, sphere.radius), look);
+  }
+}
+
+// A sphere of triangles: the six sides of a cube, blown up.
+function bubble(center, radius, steps = 28) {
+  const points = [];
+  const normals = [];
+  const triangles = [];
+  for (let side = 0; side < 6; side += 1) {
+    const first = points.length / 3;
+    for (let i = 0; i < (steps + 1) ** 2; i += 1) {
+      // Even angles make triangles of about the same size.
+      const [u, v] = [i % (steps + 1), Math.floor(i / (steps + 1))].map((k) => Math.tan((k / steps - 0.5) * Math.PI / 2));
+      const n = [0, 0, 0];
+      n[side % 3] = side < 3 ? 1 : -1;
+      n[(side + 1) % 3] = u;
+      n[(side + 2) % 3] = v;
+      const direction = unit(n);
+      normals.push(...direction);
+      points.push(...add(center, scale(direction, radius)));
+    }
+    for (let i = 0; i < steps * steps; i += 1) {
+      const a = first + Math.floor(i / steps) * (steps + 1) + (i % steps);
+      triangles.push(a, a + 1, a + steps + 2, a, a + steps + 2, a + steps + 1);
+    }
+  }
+  return [points, normals, triangles];
+}
+
 // ------------------------------------------------------------------- scenes
 
 // A net: balls for nodes and rods for edges. `used` maps slots to colors.
@@ -415,7 +486,8 @@ export function blockScene({ atoms, bonds, open_bonds: openBonds = [] }, { style
   return new Scene(parts, { kind: "block", atoms, bonds });
 }
 
-export function structureScene(crystal, { style = "ball", material = "model", cell = true } = {}) {
+// `pores` is what `findPores` in pores.js returns, once it is known.
+export function structureScene(crystal, { style = "ball", material = "model", pores = null, hasSurface, hasSphere, hasCell = true } = {}) {
   const parts = new Parts();
   const { atoms, bonds, origins, bondOrigins } = crystal;
   if (style === "polyhedra") addPolyhedra(parts, atoms, bonds);
@@ -428,6 +500,8 @@ export function structureScene(crystal, { style = "ball", material = "model", ce
     bondSourceOf: (k) => ({ kind: "bond", ...bondOrigins[k] }),
   });
   const size = Math.cbrt(crystal.cell.reduce((product, v) => product * norm(v), 1));
-  if (cell) parts.cell(crystal.cell, Math.min(0.14, 0.03 + 0.0016 * size));
-  return new Scene(parts, { cell: crystal.cell, kind: "structure", atoms, bonds });
+  const cutLook = parts.look(paint(toLinear(hexToRgb(CUT_COLOR))), { roughness: 0.42, coat: 0.35 });
+  if (hasCell) parts.cell(crystal.cell, Math.min(0.14, 0.03 + 0.0016 * size));
+  if (pores) addPores(parts, pores, { cell: crystal.cell, repeats: crystal.repeats, hasSurface, hasSphere });
+  return new Scene(parts, { cell: crystal.cell, kind: "structure", atoms, bonds, cutLook });
 }
