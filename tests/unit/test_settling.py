@@ -5,13 +5,19 @@ import pytest
 import scipy.sparse
 from ase.geometry import cell_to_cellpar
 from packing_checks import layer_net
-from settling_tools import bonds_and_angles, build, joined_blocks, passages
+from settling_tools import (
+    bonds_and_angles,
+    build,
+    joined_blocks,
+    on_all_edges,
+    passages,
+    two_cubic_nets,
+)
 
 import pormake
 from pormake import settling, subgroups
 from pormake.fits import good_fits
 from pormake.joint_symmetry import Symmetry
-from pormake.net import NetDescription, NetEdge, NetNode
 from pormake.rigid_blocks import RigidBlocks
 from pormake.settling import SAME_STRAIN, settle
 
@@ -32,33 +38,6 @@ CASES = {
     "chabazite": CHABAZITE,
     "carboxylate": CARBOXYLATE,
 }
-
-
-def two_cubic_nets():
-    """Return primitive cubic nets with the nodes of one in the other."""
-    return pormake.Topology.from_net(
-        NetDescription(
-            name="pcu-c",
-            space_group="Im-3m",
-            cell=(1.0, 1.0, 1.0, 90.0, 90.0, 90.0),
-            nodes=(NetNode("V1", 6, (0.0, 0.0, 0.0)),),
-            edges=(
-                NetEdge((0.5, 0.0, 0.0), ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0))),
-            ),
-        )
-    )
-
-
-def on_all_edges(net, linker):
-    """Build a draft with nodes that fit a net with one type of node."""
-    database = pormake.Database()
-    node = {4: "N_tetrahedral_Zn", 6: "N16"}[len(net.neighbor_list[0])]
-    return pormake.Builder().build_by_type(
-        net,
-        {0: database.get_bb(node)},
-        {(0, 0): database.get_bb(linker)},
-        settle=False,
-    )
 
 
 def cell_parameters(settled):
@@ -662,10 +641,10 @@ class TestUnusualNets:
         before, after = (blocks, cell), (settled.blocks, settled.cell)
         assert not passages(before, after, joints, parts)
 
-        pushed = [block.copy() for block in settled.blocks]
-        for block, part in zip(pushed, parts, strict=True):
-            block.atoms.translate(part * np.array([0.9, 0.5, 0.2]) @ cell)
-        assert passages(before, (pushed, settled.cell), joints, parts)
+    def test_other_links_are_refused(self, monkeypatch):
+        structure = joined_blocks(on_all_edges(two_cubic_nets(), "E6"))
+        monkeypatch.setattr(settling, "is_relinked", lambda *_: True)
+        assert not settle(*structure).changed
 
     def test_double_layer(self):
         """The mean of the neighbors is the same for both of its nodes."""

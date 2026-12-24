@@ -55,7 +55,8 @@ Choice
 Atoms that are pushed against each other end a little closer than what counts
 as overlap, where the forces are in balance. So they are moved apart in the
 end, as far as that costs no noticeable strain. An arrangement whose atoms
-overlap more than in the given one is never taken.
+overlap more than in the given one is never taken, and neither is one whose
+nets would be linked in another way (:mod:`pormake.strands`).
 
 Some nets fold up like a scissor lift when their linkers are bent, and lose
 their pores without any strain. The positions at the mean of the neighbors
@@ -85,6 +86,7 @@ from .joint_symmetry import (
     symmetrized,
 )
 from .rigid_blocks import MAX_STEPS, Arrangement, RigidBlocks
+from .strands import is_relinked
 from .twist import REFERENCE, unit
 
 # Strain per joint that the shapes of blocks can cause alone, since they are
@@ -303,7 +305,8 @@ def _choose_improvement(given, candidates, before, same):
 
     Candidates are compared with symmetric blocks, and the best one is judged
     by what it is worth with the blocks at hand. If they are too irregular
-    for it, the next one is tried.
+    for it, or if its strands were pulled through each other, the next one is
+    tried.
 
     Parameters
     ----------
@@ -347,7 +350,10 @@ def _choose_improvement(given, candidates, before, same):
             arrangement, strain = _clear(
                 model, arrangement, strain, motions, (closest, accepted, same)
             )
-            if not _is_worse(model, arrangement, closest):
+            if not (
+                _is_worse(model, arrangement, closest)
+                or is_relinked(model, arrangement)
+            ):
                 return best, arrangement, strain
         candidates = [
             c for c in candidates if c is not found and c.strain < before - same

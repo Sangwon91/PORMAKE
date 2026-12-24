@@ -8,6 +8,7 @@ import numpy as np
 
 import pormake
 from pormake.edge_ends import resolve_edge_ends
+from pormake.net import NetDescription, NetEdge, NetNode
 
 DATA = Path(__file__).parent / "data"
 NETS = DATA / "nets"
@@ -48,6 +49,33 @@ def build(net, nodes, linker=None, repeats=None):
         topology,
         {i: database.get_bb(nodes[i]) for i in types},
         linker and dict.fromkeys(edges, linker),
+        settle=False,
+    )
+
+
+def two_cubic_nets():
+    """Return primitive cubic nets with the nodes of one in the other."""
+    return pormake.Topology.from_net(
+        NetDescription(
+            name="pcu-c",
+            space_group="Im-3m",
+            cell=(1.0, 1.0, 1.0, 90.0, 90.0, 90.0),
+            nodes=(NetNode("V1", 6, (0.0, 0.0, 0.0)),),
+            edges=(
+                NetEdge((0.5, 0.0, 0.0), ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0))),
+            ),
+        )
+    )
+
+
+def on_all_edges(net, linker):
+    """Build a draft with nodes that fit a net with one type of node."""
+    database = pormake.Database()
+    node = {4: "N_tetrahedral_Zn", 6: "N16"}[len(net.neighbor_list[0])]
+    return pormake.Builder().build_by_type(
+        net,
+        {0: database.get_bb(node)},
+        {(0, 0): database.get_bb(linker)},
         settle=False,
     )
 
