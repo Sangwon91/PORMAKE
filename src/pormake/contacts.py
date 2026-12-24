@@ -42,6 +42,26 @@ def clash_radii(numbers):
     return CLASH_FRACTION * np.where(np.isnan(radii), DEFAULT_RADIUS, radii)
 
 
+def number_parts(blocks):
+    """Number the parts of several blocks one after the other.
+
+    Parameters
+    ----------
+    blocks : iterable of BuildingBlock or PeriodicBlock
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (n_atoms_of_all,)
+        Atoms with the same number are close on purpose. Those of a block
+        follow after those of the blocks before.
+    """
+    numbers, n = [np.zeros(0, dtype=int)], 0
+    for block in blocks:
+        numbers.append(block.parts + n)
+        n = numbers[-1].max(initial=n - 1) + 1
+    return np.concatenate(numbers)
+
+
 def has_room(n_atoms, cell):
     """Return whether a unit cell is large enough for its atoms.
 
@@ -79,9 +99,9 @@ def total_overlap(atoms, bonds, bond_images, blocks=None):
     blocks : array_like of int, shape (n_atoms,), optional
         The building block each atom belongs to. Atoms of the same block are
         left out as well, since whoever made it wanted them there: a block may
-        be a pair of molecules held by hydrogen bonds. The atoms of a block
-        must lie together and not be wrapped into the cell. Its periodic
-        images count.
+        be a pair of molecules held by hydrogen bonds. Caps are no such pair,
+        so each needs its own number. The atoms of a block must lie together
+        and not be wrapped into the cell. Its periodic images count.
 
     Returns
     -------

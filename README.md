@@ -107,7 +107,7 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | --- | --- |
 | `max_rmsd` | Largest deviation of a node from the shape its place in the net asks for (Å) |
 | `max_joint_length` | Longest bond between two blocks (Å). Far more than about 1.6 for a C–C bond means that the blocks do not suit the net. A good filter when you build many structures |
-| `min_contact` | Closest contact between atoms of different blocks, as a fraction of their van der Waals distance. Below about 0.75 they overlap |
+| `min_contact` | Closest contact between atoms of different blocks or caps, as a fraction of their van der Waals distance. Below about 0.75 they overlap |
 | `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
 | `strain` | What is wrong with an average bond between two blocks, `strain_before` before they settled. A bend of 15 degrees or a gap of 0.1 Å counts 1. Above 4, the blocks do not suit the net |
 | `settled` | Whether the blocks moved off the slots of the net to fit better. See [example 13](#13-bent-linkers-zif-8) |

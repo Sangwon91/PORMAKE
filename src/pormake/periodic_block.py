@@ -195,6 +195,11 @@ class PeriodicBlock:
         return self.atoms.cell.array[self.atoms.pbc]
 
     @property
+    def parts(self):
+        """numpy.ndarray of int: 0 for every atom, as a block is one part."""
+        return np.zeros(self.n_atoms, dtype=int)
+
+    @property
     def n_atoms(self):
         """int: Number of atoms in one period, including ``X`` atoms."""
         return len(self.atoms)

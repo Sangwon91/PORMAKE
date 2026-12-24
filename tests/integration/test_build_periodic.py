@@ -15,6 +15,7 @@ from ase.spacegroup import crystal
 from scipy.spatial.transform import Rotation
 
 from pormake import BuildingBlock, Topology
+from pormake.capping import cap_ends
 from pormake.net import NetDescription, NetNode
 from pormake.periodic_block import PeriodicBlock, cut_blocks
 from pormake.periodic_block import load_periodic_block as load
@@ -634,6 +635,14 @@ def test_an_overlap_that_no_turn_removes_is_reported(sql, database, caplog):
     framework = build(sql, load("Al-MIL-53"), database.get_bb("E89"))
 
     assert framework.info["min_contact"] < 0.75
+    assert "Atoms overlap" in caplog.text
+
+
+def test_caps_that_replace_one_linker_can_overlap(sql, database, caplog):
+    """The fluorine atoms are 1.55 angstrom apart, with radii of 1.47."""
+    caps = cap_ends(database.get_bb("E19"), "F")
+    framework = build(sql, load("Al-MIL-53"), caps)
+    assert framework.info["min_contact"] == pytest.approx(1.55 / 2.94, abs=0.01)
     assert "Atoms overlap" in caplog.text
 
 

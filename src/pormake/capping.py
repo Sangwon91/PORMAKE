@@ -106,6 +106,7 @@ def cap_ends(linker, cap="H", ends=None):
         what = f"{linker.name} replaced by {len(ends)} {cap.name}"
     block = BuildingBlock.from_atoms(atoms, what, bonds, bond_types)
     block.replaces = original.copy()
+    block.cap = cap.copy()
     return block
 
 

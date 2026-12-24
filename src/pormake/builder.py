@@ -45,6 +45,7 @@ from .contacts import (
     CLASH_FRACTION,
     closest_contact,
     has_room,
+    number_parts,
     total_overlap,
 )
 from .edge_ends import list_joints, resolve_edge_ends
@@ -136,7 +137,7 @@ class _Draft:
     atoms, bonds, bond_types, bond_images
         The structure without connection points.
     owners : numpy.ndarray of int
-        The slot whose block each atom belongs to.
+        A number for the block that each atom belongs to. Every cap has its own.
     joint_lengths : numpy.ndarray
         Lengths of the bonds between blocks.
     lonely : list of tuple of int
@@ -507,7 +508,8 @@ class Builder:
                 a fraction of the sum of their van der Waals radii, 1 at most.
                 Values below about 0.75 mean that atoms overlap. Atoms of the
                 same block do not count, so that a block can be a pair of
-                molecules held by hydrogen bonds. Its periodic images do.
+                molecules held by hydrogen bonds. Its periodic images do, and
+                so do two caps that replace the same block.
             ``twist_residuals``
                 Array of shape ``(n_slots, 2)``. Row ``e`` holds, for the
                 first and the second end of edge slot ``e``, how far the
@@ -1775,7 +1777,7 @@ def _join_blocks(bbs, edges, permutations):
     atoms : ase.Atoms
         All real atoms, in slot order.
     owners : numpy.ndarray of int
-        The slot of the block that each atom belongs to.
+        A number for the block that each atom belongs to. Every cap has its own.
     bonds : numpy.ndarray of shape (n_bonds, 2)
         Bonded pairs: first those within the blocks, then the joints.
     bond_types : list of str
@@ -1823,8 +1825,7 @@ def _join_blocks(bbs, edges, permutations):
     bond_images = np.zeros((len(bonds), 3), dtype=int)
     bond_images[len(bonds) - len(joined) :] = np.reshape(joint_images, (-1, 3))
 
-    sizes = [0 if bb is None else bb.n_atoms for bb in bbs]
-    owners = np.repeat(np.arange(len(bbs)), sizes)[~is_x]
+    owners = number_parts([bb for bb in bbs if bb is not None])[~is_x]
     new_index = np.cumsum(~is_x) - 1
     del atoms[is_x]
     bonds = new_index[np.array(bonds, dtype=int).reshape(-1, 2)]
