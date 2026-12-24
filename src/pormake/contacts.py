@@ -125,13 +125,17 @@ def _contacts(atoms, bonds, bond_images, blocks, limit):
     first, second, distances, images = _touching_pairs(
         atoms.positions, atoms.cell[:], radii
     )
+    if not distances.size:
+        return distances
     near = _pairs_within_two_bonds(
         np.reshape(bonds, (-1, 2)), np.reshape(bond_images, (-1, 3))
     )
     pairs = np.column_stack([first, second, images])
-    _, labels = np.unique(np.vstack([near, pairs]), axis=0, return_inverse=True)
-    labels = labels.ravel()
-    apart = ~np.isin(labels[len(near) :], labels[: len(near)])
+    # One number per row is much faster to look up than the rows themselves.
+    rows = np.vstack([near, pairs])
+    rows -= rows.min(axis=0)
+    keys = np.ravel_multi_index(rows.T, rows.max(axis=0) + 1)
+    apart = ~np.isin(keys[len(near) :], keys[: len(near)])
     if blocks is not None:
         blocks = np.asarray(blocks)
         apart &= (blocks[first] != blocks[second]) | images.any(axis=1)

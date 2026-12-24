@@ -97,9 +97,9 @@ class Scaler:
     optimization over the scaled atomic positions and the 3x3 cell matrix
     to match those targets. Of several shapes that match them equally well,
     it takes the one closest to the regular net. If the net folds up on the
-    way, the optimization is repeated with a penalty on small volumes. It
-    finishes by rebuilding the topology's neighbor list with the rescaled
-    edge geometry.
+    way, the optimization is repeated with a penalty on small volumes, and if
+    it turns into its mirror image, it is turned back. The method finishes by
+    rebuilding the topology's neighbor list with the rescaled edge geometry.
 
     Parameters
     ----------
@@ -177,7 +177,8 @@ class Scaler:
         regular = spokes.regular / np.sqrt(unit)
         natural = _natural_volume(start, spokes, np.sqrt(unit))
 
-        result = _minimize(start, 0.0, regular, *problem)
+        min_volume = 0.0
+        result = _minimize(start, min_volume, regular, *problem)
         fraction = _volume(result.x) / natural
         shape, volume = _cell_stiffness(
             result.x, finite_axes(topology), *problem
@@ -186,6 +187,12 @@ class Scaler:
         if can_fold and fraction < FOLDING_VOLUME_FRACTION:
             min_volume = FOLDING_VOLUME_FRACTION * natural
             result = _minimize(start, min_volume, regular, *problem)
+        if _signed_volume(result.x) * _signed_volume(start) < 0:
+            # The search went through a flat cell and ended at the mirror
+            # image of the net. The scalar products are the same there, but
+            # the blocks do not fit. So it goes on from the reflected cell.
+            result.x[[-7, -4, -1]] *= -1
+            result = _minimize(result.x, min_volume, regular, *problem)
         result.fun, _ = _strain(result.x, *problem)
         result.loose_cell = None
         if can_fold:
@@ -296,12 +303,15 @@ def _strain(x, spokes, pairs, targets, weights):
         Its derivative with respect to ``x``.
     """
     s = x[:-9].reshape(-1, 3)
-    cell = x[-9:].reshape(3, 3)
-    a, b = pairs
-
     fractional = s[spokes.stop] - s[spokes.start] + spokes.image
-    vectors = fractional @ cell
+    vectors = fractional @ x[-9:].reshape(3, 3)
+    value, d_vectors = _misfit(vectors, pairs, targets, weights)
+    return value, _chain(x, spokes, fractional, d_vectors)
 
+
+def _misfit(vectors, pairs, targets, weights):
+    """Return the misfit and its derivative with respect to the spokes."""
+    a, b = pairs
     errors = np.sum(vectors[a] * vectors[b], axis=-1) - targets
     value = np.mean(weights * errors**2)
 
@@ -309,24 +319,24 @@ def _strain(x, spokes, pairs, targets, weights):
     slopes = 4.0 * weights * errors / len(errors)
     d_vectors = np.zeros_like(vectors)
     np.add.at(d_vectors, a, slopes[:, np.newaxis] * vectors[b])
-    return value, _chain(x, spokes, fractional, d_vectors)
+    return value, d_vectors
 
 
-def _objective(x, min_volume, regular, *problem):
+def _objective(x, min_volume, regular, spokes, *problem):
     """Return the quantity to minimize, and its gradient.
 
     To the misfit of :func:`_strain` it adds the pull towards the regular net,
     and a penalty on volumes below a minimum.
     """
-    value, gradient = _strain(x, *problem)
-    spokes = problem[0]
     s = x[:-9].reshape(-1, 3)
     cell = x[-9:].reshape(3, 3)
     fractional = s[spokes.stop] - s[spokes.start] + spokes.image
-    deviations = fractional @ cell - regular
+    vectors = fractional @ cell
+    value, d_vectors = _misfit(vectors, *problem)
+    deviations = vectors - regular
     value += SHAPE_WEIGHT * np.mean(np.sum(deviations**2, axis=1))
-    slopes = 2 * SHAPE_WEIGHT / len(deviations) * deviations
-    gradient += _chain(x, spokes, fractional, slopes)
+    d_vectors += 2 * SHAPE_WEIGHT / len(deviations) * deviations
+    gradient = _chain(x, spokes, fractional, d_vectors)
 
     if min_volume > 0:
         shortfall = np.log(_volume(x) / min_volume)
@@ -347,21 +357,33 @@ def _chain(x, spokes, fractional, d_vectors):
     return np.concatenate([d_s.reshape(-1), d_cell.reshape(-1)])
 
 
-def _minimize(start, *args):
+def _minimize(start, min_volume, regular, spokes, *problem):
     """Return the result of minimizing :func:`_objective`.
 
     A symmetric net can be on the ridge between two equal optima, where
     rounding errors would choose one. So it starts a little beside it.
     """
-    aside = START_OFFSET * np.cos(np.arange(len(start)) ** 2)
-    return scipy.optimize.minimize(
-        _objective,
-        x0=start + aside,
-        args=args,
+    x = start + START_OFFSET * np.cos(np.arange(len(start)) ** 2)
+    # The slots of edges have no part in this, and leaving them out saves time.
+    nodes = np.unique(spokes.start)[:, np.newaxis]
+    free = np.append(3 * nodes + np.arange(3), np.arange(len(x) - 9, len(x)))
+
+    def objective(values):
+        """Return the objective and its gradient for the free variables."""
+        x[free] = values
+        value, gradient = _objective(x, min_volume, regular, spokes, *problem)
+        return value, gradient[free]
+
+    result = scipy.optimize.minimize(
+        objective,
+        x0=x[free],
         jac=True,
         method="L-BFGS-B",
         options=SOLVER_OPTIONS,
     )
+    x[free] = result.x
+    result.x = x
+    return result
 
 
 def _cell_stiffness(x, finite, spokes, pairs, _targets, weights):
@@ -426,9 +448,17 @@ def _cell_stiffness(x, finite, spokes, pairs, _targets, weights):
     )
 
 
+def _signed_volume(x):
+    """Return the volume of the cell among the variables of the scaler.
+
+    It is negative if the cell vectors are left-handed.
+    """
+    return np.linalg.det(x[-9:].reshape(3, 3))
+
+
 def _volume(x):
-    """Return the volume of the cell among the variables of the scaler."""
-    return abs(np.linalg.det(x[-9:].reshape(3, 3)))
+    """Return the volume of the cell without its sign."""
+    return abs(_signed_volume(x))
 
 
 def _natural_volume(start, spokes, unit):

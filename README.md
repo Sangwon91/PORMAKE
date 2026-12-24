@@ -92,8 +92,8 @@ print("largest RMSD: %.3f" % HKUST1.info["max_rmsd"])
 
 ```text
 624 C288H96Cu48O192
-[26.4 26.4 26.4 89.7 90.8 90.2]
-largest RMSD: 0.009
+[26.4 26.4 26.4 91.2 90.3 90.3]
+largest RMSD: 0.008
 ```
 
 The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/10.1126/science.283.5405.1148)).
@@ -104,8 +104,11 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | --- | --- |
 | `max_rmsd` | Largest deviation of a node from the shape its place in the net asks for (Å) |
 | `max_joint_length` | Longest bond between two blocks (Å). Far more than about 1.6 for a C–C bond means that the blocks do not suit the net. A good filter when you build many structures |
+| `min_contact` | Closest contact between atoms of different blocks, as a fraction of their van der Waals distance. Below about 0.75 they overlap |
 | `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
 | `better_supercell` | A larger cell that may allow a better arrangement, or `None`. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
+| `loose_cell` | `"volume"` or `"shape"` if the blocks leave this property of the cell open, else `None`. The real material may then have another cell |
+| `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this |
 
 PORMAKE reports each build on the screen. After `pm.log.disable_print()`, only warnings and errors appear, and `pm.log.start_file_log("build.log")` writes it to a file.
 
@@ -181,13 +184,19 @@ Click a node or an edge in the 3D view to give it a block of its own, to turn it
 
 **Save work** writes all your choices and files to one file, which **Open work** reads again.
 
+The 3D view can measure distances, show the pores, and save pictures, films and models for Blender.
+
 The page runs on your own computer and works without internet for the nets that come with the package.
 
 ```bash
 pormake web
 ```
 
-<img src="docs/assets/web-page.png" width=700>
+<img src="docs/assets/web-page.png" width=700 alt="The page with HKUST-1 in the 3D view">
+
+These two pictures were saved from the 3D view: HKUST-1 with its pore surface and the largest sphere that fits in, and Zn-MOF-74 as space-filling atoms.
+
+<img src="docs/assets/web-pores.webp" width=345 alt="HKUST-1 with its pore surface and largest free sphere"> <img src="docs/assets/web-MOF-74.webp" width=345 alt="Zn-MOF-74, space filling, seen along its channels">
 
 The page has no login. Do not make it reachable from other computers unless you trust everyone there. A build that needs more than 2 GB of memory or five minutes is stopped. Options change these limits, and let you use your own directories of nets (`.cgd`) and building blocks (`.xyz`) instead of the bundled ones:
 

@@ -1,0 +1,318 @@
+// Where the camera is and how the pointer, fingers and keys move it.
+//
+// The camera and the light stay in the studio; what turns is the model, which
+// always lies on the table with its lowest point.
+
+import {
+  add, clamp, conjugate, dot, interpolate, multiply, multiplyMatrices, normalize, perspective, rotate, scale, subtract,
+  turnAbout, viewMatrix,
+} from "./math.js";
+
+const HALF_ANGLE = (14 * Math.PI) / 180; // a long lens, as for products
+const TURN_SECONDS = 10; // of the model in a film
+const FRICTION = 0.22; // seconds until a turn has lost two thirds of its speed
+const EASE = 0.09; // seconds that zooming and keys take to catch up
+
+export class Camera {
+  constructor() {
+    this.turn = [0, 0, 0, 1]; // from the model to the studio
+    this.target = [0, 0, 0]; // point of the model in the middle of the picture
+    this.distance = 10;
+    this.elevation = 0.23; // of the camera above the table, in radians
+    this.tan = Math.tan(HALF_ANGLE);
+    this.spin = [0, 0]; // speed of turning about x and y, radians per second
+    this.goal = null; // turn, target and distance to glide to
+    this.aspect = 1;
+  }
+
+  // Directions of the camera in the studio.
+  get studioAxes() {
+    const [s, c] = [Math.sin(this.elevation), Math.cos(this.elevation)];
+    return { right: [1, 0, 0], up: [0, c, -s], back: [0, s, c] };
+  }
+
+  // Everything that the shaders need, in the coordinates of the model.
+  view(scene, { hasTable = true, shift = [0, 0] } = {}) {
+    const inverse = conjugate(this.turn);
+    const { right, up, back } = this.studioAxes;
+    const axes = { right: rotate(inverse, right), up: rotate(inverse, up), back: rotate(inverse, back) };
+    const eye = add(this.target, scale(axes.back, this.distance));
+    const tan = [this.tan * this.aspect, this.tan];
+    const reach = Math.abs(dot(subtract(eye, scene.center), axes.back));
+    const near = Math.max(0.05, 0.6 * (reach - scene.radius));
+    const far = reach + 3 * scene.radius + 10;
+    const skyward = rotate(inverse, [0, 1, 0]);
+    const height = hasTable ? this.#lowest(scene, skyward) : 0;
+    const matrix = viewMatrix(eye, axes.right, axes.up, axes.back);
+    return {
+      ...axes,
+      eye,
+      tan,
+      shift,
+      near,
+      far,
+      studio: [0, 1, 2].flatMap((k) => rotate(this.turn, [0, 1, 2].map((i) => Number(i === k)))),
+      skyward,
+      height,
+      projection: multiplyMatrices(perspective(tan[0], tan[1], near, far, shift), matrix),
+      steady: multiplyMatrices(perspective(tan[0], tan[1], near, far), matrix),
+      turn: this.turn,
+      target: this.target,
+    };
+  }
+
+  // How far along a direction the model begins.
+  #lowest({ primitives, nSpheres, count }, [x, y, z]) {
+    let lowest = Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const at = 12 * i;
+      const a = primitives[at] * x + primitives[at + 1] * y + primitives[at + 2] * z;
+      const b = i < nSpheres ? a : primitives[at + 4] * x + primitives[at + 5] * y + primitives[at + 6] * z;
+      lowest = Math.min(lowest, Math.min(a, b) - primitives[at + 3]);
+    }
+    return lowest;
+  }
+
+  // The ray through a point of the picture, from (-1, -1) to (1, 1).
+  ray(x, y) {
+    const inverse = conjugate(this.turn);
+    const { right, up, back } = this.studioAxes;
+    const inStudio = add(add(scale(right, x * this.tan * this.aspect), scale(up, y * this.tan)), scale(back, -1));
+    const direction = rotate(inverse, inStudio);
+    const length = Math.hypot(...direction);
+    return { origin: add(this.target, scale(rotate(inverse, back), this.distance)), direction: scale(direction, 1 / length) };
+  }
+
+  // Where a point appears, from (-1, -1) to (1, 1), and its depth.
+  project(point) {
+    const { right, up, back } = this.studioAxes;
+    const p = rotate(this.turn, subtract(point, this.target));
+    const depth = this.distance - dot(p, back);
+    return [dot(p, right) / (depth * this.tan * this.aspect), dot(p, up) / (depth * this.tan), depth];
+  }
+
+  // The target and distance that fill the picture with the scene.
+  fit({ primitives, nSpheres, count, center }, { margin = 1.12, turn = this.turn } = {}) {
+    const { right, up, back } = this.studioAxes;
+    const [r, u, b] = [right, up, back].map((axis) => rotate(conjugate(turn), axis));
+    // Shifting the camera sideways changes which points touch the border, so
+    // a few rounds are needed.
+    let target = center;
+    let distance = 1;
+    const tan = [this.tan * this.aspect, this.tan].map((v) => v / margin);
+    for (let round = 0; round < 6; round += 1) {
+      const sides = [[-Infinity, -Infinity], [-Infinity, -Infinity]];
+      for (let i = 0; i < count; i += 1) {
+        for (const at of i < nSpheres ? [12 * i] : [12 * i, 12 * i + 4]) {
+          const radius = primitives[12 * i + 3];
+          const f = [primitives[at] - target[0], primitives[at + 1] - target[1], primitives[at + 2] - target[2]];
+          const z = dot(f, b) + radius;
+          [r, u].forEach((axis, k) => {
+            const x = dot(f, axis);
+            sides[k][0] = Math.max(sides[k][0], (x + radius) / tan[k] + z);
+            sides[k][1] = Math.max(sides[k][1], (radius - x) / tan[k] + z);
+          });
+        }
+      }
+      distance = Math.max(...sides.flat());
+      const move = sides.map(([high, low], k) => ((high - low) / 2) * tan[k]);
+      target = add(target, add(scale(r, move[0]), scale(u, move[1])));
+    }
+    return { target, distance: Math.max(distance, 1), turn };
+  }
+
+  jump(goal) {
+    Object.assign(this, goal);
+    this.goal = null;
+    this.spin = [0, 0];
+  }
+
+  glide(goal) {
+    this.goal = { turn: this.turn, target: this.target, distance: this.distance, ...this.goal, ...goal };
+    this.spin = [0, 0];
+  }
+
+  // Turns by angles about the horizontal and the upright axis of the studio.
+  rotateBy(aboutX, aboutY) {
+    this.goal = this.goal && { ...this.goal, turn: null };
+    this.turn = this.#turned(this.turn, aboutX, aboutY);
+  }
+
+  #turned(turn, aboutX, aboutY) {
+    return normalize(multiply(turnAbout([1, 0, 0], aboutX), multiply(turnAbout([0, 1, 0], aboutY), turn)));
+  }
+
+  stepBy(aboutX, aboutY) {
+    this.glide({ turn: this.#turned(this.goal?.turn ?? this.turn, aboutX, aboutY) });
+  }
+
+  rollBy(angle) {
+    this.turn = normalize(multiply(turnAbout(this.studioAxes.back, angle), this.turn));
+  }
+
+  // Moves the model with the pointer; in halves of the height of the picture.
+  panBy(x, y) {
+    const inverse = conjugate(this.turn);
+    const { right, up } = this.studioAxes;
+    const move = add(scale(rotate(inverse, right), -x), scale(rotate(inverse, up), -y));
+    const target = add(this.target, scale(move, this.distance * this.tan));
+    if (this.goal?.target) this.goal = { ...this.goal, target };
+    this.target = target;
+  }
+
+  // One turn of the model as a film: the number of frames, and a function that
+  // goes to one of them.
+  film(rate) {
+    const { turn } = this;
+    const nFrames = TURN_SECONDS * rate;
+    return { nFrames, place: (i) => { this.turn = this.#turned(turn, 0, (2 * Math.PI * i) / nFrames); } };
+  }
+
+  // At once, between two fingers.
+  scaleBy(factor, limits) {
+    this.distance = clamp(this.distance / factor, ...limits);
+    this.goal = null;
+  }
+
+  zoomBy(factor, limits) {
+    const distance = clamp((this.goal?.distance ?? this.distance) / factor, ...limits);
+    this.glide({ distance });
+  }
+
+  // Moves on by some seconds. Returns whether anything changed.
+  advance(seconds) {
+    let isMoving = false;
+    const speed = Math.hypot(...this.spin);
+    if (speed > 0) {
+      this.turn = this.#turned(this.turn, this.spin[0] * seconds, this.spin[1] * seconds);
+      const slower = Math.exp(-seconds / FRICTION);
+      this.spin = speed * slower < 0.02 ? [0, 0] : this.spin.map((v) => v * slower);
+      isMoving = true;
+    }
+    if (this.goal) {
+      const share = 1 - Math.exp(-seconds / EASE);
+      const { turn, target, distance } = this.goal;
+      if (turn) this.turn = interpolate(this.turn, turn, share);
+      this.target = this.target.map((v, i) => v + share * (target[i] - v));
+      this.distance *= (distance / this.distance) ** share;
+      const isThere = (!turn || Math.abs(turn.reduce((sum, v, i) => sum + v * this.turn[i], 0)) > 1 - 1e-7)
+        && Math.hypot(...subtract(this.target, target)) < 2e-4 * this.distance
+        && Math.abs(this.distance / distance - 1) < 2e-4;
+      if (isThere) this.jump({ turn: turn ?? this.turn, target, distance });
+      isMoving = true;
+    }
+    return isMoving;
+  }
+}
+
+// Connects a camera with an element. `actions` holds what the page wants to
+// know: `moved()`, `picked(x, y)`, `centered(x, y)` and `reset()`.
+export class Controls {
+  constructor(element, camera, actions) {
+    Object.assign(this, { element, camera, actions });
+    this.pointers = new Map();
+    this.limits = [1, 1000];
+    this.stop = new AbortController();
+    const { signal } = this.stop;
+    const on = (type, handler, options = {}) => element.addEventListener(type, handler, { signal, ...options });
+    on("pointerdown", (event) => this.#down(event));
+    on("pointermove", (event) => this.#move(event));
+    on("pointerup", (event) => this.#up(event));
+    on("pointercancel", (event) => this.#up(event, true));
+    on("wheel", (event) => this.#wheel(event), { passive: false });
+    on("dblclick", (event) => actions.centered(...this.#place(event)));
+    on("contextmenu", (event) => event.preventDefault());
+    on("keydown", (event) => this.#key(event));
+  }
+
+  get isReduced() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  #place({ clientX, clientY }) {
+    const { left, top, width, height } = this.element.getBoundingClientRect();
+    return [(2 * (clientX - left)) / width - 1, 1 - (2 * (clientY - top)) / height];
+  }
+
+  #down(event) {
+    if (event.target.closest("button, a, input, select")) return;
+    this.element.setPointerCapture(event.pointerId);
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    Object.assign(this.camera, { spin: [0, 0], isHeld: true });
+    this.travel = this.pointers.size > 1 ? Infinity : 0;
+    this.lastMove = event.timeStamp;
+    this.speed = [0, 0];
+  }
+
+  #move(event) {
+    const pointer = this.pointers.get(event.pointerId);
+    if (!pointer) return;
+    const [dx, dy] = [event.clientX - pointer.x, event.clientY - pointer.y];
+    const before = [...this.pointers.values()].map((p) => ({ ...p }));
+    Object.assign(pointer, { x: event.clientX, y: event.clientY });
+    this.travel += Math.hypot(dx, dy);
+    if (this.travel < 4) return;
+    const height = this.element.clientHeight;
+    if (this.pointers.size === 2) {
+      this.#pinch(before, [...this.pointers.values()], height);
+    } else if (event.shiftKey || event.buttons & 6) {
+      this.camera.panBy((2 * dx) / height, (-2 * dy) / height);
+    } else {
+      const angles = [(dy / height) * 3.4, (dx / height) * 3.4];
+      this.camera.rotateBy(...angles);
+      const seconds = Math.max(0.001, (event.timeStamp - this.lastMove) / 1000);
+      this.speed = this.speed.map((v, i) => 0.6 * v + 0.4 * (angles[i] / seconds));
+    }
+    this.lastMove = event.timeStamp;
+    this.actions.moved();
+  }
+
+  #pinch([a, b], [c, d], height) {
+    const [before, after] = [[b.x - a.x, b.y - a.y], [d.x - c.x, d.y - c.y]];
+    const factor = Math.hypot(...after) / Math.max(1, Math.hypot(...before));
+    this.camera.scaleBy(factor, this.limits);
+    this.camera.rollBy(Math.atan2(before[1], before[0]) - Math.atan2(after[1], after[0]));
+    this.camera.panBy((c.x + d.x - a.x - b.x) / height, -(c.y + d.y - a.y - b.y) / height);
+  }
+
+  #up(event, isCanceled = false) {
+    const isKnown = this.pointers.delete(event.pointerId);
+    this.camera.isHeld = this.pointers.size > 0;
+    if (!isKnown || isCanceled) return;
+    if (this.travel < 4) {
+      this.actions.picked(...this.#place(event));
+    } else if (event.timeStamp - this.lastMove < 60 && !this.isReduced && !event.shiftKey && this.pointers.size === 0) {
+      this.camera.spin = this.speed.map((v) => clamp(v, -8, 8));
+      this.actions.moved();
+    }
+    this.travel = Infinity;
+  }
+
+  #wheel(event) {
+    event.preventDefault();
+    const lines = event.deltaMode === 1 ? 30 : 1;
+    this.camera.zoomBy(Math.exp(clamp(-event.deltaY * lines, -240, 240) * (event.ctrlKey ? 0.01 : 0.0022)), this.limits);
+    this.actions.moved();
+  }
+
+  #key(event) {
+    if (event.target !== this.element || event.ctrlKey || event.metaKey || event.altKey) return;
+    const { camera } = this;
+    const step = (10 * Math.PI) / 180;
+    const actions = {
+      ArrowLeft: () => (event.shiftKey ? camera.panBy(-0.1, 0) : camera.stepBy(0, -step)),
+      ArrowRight: () => (event.shiftKey ? camera.panBy(0.1, 0) : camera.stepBy(0, step)),
+      ArrowUp: () => (event.shiftKey ? camera.panBy(0, 0.1) : camera.stepBy(-step, 0)),
+      ArrowDown: () => (event.shiftKey ? camera.panBy(0, -0.1) : camera.stepBy(step, 0)),
+      "+": () => camera.zoomBy(1.2, this.limits),
+      "=": () => camera.zoomBy(1.2, this.limits),
+      "-": () => camera.zoomBy(1 / 1.2, this.limits),
+      0: () => this.actions.reset(),
+    };
+    if (!actions[event.key]) return;
+    event.preventDefault();
+    actions[event.key]();
+    if (this.isReduced && camera.goal) camera.jump({ ...camera.goal, turn: camera.goal.turn ?? camera.turn });
+    this.actions.moved();
+  }
+}

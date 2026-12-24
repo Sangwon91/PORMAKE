@@ -168,7 +168,7 @@ def test_page_and_every_file_it_names_are_served(client):
     assert page.status == 200
     assert page.headers["Content-Type"] == "text/html; charset=utf-8"
     names = re.findall(r'(?:src|href)="([^"]+)"', page.data.decode())
-    assert len(names) == 3
+    assert len(names) == 4
     for name in names:
         assert client.get(name).status == 200, name
 

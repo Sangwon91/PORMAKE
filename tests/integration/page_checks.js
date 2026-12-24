@@ -6,6 +6,35 @@ const send = window.fetch.bind(window);
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
+// Four atoms in a ring. Where Chrome can draw, the view reads this.
+const CIF = `data_ring
+_cell_length_a 9
+_cell_length_b 9
+_cell_length_c 9
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+C1 C 0.4 0.4 0.5
+O2 O 0.6 0.4 0.5
+C3 C 0.6 0.6 0.5
+C4 C 0.4 0.6 0.5
+loop_
+_geom_bond_atom_site_label_1
+_geom_bond_atom_site_label_2
+_geom_bond_distance
+_geom_bond_site_symmetry_2
+_ccdc_geom_bond_type
+C1 O2 1.8 . S
+O2 C3 1.8 . S
+C3 C4 1.8 . S
+`;
+
 const FACTS = { N1: 3, N2: 3, N3: 3, L1: 2, L2: 2 };
 const describe = (name, n) => ({ name, connection_points: n, formula: "C", length: 1 });
 const PAIR = { ...describe("P2", 2), note: "hydrogen-bonded pair" };
@@ -40,7 +69,7 @@ function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
   };
 }
 const describeResult = (title) => ({
-  title, cif: "", formula: "C", n_atoms: 1, cell: [1, 1, 1, 90, 90, 90],
+  title, cif: CIF, formula: "C", n_atoms: 1, cell: [1, 1, 1, 90, 90, 90],
   warnings: [], mean_rmsd: 0, max_rmsd: 0, max_joint_length: 1.5, larger_cell: null,
   charge: null, relax_obj: 0, max_twist: null, mean_twist: null, owners: [], slots: [], packing: null,
 });
@@ -48,7 +77,7 @@ const describePacked = (kind, copies) => ({
   kind, copies, summary: `${copies} ${kind}`, room: 0.9, overlaps: false, copy_of_atom: Array(copies).fill(0),
 });
 const describeArrangement = (title, a, more = {}) => ({
-  title, cif: "", cell: [a, 1, 1, 90, 90, 90], max_gap: 0, max_bend: 0, min_contact: 0.8,
+  title, cif: CIF, cell: [a, 1, 1, 90, 90, 90], max_gap: 0, max_bend: 0, min_contact: 0.8,
   strain: 0, relax_obj: 0, max_twist: null, max_rmsd: 0, mean_rmsd: 0, overlaps: false, mirrored: [], warnings: [], ...more,
 });
 
@@ -62,7 +91,7 @@ const describeMissing = ({ removed = [], drawn = {}, seed }) => ({
 
 // A crystal with four atoms in a ring. Two of its bonds look the same.
 const describeCrystal = ({ filename }) => ({
-  name: filename.replace(".cif", ""), formula: "C4", n_atoms: 4, cell: [9, 9, 9, 90, 90, 90], cif: "", warnings: [],
+  name: filename.replace(".cif", ""), formula: "C4", n_atoms: 4, cell: [9, 9, 9, 90, 90, 90], cif: CIF, warnings: [],
   kinds: [
     { ends: ["C(CO)", "O(C2)"], pairs: [[0, 1], [2, 3]], n: 2, length: 1.4 },
     { ends: ["C(CO)", "C(CO)"], pairs: [[1, 2]], n: 1, length: 1.5 },
@@ -1092,7 +1121,7 @@ const CHECKS = {
       uploadText("work.json", saved, "work-file");
       await new Promise(() => {}); // the page is loaded again, see below
     }
-    equal(location.search, "?net=one&area=crystal&node.0=own.xyz", "the address");
+    await until(() => location.search === "?net=one&area=crystal&node.0=own.xyz", "the address");
     await until(() => $("cut").textContent === "Cut 2 bonds", "the crystal");
     area("one").click();
     await until(() => chosenFor("node-0") === "own.xyz", "the block after the start");

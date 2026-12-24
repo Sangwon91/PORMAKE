@@ -42,30 +42,43 @@
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
-| `MAX_RMSD_INCREASE` | 0.01 | `src/pormake/builder.py` | A better arrangement may raise the largest RMSD of a node by this much. Smaller changes cannot be seen in a structure |
-| `MAX_MISFIT_INCREASE` | 0.02 | `src/pormake/builder.py` | The same for the misfit of the scaled net, `relax_obj` |
 | `SMALL_STRAIN` | 1.0 | `src/pormake/builder.py` | Below this strain per edge, no further arrangement is built |
+| `MAX_ROUNDS` | 3 | `src/pormake/builder.py` | How often orientations are chosen anew for the net that the last choice gave. It ends earlier when a round finds nothing better |
+| `SAME_STRAIN` | 0.02 | `src/pormake/builder.py` | Structures whose strain differs by less than this fraction are equally good. The one whose nodes and net fit best is taken |
+| `SAME_FIT` | 1e-3 | `src/pormake/builder.py` | If the sum of `max_rmsd` and `relax_obj` differs by less than this too, the first one is taken, and not the one that rounding errors prefer |
+| `MIN_CONTACT_GAIN` | 0.05 | `src/pormake/builder.py` | If atoms overlap, mirror images are used when they remove the overlap or raise the closest contact by this fraction of the van der Waals distance |
 | `MIN_GAIN_OF_SUPERCELL` | 0.1 | `src/pormake/builder.py` | A larger cell is named when it promises to save this much strain per edge, and this fraction of all strain |
 | `MAX_RMSD_FOR_ADVICE` | 0.3 | `src/pormake/builder.py` | Blocks that fit worse get no hint about a supercell |
 | `MAX_EXCESS_RMSD` | 0.1 | `src/pormake/builder.py` | Permutations given by the user are reported when their RMSD exceeds the best one by this and by the next value |
 | `MAX_EXCESS_RATIO` | 2.0 | `src/pormake/builder.py` | The factor that belongs to it |
 | `MIN_VOLUME_FRACTION` | 0.3 | `src/pormake/scaler.py` | A net that shrinks below this fraction of its regular volume is folding up. Sound frameworks keep more |
 | `FOLDING_VOLUME_FRACTION` | 0.5 | `src/pormake/scaler.py` | It is then scaled again with a penalty on volumes below this fraction |
+| `SHAPE_WEIGHT` | 0.01 | `src/pormake/scaler.py` | Pull towards the regular net. Of several shapes that suit the blocks equally well, it picks the closest one. It raises the misfit by less than 0.001 |
+| `START_OFFSET` | 1e-4 | `src/pormake/scaler.py` | The search starts this far beside the regular net, which can be on the ridge between two equal optima, where rounding errors would decide |
+| `MIN_STIFFNESS` | 0.2 | `src/pormake/scaler.py` | The blocks do not determine the cell if a strain of 10 % raises the misfit by less than 1 % of this. For most nets it takes ten times as much. `info["loose_cell"]` tells |
+| `SAME_HEIGHT` | 1e-3 | `src/pormake/layers.py` | Layers whose lowest atoms are at heights closer than this (ångström) are at the same height |
 
 The default `gap` of `Builder.build`, 3.4, is the distance between the layers of
 graphite.
 
-Three values have no name in the code. `Locator.locate` stops at an RMSD below
-1e-4. `Builder._match_nodes` repeats the search with a finer grid when a slot is
-more than 1 % worse than the best fit of the same block. `Scaler.scale` stops
-after 1000 iterations of L-BFGS-B.
+Two values have no name in the code. `Locator.locate` stops at an RMSD below 1e-4.
+`Builder._locate_nodes`, which places the nodes if orientations are not optimized, repeats
+the search with a finer grid when a slot is more than 1 % worse than the best fit of the
+same block.
+
+`SOLVER_OPTIONS` in `src/pormake/scaler.py` are strict: at most 3000 steps of L-BFGS-B
+with a memory of 80 steps. The objective is almost flat where a net can change its shape, and
+with looser options the result depends on rounding errors. A shorter memory also takes
+longer, because it needs more steps.
 
 The scaler minimizes the difference between the wanted and the actual scalar
 products of edge vectors, which contain lengths and angles together. Its gradient
 is written out by hand in `src/pormake/scaler.py`. If you change the objective,
 change the gradient too;
 `tests/unit/test_scaler.py::test_gradient_agrees_with_finite_differences` compares
-them.
+them. A search that passes through a flat cell can end at the mirror image of the net,
+where the scalar products are the same but the blocks do not fit. `Scaler.scale` reflects
+such a cell and goes on from there.
 
 ## Twist and overlap
 
@@ -78,10 +91,11 @@ All weights below are relative to the first term.
 | `CONTACT_WEIGHT` | 2.0 | `src/pormake/twist.py` | Weight of the overlap (square ångström) across one joint. With it, biphenyl is twisted by 42 degrees, against 44 measured in the gas, and benzoic acid is flat |
 | `STRETCH_WEIGHT` | 100.0 | `src/pormake/twist.py` | Weight of the squared gap (ångström) of the bond between two blocks. Force fields have about this ratio to the barrier of a conjugated bond |
 | `BEND_WEIGHT` | 15.0 | `src/pormake/twist.py` | The same for the squared bend (radian) |
-| `CLASH_WEIGHT` | 1000.0 | `src/pormake/twist.py` | Weight of overlap in the whole structure. It is so large that overlap is always avoided first. `periodic_builder.py` weighs it against bent bonds before it turns bent linkers |
+| `CLASH_WEIGHT` | 1000.0 | `src/pormake/twist.py` | Weight of overlap in the whole structure. It is so large that overlap is always avoided first. If all arrangements overlap, `periodic_builder.py` weighs it against bent bonds |
 | `TWIST_STEP` | 3 | `src/pormake/twist.py` | Step of the angles at which energies are compared |
 | `SAME_ENERGY` | 0.3 | `src/pormake/twist.py` | Angles whose energies differ by less are equally good, so that noise in the coordinates does not decide |
-| `CLASH_SCAN_STEP` | 5 | `src/pormake/twist.py` | Step of the angle when a linker has to turn away from other atoms |
+| `SAME_SIDE` | 1e-3 | `src/pormake/twist.py` | A linker whose atoms are balanced within this (ångström) looks the same after half a turn |
+| `CLASH_SCAN_STEP` | 5 | `src/pormake/twist.py` | Step of the angle when a linker has to turn away from other atoms. The best angle is then refined to 1 degree |
 | `MAX_CLASH_SWEEPS` | 5 | `src/pormake/twist.py` | How often all linkers are turned in this way, since one can get in the way of another |
 | `MAX_OUT_OF_PLANE_SPREAD` | 0.25 | `src/pormake/twist.py` | A group is planar below this ratio. It separates sp2 atoms from sp3 atoms and metal centres in the bundled blocks |
 | `MAX_CHAIN_BEND` | 15.0 | `src/pormake/twist.py` | Bonds bent by less continue a straight chain, for example an alkyne |
@@ -95,14 +109,20 @@ All weights below are relative to the first term.
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
-| `RELATIVE_RMSD_TOLERANCE` | 1e-2 | `src/pormake/orientation.py` | Two fits are equally good within 1 % |
-| `ABSOLUTE_RMSD_TOLERANCE` | 1e-3 | `src/pormake/orientation.py` | The same for fits that are nearly perfect |
-| `MAX_MIRROR_DISPLACEMENT` | 1.0 | `src/pormake/orientation.py` | A block equals its mirror image if no atom is farther than this from its partner. It is less than a bond length, so no two atoms can have changed places |
+| `MAX_POINTS_FOR_ALL_ORDERS` | 6 | `src/pormake/fits.py` | Up to this many connection points, all orders are tried, at most 720. With more, pairs of points are laid over each other to find the orders worth trying |
+| `N_PAIRS` | 10 | `src/pormake/fits.py` | How many pairs of points are laid over each pair of directions then. One finds the best fit of 98 % of all blocks and slots, ten of all but 1 in 5000 |
+| `MAX_PAIR_COSINE` | 0.99 | `src/pormake/fits.py` | Two directions closer to one line than this do not fix a rotation, so they are no pair |
+| `RELATIVE_RMSD_TOLERANCE` | 1e-2 | `src/pormake/fits.py` | Two fits are equally good within 1 % |
+| `ABSOLUTE_RMSD_TOLERANCE` | 1e-3 | `src/pormake/fits.py` | The same for fits that are nearly perfect |
+| `MIN_MIRROR_GAIN` | 0.03 | `src/pormake/fits.py` | The mirror image of a chiral block is used only if it lowers the RMSD by this much, on the regular net and in the finished structure. It turns the connections by about 2 degrees, a tenth of what makes a block unsuitable |
+| `MAX_MIRROR_DISPLACEMENT` | 1.0 | `src/pormake/fits.py` | A block equals its mirror image if no atom is farther than this from its partner. It is less than a bond length, so no two atoms can have changed places |
 | `SAME_ORIENTATION` | 0.02 | `src/pormake/orientation.py` | Two orientations that differ by less than this at the connection points look the same to the neighbours and count once |
+| `N_CHOICES` | 3 | `src/pormake/orientation.py` | Combinations that are built for each of the two estimates. With only the first one of each, 33 of 282 searches ended with more strain, by up to a factor of 2.5, also where the estimates of the others were clearly higher |
 | `CLOSURE_WEIGHT` | 10.0 | `src/pormake/orientation.py` | Weight of the strain on the net (square ångström) against the energy of the joints |
-| `MAX_LISTED_CHOICES` | 5000 | `src/pormake/orientation.py` | Up to this many combinations of orientations, all are tried and the best one is certain. Above, the search is a heuristic. A debug message says which it was |
-| `MAX_FORCED_MOVES` | 50 | `src/pormake/orientation.py` | How often the heuristic forces a node into another orientation. It limits the work and not the time, so that every computer gives the same result |
-| `MIN_GAIN` | 0.01 | `src/pormake/orientation.py` | The search does not follow smaller improvements |
+| `MAX_LISTED_CHOICES` | 5000 | `src/pormake/choice.py` | Up to this many combinations of orientations, all are tried and the best one is certain. Above, the search is a heuristic. A debug message says which it was |
+| `MAX_FORCED_MOVES` | 50 | `src/pormake/choice.py` | How often the heuristic forces a node into another orientation. It limits the work and not the time, so that every computer gives the same result |
+| `MIN_GAIN` | 0.01 | `src/pormake/choice.py` | The search does not follow smaller improvements |
+| `SAME_COST` | 1e-3 | `src/pormake/choice.py` | Combinations whose costs differ by less are equal, and the first one is taken |
 | `MIN_GAIN_PER_EDGE` | 0.01 | `src/pormake/orientation.py` | Average improvement per edge worth building a structure for. Two planes 6 degrees apart cost 0.02 |
 | `MAX_SUPERCELL_NODES` | 2000 | `src/pormake/orientation.py` | Largest net for which a larger cell is considered; limits time |
 
@@ -115,18 +135,24 @@ All weights below are relative to the first term.
 | `MAX_GAP` | 0.5 | `src/pormake/periodic_builder.py` | A joint with a larger gap is not a bond any more, and the build is refused |
 | `MAX_BEND` | 30.0 | `src/pormake/periodic_builder.py` | The same for the bend |
 | `LARGE_BEND` | 10.0 | `src/pormake/periodic_builder.py` | A smaller bend disappears when the structure is relaxed. A larger one gets a warning |
-| `BEAM_WIDTH` | 300 | `src/pormake/periodic_builder.py` | Partial arrangements kept during the search. In 80 builds, 76 found the best fit of a search several times wider |
-| `N_REFINED` | 16 | `src/pormake/periodic_builder.py` | Arrangements that are refined afterwards |
+| `BEAM_WIDTH` | 300 | `src/pormake/periodic_builder.py` | Partial arrangements kept during the search. In 114 builds, a search four times wider found nothing better |
+| `N_REFINED` | 48 | `src/pormake/periodic_builder.py` | Arrangements that are refined afterwards, and the most that `build_all` returns. 16 are too few when each straight linker can turn in several ways |
+| `MAX_STEPS` | 100 | `src/pormake/periodic_builder.py` | Steps of one refinement. Arrangements that fit take 5 to 30 |
+| `START_WEIGHT` | 3e-4 | `src/pormake/periodic_builder.py` | Pull towards the start of the refinement, as a gap in ångström per ångström. Where bent linkers fit equally well over a wide range, it picks the nearest place, and not rounding errors. Real misfits are at least 100 times steeper |
 | `MAX_JOINTS` | 4 | `src/pormake/periodic_builder.py` | Ways to pair up connection points, per edge and pair of orientations |
 | `LATTICE_TOLERANCE` | 5e-3 | `src/pormake/periodic_builder.py` | Two lattices are the same if their vectors agree this well (relative) |
-| `SCORE_TOLERANCE` | 1e-4 | `src/pormake/periodic_builder.py` | Two arrangements fit equally well within this. Only then are their atoms compared, to find out if they are the same crystal |
-| `VOLUME_TOLERANCE` | 1e-3 | `src/pormake/periodic_builder.py` | The same for their volumes (relative) |
+| `SCORE_TOLERANCE` | 1e-4 | `src/pormake/periodic_builder.py` | Two arrangements fit equally well within this (square ångström), and one with a smaller misfit has no gaps and bends. Atoms are compared only within it, to find out if two arrangements are the same crystal |
+| `VOLUME_TOLERANCE` | 1e-3 | `src/pormake/periodic_builder.py` | Atoms are compared only if the volumes agree this well, too (relative) |
+| `SAME_CONTACT` | 0.01 | `src/pormake/periodic_builder.py` | Closest contacts are equal within this fraction of the van der Waals distance. Of arrangements that fit equally well, the one with more room comes first, and if that is equal, the denser one |
 | `SAME_PLACE` | 0.05 | `src/pormake/periodic_block.py` | Atoms closer than this are at the same place when blocks or crystals are compared |
 | `ROD_ROTATION_STEP` | 5 | `src/pormake/periodic_builder.py` | Start angles of a rod; the refinement finds the exact one |
 | `TURN_STEP` | 15 | `src/pormake/periodic_builder.py` | Step in which straight linkers turn away from an overlap |
-| `BENT_TURN_STEP` | 5 | `src/pormake/periodic_builder.py` | Step in which bent linkers are turned if every arrangement overlaps otherwise. The best angle is then refined to 1 degree |
+| `BENT_TURN_STEP` | 5 | `src/pormake/periodic_builder.py` | Step in which bent linkers are turned where turning straight ones does not prevent overlap. The best angle is then refined to 1 degree |
 | `BEND_LENGTH` | 0.5 | `src/pormake/periodic_joints.py` | Converts a bend into a length: bending a bond by 0.1 rad costs about as much energy as stretching it by 0.05 ångström |
-| `TWIST_WEIGHT` | 0.01 | `src/pormake/periodic_joints.py` | Decides between arrangements that fit equally well, and never outweighs a gap of 0.1 ångström |
+| `TWIST_WEIGHT` | 0.01 | `src/pormake/periodic_joints.py` | Weight of the twist against gaps and bends. It decides between arrangements that fit equally well, and never outweighs a gap of 0.1 ångström |
+| `FREE_TURN` | 1e-4 | `src/pormake/periodic_joints.py` | A linker is free to turn about its axis if a full turn changes the misfit by less than this (square ångström) |
+| `MEMORY_WEIGHT` | 1e-6 | `src/pormake/periodic_joints.py` | How strongly a linker that is free to turn keeps its orientation, relative to the pull of the connection points (square ångström). Far above rounding errors, far below real differences |
+| `SAME_MISFIT` | 1e-6 | `src/pormake/periodic_joints.py` | Two linkers fit equally well within this (square ångström). The first one is then taken, and not the one that rounding errors prefer |
 | `PORT_TOLERANCE` | 0.3 | `src/pormake/periodic_joints.py` | How well the distances between connection points must agree when a linker has several at one end |
 
 ## Bonds and output

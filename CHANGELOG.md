@@ -47,15 +47,16 @@ methods are the same as well. Please check these points:
   several ways, are now turned so that neighboring groups have the angle they prefer: a
   carboxylate lies in the plane of a benzene ring, and two rings are twisted by about
   40°. Node blocks can lie slightly off the node positions of the net if that closes gaps
-  between blocks. Which atoms are bonded does not change. *What to do:* nothing, or pass
+  between blocks, but not if it pushes atoms into each other. Which atoms are bonded does
+  not change. *What to do:* nothing, or pass
   `optimize_orientation=False` to `Builder.build` or `build_by_type` to keep the
   orientation arbitrary and the nodes in place, as before.
 
   58 structures were built with 0.2.3 and with this version. The longest bond between two
-  blocks fell from 1.70 to 1.57 Å in the median, and from 7.69 to 3.64 Å in the worst
+  blocks fell from 1.70 to 1.56 Å in the median, and from 7.69 to 3.95 Å in the worst
   structure. Atoms closer than half the sum of their van der Waals radii occur in 8
-  structures instead of 28, and no cell collapses any more (2 before). In 9 structures the
-  nodes fit slightly worse (`max_rmsd`).
+  structures instead of 28, and no cell collapses any more (2 before). In 8 structures the
+  nodes fit slightly worse (`max_rmsd`), in 8 others better.
 - **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with
   the wrong number of connection points, a missing node block, a linker for a type of edge
   that the net does not have, or a permutation that is not an order of the connection
@@ -115,8 +116,13 @@ methods are the same as well. Please check these points:
   the angles are from the preferred ones.
 - `info["max_joint_length"]`, the longest bond between two blocks, tells whether the blocks
   suit the net. `info["better_supercell"]` names a larger cell that may allow a better
-  arrangement. This is an estimate: of 95 such hints, 72 led to a clearly better structure
-  and 8 to a worse one.
+  arrangement. This is an estimate: of 142 such hints, 99 led to a clearly better structure
+  and 24 to a worse one.
+- `info["loose_cell"]` tells whether the blocks leave the volume or the shape of the cell
+  open.
+- The option `mirror` of `Builder.build`. By default a chiral node block without a
+  stereocenter is replaced by its mirror image if that fits clearly better, or if atoms
+  overlap otherwise. `info["mirrored"]` lists these nodes, and `mirror=False` prevents it.
 - The option `gap` of `Builder.build`: the distance between the atoms of neighboring layers
   or rods, 3.4 Å by default.
 - Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up,
@@ -134,12 +140,28 @@ methods are the same as well. Please check these points:
   where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
   overlap otherwise. `pormake.periodic_builder.find_doubts` tells what speaks against an
   arrangement.
+- `PeriodicBuilder.build_all` returns up to 48 arrangements of the same rods or sheets.
+  Those without overlapping atoms come first, then those that fit best. If bonds were bent
+  on purpose to make room, the arrangement comes after all that fit as well without.
+- Rounding errors do not decide between arrangements that fit equally well, so
+  `PeriodicBuilder` returns the same ones in the same order on every platform.
+- `info["min_contact"]`, the closest contact relative to the van der Waals radii. Atoms in
+  the same block do not count, but those in its periodic images do. Below about 0.75, atoms
+  overlap, and a warning says so.
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
   that runs on your own computer and needs no other package. Both build with rods and
   sheets, too: the page shows every arrangement that was found, and the command chooses one
   with `--arrangement` and `--mirror`. Both suggest a larger cell where neighboring blocks
   may arrange better in it. Programs that use the addresses of the page under `/api/` must
   send the header `X-Pormake: 1`.
+- The 3D view of this page shows nets, blocks and structures as if they existed: solid
+  spheres and bonds with measured colors of metals, soft shadows and reflections, and path
+  tracing as soon as the picture rests. Blocks on the faces of the cell are drawn whole,
+  hydrogen bonds as dashed lines, and layers or nets can each have a color of their own.
+  You can choose the style, material and light, see coordination polyhedra, the pore
+  surface and the largest sphere that fits, fly through the pores, measure distances
+  and angles, and save pictures up to 4K (PNG), a film of a turn (MP4) and the model for
+  Blender or a phone (GLB). It needs a browser with WebGL2.
 - `Topology.from_net` builds a topology from a description that is not in a file, and
   `Topology.get_edge_ends` tells which nodes an edge joins.
 - `Framework.bond_images`: the cell in which the second atom of each bond lies. It stays
@@ -165,13 +187,14 @@ methods are the same as well. Please check these points:
   can still be loaded; its attribute `net` is `None`.
 - The scaler uses its own gradient in double precision. Cell lengths can differ in
   the last digits.
-- Matching a node block to its slot is about four times faster. A build takes 0.15 s
-  instead of 0.25 s (median of the 58 structures above).
+- A build gives the same structure on every platform, however the blocks were turned in their
+  files.
+- `Locator.locate` is more than three times faster. A build takes as long as before in the
+  median of the 58 structures above (0.20 s; 0.21 s with 0.2.3), but up to 2.5 s instead
+  of 0.6 s where atoms overlap, because more arrangements are compared.
 - `Database.serialize()` does nothing except to show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name.
-- The license of the package is `MIT AND BSD-3-Clause`. PORMAKE itself is still under MIT;
-  the web page contains a copy of 3Dmol.js, which is under BSD-3-Clause.
 - The wheel is smaller, and neither figures nor documents are in the source archive.
 - Lower bounds of the dependencies: `numpy>=1.26`, `scipy>=1.11.2` and
   `spglib>=2.7.0` are now listed because PORMAKE imports them directly.

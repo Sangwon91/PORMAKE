@@ -58,6 +58,7 @@ from .twist import (
     BEND_WEIGHT,
     CLASH_WEIGHT,
     JointReport,
+    groups_by_slot,
     lay_linkers,
     measure_joints,
     stand_up,
@@ -86,6 +87,10 @@ MIN_GAIN_OF_SUPERCELL = 0.1
 # value and by this factor.
 MAX_EXCESS_RMSD = 0.1
 MAX_EXCESS_RATIO = 2.0
+
+# If atoms overlap, mirror images are used if they raise the closest contact by
+# this much, or remove the overlap.
+MIN_CONTACT_GAIN = 0.05
 
 # Blocks that fit worse than this do not suit their slot at all, and advice
 # on how to arrange them would be misleading.
@@ -402,8 +407,8 @@ class Builder:
             Whether node blocks may be placed as their mirror images. This
             matters for chiral blocks, the others equal their mirror images.
             By default a chiral block is mirrored only if the nodes fit
-            clearly better in the end, by an RMSD of 0.03, and never if it has
-            a stereocenter. Log messages
+            clearly better in the end, by an RMSD of 0.03, or if atoms overlap
+            otherwise, and never if it has a stereocenter. Log messages
             tell about both. ``True`` allows the mirror image wherever it
             fits equally well, ``False`` forbids it. Linkers are never
             mirrored.
@@ -515,13 +520,24 @@ class Builder:
         for edge in edges:
             permutations[edge.slot] = _order_linker(topology, edge, bbs, given)
 
-        def find_draft(gains):
-            """Return the best structure, and a larger cell to try."""
-            # Reorienting blocks would overrule a locator with ideas of its
-            # own.
-            if optimize_orientation and type(self.locator) is Locator:
+        # Reorienting blocks would overrule a locator with ideas of its own.
+        optimize = optimize_orientation and type(self.locator) is Locator
+
+        built = {}
+
+        def find_draft(gains, net=topology):
+            """Return the best structure and what it was chosen from."""
+            if optimize:
                 return self._arrange_nodes(
-                    topology, edges, bbs, permutations, given, gains, gap
+                    topology,
+                    edges,
+                    bbs,
+                    permutations,
+                    given,
+                    gains,
+                    gap,
+                    built,
+                    net,
                 )
             blocks, orders, mirrored = self._locate_nodes(
                 topology, bbs, permutations, given, gains, accuracy
@@ -530,24 +546,32 @@ class Builder:
                 topology, edges, blocks, orders, mirrored, False, gap
             ), None
 
-        draft, supercell = find_draft(gains)
+        draft, orientations = find_draft(gains)
         if any(gains[id(bbs[i])] > 0 for i in draft.mirrored):
             # The net adapts to its blocks, so what a mirror image gains is
             # only known in the end.
             own = {key: gain and np.inf for key, gain in gains.items()}
-            own, own_supercell = find_draft(own)
+            own, own_orientations = find_draft(own)
             if own.has_room >= draft.has_room and (
                 own.rmsds.max() < draft.rmsds.max() + MIN_MIRROR_GAIN
             ):
-                draft, supercell = own, own_supercell
+                draft, orientations = own, own_orientations
+        if optimize and draft.contact < CLASH_FRACTION:
+            # Both hands of a block without stereocenter exist, so using them
+            # is better than atoms that overlap.
+            free = {
+                key: gain if np.isinf(gain) else 0.0
+                for key, gain in gains.items()
+            }
+            if free != gains:
+                other, other_orientations = find_draft(free, draft.net)
+                wanted = min(CLASH_FRACTION, draft.contact + MIN_CONTACT_GAIN)
+                if other.contact >= wanted and other.strain < draft.strain:
+                    draft, orientations = other, other_orientations
+        supercell = _suggest_supercell(draft, orientations)
         loose_cell = draft.loose_cell
         # Objects with ideas of their own have the last word.
-        may_settle = (
-            settle
-            and optimize_orientation
-            and type(self.locator) is Locator
-            and type(self.scaler) is Scaler
-        )
+        may_settle = settle and optimize and type(self.scaler) is Scaler
         draft = _settle(draft, edges, gap, topology.atoms.cell[:], may_settle)
         settled = draft.settled
         if settled.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
@@ -732,7 +756,7 @@ class Builder:
         mirrored,
         align,
         gap,
-        close_gaps=True,
+        shifted=None,
     ):
         """Put the framework together for given node orientations.
 
@@ -753,43 +777,58 @@ class Builder:
             neighbors.
         gap : float
             Distance between layers or rods.
-        close_gaps : bool, optional
-            ``False`` leaves the blocks at their nodes, although ``align`` is
-            set.
+        shifted : _Draft, optional
+            A structure of the same blocks, which were shifted. Its net is
+            used again, and the blocks stay at their nodes this time.
 
         Returns
         -------
         _Draft
             The finished structure and the numbers to judge it by.
         """
-        net, scaling = self.scaler.scale(
-            topology=topology,
-            bbs=blocks,
-            perms=permutations,
-            return_result=True,
-        )
+        if shifted is None:
+            net, scaling = self.scaler.scale(
+                topology=topology,
+                bbs=blocks,
+                perms=permutations,
+                return_result=True,
+            )
+            misfit = scaling.fun
+            # Custom scalers need not know about this.
+            loose_cell = getattr(scaling, "loose_cell", None)
+        else:
+            net = shifted.net.copy()
+            misfit, loose_cell = shifted.relax_obj, shifted.loose_cell
 
         located_bbs, rmsds = self._place_nodes(net, blocks, permutations)
         for edge in edges:
             located_bbs[edge.slot] = blocks[edge.slot]
 
         if align:
-            if close_gaps:
+            if shifted is None:
                 _close_gaps(net, edges, located_bbs, permutations)
+            groups = [
+                None if group is None else group.moved(bb)
+                for group, bb in zip(
+                    groups_by_slot(blocks), located_bbs, strict=True
+                )
+            ]
             linkers = lay_linkers(
-                edges, net.atoms.cell[:], located_bbs, permutations
+                edges, net.atoms.cell[:], located_bbs, permutations, groups
             )
+            for slot, linker in linkers.items():
+                groups[slot] = groups[slot].moved(linker)
         else:
             linkers = self._place_linkers(net, edges, located_bbs, permutations)
+            groups = None
         for slot, linker in linkers.items():
             located_bbs[slot] = linker
         return _Draft(
             blocks=blocks,
             permutations=permutations,
             mirrored=mirrored,
-            relax_obj=scaling.fun,
-            # Custom scalers need not know about this.
-            loose_cell=getattr(scaling, "loose_cell", None),
+            relax_obj=misfit,
+            loose_cell=loose_cell,
             rmsds=np.array(rmsds),
             **_finish(
                 net,
@@ -798,24 +837,29 @@ class Builder:
                 permutations,
                 gap,
                 topology.atoms.cell[:],
+                groups,
             ),
         )
 
     def _arrange_nodes(
-        self, topology, edges, bbs, permutations, given, gains, gap
+        self, topology, edges, bbs, permutations, given, gains, gap, built, net
     ):
         """Assemble the framework with the best orientations of its nodes.
 
-        The orientations are chosen with simple models of the net, first for
-        its regular shape and then for the one that the blocks give it. Each
+        The orientations are chosen with simple models of the net, and then
+        again for the shape that the blocks give it. Each
         choice is built and judged by the whole structure.
+
+        Structures that are already in ``built`` are not built again, and new
+        ones are added to it. The first choices are made for the shape of
+        ``net``.
 
         Returns
         -------
         draft : _Draft
             The best structure.
-        supercell : tuple of int or None
-            Repeats of the net that promise a better arrangement.
+        orientations : NodeOrientations
+            Those that the nodes could have.
         """
         linkers = {
             id(bbs[edge.slot]): stand_up(bbs[edge.slot])
@@ -832,6 +876,16 @@ class Builder:
 
         def build(choice):
             """Return the structure for a choice of fits."""
+            key = tuple(
+                (fit.mirrored, tuple(fit.permutation))
+                for fit in choice.fits.values()
+            )
+            if key not in built:
+                built[key] = assemble(choice)
+            return built[key]
+
+        def assemble(choice):
+            """Build the structure for a choice of fits."""
             blocks, orders = list(bbs), list(permutations)
             for i, fit in choice.fits.items():
                 orders[i] = fit.permutation
@@ -873,22 +927,17 @@ class Builder:
                     return
                 strains.append(draft.strain)
 
-        states, net = None, topology
+        states, best = None, None
         for _ in range(MAX_ROUNDS):
-            n_known = len(drafts)
             for choices in orientations.choices(net, states):
                 try_choices(choices)
                 states = _find_best(drafts)
                 if drafts[states].strain < enough:
                     break
-            best = drafts[states]
-            net = best.net
-            if (
-                len(drafts) == n_known
-                or not best.has_room
-                or best.strain < enough
-            ):
+            last, best = best, drafts[states]
+            if best is last or not best.has_room or best.strain < enough:
                 break
+            net = best.net
 
         if best.has_room and best.strain > best.joints.strain:
             # Closing the gaps may have pushed blocks into each other.
@@ -900,17 +949,11 @@ class Builder:
                 best.mirrored,
                 True,
                 gap,
-                close_gaps=False,
+                shifted=best,
             )
             if unshifted.strain < best.strain * (1 - SAME_STRAIN):
                 best = unshifted
-
-        # Blocks that do not suit their slots at all need no advice on how to
-        # arrange them, and without strain there is nothing to gain.
-        min_gain = MIN_GAIN_OF_SUPERCELL * max(len(edges), best.strain)
-        if best.rmsds.max() > MAX_RMSD_FOR_ADVICE or best.strain < min_gain:
-            return best, None
-        return best, orientations.find_better_supercell(net, min_gain)
+        return best, orientations
 
     def _warn_no_room(self, topology, draft):
         """Name the node block that made the cell collapse.
@@ -1224,6 +1267,21 @@ def _warn_long_joints(topology, lengths):
         )
 
 
+def _suggest_supercell(draft, orientations):
+    """Return repeats of the net that promise a better arrangement, or None."""
+    # Blocks that do not suit their slots at all need no advice on how to
+    # arrange them, and without strain there is nothing to gain.
+    n_edges = len(draft.net.edge_indices)
+    min_gain = MIN_GAIN_OF_SUPERCELL * max(n_edges, draft.strain)
+    if (
+        orientations is None
+        or draft.rmsds.max() > MAX_RMSD_FOR_ADVICE
+        or draft.strain < min_gain
+    ):
+        return None
+    return orientations.find_better_supercell(draft.net, min_gain)
+
+
 def _close_gaps(net, edges, bbs, permutations):
     """Shift the node blocks so that the gaps between blocks are smallest.
 
@@ -1272,7 +1330,9 @@ def _close_gaps(net, edges, bbs, permutations):
         bbs[slot].set_centroid(bbs[slot].centroid + shifts[n])
 
 
-def _finish(net, edges, located_bbs, permutations, gap, regular_cell):
+def _finish(
+    net, edges, located_bbs, permutations, gap, regular_cell, groups=None
+):
     """Join placed blocks and measure the result.
 
     Parameters
@@ -1289,6 +1349,9 @@ def _finish(net, edges, located_bbs, permutations, gap, regular_cell):
         Distance between layers or rods.
     regular_cell : numpy.ndarray of shape (3, 3)
         Cell of the net before scaling.
+
+    groups : list of Groups or None, optional
+        Their connection points, if these are known already.
 
     Returns
     -------
@@ -1316,7 +1379,7 @@ def _finish(net, edges, located_bbs, permutations, gap, regular_cell):
         "bond_images": bond_images,
         "owners": owners,
         "joint_lengths": np.linalg.norm(joints, axis=1),
-        "joints": measure_joints(net, edges, located_bbs, permutations),
+        "joints": measure_joints(net, edges, located_bbs, permutations, groups),
     }
 
 
