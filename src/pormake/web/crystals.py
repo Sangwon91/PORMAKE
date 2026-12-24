@@ -59,7 +59,7 @@ def read_crystal(name: str, text: str) -> dict | SelectionError:
         "formula": crystal.get_chemical_formula(),
         "n_atoms": len(crystal),
         "cell": crystal.cell.cellpar().round(3).tolist(),
-        "cif": _cif_text(crystal, bonds),
+        "cif": crystal_cif(crystal, bonds),
         "kinds": sorted(
             (
                 {**kind, "length": round(kind["length"], 3)}
@@ -243,7 +243,7 @@ def _find_disorder(crystal: ase.Atoms, bonds: list) -> list[str]:
     return found
 
 
-def _cif_text(crystal: ase.Atoms, bonds: list) -> str:
+def crystal_cif(crystal: ase.Atoms, bonds: list) -> str:
     """Return the crystal with its bonds as the 3D view reads it."""
     with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
         path = Path(directory) / "crystal.cif"

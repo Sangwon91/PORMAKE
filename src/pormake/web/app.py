@@ -24,7 +24,7 @@ from ..database import Database
 from ..log import logger
 from ..rcsr import RcsrDownloadError, RcsrError, RcsrOfflineError
 from ..topology import Topology
-from . import builds, crystals
+from . import builds, crystals, decompositions
 from .batches import MAX_COMBINATIONS, Batch, Batches
 from .blocks import (
     Block,
@@ -93,6 +93,7 @@ from .selection import (
 MAX_BODY_BYTES = 8 * MAX_UPLOAD_BYTES
 MAX_CONCURRENT_COMPARISONS = 4
 MAX_CONCURRENT_BUILDS = 2
+MAX_CONCURRENT_DECOMPOSITIONS = 2
 #: Nets that are read or lowered in symmetry at the same time, and how many
 #: seconds the next one waits for its turn.
 MAX_CONCURRENT_NETS = 3
@@ -229,6 +230,9 @@ class Application:
         self._crystals = Runner(
             MAX_CONCURRENT_NETS, limits.bytes, limits.seconds
         )
+        self._decompositions = Runner(
+            MAX_CONCURRENT_DECOMPOSITIONS, limits.bytes, limits.seconds
+        )
         # Apart from the nets that are opened, which never wait for these.
         self._identities = Runner(
             MAX_CONCURRENT_NETS,
@@ -264,6 +268,9 @@ class Application:
             ("POST", r"/api/crystals", self._crystal),
             ("POST", r"/api/crystals/blocks", self._cut_crystal),
             ("POST", r"/api/crystals/code", self._crystal_code),
+            ("POST", r"/api/decompositions", self._take_apart),
+            ("POST", r"/api/decompositions/builds", self._rebuild),
+            ("POST", r"/api/decompositions/code", self._decomposition_code),
             ("POST", r"/api/code", self._code),
             ("POST", r"/api/builds", self._build),
             ("POST", r"/api/builds/room", self._count_room),
@@ -632,6 +639,75 @@ class Application:
         )
         return _json_response({"code": code})
 
+    def _take_apart(self, body: dict) -> _Response:
+        """Find blocks and net of a crystal, and stream what is known.
+
+        One line has the parts, the next one the proof, and the last one what
+        takes longer. An object with an ``error`` ends the stream.
+        """
+        # A part of the task may take somewhat longer than it was told.
+        most = min(decompositions.MAX_SECONDS, self._limits.seconds * 2 / 3)
+        asked = _number(
+            body,
+            "seconds",
+            decompositions.SECONDS,
+            0,
+            decompositions.MAX_SECONDS,
+        )
+        return self._run_decomposition(
+            decompositions.take_apart,
+            body,
+            min(asked, most),
+            most,
+            in_parts=True,
+        )
+
+    def _rebuild(self, body: dict) -> _Response:
+        """Build a crystal from its parts, some of them exchanged."""
+        load = self._load_block(_uploads(body))
+        blocks = {
+            name: resolve_reference(reference, load)
+            for name, reference in _read_exchange(body).items()
+        }
+        return self._run_decomposition(
+            decompositions.rebuild, body, blocks, *_read_target(body)
+        )
+
+    def _run_decomposition(
+        self, task: Callable, body: dict, *arguments, in_parts: bool = False
+    ) -> _Response:
+        """Stream what a task finds out about an uploaded crystal."""
+        name, text = _read_crystal_name(body), _text(body, "text")
+        options = _read_ways(body)
+        try:
+            events = self._decompositions.start(
+                task,
+                name,
+                text,
+                options,
+                self._limits.atoms,
+                *arguments,
+                in_parts=in_parts,
+            )
+        except BusyError:
+            raise _RequestError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "Other crystals are being taken apart. Try again when they "
+                "are done.",
+            ) from None
+        return _stream(events, _explain_stop)
+
+    def _decomposition_code(self, body: dict) -> _Response:
+        """Write the Python code that takes a crystal apart."""
+        code = decompositions.decomposition_code(
+            _read_crystal_name(body),
+            _read_ways(body),
+            _read_exchange(body),
+            *_read_target(body),
+            database=self._database_code,
+        )
+        return _json_response({"code": code})
+
     def _code(self, body: dict) -> _Response:
         """Write the Python code for a selection, finished or not."""
         selection = _read_selection(body)
@@ -827,6 +903,16 @@ def _explain_failure(failure: Failure) -> dict:
     }
 
 
+def _explain_stop(failure: Failure) -> dict:
+    """Make the last line of a crystal that was not taken apart."""
+    if failure.what.startswith("failed"):
+        return {"error": "This crystal cannot be read. The file is damaged."}
+    return {
+        "error": f"The search {failure.what}. Use a smaller crystal, or the "
+        f"Python code instead.{failure.advice}"
+    }
+
+
 def _compare(topology: Topology, block: Block) -> dict[int, float]:
     """Return the RMSD of a block by the node types that it can go on."""
     return {
@@ -1000,6 +1086,39 @@ def _read_crystal_name(body: dict) -> str:
             "contain no slashes."
         )
     return name
+
+
+def _read_ways(body: dict) -> decompositions.Options:
+    """Return how a crystal is to be taken apart."""
+    chosen = {
+        name: body.get(name, values[0])
+        for name, values in decompositions.CHOICES.items()
+    }
+    for name, value in chosen.items():
+        if value not in decompositions.CHOICES[name]:
+            raise _bad_request(
+                f"{name} must be one of "
+                f"{', '.join(decompositions.CHOICES[name])}."
+            )
+    return decompositions.Options(
+        **chosen, hydrogen_bonds=_flag(body, "hydrogen_bonds", False)
+    )
+
+
+def _read_exchange(body: dict) -> dict[str, str]:
+    """Return the new blocks by the names of the units they replace."""
+    blocks = body.get("blocks", {})
+    if not isinstance(blocks, dict) or len(blocks) > decompositions.MAX_UNITS:
+        raise _bad_request("blocks must be an object with a few entries.")
+    return {unit: _text(blocks, unit) for unit in blocks}
+
+
+def _read_target(body: dict) -> tuple[str, int]:
+    """Return the shape of the net and the framework to build."""
+    net = body.get("net", "ideal")
+    if net not in ("ideal", "crystal"):
+        raise _bad_request("net must be ideal or crystal.")
+    return net, _integer(body, "framework", 0, 0, 1000)
 
 
 def _read_cuts(body: dict) -> list[tuple[int, int]]:
