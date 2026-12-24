@@ -238,3 +238,22 @@ def test_net_under_every_convention(mof5):
 def test_wrong_options_are_named(mof5):
     with pytest.raises(ValueError, match="solvent must be one of"):
         pm.decompose(mof5, solvent="drop")
+
+
+@pytest.mark.parametrize("whole", [np.eye(3, dtype=int), np.diag([2, 1, 1])])
+def test_a_joint_that_is_too_long_for_a_bond_is_named(whole):
+    """In one direction the linkers of MOF-5 hold on at one end only."""
+    database = pm.Database()
+    linker = database.get_bb("E14").copy()
+    end = linker.connection_point_indices[0]
+    along = linker.atoms.positions[end] - linker.atoms.get_center_of_mass()
+    linker.atoms.positions[end] += 0.35 * along / np.linalg.norm(along)
+    topology = database.get_topo("pcu")
+    blocks = [database.get_bb("N16"), *[database.get_bb("E14")] * 2, linker]
+    atoms = pm.Builder().build(topology, blocks).atoms
+
+    parts = pm.decompose(ase.build.make_supercell(atoms, whole))
+
+    assert parts.net.periodicity == 2
+    (warning,) = [w for w in parts.warnings if "too far apart" in w]
+    assert "1.8" in warning

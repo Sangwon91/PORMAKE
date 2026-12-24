@@ -32,8 +32,9 @@ MAX_METAL_BOND = 3.4
 DONOR_BOND_SCALE = 1.28
 MAX_LONG_BOND = 2.8
 
-# Contacts up to this multiple between a metal atom and a donor are reported, and
-# those between two metal atoms up to BOND_SCALE.
+# Contacts up to this multiple are reported, those between two metal atoms up to
+# BOND_SCALE. No two carbon atoms of different molecules are as close as that (2.05
+# angstrom).
 CONTACT_SCALE = 1.35
 
 # In a triangle of a metal atom and two bonded atoms, the farther one is only
@@ -56,9 +57,9 @@ class Bonds:
     images : numpy.ndarray of int, shape (m, 3)
         Cell of the second atom relative to the first.
     contacts : list of (int, int, tuple, float)
-        Pairs of a metal atom and a donor, or of two metal atoms, that are a
-        little too far apart for a bond, with the image of the second atom and
-        the distance.
+        Pairs of atoms except hydrogen that are a little too far apart for a
+        bond, with the image of the second atom and the distance. Metal atoms
+        count together with donors and with each other.
     """
 
     ends: np.ndarray
@@ -115,8 +116,10 @@ def find_bonds(numbers, positions, cell):
             )
         if is_bond:
             near[i][j, image] = ratio
-        elif metal[i] and (
-            numbers[j] in _DONORS or (metal[j] and ratio <= BOND_SCALE)
+        elif (i, (0, 0, 0)) < (j, image) and (
+            to_donor
+            or (both and ratio <= BOND_SCALE)
+            or not (metal[i] or metal[j] or HYDROGEN in numbers[[i, j]])
         ):
             contacts.append((i, j, image, distance))
 

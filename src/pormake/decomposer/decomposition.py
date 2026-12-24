@@ -18,7 +18,7 @@ from .crystal import read_crystal
 from .cutting import CONVENTIONS, find_cuts
 from .errors import DecompositionError
 from .framework_net import FrameworkNet
-from .graph import copies_per_cell
+from .graph import add, copies_per_cell, reduce_cell, subtract
 from .hydrogen import with_hydrogen
 from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
 from .matching import Colors
@@ -213,16 +213,22 @@ def _take_apart(crystal, contents, warnings, convention, database):
 def _contacts_between_units(crystal, parts):
     """Name long contacts that would change the net if they were bonds."""
     owner = {
-        i: (p, f)
+        i: (p, fragment)
         for p, part in enumerate(parts)
-        for f, fragment in enumerate(part.fragments)
+        for fragment in part.fragments
         for i in fragment.atoms
     }
     found = {}
-    for i, j, _, distance in crystal.contacts:
-        a, b = owner.get(i), owner.get(j)
-        if a is None or b is None or a[0] != b[0] or a == b:
+    for i, j, image, distance in crystal.contacts:
+        if i not in owner or j not in owner:
             continue
+        (p, one), (q, other) = owner[i], owner[j]
+        if p != q:
+            continue
+        if one is other:
+            step = subtract(add(one.cell_of[i], image), one.cell_of[j])
+            if reduce_cell(step, one.lattice) == (0, 0, 0):
+                continue
         key = crystal.labels[i], crystal.labels[j]
         found[key] = min(distance, found.get(key, 9.0))
     if not found:

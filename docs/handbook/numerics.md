@@ -113,7 +113,7 @@ Values that are not listed only limit the time of a search. They are at the top 
 | `BOND_SCALE` | 1.2 | `bonding.py` | Atoms closer than this multiple of the sum of their covalent radii are bonded |
 | `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | The same between two metal atoms, and at most this long. The wide limit would join the metal atoms of an oxide cluster across its oxygen atoms |
 | `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
-| `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded |
+| `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded. For two carbon atoms it is 2.05 Å, closer than atoms of different molecules ever are |
 | `MIN_BOND`, `_MIN_BOND_DISORDERED` | 0.6, 0.82 | `disorder.py` | Shorter distances are no bonds. The second value holds for atoms that are not always there: positions of a disordered ring can be as close as the shortest real bonds |
 | `FULL` | 0.99 | `disorder.py` | An atom with this occupancy is always there |
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |

@@ -67,6 +67,20 @@ def test_long_contact_is_reported_but_not_that_of_a_chelate():
     assert not found.contacts
 
 
+def test_stretched_bonds_without_metal_atoms_are_reported_once():
+    _, found = bonded("CC", [(0, 0, 0), (1.85, 0, 0)])
+    assert [(i, j) for i, j, *_ in found.contacts] == [(0, 1)]
+    assert len(found.ends) == 0
+
+    _, found = bonded("CC", [(0, 0, 0), (2.2, 0, 0)])
+    assert not found.contacts
+
+    # The atoms across a ring of four, and hydrogen atoms of neighbors.
+    square = [(0, 0, 0), (1.45, 0, 0), (1.45, 1.45, 0), (0, 1.45, 0)]
+    assert not bonded("CCCC", square)[1].contacts
+    assert not bonded("CH", [(0, 0, 0), (1.4, 0, 0)])[1].contacts
+
+
 def test_bonds_through_different_images_are_all_found():
     found = find_bonds([30, 8], [(0, 0, 0), (2.0, 0, 0)], np.diag([4, 15, 15]))
 
