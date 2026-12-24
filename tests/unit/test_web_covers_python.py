@@ -118,6 +118,7 @@ _CHECK = "a check that loading or building runs by itself"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
 _OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
+_OPEN = "open: the page does not offer it yet and should"
 
 #: What the page leaves out, with the reason.
 NOT_NEEDED = {
@@ -217,6 +218,16 @@ NOT_NEEDED = {
     "Topology.update_properties": "done while a net is read",
     "Topology.view(show_edge_centers)": "a click on an edge names its slot",
     "parse_cgd(source)": "only changes the messages",
+    "interpenetrate": _OPEN,
+    "interpenetrate(copies)": _OPEN,
+    "interpenetrate(inverted)": _OPEN,
+    "interpenetrate(shift)": _OPEN,
+    "max_interpenetration": _OPEN,
+    "max_interpenetration(limit)": _OPEN,
+    "stack_layers": _OPEN,
+    "stack_layers(direction)": _OPEN,
+    "stack_layers(slip)": _OPEN,
+    "stack_layers(spacing)": _OPEN,
 }
 
 

@@ -43,8 +43,13 @@ cap_ends, vacancy, remove_linkers, remove_nodes
 cut_blocks, load_periodic_block, stack
     Make a rod or sheet from a crystal, load a bundled one, and arrange
     sheets without connection points.
+interpenetrate, max_interpenetration
+    Put copies of a finished framework into each other, and count how many
+    have room.
 log
     Switches for the messages, such as ``log.disable_print()``.
+stack_layers
+    Stack the layers of a finished framework in another way.
 utils
     Readers of block files and geometry helpers.
 """
@@ -60,6 +65,7 @@ if TYPE_CHECKING:
     from .capping import cap_ends, remove_linkers, remove_nodes, vacancy
     from .database import Database
     from .locator import Locator
+    from .packing import interpenetrate, max_interpenetration, stack_layers
     from .periodic_block import PeriodicBlock, cut_blocks, load_periodic_block
     from .periodic_builder import PeriodicBuilder, stack
     from .scaler import Scaler
@@ -81,10 +87,13 @@ _MODULE_OF = {
     "Topology": "topology",
     "cap_ends": "capping",
     "cut_blocks": "periodic_block",
+    "interpenetrate": "packing",
     "load_periodic_block": "periodic_block",
+    "max_interpenetration": "packing",
     "remove_linkers": "capping",
     "remove_nodes": "capping",
     "stack": "periodic_builder",
+    "stack_layers": "packing",
     "vacancy": "capping",
 }
 
@@ -99,12 +108,15 @@ __all__ = [
     "Topology",
     "cap_ends",
     "cut_blocks",
+    "interpenetrate",
     "load_periodic_block",
     # Scripts use this and ``utils`` after ``from pormake import *``.
     "log",
+    "max_interpenetration",
     "remove_linkers",
     "remove_nodes",
     "stack",
+    "stack_layers",
     "utils",
     "vacancy",
 ]
