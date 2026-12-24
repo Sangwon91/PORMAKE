@@ -44,6 +44,9 @@ dependencies = [
     "spglib>=2.7.0",
 ]
 
+[project.scripts]
+pormake = "pormake.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/Sangwon91/PORMAKE"
 Repository = "https://github.com/Sangwon91/PORMAKE"
