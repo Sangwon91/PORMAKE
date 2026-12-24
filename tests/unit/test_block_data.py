@@ -226,6 +226,37 @@ def test_few_connection_points_have_an_unknown_direction(blocks):
     assert unknown == {"E223", "E27", "N356", "N514", "N546", "N595"}
 
 
+def test_the_four_ethers_of_n514_are_equivalent(blocks):
+    """The molecule has a fourfold improper axis, and so has its crystal.
+
+    That symmetry tells where the oxygen atoms are connected, which their
+    only neighbor does not.
+    """
+    block = next(block for block in blocks if block.name == "N514")
+    positions = block.atoms.positions
+    ends = block.connection_point_indices
+    lengths, angles = [], []
+    for x in ends:
+        oxygen = int(next(sum(b) - x for b in block.bonds if x in b))
+        carbon = int(
+            next(
+                sum(b) - oxygen
+                for b in block.bonds
+                if oxygen in b and x not in b
+            )
+        )
+        bond = positions[x] - positions[oxygen]
+        other = positions[carbon] - positions[oxygen]
+        lengths.append(np.linalg.norm(bond))
+        cosine = bond @ other / lengths[-1] / np.linalg.norm(other)
+        angles.append(np.degrees(np.arccos(cosine)))
+    assert lengths == pytest.approx([0.677] * 4, abs=2e-3)
+    assert angles == pytest.approx([117.5] * 4, abs=0.2)
+    distances = np.linalg.norm(positions[ends[1:]] - positions[ends[0]], axis=1)
+    distances.sort()
+    assert distances[1] == pytest.approx(distances[2], abs=2e-3)
+
+
 def test_bonds_and_distances_fit_the_covalent_radii(blocks):
     """Bonded atoms touch, others do not overlap."""
     overlong, too_short, overlapping = set(), set(), set()
