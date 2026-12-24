@@ -18,7 +18,7 @@ as a carboxylate and an aromatic ring, prefer to be coplanar.
 
 import itertools
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 
 import numpy as np
@@ -274,6 +274,39 @@ class Linker:
         shift = targets.points.mean(axis=0) - own.points.mean(axis=0) @ matrix
         return matrix, shift
 
+    def twists(self, own, targets, matrix):
+        """Return the rotations that suit two blocks with free positions.
+
+        The fit of the bonds leaves the rotation of a straight linker about its
+        axis to rounding errors. If its bonds miss the axis by some degrees,
+        that decides where the second block comes to lie. The planes at the ends
+        suit two twists equally well, half a turn apart.
+
+        Parameters
+        ----------
+        own : Sites
+            Its connection points, in the order of ``targets``.
+        targets : Sites
+            Connection points of the blocks to join.
+        matrix : numpy.ndarray of shape (3, 3)
+            Rotation that suits the bonds.
+
+        Returns
+        -------
+        list of numpy.ndarray of shape (3, 3)
+            The rotations, ``matrix`` last.
+        """
+        if self.sites is NO_LINKER or not self.is_straight:
+            return [matrix]
+        axis = unit(own.directions[1] - own.directions[0])
+        frame, new_frame = _axis_frame(axis), _axis_frame(axis @ matrix)
+        angle = np.angle(_pull(own, targets, frame, new_frame)) / 2
+        return [
+            frame.T @ _turn(angle) @ new_frame,
+            frame.T @ _turn(angle + np.pi) @ new_frame,
+            matrix,
+        ]
+
     def _turned(self, own, targets, matrix):
         """Return the rotation of a straight linker with its best twist."""
         # The fit leaves the rotation about the axis to rounding errors, so
@@ -285,17 +318,7 @@ class Linker:
         )
         new_axis = axis @ matrix
         frame, new_frame = _axis_frame(axis), _axis_frame(new_axis)
-        pull = np.sum(
-            np.conj(twist(own.normals, frame))
-            * twist(targets.normals, new_frame)
-        )
-        # Planes at right angles to each other pull in opposite directions.
-        # The linker then follows the first end.
-        if abs(pull) < 1e-6:
-            pull = (
-                np.conj(twist(own.normals, frame)[0])
-                * twist(targets.normals, new_frame)[0]
-            )
+        pull = _pull(own, targets, frame, new_frame)
         # Bonds that are not quite in line with the axis move with the turn.
         bend = np.sum(
             np.conj(_across(own.directions, frame))
@@ -330,6 +353,16 @@ def _turn(angle):
     """Return the matrix that turns row vectors about x by an angle."""
     cos, sin = np.cos(angle), np.sin(angle)
     return np.array([[1.0, 0.0, 0.0], [0.0, cos, sin], [0.0, -sin, cos]])
+
+
+def _pull(own, targets, frame, new_frame):
+    """Return how strongly, and to which twist, planes pull a linker."""
+    pulls = np.conj(twist(own.normals, frame)) * twist(
+        targets.normals, new_frame
+    )
+    # Planes at right angles to each other pull in opposite directions. The
+    # linker then follows the first end.
+    return pulls[0] if abs(pulls.sum()) < 1e-6 else pulls.sum()
 
 
 def _best_angle(bend, pull):
@@ -592,11 +625,17 @@ def _trials(first, first_ports, second, second_ports, linker, lattice):
                 targets.directions[np.newaxis],
                 ends=q,
             )[0]
-            gaps = own.points @ matrix - targets.points
-            shift = gaps[q:].mean(axis=0) - gaps[:q].mean(axis=0)
-            targets.points[q:] += shift
-            cost = joint_cost(linker, link, targets)
-            trials.append(_Trial(link, shift, cost))
+            tried = []
+            for turn in linker.twists(own, targets, matrix):
+                gaps = own.points @ turn - targets.points
+                shift = gaps[q:].mean(axis=0) - gaps[:q].mean(axis=0)
+                if any(np.abs(shift - other).max() < 1e-3 for other in tried):
+                    continue
+                tried.append(shift)
+                points = targets.points.copy()
+                points[q:] += shift
+                cost = joint_cost(linker, link, replace(targets, points=points))
+                trials.append(_Trial(link, shift, cost))
     return trials
 
 

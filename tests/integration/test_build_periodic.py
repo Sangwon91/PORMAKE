@@ -248,6 +248,13 @@ def test_a_crystal_is_rebuilt_from_its_own_units(sql):
     assert number == 74
     assert cell == pytest.approx(symmetry(MIL_53)[1], abs=0.01)
 
+    # Rounding errors do not decide which way round it is turned.
+    noise = np.random.default_rng(0)
+    for _ in range(3):
+        moved = linker.copy()
+        moved.atoms.positions += noise.normal(0, 1e-9, (linker.n_atoms, 3))
+        assert build(sql, rod, moved).info["max_bend"] < 0.1
+
 
 def test_a_pillared_layer_equals_the_experiment():
     """Sheets stack through the pillars, straight above each other."""
