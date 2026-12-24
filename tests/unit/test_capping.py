@@ -1,5 +1,7 @@
 """Removing linkers and nodes, and closing what they leave open."""
 
+import logging
+
 import ase
 import numpy as np
 import pytest
@@ -44,6 +46,14 @@ def with_one_end(linker, symbol=None):
             if i in kept and j in kept
         ],
     )
+
+
+def unit_bond(block, end):
+    """Return the direction of the bond at one connection point."""
+    vector = (
+        block.connection_points[end] - block.atoms.positions[block.anchors[end]]
+    )
+    return vector / np.linalg.norm(vector)
 
 
 def bond_directions(block):
@@ -241,6 +251,108 @@ def test_a_linker_without_room_for_its_caps_is_refused(tmp_path):
     with pytest.raises(ValueError, match="oxide is too short"):
         cap_ends(oxide)
     assert cap_ends(oxide, ends=(0,)).open_ends.tolist() == [1]
+
+
+@pytest.fixture
+def one_removed(database, builder):
+    """Return a function that removes a linker or a node of a pcu net."""
+    net = database.get_topo("pcu") * (2, 1, 1)
+
+    def make(linker, cap, node=None):
+        bbs = builder.make_bbs_by_type(
+            net, {0: database.get_bb("N16")}, {(0, 0): database.get_bb(linker)}
+        )
+        if node is None:
+            return net, bbs, remove_linkers(net, bbs, net.edge_indices[0], cap)
+        return net, bbs, remove_nodes(net, bbs, net.node_indices[node], cap)
+
+    return make
+
+
+@pytest.mark.parametrize(("linker", "distance"), [("E19", 1.55), ("E14", 3.16)])
+@pytest.mark.parametrize("moved", [False, True])
+def test_the_distance_between_two_caps_counts(
+    builder, one_removed, caplog, monkeypatch, linker, distance, moved
+):
+    """They replace one linker, but nobody has put them together."""
+    monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
+    net, _, bbs = one_removed(linker, "F")
+    [slot] = [i for i, bb in enumerate(bbs) if bb and bb.name.endswith(" F")]
+    if moved:
+        bbs[slot].set_centroid(bbs[slot].centroid + 1.0)
+        assert bbs[slot].replaces is None
+    framework = builder.build(net, bbs)
+    a, b = np.flatnonzero(framework.atoms.numbers == 9)
+    found = framework.atoms.get_distance(a, b, mic=True)
+    assert found == pytest.approx(distance, abs=0.02)
+    # The van der Waals radius of fluorine is 1.47 angstrom.
+    overlaps = found / 2.94 < CLASH_FRACTION
+    assert overlaps == (linker == "E19")
+    assert ("Atoms overlap" in caplog.text) == overlaps
+    if overlaps:
+        assert framework.info["min_contact"] == pytest.approx(found / 2.94)
+    else:
+        assert framework.info["min_contact"] >= CLASH_FRACTION
+
+
+def test_caps_of_several_atoms_are_told_apart(database, methyl):
+    """The atoms of a methyl group are close to each other on purpose."""
+    capped = cap_ends(database.get_bb("E14"), methyl)
+    for block in (capped, capped.copy(), capped.make_chiral_building_block()):
+        assert block.parts.tolist() == [0] * 4 + [1] * 4 + [0] * 2
+    pair = database.get_bb("E_carboxylic_acid_pair")
+    assert set(pair.parts) == {0}
+
+
+def test_caps_in_the_place_of_a_node_are_told_apart(tbo, builder):
+    net, bbs = tbo
+    capped = remove_nodes(net, bbs, net.node_indices[-1], "Br")
+    [block] = [bb for bb in capped if bb is not None and bb.cap]
+    bromine = block.atoms.positions[block.atoms.numbers == 35]
+    distances = np.linalg.norm(bromine[:, None] - bromine, axis=2)
+    closest = distances[np.triu_indices(len(bromine), 1)].min()
+    # The van der Waals radius of bromine is 1.85 angstrom.
+    contact = builder.build(net, capped).info["min_contact"]
+    assert contact <= closest / 3.7 + 1e-6
+
+
+@pytest.mark.parametrize("linker", ["E14", "E_2-methylimidazolate"])
+@pytest.mark.parametrize("which", [0, 1])
+@pytest.mark.parametrize("optimize", [True, False])
+def test_caps_are_at_the_nodes_that_are_there_for_given_permutations(
+    builder, one_removed, caplog, monkeypatch, linker, which, optimize
+):
+    """A given permutation says how the linker lay, not where a node is."""
+    monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
+    net, bbs, cut = one_removed(linker, "F", which)
+    given = {int(i): [1, 0] for i in net.edge_indices}
+    options = {"wrap": False, "optimize_orientation": optimize}
+    whole = builder.build(net, bbs, given, **options)
+    # Those of the nodes come from the whole framework, too.
+    given = dict(enumerate(whole.info["permutations"]))
+    caplog.clear()
+    framework = builder.build(net, cut, given, **options)
+    assert "bonded to nothing" not in caplog.text
+
+    fluorine = framework.atoms.numbers == 9
+    n_bonds = np.bincount(
+        framework.bonds.ravel(), minlength=len(framework.atoms)
+    )
+    assert fluorine.sum() == 2
+    assert set(n_bonds[fluorine]) == {1}
+    for slot, permutation in given.items():
+        assert list(framework.info["permutations"][slot]) == list(permutation)
+        if cut[slot] is None or len(cut[slot].open_ends) != 1:
+            continue
+        own, other = (f.info["located_bbs"][slot] for f in (framework, whole))
+        [end] = np.flatnonzero(own.anchors >= 0)
+        # The cap lies in the bond of the linker.
+        np.testing.assert_allclose(
+            own.connection_points, other.connection_points, atol=1e-6
+        )
+        np.testing.assert_allclose(
+            unit_bond(own, end), unit_bond(other, end), atol=1e-6
+        )
 
 
 def test_removing_linkers_leaves_the_given_list_alone(fcu):

@@ -40,11 +40,13 @@ import ase
 import numpy as np
 
 from . import settling
+from .capping import cap_ends
 from .chirality import find_stereocenters
 from .contacts import (
     CLASH_FRACTION,
     closest_contact,
     has_room,
+    number_parts,
     total_overlap,
 )
 from .edge_ends import list_joints, resolve_edge_ends
@@ -136,7 +138,7 @@ class _Draft:
     atoms, bonds, bond_types, bond_images
         The structure without connection points.
     owners : numpy.ndarray of int
-        The slot whose block each atom belongs to.
+        A number for the block that each atom belongs to. Every cap has its own.
     joint_lengths : numpy.ndarray
         Lengths of the bonds between blocks.
     lonely : list of tuple of int
@@ -301,24 +303,25 @@ class Builder:
 
         edge_bbs = _normalize_edge_types(edge_bbs or {})
 
-        used, undefined = set(), set()
+        types, undefined = set(), set()
         for i in topology.edge_indices:
             t = int(topology.node_types[i])
+            pair = tuple(sorted(int(n) for n in topology.edge_types[i]))
+            types |= {t, pair}
             if t not in edge_bbs:
-                t = tuple(sorted(int(n) for n in topology.edge_types[i]))
+                t = pair
             if t not in edge_bbs:
                 undefined.add(t)
                 continue
-            used.add(t)
             if edge_bbs[t] is not None:
                 bbs[i] = edge_bbs[t].copy()
 
-        unused = [
-            t for t, bb in edge_bbs.items() if t not in used and bb is not None
+        missing = [
+            t for t, bb in edge_bbs.items() if t not in types and bb is not None
         ]
-        if undefined and unused:
+        if undefined and missing:
             raise ValueError(
-                f"{topology.name} has no edges of type {unused}, for which "
+                f"{topology.name} has no edges of type {missing}, for which "
                 f"edge_bbs holds linkers, but edges of type "
                 f"{sorted(undefined)}, for which it holds none. Use None as "
                 "the value to leave edges empty."
@@ -506,7 +509,8 @@ class Builder:
                 a fraction of the sum of their van der Waals radii, 1 at most.
                 Values below about 0.75 mean that atoms overlap. Atoms of the
                 same block do not count, so that a block can be a pair of
-                molecules held by hydrogen bonds. Its periodic images do.
+                molecules held by hydrogen bonds. Its periodic images do, and
+                so do two caps that replace the same block.
             ``twist_residuals``
                 Array of shape ``(n_slots, 2)``. Row ``e`` holds, for the
                 first and the second end of edge slot ``e``, how far the
@@ -906,9 +910,15 @@ class Builder:
             if slot in draft.mirrored:
                 bb = bb.make_chiral_building_block()
             blocks[slot] = bb
-            located_bbs[slot] = _put_in_place(bb, located_bbs[slot])
-
         old_permutations = draft.permutations
+        # A given permutation says how the linker lay. Which of its ends has a
+        # neighbor, and so gets the cap, was not known without it.
+        for slot in _find_turned_away(edges, blocks, old_permutations):
+            if slot in given and slot in stand_ins:
+                blocks[slot] = _cap_other_end(blocks[slot])
+        for slot in stand_ins:
+            located_bbs[slot] = _put_in_place(blocks[slot], located_bbs[slot])
+
         permutations = _turn_to_open_ends(
             edges, blocks, old_permutations, given
         )
@@ -1486,11 +1496,23 @@ def _turn_to_open_ends(edges, blocks, permutations, given):
     list
         Permutations by slot, the same objects but for the linkers turned.
     """
+    turned = list(permutations)
+    for slot in _find_turned_away(edges, blocks, permutations):
+        if slot not in given:
+            turned[slot] = permutations[slot][::-1]
+    return turned
+
+
+def _find_turned_away(edges, blocks, permutations):
+    """Return slots of linkers with one open end that is not at another one.
+
+    More open ends would meet each other if these linkers were turned.
+    """
     anchors = {id(bb): bb.anchors for bb in blocks if bb is not None}
-    permutations = list(permutations)
+    slots = []
     for edge in edges:
         linker = blocks[edge.slot]
-        if linker is None or edge.slot in given:
+        if linker is None:
             continue
         is_open = anchors[id(linker)][permutations[edge.slot]] < 0
         if is_open[0] == is_open[1]:
@@ -1502,8 +1524,13 @@ def _turn_to_open_ends(edges, blocks, permutations, given):
             )
         ]
         if np.sum(is_open != opposite) > np.sum(is_open[::-1] != opposite):
-            permutations[edge.slot] = permutations[edge.slot][::-1]
-    return permutations
+            slots.append(edge.slot)
+    return slots
+
+
+def _cap_other_end(linker):
+    """Return a linker with one cap that has it on its other end instead."""
+    return cap_ends(linker.replaces, linker.cap, linker.open_ends)
 
 
 def _warn_lonely_atoms(topology, draft):
@@ -1774,7 +1801,7 @@ def _join_blocks(bbs, edges, permutations):
     atoms : ase.Atoms
         All real atoms, in slot order.
     owners : numpy.ndarray of int
-        The slot of the block that each atom belongs to.
+        A number for the block that each atom belongs to. Every cap has its own.
     bonds : numpy.ndarray of shape (n_bonds, 2)
         Bonded pairs: first those within the blocks, then the joints.
     bond_types : list of str
@@ -1822,8 +1849,7 @@ def _join_blocks(bbs, edges, permutations):
     bond_images = np.zeros((len(bonds), 3), dtype=int)
     bond_images[len(bonds) - len(joined) :] = np.reshape(joint_images, (-1, 3))
 
-    sizes = [0 if bb is None else bb.n_atoms for bb in bbs]
-    owners = np.repeat(np.arange(len(bbs)), sizes)[~is_x]
+    owners = number_parts([bb for bb in bbs if bb is not None])[~is_x]
     new_index = np.cumsum(~is_x) - 1
     del atoms[is_x]
     bonds = new_index[np.array(bonds, dtype=int).reshape(-1, 2)]

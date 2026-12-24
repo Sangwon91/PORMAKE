@@ -189,6 +189,27 @@ def test_the_spacing_can_be_set(hcb):
     )
 
 
+@pytest.mark.parametrize("stacking", STACKINGS)
+@pytest.mark.parametrize("node", ["N19", "N126"])
+def test_the_closest_contact_is_that_of_the_new_stack(
+    database, hcb, node, stacking
+):
+    """Layers that were too close need not be so any more, and vice versa."""
+    net = hcb.info["topology"]
+    blocks = {0: database.get_bb(node)}, {(0, 0): database.get_bb("E14")}
+    # The interior of one layer decides if the next one is far away.
+    tight, loose = (
+        pm.Builder().build_by_type(net, *blocks, gap=gap) for gap in (1.0, 20.0)
+    )
+    alone = loose.info["min_contact"]
+    apart = pm.stack_layers(tight, stacking, spacing=20.0)
+    assert apart.info["min_contact"] == pytest.approx(alone, abs=1e-4)
+    close = pm.stack_layers(loose, stacking, spacing=2.5)
+    nearest = close.info["packing"]["room"]
+    assert nearest < alone
+    assert close.info["min_contact"] == pytest.approx(nearest)
+
+
 def test_a_sequence_of_offsets_gives_as_many_layers(hcb):
     steps = [(0.1, 0.0), (0.0, 0.2), (0.3, 0.1)]
     stacked = pm.stack_layers(hcb, steps)
@@ -300,6 +321,8 @@ def test_an_edited_framework_needs_offsets_where_nobody_knows_the_nodes(
         pm.stack_layers(edited, "staggered")
     stacked = pm.stack_layers(edited, [(1 / 3, 2 / 3), (-1 / 3, -2 / 3)])
     assert len(stacked.atoms) == 2 * len(kept)
+    # Nor does anybody know which atoms belong to the same block.
+    assert "min_contact" not in stacked.info
     stacked.write_cif(tmp_path / "edited.cif")
     assert "Packing: custom, 2 layers" in (tmp_path / "edited.cif").read_text()
 
@@ -403,6 +426,7 @@ def test_one_copy_is_the_framework_itself(pcu):
     assert_packed(pcu, packed)
     assert same_places(packed, pcu)
     assert packed.info["packing"]["room"] == np.inf
+    assert packed.info["min_contact"] == pytest.approx(pcu.info["min_contact"])
 
 
 def test_copies_go_where_the_user_wants_them(pcu, caplog):
