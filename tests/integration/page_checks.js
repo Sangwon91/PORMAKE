@@ -866,8 +866,11 @@ const CHECKS = {
     equal(isShown("net"), true, "view of the net");
     equal($("take-out").textContent, "Put it back", "the button");
     equal($("scope").selectedOptions[0].textContent, "only slot 3: taken out", "the slot in the list");
+    equal($("blocks").querySelector(":checked"), null, "the block that is marked in the list");
+    equal($("blocks").textContent.startsWith("Taken out"), true, "what the list says instead");
     $("take-out").click();
     equal(text([lastCode().removed, lastCode().cap]), "[null,null]", "what is out in the end");
+    equal($("blocks").querySelector(":checked").parentElement.textContent, "As the rest of its type: L1", "the mark");
     enter($("cap"), "F");
     $("take-out").click();
     equal(lastCode().cap, "F", "the cap");

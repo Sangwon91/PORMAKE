@@ -582,15 +582,29 @@ function drawPicker() {
   $("measure").textContent = special ? "" : measure;
   const rows = [...headings, ...rowOf.values()];
   if (!isNode) rows.unshift(makePlainRow("No linker", "", place));
+  const isOut = missingSlots().has(place.index);
   if (place.index !== undefined) {
     const others = blockOfType(place) ?? (isNode ? "not chosen yet" : "no linker");
     rows.unshift(makePlainRow(`As the rest of its type: ${others}`, undefined, place));
+    if (isOut) rows.unshift(make("p", { className: "taken", textContent: describeTaken(place.index) }));
   }
   $("blocks").replaceChildren(...rows);
   sortRows();
   filterRows();
   describePicker(isNode ? "" : describeLinkers());
+  if (isOut) $("blocks").scrollTop = 0; // where it says so, as nothing is chosen
   $("blocks").querySelector(":checked")?.closest("label").scrollIntoView({ block: "nearest" });
+}
+
+const describeTaken = (slot) => (state.removed.has(slot) ? "Taken out. A block that you choose here goes in its place."
+  : "Taken out by chance or together with a node.");
+
+// Draws the list again after a change of what is out. The hint stays, as it
+// may tell how far a comparison is.
+function redrawPicker() {
+  const { textContent } = $("picker-hint");
+  drawPicker();
+  $("picker-hint").textContent = textContent;
 }
 
 // Offers the slots of the type one by one. A click in the 3D view does the same.
@@ -658,7 +672,7 @@ function makeRadio(name, place) {
     return box;
   }
   const radio = make("input", { type: "radio", name: "block", value: name ?? "" });
-  radio.checked = choiceIn(place) === name && (name !== undefined || place.index !== undefined);
+  radio.checked = !missingSlots().has(place.index) && choiceIn(place) === name && (name !== undefined || place.index !== undefined);
   radio.addEventListener("change", () => chooseBlock(place, name));
   return radio;
 }
@@ -1369,7 +1383,7 @@ function showMissing() {
   drawDefects();
   drawTurn();
   markSlots();
-  if (state.place.index !== undefined) drawScope();
+  if (state.place.index !== undefined) redrawPicker();
 }
 
 async function copyCode() {
@@ -1505,7 +1519,7 @@ function connectControls() {
     changed: () => {
       state.actions += 1;
       selectionChanged();
-      if (state.place.index !== undefined) drawScope();
+      if (state.place.index !== undefined) redrawPicker();
     },
     show: () => { if (state.view !== "net") show("net"); },
     addBlock: async (file) => {
