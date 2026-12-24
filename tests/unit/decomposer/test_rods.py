@@ -9,6 +9,7 @@ import pytest
 
 import pormake as pm
 from pormake.decomposer import DecompositionError
+from pormake.decomposer.proof import SETTLED
 from pormake.decomposer.rods import build_rods, shrink
 
 FRAMEWORKS = {
@@ -139,6 +140,7 @@ def test_sheets_come_out_whole(disguise, whole):
     proof = parts.verify()
     assert proof.is_complete
     assert proof.max_displacement < 0.05
+    assert proof.worst(SETTLED).reason == "rods and sheets do not settle"
 
 
 def test_the_search_for_an_arrangement_can_be_given_up(framework):

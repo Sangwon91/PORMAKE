@@ -225,11 +225,13 @@ and no blocks. It is an entry of `Decomposition.nets` and no option of `decompos
 The **own net** of a crystal has its vertices, lengths and angles. The **ideal net** is the
 known net of the same name with all lengths taken from the blocks.
 
-A **proof** consists of three **checks**, each with the largest distance between an atom
+A **proof** consists of four **checks**, each with the largest distance between an atom
 and its place in the crystal: the blocks laid back into the crystal, the framework built
-on the own net, and the one built on the ideal net. The first shows how much the copies
-of a unit differ, the second adds the angles of the joints, and the third shows what the
-net alone predicts.
+on the own net, the one built on the ideal net, and the same with the blocks
+settled. The first shows how much the copies of a unit differ, the second adds
+the angles of the joints, the third shows what the net alone predicts, and the fourth what
+`Decomposition.build(net="ideal")` returns. Whether the decomposition is right follows from
+the first two only: a block that settles may leave a right place.
 
 ## Framework
 

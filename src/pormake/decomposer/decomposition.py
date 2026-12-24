@@ -554,6 +554,7 @@ class Decomposition:
                         "without_twist": _number(check.without_twist),
                         "rms_displacement": _number(check.rms_displacement),
                         "cell_change": _number(check.cell_change),
+                        "is_cut": check.is_cut,
                     }
                     for check in checks
                 ]

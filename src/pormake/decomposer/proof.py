@@ -1,6 +1,6 @@
 """Prove a decomposition by building the crystal again.
 
-There are three checks for every framework, each of which says something else:
+There are four checks for every framework, each of which says something else:
 
 ``"parts"``
     The blocks are laid back into their places in the crystal. Every atom and every
@@ -14,8 +14,15 @@ There are three checks for every framework, each of which says something else:
     so this part of the displacements is told apart from the others.
 ``"ideal net"``
     The same on the net that this one is named after, in its regular geometry. All
-    lengths and angles follow from the blocks. This is what someone gets who builds the
-    material from its description.
+    lengths and angles follow from the blocks.
+``"ideal net, blocks settled"``
+    The same again, but in the end the blocks and the cell move to where the bonds
+    between the blocks fit best. ``Decomposition.build(net="ideal")`` gives this.
+    :meth:`Builder.build` settles the blocks, too, but nobody tells it which connection
+    point of a node belongs to which linker, so that it may choose otherwise.
+
+Only the first two say whether the decomposition is right. A block that settles may leave
+a right place, and may hide that it was put into a wrong one.
 
 Atoms are compared one by one. Where a unit ends up in another place, the report says
 how far it moved and turned.
@@ -24,10 +31,12 @@ how far it moved and turned.
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 
 import numpy as np
 
 from ..contacts import has_room
+from ..time_limit import TimeIsOver, check_time, until
 from .comparison import Effort, compare, composition_difference
 from .errors import DecompositionError
 from .matching import Colors, Shape
@@ -45,6 +54,9 @@ from .rods import build_rods, shrink
 # (angstrom) from its place in the crystal.
 REPRODUCED = 0.5
 
+# Kind of the check that lets the blocks settle.
+SETTLED = "ideal net, blocks settled"
+
 
 @dataclass(frozen=True, eq=False)
 class Check:
@@ -53,7 +65,7 @@ class Check:
     Attributes
     ----------
     kind : str
-        ``"parts"``, ``"own net"`` or ``"ideal net"``.
+        ``"parts"``, ``"own net"``, ``"ideal net"`` or ``SETTLED``.
     net : str
         Name of the net that was used, empty for ``"parts"``.
     reason : str
@@ -109,6 +121,9 @@ class Check:
             "parts": "Blocks laid back into the crystal",
             "own net": "Built on the net of the crystal",
             "ideal net": f"Built on the ideal net {self.net}".rstrip(),
+            SETTLED: " ".join(f"Built on the ideal net {self.net}".split())
+            + ", with the blocks settled to where the bonds between them fit "
+            "best",
         }[self.kind]
         if self.reason:
             return f"{what}: no result, {self.reason}."
@@ -120,6 +135,8 @@ class Check:
         if self.kind == "parts":
             return text + "."
         text += f", lengths change by up to {100 * self.cell_change:.1f} %."
+        if self.kind == SETTLED and not self.framework.info["settled"]:
+            text += " They did not have to move."
         if self.n_arrangements > 1:
             text += (
                 f" This is the best of {self.n_arrangements} arrangements that "
@@ -150,7 +167,7 @@ class Proof:
     Attributes
     ----------
     checks : list of list of Check
-        The three checks of every framework.
+        The checks of every framework, in the order in which they were made.
     seconds : float
         The time that was given.
     """
@@ -169,7 +186,8 @@ class Proof:
         Parameters
         ----------
         kind : str
-            ``"parts"``, ``"own net"`` or ``"ideal net"``.
+            ``"parts"``, ``"own net"``, ``"ideal net"`` or
+            ``"ideal net, blocks settled"``.
 
         Returns
         -------
@@ -217,7 +235,9 @@ class Proof:
     def conclusion(self):
         """str: Whether the blocks and the net are right, in a sentence or two.
 
-        Turned linkers are told apart from a wrong decomposition.
+        Turned linkers are told apart from a wrong decomposition. If the blocks
+        settle close to the crystal, this is added. If not, it says nothing about
+        them and the net.
         """
         if not self.is_complete:
             return (
@@ -232,25 +252,40 @@ class Proof:
         if own.reason:
             return f"{text}. PORMAKE did not build the crystal from them again."
         if own.is_reproduced:
-            return (
-                f"{text}, and PORMAKE builds the crystal from them, with all "
+            text += (
+                ", and PORMAKE builds the crystal from them, with all "
                 f"atoms except hydrogen within {REPRODUCED} Å."
             )
-        if own.without_twist <= REPRODUCED:
-            return (
-                f"{text}. What PORMAKE builds from them differs from the "
+        elif own.without_twist <= REPRODUCED:
+            text += (
+                ". What PORMAKE builds from them differs from the "
                 "crystal only by linkers that are turned about their axes."
             )
-        return (
-            f"{text}. What PORMAKE builds from them differs from the crystal "
-            f"by up to {own.max_heavy_displacement:.1f} Å."
-        )
+        else:
+            text += (
+                ". What PORMAKE builds from them differs from the crystal "
+                f"by up to {own.max_heavy_displacement:.1f} Å."
+            )
+        settled = [c for checks in self.checks for c in checks[3:]]
+        if settled and all(check.is_reproduced for check in settled):
+            text += (
+                " On the ideal net, with the blocks settled, all atoms except "
+                f"hydrogen are within {REPRODUCED} Å of the crystal."
+            )
+        return text
 
     def __str__(self):
         """Return the outcome, and then the checks of every framework."""
         lines = [self.conclusion]
         for k, checks in enumerate(self.checks):
-            texts = [check.explain() for check in checks]
+            # Without an ideal net both builds on it have the same reason.
+            texts = [
+                check.explain()
+                for before, check in pairwise([None, *checks])
+                if before is None
+                or not check.reason
+                or check.reason != before.reason
+            ]
             if len(self.checks) > 1:
                 texts = [f"Framework {k + 1}. {text}" for text in texts]
             lines += texts
@@ -277,7 +312,8 @@ def prove(frameworks, seconds=60.0):
         The frameworks with their nets and units.
     seconds : float, optional
         Time after which no further search begins and those that run are given
-        up. The parts are checked in any case.
+        up. The parts are checked in any case. The settled builds come last, so
+        that only they are missing if they take too long.
 
     Returns
     -------
@@ -289,13 +325,15 @@ def prove(frameworks, seconds=60.0):
     for kind, check in (
         ("own net", _check_own_net),
         ("ideal net", _check_ideal_net),
+        (SETTLED, _check_settled),
     ):
         for framework, found in zip(frameworks, checks, strict=True):
-            if time.monotonic() > deadline:
+            try:
+                with until(deadline):
+                    found.append(check(framework.crystal, framework, deadline))
+            except TimeIsOver:
                 text = f"the time of {seconds:.0f} s was over before"
                 found.append(Check(kind, reason=text, is_cut=True))
-            else:
-                found.append(check(framework.crystal, framework, deadline))
     return Proof(checks, seconds)
 
 
@@ -366,6 +404,7 @@ def _check_parts(crystal, framework):
 def _check_own_net(crystal, framework, deadline):
     """Build the framework on its net as it is in the crystal."""
     if framework.has_rods:
+        check_time()
         try:
             net = shrink(framework.network)
             built = build_rods(
@@ -388,8 +427,17 @@ def _check_ideal_net(crystal, framework, deadline):
     )
 
 
+def _check_settled(crystal, framework, deadline):
+    """Build the framework on that net and let its blocks settle."""
+    name = framework.name or ""
+    if framework.has_rods:
+        return Check(SETTLED, name, "rods and sheets do not settle")
+    return _check_net(SETTLED, name, crystal, framework, deadline)
+
+
 def _check_net(kind, name, crystal, framework, deadline):
     """Build the framework on a net that has a slot for each of its units."""
+    check_time()
     network = framework.network
     try:
         topology = (
@@ -398,7 +446,16 @@ def _check_net(kind, name, crystal, framework, deadline):
             else framework.ideal_topology
         )
         slots = fill_slots(crystal, with_single_edges(network), framework.units)
-        whole, atoms = build_again(topology, slots, keep_cell=kind == "own net")
+        if kind == SETTLED and any(slot.holders for slot in slots):
+            raise DecompositionError(
+                "blocks that are joined by several bonds at a time do not settle"
+            )
+        whole, atoms = build_again(
+            topology,
+            slots,
+            keep_cell=kind == "own net",
+            settle=kind == SETTLED,
+        )
     except DecompositionError as error:
         return Check(kind, name, str(error))
     target, order = crystal_of(crystal, network)

@@ -4,13 +4,16 @@ import numpy as np
 import pytest
 
 import pormake as pm
+from pormake.decomposer import proof
 from pormake.decomposer.matching import fit
+from pormake.decomposer.proof import SETTLED
 from pormake.decomposer.rebuild import (
     Slot,
     build_again,
     build_from_slots,
 )
 from pormake.fits import good_fits
+from pormake.time_limit import TimeIsOver
 
 
 @pytest.fixture(scope="module")
@@ -63,18 +66,75 @@ def test_a_proof_judges_by_itself(nearly_achiral, caplog):
     assert not caplog.records
 
 
-def test_only_new_materials_settle():
-    """In a proof the blocks have to stay where the net puts them."""
+@pytest.fixture(scope="module")
+def chelated(database):
+    """MOF-5, taken apart into zinc atoms and linkers with both oxygens."""
+    framework = pm.Builder().build_by_type(
+        database.get_topo("pcu"),
+        {0: database.get_bb("N16")},
+        {(0, 0): database.get_bb("E14")},
+    )
+    return pm.decompose(framework, convention="ligand")
+
+
+@pytest.fixture(scope="module")
+def zif8():
+    """ZIF-8 as it is built by default, close to the crystal."""
     database = pm.Database()
-    zif8 = pm.Builder().build_by_type(
+    framework = pm.Builder().build_by_type(
         database.get_topo("sod"),
         {0: database.get_bb("N_tetrahedral_Zn")},
         {(0, 0): database.get_bb("E_2-methylimidazolate")},
     )
-    assert zif8.info["settled"]
-    parts = pm.decompose(zif8)
+    assert framework.info["settled"]
+    return pm.decompose(framework)
+
+
+def test_a_proof_shows_where_the_net_puts_the_blocks_and_where_they_settle(
+    zif8,
+):
+    """Settling turns the linkers of ZIF-8 as they are."""
+    outcome = zif8.verify()
+    kinds = [check.kind for check in outcome.checks[0]]
+    assert kinds == ["parts", "own net", "ideal net", SETTLED]
     for kind in ("own net", "ideal net"):
-        assert not parts.verify().worst(kind).framework.info["settled"]
+        assert not outcome.worst(kind).framework.info["settled"]
+        assert not outcome.worst(kind).is_reproduced
+    settled = outcome.worst(SETTLED)
+    assert settled.framework.info["settled"]
+    assert settled.max_heavy_displacement < 0.05
+    assert settled.explain().startswith(
+        "Built on the ideal net sod, with the blocks settled"
+    )
+    assert "only by linkers that are turned" in outcome.conclusion
+    assert "with the blocks settled" in outcome.conclusion
+    same = zif8.build(net="ideal").atoms.positions
+    np.testing.assert_allclose(settled.framework.atoms.positions, same)
+
+
+def test_only_the_settled_entry_runs_out_of_time(zif8, monkeypatch):
+    """All others are finished before the blocks begin to settle."""
+
+    def stop():
+        raise TimeIsOver
+
+    monkeypatch.setattr("pormake.rigid_blocks.check_time", stop)
+    *others, settled = proof.prove(zif8.frameworks, 60.0).checks[0]
+    assert settled.kind == SETTLED and settled.is_cut
+    assert "the time of 60 s was over before" in settled.reason
+    assert not any(check.is_cut or check.reason for check in others)
+
+
+def test_joints_of_several_bonds_are_closed_and_do_not_settle(chelated):
+    """The entry says so, rather than to show a structure without settling."""
+    checks = chelated.verify().checks[0]
+    assert "several bonds" in checks[-1].reason
+    assert not checks[-1].is_cut
+
+
+def test_only_new_materials_settle(zif8):
+    """On its own net a crystal keeps its lengths and angles."""
+    database, parts = pm.Database(), zif8
     other = parts.replace({"linker1": database.get_bb("E_imidazolate")})
     assert other.build(net="ideal").info["settled"]
     assert not other.build().info["settled"]

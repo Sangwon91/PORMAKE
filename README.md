@@ -1032,20 +1032,21 @@ Proof
   This result was not verified, call verify().
 ```
 
-`verify` builds the framework again from these parts and compares it with the crystal atom by atom. The first sentence is the conclusion. Then follow three steps, so that you can see where a difference comes from:
+`verify` builds the framework again from these parts and compares it with the crystal atom by atom. The conclusion comes first. Then follow four steps, so that you can see where a difference comes from:
 
 ```python
 print(parts.verify())
 ```
 
 ```text
-The blocks and the net are right: they hold every atom and every bond of the crystal exactly once, and PORMAKE builds the crystal from them, with all atoms except hydrogen within 0.5 Å.
+The blocks and the net are right: they hold every atom and every bond of the crystal exactly once, and PORMAKE builds the crystal from them, with all atoms except hydrogen within 0.5 Å. On the ideal net, with the blocks settled, all atoms except hydrogen are within 0.5 Å of the crystal.
 Blocks laid back into the crystal: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square).
 Built on the net of the crystal: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %.
 Built on the ideal net pcu: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %.
+Built on the ideal net pcu, with the blocks settled to where the bonds between them fit best: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %. They did not have to move.
 ```
 
-In a real crystal, linkers are often turned about their axes in a way that neither the blocks nor the net determine. Both are right all the same, and `verify` says how close the atoms are without this rotation. It compares the blocks where the net puts them, before they settle. It takes a minute at most, `parts.verify(seconds=10)` gives up earlier and says what it did not finish.
+In a real crystal, linkers are often turned about their axes in a way that neither the blocks nor the net determine. Both are right all the same, and `verify` says how close the atoms are without this rotation. The second and the third step leave the blocks where the net puts them. The last one is what `parts.build(net="ideal")` gives. It takes a minute at most, `parts.verify(seconds=10)` gives up earlier and says what it did not finish.
 
 Exchange a block to get a new material. The names are those of the summary, either `linker1` or `E14`:
 
