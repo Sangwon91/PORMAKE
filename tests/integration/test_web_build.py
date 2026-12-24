@@ -6,6 +6,8 @@ import json
 import multiprocessing
 import re
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -15,14 +17,15 @@ from pathlib import Path
 import ase.io
 import pytest
 
-from pormake.web import builds
-from pormake.web.server import make_server
+from pormake.web import builds, server
 
 HKUST1 = {
     "topology": "tbo",
     "nodes": {"0": "N10", "1": "mine.xyz"},
     "edges": {"0-1": "E41"},
 }
+
+HEADERS = {"Content-Type": "application/json", "X-Pormake": "1"}
 
 
 def ask(address, method, path, body=None):
@@ -33,7 +36,7 @@ def ask(address, method, path, body=None):
             method,
             path,
             body=body and json.dumps(body),
-            headers={"Content-Type": "application/json"},
+            headers=HEADERS,
         )
         response = connection.getresponse()
         return response.status, response.read()
@@ -44,11 +47,11 @@ def ask(address, method, path, body=None):
 @pytest.fixture
 def address():
     """Serve the page in this process on a free port."""
-    with make_server("127.0.0.1", 0) as server:
-        thread = threading.Thread(target=server.serve_forever)
+    with server.make_server("127.0.0.1", 0) as httpd:
+        thread = threading.Thread(target=httpd.serve_forever)
         thread.start()
-        yield server.server_address
-        server.shutdown()
+        yield httpd.server_address
+        httpd.shutdown()
         thread.join()
 
 
@@ -117,9 +120,7 @@ def test_leaving_visitor_ends_the_build_soon(address, monkeypatch, tmp_path):
     )
     body = json.dumps({"topology": "srs", "nodes": {"0": "N10"}})
     connection = http.client.HTTPConnection(*address, timeout=60)
-    connection.request(
-        "POST", "/api/builds", body, {"Content-Type": "application/json"}
-    )
+    connection.request("POST", "/api/builds", body, HEADERS)
     response = connection.getresponse()
     assert multiprocessing.active_children()
 
@@ -130,6 +131,52 @@ def test_leaving_visitor_ends_the_build_soon(address, monkeypatch, tmp_path):
     while multiprocessing.active_children():
         assert time.monotonic() < deadline
         time.sleep(0.01)
+
+
+def test_lost_connections_are_no_errors(address, monkeypatch, capsys):
+    """Browsers open connections in advance and drop them as they like."""
+    monkeypatch.setattr(server._RequestHandler, "timeout", 0.1)
+    # Resets the connection when it is closed.
+    abort = struct.pack("ii", 1, 0)
+    for data in (b"", b"GET / HT", b"GET / HTTP/1.1\r\nHost: localhost\r\n"):
+        dropped = socket.create_connection(address)
+        dropped.sendall(data)
+        dropped.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, abort)
+        dropped.close()
+        with socket.create_connection(address, timeout=10) as idle:
+            idle.sendall(data)
+            assert idle.recv(1) == b""
+    # A visitor who asks for much and reads nothing.
+    with socket.socket() as deaf:
+        deaf.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
+        deaf.connect(address)
+        deaf.sendall(
+            b"GET /static/vendor/3Dmol.es6-min.js HTTP/1.1\r\n"
+            b"Host: localhost\r\n\r\n"
+        )
+        time.sleep(0.5)
+    assert capsys.readouterr().err == ""
+
+
+def test_number_of_connections_is_limited(address, monkeypatch):
+    """Silent connections cannot use up the threads of the computer."""
+    idle = []
+    try:
+        for _ in range(server.MAX_CONNECTIONS):
+            idle.append(socket.create_connection(address, timeout=10))
+        with socket.create_connection(address, timeout=10) as refused:
+            assert refused.recv(1) == b""
+    finally:
+        for connection in idle:
+            connection.close()
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            assert ask(address, "GET", "/")[0] == 200
+            break
+        except OSError:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
 
 
 def test_build_command(tmp_path):
