@@ -471,4 +471,6 @@ Taken apart but not built again: chains, rods that cross, and rods together with
 nodes or sheets, because `PeriodicBuilder` has no such frameworks.
 
 Open: a framework with defects is taken apart and built again correctly, but a net with gaps
-is not recognised as the known net without them.
+is not recognised as the known net without them. By chance it can be another known net: MOF-5
+in a doubled cell without one linker is `fsg`, proven. A warning names clusters that differ
+from others by nothing but hydrogen atoms and fewer connection points.

@@ -451,3 +451,23 @@ def test_reasons_are_not_told_twice(mof5):
     assert text.count("its net has no name") == 1
     other = replace(settled, reason="rods and sheets do not settle")
     assert "do not settle" in str(Proof([[*right, own, ideal, other]], 1))
+
+
+def test_units_with_fewer_connections_hint_at_defects():
+    database = pm.Database(download=False)
+    net = database.get_topo("pcu") * (2, 1, 1)
+    blocks = [None] * net.n_slots
+    for slot in net.node_indices:
+        blocks[slot] = database.get_bb("N16")
+    for slot in net.edge_indices:
+        blocks[slot] = database.get_bb("E14")
+    whole = pm.Builder().build(net, blocks, settle=False)
+    blocks = pm.remove_linkers(net, blocks, int(net.edge_indices[0]))
+    parts = pm.decompose(pm.Builder().build(net, blocks, settle=False).atoms)
+
+    # The net is that of the gaps, which has a name of its own by chance.
+    assert parts.net.name == "fsg"
+    (warning,) = parts.warnings
+    assert "node2 has the atoms of node1" in warning
+    assert "4 connection points instead of 6" in warning
+    assert pm.decompose(whole.atoms).warnings == []

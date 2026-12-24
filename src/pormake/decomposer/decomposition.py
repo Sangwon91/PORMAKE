@@ -7,6 +7,7 @@ in the crystal. :meth:`Decomposition.verify` proves the answer, and
 """
 
 import json
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from ..net_identity import _default_database
 from .contents import Inventory, take_stock, without
 from .crystal import read_crystal
 from .cutting import find_cuts
+from .elements import HYDROGEN
 from .errors import DecompositionError
 from .extension import find_extension_net
 from .framework_net import FrameworkNet
@@ -225,9 +227,34 @@ def _take_apart(crystal, stock, doubts, convention, database):
             *stock.warnings,
             *cuts.warnings,
             *_contacts_between_units(crystal, parts),
+            *_signs_of_defects(units),
         ],
         doubts=doubts,
     )
+
+
+def _signs_of_defects(units):
+    """Name clusters that are like others but hold fewer linkers."""
+    alike = defaultdict(list)
+    for unit in units:
+        numbers = unit.block.atoms.numbers
+        heavy = Counter(numbers[numbers > HYDROGEN].tolist())
+        # Single metal atoms often have several coordination numbers.
+        if unit.kind == "node" and not unit.is_periodic and heavy.total() > 1:
+            alike[tuple(sorted(heavy.items()))].append(unit)
+    found = []
+    for group in alike.values():
+        whole = max(group, key=lambda unit: unit.n_connection_points)
+        most = whole.n_connection_points
+        found += [
+            f"{unit.name} has the atoms of {whole.name} except for hydrogen, but "
+            f"{unit.n_connection_points} connection points instead of {most}. If "
+            "linkers are missing there, the net is that of the crystal with its "
+            "gaps, not of the framework without defects."
+            for unit in group
+            if unit.n_connection_points < most
+        ]
+    return found
 
 
 def _contacts_between_units(crystal, parts):
