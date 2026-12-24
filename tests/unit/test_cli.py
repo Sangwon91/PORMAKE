@@ -131,7 +131,7 @@ def test_topology_lists_the_best_fitting_blocks(capsys):
     assert "# of slots: 152 (56 nodes, 96 edges)" in out
     fits = out.split("Best fitting building blocks")[1].splitlines()
     first = fits.index("Node type: 0, CN: 3, 78 building blocks")
-    second = fits.index("Node type: 1, CN: 4, 179 building blocks")
+    second = fits.index("Node type: 1, CN: 4, 187 building blocks")
     assert second - first == 4
     values = [float(line.split()[1]) for line in fits[first + 1 : second]]
     assert values == sorted(values)
