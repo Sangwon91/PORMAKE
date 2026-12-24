@@ -8,6 +8,7 @@ by the written image.
 from types import SimpleNamespace
 
 import ase
+import ase.io
 import numpy as np
 import pytest
 
@@ -24,7 +25,7 @@ NO_PROVENANCE = {
 }
 
 
-def framework(fractional, cell, bonds, wrap=True, pbc=True):
+def framework(fractional, cell, bonds, wrap=True, pbc=True, images=None):
     """Make a carbon framework with the given bonded atom pairs."""
     atoms = ase.Atoms(
         f"C{len(fractional)}",
@@ -38,6 +39,7 @@ def framework(fractional, cell, bonds, wrap=True, pbc=True):
         ["S"] * len(bonds),
         NO_PROVENANCE,
         wrap=wrap,
+        bond_images=images,
     )
 
 
@@ -77,7 +79,10 @@ def test_one_atom_bonded_to_three_of_its_images_keeps_all_three(tmp_path):
 
     framework([[0.5] * 3], [2.0] * 3, [(0, 0)] * 3).write_cif(path)
 
-    images = {image for *_, image, _ in written_bonds(path)}
+    # The atom is bonded to its own images, so signs are arbitrary.
+    images = {
+        tuple(abs(k) for k in image) for *_, image, _ in written_bonds(path)
+    }
     assert images == {(1, 0, 0), (0, 1, 0), (0, 0, 1)}
 
 
@@ -138,6 +143,63 @@ def test_wrap_folds_atoms_of_a_non_periodic_input_into_the_cell():
     )
 
 
+@pytest.mark.parametrize("wrap", [True, False])
+def test_given_images_are_written_even_if_another_one_is_nearer(tmp_path, wrap):
+    """The builder knows which copy it bonded, distances may not tell."""
+    path = tmp_path / "stretched.cif"
+    # Atom 1 lies in the cell at -1. The copy bonded to is 7 angstrom away,
+    # the nearest one only 3.
+    atoms = [[0.1, 0.5, 0.5], [-0.2, 0.5, 0.5]]
+
+    framework(
+        atoms, [10.0] * 3, [(0, 1)], wrap=wrap, images=[(1, 0, 0)]
+    ).write_cif(path)
+
+    assert written_bonds(path) == [(0, 1, 7.0, (0, 0, 0), "S")]
+
+
+def test_wrap_changes_no_distance():
+    """Folding moves atoms by whole cells, also those next to a face."""
+    cell = np.array([[28.0, 0.0, 0.0], [-14.0, 24.0, 0.0], [0.0, 0.0, 200.0]])
+    fractional = np.array(
+        [
+            [0.0004, 0.9995, 0.5],
+            [-0.0008, 1.0005, 0.5],
+            [2.4, -0.7, 0.0],
+            [1.0, -1e-17, 1e-17],
+        ]
+    )
+    pairs = [(0, 1), (1, 2), (2, 3)]
+    images = np.array([[0, 0, 0], [-2, 1, 0], [1, 0, 0]])
+
+    def vectors(built):
+        i, j = built.bonds.T
+        positions = built.atoms.positions
+        return positions[j] - positions[i] + built.bond_images @ cell
+
+    loose, folded = (
+        framework(fractional, cell, pairs, wrap=wrap, images=images)
+        for wrap in (False, True)
+    )
+    np.testing.assert_allclose(vectors(folded), vectors(loose), atol=1e-9)
+    inside = folded.atoms.get_scaled_positions(wrap=False)
+    assert inside.min() > -1e-5
+    assert inside.max() < 1
+
+
+def test_atoms_on_a_face_are_written_as_zero_not_one(tmp_path):
+    """Programs that expand the file must not see such an atom twice."""
+    path = tmp_path / "face.cif"
+    framework(
+        [[0.9999999, -1e-7, 0.0], [0.1, 0.0, 0.0]], [10.0] * 3, [(0, 1)]
+    ).write_cif(path)
+    row = next(
+        line for line in path.read_text().splitlines() if line.startswith("C0")
+    )
+    assert row.split()[2:5] == ["0.00000"] * 3
+    assert written_bonds(path) == [(0, 1, 1.0, (0, 0, 0), "S")]
+
+
 def test_a_failed_write_raises_and_keeps_the_existing_file(tmp_path):
     """A library caller has to learn that nothing was written."""
     path = tmp_path / "kept.cif"
@@ -176,5 +238,8 @@ def test_pcu_built_from_a_one_atom_node_has_three_periodic_bonds(tmp_path):
 
     built.write_cif(path)
 
-    images = {image for *_, image, _ in written_bonds(path)}
+    # The atom is bonded to its own images, so signs are arbitrary.
+    images = {
+        tuple(abs(k) for k in image) for *_, image, _ in written_bonds(path)
+    }
     assert images == {(1, 0, 0), (0, 1, 0), (0, 0, 1)}
