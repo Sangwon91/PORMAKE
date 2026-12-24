@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 
 import numpy as np
+from scipy.optimize import linear_sum_assignment
 
 from .elements import HYDROGEN, is_metal
 
@@ -22,6 +23,8 @@ MAX_STEPS = 200_000
 _ANCHOR_TOLERANCE = 0.7
 # Placements that are tried for one pair of units.
 _MAX_PLACEMENTS = 600
+# Stands for the distance of two atoms that cannot correspond.
+_NO_PARTNER = 1e6
 # Copies that differ by less (angstrom) are not compared any further.
 _GOOD_ENOUGH = 0.03
 
@@ -78,7 +81,7 @@ class Shape:
         and for mirror images. In rods and sheets the nearest images count.
         """
         places = self.positions[self.numbers != HYDROGEN]
-        gaps = _to_nearest_image(places[:, np.newaxis] - places, self.lattice)
+        gaps = to_nearest_image(places[:, np.newaxis] - places, self.lattice)
         return float(np.linalg.norm(gaps, axis=-1).sum())
 
     @property
@@ -131,7 +134,7 @@ class Colors:
         return shape
 
 
-def isomorphism(a, b, max_steps=MAX_STEPS):
+def isomorphism(a, b, max_steps=MAX_STEPS, agrees=None):
     """Return which atoms of two units correspond, if they are the same.
 
     Parameters
@@ -140,6 +143,9 @@ def isomorphism(a, b, max_steps=MAX_STEPS):
         Units painted by the same :class:`Colors`.
     max_steps : int, optional
         Steps after which the search ends without a result.
+    agrees : callable, optional
+        Another condition for a correspondence. It is called with an atom of each
+        unit and with a dict of all atoms that already have a counterpart.
 
     Returns
     -------
@@ -188,6 +194,7 @@ def isomorphism(a, b, max_steps=MAX_STEPS):
                 for k, count in near_b[j].items()
                 if k in backward
             )
+            and (agrees is None or agrees(i, j, forward))
         )
 
     def candidates(i):
@@ -294,7 +301,7 @@ def _refine(a, b, matrix, shift, masks, tolerance):
     """Pair the atoms for a first placement and improve it."""
     order = None
     for _ in range(4):
-        vectors = _to_nearest_image(
+        vectors = to_nearest_image(
             b.positions - (a.positions @ matrix + shift)[:, np.newaxis],
             b.lattice,
         )
@@ -304,10 +311,14 @@ def _refine(a, b, matrix, shift, masks, tolerance):
         rows = np.arange(len(pairs))
         # The first placement is only right for three of the atoms.
         limit = tolerance if order is not None else 2.0 * tolerance
-        if len(set(pairs.tolist())) < len(pairs) or (
-            distances[rows, pairs].max() > limit
-        ):
+        if distances[rows, pairs].max() > limit:
             return None
+        if len(set(pairs.tolist())) < len(pairs):
+            # Each hydrogen atom of a turned methyl group is between two others.
+            distances[distances > limit] = _NO_PARTNER
+            pairs = linear_sum_assignment(distances)[1]
+            if distances[rows, pairs].max() > limit:
+                return None
         if order is not None and (pairs == order).all():
             break
         order = pairs
@@ -318,15 +329,27 @@ def _refine(a, b, matrix, shift, masks, tolerance):
         if len(b.lattice):
             matrix = _keep_lattice(a.lattice, b.lattice, matrix)
             shift = np.mean(targets - a.positions @ matrix, axis=0)
-    vectors = _to_nearest_image(
+    vectors = to_nearest_image(
         b.positions[order] - (a.positions @ matrix + shift), b.lattice
     )
     placement = Placement(matrix, shift, order, vectors @ matrix.T)
     return placement if placement.distances.max() <= tolerance else None
 
 
-def _to_nearest_image(vectors, lattice):
-    """Shorten vectors by translations of a lattice."""
+def to_nearest_image(vectors, lattice):
+    """Shorten vectors by translations of a lattice.
+
+    Parameters
+    ----------
+    vectors : numpy.ndarray of shape (..., 3)
+        Cartesian vectors.
+    lattice : numpy.ndarray of shape (k, 3)
+        The translations as rows. Without any, the vectors stay as they are.
+
+    Returns
+    -------
+    numpy.ndarray of shape (..., 3)
+    """
     if not len(lattice):
         return vectors
     return vectors - np.rint(vectors @ np.linalg.pinv(lattice)) @ lattice
@@ -433,7 +456,7 @@ def _placements(a, b):
 def _maps_lattice(a, b, matrix):
     """Return whether a rotation maps the lattice of a unit onto another."""
     moved = a.lattice @ matrix
-    misfit = _to_nearest_image(moved, b.lattice)
+    misfit = to_nearest_image(moved, b.lattice)
     lengths = np.linalg.norm(moved, axis=1)
     return bool((np.linalg.norm(misfit, axis=1) < 0.15 * lengths).all())
 

@@ -1,11 +1,13 @@
 """Find the bundled building block that a unit of a crystal equals.
 
 Two blocks are equal if their atoms and connection points are bonded in the same
-way. The bonds of the bundled blocks are found from the distances by the same rule
-as those of the crystal, so that both sides err in the same way.
+way and have the same form, see :mod:`~pormake.decomposer.forms`. The bonds of the
+bundled blocks are found from the distances by the same rule as those of the
+crystal, so that both sides err in the same way.
 """
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
@@ -19,15 +21,38 @@ from ..periodic_block import (
 from ..utils import read_building_block_xyz
 from .bonding import find_bonds
 from .elements import HYDROGEN
+from .forms import compare_forms
 from .matching import Shape, isomorphism, superpose
 
 # Empty space (angstrom) around a block that does not repeat.
 _MARGIN = 15.0
 
 
-# Blocks whose deviations from a unit differ by less than this (angstrom) have the same
-# form.
-_SAME_FORM = 0.25
+# Blocks whose deviations from a unit differ by less than this (angstrom) fit it
+# equally well.
+_SAME_FIT = 0.25
+# If an atom except hydrogen is farther than this (angstrom) from its place in the block,
+# parts of the unit are turned about single bonds.
+_SAME_CONFORMATION = 0.5
+
+
+@dataclass(frozen=True)
+class Match:
+    """A bundled block with the bonds of a unit.
+
+    Attributes
+    ----------
+    name : str
+        The block.
+    form : {"same", "mirrored"} or None
+        Whether the unit is this block, its mirror image or another isomer.
+    is_turned : bool
+        Whether parts of the unit are turned about single bonds.
+    """
+
+    name: str
+    form: str | None = "same"
+    is_turned: bool = False
 
 
 def shape_of_block(block):
@@ -121,7 +146,7 @@ def _block(name):
 
 
 def recognize(shape, colors, *, with_rods=False):
-    """Return the names of the bundled blocks that equal a unit.
+    """Return the bundled blocks with the bonds of a unit.
 
     Parameters
     ----------
@@ -135,8 +160,8 @@ def recognize(shape, colors, *, with_rods=False):
 
     Returns
     -------
-    list of str
-        The block with the most similar form first.
+    list of Match
+        Those with the same form first, the one that fits best before the others.
     """
     key = _composition(shape.numbers, len(shape.lattice))
     found = []
@@ -147,17 +172,39 @@ def recognize(shape, colors, *, with_rods=False):
                 break
         else:
             continue
-        placements = [
-            p.rmsd for p in superpose(shape, other, tolerance=3.0) if p
-        ]
-        rmsd = round(min(placements, default=np.inf), 1)
-        found.append((rmsd, name in periodic_block_names(), name))
+        rmsd, match = _judge(name, shape, other)
+        rank = ("same", "mirrored", None).index(match.form)
+        found.append((rank, rmsd, name in periodic_block_names(), match))
     # Among twins, the name from the main collection comes first. Between rods it has to
     # fit equally well, because the others are made for this place.
-    tolerance = 0.0 if with_rods else _SAME_FORM
-    limit = min(found, default=(np.inf,))[0] + tolerance
-    found.sort(key=lambda x: (x[0] > limit, x[1], x[0], x[2]))
-    return [name for *_, name in found]
+    tolerance = 0.0 if with_rods else _SAME_FIT
+    best = min((x[:2] for x in found), default=(0, np.inf))
+    limit = best[1] + tolerance
+    found.sort(key=lambda x: (x[0], x[1] > limit, x[2], x[1], x[3].name))
+    return [match for *_, match in found]
+
+
+def _judge(name, shape, other):
+    """Compare a unit with a bundled block that has the same bonds.
+
+    Returns
+    -------
+    rmsd : float
+        Root mean square distance of the atoms, infinite if they are too far apart.
+    match : Match
+        The result.
+    """
+    placements = [p for p in superpose(shape, other, tolerance=3.0) if p]
+    rmsd = round(min((p.rmsd for p in placements), default=np.inf), 1)
+    form = compare_forms(shape, other)
+    heavy = shape.numbers != HYDROGEN
+    farthest = min(
+        (p.distances[heavy].max(initial=0.0) for p in placements),
+        default=np.inf,
+    )
+    return rmsd, Match(
+        name, form, is_turned=bool(farthest > _SAME_CONFORMATION)
+    )
 
 
 def recognize_without_hydrogen(shape, colors):
@@ -186,7 +233,7 @@ def recognize_without_hydrogen(shape, colors):
             continue
         for name in names if more else ():
             other = colors.paint(_without_hydrogen(_load(name)))
-            if isomorphism(bare, other) is not None:
+            if compare_forms(bare, other) is not None:
                 found.append((name, more))
     return sorted(found, key=lambda entry: (abs(entry[1]), entry[0]))
 

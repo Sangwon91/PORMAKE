@@ -268,10 +268,11 @@ class Unit:
     count : int
         Number of copies in the unit cell of the crystal.
     known_as : str or None
-        Name of the bundled block with the same atoms and bonds.
+        Name of the bundled block with the same atoms, bonds and form.
     remark : str
-        What else there is to know, for example the bundled block that differs
-        only by hydrogen atoms.
+        What else there is to know, for example that parts are turned about
+        single bonds, or the bundled block that has the same bonds in another
+        form or differs only by hydrogen atoms.
     family : str
         The name without the letter for the shape.
     """

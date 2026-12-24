@@ -110,7 +110,8 @@ def test_linkers_between_rods_are_exchanged(build):
 def pillared_sheets():
     """Return layers of zinc and oxygen atoms with bipyridine in between."""
     a, zn_n, cc = 3.9, 2.1, 1.48
-    # One pyridine ring, its nitrogen atom at the origin and its axis along z.
+    # One pyridine ring, its nitrogen atom at the origin and its axis along z. It
+    # stands on the diagonal of the layer, where it has the most room.
     ring = [("N", 0, 0), ("C", 1.14, 0.69), ("C", -1.14, 0.69)]
     ring += [("C", 1.19, 2.08), ("C", -1.19, 2.08), ("C", 0, 2.80)]
     ring += [("H", 2.05, 0.10), ("H", -2.05, 0.10)]
@@ -121,7 +122,8 @@ def pillared_sheets():
     for sign in (1, -1):
         for symbol, x, z in ring:
             symbols.append(symbol)
-            positions.append((x, 0, sign * (zn_n + z)))
+            across = x / np.sqrt(2)
+            positions.append((across, across, sign * (zn_n + z)))
     return ase.Atoms(symbols, positions, cell=[a, a, c], pbc=True)
 
 

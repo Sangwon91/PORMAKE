@@ -162,6 +162,28 @@ def _judge_conflicts(crystal, stock, ambiguous):
     return warnings
 
 
+def _find_name(unit, colors, with_rods):
+    """Look for a unit among the bundled blocks and note the result."""
+    known = recognize(unit.shape, colors, with_rods=with_rods)
+    if known:
+        best = known[0]
+        # The unit stands for its mirror image, too, if the crystal contains both.
+        has_both_hands = any(m.is_mirrored for m in unit.members)
+        if best.form == "same" or (best.form == "mirrored" and has_both_hands):
+            unit.known_as = best.name
+            unit.remark = "in another conformation" if best.is_turned else ""
+        elif best.form == "mirrored":
+            unit.remark = f"mirror image of {best.name}"
+        else:
+            unit.remark = f"same bonds as {best.name} in another form"
+    elif near := recognize_without_hydrogen(unit.shape, colors):
+        name, more = near[0]
+        unit.remark = (
+            f"{name} with {abs(more)} hydrogen atoms "
+            f"{'less' if more > 0 else 'more'}"
+        )
+
+
 def _take_apart(crystal, stock, doubts, convention, database):
     """Cut a crystal and describe its parts."""
     whole = crystal
@@ -176,16 +198,7 @@ def _take_apart(crystal, stock, doubts, convention, database):
     with_rods = any(unit.is_periodic for unit in units)
     for unit in units:
         unit.count *= n_cells
-        known = recognize(unit.shape, colors, with_rods=with_rods)
-        unit.known_as = known[0] if known else None
-        if not known and (
-            near := recognize_without_hydrogen(unit.shape, colors)
-        ):
-            name, more = near[0]
-            unit.remark = (
-                f"{name} with {abs(more)} hydrogen atoms "
-                f"{'less' if more > 0 else 'more'}"
-            )
+        _find_name(unit, colors, with_rods)
     owners = [[None] * len(part.fragments) for part in parts]
     for unit in units:
         for member in unit.members:
@@ -611,7 +624,7 @@ def _line_of(unit):
     text = f"{unit.name}: {unit.formula}"
     if unit.known_as:
         text += f" = {unit.known_as}"
-    elif unit.remark:
+    if unit.remark:
         text += f", {unit.remark}"
     if unit.is_periodic:
         text += {1: ", a rod", 2: ", a sheet"}[len(unit.shape.lattice)]

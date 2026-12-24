@@ -112,7 +112,7 @@ Errors are `DecompositionError` (a `ValueError`) with a sentence that names the 
 | `decomposer/contents.py` | Split the periodic graph into frameworks, guests, ions, coordinated solvent; count interpenetrating frameworks. `valence.py` finds charges and missing hydrogen, `hydrogen.py` adds it. |
 | `decomposer/ligands.py`, `cutting.py` | Find the groups by which ligands hold metal atoms, and decide which bonds to cut under a convention. Pure graph code. |
 | `decomposer/extension.py` | The net of the [points of extension](#points-of-extension). |
-| `decomposer/units.py` | Turn atoms and cuts into blocks with connection points and group equal ones, with `matching.py` (graph isomorphism of units). `periods.py` finds the shortest period of rods and sheets, `recognition.py` the bundled block. |
+| `decomposer/units.py` | Turn atoms and cuts into blocks with connection points and group equal ones, with `matching.py` (graph isomorphism of units). `periods.py` finds the shortest period of rods and sheets, `recognition.py` the bundled block, and `forms.py` tells isomers apart. |
 | `decomposer/network.py`, `framework_net.py` | The graph of units and linkers, and what is known about it. |
 | `net_identity.py` | Periodic graphs: components, copies, exact isomorphism with known nets, a `Topology` for any graph. Knows nothing of chemistry. |
 | `decomposer/rebuild.py`, `rods.py`, `crystal_scaler.py`, `closing.py` | Build again, with finite nodes and with rods or sheets, and [close joints of several bonds](#joints-of-several-bonds). |
@@ -192,8 +192,14 @@ pyrazine. No bond outside of a ring separates them. Then these rings are opened,
 bonds on the side of the branch point, and the two atoms between go with the linker. The
 joint consists of two bonds, like that of a carboxylate that was cut at the metal.
 
-A bundled block is named if it has the same atoms and bonds as the unit. If several have,
-the form decides, and then the main collection (`N…`, `E…`) comes first.
+A bundled block is named if it has the same atoms, bonds and form as the unit. The form is
+what no turn about a single bond changes: the angles at every atom, the sense in which its
+neighbors follow each other, and the sides of double bonds. A unit with the same bonds in
+another form gets no name but the remark "same bonds as E79 in another form" or "mirror
+image of E79". The mirror image of a chiral block has the name only if the crystal
+contains both hands. A unit that is turned about its single bonds keeps the name with the
+remark "in another conformation". If several blocks fit, the one that lies closest is
+named, and among equally close ones that of the main collection (`N…`, `E…`).
 
 ### Points of extension
 
