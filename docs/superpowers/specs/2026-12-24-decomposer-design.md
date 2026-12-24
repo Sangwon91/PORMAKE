@@ -345,13 +345,13 @@ sheets, atoms within 0.5 Å of the crystal (heavy atoms only):
 | Built on | Sample | Plain | Settled |
 |---|---|---|---|
 | the own net | 23 test crystals | 13 | 20 |
-| the known net | 22 test crystals | 10 | 17 |
-| the known net | 107 MOFs of CoRE MOF | 19 | 64 |
-| the known net | 88 COFs of CURATED COFs | 16 | 45 |
+| the known net | 24 test crystals | 12 | 18 |
+| the known net | 126 MOFs of CoRE MOF | 25 | 81 |
+| the known net | 85 COFs of CURATED COFs | 15 | 46 |
 
-ZIF-8 comes from 3.4 Å to 0.2 Å, NU-1000 on `csq` from 0.4 Å to 0.0 Å. Zinc
-2-methylimidazolate with the net `qtz` is the only test crystal that gets worse, from 1.2 Å
-to 2.5 Å on its own net.
+ZIF-8 comes from 3.4 Å to 0.2 Å, NU-1000 on `csq` from 0.4 Å to 0.0 Å. No framework that is
+within 0.5 Å without settling is farther away with it. Zinc 2-methylimidazolate with the net
+`qtz` is the only test crystal that gets worse, from 1.2 Å to 2.4 Å on its own net.
 
 So a new material settles if it is built on the known net,
 `replace(...).build(net="ideal")`. On the net of the crystal nothing settles, since its edges
@@ -365,7 +365,7 @@ so `time_limit.py` sets one around the call.
 
 It is not what `Builder.build` gives with the blocks and the net alone. The proof knows which
 connection point of a node belongs to which linker, and the builder has to choose. Of 23
-test crystals, 18 come within 0.5 Å with this knowledge and 9 without it: ZIF-8 stays at
+test crystals, 17 come within 0.5 Å with this knowledge and 9 without it: ZIF-8 stays at
 2.0 Å, and MOF-801 at 1.0 Å. A structure that settles from another start ends elsewhere.
 
 Rods and sheets do not settle, nor do blocks that are joined by several bonds at a time. The
