@@ -428,7 +428,7 @@ def _hydrogen_warnings(crystal, frameworks, missing):
         # Four metal atoms leave no room for hydrogen.
         if len(near) < 4 and shortest > _SINGLE_METAL_OXYGEN:
             bare.append(crystal.labels[i])
-    if bare and not _is_oxide(crystal, members):
+    if bare and not _shows_hydroxide(crystal, members):
         labels = sorted(set(bare))
         more = " and others" if len(labels) > 6 else ""
         warnings.append(
@@ -439,7 +439,7 @@ def _hydrogen_warnings(crystal, frameworks, missing):
     return warnings
 
 
-def _is_oxide(crystal, members):
+def _shows_hydroxide(crystal, members):
     """Return whether the file shows hydrogen atoms on some of its oxygen."""
     numbers = crystal.atoms.numbers
     return any(
