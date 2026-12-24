@@ -39,10 +39,12 @@ from .catalog import (
     block_files,
     block_structure,
     describe_block,
+    net_cgd,
     net_file,
     read_upload,
 )
 from .combinations import Combinations
+from .identity import describe_identity, known_nets
 from .messages import (
     NetUnavailableError,
     SelectionError,
@@ -205,6 +207,13 @@ class Application:
         self._crystals = Runner(
             MAX_CONCURRENT_NETS, limits.bytes, limits.seconds
         )
+        # Apart from the nets that are opened, which never wait for these.
+        self._identities = Runner(
+            MAX_CONCURRENT_NETS,
+            limits.bytes,
+            limits.seconds,
+            patience=_NET_PATIENCE,
+        )
         self._builds = Runner(
             MAX_CONCURRENT_BUILDS, limits.bytes, limits.seconds
         )
@@ -223,6 +232,7 @@ class Application:
             ("POST", r"/api/topologies/fits", self._fits),
             ("POST", r"/api/topologies/subgroups", self._subgroups),
             ("POST", r"/api/topologies/file", self._net_file),
+            ("POST", r"/api/topologies/identity", self._identity),
             ("GET", r"/api/building-blocks", self._blocks),
             ("GET", r"/api/building-blocks/([^/]+)", self._block),
             ("POST", r"/api/building-blocks", self._check_upload),
@@ -443,8 +453,32 @@ class Application:
             {"subgroups": self._catalog.describe_subgroups(net, text)}
         )
 
+    def _identity(self, body: dict) -> _Response:
+        """Say which known net a net is, as the last line of a stream.
+
+        The stream ends the comparison when the visitor leaves.
+        """
+        _, opened, _ = self._open_net(body)
+        events = self._identities.start(
+            describe_identity,
+            opened.topology,
+            known_nets(self._catalog.database),
+        )
+        return _stream(
+            events,
+            lambda failure: {
+                "error": f"The comparison {failure.what}.{failure.advice}"
+            },
+        )
+
     def _net_file(self, body: dict) -> _Response:
-        """Write a net as CIF."""
+        """Write a net as CIF, or as CGD, which has no options."""
+        file_format = body.get("format", "cif")
+        if file_format not in ("cif", "cgd"):
+            raise _bad_request("format must be cif or cgd.")
+        if file_format == "cgd":
+            _, opened, _ = self._open_net(body)
+            return _json_response({"cgd": net_cgd(opened.topology)})
         scale = _number(body, "scale", 1.0, 0.001, 1000)
         with_edges = _flag(body, "edge_atoms", False)
         _, opened, _ = self._open_net(body)
@@ -608,18 +642,7 @@ class Application:
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 "Other builds are running. Try again when they are done.",
             ) from None
-
-        def lines():
-            try:
-                yield b"\n"
-                for event in events:
-                    if isinstance(event, Failure):
-                        event = _explain_failure(event)
-                    yield b"\n" if event is None else _to_json(event) + b"\n"
-            finally:
-                events.close()
-
-        return _Response(_started(lines()), "application/x-ndjson")
+        return _stream(events, _explain_failure)
 
     def _start_batch(self, body: dict) -> _Response:
         """Build every combination of some blocks, whoever is looking."""
@@ -727,6 +750,26 @@ def _compare(topology: Topology, block: Block) -> dict[int, float]:
         for t in node_coordination(topology)
         for _, rmsd in iter_fits(topology, t, [block])
     }
+
+
+def _stream(events: Iterator, explain: Callable[[Failure], dict]) -> _Response:
+    """Answer with the events of a task as JSON lines.
+
+    Blank lines show that it is running. The task ends when the visitor
+    leaves.
+    """
+
+    def lines():
+        try:
+            yield b"\n"
+            for event in events:
+                if isinstance(event, Failure):
+                    event = explain(event)
+                yield b"\n" if event is None else _to_json(event) + b"\n"
+        finally:
+            events.close()
+
+    return _Response(_started(lines()), "application/x-ndjson")
 
 
 def _started(lines: Iterator[bytes]) -> Iterator[bytes]:

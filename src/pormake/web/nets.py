@@ -13,7 +13,7 @@ import numpy as np
 
 from ..cgd import parse_cgd
 from ..database import Database
-from ..net import NetDescription
+from ..net import NetConnectivityError, NetDescription
 from ..periodic_builder import stack
 from ..rcsr import RcsrError, TopologyNotFoundError
 from ..subgroups import lower_symmetry, maximal_subgroups, to_p1
@@ -174,17 +174,12 @@ def _unusable(name: str, error: ValueError, directory: str = ""):
     reason = str(error)
     if directory:
         reason = reason.replace(directory, "")
-    copies = getattr(error, "copies", None) or [
-        # The message is where older versions of the error say it.
-        int(number)
-        for number in re.findall(r"copies=(\d+)", reason)
-    ]
-    if len(copies) > 1:
-        numbers = " or ".join(map(str, copies))
+    if isinstance(error, NetConnectivityError) and error.copies:
+        numbers = " or ".join(map(str, error.copies))
         return SelectionError(
             f"The data of {name} describes {numbers} interpenetrating nets "
             "equally well. Choose how many are meant.",
-            {"copies": [int(number) for number in copies]},
+            {"copies": list(error.copies)},
         )
     return SelectionError(f"The net {name!r} cannot be loaded: {reason}")
 

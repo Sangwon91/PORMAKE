@@ -71,6 +71,7 @@ function normalAnswer({ path, body }) {
   if (path === "/api/crystals") return describeCrystal(body);
   if (path === "/api/crystals/blocks") return { units: [describeUnit(0, "C6", 3), describeUnit(3, "H2O", 0)], n_units: 4, warnings: [] };
   if (path === "/api/crystals/code") return { code: `code for ${body.filename}` };
+  if (path.startsWith("/api/topologies/identity")) return [{ pieces: [{ count: 1, names: [], undecided: [] }], rcsr: true }];
   if (path === "/api/batches/code") return { code: "code for many" };
   if (path === "/api/code") return { code: `code for ${body.topology}` };
   if (path.startsWith("/api/building-blocks/")) return { atoms: [], bonds: [] };
@@ -805,6 +806,34 @@ const CHECKS = {
     document.querySelector("#bond-kinds input").click();
     const { filename, cuts } = JSON.parse(sessionStorage.getItem("crystal"));
     equal(text([filename, cuts]), '["quick.cif",[[0,1],[2,3]]]', "what a reload finds");
+  },
+
+  async own_net_is_told_which_one_it_is() {
+    const said = () => $("net-identity").textContent;
+    await open("one");
+    equal($("net-identity").hidden, true, "silence about a known net");
+    held = /identity/;
+    upload("own.cgd", "net-file-input");
+    await until(() => said() === "Comparing it with the known nets…", "the start");
+    equal($("net-facts").textContent.startsWith("own.cgd:"), true, "the net that is open already");
+    row("N1").click();
+    const first = await requested(/identity/);
+    const answer = (request, pieces, rcsr = true) => { request.begin(); request.line({ pieces, rcsr }); request.end(); };
+    enter(document.querySelector("#cells input"), "2");
+    await until(() => first.signal.aborted, "the larger cell");
+    const second = await until(() => requests.findLast((r) => /identity/.test(r.path) && r !== first), "the next request");
+    equal(second.body.supercell, "1x1x1", "the cell that is compared");
+    answer(second, [{ count: 2, names: ["one", "one-b"], undecided: [] }, { count: 1, names: [], undecided: [] }], false);
+    await until(() => said().startsWith("It consists of 3 separate nets. 2 of them are the net one. 1 of them is none"), "the answer");
+    equal(said().endsWith("The nets of RCSR are not available, so they were not compared."), true, "what is missing");
+    const n = requests.filter((r) => /identity/.test(r.path)).length;
+    enter(document.querySelector("#cells input"), "1");
+    await until(() => $("net-facts").textContent.includes(" 2 nodes"), "the smaller cell");
+    equal(said().startsWith("It consists of 3"), true, "the answer that is kept");
+    equal(requests.filter((r) => /identity/.test(r.path)).length, n, "number of comparisons");
+    $("net-identity").querySelector("button").click();
+    await until(() => $("net-facts").textContent.startsWith("one:"), "the known net");
+    equal($("net-identity").hidden, true, "silence about it");
   },
 
   async work_returns_from_a_file() {

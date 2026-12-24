@@ -309,3 +309,8 @@ def test_files_of_blocks_and_nets_can_be_used_again(app, tmp_path):
     options = {"topology": "tbo", "edge_atoms": True, "scale": 2}
     net = ask(app, "/api/topologies/file", options)
     assert net["cif"] == (tmp_path / "net.cif").read_text()
+    options = {"topology": "tbo", "format": "cgd"}
+    text = ask(app, "/api/topologies/file", options)["cgd"]
+    own = {"topology": "own.cgd", "uploads": {"own.cgd": text}}
+    again = ask(app, "/api/topologies", own)
+    assert (again["n_nodes"], again["n_edges"]) == (56, 96)

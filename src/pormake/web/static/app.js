@@ -306,6 +306,71 @@ function drawNet() {
   $("net-slots").open = false;
   drawPlaces();
   drawSymmetry();
+  identifyNet();
+}
+
+const identities = new Map(); // how to open a net of the user -> what it is
+let identityRequest = new AbortController();
+
+// Says which known net a net from a file is. That takes a few seconds, for
+// which nothing else waits.
+async function identifyNet() {
+  identityRequest.abort();
+  identityRequest = new AbortController();
+  const { signal } = identityRequest;
+  const { spec } = state;
+  $("net-identity").hidden = !isNetFile(spec.name);
+  if (!isNetFile(spec.name)) return;
+  // Neither more cells nor less symmetry make another net of it.
+  const body = netOrder({ ...spec, cells: [1, 1, 1], symmetry: [] });
+  const key = fingerprint(body);
+  let answer = identities.get(key);
+  if (!answer) {
+    $("net-identity").textContent = "Comparing it with the known nets…";
+    try {
+      for await (const line of readLines(await request("/api/topologies/identity", { body, signal }))) answer = line;
+    } catch (error) {
+      answer = { error: error.message };
+    }
+    if (signal.aborted) return;
+    if (answer?.pieces) identities.set(key, answer);
+  }
+  $("net-identity").replaceChildren(...describeIdentity(answer));
+}
+
+function describeIdentity({ pieces, rcsr, error = "The server gave no answer." } = {}) {
+  if (!pieces) return [`It is not known which net this is. ${error}`];
+  const total = pieces.reduce((sum, { count }) => sum + count, 0);
+  const parts = total > 1 ? [`It consists of ${total} separate nets. `] : [];
+  for (const { count, names, undecided } of pieces) {
+    const several = count > 1 && count < total;
+    const verb = several ? "are" : "is";
+    let subject = "This";
+    if (total > 1) subject = count === total ? "Each" : `${count} of them`;
+    if (names.length) {
+      parts.push(`${subject} ${verb} the net `, linkToNet(names[0], names.slice(1)), ". ");
+    } else if (undecided.length) {
+      parts.push(`${subject} may be the net `, ...undecided.flatMap((name) => [linkToNet(name), " or "]).slice(0, -1),
+        ", but that could not be decided. ");
+    } else {
+      parts.push(total > 1 ? `${subject} ${verb} none of the known nets. ` : "None of the known nets is the same. ");
+    }
+  }
+  if (!rcsr && pieces.some(({ names }) => !names.length)) {
+    parts.push("The nets of RCSR are not available, so they were not compared.");
+  }
+  return parts;
+}
+
+// The blocks and their fits are known for a known net.
+function linkToNet(name, others = []) {
+  const title = others.length ? `Also called ${others.join(", ")}` : "Open the known net";
+  const link = make("button", { type: "button", className: "link", textContent: name, title });
+  link.addEventListener("click", () => {
+    state.actions += 1;
+    openNet(newSpec(name));
+  });
+  return link;
 }
 
 const buttonOf = (place) => $(`slot-${place.kind}-${place.type}`);
@@ -933,6 +998,11 @@ const saveNet = () => reportTo("view-message", async () => {
   saveFile(`${state.net.name}.cif`, cif, "chemical/x-cif");
 });
 
+const saveNetAsCgd = () => reportTo("view-message", async () => {
+  const { cgd } = await requestJson("/api/topologies/file", { body: { ...netOrder(), format: "cgd" } });
+  saveFile(`${state.net.name}.cgd`, cgd);
+});
+
 const saveBlock = (format) => reportTo("view-message", async () => {
   const { block } = state;
   const files = await requestJson("/api/building-blocks/files", { body: { block, uploads: filesOf([block]) } });
@@ -1304,6 +1374,7 @@ function connectNetControls() {
   $("undo-step").addEventListener("click", () => changeNet({ symmetry: state.spec.symmetry.slice(0, -1) }));
   $("net-slots").addEventListener("toggle", drawNetSlots);
   $("net-cif").addEventListener("click", saveNet);
+  $("net-cgd").addEventListener("click", saveNetAsCgd);
 }
 
 // New sheets are like the first one until they are changed.

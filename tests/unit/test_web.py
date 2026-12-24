@@ -24,6 +24,7 @@ import pytest
 
 import pormake
 from pormake.log import logger
+from pormake.net import AmbiguousNetError
 from pormake.rcsr import RcsrDownloadError, RcsrOfflineError
 from pormake.web import (
     builds,
@@ -415,7 +416,7 @@ def test_host_name_is_accepted_when_it_was_asked_for(database):
 def test_requests_of_other_sites_are_refused_everywhere(client, marks):
     """No other site can use the interface through a visitor's browser."""
     routes = [r for r in concrete_paths(client.app) if "/api/" in r[1]]
-    assert len(routes) == 24
+    assert len(routes) == 25
     for method, path in routes:
         answer = client.request(method, path, **marks)
         assert_refused(answer, 403, "other web sites")
@@ -752,9 +753,7 @@ def test_numbers_of_copies_come_with_the_error(monkeypatch):
     """The wording of a message in Python is not what the page relies on."""
 
     def refuse(net, copies=None):
-        error = ValueError("This net is unclear.")
-        error.copies = (2, 3, 7)
-        raise error
+        raise AmbiguousNetError("This net is unclear.", (2, 3, 7))
 
     monkeypatch.setattr(nets.Topology, "from_net", refuse)
     error = nets.read_net(nets.Net("mine.cgd"), CUBES, 100)

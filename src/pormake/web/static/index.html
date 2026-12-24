@@ -69,6 +69,7 @@
 
       <div id="net-details" hidden>
         <p id="net-facts"></p>
+        <p id="net-identity" class="hint" role="status" hidden></p>
         <div id="sheets-choice" class="choice-row" hidden>
           <label for="sheets">Sheets in one period</label>
           <input id="sheets" type="number" min="1" max="9" value="1">
@@ -220,6 +221,9 @@
         <button id="net-cif" type="button">Download net as CIF</button>
         <label class="check"><input id="net-edge-atoms" type="checkbox"> with edge centers</label>
         <label class="inline">Scale <input id="net-scale" type="number" min="0.001" max="1000" step="any" value="1"></label>
+        <button id="net-cgd" type="button"
+                title="A file that can be opened here again. Every node is a type of its own in it.">Download
+          net as CGD</button>
         <details id="net-slots">
           <summary>All slots</summary>
           <div class="scroll">

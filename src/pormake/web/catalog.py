@@ -436,6 +436,14 @@ def net_file(topology: Topology, with_edges: bool, scale: float) -> str:
         return path.read_text(encoding="utf-8")
 
 
+def net_cgd(topology: Topology) -> str:
+    """Return the text of a net as a file that can be opened again."""
+    with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
+        path = Path(directory) / "net.cgd"
+        topology.write_cgd(path)
+        return path.read_text(encoding="utf-8")
+
+
 def _count_atoms(text: str) -> int:
     """Return the number of atoms that an ``.xyz`` file announces."""
     try:
