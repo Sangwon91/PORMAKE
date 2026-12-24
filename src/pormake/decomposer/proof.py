@@ -488,6 +488,7 @@ def _check_net(kind, name, crystal, framework, deadline):
             raise DecompositionError(
                 "blocks that are joined by several bonds at a time do not settle"
             )
+        check_time()
         whole, atoms = build_again(
             topology,
             slots,

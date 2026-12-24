@@ -125,6 +125,20 @@ def test_only_the_settled_entry_runs_out_of_time(zif8, monkeypatch):
     assert not any(check.is_cut or check.reason for check in others)
 
 
+def test_nothing_is_built_if_the_net_took_all_the_time(zif8, monkeypatch):
+    """Nets of thousands of atoms take seconds, and so do their builds."""
+
+    def fill(*args):
+        monkeypatch.setattr("pormake.time_limit.time.monotonic", lambda: 1e99)
+        return proof.slots_of_units(*args)
+
+    monkeypatch.setattr(proof, "slots_of_units", proof.fill_slots, False)
+    monkeypatch.setattr(proof, "fill_slots", fill)
+    monkeypatch.setattr(proof, "build_again", None)
+    checks = proof.prove(zif8.frameworks, 60.0).checks[0]
+    assert [check.is_cut for check in checks] == [False, False] + [True] * 3
+
+
 def test_joints_of_several_bonds_are_closed_and_do_not_settle(chelated):
     """The entry says so, rather than to show a structure without settling."""
     checks = chelated.verify().checks[0]
