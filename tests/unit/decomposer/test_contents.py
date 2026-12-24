@@ -116,8 +116,23 @@ def test_guests_and_ions_are_named(mof5):
         ("ion", "ammonium", 1, 1),
     }
     # The framework is neutral, so the charge of the cation is left over.
-    assert any("charges do not balance" in w for w in parts.warnings)
+    (warning,) = (w for w in parts.warnings if "do not balance" in w)
+    assert "a charge of +1 is left in the unit cell. Anions" in warning
     assert {unit.known_as for unit in parts.units} == {"N16", "E14"}
+
+
+def test_an_amine_without_its_hydrogen_atoms_has_no_charge(mof5):
+    amine = ase.build.molecule("H3CNH2")
+    nitrogen = amine.symbols.search("N")[0]
+    away = amine.get_distances(nitrogen, range(len(amine)))
+    amine = amine[(away > 1.2) | (amine.symbols == "N")]
+    parts = pm.decompose(in_pore(mof5, amine))
+    (guest,) = (c for c in parts.contents if c.kind == "guest")
+    assert guest.formula == "CH3N"
+    assert guest.charge is None
+    assert "hydrogen" in guest.note
+    # It can be neutral or a cation, so nothing is said about the balance.
+    assert not any("do not balance" in w for w in parts.warnings)
 
 
 TETRAHEDRON = [(1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)]

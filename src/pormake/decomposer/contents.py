@@ -162,13 +162,16 @@ class Inventory:
     warnings: list = field(default_factory=list)
 
 
-def take_stock(crystal):
+def take_stock(crystal, *, certain=True):
     """Sort all atoms of a crystal.
 
     Parameters
     ----------
     crystal : Crystal
         Atoms and bonds.
+    certain : bool, optional
+        Whether the file tells the atoms of the framework. Their charges are
+        not compared otherwise.
 
     Returns
     -------
@@ -204,18 +207,16 @@ def take_stock(crystal):
             text + _hint_at_disorder(crystal) + _hint_at_hydrogen_bonds(crystal)
         )
 
-    ligands, solvent, total = [], [], Counter()
+    ligands, solvent, charges = [], [], []
     contents = []
     for piece in frameworks:
         ends, charge = _ligands(crystal, piece, judge)
+        charges.append(charge)
         ligands += ends
         for content in ends:
             if content.charge == 0 or content.note:
                 solvent += content.atoms
         n = copies_per_cell(piece.lattice)
-        total["unknown" if charge is None else "ligands"] += charge or 0
-        if charge is None:
-            total["unknown"] += 1
         repeats = {1: "a chain", 2: "a layer", 3: ""}[piece.rank]
         if n > 1:
             repeats += (", " if repeats else "") + (
@@ -235,8 +236,12 @@ def take_stock(crystal):
     contents += _group(ligands) + guests + _left_out(crystal)
     warnings = _hydrogen_warnings(crystal, frameworks, missing)
     warnings += _contact_warnings(crystal, frameworks)
-    if not warnings and not total["unknown"]:
-        warnings += _balance(crystal, frameworks, total["ligands"], guests)
+    charges += [
+        None if guest.charge is None else np.full(2, guest.count * guest.charge)
+        for guest in guests
+    ]
+    if certain and not warnings and all(c is not None for c in charges):
+        warnings += _balance(crystal, frameworks, *sum(charges).tolist())
     return Inventory(contents, frameworks, tuple(solvent), missing, warnings)
 
 
@@ -291,7 +296,7 @@ class _Judge:
         self._known = {}
 
     def charge(self, atoms):
-        """Return the charge of a part without metal atoms, or None."""
+        """Return the ``Charge`` of a part without metal atoms, or None."""
         if self.incomplete.intersection(atoms):
             return None
         index = {i: k for k, i in enumerate(atoms)}
@@ -310,14 +315,25 @@ class _Judge:
             for bond in inner
         ]
         lengths = np.linalg.norm(self.crystal.bond_vectors[inner], axis=1)
-        key = _fingerprint(numbers, bonds, lengths.round(1).tolist())
+        bound = [
+            k
+            for i, k in index.items()
+            if any(
+                is_metal(self.crystal.atoms.numbers[j])
+                for j, *_ in graph.neighbors[i]
+            )
+        ]
+        # An atom on a metal atom differs from others of its element.
+        marked = np.array(numbers)
+        marked[bound] += 1000
+        key = _fingerprint(marked.tolist(), bonds, lengths.round(1).tolist())
         if key not in self._known:
-            result = formal_charge(numbers, bonds, lengths)
+            result = formal_charge(numbers, bonds, lengths, bound)
             # Cyanide and carbonyl ligands lack no hydrogen.
             small = len(numbers) == 2
             if result is not None and result.n_open_carbon and not small:
                 result = None
-            self._known[key] = None if result is None else result.value
+            self._known[key] = result
         return self._known[key]
 
     def free(self, piece):
@@ -339,12 +355,16 @@ class _Judge:
         if len(atoms) == 1 and numbers[0] in (HYDROGEN, CARBON, 7):
             note = "single atoms of molecules that the file does not resolve"
             return Content("guest", text, "", 1, None, atoms, note)
-        charge = self.charge(atoms)
-        note = ""
-        if charge is None:
+        found = self.charge(atoms)
+        note, charge = "", None
+        if self.incomplete.intersection(atoms) or (
+            found and found.n_open_nitrogen
+        ):
+            note = "without all its hydrogen atoms, charge unknown"
+        elif found is None:
             note = "charge unknown"
-            if self.incomplete.intersection(atoms):
-                note = "without all its hydrogen atoms, charge unknown"
+        else:
+            charge = found.value
         name = _NAMES.get((text, charge), "")
         kind = "ion" if charge else "guest"
         return Content(kind, text, name, 1, charge, atoms, note)
@@ -372,14 +392,15 @@ def _ligands(crystal, piece, judge):
     -------
     ends : list of Content
         One entry per ligand.
-    charge : int or None
-        Of everything but the metal atoms.
+    charges : (int, int) or None
+        The likely and the highest possible charge of everything but the metal
+        atoms.
     """
     graph, numbers = crystal.graph, crystal.atoms.numbers
     others = [i for i in piece.cells if not is_metal(numbers[i])]
     if len(others) == len(piece.cells):
         return [], None
-    ends, total = [], 0
+    ends, total = [], np.zeros(2, dtype=int)
     for ligand in graph.pieces(others):
         atoms = tuple(ligand.cells)
         metals, lengths = set(), []
@@ -389,14 +410,18 @@ def _ligands(crystal, piece, judge):
                     cell = tuple(np.add(ligand.cells[i], image).tolist())
                     metals.add((j, cell))
                     lengths.append(np.linalg.norm(crystal.bond_vectors[bond]))
-        charge = None if ligand.rank else judge.charge(atoms)
+        found = None if ligand.rank else judge.charge(atoms)
+        charge = None if found is None else found.value
         text = formula(numbers[list(atoms)])
         note = ""
         lone = len(atoms) == 1 and numbers[atoms[0]] == OXYGEN
         if lone and len(metals) == 1 and min(lengths) > _SINGLE_METAL_OXYGEN:
             note = "water or hydroxide, its hydrogen atoms are not in the file"
             charge = None
-        total = None if None in (total, charge) else total + charge
+        if charge is None or total is None:
+            total = None
+        else:
+            total += (charge, found.highest)
         if len(metals) == 1 and not ligand.rank:
             name = _NAMES.get((text, charge), "")
             ends.append(Content("ligand", text, name, 1, charge, atoms, note))
@@ -516,11 +541,8 @@ def _contact_warnings(crystal, frameworks):
     ]
 
 
-def _balance(crystal, frameworks, charge, guests):
+def _balance(crystal, frameworks, likely, highest):
     """Compare the charges with what the metal atoms can balance."""
-    if any(guest.charge is None for guest in guests):
-        return []
-    charge += sum(guest.count * guest.charge for guest in guests)
     numbers = crystal.atoms.numbers
     metals = Counter(
         int(numbers[i])
@@ -534,14 +556,18 @@ def _balance(crystal, frameworks, charge, guests):
         sum(_OXIDATION_STATES[n][k] * count for n, count in metals.items())
         for k in (0, 1)
     )
-    if low <= -charge <= high:
+    if low + likely <= 0 <= high + highest:
         return []
+    count = sum(metals.values())
     names = " and ".join(chemical_symbols[n] for n in sorted(metals))
-    mean = -charge / sum(metals.values())
+    if low + likely > 0:
+        excess, missing = low + likely, "Anions"
+    else:
+        excess, missing = high + highest, "Hydrogen atoms or cations"
     return [
-        f"The charges do not balance: {names} would need a mean charge of "
-        f"{mean:+.2f}, usual are {_range(low, high, sum(metals.values()))}. "
-        "Hydrogen atoms or ions may be missing in the file."
+        f"The charges do not balance: with {_range(low, high, count)} for "
+        f"{names}, a charge of {excess:+d} is left in the unit cell. {missing} "
+        "that the crystal has are probably not in the file."
     ]
 
 

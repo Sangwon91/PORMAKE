@@ -117,14 +117,16 @@ def decompose(
         crystal = with_hydrogen_bonds(crystal, found)
     stock = take_stock(crystal)
     doubts = _judge_conflicts(crystal, stock, ambiguous)
+    if doubts:
+        stock = take_stock(crystal, certain=False)
     if solvent == "remove" and stock.solvent:
         crystal = without(
             crystal, stock.solvent, "removed from the metal atoms"
         )
-        stock = take_stock(crystal)
+        stock = take_stock(crystal, certain=not doubts)
     if hydrogen == "add" and stock.missing_hydrogen:
         crystal = with_hydrogen(crystal, stock.missing_hydrogen)
-        stock = take_stock(crystal)
+        stock = take_stock(crystal, certain=not doubts)
     return _take_apart(crystal, stock, doubts, convention, database)
 
 

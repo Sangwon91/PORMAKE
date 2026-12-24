@@ -57,6 +57,13 @@ RING = "0-1 1-2 2-3 3-4 4-5 5-0"
         ),
         ("triazolate", "N N C N C H H; 0-1 1-2 2-3 3-4 4-0 2-5 4-6", -1),
         ("tetrazolate", "C N N N N H; 0-1 1-2 2-3 3-4 4-0 0-5", -1),
+        ("pyrazine", f"N C C N C C H H H H; {RING} 1-6 2-7 4-8 5-9", 0),
+        (
+            "benzobistriazolate",
+            f"C C C C C C {'N ' * 6} H H; {RING} 0-6 6-7 7-8 8-1 "
+            "3-9 9-10 10-11 11-4 2-12 5-13",
+            -2,
+        ),
     ],
 )
 def test_charges(name, text, charge):
@@ -85,6 +92,30 @@ def test_lengths_tell_a_phenolate_from_a_quinone():
         assert formal_charge(numbers, bonds, lengths).value == charge
     # A coordinated carboxylate has no choice.
     assert formal_charge(*graph("C O O H; 0-1 0-2 0-3"), [1.3] * 3).value == -1
+
+
+def test_highest_charge_counts_hydrogen_that_may_be_missing():
+    amine = graph("C C N; 0-2 1-2")
+    amine = (amine[0] + [1] * 6, amine[1] + [(k // 3, k + 3) for k in range(6)])
+    result = formal_charge(*amine, bound=())
+    # Dimethylamide does not exist, amine or ammonium does.
+    assert (result.value, result.highest, result.n_open_nitrogen) == (-1, 1, 1)
+    assert formal_charge(*amine, bound={2}).highest == -1
+
+    acetate = graph("C C O O H H H; 0-1 1-2 1-3 0-4 0-5 0-6")
+    # One oxygen atom on a metal atom carries the charge, the other is a ketone.
+    assert formal_charge(*acetate, bound={3}).highest == -1
+    assert formal_charge(*acetate, bound=()).highest == 0
+    # Dicyanamide and nitrate are anions of strong acids.
+    for text in ("N C C N N; 0-1 0-2 1-3 2-4", "N O O O; 0-1 0-2 0-3"):
+        result = formal_charge(*graph(text), bound=())
+        assert (result.value, result.highest) == (-1, -1)
+
+
+def test_highest_charge_is_that_of_the_quinone():
+    text = f"C C C C C C N N H H H H H H; {RING} 0-6 1-7 6-8 7-9 2-10 3-11 4-12 5-13"
+    result = formal_charge(*graph(text), bound={6, 7})
+    assert (result.value, result.highest) == (-2, 0)
 
 
 def test_missing_hydrogen_leaves_open_carbon():
