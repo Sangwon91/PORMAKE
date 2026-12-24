@@ -1,12 +1,16 @@
 """The command line and the web page as separate processes, over HTTP."""
 
+import functools
 import http.client
 import json
+import multiprocessing
 import re
 import signal
 import subprocess
 import sys
 import threading
+import time
+from pathlib import Path
 
 import ase.io
 import pytest
@@ -71,20 +75,21 @@ def test_python_code_builds_what_the_page_builds(
     assert atoms.cell.cellpar() == pytest.approx(result["cell"], abs=0.1)
 
 
-def test_server_answers_while_a_build_runs(address, monkeypatch):
+def waiting_build(release, *args):
+    """Stand in for a build that lasts until the test allows it to end."""
+    for _ in range(600):
+        if Path(release).exists():
+            break
+        time.sleep(0.05)
+    raise RuntimeError("done waiting")
+
+
+def test_server_answers_while_a_build_runs(address, monkeypatch, tmp_path):
     """A long build does not freeze the page."""
-    started, release = threading.Event(), threading.Event()
-
-    class SlowBuilder:
-        """A build that lasts until the page has answered."""
-
-        def build_by_type(self, *args):
-            """Wait for the test."""
-            started.set()
-            release.wait(60)
-            raise RuntimeError("done waiting")
-
-    monkeypatch.setattr(builds, "Builder", SlowBuilder)
+    release = tmp_path / "release"
+    monkeypatch.setattr(
+        builds, "build", functools.partial(waiting_build, str(release))
+    )
     selection = {"topology": "srs", "nodes": {"0": "N10"}}
     answers = []
     thread = threading.Thread(
@@ -94,13 +99,37 @@ def test_server_answers_while_a_build_runs(address, monkeypatch):
     )
     thread.start()
     try:
-        assert started.wait(60)
+        while not multiprocessing.active_children():
+            assert thread.is_alive()
+            time.sleep(0.01)
         assert ask(address, "GET", "/api/topologies/srs")[0] == 200
         assert answers == []
     finally:
-        release.set()
+        release.touch()
         thread.join()
     assert b"done waiting" in answers[0][1]
+
+
+def test_leaving_visitor_ends_the_build_soon(address, monkeypatch, tmp_path):
+    """Whoever cancels a build can start the next one."""
+    monkeypatch.setattr(
+        builds, "build", functools.partial(waiting_build, str(tmp_path / "no"))
+    )
+    body = json.dumps({"topology": "srs", "nodes": {"0": "N10"}})
+    connection = http.client.HTTPConnection(*address, timeout=60)
+    connection.request(
+        "POST", "/api/builds", body, {"Content-Type": "application/json"}
+    )
+    response = connection.getresponse()
+    assert multiprocessing.active_children()
+
+    response.close()
+    connection.close()
+
+    deadline = time.monotonic() + 5
+    while multiprocessing.active_children():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
 
 
 def test_build_command(tmp_path):

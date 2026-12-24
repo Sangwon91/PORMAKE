@@ -4,9 +4,12 @@ import contextlib
 import functools
 import io
 import json
+import multiprocessing
+import os
 import random
 import re
-import threading
+import signal
+import time
 import urllib.parse
 from pathlib import Path
 from wsgiref.util import setup_testing_defaults
@@ -16,7 +19,6 @@ import ase.io
 import pytest
 
 import pormake
-from pormake.log import logger
 from pormake.web import builds, catalog, server
 from pormake.web.app import MAX_BODY_BYTES, STATIC_FILES, Application
 from pormake.web.selection import SelectionError
@@ -630,60 +632,85 @@ def test_uploads_are_checked_again_when_building(client):
     assert_refused(client.post("/api/builds", body), 400, "not a readable")
 
 
-class StubBuilder:
-    """Stand in for the builder with a build that a test controls."""
-
-    release = threading.Event()
-
-    def build_by_type(self, *args):
-        """Log steps, as the real builder does, until released."""
-        logger.warning("The cell is too small.")
-        while not self.release.wait(0.01):
-            logger.info("step")
-        raise RuntimeError("no such luck")
+# These run in another process, which finds them by name. All of them end on
+# their own, should what the tests check be broken.
 
 
-@pytest.fixture
-def stub_builder(monkeypatch):
-    """Replace the builder and let its builds end with the test."""
-    monkeypatch.setattr(builds, "Builder", StubBuilder)
-    monkeypatch.setattr(builds, "_HEARTBEAT_SECONDS", 0.02)
-    StubBuilder.release = threading.Event()
-    yield StubBuilder
-    StubBuilder.release.set()
+def endless_build(*args):
+    """Stand in for a build that hangs."""
+    time.sleep(60)
 
 
-def test_failed_build_is_reported_in_the_stream(client, stub_builder):
+def failing_build(*args):
+    """Stand in for a build that the builder refuses."""
+    raise RuntimeError("no such luck")
+
+
+def growing_build(*args):
+    """Stand in for a build that takes more and more memory."""
+    kept = []
+    for _ in range(40):
+        kept.append(b"x" * (25 * 2**20))
+        time.sleep(0.05)
+    raise RuntimeError("was not stopped")
+
+
+def crashing_build(*args):
+    """Stand in for a build that the operating system ends."""
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def test_failed_build_is_reported_in_the_stream(client, monkeypatch):
     """The status is long sent when a build fails, so the body says it."""
-    stub_builder.release.set()
+    monkeypatch.setattr(builds, "build", failing_build)
     answer = client.post("/api/builds", HKUST1)
     assert answer.status == 200
     assert answer.lines == [{"error": "The build failed: no such luck"}]
 
 
-def test_running_build_shows_signs_of_life(client, stub_builder):
+@pytest.mark.parametrize(
+    ("task", "limit", "expected"),
+    [
+        (growing_build, {"MAX_BUILD_BYTES": 200 * 2**20}, "GB of memory"),
+        (
+            endless_build,
+            {"MAX_BUILD_SECONDS": 0.2},
+            "stopped after 0.2 seconds",
+        ),
+        (crashing_build, {}, "exit code -9"),
+    ],
+)
+def test_build_that_goes_wrong_is_stopped_and_explained(
+    client, monkeypatch, task, limit, expected
+):
+    """A build can take down neither the computer nor the page."""
+    monkeypatch.setattr(builds, "build", task)
+    for name, value in limit.items():
+        monkeypatch.setattr(builds, name, value)
+    for _ in range(3):  # more often than builds may run at once
+        [outcome] = client.post("/api/builds", HKUST1).lines
+        assert expected in outcome["error"]
+
+
+def test_running_build_shows_signs_of_life(client, monkeypatch):
     """Browsers give up on a connection that stays silent for minutes."""
+    monkeypatch.setattr(builds, "build", endless_build)
+    monkeypatch.setattr(builds, "_HEARTBEAT_SECONDS", 0.02)
     body = client.post("/api/builds", HKUST1).body
     chunks = iter(body)
     assert [next(chunks) for _ in range(5)] == [b"\n"] * 5
     body.close()
 
 
-def test_builds_are_limited_and_can_be_cancelled(client, stub_builder):
-    """Closing the connection stops the build and frees its place."""
-    running = [client.post("/api/builds", HKUST1).body for _ in range(2)]
-    assert_refused(client.post("/api/builds", HKUST1), 503, "Other builds")
-
-    for body in running:
-        body.close()
-    # Never released: only cancelling can end these two.
-    for _ in range(500):
-        answer = client.post("/api/builds", HKUST1)
-        if answer.status == 200:
-            break
-        threading.Event().wait(0.01)
-    assert answer.status == 200
-    answer.body.close()
+def test_builds_are_limited_and_can_be_cancelled(client, monkeypatch):
+    """Closing the connection ends the build and frees its place at once."""
+    monkeypatch.setattr(builds, "build", endless_build)
+    for _ in range(2):
+        running = [client.post("/api/builds", HKUST1).body for _ in range(2)]
+        assert_refused(client.post("/api/builds", HKUST1), 503, "Other builds")
+        for body in running:
+            body.close()
+    assert multiprocessing.active_children() == []
 
 
 # Builds
@@ -703,25 +730,19 @@ def test_build_returns_the_structure(client, tmp_path):
     assert result["warnings"] == []
 
 
-def test_warnings_of_the_builder_are_passed_on(client, monkeypatch):
-    """The visitor sees the warnings of this build and of no other."""
-
-    class WarningBuilder(pormake.Builder):
-        """Warn twice here and once in another thread, then build."""
-
-        def build_by_type(self, *args):
-            """Build a framework."""
-            logger.warning("The cell of %s is too small.", "srs")
-            logger.warning("The cell of %s is too small.", "srs")
-            other = threading.Thread(target=logger.warning, args=("Other.",))
-            other.start()
-            other.join()
-            return super().build_by_type(*args)
-
-    monkeypatch.setattr(builds, "Builder", WarningBuilder)
-    body = {"topology": "srs", "nodes": {"0": "N10"}}
+@pytest.mark.parametrize(
+    ("net", "block", "expected"),
+    [
+        ("pcu", "N16", "too small for the best arrangement"),
+        # The cell collapses. That once took tens of gigabytes.
+        ("roa", "N638", "The structure is not usable"),
+    ],
+)
+def test_warnings_of_the_builder_are_passed_on(client, net, block, expected):
+    """The visitor sees what a user of the Python API sees on the screen."""
+    body = {"topology": net, "nodes": {"0": block}}
     [result] = client.post("/api/builds", body).lines
-    assert result["warnings"] == ["The cell of srs is too small."]
+    assert any(expected in warning for warning in result["warnings"])
 
 
 def test_poor_fit_is_put_into_words(client):
