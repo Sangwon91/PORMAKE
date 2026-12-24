@@ -34,13 +34,15 @@ uv run pytest -m network
 | How nets are read or expanded | `tests/smoke/test_topology_samples.py`, `tests/unit/test_connectivity.py`, `tests/unit/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
 | The RCSR reader or a correction | `tests/unit/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
 | Download or cache | `tests/unit/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
-| The scaler | `tests/unit/test_scaler.py`, `tests/integration/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow |
-| Fitting or orientation of blocks | `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms, bonds and fit of the other builds do not get worse |
+| The scaler | `tests/unit/test_scaler.py`, `tests/integration/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow; nets that can fold up stay open |
+| The distance of layers and rods | `tests/unit/test_layers.py`, `tests/integration/test_build_layers.py` | The space between the atoms of neighbouring layers equals `gap` |
+| The preferred twist | `tests/unit/test_twist.py`, `tests/unit/test_contacts.py` | Benzoate is flat and biphenyl twisted, as measured |
+| Fitting or orientation of blocks | `tests/unit/test_orientation.py`, `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms and bonds of the other builds stay the same, and their fit gets worse by no more than the limits in [numerics.md](numerics.md#placing-nodes-and-scaling) |
 | Rods and sheets | `tests/integration/test_build_periodic.py`, `tests/unit/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
 | A building block | `tests/unit/test_block_data.py`, `tests/integration/test_build_hkust1.py`, `tests/integration/test_build_uio66.py` | Bond lengths and connection points are possible, and the cells of known materials are within 1 % of the experiment |
 | Lowering the symmetry | `tests/unit/test_subgroups.py` | The subgroups equal those in International Tables A1 |
 | Bonds or CIF files | `tests/unit/test_cif.py`, `tests/unit/test_framework.py`, `tests/integration/test_cif_roundtrip.py` | Another program reads back the same atoms and cell |
-| The command or web page | `tests/unit/test_cli.py`, `tests/unit/test_web.py`, `tests/integration/test_web_build.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework |
+| The command or web page | `tests/unit/test_cli.py`, `tests/unit/test_web.py`, `tests/integration/test_web_build.py`, `tests/integration/test_web_page.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework |
 | Packaging or the lazy import | `uv build`, then `.github/scripts/check_wheel.py` in a clean environment | The script prints the number of nets and blocks and the 624 atoms of HKUST-1 |
 | Only documentation | The code blocks, by running them | The printed text is the real output |
 
@@ -83,8 +85,12 @@ print(f"{framework.info['max_rmsd']:.3f} {abs(framework.info['max_twist']):.1f}"
 ```
 
 Then compare with `optimize_orientation=False`, which skips the third stage of the
-build. The number of atoms and bonds must be equal and `max_rmsd` must not be
-better there by more than 0.001.
+build and the choice of the twist. The number of atoms and bonds must be equal, and `max_rmsd` must not be better
+there by more than 0.01.
+
+For any other pair of blocks, look at `info["max_joint_length"]` first. Bonds between
+blocks are about 1.5 ångström long. Much longer ones mean that the blocks do not suit the
+net, even if `max_rmsd` is small.
 
 ## Check all nets of RCSR
 
@@ -153,11 +159,15 @@ RCSR or a mistake in your change.
   dozen are built on.
 - **Slot numbers of all nets.** Only the 14 nets in `tests/data/slots.json` are
   pinned.
-- **That a node search finds the best choice.** The tests show that it is good on
-  small nets, where the best choice can be counted out.
+- **That the best arrangement of the nodes is found.** The tests compare the search with
+  trying all combinations on small nets. The estimates behind it are only shown to
+  help, not to be right in every net.
+- **That a hint about a larger cell is right.** It is an estimate. In a comparison of 95
+  hints, 72 led to a clearly better structure and 8 to a worse one.
 - **That `Builder.build` leaves the blocks it is given unchanged.** It does, but
   only the topology is checked by a test.
-- **The look and the buttons of the web page.** The tests cover its server, not the
-  JavaScript in `src/pormake/web/static/`.
+- **The look of the web page.** `tests/integration/test_web_page.py` runs its script in
+  Chrome or Chromium and checks that answers reach the right place. Without one of these
+  browsers, these tests are skipped.
 - **Speed.** No test fails when a build becomes slower.
 - **Windows.**

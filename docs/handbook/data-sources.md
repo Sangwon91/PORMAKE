@@ -53,7 +53,8 @@ groups are listed in [purpose.md](purpose.md#known-limits).
 
 The files come from the GitHub mirror of RCSR and, if this fails, from
 `http://rcsr.net/data/`. The second address has no HTTPS because the server
-refuses it; a warning tells the user when a file came from there.
+refuses it; a warning tells the user when a file came from there. Its files may also be
+older, so it is asked only for files that are missing or damaged, or that came from it.
 
 **Cache.** The files are kept in the first of these directories that is defined:
 
@@ -63,15 +64,17 @@ refuses it; a warning tells the user when a file came from there.
    `~/.cache/pormake` elsewhere
 
 A cached file is used for ever. Only `Database.update_topologies()` asks RCSR for
-a newer one. Results therefore do not change while a study is running.
+a newer one. Results therefore do not change while a study is running. If the main server
+does not answer and a good copy exists, the copy stays and the update ends with a
+`RcsrDownloadError`.
 
 If the directory cannot be written, a warning says so and the data is used from memory
 until the program ends. Next to each file, `<file>.etag` holds the address it came from
 and the version mark (ETag) of that server. The mark is sent to this address only, so
 that a file of the second server never passes for the current one of the first.
 
-**Failure.** A failed download is not repeated for five minutes, because a script may
-ask for many names. `Database.update_topologies()` tries again at once. The time limits
+**Failure.** A failed download is not repeated for five minutes in the same process,
+because a script may ask for many names. This holds for all `Database` objects together. `Database.update_topologies()` tries again at once. The time limits
 are in [numerics.md](numerics.md#limits-of-downloads-and-of-the-web-page).
 
 **Offline.** With `PORMAKE_OFFLINE` set to anything but an empty text or `0`, no
@@ -110,7 +113,9 @@ of some rods say it in words, such as "8-thread weave". For the others,
 A listed midpoint is trusted first. If several edges share it, one of length 1 is
 preferred, because RCSR scales its nets to such edges. If the midpoint leads to no
 consistent net, the shortest edge that fits the published numbers replaces it, and the
-log says so. If a source lacks the sequences or the number of nets, the shortest
+log says so. A wrong midpoint can also give a consistent net by accident. If the number
+of nets is unknown and clearly shorter edges fit as well, the record is refused when they
+give another number, and a warning is logged otherwise. If a source lacks the sequences or the number of nets, the shortest
 solution is accepted only when no different net fits almost as well. The reasons are in
 [ADR 0001](../adr/0001-connectivity-from-symmetry.md#decision), and
 [architecture.md](architecture.md#what-the-check-of-a-net-does-not-show) says what the
@@ -121,7 +126,14 @@ check cannot see.
 `src/pormake/cgd.py` reads the `CRYSTAL` records that Systre reads: all synonyms of the
 keywords (`VERTEX` for `NODE`, `BOND` for `EDGE`), fractions such as `5/8`, layers in plane
 groups and rods in the line groups `op1` and `opm`, and space group symbols in short or
-old form (`P21/c`, `Fm3m`). Either end of an edge can be the label of a node.
+old form (`P21/c`, `Fm3m`). Either end of an edge can be the label of a node. Lines with
+`COORDINATION_SEQUENCE` (or `CS`), one per node, are compared with the finished net.
+
+A file without any edges means that every node is joined to its nearest neighbours, as
+many as its coordination number says. `NetDescription.nearest_neighbors` carries this
+meaning. If the next neighbour is not at least 2 % farther away than the last one, the
+file does not tell which one is meant, and is refused with the advice to list the
+edges.
 
 > **Note**
 >
@@ -130,7 +142,8 @@ old form (`P21/c`, `Fm3m`). Either end of an edge can be the label of a node.
 > `"V2" 4 0.5 0.5 0`.
 
 A Systre file does not say how many interpenetrating nets it holds. If its edges list
-both ends, nothing is open. Otherwise the user can say it:
+both ends, nothing is open. If it lists only midpoints (`EDGE_CENTER`), the edges are
+searched for as in RCSR data, and the user can say the number:
 `Topology("my.cgd", copies=2)`. The number never overrules the edges; a wrong one is
 refused.
 
@@ -173,6 +186,7 @@ they are. Do not take bond lengths or a composition from them.
 | `N404` | C–C up to 1.67 |
 | `N595` | C–N in one ring from 1.18 to 1.60 |
 | `N696` | C–O of 1.06 |
+| `E223` | One connection point is only 0.61 from its oxygen atom, whose direction the file does not tell |
 | `N71` | Doubtful: C=O of 1.49 and a C–C bond of 1.25 |
 | `N356` | Doubtful: one carboxylate has only one oxygen atom |
 
@@ -187,7 +201,8 @@ Follow these steps for another file format or another database.
 2. **Fill in what the source knows** and leave out what it does not know. Give
    `endpoints` if the source has them. Give `coordination_sequence`,
    `multiplicity` and `copies` if it has them, because the edges are checked against
-   them. Leave `copies` at `None` if the source does not tell the number. Use
+   them. Leave `copies` at `None` if the source does not tell the number. Set
+   `nearest_neighbors` only if a source without edges means that. Use
    `with_default_setting` from `src/pormake/net.py` for the space group symbol, since
    some groups have two settings.
 3. **Test one net of each kind** against numbers that the reader did not produce,
