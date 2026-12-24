@@ -18,8 +18,9 @@ coordination sequences.
 """
 
 import functools
+import heapq
 import itertools
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -39,6 +40,16 @@ from .net import (
 # point. Sources print four or five decimals, and the images of a special
 # position printed that way scatter by a few units in the last digit.
 _TOLERANCE = 2e-3
+
+# Bounds of the search for edges that a source leaves out.
+_MAX_NEIGHBORS = 200
+_MAX_OPTIONS = 12
+_MAX_OPTIONS_BY_DISTANCE = 60
+_MAX_PICKS = 20_000
+_MAX_CHOICES = 100
+
+# A pair of vertices: its length, their indices and their unit cells.
+_Pair = tuple[float, np.ndarray, np.ndarray]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -154,6 +165,18 @@ class _EdgeOrbit:
     images: np.ndarray
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _Option:
+    """An edge orbit that the source may have meant.
+
+    ``degrees`` holds the number of its edges at one vertex of each type.
+    """
+
+    length: float
+    orbit: _EdgeOrbit
+    degrees: np.ndarray
+
+
 def expand(net: NetDescription) -> ExpandedNet:
     """Generate the unit cell of a net and join its vertices.
 
@@ -176,12 +199,16 @@ def expand(net: NetDescription) -> ExpandedNet:
     """
     symmetry = _symmetry(net)
     vertices = _expand_nodes(net, symmetry)
-    if any(edge.endpoints is None for edge in net.edges) or not net.edges:
-        raise _error(net, "not implemented")
-    orbits = [_edge_orbit(net, edge, symmetry, vertices) for edge in net.edges]
-    expanded = _assemble(net, symmetry, vertices, orbits)
-    _verify(net, expanded)
-    return expanded
+    if net.edges and all(edge.endpoints for edge in net.edges):
+        orbits = [
+            _given_orbit(net, edge, symmetry, vertices) for edge in net.edges
+        ]
+        expanded = _assemble(net, symmetry, vertices, orbits)
+        _verify(net, expanded)
+        return expanded
+    if net.cell is None:
+        raise _error(net, "edges cannot be inferred without a cell")
+    return _infer_edges(net, symmetry, vertices)
 
 
 def wrap(points: np.ndarray) -> np.ndarray:
@@ -266,18 +293,33 @@ def _symmetry(net: NetDescription) -> _Symmetry:
 def _expand_nodes(net: NetDescription, symmetry: _Symmetry) -> _Vertices:
     """Generate the orbit of every vertex."""
     orbits = [_orbit(net, node, symmetry) for node in net.nodes]
-    vertices = _Vertices(
+    for node, orbit in zip(net.nodes, orbits, strict=True):
+        if node.multiplicity not in (None, len(orbit)):
+            raise _error(
+                net,
+                f"{net.space_group} generates {len(orbit)} nodes from "
+                f"{node.label} at {node.position}, which should give "
+                f"{node.multiplicity}",
+            )
+    return _Vertices(
         np.concatenate(orbits),
         np.repeat(np.arange(len(orbits)), [len(orbit) for orbit in orbits]),
     )
-    return vertices
+
+
+def _snap(point: np.ndarray, symmetry: _Symmetry) -> np.ndarray:
+    """Move a point given in decimals to the special position it is near."""
+    delta = symmetry.images(point) - point
+    delta -= np.rint(delta)
+    same = np.abs(delta).max(axis=-1) < _TOLERANCE
+    return point + delta[same].mean(axis=0)
 
 
 def _orbit(
     net: NetDescription, node: NetNode, symmetry: _Symmetry
 ) -> np.ndarray:
     """Generate the vertices equivalent to one, in generation order."""
-    images = symmetry.images(np.array(node.position))
+    images = symmetry.images(_snap(np.array(node.position), symmetry))
     delta = images - images[:, np.newaxis]
     delta -= np.rint(delta)
     same = np.abs(delta).max(axis=-1) < _TOLERANCE
@@ -288,15 +330,10 @@ def _orbit(
             f"node {node.label} is neither on nor clearly off a special "
             f"position of {net.space_group}",
         )
-    # Averaging over coinciding images recovers the exact special position
-    # from rounded coordinates.
-    centers = images + (delta * same[..., np.newaxis]).sum(axis=1) / same.sum(
-        axis=1, keepdims=True
-    )
-    return wrap(centers[np.unique(first)])
+    return wrap(images[np.unique(first)])
 
 
-def _edge_orbit(
+def _given_orbit(
     net: NetDescription,
     edge: NetEdge,
     symmetry: _Symmetry,
@@ -308,6 +345,28 @@ def _edge_orbit(
     if not found.all():
         point = edge.endpoints[int(np.argmin(found))]
         raise _error(net, f"no node lies at the end point {point} of an edge")
+    return _edge_orbit(symmetry, vertices, index, image)
+
+
+def _edge_orbit(
+    symmetry: _Symmetry,
+    vertices: _Vertices,
+    index: np.ndarray,
+    image: np.ndarray,
+) -> _EdgeOrbit:
+    """Generate the edges equivalent to one between two vertices.
+
+    Parameters
+    ----------
+    symmetry : _Symmetry
+        Operations to apply.
+    vertices : _Vertices
+        Vertices of the net.
+    index : numpy.ndarray of shape (2,)
+        The two vertices.
+    image : numpy.ndarray of shape (2, 3)
+        The unit cells in which they lie.
+    """
     ends = []
     offsets = []
     for i, shift in zip(index, image, strict=True):
@@ -424,6 +483,289 @@ def _unit_edge_cell(
     return tuple(map(float, (a, b, c, alpha, beta, gamma)))
 
 
+def _infer_edges(
+    net: NetDescription, symmetry: _Symmetry, vertices: _Vertices
+) -> ExpandedNet:
+    """Find the edges of a net whose source does not say what they join.
+
+    A listed edge center is trusted first. Where it bisects no pair of
+    vertices, or where the centers lead to no consistent net, the source has
+    a misprint. The edge is then replaced by the shortest one that completes
+    the net, but only if coordination sequences prove the result.
+    """
+    options = [
+        _options_of_edge(net, edge, symmetry, vertices) for edge in net.edges
+    ]
+    misprinted = [k for k, row in enumerate(options) if not row]
+    provable = all(node.coordination_sequence for node in net.nodes)
+    if options and not misprinted:
+        expanded, reason = _first_consistent(
+            net, symmetry, vertices, _choices_through_centers(net, options)
+        )
+        if expanded is not None:
+            return expanded
+        if not provable:
+            raise _error(net, reason)
+    elif options and not provable:
+        center = net.edges[misprinted[0]].center
+        raise _error(net, f"no two nodes lie opposite each other at {center}")
+
+    by_distance = _options_by_distance(net, symmetry, vertices)
+    everything = list(range(len(options)))
+    # A misprinted center may still bisect some pair by accident, so doubt
+    # each of the others in turn before giving up on all of them.
+    doubts = [[], *([k] for k in everything if k not in misprinted)]
+    for doubt in [*doubts, everything]:
+        suspects = sorted({*misprinted, *doubt})
+        expanded, reason = _first_consistent(
+            net,
+            symmetry,
+            vertices,
+            _choices_by_distance(net, options, suspects, by_distance),
+        )
+        if expanded is not None:
+            return expanded
+    raise _error(net, reason)
+
+
+def _first_consistent(
+    net: NetDescription,
+    symmetry: _Symmetry,
+    vertices: _Vertices,
+    choices: Iterator[list[_EdgeOrbit]],
+) -> tuple[ExpandedNet | None, str]:
+    """Return the first choice of edges that passes verification.
+
+    If there is none, the second value tells why the last one failed.
+    """
+    reason = "no set of edges gives every node its coordination number"
+    for orbits in itertools.islice(choices, _MAX_CHOICES):
+        expanded = _assemble(net, symmetry, vertices, orbits)
+        try:
+            _verify(net, expanded)
+        except NetConnectivityError as error:
+            reason = str(error)
+            continue
+        return expanded, ""
+    return None, reason
+
+
+def _options_of_edge(
+    net: NetDescription,
+    edge: NetEdge,
+    symmetry: _Symmetry,
+    vertices: _Vertices,
+) -> list[_Option]:
+    """Return what a listed edge may join, shortest first.
+
+    An edge center on a special position is the midpoint of several vertex
+    pairs, and equivalent edges may cross there, so the shortest pair is
+    not always the right one.
+    """
+    if edge.endpoints is not None:
+        orbit = _given_orbit(net, edge, symmetry, vertices)
+        return [_Option(0.0, orbit, _degrees(vertices, orbit))]
+    center = _snap(np.array(edge.center), symmetry)
+    pairs = _pairs_through(center, vertices, _lattice(net.cell))
+    options = _options(net, symmetry, vertices, pairs)
+    return list(itertools.islice(options, _MAX_OPTIONS))
+
+
+def _options_by_distance(
+    net: NetDescription, symmetry: _Symmetry, vertices: _Vertices
+) -> list[_Option]:
+    """Return the shortest edges that are possible at all."""
+    cell = _lattice(net.cell)
+    first_of_type = np.unique(vertices.types, return_index=True)[1]
+    pairs = sorted(
+        itertools.chain.from_iterable(
+            _pairs_from(vertex, vertices, cell) for vertex in first_of_type
+        ),
+        key=lambda pair: pair[0],
+    )
+    options = _options(net, symmetry, vertices, pairs)
+    return list(itertools.islice(options, _MAX_OPTIONS_BY_DISTANCE))
+
+
+def _choices_through_centers(
+    net: NetDescription, options: list[list[_Option]]
+) -> Iterator[list[_EdgeOrbit]]:
+    """Yield ways to pick one option per edge that complete every vertex."""
+    target = np.array([node.coordination_number for node in net.nodes])
+    for picked in _cheapest_picks(options):
+        if (sum(option.degrees for option in picked) == target).all():
+            yield [option.orbit for option in picked]
+
+
+def _choices_by_distance(
+    net: NetDescription,
+    options: list[list[_Option]],
+    suspects: list[int],
+    by_distance: list[_Option],
+) -> Iterator[list[_EdgeOrbit]]:
+    """Yield ways to replace the suspect edges that complete every vertex.
+
+    If the source lists no edges, any number of them is tried.
+    """
+    target = np.array([node.coordination_number for node in net.nodes])
+    degrees = np.array([option.degrees for option in by_distance])
+    trusted = [k for k in range(len(options)) if k not in suspects]
+    for picked in _cheapest_picks([options[k] for k in trusted]):
+        missing = target - sum(option.degrees for option in picked)
+        if (missing < 0).any():
+            continue
+        for subset in _exact_subsets(degrees, missing, len(suspects) or None):
+            orbits = dict(zip(trusted, picked, strict=True))
+            slots = suspects or range(len(subset))
+            orbits.update(
+                (slot, by_distance[k])
+                for slot, k in zip(slots, subset, strict=True)
+            )
+            yield [orbits[k].orbit for k in sorted(orbits)]
+
+
+def _options(
+    net: NetDescription,
+    symmetry: _Symmetry,
+    vertices: _Vertices,
+    pairs: Iterable[_Pair],
+) -> Iterator[_Option]:
+    """Yield the distinct edge orbits that some vertex pairs generate.
+
+    Orbits that alone exceed a coordination number are left out.
+    """
+    target = np.array([node.coordination_number for node in net.nodes])
+    seen: set[tuple[int, ...]] = set()
+    for length, index, image in pairs:
+        i, j = index
+        offset = image[1] - image[0]
+        if (i, j, *offset) in seen:
+            continue
+        orbit = _edge_orbit(symmetry, vertices, index, image)
+        ends, images = orbit.ends.tolist(), orbit.images
+        seen.update(
+            (a, b, *image)
+            for (a, b), image in zip(ends, images.tolist(), strict=True)
+        )
+        seen.update(
+            (b, a, *image)
+            for (a, b), image in zip(ends, (-images).tolist(), strict=True)
+        )
+        degrees = _degrees(vertices, orbit)
+        if (degrees <= target).all():
+            yield _Option(length, orbit, degrees)
+
+
+def _degrees(vertices: _Vertices, orbit: _EdgeOrbit) -> np.ndarray:
+    """Count the edges of an orbit at one vertex of each type."""
+    ends = np.bincount(
+        vertices.types[orbit.ends.ravel()], minlength=vertices.types[-1] + 1
+    )
+    return ends // np.bincount(vertices.types)
+
+
+def _cheapest_picks(
+    options: list[list[_Option]],
+) -> Iterator[tuple[_Option, ...]]:
+    """Pick one option from every row, by increasing excess length.
+
+    The excess counts from the first option of a row, which is its shortest.
+    """
+    queue = [(0.0, (0,) * len(options))]
+    for _ in range(_MAX_PICKS):
+        if not queue:
+            return
+        cost, choice = heapq.heappop(queue)
+        yield tuple(row[c] for row, c in zip(options, choice, strict=True))
+        # Raising only the last non-zero position or a later one reaches
+        # every choice exactly once.
+        last = max((k for k, c in enumerate(choice) if c), default=0)
+        for k in range(last, len(options)):
+            row, c = options[k], choice[k]
+            if c + 1 < len(row):
+                raised = (*choice[:k], c + 1, *choice[k + 1 :])
+                step = row[c + 1].length - row[c].length
+                heapq.heappush(queue, (cost + step, raised))
+
+
+def _exact_subsets(
+    degrees: np.ndarray, target: np.ndarray, size: int | None
+) -> Iterator[list[int]]:
+    """Yield the sets of rows that sum to ``target``.
+
+    Sets whose last row comes earlier are yielded first. ``size`` limits the
+    number of rows in a set, if given.
+    """
+    for last in range(len(degrees)):
+        left = target - degrees[last]
+        if (left < 0).any():
+            continue
+        # What the rows from k up to the last can still contribute.
+        rest = np.zeros((last + 1, len(target)), dtype=int)
+        rest[:-1] = np.cumsum(degrees[:last][::-1], axis=0)[::-1]
+        stack: list[tuple[int, np.ndarray, list[int]]] = [(0, left, [])]
+        while stack:
+            k, missing, chosen = stack.pop()
+            if not missing.any():
+                if size is None or len(chosen) + 1 == size:
+                    yield [*chosen, last]
+                continue
+            if (missing > rest[k]).any() or len(chosen) + 1 == size:
+                continue
+            stack.append((k + 1, missing, chosen))
+            left = missing - degrees[k]
+            if (left >= 0).all():
+                stack.append((k + 1, left, [*chosen, k]))
+
+
+def _pairs_through(
+    center: np.ndarray, vertices: _Vertices, cell: np.ndarray
+) -> Iterator[_Pair]:
+    """Yield the vertex pairs that a point bisects, closest pairs first."""
+    index, image, distance = _surroundings(center, vertices, cell)
+    points = vertices.positions[index] + image
+    other, other_image, found = vertices.locate(2 * center - points)
+    for k in np.flatnonzero(found):
+        yield (
+            2 * float(distance[k]),
+            np.array([index[k], other[k]]),
+            np.stack([image[k], other_image[k]]),
+        )
+
+
+def _pairs_from(
+    vertex: int, vertices: _Vertices, cell: np.ndarray
+) -> Iterator[_Pair]:
+    """Yield the pairs of a vertex and any other, closest pairs first."""
+    index, image, distance = _surroundings(
+        vertices.positions[vertex], vertices, cell
+    )
+    # The first entry is the vertex itself.
+    for k in range(1, len(index)):
+        yield (
+            float(distance[k]),
+            np.array([vertex, index[k]]),
+            np.stack([np.zeros(3, dtype=int), image[k]]),
+        )
+
+
+def _surroundings(
+    center: np.ndarray, vertices: _Vertices, cell: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return the vertices around a point, their cells and distances."""
+    reach = np.arange(-2, 3)
+    shifts = np.stack(np.meshgrid(reach, reach, reach), axis=-1).reshape(-1, 3)
+    images = np.rint(center - vertices.positions)[:, np.newaxis] + shifts
+    vectors = vertices.positions[:, np.newaxis] + images - center
+    distances = np.linalg.norm(vectors @ cell, axis=-1).ravel()
+    order = np.argsort(distances, kind="stable")[:_MAX_NEIGHBORS]
+    return (
+        order // len(shifts),
+        images.reshape(-1, 3)[order].astype(int),
+        distances[order],
+    )
+
+
 def _verify(net: NetDescription, expanded: ExpandedNet) -> None:
     """Raise unless the edges reproduce what the description declares."""
     degrees = np.bincount(
@@ -438,3 +780,10 @@ def _verify(net: NetDescription, expanded: ExpandedNet) -> None:
             f"{degrees[i]} edges meet at node {node.label}, which should "
             f"have {node.coordination_number}",
         )
+    declared = [node.coordination_sequence for node in net.nodes]
+    if all(declared):
+        # Most wrong nets differ within the first shells, which are cheap.
+        for shells in (3, min(map(len, declared))):
+            found = coordination_sequences(expanded, shells).tolist()
+            if sorted(found) != sorted([*s[:shells]] for s in declared):
+                raise _error(net, "the coordination sequences do not match")

@@ -13,22 +13,21 @@ by :class:`~pormake.topology.Topology`. They do carry coordination sequences,
 which make that inference verifiable.
 """
 
+import dataclasses
 import itertools
 import re
 from collections.abc import Callable, Iterator
 
 from .log import logger
-from .net import NetDescription, NetEdge, NetFormatError, NetNode, Vector
+from .net import (
+    NetDescription,
+    NetEdge,
+    NetFormatError,
+    NetNode,
+    Vector,
+    with_default_setting,
+)
 
-# Hermann-Mauguin symbols for which RCSR uses the second origin choice.
-# fmt: off
-_TWO_ORIGIN_GROUPS = frozenset({
-    "Pnnn", "Pban", "Pmmn", "Ccca", "Fddd", "P4/n", "P42/n", "I41/a",
-    "P4/nbm", "P4/nnc", "P4/nmm", "P4/ncc", "P42/nbc", "P42/nnm", "P42/nmc",
-    "P42/ncm", "I41/amd", "I41/acd", "Pn-3", "Fd-3", "Pn-3n", "Pn-3m",
-    "Fd-3m", "Fd-3c",
-})
-# fmt: on
 _MONOCLINIC = re.compile(r"^([PABCI])(21?(?:/[mcna])?|[mcna])$")
 
 
@@ -48,15 +47,13 @@ def normalize_space_group(symbol: str) -> str:
         e.g. ``"P63/mmc"``, ``"C12/c1"``, ``"Fd-3m:2"``, ``"R-3m:H"``.
     """
     symbol = symbol.replace("(", "").replace(")", "")
-    if symbol in _TWO_ORIGIN_GROUPS:
-        return f"{symbol}:2"
     if symbol.startswith("R"):
         return f"{symbol}:H"
     if match := _MONOCLINIC.match(symbol):
         return f"{match[1]}1{match[2]}1"
     if symbol == "Cmca":  # pymatgen only knows the current name
         return "Cmce"
-    return symbol
+    return with_default_setting(symbol)
 
 
 class _Lines:
@@ -141,9 +138,43 @@ def _split_label(lines: _Lines) -> tuple[str, int]:
     return tokens[0], int(tokens[1])
 
 
+def _multiplicity(lines: _Lines) -> int:
+    """Read a Wyckoff position such as ``24 h`` or ``24h``."""
+    match = re.match(r"\d+", lines.take())
+    if match is None:
+        raise lines.error("expected a Wyckoff position")
+    return int(match[0])
+
+
 def _coordination_sequence(line: str) -> tuple[int, ...]:
     # The last number is the cumulative count, not a shell.
     return tuple(int(token) for token in line.split()[:-1])
+
+
+def _reconcile(nodes: list[NetNode]) -> tuple[NetNode, ...]:
+    """Make coordination numbers agree with the coordination sequences.
+
+    The first shell of a vertex is its coordination number. A few records
+    list the sequences in another order than the vertices; a few others give
+    a wrong coordination number next to the right sequence.
+    """
+    numbers = [node.coordination_number for node in nodes]
+    sequences = [node.coordination_sequence for node in nodes]
+    if [sequence[0] for sequence in sequences] == numbers:
+        return tuple(nodes)
+    if sorted(sequence[0] for sequence in sequences) == sorted(numbers):
+        by_shell = sorted(sequences, key=lambda sequence: sequence[0])
+        ranks = sorted(range(len(nodes)), key=lambda k: numbers[k])
+        for k, sequence in zip(ranks, by_shell, strict=True):
+            sequences[k] = sequence
+    return tuple(
+        dataclasses.replace(
+            node,
+            coordination_number=sequence[0],
+            coordination_sequence=sequence,
+        )
+        for node, sequence in zip(nodes, sequences, strict=True)
+    )
 
 
 def parse_nets(text: str, source: str = "3dall.txt") -> list[NetDescription]:
@@ -160,9 +191,12 @@ def _net(lines: _Lines, symbol: str) -> NetDescription:
     sites = []
     for _ in range(lines.take_count()):
         label, coordination = _split_label(lines)
-        sites.append((label, coordination, lines.take_floats(3)))
-        for _ in range(4):  # symbolic position, Wyckoff, symmetry, order
-            lines.take()
+        position = lines.take_floats(3)
+        lines.take()  # symbolic position
+        multiplicity = _multiplicity(lines)
+        sites.append((label, coordination, position, multiplicity))
+        lines.take()  # site symmetry
+        lines.take()  # its order
     centers: list[Vector] = []
     for _ in range(lines.take_count()):
         _split_label(lines)
@@ -172,14 +206,17 @@ def _net(lines: _Lines, symbol: str) -> NetDescription:
     for _ in range(5):  # faces, tiles, D-symbol size, tiling, dual
         lines.take()
     sequences = [_coordination_sequence(lines.take()) for _ in sites]
+    nodes = [
+        NetNode(label, coordination, position, sequence, multiplicity)
+        for (label, coordination, position, multiplicity), sequence in zip(
+            sites, sequences, strict=True
+        )
+    ]
     return NetDescription(
         name=symbol,
         space_group=normalize_space_group(space_group),
         cell=cell,
-        nodes=tuple(
-            NetNode(*site, sequence)
-            for site, sequence in zip(sites, sequences, strict=True)
-        ),
+        nodes=_reconcile(nodes),
         edges=tuple(NetEdge(center) for center in centers),
         source=lines.source,
     )
@@ -208,7 +245,7 @@ def _layer(lines: _Lines, symbol: str) -> NetDescription:
         name=symbol,
         space_group=normalize_space_group(space_group),
         cell=cell,
-        nodes=tuple(nodes),
+        nodes=_reconcile(nodes),
         edges=(),
         periodicity=2,
         source=lines.source,
