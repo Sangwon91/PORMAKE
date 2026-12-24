@@ -27,7 +27,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 
 ## Installation
 
-PORMAKE needs Python 3.11.5 or newer. It is tested on Linux and macOS.
+PORMAKE needs Python 3.12 or newer. It is tested on Linux and macOS.
 
 ### 1. Using PIP
 
@@ -148,9 +148,27 @@ pormake build hcb -n 0=Zn-MOF-74 -e 0-0=dobdc-ring -o MOF-74.cif
 pormake build stack -n 0=Zn2-bdc2 -e 0-0=dabco -o pillared.cif
 ```
 
-They often fit together in several ways. The command writes the best one and tells how many it found; `--arrangement 2` writes the second one, and `--mirror forbid` keeps every rod as it is instead of using mirror images.
+Real crystals have defects. `--remove-linkers` leaves out some linkers at random, and `--remove` single linkers or nodes by the number of their slot. Hydrogen, or what you give with `--cap`, closes the ends that this leaves. The same `--seed` always leaves out the same linkers:
 
-`pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. You can add your own building blocks, rods and sheets as `.xyz` files. If rods or sheets fit together in several ways, the page lists all that were found, and you can look at each and download it. The 3D view can measure distances, show the pores, and save pictures, films and models for Blender. The page runs on your own computer and works without internet for the nets that come with the package.
+```bash
+pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 --remove-linkers 0-0=10% --seed 1 -o defects.cif
+```
+
+Rods and sheets often fit together in several ways. The command writes the best one and tells how many it found; `--arrangement 2` writes the second one, and `--mirror forbid` keeps every rod as it is instead of using mirror images.
+
+`pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. You can add your own building blocks, rods and sheets as `.xyz` files. If rods or sheets fit together in several ways, the page lists all that were found, and you can look at each and download it.
+
+Click a node or an edge in the 3D view to give it a block of its own, to turn its block, or to take it out. **Take out linkers or clusters** does this at random for a number or a share of the linkers. You can also open a net of your own from a `.cgd` file, and the page says which known net it is. You can lower the symmetry, stack different sheets, use the mirror image of a block, and change the options of the builder. The nets and blocks can be downloaded as files too.
+
+**Many structures** builds every combination of the blocks that you tick. A table shows the numbers of each structure and why one failed. You can sort and filter it, look at each structure, and download the table (CSV) and the CIF files (ZIP).
+
+**Crystal to blocks** opens the CIF file of a known structure. Click the bonds between its units to get building blocks, rods and sheets, and use them at once.
+
+**Save work** writes all your choices and files to one file, which **Open work** reads again.
+
+The 3D view can measure distances, show the pores, and save pictures, films and models for Blender.
+
+The page runs on your own computer and works without internet for the nets that come with the package.
 
 ```bash
 pormake web
@@ -158,7 +176,13 @@ pormake web
 
 <img src="docs/assets/web-page.png" width=700>
 
-The page has no login. Do not make it reachable from other computers unless you trust everyone there. A build that needs more than 2 GB of memory or five minutes is stopped.
+The page has no login. Do not make it reachable from other computers unless you trust everyone there. A build that needs more than 2 GB of memory or five minutes is stopped. Options change these limits, and let you use your own directories of nets (`.cgd`) and building blocks (`.xyz`) instead of the bundled ones:
+
+```bash
+pormake web --nets my-nets --building-blocks my-blocks --max-atoms 60000 --max-memory 4 --max-seconds 900
+```
+
+With `--offline`, the page never downloads nets from RCSR.
 
 ## Examples
 

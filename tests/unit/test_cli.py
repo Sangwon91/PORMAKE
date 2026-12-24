@@ -73,6 +73,17 @@ def test_build_uses_the_supercell(tmp_path, capsys):
         (["tbo", "-e", "0-0=E41"], "no edge type 0-0. Its edge types are 0-1"),
         (["tbo", "-e", "01=E41"], "not an edge type"),
         (["tbo", "-s", "0"], "not a supercell"),
+        (["tbo", "--remove", "3;4"], "not a slot"),
+        (["tbo", "--remove-linkers", "0-1"], "TYPE=AMOUNT"),
+        (["tbo", "--remove-linkers", "0-1=x"], "'x' is no number of linkers"),
+        (
+            ["tbo", "-n", "0=N10", "-n", "1=N409", "--remove-linkers", "0-1=9"],
+            "an edge type without linkers",
+        ),
+        (
+            ["pcu", "-n", "0=N16", "--remove", "0"],
+            "Use a larger cell, such as 2x1x1",
+        ),
         (
             ["tbo", "-n", "0=N10", "-n", "1=N409", "-e", "1-0=N10"],
             "edge type 0-1 needs 2",
@@ -120,7 +131,7 @@ def test_topology_lists_the_best_fitting_blocks(capsys):
     assert "# of slots: 152 (56 nodes, 96 edges)" in out
     fits = out.split("Best fitting building blocks")[1].splitlines()
     first = fits.index("Node type: 0, CN: 3, 78 building blocks")
-    second = fits.index("Node type: 1, CN: 4, 179 building blocks")
+    second = fits.index("Node type: 1, CN: 4, 187 building blocks")
     assert second - first == 4
     values = [float(line.split()[1]) for line in fits[first + 1 : second]]
     assert values == sorted(values)
@@ -149,6 +160,61 @@ def test_web_explains_a_port_that_is_taken(capsys):
     assert "--port" in message
 
 
+@pytest.fixture
+def served(monkeypatch):
+    """Record how the page is started instead of starting it."""
+    calls = []
+    monkeypatch.setattr(
+        "pormake.web.server.serve",
+        lambda *args, **options: calls.append((args, options)),
+    )
+    # To be restored, as the command sets it.
+    monkeypatch.setenv("PORMAKE_OFFLINE", "0")
+    return calls
+
+
+def test_web_starts_with_the_usual_settings(served):
+    """Without options the page shows the package with its limits."""
+    from pormake.web.app import Limits
+
+    assert cli.main(["web"]) == 0
+    [((host, port), options)] = served
+    usual = pormake.Database()
+    assert (host, port) == ("127.0.0.1", cli.DEFAULT_PORT)
+    assert options["open_browser"]
+    assert options["limits"] == Limits()
+    assert options["database"].topo_dir == usual.topo_dir
+    assert options["database"].bb_dir == usual.bb_dir
+    assert os.environ["PORMAKE_OFFLINE"] == "0"
+
+
+def test_web_takes_directories_and_limits(served, tmp_path):
+    """Every option reaches the page."""
+    directory = str(tmp_path)
+    args = ["--nets", directory, "--building-blocks", directory, "--offline"]
+    args += ["--max-atoms", "7", "--max-memory", "0.5", "--max-seconds", "9"]
+    assert cli.main(["web", *args]) == 0
+    [(_, options)] = served
+    assert options["database"].topo_dir == tmp_path
+    assert options["database"].bb_dir == tmp_path
+    limits = options["limits"]
+    assert (limits.atoms, limits.bytes, limits.seconds) == (7, 2**29, 9)
+    assert os.environ["PORMAKE_OFFLINE"] == "1"
+
+
+def test_web_help_tells_the_limits_that_hold(capsys):
+    """The numbers are written twice, as the help must not load the page."""
+    from pormake.web.app import Limits
+
+    with pytest.raises(SystemExit):
+        cli.main(["web", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    limits = Limits()
+    gigabytes = limits.bytes / 2**30
+    for value in (limits.atoms, f"{gigabytes:g}", limits.seconds):
+        assert f"(default: {value})" in text
+
+
 @pytest.mark.parametrize(
     "args",
     [
@@ -173,6 +239,10 @@ def test_wrong_usage_exits_with_2(args, capsys):
         (["topology", "tbo", "--fits", "-1"], "'-1' is not a number of blocks"),
         (["web", "--port", "abc"], "'abc' is not a port from 0 to 65535"),
         (["web", "--port", "99999"], "'99999' is not a port from 0 to 65535"),
+        (["web", "--max-memory", "nan"], "'nan' is not a number above 0"),
+        (["web", "--max-seconds", "0"], "'0' is not a number above 0"),
+        (["web", "--max-atoms", "0"], "'0' is not a number from 1"),
+        (["web", "--nets", "no/where"], "there is no directory 'no/where'"),
     ],
 )
 def test_wrong_numbers_are_explained(args, expected, capsys):
@@ -256,7 +326,6 @@ def test_doubts_about_a_later_arrangement_are_told(layers, tmp_path, capsys):
     [
         (["hcb", "-n", "0=Zn-dobpdc", "--arrangement", "9"], "found only 2"),
         (["srs", "-n", "0=N10", "--arrangement", "2"], "only rods and sheets"),
-        (["srs", "-n", "0=N10", "--mirror", "allow"], "Only rods and sheets"),
         (["srs", "-n", "0=Zn-MOF-74"], "needs a layer net"),
         (["hcb", "-n", "0=Al-MIL-53"], "do not fit together on hcb"),
         (["hcb", "-n", "0=Zn-MOF74"], "Did you mean: Zn-MOF-74"),

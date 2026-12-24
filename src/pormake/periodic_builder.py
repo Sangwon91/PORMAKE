@@ -21,8 +21,9 @@ The build is a search followed by a refinement:
    position of every block, and the rotation of rods about their axis are
    chosen such that all joints fit as well as possible. Blocks and linkers
    stay rigid.
-5. Drop copies of the same crystal, turn straight linkers about their axes
-   where atoms would overlap, and fuse the bonds into a
+5. Drop copies of the same crystal. Where atoms would overlap, turn straight
+   linkers about their axes, and only if no arrangement fits then, bent ones
+   about the line between their ends. Fuse the bonds into a
    :class:`~pormake.framework.Framework`. The best fit among the arrangements
    without overlap wins.
 
@@ -31,7 +32,7 @@ Rods are parallel, and finite nodes cannot be mixed with periodic ones.
 
 import itertools
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cached_property
 
 import ase
@@ -42,7 +43,7 @@ from ase.geometry import minkowski_reduce
 from scipy.spatial import cKDTree
 
 from .builder import Builder
-from .contacts import CLASH_FRACTION, clash_radii
+from .contacts import CLASH_FRACTION, clash_radii, total_overlap
 from .framework import Framework
 from .log import logger
 from .net import NetDescription, NetEdge, NetNode
@@ -67,6 +68,7 @@ from .periodic_joints import (
     twist_mismatches,
 )
 from .topology import Topology
+from .twist import CLASH_WEIGHT, STRETCH_WEIGHT
 
 # Blocks with different periods are stretched to a common one by at most this.
 MAX_STRAIN = 0.02
@@ -78,9 +80,12 @@ MAX_BEND = 30.0
 # A bend that relaxes without much strain; larger ones are reported.
 LARGE_BEND = 10.0
 
-# Where coplanar linkers would overlap, they are turned in steps of this
-# (degrees).
+# Where atoms would overlap, straight linkers are turned out of the common
+# plane in steps of this (degrees).
 TURN_STEP = 15
+# Every degree by which a bent linker is turned bends its joints further. The
+# best angle is searched for in steps of this, and then to a degree.
+BENT_TURN_STEP = 5
 
 # Combinations of orientations kept during the search, and refined after it.
 # In 80 builds with database linkers, 76 found the best fit of a search that
@@ -245,15 +250,17 @@ class PeriodicBuilder:
                 a fraction of the sum of their van der Waals radii. Values
                 below about 0.75 mean that atoms overlap. Straight linkers
                 are turned about their axes, away from the coplanar
-                arrangement, where that prevents it.
+                arrangement, where that prevents it. Bent linkers with two
+                connection points are turned about the line between them,
+                but only if all arrangements overlap otherwise, because it
+                bends their bonds to the blocks.
             ``mirrored``
                 The node slots with the mirror image of a chiral block.
             ``strains``
                 Per slot, the relative change of the period of a node.
             ``relax_obj``
-                Sum of the squared gaps and bends before linkers were turned
-                to make room, where a bend of 0.1 rad counts like a gap of
-                0.05 angstrom (square angstrom).
+                Sum of the squared gaps and bends, where a bend of 0.1 rad
+                counts like a gap of 0.05 angstrom (square angstrom).
             ``max_rmsd``, ``mean_rmsd``
                 Root mean square gap of the linkers in angstrom.
 
@@ -281,10 +288,12 @@ class PeriodicBuilder:
         Returns
         -------
         list of Framework
-            The frameworks that were found, those without overlapping atoms
-            first, and then by how well the blocks fit. The first is the
-            result of :meth:`build`. Mirror images are left out, and a linker
-            with two different ends is placed in one direction only.
+            The frameworks that were found, by how well the blocks fit. Those
+            that avoid overlapping atoms only with bonds bent on purpose come
+            after all others without overlap, and those with overlapping atoms
+            come last. The first is the result of :meth:`build`. Mirror images
+            are left out, and a linker with two different ends is placed in
+            one direction only.
 
         Raises
         ------
@@ -296,42 +305,18 @@ class PeriodicBuilder:
     def _frameworks(self, topology, bbs, mirror, wrap, only_best):
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
         assembly = _Assembly(topology, bbs, mirror)
-        solutions = sorted(
-            (assembly.refine(start) for start in assembly.search()),
-            key=lambda solution: round(solution.score, 6),
-        )
-        frameworks, n_fitting, refusal = [], 0, None
-        worst = np.inf
-        for solution in assembly.distinct(solutions):
-            if solution.misfit > worst:
-                continue
-            try:
-                framework = assembly.framework(solution, wrap)
-            except PeriodicBuildError as error:
-                # The first one has the smallest misfit.
-                refusal = refusal or error
-                continue
-            frameworks.append(framework)
-            if framework.info["min_contact"] >= CLASH_FRACTION:
-                n_fitting += 1
-                if only_best:
-                    # Look on just to tell whether this choice is arbitrary.
-                    worst = solution.misfit + SCORE_TOLERANCE
-                    if n_fitting > 1:
-                        break
-        if not frameworks:
-            raise refusal
-        # No fit makes up for atoms on top of each other.
-        frameworks.sort(key=lambda f: f.info["min_contact"] < CLASH_FRACTION)
+        fitting, overlapping = assembly.arrangements(only_best)
+        chosen = fitting + overlapping
+        if only_best:
+            chosen = chosen[:1]
+        frameworks = [assembly.framework(found, wrap) for found in chosen]
         for doubt in find_doubts(frameworks[0]):
             logger.warning("%s", doubt)
-        if only_best:
-            if n_fitting > 1:
-                logger.info(
-                    "The blocks fit equally well in another arrangement; "
-                    "build_all returns all of them."
-                )
-            frameworks = frameworks[:1]
+        if only_best and len(fitting) > 1:
+            logger.info(
+                "The blocks fit equally well in another arrangement; "
+                "build_all returns all of them."
+            )
         if mirrored := {
             bbs[i].name for f in frameworks for i in f.info["mirrored"]
         }:
@@ -880,7 +865,7 @@ class _Assembly:
         rows, displacements = np.array(rows), np.array(displacements)
         solution = np.linalg.lstsq(rows, displacements, rcond=None)[0]
         misfit = np.sum((rows @ solution - displacements) ** 2)
-        layout, *_ = self._lay(
+        layout = self._lay(
             state.poses,
             np.zeros(len(self.nodes)),
             np.vstack([np.zeros(3), solution[:n_free]]),
@@ -905,12 +890,8 @@ class _Assembly:
 
         Returns
         -------
-        layout : dict
+        dict
             Fields of a :class:`_Layout` except for the score.
-        misfit : float
-            Sum of the squared gaps and bends of all joints.
-        twist : float
-            Sum of their twist mismatches.
         """
         turns = dict(zip(self.nodes, map(rotation, angles), strict=True))
         positions = dict(zip(self.nodes, positions, strict=True))
@@ -919,7 +900,7 @@ class _Assembly:
             i: pose.sites.moved(turns[i], positions[i])
             for i, pose in poses.items()
         }
-        laid, misfit, twist = {}, 0.0, 0.0
+        laid = {}
         for edge in self.edges:
             i, j = edge.nodes
             linker = self.linkers[edge.slot]
@@ -927,18 +908,28 @@ class _Assembly:
             laid[edge.slot] = []
             for link in links[edge.slot]:
                 targets = joined(link, placed[i], far, self.lattice)
-                matrix, shift = linker.placed(link.order, targets)
-                own = linker.sites.ordered(link.order).moved(matrix, shift)
-                misfit += float(joint_misfit(own, targets))
-                twist += np.sum(twist_mismatches(linker, own, targets))
-                laid[edge.slot].append((link, targets, matrix, shift))
-        layout = {
+                laid[edge.slot].append(
+                    (link, targets, *linker.placed(link.order, targets))
+                )
+        return {
             "cell": cell,
             "matrices": {i: p.matrix @ turns[i] for i, p in poses.items()},
             "positions": positions,
             "links": laid,
         }
-        return layout, misfit, twist
+
+    def _solution(self, **layout):
+        """Return a layout with its misfit."""
+        misfit, twist = 0.0, 0.0
+        for slot, laid in layout["links"].items():
+            linker = self.linkers[slot]
+            for link, targets, matrix, shift in laid:
+                own = linker.sites.ordered(link.order).moved(matrix, shift)
+                misfit += float(joint_misfit(own, targets))
+                twist += float(np.sum(twist_mismatches(linker, own, targets)))
+        return _Solution(
+            **layout, score=misfit + TWIST_WEIGHT * twist, misfit=misfit
+        )
 
     def _cell(self, free):
         """Return the unit cell with the given free vectors."""
@@ -1019,11 +1010,8 @@ class _Assembly:
                 link.moved(shift) for link, *_ in start.links[edge.slot]
             ]
 
-        layout, misfit, twist = self._lay(
-            poses, angles, shifts, self._cell(free), links
-        )
-        return _Solution(
-            **layout, score=misfit + TWIST_WEIGHT * twist, misfit=misfit
+        return self._solution(
+            **self._lay(poses, angles, shifts, self._cell(free), links)
         )
 
     def _link_arrays(self, links, sites):
@@ -1070,10 +1058,88 @@ class _Assembly:
 
     # Stage 5: the framework.
 
+    def arrangements(self, only_best):
+        """Return the arrangements without and with overlapping atoms.
+
+        Parameters
+        ----------
+        only_best : bool
+            Whether to leave out those that do not fit as well as the best.
+
+        Returns
+        -------
+        fitting, overlapping : list of _Solution
+            The best comes first. An arrangement that has to bend joints to
+            avoid overlap comes after all that do not.
+
+        Raises
+        ------
+        PeriodicBuildError
+            If the blocks do not fit together in any arrangement.
+        """
+        solutions = self.distinct(
+            sorted(
+                (self.refine(start) for start in self.search()),
+                key=lambda solution: round(solution.score, 6),
+            )
+        )
+        possible = [s for s in solutions if _is_joined(self._measure(s))]
+        if not possible:
+            self._refuse(solutions[0])
+
+        fitting, tight, limit = [], [], np.inf
+        for solution in possible:
+            if solution.misfit > limit:
+                continue
+            turned = self._without_overlap(solution)
+            if self._contact(turned) < CLASH_FRACTION:
+                tight.append((solution, turned))
+                continue
+            fitting.append(turned)
+            if only_best:
+                # Look on just to tell whether this choice is arbitrary.
+                limit = solution.misfit + SCORE_TOLERANCE
+                if len(fitting) > 1:
+                    break
+        if not tight or (only_best and fitting):
+            return fitting, []
+
+        bent, overlapping = self._make_room(tight)
+        if only_best and bent:
+            limit = bent[0].misfit + SCORE_TOLERANCE
+            bent = [solution for solution in bent if solution.misfit <= limit]
+        return fitting + bent, overlapping
+
+    def _make_room(self, tight):
+        """Bend the joints of arrangements that overlap otherwise.
+
+        Parameters
+        ----------
+        tight : list of tuple of _Solution
+            Every arrangement before and after turning its straight linkers.
+
+        Returns
+        -------
+        bent, overlapping : list of _Solution
+            Those that are free of overlap now, by the misfit of their bent
+            joints, and those that were better left as they are.
+        """
+        # Bent joints must be a gain over what is found without them, which
+        # may overlap by next to nothing.
+        limit = self._strain(tight[0][1])
+        bent, overlapping = [], []
+        for solution, turned in tight:
+            found = self._bent_to_fit(solution)
+            if found is None or self._strain(found) > limit:
+                overlapping.append(turned)
+            else:
+                bent.append(found)
+        # What fitted best before is not what has to be bent least.
+        bent.sort(key=lambda solution: round(solution.misfit, 6))
+        return bent, overlapping
+
     def framework(self, solution, wrap):
         """Turn a refined arrangement into a framework."""
-        self._check_fit(self._measure(solution))
-        solution = self._without_overlap(solution)
         junctions = self._measure(solution)
 
         located = self._locate(solution)
@@ -1115,24 +1181,19 @@ class _Assembly:
         crystal survive. It is the smallest that makes enough room, because
         planar groups prefer to be coplanar, or else the one that makes most.
         """
-
-        def contact(solution):
-            atoms, *fused, _ = self._fuse(solution, self._locate(solution))
-            return _min_contact(atoms, *fused)
-
-        best, most_room = solution, contact(solution)
-        if not any(
-            linker.is_straight and linker.sites is not NO_LINKER
-            for linker in self.linkers.values()
-        ):
+        turning = [
+            slot for slot in self._turnable if self.linkers[slot].is_straight
+        ]
+        best, most_room = solution, self._contact(solution)
+        if not turning:
             return best
         # Angles in the order 15, -15, 30, ... 90.
         for step in range(TURN_STEP, 90 + TURN_STEP, TURN_STEP):
             for angle in (step, -step):
                 if most_room >= CLASH_FRACTION:
                     return best
-                turned = self._turned(solution, np.radians(angle))
-                room = contact(turned)
+                turned = self._turned(solution, turning, angle)
+                room = self._contact(turned)
                 # The ends of a linker are not exactly in line, so a turn may
                 # bend its bonds.
                 gained = room > most_room + 1e-6
@@ -1140,11 +1201,76 @@ class _Assembly:
                     best, most_room = turned, room
         return best
 
-    def _turned(self, solution, angle):
-        """Return a solution with all straight linkers turned by an angle.
+    def _bent_to_fit(self, solution):
+        """Turn all linkers, bent ones too, until no atoms overlap.
+
+        A turn about the line between the ends of a bent linker bends its
+        joints, so the one with the smallest misfit is chosen.
+
+        Returns
+        -------
+        _Solution or None
+            None if no turn makes enough room before the joints break. Then
+            nothing is gained by bending them.
+        """
+        if all(self.linkers[slot].is_straight for slot in self._turnable):
+            return None
+        for angles in (
+            range(-180, 180, BENT_TURN_STEP),
+            range(1 - BENT_TURN_STEP, BENT_TURN_STEP),
+        ):
+            turned = [
+                self._turned(solution, self._turnable, angle)
+                for angle in angles
+            ]
+            turned.sort(key=lambda option: round(option.misfit, 6))
+            solution = next(
+                (
+                    option
+                    for option in turned
+                    if _is_joined(self._measure(option))
+                    and self._overlap(option) == 0
+                ),
+                None,
+            )
+            if solution is None:
+                break
+        return solution
+
+    def _strain(self, solution):
+        """Return the misfit and overlap on the scale of the finite builder."""
+        return STRETCH_WEIGHT * solution.misfit + CLASH_WEIGHT * self._overlap(
+            solution
+        )
+
+    def _overlap(self, solution):
+        """Return how much atoms overlap, 0 if the closest have room."""
+        atoms, bonds, vectors, _ = self._fuse(solution, self._locate(solution))
+        return total_overlap(atoms, bonds, _bond_images(atoms, bonds, vectors))
+
+    def _contact(self, solution):
+        """Return the closest contact between atoms that are not bonded."""
+        atoms, *fused, _ = self._fuse(solution, self._locate(solution))
+        return _min_contact(atoms, *fused)
+
+    @cached_property
+    def _turnable(self):
+        """list of int: Edge slots of linkers with one point at each end.
+
+        Others cannot turn about a line through their connection points.
+        """
+        return [
+            slot
+            for slot, linker in self.linkers.items()
+            if linker.sites is not NO_LINKER and linker.size == 1
+        ]
+
+    def _turned(self, solution, slots, angle):
+        """Return a solution with the linkers of some edges turned.
 
         Around every node, all turn in the same sense if the net can be
         divided into two kinds of nodes that are neighbors of each other only.
+        The angle is in degrees.
         """
         kinds = {}
         for node, edges in self._growth():
@@ -1153,11 +1279,11 @@ class _Assembly:
 
         links = dict(solution.links)
         for edge in self.edges:
-            linker = self.linkers[edge.slot]
-            if not linker.is_straight or linker.sites is NO_LINKER:
+            if edge.slot not in slots:
                 continue
+            linker = self.linkers[edge.slot]
             i, j = edge.nodes
-            signed = -angle if kinds[i] > kinds[j] else angle
+            signed = np.radians(-angle if kinds[i] > kinds[j] else angle)
             links[edge.slot] = [
                 (
                     link,
@@ -1166,7 +1292,12 @@ class _Assembly:
                 )
                 for link, targets, matrix, shift in links[edge.slot]
             ]
-        return replace(solution, links=links)
+        return self._solution(
+            cell=solution.cell,
+            matrices=solution.matrices,
+            positions=solution.positions,
+            links=links,
+        )
 
     def _locate(self, solution):
         """Return the placed block, or tuple of linkers, for every slot."""
@@ -1231,23 +1362,22 @@ class _Assembly:
                     )
         return junctions
 
-    def _check_fit(self, junctions):
-        """Refuse a framework in which some joints are not bonds."""
-        if not _is_joined(junctions):
-            worst = max(
-                junctions,
-                key=lambda j: max(j.gap / MAX_GAP, j.bend / MAX_BEND),
-            )
-            linker = self.linker_bbs[worst.edge]
-            raise PeriodicBuildError(
-                f"the blocks do not fit together on {self.topology.name}: at "
-                f"best, connection point {worst.connection_point} of "
-                f"{self.blocks[worst.node].name} (node slot {worst.node}) is "
-                f"{worst.gap:.2f} angstrom away from its partner and bent by "
-                f"{worst.bend:.0f} degrees on edge slot {worst.edge} "
-                f"({'no linker' if linker is None else linker.name}); the "
-                f"limits are {MAX_GAP} angstrom and {MAX_BEND:.0f} degrees"
-            )
+    def _refuse(self, solution):
+        """Report the joint that is farthest from being a bond."""
+        worst = max(
+            self._measure(solution),
+            key=lambda j: max(j.gap / MAX_GAP, j.bend / MAX_BEND),
+        )
+        linker = self.linker_bbs[worst.edge]
+        raise PeriodicBuildError(
+            f"the blocks do not fit together on {self.topology.name}: at "
+            f"best, connection point {worst.connection_point} of "
+            f"{self.blocks[worst.node].name} (node slot {worst.node}) is "
+            f"{worst.gap:.2f} angstrom away from its partner and bent by "
+            f"{worst.bend:.0f} degrees on edge slot {worst.edge} "
+            f"({'no linker' if linker is None else linker.name}); the "
+            f"limits are {MAX_GAP} angstrom and {MAX_BEND:.0f} degrees"
+        )
 
     def _fuse(self, solution, located):
         """Merge all blocks, replacing connection points by bonds.
@@ -1367,6 +1497,16 @@ def _is_joined(junctions):
     return all(j.gap <= MAX_GAP and j.bend <= MAX_BEND for j in junctions)
 
 
+def _bond_images(atoms, bonds, vectors):
+    """Return the cell in which the second atom of every bond lies.
+
+    ``vectors`` point from the first to the second atom.
+    """
+    spans = atoms.positions[bonds[:, 1]] - atoms.positions[bonds[:, 0]]
+    inverse = np.linalg.inv(atoms.cell.array)
+    return np.rint((vectors - spans) @ inverse).astype(int)
+
+
 def _min_contact(atoms, bonds, vectors):
     """Return the shortest contact between atoms that are not bonded.
 
@@ -1376,9 +1516,7 @@ def _min_contact(atoms, bonds, vectors):
     """
     # Two atoms of a framework may be joined through several images, so an
     # atom is its index and its cell.
-    inverse = np.linalg.inv(atoms.cell.array)
-    spans = atoms.positions[bonds[:, 1]] - atoms.positions[bonds[:, 0]]
-    cells = np.rint((vectors - spans) @ inverse).astype(int).tolist()
+    cells = _bond_images(atoms, bonds, vectors).tolist()
     bonded = defaultdict(list)
     for (i, j), cell in zip(bonds.tolist(), cells, strict=True):
         bonded[i].append((j, cell))

@@ -26,6 +26,9 @@ concurrency:
 env:
   # Dependencies are installed by an explicit `uv sync --locked` step only.
   UV_NO_SYNC: "1"
+  # The tests run in parallel already. More threads for small matrices make them
+  # several times slower.
+  OPENBLAS_NUM_THREADS: "1"
 
 jobs:
   lint:
@@ -77,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14"]
         os: ["ubuntu-22.04", "macos-latest"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -116,7 +119,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           enable-cache: true
           cache-suffix: lowest
       # Resolves again instead of using uv.lock, hence no --locked.

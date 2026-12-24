@@ -89,7 +89,7 @@ methods are the same as well. Please check these points:
   be given by name only.
 - **No `runtime.log` appears any more.** *What to do:* call
   `pm.log.start_file_log("runtime.log")` if you want the file.
-- **Python 3.11.5 or newer is required** (0.2.3 accepted 3.10).
+- **Python 3.12 or newer is required** (0.2.3 accepted 3.10).
 
 ### Added
 
@@ -131,10 +131,15 @@ methods are the same as well. Please check these points:
   blocks cut from published crystals of MOF-74, MIL-53 and pillared-layer MOFs.
   `cut_blocks` makes others from a crystal; units that do not repeat become an ordinary
   `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
-  where, and the option `mirror=False` prevents it.
+  where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
+  overlap otherwise. `pormake.periodic_builder.find_doubts` tells what speaks against an
+  arrangement.
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
-  that runs on your own computer and needs no other package. Programs that use its
-  addresses under `/api/` must send the header `X-Pormake: 1`.
+  that runs on your own computer and needs no other package. Both build with rods and
+  sheets, too: the page shows every arrangement that was found, and the command chooses one
+  with `--arrangement` and `--mirror`. Both suggest a larger cell where neighboring blocks
+  may arrange better in it. Programs that use the addresses of the page under `/api/` must
+  send the header `X-Pormake: 1`.
 - The 3D view of this page shows nets, blocks and structures as if they existed: solid
   spheres and bonds with measured colors of metals, soft shadows and reflections, and path
   tracing as soon as the picture rests. Blocks on the faces of the cell are drawn whole.
@@ -144,7 +149,9 @@ methods are the same as well. Please check these points:
   Blender or a phone (GLB). It needs a browser with WebGL2.
 - `Topology.from_net` builds a topology from a description that is not in a file, and
   `Topology.get_edge_ends` tells which nodes an edge joins.
-- `Framework.bond_images`: the cell in which the second atom of each bond lies.
+- `Framework.bond_images`: the cell in which the second atom of each bond lies. It stays
+  right when you edit `atoms` or `bonds`, for example when you copy relaxed coordinates
+  back into a framework and write it with `write_cif`.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - Type information for type checkers (`py.typed`).
 - A [Handbook](./docs/handbook/index.md) for contributors and
@@ -171,7 +178,7 @@ methods are the same as well. Please check these points:
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name.
 - The wheel is smaller, and neither figures nor documents are in the source archive.
-- Lower bounds of the dependencies: `numpy>=1.26`, `scipy>=1.11.1` and
+- Lower bounds of the dependencies: `numpy>=1.26`, `scipy>=1.11.2` and
   `spglib>=2.7.0` are now listed because PORMAKE imports them directly.
 
 ### Fixed

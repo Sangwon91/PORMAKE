@@ -1,4 +1,4 @@
-"""Read crystallographic net descriptions in the ``.cgd`` format of Systre.
+"""Read and write crystallographic net descriptions in the ``.cgd`` format of Systre.
 
 A ``.cgd`` file holds any number of ``CRYSTAL ... END`` records. Within a
 record, a line that starts with a letter starts with a keyword (in any case);
@@ -26,6 +26,11 @@ rods one of the two line groups ``op1`` and ``opm`` with one coordinate. Both
 are embedded in three dimensions here: layers in the plane of the cell
 vectors ``a`` and ``b``, rods along ``c``.
 
+A layer whose vertices do not lie in a plane needs three coordinates. It uses a
+space group, and the line ``PERIODICITY 2`` tells that it does not repeat along
+the third direction; rods have ``PERIODICITY 1``. This keyword belongs to
+PORMAKE. Systre warns that it does not know it.
+
 This module knows syntax only. Connectivity is worked out by
 :mod:`~pormake.connectivity`.
 """
@@ -35,7 +40,7 @@ import dataclasses
 import io
 import math
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -85,6 +90,7 @@ _SYNONYMS = {
     "EDGECENTER EDGECENTERS EDGECENTRE EDGECENTRES",
     "COORDINATION_SEQUENCE": "COORDINATION_SEQUENCE COORDINATION_SEQUENCES "
     "COORDINATIONSEQUENCE COORDINATIONSEQUENCES CS",
+    "PERIODICITY": "PERIODICITY",
     # Systre skips these. They often follow the sequences.
     "VERTEX_SYMBOL": "VERTEX_SYMBOL VERTEX_SYMBOLS",
 }
@@ -93,7 +99,12 @@ _KEYWORDS = {
     for keyword, words in _SYNONYMS.items()
     for word in words.split()
 }
-_LIST_KEYWORDS = frozenset(_SYNONYMS) - {"NAME", "GROUP", "CELL"}
+_LIST_KEYWORDS = frozenset(_SYNONYMS) - {
+    "NAME",
+    "GROUP",
+    "CELL",
+    "PERIODICITY",
+}
 _END_KEYWORDS = frozenset({"END", "ENDCRYSTAL"})
 
 
@@ -222,6 +233,48 @@ def parse_cgd(text: str, source: str = "") -> list[NetDescription]:
     return nets
 
 
+def format_cgd(net: NetDescription) -> str:
+    """Write a net as the text of a ``.cgd`` file.
+
+    Parameters
+    ----------
+    net : NetDescription
+        A net with a cell and with the end points of all edges, as
+        :func:`~pormake.net.plain_net` returns it.
+
+    Returns
+    -------
+    str
+        One ``CRYSTAL`` record. Lengths and coordinates have six decimals.
+    """
+
+    def numbers(values: Iterable[float]) -> str:
+        # Adding 0 turns -0 into 0.
+        return " ".join(f"{round(value, 6) + 0.0:.6f}" for value in values)
+
+    name = net.name
+    if not re.fullmatch(r'[^\s"#]+', name):
+        name = '"' + " ".join(name.replace('"', "'").split()) + '"'
+    lines = [
+        "CRYSTAL",
+        f"  NAME {name}",
+        f"  GROUP {net.space_group}",
+        f"  CELL {numbers(net.cell)}",
+    ]
+    if net.periodicity < 3:
+        lines.append(f"  PERIODICITY {net.periodicity}")
+    lines += [
+        f"  NODE {node.label} {node.coordination_number}  "
+        f"{numbers(node.position)}"
+        for node in net.nodes
+    ]
+    lines += [
+        f"  EDGE  {numbers(start)}   {numbers(stop)}"
+        for start, stop in (edge.endpoints for edge in net.edges)
+    ]
+    return "\n".join([*lines, "END", ""])
+
+
 def _records(text: str, source: str) -> Iterator[_Record]:
     """Split the text into records, resolving keywords and continuations."""
     record: _Record | None = None
@@ -295,13 +348,18 @@ def _net(record: _Record) -> NetDescription:
         _edge_center(line, periodicity) for line in record.all("EDGE_CENTER")
     ]
     cell = record.optional("CELL")
+    repeats = record.optional("PERIODICITY")
     return NetDescription(
         name=" ".join(name.values),
         space_group=space_group,
         cell=None if cell is None else _cell(cell, periodicity),
         nodes=tuple(nodes),
         edges=tuple(edges),
-        periodicity=periodicity,
+        periodicity=(
+            periodicity
+            if repeats is None
+            else _periodicity(repeats, periodicity)
+        ),
         nearest_neighbors=not edges,
         source=f"{record.start.source}:{record.start.number}",
     )
@@ -317,6 +375,16 @@ def _space_group(line: _Line) -> tuple[str, int]:
     if not symbol[:1].isupper():
         raise line.error(f"unknown plane or line group {symbol!r}")
     return with_default_setting(symbol), 3
+
+
+def _periodicity(line: _Line, coordinates: int) -> int:
+    """Return the periodicity of a net that has so many coordinates."""
+    value = line.single()
+    if value not in ("1", "2", "3"):
+        raise line.error(f"expected 1, 2 or 3, got {value!r}")
+    if coordinates < 3 and int(value) != coordinates:
+        raise line.error(f"the group repeats in {coordinates} direction(s)")
+    return int(value)
 
 
 def _embed(line: _Line, values: Sequence[float], periodicity: int) -> Vector:

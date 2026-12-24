@@ -71,7 +71,50 @@ def bond_lengths(block):
 
 
 def test_all_blocks_are_checked(blocks):
-    assert len(blocks) == 867
+    assert len(blocks) == 883
+
+
+@pytest.mark.parametrize(
+    ("name", "elements", "donor_to_acceptor", "between_carbons"),
+    # Means of these crystals, from the Crystallography Open Database.
+    [
+        # 1555266, 7134136, 4518592: trimesic acid and two larger acids
+        ("E_carboxylic_acid_pair", "OO", 2.625, 3.81),
+        # 2101332: benzamide at 123 K
+        ("E_primary_amide_pair", "NO", 2.937, 4.173),
+        # 7115824, 4124207: two frameworks with four such groups per molecule
+        ("E_diaminotriazine_pair", "NN", 2.98, 8.60),
+    ],
+)
+def test_hydrogen_bonded_pairs_are_those_of_crystals(
+    blocks, name, elements, donor_to_acceptor, between_carbons
+):
+    [block] = [b for b in blocks if b.name == name]
+    symbols, positions = block.atoms.symbols, block.atoms.positions
+    distances = block.atoms.get_all_distances()
+    labels = np.arange(block.n_atoms)
+    for _ in labels:
+        for i, j in block.bonds:
+            labels[[i, j]] = min(labels[[i, j]])
+    apart = labels != labels[:, np.newaxis]
+    assert len(set(labels)) == 2
+
+    hydrogen_bonds = [
+        (int(d), int(h), int(a))
+        for d, h in [*block.bonds, *block.bonds[:, ::-1]]
+        for a in np.flatnonzero(apart[h] & (distances[h] < 2.1))
+        if symbols[h] == "H" and symbols[d] in "NO" and symbols[a] in "NO"
+    ]
+    assert len(hydrogen_bonds) == 2
+    for d, h, a in hydrogen_bonds:
+        assert symbols[d] + symbols[a] == elements
+        assert distances[d, a] == pytest.approx(donor_to_acceptor, abs=0.005)
+        assert block.atoms.get_angle(d, h, a) > 170
+    first, second = block.anchors
+    assert distances[first, second] == pytest.approx(between_carbons, abs=0.005)
+    # The pair has a center of symmetry and is flat.
+    assert np.abs(positions[:, 2]).max() < 1e-3
+    np.testing.assert_allclose(block.centroid, 0, atol=1e-3)
 
 
 def test_every_bond_is_listed_once(blocks):
@@ -173,6 +216,8 @@ def missing_bond(block, x):
     others = [i for i in pairs[pairs != anchor] if symbols[i] != "X"]
     if symbols[anchor] != "N":
         others = [i for i in others if symbols[i] not in METALS]
+    if not others:
+        return None
     bonds = block.atoms.positions[others] - block.atoms.positions[anchor]
     lengths = np.linalg.norm(bonds, axis=1)
     bonds /= lengths[:, None]
@@ -220,6 +265,7 @@ def test_few_connection_points_have_an_unknown_direction(blocks):
     unknown = {
         block.name
         for block in blocks
+        if np.count_nonzero(block.atoms.numbers) > 1
         for x in block.connection_point_indices
         if missing_bond(block, x) is None
     }
@@ -322,3 +368,51 @@ def test_size_of_common_blocks(blocks, name, size):
     points = block.connection_points
     distances = np.linalg.norm(points[:, None] - points, axis=-1)
     assert distances.max() == pytest.approx(size, abs=0.03)
+
+
+# Usual length (angstrom) of the bond of a tetrahedral node. With imidazolates
+# it is the median in crystals (COD 4104048, 4128653 and 4119762). With oxygen
+# it is the sum of the radii by Shannon, Acta Cryst. A 32, 751 (1976), for four
+# neighbors of the node and two of the oxygen.
+NITROGEN_BONDS = {"Zn": 1.99, "Co": 1.99, "Cd": 2.20}
+OXYGEN_BONDS = {"Si": 1.61, "Al": 1.74, "P": 1.52, "Ge": 1.74, "B": 1.46}
+
+IMIDAZOLATES = {
+    "E_imidazolate": "C3H3N2",
+    "E_2-methylimidazolate": "C4H5N2",
+    "E_2-nitroimidazolate": "C3H2N3O2",
+    "E_benzimidazolate": "C7H5N2",
+}
+
+
+def arms(blocks, name):
+    """Return the vectors from the atoms to their connection points."""
+    [block] = [block for block in blocks if block.name == name]
+    attached = block.atoms.positions[block.attached_atoms]
+    return block.connection_points - attached
+
+
+@pytest.mark.parametrize("symbol", [*NITROGEN_BONDS, *OXYGEN_BONDS])
+def test_tetrahedral_nodes_make_bonds_of_the_usual_length(blocks, symbol):
+    node = arms(blocks, f"N_tetrahedral_{symbol}")
+    lengths = np.linalg.norm(node, axis=1)
+    cosines = node @ node.T / np.outer(lengths, lengths)
+    expected = np.full((4, 4), -1 / 3) + 4 / 3 * np.eye(4)
+    np.testing.assert_allclose(cosines, expected, atol=1e-4)
+
+    linkers = IMIDAZOLATES if symbol in NITROGEN_BONDS else ["E_oxide"]
+    for name in linkers:
+        reach = np.linalg.norm(arms(blocks, name), axis=1)
+        bond = (NITROGEN_BONDS | OXYGEN_BONDS)[symbol]
+        np.testing.assert_allclose(lengths[:2] + reach, bond, atol=5e-3)
+
+
+@pytest.mark.parametrize("name", [*IMIDAZOLATES, "E_oxide"])
+def test_bent_linkers(blocks, name):
+    """The bonds to both neighbors enclose about 144 degrees."""
+    [block] = [block for block in blocks if block.name == name]
+    real = block.atoms[block.atoms.numbers != 0]
+    assert real.get_chemical_formula() == IMIDAZOLATES.get(name, "O")
+    first, second = arms(blocks, name)
+    cosine = first @ second / np.linalg.norm(first) / np.linalg.norm(second)
+    assert np.degrees(np.arccos(cosine)) == pytest.approx(144, abs=5)

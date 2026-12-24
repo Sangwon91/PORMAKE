@@ -13,7 +13,18 @@
 <body>
   <header>
     <h1>PORMAKE</h1>
-    <p>Put building blocks on a net, look at the structure, save it as CIF.</p>
+    <div id="areas" class="switch" role="group" aria-label="What to do">
+      <button type="button" data-area="one">One structure</button>
+      <button type="button" data-area="many">Many structures</button>
+      <button type="button" data-area="crystal">Crystal to blocks</button>
+    </div>
+    <p id="tagline">Put building blocks on a net, look at the structure, save it as CIF.</p>
+    <div id="work" class="row" role="group" aria-label="All choices and files">
+      <button id="work-save" type="button">Save work</button>
+      <button id="work-open" type="button">Open work</button>
+      <input id="work-file" type="file" accept=".json" hidden>
+    </div>
+    <p id="work-message" class="message" role="alert"></p>
   </header>
 
   <main>
@@ -27,20 +38,57 @@
           <button type="submit">Open</button>
         </div>
         <datalist id="net-names"></datalist>
-        <p id="net-count" class="hint"></p>
+        <p class="hint"><span id="net-count"></span>
+          <button type="button" class="link" id="update">Update list</button></p>
         <p class="hint">Rods go on layers, such as <button type="button" class="link" data-net="hcb">hcb</button>
           or <button type="button" class="link" data-net="sql">sql</button>, and sheets on the net
-          <button type="button" class="link" data-net="stack">stack</button>.</p>
+          <button type="button" class="link" data-net="stack">stack</button>. For a net of your own,
+          <button type="button" class="link" id="net-file">add a .cgd file</button> or
+          <button type="button" class="link" id="net-paste" aria-expanded="false"
+                  aria-controls="net-text-form">paste its text</button>.</p>
+      </form>
+      <input id="net-file-input" type="file" accept=".cgd" hidden>
+      <form id="net-text-form" hidden>
+        <label for="net-text">Text of a .cgd file</label>
+        <textarea id="net-text" rows="7" spellcheck="false" required
+                  placeholder="CRYSTAL&#10;  NAME mine&#10;  GROUP Pm-3m&#10;  NODE 1 6 0 0 0&#10;  EDGE 1 1 0 0&#10;END"></textarea>
+        <button type="submit">Open this text</button>
       </form>
       <p id="net-message" class="message" role="alert"></p>
+      <div id="examples" hidden>
+        <h3>Or start with an example</h3>
+        <ul class="slots"></ul>
+      </div>
+      <div id="entry-choice" class="choice-row" hidden>
+        <label for="entry">Net in the file</label>
+        <select id="entry"></select>
+      </div>
+      <div id="copies-choice" class="choice-row" hidden>
+        <label for="copies">Interpenetrating nets</label>
+        <select id="copies"></select>
+      </div>
 
       <div id="net-details" hidden>
         <p id="net-facts"></p>
+        <p id="net-identity" class="hint" role="status" hidden></p>
+        <div id="sheets-choice" class="choice-row" hidden>
+          <label for="sheets">Sheets in one period</label>
+          <input id="sheets" type="number" min="1" max="9" value="1">
+        </div>
         <h3>Nodes</h3>
         <ul id="node-types" class="slots"></ul>
         <h3>Edges, by the nodes they join</h3>
         <ul id="edge-types" class="slots"></ul>
         <p id="slots-note" class="message" role="status"></p>
+        <details id="symmetry">
+          <summary>Lower the symmetry</summary>
+          <p class="hint">Gives nodes or edges of one type separate types, so that they can have different blocks. Take
+            more cells first if neighboring cells are to differ.</p>
+          <ol id="steps"></ol>
+          <button id="undo-step" type="button" hidden>Undo the last step</button>
+          <p id="subgroups-status" class="hint" role="status"></p>
+          <ul id="subgroups" class="slots"></ul>
+        </details>
 
         <fieldset id="cells">
           <legend>Unit cells along a, b, c</legend>
@@ -52,21 +100,74 @@
           <p id="cells-hint" class="hint"></p>
         </fieldset>
 
-        <div id="mirror-choice" hidden>
-          <label for="mirror" id="mirror-label"></label>
-          <select id="mirror">
-            <option value="auto">Allowed, except with stereocenters</option>
-            <option value="allow">Always allowed</option>
-            <option value="forbid">Never</option>
-          </select>
-        </div>
+        <details id="defects">
+          <summary>Take out linkers or clusters</summary>
+          <p class="hint">As the defects of real crystals. For a single one, click it in the net and choose “Take it
+            out”. The rest gets caps where it was bonded.</p>
+          <p id="draw-hint" class="hint">Without linkers on the edges, only clusters can be taken out.</p>
+          <div id="draw-type-choice" class="choice-row">
+            <label for="draw-type">At random, of</label>
+            <select id="draw-type"></select>
+          </div>
+          <div class="row" id="draw-row" role="group" aria-label="Take out linkers at random">
+            <input id="draw-amount" type="number" min="0" step="any" value="10" aria-label="How many">
+            <select id="draw-unit" aria-label="Unit">
+              <option value="%">% of linkers</option>
+              <option value="">linkers</option>
+            </select>
+            <button id="draw" type="button">Take out</button>
+          </div>
+          <ul id="taken-out"></ul>
+          <div id="seed-choice" class="choice-row" hidden>
+            <label for="seed" title="The same number always takes out the same linkers">Random seed</label>
+            <span class="buttons">
+              <input id="seed" type="number" min="0" max="999999" step="1" value="1">
+              <button id="seed-next" type="button" aria-label="Next seed">&gt;</button>
+            </span>
+          </div>
+          <div id="cap-choice" class="choice-row" hidden>
+            <label for="cap">Cap</label>
+            <select id="cap"></select>
+            <button id="cap-add" type="button">Add .xyz file</button>
+            <input id="cap-file" type="file" accept=".xyz" hidden>
+          </div>
+          <p id="cap-message" class="message" role="alert"></p>
+        </details>
 
-        <div class="row">
-          <button id="build" class="primary" type="button">Build</button>
-          <button id="cancel" type="button" hidden>Cancel</button>
+        <details id="options">
+          <summary>More options</summary>
+          <div id="mirror-choice" hidden>
+            <label for="mirror" id="mirror-label"></label>
+            <select id="mirror">
+              <option value="auto">Allowed, except with stereocenters</option>
+              <option value="allow">Always allowed</option>
+              <option value="forbid">Never</option>
+            </select>
+          </div>
+          <div id="fit-options">
+            <label class="check"><input id="optimize" type="checkbox" checked>
+              Turn blocks so that they suit each other</label>
+            <div id="gap-choice" class="choice-row">
+              <label for="gap">Gap between layers or chains (Å)</label>
+              <input id="gap" type="number" min="0.1" max="100" step="0.1" value="3.4">
+            </div>
+            <div class="choice-row">
+              <label for="accuracy">Accuracy of the search for a fit</label>
+              <input id="accuracy" type="number" min="1" max="12" value="6">
+            </div>
+          </div>
+        </details>
+
+        <div id="build-bar" class="bar">
+          <div class="row">
+            <button id="build" class="primary" type="button">Build</button>
+            <button id="cancel" type="button" hidden>Cancel</button>
+          </div>
+          <p id="defects-problem" class="message" role="alert"></p>
+          <button id="defects-cells" type="button" hidden></button>
+          <p id="build-status" role="status"></p>
+          <p id="build-message" class="message" role="alert"></p>
         </div>
-        <p id="build-status" role="status"></p>
-        <p id="build-message" class="message" role="alert"></p>
       </div>
     </section>
 
@@ -74,13 +175,31 @@
       <h2 id="picker-title">Building blocks</h2>
       <p id="picker-hint" class="hint">Open a net to choose its building blocks.</p>
       <div id="picker-body" hidden>
+        <div class="choice-row">
+          <label for="scope">For</label>
+          <select id="scope"></select>
+          <button id="take-out" type="button" hidden>Take it out</button>
+        </div>
+        <div id="turn-choice" class="choice-row" hidden>
+          <span id="turn">Turn</span>
+          <span class="buttons">
+            <button id="turn-back" type="button" aria-label="Previous turn">&lt;</button>
+            <button id="turn-on" type="button" aria-label="Next turn">&gt;</button>
+            <button id="turn-free" type="button">Automatic</button>
+          </span>
+        </div>
         <div class="row">
           <input id="filter" type="search" autocomplete="off" spellcheck="false"
                  aria-label="Filter by name or element" placeholder="Name or element, such as Zn">
           <button id="upload" type="button">Add .xyz file</button>
           <input id="upload-file" type="file" accept=".xyz" hidden>
         </div>
+        <p id="tick" class="hint" hidden>Tick
+          <button id="tick-shown" type="button" class="link">all shown</button>
+          <button id="tick-good" type="button" class="link">good fits</button>
+          <button id="tick-none" type="button" class="link">none</button></p>
         <p id="upload-message" class="message" role="alert"></p>
+        <p id="blocks-note" class="hint"></p>
         <div class="columns" aria-hidden="true">
           <span>Name</span><span>Formula</span><span id="measure"></span>
         </div>
@@ -89,28 +208,115 @@
       </div>
     </section>
 
+    <section id="crystal" aria-labelledby="crystal-title" hidden>
+      <h2 id="crystal-title">Crystal</h2>
+      <p class="hint">Cut the bonds between the units of a known structure to get building blocks, rods and sheets.</p>
+      <button id="crystal-open" type="button">Open a CIF file</button>
+      <input id="crystal-file" type="file" accept=".cif" hidden>
+      <div id="crystal-details" hidden>
+        <p id="crystal-facts"></p>
+        <ul id="crystal-warnings" class="warnings"></ul>
+        <h3>Bonds to cut</h3>
+        <p class="hint">Each atom is named with those bonded to it. A click on a bond in the 3D view cuts all of its
+          kind.</p>
+        <label class="check"><input id="cut-single" type="checkbox"> Only the bond that I click</label>
+        <ul id="bond-kinds" class="kinds"></ul>
+      </div>
+      <div class="bar">
+        <div id="cut-row" class="row" hidden>
+          <button id="cut" class="primary" type="button" disabled>Cut</button>
+          <button id="cut-none" type="button">None</button>
+        </div>
+        <p id="crystal-status" role="status"></p>
+        <p id="crystal-message" class="message" role="alert"></p>
+      </div>
+    </section>
+
+    <section id="units" aria-labelledby="units-title" hidden>
+      <h2 id="units-title">Blocks from the crystal</h2>
+      <p id="units-hint" class="hint">Open a crystal first.</p>
+      <ul id="units-warnings" class="warnings"></ul>
+      <ul id="unit-list" class="kinds"></ul>
+      <p id="units-done" role="status"></p>
+      <p id="units-message" class="message" role="alert"></p>
+    </section>
+
     <section id="view" aria-labelledby="view-title">
       <div class="view-head">
         <h2 id="view-title">3D view</h2>
-        <div id="tabs" role="group" aria-label="Show">
+        <div id="tabs" class="switch" role="group" aria-label="Show">
           <button type="button" data-view="net" aria-pressed="true" disabled>Net</button>
           <button type="button" data-view="block" aria-pressed="false" disabled>Block</button>
           <button type="button" data-view="framework" aria-pressed="false" disabled>Structure</button>
+          <button type="button" data-view="crystal" aria-pressed="false" disabled hidden>Crystal</button>
+          <button type="button" data-view="unit" aria-pressed="false" disabled hidden>Block</button>
         </div>
       </div>
       <div id="viewer" tabindex="0" role="application"
            aria-label="3D view. Arrow keys turn it, plus and minus zoom, 0 resets it."></div>
       <div id="view-tools"></div>
       <p id="caption" class="hint"></p>
+      <div id="net-actions" class="actions" hidden>
+        <button id="net-cif" type="button">Download net as CIF</button>
+        <label class="check"><input id="net-edge-atoms" type="checkbox"> with edge centers</label>
+        <label class="inline">Scale <input id="net-scale" type="number" min="0.001" max="1000" step="any" value="1"></label>
+        <button id="net-cgd" type="button"
+                title="A file that can be opened here again. Every node is a type of its own in it.">Download
+          net as CGD</button>
+        <details id="net-slots">
+          <summary>All slots</summary>
+          <div class="scroll">
+            <table>
+              <thead><tr><th scope="col">Slot</th><th scope="col">Type</th><th scope="col">Class</th>
+                <th scope="col">Next to slots</th></tr></thead>
+              <tbody id="net-slot-rows"></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+      <div id="block-actions" class="actions" hidden>
+        <button id="block-xyz" type="button">Download .xyz</button>
+        <button id="block-cif" type="button">Download CIF</button>
+        <label id="mirror-image-choice" class="check"><input id="mirror-image" type="checkbox"> Use the mirror image</label>
+      </div>
+      <p id="view-message" class="message" role="alert"></p>
+
+      <div id="batch" hidden>
+        <div class="view-head">
+          <h2 id="batch-title"></h2>
+          <div class="row">
+            <button id="batch-stop" type="button">Stop</button>
+            <button id="batch-csv" type="button">Download table (CSV)</button>
+            <button id="batch-files" type="button"></button>
+          </div>
+        </div>
+        <p id="batch-status" role="status"></p>
+        <p id="batch-message" class="message" role="alert"></p>
+        <div class="row">
+          <input id="batch-filter" type="search" autocomplete="off" spellcheck="false"
+                 aria-label="Filter by block, formula or problem" placeholder="Block, formula or problem">
+          <label class="check"><input id="batch-usable" type="checkbox"> Without problems</label>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead><tr id="batch-titles"></tr><tr id="batch-limits"></tr></thead>
+            <tbody id="batch-rows"></tbody>
+          </table>
+        </div>
+        <p id="batch-hidden" class="hint"></p>
+      </div>
 
       <div id="result" hidden>
         <div class="view-head">
           <h2 id="result-title"></h2>
-          <a id="download" class="button primary">Download CIF</a>
+          <div class="row">
+            <button id="adopt" type="button" hidden>Go on with this one</button>
+            <a id="download" class="button primary">Download CIF</a>
+          </div>
         </div>
         <p id="outdated" class="message" role="status" hidden>You have changed the selection since. Build again to
           see the new structure. The Python code below is already that of the new selection.</p>
-        <ul id="warnings"></ul>
+        <ul id="warnings" class="warnings"></ul>
         <div id="arrangements" hidden>
           <p id="arrangements-hint" class="hint"></p>
           <div class="scroll">
@@ -124,9 +330,20 @@
             </table>
           </div>
         </div>
-        <dl id="facts"></dl>
+        <dl id="facts" class="facts"></dl>
         <p id="advice" hidden>Neighboring blocks may arrange better in a larger cell. This is an estimate, so
           compare the structures. <button id="larger" type="button"></button></p>
+        <details id="numbers">
+          <summary>All numbers</summary>
+          <dl id="more-facts" class="facts"></dl>
+          <div class="scroll">
+            <table>
+              <thead><tr><th scope="col">Slot</th><th scope="col">Type</th><th scope="col">Block</th>
+                <th scope="col">Turn</th><th scope="col">Off the best twist (°)</th></tr></thead>
+              <tbody id="slot-rows"></tbody>
+            </table>
+          </div>
+        </details>
       </div>
 
       <div id="code-panel" hidden>

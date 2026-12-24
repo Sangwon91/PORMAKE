@@ -78,7 +78,7 @@ All weights below are relative to the first term.
 | `CONTACT_WEIGHT` | 2.0 | `src/pormake/twist.py` | Weight of the overlap (square ångström) across one joint. With it, biphenyl is twisted by 42 degrees, against 44 measured in the gas, and benzoic acid is flat |
 | `STRETCH_WEIGHT` | 100.0 | `src/pormake/twist.py` | Weight of the squared gap (ångström) of the bond between two blocks. Force fields have about this ratio to the barrier of a conjugated bond |
 | `BEND_WEIGHT` | 15.0 | `src/pormake/twist.py` | The same for the squared bend (radian) |
-| `CLASH_WEIGHT` | 1000.0 | `src/pormake/twist.py` | Weight of overlap in the whole structure. It is so large that overlap is always avoided first |
+| `CLASH_WEIGHT` | 1000.0 | `src/pormake/twist.py` | Weight of overlap in the whole structure. It is so large that overlap is always avoided first. `periodic_builder.py` weighs it against bent bonds before it turns bent linkers |
 | `TWIST_STEP` | 3 | `src/pormake/twist.py` | Step of the angles at which energies are compared |
 | `SAME_ENERGY` | 0.3 | `src/pormake/twist.py` | Angles whose energies differ by less are equally good, so that noise in the coordinates does not decide |
 | `CLASH_SCAN_STEP` | 5 | `src/pormake/twist.py` | Step of the angle when a linker has to turn away from other atoms |
@@ -123,7 +123,8 @@ All weights below are relative to the first term.
 | `VOLUME_TOLERANCE` | 1e-3 | `src/pormake/periodic_builder.py` | The same for their volumes (relative) |
 | `SAME_PLACE` | 0.05 | `src/pormake/periodic_block.py` | Atoms closer than this are at the same place when blocks or crystals are compared |
 | `ROD_ROTATION_STEP` | 5 | `src/pormake/periodic_builder.py` | Start angles of a rod; the refinement finds the exact one |
-| `TURN_STEP` | 15 | `src/pormake/periodic_builder.py` | Step in which linkers turn away from an overlap |
+| `TURN_STEP` | 15 | `src/pormake/periodic_builder.py` | Step in which straight linkers turn away from an overlap |
+| `BENT_TURN_STEP` | 5 | `src/pormake/periodic_builder.py` | Step in which bent linkers are turned if every arrangement overlaps otherwise. The best angle is then refined to 1 degree |
 | `BEND_LENGTH` | 0.5 | `src/pormake/periodic_joints.py` | Converts a bend into a length: bending a bond by 0.1 rad costs about as much energy as stretching it by 0.05 ångström |
 | `TWIST_WEIGHT` | 0.01 | `src/pormake/periodic_joints.py` | Decides between arrangements that fit equally well, and never outweighs a gap of 0.1 ångström |
 | `PORT_TOLERANCE` | 0.3 | `src/pormake/periodic_joints.py` | How well the distances between connection points must agree when a linker has several at one end |

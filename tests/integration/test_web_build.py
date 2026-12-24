@@ -22,6 +22,7 @@ from ase.geometry import cell_to_cellpar
 
 import pormake
 from pormake.web import builds, server
+from pormake.web.app import MAX_CONCURRENT_BUILDS
 
 HKUST1 = {
     "topology": "tbo",
@@ -48,10 +49,14 @@ def ask(address, method, path, body=None):
         connection.close()
 
 
-@pytest.fixture
-def address():
-    """Serve the page in this process on a free port."""
-    with server.make_server("127.0.0.1", 0) as httpd:
+@pytest.fixture(scope="module")
+def address(layer_cache):
+    """Serve the page, which finds hcb and sql, on a free port."""
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        server.make_server("127.0.0.1", 0) as httpd,
+    ):
+        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
         thread = threading.Thread(target=httpd.serve_forever)
         thread.start()
         yield httpd.server_address
@@ -73,13 +78,15 @@ def test_python_code_builds_what_the_page_builds(
     code = json.loads(ask(address, "POST", "/api/code", HKUST1)[1])["code"]
     monkeypatch.chdir(tmp_path)
     (tmp_path / "mine.xyz").write_text(own_block)
-    exec(compile(code, "code", "exec"), {})
+    names = {}
+    exec(compile(code, "code", "exec"), names)
 
     [path] = tmp_path.glob("*.cif")
     assert path.stem == result["title"] == "tbo-N10-mine-E41"
-    atoms = ase.io.read(path)
+    assert path.read_text() == result["cif"]
+    atoms = names["framework"].atoms
     assert atoms.get_chemical_formula() == result["formula"]
-    assert atoms.cell.cellpar() == pytest.approx(result["cell"], abs=0.1)
+    assert atoms.cell.cellpar() == pytest.approx(result["cell"], abs=1e-3)
 
 
 def build(address, body):
@@ -237,7 +244,10 @@ def test_server_answers_while_a_build_runs(address, monkeypatch, tmp_path):
         while not multiprocessing.active_children():
             assert thread.is_alive()
             time.sleep(0.01)
-        assert ask(address, "GET", "/api/topologies/srs")[0] == 200
+        assert (
+            ask(address, "POST", "/api/topologies", {"topology": "srs"})[0]
+            == 200
+        )
         assert answers == []
     finally:
         release.touch()
@@ -253,7 +263,7 @@ def test_cancelled_builds_do_not_stand_in_the_way(
         builds, "build", functools.partial(waiting_build, str(tmp_path / "no"))
     )
     body = json.dumps({"topology": "srs", "nodes": {"0": "N10"}})
-    for _ in range(builds.MAX_CONCURRENT_BUILDS * 2):
+    for _ in range(MAX_CONCURRENT_BUILDS * 2):
         connection = http.client.HTTPConnection(*address, timeout=60)
         connection.request("POST", "/api/builds", body, HEADERS)
         response = connection.getresponse()

@@ -135,10 +135,18 @@ class Framework:
         A deep copy of the input bond type labels.
     info : dict
         A deep copy of the input build metadata.
-    bond_images : numpy.ndarray or None
-        Lattice translations of the bonds for the current ``atoms``. Fold
-        atoms with :meth:`wrap`, which keeps them up to date.
+
+    Notes
+    -----
+    Atoms, bonds and bond types may be edited, for example to take over the
+    coordinates of a relaxation. See :attr:`bond_images` for how the bonds
+    find their periodic copies then.
     """
+
+    # The bonds and, in fractional coordinates, the vectors between their atoms
+    # when the images were given. Frameworks pickled by version 0.2 lack them.
+    _imaged_bonds = None
+    _bond_vectors = None
 
     def __init__(
         self, atoms, bonds, bond_types, info, wrap=True, bond_images=None
@@ -149,17 +157,90 @@ class Framework:
         self.bonds = bonds.copy()
         self.bond_types = copy.deepcopy(bond_types)
         self.info = copy.deepcopy(info)
-        self.bond_images = None
-        if bond_images is not None:
-            self.bond_images = np.array(bond_images, dtype=int).reshape(-1, 3)
-            if len(self.bond_images) != len(self.bonds):
-                raise ValueError(
-                    f"{len(self.bond_images)} bond images were given for "
-                    f"{len(self.bonds)} bonds"
-                )
+        self.bond_images = bond_images
 
         if wrap:
             self.wrap()
+
+    @property
+    def bond_images(self):
+        """Lattice translations of the bonds, shape ``(n_bonds, 3)``, or None.
+
+        They belong to the current ``atoms`` and ``bonds``. Atoms may have been
+        moved, shifted together or folded into the cell by another program: a
+        bond keeps the copy with which its vector has changed least. A bond that
+        was added since the images were given leads to the nearest copy, and so
+        do all bonds after atoms were added or removed. Assign an array if that
+        is wrong. ``None`` means that no images were given.
+        """
+        if self._bond_vectors is None:
+            return None
+        return self._images(self.atoms.get_scaled_positions(wrap=False))
+
+    @bond_images.setter
+    def bond_images(self, images):
+        if images is None:
+            self._imaged_bonds = self._bond_vectors = None
+            return
+        images = np.array(images, dtype=int).reshape(-1, 3)
+        if len(images) != len(self.bonds):
+            raise ValueError(
+                f"{len(images)} bond images were given for "
+                f"{len(self.bonds)} bonds"
+            )
+        fractional = self.atoms.get_scaled_positions(wrap=False)
+        i, j = np.reshape(self.bonds, (-1, 2)).T
+        self._imaged_bonds = np.reshape(self.bonds, (-1, 2)).copy()
+        self._bond_vectors = fractional[j] - fractional[i] + images
+        self._n_imaged_atoms = len(self.atoms)
+
+    def _images(self, fractional):
+        """Return the images of all bonds for given fractional coordinates."""
+        bonds = np.reshape(self.bonds, (-1, 2))
+        wanted = self._wanted_vectors(bonds)
+        i, j = bonds.T
+        images = np.rint(wanted - (fractional[j] - fractional[i]))
+        if len(unknown := np.flatnonzero(np.isnan(wanted[:, 0]))):
+            images[unknown] = [
+                bond.image
+                for bond in _periodic_bonds(
+                    self.atoms.cell.array,
+                    fractional,
+                    bonds[unknown],
+                    ["S"] * len(unknown),
+                )
+            ]
+        return images.astype(int)
+
+    def _wanted_vectors(self, bonds):
+        """Return the known vector of each bond, NaN for those without one.
+
+        A pair of atoms can be bonded through several images. If the number of
+        its bonds has changed, nobody knows which of them are left.
+        """
+        if (
+            self._bond_vectors is None
+            or len(self.atoms) != self._n_imaged_atoms
+        ):
+            return np.full((len(bonds), 3), np.nan)
+        if np.array_equal(bonds, self._imaged_bonds):
+            return self._bond_vectors
+
+        known, asked = defaultdict(list), defaultdict(list)
+        for (i, j), vector in zip(
+            self._imaged_bonds.tolist(), self._bond_vectors, strict=True
+        ):
+            known[min(i, j), max(i, j)].append(vector if i <= j else -vector)
+        for n, (i, j) in enumerate(bonds.tolist()):
+            asked[min(i, j), max(i, j)].append(n)
+
+        wanted = np.full((len(bonds), 3), np.nan)
+        for pair, members in asked.items():
+            if len(known[pair]) == len(members):
+                wanted[members] = known[pair]
+        i, j = bonds.T
+        wanted[i > j] *= -1
+        return wanted
 
     def wrap(self):
         """Fold all atoms into the unit cell.
@@ -167,28 +248,24 @@ class Framework:
         Atoms move by whole lattice vectors only, so no distance changes.
         An atom on a face ends up at the lower one: fractional coordinates
         are at least 0 and less than 1, except that up to 5e-6 below 0 is
-        left alone as noise. Modifies ``atoms`` and ``bond_images``.
+        left alone as noise. Modifies ``atoms``, and ``bond_images`` follow.
         """
-        cells = _cells(self.atoms)
-        self.atoms.positions -= cells @ self.atoms.cell.array
-        self.bond_images = self._shifted_images(cells)
+        self.atoms.positions -= _cells(self.atoms) @ self.atoms.cell.array
 
-    def _shifted_images(self, cells):
-        """Return the bond images after moving atoms by ``-cells``."""
-        if self.bond_images is None:
-            return None
-        i, j = self.bonds.T
-        return self.bond_images + cells[j] - cells[i]
-
-    def _bonds_for_cif(self, fractional, cells):
-        """Return the bonds between atoms folded by ``-cells``."""
+    def _bonds_for_cif(self, fractional):
+        """Return the bonds between atoms at given fractional coordinates."""
+        if len(self.bond_types) != len(self.bonds):
+            raise ValueError(
+                f"{len(self.bond_types)} bond types were given for "
+                f"{len(self.bonds)} bonds"
+            )
         cell = self.atoms.cell.array
-        images = self._shifted_images(cells)
-        if images is None:
+        if self._bond_vectors is None:
             return _periodic_bonds(
                 cell, fractional, self.bonds, self.bond_types
             )
-        i, j = self.bonds.T
+        images = self._images(fractional)
+        i, j = np.reshape(self.bonds, (-1, 2)).T
         vectors = (fractional[j] + images - fractional[i]) @ cell
         return [
             cif.Bond(int(a), int(b), float(length), tuple(image), bond_type)
@@ -223,8 +300,8 @@ class Framework:
             is left untouched.
         """
         path = cif.cif_path(filename)
-        cells = _cells(self.atoms)
-        fractional = self.atoms.get_scaled_positions(wrap=False) - cells
+        fractional = self.atoms.get_scaled_positions(wrap=False)
+        fractional -= _cells(self.atoms)
         cif.write_cif(
             path,
             name=path.stem,
@@ -233,27 +310,41 @@ class Framework:
             # Adding 0 turns -0.0 into 0.0.
             fractional=fractional.round(5) + 0.0,
             charges=self.atoms.get_initial_charges(),
-            bonds=self._bonds_for_cif(fractional, cells),
+            bonds=self._bonds_for_cif(fractional),
             comments=self._cif_comments(),
         )
 
     def _cif_comments(self):
-        """Describe the build for the comment block of the CIF file."""
-        topology = self.info["topology"]
-        located_bbs = self.info["located_bbs"]
+        """Describe the build for the comment block of the CIF file.
 
-        comments = ["Generated by pormake.", f"{topology}", "Building blocks:"]
-        for i in topology.node_indices:
-            t = topology.node_types[i]
-            comments.append(f"    Node {i}, Type {t}, {located_bbs[i]}")
-        for i in topology.edge_indices:
-            t = tuple(topology.edge_types[i])
-            comments.append(f"    Edge {i}, Type {t}, {located_bbs[i]}")
-        comments += [
-            f"Relax obj value: {self.info['relax_obj']:.3f}",
-            f"Max RMSD: {self.info['max_rmsd']:.3f}",
-            f"Mean RMSD: {self.info['mean_rmsd']:.3f}",
-        ]
+        A framework that did not come out of a builder lacks some or all
+        entries of ``info``; what is not known is left out.
+        """
+        info = self.info
+        comments = ["Generated by pormake."]
+        if "packing" in info:
+            comments.append(f"Packing: {info['packing']['summary']}")
+
+        topology = info.get("topology")
+        located_bbs = info.get("located_bbs")
+        if topology is not None:
+            comments.append(f"{topology}")
+        if topology is not None and located_bbs is not None:
+            comments.append("Building blocks:")
+            for i in topology.node_indices:
+                t = topology.node_types[i]
+                comments.append(f"    Node {i}, Type {t}, {located_bbs[i]}")
+            for i in topology.edge_indices:
+                t = tuple(topology.edge_types[i])
+                comments.append(f"    Edge {i}, Type {t}, {located_bbs[i]}")
+
+        for key, name in (
+            ("relax_obj", "Relax obj value"),
+            ("max_rmsd", "Max RMSD"),
+            ("mean_rmsd", "Mean RMSD"),
+        ):
+            if info.get(key) is not None:
+                comments.append(f"{name}: {info[key]:.3f}")
         return comments
 
     def view(self, *args, **kwargs):

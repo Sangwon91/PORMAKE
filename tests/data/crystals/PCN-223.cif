@@ -1,0 +1,305 @@
+#------------------------------------------------------------------------------
+#$Date: 2016-03-22 21:09:21 +0100 (Tue 22 de Mar de 2016) $
+#$Revision: 179033 $
+#$URL: svn://www.crystallography.net/cod/cif/4/12/31/4123113.cif $
+#------------------------------------------------------------------------------
+#
+# This file is available in the Crystallography Open Database (COD),
+# http://www.crystallography.net/
+#
+# All data on this site have been placed in the public domain by the
+# contributors.
+#
+data_4123113
+loop_
+_publ_author_name
+'Feng, Dawei'
+'Gu, Zhi-Yuan'
+'Chen, Ying-Pin'
+'Park, Jihye'
+'Wei, Zhangwen'
+'Sun, Yujia'
+'Bosch, Mathieu'
+'Yuan, Shuai'
+'Zhou, Hong-Cai'
+_publ_section_title
+;
+ A Highly Stable Porphyrinic Zirconium Metal-Organic Frame-work with shp-a
+ Topology.
+;
+_journal_name_full               'Journal of the American Chemical Society'
+_journal_page_first              141212123922008
+_journal_paper_doi               10.1021/ja510525s
+_journal_year                    2014
+_chemical_formula_moiety         'C144 H72 Cl3 Fe3 N12 O24 Zr6'
+_chemical_formula_sum            'C144 H72 Cl3 Fe3 N12 O24 Zr6'
+_chemical_formula_weight         3175.36
+_chemical_name_systematic
+;
+ ?
+;
+_space_group_IT_number           175
+_symmetry_cell_setting           hexagonal
+_symmetry_space_group_name_Hall  '-P 6'
+_symmetry_space_group_name_H-M   'P 6/m'
+_atom_sites_solution_hydrogens   geom
+_atom_sites_solution_primary     direct
+_atom_sites_solution_secondary   difmap
+_audit_creation_method           SHELXL-97
+_cell_angle_alpha                90.00
+_cell_angle_beta                 90.00
+_cell_angle_gamma                120.00
+_cell_formula_units_Z            1
+_cell_length_a                   21.43(3)
+_cell_length_b                   21.43(3)
+_cell_length_c                   16.89(2)
+_cell_measurement_reflns_used    117
+_cell_measurement_temperature    110(2)
+_cell_measurement_theta_max      10.9692
+_cell_measurement_theta_min      2.1944
+_cell_volume                     6717(15)
+_computing_cell_refinement       'SAINT+ ver. (Bruker, 2001)'
+_computing_data_collection       'APEX2  (Bruker, 2008)'
+_computing_data_reduction        'SAINT+ ver. (Bruker, 2001)'
+_computing_molecular_graphics    'SHELXTL (Sheldrick, 2008)'
+_computing_publication_material  'SHELXTL (Sheldrick, 2008)'
+_computing_structure_refinement  'SHELXL-97 (Sheldrick, 2008)'
+_computing_structure_solution    'SHELXS-97 (Sheldrick, 2008)'
+_diffrn_ambient_temperature      110(2)
+_diffrn_measured_fraction_theta_full 0.992
+_diffrn_measured_fraction_theta_max 0.992
+_diffrn_measurement_device_type  'Bruker SMART APEX II CCD area detector'
+_diffrn_measurement_method       'phi and omega scans'
+_diffrn_radiation_monochromator  graphite
+_diffrn_radiation_source         'fine-focus sealed tube'
+_diffrn_radiation_type           MoK\a
+_diffrn_radiation_wavelength     0.71073
+_diffrn_reflns_av_R_equivalents  0.1911
+_diffrn_reflns_av_sigmaI/netI    0.1005
+_diffrn_reflns_limit_h_max       13
+_diffrn_reflns_limit_h_min       -17
+_diffrn_reflns_limit_k_max       17
+_diffrn_reflns_limit_k_min       -11
+_diffrn_reflns_limit_l_max       13
+_diffrn_reflns_limit_l_min       -13
+_diffrn_reflns_number            13030
+_diffrn_reflns_theta_full        16.72
+_diffrn_reflns_theta_max         16.72
+_diffrn_reflns_theta_min         1.63
+_exptl_absorpt_coefficient_mu    0.447
+_exptl_absorpt_correction_T_max  0.9780
+_exptl_absorpt_correction_T_min  0.9159
+_exptl_absorpt_correction_type   multi-scan
+_exptl_absorpt_process_details   'SADABS (Sheldrick, 2008)'
+_exptl_crystal_colour            'Dark Brown'
+_exptl_crystal_density_diffrn    0.785
+_exptl_crystal_density_meas      ?
+_exptl_crystal_density_method    'not measured'
+_exptl_crystal_description       Spindle
+_exptl_crystal_F_000             1581
+_exptl_crystal_size_max          0.20
+_exptl_crystal_size_mid          0.05
+_exptl_crystal_size_min          0.05
+_refine_diff_density_max         0.753
+_refine_diff_density_min         -0.548
+_refine_diff_density_rms         0.098
+_refine_ls_extinction_method     none
+_refine_ls_goodness_of_fit_ref   1.013
+_refine_ls_hydrogen_treatment    calc
+_refine_ls_matrix_type           full
+_refine_ls_number_parameters     89
+_refine_ls_number_reflns         1315
+_refine_ls_number_restraints     28
+_refine_ls_restrained_S_all      1.002
+_refine_ls_R_factor_all          0.1922
+_refine_ls_R_factor_gt           0.1331
+_refine_ls_shift/su_max          0.000
+_refine_ls_shift/su_mean         0.000
+_refine_ls_structure_factor_coef Fsqd
+_refine_ls_weighting_details
+'calc w=1/[\s^2^(Fo^2^)+(0.1800P)^2^+21.0000P] where P=(Fo^2^+2Fc^2^)/3'
+_refine_ls_weighting_scheme      calc
+_refine_ls_wR_factor_gt          0.3131
+_refine_ls_wR_factor_ref         0.3473
+_reflns_number_gt                703
+_reflns_number_total             1315
+_reflns_threshold_expression     >2sigma(I)
+_cod_data_source_file            ja510525s_si_002.cif
+_cod_data_source_block           p6m_sq
+_cod_depositor_comments
+;
+The following automatic conversions were performed:
+
+'_symmetry_cell_setting' value 'Hexagonal' changed to 'hexagonal'
+according to
+/home/saulius/struct/COD-crude-data--automatic-downloads/rss-feeds/ACS/lib/dictionaries/cif_core.dic
+dictionary named 'cif_core.dic' version 2.4.2 from 2011-04-26.
+
+Automatic conversion script
+Id: cif_fix_values 2935 2014-11-11 08:27:57Z andrius
+
+The following automatic conversions were performed:
+
+'_exptl_crystal_density_meas' value 'not measured' was changed to '?'
+- the value is perceived as not measured.
+
+Automatic conversion script
+Id: cif_fix_values 3008 2015-01-20 13:52:24Z robertas
+;
+_cod_original_sg_symbol_H-M      P6/m
+_cod_database_code               4123113
+loop_
+_symmetry_equiv_pos_as_xyz
+'x, y, z'
+'x-y, x, z'
+'-y, x-y, z'
+'-x, -y, z'
+'-x+y, -x, z'
+'y, -x+y, z'
+'-x, -y, -z'
+'-x+y, -x, -z'
+'y, -x+y, -z'
+'x, y, -z'
+'x-y, x, -z'
+'-y, x-y, -z'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_U_iso_or_equiv
+_atom_site_adp_type
+_atom_site_occupancy
+_atom_site_symmetry_multiplicity
+_atom_site_calc_flag
+_atom_site_refinement_flags
+Zr1 Zr 0.0665(3) 0.1342(3) 0.0000 0.0581(19) Uani 0.33 2 d SP
+Zr2 Zr -0.0003(2) 0.0774(2) 0.1046(2) 0.0581(19) Uani 0.33 1 d P
+O1 O -0.0016(13) 0.1832(7) 0.0759(10) 0.262(11) Uani 1 1 d D
+O2 O 0.0772(9) 0.1751(8) 0.1376(12) 0.295(12) Uani 1 1 d D
+N1 N 0.0000 0.5000 0.3867(15) 0.253(7) Uani 1 2 d S
+N2 N 0.005(2) 0.4108(17) 0.5000 0.253(7) Uani 1 2 d S
+C2 C -0.0026(19) 0.4471(14) 0.3236(10) 0.253(7) Uani 1 1 d D
+C1 C -0.0019(17) 0.4675(8) 0.2476(10) 0.253(7) Uani 1 1 d D
+H1A H -0.0037 0.4407 0.2019 0.304 Uiso 1 1 calc R
+C3 C 0.0012(9) 0.3881(8) 0.3542(8) 0.253(7) Uani 1 1 d D
+C4 C -0.0069(19) 0.3585(13) 0.4304(11) 0.253(7) Uani 1 1 d D
+C5 C -0.0117(16) 0.2975(12) 0.45992(6) 0.258(16) Uani 1 1 d D
+H5A H -0.0146 0.2595 0.4283 0.310 Uiso 1 1 calc R
+C6 C 0.0115(6) 0.3460(6) 0.2899(7) 0.503(17) Uani 1 1 d D
+C7 C -0.0481(5) 0.2886(8) 0.2545(10) 0.503(17) Uani 1 1 d D
+H7A H -0.0952 0.2793 0.2669 0.603 Uiso 1 1 calc R
+C8 C -0.0388(6) 0.2447(8) 0.2008(11) 0.503(17) Uani 1 1 d D
+H8A H -0.0796 0.2055 0.1766 0.603 Uiso 1 1 calc R
+C11 C 0.0804(5) 0.3595(8) 0.2715(12) 0.503(17) Uani 1 1 d D
+H11A H 0.1212 0.3987 0.2957 0.603 Uiso 1 1 calc R
+C12 C 0.0394(9) 0.2045(6) 0.1346(7) 0.503(17) Uani 1 1 d D
+C9 C 0.0301(6) 0.2582(7) 0.1824(9) 0.503(17) Uani 1 1 d D
+C10 C 0.0897(5) 0.3157(9) 0.2179(13) 0.503(17) Uani 1 1 d D
+H10A H 0.1369 0.3249 0.2054 0.603 Uiso 1 1 calc R
+Fe1 Fe 0.0000 0.5000 0.5000 0.343(9) Uani 1 4 d S
+Cl4 Cl -0.145(3) 0.4253(16) 0.5000 0.343(9) Uani 0.50 2 d SP
+loop_
+_atom_site_aniso_label
+_atom_site_aniso_U_11
+_atom_site_aniso_U_22
+_atom_site_aniso_U_33
+_atom_site_aniso_U_23
+_atom_site_aniso_U_13
+_atom_site_aniso_U_12
+Zr1 0.054(2) 0.094(4) 0.013(3) 0.000 0.000 0.026(3)
+Zr2 0.054(2) 0.094(4) 0.013(3) 0.000 0.000 0.026(3)
+O1 0.47(3) 0.107(12) 0.191(16) -0.042(12) -0.11(2) 0.134(18)
+O2 0.44(3) 0.104(13) 0.27(2) -0.116(14) -0.09(2) 0.082(19)
+N1 0.52(2) 0.272(17) 0.095(9) 0.000 0.000 0.298(17)
+N2 0.52(2) 0.272(17) 0.095(9) 0.000 0.000 0.298(17)
+C2 0.52(2) 0.272(17) 0.095(9) 0.000 0.000 0.298(17)
+C1 0.52(2) 0.272(17) 0.095(9) 0.000 0.000 0.298(17)
+C3 0.52(2) 0.272(17) 0.095(9) 0.000 0.000 0.298(17)
+C4 0.52(2) 0.272(17) 0.095(9) 0.000 0.000 0.298(17)
+C5 0.53(5) 0.24(3) 0.111(19) 0.061(17) 0.01(2) 0.27(3)
+C6 1.07(5) 0.48(3) 0.251(16) -0.118(17) 0.00(3) 0.61(4)
+C7 1.07(5) 0.48(3) 0.251(16) -0.118(17) 0.00(3) 0.61(4)
+C8 1.07(5) 0.48(3) 0.251(16) -0.118(17) 0.00(3) 0.61(4)
+C11 1.07(5) 0.48(3) 0.251(16) -0.118(17) 0.00(3) 0.61(4)
+C12 1.07(5) 0.48(3) 0.251(16) -0.118(17) 0.00(3) 0.61(4)
+C9 1.07(5) 0.48(3) 0.251(16) -0.118(17) 0.00(3) 0.61(4)
+C10 1.07(5) 0.48(3) 0.251(16) -0.118(17) 0.00(3) 0.61(4)
+Fe1 0.74(3) 0.275(14) 0.175(8) 0.000 0.000 0.376(18)
+Cl4 0.74(3) 0.275(14) 0.175(8) 0.000 0.000 0.376(18)
+loop_
+_atom_type_symbol
+_atom_type_description
+_atom_type_scat_dispersion_real
+_atom_type_scat_dispersion_imag
+_atom_type_scat_source
+C C 0.0033 0.0016 'International Tables Vol C Tables 4.2.6.8 and 6.1.1.4'
+H H 0.0000 0.0000 'International Tables Vol C Tables 4.2.6.8 and 6.1.1.4'
+Fe Fe 0.3463 0.8444 'International Tables Vol C Tables 4.2.6.8 and 6.1.1.4'
+N N 0.0061 0.0033 'International Tables Vol C Tables 4.2.6.8 and 6.1.1.4'
+O O 0.0106 0.0060 'International Tables Vol C Tables 4.2.6.8 and 6.1.1.4'
+Zr Zr -2.9673 0.5597 'International Tables Vol C Tables 4.2.6.8 and 6.1.1.4'
+Cl Cl 0.1484 0.1585 'International Tables Vol C Tables 4.2.6.8 and 6.1.1.4'
+loop_
+_geom_bond_atom_site_label_1
+_geom_bond_atom_site_label_2
+_geom_bond_distance
+_geom_bond_site_symmetry_2
+Zr1 Zr2 2.215(5) .
+Zr1 Zr2 2.215(5) 10
+Zr1 Zr2 2.218(6) 9
+Zr1 Zr2 2.218(6) 6
+Zr1 O2 2.454(18) .
+Zr1 O2 2.454(18) 10
+Zr1 Zr1 2.490(7) 2
+Zr1 Zr1 2.490(7) 9
+Zr1 O1 2.53(2) .
+Zr1 O1 2.53(2) 10
+Zr1 O1 2.522(15) 6
+Zr1 O1 2.522(15) 9
+Zr2 Zr2 1.662(5) 6
+Zr2 Zr2 1.662(5) 2
+Zr2 O2 1.994(15) .
+Zr2 O2 2.163(13) 2
+Zr2 Zr1 2.218(6) 2
+Zr2 O1 2.331(15) .
+Zr2 C12 2.467(11) .
+Zr2 Zr2 2.878(9) 5
+Zr2 Zr2 2.878(9) 3
+Zr2 Zr2 3.323(10) 4
+Zr2 Zr1 3.474(7) 9
+O1 C12 1.250(2) .
+O1 Zr1 2.522(15) 2
+O2 C12 1.250(3) .
+O2 Zr2 2.163(13) 6
+N1 C2 1.54(2) 4_565
+N1 C2 1.54(2) .
+N1 Fe1 1.91(3) .
+N2 C4 1.56(2) .
+N2 C4 1.56(2) 10_556
+N2 Fe1 1.96(3) .
+C2 C1 1.354(3) .
+C2 C3 1.406(3) .
+C1 C1 1.354(3) 4_565
+C1 H1A 0.9500 .
+C3 C4 1.406(2) .
+C3 C6 1.4980(19) .
+C4 C5 1.354(3) .
+C5 C5 1.354(3) 10_556
+C5 H5A 0.9500 .
+C6 C7 1.3899(19) .
+C6 C11 1.390(2) .
+C7 C8 1.3900(16) .
+C7 H7A 0.9500 .
+C8 C9 1.390(2) .
+C8 H8A 0.9500 .
+C11 C10 1.3901(16) .
+C11 H11A 0.9500 .
+C12 C9 1.499(2) .
+C9 C10 1.3905(19) .
+C10 H10A 0.9500 .
+Fe1 N1 1.91(3) 7_566
+Fe1 N2 1.96(3) 7_566
+Fe1 Cl4 2.70(5) .
+Fe1 Cl4 2.70(5) 7_566

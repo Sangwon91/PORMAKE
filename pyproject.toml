@@ -26,19 +26,19 @@ classifiers = [
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Chemistry",
     "Typing :: Typed",
 ]
-requires-python = ">=3.11.5"
+requires-python = ">=3.12"
 dependencies = [
     "ase>=3.23.0",
     "networkx>=3.1",
     "numpy>=1.26",
-    "pymatgen>=2023.8.10",
-    "scipy>=1.11.1",
+    "pymatgen>=2024.5.1",
+    "scipy>=1.11.2",
     # Older versions misidentify subgroups, e.g. R-3m as P-1.
     "spglib>=2.7.0",
 ]
@@ -103,7 +103,7 @@ markers = [
 
 [tool.ruff]
 line-length = 80
-target-version = "py311"
+target-version = "py312"
 # Markdown holds illustrative snippets and dated design notes, not code to lint.
 extend-exclude = ["example", "*.md"]
 

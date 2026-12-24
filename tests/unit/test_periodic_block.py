@@ -93,6 +93,18 @@ def test_a_written_block_is_read_back_unchanged(name, tmp_path):
     )
 
 
+def test_partial_charges_are_written(tmp_path):
+    """They would get lost between two programs otherwise."""
+    block = load_periodic_block("Zn-MOF-74")
+    charges = np.linspace(-1, 1, block.n_atoms)
+    block.atoms.set_initial_charges(charges)
+    block.write(tmp_path / "rod.xyz")
+    again = PeriodicBlock(tmp_path / "rod.xyz")
+    np.testing.assert_allclose(
+        again.atoms.get_initial_charges(), charges, atol=1e-5
+    )
+
+
 @pytest.mark.parametrize("name", periodic_block_names())
 def test_every_bundled_block_loads_and_names_its_source(name):
     """Bonds found from distances agree with those listed in the files."""
