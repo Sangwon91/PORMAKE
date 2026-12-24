@@ -8,7 +8,7 @@ correspondence of their atoms and measures how much they differ.
 
 import itertools
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 
 import numpy as np
@@ -42,6 +42,8 @@ class Shape:
         Translations that map the unit onto itself.
     colors : tuple of int
         Classes of equivalent atoms, see :class:`Colors`.
+    ties : list of (int, int)
+        Atoms that belong together although no bonds connect them.
     """
 
     numbers: np.ndarray
@@ -49,20 +51,23 @@ class Shape:
     bonds: list
     lattice: np.ndarray
     colors: tuple = ()
+    ties: list = field(default_factory=list)
 
     @cached_property
     def neighbors(self):
-        """list of list of int: Bonded atoms without bonds between metals.
+        """list of list of int: Atoms bonded or tied to each one.
+
+        Bonds between metal atoms are missing.
 
         Whether two metal atoms count as bonded depends on the radius that one
         gives them, so this must not make a difference.
         """
         neighbors = [[] for _ in self.numbers]
         metal = [is_metal(n) for n in self.numbers.tolist()]
-        for i, j in self.bonds:
-            if not (metal[i] and metal[j]):
-                neighbors[i].append(j)
-                neighbors[j].append(i)
+        pairs = [(i, j) for i, j in self.bonds if not (metal[i] and metal[j])]
+        for i, j in pairs + self.ties:
+            neighbors[i].append(j)
+            neighbors[j].append(i)
         return neighbors
 
     @property

@@ -19,7 +19,8 @@ atoms, too. The group stays with its metal atoms, and the cores that it ties
 together become one cluster. Where one group belongs to several clusters at the
 same time, the bonds inside its chelate rings are cut (the ring of MOF-74), and
 if it has none, the bonds to the metal atoms (the pillar DABCO, the imidazolate
-of a ZIF).
+of a ZIF). Metal atoms that such a group ties together still make up one cluster,
+even if nothing else holds them (two triazolates fused to one benzene ring).
 """
 
 import itertools
@@ -58,6 +59,9 @@ class Cuts:
     ----------
     bonds : frozenset of int
         Numbers of the bonds in the graph.
+    ties : frozenset of (int, int, (int, int, int))
+        Atoms that belong to one unit although nothing in it holds them
+        together, with the cell of the second one relative to the first.
     convention : str
         The convention they were chosen by.
     warnings : tuple of str
@@ -65,6 +69,7 @@ class Cuts:
     """
 
     bonds: frozenset
+    ties: frozenset
     convention: str
     warnings: tuple
 
@@ -98,15 +103,15 @@ def find_cuts(graph, numbers, convention="blocks"):
             + ", ".join(CONVENTIONS)
         )
     numbers = [int(n) for n in numbers]
-    bonds, warnings = set(), []
+    bonds, ties, warnings = set(), set(), []
     for piece in graph.whole:
         if piece.rank == 0:
             continue
         framework = _Framework(graph, numbers, piece)
-        found, doubts = framework.cut(convention)
-        bonds |= found
-        warnings += [text for text in doubts if text not in warnings]
-    return Cuts(frozenset(bonds), convention, tuple(warnings))
+        bonds |= framework.cut(convention)
+        ties |= framework.ties
+        warnings += [w for w in framework.warnings if w not in warnings]
+    return Cuts(frozenset(bonds), frozenset(ties), convention, tuple(warnings))
 
 
 @dataclass(frozen=True, eq=False)
@@ -144,11 +149,12 @@ class _Framework:
         self.metals = [i for i in piece.cells if i in self.cores]
         others = [i for i in piece.cells if i not in self.cores]
         self.ligands = graph.pieces(others)
+        self.ties = set()
         self.warnings = []
         self._rings = {}
 
     def cut(self, convention):
-        """Return the numbers of the bonds to cut, and the doubts."""
+        """Return the numbers of the bonds to cut."""
         if not self.metals:
             clusters = self._cut_covalent(convention)
         elif convention == "ligand":
@@ -157,7 +163,9 @@ class _Framework:
             clusters = self._cut_ligands(convention)
         self._absorb(clusters)
         self._check(clusters)
-        return self._separating(clusters), self.warnings
+        bonds = self._separating(clusters)
+        self._drop_needless_ties(bonds)
+        return bonds
 
     # Results.
 
@@ -192,6 +200,18 @@ class _Framework:
             bond
             for bond, i, j, image in self._bonds()
             if clusters.instance(i) != clusters.instance(j, image)
+        }
+
+    def _drop_needless_ties(self, cut):
+        """Keep only the ties between atoms that no other bonds connect."""
+        connected = Clusters(self.graph.n_vertices)
+        for bond, i, j, image in self._bonds():
+            if bond not in cut:
+                connected.join(i, j, image)
+        self.ties = {
+            (i, j, image)
+            for i, j, image in self.ties
+            if connected.instance(i) != connected.instance(j, image)
         }
 
     def _is_too_large(self, clusters):
@@ -471,6 +491,7 @@ class _Framework:
             return self._resolved(cut)
         self._settle_shared(clusters, shared)
         if not self._is_too_large(clusters):
+            self._tie_metals(clusters, shared)
             return clusters
         self._warn(
             "With their donor groups, the metal atoms make up a unit that "
@@ -621,8 +642,9 @@ class _Framework:
     def _attach_tied(self, clusters, fragments):
         """Attach fragments that belong to one cluster, and return the rest.
 
-        Every fragment that is attached may join clusters, so the others are
-        looked at again until nothing changes. The order does not matter.
+        The metal atoms that one of the others ties together are joined without
+        it. Everything that is joined may tie more, so the fragments are looked
+        at again until nothing changes. The order does not matter.
         """
         rest = [fragment for fragment in fragments if fragment.holds]
         for fragment in rest:
@@ -631,13 +653,22 @@ class _Framework:
                 known, home = first.setdefault(donor, (metal, cell))
                 clusters.join(known, metal, subtract(cell, home))
         while True:
-            shared = []
+            shared, changed = [], False
             for fragment in rest:
-                if len(self._sides(fragment, clusters)) == 1:
+                sides = self._sides(fragment, clusters)
+                if len(sides) == 1:
                     self._attach(clusters, fragment, fragment.holds)
-                else:
-                    shared.append(fragment)
-            if len(shared) == len(rest):
+                    continue
+                shared.append(fragment)
+                for (_, first, home, _), *others in sides:
+                    for _, metal, cell, _ in others:
+                        step = subtract(cell, home)
+                        if clusters.instance(first) != clusters.instance(
+                            metal, step
+                        ):
+                            clusters.join(first, metal, step)
+                            changed = True
+            if len(shared) == len(rest) and not changed:
                 return shared
             rest = shared
 
@@ -657,6 +688,17 @@ class _Framework:
                 )
         for fragment, side in chosen:
             self._attach(clusters, fragment, side)
+
+    def _tie_metals(self, clusters, shared):
+        """Keep the metal atoms together that groups between clusters tie."""
+        for fragment in shared:
+            for side in self._sides(fragment, clusters):
+                for one, two in itertools.combinations(side, 2):
+                    (_, a, here, _), (_, b, there, _) = one, two
+                    if b < a:
+                        a, here, b, there = b, there, a, here
+                    if (a, here) != (b, there):
+                        self.ties.add((a, b, subtract(there, here)))
 
     def _sides(self, fragment, clusters):
         """Sort the bonds of a fragment to metal atoms by cluster.

@@ -161,6 +161,32 @@ SALICYLATES = f"""Zn1 O1, Zn1 O2, O1 C1, O5 C1, C1 C2, {RING}, C3 O2,
     C5 C8, C8 O3, C8 O6, C6 O4, O3 Zn1+a, O4 Zn1+a"""
 
 
+def test_triazolates_fused_to_one_ring_hold_a_cluster_each():
+    """Three metal atoms at each end, and nothing else between them."""
+    rings = ", ".join(
+        [
+            benzene("C1", "C2", "C3", "C4", "C5", "C6"),
+            "C1 N1, N1 N2, N2 N3, N3 C2, C4 N4, N4 N5, N5 N6, N6 C5",
+        ]
+    )
+    held = "N1 Zn1, N2 Zn2, N3 Zn3, N4 Zn1+a, N5 Zn2+a, N6 Zn3+a"
+    sketch = Sketch(f"{rings}, {held}")
+
+    pairs, warnings = sketch.cut()
+
+    assert len(pairs) == 6
+    assert all(b.startswith("Zn") for _, b in pairs)
+    assert warnings == ()
+    ties = find_cuts(sketch.graph, sketch.numbers).ties
+    assert {
+        (sketch.names[i], sketch.names[j], image) for i, j, image in ties
+    } == {
+        ("Zn1", "Zn2", (0, 0, 0)),
+        ("Zn1", "Zn3", (0, 0, 0)),
+        ("Zn2", "Zn3", (0, 0, 0)),
+    }
+
+
 def test_a_ring_shared_by_two_clusters_is_cut_out():
     """The linker of MOF-74 leaves its carboxylates and oxides behind."""
     assert Sketch(SALICYLATES).cut()[0] == {

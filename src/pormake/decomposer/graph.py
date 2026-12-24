@@ -221,6 +221,23 @@ class BondGraph:
         """list of Piece: The connected parts of the graph."""
         return self.pieces()
 
+    def with_bonds(self, bonds):
+        """Return a graph with more bonds, numbered after those of this one.
+
+        Parameters
+        ----------
+        bonds : iterable of (int, int, (int, int, int))
+            Ends and images.
+
+        Returns
+        -------
+        BondGraph
+        """
+        bonds = [*self.bonds, *bonds]
+        return BondGraph(
+            self.n_vertices, [b[:2] for b in bonds], [b[2] for b in bonds]
+        )
+
     def pieces(self, vertices=None, cut=frozenset()):
         """Return the connected parts of a part of the graph.
 
