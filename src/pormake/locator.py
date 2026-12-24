@@ -19,11 +19,11 @@ optima that a single permutation guess can fall into.
 
 import functools
 import itertools
-import warnings
 
 import numpy as np
 import scipy
 
+from .fits import superimpose
 from .log import logger
 
 
@@ -51,7 +51,8 @@ def find_best_permutation(p, q):
         aligned, element-wise, with ``p``.
     """
     dist = p[:, np.newaxis] - q[np.newaxis, :]
-    dist = np.linalg.norm(dist, axis=-1)
+    # Rounding errors must not decide between equal distances.
+    dist = np.linalg.norm(dist, axis=-1).round(6)
 
     _, perm = scipy.optimize.linear_sum_assignment(dist)
 
@@ -61,12 +62,9 @@ def find_best_permutation(p, q):
 def find_best_orientation(p, q):
     """Find the rotation that best overlays ``q`` onto ``p``.
 
-    Wraps :func:`scipy.spatial.transform.Rotation.align_vectors`
-    (Kabsch algorithm) to obtain the rigid rotation minimizing the
-    squared distance between the already-paired point sets. The returned
-    error is converted from the root-"sum"-squared distance that SciPy
-    reports into a per-point root-mean-square deviation (RMSD), the
-    quantity the rest of the pipeline uses to compare fits.
+    This is the rigid rotation that minimizes the squared distance between
+    the already-paired point sets (Kabsch algorithm). Two points leave the
+    turn about their axis open; they are rotated as little as possible.
 
     Parameters
     ----------
@@ -79,20 +77,13 @@ def find_best_orientation(p, q):
     Returns
     -------
     U : numpy.ndarray
-        ``(3, 3)`` rotation matrix. It is transposed so that it can be
-        applied as ``positions @ U`` (right-multiplication of row
-        vectors) by the callers.
+        ``(3, 3)`` rotation matrix, to be applied as ``positions @ U``
+        (right-multiplication of row vectors).
     rmsd : float
         Per-point RMSD of the aligned configuration.
     """
-    with warnings.catch_warnings():
-        if len(p) == 2:
-            # Two points leave the rotation about their axis open. Whoever
-            # fits a linker knows that, so there is nothing to warn about.
-            warnings.simplefilter("ignore", UserWarning)
-        # This function gives root "sum" squared distance...
-        U, rmsd = scipy.spatial.transform.Rotation.align_vectors(p, q)
-    return U.as_matrix().T, np.sqrt(np.square(rmsd) / len(p))
+    U, rmsd = superimpose(p, q)
+    return U, float(rmsd)
 
 
 @functools.lru_cache(maxsize=16)
@@ -192,7 +183,8 @@ class Locator:
             seen.add(key)
 
             U, rmsd_val = find_best_orientation(p_coord, q_coord[q_perm])
-            if rmsd_val < min_rmsd_val:
+            # The first of equal fits wins, not the one with less noise.
+            if rmsd_val < min_rmsd_val - 1e-6:
                 min_rmsd_val = rmsd_val
                 min_rmsd_U = U
                 min_perm = q_perm

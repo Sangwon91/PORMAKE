@@ -815,7 +815,7 @@ class RigidBlocks:
         strain : float
         """
         if motions is None:
-            motions = scipy.sparse.eye_array(self.n_motions, format="csr")
+            motions = scipy.sparse.identity(self.n_motions, format="csr")
         motions = scipy.sparse.csr_matrix(motions)
 
         damping = 1e-2

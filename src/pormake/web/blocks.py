@@ -16,8 +16,8 @@ from scipy.sparse.csgraph import connected_components
 
 from ..building_block import BuildingBlock
 from ..database import Database
+from ..fits import good_fits, mirror_gain
 from ..locator import Locator
-from ..orientation import good_fits, is_achiral
 from ..periodic_block import (
     PeriodicBlock,
     load_periodic_block,
@@ -338,15 +338,12 @@ def find_turns(
 
     Each is an order of the connection points, as the builder takes it in
     ``permutations``. A linker can only be turned around. The mirror image is
-    used where it is no other molecule, or if nothing else fits.
+    used where the builder would use it.
     """
     if topology.node_types[slot] < 0:
         return [[0, 1], [1, 0]]
     target = topology.local_structure(slot).positions
     points = block.local_structure().positions
-    fits = good_fits(target, points, mirror=True)
-    own = [fit for fit in fits if not fit.mirrored]
-    if own and not is_achiral(block):
-        fits = own
+    fits = good_fits(target, points, mirror_gain(block))
     turns = [fit.permutation.tolist() for fit in fits]
     return [turn for i, turn in enumerate(turns) if turn not in turns[:i]]

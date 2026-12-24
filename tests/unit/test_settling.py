@@ -64,7 +64,7 @@ class TestResult:
         # The paddle wheels of HKUST-1 are not quite square and pull at the
         # cell, which stays cubic all the same.
         n_free = model.n_motions - 6 * (settled.space_group == "Fm-3m")
-        motions = scipy.sparse.eye_array(model.n_motions, n_free, format="csr")
+        motions = scipy.sparse.eye(model.n_motions, n_free, format="csr")
         for seed in range(2):
             step = np.random.default_rng(seed).normal(size=n_free)
             step[6 * model.n :] /= 10

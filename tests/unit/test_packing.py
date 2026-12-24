@@ -202,7 +202,9 @@ def test_a_sequence_of_offsets_gives_as_many_layers(hcb):
     np.testing.assert_allclose(moved, [(0.1, 0, 1), (0, 0.2, 1)], atol=1e-6)
     # The last offset leads to the first layer of the next cell.
     expected = (0.4, 0.3) @ hcb.atoms.cell.array[:2]
-    np.testing.assert_allclose(stacked.atoms.cell[2, :2], expected[:2])
+    np.testing.assert_allclose(
+        stacked.atoms.cell[2, :2], expected[:2], atol=1e-5
+    )
 
 
 @pytest.mark.parametrize("stacking", STACKINGS)

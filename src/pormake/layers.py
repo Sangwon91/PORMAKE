@@ -8,6 +8,10 @@ the cell is made just large enough for them.
 
 import numpy as np
 
+# Heights closer than this (angstrom) are equal, so that rounding errors do not
+# pull interlaced flat layers apart.
+SAME_HEIGHT = 1e-3
+
 
 def gather(topology):
     """Put a net in one piece along the axes that do not repeat.
@@ -23,7 +27,7 @@ def gather(topology):
         A copy whose edges do not leave the cell along these axes, or the net
         itself if it repeats along all.
     """
-    axes = _finite_axes(topology)
+    axes = finite_axes(topology)
     if not axes:
         return topology
     cell = topology.atoms.cell[:]
@@ -31,7 +35,8 @@ def gather(topology):
 
     def whole_cells(vector):
         """Return the closest lattice vector along the axes in question."""
-        return np.rint(vector @ inverse)[axes] @ cell[axes]
+        # Halfway between two it is always the upper one.
+        return np.floor(vector @ inverse + 0.5 + 1e-6)[axes] @ cell[axes]
 
     gathered = topology.copy()
     positions = gathered.atoms.positions
@@ -50,7 +55,7 @@ def gather(topology):
     return gathered
 
 
-def pack(net, bbs, gap):
+def pack(net, bbs, gap, regular_cell):
     """Fit the cell to the atoms along the axes that do not repeat.
 
     Afterwards the atoms start half a gap above the face of the cell. Several
@@ -66,38 +71,45 @@ def pack(net, bbs, gap):
         Placed building blocks by slot. They are moved.
     gap : float
         Distance between the outermost atoms of neighbors in angstrom.
+    regular_cell : numpy.ndarray of shape (3, 3)
+        Cell of the net before scaling. It tells in which directions
+        neighbors lie, which no edge of the scaled net does.
     """
-    axes = _finite_axes(net)
+    axes = finite_axes(net)
     if not axes:
         return
     cell = net.atoms.cell[:]
     repeating = np.delete(cell, axes, axis=0)
     # Layers and rods stand at right angles to the vectors that do not repeat.
-    across = cell[axes] - cell[axes] @ np.linalg.pinv(repeating) @ repeating
+    across = regular_cell[axes]
+    across = across - across @ np.linalg.pinv(repeating) @ repeating
     normals = np.linalg.pinv(across).T
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
 
     parts = [[slot for slot, *_ in part] for part in _connected_parts(net)]
+    # Connection points are not atoms, and they do not stay.
+    atoms = [
+        np.concatenate(
+            [
+                bbs[slot].atoms.positions[bbs[slot].atoms.numbers > 0]
+                for slot in part
+                if bbs[slot] is not None
+            ]
+        )
+        for part in parts
+    ]
     shifts = np.zeros((len(parts), 3))
     for axis, vector, normal in zip(axes, across, normals, strict=True):
         # Following this vector changes no height along the other normals.
         step = vector / (vector @ normal)
-        spans = []
-        for part in parts:
-            heights = np.concatenate(
-                [
-                    bbs[slot].atoms.positions @ normal
-                    for slot in part
-                    if bbs[slot] is not None
-                ]
-            )
-            spans.append((heights.min(), heights.max()))
+        heights = [positions @ normal for positions in atoms]
+        spans = [(h.min(), h.max()) for h in heights]
 
         top = min(spans)[0]
         shift = gap / 2 - top
         for n in sorted(range(len(parts)), key=spans.__getitem__):
             bottom, end = spans[n]
-            if bottom > top:
+            if bottom > top + SAME_HEIGHT:
                 shift += gap - (bottom - top)
             top = max(top, end)
             shifts[n] += shift * step
@@ -111,8 +123,8 @@ def pack(net, bbs, gap):
                 bbs[slot].set_centroid(bbs[slot].centroid + shift)
 
 
-def _finite_axes(topology):
-    """Return the indices of the cell vectors along which nothing repeats."""
+def finite_axes(topology):
+    """Return the numbers of the cell vectors along which nothing repeats."""
     return {3: [], 2: [2], 1: [0, 1]}[topology.periodicity]
 
 

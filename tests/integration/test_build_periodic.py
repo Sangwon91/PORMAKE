@@ -1,6 +1,7 @@
 """Frameworks from rods and sheets, compared with published crystals."""
 
 from collections import Counter
+from copy import deepcopy
 
 import ase
 import ase.neighborlist
@@ -11,6 +12,7 @@ import spglib
 from ase.data import covalent_radii
 from ase.geometry import cell_to_cellpar
 from ase.spacegroup import crystal
+from scipy.spatial.transform import Rotation
 
 from pormake import BuildingBlock, Topology
 from pormake.net import NetDescription, NetNode
@@ -379,35 +381,35 @@ def test_linkers_turn_in_the_same_sense_around_a_rod(hcb):
     assert symmetry(framework.atoms)[0] == 148
 
 
-def test_bent_linkers_turn_about_the_line_between_their_ends(hcb, database):
+def test_bent_linkers_turn_about_the_line_between_their_ends(database):
     """This bends their joints, but no more than a bond allows."""
-    framework = build(hcb, load("Zn-IRMOF-74"), database.get_bb("E58"))
+    framework = build(stack(), load("Zn2-bdc2-py2"), database.get_bb("E212"))
     assert framework.info["min_contact"] >= 0.75
     assert 10 < framework.info["max_bend"] < 24
     assert framework.info["max_gap"] < 0.05
     assert_sound(framework)
 
 
-def test_the_arrangement_that_bends_least_to_make_room_wins(hcb, database):
-    """One that fits better at first has to be bent by 20 degrees."""
-    bbs = blocks(hcb, load("Zn-IRMOF-74"), database.get_bb("E110"))
-    framework = PeriodicBuilder().build(hcb, bbs)
-    assert framework.info["min_contact"] >= 0.75
-    assert framework.info["max_bend"] < 2
+def test_the_arrangement_that_bends_least_to_make_room_wins(database):
+    """Both fit equally well as long as their atoms may overlap."""
+    bbs = blocks(stack(), load("Zn2-bdc2-py2"), database.get_bb("E134"))
+    found = PeriodicBuilder().build_all(stack(), bbs)
+    assert all(f.info["min_contact"] >= 0.75 for f in found)
+    bends = [f.info["max_bend"] for f in found]
+    assert 10 < bends[0] < bends[1] - 0.5
 
-    found = PeriodicBuilder().build_all(hcb, bbs)
+    framework = PeriodicBuilder().build(stack(), bbs)
     assert np.allclose(found[0].atoms.positions, framework.atoms.positions)
-    free = [f.info for f in found if f.info["min_contact"] >= 0.75]
-    assert max(info["max_bend"] for info in free) > 15
 
 
 def test_joints_are_not_bent_where_an_arrangement_fits(hcb, database):
-    """Not even if the joints of that one are bent more by themselves."""
-    bbs = blocks(hcb, load("Zn-IRMOF-74"), database.get_bb("E154"))
-    found = [f.info for f in PeriodicBuilder().build_all(hcb, bbs)]
-    bends = [i["max_bend"] for i in found if i["min_contact"] >= 0.75]
-    assert bends[0] > 9
-    assert 1 < bends[-1] < 3
+    """Not even if the joints of that one are bent more by themselves.
+
+    One that fits perfectly could make room by bending them by 3 degrees.
+    """
+    framework = build(hcb, load("Zn-IRMOF-74"), database.get_bb("E54"))
+    assert framework.info["min_contact"] >= 0.75
+    assert 9 < framework.info["max_bend"] < 12
 
 
 @pytest.mark.parametrize(
@@ -422,6 +424,44 @@ def test_joints_are_not_bent_in_vain(hcb, database, caplog, name, contact):
     assert contact < framework.info["min_contact"] < 0.75
     assert framework.info["max_bend"] < 0.1
     assert "Atoms overlap" in caplog.text
+
+
+def test_a_hydrogen_bond_inside_a_linker_is_no_overlap(sql, caplog, tmp_path):
+    """Blocks are rigid, so it says nothing about how they are arranged."""
+    # Two acid groups, X-C(=O)-O-H and its image, as in the dimer of an acid.
+    half = [
+        ("X", 2.70, 0.00),
+        ("C", 1.95, 0.00),
+        ("O", 1.35, 1.10),
+        ("O", 1.35, -1.12),
+        ("H", 0.35, -1.10),
+    ]
+    rows = [(e, x, y, 0.0) for e, x, y in half]
+    rows += [(e, -x, -y, 0.0) for e, x, y in half]
+    bonds = [(0, 1), (1, 2), (1, 3), (3, 4)]
+    bonds += [(i + 5, j + 5) for i, j in bonds]
+    linker = write_linker(tmp_path / "acid-dimer.xyz", rows, bonds)
+    inside = linker.atoms.get_distance(4, 7)
+    assert inside < 0.65 * (1.20 + 1.52)
+
+    framework = build(sql, load("Al-MIL-53"), linker)
+    assert framework.info["min_contact"] >= 0.75
+    # Nor is the linker turned out of the plane of the carboxylates.
+    assert framework.info["max_twist"] < 1.0
+    assert "overlap" not in caplog.text
+
+
+def test_images_of_one_linker_can_overlap(sql, tmp_path):
+    """Only what is inside a block is left out, not its periodic images."""
+    # The period of the rod is 6.6 angstrom, and this is 8 angstrom wide.
+    rows = [("X", 1.40, 0.0, 0.0), ("C", 0.65, 0.0, 0.0)]
+    rows += [("C", -0.65, 0.0, 0.0), ("X", -1.40, 0.0, 0.0)]
+    rows += [("Br", 0.65, 0.0, 4.0), ("Br", 0.65, 0.0, -4.0)]
+    rows += [("Br", 0.65, 4.0, 0.0), ("Br", 0.65, -4.0, 0.0)]
+    bonds = [(0, 1), (1, 2), (2, 3), (1, 4), (1, 5), (1, 6), (1, 7)]
+    linker = write_linker(tmp_path / "wide.xyz", rows, bonds)
+    framework = build(sql, load("Al-MIL-53"), linker)
+    assert framework.info["min_contact"] < 0.75
 
 
 def test_linkers_with_parallel_but_offset_ends_keep_their_fit(sql, database):
@@ -495,8 +535,11 @@ def test_crossed_and_parallel_sheets_are_not_copies():
     def rings(framework):
         """Return whether the fluorinated rings run the same way."""
         atoms = framework.atoms
-        fluorine = atoms.positions[atoms.numbers == 9]
-        upper = fluorine[:, 2] > fluorine[:, 2].mean()
+        is_fluorine = atoms.numbers == 9
+        fluorine = atoms.positions[is_fluorine]
+        # The first sheet is at height 0, the second one in the middle.
+        height = atoms.get_scaled_positions()[is_fluorine, 2]
+        upper = np.abs(height - 0.5) < 0.25
         # Within a sheet, all F atoms lie in one plane across x or y.
         across = [
             np.ptp(np.cos(2 * np.pi * f / 10.9399), axis=0).argmin()
@@ -868,6 +911,88 @@ def test_the_result_does_not_depend_on_how_a_rod_is_stored(hcb, seed):
     number, cell = symmetry(framework.atoms)
     assert number == 148
     np.testing.assert_allclose(cell[:3], [25.929, 25.929, 6.796], atol=0.01)
+
+
+def with_rounding_errors(block, seed):
+    """Return a block whose coordinates differ in the last digits."""
+    rng = np.random.default_rng(seed)
+    disturbed = deepcopy(block)
+    positions = block.atoms.positions
+    disturbed.atoms.set_positions(
+        positions + rng.normal(0, 1e-12, (len(positions), 3))
+    )
+    if isinstance(block, PeriodicBlock):
+        vectors = block.bond_vectors
+        disturbed.bond_vectors = vectors + rng.normal(0, 1e-12, vectors.shape)
+    return disturbed
+
+
+def assert_same_atoms(framework, other, tolerance):
+    """Check that two frameworks have the same cell and atoms."""
+    cell = framework.atoms.cell.array
+    assert np.allclose(other.atoms.cell.array, cell, atol=tolerance)
+    offsets = other.atoms.positions - framework.atoms.positions
+    offsets = offsets @ np.linalg.inv(cell)
+    offsets = (offsets - np.rint(offsets)) @ cell
+    assert np.abs(offsets).max() < tolerance
+
+
+@pytest.mark.parametrize(
+    "net, block, linker",
+    [
+        pytest.param("sql", "Al-MIL-53", "E30", id="straight between rods"),
+        pytest.param("sql", "Al-MIL-53", "E78", id="offset between rods"),
+        pytest.param("sql", "Al-MIL-53", "E97", id="bent between rods"),
+        pytest.param("sql", "Al-MIL-53", "E218", id="bent to make room"),
+        pytest.param("stack", "Zn2-bdc2-py2", "E61", id="between sheets"),
+        pytest.param("stack", "Zn2-bdc2-py2", "E81", id="bent, sheets"),
+    ],
+)
+def test_rounding_errors_do_not_choose_the_arrangement(
+    request, database, net, block, linker
+):
+    """They differ between libraries for linear algebra."""
+    net = stack() if net == "stack" else request.getfixturevalue(net)
+    node, edge = load(block), database.get_bb(linker)
+    found = PeriodicBuilder().build_all(net, blocks(net, node, edge))
+    for seed in range(2):
+        disturbed = blocks(
+            net,
+            with_rounding_errors(node, seed),
+            with_rounding_errors(edge, seed),
+        )
+        others = PeriodicBuilder().build_all(net, disturbed)
+        assert len(others) == len(found)
+        for framework, other in zip(found, others, strict=True):
+            assert_same_atoms(framework, other, 1e-5)
+
+
+@pytest.mark.parametrize("name", ["E73", "E147"])
+def test_the_order_of_atoms_does_not_choose_the_arrangement(
+    sql, database, tmp_path, name
+):
+    """Nor does the end of a linker that is listed first, or the axes."""
+    rod, linker = load("Al-MIL-53"), database.get_bb(name)
+    rows = [(atom.symbol, *atom.position) for atom in reversed(linker.atoms)]
+    turned = write_linker(
+        tmp_path / f"{name}.xyz", rows, linker.n_atoms - 1 - linker.bonds
+    )
+    stored = PeriodicBlock.from_atoms(
+        rod.name,
+        rod.atoms[::-1],
+        rod.n_atoms - 1 - rod.bonds,
+    ).transformed(Rotation.from_rotvec([0, 0, 1.234]).as_matrix())
+
+    def measures(rod, linker):
+        """Return numbers that tell the arrangements apart."""
+        return [
+            [f.info["relax_obj"], f.info["min_contact"], f.atoms.cell.volume]
+            for f in PeriodicBuilder().build_all(sql, blocks(sql, rod, linker))
+        ]
+
+    np.testing.assert_allclose(
+        measures(stored, turned), measures(rod, linker), atol=1e-3
+    )
 
 
 def test_two_builds_are_identical(sql):

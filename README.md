@@ -60,6 +60,12 @@ If another package in your environment needs an older NumPy, name the version in
 pip install "numpy<2" pormake
 ```
 
+On Linux and Windows, NumPy spreads even small matrices over all processor cores, which slows a build down when other programs run as well. On a busy computer with ten cores, builds were 2.5 to 4 times faster with one thread, and the structures were the same.
+
+```bash
+export OPENBLAS_NUM_THREADS=1  # Before Python starts.
+```
+
 ## Quick start
 
 This script builds HKUST-1 and writes it to a file.

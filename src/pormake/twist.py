@@ -67,6 +67,7 @@ BEND_WEIGHT = 15.0
 # Weight of the overlap between atoms of the whole structure against the
 # energy of the joints. It is so large that overlaps are always avoided first.
 CLASH_WEIGHT = 1000.0
+# Steps (degrees) of the scan for the best twist. It is refined in steps of 1.
 CLASH_SCAN_STEP = 5
 MAX_CLASH_SWEEPS = 5
 
@@ -74,6 +75,10 @@ VDW_RADII = np.nan_to_num(vdw_radii, nan=DEFAULT_RADIUS)
 
 # No axis of a regular net is perpendicular or parallel to this direction.
 REFERENCE = np.array([1.0, np.sqrt(2.0), np.pi])
+
+# Both sides of a linker are alike if its atoms are balanced within this
+# (angstrom).
+SAME_SIDE = 1e-3
 
 
 @dataclass(frozen=True, slots=True)
@@ -378,6 +383,56 @@ def is_straight(bb):
     return np.linalg.norm(offsets, axis=1).max() < STRAIGHT_LINKER_RADIUS
 
 
+def stand_up(linker):
+    """Return a copy of a linker in a position that its atoms define.
+
+    Its axis runs along x and the plane in which most of it lies has a fixed
+    angle about the axis. So it does not matter how the linker lay in its file
+    when it is turned in steps.
+    """
+    along, across = _split(linker)
+    weights = linker.atoms.numbers / max(linker.atoms.numbers.sum(), 1)
+    spread, side = weights @ across**2, _heavier_side(linker)
+    turn = 0.0
+    if abs(spread) > SAME_SIDE:
+        turn = -np.angle(spread) / 2
+        if (side * np.exp(1j * turn)).real < 0:
+            turn += np.pi
+    elif abs(side) > SAME_SIDE:
+        turn = -np.angle(side)
+    across = across * np.exp(1j * turn)
+
+    linker = linker.copy()
+    linker.atoms.positions = np.column_stack(
+        [along, across.real, across.imag]
+    ) @ _axis_frame([1, 0, 0])
+    return linker
+
+
+def _split(linker):
+    """Return how far atoms are along the axis of a linker, and across it.
+
+    The second number is complex, for the last two vectors of its frame.
+    """
+    first, second = linker.connection_points
+    body = linker.atoms.positions - linker.centroid
+    along, right, up = (body @ _axis_frame(second - first).T).T
+    return along, right + 1j * up
+
+
+def _heavier_side(linker):
+    """Return in which direction most of a linker lies next to its axis.
+
+    The complex number is zero if both sides are alike.
+    """
+    along, across = _split(linker)
+    numbers = linker.atoms.numbers
+    # Atoms count more towards the second end, or else a linker with the same
+    # group on either side would have none.
+    weights = numbers * (1 + along / max(np.ptp(along), 1e-6))
+    return weights @ across / max(numbers.sum(), 1)
+
+
 @dataclass(frozen=True, slots=True)
 class _Rod:
     """A linker mounted on its axis, free to turn about it.
@@ -399,6 +454,9 @@ class _Rod:
         A linker atom, a node slot, the lattice translation of the node and
         one of its atoms, for all pairs of atoms at most two bonds apart.
         Their distance says nothing.
+    side : complex
+        Where most of the untwisted linker lies next to its axis, along the
+        last two vectors of ``frame``.
     """
 
     slot: int
@@ -407,6 +465,7 @@ class _Rod:
     body: np.ndarray
     joints: tuple
     adjacent: list
+    side: complex
 
     def positions(self, twist):
         """Return the atoms after turning the linker by an angle (radians)."""
@@ -426,10 +485,17 @@ class _Rod:
 
         Twists to both sides are often equally good. The one is taken that
         turns away from the plane of the first node in the same sense for
-        all parallel linkers.
+        all parallel linkers. They also turn the same side to ``REFERENCE``,
+        however they lie in their files.
         """
         starts = [_coplanar_twist(*joint) for joint in self.joints]
-        start = next((twist for twist in starts if twist is not None), 0.0)
+        start = next((twist for twist in starts if twist is not None), None)
+        if start is None:
+            start = -np.angle(self.side) if abs(self.side) > SAME_SIDE else 0
+        elif (self.side * np.exp(1j * start)).real < -SAME_SIDE:
+            # A plane is the same after half a turn, but the linker need not
+            # be.
+            start += np.pi
         sense = 1 if self.frame[0] @ REFERENCE > 0 else -1
         energy = self.energy(start + sense * TWISTS)
         return start + sense * preferred_twist(energy)
@@ -518,6 +584,7 @@ def _mount(edge, cell, bbs, groups, permutations):
         @ _axis_frame(second - first).T,
         joints=tuple(joints),
         adjacent=adjacent,
+        side=_heavier_side(linker),
     )
 
 
@@ -558,6 +625,7 @@ def _avoid_clashes(rods, cell, bbs):
     turnable = [n for n in turnable if neighbors[n]]
 
     steps = np.radians(np.arange(0, 360, CLASH_SCAN_STEP))
+    fine_steps = np.radians(np.arange(1 - CLASH_SCAN_STEP, CLASH_SCAN_STEP))
 
     for _ in range(MAX_CLASH_SWEEPS):
         turned = False
@@ -567,14 +635,17 @@ def _avoid_clashes(rods, cell, bbs):
             now = clash(twists[n])
             if now == 0:
                 continue
-            trials = preferred[n] + steps
-            costs = rod.energy(trials) + CLASH_WEIGHT * clash(trials)
-            best = int(np.argmin(costs.round(6)))
-            if costs[best] < (
-                rod.energy([twists[n]])[0] + CLASH_WEIGHT * now - 1e-3
-            ):
-                twists[n] = trials[best]
-                crowd.positions[rod.slot] = rod.positions(trials[best])[
+            lowest = rod.energy([twists[n]])[0] + CLASH_WEIGHT * now
+            start = preferred[n]
+            for turns in (steps, fine_steps):
+                trials = start + turns
+                costs = rod.energy(trials) + CLASH_WEIGHT * clash(trials)
+                # The first of equal ones, whatever the rounding errors.
+                best = int(np.argmax(costs <= costs.min() + 1e-3))
+                start = trials[best]
+            if costs[best] < lowest - 1e-3:
+                twists[n] = start
+                crowd.positions[rod.slot] = rod.positions(start)[
                     crowd.atoms[rod.slot]
                 ]
                 turned = True
@@ -787,7 +858,8 @@ def _compare_with_preferred(first, second, gap):
     """
     start = _coplanar_twist(first, second)
     scan = joint_energy(first, second.turned((start or 0.0) + TWISTS), gap)
-    energy = float(joint_energy(first, second, gap) - scan.min())
+    # The scan may just miss the lowest energy, and nothing is better than that.
+    energy = max(float(joint_energy(first, second, gap) - scan.min()), 0.0)
     if start is None:
         return np.nan, energy
     # Planes are the same after half a turn, and after a reflection.
