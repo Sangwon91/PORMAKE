@@ -301,24 +301,25 @@ class Builder:
 
         edge_bbs = _normalize_edge_types(edge_bbs or {})
 
-        used, undefined = set(), set()
+        types, undefined = set(), set()
         for i in topology.edge_indices:
             t = int(topology.node_types[i])
+            pair = tuple(sorted(int(n) for n in topology.edge_types[i]))
+            types |= {t, pair}
             if t not in edge_bbs:
-                t = tuple(sorted(int(n) for n in topology.edge_types[i]))
+                t = pair
             if t not in edge_bbs:
                 undefined.add(t)
                 continue
-            used.add(t)
             if edge_bbs[t] is not None:
                 bbs[i] = edge_bbs[t].copy()
 
-        unused = [
-            t for t, bb in edge_bbs.items() if t not in used and bb is not None
+        missing = [
+            t for t, bb in edge_bbs.items() if t not in types and bb is not None
         ]
-        if undefined and unused:
+        if undefined and missing:
             raise ValueError(
-                f"{topology.name} has no edges of type {unused}, for which "
+                f"{topology.name} has no edges of type {missing}, for which "
                 f"edge_bbs holds linkers, but edges of type "
                 f"{sorted(undefined)}, for which it holds none. Use None as "
                 "the value to leave edges empty."
