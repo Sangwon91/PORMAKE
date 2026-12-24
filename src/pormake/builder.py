@@ -679,7 +679,7 @@ class Builder:
         mirrored,
         align,
         gap,
-        close_gaps=True,
+        shifted=None,
     ):
         """Put the framework together for given node orientations.
 
@@ -700,28 +700,35 @@ class Builder:
             neighbors.
         gap : float
             Distance between layers or rods.
-        close_gaps : bool, optional
-            ``False`` leaves the blocks at their nodes, although ``align`` is
-            set.
+        shifted : _Draft, optional
+            A structure of the same blocks, which were shifted. Its net is
+            used again, and the blocks stay at their nodes this time.
 
         Returns
         -------
         _Draft
             The finished structure and the numbers to judge it by.
         """
-        net, scaling = self.scaler.scale(
-            topology=topology,
-            bbs=blocks,
-            perms=permutations,
-            return_result=True,
-        )
+        if shifted is None:
+            net, scaling = self.scaler.scale(
+                topology=topology,
+                bbs=blocks,
+                perms=permutations,
+                return_result=True,
+            )
+            misfit = scaling.fun
+            # Custom scalers need not know about this.
+            loose_cell = getattr(scaling, "loose_cell", None)
+        else:
+            net = shifted.net.copy()
+            misfit, loose_cell = shifted.relax_obj, shifted.loose_cell
 
         located_bbs, rmsds = self._place_nodes(net, blocks, permutations)
         for edge in edges:
             located_bbs[edge.slot] = blocks[edge.slot]
 
         if align:
-            if close_gaps:
+            if shifted is None:
                 _close_gaps(net, edges, located_bbs, permutations)
             groups = [
                 None if group is None else group.moved(bb)
@@ -758,9 +765,8 @@ class Builder:
             permutations=permutations,
             mirrored=mirrored,
             net=net,
-            relax_obj=scaling.fun,
-            # Custom scalers need not know about this.
-            loose_cell=getattr(scaling, "loose_cell", None),
+            relax_obj=misfit,
+            loose_cell=loose_cell,
             located_bbs=located_bbs,
             rmsds=np.array(rmsds),
             atoms=atoms,
@@ -881,7 +887,7 @@ class Builder:
                 best.mirrored,
                 True,
                 gap,
-                close_gaps=False,
+                shifted=best,
             )
             if unshifted.strain < best.strain * (1 - SAME_STRAIN):
                 best = unshifted
