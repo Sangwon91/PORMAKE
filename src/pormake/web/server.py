@@ -4,13 +4,22 @@ import ipaddress
 import socket
 import socketserver
 import sys
+import threading
 import webbrowser
-from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
+from wsgiref.simple_server import (
+    ServerHandler,
+    WSGIRequestHandler,
+    WSGIServer,
+)
 
 from .app import Application
 
 #: Seconds after which a silent connection is dropped.
 _IDLE_SECONDS = 60
+#: Connections served at a time, each by a thread. Browsers open about six.
+MAX_CONNECTIONS = 64
+#: What happens when a visitor leaves or the network fails.
+_LOST_CONNECTION = (ConnectionError, TimeoutError)
 
 
 class _Server(socketserver.ThreadingMixIn, WSGIServer):
@@ -19,6 +28,7 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
     daemon_threads = True
 
     def __init__(self, host: str, port: int, app: Application):
+        self._places = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.address_family, _, _, _, address = socket.getaddrinfo(
             host, port, type=socket.SOCK_STREAM
         )[0]
@@ -35,6 +45,34 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
         self.server_name, self.server_port = self.server_address[:2]
         self.setup_environ()
 
+    def process_request(self, request, client_address):
+        """Serve a connection in a thread, or drop it if there are too many."""
+        if self._places.acquire(blocking=False):
+            super().process_request(request, client_address)
+        else:
+            self.shutdown_request(request)
+
+    def process_request_thread(self, request, client_address):
+        """Serve a connection and make room for another one."""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._places.release()
+
+    def handle_error(self, request, client_address):
+        """Print a traceback, except for lost connections."""
+        if not isinstance(sys.exception(), _LOST_CONNECTION):
+            super().handle_error(request, client_address)
+
+
+class _QuietHandler(ServerHandler):
+    """Run the application for one request."""
+
+    def log_exception(self, exc_info):
+        """Print a traceback, except for lost connections."""
+        if not isinstance(exc_info[1], _LOST_CONNECTION):
+            super().log_exception(exc_info)
+
 
 class _RequestHandler(WSGIRequestHandler):
     """Serve one connection without logging it."""
@@ -43,6 +81,21 @@ class _RequestHandler(WSGIRequestHandler):
 
     def log_message(self, format, *args):
         """Stay quiet: the terminal is for errors and the address."""
+
+    def handle(self):
+        """Handle a request like the base class, but with our own handler."""
+        self.raw_requestline = self.rfile.readline(65537)
+        if len(self.raw_requestline) > 65536:
+            self.requestline = self.request_version = self.command = ""
+            self.send_error(414)
+            return
+        if not self.parse_request():
+            return
+        handler = _QuietHandler(
+            self.rfile, self.wfile, self.get_stderr(), self.get_environ()
+        )
+        handler.request_handler = self
+        handler.run(self.server.get_app())
 
 
 def make_server(host: str, port: int) -> _Server:

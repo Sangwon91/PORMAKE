@@ -43,10 +43,14 @@ class Bond:
 
 
 def cif_path(filename: str | Path) -> Path:
-    """Return ``filename`` as an absolute path ending in ``.cif``."""
+    """Return ``filename`` as an absolute path ending in ``.cif``.
+
+    The suffix is only ever added: what follows a dot may belong to the name,
+    as in ``MOF-1.5``, and replacing it could overwrite another file.
+    """
     path = Path(filename).resolve()
-    if path.suffix != ".cif":
-        path = path.with_suffix(".cif")
+    if path.suffix.lower() != ".cif":
+        path = path.with_name(path.name + ".cif")
     return path
 
 

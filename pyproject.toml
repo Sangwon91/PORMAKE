@@ -2,8 +2,12 @@
 name = "pormake"
 version = "0.2.3"
 description = "Python library for the construction of porous materials using topology and building blocks"
-license = "MIT"
-license-files = ["LICENSE.md"]
+# The wheel contains 3Dmol.js for the web page, which is under BSD-3-Clause.
+license = "MIT AND BSD-3-Clause"
+license-files = [
+    "LICENSE.md",
+    "src/pormake/web/static/vendor/3Dmol.LICENSE.txt",
+]
 readme = "README.md"
 authors = [
     { name = "Sangwon Lee", email = "lsw91.main@gmail.com" }

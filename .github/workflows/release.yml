@@ -38,7 +38,8 @@ jobs:
     uses: ./.github/workflows/test.yaml
 
   # Only this job can ask PyPI for a token, and it runs no code of the
-  # repository: it uploads the files that the test workflow built and checked.
+  # repository: it uploads the files that the test workflow built and checked,
+  # by their ID, because another job could have replaced an artifact by name.
   publish:
     needs: test
     runs-on: ubuntu-latest
@@ -48,7 +49,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dist
+          artifact-ids: ${{ needs.test.outputs.dist-artifact-id }}
           path: dist
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -57,7 +58,7 @@ jobs:
       - run: uv publish --trusted-publishing always
 
   github-release:
-    needs: publish
+    needs: [test, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -68,7 +69,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dist
+          artifact-ids: ${{ needs.test.outputs.dist-artifact-id }}
           path: dist
       - name: Create the release with its changelog section
         env:

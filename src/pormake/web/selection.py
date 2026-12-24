@@ -6,6 +6,7 @@ in plain words what is wrong when they do not.
 """
 
 import json
+import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -16,7 +17,6 @@ import numpy as np
 from ..building_block import BuildingBlock
 from ..database import Database
 from ..locator import Locator
-from ..log import logger
 from ..rcsr import RcsrError, TopologyNotFoundError, did_you_mean
 from ..topology import Topology
 
@@ -43,7 +43,10 @@ class UnknownNameError(SelectionError):
 
 
 class NetUnavailableError(SelectionError):
-    """The net is not in the package and RCSR's data cannot be reached."""
+    """The net is not in the package and RCSR's data cannot be reached.
+
+    ``__cause__`` says why. It names directories of this computer.
+    """
 
 
 @dataclass(frozen=True)
@@ -132,21 +135,28 @@ def load_topology(database: Database, name: str) -> Topology:
     """
     try:
         return database.get_topology(name)
-    except TopologyNotFoundError:
-        # The message of the database names directories of the server.
+    # The messages of the database name directories of this computer, which
+    # visitors of the web page should not see.
+    except TopologyNotFoundError as error:
         raise UnknownNameError(
-            f"There is no net called {name!r}."
-            + did_you_mean(name, database.topology_list)
+            f"There is no net called {name!r}." + error.suggestion
         ) from None
     except RcsrError as error:
+        # The database notes what the name may have been meant to be.
+        notes = getattr(error, "__notes__", ())
         raise NetUnavailableError(
-            f"The net {name!r} does not come with PORMAKE, and RCSR cannot be "
-            f"asked: {error}" + did_you_mean(name, database.topology_list)
+            " ".join(
+                [
+                    f"The net {name!r} does not come with PORMAKE, and the "
+                    "data of RCSR, which may have it, is not available.",
+                    *notes,
+                ]
+            )
         ) from error
-    except Exception as error:
-        logger.debug("Cannot load the net %r", name, exc_info=True)
+    except ValueError as error:
+        reason = str(error).replace(f"{database.topo_dir}{os.sep}", "")
         raise SelectionError(
-            f"The net {name!r} cannot be loaded: {error}"
+            f"The net {name!r} cannot be loaded: {reason}"
         ) from error
 
 
@@ -185,6 +195,8 @@ def read_block_file(path: Path) -> BuildingBlock:
         raise UnknownNameError(f"There is no file {str(path)!r}.")
     try:
         n_declared = int(path.read_text(encoding="utf-8").split("\n", 1)[0])
+        if n_declared < 1:
+            raise ValueError("the number of atoms must be positive")
         block = BuildingBlock(path)
     except Exception as error:
         detail = str(error) if isinstance(error, ValueError) else repr(error)

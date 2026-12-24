@@ -19,7 +19,7 @@ from pormake import log
 
 
 def run(code, cwd):
-    """Run ``code`` after importing pormake in ``cwd``; return stderr."""
+    """Run ``code`` after importing pormake; return what it prints."""
     result = subprocess.run(
         [sys.executable, "-c", PREAMBLE + textwrap.dedent(code)],
         cwd=cwd,
@@ -27,7 +27,7 @@ def run(code, cwd):
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    return result.stderr
+    return result.stdout + result.stderr
 
 
 @pytest.fixture
@@ -80,6 +80,64 @@ def test_disable_print_silences_info_until_enabled_again(tmp_path):
 
     assert "hidden" not in stderr
     assert ">>> shown\n" in stderr
+
+
+def test_disable_print_leaves_a_build_that_warns_silent(tmp_path):
+    """Whoever turned the messages off sees none, warnings included."""
+    build = """
+        log.disable_print()
+        database = pormake.Database(download=False)
+        pormake.Builder().build_by_type(
+            database.get_topology("pcu"),
+            {0: database.get_building_block("N16")},
+        )
+        """
+    assert run(build, tmp_path) == ""
+    # The same build does warn, so the silence above means something.
+    assert "topology * 2" in run(
+        build.replace("disable_print", "enable_print"), tmp_path
+    )
+
+
+def test_disable_print_keeps_warnings_for_the_application(tmp_path):
+    """The switch is about our console; an application sees what matters."""
+    stderr = run(
+        """
+        logging.basicConfig(format="app %(message)s")
+        log.disable_print()
+        log.logger.warning("flat cell")
+        """,
+        tmp_path,
+    )
+
+    assert stderr == "app flat cell\n"
+
+
+def test_scripts_may_close_the_file_handler_that_is_not_there(tmp_path):
+    """Published packages do so on import, when every import made a log."""
+    run(
+        """
+        log.file_log_handler.close()
+        log.file_log_handler.setLevel(logging.WARNING)
+        log.start_file_log("trace.txt")
+        log.stop_file_log()
+        log.file_log_handler.close()
+        """,
+        tmp_path,
+    )
+
+
+def test_the_missing_file_log_does_not_make_the_logger_verbose(tmp_path):
+    """Its placeholder must not count as a handler that wants everything."""
+    stderr = run(
+        """
+        logging.basicConfig(format="app %(message)s")
+        log.logger.debug("detail")
+        """,
+        tmp_path,
+    )
+
+    assert stderr == ""
 
 
 def test_an_application_with_logging_configured_gets_each_record_once(

@@ -50,7 +50,9 @@ def test_good_fits_finds_all_that_brute_force_finds(shape, noise):
     rng = np.random.default_rng(1)
     target = SHAPES[shape]
     points = target + noise * rng.normal(size=target.shape)
-    points = Rotation.random(rng=2).apply(points)[rng.permutation(len(target))]
+    points = Rotation.random(None, 2).apply(points)[
+        rng.permutation(len(target))
+    ]
 
     rmsds = brute_force_fits(target, points)
     best = min(rmsds.values())

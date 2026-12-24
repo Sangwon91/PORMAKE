@@ -92,13 +92,15 @@
           <h2 id="result-title"></h2>
           <a id="download" class="button primary">Download CIF</a>
         </div>
+        <p id="outdated" class="message" role="status" hidden>You have changed the selection since. Build again to
+          see the new structure. The Python code below is already that of the new selection.</p>
         <ul id="warnings"></ul>
         <dl id="facts"></dl>
       </div>
 
       <div id="code-panel" hidden>
         <div class="view-head">
-          <h2>The same in Python</h2>
+          <h2>The selection in Python</h2>
           <button id="copy" type="button">Copy</button>
         </div>
         <pre id="code" tabindex="0" aria-label="Python code"></pre>

@@ -4,9 +4,12 @@ import contextlib
 import functools
 import io
 import json
+import multiprocessing
+import os
 import random
 import re
-import threading
+import signal
+import time
 import urllib.parse
 from pathlib import Path
 from wsgiref.util import setup_testing_defaults
@@ -88,6 +91,7 @@ class Client:
             "PATH_INFO": urllib.parse.unquote(path, "latin-1"),
             "QUERY_STRING": "",
             "HTTP_HOST": "127.0.0.1:8357",
+            "HTTP_X_PORMAKE": "1",
             **environ,
         }
         if body is not None:
@@ -261,6 +265,22 @@ def test_requests_of_other_sites_are_refused_everywhere(client, marks):
         assert_refused(answer, 403, "other web sites")
 
 
+def test_requests_without_the_mark_of_the_page_are_refused(client):
+    """Over plain HTTP a browser does not say which site a request is from.
+
+    A site cannot add a header of its own without asking this server first,
+    which refuses. The page itself needs none, so that links to it work.
+    """
+    for method, path in concrete_paths(client.app):
+        if "/api/" in path:
+            answer = client.request(method, path, HTTP_X_PORMAKE="")
+            assert_refused(answer, 403, "X-Pormake")
+    asking = client.request("OPTIONS", "/api/topologies")
+    assert asking.status == 405
+    assert not any("Access-Control" in name for name in asking.headers)
+    assert client.get("/", HTTP_X_PORMAKE="").status == 200
+
+
 def test_own_requests_pass_the_check(client):
     """The marks that the page itself sends are fine."""
     answer = client.post(
@@ -321,6 +341,31 @@ def test_malformed_selections_are_refused(client, body):
     assert answer.json["error"]
 
 
+def test_body_that_does_not_arrive_is_no_error_of_ours(client, caplog):
+    """A visitor who loses the connection leaves no traceback."""
+
+    class LostConnection(io.BytesIO):
+        """Input of a client that went silent."""
+
+        def read(self, size=-1):
+            """Give up, as the socket does."""
+            raise TimeoutError("timed out")
+
+    environ = {
+        "REQUEST_METHOD": "POST",
+        "PATH_INFO": "/api/code",
+        "HTTP_HOST": "localhost",
+        "HTTP_X_PORMAKE": "1",
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": "10",
+        "wsgi.input": LostConnection(),
+    }
+    started = []
+    client.app(environ, lambda *args: started.append(args))
+    assert started[0][0].startswith("408")
+    assert caplog.text == ""
+
+
 def test_unknown_addresses_and_methods_are_refused(client):
     """Wrong addresses and wrong methods are told apart."""
     assert_refused(client.get("/nope"), 404)
@@ -357,12 +402,56 @@ def test_rcsr_nets_are_listed_from_the_cache(monkeypatch, tmp_path):
     (tmp_path / "2dall.txt").write_text(HCB)
     monkeypatch.setenv("PORMAKE_CACHE_DIR", str(tmp_path))
     client = Client(Application())
-    assert client.get("/api/rcsr-topologies").json == {"names": ["hcb"]}
+    answer = client.get("/api/rcsr-topologies").json
+    assert answer == {"names": ["hcb"], "warnings": []}
 
 
-def test_missing_rcsr_data_is_explained(client):
-    """Without network the page still works with the bundled nets."""
-    assert_refused(client.get("/api/rcsr-topologies"), 503, "not cached")
+def test_missing_rcsr_data_is_explained(client, caplog):
+    """The visitor learns what matters, the terminal shows the directory."""
+    cache = os.environ["PORMAKE_CACHE_DIR"]
+    for path in ("rcsr-topologies", "topologies/hcb"):
+        caplog.clear()
+        answer = client.get(f"/api/{path}")
+        assert_refused(answer, 503, "RCSR", "terminal")
+        assert cache not in answer.json["error"]
+        assert cache in caplog.text
+
+
+@pytest.mark.parametrize("path", ["rcsr-topologies", "topologies/hcb"])
+def test_warnings_about_the_data_reach_the_page(monkeypatch, database, path):
+    """The visitor should know that a net came over an insecure line."""
+
+    class WarningDatabase(pormake.Database):
+        """Warn as the RCSR client does when it uses the plain mirror."""
+
+        rcsr_topology_list = property(lambda self: self.get_topology("") and [])
+
+        def get_topology(self, name):
+            """Return some net."""
+            logger.warning("3dall.txt came over insecure HTTP.")
+            return database.get_topology("pcu")
+
+    answer = Client(Application(WarningDatabase())).get(f"/api/{path}")
+    assert answer.json["warnings"] == ["3dall.txt came over insecure HTTP."]
+
+
+def test_unknown_net_is_answered_with_names_of_rcsr(monkeypatch, tmp_path):
+    """The suggestions are those of the Python API."""
+    for name in ("3dall.txt", "1dall.txt"):
+        (tmp_path / name).write_text("start\n-1\n")
+    (tmp_path / "2dall.txt").write_text(HCB)
+    monkeypatch.setenv("PORMAKE_CACHE_DIR", str(tmp_path))
+    answer = Client(Application()).get("/api/topologies/hcbb")
+    assert_refused(answer, 404, "'hcbb'", "Did you mean: hcb")
+
+
+def test_damaged_net_is_explained_without_its_directory(tmp_path):
+    """The place of the database is none of the visitor's business."""
+    (tmp_path / "bad.cgd").write_text("CRYSTAL\nEND\n")
+    client = Client(Application(pormake.Database(topo_dir=tmp_path)))
+    answer = client.get("/api/topologies/bad")
+    assert_refused(answer, 400, "bad.cgd:1")
+    assert str(tmp_path) not in answer.json["error"]
 
 
 def test_net_is_described_by_its_types(client):
@@ -526,6 +615,10 @@ def test_unsuitable_file_names_are_refused(client, filename):
         ("3\n\nX 1 0 0\nC 1 1 0\nX 1 0 0\n0 1 S\n1 2 S\n", "at the center"),
         ("1001\n" + N10, "more than 1000 atoms"),
         ("99999999999\n", "more than 1000 atoms"),
+        # Python reads these as line ends in a file, so they count as such.
+        (N10.replace("12\n", "1001\n", 1).replace("\n", "\r"), "1000 atoms"),
+        # The reader would take this for "all atoms but the last".
+        (N10.replace("12\n", "-3\n", 1), "must be positive"),
         (
             "30\n\nC 0 0 0\n" + "X 1 0 0\nX -1 0 0\n" * 14 + "X 0 1 0\n",
             "At most",
@@ -626,60 +719,86 @@ def test_uploads_are_checked_again_when_building(client):
     assert_refused(client.post("/api/builds", body), 400, "not a readable")
 
 
-class StubBuilder:
-    """Stand in for the builder with a build that a test controls."""
-
-    release = threading.Event()
-
-    def build_by_type(self, *args):
-        """Log steps, as the real builder does, until released."""
-        logger.warning("The cell is too small.")
-        while not self.release.wait(0.01):
-            logger.info("step")
-        raise RuntimeError("no such luck")
+# These run in another process, which finds them by name. All of them end on
+# their own, should what the tests check be broken.
 
 
-@pytest.fixture
-def stub_builder(monkeypatch):
-    """Replace the builder and let its builds end with the test."""
-    monkeypatch.setattr(builds, "Builder", StubBuilder)
-    monkeypatch.setattr(builds, "_HEARTBEAT_SECONDS", 0.02)
-    StubBuilder.release = threading.Event()
-    yield StubBuilder
-    StubBuilder.release.set()
+def endless_build(*args):
+    """Stand in for a build that hangs."""
+    time.sleep(20)
 
 
-def test_failed_build_is_reported_in_the_stream(client, stub_builder):
+def failing_build(*args):
+    """Stand in for a build that the builder refuses."""
+    raise RuntimeError("no such luck")
+
+
+def growing_build(*args):
+    """Stand in for a build that takes more and more memory."""
+    kept = []
+    for _ in range(40):
+        kept.append(b"x" * (25 * 2**20))
+        time.sleep(0.05)
+    raise RuntimeError("was not stopped")
+
+
+def crashing_build(*args):
+    """Stand in for a build that the operating system ends."""
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def test_failed_build_is_reported_in_the_stream(client, monkeypatch):
     """The status is long sent when a build fails, so the body says it."""
-    stub_builder.release.set()
+    monkeypatch.setattr(builds, "build", failing_build)
     answer = client.post("/api/builds", HKUST1)
     assert answer.status == 200
     assert answer.lines == [{"error": "The build failed: no such luck"}]
 
 
-def test_running_build_shows_signs_of_life(client, stub_builder):
+@pytest.mark.parametrize(
+    ("task", "limit", "expected"),
+    [
+        (growing_build, {"MAX_BUILD_BYTES": 200 * 2**20}, "GB of memory"),
+        (
+            endless_build,
+            {"MAX_BUILD_SECONDS": 0.2},
+            "stopped after 0.2 seconds",
+        ),
+        (crashing_build, {}, "exit code -9"),
+    ],
+)
+def test_build_that_goes_wrong_is_stopped_and_explained(
+    client, monkeypatch, task, limit, expected
+):
+    """A build can take down neither the computer nor the page."""
+    monkeypatch.setattr(builds, "build", task)
+    for name, value in limit.items():
+        monkeypatch.setattr(builds, name, value)
+    for _ in range(3):  # more often than builds may run at once
+        [outcome] = client.post("/api/builds", HKUST1).lines
+        assert expected in outcome["error"]
+
+
+def test_running_build_shows_signs_of_life(client, monkeypatch):
     """Browsers give up on a connection that stays silent for minutes."""
+    monkeypatch.setattr(builds, "build", endless_build)
+    monkeypatch.setattr(builds, "_HEARTBEAT_SECONDS", 0.02)
     body = client.post("/api/builds", HKUST1).body
     chunks = iter(body)
     assert [next(chunks) for _ in range(5)] == [b"\n"] * 5
     body.close()
 
 
-def test_builds_are_limited_and_can_be_cancelled(client, stub_builder):
-    """Closing the connection stops the build and frees its place."""
-    running = [client.post("/api/builds", HKUST1).body for _ in range(2)]
-    assert_refused(client.post("/api/builds", HKUST1), 503, "Other builds")
-
-    for body in running:
-        body.close()
-    # Never released: only cancelling can end these two.
-    for _ in range(500):
-        answer = client.post("/api/builds", HKUST1)
-        if answer.status == 200:
-            break
-        threading.Event().wait(0.01)
-    assert answer.status == 200
-    answer.body.close()
+def test_builds_are_limited_and_can_be_cancelled(client, monkeypatch):
+    """Closing the connection ends the build and frees its place at once."""
+    monkeypatch.setattr(builds, "build", endless_build)
+    monkeypatch.setattr(builds, "_PATIENCE_SECONDS", 0.01)
+    for _ in range(2):
+        running = [client.post("/api/builds", HKUST1).body for _ in range(2)]
+        assert_refused(client.post("/api/builds", HKUST1), 503, "Other builds")
+        for body in running:
+            body.close()
+    assert multiprocessing.active_children() == []
 
 
 # Builds
@@ -699,25 +818,19 @@ def test_build_returns_the_structure(client, tmp_path):
     assert result["warnings"] == []
 
 
-def test_warnings_of_the_builder_are_passed_on(client, monkeypatch):
-    """The visitor sees the warnings of this build and of no other."""
-
-    class WarningBuilder(pormake.Builder):
-        """Warn twice here and once in another thread, then build."""
-
-        def build_by_type(self, *args):
-            """Build a framework."""
-            logger.warning("The cell of %s is too small.", "srs")
-            logger.warning("The cell of %s is too small.", "srs")
-            other = threading.Thread(target=logger.warning, args=("Other.",))
-            other.start()
-            other.join()
-            return super().build_by_type(*args)
-
-    monkeypatch.setattr(builds, "Builder", WarningBuilder)
-    body = {"topology": "srs", "nodes": {"0": "N10"}}
+@pytest.mark.parametrize(
+    ("net", "block", "expected"),
+    [
+        ("pcu", "N16", "too small for the best arrangement"),
+        # The cell collapses. That once took tens of gigabytes.
+        ("roa", "N638", "The structure is not usable"),
+    ],
+)
+def test_warnings_of_the_builder_are_passed_on(client, net, block, expected):
+    """The visitor sees what a user of the Python API sees on the screen."""
+    body = {"topology": net, "nodes": {"0": block}}
     [result] = client.post("/api/builds", body).lines
-    assert result["warnings"] == ["The cell of srs is too small."]
+    assert any(expected in warning for warning in result["warnings"])
 
 
 def test_poor_fit_is_put_into_words(client):

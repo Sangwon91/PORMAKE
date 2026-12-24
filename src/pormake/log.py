@@ -29,35 +29,51 @@ console_log_handler.setFormatter(logging.Formatter(fmt=">>> %(message)s"))
 console_log_handler.addFilter(_application_does_not_print)
 logger.addHandler(console_log_handler)
 
-#: Handler of the active file log, or ``None`` when nothing is written.
-file_log_handler = None
+#: Handler of the active file log. Without one, a handler that writes nothing:
+#: published scripts call ``log.file_log_handler.close()``.
+file_log_handler = logging.NullHandler()
+
+#: Above every level, for a console that stays silent.
+_NEVER = logging.CRITICAL + 1
+
+
+def _has_file_log():
+    """Return whether messages are being written to a file."""
+    return not isinstance(file_log_handler, logging.NullHandler)
 
 
 def _refresh_logger_level():
     """Let through exactly what the most verbose pormake handler wants.
 
     The logger level also limits what reaches an application's handlers,
-    so it is what makes :func:`disable_print` effective there.
+    so it is what makes :func:`disable_print` effective there. Warnings
+    always reach them.
     """
-    handlers = [console_log_handler, file_log_handler]
-    logger.setLevel(min(h.level for h in handlers if h is not None))
+    level = min(console_log_handler.level, logging.WARNING)
+    if _has_file_log():
+        level = min(level, file_log_handler.level)
+    logger.setLevel(level)
 
 
 _refresh_logger_level()
 
 
 def disable_print():
-    """Silence console messages below the ``WARNING`` level."""
-    console_log_handler.setLevel(logging.WARNING)
+    """Print nothing on the console any more, not even warnings.
+
+    To keep the warnings, use
+    ``log.console_log_handler.setLevel(logging.WARNING)`` instead. An
+    application that prints log records itself still receives them.
+    """
+    console_log_handler.setLevel(_NEVER)
     _refresh_logger_level()
-    logger.warning("Console logs (under WARNING level) are disabled.")
 
 
 def enable_print():
     """Print console messages of the ``INFO`` level and above again."""
     console_log_handler.setLevel(logging.INFO)
     _refresh_logger_level()
-    logger.warning("Console logs (under WARNING level) are enabled.")
+    logger.warning("Console logs are enabled.")
 
 
 def start_file_log(path="runtime.log", level=logging.DEBUG):
@@ -96,17 +112,17 @@ def stop_file_log():
     """Close the active file log, if there is one."""
     global file_log_handler
 
-    if file_log_handler is None:
+    if not _has_file_log():
         return
     logger.removeHandler(file_log_handler)
     file_log_handler.close()
-    file_log_handler = None
+    file_log_handler = logging.NullHandler()
     _refresh_logger_level()
 
 
 def disable_file_print():
     """Keep only warnings and errors in the active file log."""
-    if file_log_handler is None:
+    if not _has_file_log():
         return
     file_log_handler.setLevel(logging.WARNING)
     _refresh_logger_level()
@@ -119,7 +135,7 @@ def enable_file_print():
     Starts a log in ``runtime.log`` of the working directory when none is
     active.
     """
-    if file_log_handler is None:
+    if not _has_file_log():
         start_file_log()
     file_log_handler.setLevel(logging.DEBUG)
     _refresh_logger_level()
