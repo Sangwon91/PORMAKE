@@ -21,8 +21,8 @@ from ..log import logger
 from ..topology import Topology
 from . import builds
 from .combinations import Combinations
-from .messages import SelectionError
-from .processes import BusyError, Failure, Runner
+from .messages import BusyError, Failure, SelectionError
+from .processes import Runner
 from .selection import Selection, resolve_blocks
 
 #: Combinations in one batch.

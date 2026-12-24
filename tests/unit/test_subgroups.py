@@ -11,9 +11,15 @@ import ase
 import numpy as np
 import pytest
 import spglib
+from ase.cell import Cell
 
 import pormake
-from pormake.subgroups import lower_symmetry, maximal_subgroups, to_p1
+from pormake.subgroups import (
+    _lattice_rotations,
+    lower_symmetry,
+    maximal_subgroups,
+    to_p1,
+)
 
 
 @pytest.fixture(scope="module")
@@ -115,6 +121,40 @@ def test_subgroups_match_international_tables(load, name, parent):
         for r in maximal_subgroups(topology)
     )
     assert found == expected
+
+
+@pytest.mark.parametrize(
+    "cell, order",
+    [
+        ((5, 6, 7, 81, 95, 102), 2),
+        ((5, 6, 7, 90, 101, 90), 4),
+        ((5, 6, 7, 90, 90, 90), 8),
+        ((5, 5, 7, 90, 90, 90), 16),
+        ((5, 5, 5, 73, 73, 73), 12),
+        ((5, 5, 7, 90, 90, 120), 24),
+        ((5, 5, 5, 90, 90, 90), 48),
+        ((5, 5, 5, 60, 60, 60), 48),
+    ],
+)
+def test_rotations_of_a_lattice(cell, order):
+    """The choice of the lattice vectors makes no difference, long or short."""
+    choices = np.array(
+        [
+            np.eye(3),
+            [[1, 0, 0], [2, 1, 0], [-1, 3, 1]],
+            [[0, 1, 1], [1, 3, 0], [0, 0, 1]],
+        ]
+    )
+    for choice in choices:
+        lattice = choice @ Cell.new(cell)[:]
+        rotations = _lattice_rotations(lattice, 1e-3)
+        assert len(rotations) == order
+        by_spglib = spglib.get_symmetry(
+            (lattice, [[0.0, 0.0, 0.0]], [1]), symprec=1e-3
+        )["rotations"]
+        assert {r.tobytes() for r in rotations} == {
+            r.astype(int).tobytes() for r in by_spglib
+        }
 
 
 def reference_operations(hall_number, supercell):

@@ -4,6 +4,7 @@ import logging
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from ..log import logger
 
@@ -39,6 +40,32 @@ class NetUnavailableError(SelectionError):
 
     ``__cause__`` says why. It names directories of this computer.
     """
+
+
+class BusyError(Exception):
+    """Every place for a task is taken."""
+
+
+@dataclass(frozen=True)
+class Failure:
+    """The outcome of a task that did not end by itself.
+
+    Attributes
+    ----------
+    what : str
+        What happened, to go on after "The build".
+    option : str
+        The option of ``pormake web`` that sets the limit it ran into, if
+        there is one.
+    """
+
+    what: str
+    option: str = ""
+
+    @property
+    def advice(self) -> str:
+        """str: How to allow more, as a sentence to append."""
+        return allow_more(self.option) if self.option else ""
 
 
 class _WarningCollector(logging.Handler):

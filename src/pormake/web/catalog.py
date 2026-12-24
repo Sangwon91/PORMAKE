@@ -10,6 +10,7 @@ import io
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -31,9 +32,16 @@ from .blocks import (
     read_block_file,
     read_lattice,
 )
-from .messages import SelectionError, UnknownNameError, collect_warnings
+from .messages import (
+    Failure,
+    SelectionError,
+    UnknownNameError,
+    collect_warnings,
+)
 from .nets import Net, OpenNet
-from .processes import Failure, Runner
+
+if TYPE_CHECKING:
+    from .processes import Runner
 
 MAX_UPLOAD_BYTES = 256 * 1024
 MAX_UPLOAD_ATOMS = 1000
@@ -56,12 +64,13 @@ class Catalog:
     database : pormake.Database
         Where nets and building blocks come from.
     runner : Runner
-        Runs what takes time or memory that cannot be told in advance.
+        Runs what takes time or memory that cannot be told in advance. Anything
+        with its ``run`` method will do where there are no processes.
     max_slots : int
         Size of the largest net to open.
     """
 
-    def __init__(self, database: Database, runner: Runner, max_slots: int):
+    def __init__(self, database: Database, runner: "Runner", max_slots: int):
         """Keep the database; nothing is loaded yet."""
         self.database = database
         self._runner = runner

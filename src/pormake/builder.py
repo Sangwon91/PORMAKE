@@ -487,9 +487,12 @@ class Builder:
                 linkers and nodes count as if they were there. ``nan`` if a
                 block has open ends.
             ``settled_symmetry``
-                Symbol of the space group that the blocks kept while they
-                settled, or ``None`` if nothing settled. Whether the atoms
-                have this symmetry depends on that of the blocks.
+                Symbol of the space group that the cell and the movement of
+                the blocks were kept to, or ``None`` if nothing settled or if
+                spglib is missing. It is not that of the atoms, unless every
+                block is as symmetric as its slot. Blocks from crystals seldom
+                are exactly: the cell of HKUST-1 settles in Fm-3m, and its
+                atoms have no symmetry within 0.1 angstrom.
             ``folded``
                 Whether the net had to be kept from folding up while the
                 blocks settled. Its volume means nothing then, and

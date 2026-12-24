@@ -57,6 +57,8 @@ from .defects import (
 from .identity import describe_identity, known_nets
 from .kept import Kept, key_of
 from .messages import (
+    BusyError,
+    Failure,
     NetUnavailableError,
     SelectionError,
     UnknownNameError,
@@ -73,7 +75,7 @@ from .nets import (
     parse_symmetry,
 )
 from .packings import MAX_NETS, SLIP, Packing
-from .processes import BusyError, Failure, Runner
+from .processes import Runner
 from .python_code import python_code, python_code_of_all, write_database
 from .selection import (
     BUILDER_MIRRORS,

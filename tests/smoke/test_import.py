@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from importlib.metadata import metadata, version
 from importlib.resources import files
 
@@ -60,3 +62,31 @@ def test_star_import_brings_the_modules_that_scripts_use():
     exec("from pormake import *", names)
     assert names["log"] is pormake.log
     assert names["utils"] is pormake.utils
+
+
+def test_a_web_browser_can_build():
+    """Pyodide has no spglib and cannot start processes.
+
+    Pages that run PORMAKE there use the parts of ``pormake web`` that turn a
+    selection into a structure, into Python code and into lists of blocks.
+    """
+    code = """
+import sys
+for missing in ("spglib", "_multiprocessing"):
+    sys.modules[missing] = None
+import pormake
+from pormake.web import builds, catalog, python_code, selection
+database = pormake.Database()
+node, linker = map(
+    database.get_building_block, ("N_tetrahedral_Zn", "E_2-methylimidazolate")
+)
+zif8 = pormake.Builder().build_by_type(
+    database.get_topology("sod"), {0: node}, {(0, 0): linker}
+)
+print(zif8.atoms.cell.lengths()[0])
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert float(result.stdout.split()[-1]) == pytest.approx(16.967, abs=1e-3)

@@ -390,11 +390,17 @@ class Symmetry:
         return found
 
     def symbol(self, members):
-        """Return the symbol of the group with the given elements."""
+        """Return the symbol of the group with the given elements.
+
+        It is empty where there is no spglib, as in web browsers.
+        """
         if self.full.group is None or len(members) == 1:
             return "P1"
         operations = self.full.group.subset(np.sort(members))
-        return _space_group(self.lattice, operations)[0]
+        try:
+            return _space_group(self.lattice, operations)[0]
+        except ModuleNotFoundError:
+            return ""
 
 
 def _rms_length(vectors):
