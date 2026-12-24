@@ -11,8 +11,9 @@ group permutes vertices, those integers follow exactly from the integers of
 one representative edge; coordinates are only compared to find out which
 vertex an end point in the source stands for.
 
-Sources that list edge midpoints only, or no edges at all, leave a choice.
-It is resolved by searching for the shortest edges that reproduce the
+A Systre file without edges means that every node is joined to its nearest
+neighbors. Other sources that list no edges, or edge midpoints only, leave a
+choice. It is resolved by searching for the shortest edges that reproduce the
 coordination number of every vertex and, where the source publishes them, the
 coordination sequences and the number of interpenetrating nets. Sequences are
 blind to interpenetration, so neither alone is enough: without both, a result
@@ -55,6 +56,9 @@ _TOLERANCE = 2e-3
 # would overflow the integers by which vertices and edges are numbered.
 _FAR = 100
 
+# Unit cells around a point, in every direction, in which neighbors are sought.
+_REACH = 2
+
 # Bounds of the search for edges that a source leaves out.
 _MAX_NEIGHBORS = 200
 _MAX_OPTIONS = 12
@@ -73,6 +77,10 @@ _LENGTH_TOLERANCE = 1.02
 
 # Largest deviation from 1 of the length of an edge that has unit length.
 _UNIT_TOLERANCE = 2e-3
+
+# Shells of a coordination sequence that are verified. RCSR publishes ten, and
+# Systre compares as many.
+_MAX_SHELLS = 10
 
 # A pair of vertices: its length, their indices and their unit cells.
 _Pair = tuple[float, np.ndarray, np.ndarray]
@@ -259,10 +267,12 @@ def expand(net: NetDescription) -> ExpandedNet:
         expanded = _assemble(net, symmetry, vertices, orbits)
         if reason := _mismatch(net, expanded):
             raise _error(net, reason)
-    elif net.cell is not None:
-        expanded = _infer_edges(net, symmetry, vertices)
-    else:
+    elif net.cell is None:
         raise _error(net, "edges cannot be inferred without a cell")
+    elif net.nearest_neighbors and not net.edges:
+        expanded = _join_nearest(net, symmetry, vertices)
+    else:
+        expanded = _infer_edges(net, symmetry, vertices)
     return _with_standard_axes(net, expanded)
 
 
@@ -753,6 +763,86 @@ def _cycles(net: ExpandedNet) -> tuple[np.ndarray, np.ndarray]:
     return components, placed[starts] + net.images - placed[stops]
 
 
+def _join_nearest(
+    net: NetDescription, symmetry: _Symmetry, vertices: _Vertices
+) -> ExpandedNet:
+    """Join every vertex to its nearest neighbors, as Systre does.
+
+    A vertex takes as many as its coordination number says. It is an error,
+    in Systre as well, if others that count it among their nearest neighbors
+    give it more edges than that.
+    """
+    first_of_type = np.unique(vertices.types, return_index=True)[1]
+    pairs = [
+        pair
+        for node, vertex in zip(net.nodes, first_of_type, strict=True)
+        for pair in _nearest_pairs(net, node, vertex, vertices)
+    ]
+    # The edges are numbered from the shortest to the longest.
+    orbits = [
+        _edge_orbit(symmetry, vertices, index, image)
+        for _, index, image in sorted(pairs, key=lambda pair: pair[0])
+    ]
+    if not orbits:
+        raise _error(net, "none of its nodes has a neighbor")
+    expanded = _assemble(net, symmetry, vertices, orbits)
+    if reason := _mismatch(net, expanded):
+        raise _error(
+            net,
+            f"{reason}, if every node is joined to its nearest neighbors; "
+            "list the edges",
+        )
+    # Most edges were found from both ends, and are only numbered once.
+    numbers = np.unique(expanded.edge_types, return_inverse=True)[1]
+    return dataclasses.replace(expanded, edge_types=numbers)
+
+
+def _nearest_pairs(
+    net: NetDescription, node: NetNode, vertex: int, vertices: _Vertices
+) -> list[_Pair]:
+    """Return the pairs of a vertex and its nearest neighbors.
+
+    Systre leaves it to chance which of several neighbors at the same
+    distance is taken. Here, that is an error.
+    """
+    cell = _lattice(net.cell)
+    # Layers and rods have no neighbors across the spacing between them.
+    axes = {3: [0, 1, 2], 2: [0, 1], 1: [2]}[net.periodicity]
+    spacing = [axis for axis in range(3) if axis not in axes]
+    number = node.coordination_number
+    pairs = [
+        pair
+        for pair in _pairs_from(vertex, vertices, cell)
+        if not pair[2][1, spacing].any()
+    ][: number + 1]
+    # Beyond this distance, neighbors may be missing.
+    height = 1 / np.linalg.norm(np.linalg.inv(cell)[:, axes], axis=0).max()
+    if len(pairs) <= number or pairs[-1][0] > (_REACH + 0.5) * height:
+        raise _error(
+            net,
+            f"its cell is too oblique to tell the {number} nearest neighbors "
+            f"of node {node.label}; list the edges",
+        )
+    last, following = [0.0, *(length for length, _, _ in pairs)][-2:]
+    if following < _LENGTH_TOLERANCE * last:
+        raise _error(
+            net,
+            f"neighbors {number} and {number + 1} of node {node.label} are "
+            f"{last:.4g} and {following:.4g} away, which does not tell the "
+            "nearest ones; list the edges",
+        )
+    if following < _RIVAL_MARGIN * last:
+        logger.info(
+            "Net %s lists no edges, so its nodes are joined to their nearest "
+            "neighbors. Another neighbor of node %s is only %.2f times as far "
+            "away as the last of them.",
+            net.name,
+            node.label,
+            following / last,
+        )
+    return pairs[:number]
+
+
 def _infer_edges(
     net: NetDescription, symmetry: _Symmetry, vertices: _Vertices
 ) -> ExpandedNet:
@@ -762,21 +852,12 @@ def _infer_edges(
     vertices, or where the centers lead to no consistent net, the source has
     a misprint. The edge is then replaced by the shortest one that completes
     the net, but only if coordination sequences agree with the result.
-
-    A misprinted center may also bisect two distant vertices by accident and
-    still give a consistent net. If it bisects no pair at half the distance
-    or less, whereas other centers do, it is replaced as well, provided that
-    shorter edges give a consistent net.
     """
     options = [
         _options_of_edge(net, edge, symmetry, vertices) for edge in net.edges
     ]
     misprinted = [k for k, row in enumerate(options) if not row]
     every = list(range(len(options)))
-    result = None
-    limit = np.inf
-    # Doubt each of the other centers in turn before giving up on all.
-    doubts = [[], *([k] for k in every if options[k]), every]
 
     if misprinted and not _has_sequences(net):
         center = net.edges[misprinted[0]].center
@@ -785,43 +866,95 @@ def _infer_edges(
         result, reason = _first_consistent(
             net, symmetry, vertices, _choices_through_centers(net, options)
         )
-        if result is not None and not _is_settled(net):
-            return result
-        if result is None and not _has_sequences(net):
-            raise _error(net, reason)
         if result is not None:
-            limit = _LENGTH_TOLERANCE * result.edge_lengths.max() / 2
-            far = [
-                k
-                for k in every
-                if min(option.length for option in options[k]) > limit
-            ]
-            if not far or far == every:
-                return result
-            doubts = [far]
+            if _has_sequences(net):
+                return _with_doubts(net, symmetry, vertices, options, result)
+            return result
+        if not _has_sequences(net):
+            raise _error(net, reason)
 
-    by_distance = _options_by_distance(net, symmetry, vertices, limit)
-    for doubt in doubts:
+    by_distance = _options_by_distance(net, symmetry, vertices, np.inf)
+    # Doubt each of the other centers in turn before giving up on all.
+    for doubt in [], *([k] for k in every if options[k]), every:
         suspects = sorted({*misprinted, *doubt})
-        expanded, reason = _first_consistent(
+        result, reason = _first_consistent(
             net,
             symmetry,
             vertices,
             _choices_by_distance(net, options, suspects, by_distance),
         )
-        if expanded is None or expanded.edge_lengths.max() > limit:
+        if result is not None:
+            _log_replaced(net, suspects)
+            return result
+    raise _error(net, reason)
+
+
+def _with_doubts(
+    net: NetDescription,
+    symmetry: _Symmetry,
+    vertices: _Vertices,
+    options: list[list[_Option]],
+    result: ExpandedNet,
+) -> ExpandedNet:
+    """Return the net that the listed centers give, unless one is wrong.
+
+    A misprinted center may bisect two distant vertices by accident and still
+    give a consistent net. If it bisects no pair at half the distance or less,
+    whereas other centers do, it is replaced, provided that shorter edges give
+    a consistent net.
+
+    That is only safe if the source tells enough to recognize the net. If it
+    does not, any center is doubted, but none is replaced: a net with clearly
+    shorter edges is an error if it has another number of copies, and else
+    only logged.
+    """
+    settled = _is_settled(net)
+    longest = result.edge_lengths.max()
+    limit = longest * (_LENGTH_TOLERANCE / 2 if settled else 1 / _RIVAL_MARGIN)
+    every = range(len(options))
+    far = [
+        k for k in every if min(option.length for option in options[k]) > limit
+    ]
+    if len(far) == len(options) or (settled and not far):
+        return result
+    by_distance = _options_by_distance(net, symmetry, vertices, limit)
+    for suspects in [far] if far else [[k] for k in every]:
+        rival, _ = _first_consistent(
+            net,
+            symmetry,
+            vertices,
+            _choices_by_distance(net, options, suspects, by_distance),
+            limit,
+        )
+        if rival is None:
             continue
-        if suspects:
-            logger.info(
-                "Net %s: replaced the edges centered at %s, which do not "
-                "agree with the published coordination sequences",
-                net.name,
-                [net.edges[k].center for k in suspects],
-            )
-        return expanded
-    if result is None:
-        raise _error(net, reason)
+        if settled:
+            _log_replaced(net, suspects)
+            return rival
+        if difference := _difference(result, rival):
+            raise _error(net, f"its edges are ambiguous: {difference}")
+        logger.warning(
+            "Net %s: the edge center %s may be misprinted. It gives edges of "
+            "length %.4g, while none is longer than %.4g in another net with "
+            "the same coordination sequences.",
+            net.name,
+            net.edges[suspects[0]].center,
+            longest,
+            rival.edge_lengths.max(),
+        )
+        break
     return result
+
+
+def _log_replaced(net: NetDescription, suspects: list[int]) -> None:
+    """Tell which edge centers of a source were not used, if any."""
+    if suspects:
+        logger.info(
+            "Net %s: replaced the edges centered at %s, which do not "
+            "agree with the published coordination sequences",
+            net.name,
+            [net.edges[k].center for k in suspects],
+        )
 
 
 def _has_sequences(net: NetDescription) -> bool:
@@ -843,8 +976,11 @@ def _first_consistent(
     symmetry: _Symmetry,
     vertices: _Vertices,
     choices: Iterator[list[_Option]],
+    limit: float = np.inf,
 ) -> tuple[ExpandedNet | None, str]:
     """Return the first choice of edges that passes verification.
+
+    Choices with an edge as long as ``limit`` or longer do not count.
 
     Unless the source tells both the coordination sequences and the number
     of copies, all choices with edges of similar length must give the same
@@ -861,7 +997,7 @@ def _first_consistent(
     shortest = np.inf
     for options in itertools.islice(choices, _MAX_CHOICES):
         longest = max(option.length for option in options)
-        if longest > _RIVAL_MARGIN * shortest:
+        if longest >= min(limit, _RIVAL_MARGIN * shortest):
             continue
         orbits = [option.orbit for option in options]
         expanded = _assemble(net, symmetry, vertices, orbits)
@@ -1137,7 +1273,7 @@ def _surroundings(
     center: np.ndarray, vertices: _Vertices, cell: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return the vertices around a point, their cells and distances."""
-    reach = np.arange(-2, 3)
+    reach = np.arange(-_REACH, _REACH + 1)
     shifts = np.stack(np.meshgrid(reach, reach, reach), axis=-1).reshape(-1, 3)
     images = np.rint(center - vertices.positions)[:, np.newaxis] + shifts
     vectors = vertices.positions[:, np.newaxis] + images - center
@@ -1177,7 +1313,8 @@ def _mismatch(net: NetDescription, expanded: ExpandedNet) -> str | None:
     declared = [node.coordination_sequence for node in net.nodes]
     if all(declared):
         # Most wrong nets differ within the first shells, which are cheap.
-        for shells in (3, min(map(len, declared))):
+        last = min(_MAX_SHELLS, *map(len, declared))
+        for shells in (min(3, last), last):
             found = coordination_sequences(expanded, shells).tolist()
             if sorted(found) != sorted([*s[:shells]] for s in declared):
                 return "the coordination sequences do not match"

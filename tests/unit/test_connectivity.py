@@ -25,12 +25,14 @@ from net_checks import (
 )
 
 from pormake import Topology
+from pormake.cgd import parse_cgd
 from pormake.connectivity import (
     ExpandedNet,
     coordination_sequences,
     count_copies,
     expand,
 )
+from pormake.log import logger
 from pormake.net import (
     NetConnectivityError,
     NetDescription,
@@ -99,6 +101,7 @@ def test_records_with_only_midpoints_give_the_published_net(name, longest):
         ("pcu-c21*", 21, 32.404),  # orthogonal edges, as pcu should have
         ("pcu-z", 1, 1.0),  # a shorter edge has the same center
         ("ced", 1, 1.0),  # misprinted vertex position
+        ("dmp-c", 2, 1.0),  # center that differs from the symbolic one
         ("qbj", 1, 1.5),  # misprinted group of a rod
         ("qbb", 1, 2.77),
     ],
@@ -126,6 +129,45 @@ def test_a_choice_between_numbers_of_copies_is_not_made_silently(sequence):
         NetConnectivityError, match="ambiguous: they fit 3 or 5 interpen"
     ):
         expand(unclear)
+
+
+def test_honeycombs_have_equal_sides():
+    """The center printed for ``hcb-c**`` fits, but makes one twice as long."""
+    topology = Topology.from_net(rcsr_nets()["hcb-c**"])
+    assert_published_sequences(topology)
+    assert edge_lengths(topology) == pytest.approx(5.67, abs=0.01)
+    assert count_copies(expand(topology.net)) == 4
+
+
+def test_a_long_edge_is_logged_if_a_shorter_one_fits(caplog, monkeypatch):
+    """A record like ``hcb-c**`` as printed must not go unnoticed."""
+    monkeypatch.setattr(logger, "propagate", True)
+    net = rcsr_nets()["hcb-c**"]
+    expand(net)
+    assert not caplog.messages
+    printed = (NetEdge((0.75, 0.25, 0.25)), net.edges[1])
+    expand(dataclasses.replace(net, edges=printed))
+    (message,) = caplog.messages
+    assert "edge center (0.75, 0.25, 0.25) may be misprinted" in message
+    assert "of length 11.02, while none is longer than 5.678" in message
+
+
+@pytest.mark.parametrize("copies", [2, 4])
+def test_a_long_edge_does_not_decide_the_number_of_copies(copies):
+    """RCSR's misprint in ``dmp-c`` gives a consistent net by accident.
+
+    One edge is then 1.6 times as long as in the net that was meant, which
+    has another number of copies. No sequence can tell.
+    """
+    net = rcsr_nets()["dmp-c"]
+    first = net.edges[0]
+    printed = dataclasses.replace(
+        net, edges=(first, NetEdge((0.0, 0.5, 0.0))), copies=None
+    )
+    with pytest.raises(NetConnectivityError, match="copies=2 or copies=4"):
+        expand(printed)
+    settled = expand(dataclasses.replace(printed, copies=copies))
+    assert count_copies(settled) == copies
 
 
 @pytest.mark.parametrize(
@@ -219,6 +261,91 @@ def test_the_search_for_edges_ends():
     assert time.perf_counter() - start < 20
 
 
+def edges_as_set(net):
+    """Return the edges, however they are ordered and whichever way round."""
+    found = set()
+    for (i, j), image in zip(
+        net.ends.tolist(), net.images.tolist(), strict=True
+    ):
+        found.add(min((i, j, *image), (j, i, *(-k for k in image))))
+    return found
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "tbo",
+        "sig",  # so many nodes that no search for edges would end
+        "fne",  # next to it, there is a net with edges of similar length
+        "nbo-a",
+    ],
+)
+def test_nearest_neighbors_are_joined_if_the_file_means_that(database, name):
+    """Systre joins them when a file lists no edges."""
+    net = database.get_topology(name).net
+    joined = expand(dataclasses.replace(net, edges=(), nearest_neighbors=True))
+    assert edges_as_set(joined) == edges_as_set(expand(net))
+    # Equivalent edges have the same number, and no number is left out.
+    assert set(joined.edge_types) == set(range(len(net.edges)))
+    by_type = joined.edge_lengths[np.argsort(joined.edge_types)]
+    assert (np.diff(by_type) > -1e-3).all()
+
+
+@pytest.mark.parametrize(
+    "name, reason",
+    [
+        # Two of its four neighbors have four rivals at the same distance.
+        ("cds", "neighbors 4 and 5 of node 1 are 1 and 1 away"),
+        # Six nodes have the same one among their three nearest.
+        ("rht", "6 edges meet at node 2, which should have 3, if every node"),
+    ],
+)
+def test_nearest_neighbors_are_not_guessed(database, name, reason):
+    net = database.get_topology(name).net
+    bare = dataclasses.replace(net, edges=(), nearest_neighbors=True)
+    with pytest.raises(NetConnectivityError, match=reason) as error:
+        expand(bare)
+    assert str(error.value).endswith("list the edges")
+
+
+@pytest.mark.parametrize("name, logged", [("pcu", False), ("bcu", True)])
+def test_a_near_rival_of_the_nearest_neighbors_is_logged(
+    database, caplog, monkeypatch, name, logged
+):
+    monkeypatch.setattr(logger, "propagate", True)
+    net = database.get_topology(name).net
+    expand(dataclasses.replace(net, edges=(), nearest_neighbors=True))
+    assert ("node 1 is only 1.15 times as far" in caplog.text) == logged
+
+
+def test_layers_far_wider_than_their_spacing_stay_apart():
+    """The spacing between layers is no distance between neighbors."""
+    text = """CRYSTAL
+      NAME hcb
+      GROUP p6mm
+      CELL 42.6 42.6 120
+      NODE 1 3 1/3 2/3
+    END"""
+    (net,) = parse_cgd(text)
+    assert expand(net).edge_lengths == pytest.approx([24.6] * 3, abs=0.01)
+
+
+def test_an_oblique_cell_does_not_hide_the_nearest_neighbors():
+    """A square lattice, with a cell vector that leans over ten squares.
+
+    Two neighbors are ten cells away; nearby, there is only a chain.
+    """
+    net = pcu(
+        space_group="P1",
+        cell=(1.0, 101**0.5, 3.0, 90.0, 90.0, np.degrees(np.arctan(0.1))),
+        nodes=(NetNode("V1", 4, (0.0, 0.0, 0.0)),),
+        edges=(),
+        nearest_neighbors=True,
+    )
+    with pytest.raises(NetConnectivityError, match="cell is too oblique"):
+        expand(net)
+
+
 def test_equivalent_edges_in_the_source_count_once():
     """Some files list an edge again as one of its images."""
     twice = pcu(
@@ -280,6 +407,14 @@ def test_equivalent_edges_in_the_source_count_once():
         ({"cell": None, "edges": ()}, "without a cell"),
         ({"edges": (NetEdge((0.1, 0.2, 0.3)),)}, "no two nodes lie opposite"),
         ({"periodicity": 2}, "repeats along more than 2 axes"),
+        (
+            {
+                "nodes": (NetNode("V1", 0, (0.0, 0.0, 0.0)),),
+                "edges": (),
+                "nearest_neighbors": True,
+            },
+            "none of its nodes has a neighbor",
+        ),
         ({"copies": 2}, r"the edges form 1 separate net\(s\), not 2"),
     ],
 )

@@ -5,12 +5,18 @@ What Systre accepts was taken from its parser and its table of space groups
 """
 
 import logging
+import time
 
 import pytest
 
 from pormake.cgd import parse_cgd, read_cgd_nets
 from pormake.connectivity import expand
-from pormake.net import SPACING, NetEdge, NetFormatError
+from pormake.net import (
+    SPACING,
+    NetConnectivityError,
+    NetEdge,
+    NetFormatError,
+)
 
 PCU = """\
 CRYSTAL
@@ -93,6 +99,82 @@ def test_reads_the_syntax_that_systre_documents():
         (first, second),
         (second, (1.125, -0.625, 0.5)),
     ]
+
+
+SYSTRE_LON = """
+CRYSTAL
+NAME lon
+GROUP P63/mmc
+CELL 1.6331 1.6331 2.6667 90.0 90.0 120.0
+VERTICES
+  "V1" 4 0.3333 0.6667 0.0625
+COORDINATION_SEQUENCES
+  4 12 25 44 67 96 130 170 214 264
+VERTEX_SYMBOLS
+  6(2).6(2).6(2).6(2).6(2).6(2)
+EDGE_CENTERS
+  "E1" 2 0.3333 0.6667 0.25
+  "E2" 2 0.5 0.0 0.0
+END
+"""
+
+
+def test_reads_a_net_with_coordination_sequences():
+    """The record is one of the tests of Systre itself."""
+    (net,) = parse_cgd(SYSTRE_LON)
+    sequence = (4, 12, 25, 44, 67, 96, 130, 170, 214, 264)
+    assert net.nodes[0].coordination_sequence == sequence
+    assert len(expand(net).ends) == 8
+
+
+def test_a_net_is_checked_against_its_coordination_sequences():
+    """Systre, too, refuses a file that contradicts itself."""
+    (net,) = parse_cgd(SYSTRE_LON.replace("4 12 25 44", "4 12 24 42"))
+    with pytest.raises(NetConnectivityError, match="sequences do not match"):
+        expand(net)
+
+
+@pytest.mark.parametrize("sequence", ["6", "6 18", "6 18 38 66"])
+def test_a_short_coordination_sequence_is_enough(sequence):
+    (net,) = parse_cgd(PCU.replace("END", f"CS {sequence}\nEND"))
+    assert len(expand(net).ends) == 3
+
+
+def test_ten_shells_of_a_coordination_sequence_are_compared():
+    """As in Systre; the time for more grows with their cube."""
+    sequence = "CS 6 18 38 66 102 146 198 258 326 402"
+    right = PCU.replace("END", f"{sequence} {90 * '1 '}\nEND")
+    start = time.perf_counter()
+    expand(parse_cgd(right)[0])
+    assert time.perf_counter() - start < 1
+
+    with pytest.raises(NetConnectivityError, match="sequences do not match"):
+        expand(parse_cgd(right.replace(" 402 ", " 401 "))[0])
+
+
+def test_coordination_sequences_belong_to_the_nodes_in_order():
+    text = record(
+        "NAME x",
+        "GROUP P1",
+        "NODE a 1 0 0 0",
+        "CS 1 1",
+        "NODE b 2 0.5 0 0",
+        "CS 2 0",
+    )
+    (net,) = parse_cgd(text)
+    sequences = [node.coordination_sequence for node in net.nodes]
+    assert sequences == [(1, 1), (2, 0)]
+
+
+def test_a_file_without_edges_means_the_nearest_neighbors():
+    """So does Systre read it, unless edges or their centers are listed."""
+    lines = PCU.splitlines(keepends=True)
+    [edge] = [line for line in lines if line.startswith("  EDGE")]
+    (net,) = parse_cgd(PCU.replace(edge, ""))
+    assert net.nearest_neighbors
+    assert len(expand(net).ends) == 3
+    for listed in PCU, PCU.replace(edge, "EDGE_CENTER 0 0 0.5\n"):
+        assert not parse_cgd(listed)[0].nearest_neighbors
 
 
 def test_edge_centers_may_be_given_like_nodes():
@@ -213,7 +295,16 @@ def test_groups_with_two_origins_have_an_inversion_center_at_zero(symbol):
         (["NAME", "GROUP P1", "NODE 1 2 0 0 0"], 1, "no NAME"),
         # A keyword that is unknown must not be taken for a label.
         (["NAME x", "NODE 1 2 0 0 0", "RADIUS 4"], 4, "keyword 'RADIUS'"),
-        (["NAME x", "EDGE 1 2", "CS 4 12 24 42"], 4, "keyword 'CS'"),
+        (
+            ["NAME x", "GROUP P1", "NODE 1 2 0 0 0", "CS 2 2", "2 2"],
+            6,
+            "one coordination sequence per node, got 2 for 1",
+        ),
+        (
+            ["NAME x", "GROUP P1", "NODE 1 2 0 0 0", "CS 2 2.5"],
+            5,
+            "numbers of neighbors",
+        ),
         (["NAME x", "GROUP P1", "NODE 1 \u00b2 0 0 0"], 4, "coordination"),
         (["NAME x", "GROUP P1", "NODE 1 2 0 0 1/0"], 4, "numbers"),
         (["NAME x", "GROUP P1", "NODE 1 2 0 0 nan"], 4, "numbers"),

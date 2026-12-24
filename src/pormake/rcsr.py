@@ -44,6 +44,12 @@ RETRY_SECONDS = 300
 # it once. It belongs to no client, because a lock could not be pickled.
 _LOADING = threading.RLock()
 
+# Time and message of the last download of a file, if it failed. The key holds
+# the servers and the path of the cached file, which are what the message is
+# about. It belongs to no client either: scripts make a new database for every
+# topology they load, and each would wait for the same dead connection.
+_FAILED: dict[tuple[tuple[str, ...], Path], tuple[float, str]] = {}
+
 
 @dataclass(frozen=True, slots=True)
 class _DataFile:
@@ -136,8 +142,6 @@ class RcsrClient:
         self.offline = offline
         # File name -> net name -> net, for the files read so far.
         self._loaded: dict[str, dict[str, NetDescription]] = {}
-        # File name -> time and message of the last download, if it failed.
-        self._failed: dict[str, tuple[float, str]] = {}
         self._warned_about_cache = False
 
     def names(self, periodicity: int | None = None) -> list[str]:
@@ -188,6 +192,9 @@ class RcsrClient:
     def update(self) -> None:
         """Download every data file that changed or is not cached yet.
 
+        Only the main server is sure to have the latest files. The other one
+        is asked for files that are missing or damaged, or that came from it.
+
         Raises
         ------
         RcsrOfflineError
@@ -223,7 +230,7 @@ class RcsrClient:
                     "disabled. Run once with network access, or download "
                     f"{BASE_URLS[0]}{data_file.name} and save it as {path}."
                 )
-            failed_at, message = self._failed.get(data_file.name, (0, ""))
+            failed_at, message = _FAILED.get(_attempt(path), (0, ""))
             if message and time.monotonic() - failed_at < RETRY_SECONDS:
                 raise RcsrDownloadError(message)
             self._download(data_file)
@@ -244,10 +251,20 @@ class RcsrClient:
         """Bring one file up to date, in the cache and in memory."""
         path = self.cache_dir / data_file.name
         source, etag = _cached_etag(path)
-        self._failed.pop(data_file.name, None)
+        _FAILED.pop(_attempt(path), None)
         failures = []
         for base_url in BASE_URLS:
             url = base_url + data_file.name
+            if (
+                base_url != BASE_URLS[0]
+                and url != source
+                and self._has_good_copy(data_file)
+            ):
+                failures.append(
+                    f"  {url}: not used, as it may be older than the copy at "
+                    "hand, which is kept"
+                )
+                continue
             try:
                 # An ETag says nothing about the file of another server.
                 response = _fetch(url, etag if url == source else None)
@@ -285,8 +302,20 @@ class RcsrClient:
                 "Database.update_topologies().",
             ]
         )
-        self._failed[data_file.name] = time.monotonic(), message
+        _FAILED[_attempt(path)] = time.monotonic(), message
         raise RcsrDownloadError(message)
+
+    def _has_good_copy(self, data_file: _DataFile) -> bool:
+        """Tell whether the file can be read without a download."""
+        if data_file.name in self._loaded:
+            return True
+        try:
+            _read_nets(
+                (self.cache_dir / data_file.name).read_bytes(), data_file
+            )
+        except (OSError, ValueError):
+            return False
+        return True
 
     def _store(self, path: Path, body: bytes, origin: str) -> None:
         """Cache a checked download together with its URL and ETag.
@@ -322,6 +351,11 @@ def did_you_mean(name: str, known: Iterable[str]) -> str:
     if not close:
         return ""
     return f" Did you mean: {', '.join(by_lower_case[c] for c in close)}?"
+
+
+def _attempt(path: Path) -> tuple[tuple[str, ...], Path]:
+    """Return what identifies the download of a cached file."""
+    return BASE_URLS, path.absolute()
 
 
 def _default_cache_dir() -> Path:
