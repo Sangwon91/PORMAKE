@@ -19,14 +19,17 @@ The build proceeds in stages:
    (:mod:`~pormake.layers`), drop the "X" connection points and fuse the bonds
    they stood for;
 4. pick the orientations again now that the shape of the net is known, and
-   keep the best structure.
+   keep the best structure;
+5. exchange the blocks that only take the place of others, such as the caps of
+   a missing linker (:mod:`~pormake.capping`). Up to here the others stand in
+   their slots, so a defect moves nothing else.
 
 Without optimization, or with a custom locator, the
 :class:`~pormake.locator.Locator` alone decides how the nodes are placed.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from itertools import compress
 from numbers import Integral
@@ -41,20 +44,28 @@ from .contacts import (
     has_room,
     total_overlap,
 )
-from .edge_ends import resolve_edge_ends
-from .fits import MIN_MIRROR_GAIN, good_fits, is_achiral, mirror_gain
+from .edge_ends import list_joints, resolve_edge_ends
+from .fits import (
+    MIN_MIRROR_GAIN,
+    good_fits,
+    is_achiral,
+    mirror_gain,
+    superimpose,
+)
 from .framework import MAX_BOND_LENGTH, Framework
 from .layers import gather, pack
 from .local_structure import LocalStructure
 from .locator import Locator
 from .log import logger
-from .orientation import NodeOrientations
+from .orientation import LONELY_WEIGHT, NodeOrientations
 from .scaler import Scaler
 from .topology import Topology
 from .twist import (
     CLASH_WEIGHT,
+    SAME_ENERGY,
     JointReport,
     groups_by_slot,
+    is_straight,
     lay_linkers,
     measure_joints,
     stand_up,
@@ -119,6 +130,9 @@ class _Draft:
         The slot whose block each atom belongs to.
     joint_lengths : numpy.ndarray
         Lengths of the bonds between blocks.
+    lonely : list of tuple of int
+        Where an atom has no partner, because the block on the other side has
+        an open end: the slot of its block and that of the other one.
     joints : JointReport
         How well the blocks meet.
     """
@@ -137,6 +151,7 @@ class _Draft:
     bond_images: np.ndarray
     owners: np.ndarray
     joint_lengths: np.ndarray
+    lonely: list
     joints: JointReport
 
     @property
@@ -148,11 +163,16 @@ class _Draft:
     def strain(self):
         """One number for everything that is wrong with the structure.
 
-        It adds up twists, gaps and bends of the joints, and overlapping
-        atoms. It is infinite if the cell has collapsed.
+        It adds up twists, gaps and bends of the joints, overlapping atoms,
+        and atoms without a partner. It is infinite if the cell has collapsed.
         """
-        return self.joints.strain + CLASH_WEIGHT * total_overlap(
+        overlap = total_overlap(
             self.atoms, self.bonds, self.bond_images, self.owners
+        )
+        return (
+            self.joints.strain
+            + CLASH_WEIGHT * overlap
+            + LONELY_WEIGHT * len(self.lonely)
         )
 
     @cached_property
@@ -363,7 +383,11 @@ class Builder:
         bbs : list
             Length ``topology.n_slots`` sequence where ``bbs[i]`` is the
             building block for node ``i`` (if ``i`` is a node index) or
-            edge ``i`` (if an edge index). ``None`` leaves an edge empty.
+            edge ``i`` (if an edge index). ``None`` leaves an edge empty: its
+            nodes are bonded to each other. To leave a linker or a node out,
+            see :func:`~pormake.capping.remove_linkers` and
+            :func:`~pormake.capping.remove_nodes`. The rest of the framework
+            is then the same as without the defect.
         permutations : dict, optional
             Maps a slot index to a pre-determined connection-point
             permutation, bypassing the search for that slot. It is never
@@ -420,10 +444,11 @@ class Builder:
                 regular net, real materials may differ and change it easily.
             ``max_rmsd``, ``mean_rmsd``
                 Deviation of the node connection points from their slots.
+                Vacancies without any atom do not count.
             ``max_joint_length``
                 Length in angstrom of the longest bond between two blocks.
                 Blocks that do not suit the net leave gaps, so this is a
-                good filter for unusable structures.
+                good filter for unusable structures. 0 if no blocks are bonded.
             ``min_contact``
                 Shortest distance between atoms more than two bonds apart, as
                 a fraction of the sum of their van der Waals radii, 1 at most.
@@ -451,8 +476,9 @@ class Builder:
         ------
         ValueError
             If a slot has no suitable building block or permutation, if
-            ``gap`` is not positive, or if a permutation only fits the mirror
-            image of a block and ``mirror`` is ``False``.
+            ``gap`` is not positive, if no block has an atom, or if a
+            permutation only fits the mirror image of a block and ``mirror``
+            is ``False``.
         """
         if not gap > 0:
             raise ValueError(f"gap must be positive: {gap}")
@@ -464,6 +490,7 @@ class Builder:
         _check_input(topology, bbs, given)
         topology = gather(topology)
         edges = resolve_edge_ends(topology)
+        bbs, stand_ins = _find_stand_ins(bbs)
         bbs = _share_equal_blocks(bbs)
         gains = {id(bbs[i]): bbs[i] for i in topology.node_indices}
         gains = {key: mirror_gain(bb, mirror) for key, bb in gains.items()}
@@ -497,6 +524,7 @@ class Builder:
             blocks, orders, mirrored = self._locate_nodes(
                 topology, bbs, permutations, given, gains, accuracy
             )
+            orders = _turn_to_open_ends(edges, blocks, orders, given)
             return self._assemble(
                 topology, edges, blocks, orders, mirrored, False, gap
             ), None
@@ -524,6 +552,8 @@ class Builder:
                 if other.contact >= wanted and other.strain < draft.strain:
                     draft, orientations = other, other_orientations
         supercell = _suggest_supercell(draft, orientations)
+        if stand_ins:
+            draft = self._exchange(draft, edges, stand_ins, given, optimize)
         chiral = tuple(i for i in draft.mirrored if not is_achiral(bbs[i]))
         if chiral:
             logger.info(
@@ -533,6 +563,7 @@ class Builder:
             )
         if draft.has_room:
             _warn_long_joints(topology, draft.joint_lengths)
+            _warn_lonely_atoms(topology, draft)
             if draft.contact < CLASH_FRACTION:
                 logger.warning(
                     "Atoms overlap: the closest are at %.0f%% of their van "
@@ -559,6 +590,13 @@ class Builder:
 
         residuals = draft.joints.residuals
         measured = residuals[~np.isnan(residuals)]
+        rmsds = [
+            rmsd
+            for rmsd, slot in zip(
+                draft.rmsds, topology.node_indices, strict=True
+            )
+            if draft.blocks[slot].atoms.numbers.any()
+        ]
         info = {
             "topology": draft.net,
             "located_bbs": draft.located_bbs,
@@ -566,9 +604,9 @@ class Builder:
             "mirrored": chiral,
             "relax_obj": draft.relax_obj,
             "loose_cell": draft.loose_cell,
-            "max_rmsd": np.max(draft.rmsds),
-            "mean_rmsd": np.mean(draft.rmsds),
-            "max_joint_length": np.max(draft.joint_lengths),
+            "max_rmsd": np.max(rmsds) if rmsds else 0.0,
+            "mean_rmsd": np.mean(rmsds) if rmsds else 0.0,
+            "max_joint_length": np.max(draft.joint_lengths, initial=0.0),
             "min_contact": draft.contact,
             "twist_residuals": residuals,
             "max_twist": np.max(measured) if measured.size else np.nan,
@@ -738,12 +776,7 @@ class Builder:
         if align:
             if shifted is None:
                 _close_gaps(net, edges, located_bbs, permutations)
-            groups = [
-                None if group is None else group.moved(bb)
-                for group, bb in zip(
-                    groups_by_slot(blocks), located_bbs, strict=True
-                )
-            ]
+            groups = _groups_of(blocks, located_bbs)
             linkers = lay_linkers(
                 edges, net.atoms.cell[:], located_bbs, permutations, groups
             )
@@ -756,35 +789,137 @@ class Builder:
             located_bbs[slot] = linker
         pack(net, located_bbs, gap, topology.atoms.cell[:])
 
-        atoms, owners, bonds, bond_types, bond_images, n_joints = _join_blocks(
-            located_bbs, edges, permutations
-        )
-        atoms.set_pbc(True)
-        atoms.set_cell(net.atoms.cell)
-        i, j = bonds[-n_joints:].T
-        joints = (
-            atoms.positions[j]
-            - atoms.positions[i]
-            + bond_images[-n_joints:] @ net.atoms.cell[:]
-        )
-
         return _Draft(
             blocks=blocks,
             permutations=permutations,
             mirrored=mirrored,
-            net=net,
             relax_obj=misfit,
             loose_cell=loose_cell,
-            located_bbs=located_bbs,
             rmsds=np.array(rmsds),
-            atoms=atoms,
-            bonds=bonds,
-            bond_types=bond_types,
-            bond_images=bond_images,
-            owners=owners,
-            joint_lengths=np.linalg.norm(joints, axis=1),
-            joints=measure_joints(
-                net, edges, located_bbs, permutations, groups
+            **_connect(net, edges, located_bbs, permutations, groups),
+        )
+
+    def _exchange(self, draft, edges, stand_ins, given, align):
+        """Put blocks into a finished structure in place of others.
+
+        Parameters
+        ----------
+        draft : _Draft
+            The structure with the original blocks.
+        edges : list of EdgeEnds
+            Ends of all edge slots.
+        stand_ins : dict
+            Maps a slot to the block that is to be there in the end. It
+            ``replaces`` the one that is there now.
+        given : dict
+            Permutations by slot that must be kept.
+        align : bool
+            Whether to turn linkers to match their neighbors.
+
+        Returns
+        -------
+        _Draft
+            Nothing has moved in the slots without a new block. The new ones
+            lie as the old ones did, unless another twist suits them better.
+        """
+        blocks, located_bbs = list(draft.blocks), list(draft.located_bbs)
+        for slot, bb in stand_ins.items():
+            if slot in draft.mirrored:
+                bb = bb.make_chiral_building_block()
+            blocks[slot] = bb
+            located_bbs[slot] = _put_in_place(bb, located_bbs[slot])
+
+        old_permutations = draft.permutations
+        permutations = _turn_to_open_ends(
+            edges, blocks, old_permutations, given
+        )
+        draft = replace(
+            draft,
+            blocks=blocks,
+            permutations=permutations,
+            mirrored=tuple(i for i in draft.mirrored if i not in stand_ins),
+        )
+
+        def turn(slots):
+            """Return the structure with the linkers of some slots laid anew."""
+            return self._lay_again(
+                draft,
+                located_bbs,
+                [edge for edge in edges if edge.slot in slots],
+                edges,
+                align,
+            )
+
+        # A linker with all atoms on its axis says nothing about the twist.
+        loose = {
+            edge.slot
+            for edge in edges
+            if permutations[edge.slot] is not old_permutations[edge.slot]
+            or (
+                edge.slot in stand_ins
+                and is_straight(stand_ins[edge.slot].replaces)
+            )
+        }
+        result = turn(loose)
+        # Molecules as caps may prefer another twist than the linker, or need
+        # more room.
+        free = loose | {
+            edge.slot
+            for edge in edges
+            if edge.slot in stand_ins and not is_straight(blocks[edge.slot])
+        }
+        if align and free != loose:
+            other = turn(free)
+            if other.strain < result.strain - SAME_ENERGY:
+                return other
+        return result
+
+    def _lay_again(self, draft, located_bbs, turned, edges, align):
+        """Turn some linkers of a structure to match their neighbors.
+
+        Parameters
+        ----------
+        draft : _Draft
+            Structure whose net, blocks and permutations are used.
+        located_bbs : list
+            Placed blocks by slot. They are not modified.
+        turned : list of EdgeEnds
+            Edges of the linkers.
+        edges : list of EdgeEnds
+            All edges.
+        align : bool
+            Whether their twist matters.
+
+        Returns
+        -------
+        _Draft
+            The structure of all blocks.
+        """
+        located_bbs = list(located_bbs)
+        groups = _groups_of(draft.blocks, located_bbs) if align else None
+        if align:
+            linkers = lay_linkers(
+                turned,
+                draft.net.atoms.cell[:],
+                located_bbs,
+                draft.permutations,
+                groups,
+            )
+        else:
+            linkers = self._place_linkers(
+                draft.net, turned, located_bbs, draft.permutations
+            )
+        for slot, linker in linkers.items():
+            before = located_bbs[slot]
+            if before.replaces is not None:
+                linker.replaces = _moved_along(before.replaces, before, linker)
+            located_bbs[slot] = linker
+            if align:
+                groups[slot] = groups[slot].moved(linker)
+        return replace(
+            draft,
+            **_connect(
+                draft.net, edges, located_bbs, draft.permutations, groups
             ),
         )
 
@@ -842,6 +977,7 @@ class Builder:
                         image = bbs[i].make_chiral_building_block()
                         mirror_images[key] = image
                     blocks[i] = mirror_images[key]
+            orders = _turn_to_open_ends(edges, blocks, orders, given)
             mirrored = tuple(i for i, f in choice.fits.items() if f.mirrored)
             return self._assemble(
                 topology, edges, blocks, orders, mirrored, True, gap
@@ -1040,6 +1176,57 @@ def _check_input(topology, bbs, given):
                 f"The permutation for slot {i} must be an order of the "
                 f"numbers 0 to {n_neighbors - 1}, not {given[i].tolist()}"
             )
+    if not any(bb is not None and bb.atoms.numbers.any() for bb in bbs):
+        raise ValueError("No building block has an atom")
+
+
+def _find_stand_ins(bbs):
+    """Tell blocks apart from those that only take the place of others.
+
+    Returns
+    -------
+    originals : list
+        Blocks by slot. Where one ``replaces`` another, it is the other.
+    stand_ins : dict
+        Maps these slots to the blocks that were given.
+    """
+    # Rods and sheets have no such attribute. An error follows for them.
+    originals = [getattr(bb, "replaces", None) for bb in bbs]
+    stand_ins = {
+        slot: bbs[slot] for slot, bb in enumerate(originals) if bb is not None
+    }
+    return [
+        own or bb for own, bb in zip(originals, bbs, strict=True)
+    ], stand_ins
+
+
+def _put_in_place(bb, there):
+    """Return a copy of a block that lies where the one it replaces does.
+
+    ``there`` is a placed copy of the other block.
+    """
+    placed = _moved_along(bb, bb.replaces, there)
+    placed.replaces = _moved_along(bb.replaces, bb.replaces, there)
+    return placed
+
+
+def _moved_along(bb, start, stop):
+    """Return a block moved like another one, given before and after."""
+    origin, target = start.centroid, stop.centroid
+    turn, _ = superimpose(
+        stop.atoms.positions - target, start.atoms.positions - origin
+    )
+    moved = bb.copy()
+    moved.atoms.positions = (bb.atoms.positions - origin) @ turn + target
+    return moved
+
+
+def _groups_of(blocks, located_bbs):
+    """Return the :class:`~pormake.twist.Groups` of placed blocks by slot."""
+    return [
+        None if group is None else group.moved(bb)
+        for group, bb in zip(groups_by_slot(blocks), located_bbs, strict=True)
+    ]
 
 
 def _share_equal_blocks(bbs):
@@ -1198,6 +1385,62 @@ def _order_linker(topology, edge, bbs, given):
     return np.array([0, 1] if first <= second else [1, 0])
 
 
+def _turn_to_open_ends(edges, blocks, permutations, given):
+    """Turn linkers with one open end if more open ends then meet each other.
+
+    Parameters
+    ----------
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    blocks : list of BuildingBlock or None
+        Blocks by slot.
+    permutations : list
+        Connection-point permutations by slot.
+    given : dict
+        Permutations by slot that must be kept.
+
+    Returns
+    -------
+    list
+        Permutations by slot, the same objects but for the linkers turned.
+    """
+    anchors = {id(bb): bb.anchors for bb in blocks if bb is not None}
+    permutations = list(permutations)
+    for edge in edges:
+        linker = blocks[edge.slot]
+        if linker is None or edge.slot in given:
+            continue
+        is_open = anchors[id(linker)][permutations[edge.slot]] < 0
+        if is_open[0] == is_open[1]:
+            continue
+        opposite = [
+            anchors[id(blocks[node])][permutations[node][connection]] < 0
+            for node, connection in zip(
+                edge.nodes, edge.connections, strict=True
+            )
+        ]
+        if np.sum(is_open != opposite) > np.sum(is_open[::-1] != opposite):
+            permutations[edge.slot] = permutations[edge.slot][::-1]
+    return permutations
+
+
+def _warn_lonely_atoms(topology, draft):
+    """Tell the user about atoms that have lost their partner."""
+    if draft.lonely:
+        slot, open_slot = draft.lonely[0]
+        logger.warning(
+            "%d atoms at the ends of building blocks of %s are bonded to "
+            "nothing, because the block next to them has an open end there. "
+            "The first one belongs to %s in slot %d, next to slot %d. Use "
+            "remove_linkers, remove_nodes or cap_ends to put a cap there.",
+            len(draft.lonely),
+            topology.name,
+            draft.blocks[slot].name,
+            slot,
+            open_slot,
+        )
+
+
 def _warn_long_joints(topology, lengths):
     """Tell the user about bonds between blocks that are too long for one."""
     n_long = np.count_nonzero(lengths > MAX_BOND_LENGTH)
@@ -1277,11 +1520,59 @@ def _close_gaps(net, edges, bbs, permutations):
         bbs[slot].set_centroid(bbs[slot].centroid + shifts[n])
 
 
+def _connect(net, edges, located_bbs, permutations, groups=None):
+    """Join placed blocks and measure the result.
+
+    Parameters
+    ----------
+    net : Topology
+        The scaled net.
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    located_bbs : list of BuildingBlock or None
+        Placed blocks by slot.
+    permutations : list
+        Connection-point permutations by slot.
+    groups : list of Groups or None, optional
+        The groups of the placed blocks if they are known.
+
+    Returns
+    -------
+    dict
+        The attributes of :class:`_Draft` that follow from these.
+    """
+    atoms, owners, bonds, bond_types, bond_images, n_joints, lonely = (
+        _join_blocks(located_bbs, edges, permutations)
+    )
+    atoms.set_pbc(True)
+    atoms.set_cell(net.atoms.cell)
+    first = len(bonds) - n_joints
+    i, j = bonds[first:].T
+    steps = (
+        atoms.positions[j]
+        - atoms.positions[i]
+        + bond_images[first:] @ net.atoms.cell[:]
+    )
+    return {
+        "net": net,
+        "located_bbs": located_bbs,
+        "atoms": atoms,
+        "owners": owners,
+        "bonds": bonds,
+        "bond_types": bond_types,
+        "bond_images": bond_images,
+        "joint_lengths": np.linalg.norm(steps, axis=1),
+        "lonely": lonely,
+        "joints": measure_joints(net, edges, located_bbs, permutations, groups),
+    }
+
+
 def _join_blocks(bbs, edges, permutations):
     """Merge placed blocks into one structure without connection points.
 
     Two blocks meet at a pair of "X" atoms. Both are removed, and the atoms
-    they were attached to are bonded instead.
+    they were attached to are bonded instead. At an open end there is no such
+    atom, and nothing is bonded.
 
     Returns
     -------
@@ -1297,7 +1588,9 @@ def _join_blocks(bbs, edges, permutations):
         Lattice translation of the copy of the second atom that is bonded to
         the first one.
     n_joints : int
-        Number of joints.
+        Number of joints that are bonds.
+    lonely : list of tuple of int
+        See :class:`_Draft`.
     """
     offsets = np.cumsum([0] + [0 if bb is None else bb.n_atoms for bb in bbs])
 
@@ -1313,38 +1606,30 @@ def _join_blocks(bbs, edges, permutations):
         bonds += [(int(i), int(j)) for i, j in bb.bonds + offset]
         bond_types += bb.bond_types
 
-    # A linker starts at the first node of its edge and ends at the copy of
-    # the second one.
-    attached = [None if bb is None else bb.attached_atoms for bb in bbs]
-    joints, joint_images = [], []
-    for edge in edges:
-        node_atoms = [
-            attached[node][permutations[node][connection]] + offsets[node]
-            for node, connection in zip(
-                edge.nodes, edge.connections, strict=True
-            )
-        ]
-        linker = bbs[edge.slot]
-        if linker is None:
-            joints.append(node_atoms)
-            joint_images.append(edge.image)
-        else:
-            linker_atoms = attached[edge.slot][permutations[edge.slot]]
-            joints += zip(
-                linker_atoms + offsets[edge.slot], node_atoms, strict=True
-            )
-            joint_images += [(0, 0, 0), edge.image]
+    anchors = [None if bb is None else bb.anchors for bb in bbs]
+    joined, joint_images, lonely = [], [], []
+    for slot, point, other, other_point, image in list_joints(
+        edges, bbs, permutations
+    ):
+        atom, partner = anchors[slot][point], anchors[other][other_point]
+        if atom >= 0 and partner >= 0:
+            joined.append((atom + offsets[slot], partner + offsets[other]))
+            joint_images.append(image)
+        elif atom >= 0:
+            lonely.append((slot, other))
+        elif partner >= 0:
+            lonely.append((other, slot))
 
     is_x = atoms.symbols == "X"
     kept = [not (is_x[i] or is_x[j]) for i, j in bonds]
-    bonds = [*compress(bonds, kept), *joints]
-    bond_types = [*compress(bond_types, kept), *["S"] * len(joints)]
+    bonds = [*compress(bonds, kept), *joined]
+    bond_types = [*compress(bond_types, kept), *["S"] * len(joined)]
     bond_images = np.zeros((len(bonds), 3), dtype=int)
-    bond_images[-len(joints) :] = joint_images
+    bond_images[len(bonds) - len(joined) :] = np.reshape(joint_images, (-1, 3))
 
     sizes = [0 if bb is None else bb.n_atoms for bb in bbs]
     owners = np.repeat(np.arange(len(bbs)), sizes)[~is_x]
     new_index = np.cumsum(~is_x) - 1
     del atoms[is_x]
-    bonds = new_index[np.array(bonds)]
-    return atoms, owners, bonds, bond_types, bond_images, len(joints)
+    bonds = new_index[np.array(bonds, dtype=int).reshape(-1, 2)]
+    return atoms, owners, bonds, bond_types, bond_images, len(joined), lonely

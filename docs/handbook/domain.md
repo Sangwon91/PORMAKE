@@ -94,8 +94,13 @@ for i in pcu.edge_indices:
 
 A **building block** is a rigid group of atoms with **connection points**. A
 connection point is a dummy atom `X` that marks where the next block is attached.
-It is bonded to one real atom of the block. When two blocks are joined, both `X`
-atoms disappear and the two atoms behind them are bonded.
+It is bonded to one real atom of the block, its **anchor**. When two blocks are joined,
+both `X` atoms disappear and the two anchors are bonded.
+
+An `X` without an anchor is an **open end**. The block touches its neighbour there, and no
+bond is made. An atom whose neighbour has an open end loses its partner, and a warning says
+so. A block may consist of open ends only: as a linker it is a distance, as a node a
+**vacancy**.
 
 | Kind | Connection points | Goes on | Bundled names |
 | --- | --- | --- | --- |
@@ -132,6 +137,23 @@ apart, but the linkers can.
 The **strain** of a structure is the sum of what is wrong with it: twisted, stretched
 and bent joints, and overlapping atoms. `Builder` compares structures by it. It has no
 physical unit and is not an energy of the material.
+
+## Defect and cap
+
+Real crystals lack some linkers and clusters. The net keeps all its slots, so each missing
+block is replaced by one with the same connection points and hardly any atoms. A **cap**, one
+atom or a small group, takes the place of the bond where the neighbour is still there.
+Where the neighbour is missing too, the end is open.
+
+Such a block remembers the one it `replaces`. `Builder` arranges the whole structure
+without defects and exchanges these blocks at the end. So a defect moves nothing but the caps.
+In a real crystal, the atoms next to a defect relax a little; this is left to the programs
+that relax the whole structure.
+
+A linker can also be a pair of molecules held by **hydrogen bonds**, such as two carboxylic
+acids. They are no bonds in `Framework.bonds` nor in the CIF file: simulation programs
+take every listed bond for a covalent one and leave out the forces between its atoms, which
+are what holds the pair.
 
 ## Rod and sheet blocks
 

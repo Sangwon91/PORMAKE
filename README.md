@@ -8,8 +8,9 @@
 PORMAKE builds crystal structures of porous materials such as MOFs and COFs. You choose a topology (a net such as `tbo`) and a building block for each kind of node and edge. PORMAKE scales the net to the size of the blocks, places the blocks, joins them, and writes a CIF file.
 
 - **Topologies**: 2404 nets come with the package. Nearly all others that [RCSR](http://rcsr.net) lists, including layers for 2D COFs, are downloaded when you ask for them.
-- **Building blocks**: 648 nodes and 219 linkers come with the package. You can add your own as XYZ files.
+- **Building blocks**: 656 nodes and 227 linkers come with the package. You can add your own as XYZ files.
 - **Orientation**: linkers and nodes are turned to suit their neighbors. A carboxylate lies in the plane of the benzene ring next to it, and two rings are twisted against each other. MOF-5 comes out as in the crystal.
+- **Defects**: linkers and nodes can be left out, and caps such as hydrogen atoms close what they leave open.
 - **Rods and sheets**: infinite building units, as in MOF-74 and MIL-53.
 - **Three ways to use it**: Python, the `pormake` command, and a web page on your own computer.
 
@@ -22,7 +23,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Command line and web page](#command-line-and-web-page)
-- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [partial charges and decomposer](#12-partial-charges-and-mof-decomposer)
+- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [partial charges and decomposer](#13-partial-charges-and-mof-decomposer)
 - [Contributions](#contributions)
 
 ## Installation
@@ -127,18 +128,18 @@ The end of the output names the best blocks for each node type:
 Best fitting building blocks (RMSD, good below 0.3)
 -------------------------------------------------------------------------------
 Node type: 0, CN: 3, 78 building blocks
-  N495     0.000
   N639     0.000
   N682     0.000
+  N495     0.000
   N440     0.000
   N20      0.000
-Node type: 1, CN: 4, 179 building blocks
+Node type: 1, CN: 4, 187 building blocks
   N710     0.017
   N259     0.018
   N376     0.019
   N90      0.022
   N665     0.023
-Edge types: any of 219 linkers, or none
+Edge types: any of 227 linkers, or none
 ```
 
 Then build. `-n` gives the block of a node type, `-e` the linker of an edge type, and `-s` repeats the cell of the net:
@@ -928,7 +929,37 @@ print(MOF74.info["mirrored"])
 
 All rods in a structure are parallel, and rods cannot be mixed with ordinary nodes. The [example script](./example/script/6_make_rod_and_sheet_MOFs.py) shows more: longer linkers, several arrangements of the same blocks, and how to cut your own rod from a crystal structure. The [command line and the web page](#command-line-and-web-page) build with rods and sheets, too.
 
-### 12. Partial charges and MOF decomposer
+### 12. Missing linkers and clusters
+
+`remove_linkers` and `remove_nodes` take the numbers of slots and leave their blocks out. A removed node takes its linkers along. Hydrogen atoms close the ends of the neighbors, so a carboxylate becomes a formate; `cap="F"`, or a building block with one connection point, puts something else there.
+
+```python
+fcu = database.get_topo("fcu")
+bbs = builder.make_bbs_by_type(
+    topology=fcu,
+    node_bbs={0: database.get_bb("N419")},  # Zr6 cluster
+    edge_bbs={(0, 0): database.get_bb("E14")},  # benzene ring
+)
+UiO66 = builder.build(fcu, bbs)
+no_linker = builder.build(fcu, pm.remove_linkers(fcu, bbs, [4, 9]))
+no_cluster = builder.build(fcu, pm.remove_nodes(fcu, bbs, 0))
+
+for framework in (UiO66, no_linker, no_cluster):
+    print(
+        framework.atoms.get_chemical_formula(),
+        framework.atoms.cell.lengths().round(2),
+    )
+```
+
+```text
+C192H96O128Zr24 [20.72 20.72 20.72]
+C180H92O128Zr24 [20.72 20.72 20.72]
+C108H60O96Zr18 [20.72 20.72 20.72]
+```
+
+Everything that is not next to a defect stays where it is in the whole structure. The last framework has the missing clusters that [Cliffe et al.](https://doi.org/10.1038/ncomms5176) found in UiO-66(Hf). For defects that are farther apart, start from a larger cell such as `fcu * 2`.
+
+### 13. Partial charges and MOF decomposer
 
 Building block files can hold partial charges, which are written to the CIF file: [example](./example/notebook/test_charged.py).
 
