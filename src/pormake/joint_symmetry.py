@@ -16,7 +16,7 @@ References
    computation for crystal nets, Acta Cryst. A 59, 351 (2003).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import NamedTuple
 
@@ -246,6 +246,62 @@ class Symmetry:
             if self.full.group is None or _is_closed(self.full.group, members):
                 yield members
 
+    def images(self, members):
+        """Yield what becomes of a group under all other operations.
+
+        A cube that keeps only one of its threefold axes can keep any of the
+        four.
+
+        Parameters
+        ----------
+        members : numpy.ndarray of int
+            Numbers of the operations of the group.
+
+        Yields
+        ------
+        element : int
+            An operation of the full group, but none that differs from an
+            earlier one only by an operation of the group.
+        images : numpy.ndarray of int
+            Numbers of the operations of the group that has its axes where
+            this one maps those of the given group.
+        """
+        group = self.full.group
+        if group is None or len(members) == 1:
+            return
+        left = np.ones(group.order, dtype=bool)
+        left[members] = False
+        while left.any():
+            element = int(np.argmax(left))
+            coset = _products(group, [element], members)[0]
+            left[coset] = False
+            back = _inverse(group, element)
+            yield element, np.sort(_products(group, coset, [back])[:, 0])
+
+    def image(self, shapes, element, arrangement):
+        """Return an arrangement as one of the operations maps it.
+
+        It is the same structure if the blocks have the symmetry. Otherwise
+        each of them is turned as well as possible.
+
+        Parameters
+        ----------
+        shapes : Shapes
+            Compares the blocks.
+        element : int
+            Number of the operation in the full group.
+        arrangement : Arrangement
+            Where the blocks are.
+        """
+        operation = self.action(np.array([element]), arrangement.cell)
+        (rotation,) = operation.rotations
+        back = np.rint(np.linalg.inv(rotation)).astype(int)
+        cell = _symmetric_cell(arrangement.cell, back[None])
+        turn = np.linalg.solve(arrangement.cell, rotation.T @ cell)
+        operation = replace(operation, turns=turn[None], cell=cell)
+        comparison = shapes.compare(operation, arrangement)
+        return symmetrized(self, operation, comparison, arrangement)
+
     def common(self, comparison):
         """Return the group of the operations that all blocks can have.
 
@@ -391,20 +447,44 @@ def _element(group, rotations, translations):
     return rotations * group.n_t + found
 
 
+def _products(group, first, second):
+    """Return the elements that act like one element after another one.
+
+    Parameters
+    ----------
+    group : pormake.subgroups._Group
+        The group.
+    first, second : array_like of int, shapes (a,) and (b,)
+        Elements. Those of ``second`` act before those of ``first``.
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (a, b)
+    """
+    (p, t), (q, s) = (np.divmod(x, group.n_t) for x in (first, second))
+    pairs = np.ix_(p, q)
+    return _element(
+        group,
+        group.product[pairs],
+        group.t[group.excess[pairs]]
+        + group.t[group.rotated[np.ix_(p, s)]]
+        + group.t[t][:, None],
+    )
+
+
+def _inverse(group, element):
+    """Return the element that undoes another one."""
+    back = int(np.argmin(group.product[element // group.n_t]))
+    candidates = back * group.n_t + np.arange(group.n_t)
+    left_over = _products(group, [element], candidates)[0]
+    return int(candidates[np.argmin(left_over)])
+
+
 def _is_closed(group, members):
     """Return whether the products of some elements are among them."""
     if len(members) in (1, group.order):
         return True
-    p, t = np.divmod(members, group.n_t)
-    pairs = np.ix_(p, p)
-    products = _element(
-        group,
-        group.product[pairs],
-        group.t[group.excess[pairs]]
-        + group.t[group.rotated[np.ix_(p, t)]]
-        + group.t[t][:, None],
-    )
-    return bool(np.isin(products, members).all())
+    return bool(np.isin(_products(group, members, members), members).all())
 
 
 def _subset_elements(group, members):

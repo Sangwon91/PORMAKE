@@ -120,6 +120,13 @@ MAX_RELAXED_BLOCKS = 3000
 # there are no more combinations than this in a group, all of them are tried.
 MAX_COMBINATIONS = 16
 
+# A symmetry can be kept in several places of a net, such as along each diagonal
+# of a cube. At most this many are compared. Two of them are the same for the
+# blocks if the roots of their strains differ by less than a fraction of what
+# is noticeable.
+MAX_PLACES = 48
+SAME_PLACE = 0.01
+
 # How far (angstrom or radians) the block that moves farthest is pushed from a
 # ridge, and how many motions may lead down from it.
 PUSHES = (0.05, 0.1, 0.2, 0.4, 0.8)
@@ -334,7 +341,7 @@ def _choose_improvement(given, candidates, before, same):
     closest = min(1.0, model.closest(model.placed))
     while candidates:
         found = _choose(candidates, same)
-        best = _finished(given, found)
+        best = _in_best_place(given, _finished(given, found), same)
         motions = _motions_of(given, best)
         moved = *_with_own_shapes(model, best, motions[-1], same), motions
         if best.skew <= SAME_CELL:
@@ -370,6 +377,38 @@ def _finished(given, candidate):
         given.model, symmetry, given.shapes, action, start, LAST_STEPS
     )
     return candidate._replace(arrangement=arrangement, strain=strain)
+
+
+def _in_best_place(given, candidate, same):
+    """Return the best of all places in the net where a symmetry can be kept.
+
+    For symmetric blocks they are the same structure. A paddle wheel from a
+    crystal is no exact square, though, and suits one diagonal of a cubic net
+    better than another. Which of them the search came across depends on how
+    the net is described.
+    """
+    model, symmetry = given.model, given.symmetry
+    possible = np.isfinite(given.comparison.turns).all(axis=1)
+    places = [candidate]
+    for element, members in itertools.islice(
+        symmetry.images(candidate.members), MAX_PLACES - 1
+    ):
+        if not possible[element]:
+            continue
+        start = symmetry.image(given.shapes, element, candidate.arrangement)
+        action = symmetry.action(members, start.cell)
+        model.set_shapes(*given.shapes.average(action, start))
+        strain = model.strain(start)
+        model.set_shapes(model.points, model.directions)
+        if all(
+            abs(strain**0.5 - place.strain**0.5) > SAME_PLACE * same**0.5
+            for place in places
+        ):
+            places.append(_candidate(given, members, action, (start, strain)))
+    if len(places) == 1:
+        return candidate
+    others = [_finished(given, place) for place in places[1:]]
+    return _choose([candidate, *others], same)
 
 
 def _motions_of(given, candidate):

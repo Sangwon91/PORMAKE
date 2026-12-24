@@ -17,7 +17,7 @@ from settling_tools import (
 import pormake
 from pormake import settling, subgroups
 from pormake.fits import good_fits
-from pormake.joint_symmetry import Symmetry
+from pormake.joint_symmetry import Shapes, Symmetry
 from pormake.rigid_blocks import RigidBlocks
 from pormake.settling import SAME_STRAIN, settle
 
@@ -169,23 +169,24 @@ def test_result_does_not_depend_on_the_description(structure, settled, change):
 
 
 @pytest.mark.parametrize(
-    ("case", "tolerance"),
+    "case",
     [
         # Oxygen bends to either side of each of four independent edges.
-        (("dia", "N305", "E_oxide"), 1e-3),
-        # Its linkers are stepped. Paddle wheels are not quite square, and
-        # it matters a little how they lie.
-        (("nbo", "N409", "E6"), 0.03),
+        ("dia", "N305", "E_oxide"),
+        # Any diagonal of the cube can stay a threefold axis. Paddle wheels
+        # are not quite square, so it matters a little which one does.
+        ("nbo", "N409", "E6"),
     ],
+    ids=["dia", "nbo"],
 )
-def test_the_largest_cell_does_not_depend_on_names(case, tolerance):
+def test_the_largest_cell_does_not_depend_on_names(case):
     structure = joined_blocks(build(*case))
     volumes = []
     for seed in range(3):
         change = np.random.default_rng(seed)
         settled = settle(*relabelled(*turned(*structure, change), change))
         volumes.append(abs(np.linalg.det(settled.cell)))
-    assert np.ptp(volumes) < tolerance * max(volumes)
+    assert np.ptp(volumes) < 1e-3 * max(volumes)
 
 
 class TestRidge:
@@ -550,6 +551,36 @@ class TestSymmetry:
         blocks = [*blocks[:first], germanium, *blocks[first + 1 :]]
         symmetry = Symmetry(RigidBlocks(blocks, joints, cell))
         assert len(symmetry.full.members) == 4
+
+    def test_a_cube_has_four_threefold_axes(self):
+        """A group that keeps one of them has three images."""
+        symmetry = Symmetry(RigidBlocks(*joined_blocks(build(*ZIF8))))
+        full = symmetry.full.members
+        n_translations = symmetry.full.group.n_t
+        rotations = symmetry.full.group.operations.rotations
+        diagonals = rotations @ np.ones(3, dtype=int)
+        kept = np.abs(diagonals.sum(axis=1)) == 3
+        members = full[np.repeat(kept, n_translations)]
+        assert symmetry.symbol(members) == "R-3m"
+        images = [group for _, group in symmetry.images(members)]
+        assert len({g.tobytes() for g in [members, *images]}) == 4
+        assert {symmetry.symbol(g) for g in images} == {"R-3m"}
+        assert len([*symmetry.closed_groups(images)]) == len(images)
+
+    @pytest.mark.parametrize(
+        "case", [("sod", "N_tetrahedral_Zn", "E_imidazolate"), QUARTZ]
+    )
+    def test_images_of_a_structure_are_the_same_structure(self, case):
+        """Its blocks are symmetric, so only the names of the axes change."""
+        model = RigidBlocks(*joined_blocks(build(*case)))
+        symmetry, shapes = Symmetry(model), Shapes(model)
+        push = np.random.default_rng(3).normal(size=model.n_motions)
+        given = model.moved(model.placed, 0.02 * push)
+        for element in symmetry.full.members[1::7]:
+            image = symmetry.image(shapes, element, given)
+            assert model.strain(image) == pytest.approx(
+                model.strain(given), rel=1e-4
+            )
 
     def test_layers_are_equivalent(self):
         """Operations that exchange them come on top of those of one layer."""
