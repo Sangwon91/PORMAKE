@@ -10,8 +10,6 @@ import os
 import random
 import re
 import signal
-import subprocess
-import sys
 import time
 import urllib.parse
 from pathlib import Path
@@ -821,21 +819,6 @@ def test_limits_hold_while_a_library_keeps_the_interpreter(
             if line.strip():
                 break
     assert expected in json.loads(line)["error"]
-
-
-def test_memory_of_another_process_is_known():
-    """The limit depends on it, and the systems tell it in different ways."""
-    code = "x = b'x' * 200_000_000; print(1, flush=True); input()"
-    with subprocess.Popen(
-        [sys.executable, "-c", code],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as process:
-        process.stdout.readline()
-        used = builds._memory_of(process.pid)
-        process.communicate(b"\n")
-    assert 200_000_000 < used < 300_000_000
-    assert builds._memory_of(process.pid) == 0
 
 
 def test_running_build_shows_signs_of_life(client, monkeypatch):

@@ -4,12 +4,10 @@ Each build has a process of its own. Unlike a thread, it can be stopped at any
 moment, and whatever goes wrong in it leaves the page running.
 """
 
-import ctypes
 import logging
 import multiprocessing
 import os
 import signal
-import sys
 import tempfile
 import threading
 import time
@@ -22,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..bounded import memory_of
 from ..builder import Builder
 from ..building_block import BuildingBlock
 from ..framework import Framework
@@ -176,7 +175,7 @@ class BuildRunner:
         try:
             yield None
             while not receiver.poll(_HEARTBEAT_SECONDS):
-                if _memory_of(process.pid) > MAX_BUILD_BYTES:
+                if memory_of(process.pid) > MAX_BUILD_BYTES:
                     size = MAX_BUILD_BYTES / 2**30
                     outcome = _failure(
                         f"was stopped at {size:.0f} GB of memory"
@@ -214,27 +213,6 @@ def _failure(what: str) -> dict:
         "error": f"The build {what}. Check the fit of the blocks, or use the "
         "Python code instead."
     }
-
-
-def _memory_of(pid: int) -> int:
-    """Return the bytes of memory that a process occupies, 0 if unknown.
-
-    Only Linux and macOS tell it without a further package. Elsewhere a build
-    is limited in time alone.
-    """
-    if sys.platform == "linux":
-        try:
-            pages = Path(f"/proc/{pid}/statm").read_text().split()[1]
-        except OSError:  # it has ended
-            return 0
-        return int(pages) * os.sysconf("SC_PAGE_SIZE")
-    if sys.platform == "darwin":
-        # struct rusage_info_v0: a 16-byte identifier, then ten numbers. The
-        # eighth, the footprint, includes what was compressed or swapped out.
-        usage = (ctypes.c_uint64 * 12)()
-        failed = ctypes.CDLL(None).proc_pid_rusage(pid, 0, usage)
-        return 0 if failed else usage[9]
-    return 0
 
 
 def _work(sender: Connection, task, arguments: tuple) -> None:
