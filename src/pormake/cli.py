@@ -218,7 +218,7 @@ def _port(text: str) -> int:
 
 def _explain(error: Exception) -> _UsageError:
     """Turn a problem with the selection into a message for the terminal."""
-    from .web.selection import NetUnavailableError
+    from .web.messages import NetUnavailableError
 
     if isinstance(error, NetUnavailableError):
         return _UsageError(f"{error} Reason: {error.__cause__}")
@@ -227,7 +227,7 @@ def _explain(error: Exception) -> _UsageError:
 
 def _split_pairs(items: list[str], parse_type: Callable) -> dict:
     """Read ``TYPE=BLOCK`` options into a dictionary."""
-    from .web.selection import SelectionError
+    from .web.messages import SelectionError
 
     pairs = {}
     for item in items:
@@ -260,7 +260,10 @@ def _build(args: argparse.Namespace) -> None:
     from .builder import Builder
     from .cif import cif_path
     from .database import Database
+    from .web import nets
     from .web import selection as s
+    from .web.blocks import GOOD_FIT, load_block
+    from .web.messages import SelectionError
 
     if not args.verbose:
         _show_only_warnings()
@@ -268,28 +271,26 @@ def _build(args: argparse.Namespace) -> None:
     database = Database()
     try:
         selection = s.Selection(
-            topology=args.topology,
+            nets.Net(args.topology, nets.parse_supercell(args.supercell)),
             nodes=_split_pairs(args.node, s.parse_node_type),
             edges=_split_pairs(args.edge, s.parse_edge_type),
-            supercell=s.parse_supercell(args.supercell),
             mirror=args.mirror,
         )
-        topology = s.load_topology(database, selection.topology)
-        node_bbs, edge_bbs = s.resolve_blocks(
-            selection, topology, lambda name: s.load_block(database, name)
+        topology = nets.load_base(database, selection.net)
+        blocks = s.resolve_blocks(
+            selection, topology, lambda name: load_block(database, name)
         )
-        periodic = s.is_periodic(node_bbs)
+        periodic = blocks.are_periodic
         if args.arrangement > 1 and not periodic:
-            raise s.SelectionError(
+            raise SelectionError(
                 "only rods and sheets can be joined in several arrangements"
             )
-    except s.SelectionError as error:
+    except SelectionError as error:
         raise _explain(error) from error
 
-    if selection.supercell != (1, 1, 1):
-        topology = topology * selection.supercell
+    topology = nets.take_steps(topology, selection.net).topology
     if periodic:
-        frameworks = _arrange(topology, node_bbs, edge_bbs, selection.mirror)
+        frameworks = _arrange(topology, blocks, selection.mirror)
         if args.arrangement > len(frameworks):
             raise _UsageError(
                 f"arrangement {args.arrangement} does not exist, as the "
@@ -297,7 +298,7 @@ def _build(args: argparse.Namespace) -> None:
             )
         framework = frameworks[args.arrangement - 1]
     else:
-        framework = Builder().build_by_type(topology, node_bbs, edge_bbs)
+        framework = Builder().build(topology, blocks.by_slot(topology))
     try:
         framework.write_cif(args.output)
     except OSError as error:
@@ -319,28 +320,30 @@ def _build(args: argparse.Namespace) -> None:
     print(f"  RMSD:  {framework.info['mean_rmsd']:.3f} mean, {worst:.3f} max")
     longest = framework.info["max_joint_length"]
     print(f"  bonds between blocks: at most {longest:.2f} Å")
-    if larger := s.larger_cell(selection, framework.info["better_supercell"]):
+    if larger := s.larger_cell(
+        selection.net, framework.info["better_supercell"]
+    ):
         print(
             "  Neighboring blocks may arrange better in a larger cell. To "
             f"compare, add\n  --supercell {larger}"
         )
-    if worst > s.GOOD_FIT:
+    if worst > GOOD_FIT:
         print(
             f"pormake: warning: a node fits its block poorly (RMSD "
-            f"{worst:.2f}); above {s.GOOD_FIT} structures are often distorted",
+            f"{worst:.2f}); above {GOOD_FIT} structures are often distorted",
             file=sys.stderr,
         )
 
 
-def _arrange(topology, node_bbs: dict, edge_bbs: dict, mirror: str) -> list:
+def _arrange(topology, blocks, mirror: str) -> list:
     """Join rods or sheets in every way that fits."""
-    from .builder import Builder
     from .periodic_builder import PeriodicBuilder, PeriodicBuildError
     from .web.selection import MIRROR
 
-    bbs = Builder().make_bbs_by_type(topology, node_bbs, edge_bbs)
     try:
-        return PeriodicBuilder().build_all(topology, bbs, mirror=MIRROR[mirror])
+        return PeriodicBuilder().build_all(
+            topology, blocks.by_slot(topology), mirror=MIRROR[mirror]
+        )
     except PeriodicBuildError as error:
         raise _UsageError(error) from error
 
@@ -371,13 +374,14 @@ def _report_arrangement(framework, number: int, n_found: int) -> None:
 def _describe(args: argparse.Namespace) -> None:
     """Run ``pormake topology``."""
     from .database import Database
-    from .web import selection as s
+    from .web import nets
+    from .web.messages import SelectionError
 
     _show_only_warnings()
     database = Database()
     try:
-        topology = s.load_topology(database, args.topology)
-    except s.SelectionError as error:
+        topology = nets.load_base(database, nets.Net(args.topology))
+    except SelectionError as error:
         raise _explain(error) from error
     topology.describe(file=sys.stdout)
     if args.fits:
@@ -388,16 +392,17 @@ def _describe(args: argparse.Namespace) -> None:
 
 def _print_fits(database, topology, n_shown: int) -> None:
     """List the ordinary building blocks that fit best."""
-    from .web import selection as s
+    from .web.blocks import GOOD_FIT, iter_fits
+    from .web.nets import node_coordination
 
-    print(f"\nBest fitting building blocks (RMSD, good below {s.GOOD_FIT})")
+    print(f"\nBest fitting building blocks (RMSD, good below {GOOD_FIT})")
     print("-" * 79, flush=True)
     blocks = [
         database.get_building_block(name)
         for name in database.building_block_list
     ]
-    for t, cn in s.node_coordination(topology).items():
-        fits = sorted(s.iter_fits(topology, t, blocks), key=lambda f: f[1])
+    for t, cn in node_coordination(topology).items():
+        fits = sorted(iter_fits(topology, t, blocks), key=lambda f: f[1])
         print(f"Node type: {t}, CN: {cn}, {len(fits)} building blocks")
         for name, rmsd in fits[:n_shown]:
             print(f"  {name:<8} {rmsd:.3f}")
@@ -409,14 +414,15 @@ def _print_fits(database, topology, n_shown: int) -> None:
 def _print_periodic_blocks(topology) -> None:
     """List the bundled rods or sheets that can go on the nodes."""
     from .periodic_block import load_periodic_block, periodic_block_names
-    from .web import selection as s
+    from .web.blocks import is_periodic, iter_periodic_fits
+    from .web.nets import node_coordination
 
     kind = "rods" if topology.periodicity == 2 else "sheets"
     print(f"\nBundled {kind}, for all nodes instead of building blocks")
     print("-" * 79)
     blocks = [load_periodic_block(name) for name in periodic_block_names()]
-    for t, cn in s.node_coordination(topology).items():
-        fitting = list(s.iter_periodic_fits(topology, t, blocks))
+    for t, cn in node_coordination(topology).items():
+        fitting = list(iter_periodic_fits(topology, t, blocks))
         print(f"Node type: {t}, CN: {cn}, {len(fitting)} {kind}")
         for block in fitting:
             n = block.n_connection_points
@@ -429,7 +435,7 @@ def _print_periodic_blocks(topology) -> None:
                 f"  {block.name:<14} {n} connection points per "
                 f"{periods} Å{share}"
             )
-    linkers = [b.name for b in blocks if not s.is_periodic({0: b})]
+    linkers = [b.name for b in blocks if not is_periodic({0: b})]
     print(
         f"Edge types: {', '.join(linkers)}, none, or any building block\nwith "
         "an even number of connection points"

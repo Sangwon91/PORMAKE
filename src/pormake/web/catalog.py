@@ -21,7 +21,18 @@ from ..periodic_block import (
     periodic_block_names,
 )
 from ..topology import Topology
-from . import selection as s
+from . import nets
+from .blocks import (
+    Block,
+    is_file,
+    iter_fits,
+    kind_of,
+    read_block_file,
+    read_lattice,
+)
+from .messages import SelectionError, UnknownNameError, collect_warnings
+from .nets import Net, OpenNet
+from .processes import Failure, Runner
 
 MAX_UPLOAD_BYTES = 256 * 1024
 MAX_UPLOAD_ATOMS = 1000
@@ -43,27 +54,89 @@ class Catalog:
     ----------
     database : pormake.Database
         Where nets and building blocks come from.
+    runner : Runner
+        Runs what takes time or memory that cannot be told in advance.
+    max_slots : int
+        Size of the largest net to open.
     """
 
-    def __init__(self, database: Database):
+    def __init__(self, database: Database, runner: Runner, max_slots: int):
         """Keep the database; nothing is loaded yet."""
         self.database = database
-        self.topology = functools.lru_cache(_KEPT_NETS)(self._load_topology)
+        self._runner = runner
+        self._max_slots = max_slots
+        self._opened = functools.lru_cache(_KEPT_NETS)(self._open_net)
         self._known_fits = functools.lru_cache(_KEPT_NETS * 4)(self._no_fits)
-
-    def _load_topology(self, name: str) -> Topology:
-        """Load a net; callers use the cached ``topology``."""
-        return s.load_topology(self.database, name)
-
-    @staticmethod
-    def _no_fits(name: str, node_type: int) -> dict[str, float]:
-        """Start the store of the RMSDs known for a node type."""
-        return {}
 
     @property
     def net_names(self) -> list[str]:
         """list of str: The nets that need no download."""
-        return [*self.database.topology_list, s.STACK]
+        return [*self.database.topology_list, nets.STACK]
+
+    def open_net(self, net: Net, text: str | None = None) -> OpenNet:
+        """Load a net or return it as it was loaded before.
+
+        Parameters
+        ----------
+        net : Net
+            The net.
+        text : str, optional
+            Contents of the file if the net comes from one.
+
+        Raises
+        ------
+        SelectionError
+            If the net cannot be used.
+        BusyError
+            If too many nets are being opened.
+        """
+        return self._opened(net, text)
+
+    def _open_net(self, net: Net, text: str | None) -> OpenNet:
+        """Load a net; see ``open_net``, which remembers it."""
+        if net.is_file:
+            if text is None:
+                raise UnknownNameError(
+                    f"The file {net.name} was not sent. Add it again."
+                )
+            return self._run_apart(nets.read_net, net, text)
+        if net != net.base:
+            opened = self.open_net(net.base)
+            if net.symmetry:
+                return self._run_apart(
+                    nets.take_steps_apart, opened.topology, net
+                )
+            return nets.take_steps(opened.topology, net, self._max_slots)
+        with collect_warnings() as warnings:
+            topology = nets.load_base(self.database, net)
+        return OpenNet(topology, warnings=tuple(warnings))
+
+    def _run_apart(self, task, *arguments) -> OpenNet:
+        """Open a net in a process with limits."""
+        outcome = self._run(task, *arguments, self._max_slots)
+        if isinstance(outcome, SelectionError):
+            raise outcome
+        return outcome
+
+    def _run(self, task, *arguments):
+        """Run a task about a net and explain why it did not end."""
+        outcome = self._runner.run(task, *arguments)
+        if isinstance(outcome, Failure):
+            raise SelectionError(
+                f"Reading this net {outcome.what}. Use a smaller net or "
+                "fewer cells."
+            )
+        return outcome
+
+    def describe_subgroups(self, net: Net, text: str | None) -> list[dict]:
+        """List the next steps down in symmetry of a net."""
+        topology = self.open_net(net, text).topology
+        return self._run(nets.describe_subgroups, topology)
+
+    @staticmethod
+    def _no_fits(net: Net, text: str | None, node_type: int) -> dict:
+        """Start the store of the RMSDs known for a node type."""
+        return {}
 
     @functools.cached_property
     def blocks(self) -> dict[str, BuildingBlock]:
@@ -72,24 +145,24 @@ class Catalog:
         return {name: self.database.get_building_block(name) for name in names}
 
     @functools.cached_property
-    def periodic_blocks(self) -> dict[str, s.Block]:
+    def periodic_blocks(self) -> dict[str, Block]:
         """dict: The bundled rods and sheets and their linkers by name."""
         return {
             name: load_periodic_block(name) for name in periodic_block_names()
         }
 
-    def block(self, name: str) -> s.Block:
+    def block(self, name: str) -> Block:
         """Return a bundled building block, rod or sheet.
 
         Raises
         ------
-        pormake.web.selection.UnknownNameError
+        pormake.web.messages.UnknownNameError
             If there is no such block.
         """
         for blocks in (self.blocks, self.periodic_blocks):
             if name in blocks:
                 return blocks[name]
-        raise s.UnknownNameError(f"There is no building block called {name!r}.")
+        raise UnknownNameError(f"There is no building block called {name!r}.")
 
     def describe_blocks(self) -> list[dict]:
         """Describe every bundled block; linkers for rods have a ``kind``."""
@@ -98,7 +171,9 @@ class Catalog:
             described.append({"kind": "linker"} | describe_block(block))
         return described
 
-    def iter_fits(self, name: str, node_type: int) -> Iterator[dict]:
+    def iter_fits(
+        self, net: Net, text: str | None, node_type: int
+    ) -> Iterator[dict]:
         """Yield the RMSD of each block that has the right size.
 
         What was computed before comes first and at once, so that a caller
@@ -106,48 +181,54 @@ class Catalog:
 
         Raises
         ------
-        pormake.web.selection.UnknownNameError
+        pormake.web.messages.UnknownNameError
             If the net has no such node type.
         """
-        topology = self.topology(name)
-        if node_type not in s.node_coordination(topology):
-            raise s.UnknownNameError(f"{name} has no node type {node_type}.")
-        known = self._known_fits(name, node_type)
+        topology = self.open_net(net, text).topology
+        if node_type not in nets.node_coordination(topology):
+            raise UnknownNameError(
+                f"{topology.name} has no node type {node_type}."
+            )
+        # Neither more cells nor less symmetry change the shape of a slot.
+        base = self.open_net(net.base, text).topology
+        slot = list(topology.node_types).index(node_type) % base.n_slots
+        base_type = int(base.node_types[slot])
+        known = self._known_fits(net.base, text, base_type)
 
         def generate():
             done = dict(known)
             for block, rmsd in done.items():
                 yield {"name": block, "rmsd": _finite(rmsd)}
-            rest = [b for n, b in self.blocks.items() if n not in done]
-            for block, rmsd in s.iter_fits(topology, node_type, rest):
+            rest = [block for n, block in self.blocks.items() if n not in done]
+            for block, rmsd in iter_fits(base, base_type, rest):
                 known[block] = rmsd
                 yield {"name": block, "rmsd": _finite(rmsd)}
 
         return generate()
 
 
-def read_upload(filename: str, text: str) -> s.Block:
+def read_upload(filename: str, text: str) -> Block:
     """Read a building block that a user uploaded.
 
     ``filename`` only becomes the name of the block. It never becomes a path.
 
     Raises
     ------
-    pormake.web.selection.SelectionError
+    pormake.web.messages.SelectionError
         If the name or the contents are not acceptable.
     """
     if not (
-        s.is_file(filename)
+        is_file(filename)
         and 4 < len(filename) <= 100
         and filename.isprintable()
         and set(filename).isdisjoint("/\\")
     ):
-        raise s.SelectionError(
+        raise SelectionError(
             "The file name must end in .xyz, have at most 100 characters and "
             "contain no slashes."
         )
     if len(text.encode()) > MAX_UPLOAD_BYTES:
-        raise s.SelectionError(
+        raise SelectionError(
             f"{filename} is larger than {MAX_UPLOAD_BYTES // 1024} KB."
         )
     # The reader takes every line end of old and new systems for one, so the
@@ -155,21 +236,21 @@ def read_upload(filename: str, text: str) -> s.Block:
     text = io.StringIO(text, newline=None).read()
     # Before parsing: finding missing bonds takes memory quadratic in atoms.
     if _count_atoms(text) > MAX_UPLOAD_ATOMS:
-        raise s.SelectionError(
+        raise SelectionError(
             f"{filename} has more than {MAX_UPLOAD_ATOMS} atoms."
         )
     if problem := _find_dense_lattice(text):
-        raise s.SelectionError(f"{filename} cannot be used: {problem}")
+        raise SelectionError(f"{filename} cannot be used: {problem}")
     with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
         path = Path(directory) / "block.xyz"
         path.write_text(text, encoding="utf-8")
         try:
-            block = s.read_block_file(path)
-        except s.SelectionError as error:
+            block = read_block_file(path)
+        except SelectionError as error:
             message = str(error).replace(path.name, filename, 1)
-            raise s.SelectionError(message) from None
+            raise SelectionError(message) from None
     if block.n_connection_points > MAX_UPLOAD_CONNECTION_POINTS:
-        raise s.SelectionError(
+        raise SelectionError(
             f"{filename} has {block.n_connection_points} connection points. "
             f"At most {MAX_UPLOAD_CONNECTION_POINTS} are supported."
         )
@@ -183,7 +264,7 @@ def _find_dense_lattice(text: str) -> str:
     A tiny period makes every atom a neighbor of thousands of images.
     """
     try:
-        lattice = s.read_lattice(text)
+        lattice = read_lattice(text)
     except Exception:
         return ""  # the reader explains what is wrong
     if lattice is None:
@@ -207,7 +288,7 @@ def _find_dense_lattice(text: str) -> str:
     return ""
 
 
-def describe_block(block: s.Block) -> dict:
+def describe_block(block: Block) -> dict:
     """Return the facts that help to choose a block.
 
     Rods and sheets have a ``kind`` and their periods, and all numbers are
@@ -220,10 +301,13 @@ def describe_block(block: s.Block) -> dict:
         "connection_points": block.n_connection_points,
         "formula": real_atoms.get_chemical_formula(),
     }
+    charges = block.atoms.get_initial_charges()
+    if charges.any():
+        description["charge"] = round(float(charges.sum()), 4)
     if isinstance(block, PeriodicBlock):
         lengths = np.linalg.norm(block.lattice, axis=1)
         description |= {
-            "kind": s.kind_of(block),
+            "kind": kind_of(block),
             "periods": lengths.round(4).tolist(),
         }
     elif block.is_edge:
@@ -232,7 +316,7 @@ def describe_block(block: s.Block) -> dict:
     return description
 
 
-def block_structure(block: s.Block) -> dict:
+def block_structure(block: Block) -> dict:
     """Return the atoms and bonds of a block for the 3D view.
 
     A rod or sheet is repeated a few times. ``open_bonds`` holds both ends of
@@ -278,47 +362,30 @@ def block_structure(block: s.Block) -> dict:
     }
 
 
-def describe_topology(topology: Topology) -> dict:
-    """Return the types of a net and its geometry for the 3D view."""
-    node_types = topology.node_types[topology.node_indices]
-    edge_types = topology.edge_types[topology.edge_indices]
-    centers = topology.atoms.positions
-    pairs = s.list_edge_types(topology)
-    return {
-        "name": topology.name,
-        "spacegroup": topology.spacegroup,
-        "periodicity": topology.periodicity,
-        "n_nodes": int(topology.n_nodes),
-        "n_edges": int(topology.n_edges),
-        "node_types": [
-            {
-                "type": t,
-                "connections": cn,
-                "count": int((node_types == t).sum()),
-            }
-            for t, cn in s.node_coordination(topology).items()
-        ],
-        "edge_types": [
-            {
-                "type": s.format_edge_type(pair),
-                "count": int((edge_types == pair).all(axis=1).sum()),
-            }
-            for pair in pairs
-        ],
-        "cell": topology.atoms.cell.array.round(4).tolist(),
-        # Node type and position of both ends of every edge. An end may lie
-        # outside the cell.
-        "edges": [
-            [
-                [
-                    int(topology.node_types[n.index]),
-                    *(centers[i] + n.distance_vector).round(3).tolist(),
-                ]
-                for n in topology.neighbor_list[i]
-            ]
-            for i in topology.edge_indices
-        ],
-    }
+def block_files(block: Block) -> dict[str, str]:
+    """Return a block in every format that it can be written in, by suffix."""
+    with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
+        path = Path(directory) / "block"
+        block.write(path.with_suffix(".xyz"))
+        if isinstance(block, BuildingBlock):
+            block.write_cif(path.with_suffix(".cif"))
+        return {
+            file.suffix.removeprefix("."): file.read_text(encoding="utf-8")
+            for file in Path(directory).iterdir()
+        }
+
+
+def net_file(topology: Topology, with_edges: bool, scale: float) -> str:
+    """Return the CIF text of a net."""
+    with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
+        path = Path(directory) / "net.cif"
+        try:
+            topology.write_cif(path, with_edge_atoms=with_edges, scale=scale)
+        except ValueError as error:
+            raise SelectionError(
+                f"The net cannot be written as CIF: {error}"
+            ) from error
+        return path.read_text(encoding="utf-8")
 
 
 def _count_atoms(text: str) -> int:

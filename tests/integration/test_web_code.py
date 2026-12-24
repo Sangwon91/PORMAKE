@@ -1,0 +1,275 @@
+"""Every choice on the web page: the Python code gives the same structure."""
+
+import io
+import json
+from wsgiref.util import setup_testing_defaults
+
+import numpy as np
+import pytest
+
+import pormake
+from pormake.web.app import Application
+
+PCU = {"topology": "pcu", "nodes": {"0": "N16"}, "edges": {"0-0": "E14"}}
+TBO = {
+    "topology": "tbo",
+    "nodes": {"0": "N10", "1": "N409"},
+    "edges": {"0-1": "E41"},
+}
+NETS = """CRYSTAL
+  NAME cubes
+  GROUP Pm-3m
+  CELL 1 1 1 90 90 90
+  NODE 1 6 0 0 0
+  EDGE 0 0 0 1 0 0
+END
+CRYSTAL
+  NAME squares
+  GROUP p4mm
+  CELL 1 1 90
+  NODE 1 4 0 0
+  EDGE 0 0 1 0
+END
+"""
+FIRST_NET = NETS[: NETS.index("END") + 4]
+#: Three or five diamond nets, which the file leaves open.
+DIAMONDS = """CRYSTAL
+  NAME diamonds
+  GROUP I41/amd:2
+  CELL 1.633 1.633 0.4619 90 90 90
+  NODE V1 4 0 0.75 0.125
+  EDGE_CENTER 0.5 0 0
+END
+"""
+
+
+@pytest.fixture(scope="module")
+def app(layer_cache):
+    """Share a page that finds the layers hcb and sql."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
+        yield Application()
+
+
+def ask(app, path, body):
+    """Send a request to the page and return the last line of its answer."""
+    data = json.dumps(body).encode()
+    environ = {
+        "REQUEST_METHOD": "POST",
+        "PATH_INFO": path,
+        "HTTP_HOST": "localhost",
+        "HTTP_X_PORMAKE": "1",
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": str(len(data)),
+        "wsgi.input": io.BytesIO(data),
+    }
+    setup_testing_defaults(environ)
+    chunks = app(environ, lambda *args: None)
+    return json.loads(b"".join(chunks).splitlines()[-1])
+
+
+def with_charges(name):
+    """Return the file of a block with a charge on every atom."""
+    block = pormake.Database().get_building_block(name)
+    lines = (pormake.Database().bb_dir / f"{name}.xyz").read_text().split("\n")
+    for i in range(2, 2 + block.n_atoms):
+        lines[i] += f" {0.01 * i:.3f}"
+    return "\n".join(lines)
+
+
+SELECTIONS = {
+    "single slots": TBO | {"slots": {"60": "E1", "61": "E1", "70": ""}},
+    "another node at one slot": PCU
+    | {"supercell": "2x1x1", "slots": {"4": "N9"}},
+    "classes of edges": {
+        "topology": "pcu",
+        "supercell": "2",
+        "symmetry": "1",
+        "nodes": {"0": "N16"},
+        "edges": {"-1": "E14", "-2": ""},
+    },
+    "types after two steps": {
+        "topology": "pcu",
+        "supercell": "2",
+        "symmetry": "0.0",
+        "nodes": {"0": "N16", "1": "N9"},
+    },
+    "no symmetry": {
+        "topology": "pcu",
+        "supercell": "2x1x1",
+        "symmetry": "P1",
+        "nodes": {"0": "N16", "1": "N16"},
+        "edges": {"0-0": "E14", "0-1": "E1"},
+    },
+    "fixed turns": PCU | {"turns": {"0": [2, 3, 1, 0, 4, 5], "2": [1, 0]}},
+    "options": PCU | {"accuracy": 4, "optimize_orientation": False},
+    "gap between layers": {
+        "topology": "hcb",
+        "nodes": {"0": "N10"},
+        "gap": 5.5,
+    },
+    "mirror image": PCU | {"edges": {"0-0": "E14 (mirror image)"}},
+    "sheets of two kinds": {
+        "topology": "stack",
+        "sheets": 2,
+        "nodes": {"0": "Zn2-bdc2", "1": "Zn2-bdc2-py2"},
+    },
+    "a rod at one slot": {
+        "topology": "hcb",
+        "nodes": {"0": "Zn-MOF-74"},
+        "slots": {"1": "rod.xyz", "2": "phenylene"},
+        "edges": {"0-0": "dobdc-ring"},
+        "uploads": {
+            "rod.xyz": (
+                pormake.Database().bb_dir.with_name("periodic_bbs")
+                / "Zn-MOF-74.xyz"
+            ).read_text()
+        },
+        "periodic": True,
+    },
+    "own net": {
+        "topology": "mine.cgd",
+        "nodes": {"0": "N16"},
+        "uploads": {"mine.cgd": FIRST_NET},
+    },
+    "second net of a file": {
+        "topology": "two nets.cgd",
+        "entry": 1,
+        "supercell": "2x1x1",
+        "nodes": {"0": "N409"},
+        "uploads": {"two nets.cgd": NETS},
+    },
+    "copies": {
+        "topology": "d.cgd",
+        "copies": 3,
+        "nodes": {"0": "N17"},
+        "uploads": {"d.cgd": DIAMONDS},
+    },
+    "partial charges": PCU
+    | {
+        "nodes": {"0": "charged.xyz"},
+        "uploads": {"charged.xyz": with_charges("N16")},
+    },
+}
+
+
+@pytest.mark.parametrize("name", SELECTIONS)
+def test_code_gives_the_file_of_the_page(app, tmp_path, monkeypatch, name):
+    """Whoever goes on in Python starts from the structure on the screen."""
+    selection = SELECTIONS[name]
+    result = ask(app, "/api/builds", selection)
+    assert "error" not in result, result
+    code = ask(app, "/api/code", selection)["code"]
+    monkeypatch.chdir(tmp_path)
+    for file, text in selection.get("uploads", {}).items():
+        (tmp_path / file).write_text(text)
+
+    exec(compile(code, "code", "exec"), {})
+
+    [path] = tmp_path.glob("*.cif")
+    shown = result.get("arrangements", [result])[0]
+    assert path.stem == shown["title"]
+    assert path.read_text() == shown["cif"]
+
+
+def test_choices_change_the_structure(app):
+    """A choice that did nothing would pass the test above."""
+    plain = {
+        "PCU": ask(app, "/api/builds", PCU),
+        "TBO": ask(app, "/api/builds", TBO),
+    }
+    changed = {
+        name: ask(app, "/api/builds", SELECTIONS[name])
+        for name in ("single slots", "fixed turns", "options", "mirror image")
+    }
+    titles = {
+        result["title"] for result in [*plain.values(), *changed.values()]
+    }
+    assert len(titles) == 6
+    slots = changed["single slots"]["slots"]
+    assert [slots[i]["block"] for i in (59, 60, 61, 70)] == [
+        "E41",
+        "E1",
+        "E1",
+        None,
+    ]
+    turns = changed["fixed turns"]["slots"]
+    assert turns[0]["turn"] == [2, 3, 1, 0, 4, 5]
+    assert turns[2]["turn"] == [1, 0]
+    charged = ask(app, "/api/builds", SELECTIONS["partial charges"])
+    assert charged["charge"] > 0
+    assert plain["PCU"]["charge"] is None
+
+
+@pytest.mark.parametrize("name", ["single slots", "a rod at one slot"])
+def test_atoms_know_their_slots(app, name):
+    """A click on an atom has to lead to the block that it belongs to."""
+    result = ask(app, "/api/builds", SELECTIONS[name])
+    shown = result.get("arrangements", [result])[0]
+    lines = shown["cif"].split("\n")
+    first = lines.index("_atom_type_partial_charge") + 1
+    symbols = [
+        line.split()[1] for line in lines[first : first + result["n_atoms"]]
+    ]
+    owners = result["owners"]
+    assert len(owners) == result["n_atoms"]
+    database = pormake.Database()
+    for slot in result["slots"]:
+        own = [
+            symbol
+            for symbol, owner in zip(symbols, owners, strict=True)
+            if owner == slot["slot"]
+        ]
+        block = slot["block"]
+        if block is None:
+            assert own == []
+            continue
+        if block in database.building_block_list:
+            atoms = database.get_building_block(block).atoms
+        else:
+            block = "Zn-MOF-74" if block == "rod" else block
+            atoms = pormake.load_periodic_block(block).atoms
+        expected = atoms[atoms.numbers != 0].get_chemical_symbols()
+        # An edge between rods takes several linkers.
+        assert own == expected * (len(own) // len(expected))
+        assert own
+
+
+def test_turns_can_be_stepped_through(app):
+    """All turns of a node that fit equally well are offered and can be set."""
+    turns = ask(app, "/api/turns", PCU | {"slot": "0", "block": "N16"})["turns"]
+    assert len({tuple(turn) for turn in turns}) == len(turns) >= 24
+    for turn in turns[:: len(turns) // 3]:
+        result = ask(app, "/api/builds", PCU | {"turns": {"0": turn}})
+        assert result["slots"][0]["turn"] == turn
+        assert result["max_rmsd"] < 0.1
+    around = ask(app, "/api/turns", PCU | {"slot": "1", "block": "E14"})
+    assert around == {"turns": [[0, 1], [1, 0]]}
+
+
+def test_files_of_blocks_and_nets_can_be_used_again(app, tmp_path):
+    """What is downloaded is what Python writes and reads."""
+    body = {
+        "block": "charged.xyz (mirror image)",
+        "uploads": {"charged.xyz": with_charges("N16")},
+    }
+    files = ask(app, "/api/building-blocks/files", body)
+    path = tmp_path / "block.xyz"
+    path.write_text(files["xyz"])
+    block = pormake.BuildingBlock(path)
+    original = pormake.Database().get_building_block("N16")
+    np.testing.assert_allclose(
+        block.atoms.positions, -original.atoms.positions, atol=1e-5
+    )
+    assert block.atoms.get_initial_charges()[0] == pytest.approx(0.02)
+    block.write_cif(path.with_suffix(".cif"))
+    assert files["cif"] == path.with_suffix(".cif").read_text()
+    rod = ask(app, "/api/building-blocks/files", {"block": "Zn-MOF-74"})
+    assert set(rod) == {"xyz"}
+
+    pormake.Database().get_topology("tbo").write_cif(
+        tmp_path / "net.cif", with_edge_atoms=True, scale=2.0
+    )
+    options = {"topology": "tbo", "edge_atoms": True, "scale": 2}
+    net = ask(app, "/api/topologies/file", options)
+    assert net["cif"] == (tmp_path / "net.cif").read_text()
