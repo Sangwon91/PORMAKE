@@ -3,8 +3,8 @@ import pytest
 
 @pytest.mark.parametrize(
     ("linker", "a"),
-    # Cavka et al., J. Am. Chem. Soc. 2008, 130, 13850.
-    [("E14", 20.700), ("E34", 27.094)],
+    # Crystallography Open Database, entries 4512072 and 4512073 (100 K).
+    [("E14", 20.747), ("E34", 26.881)],
     ids=["UiO-66", "UiO-67"],
 )
 def test_uio_cell_is_cubic_like_the_experiment(database, builder, linker, a):
@@ -16,5 +16,5 @@ def test_uio_cell_is_cubic_like_the_experiment(database, builder, linker, a):
         fcu, {0: database.get_bb("N419")}, edge_bbs
     )
     assert framework.atoms.cell.cellpar() == pytest.approx(
-        [a, a, a, 90, 90, 90], rel=1e-2
+        [a, a, a, 90, 90, 90], rel=3e-3
     )

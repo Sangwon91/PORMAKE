@@ -195,7 +195,7 @@ def test_connection_points_continue_the_missing_bond(blocks):
 
     The limits are the 99th percentile of the crystals themselves. Up to 0.2.3
     most blocks from crystals with an oblique cell had them misplaced, by up
-    to 0.9 A.
+    to 1.2 A.
     """
     # The lengths are exact, and no oblique cell explains the angles: these
     # joints are bent in the crystal.
