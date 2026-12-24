@@ -235,6 +235,11 @@ class Linker:
         return bool(np.abs(self.sites.normals).max(axis=1).all())
 
     @cached_property
+    def known_ways(self):
+        """dict: Results of the search for places of its ends."""
+        return {}
+
+    @cached_property
     def splits(self):
         """list of tuple: All ways to divide the points into two ends."""
         if self.sites is NO_LINKER:
@@ -519,7 +524,9 @@ class Joint:
     cost: float
 
 
-def find_joints(first, first_ports, second, second_ports, linker, lattice):
+def find_joints(
+    first, first_ports, second, second_ports, linker, lattice, check=None
+):
     """Find the ways to join two blocks along one edge of the net.
 
     Every connection point listed is used exactly once per period.
@@ -534,6 +541,8 @@ def find_joints(first, first_ports, second, second_ports, linker, lattice):
         The linker between them.
     lattice : numpy.ndarray of shape (d, 3)
         Common lattice vectors of the blocks.
+    check : callable, optional
+        Called again and again during the search, which it can end by an error.
 
     Returns
     -------
@@ -544,9 +553,13 @@ def find_joints(first, first_ports, second, second_ports, linker, lattice):
     # Every linker takes as many connection points of one block as of the other.
     if len(first_ports) != len(second_ports) or len(first_ports) % linker.size:
         return []
-    trials = _trials(first, first_ports, second, second_ports, linker, lattice)
+    check = check or (lambda: None)
+    trials = _trials(
+        first, first_ports, second, second_ports, linker, lattice, check
+    )
     joints = []
     for reference in trials:
+        check()
         if first_ports[0] not in reference.link.first:
             continue
         joint = _complete(reference, trials, first_ports, second_ports, lattice)
@@ -579,45 +592,94 @@ class _Trial:
     cost: float
 
 
-def _placements(points, sites, ports, lattice):
-    """Find connection points of a block that match one end of a linker.
+class _Ports:
+    """Connection points of a block where one end of a linker may be placed.
 
-    Yields
-    ------
-    ports : tuple of int
-        One connection point of the block for each point of the linker.
-    shifts : tuple of tuple of int
-        Periods they belong to, zero for the first.
+    Parameters
+    ----------
+    sites : Sites
+        Connection points of the block.
+    ports : list of int
+        Those that may be taken.
+    lattice : numpy.ndarray of shape (d, 3)
+        Lattice vectors of the block.
     """
-    nearby = list(itertools.product((0, -1, 1), repeat=len(lattice)))
-    home = (0,) * len(lattice)
-    lengths = np.linalg.norm(points - points[0], axis=1)
-    for chosen in itertools.permutations(ports, len(points)):
-        for shifts in itertools.product(nearby, repeat=len(points) - 1):
-            shifts = (home, *shifts)
-            found = sites.points[list(chosen)] + np.array(shifts) @ lattice
-            misfit = np.linalg.norm(found - found[0], axis=1) - lengths
-            if np.abs(misfit).max() < PORT_TOLERANCE:
-                yield chosen, shifts
+
+    def __init__(self, sites, ports, lattice):
+        nearby = itertools.product((0, -1, 1), repeat=len(lattice))
+        # Every port in its own period, and in those next to it.
+        self.places = [(port, shift) for shift in nearby for port in ports]
+        self.n_home = len(ports)
+        points = sites.points[[port for port, _ in self.places]] + (
+            np.array([shift for _, shift in self.places]) @ lattice
+        )
+        self.distances = np.linalg.norm(points[:, np.newaxis] - points, axis=-1)
+        # The same for a block in another orientation.
+        self.key = self.distances.round(4).tobytes()
+
+    def placements(self, linker, end):
+        """Find ports that match one end of a linker.
+
+        Parameters
+        ----------
+        linker : Linker
+            The linker. It remembers the answer.
+        end : tuple of int
+            The connection points at this end.
+
+        Yields
+        ------
+        ports : tuple of int
+            One connection point of the block for each point of the linker.
+        shifts : tuple of tuple of int
+            Periods they belong to, zero for the first.
+        """
+        known, key = linker.known_ways, (end, self.key)
+        if key not in known:
+            known[key] = self._find_ways(linker.sites.points[list(end)])
+        for way in known[key]:
+            yield tuple(zip(*(self.places[c] for c in way), strict=True))
+
+    def _find_ways(self, points):
+        """Return the numbers of the places that match some points."""
+        lengths = np.linalg.norm(points[:, np.newaxis] - points, axis=-1)
+        ways = [[place] for place in range(self.n_home)]
+        for k in range(1, len(points)):
+            ways = [
+                [*way, place]
+                for way in ways
+                for place in self._next(way, lengths[k, :k])
+            ]
+        n = self.n_home
+        ways.sort(key=lambda way: ([c % n for c in way], [c // n for c in way]))
+        return ways
+
+    def _next(self, way, lengths):
+        """Return the places at some distances from those that were chosen."""
+        misfit = np.abs(self.distances[way] - lengths[:, np.newaxis])
+        # Points that both fit to the first one may be off by twice as much.
+        misfit[1:] /= 2
+        used = {place % self.n_home for place in way}
+        return [
+            place
+            for place in np.flatnonzero(misfit.max(axis=0) < PORT_TOLERANCE)
+            if place % self.n_home not in used
+        ]
 
 
-def _trials(first, first_ports, second, second_ports, linker, lattice):
+def _trials(first, first_ports, second, second_ports, linker, lattice, check):
     """Return all ways to put a single linker between two blocks."""
     q = linker.size
     trials = []
+    starts = _Ports(first, first_ports, lattice)
+    stops = _Ports(second, second_ports, lattice)
     for one, two in linker.splits:
+        check()
+        placements = list(starts.placements(linker, one))
+        if not placements:
+            continue
         placements = itertools.product(
-            _placements(
-                linker.sites.points[list(one)], first, first_ports, lattice
-            ),
-            list(
-                _placements(
-                    linker.sites.points[list(two)],
-                    second,
-                    second_ports,
-                    lattice,
-                )
-            ),
+            placements, list(stops.placements(linker, two))
         )
         order = one + two
         own = linker.sites.ordered(order)

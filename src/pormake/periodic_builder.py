@@ -658,6 +658,7 @@ class _Assembly:
                     two.ports[edge.ends[1]],
                     self.linkers[edge.slot],
                     self.lattice,
+                    self._check_time,
                 )[:MAX_JOINTS]
             return cache[key]
 
