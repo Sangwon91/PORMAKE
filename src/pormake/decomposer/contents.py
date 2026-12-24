@@ -15,7 +15,7 @@ from ase.data import atomic_numbers, chemical_symbols
 from .crystal import Crystal, SetAside
 from .elements import CARBON, HYDROGEN, formula, is_metal
 from .errors import DecompositionError
-from .graph import copies_per_cell
+from .graph import BondGraph, copies_per_cell
 from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
 from .valence import OXYGEN, find_missing_hydrogen, formal_charge
 
@@ -542,26 +542,55 @@ def _shows_hydroxide(crystal, members):
 
 
 def _contact_warnings(crystal, frameworks):
-    """Name contacts that would join parts if they were bonds."""
+    """Name contacts that would change the frameworks if they were bonds."""
     owner = {
         i: k for k, piece in enumerate(crystal.graph.whole) for i in piece.cells
     }
     repeating = {owner[next(iter(piece.cells))] for piece in frameworks}
+    joining, between_others = [], []
+    for contact in crystal.contacts:
+        n_repeating = len(repeating & {owner[contact[0]], owner[contact[1]]})
+        if not n_repeating:
+            between_others.append(contact)
+        elif owner[contact[0]] != owner[contact[1]]:
+            joining.append(contact)
+    warnings = []
+    if joining:
+        warnings.append(
+            "Some atoms are a little too far apart for a bond, and bonds there "
+            f"would join separate parts: {_list_contacts(crystal, joining)}."
+        )
+    joined = BondGraph(
+        crystal.graph.n_vertices,
+        [*crystal.bonds.tolist(), *(c[:2] for c in between_others)],
+        [*crystal.bond_images.tolist(), *(c[2] for c in between_others)],
+    )
+    more = {
+        i
+        for piece in (joined.whole if between_others else ())
+        if piece.rank and owner[next(iter(piece.cells))] not in repeating
+        for i in piece.cells
+    }
+    if more:
+        contacts = [c for c in between_others if c[0] in more]
+        warnings.append(
+            f"{len(more)} atoms beside the framework would be another framework "
+            "if atoms that are a little too far apart were bonded: "
+            f"{_list_contacts(crystal, contacts)}."
+        )
+    return warnings
+
+
+def _list_contacts(crystal, contacts):
+    """Name the shortest contacts, each pair of sites once."""
     found = {}
-    for i, j, _, distance in crystal.contacts:
-        if owner[i] != owner[j] and repeating & {owner[i], owner[j]}:
-            key = crystal.labels[i], crystal.labels[j]
-            found[key] = min(distance, found.get(key, 9.0))
-    if not found:
-        return []
-    listed = ", ".join(
+    for i, j, _, distance in contacts:
+        key = crystal.labels[i], crystal.labels[j]
+        found[key] = min(distance, found.get(key, 9.0))
+    return ", ".join(
         f"{a}-{b} {distance:.2f} Å"
         for (a, b), distance in sorted(found.items(), key=lambda x: x[1])[:4]
     )
-    return [
-        "Some atoms are a little too far apart for a bond, and bonds there "
-        f"would join separate parts: {listed}."
-    ]
 
 
 def _balance(crystal, frameworks, likely, highest):
