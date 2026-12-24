@@ -383,6 +383,60 @@ def test_copies_of_one_arrangement_do_not_hide_a_better_one(hcb, database):
     assert framework.info["max_bend"] < 1.0
 
 
+def with_groups_along_x(name, group, places):
+    """Return the Zn2(bdc)2 sheet with other rings in one direction.
+
+    ``places`` are indices of ring hydrogen atoms, and ``group`` lists the
+    atoms that replace each of them with their distances from the ring.
+    """
+    sheet = load("Zn2-bdc2")
+    atoms = sheet.atoms.copy()
+    for h in places:
+        assert atoms.symbols[h] == "H"
+        ((bond, end),) = np.argwhere(sheet.bonds == h)
+        outward = sheet.bond_vectors[bond] * (1 if end == 1 else -1)
+        start = atoms.positions[h] - outward
+        outward = outward / np.linalg.norm(outward)
+        for symbol, distance in group:
+            atoms += ase.Atoms(symbol, [start + distance * outward])
+    del atoms[list(places)]
+    return PeriodicBlock.from_atoms(name, atoms)
+
+
+def test_arrangements_that_differ_in_their_linkers_only_are_not_copies():
+    """The same sheets leave more room for dabco in one place than another."""
+    sheet = with_groups_along_x(
+        "Zn2-bdc-bdcCN2", [("C", 1.43), ("N", 2.58)], [26, 30]
+    )
+    framework = build(stack(2), sheet, load("dabco"))
+    assert framework.info["min_contact"] > 0.75
+
+
+def test_crossed_and_parallel_sheets_are_not_copies():
+    """Both have the same volume, and all bonds fit in both."""
+    sheet = with_groups_along_x(
+        "Zn2-bdc-bdcF4", [("F", 1.35)], [26, 27, 30, 31]
+    )
+    net = stack(2)
+    frameworks = PeriodicBuilder().build_all(
+        net, blocks(net, sheet, load("phenylene"))
+    )
+
+    def rings(framework):
+        """Return whether the fluorinated rings run the same way."""
+        atoms = framework.atoms
+        fluorine = atoms.positions[atoms.numbers == 9]
+        upper = fluorine[:, 2] > fluorine[:, 2].mean()
+        # Within a sheet, all F atoms lie in one plane across x or y.
+        across = [
+            np.ptp(np.cos(2 * np.pi * f / 10.9399), axis=0).argmin()
+            for f in (fluorine[upper][:, :2], fluorine[~upper][:, :2])
+        ]
+        return across[0] == across[1]
+
+    assert {rings(f) for f in frameworks} == {True, False}
+
+
 @pytest.mark.parametrize("linker", ["E19", "E58", "E127"])
 def test_arrangements_without_overlap_come_first(hcb, database, linker):
     """A bent linker may fit best where it folds back onto its rod."""

@@ -31,11 +31,14 @@ Rods are parallel, and finite nodes cannot be mixed with periodic ones.
 import itertools
 from collections import defaultdict
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 import ase
 import ase.neighborlist
 import numpy as np
 import scipy.optimize
+from ase.geometry import minkowski_reduce
+from scipy.spatial import cKDTree
 
 from .builder import Builder
 from .contacts import CLASH_FRACTION, clash_radii
@@ -78,13 +81,15 @@ N_REFINED = 16
 # Pairings of connection points tried per edge and pair of orientations.
 MAX_JOINTS = 4
 
-# Arrangements are different if their scores or volumes per cell differ by
-# more than this (square angstrom, relative).
+# Two orientations of a block, or two crystals, are the same if their atoms
+# agree this well (angstrom), and their lattices this well (relative).
+SYMMETRY_TOLERANCE = 0.05
+LATTICE_TOLERANCE = 5e-3
+
+# Crystals are compared only if their scores (square angstrom) and volumes
+# per cell (relative) agree this well.
 SCORE_TOLERANCE = 1e-4
 VOLUME_TOLERANCE = 1e-3
-
-# Two orientations of a block are the same if its atoms agree this well.
-SYMMETRY_TOLERANCE = 0.05
 
 # Rotations about the rod axis that are tried, in degrees.
 ROD_ROTATION_STEP = 5
@@ -272,16 +277,11 @@ class PeriodicBuilder:
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
         assembly = _Assembly(topology, bbs)
         solutions = sorted(
-            (assembly.refine(state) for state in assembly.search()),
+            (assembly.refine(start) for start in assembly.search()),
             key=lambda solution: round(solution.score, 6),
         )
-        distinct = []
-        for solution in solutions:
-            if not any(solution.is_like(other) for other in distinct):
-                distinct.append(solution)
-
         frameworks, refusal = [], None
-        for solution in distinct:
+        for solution in assembly.distinct(solutions):
             try:
                 framework = assembly.framework(solution, wrap)
             except PeriodicBuildError as error:
@@ -343,52 +343,104 @@ class _State:
 
 
 @dataclass(frozen=True)
-class _Closed:
-    """A state with positions, a cell and links that close the net.
+class _Layout:
+    """Blocks and linkers placed in a unit cell.
 
-    ``positions`` has one row per node, and ``links`` holds the links of
-    every edge slot.
-    """
-
-    cost: float
-    poses: dict
-    links: dict
-    positions: np.ndarray
-    cell: np.ndarray
-
-
-@dataclass(frozen=True)
-class _Solution:
-    """A refined arrangement.
-
-    ``matrices`` and ``positions`` place the block of every node, ``cell``
-    holds the unit cell, and ``links`` the linkers of every edge slot as
-    ``(link, targets, matrix, shift)``.
+    ``matrices`` and ``positions`` place the block of every node, and
+    ``links`` holds the linkers of every edge slot as ``(link, targets,
+    matrix, shift)``. ``score`` is the misfit of all joints including a small
+    contribution of their twists (square angstrom).
     """
 
     cell: np.ndarray
     matrices: dict
     positions: dict
     links: dict
-    misfit: float
     score: float
 
-    def is_like(self, other):
-        """Return whether two solutions are most likely mirror images."""
-        return _is_alike(self.score, self.cell, other.score, other.cell)
+
+@dataclass(frozen=True)
+class _Start(_Layout):
+    """The start of a refinement, which needs to know the poses."""
+
+    poses: dict
 
 
-def _is_alike(cost, cell, other_cost, other_cell):
-    """Return whether two arrangements are most likely copies.
+@dataclass(frozen=True)
+class _Solution(_Layout):
+    """A refined arrangement with its misfit without the twists."""
 
-    Copies under a symmetry of the net or the blocks, mirror images included,
-    fit equally well and have the same volume.
-    """
-    ratio = abs(np.linalg.det(cell) / np.linalg.det(other_cell))
-    return (
-        abs(cost - other_cost) < SCORE_TOLERANCE
-        and abs(ratio - 1.0) < VOLUME_TOLERANCE
-    )
+    misfit: float
+
+
+@dataclass(frozen=True)
+class _Crystal:
+    """A periodic arrangement of atoms that can be compared with another."""
+
+    cell: np.ndarray
+    numbers: np.ndarray
+    positions: np.ndarray
+
+    @cached_property
+    def reduced_cell(self):
+        """numpy.ndarray of shape (3, 3): The shortest lattice vectors."""
+        return minkowski_reduce(self.cell)[0]
+
+    @cached_property
+    def tree(self):
+        """scipy.spatial.cKDTree: Finds atoms by fractional coordinates."""
+        return cKDTree(self._wrapped(self.positions), boxsize=1.0)
+
+    def _wrapped(self, positions):
+        """Return fractional coordinates from 0 to below 1."""
+        x = positions @ np.linalg.inv(self.cell)
+        x -= np.floor(x)
+        # A tiny negative number is rounded up to exactly 1.
+        return np.where(x >= 1.0, 0.0, x)
+
+    def is_copy_of(self, other):
+        """Return whether this is the other crystal, moved or mirrored.
+
+        Both must have the same atoms per unit cell.
+        """
+        kinds, counts = np.unique(self.numbers, return_counts=True)
+        rare = kinds[np.argmin(counts)]
+        anchor = np.argmax(self.numbers == rare)
+        images = other.positions[other.numbers == rare]
+        for matrix in _isometries(self.reduced_cell, other.reduced_cell):
+            moved = self.positions @ matrix
+            shifts = images - moved[anchor]
+            # A few atoms rule out nearly all shifts.
+            shifts = shifts[other._holds(self.numbers[:8], moved[:8], shifts)]
+            if other._holds(self.numbers, moved, shifts).any():
+                return True
+        return False
+
+    def _holds(self, numbers, positions, shifts):
+        """Return for each shift whether all atoms fall on atoms of theirs."""
+        points = positions + shifts[:, np.newaxis]
+        _, found = self.tree.query(self._wrapped(points))
+        offsets = (points - self.positions[found]) @ np.linalg.inv(self.cell)
+        offsets = (offsets - np.rint(offsets)) @ self.cell
+        close = np.linalg.norm(offsets, axis=-1) < SYMMETRY_TOLERANCE
+        return (close & (self.numbers[found] == numbers)).all(axis=1)
+
+
+def _isometries(cell, other):
+    """Yield the rotations and reflections between two reduced lattices."""
+    # The reduced vectors of one lattice are short vectors of the other.
+    steps = np.array(list(itertools.product((-1, 0, 1), repeat=3))) @ other
+    lengths = np.linalg.norm(steps, axis=1)
+    candidates = [
+        steps[np.abs(lengths - length) < SYMMETRY_TOLERANCE]
+        for length in np.linalg.norm(cell, axis=1)
+    ]
+    inverse = np.linalg.inv(cell)
+    for images in itertools.product(*candidates):
+        matrix = inverse @ np.array(images)
+        u, stretches, vt = np.linalg.svd(matrix)
+        if np.abs(stretches - 1.0).max() < LATTICE_TOLERANCE:
+            yield u @ vt
 
 
 class _Assembly:
@@ -586,20 +638,54 @@ class _Assembly:
             grown.sort(key=lambda state: round(state.cost, 6))
             states = grown[:BEAM_WIDTH]
 
-        closed = [self._close(state) for state in states]
-        closed.sort(key=lambda item: round(item.cost, 6))
+        starts = [self._close(state) for state in states]
+        starts.sort(key=lambda start: round(start.score, 6))
         # The net and the blocks have symmetries, so most combinations are
         # copies of others, which must not take the place of different ones.
-        distinct = []
-        for item in closed:
-            if not any(
-                _is_alike(item.cost, item.cell, other.cost, other.cell)
-                for other in distinct
-            ):
-                distinct.append(item)
-            if len(distinct) == N_REFINED:
+        return self.distinct(starts, N_REFINED)
+
+    def distinct(self, layouts, limit=None):
+        """Return layouts without those that are copies of earlier ones.
+
+        A copy may be mirrored as a whole.
+        """
+        kept, crystals = [], []
+        for layout in layouts:
+            if len(kept) == limit:
                 break
-        return distinct
+            volume = abs(np.linalg.det(layout.cell))
+            crystal = self._crystal(layout)
+            if not any(
+                abs(layout.score - other.score) < SCORE_TOLERANCE
+                and abs(volume / abs(np.linalg.det(other.cell)) - 1.0)
+                < VOLUME_TOLERANCE
+                and crystal.is_copy_of(other_crystal)
+                for other, other_crystal in zip(kept, crystals, strict=True)
+            ):
+                kept.append(layout)
+                crystals.append(crystal)
+        return kept
+
+    def _crystal(self, layout):
+        """Return all atoms of a layout, linkers included."""
+        numbers, positions = [], []
+        for i in self.nodes:
+            atoms = self.blocks[i].atoms
+            numbers.append(atoms.numbers)
+            positions.append(
+                atoms.positions @ layout.matrices[i] + layout.positions[i]
+            )
+        for slot, laid in layout.links.items():
+            if (bb := self.linker_bbs[slot]) is None:
+                continue
+            for _, _, matrix, shift in laid:
+                numbers.append(bb.atoms.numbers)
+                positions.append(bb.atoms.positions @ matrix + shift)
+        numbers = np.concatenate(numbers)
+        real = numbers != 0
+        return _Crystal(
+            layout.cell, numbers[real], np.concatenate(positions)[real]
+        )
 
     def _growth(self):
         """Yield the nodes in an order in which the net grows connected.
@@ -672,7 +758,7 @@ class _Assembly:
 
         Returns
         -------
-        _Closed
+        _Start
             The start of a refinement.
         """
         inverse = np.linalg.pinv(self.lattice)
@@ -740,14 +826,63 @@ class _Assembly:
             rows.append(row)
         rows, displacements = np.array(rows), np.array(displacements)
         solution = np.linalg.lstsq(rows, displacements, rcond=None)[0]
-        cost = state.cost + np.sum((rows @ solution - displacements) ** 2)
-        return _Closed(
-            cost=cost,
-            poses=state.poses,
-            links=links,
-            positions=np.vstack([np.zeros(3), solution[:n_free]]),
-            cell=self._cell(solution[n_free:]),
+        misfit = np.sum((rows @ solution - displacements) ** 2)
+        layout, _ = self._lay(
+            state.poses,
+            np.zeros(len(self.nodes)),
+            np.vstack([np.zeros(3), solution[:n_free]]),
+            self._cell(solution[n_free:]),
+            links,
         )
+        return _Start(**layout, score=state.cost + misfit, poses=state.poses)
+
+    def _lay(self, poses, angles, positions, cell, links):
+        """Place all blocks, and linkers between them.
+
+        Parameters
+        ----------
+        poses : dict
+            Index of the pose of every node.
+        angles, positions : sequence
+            Further turn (radians, for rods) and position of every node.
+        cell : numpy.ndarray of shape (3, 3)
+            The unit cell.
+        links : dict
+            The links of every edge slot.
+
+        Returns
+        -------
+        layout : dict
+            Fields of a :class:`_Layout` except for the score.
+        twist : float
+            Sum of the twist mismatches of all joints.
+        """
+        turns = dict(zip(self.nodes, map(_rotation, angles), strict=True))
+        positions = dict(zip(self.nodes, positions, strict=True))
+        poses = {i: self.poses[i][poses[i]] for i in self.nodes}
+        placed = {
+            i: pose.sites.moved(turns[i], positions[i])
+            for i, pose in poses.items()
+        }
+        laid, twist = {}, 0.0
+        for edge in self.edges:
+            i, j = edge.nodes
+            linker = self.linkers[edge.slot]
+            far = placed[j].moved(np.eye(3), edge.image @ cell)
+            laid[edge.slot] = []
+            for link in links[edge.slot]:
+                targets = joined(link, placed[i], far, self.lattice)
+                matrix, shift = linker.placed(link.order, targets)
+                own = linker.sites.ordered(link.order).moved(matrix, shift)
+                twist += np.sum(twist_mismatches(linker, own, targets))
+                laid[edge.slot].append((link, targets, matrix, shift))
+        layout = {
+            "cell": cell,
+            "matrices": {i: p.matrix @ turns[i] for i, p in poses.items()},
+            "positions": positions,
+            "links": laid,
+        }
+        return layout, twist
 
     def _cell(self, free):
         """Return the unit cell with the given free vectors."""
@@ -758,10 +893,12 @@ class _Assembly:
 
     # Stage 4: refinement.
 
-    def refine(self, closed):
+    def refine(self, start):
         """Move the blocks and change the cell until the joints fit best."""
-        poses, links, positions = closed.poses, closed.links, closed.positions
-        vectors = closed.cell[self.net_axes]
+        poses = start.poses
+        links = {e: [row[0] for row in rows] for e, rows in start.links.items()}
+        positions = np.array([start.positions[i] for i in self.nodes])
+        vectors = start.cell[self.net_axes]
         sites = [self.poses[i][poses[i]].sites for i in self.nodes]
         groups = self._link_arrays(links, sites)
         n_vectors, n_free = len(vectors), len(self.nodes) - 1
@@ -802,7 +939,7 @@ class _Assembly:
                 parts += [gaps.ravel(), BEND_LENGTH * bends.ravel()]
             return np.concatenate(parts)
 
-        start = np.concatenate(
+        initial = np.concatenate(
             [
                 vectors.ravel(),
                 positions[1:].ravel(),
@@ -810,46 +947,22 @@ class _Assembly:
             ]
         )
         result = scipy.optimize.least_squares(
-            residuals, start, xtol=1e-10, ftol=1e-10, gtol=1e-10
+            residuals, initial, xtol=1e-10, ftol=1e-10, gtol=1e-10
         )
         free, shifts, angles = unpack(result.x)
         # A cell vector may be exchanged for one that is a period further.
         periods = np.rint(free @ np.linalg.pinv(self.lattice)).astype(int)
         free = free - periods @ self.lattice
-        cell = self._cell(free)
-
-        matrices = {
-            i: self.poses[i][poses[i]].matrix @ _rotation(angle)
-            for i, angle in zip(self.nodes, angles, strict=True)
-        }
-        places = dict(zip(self.nodes, shifts, strict=True))
-        placed = {
-            i: site.moved(_rotation(angle), shift)
-            for i, site, angle, shift in zip(
-                self.nodes, sites, angles, shifts, strict=True
-            )
-        }
-        laid, twists = {}, 0.0
         for edge in self.edges:
-            i, j = edge.nodes
-            linker = self.linkers[edge.slot]
-            laid[edge.slot] = []
-            for link in links[edge.slot]:
-                link = link.moved(edge.image[self.net_axes] @ periods)
-                far = placed[j].moved(np.eye(3), edge.image @ cell)
-                targets = joined(link, placed[i], far, self.lattice)
-                matrix, shift = linker.placed(link.order, targets)
-                own = linker.sites.ordered(link.order).moved(matrix, shift)
-                twists += np.sum(twist_mismatches(linker, own, targets))
-                laid[edge.slot].append((link, targets, matrix, shift))
+            shift = edge.image[self.net_axes] @ periods
+            links[edge.slot] = [link.moved(shift) for link in links[edge.slot]]
+
+        layout, twist = self._lay(
+            poses, angles, shifts, self._cell(free), links
+        )
         misfit = 2.0 * float(result.cost)
         return _Solution(
-            cell=cell,
-            matrices=matrices,
-            positions=places,
-            links=laid,
-            misfit=misfit,
-            score=misfit + TWIST_WEIGHT * twists,
+            **layout, score=misfit + TWIST_WEIGHT * twist, misfit=misfit
         )
 
     def _link_arrays(self, links, sites):
