@@ -38,12 +38,19 @@ Topology
     Abstract net of nodes and edge centers with connectivity.
 """
 
+from importlib.metadata import PackageNotFoundError, version
+
 from .builder import Builder
 from .building_block import BuildingBlock
 from .database import Database
 from .locator import Locator
 from .scaler import Scaler
 from .topology import Topology
+
+try:
+    __version__ = version("pormake")
+except PackageNotFoundError:  # a source tree on sys.path, not installed
+    __version__ = "0+unknown"
 
 __all__ = [
     "Builder",
