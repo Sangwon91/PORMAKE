@@ -34,8 +34,7 @@ MEAN_LENGTHS = {
     ("C", "C", "T"): (1.15, 1.25),
 }
 MEAN_EXCEPTIONS = {
-    ("C", "C", "D"): {"E111", "E119", "E213", "E225"},
-    ("C", "C", "T"): {"E170"},
+    ("C", "C", "D"): {"E111", "E119", "E225"},
     ("N", "N", "D"): {"E119"},
 }
 
@@ -130,6 +129,34 @@ def test_saturated_carbon_atoms_have_single_bonds(blocks):
         if ((lengths < 1.42) | (lengths > 1.65)).any():
             wrong.add(block.name)
     assert wrong == {"N46"}
+
+
+def lacks_a_neighbour(bonds):
+    """Tell from its unit bond vectors if a carbon atom has too few of them."""
+    if len(bonds) == 2:
+        return bonds[0] @ bonds[1] > -0.8  # bent, so not a triple bond
+    # Three bonds lie in a plane, or the fourth one of a tetrahedron is gone.
+    return len(bonds) == 1 or (
+        len(bonds) == 3 and np.linalg.norm(bonds.sum(axis=0)) > 0.9
+    )
+
+
+def test_no_carbon_atom_lacks_a_neighbour(blocks):
+    """Hydrogen atoms are often missing in crystal structures."""
+    wrong = set()
+    for block in blocks:
+        symbols = block.atoms.symbols
+        for i in np.flatnonzero(symbols == "C"):
+            pairs = block.bonds[(block.bonds == i).any(axis=1)]
+            others = pairs[pairs != i]
+            if METALS.intersection(symbols[others]):
+                continue
+            bonds = block.atoms.positions[others] - block.atoms.positions[i]
+            bonds /= np.linalg.norm(bonds, axis=1)[:, None]
+            if lacks_a_neighbour(bonds):
+                wrong.add(block.name)
+    # Their files do not tell what is missing.
+    assert wrong == {"E111", "N207", "N356", "N546"}
 
 
 def missing_bond(block, x):
