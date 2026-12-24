@@ -42,9 +42,10 @@ const FRAME_LIMIT = 34;
 const LEAST_SCALE = 0.4;
 
 // How much work a picture is worth. `scale` limits the pixels in motion
-// relative to those of the screen, `rest` those at rest.
+// relative to those of the screen, `rest` those at rest. After 256 samples, one
+// pixel in 700 still changes by more than 8 of 255 steps.
 const QUALITIES = {
-  auto: { isTraced: true, scale: 1, rest: 1, samples: 512, noise: 0.02 },
+  auto: { isTraced: true, scale: 1, rest: 1, samples: 256, noise: 0.03 },
   fast: { isTraced: false, scale: 0.7, rest: 0.7, samples: 0, noise: 0 },
   best: { isTraced: true, scale: 1, rest: 1, samples: 8192, noise: 0.004 },
 };
