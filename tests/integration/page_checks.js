@@ -787,13 +787,14 @@ const CHECKS = {
     equal($("batch-status").textContent.startsWith("2 of 3 done, 1 failed"), true, "the state");
     const [failed] = document.querySelectorAll('[title="one_N2"]');
     equal(failed.childElementCount, $("batch-titles").childElementCount, "cells of a row that came first");
-    batch.line({ number: 3, ...usual, max_rmsd: 0.1, min_contact: 0.5, overlaps: true });
+    batch.line({ number: 3, ...usual, max_rmsd: 0.1, min_contact: 0.5, overlaps: true, warnings: ["Atoms overlap."] });
     batch.line({ end: "" });
     batch.end();
     await until(() => !$("build").disabled, "the end");
     equal(document.querySelector("#batch-rows .problem").textContent, "", "no problem of the first");
     equal($("batch-rows").textContent.includes("It does not fit."), true, "the reason");
     await until(() => $("batch-rows").textContent.includes("Atoms overlap."), "the overlap");
+    equal(document.querySelector('[title="one_N3"] .problem').textContent, "Atoms overlap.", "the warning, once");
     document.querySelector('[data-key="max_rmsd"] button').click();
     equal(names(), "one_N3,one_N1,one_N2", "the rows by RMSD");
     document.querySelector('[data-key="max_rmsd"] button').click();

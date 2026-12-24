@@ -100,7 +100,7 @@ function addRow(row) {
   ));
   batch.rows.set(row.number, {
     ...row, title, references, name: names.join(" · ") || title,
-    problem: row.error ?? [...(row.overlaps ? ["Atoms overlap."] : []), ...row.warnings].join(" "),
+    problem: row.error ?? row.warnings.join(" "),
   });
 }
 
