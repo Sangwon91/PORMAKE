@@ -21,6 +21,8 @@ Two classes hold a net, at two stages:
 
 `NetDescription.cell` may be `None`. A few Systre files give no cell; the cell is
 then derived such that the edges come as close to unit length as possible.
+`Topology.net` is the description a topology was built from. It is `None` for objects
+that version 0.2 pickled.
 
 **Periodicity** is the number of directions in which a net repeats. Most nets
 have 3. A **layer** such as `hcb` has 2 and repeats along the cell vectors `a`
@@ -32,6 +34,11 @@ The **coordination number** of a node is the number of edges that meet there. Th
 away. For `pcu` it is 6, 18, 38, 66, 102, …. Different nets rarely
 agree in the sequences of all their nodes, which makes them a good fingerprint. The
 sum of the first ten shells plus one is called **TD10**.
+
+A description can hold several nets that pass through each other without a common
+node, such as the five diamond nets of `dia-c5`. They are called **interpenetrating**,
+and their number is `NetDescription.copies`. Coordination sequences do not show it:
+they are the same for one net and for five copies of it.
 
 ## Slot and type
 
@@ -138,6 +145,11 @@ this model are in [ADR 0004](../adr/0004-periodic-blocks-as-nodes.md#decision).
 A place where a linker meets a rod or sheet is a **junction**. Its **gap** is the
 distance between the two connection points in ångström, and its **bend** is the
 angle by which the bond is kinked.
+
+A rod can be **chiral**, which means that it differs from its mirror image. The helix
+of MOF-74 is chiral, and the crystal contains both hands. `PeriodicBuilder` therefore
+may mirror a rod or sheet, unless it has a **stereocentre**, whose hand is a property
+of the molecule. Linkers are never mirrored.
 
 ## Framework
 

@@ -20,12 +20,15 @@
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
 | `_TOLERANCE` | 2e-3 | `src/pormake/connectivity.py` | Fractional coordinates closer than this are the same point. Sources print four or five decimals |
-| `_RIVAL_MARGIN` | 1.2 | `src/pormake/connectivity.py` | Without coordination sequences, another net must need edges this much longer, or the record is refused as ambiguous |
+| `_UNIT_TOLERANCE` | 2e-3 | `src/pormake/connectivity.py` | An edge whose length differs from 1 by less than this has unit length. RCSR scales its nets to such edges, so they are preferred when several edges share a centre |
+| `_FAR` | 100 | `src/pormake/connectivity.py` | The end of an edge that lies more than this many cells away is a typing error and is refused |
+| `_RIVAL_MARGIN` | 1.2 | `src/pormake/connectivity.py` | Applies when a source does not give both the coordination sequences and the number of copies. Another net that fits must then need edges this much longer, or the record is refused as ambiguous |
 | `_LENGTH_TOLERANCE` | 1.02 | `src/pormake/connectivity.py` | Allowance for rounding when edge lengths are compared |
-| `_MAX_NEIGHBORS` | 200 | `src/pormake/connectivity.py` | Vertices looked at around each vertex when edges are missing. This and the next four values limit the time of the search, which gives up beyond them |
+| `_MAX_NEIGHBORS` | 200 | `src/pormake/connectivity.py` | Vertices looked at around each vertex when edges are missing. This and the next five values limit the time of the search, which gives up beyond them |
 | `_MAX_OPTIONS` | 12 | `src/pormake/connectivity.py` | Candidates per edge centre |
 | `_MAX_OPTIONS_BY_DISTANCE` | 60 | `src/pormake/connectivity.py` | Candidates when the source has no edge centres |
 | `_MAX_PICKS` | 20_000 | `src/pormake/connectivity.py` | Combinations looked at per choice |
+| `_MAX_STEPS` | 100_000 | `src/pormake/connectivity.py` | Steps of one search. A record that needs more is refused. Without this limit, the search did not end for nets with low symmetry and many neighbours |
 | `_MAX_CHOICES` | 100 | `src/pormake/connectivity.py` | Complete nets compared with the published sequences |
 | `SPACING` | 10.0 | `src/pormake/net.py` | Cell length in the directions in which a layer or rod does not repeat. RCSR uses the same value for layers |
 | `_TOLERANCE` | 2e-2 | `src/pormake/subgroups.py` | Largest mismatch of a symmetry operation, in units of the mean edge length |
@@ -82,10 +85,14 @@ them.
 | `MAX_REPEATS` | 4 | `src/pormake/periodic_builder.py` | Most periods of a block in that common period |
 | `MAX_GAP` | 0.5 | `src/pormake/periodic_builder.py` | A joint with a larger gap is not a bond any more, and the build is refused |
 | `MAX_BEND` | 30.0 | `src/pormake/periodic_builder.py` | The same for the bend |
-| `MIN_CONTACT` | 0.75 | `src/pormake/periodic_builder.py` | The same limit as `CLASH_FRACTION` |
-| `BEAM_WIDTH` | 300 | `src/pormake/periodic_builder.py` | Partial arrangements kept during the search. In 60 builds, 58 found the best fit of a search several times wider |
+| `LARGE_BEND` | 10.0 | `src/pormake/periodic_builder.py` | A smaller bend disappears when the structure is relaxed. A larger one gets a warning |
+| `BEAM_WIDTH` | 300 | `src/pormake/periodic_builder.py` | Partial arrangements kept during the search. In 80 builds, 75 found the best fit of a search several times wider |
 | `N_REFINED` | 16 | `src/pormake/periodic_builder.py` | Arrangements that are refined afterwards |
 | `MAX_JOINTS` | 4 | `src/pormake/periodic_builder.py` | Ways to pair up connection points, per edge and pair of orientations |
+| `LATTICE_TOLERANCE` | 5e-3 | `src/pormake/periodic_builder.py` | Two lattices are the same if their vectors agree this well (relative) |
+| `SCORE_TOLERANCE` | 1e-4 | `src/pormake/periodic_builder.py` | Two arrangements fit equally well within this. Only then are their atoms compared, to find out if they are the same crystal |
+| `VOLUME_TOLERANCE` | 1e-3 | `src/pormake/periodic_builder.py` | The same for their volumes (relative) |
+| `SAME_PLACE` | 0.05 | `src/pormake/periodic_block.py` | Atoms closer than this are at the same place when blocks or crystals are compared |
 | `ROD_ROTATION_STEP` | 5 | `src/pormake/periodic_builder.py` | Start angles of a rod; the refinement finds the exact one |
 | `TURN_STEP` | 15 | `src/pormake/periodic_builder.py` | Step in which linkers turn away from an overlap |
 | `BEND_LENGTH` | 0.5 | `src/pormake/periodic_joints.py` | Converts a bend into a length: bending a bond by 0.1 rad costs about as much energy as stretching it by 0.05 ångström |
@@ -105,9 +112,23 @@ them.
   effect is below 0.03 ångström in a cell of 25 ångström. Build with `wrap=False` if
   you need exact positions.
 
-## Limits of the web page
+## Limits of downloads and of the web page
 
-They protect the computer that runs the page, and have no scientific meaning:
-`MAX_CONCURRENT_BUILDS` is 2, `MAX_SLOTS` is 5000 and `MAX_ATOMS` is 30000 in
-`src/pormake/web/builds.py`; `MAX_UPLOAD_ATOMS` is 1000 in
-`src/pormake/web/catalog.py`.
+They have no scientific meaning.
+
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `CONNECT_SECONDS` | 5 | `src/pormake/rcsr.py` | Time to reach each address of a server. A server can have eight, and a firewall may answer for none of them |
+| `READ_SECONDS` | 30 | `src/pormake/rcsr.py` | Longest pause during a download |
+| `DOWNLOAD_SECONDS` | 600 | `src/pormake/rcsr.py` | Time for a whole file |
+| `RETRY_SECONDS` | 300 | `src/pormake/rcsr.py` | A failed download is not repeated for this long, so that a script without network does not wait again for every name |
+| `MAX_CONCURRENT_BUILDS` | 2 | `src/pormake/web/builds.py` | Builds at the same time |
+| `MAX_SLOTS` | 5000 | `src/pormake/web/builds.py` | Largest net that is built |
+| `MAX_ATOMS` | 30000 | `src/pormake/web/builds.py` | Largest framework |
+| `MAX_BUILD_SECONDS` | 300 | `src/pormake/web/builds.py` | A build is stopped after this. The largest allowed ones take about 10 seconds |
+| `MAX_UPLOAD_ATOMS` | 1000 | `src/pormake/web/catalog.py` | Largest block that can be uploaded |
+| `MAX_CONNECTIONS` | 64 | `src/pormake/web/server.py` | Connections at the same time. A browser opens about six |
+
+A build of the web page is also stopped when it uses more than 2 GB of memory
+(`MAX_BUILD_BYTES` in `src/pormake/web/builds.py`). The largest allowed ones need about
+0.5 GB.

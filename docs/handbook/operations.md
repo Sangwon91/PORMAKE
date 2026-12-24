@@ -62,7 +62,10 @@ A new dependency needs a strong reason, because every user has to install it. Th
 scaler has its own gradient instead of using JAX
 ([ADR 0006](../adr/0006-drop-jax.md#decision)), and the web page uses the standard
 library only ([ADR 0005](../adr/0005-python-api-first.md#decision)). `3Dmol.js`, which draws the structures, is a copy in
-`src/pormake/web/static/vendor/`, so that the page works without internet.
+`src/pormake/web/static/vendor/`, so that the page works without internet. It has the
+licence BSD-3-Clause and PORMAKE has MIT, so `license` in `pyproject.toml` is
+`MIT AND BSD-3-Clause`. Name the licence of any further copy there, and add its text to
+`license-files`.
 
 ## Checks on GitHub
 
@@ -94,8 +97,8 @@ workflow file directly (OIDC), so there is no token to keep.
 3. Tag the merge commit as `vX.Y.Z`, with the `v`, and push the tag.
 
 `.github/workflows/release.yml` then checks that the tag equals the version and that
-the changelog has a section for it, runs all checks again, uploads to PyPI, and
-creates a release on GitHub with the text of the changelog.
+the changelog has a section for it, runs all checks again, uploads the files that
+the `build` job of these checks has made to PyPI, and creates a release on GitHub with the text of the changelog.
 
 You can test the changelog section before you tag:
 

@@ -6,7 +6,7 @@
 | Status | Proposed. The owner accepts it by merging the pull request |
 | Decision date | 2026-12-24 |
 | Decider | The owner of the project |
-| Source | [Design of periodic blocks](../superpowers/specs/2026-12-24-periodic-blocks-design.md); commits `8fa7e13`, `85df507` |
+| Source | [Design of periodic blocks](../superpowers/specs/2026-12-24-periodic-blocks-design.md); commits `8fa7e13`, `85df507`, `50f04e1` |
 
 ## Context
 
@@ -30,9 +30,12 @@ The blocks stay rigid.
 
 ## Trade-off
 
-**For:** The user supplies one period of the real rod. MOF-74, MIL-53 and
-Zn2(bdc)2(dabco), taken apart and built again, equal the experiment. Blocks that do
-not fit give an error with the gap and the bend in numbers.
+**For:** The user supplies one period of the real rod. MOF-74 and
+Zn2(bdc)2(dabco), taken apart and built again, have the bonds, symmetry and cell of the
+experiment. This shows that the arrangement is found, not that cells are predicted,
+because the blocks come from the same crystals. MIL-53 with an ideal benzene ring has
+the right bonds and symmetry, but the cell length *c* is 13.29 instead of 12.82
+ångström. Blocks that do not fit give an error with the gap and the bend in numbers.
 
 **Against:** The net has another name than in the literature: `hcb` instead of `etb`
 for MOF-74. The builder shares little code with `Builder`. All rods in a structure
@@ -50,5 +53,7 @@ are parallel, and finite nodes cannot be mixed with them.
 - `Topology` holds nets that repeat in one or two directions. The same objects serve
   layers of covalent organic frameworks.
 - Rods that are not parallel, as in some MOFs with crossed chains, need another model.
+- A rod can be a helix, and MOF-74 contains both hands. The builder therefore may mirror
+  a rod or sheet, except one with a stereocentre, and reports it.
 - Nine rods, sheets and linkers, cut from published crystals, come with the package.
   `cut_blocks` makes others from a crystal structure.
