@@ -7,6 +7,7 @@ import pytest
 
 import pormake as pm
 from pormake.decomposer import Library
+from pormake.decomposer import library as library_module
 
 
 def build(net, nodes, linkers):
@@ -127,6 +128,26 @@ def test_files_that_take_too_long_are_named(cifs, tmp_path):
     assert entry["reason"] == "stopped after 0.01 seconds"
     line = (tmp_path / "index.jsonl").read_text()
     assert json.loads(line)["reason"] == entry["reason"]
+
+
+def test_blocks_are_kept_if_the_time_ends_during_the_check(
+    cifs, tmp_path, monkeypatch
+):
+    def run(worker, path, verify, options, seconds):
+        # The time is over as soon as the crystal has been taken apart.
+        return library_module._analyze(path, verify, options, 0.0)
+
+    monkeypatch.setattr(library_module.BoundedWorker, "run", run)
+    library = Library(tmp_path)
+    library.add(cifs / "a.cif", seconds=5)
+
+    (entry,) = library.entries.values()
+    assert entry["status"] == "done"
+    assert entry["reproduced"] is None
+    assert len(library) == 2
+    assert "for 1 the time was too short" in library.summary()
+    assert not library.add(cifs / "a.cif", seconds=5)
+    assert library.add(cifs / "a.cif", seconds=6)
 
 
 def test_files_that_failed_get_another_chance_with_wider_limits(cifs, tmp_path):

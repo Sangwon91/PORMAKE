@@ -33,6 +33,9 @@ from .units import lay_on
 # one block.
 _SAME_BLOCK = 1.0
 
+# The part of the time for one file after which no further check begins.
+_SHARE_OF_TIME = 0.7
+
 _INDEX = "index.jsonl"
 _FOLDERS = {BuildingBlock: "blocks", PeriodicBlock: "periodic_blocks"}
 
@@ -191,7 +194,8 @@ class Library:
         One file is read after the other, in a separate process that is stopped
         if it takes too long. A file that is in the index with the same content
         and options is skipped, so an interrupted run continues. Files that
-        failed are read again if they get more time or memory than before.
+        failed, or that could not be built again in time, are read again if they
+        get more time or memory than before.
 
         Parameters
         ----------
@@ -241,7 +245,9 @@ class Library:
                     continue
                 start = time.monotonic()
                 try:
-                    entry, blocks = worker.run(str(path), verify, options)
+                    entry, blocks = worker.run(
+                        str(path), verify, options, seconds
+                    )
                 except TaskError as error:
                     entry, blocks = (
                         {
@@ -264,6 +270,8 @@ class Library:
                     unit["block"], unit["distance"] = self._keep(
                         block, unit["known_as"]
                     )
+                if verify and entry.get("reproduced", True) is None:
+                    entry["limits"] = [seconds, gigabytes]
                 self._write(entry)
                 new[name] = entry
                 logger.info(
@@ -290,10 +298,17 @@ class Library:
             for net in entry["nets"]
         )
         rebuilt = sum(entry["reproduced"] is True for entry in done)
+        open_ones = sum(
+            entry["reproduced"] is None and entry["options"]["verify"]
+            for entry in done
+        )
         lines = [
             f"{len(self.entries)} files: "
             + ", ".join(f"{n} {state}" for state, n in states.most_common()),
-            f"{rebuilt} of {len(done)} were built again with all atoms in place",
+            f"{rebuilt} of {len(done)} were built again with all atoms in place"
+            + (
+                f", for {open_ones} the time was too short" if open_ones else ""
+            ),
             "Nets: " + ", ".join(f"{n} {net}" for net, n in nets.most_common()),
             f"{len(self)} distinct blocks",
         ]
@@ -380,8 +395,8 @@ class Library:
 
 
 def _deserves_more(entry, seconds, gigabytes):
-    """Return whether a file failed with less time or memory than these."""
-    if entry["status"] != "failed":
+    """Return whether less time or memory than this was not enough for a file."""
+    if "limits" not in entry:
         return False
     time_then, memory_then = entry["limits"]
     return seconds > time_then or gigabytes > memory_then
@@ -398,8 +413,11 @@ def _all_files(files):
             yield path
 
 
-def _analyze(path, verify, options):
+def _analyze(path, verify, options, seconds):
     """Take one crystal apart, in the process of the worker.
+
+    The check ends before the process is stopped after `seconds`, so that the
+    blocks are not lost with it.
 
     Returns
     -------
@@ -408,11 +426,16 @@ def _analyze(path, verify, options):
     blocks : list of BuildingBlock or PeriodicBlock
         The block of every unit.
     """
+    end = time.monotonic() + _SHARE_OF_TIME * seconds
     try:
         parts = decompose(path, **options)
     except ValueError as error:
         return {"status": "refused", "reason": str(error)}, []
-    reproduced = parts.verify().is_reproduced if verify else None
+    reproduced = None
+    if verify:
+        proof = parts.verify(max(0.0, end - time.monotonic()))
+        if proof.is_reproduced or not proof.worst("own net").is_cut:
+            reproduced = proof.is_reproduced
     return (
         {"status": "done", **parts.as_dict(), "reproduced": reproduced},
         [unit.block for unit in parts.units],

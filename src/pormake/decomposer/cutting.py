@@ -22,10 +22,12 @@ even if nothing else holds them (two triazolates fused to one benzene ring).
 """
 
 import itertools
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from .elements import CARBON, is_metal
+from ase.data import chemical_symbols
+
+from .elements import CARBON, HYDROGEN, is_metal
 from .errors import DecompositionError
 from .graph import HOME, Clusters, add, subtract
 from .ligands import Fragment, Framework
@@ -162,7 +164,7 @@ class _Cutting(Framework):
         else:
             reason = (
                 f"it repeats in {where} and has no branch point that could "
-                "be separated without opening a ring"
+                "be separated"
             )
         raise DecompositionError(
             f"the framework {self.formula(self.piece.cells)} cannot be "
@@ -216,11 +218,13 @@ class _Cutting(Framework):
         if convention == "ligand":
             raise DecompositionError(
                 f"the convention {convention!r} refers to metal atoms, and "
-                f"the framework {self.formula(self.piece.cells)} has none; "
+                f"none hold the framework {self.formula(self.piece.cells)}; "
                 "use another one"
             )
         cut = self._cuts_in_ligand(self.piece, convention)
         clusters = self._clusters_without(cut)
+        if self._is_too_large(clusters):
+            return self._clusters_without(cut | self._cuts_in_rings(cut))
         if convention == "single-node":
             whole = self._clusters_without(
                 cut - self._bonds_in_molecules(cut, clusters)
@@ -234,6 +238,86 @@ class _Cutting(Framework):
         clusters = Clusters(self.graph.n_vertices)
         self._hold_together(clusters, self.fragments(cut))
         return clusters
+
+    def _cuts_in_rings(self, cut):
+        """Return cuts through the rings by which fused units are linked.
+
+        Two molecules can be joined by two bonds at a time, as in a dioxin or a
+        pyrazine ring. The two atoms between them are no carbon atoms. They go
+        with the unit that is no branch point, or with the smaller one.
+        """
+        rings = self._linking_rings()
+        opened = {bond for ring in rings for side in ring for bond, *_ in side}
+        units = self._clusters_without(cut | opened)
+        count = Counter()
+        for bond in cut:
+            for i in self.graph.bonds[bond][:2]:
+                count[units.find(i)[0]] += 1
+        ends = [[units.find(side[0][1])[0] for side in ring] for ring in rings]
+        for pair in ends:
+            count.update(pair)
+        size = Counter(units.find(i)[0] for i in self.piece.cells)
+        cuts = set()
+        for ring, pair in zip(rings, ends, strict=True):
+            keys = [(count[k] > 2, size[k], count[k]) for k in pair]
+            if max(keys)[0] and keys[0] != keys[1]:
+                cuts |= {bond for bond, _ in ring[keys.index(max(keys))]}
+        if cuts:
+            kinds = {
+                "-".join(
+                    sorted(
+                        chemical_symbols[self.numbers[i]]
+                        for i in self.graph.bonds[bond][:2]
+                    )
+                )
+                for bond in cuts
+            }
+            self.warn(
+                "The units are fused to each other. The rings between them were "
+                f"opened at their {' and '.join(sorted(kinds))} bonds."
+            )
+        return cuts
+
+    def _linking_rings(self):
+        """Return the rings of six with two opposite atoms that link the rest.
+
+        Returns
+        -------
+        list of ((bond, atom), (bond, atom)), twice
+            For both sides of each ring, the bonds to the two linking atoms
+            and the carbon atoms at their ends.
+        """
+
+        def carbon_at(i):
+            return [
+                (j, image, bond)
+                for j, image, bond in self.graph.neighbors[i]
+                if self.numbers[j] == CARBON
+            ]
+
+        links = {
+            i: carbon_at(i)
+            for i in self.piece.cells
+            if self.numbers[i] not in (CARBON, HYDROGEN)
+            and len(carbon_at(i)) == 2
+        }
+        rings = {}
+        for i, sides in links.items():
+            # Every way over two carbon atoms to another such atom.
+            ways = [
+                {
+                    (k, add(add(image, step), far)): ((bond, j), (last, m))
+                    for m, step, _ in carbon_at(j)
+                    for k, far, last in self.graph.neighbors[m]
+                    if k in links
+                    and (k, add(add(image, step), far)) != (i, HOME)
+                }
+                for j, image, bond in sides
+            ]
+            for end in ways[0].keys() & ways[1].keys():
+                ring = tuple(way[end] for way in ways)
+                rings[frozenset(b for side in ring for b, _ in side)] = ring
+        return [rings[key] for key in sorted(rings, key=sorted)]
 
     def _bonds_in_molecules(self, cut, clusters):
         """Return the cuts between two branch points of the same molecule.

@@ -65,6 +65,44 @@ def test_a_carboxylate_stays_with_the_metal_atoms():
     assert warnings == ()
 
 
+# A chain of benzene rings with a chelated metal atom next to each.
+CHELATE = f"""{RING}, C2 N1, C3 N2, N1 Zn1, N2 Zn1, C4 C8, C6 C8+a, C8 C9,
+    C8 C9+b"""
+
+
+def test_a_metal_atom_that_holds_nothing_belongs_to_the_ligand():
+    pairs, warnings = Sketch(CHELATE).cut()
+    without, _ = Sketch(CHELATE.replace("N1 Zn1, N2 Zn1, ", "")).cut()
+
+    assert pairs == without
+    assert pairs == {("C4", "C8"), ("C6", "C8"), ("C8", "C9")}
+    assert warnings == ()
+
+
+def test_units_that_are_fused_are_cut_through_the_rings_between_them():
+    """Benzene rings joined by dioxin rings, as in a hexagonal layer."""
+    ring = benzene("C1", "C2", "C3", "C4", "C5", "C6")
+    other = benzene("C11", "C12", "C13", "C14", "C15", "C16")
+    bridges = []
+    for k, cell in enumerate(["", "+a", "+b"]):
+        n = 2 * k + 1
+        linker = [f"C{k + 2}{m}" for m in range(6)]
+        bridges += [
+            benzene(*linker),
+            f"C{n} O{k}1, C{n + 1} O{k}2, O{k}1 {linker[0]}, O{k}2 {linker[1]}",
+            f"{linker[3]} O{k}3, {linker[4]} O{k}4",
+            f"O{k}3 C1{n}{cell}, O{k}4 C1{n + 1}{cell}",
+        ]
+    pairs, warnings = Sketch(f"{ring}, {other}, {', '.join(bridges)}").cut()
+
+    assert len(pairs) == 12
+    # The oxygen atoms go with the unit that is no branch point.
+    nodes = {f"C{n}" for n in (*range(1, 7), *range(11, 17))}
+    assert all(set(pair) & nodes for pair in pairs)
+    (warning,) = warnings
+    assert "opened at their C-O bonds" in warning
+
+
 def test_a_whole_ligand_is_cut_from_the_metal_atoms():
     pairs, _ = Sketch(DICARBOXYLATE).cut("ligand")
 
@@ -280,7 +318,7 @@ def test_a_covalent_framework_is_cut_at_its_branch_points():
         for k, a in enumerate("135")
         for pair in ((f"C{a}", f"C2{k}"), (f"C1{a}", f"C3{k}"))
     }
-    with pytest.raises(DecompositionError, match="has none"):
+    with pytest.raises(DecompositionError, match="refers to metal atoms"):
         sketch.cut("ligand")
 
 

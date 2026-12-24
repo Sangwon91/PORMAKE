@@ -88,11 +88,52 @@ class Framework:
             for i in piece.cells
             if is_metal(numbers[i]) or is_hydrogen_bonded(graph, numbers, i)
         }
-        self.metals = [i for i in piece.cells if i in self.cores]
-        others = [i for i in piece.cells if i not in self.cores]
-        self.ligands = graph.pieces(others)
+        self.ligands = self._pieces_without_cores()
         self.warnings = []
         self._rings = {}
+        if self._holds_without_cores():
+            self.cores = set()
+            self.ligands = self._pieces_without_cores()
+        self.metals = [i for i in piece.cells if i in self.cores]
+
+    def _pieces_without_cores(self):
+        """Return the parts of the framework between the metal atoms."""
+        return self.graph.pieces(
+            [i for i in self.piece.cells if i not in self.cores]
+        )
+
+    def _holds_without_cores(self):
+        """Return whether no metal atom is needed to hold the framework.
+
+        In layers of porphyrins, for example, covalent bonds do so, and the metal
+        atoms sit in the ligand like any other atom of it.
+        """
+        if not self.cores:
+            return False
+        whole = [
+            ligand
+            for ligand in self.ligands
+            if ligand.rank == self.piece.rank and self.has_carbon(ligand)
+        ]
+        if len(whole) != 1:
+            return False
+        (ligand,) = whole
+        copies = Clusters(self.graph.n_vertices)
+        first = next(iter(ligand.cells))
+        for i, cell in ligand.cells.items():
+            copies.join(first, i, cell)
+        for period in ligand.lattice:
+            copies.join(first, first, period)
+        for i in self.cores:
+            holding = set()
+            for j, image, _ in self.graph.neighbors[i]:
+                if j in ligand.cells:
+                    holding.add(copies.instance(j, image))
+                elif self.links(j):
+                    return False
+            if len(holding) != 1:
+                return False
+        return True
 
     def formula(self, atoms):
         """Return the formula of some atoms, carbon and hydrogen first."""
