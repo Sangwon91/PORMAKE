@@ -13,11 +13,10 @@ import numpy as np
 from ase.data import atomic_numbers, chemical_symbols
 
 from .crystal import Crystal, SetAside
-from .elements import CARBON, HYDROGEN, is_metal
+from .elements import CARBON, HYDROGEN, formula, is_metal
 from .errors import DecompositionError
 from .graph import copies_per_cell
 from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
-from .units import formula
 from .valence import OXYGEN, find_missing_hydrogen, formal_charge
 
 # Bonds from metal atoms to oxygen that are longer than this (angstrom) are no

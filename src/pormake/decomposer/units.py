@@ -12,11 +12,10 @@ from functools import cached_property
 
 import ase
 import numpy as np
-from ase.data import chemical_symbols
 
 from ..building_block import BuildingBlock
 from ..periodic_block import PeriodicBlock
-from .elements import CARBON, HYDROGEN, is_metal
+from .elements import formula, is_metal
 from .graph import HOME, add, copies_per_cell, reduce_cell, subtract
 from .matching import Colors, Placement, Shape, superpose
 
@@ -24,30 +23,6 @@ from .matching import Colors, Placement, Shape, superpose
 # they were laid on top of each other have another shape, and become a unit of
 # their own.
 SAME_SHAPE = 1.0
-
-
-def formula(numbers):
-    """Return a chemical formula with carbon and hydrogen first.
-
-    Parameters
-    ----------
-    numbers : iterable of int
-        Atomic numbers. Connection points are left out.
-
-    Returns
-    -------
-    str
-        For example ``"C8H4O4"``.
-    """
-    counts = Counter(int(n) for n in numbers if n)
-    order = sorted(
-        counts,
-        key=lambda n: (n != CARBON, n != HYDROGEN, chemical_symbols[n]),
-    )
-    return "".join(
-        chemical_symbols[n] + (str(counts[n]) if counts[n] > 1 else "")
-        for n in order
-    )
 
 
 @dataclass(frozen=True)

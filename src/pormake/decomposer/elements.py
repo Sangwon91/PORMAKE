@@ -1,6 +1,8 @@
 """What the decomposer knows about elements."""
 
-from ase.data import atomic_numbers
+from collections import Counter
+
+from ase.data import atomic_numbers, chemical_symbols
 
 from ..utils import METAL_LIKE
 
@@ -19,3 +21,27 @@ METALS = frozenset(
 def is_metal(number):
     """Return whether an atomic number belongs to a metal atom."""
     return int(number) in METALS
+
+
+def formula(numbers):
+    """Return a chemical formula with carbon and hydrogen first.
+
+    Parameters
+    ----------
+    numbers : iterable of int
+        Atomic numbers. Connection points are left out.
+
+    Returns
+    -------
+    str
+        For example ``"C8H4O4"``.
+    """
+    counts = Counter(int(n) for n in numbers if n)
+    order = sorted(
+        counts,
+        key=lambda n: (n != CARBON, n != HYDROGEN, chemical_symbols[n]),
+    )
+    return "".join(
+        chemical_symbols[n] + (str(counts[n]) if counts[n] > 1 else "")
+        for n in order
+    )

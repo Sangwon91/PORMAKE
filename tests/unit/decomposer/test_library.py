@@ -127,3 +127,12 @@ def test_files_that_take_too_long_are_named(cifs, tmp_path):
     assert entry["reason"] == "stopped after 0.01 seconds"
     line = (tmp_path / "index.jsonl").read_text()
     assert json.loads(line)["reason"] == entry["reason"]
+
+
+def test_files_that_failed_get_another_chance_with_wider_limits(cifs, tmp_path):
+    library = Library(tmp_path)
+    library.add(cifs / "a.cif", seconds=0.01)
+    assert not Library(tmp_path).add(cifs / "a.cif", seconds=0.01)
+    (entry,) = Library(tmp_path).add(cifs / "a.cif", seconds=60).values()
+    assert entry["status"] == "done"
+    assert not Library(tmp_path).add(cifs / "a.cif", seconds=120)

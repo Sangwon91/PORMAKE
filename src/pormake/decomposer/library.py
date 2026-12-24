@@ -24,9 +24,10 @@ from ..periodic_block import (
     periodic_block_names,
 )
 from .decomposition import decompose
+from .elements import formula
 from .matching import Colors
 from .recognition import shape_of_block
-from .units import formula, lay_on
+from .units import lay_on
 
 _INDEX = "index.jsonl"
 _FOLDERS = {BuildingBlock: "blocks", PeriodicBlock: "periodic_blocks"}
@@ -185,7 +186,8 @@ class Library:
 
         One file is read after the other, in a separate process that is stopped
         if it takes too long. A file that is in the index with the same content
-        and options is skipped, so an interrupted run continues.
+        and options is skipped, so an interrupted run continues. Files that
+        failed are read again if they get more time or memory than before.
 
         Parameters
         ----------
@@ -230,6 +232,7 @@ class Library:
                     and not again
                     and (known["sha256"], known["options"])
                     == (digest, settings)
+                    and not _deserves_more(known, seconds, gigabytes)
                 ):
                     continue
                 start = time.monotonic()
@@ -237,7 +240,11 @@ class Library:
                     entry, blocks = worker.run(str(path), verify, options)
                 except TaskError as error:
                     entry, blocks = (
-                        {"status": "failed", "reason": str(error)},
+                        {
+                            "status": "failed",
+                            "reason": str(error),
+                            "limits": [seconds, gigabytes],
+                        },
                         [],
                     )
                 entry = {
@@ -366,6 +373,14 @@ class Library:
         return (
             f"Library: {len(self.entries)} files, {len(self)} distinct blocks"
         )
+
+
+def _deserves_more(entry, seconds, gigabytes):
+    """Return whether a file failed with less time or memory than these."""
+    if entry["status"] != "failed":
+        return False
+    time_then, memory_then = entry["limits"]
+    return seconds > time_then or gigabytes > memory_then
 
 
 def _all_files(files):
