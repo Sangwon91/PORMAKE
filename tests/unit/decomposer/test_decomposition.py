@@ -222,7 +222,20 @@ def test_refusal_names_what_was_left_out(tmp_path):
     with pytest.raises(pm.decomposer.DecompositionError) as error:
         pm.decompose(path)
 
-    assert "1 at Zn1 (second position" in str(error.value)
+    assert "1 Zn (Zn1, second position" in str(error.value)
+
+
+def test_refusal_names_the_atoms_that_do_not_fit_together(tmp_path):
+    # The metal atom is lost, and there are two atoms in place of nitrogen.
+    more = ("O1", "O", 0.12, 0.8), ("F1", "F", 0.64, 1)
+    path = write_cyanide(tmp_path / "a.cif", 0.2, *more)
+
+    with pytest.raises(pm.decomposer.DecompositionError) as error:
+        pm.decompose(path, ambiguous="accept")
+
+    assert "no framework" in str(error.value)
+    assert "probably due to disorder" in str(error.value)
+    assert "N0, O1, F1" in str(error.value)
 
 
 def test_doubts_about_the_atoms_come_first(tmp_path):

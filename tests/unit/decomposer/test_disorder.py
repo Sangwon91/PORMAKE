@@ -203,6 +203,97 @@ def test_both_positions_listed_as_if_they_were_always_there(tmp_path):
     assert "4 atoms are only 0.82 to 0.82" in warning
 
 
+def cage(name, turn, twist, symbols="CCCCCC"):
+    """Return three bridges of two atoms between two nitrogen atoms."""
+    rows = []
+    for k, symbol in enumerate(symbols):
+        side = 1 - 2 * (k % 2)
+        angle = np.radians(120 * (k // 2) + turn + side * twist)
+        place = 1.39 * np.cos(angle), 1.39 * np.sin(angle), 0.77 * side
+        rows.append((f"{symbol}{k}{name}", symbol, place))
+    return rows
+
+
+def test_equal_parts_that_do_not_match_atom_by_atom(tmp_path):
+    # The cage is twisted to the left in one half of the crystal and to the
+    # right in the other. The atoms that are close have different neighbors.
+    rows = [("N1", "N", (0, 0, 1.28)), ("N2", "N", (0, 0, -1.28))]
+    rows += cage("A", 0, 15) + cage("B", 60, -15)
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert crystal.atoms.symbols.formula.count() == {"N": 2, "C": 6}
+    degrees = np.bincount(crystal.bonds.ravel()).tolist()
+    assert degrees == [3, 3, 2, 2, 2, 2, 2, 2]
+    assert not crystal.conflicts
+    (warning,) = crystal.warnings
+    assert "6 atoms are only 0.72 to 0.72" in warning
+
+
+def test_parts_with_other_elements_are_a_conflict(tmp_path):
+    rows = [("N1", "N", (0, 0, 1.28)), ("N2", "N", (0, 0, -1.28))]
+    rows += cage("A", 0, 15) + cage("B", 60, -15, "OCCCCC")
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert len(crystal.conflicts) == 1
+
+
+def test_positions_that_seem_to_be_bonded_are_found(tmp_path):
+    # Two positions of a ring are as far from each other as bonded atoms, but
+    # then the atoms on its axis have five neighbors.
+    ends = ring(0, axis_only=True)
+    rows = [("C1", "C", ends[0]), ("C2", "C", ends[1])]
+    rows += [
+        ("N1", "N", ends[0] + (1.4, 0, 0)),
+        ("N2", "N", ends[1] - (1.4, 0, 0)),
+    ]
+    for name, angle in (("A", 0), ("B", 70)):
+        rows += [
+            (f"C{k}{name}", "C", p)
+            for k, p in enumerate(ring(angle))
+            if k not in (0, 3)
+        ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert crystal.atoms.symbols.formula.count() == {"C": 6, "N": 2}
+    assert np.bincount(crystal.bonds.ravel()).max() == 3
+    assert not crystal.conflicts
+    (warning,) = crystal.warnings
+    assert "4 atoms are only 1.38 to 1.38" in warning
+
+
+def test_both_positions_of_a_group_at_one_atom(tmp_path):
+    # The carbon atom between them has no second position.
+    angles = np.radians(np.arange(0, 360, 60))
+    rows = [("C1", "C", (0, 0, 0)), ("C2", "C", (0, 0, -1.5))]
+    rows += [
+        (f"F{k}", "F", (1.25 * np.cos(a), 1.25 * np.sin(a), 0.45))
+        for k, a in enumerate(angles)
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert crystal.atoms.symbols.formula.count() == {"C": 2, "F": 3}
+    assert not crystal.conflicts
+
+
+def test_too_many_neighbors_are_a_conflict_and_stay(tmp_path):
+    places = 1.45 * np.array(
+        [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1)]
+    )
+    rows = [("C1", "C", (0, 0, 0))]
+    rows += [
+        (f"{symbol}2", symbol, place)
+        for symbol, place in zip(
+            ["C", "N", "O", "F", "Si"], places, strict=True
+        )
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert len(crystal.atoms) == 6
+    ((atoms, text),) = crystal.conflicts
+    assert atoms == [0]
+    assert text.startswith("C1 has 5 neighbors, more than C can have.")
+
+
 def test_two_elements_at_one_place_are_a_conflict(tmp_path):
     rows = [
         ("C1", "C", (0, 0, 0)),

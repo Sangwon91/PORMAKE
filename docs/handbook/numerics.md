@@ -147,6 +147,8 @@ Values that are not listed only limit the time of a search. They are at the top 
 | `_METALS_APART` | 0.8 | `disorder.py` | The same between two metal atoms that are not always there. Those of one cluster are farther apart, those of a cluster in two orientations are closer |
 | `_APART`, `_APART_CH`, `_APART_HH` | 2.05, 1.7, 1.2 | `disorder.py` | Atoms that are not bonded are at least this far apart. Two positions that are closer exclude each other below `_AVERAGED` = 0.85 of it, in between it speaks against having both |
 | `FULL` | 0.99 | `disorder.py` | An atom with this occupancy is always there |
+| `_MOST_NEIGHBORS` | 4 for C and N, 3 for O, 1 for H and F, 4 for heavier halogens | `disorder.py` | Atoms with more neighbors sit next to several positions of a disordered part. Metal atoms do not count, and atoms next to boron may have more |
+| `_ROUNDS` | 8 | `disorder.py` | Two parts are the same if their atoms have the same elements around them up to this many bonds away. Rings and small ligands are not larger |
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
 | `MAX_CHELATE_RING` | 7 | `ligands.py` | Atoms in the largest ring that one metal atom closes with a ligand |
 | `MAX_TIE_RING` | 8 | `ligands.py` | Atoms in the largest ring that ties two metal atoms together, that of two carboxylates |

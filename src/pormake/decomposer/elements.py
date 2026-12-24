@@ -11,6 +11,7 @@ from ..utils import METAL_LIKE
 _COVALENT = {"B", "Si", "As"}
 
 HYDROGEN = 1
+BORON = 5
 CARBON = 6
 
 METALS = frozenset(

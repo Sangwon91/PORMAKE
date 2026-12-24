@@ -247,23 +247,30 @@ def take_stock(crystal, *, certain=True):
 
 def _hint_at_disorder(crystal):
     """Name the atoms that were left out, which can take a framework apart."""
-    left = Counter()
+    if crystal.conflicts:
+        return f" That is probably due to disorder. {crystal.conflicts[0][1]}"
+    left, labels = Counter(), defaultdict(list)
     for each in crystal.set_aside:
         if each.symbol and each.symbol != "H" and each.count:
-            left[each.label, each.symbol, each.reason] += each.count
+            # The atom that took the place is another one every time.
+            reason = each.reason.split(" as ")[0].split(" with ")[0]
+            left[each.symbol, reason] += each.count
+            labels[each.symbol, reason].append(each.label)
     if not left:
         return ""
     # Metal atoms first, a cluster falls apart without them.
     order = sorted(
-        left, key=lambda k: (not is_metal(atomic_numbers[k[1]]), -left[k])
+        left, key=lambda k: (not is_metal(atomic_numbers[k[0]]), -left[k])
     )
     named = "; ".join(
-        f"{left[key]} at {key[0]} ({key[2]})" for key in order[:4]
+        f"{left[key]} {key[0]} ({labels[key][0]}"
+        f"{' and others' * (len(labels[key]) > 1)}, {key[1]})"
+        for key in order[:4]
     )
-    more = f"; and {len(order) - 4} more sites" if len(order) > 4 else ""
+    more = "; and others" if len(order) > 4 else ""
     return (
-        f" That may be due to disorder, because {sum(left.values())} positions "
-        f"of the file were left out: {named}{more}."
+        " That may be due to disorder. These positions of the file were left "
+        f"out: {named}{more}."
     )
 
 

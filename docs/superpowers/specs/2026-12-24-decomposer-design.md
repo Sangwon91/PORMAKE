@@ -212,8 +212,13 @@ arrangement whose composition agrees best with the occupancies, whose fragments 
 complete, and in which nothing collides. The search has a limit, after which the choice is
 made one by one. What still disagrees with the file is a conflict: without
 `ambiguous="accept"` the crystal is refused, with it the conflicts come first in the
-warnings and in the summary (`doubts`). Files in which every atom of a molecule is listed
-twice with full occupancy lose one of the two, with a warning.
+warnings and in the summary (`doubts`).
+
+Many files list two positions of a molecule in full, as if both were always there. They
+show in atoms that are too close, or in atoms with more neighbors than their element can
+have. One of the two is left out, with a warning, if both are the same part: the same atoms
+with the same bonds, held by the same atoms. Otherwise there is no telling what is wrong
+with the file, and that is a conflict, too.
 
 ### Hydrogen bonds
 
