@@ -473,7 +473,9 @@ def _check_settled(crystal, framework, deadline):
 
 def _check_net(kind, name, crystal, framework, deadline):
     """Build the framework on a net that has a slot for each of its units."""
-    check_time()
+    if not framework.has_rods:
+        # Rods have no ideal net. To say so takes no time.
+        check_time()
     network = framework.network
     try:
         topology = (

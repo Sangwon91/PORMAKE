@@ -153,6 +153,7 @@ def test_the_search_for_an_arrangement_can_be_given_up(framework):
     assert late.is_cut
     assert not late.is_reproduced
     assert "the time of 0 s was over" in late.worst("own net").reason
+    assert not late.worst("ideal net").is_cut
     assert "did not build the crystal" in late.conclusion
     # What was given up is tried again if there is more time.
     proof = parts.verify()

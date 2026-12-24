@@ -1,6 +1,7 @@
 """Ties between equally good fits, places for the ends of linkers, and derivatives."""
 
 import itertools
+import time
 
 import numpy as np
 import pytest
@@ -140,3 +141,15 @@ def test_every_place_for_an_end_is_found(seed):
                 expected.append((chosen, ((0,), *shifts)))
     assert found == expected
     assert ((4, 3, 0), ((0,), (1,), (-1,))) in found
+
+
+def test_many_different_items_are_ranked_in_a_few_steps():
+    """The time grows with the number of items, not with its square."""
+    values = np.random.default_rng(0).permutation(200_000)
+    start = time.perf_counter()
+
+    order = ranked(values.tolist(), (float, 0.1))
+
+    assert order == list(range(len(values)))
+    # It takes 0.2 s, and a minute if every item goes over all others.
+    assert time.perf_counter() - start < 5

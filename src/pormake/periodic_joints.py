@@ -698,10 +698,10 @@ def ranked(items, *criteria):
     (key, tolerance), *others = criteria
     values = np.array([key(item) for item in items])
     order = np.argsort(values, kind="stable")
+    values = values[order]
     result, start = [], 0
     while start < len(order):
-        limit = values[order[start]] + tolerance
-        stop = np.searchsorted(values[order], limit, side="right")
+        stop = np.searchsorted(values, values[start] + tolerance, side="right")
         equal = [items[k] for k in np.sort(order[start:stop])]
         result += ranked(equal, *others)
         start = stop
