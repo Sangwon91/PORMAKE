@@ -26,7 +26,9 @@ Starts
     those directions that the operations keep that map it onto itself. So
     the groups are tried downwards from all operations that the shapes of the
     blocks allow, and in each of them the linkers start towards the other arms
-    of the neighboring nodes, away from them, and to either side. Atoms in the
+    of the neighboring nodes, away from them, and to either side. If several
+    linkers can choose independently, all combinations are tried as long as
+    they are few. Atoms in the
     way can hold a linker back that would fit behind them. So every start is
     relaxed for some steps with and without contacts, and goes on from the
     better of the two arrangements.
@@ -41,8 +43,9 @@ Ridges
 Choice
     The least strain wins. Differences that ``SAME_STRAIN`` can explain say
     nothing, because blocks are not known better than that. Then the more
-    symmetric arrangement is taken, and the larger cell of two that are
-    equally symmetric. If the best one nearly has more symmetry than it was
+    symmetric arrangement is taken, the larger cell of two that are equally
+    symmetric, and of equally large ones the one that keeps the symmetry of
+    the given arrangement. If the best one nearly has more symmetry than it was
     relaxed with, it is relaxed with that, too, so that it does not matter
     which groups were tried. The given arrangement is kept if the
     gain over it is that small, unless its cell or the turns of its linkers
