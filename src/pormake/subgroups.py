@@ -28,17 +28,12 @@ edges of ``pcu`` onto each other just as ``Pm-3m`` does. Such a step is listed
 because further steps start from it, but it changes no type; see
 :attr:`SymmetryReduction.splits`.
 
-Edges split too, but ``Builder.build_by_type`` identifies an edge by the types
-of its two end nodes. Where edges of different symmetry join the same node
-types, assign them by slot: the symmetry class of edge slot ``i`` is the
-negative number ``topology.node_types[i]``.
+Edges split too. Where edges of different symmetry join the same two node
+types, name them by their symmetry class instead, a negative number: that of
+edge slot ``i`` is ``topology.node_types[i]``.
 
 >>> layered = lower_symmetry(net, reduction)  # e.g. pcu to P4/mmm
->>> bbs = builder.make_bbs_by_type(layered, {0: node_block})
->>> for i in layered.edge_indices:
-...     if layered.node_types[i] == -2:
-...         bbs[i] = linker.copy()
->>> builder.build(layered, bbs)
+>>> builder.build_by_type(layered, {0: node_block}, {-2: linker})
 
 ``topology.describe(symmetry_edge_type=True)`` lists the classes.
 
