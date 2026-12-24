@@ -26,6 +26,7 @@ different images is listed twice.
 
 import copy
 import itertools
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 
@@ -45,6 +46,13 @@ BLOCK_DIR = Path(__file__).parent / "database" / "periodic_bbs"
 # Atoms closer than this multiple of their covalent radii are bonded, unless
 # the bonds are given.
 BOND_SCALE = 1.2
+
+# Atoms of one block are at the same place if they agree this well (angstrom).
+SAME_PLACE = 0.05
+
+# Elements whose bonds do not rearrange under the conditions of a synthesis.
+# Metal centers and amines do, and therefore adopt either hand.
+_STABLE_CENTERS = [atomic_numbers[symbol] for symbol in ("C", "Si", "P", "S")]
 
 _ROD = (False, False, True)
 _SHEET = (True, True, False)
@@ -190,6 +198,91 @@ class PeriodicBlock:
         """numpy.ndarray of shape (n, 3): Positions of the ``X`` atoms."""
         return self.atoms.positions[self.connection_point_indices]
 
+    @property
+    def stereocenters(self):
+        """numpy.ndarray of int: Atoms that fix the hand of the block.
+
+        These are C, Si, P and S atoms with four different substituents.
+        Substituents count as different if their atoms or bonds are. Other
+        origins of a stable handedness, such as hindered axes, are not found.
+        """
+        bonded = [[] for _ in range(self.n_atoms)]
+        for i, j in self.bonds.tolist():
+            bonded[i].append(j)
+            bonded[j].append(i)
+        # Atoms that differ in their surroundings, looking further each time.
+        kinds = self.atoms.numbers.tolist()
+        while True:
+            seen = [
+                (kinds[i], tuple(sorted(kinds[j] for j in bonded[i])))
+                for i in range(self.n_atoms)
+            ]
+            number = {kind: k for k, kind in enumerate(sorted(set(seen)))}
+            if len(number) == len(set(kinds)):
+                break
+            kinds = [number[kind] for kind in seen]
+        return np.array(
+            [
+                i
+                for i, near in enumerate(bonded)
+                if self.atoms.numbers[i] in _STABLE_CENTERS
+                and len(near) == len({kinds[j] for j in near}) == 4
+            ],
+            dtype=int,
+        )
+
+    @property
+    def is_chiral(self):
+        """bool: Whether the block differs from its mirror image."""
+        if self.periodicity == 2:
+            return not any(
+                self.transformed(matrix).coincides_with(self)
+                for matrix in sheet_symmetries(self.lattice)
+                if np.linalg.det(matrix) < 0
+            )
+
+        # The axis of a rod passes through the mean of its atoms. An atom far
+        # from it tells by which angle a mirror image has to be turned.
+        flat = self.atoms.positions[:, :2]
+        flat = flat - flat.mean(axis=0)
+        radii = np.linalg.norm(flat, axis=1)
+        far = np.argmax(radii)
+        targets = np.flatnonzero(
+            (self.atoms.numbers == self.atoms.numbers[far])
+            & (radii > radii[far] - SAME_PLACE)
+        )
+        azimuths = np.arctan2(flat[:, 1], flat[:, 0])
+        # Mirrored in the xz plane, and in the xy plane.
+        for signs, start in (
+            ((1, -1, 1), -azimuths[far]),
+            ((1, 1, -1), azimuths[far]),
+        ):
+            for angle in azimuths[targets] - start:
+                turned = self.transformed(np.diag(signs) @ rotation(angle))
+                if turned.coincides_with(self):
+                    return False
+        return True
+
+    def coincides_with(self, other):
+        """Return whether a block with the same lattice differs by a shift."""
+        numbers = self.atoms.numbers
+        kinds, counts = np.unique(numbers, return_counts=True)
+        rare = np.flatnonzero(numbers == kinds[np.argmin(counts)])
+        inverse = np.linalg.pinv(self.lattice)
+        differs = numbers[:, np.newaxis] != numbers
+        for k in rare:
+            shift = other.atoms.positions[rare[0]] - self.atoms.positions[k]
+            offsets = (
+                self.atoms.positions[:, np.newaxis]
+                + shift
+                - other.atoms.positions
+            )
+            offsets -= np.rint(offsets @ inverse) @ self.lattice
+            distances = np.linalg.norm(offsets, axis=-1) + 1e3 * differs
+            if distances.min(axis=1).max() < SAME_PLACE:
+                return True
+        return False
+
     def copy(self):
         """Return an independent copy.
 
@@ -316,6 +409,17 @@ class PeriodicBlock:
         """Open the block in the ASE viewer; arguments are passed on."""
         ase.visualize.view(self.atoms, *args, **kwargs)
 
+    def __getattr__(self, name):
+        """Explain why a rod or sheet lacks what a finite block has."""
+        if not name.startswith("_") and hasattr(BuildingBlock, name):
+            raise AttributeError(
+                f"{self.name} repeats in space and has no '{name}'; only "
+                "PeriodicBuilder can build with rods and sheets"
+            )
+        raise AttributeError(
+            f"'{type(self).__name__}' object has no attribute '{name}'"
+        )
+
     def __repr__(self):
         """Return the name, the kind and the number of connection points."""
         kind = {1: "rod", 2: "sheet"}[self.periodicity]
@@ -323,6 +427,40 @@ class PeriodicBlock:
             f"PeriodicBlock: {self.name} ({kind}), "
             f"# of connection points: {self.n_connection_points}"
         )
+
+
+def rotation(angle):
+    """Return the matrix that turns row vectors about z by an angle."""
+    cos, sin = np.cos(angle), np.sin(angle)
+    return np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]])
+
+
+def sheet_symmetries(lattice):
+    """Yield all rotations and reflections that keep the lattice of a sheet.
+
+    Parameters
+    ----------
+    lattice : numpy.ndarray of shape (2, 3)
+        Lattice vectors in the xy plane.
+
+    Yields
+    ------
+    numpy.ndarray of shape (3, 3)
+        Orthogonal matrix, applied to row vectors from the right. Each comes
+        with and without turning the sheet upside down.
+    """
+    flat = lattice[:, :2]
+    metric = flat @ flat.T
+    for entries in itertools.product((1, 0, -1), repeat=4):
+        w = np.array(entries).reshape(2, 2)
+        if np.abs(w @ metric @ w.T - metric).max() > 1e-3 * metric.max():
+            continue
+        # Remove the tiny strain allowed by the tolerance.
+        u, _, vt = np.linalg.svd(np.linalg.inv(flat) @ w @ flat)
+        for up in (1.0, -1.0):
+            matrix = np.diag([0.0, 0.0, up])
+            matrix[:2, :2] = u @ vt
+            yield matrix
 
 
 def periodic_block_names():
@@ -443,9 +581,9 @@ def cut_blocks(crystal, cuts, names=None):
 
     Returns
     -------
-    list of PeriodicBlock or ase.Atoms
+    list of PeriodicBlock or BuildingBlock
         All units of the unit cell, equivalent ones included. Finite units
-        are given as atoms with the ``X`` atoms last.
+        are ordinary building blocks and can be used as linkers.
 
     Raises
     ------
@@ -482,7 +620,7 @@ def cut_blocks(crystal, cuts, names=None):
         cells, periods = _unfold(start, kept)
         seen |= set(cells)
         name = names[len(units)] if names else f"block{len(units)}"
-        units.append(_unit(name, crystal, cells, periods, ends))
+        units.append(_unit(name, crystal, cells, periods, kept, ends))
     return units
 
 
@@ -511,7 +649,7 @@ def _unfold(start, bonded):
     return cells, np.array(sorted(periods))
 
 
-def _unit(name, crystal, cells, periods, ends):
+def _unit(name, crystal, cells, periods, kept, ends):
     """Return one connected unit of a crystal with its connection points."""
     dimension = np.linalg.matrix_rank(periods)
     if dimension == 3:
@@ -532,7 +670,13 @@ def _unit(name, crystal, cells, periods, ends):
         info=dict(crystal.info),
     )
     if dimension == 0:
-        return atoms
+        index = {i: k for k, i in enumerate(members)}
+        bonds = [
+            (index[i], index[j]) for i in members for j, _ in kept[i] if i < j
+        ]
+        owners = [index[i] for i in members for _ in ends[i]]
+        bonds += zip(owners, itertools.count(len(members)), strict=False)
+        return _finite_block(name, atoms, bonds)
 
     lattice = _shortest_basis(periods @ crystal.cell.array, dimension)
     cell = np.zeros((3, 3))
@@ -546,6 +690,22 @@ def _unit(name, crystal, cells, periods, ends):
         block.connection_points if points else block.atoms.positions, axis=0
     )
     return block
+
+
+def _finite_block(name, atoms, bonds):
+    """Return an ordinary building block, which only a file can define."""
+    lines = [str(len(atoms)), name]
+    lines += [
+        f"{symbol} {x:.10f} {y:.10f} {z:.10f}"
+        for symbol, (x, y, z) in zip(
+            atoms.symbols, atoms.positions, strict=True
+        )
+    ]
+    lines += [f"{i} {j} S" for i, j in bonds]
+    with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
+        path = Path(directory, f"{name}.xyz")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return BuildingBlock(path)
 
 
 def _shortest_basis(vectors, dimension):

@@ -3,6 +3,7 @@
 import itertools
 import pickle
 import random
+import tracemalloc
 from collections import Counter
 from types import SimpleNamespace
 
@@ -405,6 +406,21 @@ def test_first_steps_are_the_same_in_a_larger_supercell(load):
     assert fourfold == twofold
 
 
+def test_unequal_repeats_need_no_table_of_all_wave_vectors(load):
+    """A cell with 60 translations has 60 characters, not 60**3."""
+    topology = load("pcu") * (3, 4, 5)
+    tracemalloc.start()
+    try:
+        reductions = maximal_subgroups(topology)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 20e6
+    # A repeat is divided by 2, 3 or 5. Only the first leaves a choice.
+    found = Counter((r.index, r.n_conjugates) for r in reductions)
+    assert found == {(2, 1): 7 + 8, (3, 3): 1, (5, 5): 1}
+
+
 def test_types_keep_the_order_of_their_parents(load):
     """Parts of node type 0 are numbered before parts of type 1.
 
@@ -512,3 +528,24 @@ def test_reduction_of_another_net_is_rejected(load):
         lower_symmetry(load("pcu"), reduction)
     with pytest.raises(ValueError, match="merges slots"):
         lower_symmetry(to_p1(topology), reduction)
+
+
+def test_reduction_of_an_earlier_state_is_rejected(load, chiral_pcu):
+    """A step may contain only operations that the net still has.
+
+    The types do not tell: pcu has the same ones in Pm-3m and in P432.
+    """
+    mirrors = find(maximal_subgroups(load("pcu")), "P-43m")
+    with pytest.raises(ValueError, match="P-43m is not a subgroup of P432"):
+        lower_symmetry(chiral_pcu, mirrors)
+
+    # Any other maximal subgroup has operations that this one lacks, be it
+    # mirror planes, translations, or just the same ones at another place.
+    doubled = load("pcu") * 2
+    steps = maximal_subgroups(doubled)
+    first = find(steps, "Fm-3m", splits=False)
+    lowered = lower_symmetry(doubled, first)
+    for step in steps:
+        if step is not first:
+            with pytest.raises(ValueError, match="is not a subgroup of Fm-3m"):
+                lower_symmetry(lowered, step)

@@ -12,7 +12,7 @@ from ase.data import covalent_radii
 from ase.geometry import cell_to_cellpar
 from ase.spacegroup import crystal
 
-from pormake import Topology
+from pormake import BuildingBlock, Topology
 from pormake.net import NetDescription, NetNode
 from pormake.periodic_block import PeriodicBlock, cut_blocks
 from pormake.periodic_block import load_periodic_block as load
@@ -206,7 +206,7 @@ def test_mof_74_equals_the_experiment(hcb):
     assert framework.info["max_gap"] < 1e-3
 
 
-def test_mil_53_equals_the_experiment(sql):
+def test_mil_53_has_the_bonds_and_symmetry_of_the_experiment(sql):
     """The rods set the angle of the rhombic channels.
 
     That angle is soft in the real material: the published diagonals vary by
@@ -223,6 +223,30 @@ def test_mil_53_equals_the_experiment(sql):
     assert [b, c] == pytest.approx([16.740, 12.817], rel=0.04)
     assert np.hypot(b, c) / 2 == pytest.approx(10.542, rel=0.015)
     assert same_bonds(framework.atoms, MIL_53)
+
+
+def test_a_crystal_is_rebuilt_from_its_own_units(sql):
+    """The bonds at the ends of this linker miss its axis by some degrees.
+
+    It fits if its plane is turned the right way round, and not if turned by
+    180 degrees from there, which leaves the plane the same.
+    """
+    first, second, lengths = ase.neighborlist.neighbor_list("ijd", MIL_53, 1.7)
+    is_carbon = MIL_53.numbers == 6
+    cuts = [
+        (i, j)
+        for i, j, length in zip(first, second, lengths, strict=True)
+        if is_carbon[[i, j]].all() and length > 1.5
+    ]
+    units = cut_blocks(MIL_53, cuts)
+    rod = next(unit for unit in units if isinstance(unit, PeriodicBlock))
+    linker = next(unit for unit in units if isinstance(unit, BuildingBlock))
+
+    framework = build(sql, rod, linker)
+    assert framework.info["max_bend"] < 0.1
+    number, cell = symmetry(framework.atoms)
+    assert number == 74
+    assert cell == pytest.approx(symmetry(MIL_53)[1], abs=0.01)
 
 
 def test_a_pillared_layer_equals_the_experiment():
@@ -383,6 +407,60 @@ def test_copies_of_one_arrangement_do_not_hide_a_better_one(hcb, database):
     assert framework.info["max_bend"] < 1.0
 
 
+def with_groups_along_x(name, group, places):
+    """Return the Zn2(bdc)2 sheet with other rings in one direction.
+
+    ``places`` are indices of ring hydrogen atoms, and ``group`` lists the
+    atoms that replace each of them with their distances from the ring.
+    """
+    sheet = load("Zn2-bdc2")
+    atoms = sheet.atoms.copy()
+    for h in places:
+        assert atoms.symbols[h] == "H"
+        ((bond, end),) = np.argwhere(sheet.bonds == h)
+        outward = sheet.bond_vectors[bond] * (1 if end == 1 else -1)
+        start = atoms.positions[h] - outward
+        outward = outward / np.linalg.norm(outward)
+        for symbol, distance in group:
+            atoms += ase.Atoms(symbol, [start + distance * outward])
+    del atoms[list(places)]
+    return PeriodicBlock.from_atoms(name, atoms)
+
+
+def test_arrangements_that_differ_in_their_linkers_only_are_not_copies():
+    """The same sheets leave more room for dabco in one place than another."""
+    sheet = with_groups_along_x(
+        "Zn2-bdc-bdcCN2", [("C", 1.43), ("N", 2.58)], [26, 30]
+    )
+    framework = build(stack(2), sheet, load("dabco"))
+    assert framework.info["min_contact"] > 0.75
+
+
+def test_crossed_and_parallel_sheets_are_not_copies():
+    """Both have the same volume, and all bonds fit in both."""
+    sheet = with_groups_along_x(
+        "Zn2-bdc-bdcF4", [("F", 1.35)], [26, 27, 30, 31]
+    )
+    net = stack(2)
+    frameworks = PeriodicBuilder().build_all(
+        net, blocks(net, sheet, load("phenylene"))
+    )
+
+    def rings(framework):
+        """Return whether the fluorinated rings run the same way."""
+        atoms = framework.atoms
+        fluorine = atoms.positions[atoms.numbers == 9]
+        upper = fluorine[:, 2] > fluorine[:, 2].mean()
+        # Within a sheet, all F atoms lie in one plane across x or y.
+        across = [
+            np.ptp(np.cos(2 * np.pi * f / 10.9399), axis=0).argmin()
+            for f in (fluorine[upper][:, :2], fluorine[~upper][:, :2])
+        ]
+        return across[0] == across[1]
+
+    assert {rings(f) for f in frameworks} == {True, False}
+
+
 @pytest.mark.parametrize("linker", ["E19", "E58", "E127"])
 def test_arrangements_without_overlap_come_first(hcb, database, linker):
     """A bent linker may fit best where it folds back onto its rod."""
@@ -394,6 +472,52 @@ def test_arrangements_without_overlap_come_first(hcb, database, linker):
     assert overlaps[-1]
     first = PeriodicBuilder().build(hcb, bbs)
     np.testing.assert_allclose(first.atoms.cell, frameworks[0].atoms.cell)
+
+
+def write_linker(path, rows, bonds):
+    """Write a finite block file and load it."""
+    lines = [str(len(rows)), path.stem]
+    lines += ["{} {} {} {}".format(*row) for row in rows]
+    lines += [f"{i} {j} S" for i, j in bonds]
+    path.write_text("\n".join(lines) + "\n")
+    return BuildingBlock(path)
+
+
+def test_an_atom_overlaps_with_the_image_of_its_neighbor(sql, tmp_path):
+    """Two F atoms on one Si are close anyway, but not those one period on."""
+    arms = [[4, 0, 0], [-4, 0, 0], [0, 4, 0], [0, -4, 0]]
+    rod = PeriodicBlock.from_atoms(
+        "short",
+        ase.Atoms(
+            "ZnX4",
+            positions=[[0, 0, 0], *arms],
+            cell=[0, 0, 4.0],
+            pbc=[False, False, True],
+        ),
+        bonds=[(0, k) for k in range(1, 5)],
+    )
+    linker = write_linker(
+        tmp_path / "SiF4.xyz",
+        [
+            ("Si", 0, 0, 0),
+            ("F", 0, 1.68, 0),
+            ("F", 0, -1.68, 0),
+            ("F", 0, 0, 1.68),
+            ("F", 0, 0, -1.68),
+            ("X", 1, 0, 0),
+            ("X", -1, 0, 0),
+        ],
+        [(0, k) for k in range(1, 7)],
+    )
+    framework = build(sql, rod, linker)
+    first, second, distances = ase.neighborlist.neighbor_list(
+        "ijd", framework.atoms, 2.3
+    )
+    fluorine = framework.atoms.numbers == 9
+    # Within a linker they are 2.38 angstrom apart.
+    shortest = distances[fluorine[first] & fluorine[second]].min()
+    # The van der Waals radius of fluorine is 1.47 angstrom.
+    assert framework.info["min_contact"] == pytest.approx(shortest / 2.94)
 
 
 def test_an_overlap_that_no_turn_removes_is_reported(sql, database, caplog):
@@ -410,6 +534,120 @@ def test_the_net_decides_how_rods_are_arranged(kgm):
     assert symmetry(framework.atoms)[0] == 63
     # The rods are made for rhombic channels; the misfit is reported.
     assert 10 < framework.info["max_bend"] < 30
+
+
+def test_an_arbitrary_choice_is_reported(hcb, sql, caplog):
+    """Two arrangements of this rod fit perfectly, and one is the crystal."""
+    caplog.set_level("INFO", logger="pormake")
+    first = build(hcb, load("Zn-dobpdc"))
+    assert "build_all" in caplog.text
+
+    found = PeriodicBuilder().build_all(hcb, blocks(hcb, load("Zn-dobpdc")))
+    assert np.allclose(found[0].atoms.positions, first.atoms.positions)
+    assert [symmetry(f.atoms)[0] for f in found] == [148, 152]
+
+    # Here all other arrangements fit worse, or their atoms overlap.
+    for net, rod, linker in (
+        (sql, "Al-MIL-53", load("phenylene")),
+        (hcb, "Zn-IRMOF-74", None),
+    ):
+        caplog.clear()
+        build(net, load(rod), linker)
+        assert "build_all" not in caplog.text
+
+
+def test_strongly_bent_joints_are_reported(database, caplog):
+    """The ends of E173 are not opposite to each other."""
+    net, sheet = stack(), load("Zn2-bdc2-py2")
+    bent = build(net, sheet, database.get_bb("E173"))
+    assert 20 < bent.info["max_bend"] < 25
+    assert "22 degrees" in caplog.text
+
+    # Those of E97 are, within a few degrees.
+    for linker in ("E14", "E97"):
+        caplog.clear()
+        straight = build(net, sheet, database.get_bb(linker))
+        assert straight.info["max_bend"] < 10
+        assert caplog.text == ""
+
+
+# Handedness.
+
+
+def with_stereocenters(rod):
+    """Return the MOF-74 rod with one CHFCl group on every Zn, all alike."""
+    atoms = rod.atoms.copy()
+    for zn in np.flatnonzero(rod.atoms.numbers == 30):
+        # The open site points away from the axis of the rod.
+        outward = atoms.positions[zn] * [1, 1, 0]
+        outward /= np.linalg.norm(outward)
+        side = np.cross([0, 0, 1], outward)
+        carbon = atoms.positions[zn] + 2.0 * outward
+        atoms += ase.Atoms("C", [carbon])
+        for k, (symbol, length) in enumerate(
+            [("H", 1.09), ("F", 1.36), ("Cl", 1.77)]
+        ):
+            angle = 2 * np.pi * k / 3
+            across = np.array([0, 0, np.cos(angle)]) + np.sin(angle) * side
+            arm = outward / 3 + 8**0.5 / 3 * across
+            atoms += ase.Atoms(symbol, [carbon + length * arm])
+    return PeriodicBlock.from_atoms("enantiopure", atoms)
+
+
+def hands(framework):
+    """Return how many of the CHFCl groups are left- and right-handed."""
+    atoms = framework.atoms
+    count = Counter()
+    for carbon in np.flatnonzero(atoms.numbers == 6):
+        arms = {
+            atoms.symbols[k]: atoms.get_distance(carbon, k, True, True)
+            for k in framework.bonds[(framework.bonds == carbon).any(axis=1)]
+            .ravel()
+            .tolist()
+            if k != carbon
+        }
+        if "Cl" in arms:
+            volume = np.linalg.det([arms["H"], arms["F"], arms["Cl"]])
+            count[bool(volume > 0)] += 1
+    return sorted(count.values())
+
+
+def test_an_enantiopure_rod_gives_an_enantiopure_framework(hcb):
+    """Stereocenters do not change their hand unless asked to."""
+    bbs = blocks(hcb, with_stereocenters(load("Zn-MOF-74")), load("dobdc-ring"))
+    builder = PeriodicBuilder()
+    for framework in builder.build_all(hcb, bbs):
+        assert hands(framework) == [6]
+        assert framework.info["mirrored"] == ()
+
+    racemic = builder.build(hcb, bbs, mirror=True)
+    assert hands(racemic) == [3, 3]
+
+
+def test_mirrored_rods_are_reported(hcb, caplog):
+    """The rod of MOF-74 is a helix, and the crystal contains both hands."""
+    bbs = blocks(hcb, load("Zn-MOF-74"), load("dobdc-ring"))
+    caplog.set_level("INFO", logger="pormake")
+    framework = PeriodicBuilder().build(hcb, bbs)
+    assert len(framework.info["mirrored"]) == 1
+    assert "mirror image" in caplog.text
+    assert "Zn-MOF-74" in caplog.text
+
+
+def test_mirroring_can_be_forbidden(hcb):
+    """Rods of one hand cannot be related by the inversion of R-3."""
+    bbs = blocks(hcb, load("Zn-dobpdc"))
+    framework = PeriodicBuilder().build(hcb, bbs, mirror=False)
+    assert framework.info["mirrored"] == ()
+    # COD 1567635, or its mirror image.
+    assert symmetry(framework.atoms)[0] in {152, 154}
+
+
+def test_a_mirrored_rod_that_equals_the_original_is_not_reported(sql, kgm):
+    """The chain of MIL-53 has mirror planes."""
+    for net in (sql, kgm):
+        framework = build(net, load("Al-MIL-53"), load("phenylene"))
+        assert framework.info["mirrored"] == ()
 
 
 # The report on the fit.
@@ -526,7 +764,9 @@ def test_a_built_framework_can_be_cut_and_built_again(hcb):
     units = cut_blocks(atoms, cuts)
     rods = [unit for unit in units if isinstance(unit, PeriodicBlock)]
     assert [rod.n_connection_points for rod in rods] == [6, 6]
-    again = build(hcb, rods[0], load("dobdc-ring"))
+    linkers = [unit for unit in units if isinstance(unit, BuildingBlock)]
+    assert [unit.n_connection_points for unit in linkers] == [4, 4, 4]
+    again = build(hcb, rods[0], linkers[0])
     assert symmetry(again.atoms)[1] == pytest.approx(
         symmetry(atoms)[1], abs=0.01
     )

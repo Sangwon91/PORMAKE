@@ -61,18 +61,21 @@ pillared = builder.build_by_type(
 pillared.write_cif("Zn2-bdc2-dabco.cif")
 
 # %%
-# Rods often fit together in more than one way. build() returns the best fit,
-# build_all() every arrangement.
+# Rods often fit together in more than one way. build() returns the best fit
+# and says so if another one is as good; build_all() returns every arrangement.
+# Which one is the crystal? The rods of this material all have the same hand,
+# and mirror=False excludes the arrangement with both.
 dobpdc = load_periodic_block("Zn-dobpdc")
-arrangements = builder.build_all(
-    hcb, [dobpdc if i in hcb.node_indices else None for i in range(hcb.n_slots)]
-)
-for framework in arrangements:
-    print(framework.atoms.cell.lengths(), framework.info["max_bend"])
+bbs = [dobpdc if i in hcb.node_indices else None for i in range(hcb.n_slots)]
+for framework in builder.build_all(hcb, bbs):
+    print(framework.atoms.cell.lengths(), framework.info["mirrored"])
+
+one_hand = builder.build(hcb, bbs, mirror=False)
+one_hand.write_cif("Zn-dobpdc.cif")
 
 # %%
-# Own rods and sheets are cut out of a crystal. Here the bonds between the
-# carbon atoms of ring and carboxylate are found by their length.
+# Own rods, sheets and linkers are cut out of a crystal. Here the bonds between
+# the carbon atoms of ring and carboxylate are found by their length.
 crystal = MIL_53.atoms
 symbols = crystal.get_chemical_symbols()
 cuts = [
@@ -83,5 +86,10 @@ cuts = [
 ]
 units = cut_blocks(crystal, cuts)
 own_rod = next(unit for unit in units if isinstance(unit, PeriodicBlock))
+own_linker = next(unit for unit in units if isinstance(unit, pm.BuildingBlock))
 own_rod.write("my-rod.xyz")
-print(PeriodicBlock("my-rod.xyz"))
+
+again = builder.build_by_type(
+    sql, {0: PeriodicBlock("my-rod.xyz")}, {(0, 0): own_linker}
+)
+print(crystal.cell.lengths(), again.atoms.cell.lengths())
