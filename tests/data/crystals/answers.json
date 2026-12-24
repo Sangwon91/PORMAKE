@@ -1,111 +1,150 @@
 {
+ "format": 1,
  "crystals": {
-  "MOF-5": {
-   "recipe": {
-    "metal_distance": 3.4
-   }
-  },
-  "HKUST-1": {
-   "recipe": {
-    "metal_distance": 3
-   }
-  },
-  "UiO-66": {
-   "recipe": {
-    "metal_distance": 3.9
-   }
-  },
-  "UiO-67": {
-   "recipe": {
-    "metal_distance": 3.9
-   }
-  },
-  "MOF-177-NH2": {
-   "recipe": {
-    "metal_distance": 3.4
-   }
-  },
-  "ZIF-8": {
-   "recipe": {}
-  },
-  "ZIF-4-cp-II": {
-   "recipe": {}
-  },
-  "CPO-27-Mg": {
-   "recipe": {
-    "metal_distance": 3.3
-   }
-  },
-  "MIL-53-Cr": {
-   "recipe": {
-    "metal_distance": 3.6
-   }
-  },
-  "MIL-68-In": {
+  "CFA-7": {
+   "cod_id": 7035511,
+   "name": "CFA-7",
+   "reference": "10.1039/c5dt01673h",
+   "formula_unit": {
+    "text": "Zn5Cl4(tqpt)3",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "pcu",
+     "source": [
+      "MFU-4 family: the paper of this crystal; counted from the CIF"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 2,
+    "source": "the paper of this crystal (interpenetrated) and counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zn5 triazolate cluster",
+     "composition": "Zn5",
+     "connections": 6,
+     "per_cell": 12,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "tetramethyl-dihydroquinoxalinophenazine-bistriazolate",
+     "composition": "C22 H16 N10",
+     "connections": 2,
+     "per_cell": 36
+    }
+   ],
+   "terminal_ligands": {
+    "text": "on the outer Zn: chloride (36 per cell), water or hydroxide O1 (18), and a site shared by Cl 0.24 and O 0.76",
+    "source": "counted from the CIF"
+   },
+   "counter_ions": {
+    "text": "0.89 chloride per Zn5 in the formula of the CIF, not among its atoms",
+    "source": "formula in the CIF"
+   },
+   "disorder": {
+    "kind": "one linker in two half-occupied positions; Cl and O share a site",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of the oxygen ligands; solvent is in the formula only",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
    "recipe": {
     "metal_distance": 3.8
-   }
-  },
-  "MIL-47-V": {
-   "recipe": {
-    "metal_distance": 3.6
-   }
-  },
-  "MIL-100-Fe": {
-   "recipe": {
-    "metal_distance": 3.6
-   }
-  },
-  "MOF-801": {
-   "recipe": {
-    "metal_distance": 3.9
-   }
-  },
-  "MOF-808": {
-   "recipe": {
-    "metal_distance": 3.9
-   }
-  },
-  "NU-1000": {
-   "recipe": {
-    "metal_distance": 3.9
-   }
-  },
-  "MIL-88B-4CH3": {
-   "recipe": {
-    "metal_distance": 3.6,
-    "leave_out": [
-     "[CH]5[ABC]?"
+   },
+   "counted": {
+    "atoms_expanded": 2586,
+    "nodes": [
+     [
+      "cluster",
+      "Zn5",
+      6,
+      12
+     ]
+    ],
+    "linkers": [
+     [
+      "C22 H16 N10",
+      2,
+      36
+     ]
+    ],
+    "caps": {
+     "Cl": 36,
+     "Cl0.24 O2.28": 6,
+     "O": 18
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zn60",
+     "as_in_formula": true
+    },
+    "td10": [
+     1561
     ]
    }
   },
-  "DUT-148": {
-   "recipe": {
-    "metal_distance": 3
-   }
-  },
-  "DUT-64": {
-   "recipe": {
-    "metal_distance": 3
-   }
-  },
-  "Zn2-bdc2-dabco": {
-   "recipe": {
-    "metal_distance": 3.2
-   }
-  },
-  "PCN-223": {
-   "recipe": {
-    "metal_distance": 3.9,
-    "linker_metal": "Fe1"
-   }
-  },
-  "PCN-225": {
-   "recipe": {
-    "metal_distance": 3.9
-   }
-  },
   "COF-300": {
+   "cod_id": 4133669,
+   "name": "COF-300, evacuated, electron diffraction",
+   "reference": "10.1021/jacs.9b04895",
+   "formula_unit": {
+    "text": "C41 H28 N4",
+    "source": "formula in the CIF"
+   },
+   "building_units": [
+    "organic"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "dia",
+     "source": [
+      "Ma et al., Science 2018, 361, 48"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 7,
+    "source": "counted from the CIF; seven also in Ma et al., Science 2018, 361, 48 (dia-c7)"
+   },
+   "nodes": [
+    {
+     "what": "tetrakis(4-iminophenyl)methane, cut at the C=N bond",
+     "composition": "C25 H16 N4",
+     "connections": 4,
+     "per_cell": 4,
+     "kind": "organic"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "terephthalaldehyde residue",
+     "composition": "C8 H6",
+     "connections": 2,
+     "per_cell": 8
+    }
+   ],
+   "disputed": "COF-300 from powder data was first described with five nets (dia-c5); both forms exist.",
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
    "recipe": {
     "cut": [
      [
@@ -114,9 +153,85 @@
      ]
     ],
     "node_atom": "C1"
+   },
+   "counted": {
+    "atoms_expanded": 292,
+    "nodes": [
+     [
+      "organic",
+      "C25 H16 N4",
+      4,
+      4
+     ]
+    ],
+    "linkers": [
+     [
+      "C8 H6",
+      2,
+      8
+     ]
+    ],
+    "caps": {},
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "",
+     "as_in_formula": true
+    },
+    "td10": [
+     981
+    ]
    }
   },
   "COF-320": {
+   "cod_id": 4121095,
+   "name": "COF-320, 89 K, electron diffraction",
+   "reference": "10.1021/ja409033p",
+   "formula_unit": {
+    "text": "C53 H36 N4",
+    "source": "formula in the CIF"
+   },
+   "building_units": [
+    "organic"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "dia",
+     "source": [
+      "the paper of this crystal"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 9,
+    "source": "the paper of this crystal (9-fold interwoven) and counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "tetrakis(4-iminophenyl)methane, cut at the C=N bond",
+     "composition": "C25 H16 N4",
+     "connections": 4,
+     "per_cell": 4,
+     "kind": "organic"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "biphenyl-4,4'-dialdehyde residue",
+     "composition": "C14 H10",
+     "connections": 2,
+     "per_cell": 8
+    }
+   ],
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
    "recipe": {
     "cut": [
      [
@@ -125,61 +240,3024 @@
      ]
     ],
     "node_atom": "C1"
+   },
+   "counted": {
+    "atoms_expanded": 372,
+    "nodes": [
+     [
+      "organic",
+      "C25 H16 N4",
+      4,
+      4
+     ]
+    ],
+    "linkers": [
+     [
+      "C14 H10",
+      2,
+      8
+     ]
+    ],
+    "caps": {},
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "",
+     "as_in_formula": true
+    },
+    "td10": [
+     981
+    ]
+   }
+  },
+  "CPO-27-Mg": {
+   "cod_id": 7232361,
+   "name": "CPO-27-Mg, Mg-MOF-74, hydrated",
+   "reference": "10.1039/C9CE00098D",
+   "formula_unit": {
+    "text": "Mg2(dobdc)(H2O)2",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "rod"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "rod, points of extension": {
+     "net": "msf",
+     "source": [
+      "table 1 or text of Schoedel, Li, Li, O'Keeffe, Yaghi, Chem. Rev. 2016, 116, 12466, 10.1021/acs.chemrev.6b00346"
+     ]
+    },
+    "older, rod as a simple helix": {
+     "net": "etb",
+     "source": [
+      "O'Keeffe, Yaghi, Chem. Rev. 2012, 112, 675, 10.1021/cr200205j",
+      "called the initial deconstruction in the review of 2016: table 1 or text of Schoedel, Li, Li, O'Keeffe, Yaghi, Chem. Rev. 2016, 116, 12466, 10.1021/acs.chemrev.6b00346"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "rod of edge-sharing octahedra [M3(O)3(CO2)3]",
+     "composition": "Mg3",
+     "connections": 3,
+     "per_cell": 6,
+     "kind": "rod"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "2,5-dioxidoterephthalate",
+     "composition": "C8 H2 O6",
+     "connections": 2,
+     "per_cell": 9
+    }
+   ],
+   "disputed": "etb and msf are both in print for MOF-74; the authors of etb replaced it by msf in 2016. The number of connections counts linker ends per repeat of the rod (three Mg).",
+   "coordinated_solvent": {
+    "text": "one water molecule per Mg, 18 per cell",
+    "source": "counted from the CIF"
+   },
+   "guests": {
+    "text": "none in the file, solvent removed with a mask",
+    "source": "the paper of this crystal"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.3
+   },
+   "counted": {
+    "atoms_expanded": 216,
+    "nodes": [
+     [
+      "rod",
+      "Mg3",
+      3,
+      6
+     ]
+    ],
+    "linkers": [
+     [
+      "C8 H2 O6",
+      2,
+      9
+     ]
+    ],
+    "caps": {
+     "H2 O": 18
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Mg18",
+     "as_in_formula": true
+    },
+    "td10": null
    }
   },
   "Cd-CN2": {
+   "cod_id": 4124709,
+   "name": "Cd(CN)2",
+   "reference": "10.1021/ja00160a038",
+   "formula_unit": {
+    "text": "Cd(CN)2",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "dia",
+     "source": [
+      "the paper of this crystal (diamond-related)"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 2,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Cd",
+     "composition": "Cd",
+     "connections": 4,
+     "per_cell": 2,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "cyanide",
+     "composition": "C N",
+     "connections": 2,
+     "per_cell": 4
+    }
+   ],
+   "disorder": {
+    "kind": "none in the file: one Cd holds four C, the other four N",
+    "source": "counted from the CIF"
+   },
    "recipe": {
     "metal_carbon_bonds": true
+   },
+   "counted": {
+    "atoms_expanded": 10,
+    "nodes": [
+     [
+      "cluster",
+      "Cd",
+      4,
+      2
+     ]
+    ],
+    "linkers": [
+     [
+      "C N",
+      2,
+      4
+     ]
+    ],
+    "caps": {},
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Cd2",
+     "as_in_formula": true
+    },
+    "td10": [
+     981
+    ]
+   }
+  },
+  "Co-BDP": {
+   "cod_id": 4107930,
+   "name": "Co(bdp) with solvent",
+   "reference": "10.1021/ja8024092",
+   "formula_unit": {
+    "text": "Co(bdp) . 2 DEF . H2O",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "rod"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "points-of-extension": {
+     "net": "snp",
+     "source": [
+      "table 1 or text of Schoedel, Li, Li, O'Keeffe, Yaghi, Chem. Rev. 2016, 116, 12466, 10.1021/acs.chemrev.6b00346"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "rod of CoN4 tetrahedra bridged by pyrazolates",
+     "composition": "Co4",
+     "connections": 8,
+     "per_cell": 1,
+     "kind": "rod"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "1,4-benzenedipyrazolate",
+     "composition": "C12 H6 N4",
+     "connections": 2,
+     "per_cell": 4
+    }
+   ],
+   "guests": {
+    "text": "two diethylformamide and one water per Co",
+    "source": "the paper of this crystal"
+   },
+   "disorder": {
+    "kind": "one diethylformamide carbon (C17, 0.5)",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of the solvent",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.8
+   },
+   "counted": {
+    "atoms_expanded": 152,
+    "nodes": [
+     [
+      "rod",
+      "Co4",
+      8,
+      1
+     ]
+    ],
+    "linkers": [
+     [
+      "C12 H6 N4",
+      2,
+      4
+     ]
+    ],
+    "caps": {},
+    "free": {
+     "C4.5 N O": 4,
+     "C5 N O": 4,
+     "O": 4
+    },
+    "left_out": "",
+    "metals": {
+     "per_cell": "Co4",
+     "as_in_formula": true
+    },
+    "td10": null
    }
   },
   "DMA-Zn-formate": {
-   "recipe": {}
-  },
-  "Zn-bdc-dmf": {
-   "recipe": {
-    "metal_distance": 3.2
+   "cod_id": 7018677,
+   "name": "dimethylammonium zinc formate",
+   "reference": "10.1039/c2dt12300b",
+   "formula_unit": {
+    "text": "[(CH3)2NH2]Zn(HCOO)3",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "pcu",
+     "source": [
+      "ABX3 perovskite: the paper of this crystal; pcu: counted from the CIF"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zn",
+     "composition": "Zn",
+     "connections": 6,
+     "per_cell": 6,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "formate",
+     "composition": "C H O2",
+     "connections": 2,
+     "per_cell": 18
+    }
+   ],
+   "counter_ions": {
+    "text": "one dimethylammonium per Zn, 6 per cell; framework -1 per Zn",
+    "source": "the paper of this crystal; counted from the CIF"
+   },
+   "disorder": {
+    "kind": "ammonium nitrogen over three positions (0.33)",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of the NH2 group",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {},
+   "counted": {
+    "atoms_expanded": 144,
+    "nodes": [
+     [
+      "cluster",
+      "Zn",
+      6,
+      6
+     ]
+    ],
+    "linkers": [
+     [
+      "C H O2",
+      2,
+      18
+     ]
+    ],
+    "caps": {},
+    "free": {
+     "C2 H6 N0.99": 6
+    },
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zn6",
+     "as_in_formula": true
+    },
+    "td10": [
+     1561
+    ]
    }
   },
-  "rho-ZMOF-Mg": {
-   "recipe": {}
+  "DUT-148": {
+   "cod_id": 1558906,
+   "name": "DUT-148, analogue of DUT-49",
+   "reference": "10.1039/D0SC03727C",
+   "formula_unit": {
+    "text": "Cu2(C42H22N2O8)(H2O)2",
+    "source": "formula in the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "all-node": {
+     "net": "tfb",
+     "source": [
+      "M. Li, D. Li, O'Keeffe, Yaghi, Chem. Rev. 2014, 114, 1343, 10.1021/cr400392k (for DUT-49)"
+     ]
+    },
+    "single-node": {
+     "net": "nbo",
+     "source": [
+      "counted from the CIF: TD10 1169; the review calls tfb a net derived from nbo"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Cu2(CO2)4 paddle wheel",
+     "composition": "Cu2",
+     "connections": 4,
+     "per_cell": 24,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "tetracarboxylate with two carbazole ends",
+     "composition": "C42 H22 N2 O8",
+     "connections": 4,
+     "per_cell": 24
+    }
+   ],
+   "disputed": "The authors of DUT-49 describe the packing of its cuboctahedra as fcu, a third answer (quoted in the review).",
+   "coordinated_solvent": {
+    "text": "one oxygen per Cu, 48 per cell",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of water",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.0
+   },
+   "counted": {
+    "atoms_expanded": 2736,
+    "nodes": [
+     [
+      "cluster",
+      "Cu2",
+      4,
+      24
+     ]
+    ],
+    "linkers": [
+     [
+      "C42 H22 N2 O8",
+      4,
+      24
+     ]
+    ],
+    "caps": {
+     "O": 48
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Cu48",
+     "as_in_formula": true
+    },
+    "td10": [
+     1169
+    ]
+   }
+  },
+  "DUT-64": {
+   "cod_id": 7226233,
+   "name": "DUT-64",
+   "reference": "10.1039/C6CE01513A",
+   "formula_unit": {
+    "text": "Cu3(tcbpa)2 with axial water",
+    "source": "paper and counted from the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "pto",
+     "source": [
+      "the paper of this crystal"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Cu2(CO2)4 paddle wheel",
+     "composition": "Cu2",
+     "connections": 4,
+     "per_cell": 6,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "tcbpa, tris(4'-carboxybiphenyl-4-yl)amine in the file",
+     "composition": "C39 H24 N O6",
+     "connections": 3,
+     "per_cell": 8
+    }
+   ],
+   "disputed": "The abstract names the linker with duryl (tetramethylphenylene) rings; the file has no methyl groups, so the composition here is that of the file, tris(4'-carboxybiphenyl-4-yl)amine.",
+   "coordinated_solvent": {
+    "text": "one oxygen per Cu at 2.32 A, 12 per cell",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of water",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.0,
+    "slack": 0.37
+   },
+   "counted": {
+    "atoms_expanded": 584,
+    "nodes": [
+     [
+      "cluster",
+      "Cu2",
+      4,
+      6
+     ]
+    ],
+    "linkers": [
+     [
+      "C39 H24 N O6",
+      3,
+      8
+     ]
+    ],
+    "caps": {
+     "O": 12
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Cu12",
+     "as_in_formula": true
+    },
+    "td10": [
+     893,
+     914
+    ]
+   }
+  },
+  "HKUST-1": {
+   "cod_id": 4002052,
+   "name": "HKUST-1, Cu3(btc)2, Cu-BTC",
+   "reference": "10.1021/cm501138g",
+   "formula_unit": {
+    "text": "Cu3(btc)2",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "tbo",
+     "source": [
+      "M. Li, D. Li, O'Keeffe, Yaghi, Chem. Rev. 2014, 114, 1343, 10.1021/cr400392k",
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "all-node": {
+     "net": "tbo",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "crystalnets-standard": {
+     "net": "tbo",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Cu2(CO2)4 paddle wheel",
+     "composition": "Cu2",
+     "connections": 4,
+     "per_cell": 24,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "trimesate",
+     "composition": "C9 H3 O6",
+     "connections": 3,
+     "per_cell": 32
+    }
+   ],
+   "coordinated_solvent": {
+    "text": "none, the axial sites of Cu are open",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.0
+   },
+   "counted": {
+    "atoms_expanded": 624,
+    "nodes": [
+     [
+      "cluster",
+      "Cu2",
+      4,
+      24
+     ]
+    ],
+    "linkers": [
+     [
+      "C9 H3 O6",
+      3,
+      32
+     ]
+    ],
+    "caps": {},
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Cu48",
+     "as_in_formula": true
+    },
+    "td10": [
+     817,
+     822
+    ]
+   }
+  },
+  "IM-19": {
+   "cod_id": 7200804,
+   "name": "IM-19, gallium terephthalate of the MIL-53 type, form 'ps' of the file",
+   "reference": "10.1039/b822163d",
+   "formula_unit": {
+    "text": "Ga(OH)(bdc)",
+    "source": "paper (gallium terephthalate) and counted from the CIF"
+   },
+   "building_units": [
+    "rod"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "bpq",
+     "source": [
+      "CrystalNets.jl documentation (example)"
+     ]
+    },
+    "all-node": {
+     "net": "rna",
+     "source": [
+      "CrystalNets.jl documentation (example)"
+     ]
+    },
+    "points-of-extension": {
+     "net": "sra",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10 for MIL-53, same structure type",
+      "table 1 or text of Schoedel, Li, Li, O'Keeffe, Yaghi, Chem. Rev. 2016, 116, 12466, 10.1021/acs.chemrev.6b00346 for MIL-53"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "rod of corner-sharing GaO4(OH)2 octahedra",
+     "composition": "Ga2",
+     "connections": 4,
+     "per_cell": 2,
+     "kind": "rod"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "terephthalate",
+     "composition": "C8 H4 O4",
+     "connections": 2,
+     "per_cell": 4
+    }
+   ],
+   "disputed": "Three names in print, one per convention. The documentation of CrystalNets does not say which of the IM-19 structures its example file is; all have the same network by the abstract of the paper.",
+   "guests": {
+    "text": "the formula in the CIF has C3 H2.25 O1.5 per half Ga more than the framework, which is 0.75 terephthalic acid per Ga; it is not among the sites",
+    "source": "formula in the CIF, by difference"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of the bridging OH group",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.6
+   },
+   "counted": {
+    "atoms_expanded": 72,
+    "nodes": [
+     [
+      "rod",
+      "Ga2",
+      4,
+      2
+     ]
+    ],
+    "linkers": [
+     [
+      "C8 H4 O4",
+      2,
+      4
+     ]
+    ],
+    "caps": {
+     "O": 4
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Ga4",
+     "as_in_formula": true
+    },
+    "td10": null
+   }
+  },
+  "MFU-4-Co": {
+   "cod_id": 7107248,
+   "name": "MFU-4 type framework with Co",
+   "reference": "10.1039/c2cc16235k",
+   "formula_unit": {
+    "text": "Co5Cl4(bbta)3",
+    "source": "formula in the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "pcu",
+     "source": [
+      "MFU-4: Fahy et al., accepted manuscript, NSF PAR 10349741; counted from the CIF"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Co5Cl4 triazolate cluster",
+     "composition": "Co5 Cl4",
+     "connections": 6,
+     "per_cell": 8,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "benzobistriazolate",
+     "composition": "C6 H2 N6",
+     "connections": 2,
+     "per_cell": 24
+    }
+   ],
+   "terminal_ligands": {
+    "text": "one chloride on each outer Co, 32 per cell",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.8
+   },
+   "counted": {
+    "atoms_expanded": 408,
+    "nodes": [
+     [
+      "cluster",
+      "Co5",
+      6,
+      8
+     ]
+    ],
+    "linkers": [
+     [
+      "C6 H2 N6",
+      2,
+      24
+     ]
+    ],
+    "caps": {
+     "Cl": 32
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Co40",
+     "as_in_formula": true
+    },
+    "td10": [
+     1561
+    ]
+   }
+  },
+  "MIL-100-Fe": {
+   "cod_id": 7102029,
+   "name": "MIL-100(Fe)",
+   "reference": "10.1039/b704325b",
+   "formula_unit": {
+    "text": "Fe3O F (H2O)2 (btc)2 . 12.5 H2O",
+    "source": "formula in the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "moo",
+     "source": [
+      "O'Keeffe, Yaghi, Chem. Rev. 2012, 112, 675, 10.1021/cr200205j",
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "all-node": {
+     "net": "moo",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "supertetrahedra": {
+     "net": "mtn",
+     "source": [
+      "O'Keeffe, Yaghi, Chem. Rev. 2012, 112, 675, 10.1021/cr200205j (drawn for MIL-101; MIL-100 is described as a related structure of corner-sharing tetrahedra)"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Fe3O(CO2)6",
+     "composition": "Fe3 O",
+     "connections": 6,
+     "per_cell": 272,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "trimesate",
+     "composition": "C9 H3 O6",
+     "connections": 3,
+     "per_cell": 544
+    }
+   ],
+   "disputed": "mtn describes the packing of supertetrahedra (four trimers), moo the building units.",
+   "file_notes": "The CIF has no Z; the cell holds 816 Fe.",
+   "coordinated_solvent": {
+    "text": "three terminal oxygen sites per Fe3: water or fluoride, all named O",
+    "source": "formula in the CIF and counted from the CIF"
+   },
+   "guests": {
+    "text": "3392 water oxygen atoms per cell",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "F and OH2 share one site",
+    "source": "formula in the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "all",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.6
+   },
+   "counted": {
+    "atoms_expanded": 13552,
+    "nodes": [
+     [
+      "cluster",
+      "Fe3",
+      6,
+      272
+     ]
+    ],
+    "linkers": [
+     [
+      "C9 O6",
+      3,
+      544
+     ]
+    ],
+    "caps": {
+     "O": 1088
+    },
+    "free": {
+     "O": 3392
+    },
+    "left_out": "",
+    "metals": {
+     "per_cell": "Fe816",
+     "as_in_formula": null
+    },
+    "td10": [
+     609,
+     630,
+     649,
+     654,
+     664,
+     669,
+     684,
+     697,
+     705
+    ]
+   }
+  },
+  "MIL-47-V": {
+   "cod_id": 4342234,
+   "name": "MIL-47(V) with a quinone radical anion bound to vanadium",
+   "reference": "10.1021/ic502730y",
+   "formula_unit": {
+    "text": "V(bdc)(OC6H4O)",
+    "source": "formula in the CIF, C14 H8 O6 V, and paper"
+   },
+   "building_units": [
+    "rod"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "points-of-extension": {
+     "net": "sra",
+     "source": [
+      "table 1 or text of Schoedel, Li, Li, O'Keeffe, Yaghi, Chem. Rev. 2016, 116, 12466, 10.1021/acs.chemrev.6b00346 (for MIL-47)",
+      "O'Keeffe, Yaghi, Chem. Rev. 2012, 112, 675, 10.1021/cr200205j"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "rod of corner-sharing VO6 octahedra",
+     "composition": "V2",
+     "connections": 4,
+     "per_cell": 2,
+     "kind": "rod"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "terephthalate",
+     "composition": "C8 H4 O4",
+     "connections": 2,
+     "per_cell": 4
+    }
+   ],
+   "terminal_ligands": {
+    "text": "OC6H4O, 4 per cell: one oxygen is the bridge between two V of the rod, the other end is free",
+    "source": "the paper of this crystal; count: counted from the CIF"
+   },
+   "disorder": {
+    "kind": "none by occupancy; very large displacement of the free quinone end",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.6
+   },
+   "counted": {
+    "atoms_expanded": 116,
+    "nodes": [
+     [
+      "rod",
+      "V2",
+      4,
+      2
+     ]
+    ],
+    "linkers": [
+     [
+      "C8 H4 O4",
+      2,
+      4
+     ]
+    ],
+    "caps": {
+     "C6 H4 O2": 4
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "V4",
+     "as_in_formula": true
+    },
+    "td10": null
+   }
+  },
+  "MIL-53-Cr": {
+   "cod_id": 1502688,
+   "name": "MIL-53(Cr), neutron powder data, terephthalate with D",
+   "reference": "10.1021/jp102463p",
+   "formula_unit": {
+    "text": "Cr(OH)(bdc)",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "rod"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "bpq",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10",
+      "CrystalNets.jl documentation (example) for IM-19, same structure type"
+     ]
+    },
+    "all-node": {
+     "net": "rna",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10",
+      "CrystalNets.jl documentation (example) for IM-19"
+     ]
+    },
+    "points-of-extension": {
+     "net": "sra",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10",
+      "table 1 or text of Schoedel, Li, Li, O'Keeffe, Yaghi, Chem. Rev. 2016, 116, 12466, 10.1021/acs.chemrev.6b00346",
+      "O'Keeffe, Yaghi, Chem. Rev. 2012, 112, 675, 10.1021/cr200205j"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "rod of corner-sharing CrO4(OH)2 octahedra",
+     "composition": "Cr2",
+     "connections": 4,
+     "per_cell": 2,
+     "kind": "rod"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "terephthalate-d4",
+     "composition": "C8 D4 O4",
+     "connections": 2,
+     "per_cell": 4
+    }
+   ],
+   "disputed": "Three names in print, one per convention. The table prints 'bpq/rna' for single and all nodes together; the order is taken from the IM-19 example of the documentation. The name pcu (metal atoms not merged into rods) has no source here.",
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of the bridging OH group",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.6
+   },
+   "counted": {
+    "atoms_expanded": 72,
+    "nodes": [
+     [
+      "rod",
+      "Cr2",
+      4,
+      2
+     ]
+    ],
+    "linkers": [
+     [
+      "C8 D4 O4",
+      2,
+      4
+     ]
+    ],
+    "caps": {
+     "O": 4
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Cr4",
+     "as_in_formula": true
+    },
+    "td10": null
+   }
+  },
+  "MIL-68-In": {
+   "cod_id": 7121640,
+   "name": "MIL-68(In)",
+   "reference": "10.1039/c8cc03219j",
+   "formula_unit": {
+    "text": "In(OH)(bdc)",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "rod"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "points-of-extension": {
+     "net": "rad",
+     "source": [
+      "table 1 or text of Schoedel, Li, Li, O'Keeffe, Yaghi, Chem. Rev. 2016, 116, 12466, 10.1021/acs.chemrev.6b00346 (for MIL-68(V), same structure type)"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "rod of corner-sharing InO4(OH)2 octahedra",
+     "composition": "In2",
+     "connections": 4,
+     "per_cell": 6,
+     "kind": "rod"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "terephthalate",
+     "composition": "C8 H4 O4",
+     "connections": 2,
+     "per_cell": 12
+    }
+   ],
+   "disputed": "Earlier descriptions as a reo-related net or as linked kagome layers are quoted in the same review.",
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of the bridging OH group",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.8
+   },
+   "counted": {
+    "atoms_expanded": 216,
+    "nodes": [
+     [
+      "rod",
+      "In2",
+      4,
+      6
+     ]
+    ],
+    "linkers": [
+     [
+      "C8 H4 O4",
+      2,
+      12
+     ]
+    ],
+    "caps": {
+     "O": 12
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "In12",
+     "as_in_formula": true
+    },
+    "td10": null
+   }
+  },
+  "MIL-88B-4CH3": {
+   "cod_id": 4107052,
+   "name": "MIL-88B(4CH3), Fe",
+   "reference": "10.1021/ja206936e",
+   "formula_unit": {
+    "text": "Fe3O(tetramethylterephthalate)3 with three terminal ligands",
+    "source": "the paper of this crystal and counted from the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "acs",
+     "source": [
+      "MIL-88B is acs: Mater. Horiz. 2021, 10.1039/d1mh01663f; net defined by Sudik et al., Inorg. Chem. 2005, 44, 2998"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Fe3O(CO2)6",
+     "composition": "Fe3 O",
+     "connections": 6,
+     "per_cell": 2,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "2,3,5,6-tetramethylterephthalate",
+     "composition": "C12 H12 O4",
+     "connections": 2,
+     "per_cell": 6
+    }
+   ],
+   "coordinated_solvent": {
+    "text": "one oxygen per Fe, 6 per cell; whether water or anion is not in the file",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "ring and methyl groups in two half-occupied positions; methyl positions of neighbouring linkers are 1.50 A apart, so they cannot be occupied together",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of the terminal ligands",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.6,
+    "leave_out": [
+     "[CH]5[ABC]?"
+    ]
+   },
+   "counted": {
+    "atoms_expanded": 206,
+    "nodes": [
+     [
+      "cluster",
+      "Fe3",
+      6,
+      2
+     ]
+    ],
+    "linkers": [
+     [
+      "C10 H6 O4",
+      2,
+      6
+     ]
+    ],
+    "caps": {
+     "O": 8
+    },
+    "free": {},
+    "left_out": "C12 H36",
+    "metals": {
+     "per_cell": "Fe6",
+     "as_in_formula": true
+    },
+    "td10": [
+     1751
+    ]
+   }
+  },
+  "MOF-177-NH2": {
+   "cod_id": 4123454,
+   "name": "MOF-177-B, MOF-177 with amino groups on btb",
+   "reference": "10.1021/ja512311a",
+   "formula_unit": {
+    "text": "Zn4O(btb-(NH2)3)2",
+    "source": "formula in the CIF and paper"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "qom",
+     "source": [
+      "the paper of this crystal",
+      "O'Keeffe, Yaghi, Chem. Rev. 2012, 112, 675, 10.1021/cr200205j",
+      "M. Li, D. Li, O'Keeffe, Yaghi, Chem. Rev. 2014, 114, 1343, 10.1021/cr400392k"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zn4O(CO2)6",
+     "composition": "Zn4 O",
+     "connections": 6,
+     "per_cell": 8,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "benzene-1,3,5-tribenzoate with three amino groups",
+     "composition": "C27 H15 N3 O6",
+     "connections": 3,
+     "per_cell": 16
+    }
+   ],
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "disputed": "CrystalNets has no name for the MOF-177 net in the version of Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10.",
+   "recipe": {
+    "metal_distance": 3.4
+   },
+   "counted": {
+    "atoms_expanded": 1416,
+    "nodes": [
+     [
+      "cluster",
+      "Zn4",
+      6,
+      8
+     ]
+    ],
+    "linkers": [
+     [
+      "C27 H15 N3 O6",
+      3,
+      16
+     ]
+    ],
+    "caps": {
+     "O": 8
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zn32",
+     "as_in_formula": true
+    },
+    "td10": [
+     1425,
+     1479,
+     1485,
+     1491
+    ]
+   }
+  },
+  "MOF-5": {
+   "cod_id": 1516287,
+   "name": "MOF-5, IRMOF-1",
+   "reference": "10.1021/jp103212z",
+   "formula_unit": {
+    "text": "Zn4O(bdc)3",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "pcu",
+     "source": [
+      "O'Keeffe, Yaghi, Chem. Rev. 2012, 112, 675, 10.1021/cr200205j",
+      "M. Li, D. Li, O'Keeffe, Yaghi, Chem. Rev. 2014, 114, 1343, 10.1021/cr400392k",
+      "CrystalNets.jl documentation (example)"
+     ]
+    },
+    "all-node": {
+     "net": "pcu",
+     "source": [
+      "CrystalNets.jl documentation (example)"
+     ]
+    },
+    "crystalnets-standard": {
+     "net": "xbh",
+     "source": [
+      "CrystalNets.jl documentation (example)"
+     ]
+    },
+    "points-of-extension": {
+     "net": "cab",
+     "source": [
+      "CrystalNets.jl documentation (example)"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zn4O(CO2)6",
+     "composition": "Zn4 O",
+     "connections": 6,
+     "per_cell": 8,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "terephthalate",
+     "composition": "C8 H4 O4",
+     "connections": 2,
+     "per_cell": 24
+    }
+   ],
+   "disputed": "Figure 10 of the SciPost paper prints tbo for MOF-5 under the CSD code FIQCEN. That is a mistake in the table: FIQCEN is, to our knowledge, HKUST-1, and the documentation of the same program gives pcu for MOF-5.",
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.4
+   },
+   "counted": {
+    "atoms_expanded": 424,
+    "nodes": [
+     [
+      "cluster",
+      "Zn4",
+      6,
+      8
+     ]
+    ],
+    "linkers": [
+     [
+      "C8 H4 O4",
+      2,
+      24
+     ]
+    ],
+    "caps": {
+     "O": 8
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zn32",
+     "as_in_formula": true
+    },
+    "td10": [
+     1561
+    ]
+   }
+  },
+  "MOF-801": {
+   "cod_id": 4121459,
+   "name": "MOF-801-SC, dehydrated",
+   "reference": "10.1021/ja500330a",
+   "formula_unit": {
+    "text": "Zr6O4(OH)4(fumarate)6",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "fcu",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "all-node": {
+     "net": "fcu",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "crystalnets-standard": {
+     "net": "xbi",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "points-of-extension": {
+     "net": "ubt",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zr6O4(OH)4(CO2)12",
+     "composition": "Zr6 O8",
+     "connections": 12,
+     "per_cell": 4,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "fumarate",
+     "composition": "C4 H2 O4",
+     "connections": 2,
+     "per_cell": 24
+    }
+   ],
+   "disorder": {
+    "kind": "cluster oxygen split into O and OH",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of the OH groups",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.9
+   },
+   "counted": {
+    "atoms_expanded": 328,
+    "nodes": [
+     [
+      "cluster",
+      "Zr6",
+      12,
+      4
+     ]
+    ],
+    "linkers": [
+     [
+      "C4 H2 O4",
+      2,
+      24
+     ]
+    ],
+    "caps": {
+     "O": 32
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zr24",
+     "as_in_formula": true
+    },
+    "td10": [
+     3871
+    ]
+   }
+  },
+  "MOF-808": {
+   "cod_id": 4121463,
+   "name": "MOF-808",
+   "reference": "10.1021/ja500330a",
+   "formula_unit": {
+    "text": "Zr6O4(OH)4(btc)2(HCOO)6",
+    "source": "general formula of the material; the paper states Zr6 units with 6 linkers"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "spn",
+     "source": [
+      "review table, RSC Adv. 2025, 10.1039/d5ra04309c",
+      "Chem. Sci. 2026, 10.1039/d6sc04923k (6,3-connected)"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zr6O4(OH)4(CO2)6(HCOO)6",
+     "composition": "Zr6 O8",
+     "connections": 6,
+     "per_cell": 16,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "trimesate",
+     "composition": "C9 H3 O6",
+     "connections": 3,
+     "per_cell": 32
+    }
+   ],
+   "coordinated_solvent": {
+    "text": "six formate groups per cluster, disordered with water",
+    "source": "counted from the CIF"
+   },
+   "guests": {
+    "text": "partly occupied water oxygen atoms",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "cluster oxygen split into O and OH; formate and water share sites; guests partly occupied",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of OH, formate and water",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.9
+   },
+   "counted": {
+    "atoms_expanded": 2960,
+    "nodes": [
+     [
+      "cluster",
+      "Zr6",
+      6,
+      16
+     ]
+    ],
+    "linkers": [
+     [
+      "C9 H3 O6",
+      3,
+      32
+     ]
+    ],
+    "caps": {
+     "C6 O17.25": 16,
+     "O": 128
+    },
+    "free": {
+     "O0.1": 192,
+     "O0.25": 32,
+     "O0.75": 32,
+     "O1.05": 48,
+     "O1.5": 8
+    },
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zr96",
+     "as_in_formula": true
+    },
+    "td10": [
+     687,
+     739
+    ]
+   }
+  },
+  "NU-1000": {
+   "cod_id": 7230579,
+   "name": "NU-1000",
+   "reference": "10.1039/C8CE00455B",
+   "formula_unit": {
+    "text": "Zr6(O,OH)8(OH,H2O)8(tbapy)2",
+    "source": "general formula; the file has 16 oxygen atoms per Zr6 besides the carboxylates"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "csq",
+     "source": [
+      "review table, RSC Adv. 2025, 10.1039/d5ra04309c"
+     ]
+    },
+    "all-node": {
+     "net": "xly",
+     "source": [
+      "M. Li, D. Li, O'Keeffe, Yaghi, Chem. Rev. 2014, 114, 1343, 10.1021/cr400392k"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zr6(O)16(CO2)8",
+     "composition": "Zr6 O16",
+     "connections": 8,
+     "per_cell": 3,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "tetrakis(4-carboxyphenyl)pyrene",
+     "composition": "C44 H22 O8",
+     "connections": 4,
+     "per_cell": 6
+    }
+   ],
+   "disputed": "csq with the pyrene as one 4-connected vertex, xly with two 3-connected branch points; the review of 2014 prefers xly.",
+   "coordinated_solvent": {
+    "text": "eight terminal OH or H2O per cluster",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of OH and water",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.9
+   },
+   "counted": {
+    "atoms_expanded": 510,
+    "nodes": [
+     [
+      "cluster",
+      "Zr6",
+      8,
+      3
+     ]
+    ],
+    "linkers": [
+     [
+      "C44 H22 O8",
+      4,
+      6
+     ]
+    ],
+    "caps": {
+     "O": 48
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zr18",
+     "as_in_formula": true
+    },
+    "td10": [
+     1777,
+     1829
+    ]
+   }
+  },
+  "PCN-223": {
+   "cod_id": 4123113,
+   "name": "PCN-223(Fe)",
+   "reference": "10.1021/ja510525s",
+   "formula_unit": {
+    "text": "Zr6 cluster with 12 carboxylates, (FeCl-tcpp)3; the file has Zr6 C144 H72 Cl3 Fe3 N12 O24",
+    "source": "formula in the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "shp",
+     "source": [
+      "the paper of this crystal",
+      "review of porphyrin frameworks in the introduction table of 10.1021/jacs.0c06329 (PMC7498152)"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zr6 cluster over three orientations",
+     "composition": "Zr6",
+     "connections": 12,
+     "per_cell": 1,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "tetrakis(4-carboxyphenyl)porphyrin-FeCl",
+     "composition": "C48 H24 Cl Fe N4 O8",
+     "connections": 4,
+     "per_cell": 3
+    }
+   ],
+   "disputed": "The title says shp-a, the augmented form of shp.",
+   "disorder": {
+    "kind": "severe: 18 Zr positions of occupancy 0.33 for one Zr6 cluster, whose oxygen atoms are not in the file",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of the cluster, together with its oxygen atoms",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "metal_in_linker": {
+    "text": "Fe in the porphyrin with half-occupied Cl on both sides at 2.69 A",
+    "source": "counted from the CIF"
+   },
+   "recipe": {
+    "metal_distance": 3.9,
+    "linker_metal": "Fe1",
+    "slack": 0.37
+   },
+   "counted": {
+    "atoms_expanded": 279,
+    "nodes": [
+     [
+      "cluster",
+      "Zr5.94",
+      12,
+      1
+     ]
+    ],
+    "linkers": [
+     [
+      "C48 H24 Cl Fe N4 O8",
+      4,
+      3
+     ]
+    ],
+    "caps": {},
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Fe3 Zr5.94",
+     "as_in_formula": true
+    },
+    "td10": [
+     3101,
+     3329
+    ]
+   }
+  },
+  "PCN-225": {
+   "cod_id": 4120804,
+   "name": "PCN-225",
+   "reference": "10.1021/ja406844r",
+   "formula_unit": {
+    "text": "Zr6(O)16(H2tcpp)2 as in the file",
+    "source": "formula in the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "sqc",
+     "source": [
+      "the paper of this crystal",
+      "review of porphyrin frameworks in the introduction table of 10.1021/jacs.0c06329 (PMC7498152)"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zr6(O)16(CO2)8",
+     "composition": "Zr6 O16",
+     "connections": 8,
+     "per_cell": 4,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "tetrakis(4-carboxyphenyl)porphyrin, no metal",
+     "composition": "C48 H26 N4 O8",
+     "connections": 4,
+     "per_cell": 8
+    }
+   ],
+   "coordinated_solvent": {
+    "text": "eight terminal OH or H2O per cluster",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "none by occupancy",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of OH and water; one of the two N-H atoms per porphyrin",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.9
+   },
+   "counted": {
+    "atoms_expanded": 792,
+    "nodes": [
+     [
+      "cluster",
+      "Zr6",
+      8,
+      4
+     ]
+    ],
+    "linkers": [
+     [
+      "C48 H25 N4 O8",
+      4,
+      8
+     ]
+    ],
+    "caps": {
+     "O": 64
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zr24",
+     "as_in_formula": true
+    },
+    "td10": [
+     2287,
+     2407
+    ]
+   }
+  },
+  "SCU-100": {
+   "cod_id": 1545476,
+   "name": "SCU-100",
+   "reference": "10.1021/acs.est.7b00339",
+   "formula_unit": {
+    "text": "[Ag2L](NO3)2, L = C37 H28 N8",
+    "source": "paper (cationic, nitrate) and formula in the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "dia",
+     "source": [
+      "counted from the CIF: TD10 981 with the 2-connected Ag as an edge"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 8,
+    "source": "the paper of this crystal (8-fold) and counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Ag, two-coordinate",
+     "composition": "Ag",
+     "connections": 2,
+     "per_cell": 16,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "tetradentate neutral ligand, tetrakis[4-(1-imidazolyl)phenyl]methane by composition",
+     "composition": "C37 H28 N8",
+     "connections": 4,
+     "per_cell": 8
+    }
+   ],
+   "counter_ions": {
+    "text": "two nitrate per Ag2L, 16 per cell, are NOT in the file: the charge does not balance",
+    "source": "the paper of this crystal and formula in the CIF"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {},
+   "counted": {
+    "atoms_expanded": 600,
+    "nodes": [
+     [
+      "cluster",
+      "Ag",
+      2,
+      16
+     ]
+    ],
+    "linkers": [
+     [
+      "C37 H28 N8",
+      4,
+      8
+     ]
+    ],
+    "caps": {},
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Ag16",
+     "as_in_formula": true
+    },
+    "td10": [
+     981
+    ]
+   }
+  },
+  "STA-12-Ni": {
+   "cod_id": 4108703,
+   "name": "Ni-STA-12, hydrated",
+   "reference": "10.1021/ja804936z",
+   "formula_unit": {
+    "text": "Ni2(O3PCH2NC4H8NCH2PO3)(H2O)2 . 6 H2O",
+    "source": "paper: Ni2L . 8 H2O"
+   },
+   "building_units": [
+    "rod"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "rod, points of extension": {
+     "net": "etb",
+     "source": [
+      "table 1 or text of Schoedel, Li, Li, O'Keeffe, Yaghi, Chem. Rev. 2016, 116, 12466, 10.1021/acs.chemrev.6b00346: given for STA-16, of which the text calls STA-12 the parent"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "rod of edge-sharing NiO5N octahedra",
+     "composition": "Ni3",
+     "connections": 3,
+     "per_cell": 6,
+     "kind": "rod"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "N,N'-piperazinebis(methylenephosphonate)",
+     "composition": "C6 H12 N2 O6 P2",
+     "connections": 2,
+     "per_cell": 9
+    }
+   ],
+   "coordinated_solvent": {
+    "text": "one water per Ni, 18 per cell",
+    "source": "counted from the CIF"
+   },
+   "guests": {
+    "text": "water on three sites, 54 per cell",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "all",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.3
+   },
+   "counted": {
+    "atoms_expanded": 234,
+    "nodes": [
+     [
+      "rod",
+      "Ni3",
+      3,
+      6
+     ]
+    ],
+    "linkers": [
+     [
+      "C6 N2 O6 P2",
+      2,
+      9
+     ]
+    ],
+    "caps": {
+     "O": 18
+    },
+    "free": {
+     "O": 18,
+     "O0.96": 18,
+     "O0.98": 18
+    },
+    "left_out": "",
+    "metals": {
+     "per_cell": "Ni18",
+     "as_in_formula": true
+    },
+    "td10": null
+   }
+  },
+  "UiO-66": {
+   "cod_id": 4512072,
+   "name": "UiO-66, defective, hydrated",
+   "reference": "10.1021/cg501386j",
+   "formula_unit": {
+    "text": "Zr6O4(OH)4(bdc)6 without defects; the refined formula has C34.94 instead of C48",
+    "source": "paper and the formula in the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "fcu",
+     "source": [
+      "CrystalNets.jl documentation (example)",
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "all-node": {
+     "net": "fcu",
+     "source": [
+      "CrystalNets.jl documentation (example)",
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "crystalnets-standard": {
+     "net": "xbi",
+     "source": [
+      "CrystalNets.jl documentation (example)",
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "points-of-extension": {
+     "net": "ubt",
+     "source": [
+      "CrystalNets.jl documentation (example)",
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zr6O4(OH)4(CO2)12",
+     "composition": "Zr6 O8",
+     "connections": 12,
+     "per_cell": 4,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "terephthalate, occupancy 0.727",
+     "composition": "C8 H4 O4",
+     "connections": 2,
+     "per_cell": 24
+    }
+   ],
+   "disputed": "The program ToposPro calls its standard representation 3,4,8T15 where CrystalNets says xbi (Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10).",
+   "guests": {
+    "text": "water oxygen atoms O5 and O6 without hydrogen",
+    "source": "counted from the CIF"
+   },
+   "disorder": {
+    "kind": "cluster oxygen split into O (O1A) and OH (O1B); 27 % of the linkers missing and replaced by oxygen O2B on zirconium",
+    "source": "paper (missing linkers replaced by water and solvent) and occupancies in the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "on OH groups and water",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.9
+   },
+   "counted": {
+    "atoms_expanded": 688,
+    "nodes": [
+     [
+      "cluster",
+      "Zr6",
+      12,
+      4
+     ]
+    ],
+    "linkers": [
+     [
+      "C5.82 H2.91 O4",
+      2,
+      24
+     ]
+    ],
+    "caps": {
+     "O": 32
+    },
+    "free": {
+     "O": 32,
+     "O0.56": 32,
+     "O0.8": 32,
+     "O1.8": 24
+    },
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zr24",
+     "as_in_formula": true
+    },
+    "td10": [
+     3871
+    ]
+   }
+  },
+  "UiO-67": {
+   "cod_id": 4132640,
+   "name": "UiO-67",
+   "reference": "10.1021/jacs.8b05271",
+   "formula_unit": {
+    "text": "Zr6O4(OH)4(bpdc)6",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "fcu",
+     "source": [
+      "isoreticular to UiO-66: CrystalNets.jl documentation (example)"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zr6O4(OH)4(CO2)12",
+     "composition": "Zr6 O8 H4",
+     "connections": 12,
+     "per_cell": 4,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "biphenyl-4,4'-dicarboxylate, occupancy 0.96",
+     "composition": "C14 H8 O4",
+     "connections": 2,
+     "per_cell": 24
+    }
+   ],
+   "guests": {
+    "text": "none in the file, solvent removed with SQUEEZE",
+    "source": "refinement text of the CIF as published"
+   },
+   "disorder": {
+    "kind": "cluster oxygen split into O and OH; phenylene rings in two positions; 4 % of the linkers replaced by oxygen O41",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.9
+   },
+   "counted": {
+    "atoms_expanded": 1224,
+    "nodes": [
+     [
+      "cluster",
+      "Zr6",
+      12,
+      4
+     ]
+    ],
+    "linkers": [
+     [
+      "C13.44 H7.68 O4",
+      2,
+      24
+     ]
+    ],
+    "caps": {
+     "H0.5 O": 32
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zr24",
+     "as_in_formula": true
+    },
+    "td10": [
+     3871
+    ]
+   }
+  },
+  "ZIF-8": {
+   "cod_id": 7249359,
+   "name": "ZIF-8",
+   "reference": "10.1039/D4CE00735B",
+   "formula_unit": {
+    "text": "Zn(2-methylimidazolate)2",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "sod",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "all-node": {
+     "net": "sod",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "crystalnets-standard": {
+     "net": "sod",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    },
+    "points-of-extension": {
+     "net": "sod-e",
+     "source": [
+      "Zoubritzky, Coudert, SciPost Chem. 2022, 1, 005, figure 10"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zn",
+     "composition": "Zn",
+     "connections": 4,
+     "per_cell": 12,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "2-methylimidazolate",
+     "composition": "C4 H5 N2",
+     "connections": 2,
+     "per_cell": 24
+    }
+   ],
+   "disorder": {
+    "kind": "methyl hydrogen atoms",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {},
+   "counted": {
+    "atoms_expanded": 348,
+    "nodes": [
+     [
+      "cluster",
+      "Zn",
+      4,
+      12
+     ]
+    ],
+    "linkers": [
+     [
+      "C4 H5 N2",
+      2,
+      24
+     ]
+    ],
+    "caps": {},
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zn12",
+     "as_in_formula": true
+    },
+    "td10": [
+     791
+    ]
+   }
+  },
+  "Zn-bdc-dmf": {
+   "cod_id": 2100588,
+   "name": "Zn(bdc)(dmf)",
+   "reference": "10.1107/S0108768106033283",
+   "formula_unit": {
+    "text": "Zn(bdc)(dmf)",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 2,
+   "net": {
+    "single-node": {
+     "net": "sql",
+     "source": [
+      "the paper of this crystal (4^4 grid)"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zn2(CO2)4 paddle wheel",
+     "composition": "Zn2",
+     "connections": 4,
+     "per_cell": 1,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "terephthalate",
+     "composition": "C8 H4 O4",
+     "connections": 2,
+     "per_cell": 2
+    }
+   ],
+   "coordinated_solvent": {
+    "text": "one dimethylformamide per Zn, 2 per cell",
+    "source": "the paper of this crystal; counted from the CIF"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.2
+   },
+   "counted": {
+    "atoms_expanded": 58,
+    "nodes": [
+     [
+      "cluster",
+      "Zn2",
+      4,
+      1
+     ]
+    ],
+    "linkers": [
+     [
+      "C8 H4 O4",
+      2,
+      2
+     ]
+    ],
+    "caps": {
+     "C3 H7 N O": 2
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zn2",
+     "as_in_formula": true
+    },
+    "td10": [
+     221
+    ]
+   }
+  },
+  "Zn2-bdc2-dabco": {
+   "cod_id": 7038645,
+   "name": "Zn2(bdc)2(dabco), DMOF-1, guest-free, 298 K",
+   "reference": "10.1039/c5dt03710g",
+   "formula_unit": {
+    "text": "Zn2(bdc)2(dabco)",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "pcu",
+     "source": [
+      "10.3390/polym10121398 (names pcu and a kagome net for this formula); counted from the CIF"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zn2(CO2)4N2 paddle wheel",
+     "composition": "Zn2",
+     "connections": 6,
+     "per_cell": 1,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "terephthalate",
+     "composition": "C8 H4 O4",
+     "connections": 2,
+     "per_cell": 2
+    },
+    {
+     "what": "dabco",
+     "composition": "C6 H12 N2",
+     "connections": 2,
+     "per_cell": 1
+    }
+   ],
+   "disputed": "A trigonal polymorph of the same formula has kagome layers.",
+   "disorder": {
+    "kind": "dabco over orientations of the 4-fold axis (C 0.375); terephthalate oxygen in two positions",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {
+    "metal_distance": 3.2
+   },
+   "counted": {
+    "atoms_expanded": 76,
+    "nodes": [
+     [
+      "cluster",
+      "Zn2",
+      6,
+      1
+     ]
+    ],
+    "linkers": [
+     [
+      "C6 H12 N2",
+      2,
+      1
+     ],
+     [
+      "C8 H4 O4",
+      2,
+      2
+     ]
+    ],
+    "caps": {},
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zn2",
+     "as_in_formula": true
+    },
+    "td10": [
+     1561
+    ]
+   }
   },
   "bio-MOF-1": {
+   "cod_id": 4104581,
+   "name": "bio-MOF-1",
+   "reference": "10.1021/ja902972w",
+   "formula_unit": {
+    "text": "Zn8(adeninate)4(bpdc)6O, charge -2",
+    "source": "counted from the CIF; anionic: the paper of this crystal"
+   },
+   "building_units": [
+    "rod"
+   ],
+   "framework_periodicity": 3,
+   "net": {},
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "zinc-adeninate column",
+     "composition": "Zn8 (C5 H4 N5)4 O",
+     "connections": 12,
+     "per_cell": 4,
+     "kind": "rod"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "biphenyl-4,4'-dicarboxylate",
+     "composition": "C14 H8 O4",
+     "connections": 2,
+     "per_cell": 24
+    }
+   ],
+   "disputed": "No net in print was found. Adeninate belongs to the column (10.1038/ncomms1618: columns of zinc-adeninate octahedra linked by bpdc); a program that cuts at every ligand finds a 3-connected linker instead.",
+   "counter_ions": {
+    "text": "two dimethylammonium per Zn8, 8 per cell, are NOT in the file: the charge does not balance",
+    "source": "the paper of this crystal (cation exchange) and counted from the CIF"
+   },
+   "disorder": {
+    "kind": "biphenyl rings in two half-occupied positions",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
    "recipe": {
     "metal_distance": 3.6,
     "node_ligands": [
      "C5 H4 N5"
     ]
-   }
-  },
-  "MFU-4-Co": {
-   "recipe": {
-    "metal_distance": 3.8
-   }
-  },
-  "Co-BDP": {
-   "recipe": {
-    "metal_distance": 3.8
-   }
-  },
-  "STA-12-Ni": {
-   "recipe": {
-    "metal_distance": 3.3
+   },
+   "counted": {
+    "atoms_expanded": 1044,
+    "nodes": [
+     [
+      "rod",
+      "C20 H16 N20 Zn8",
+      12,
+      4
+     ]
+    ],
+    "linkers": [
+     [
+      "C14 H8 O4",
+      2,
+      24
+     ]
+    ],
+    "caps": {
+     "O": 4
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zn32",
+     "as_in_formula": true
+    },
+    "td10": null
    }
   },
   "qtz-Zn-mIm2": {
-   "recipe": {}
-  },
-  "CFA-7": {
-   "recipe": {
-    "metal_distance": 3.8
+   "cod_id": 7130782,
+   "name": "qtz-Zn(mIm)2, polymorph of ZIF-8",
+   "reference": "10.1039/D2CC04241J",
+   "formula_unit": {
+    "text": "Zn(2-methylimidazolate)2",
+    "source": "the paper of this crystal"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "qtz",
+     "source": [
+      "the paper of this crystal"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Zn",
+     "composition": "Zn",
+     "connections": 4,
+     "per_cell": 24,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "2-methylimidazolate",
+     "composition": "C4 H5 N2",
+     "connections": 2,
+     "per_cell": 48
+    }
+   ],
+   "file_notes": "The CIF gives Z = 12 with the formula of the whole cell; there are 24 Zn per cell, as its density confirms.",
+   "metals_as_in_formula": false,
+   "chirality": {
+    "text": "chiral space group P 61 2 2, one hand of the helices",
+    "source": "space group in the CIF"
+   },
+   "disorder": {
+    "kind": "none",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": false,
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {},
+   "counted": {
+    "atoms_expanded": 696,
+    "nodes": [
+     [
+      "cluster",
+      "Zn",
+      4,
+      24
+     ]
+    ],
+    "linkers": [
+     [
+      "C4 H5 N2",
+      2,
+      48
+     ]
+    ],
+    "caps": {},
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "Zn24",
+     "as_in_formula": false
+    },
+    "td10": [
+     1231
+    ]
    }
   },
-  "SCU-100": {
-   "recipe": {}
+  "rho-ZMOF-Mg": {
+   "cod_id": 4103958,
+   "name": "rho-ZMOF, magnesium exchanged",
+   "reference": "10.1021/ja807229a",
+   "formula_unit": {
+    "text": "Mg[In(Himdc)2]2 with water",
+    "source": "paper and formula in the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "rho",
+     "source": [
+      "the paper of this crystal"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "In",
+     "composition": "In",
+     "connections": 4,
+     "per_cell": 48,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "4,5-imidazoledicarboxylate, N,O-chelating at both ends",
+     "composition": "C5 H2 N2 O4",
+     "connections": 2,
+     "per_cell": 96
+    }
+   ],
+   "disputed": "TD10 is the same for rho and lta, so the count alone does not decide between them.",
+   "counter_ions": {
+    "text": "24 Mg(H2O)6 2+ per cell; framework -1 per In",
+    "source": "the paper of this crystal (aqua complexes) and counted from the CIF"
+   },
+   "disorder": {
+    "kind": "none by occupancy",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of water and of the carboxylic acid group",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
+   "recipe": {},
+   "counted": {
+    "atoms_expanded": 1368,
+    "nodes": [
+     [
+      "cluster",
+      "In",
+      4,
+      48
+     ],
+     [
+      "isolated",
+      "Mg",
+      0,
+      24
+     ]
+    ],
+    "linkers": [
+     [
+      "C5 H N2 O4",
+      2,
+      96
+     ]
+    ],
+    "caps": {
+     "O": 144
+    },
+    "free": {},
+    "left_out": "",
+    "metals": {
+     "per_cell": "In48 Mg24",
+     "as_in_formula": true
+    },
+    "td10": [
+     641
+    ]
+   }
   },
   "soc-MOF-Fe": {
+   "cod_id": 4003303,
+   "name": "Fe-soc-MOF, chloride",
+   "reference": "10.1021/acs.chemmater.6b02817",
+   "formula_unit": {
+    "text": "[Fe3O(abtc)1.5(H2O)3]Cl",
+    "source": "paper and formula in the CIF"
+   },
+   "building_units": [
+    "cluster"
+   ],
+   "framework_periodicity": 3,
+   "net": {
+    "single-node": {
+     "net": "soc",
+     "source": [
+      "the paper of this crystal"
+     ]
+    },
+    "all-node": {
+     "net": "edq",
+     "source": [
+      "O'Keeffe, Yaghi, Chem. Rev. 2012, 112, 675, 10.1021/cr200205j (for the isostructural In compound)"
+     ]
+    }
+   },
+   "interpenetrating_nets": {
+    "number": 1,
+    "source": "counted from the CIF"
+   },
+   "nodes": [
+    {
+     "what": "Fe3O(CO2)6",
+     "composition": "Fe3 O",
+     "connections": 6,
+     "per_cell": 8,
+     "kind": "cluster"
+    }
+   ],
+   "linkers": [
+    {
+     "what": "3,3',5,5'-azobenzenetetracarboxylate",
+     "composition": "C16 H6 N2 O8",
+     "connections": 4,
+     "per_cell": 12
+    }
+   ],
+   "disputed": "The review prefers edq, with two 3-connected branch points in the linker, over the soc of the authors.",
+   "coordinated_solvent": {
+    "text": "one water per Fe, 24 per cell",
+    "source": "counted from the CIF"
+   },
+   "counter_ions": {
+    "text": "8 chloride per cell on three partly occupied sites (0.33, 0.20, 0.16); framework +1 per Fe3",
+    "source": "paper (cationic) and counted from the CIF"
+   },
+   "disorder": {
+    "kind": "chloride over several sites",
+    "source": "counted from the CIF"
+   },
+   "hydrogen": {
+    "missing": true,
+    "which": "of water",
+    "source": "counted from the CIF: sites of the file against the formula"
+   },
    "recipe": {
     "metal_distance": 3.6
+   },
+   "counted": {
+    "atoms_expanded": 480,
+    "nodes": [
+     [
+      "cluster",
+      "Fe3",
+      6,
+      8
+     ]
+    ],
+    "linkers": [
+     [
+      "C16 H6 N2 O8",
+      4,
+      12
+     ]
+    ],
+    "caps": {
+     "O": 32
+    },
+    "free": {
+     "Cl0.16": 24,
+     "Cl0.2": 8,
+     "Cl0.33": 8
+    },
+    "left_out": "",
+    "metals": {
+     "per_cell": "Fe24",
+     "as_in_formula": true
+    },
+    "td10": [
+     1969,
+     2001
+    ]
    }
   }
  }

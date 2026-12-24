@@ -11,7 +11,7 @@ code of PORMAKE. The rules are deliberately simple:
   positions all stay; a unit is weighed by its occupancies, so superposed
   orientations of one linker count as one linker with the right composition.
 * Two atoms are bonded if they are closer than the sum of their covalent radii
-  plus 0.3 Å. Metal-metal and metal-hydrogen contacts are not bonds.
+  plus 0.3 Å (``slack`` changes it). Metal-metal and metal-hydrogen contacts are not bonds.
 * Metal atoms closer than ``metal_distance`` (given per crystal) form one
   cluster. Without it every metal atom is a cluster of its own.
 * A crystal without metal atoms names the bonds to cut (``cut``, pairs of
@@ -162,8 +162,9 @@ def bonds_of(cell, sites, recipe):
     atoms = Atoms(symbols, scaled_positions=sites["xyz"], cell=cell, pbc=True)
     radii = covalent_radii[atoms.numbers]
     reach = float(recipe.get("metal_distance", 0.0))
+    slack = float(recipe.get("slack", SLACK))
     i, j, image, d = neighbor_list(
-        "ijSd", atoms, max(2 * radii.max() + SLACK, reach)
+        "ijSd", atoms, max(2 * radii.max() + slack, reach)
     )
     one = i < j
     one |= (i == j) & (
@@ -173,7 +174,7 @@ def bonds_of(cell, sites, recipe):
     )
     i, j, image, d = i[one], j[one], image[one], d[one]
     both = metal[i] & metal[j]
-    close = d < radii[i] + radii[j] + SLACK
+    close = d < radii[i] + radii[j] + slack
     bad = (metal[i] & hydrogen[j]) | (hydrogen[i] & metal[j])
     bad |= hydrogen[i] & hydrogen[j]
     # A carboxylate carbon can come close to the metal atom it is not bonded to.
@@ -354,6 +355,8 @@ def count(path, recipe):
         kind = ("cluster", "rod", "sheet", "framework")[len(basis)]
         if not ends[k]:
             kind = "isolated"
+        if cut:
+            kind = "organic"
         node_kinds[(kind, formula(composition(atoms)), ends[k])] += 1
     linker_kinds = Counter((name, len(r)) for name, r, _ in linkers)
     finite = not any(basis for _, basis in nodes)
@@ -364,10 +367,34 @@ def count(path, recipe):
         "caps": dict(sorted(caps.items())),
         "free": dict(sorted(free.items())),
         "left_out": formula(omitted),
+        "metals": metals_against_formula(path, sites, omitted),
         "periodicity": max(nets, default=0),
         "nets": nets[max(nets)] if nets else 0,
         "td10": td10(edges) if finite and edges else None,
     }
+
+
+def metals_against_formula(path, sites, omitted):
+    """Metal atoms per cell, and whether the formula of the file agrees.
+
+    This tests the expansion with the symmetry operations: the formula and Z
+    were written by the authors, not derived from the sites. None: no Z.
+    """
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    total = Counter(omitted)
+    for name, occ in zip(sites["element"], sites["occupancy"], strict=True):
+        total[name] += occ
+    z = re.search(r"_cell_formula_units_Z\s+(\d+)", text)
+    stated = re.search(r"_chemical_formula_sum\s+'([^']*)'", text)
+    stated = dict(re.findall(r"([A-Z][a-z]?)([\d.]*)", stated.group(1)))
+    metals = {e: n for e, n in total.items() if e not in NONMETALS}
+    if z is None:
+        return {"per_cell": formula(metals), "as_in_formula": None}
+    agree = True
+    for name, found in metals.items():
+        expected = float(stated.get(name, 0) or 1) * int(z.group(1))
+        agree &= abs(found - expected) < 0.02 * expected
+    return {"per_cell": formula(metals), "as_in_formula": agree}
 
 
 def index(basis, rank):
@@ -432,6 +459,37 @@ def published_td10():
     return table
 
 
+def compare(entry, found):
+    """Differences between an entry of answers.json and what was counted."""
+    wrong = []
+
+    def check(what, expected, value):
+        if expected != value:
+            wrong.append(f"{what}: expected {expected}, found {value}")
+
+    # Written by hand from the published formula.
+    for part in ("nodes", "linkers"):
+        by_hand = sorted((u["connections"], u["per_cell"]) for u in entry[part])
+        rows = [r for r in found[part] if r[0] != "isolated"]
+        check(part, by_hand, sorted((r[-2], r[-1]) for r in rows))
+    kinds = {r[0] for r in found["nodes"]} - {"isolated"}
+    check("building units", set(entry["building_units"]), kinds)
+    check("nets", entry["interpenetrating_nets"]["number"], found["nets"])
+    check("periodicity", entry["framework_periodicity"], found["periodicity"])
+    if found["metals"]["per_cell"]:
+        agree = found["metals"]["as_in_formula"] is not False
+        expected = entry.get("metals_as_in_formula", True)
+        check("metals as in formula", expected, agree)
+    # Details that depend on the occupancies in the file.
+    for key, expected in entry["counted"].items():
+        check(key, expected, found[key])
+    # A net in print must be among those with the counted TD10.
+    named = entry["net"].get("single-node", {}).get("net")
+    if named and found["td10"] and found["periodicity"] == 3:
+        check(f"{named} has this TD10", True, named in found["same_td10"])
+    return wrong
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("names", nargs="*")
@@ -444,16 +502,15 @@ def main():
         entry = answers[name]
         found = count(HERE / f"{name}.cif", entry.get("recipe", {}))
         same = [k for k, v in table.items() if v == found["td10"]]
-        found["nets_with_this_td10"] = same
+        found["same_td10"] = same
         if options.describe:
             print(name, json.dumps(found, indent=1, ensure_ascii=False))
             continue
-        expected = entry["counted"]
-        wrong = [k for k in expected if expected[k] != found[k]]
+        wrong = compare(entry, found)
         failures += bool(wrong)
         print(f"{'FAIL' if wrong else 'ok':4s} {name}")
-        for key in wrong:
-            print(f"     {key}: expected {expected[key]}, found {found[key]}")
+        for line in wrong:
+            print(f"     {line}")
     return 1 if failures else 0
 
 
