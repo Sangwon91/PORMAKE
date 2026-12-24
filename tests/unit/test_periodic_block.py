@@ -1,16 +1,19 @@
 """The file format of rods and sheets, and how blocks are cut from crystals."""
 
+import pickle
+
 import ase
 import numpy as np
 import pytest
 
-from pormake import BuildingBlock
+from pormake import Builder, BuildingBlock, Locator
 from pormake.periodic_block import (
     PeriodicBlock,
     cut_blocks,
     load_periodic_block,
     periodic_block_names,
 )
+from pormake.periodic_builder import stack
 
 # A chain -Mg-O-Mg-O- with two connection points on the metal. Both neighbors
 # of an atom in the chain are images of the same atom.
@@ -185,8 +188,23 @@ def test_cutting_a_crystal_gives_rods_and_linkers(crystal):
         [[-1, 0, 0], [1, 0, 0]],
         atol=1e-12,
     )
-    assert linker.get_chemical_formula() == "O2X2"
-    assert linker.get_distance(2, 3) == pytest.approx(3.4)
+    assert isinstance(linker, BuildingBlock)
+    assert linker.name == "linker"
+    assert linker.atoms.get_chemical_formula() == "O2X2"
+    assert linker.atoms.get_distance(2, 3) == pytest.approx(3.4)
+    assert sorted(map(sorted, linker.bonds.tolist())) == [
+        [0, 1],
+        [0, 2],
+        [1, 3],
+    ]
+
+
+def test_cutting_a_crystal_gives_its_guests_as_well(crystal):
+    """A unit does not need connection points."""
+    crystal += ase.Atoms("He", [[2.7, 3.5, 1.0]])
+    *_, guest = cut_blocks(crystal, [(0, 2), (3, 0)])
+    assert guest.atoms.get_chemical_formula() == "He"
+    assert guest.n_connection_points == 0
 
 
 def test_a_unit_that_repeats_twice_becomes_a_sheet(crystal):
@@ -207,3 +225,66 @@ def test_cutting_checks_what_it_is_given(crystal):
     crystal += ase.Atoms("O", [[0, 2, 0]])
     with pytest.raises(ValueError, match="in all three directions"):
         cut_blocks(crystal, [])
+
+
+@pytest.mark.parametrize(
+    ("name", "is_chiral"),
+    [
+        # Helices along a threefold screw axis.
+        ("Zn-MOF-74", True),
+        ("Zn-dobpdc", True),
+        # Mirror planes.
+        ("Al-MIL-53", False),
+        ("Zn2-bdc2", False),
+        ("Zn2-bdc2-py2", False),
+    ],
+)
+def test_chiral_blocks_differ_from_their_mirror_images(name, is_chiral):
+    """The answer does not depend on how the block lies in its frame."""
+    block = load_periodic_block(name)
+    assert block.is_chiral == is_chiral
+    assert not block.stereocenters.size
+    angle = 0.3
+    turn = np.array(
+        [
+            [np.cos(angle), np.sin(angle), 0],
+            [-np.sin(angle), np.cos(angle), 0],
+            [0, 0, 1],
+        ]
+    )
+    if block.periodicity == 1:
+        moved = block.transformed(turn, (1.0, 2.0, 3.0))
+        assert moved.is_chiral == is_chiral
+
+
+def test_the_ordinary_builder_names_the_right_one(chain):
+    """Rods and sheets have no local structure to match with a node."""
+    net = stack()
+    with pytest.raises(AttributeError, match="PeriodicBuilder"):
+        Builder().build_by_type(net, {0: chain})
+    with pytest.raises(AttributeError, match="PeriodicBuilder"):
+        Locator().calculate_rmsd(net.unique_local_structures[0], chain)
+    with pytest.raises(AttributeError, match="no attribute 'colour'"):
+        _ = chain.colour
+
+
+def test_blocks_can_be_copied_and_pickled(chain):
+    """Both create a block without its attributes first."""
+    for twin in (chain.copy(), pickle.loads(pickle.dumps(chain))):
+        assert twin.coincides_with(chain)
+
+
+def test_only_centers_with_four_different_groups_are_stereocenters():
+    """In CHFCl-Zn, the metal is no stereocenter, and CH2F has none."""
+    tetrahedron = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+    for symbols, expected in (("HFCl", [1]), ("HHF", [])):
+        atoms = ase.Atoms(
+            "ZnC" + symbols,
+            positions=np.vstack([[2, 2, 2], [0, 0, 0], tetrahedron[1:]]),
+            cell=[0, 0, 7],
+            pbc=[False, False, True],
+        )
+        rod = PeriodicBlock.from_atoms(
+            "rod", atoms, bonds=[(1, 0), (1, 2), (1, 3), (1, 4)]
+        )
+        assert rod.stereocenters.tolist() == expected

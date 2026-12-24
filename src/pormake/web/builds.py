@@ -1,11 +1,22 @@
-"""Run builds for the web page: bounded, observable and cancellable."""
+"""Run builds for the web page: bounded, observable and cancellable.
+
+Each build has a process of its own. Unlike a thread, it can be stopped at any
+moment, and whatever goes wrong in it leaves the page running.
+"""
 
 import logging
-import queue
+import multiprocessing
+import os
+import signal
+import sys
 import tempfile
 import threading
+import time
+import warnings as python_warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
+from multiprocessing.connection import Connection
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 
 import numpy as np
@@ -13,57 +24,55 @@ import numpy as np
 from ..builder import Builder
 from ..building_block import BuildingBlock
 from ..framework import Framework
-from ..log import logger
+from ..log import console_log_handler, logger
 from ..topology import Topology
 from . import selection as s
 
 MAX_CONCURRENT_BUILDS = 2
 MAX_SLOTS = 5000
 MAX_ATOMS = 30000
-#: Pause between signs of life, without which browsers give up waiting.
-_HEARTBEAT_SECONDS = 1.0
+#: Limits for a build that goes wrong. The largest structures that the limits
+#: above allow take about 0.5 GB and 10 seconds.
+MAX_BUILD_BYTES = 2 * 2**30
+MAX_BUILD_SECONDS = 300
+#: Pause between signs of life. A visitor who left is noticed at the second one.
+_HEARTBEAT_SECONDS = 0.25
+#: Wait for a place, long enough for a build that was just cancelled to end.
+_PATIENCE_SECONDS = 1.5
+
+# Copying this process instead would copy its threads' locks as they are.
+_PROCESSES = multiprocessing.get_context("spawn")
+
+# Exit codes by which a build says that it stopped itself.
+_TOO_LARGE = 80
+_TOO_LONG = 81
 
 
 class TooManyBuildsError(Exception):
     """Every place for a build is taken."""
 
 
-class _CancelledError(BaseException):
-    """Unwinds a build nobody waits for; no ``except Exception`` stops it."""
+class _WarningCollector(logging.Handler):
+    """Collect the warnings of the thread that creates it."""
 
-
-class _BuildLog(logging.Handler):
-    """Collect the warnings of one thread and let it be stopped.
-
-    The builder reports each step to the ``pormake`` logger, which makes
-    logging the one place where a running build can be interrupted.
-    """
-
-    def __init__(self, cancelled: threading.Event):
-        super().__init__()
-        self.warnings: list[str] = []
-        self._cancelled = cancelled
+    def __init__(self):
+        super().__init__(logging.WARNING)
+        self.messages: list[str] = []
         self._thread = threading.get_ident()
 
     def emit(self, record: logging.LogRecord) -> None:
-        """Handle a record of the thread that created this handler."""
-        if record.thread != self._thread:
-            return
-        if self._cancelled.is_set():
-            raise _CancelledError
-        if record.levelno >= logging.WARNING:
-            self.warnings.append(record.getMessage())
+        """Keep a record of the own thread."""
+        if record.thread == self._thread:
+            self.messages.append(record.getMessage())
 
 
 @contextmanager
-def collect_warnings(
-    cancelled: threading.Event | None = None,
-) -> Iterator[list[str]]:
+def collect_warnings() -> Iterator[list[str]]:
     """Collect what PORMAKE warns about in this thread."""
-    handler = _BuildLog(cancelled or threading.Event())
+    handler = _WarningCollector()
     logger.addHandler(handler)
     try:
-        yield handler.warnings
+        yield handler.messages
     finally:
         logger.removeHandler(handler)
 
@@ -105,7 +114,7 @@ def check_size(
 
 
 class BuildRunner:
-    """Run a limited number of builds, each in a thread of its own."""
+    """Run a limited number of builds, each in a process of its own."""
 
     def __init__(self, limit: int = MAX_CONCURRENT_BUILDS):
         """Allow ``limit`` builds at the same time."""
@@ -124,59 +133,131 @@ class BuildRunner:
         Returns
         -------
         iterator
-            Yields ``None`` as a sign of life about once a second, then one
+            Yields ``None`` as a sign of life several times a second, then one
             dictionary: the result, or ``{"error": message}``. Closing the
-            iterator cancels the build at its next step.
+            iterator stops the build at once.
 
         Raises
         ------
         TooManyBuildsError
             If the limit is reached.
         """
-        if not self._places.acquire(blocking=False):
+        if not self._places.acquire(timeout=_PATIENCE_SECONDS):
             raise TooManyBuildsError
-        cancelled = threading.Event()
-        outcome: queue.Queue[dict] = queue.Queue()
-
-        def work():
-            try:
-                with collect_warnings(cancelled) as warnings:
-                    net = topology
-                    if supercell != (1, 1, 1):
-                        net = topology * supercell
-                    framework = Builder().build_by_type(net, node_bbs, edge_bbs)
-                    result = describe_framework(framework, title)
-                result["warnings"] += dict.fromkeys(warnings)
-                outcome.put(result)
-            except _CancelledError:
-                pass
-            except Exception as error:
-                logger.exception("A build for the web page failed")
-                outcome.put({"error": f"The build failed: {error}"})
-            finally:
-                self._places.release()
-
-        threading.Thread(target=work, daemon=True).start()
-        events = _watch(outcome, cancelled)
+        try:
+            receiver, sender = _PROCESSES.Pipe(duplex=False)
+            process = _PROCESSES.Process(
+                target=_work,
+                args=(
+                    sender,
+                    (MAX_BUILD_BYTES, MAX_BUILD_SECONDS),
+                    build,
+                    (title, topology, supercell, node_bbs, edge_bbs),
+                ),
+                daemon=True,
+            )
+            process.start()
+            # The build now holds the only one, so its end is noticed.
+            sender.close()
+        except BaseException:
+            self._places.release()
+            raise
+        events = self._watch(process, receiver)
         # Closing a generator that never ran would skip its ``finally``.
         next(events)
         return events
 
-
-def _watch(
-    outcome: queue.Queue[dict], cancelled: threading.Event
-) -> Iterator[dict | None]:
-    """Yield signs of life until there is an outcome."""
-    try:
-        yield None
-        while True:
-            try:
-                yield outcome.get(timeout=_HEARTBEAT_SECONDS)
-                return
-            except queue.Empty:
+    def _watch(
+        self, process: BaseProcess, receiver: Connection
+    ) -> Iterator[dict | None]:
+        """Yield signs of life until there is an outcome."""
+        try:
+            yield None
+            while not receiver.poll(_HEARTBEAT_SECONDS):
                 yield None
-    finally:
-        cancelled.set()
+            outcome = _receive(process, receiver)
+        finally:
+            process.kill()
+            process.join()
+            receiver.close()
+            self._places.release()
+        yield outcome
+
+
+def _receive(process: BaseProcess, receiver: Connection) -> dict:
+    """Return what a build sent, or say why it ended without a word."""
+    try:
+        return receiver.recv()
+    except EOFError:
+        process.join()
+    advice = "Check the fit of the blocks, or use the Python code instead."
+    if process.exitcode == _TOO_LARGE:
+        reason = f"was stopped at {MAX_BUILD_BYTES / 2**30:.0f} GB of memory"
+    elif process.exitcode == _TOO_LONG:
+        reason = f"was stopped after {MAX_BUILD_SECONDS} seconds"
+    else:
+        # Usually a crash of a library, or the system ran out of memory.
+        reason = f"crashed (exit code {process.exitcode})"
+    return {"error": f"The build {reason}. {advice}"}
+
+
+def _work(
+    sender: Connection, limits: tuple[int, float], task, arguments: tuple
+) -> None:
+    """Run ``task`` in this new process and send what comes out of it."""
+    # Ctrl+C in the terminal reaches this process, too. The page ends it.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    console_log_handler.setLevel(logging.WARNING)
+    python_warnings.simplefilter("ignore")
+    threading.Thread(target=_enforce, args=limits, daemon=True).start()
+    try:
+        outcome = task(*arguments)
+    except Exception as error:
+        logger.exception("A build for the web page failed")
+        outcome = {"error": f"The build failed: {error}"}
+    sender.send(outcome)
+
+
+def _enforce(max_bytes: int, max_seconds: float) -> None:
+    """End this process when it exceeds a limit or nobody waits for it."""
+    deadline = time.monotonic() + max_seconds
+    # Linux may start the count at the peak of the process that started this.
+    max_bytes += _peak_memory()
+    page = multiprocessing.parent_process()
+    while page.is_alive():
+        if _peak_memory() > max_bytes:
+            os._exit(_TOO_LARGE)
+        if time.monotonic() > deadline:
+            os._exit(_TOO_LONG)
+        time.sleep(0.05)
+    os._exit(0)
+
+
+def _peak_memory() -> int:
+    """Return the most memory that this process used so far, in bytes."""
+    try:
+        import resource
+    except ImportError:  # Windows
+        return 0
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak if sys.platform == "darwin" else peak * 1024
+
+
+def build(
+    title: str,
+    topology: Topology,
+    supercell: tuple[int, int, int],
+    node_bbs: dict[int, BuildingBlock],
+    edge_bbs: dict[s.EdgeType, BuildingBlock],
+) -> dict:
+    """Build a structure and describe it for the page."""
+    with collect_warnings() as warnings:
+        if supercell != (1, 1, 1):
+            topology = topology * supercell
+        framework = Builder().build_by_type(topology, node_bbs, edge_bbs)
+        result = describe_framework(framework, title)
+    result["warnings"] += dict.fromkeys(warnings)
+    return result
 
 
 def describe_framework(framework: Framework, title: str) -> dict:

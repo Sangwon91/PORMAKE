@@ -28,17 +28,12 @@ edges of ``pcu`` onto each other just as ``Pm-3m`` does. Such a step is listed
 because further steps start from it, but it changes no type; see
 :attr:`SymmetryReduction.splits`.
 
-Edges split too, but ``Builder.build_by_type`` identifies an edge by the types
-of its two end nodes. Where edges of different symmetry join the same node
-types, assign them by slot: the symmetry class of edge slot ``i`` is the
-negative number ``topology.node_types[i]``.
+Edges split too. Where edges of different symmetry join the same two node
+types, name them by their symmetry class instead, a negative number: that of
+edge slot ``i`` is ``topology.node_types[i]``.
 
 >>> layered = lower_symmetry(net, reduction)  # e.g. pcu to P4/mmm
->>> bbs = builder.make_bbs_by_type(layered, {0: node_block})
->>> for i in layered.edge_indices:
-...     if layered.node_types[i] == -2:
-...         bbs[i] = linker.copy()
->>> builder.build(layered, bbs)
+>>> builder.build_by_type(layered, {0: node_block}, {-2: linker})
 
 ``topology.describe(symmetry_edge_type=True)`` lists the classes.
 
@@ -230,6 +225,16 @@ def lower_symmetry(topology, reduction):
             f"different types in {topology.name}. Use a reduction computed "
             "for this very topology."
         )
+    # The same types can belong to several groups, so they do not tell all.
+    if not _is_subgroup(
+        _Operations(**reduction.operations),
+        _current_group(topology, _Net(topology)).operations,
+    ):
+        raise ValueError(
+            f"{reduction.space_group} is not a subgroup of "
+            f"{topology.spacegroup}, the current symmetry of {topology.name}. "
+            "Use a reduction computed for this very topology."
+        )
     return _with_types(
         topology, tags, reduction.space_group, reduction.operations
     )
@@ -368,6 +373,21 @@ class _Operations(NamedTuple):
     def n_t(self):
         """Return the number of translations."""
         return len(self.translations)
+
+
+def _is_subgroup(operations, group):
+    """Return whether a group contains all operations of another."""
+    index = {r.tobytes(): i for i, r in enumerate(group.rotations)}
+    found = [index.get(r.tobytes()) for r in operations.rotations]
+    if None in found:
+        return False
+    shifts = np.vstack(
+        [operations.offsets - group.offsets[found], operations.translations]
+    )
+    differences = shifts[:, None] - group.translations
+    differences -= np.rint(differences)
+    # Both come from the same positions, so only rounding errors differ.
+    return bool((np.abs(differences).max(axis=2).min(axis=1) < 1e-6).all())
 
 
 _IDENTITY = _Operations(
@@ -777,17 +797,21 @@ def _maximal_sublattices(group):
     characters : numpy.ndarray
         ``d`` independent characters (rows) evaluated for every translation.
     """
-    n = group.modulus
-    # Every character is a phase k.t with an integer reciprocal vector k.
-    k = np.array(list(itertools.product(range(n), repeat=3)))
-    phases = np.unique(k @ group.t.T % n, axis=0)
+    translations = group.operations.translations
+    to_primitive = np.linalg.inv(_primitive_basis(translations))
+    coordinates = np.rint(translations @ to_primitive).astype(int)
+    cell = np.rint(to_primitive).astype(int)
 
-    for prime in _prime_factors(n):
-        of_order_p = phases[
-            (phases * prime % n == 0).all(axis=1) & phases.any(axis=1)
-        ]
+    for prime in _prime_factors(group.modulus):
+        # Any three values for the primitive vectors define a character, if
+        # it vanishes for the vectors of the unit cell.
+        values = _null_space(*_row_reduce(cell, prime), prime)
+        factors = itertools.product(range(prime), repeat=len(values))
+        all_characters = np.unique(
+            np.array(list(factors)) @ values @ coordinates.T % prime, axis=0
+        )
         spans = {}
-        for character in of_order_p * prime // n:
+        for character in all_characters[all_characters.any(axis=1)]:
             span, _ = _row_reduce(character[group.rotated], prime)
             spans[span.tobytes()] = span
         spans = sorted(spans.values(), key=len)
@@ -846,10 +870,7 @@ def _complements(group, prime, characters):
 
     particular = np.zeros(n_p * d, dtype=int)
     particular[pivots] = reduced[:, -1]
-    free = [c for c in range(n_p * d) if c not in set(pivots)]
-    kernel = np.zeros((len(free), n_p * d), dtype=int)
-    kernel[np.arange(len(free)), free] = 1
-    kernel[:, pivots] = -reduced[:, free].T % prime
+    kernel = _null_space(reduced[:, :-1], pivots, prime)
 
     origin_shifts = (unit - action).transpose(2, 0, 1).reshape(d, -1)
     shifts, _ = _row_reduce(origin_shifts, prime)
@@ -923,3 +944,13 @@ def _row_reduce(matrix, prime):
         matrix = (matrix - np.outer(factors, matrix[row])) % prime
         pivots.append(column)
     return matrix[: len(pivots)], pivots
+
+
+def _null_space(reduced, pivots, prime):
+    """Return a basis (rows) of the vectors that a reduced matrix maps to 0."""
+    n = reduced.shape[1]
+    free = [c for c in range(n) if c not in set(pivots)]
+    basis = np.zeros((len(free), n), dtype=int)
+    basis[np.arange(len(free)), free] = 1
+    basis[:, pivots] = -reduced[:, free].T % prime
+    return basis

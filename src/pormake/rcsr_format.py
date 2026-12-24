@@ -10,7 +10,7 @@ Text after ``!`` is a comment.
 The files list edge *midpoints*, never endpoints, and layers list no edges at
 all, so the descriptions returned here leave the connectivity to be inferred
 by :class:`~pormake.topology.Topology`. They do carry coordination sequences,
-which make that inference verifiable.
+and tell which nets interpenetrate, which makes that inference verifiable.
 
 A few dozen records contain misprints that no reader could make sense of.
 ``_ERRATA`` lists their corrections.
@@ -35,11 +35,13 @@ from .net import (
 # corrected while it still holds all of its misprints, so an entry stops
 # having an effect once RCSR repairs the record.
 #
-# Every correction of a net or layer is proven by the result: with it, the
-# listed vertices and edges give the published coordination sequences, with
-# edges of nearly equal length. RCSR publishes no sequences for rods; there,
-# the corrections make every edge center lie halfway between two vertices
-# and give every vertex its coordination number.
+# With its corrections, a net or layer has the published coordination
+# sequences, the number of copies that its symbol tells, and edges of nearly
+# equal length. This confirms the graph, but not every detail: sequences do
+# not see how the parts of a weaving are entangled, and equivalent embeddings
+# have the same. RCSR publishes no sequences for rods; there, the corrections
+# only make every edge center lie halfway between two vertices and give every
+# vertex its coordination number.
 _ERRATA: dict[str, list[tuple[str, str]]] = {
     # 3dall.txt: vertex positions that differ from the symbolic position on
     # the next line.
@@ -62,6 +64,12 @@ _ERRATA: dict[str, list[tuple[str, str]]] = {
     ],
     "bcu-c6": [("0.375 0.7500 0.25", "0.375 0.0000 0.25")],
     "pcu-w*3": [("0.75 0.3818 0.1382", "0.75 0.3618 0.1382")],
+    "ced": [("0.0000 0.0000 0.0000", "0.0000 0.0000 0.5000")],
+    "gea": [("0.2132 0.4264 0.0706", "0.2132 0.4264 0.1088")],
+    "lcy-w": [("0.5615 0.625 0.3165", "0.5665 0.625 0.3165")],
+    # An edge center copied from qtz, whose c axis is twice as long. It gives
+    # one distorted net instead of two regular ones.
+    "qtz-c": [("0.2500 0.5000 0.5000", "0.2500 0.5000 0.0000")],
     # Vertex positions where the symbolic position is wrong as well.
     "shb": [("0.0000 0.0000 0.0000", "0.0000 0.0000 0.5000")],
     "alc": [("0.0000 0.0000 0.0000", "0.0000 0.0000 0.5000")],
@@ -75,10 +83,11 @@ _ERRATA: dict[str, list[tuple[str, str]]] = {
     # where all other records use choice 2.
     "nip": [("I2/a 15", "C2/c 15")],
     "dia-c6*": [("I-43d 220", "Ia-3d 230")],
-    "pcu-c21*": [("P-3 147", "R-3 148")],
     "bor-c*": [("Pn-3m 224", "Pn-3m:1 224")],
     "dia-c4**": [("P4/nnc 126", "P4/nnc:1 126")],
     "dia-c12": [("Pn-3n 222", "Pn-3n:1 222")],
+    # Multiplicities that belong to R-3, where the net would be another one.
+    "pcu-c21*": [("3 b", "1 b"), ("9 e", "3 e")],
     # Given in the setting of est, whose fourfold axis lies elsewhere.
     "est-c": [
         ("0.7500 0.7500 0.1036", "0.2500 0.7500 0.1036"),
@@ -246,6 +255,8 @@ _ERRATA: dict[str, list[tuple[str, str]]] = {
     # 1dall.txt: space groups whose twofold axes and mirror planes do not
     # contain the listed edge centers.
     "qab": [("P-4m2", "P-42m")],
+    "qbb": [("P-6m2", "P-62m")],
+    "qbe": [("P63/mcm", "P63/mmc")],
     "qbd": [
         ("P42/mcm", "P42/mmc"),
         ("V1 4 0.0 0.0 0.25", "V1 4 0.0 0.25 0.0"),
@@ -259,9 +270,8 @@ _ERRATA: dict[str, list[tuple[str, str]]] = {
     "qbk": [("V1 6 0.4 0.4 0.75", "V1 3 0.4 0.14 0.75")],
     "qbl": [("V1 6 0.0 0.29 0.417", "V1 3 0.0 0.29 0.417")],
     "qbj": [
+        ("P42/mcm", "P42/mmc"),
         ("V1 6 0.17 0.3 0.0", "V1 3 0.17 0.3 0.0"),
-        ("E1 0.765 0.235 0.75", "E1 0.765 0.235 0.5"),
-        ("E2 0.7 0.0 0.5", "E2 0.7 0.0 0.75"),
     ],
     "qbe-z*": [("V1 2 0.1 0.3 0.1", "V1 3 0.1 0.3 0.1")],
     # Coordinates.
@@ -273,15 +283,8 @@ _ERRATA: dict[str, list[tuple[str, str]]] = {
         ("E2 -0.0318 -0.0011 0.6655", "E2 -0.0318 -0.0031 0.6655"),
         ("E3 0.0049 -0.0311 0.0", "E3 0.0 -0.0311 0.0"),
     ],
-    "qkb": [("E1 -0.0136 0.0201 0.6203", "E1 -0.0136 0.0064 0.6203")],
-    "qkt": [
-        ("E2 0.0 0.01389 0.75", "E2 0.0 0.1389 0.75"),
-        ("E3 0.0049 0.0800 0.4542", "E3 0.0049 0.0800 0.4642"),
-    ],
     "qqr": [("E1 -0.0864 -0.0388 0.0", "E1 -0.1864 -0.0388 0.0")],
 }
-
-_MONOCLINIC = re.compile(r"^([PABCI])(21?(?:/[mcna])?|[mcna])$")
 
 
 def normalize_space_group(symbol: str) -> str:
@@ -302,10 +305,6 @@ def normalize_space_group(symbol: str) -> str:
     symbol = symbol.replace("(", "").replace(")", "")
     if symbol.startswith("R"):
         return f"{symbol}:H"
-    if match := _MONOCLINIC.match(symbol):
-        return f"{match[1]}1{match[2]}1"
-    if symbol == "Cmca":  # pymatgen only knows the current name
-        return "Cmce"
     return with_default_setting(symbol)
 
 
@@ -326,13 +325,12 @@ class _Lines:
 
     def take_count(self) -> int:
         tokens = self.take().split()
-        if not tokens or not tokens[0].isdigit():
+        if not tokens or not tokens[0].isdecimal():
             raise self.error("expected a count")
         return int(tokens[0])
 
-    def skip_list(self) -> None:
-        for _ in range(self.take_count()):
-            self.take()
+    def take_list(self) -> list[str]:
+        return [self.take() for _ in range(self.take_count())]
 
     def take_floats(self, n: int) -> tuple[float, ...]:
         tokens = self.take().split()
@@ -408,10 +406,30 @@ def _space_group(lines: _Lines) -> str:
     return normalize_space_group(tokens[0])
 
 
+def _copies(
+    symbol: str, keywords: list[str], names: list[str] | None = None
+) -> int | None:
+    """Return how many separate nets a record describes, if it tells.
+
+    RCSR marks every entangled structure as a weaving. Interpenetrating nets
+    have the symbol of the single net with the number of copies appended, as
+    in ``dia-c5`` or ``pcu-c7*``. The names of some rods say it in words, as
+    in "8-thread weave" or "5-strand braid".
+    """
+    if "weaving" not in (keyword.lower() for keyword in keywords):
+        return 1
+    if match := re.search(r"-c(\d+)\**$", symbol):
+        return int(match[1])
+    for name in names or []:
+        if match := re.match(r"(\d+)\b.*\b(?:thread|strand)\b", name):
+            return int(match[1])
+    return None
+
+
 def _split_label(lines: _Lines) -> tuple[str, int, list[str]]:
     """Read a label, a coordination number and whatever follows them."""
     tokens = lines.take().split()
-    if len(tokens) < 2 or not tokens[1].isdigit():
+    if len(tokens) < 2 or not tokens[1].isdecimal():
         raise lines.error("expected a label and a coordination number")
     return tokens[0], int(tokens[1]), tokens[2:]
 
@@ -427,7 +445,7 @@ def _multiplicity(lines: _Lines) -> int:
 def _coordination_sequence(lines: _Lines) -> tuple[int, ...]:
     # The last number is the cumulative count, not a shell.
     shells = lines.take().split()[:-1]
-    if not shells or not all(shell.isdigit() for shell in shells):
+    if not shells or not all(shell.isdecimal() for shell in shells):
         raise lines.error("expected a coordination sequence")
     return tuple(map(int, shells))
 
@@ -465,8 +483,10 @@ def parse_nets(text: str, source: str = "3dall.txt") -> list[NetDescription]:
 
 def _net(lines: _Lines, symbol: str) -> NetDescription:
     lines.take()  # embed type
-    for _ in range(5):  # symbols, names, other names, keywords, references
-        lines.skip_list()
+    for _ in range(3):  # other symbols, names, other names
+        lines.take_list()
+    copies = _copies(symbol, lines.take_list())
+    lines.take_list()  # references
     space_group = _space_group(lines)
     cell = lines.take_floats(6)
     sites = []
@@ -499,6 +519,7 @@ def _net(lines: _Lines, symbol: str) -> NetDescription:
         cell=cell,
         nodes=_reconcile(nodes),
         edges=tuple(NetEdge(center) for center in centers),
+        copies=copies,
         source=lines.source,
     )
 
@@ -509,8 +530,9 @@ def parse_layers(text: str, source: str = "2dall.txt") -> list[NetDescription]:
 
 
 def _layer(lines: _Lines, symbol: str) -> NetDescription:
-    for _ in range(4):  # symbols, names, other names, keywords
-        lines.skip_list()
+    for _ in range(3):  # other symbols, names, other names
+        lines.take_list()
+    copies = _copies(symbol, lines.take_list())
     lines.take()  # plane group; the 3D group of the embedding follows
     space_group = _space_group(lines)
     cell = lines.take_floats(6)
@@ -529,6 +551,7 @@ def _layer(lines: _Lines, symbol: str) -> NetDescription:
         nodes=_reconcile(nodes),
         edges=(),
         periodicity=2,
+        copies=copies,
         source=lines.source,
     )
 
@@ -539,8 +562,8 @@ def parse_rods(text: str, source: str = "1dall.txt") -> list[NetDescription]:
 
 
 def _rod(lines: _Lines, symbol: str) -> NetDescription:
-    lines.skip_list()  # names
-    lines.skip_list()  # keywords
+    names = lines.take_list()
+    copies = _copies(symbol, lines.take_list(), names)
     lines.take()  # rod group; the 3D group of the embedding follows
     space_group = _space_group(lines)
     cell = lines.take_floats(6)
@@ -559,6 +582,7 @@ def _rod(lines: _Lines, symbol: str) -> NetDescription:
         nodes=tuple(nodes),
         edges=tuple(edges),
         periodicity=1,
+        copies=copies,
         source=lines.source,
     )
 

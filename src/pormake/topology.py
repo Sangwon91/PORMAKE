@@ -11,9 +11,9 @@ populates it with real building blocks.
 """
 
 import copy
+import dataclasses
 import functools
 import itertools
-import sys
 
 import ase
 import ase.visualize
@@ -68,6 +68,11 @@ class Topology:
         produced for a slot; controls how raw neighbor directions are
         normalized before the ``Locator`` matches a building block. If
         ``None``, the ``LocalStructure`` default is used.
+    copies : int, optional
+        Number of separate, interpenetrating nets in the unit cell. Needed
+        only for a source whose edges fit several numbers of nets, as some
+        weavings in RCSR do; the error message then lists them. Otherwise it
+        is checked against the edges.
 
     Attributes
     ----------
@@ -75,9 +80,10 @@ class Topology:
         Net geometry: "C" atoms are node slots, "O" atoms are
         edge-centers, integer tags encode node/edge type, and
         ``atoms.info`` carries ``"name"``, ``"spacegroup"`` and ``"cn"``.
-    net : NetDescription
+    net : NetDescription or None
         The description this topology was built from. It keeps describing
         one unit cell of the original net after replication or scaling.
+        ``None`` for topologies pickled by version 0.2, which had none.
     name : str
         Net identifier read from the ``.cgd`` file.
     spacegroup : str
@@ -103,7 +109,7 @@ class Topology:
         coordination numbers.
     """
 
-    def __init__(self, cgd_file, local_structure_func=None):
+    def __init__(self, cgd_file, local_structure_func=None, *, copies=None):
         """Read the only net in ``cgd_file`` and build its slots."""
         nets = read_cgd_nets(cgd_file)
         if len(nets) > 1:
@@ -111,10 +117,10 @@ class Topology:
                 f"{cgd_file} holds {len(nets)} nets; read it with "
                 "pormake.cgd.read_cgd_nets and pick one for Topology.from_net"
             )
-        self._build(nets[0], local_structure_func)
+        self._build(_with_copies(nets[0], copies), local_structure_func)
 
     @classmethod
-    def from_net(cls, net, local_structure_func=None):
+    def from_net(cls, net, local_structure_func=None, *, copies=None):
         """Build a topology from a net description.
 
         Parameters
@@ -122,6 +128,8 @@ class Topology:
         net : NetDescription
             Net to build, from any source.
         local_structure_func : callable, optional
+            See the class documentation.
+        copies : int, optional
             See the class documentation.
 
         Returns
@@ -135,7 +143,7 @@ class Topology:
             If the description is not consistent.
         """
         topology = cls.__new__(cls)
-        topology._build(net, local_structure_func)
+        topology._build(_with_copies(net, copies), local_structure_func)
         return topology
 
     def _build(self, net, local_structure_func):
@@ -145,12 +153,13 @@ class Topology:
         vectors = expanded.edge_vectors
         centers = expanded.positions[ends[:, 0]] + 0.5 * vectors
         n_nodes, n_edges = len(expanded.positions), len(ends)
+        fractional = wrap(np.vstack([expanded.positions, centers]))
 
         self.net = net
         self.local_structure_func = local_structure_func
         self.atoms = ase.Atoms(
             symbols=["C"] * n_nodes + ["O"] * n_edges,
-            scaled_positions=wrap(np.vstack([expanded.positions, centers])),
+            scaled_positions=fractional,
             cell=expanded.cell,
             tags=np.concatenate(
                 [expanded.node_types, -1 - expanded.edge_types]
@@ -165,6 +174,8 @@ class Topology:
                 ],
             },
         )
+
+        _lift_from_faces(self.atoms)
 
         half = 0.5 * vectors @ expanded.cell
         records = [[] for _ in range(n_nodes + n_edges)]
@@ -187,7 +198,12 @@ class Topology:
             3 for nets, 2 for layers (repeating along the cell vectors
             ``a`` and ``b``), 1 for rods (repeating along ``c``).
         """
-        return self.net.periodicity
+        # Version 0.2, whose topologies have no description, read nets only.
+        return 3 if self.net is None else self.net.periodicity
+
+    def __setstate__(self, state):
+        """Restore a pickled topology, including those of version 0.2."""
+        self.__dict__.update({"net": None, **state})
 
     def update_properties(self):
         """Validate the connectivity and refresh everything derived.
@@ -709,42 +725,43 @@ class Topology:
         )
         # Nodes and edges alternate in a supercell.
         rows = {slot: row for row, slot in enumerate(slots.tolist())}
-        positions = self.atoms.positions
-        bonds = []
-        for i in self.node_indices.tolist():
-            for edge in self.neighbor_list[i]:
-                j, vector = int(edge.index), edge.distance_vector
-                if not with_edge_atoms:
-                    j = self._opposite_node(j, vector)
-                    vector = 2 * vector
-                    if i > j:
-                        continue  # written from the other end
-                image = self._images(vector, positions[j] - positions[i])
-                length = scale * float(np.linalg.norm(vector))
-                bonds.append(
-                    Bond(rows[i], rows[j], length, tuple(image.tolist()))
-                )
+        connections = []
+        for edge in self.edge_indices.tolist():
+            n1, n2 = self.neighbor_list[edge]
+            if with_edge_atoms:
+                connections += [
+                    (edge, n1.index, n1.distance_vector),
+                    (edge, n2.index, n2.distance_vector),
+                ]
+            else:
+                vector = n2.distance_vector - n1.distance_vector
+                connections.append((n1.index, n2.index, vector))
+
+        # Lattice vectors must refer to the positions in the file.
+        cell = self.atoms.cell
+        fractional = wrap(cell.scaled_positions(self.atoms.positions))
+        positions = fractional @ cell
+        bonds = [
+            Bond(
+                rows[i],
+                rows[j],
+                scale * float(np.linalg.norm(vector)),
+                tuple(
+                    self._images(vector, positions[j] - positions[i]).tolist()
+                ),
+            )
+            for i, j, vector in connections
+        ]
 
         write_cif(
             cif_path(filename),
             name=self.name,
             cell=scale * self.atoms.cell.array,
             symbols=[_symbol(tag) for tag in self.atoms.get_tags()[slots]],
-            fractional=self.atoms.get_scaled_positions()[slots],
+            fractional=fractional[slots],
             bonds=bonds,
             comments=[f"Topology {self.name}"],
         )
-
-    def _opposite_node(self, edge, vector):
-        """Return the node reached by going on through an edge center.
-
-        ``vector`` leads from a node to the center of the edge slot
-        ``edge``. A node may be both ends of an edge, so the index of the
-        first node does not tell which end is the other one.
-        """
-        n1, n2 = self.neighbor_list[edge]
-        forward = np.allclose(n1.distance_vector, vector, rtol=0, atol=1e-3)
-        return int(n1.index if forward else n2.index)
 
     def __mul__(self, m):
         """Return a supercell of this net replicated along the cell axes.
@@ -800,6 +817,7 @@ class Topology:
 
         supercell = self.copy()
         supercell.atoms = self.atoms * tuple(repeats.tolist())
+        _lift_from_faces(supercell.atoms)
         supercell.atoms.info["cn"] = list(self.cn) * int(repeats.prod())
         supercell.neighbor_list = NeighborList(records)
         supercell.update_properties()
@@ -820,9 +838,7 @@ class Topology:
         """
         return self * m
 
-    def describe(
-        self, symmetry_edge_type=False, slot_info=False, file=sys.stdout
-    ):
+    def describe(self, symmetry_edge_type=False, slot_info=False, file=None):
         """Print a human-readable summary of the net's structure.
 
         Writes a formatted report covering the net name and space group,
@@ -840,7 +856,8 @@ class Topology:
             If ``True``, also print a line per slot with its type and
             adjacent slots. Default ``False``.
         file : file-like, optional
-            Destination stream for the report (default ``sys.stdout``).
+            Destination stream for the report. If ``None`` (default),
+            ``sys.stdout``.
         """
 
         def comma_numbers(nums):
@@ -931,6 +948,27 @@ class Topology:
                     )
 
         p("=" * 79)
+
+
+def _with_copies(net, copies):
+    """Return ``net`` with the number of copies, if one is given."""
+    if copies is None:
+        return net
+    if isinstance(copies, bool) or copies != int(copies) or copies < 1:
+        raise ValueError(f"copies must be a positive integer, not {copies!r}")
+    return dataclasses.replace(net, copies=int(copies))
+
+
+def _lift_from_faces(atoms):
+    """Move slots that lie on a face of the cell to its inner side.
+
+    ``ase`` keeps Cartesian coordinates, from which a fractional 0 may come
+    back as -1e-17. Whoever wraps such a slot into the cell gets the one on
+    the opposite face, which is not the one the neighbor list refers to.
+    """
+    fractional = atoms.cell.scaled_positions(atoms.positions)
+    if (fractional < 0).any():
+        atoms.positions += 1e-12 * (fractional < 1e-12) @ atoms.cell
 
 
 def _symbol(tag):

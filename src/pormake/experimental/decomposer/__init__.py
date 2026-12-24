@@ -16,6 +16,7 @@ import ase.io
 import ase.visualize
 import networkx as nx
 import numpy as np
+from ase.geometry import find_mic
 
 from ...utils import METAL_LIKE, covalent_neighbor_list
 
@@ -367,42 +368,22 @@ class MOFDecomposer:
         # Remove pbc cuts.
         atoms = remove_pbc_cuts(atoms)
 
-        connected_part_indices = np.where(
-            [t in self.connecting_sites for t in indices]
-        )[0]
-
-        # Add X atom to connection site (now He)
-        for ci in connected_part_indices:
-            atom = copy.deepcopy(atoms[ci])
-            connected_part_index = indices[ci]
-
-            bonded_index = None
-            bond = next(
-                t for t in self.connecting_bonds if connected_part_index in t
-            )
-
-            if bond[0] == connected_part_index:
-                bonded_index = bond[1]
-            else:
-                bonded_index = bond[0]
-
-            vec = (
-                self.atoms[bonded_index].position
-                - self.atoms[connected_part_index].position
-            )
-
-            # Simple PBC consideration.
-            norm_vec = np.matmul(vec, np.linalg.inv(atoms.cell))
-            for i in range(3):
-                if norm_vec[i] > 0.5:
-                    norm_vec[i] -= 1.0
-                if norm_vec[i] < -0.5:
-                    norm_vec[i] += 1.0
-
-            vec = np.matmul(atoms.cell, norm_vec) * 0.5
-            atom.position = atom.position + vec
-            atom.symbol = self.X_type
-            atoms.append(atom)
+        # Put an X halfway along every bond that was cut.
+        number = {atom: n for n, atom in enumerate(indices)}
+        for bond in self.connecting_bonds:
+            for inside, outside in (bond, bond[::-1]):
+                if inside not in number:
+                    continue
+                vec, _ = find_mic(
+                    self.atoms[outside].position - self.atoms[inside].position,
+                    atoms.cell,
+                )
+                atoms.append(
+                    ase.Atom(
+                        self.X_type,
+                        atoms[number[inside]].position + vec / 2,
+                    )
+                )
 
         # hash_value = hash_atoms(atoms)
         # dimension = estimate_atoms_dimension(atoms)

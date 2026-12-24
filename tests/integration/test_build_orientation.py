@@ -95,16 +95,18 @@ def warnings(caplog):
 
 
 def build(builder, database, net, nodes, linker, repeats=1, **kwargs):
+    """Build from blocks, given by their name in the database or as such."""
+
+    def block(name):
+        return database.get_bb(name) if isinstance(name, str) else name
+
     topology = database.get_topo(net)
     if repeats != 1:
         topology = topology * repeats
-    node_bbs = {t: database.get_bb(name) for t, name in enumerate(nodes)}
+    node_bbs = {t: block(name) for t, name in enumerate(nodes)}
     edge_bbs = None
     if linker is not None:
-        edge_bbs = {
-            tuple(t): database.get_bb(linker)
-            for t in topology.unique_edge_types
-        }
+        edge_bbs = {tuple(t): block(linker) for t in topology.unique_edge_types}
     return builder.build_by_type(topology, node_bbs, edge_bbs, **kwargs)
 
 
@@ -166,12 +168,12 @@ class TestLinkerRotation:
     def test_linker_with_different_ends_settles_in_between(
         self, builder, database
     ):
-        """The rings of E121 are 56 degrees apart, the nodes 90 or 0."""
+        """The rings of E121 are 58 degrees apart, the nodes 90 or 0."""
         framework = build(builder, database, "pcu", ["N16"], "E121", 2)
         edges = framework.info["topology"].edge_indices
         first, second = framework.info["twist_residuals"][edges].T
         np.testing.assert_allclose(first, second, atol=0.5)
-        np.testing.assert_allclose(first, (90 - 56) / 2, atol=0.5)
+        np.testing.assert_allclose(first, (90 - 58.4) / 2, atol=0.5)
 
     def test_saturated_end_has_no_say(self, builder, database):
         """One end of E142 is a ring, the other a CH2 group."""
@@ -191,15 +193,18 @@ class TestLinkerRotation:
 
 
 class TestClashes:
-    def test_bulky_linker_turns_away_from_the_nodes(self, builder, database):
-        """Tetrabromoterephthalate is twisted because coplanar is too tight."""
-        framework = build(builder, database, "pcu", ["N16"], "E185", 2)
+    def test_bulky_linker_turns_away_from_the_nodes(
+        self, builder, database, skewed_block
+    ):
+        """The bromine atoms of this linker are too close when it is coplanar."""
+        linker = skewed_block("E185")
+        framework = build(builder, database, "pcu", ["N16"], linker, 2)
         old = build(
             builder,
             database,
             "pcu",
             ["N16"],
-            "E185",
+            linker,
             2,
             optimize_orientation=False,
         )
@@ -252,14 +257,16 @@ def test_everything_but_the_twist_stays_as_good(
     assert volumes[0] == pytest.approx(volumes[1], rel=0.03)
 
 
-def test_nodes_are_chosen_for_their_fit_as_well(builder, database):
-    """Arms of the skewed N330 that bend opposite ways fit together."""
+def test_nodes_are_chosen_for_their_fit_as_well(
+    builder, database, skewed_block
+):
+    """Arms of a skewed node that bend opposite ways fit together."""
     new, old = (
         build(
             builder,
             database,
             "lvt",
-            ["N330"],
+            [skewed_block("N330")],
             "E206",
             optimize_orientation=optimize,
         )

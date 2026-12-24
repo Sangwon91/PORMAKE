@@ -6,6 +6,7 @@ worst, two of them compute the same thing.
 """
 
 import functools
+import io
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -120,6 +121,9 @@ def read_upload(filename: str, text: str) -> BuildingBlock:
         raise s.SelectionError(
             f"{filename} is larger than {MAX_UPLOAD_BYTES // 1024} KB."
         )
+    # The reader takes every line end of old and new systems for one, so the
+    # check below has to see the same first line.
+    text = io.StringIO(text, newline=None).read()
     # Before parsing: finding missing bonds takes memory quadratic in atoms.
     if _count_atoms(text) > MAX_UPLOAD_ATOMS:
         raise s.SelectionError(

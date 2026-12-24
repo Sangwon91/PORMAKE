@@ -40,9 +40,11 @@ function make(tag, properties = {}, ...children) {
 async function request(path, { body, signal } = {}) {
   let response;
   try {
-    response = await fetch(path, body === undefined ? { signal } : {
+    // The server refuses requests without our mark, see _check_origin().
+    const headers = { "X-Pormake": "1" };
+    response = await fetch(path, body === undefined ? { headers, signal } : {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal,
     });
@@ -64,7 +66,10 @@ async function* readLines(response) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let rest = "";
   for (;;) {
-    const { value, done } = await reader.read();
+    const { value, done } = await reader.read().catch((error) => {
+      if (error.name === "AbortError") throw error;
+      throw new Error("The connection to PORMAKE was lost.");
+    });
     rest += value ?? "";
     const lines = rest.split("\n");
     rest = done ? "" : lines.pop();
@@ -167,10 +172,12 @@ async function openNet(name, wanted = {}, { push = true } = {}) {
   netRequest = new AbortController();
   const { signal } = netRequest;
   $("net").value = name;
-  $("net-count").textContent = "Opening the net…";
+  $("net-count").textContent = netNames.has(name) ? "Opening the net…"
+    : "Opening the net… It does not come with PORMAKE, so data may have to be downloaded from RCSR first.";
   await reportTo("net-message", async () => {
     try {
       const net = await requestJson(`/api/topologies/${encodeURIComponent(name)}`, { signal });
+      noteWarnings(net);
       const files = [...new Map([...storedUploads(), ...[...state.uploads].map(([n, f]) => [n, f.text])])];
       const uploads = await Promise.all(files.map(([filename, text]) => checkFile(filename, text, name, signal)));
       signal.throwIfAborted();
@@ -222,6 +229,10 @@ function applyNet(net, wanted) {
 
 let netNames = new Set();
 let netNote = "";
+
+function noteWarnings({ warnings }) {
+  if (warnings.length) netNote = warnings.join(" ");
+}
 
 function showNetCount() {
   $("net-count").textContent = `${plural(netNames.size, "net")} to choose from. ${netNote}`;
@@ -302,6 +313,7 @@ function refresh() {
       fit.textContent = block ? `${factsOf(block).length.toFixed(1)} Å` : "";
     }
   }
+  markOutdated();
   updateCode();
 }
 
@@ -406,12 +418,23 @@ async function compareBlocks(slot) {
   await reportTo("upload-message", async () => {
     describePicker("Comparing the shapes…");
     const net = encodeURIComponent(state.net.name);
-    const response = await request(`/api/topologies/${net}/fits/${slot.type}`, { signal });
-    for await (const { name, rmsd } of readLines(response)) {
-      signal.throwIfAborted();
-      fits.set(name, rmsd);
-      setFit(rowOf.get(name).querySelector(".measure"), rmsd);
-      describePicker(`Comparing the shapes… ${fits.size} of ${total}`);
+    try {
+      const response = await request(`/api/topologies/${net}/fits/${slot.type}`, { signal });
+      for await (const { name, rmsd } of readLines(response)) {
+        signal.throwIfAborted();
+        fits.set(name, rmsd);
+        setFit(rowOf.get(name).querySelector(".measure"), rmsd);
+        describePicker(`Comparing the shapes… ${fits.size} of ${total}`);
+      }
+      // An answer that is cut off ends like a complete one.
+      if (fits.size < total) throw new Error("The comparison stopped early.");
+    } catch (error) {
+      if (!signal.aborted) {
+        sortRows();
+        describePicker(`Only ${fits.size} of ${total} blocks were compared. `
+          + `Choose ${slotName(slot)} again to go on.`);
+      }
+      throw error;
     }
     finish();
     refresh();
@@ -487,6 +510,17 @@ function show(view) {
 
 // ------------------------------------------------------------------ build
 
+// Everything a build depends on.
+function buildOrder() {
+  const used = new Set([...Object.values(state.nodes), ...Object.values(state.edges)].filter(isFile));
+  return { ...selection(), uploads: Object.fromEntries([...used].map((name) => [name, state.uploads.get(name).text])) };
+}
+
+// Text that is equal for equal orders, in whichever sequence they were chosen.
+const fingerprint = ({ topology, supercell, ...groups }) => JSON.stringify(
+  [topology, supercell, ...Object.values(groups).map((group) => Object.entries(group).sort())],
+);
+
 async function build() {
   const missing = slots().find((slot) => slot.kind === "node" && !chosen(slot));
   if (missing) {
@@ -494,8 +528,7 @@ async function build() {
     $("build-message").textContent = `Choose a building block for ${slotName(missing)} first.`;
     return;
   }
-  const used = new Set([...Object.values(state.nodes), ...Object.values(state.edges)].filter(isFile));
-  const uploads = Object.fromEntries([...used].map((name) => [name, state.uploads.get(name).text]));
+  const order = buildOrder();
   const started = performance.now();
   const seconds = () => Math.round((performance.now() - started) / 1000);
   const { actions } = state;
@@ -511,14 +544,15 @@ async function build() {
   let status = "";
   await reportTo("build-message", async () => {
     const response = await request("/api/builds", {
-      body: { ...selection(), uploads }, signal: buildRequest.signal,
+      body: order, signal: buildRequest.signal,
     });
     let result;
     for await (const line of readLines(response)) result = line;
     if (!result) throw new Error("The build stopped without a result. The terminal may say why.");
     if (result.error) throw new Error(result.error);
-    state.result = result;
+    state.result = { ...result, order: fingerprint(order) };
     drawResult();
+    markOutdated();
     status = `${result.title} is ready.`;
     // Do not take the view away from someone who went on to something else.
     if (state.actions === actions) {
@@ -552,6 +586,12 @@ function drawResult() {
   URL.revokeObjectURL($("download").href);
   $("download").href = URL.createObjectURL(new Blob([result.cif], { type: "chemical/x-cif" }));
   $("download").download = `${result.title}.cif`;
+}
+
+// The result stays when the user goes on, but nobody should take it for the
+// current selection, whose Python code is shown below it.
+function markOutdated() {
+  $("outdated").hidden = !state.result || state.result.order === fingerprint(buildOrder());
 }
 
 // ------------------------------------------------------------ Python code
@@ -617,7 +657,10 @@ function connectControls() {
       show(button.dataset.view);
     });
   }
-  window.addEventListener("popstate", openFromAddress);
+  window.addEventListener("popstate", () => {
+    if (readAddress().net) openFromAddress();
+    else location.reload(); // back to the empty page
+  });
 }
 
 function openFromAddress() {
@@ -641,7 +684,9 @@ async function start() {
     openFromAddress();
     // May download data, so nothing waits for it.
     try {
-      addNetNames((await requestJson("/api/rcsr-topologies")).names);
+      const answer = await requestJson("/api/rcsr-topologies");
+      noteWarnings(answer);
+      addNetNames(answer.names);
     } catch {
       netNote = "The list of further nets from RCSR could not be loaded.";
       showNetCount();

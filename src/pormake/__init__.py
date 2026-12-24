@@ -38,6 +38,13 @@ Scaler
     Rescales the topology cell to fit the chosen building blocks.
 Topology
     Abstract net of nodes and edge centers with connectivity.
+cut_blocks, load_periodic_block, stack
+    Make a rod or sheet from a crystal, load a bundled one, and arrange
+    sheets without connection points.
+log
+    Switches for the messages, such as ``log.disable_print()``.
+utils
+    Readers of block files and geometry helpers.
 """
 
 import importlib
@@ -45,12 +52,13 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from . import log, utils
     from .builder import Builder
     from .building_block import BuildingBlock
     from .database import Database
     from .locator import Locator
-    from .periodic_block import PeriodicBlock
-    from .periodic_builder import PeriodicBuilder
+    from .periodic_block import PeriodicBlock, cut_blocks, load_periodic_block
+    from .periodic_builder import PeriodicBuilder, stack
     from .scaler import Scaler
     from .topology import Topology
 
@@ -68,6 +76,9 @@ _MODULE_OF = {
     "PeriodicBuilder": "periodic_builder",
     "Scaler": "scaler",
     "Topology": "topology",
+    "cut_blocks": "periodic_block",
+    "load_periodic_block": "periodic_block",
+    "stack": "periodic_builder",
 }
 
 __all__ = [
@@ -79,6 +90,12 @@ __all__ = [
     "PeriodicBuilder",
     "Scaler",
     "Topology",
+    "cut_blocks",
+    "load_periodic_block",
+    # Scripts use this and ``utils`` after ``from pormake import *``.
+    "log",
+    "stack",
+    "utils",
 ]
 
 

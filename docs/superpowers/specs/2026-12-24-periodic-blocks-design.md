@@ -30,8 +30,8 @@ The usual description in reticular chemistry puts points of extension on a
 | | Rod as a node (chosen) | Points of extension |
 | --- | --- | --- |
 | User supplies | one period of the rod | a finite fragment per point, cut through the metal oxide |
-| MOF-74 | equals experiment | a fragment binds to others at 1 and 2 steps along the rod, `etb` offers 1 only |
-| MIL-53 | equals experiment | 2 Al per period belong to 4 carboxylates, so no set of atoms belongs to one point of `sra` |
+| MOF-74 | bonds, symmetry and cell of the experiment | a fragment binds to others at 1 and 2 steps along the rod, `etb` offers 1 only |
+| MIL-53 | bonds and symmetry of the experiment, c is 3.7 % too long | 2 Al per period belong to 4 carboxylates, so no set of atoms belongs to one point of `sra` |
 | Reuse | net, linkers, `Framework`; own fit | all of `Builder` |
 | Failure | error with gap and bend, or a report per junction | silent, see below |
 
@@ -49,23 +49,28 @@ not built.
 2. **Orientations.** Rods: as is, turned over, mirrored and both, each turned
    about its axis in steps of 5 degrees; the refinement finds the exact angle.
    Sheets: the symmetry operations of their lattice, each face up or down.
-   Copies under the block's own symmetry are dropped.
+   Copies under the block's own symmetry are dropped. See below for mirror
+   images.
 3. **Joints.** With `x`, `u` the position and outward bond direction of a
    connection point and `x'`, `u'` those of its partner, a joint costs
    `|x - x'|^2 + b^2 |u + u'|^2`, `b = 0.5` angstrom. The pose of a linker
    that minimizes it is a Kabsch superposition with the directions as extra
-   points. Where a straight linker is free to turn about its axis, the planes
-   that meet at its ends are made coplanar: a plane at angle `t` counts as
-   `exp(2it)`, so that the best angle is a mean. Linkers between two blocks
-   belong together if they ask for the same displacement modulo the period.
+   points. A straight linker is free to turn about its axis. It takes the angle
+   that makes the planes at its ends coplanar without bending the bonds there: a
+   plane at angle `t` counts as `exp(2it)`, a bond as `exp(it)`. Linkers between
+   two blocks belong together if they ask for the same displacement modulo the
+   period.
 4. **Search.** Orientations and joints (up to 4 per pair of orientations) are
    combined node by node, keeping the 300 best partial choices. Loops of the net
    fix the integer shifts along the rods and the cell, by linear least squares.
 5. **Refinement.** The 16 best are refined by nonlinear least squares over the
    free cell vectors, the positions, and the rotation of the rods. Blocks and
-   linkers stay rigid. A small weight on the twist decides between equal fits.
-   Symmetry makes many copies of each arrangement; those with the same misfit and
-   volume count once.
+   linkers stay rigid. A small weight on the twist decides between equal fits;
+   for straight linkers it is part of the least squares problem.
+   Symmetry makes many copies of each arrangement. If misfit and volume of two
+   agree, their atoms are compared: they are copies if a rotation or reflection
+   that maps one lattice onto the other also maps all atoms, those of the
+   linkers included, to within 0.05 angstrom.
 6. **Room.** If atoms overlap, all straight linkers are turned about their
    axes by the smallest common angle (steps of 15 degrees) that prevents it.
    Arrangements that still overlap are ranked behind all others.
@@ -74,7 +79,20 @@ The result is a `Framework`. `info` holds the gap, bend and twist of every
 junction, their maxima, the closest contact, the strain of every block, and
 `max_rmsd`, `mean_rmsd` and `relax_obj` as in `Builder`. Gaps above 0.5
 angstrom or bends above 30 degrees are refused with the numbers in the message.
-Overlap that remains is logged and reported as `min_contact`.
+A log message tells of overlap that remains (`min_contact` below 0.75), of bends
+above 10 degrees, of another arrangement that fits as well as the one returned by
+`build`, and of mirror images.
+
+## Mirror images
+
+The rod of MOF-74 is a helix, and its crystal contains both hands. Rods therefore
+have to be mirrored to build it, although the block differs from its mirror
+image. An enantiopure ligand on the rod must keep its hand. So by default
+(`mirror=None`) blocks with a stereocenter are never mirrored and all others may
+be. Stereocenters are C, Si, P and S atoms with four different substituents.
+`mirror=True` and `mirror=False` override this. `info["mirrored"]` lists the nodes
+that hold the mirror image of a block that differs from it. Linkers are never
+mirrored.
 
 ## File format
 
@@ -83,7 +101,8 @@ Extended XYZ, with the bond list all block files of the package have:
 (sheet in the first two), `source=` and `note=`. `X` atoms mark connection
 points. A bond joins the nearest images of its atoms. CIF was dropped: it cannot
 say in which directions a block repeats, and has no agreed place for `X`.
-`cut_blocks` makes blocks from a crystal and a list of bonds to cut.
+`cut_blocks` makes blocks from a crystal and a list of bonds to cut; finite units
+become ordinary building blocks.
 
 ## Proof
 
@@ -95,15 +114,23 @@ stored ones in every row. Cell lengths a, (b,) c in angstrom. The tests allow
 0.01 for MOF-74 and Zn2(bdc)2(dabco), 4 % for b and c of MIL-53, and 2 % for the
 predictions in rows 4 and 5.
 
+**The cell lengths in the first three rows are not predictions.** Block and linker
+come from the same crystal, so for MOF-74 and the dabco material the lengths only
+show that nothing is lost by cutting and joining. Those of MIL-53 differ because
+an ideal ring replaces the linker; with the ring of the crystal they agree to
+0.003 angstrom. What these rows predict is the arrangement: which way each rod is
+turned, which hand it has, and how far it is shifted. The cells in rows 4 to 8 are
+predictions, except for the period of the block.
+
 | Material | Space group | Built | Experiment |
 | --- | --- | --- | --- |
 | Zn-MOF-74 | R-3 | 25.929, 6.796 | 25.929, 6.796 |
-| MIL-53(Al), ideal ring | Imma | 6.629, 16.695, 13.303 | 6.629, 16.740, 12.817 |
+| MIL-53(Al), ideal ring | Imma | 6.629, 16.705, 13.291 | 6.629, 16.740, 12.817 |
 | Zn2(bdc)2(dabco) | Pmm2 | 10.940, 9.615 | 10.940, 9.614 |
 | Zn-IRMOF-74, two rings | R-3 | 35.965, 6.796 | 36.594, 6.719 (COD 1547804) |
-| Zn2(dobpdc), 2nd arrangement | P3_121 | 21.664, 6.796 | 21.598, 6.907 (COD 1567635) |
-| Zn-IRMOF-74 + `phenylene` | R-3 | 45.781, 6.796 | - |
-| MIL-53(Al) + `E34` | Imma | 6.629, 24.434, 19.346 | - |
+| Zn2(dobpdc), 2nd arrangement, or `mirror=False` | P3_121 | 21.664, 6.796 | 21.598, 6.907 (COD 1567635) |
+| Zn-IRMOF-74 + `phenylene` | R-3 | 45.779, 6.796 | - |
+| MIL-53(Al) + `E34` | Imma | 6.629, 24.449, 19.326 | - |
 | Zn2(bdc)2 with bipyridine + `E14` | Cmmm | 15.471, 15.471, 18.667 | - |
 
 Zn2(bdc)2(dabco) is P4/mmm in experiment because of that disorder; so is the
@@ -115,20 +142,29 @@ and the experiment is another crystal. The last three have longer linkers.
 - Rods are parallel, and finite nodes do not mix with rods or sheets. One edge
   slot holds one kind of linker.
 - Blocks are rigid. The angle between the walls of MIL-53, which "breathes",
-  is set by the ideal angles of the blocks (c is 3.8 % off above).
+  is set by the ideal angles of the blocks (c is 3.7 % off above).
 - Several arrangements may fit equally well: Zn2(dobpdc) crystallizes in the one
-  ranked second. `build_all` returns all that were found. The search is not
-  exhaustive.
+  ranked second. `build` says so and `build_all` returns all that were found, at
+  most 16. The search is not exhaustive. A linker with two different ends is tried
+  in one direction only.
+- Handedness without a stereocenter, as in binaphthyl, is not recognized. Such
+  blocks need `mirror=False`.
 - Bent linkers often fit in a continuum of ways, of which one is returned, and
   bulky ones overlap at the short period of a rod. Of 55 database linkers (every
-  fourth) in 3 hosts, 105 of 165 builds are free of overlap, 46 overlap, which is
-  logged, and 14 are refused.
+  fourth) in 3 hosts, 107 of 165 builds are free of overlap, 44 overlap and 14 are
+  refused. Of the 151 that are built, 31 have a bend above 10 degrees and 61 have
+  another arrangement that fits as well.
 
 ## Tried and dropped
 
 - *Only the best joint per pair of orientations.* It can be incompatible with the
   rest of the net: with 4, 16 of 66 builds on `kgm` and `sql` got better and 4
   worse.
+- *Comparing misfit and volume only to find copies.* Crossed and parallel sheets,
+  or linkers with their substituents on different sides, counted as one.
+- *Refining gaps and bends only, and turning the planes afterwards.* A linker
+  whose bonds miss its axis by 3 degrees then fits in a continuum of ways, and the
+  one that was found was not the crystal.
 - *Coplanar linkers in every case.* Only 76 of the 165 builds above are free of
   overlap then.
 - *Turning linkers without regard to the direction of their edge.* The frameworks

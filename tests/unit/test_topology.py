@@ -1,8 +1,10 @@
+import contextlib
 import io
 import itertools
 import json
 import pickle
 
+import ase.io
 import numpy as np
 import pytest
 from ase.data import chemical_symbols
@@ -198,7 +200,7 @@ def test_layers_repeat_along_a_and_b(name):
     assert reachable_nodes(layer * (2, 2, 1)) == 4 * layer.n_nodes
 
 
-@pytest.mark.parametrize("name", ["qaa", "qbb"])
+@pytest.mark.parametrize("name", ["qaf", "qbb"])
 def test_rods_repeat_along_c(name):
     """Rods stay apart along a and b."""
     rod = Topology.from_net(rcsr_nets()[name])
@@ -330,7 +332,7 @@ def cif_section(path, header):
 
 
 @pytest.mark.parametrize(
-    "with_edge_atoms, n_atoms, n_bonds", [(False, 2, 10), (True, 8, 12)]
+    "with_edge_atoms, n_atoms, n_bonds", [(False, 2, 6), (True, 8, 12)]
 )
 def test_write_cif_of_a_supercell(
     database, tmp_path, with_edge_atoms, n_atoms, n_bonds
@@ -347,6 +349,93 @@ def test_write_cif_of_a_supercell(
     assert {end for row in bonds for end in row.split()[:2]} == labels
     lengths = {row.split()[2] for row in bonds}
     assert lengths == {"1.000" if with_edge_atoms else "2.000"}
+
+
+def test_topologies_pickled_by_version_0_2_stay_usable(database):
+    """They have no description of the net, which was always 3-periodic."""
+    topo = make_topology(database, "tbo")
+    state = {**vars(topo)}
+    del state["net"]
+    old = Topology.__new__(Topology)
+    old.__setstate__(state)
+    assert old.periodicity == 3
+    assert old.net is None
+    assert as_records(old * 2) == as_records(topo * 2)
+    assert as_records(pickle.loads(pickle.dumps(old))) == as_records(topo)
+
+
+def test_describe_prints_to_the_current_stdout(database):
+    """Notebooks and tests replace ``sys.stdout`` after the import."""
+    topo = make_topology(database, "pcu")
+    replacement = io.StringIO()
+    with contextlib.redirect_stdout(replacement):
+        topo.describe()
+    explicit = io.StringIO()
+    topo.describe(file=explicit)
+    assert replacement.getvalue() == explicit.getvalue()
+    assert "Topology pcu" in explicit.getvalue()
+
+
+def bond_errors(path):
+    """Compare the printed bond lengths with the printed positions."""
+    cell = ase.io.read(path).cell
+    atoms = {
+        label: np.array(xyz, dtype=float)
+        for label, _, *xyz in (
+            row.split()[:5]
+            for row in cif_section(path, "_atom_type_partial_charge")
+        )
+    }
+    # A bond names the cell of its second atom: "." or "1_655" for the next.
+    errors = []
+    for row in cif_section(path, "_ccdc_geom_bond_type"):
+        first, second, length, symmetry, _ = row.split()
+        code = "555" if symmetry == "." else symmetry.split("_")[1]
+        image = [int(digit) - 5 for digit in code]
+        vector = (atoms[second] + image - atoms[first]) @ cell
+        errors.append(np.linalg.norm(vector) - float(length))
+    return np.abs(errors)
+
+
+# Nets of these have nodes or edges on a face of the cell, for which the
+# rounding of Cartesian coordinates may choose either side.
+ON_A_FACE = ["aea-a", "alc-a", "ast-a", "ato", "kna-a"]
+
+
+@pytest.mark.parametrize("name", ON_A_FACE)
+def test_slots_on_a_face_of_the_cell_are_at_zero(database, name):
+    """ASE turns -1e-17 into 1, which is a different image of the slot."""
+    net = make_topology(database, name)
+    for topo in (net, 3 * net):
+        cell, positions = topo.atoms.cell, topo.atoms.positions
+        np.testing.assert_allclose(
+            topo.atoms.get_scaled_positions(),
+            np.linalg.solve(cell.T, positions.T).T,
+            atol=1e-9,
+        )
+
+
+@pytest.mark.parametrize("with_edge_atoms", [False, True])
+@pytest.mark.parametrize("name", ON_A_FACE)
+def test_bonds_in_a_cif_reach_the_right_cell(
+    database, name, with_edge_atoms, tmp_path
+):
+    """Positions and lattice vectors in the file belong together."""
+    topo = make_topology(database, name)
+    # Moving the origin puts slots on both sides of the faces.
+    for shift in [0.0, -0.1]:
+        topo.atoms.translate([shift] * 3)
+        topo.write_cif(tmp_path / "net.cif", with_edge_atoms)
+        assert bond_errors(tmp_path / "net.cif").max() < 0.01
+
+
+@pytest.mark.parametrize("name", ["pcu", "tbo", "ast-a"])
+def test_a_cif_holds_every_edge_once(database, name, tmp_path):
+    """An edge between images of one node has that node at both ends."""
+    topo = make_topology(database, name)
+    topo.write_cif(tmp_path / "net.cif")
+    bonds = cif_section(tmp_path / "net.cif", "_ccdc_geom_bond_type")
+    assert len(bonds) == topo.n_edges
 
 
 def test_write_cif_reports_failure(database, tmp_path):

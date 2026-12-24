@@ -21,9 +21,10 @@ The build is a search followed by a refinement:
    position of every block, and the rotation of rods about their axis are
    chosen such that all joints fit as well as possible. Blocks and linkers
    stay rigid.
-5. Turn straight linkers about their axes where atoms would overlap, and fuse
-   the bonds into a :class:`~pormake.framework.Framework`. The best fit among
-   the arrangements without overlap wins.
+5. Drop copies of the same crystal, turn straight linkers about their axes
+   where atoms would overlap, and fuse the bonds into a
+   :class:`~pormake.framework.Framework`. The best fit among the arrangements
+   without overlap wins.
 
 Rods are parallel, and finite nodes cannot be mixed with periodic ones.
 """
@@ -31,19 +32,26 @@ Rods are parallel, and finite nodes cannot be mixed with periodic ones.
 import itertools
 from collections import defaultdict
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 import ase
 import ase.neighborlist
 import numpy as np
 import scipy.optimize
-import scipy.sparse
-from ase.data import vdw_radii
+from ase.geometry import minkowski_reduce
+from scipy.spatial import cKDTree
 
 from .builder import Builder
+from .contacts import CLASH_FRACTION, clash_radii
 from .framework import Framework
 from .log import logger
 from .net import NetDescription, NetEdge, NetNode
-from .periodic_block import PeriodicBlock
+from .periodic_block import (
+    SAME_PLACE,
+    PeriodicBlock,
+    rotation,
+    sheet_symmetries,
+)
 from .periodic_joints import (
     BEND_LENGTH,
     NO_LINKER,
@@ -54,6 +62,7 @@ from .periodic_joints import (
     distinct_bonds,
     find_joints,
     joined,
+    joint_misfit,
     superpose,
     twist_mismatches,
 )
@@ -66,30 +75,28 @@ MAX_REPEATS = 4
 # Joints that fit worse than this are not bonds any more (angstrom, degrees).
 MAX_GAP = 0.5
 MAX_BEND = 30.0
+# A bend that relaxes without much strain; larger ones are reported.
+LARGE_BEND = 10.0
 
-# Atoms that are not bonded overlap below this fraction of the sum of their
-# van der Waals radii. Metals without a tabulated radius get the default.
-MIN_CONTACT = 0.75
-DEFAULT_RADIUS = 2.0
 # Where coplanar linkers would overlap, they are turned in steps of this
 # (degrees).
 TURN_STEP = 15
 
 # Combinations of orientations kept during the search, and refined after it.
-# In 60 builds with database linkers, 58 found the best fit of a search that
+# In 80 builds with database linkers, 75 found the best fit of a search that
 # was several times wider.
 BEAM_WIDTH = 300
 N_REFINED = 16
 # Pairings of connection points tried per edge and pair of orientations.
 MAX_JOINTS = 4
 
-# Arrangements are different if their scores or volumes per cell differ by
-# more than this (square angstrom, relative).
+# Lattices are the same if their vectors agree this well (relative).
+LATTICE_TOLERANCE = 5e-3
+
+# Crystals are compared only if their scores (square angstrom) and volumes
+# per cell (relative) agree this well.
 SCORE_TOLERANCE = 1e-4
 VOLUME_TOLERANCE = 1e-3
-
-# Two orientations of a block are the same if its atoms agree this well.
-SYMMETRY_TOLERANCE = 0.05
 
 # Rotations about the rod axis that are tried, in degrees.
 ROD_ROTATION_STEP = 5
@@ -193,7 +200,7 @@ class PeriodicBuilder:
         bbs = Builder().make_bbs_by_type(topology, node_bbs, edge_bbs)
         return self.build(topology, bbs, **kwargs)
 
-    def build(self, topology, bbs, *, wrap=True):
+    def build(self, topology, bbs, *, mirror=None, wrap=True):
         """Build a framework from a block for every slot of the net.
 
         Parameters
@@ -207,14 +214,21 @@ class PeriodicBuilder:
             ``BuildingBlock``, or ``None`` to bond the nodes directly. A
             linker needs an even number of connection points, half of which
             go to each side.
+        mirror : bool, optional
+            Whether rods and sheets may be placed as their mirror images. By
+            default, all but those with stereocenters may. A rod can be
+            chiral without them: MOF-74 contains helices of both hands.
+            Linkers are never mirrored.
         wrap : bool, optional
             Whether to move all atoms into the unit cell.
 
         Returns
         -------
         Framework
-            The framework. Rods run along the third cell vector, sheets
-            along the first two. ``info`` holds
+            The framework that fits best. Several may fit equally well, and
+            then it takes :meth:`build_all` to find the one that a material
+            adopts; a log message says so. Rods run along the third cell
+            vector, sheets along the first two. ``info`` holds
 
             ``topology``
                 The net in its final geometry.
@@ -231,10 +245,14 @@ class PeriodicBuilder:
                 below about 0.75 mean that atoms overlap. Straight linkers
                 are turned about their axes, away from the coplanar
                 arrangement, where that prevents it.
+            ``mirrored``
+                The node slots with the mirror image of a chiral block.
             ``strains``
                 Per slot, the relative change of the period of a node.
             ``relax_obj``
-                Sum of squares that was minimized (square angstrom).
+                Sum of the squared gaps and bends before linkers were turned
+                to make room, where a bend of 0.1 rad counts like a gap of
+                0.05 angstrom (square angstrom).
             ``max_rmsd``, ``mean_rmsd``
                 Root mean square gap of the linkers in angstrom.
 
@@ -245,9 +263,9 @@ class PeriodicBuilder:
             connection points unpaired or cannot be joined without large
             gaps or bends.
         """
-        return self._frameworks(topology, bbs, wrap, only_best=True)[0]
+        return self._frameworks(topology, bbs, mirror, wrap, only_best=True)[0]
 
-    def build_all(self, topology, bbs, *, wrap=True):
+    def build_all(self, topology, bbs, *, mirror=None, wrap=True):
         """Build every distinct way in which the blocks fit together.
 
         Rods and sheets can often be joined in several ways, for example with
@@ -256,7 +274,7 @@ class PeriodicBuilder:
 
         Parameters
         ----------
-        topology, bbs, wrap
+        topology, bbs, mirror, wrap
             See :meth:`build`.
 
         Returns
@@ -264,29 +282,28 @@ class PeriodicBuilder:
         list of Framework
             The frameworks that were found, those without overlapping atoms
             first, and then by how well the blocks fit. The first is the
-            result of :meth:`build`. Mirror images are left out.
+            result of :meth:`build`. Mirror images are left out, and a linker
+            with two different ends is placed in one direction only.
 
         Raises
         ------
         PeriodicBuildError
             See :meth:`build`.
         """
-        return self._frameworks(topology, bbs, wrap, only_best=False)
+        return self._frameworks(topology, bbs, mirror, wrap, only_best=False)
 
-    def _frameworks(self, topology, bbs, wrap, only_best):
+    def _frameworks(self, topology, bbs, mirror, wrap, only_best):
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
-        assembly = _Assembly(topology, bbs)
+        assembly = _Assembly(topology, bbs, mirror)
         solutions = sorted(
-            (assembly.refine(state) for state in assembly.search()),
+            (assembly.refine(start) for start in assembly.search()),
             key=lambda solution: round(solution.score, 6),
         )
-        distinct = []
-        for solution in solutions:
-            if not any(solution.is_like(other) for other in distinct):
-                distinct.append(solution)
-
-        frameworks, refusal = [], None
-        for solution in distinct:
+        frameworks, n_fitting, refusal = [], 0, None
+        worst = np.inf
+        for solution in assembly.distinct(solutions):
+            if solution.misfit > worst:
+                continue
             try:
                 framework = assembly.framework(solution, wrap)
             except PeriodicBuildError as error:
@@ -294,19 +311,50 @@ class PeriodicBuilder:
                 refusal = refusal or error
                 continue
             frameworks.append(framework)
-            if only_best and framework.info["min_contact"] >= MIN_CONTACT:
-                break
+            if framework.info["min_contact"] >= CLASH_FRACTION:
+                n_fitting += 1
+                if only_best:
+                    # Look on just to tell whether this choice is arbitrary.
+                    worst = solution.misfit + SCORE_TOLERANCE
+                    if n_fitting > 1:
+                        break
         if not frameworks:
             raise refusal
         # No fit makes up for atoms on top of each other.
-        frameworks.sort(key=lambda f: f.info["min_contact"] < MIN_CONTACT)
-        if (contact := frameworks[0].info["min_contact"]) < MIN_CONTACT:
-            logger.warning(
-                "Atoms overlap: the closest are at %.0f%% of their van der "
-                "Waals distance.",
-                100 * contact,
+        frameworks.sort(key=lambda f: f.info["min_contact"] < CLASH_FRACTION)
+        _report_doubts(frameworks[0])
+        if only_best:
+            if n_fitting > 1:
+                logger.info(
+                    "The blocks fit equally well in another arrangement; "
+                    "build_all returns all of them."
+                )
+            frameworks = frameworks[:1]
+        if mirrored := {
+            bbs[i].name for f in frameworks for i in f.info["mirrored"]
+        }:
+            logger.info(
+                "Contains the mirror image of %s, see info['mirrored']; pass "
+                "mirror=False to keep all blocks as they are.",
+                " and ".join(sorted(mirrored)),
             )
         return frameworks
+
+
+def _report_doubts(framework):
+    """Warn if atoms overlap or bonds are bent."""
+    if (contact := framework.info["min_contact"]) < CLASH_FRACTION:
+        logger.warning(
+            "Atoms overlap: the closest are at %.0f%% of their van der "
+            "Waals distance.",
+            100 * contact,
+        )
+    if (bend := framework.info["max_bend"]) > LARGE_BEND:
+        logger.warning(
+            "The linker does not suit the blocks: bonds between them are "
+            "bent by up to %.0f degrees.",
+            bend,
+        )
 
 
 @dataclass(frozen=True)
@@ -348,58 +396,110 @@ class _State:
 
 
 @dataclass(frozen=True)
-class _Closed:
-    """A state with positions, a cell and links that close the net.
+class _Layout:
+    """Blocks and linkers placed in a unit cell.
 
-    ``positions`` has one row per node, and ``links`` holds the links of
-    every edge slot.
-    """
-
-    cost: float
-    poses: dict
-    links: dict
-    positions: np.ndarray
-    cell: np.ndarray
-
-
-@dataclass(frozen=True)
-class _Solution:
-    """A refined arrangement.
-
-    ``matrices`` and ``positions`` place the block of every node, ``cell``
-    holds the unit cell, and ``links`` the linkers of every edge slot as
-    ``(link, targets, matrix, shift)``.
+    ``matrices`` and ``positions`` place the block of every node, and
+    ``links`` holds the linkers of every edge slot as ``(link, targets,
+    matrix, shift)``. ``score`` is the misfit of all joints including a small
+    contribution of their twists (square angstrom).
     """
 
     cell: np.ndarray
     matrices: dict
     positions: dict
     links: dict
-    misfit: float
     score: float
 
-    def is_like(self, other):
-        """Return whether two solutions are most likely mirror images."""
-        return _is_alike(self.score, self.cell, other.score, other.cell)
+
+@dataclass(frozen=True)
+class _Start(_Layout):
+    """The start of a refinement, which needs to know the poses."""
+
+    poses: dict
 
 
-def _is_alike(cost, cell, other_cost, other_cell):
-    """Return whether two arrangements are most likely copies.
+@dataclass(frozen=True)
+class _Solution(_Layout):
+    """A refined arrangement with its misfit without the twists."""
 
-    Copies under a symmetry of the net or the blocks, mirror images included,
-    fit equally well and have the same volume.
-    """
-    ratio = abs(np.linalg.det(cell) / np.linalg.det(other_cell))
-    return (
-        abs(cost - other_cost) < SCORE_TOLERANCE
-        and abs(ratio - 1.0) < VOLUME_TOLERANCE
-    )
+    misfit: float
+
+
+@dataclass(frozen=True)
+class _Crystal:
+    """A periodic arrangement of atoms that can be compared with another."""
+
+    cell: np.ndarray
+    numbers: np.ndarray
+    positions: np.ndarray
+
+    @cached_property
+    def reduced_cell(self):
+        """numpy.ndarray of shape (3, 3): The shortest lattice vectors."""
+        return minkowski_reduce(self.cell)[0]
+
+    @cached_property
+    def tree(self):
+        """scipy.spatial.cKDTree: Finds atoms by fractional coordinates."""
+        return cKDTree(self._wrapped(self.positions), boxsize=1.0)
+
+    def _wrapped(self, positions):
+        """Return fractional coordinates from 0 to below 1."""
+        x = positions @ np.linalg.inv(self.cell)
+        x -= np.floor(x)
+        # A tiny negative number is rounded up to exactly 1.
+        return np.where(x >= 1.0, 0.0, x)
+
+    def is_copy_of(self, other):
+        """Return whether this is the other crystal, moved or mirrored.
+
+        Both must have the same atoms per unit cell.
+        """
+        kinds, counts = np.unique(self.numbers, return_counts=True)
+        rare = kinds[np.argmin(counts)]
+        anchor = np.argmax(self.numbers == rare)
+        images = other.positions[other.numbers == rare]
+        for matrix in _isometries(self.reduced_cell, other.reduced_cell):
+            moved = self.positions @ matrix
+            shifts = images - moved[anchor]
+            # A few atoms rule out nearly all shifts.
+            shifts = shifts[other._holds(self.numbers[:8], moved[:8], shifts)]
+            if other._holds(self.numbers, moved, shifts).any():
+                return True
+        return False
+
+    def _holds(self, numbers, positions, shifts):
+        """Return for each shift whether all atoms fall on atoms of theirs."""
+        points = positions + shifts[:, np.newaxis]
+        _, found = self.tree.query(self._wrapped(points))
+        offsets = (points - self.positions[found]) @ np.linalg.inv(self.cell)
+        offsets = (offsets - np.rint(offsets)) @ self.cell
+        close = np.linalg.norm(offsets, axis=-1) < SAME_PLACE
+        return (close & (self.numbers[found] == numbers)).all(axis=1)
+
+
+def _isometries(cell, other):
+    """Yield the rotations and reflections between two reduced lattices."""
+    # The reduced vectors of one lattice are short vectors of the other.
+    steps = np.array(list(itertools.product((-1, 0, 1), repeat=3))) @ other
+    lengths = np.linalg.norm(steps, axis=1)
+    candidates = [
+        steps[np.abs(lengths - length) < SAME_PLACE]
+        for length in np.linalg.norm(cell, axis=1)
+    ]
+    inverse = np.linalg.inv(cell)
+    for images in itertools.product(*candidates):
+        matrix = inverse @ np.array(images)
+        u, stretches, vt = np.linalg.svd(matrix)
+        if np.abs(stretches - 1.0).max() < LATTICE_TOLERANCE:
+            yield u @ vt
 
 
 class _Assembly:
     """The working state of one build."""
 
-    def __init__(self, topology, bbs):
+    def __init__(self, topology, bbs, mirror):
         """Check the input and derive everything that does not change."""
         self.topology = topology
         self.linker_bbs = {int(e): bbs[e] for e in topology.edge_indices}
@@ -425,6 +525,10 @@ class _Assembly:
                     f"the linker {self.linker_bbs[e].name} on edge slot {e} "
                     f"has {n} connection points; an even number is needed"
                 )
+        self.may_mirror = {
+            i: not bbs[i].stereocenters.size if mirror is None else mirror
+            for i in self.nodes
+        }
         self.poses = {i: self._find_poses(i, directions[i]) for i in self.nodes}
 
     # Stage 2: orientations.
@@ -453,6 +557,8 @@ class _Assembly:
 
         found = {}
         for variant, matrix in enumerate(self._orthogonal_matrices(block)):
+            if np.linalg.det(matrix) < 0 and not self.may_mirror[node]:
+                continue
             cosines = flat @ matrix @ directions.T
             ends = np.argmax(cosines.round(6), axis=1)
             if len(set(ends.tolist())) < len(directions):
@@ -467,7 +573,7 @@ class _Assembly:
             found.values(), key=lambda item: item[0].round(6)
         ):
             image = block.transformed(matrix)
-            if any(self._is_same(image, other) for other in images):
+            if any(image.coincides_with(other) for other in images):
                 continue
             images.append(image)
             poses.append(
@@ -499,44 +605,12 @@ class _Assembly:
             # As it is, turned over, mirrored, turned over and mirrored.
             for signs in [(1, 1, 1), (1, -1, -1), (1, -1, 1), (1, 1, -1)]:
                 for k in range(self.n_rotations):
-                    yield np.diag(signs) @ _rotation(
+                    yield np.diag(signs) @ rotation(
                         np.radians(k * ROD_ROTATION_STEP)
                     )
             return
 
-        # Sheets: the symmetry operations of their lattice, up or down.
-        lattice = block.lattice[:, :2]
-        metric = lattice @ lattice.T
-        entries = itertools.product((1, 0, -1), repeat=4)
-        for w in (np.array(e).reshape(2, 2) for e in entries):
-            if np.abs(w @ metric @ w.T - metric).max() > 1e-3 * metric.max():
-                continue
-            # Remove the tiny strain allowed by the tolerance.
-            u, _, vt = np.linalg.svd(np.linalg.inv(lattice) @ w @ lattice)
-            for up in (1.0, -1.0):
-                matrix = np.diag([0.0, 0.0, up])
-                matrix[:2, :2] = u @ vt
-                yield matrix
-
-    def _is_same(self, block, other):
-        """Return whether two blocks differ only by a translation."""
-        numbers = block.atoms.numbers
-        kinds, counts = np.unique(numbers, return_counts=True)
-        rare = np.flatnonzero(numbers == kinds[np.argmin(counts)])
-        inverse = np.linalg.pinv(self.lattice)
-        differs = numbers[:, np.newaxis] != numbers
-        for k in rare:
-            shift = other.atoms.positions[rare[0]] - block.atoms.positions[k]
-            offsets = (
-                block.atoms.positions[:, np.newaxis]
-                + shift
-                - other.atoms.positions
-            )
-            offsets -= np.rint(offsets @ inverse) @ self.lattice
-            distances = np.linalg.norm(offsets, axis=-1) + 1e3 * differs
-            if distances.min(axis=1).max() < SYMMETRY_TOLERANCE:
-                return True
-        return False
+        yield from sheet_symmetries(block.lattice)
 
     # Stage 3: combination.
 
@@ -547,6 +621,10 @@ class _Assembly:
         and only the best partial combinations are kept.
         """
         cache = {}
+        mirrored = {
+            i: [np.linalg.det(pose.matrix) < 0 for pose in poses]
+            for i, poses in self.poses.items()
+        }
 
         def joints(edge, pose, other_pose):
             """Return the joints of an edge for two poses, given by index."""
@@ -588,23 +666,63 @@ class _Assembly:
                     )
             if not grown:
                 self._raise_unpaired(edges)
-            grown.sort(key=lambda state: round(state.cost, 6))
+            # Among equals, blocks as they are come before mirror images.
+            grown.sort(
+                key=lambda state: (
+                    round(state.cost, 6),
+                    sum(mirrored[i][pose] for i, pose in state.poses.items()),
+                )
+            )
             states = grown[:BEAM_WIDTH]
 
-        closed = [self._close(state) for state in states]
-        closed.sort(key=lambda item: round(item.cost, 6))
+        starts = [self._close(state) for state in states]
+        starts.sort(key=lambda start: round(start.score, 6))
         # The net and the blocks have symmetries, so most combinations are
         # copies of others, which must not take the place of different ones.
-        distinct = []
-        for item in closed:
-            if not any(
-                _is_alike(item.cost, item.cell, other.cost, other.cell)
-                for other in distinct
-            ):
-                distinct.append(item)
-            if len(distinct) == N_REFINED:
+        return self.distinct(starts, N_REFINED)
+
+    def distinct(self, layouts, limit=None):
+        """Return layouts without those that are copies of earlier ones.
+
+        A copy may be mirrored as a whole.
+        """
+        kept, crystals = [], []
+        for layout in layouts:
+            if len(kept) == limit:
                 break
-        return distinct
+            volume = abs(np.linalg.det(layout.cell))
+            crystal = self._crystal(layout)
+            if not any(
+                abs(layout.score - other.score) < SCORE_TOLERANCE
+                and abs(volume / abs(np.linalg.det(other.cell)) - 1.0)
+                < VOLUME_TOLERANCE
+                and crystal.is_copy_of(other_crystal)
+                for other, other_crystal in zip(kept, crystals, strict=True)
+            ):
+                kept.append(layout)
+                crystals.append(crystal)
+        return kept
+
+    def _crystal(self, layout):
+        """Return all atoms of a layout, linkers included."""
+        numbers, positions = [], []
+        for i in self.nodes:
+            atoms = self.blocks[i].atoms
+            numbers.append(atoms.numbers)
+            positions.append(
+                atoms.positions @ layout.matrices[i] + layout.positions[i]
+            )
+        for slot, laid in layout.links.items():
+            if (bb := self.linker_bbs[slot]) is None:
+                continue
+            for _, _, matrix, shift in laid:
+                numbers.append(bb.atoms.numbers)
+                positions.append(bb.atoms.positions @ matrix + shift)
+        numbers = np.concatenate(numbers)
+        real = numbers != 0
+        return _Crystal(
+            layout.cell, numbers[real], np.concatenate(positions)[real]
+        )
 
     def _growth(self):
         """Yield the nodes in an order in which the net grows connected.
@@ -677,7 +795,7 @@ class _Assembly:
 
         Returns
         -------
-        _Closed
+        _Start
             The start of a refinement.
         """
         inverse = np.linalg.pinv(self.lattice)
@@ -745,14 +863,66 @@ class _Assembly:
             rows.append(row)
         rows, displacements = np.array(rows), np.array(displacements)
         solution = np.linalg.lstsq(rows, displacements, rcond=None)[0]
-        cost = state.cost + np.sum((rows @ solution - displacements) ** 2)
-        return _Closed(
-            cost=cost,
-            poses=state.poses,
-            links=links,
-            positions=np.vstack([np.zeros(3), solution[:n_free]]),
-            cell=self._cell(solution[n_free:]),
+        misfit = np.sum((rows @ solution - displacements) ** 2)
+        layout, *_ = self._lay(
+            state.poses,
+            np.zeros(len(self.nodes)),
+            np.vstack([np.zeros(3), solution[:n_free]]),
+            self._cell(solution[n_free:]),
+            links,
         )
+        return _Start(**layout, score=state.cost + misfit, poses=state.poses)
+
+    def _lay(self, poses, angles, positions, cell, links):
+        """Place all blocks, and linkers between them.
+
+        Parameters
+        ----------
+        poses : dict
+            Index of the pose of every node.
+        angles, positions : sequence
+            Further turn (radians, for rods) and position of every node.
+        cell : numpy.ndarray of shape (3, 3)
+            The unit cell.
+        links : dict
+            The links of every edge slot.
+
+        Returns
+        -------
+        layout : dict
+            Fields of a :class:`_Layout` except for the score.
+        misfit : float
+            Sum of the squared gaps and bends of all joints.
+        twist : float
+            Sum of their twist mismatches.
+        """
+        turns = dict(zip(self.nodes, map(rotation, angles), strict=True))
+        positions = dict(zip(self.nodes, positions, strict=True))
+        poses = {i: self.poses[i][poses[i]] for i in self.nodes}
+        placed = {
+            i: pose.sites.moved(turns[i], positions[i])
+            for i, pose in poses.items()
+        }
+        laid, misfit, twist = {}, 0.0, 0.0
+        for edge in self.edges:
+            i, j = edge.nodes
+            linker = self.linkers[edge.slot]
+            far = placed[j].moved(np.eye(3), edge.image @ cell)
+            laid[edge.slot] = []
+            for link in links[edge.slot]:
+                targets = joined(link, placed[i], far, self.lattice)
+                matrix, shift = linker.placed(link.order, targets)
+                own = linker.sites.ordered(link.order).moved(matrix, shift)
+                misfit += float(joint_misfit(own, targets))
+                twist += np.sum(twist_mismatches(linker, own, targets))
+                laid[edge.slot].append((link, targets, matrix, shift))
+        layout = {
+            "cell": cell,
+            "matrices": {i: p.matrix @ turns[i] for i, p in poses.items()},
+            "positions": positions,
+            "links": laid,
+        }
+        return layout, misfit, twist
 
     def _cell(self, free):
         """Return the unit cell with the given free vectors."""
@@ -763,12 +933,13 @@ class _Assembly:
 
     # Stage 4: refinement.
 
-    def refine(self, closed):
+    def refine(self, start):
         """Move the blocks and change the cell until the joints fit best."""
-        poses, links, positions = closed.poses, closed.links, closed.positions
-        vectors = closed.cell[self.net_axes]
+        poses = start.poses
+        positions = np.array([start.positions[i] for i in self.nodes])
+        vectors = start.cell[self.net_axes]
         sites = [self.poses[i][poses[i]].sites for i in self.nodes]
-        groups = self._link_arrays(links, sites)
+        groups = self._link_arrays(start.links, sites)
         n_vectors, n_free = len(vectors), len(self.nodes) - 1
         turns = self.block_axes == [2]
 
@@ -785,7 +956,7 @@ class _Assembly:
         def residuals(x):
             """Return gaps and bends of all joints."""
             free, shifts, angles = unpack(x)
-            rotations = np.array([_rotation(angle) for angle in angles])
+            rotations = np.array([rotation(angle) for angle in angles])
             parts = []
             for group in groups:
                 turn = rotations[group.nodes]
@@ -794,7 +965,11 @@ class _Assembly:
                     + shifts[group.nodes]
                     + group.images @ free
                 )
-                directions = np.einsum("mkx,mkxy->mky", group.directions, turn)
+                directions = np.einsum(
+                    "mkx,mkxy->mky",
+                    group.directions,
+                    np.concatenate([turn, turn], axis=1),
+                )
                 matrices = superpose(
                     group.own_points,
                     group.own_directions,
@@ -807,7 +982,7 @@ class _Assembly:
                 parts += [gaps.ravel(), BEND_LENGTH * bends.ravel()]
             return np.concatenate(parts)
 
-        start = np.concatenate(
+        initial = np.concatenate(
             [
                 vectors.ravel(),
                 positions[1:].ravel(),
@@ -815,57 +990,46 @@ class _Assembly:
             ]
         )
         result = scipy.optimize.least_squares(
-            residuals, start, xtol=1e-10, ftol=1e-10, gtol=1e-10
+            residuals, initial, xtol=1e-10, ftol=1e-10, gtol=1e-10
         )
         free, shifts, angles = unpack(result.x)
         # A cell vector may be exchanged for one that is a period further.
         periods = np.rint(free @ np.linalg.pinv(self.lattice)).astype(int)
         free = free - periods @ self.lattice
-        cell = self._cell(free)
-
-        matrices = {
-            i: self.poses[i][poses[i]].matrix @ _rotation(angle)
-            for i, angle in zip(self.nodes, angles, strict=True)
-        }
-        places = dict(zip(self.nodes, shifts, strict=True))
-        placed = {
-            i: site.moved(_rotation(angle), shift)
-            for i, site, angle, shift in zip(
-                self.nodes, sites, angles, shifts, strict=True
-            )
-        }
-        laid, twists = {}, 0.0
+        links = {}
         for edge in self.edges:
-            i, j = edge.nodes
-            linker = self.linkers[edge.slot]
-            laid[edge.slot] = []
-            for link in links[edge.slot]:
-                link = link.moved(edge.image[self.net_axes] @ periods)
-                far = placed[j].moved(np.eye(3), edge.image @ cell)
-                targets = joined(link, placed[i], far, self.lattice)
-                matrix, shift = linker.placed(link.order, targets)
-                own = linker.sites.ordered(link.order).moved(matrix, shift)
-                twists += np.sum(twist_mismatches(linker, own, targets))
-                laid[edge.slot].append((link, targets, matrix, shift))
-        misfit = 2.0 * float(result.cost)
+            shift = edge.image[self.net_axes] @ periods
+            links[edge.slot] = [
+                link.moved(shift) for link, *_ in start.links[edge.slot]
+            ]
+
+        layout, misfit, twist = self._lay(
+            poses, angles, shifts, self._cell(free), links
+        )
         return _Solution(
-            cell=cell,
-            matrices=matrices,
-            positions=places,
-            links=laid,
-            misfit=misfit,
-            score=misfit + TWIST_WEIGHT * twists,
+            **layout, score=misfit + TWIST_WEIGHT * twist, misfit=misfit
         )
 
     def _link_arrays(self, links, sites):
-        """Collect the links into arrays, grouped by the size of the linker."""
+        """Collect the links into arrays, grouped by the size of the linker.
+
+        A straight linker may turn about its axis to be coplanar with its
+        neighbors, so the normals of the planes count as directions that have
+        to match, too. They point to the side that is closer at the start.
+        """
         groups = defaultdict(list)
         for edge in self.edges:
             i, j = (self.nodes.index(node) for node in edge.nodes)
             linker = self.linkers[edge.slot]
-            for link in links[edge.slot]:
+            for link, _, matrix, _ in links[edge.slot]:
                 targets = joined(link, sites[i], sites[j], self.lattice)
                 own = linker.sites.ordered(link.order)
+                # Two unit normals are as far apart as their angle, and the
+                # mismatch 1 - cos(2 * angle) is twice its square.
+                weight = linker.is_straight * (2 * TWIST_WEIGHT) ** 0.5
+                normals = weight / BEND_LENGTH * own.normals
+                cosines = np.sum(normals @ matrix * targets.normals, axis=1)
+                sides = weight / BEND_LENGTH * np.sign(cosines)[:, np.newaxis]
                 q = linker.size
                 images = np.zeros((2 * q, len(self.net_axes)))
                 images[q:] = edge.image[self.net_axes]
@@ -874,9 +1038,11 @@ class _Assembly:
                         np.array([i] * q + [j] * q),
                         images,
                         targets.points,
-                        targets.directions,
+                        np.vstack(
+                            [targets.directions, -sides * targets.normals]
+                        ),
                         own.points,
-                        own.directions,
+                        np.vstack([own.directions, normals]),
                     )
                 )
         return [
@@ -895,7 +1061,7 @@ class _Assembly:
         junctions = self._measure(solution)
 
         located = self._locate(solution)
-        atoms, bonds, bond_types = self._fuse(solution, located)
+        atoms, bonds, vectors, bond_types = self._fuse(solution, located)
         twists = [j.twist for j in junctions if not np.isnan(j.twist)]
         gaps = defaultdict(list)
         for junction in junctions:
@@ -908,13 +1074,23 @@ class _Assembly:
             "max_gap": max(j.gap for j in junctions),
             "max_bend": max(j.bend for j in junctions),
             "max_twist": max(twists) if twists else np.nan,
-            "min_contact": _min_contact(atoms, bonds),
+            "min_contact": _min_contact(atoms, bonds, vectors),
+            "mirrored": self._mirrored(solution),
             "strains": self.strains,
             "relax_obj": solution.misfit,
             "max_rmsd": max(rmsds),
             "mean_rmsd": float(np.mean(rmsds)),
         }
         return Framework(atoms, bonds, bond_types, info, wrap=wrap)
+
+    def _mirrored(self, solution):
+        """Return the nodes with a block that differs from the original."""
+        return tuple(
+            i
+            for i in self.nodes
+            if np.linalg.det(solution.matrices[i]) < 0
+            and self.blocks[i].is_chiral
+        )
 
     def _without_overlap(self, solution):
         """Turn straight linkers about their axes where atoms overlap.
@@ -925,8 +1101,8 @@ class _Assembly:
         """
 
         def contact(solution):
-            atoms, bonds, _ = self._fuse(solution, self._locate(solution))
-            return _min_contact(atoms, bonds)
+            atoms, *fused, _ = self._fuse(solution, self._locate(solution))
+            return _min_contact(atoms, *fused)
 
         best, most_room = solution, contact(solution)
         if not any(
@@ -937,13 +1113,14 @@ class _Assembly:
         # Angles in the order 15, -15, 30, ... 90.
         for step in range(TURN_STEP, 90 + TURN_STEP, TURN_STEP):
             for angle in (step, -step):
-                if most_room >= MIN_CONTACT:
+                if most_room >= CLASH_FRACTION:
                     return best
                 turned = self._turned(solution, np.radians(angle))
                 room = contact(turned)
                 # The ends of a linker are not exactly in line, so a turn may
                 # bend its bonds.
-                if room > most_room and _is_joined(self._measure(turned)):
+                gained = room > most_room + 1e-6
+                if gained and _is_joined(self._measure(turned)):
                     best, most_room = turned, room
         return best
 
@@ -1057,44 +1234,63 @@ class _Assembly:
             )
 
     def _fuse(self, solution, located):
-        """Merge all blocks, replacing connection points by bonds."""
+        """Merge all blocks, replacing connection points by bonds.
+
+        Returns
+        -------
+        atoms : ase.Atoms
+        bonds : numpy.ndarray of int, shape (n_bonds, 2)
+        vectors : numpy.ndarray of shape (n_bonds, 3)
+            From the first to the second atom of every bond. They tell which
+            of its periodic images an atom is bonded to.
+        bond_types : list of str
+        """
         pieces = [located[i] for i in self.nodes]
         offsets, total = {}, 0
         for i, piece in zip(self.nodes, pieces, strict=True):
             offsets[i] = total
             total += piece.n_atoms
 
-        fused = []
+        fused, reaches = [], []
         for edge in self.edges:
             placed = located[edge.slot]
-            q = self.linkers[edge.slot].size
-            for n, (link, targets, _, _) in enumerate(
+            linker = self.linkers[edge.slot]
+            q = linker.size
+            for n, (link, targets, matrix, shift) in enumerate(
                 solution.links[edge.slot]
             ):
+                start = targets.anchor_points
                 ends = [
                     offsets[edge.nodes[k // q]] + targets.anchors[k]
                     for k in range(2 * q)
                 ]
                 if placed is None:
                     fused.append(tuple(ends))
+                    reaches.append(start[1:] - start[:1])
                     continue
-                own = self.linkers[edge.slot].sites.anchors[list(link.order)]
-                fused += zip(ends, (own + total).tolist(), strict=True)
+                own = linker.sites.ordered(link.order).moved(matrix, shift)
+                fused += zip(ends, (own.anchors + total).tolist(), strict=True)
+                reaches.append(own.anchor_points - start)
                 pieces.append(placed[n])
                 total += placed[n].n_atoms
 
         atoms = ase.Atoms(cell=solution.cell, pbc=True)
-        bonds, bond_types = [], []
+        bonds, vectors, bond_types = [], [], []
         for piece in pieces:
-            own, types = piece.bonds, piece.bond_types
-            if not isinstance(piece, PeriodicBlock):
+            if isinstance(piece, PeriodicBlock):
+                own, types = piece.bonds, piece.bond_types
+                vectors.append(piece.bond_vectors)
+            else:
                 own, types = distinct_bonds(piece)
+                first, second = piece.atoms.positions[own.T]
+                vectors.append(second - first)
             bonds.append(own + len(atoms))
             bond_types += types
             part = piece.atoms.copy()
             part.info = {}
             atoms += part
         bonds = np.vstack([*bonds, np.array(fused)])
+        vectors = np.vstack([*vectors, *reaches])
         bond_types += ["S"] * len(fused)
 
         # Every connection point has one bond, which the fused bonds replace.
@@ -1104,7 +1300,7 @@ class _Assembly:
         bonds = renumbered[bonds]
         kept = (bonds >= 0).all(axis=1)
         bond_types = [t for t, k in zip(bond_types, kept, strict=True) if k]
-        return atoms[real], bonds[kept], bond_types
+        return atoms[real], bonds[kept], vectors[kept], bond_types
 
     def _final_net(self, solution):
         """Return a copy of the net with its nodes on the blocks."""
@@ -1132,8 +1328,9 @@ class _Assembly:
 class _LinkGroup:
     """Arrays over ``m`` links with ``k`` connection points each.
 
-    ``nodes`` has shape ``(m, k)``, ``images`` ``(m, k, n_free)`` and all
-    others ``(m, k, 3)``.
+    ``nodes`` has shape ``(m, k)``, ``images`` ``(m, k, n_free)``, points
+    ``(m, k, 3)`` and directions, which include the scaled normals of planes,
+    ``(m, 2 * k, 3)``.
     """
 
     nodes: np.ndarray
@@ -1142,12 +1339,6 @@ class _LinkGroup:
     directions: np.ndarray
     own_points: np.ndarray
     own_directions: np.ndarray
-
-
-def _rotation(angle):
-    """Return the matrix that turns row vectors about z by an angle."""
-    cos, sin = np.cos(angle), np.sin(angle)
-    return np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]])
 
 
 def _volume(vectors):
@@ -1160,26 +1351,37 @@ def _is_joined(junctions):
     return all(j.gap <= MAX_GAP and j.bend <= MAX_BEND for j in junctions)
 
 
-def _min_contact(atoms, bonds):
+def _min_contact(atoms, bonds, vectors):
     """Return the shortest contact between atoms that are not bonded.
 
-    Atoms at most two bonds apart are left out, as they are close anyway. The
-    result is relative to the van der Waals radii and 1 at most.
+    Atoms at most two bonds apart are left out, as they are close anyway, but
+    not the other periodic images of such atoms. The result is relative to
+    the van der Waals radii and 1 at most.
     """
-    radii = vdw_radii[atoms.numbers]
-    radii = np.where(np.isnan(radii), DEFAULT_RADIUS, radii)
-    first, second, distances = ase.neighborlist.neighbor_list(
-        "ijd", atoms, radii
+    # Two atoms of a framework may be joined through several images, so an
+    # atom is its index and its cell.
+    inverse = np.linalg.inv(atoms.cell.array)
+    spans = atoms.positions[bonds[:, 1]] - atoms.positions[bonds[:, 0]]
+    cells = np.rint((vectors - spans) @ inverse).astype(int).tolist()
+    bonded = defaultdict(list)
+    for (i, j), cell in zip(bonds.tolist(), cells, strict=True):
+        bonded[i].append((j, cell))
+        bonded[j].append((i, [-n for n in cell]))
+
+    radii = clash_radii(atoms.numbers)
+    first, second, distances, cells = ase.neighborlist.neighbor_list(
+        "ijdS", atoms, radii / CLASH_FRACTION
     )
-    n = len(atoms)
-    links = scipy.sparse.coo_array(
-        (np.ones(len(bonds), dtype=int), bonds.T), (n, n)
-    ).tocsr()
-    links = links + links.T
-    near = scipy.sparse.coo_array(links + links @ links)
-    apart = ~np.isin(first * n + second, near.row * n + near.col)
-    ratios = distances / (radii[first] + radii[second])
-    return float(ratios[apart].min(initial=1.0))
+    ratios = CLASH_FRACTION * distances / (radii[first] + radii[second])
+    for k in np.argsort(ratios):
+        target = (int(second[k]), cells[k].tolist())
+        near = bonded[int(first[k])]
+        if target not in near and not any(
+            (target[0], np.subtract(target[1], cell).tolist()) in bonded[j]
+            for j, cell in near
+        ):
+            return float(ratios[k])
+    return 1.0
 
 
 def _twist_angles(linker, own, targets):

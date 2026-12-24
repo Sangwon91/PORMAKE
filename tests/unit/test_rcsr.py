@@ -8,8 +8,10 @@ import contextlib
 import importlib.metadata
 import logging
 import random
+import socket
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -73,6 +75,8 @@ class FakeRcsr:
         self.versions = {"primary": "v1", "fallback": "v1"}
         self.status = {}  # mirror -> forced status code
         self.dropped_bytes = 0  # cut off the end of every body
+        self.delay = 0  # seconds before every answer
+        self.trickle = 0  # seconds between the bytes of a body
         self.requests = []  # (mirror, filename, headers)
 
     def requested(self):
@@ -81,6 +85,7 @@ class FakeRcsr:
 
     def respond(self, handler):
         """Answer one GET request and record it."""
+        time.sleep(self.delay)
         mirror, filename = handler.path.strip("/").split("/")
         self.requests.append((mirror, filename, dict(handler.headers)))
         etag = f'"{self.versions[mirror]}-{filename}"'
@@ -92,7 +97,13 @@ class FakeRcsr:
         handler.send_header("ETag", etag)
         handler.send_header("Content-Length", str(len(body)))
         handler.end_headers()
-        handler.wfile.write(body[: len(body) - self.dropped_bytes])
+        # Ends on its own, should a client ever wait for all of it.
+        for byte in body[:100] if self.trickle else b"":
+            with contextlib.suppress(OSError):
+                handler.wfile.write(bytes([byte]))
+            time.sleep(self.trickle)
+        with contextlib.suppress(OSError):
+            handler.wfile.write(body[: len(body) - self.dropped_bytes])
 
 
 @pytest.fixture(autouse=True)
@@ -277,6 +288,11 @@ def test_unusable_cached_file_names_itself(server, cache, content):
     assert server.requests == []
 
 
+def warnings_in(records):
+    """Return the messages that a user sees at the usual log level."""
+    return [r.getMessage() for r in records if r.levelno >= logging.WARNING]
+
+
 def test_fallback_url_is_used_and_logged_when_primary_fails(
     server, log_records
 ):
@@ -288,12 +304,43 @@ def test_fallback_url_is_used_and_logged_when_primary_fails(
         ("primary", "3dall.txt"),
         ("fallback", "3dall.txt"),
     ]
-    assert any(
-        r.levelno == logging.INFO
-        and "insecure HTTP" in r.getMessage()
-        and "/fallback/" in r.getMessage()
-        for r in log_records
+    [warning] = warnings_in(log_records)
+    assert "insecure HTTP" in warning
+    assert "/fallback/" in warning
+
+
+def test_update_replaces_what_the_fallback_served(server):
+    """A mirror cannot make the main server confirm its own version."""
+    server.files["fallback"]["3dall.txt"] = data_file(
+        net_record, ["pcu", "forged"], 1000
     )
+    server.status["primary"] = 503
+    client = rcsr.RcsrClient()
+    assert client.get("forged").name == "forged"
+
+    # The ETag that the mirror sent is the one of the file at the main server.
+    del server.status["primary"]
+    client.update()
+
+    assert "dia" in client.names(3)
+    assert "forged" not in client.names(3)
+
+
+def test_etag_of_the_main_server_is_not_sent_to_the_fallback(server):
+    """It would let the mirror claim that nothing has changed."""
+    client = rcsr.RcsrClient()
+    client.get("pcu")
+    server.status["primary"] = 503
+    server.requests.clear()
+
+    client.update()
+
+    sent = {
+        (mirror, name): headers.get("If-None-Match")
+        for mirror, name, headers in server.requests
+    }
+    assert sent["primary", "3dall.txt"] == '"v1-3dall.txt"'
+    assert sent["fallback", "3dall.txt"] is None
 
 
 @pytest.mark.parametrize(
@@ -478,13 +525,138 @@ def test_reader_of_the_old_file_is_not_disturbed_by_update(server, cache):
         assert reader.read() == default_files()["3dall.txt"]
 
 
-def test_failed_write_is_explained_and_leaves_nothing(server, cache):
+def test_unwritable_cache_keeps_the_download_for_the_session(
+    server, cache, log_records
+):
+    """Containers and clusters often have a home that is read-only."""
     # A directory in place of the file makes the final rename fail.
     (cache / "3dall.txt").mkdir(parents=True)
+    (cache / "2dall.txt").mkdir()
+    client = rcsr.RcsrClient()
+
+    assert client.get("pcu").name == "pcu"
+    assert client.get("hcb").name == "hcb"
+    assert client.get("dia").name == "dia"
+
+    assert len(server.requests) == 2
+    [warning] = warnings_in(log_records)
+    assert "PORMAKE_CACHE_DIR" in warning
+    assert cached_files(cache) == ["2dall.txt", "3dall.txt"]
+
+
+def test_update_works_with_an_unwritable_cache(server, cache):
+    """The new data counts, although the old file stays on the disk."""
+    rcsr.RcsrClient().update()
+    server.files["primary"]["3dall.txt"] = data_file(
+        net_record, ["pcu", "new-net"], 1000
+    )
+    server.versions["primary"] = "v2"
+    client = rcsr.RcsrClient()
+
+    cache.chmod(0o500)
+    try:
+        client.update()
+        assert client.get("new-net").name == "new-net"
+    finally:
+        cache.chmod(0o700)
+
+
+def test_missing_home_directory_is_explained(server, monkeypatch):
+    """A user id without an account has none, as in some containers."""
+
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.delenv("PORMAKE_CACHE_DIR")
+    monkeypatch.delenv("XDG_CACHE_HOME")
+    monkeypatch.setattr(rcsr.sys, "platform", "linux")
+    monkeypatch.setattr(rcsr.Path, "home", no_home)
 
     with pytest.raises(rcsr.RcsrCacheError, match="PORMAKE_CACHE_DIR"):
+        rcsr.RcsrClient()
+
+
+def test_failed_download_is_not_repeated_for_every_name(server, monkeypatch):
+    """Behind some firewalls each attempt takes a minute."""
+    server.status.update(primary=503, fallback=503)
+    client = rcsr.RcsrClient()
+
+    for name in ("a", "b", "c"):
+        with pytest.raises(rcsr.RcsrDownloadError, match="cannot download"):
+            client.get(name)
+    assert len(server.requests) == 2
+
+    server.status.clear()
+    client.update()
+    assert client.get("pcu").name == "pcu"
+
+
+def test_failed_download_is_repeated_after_a_while(server, monkeypatch):
+    """A page that is served for days recovers without a restart."""
+    server.status.update(primary=503, fallback=503)
+    client = rcsr.RcsrClient()
+    with pytest.raises(rcsr.RcsrDownloadError):
+        client.get("pcu")
+
+    server.status.clear()
+    now = time.monotonic()
+    monkeypatch.setattr(
+        rcsr.time, "monotonic", lambda: now + rcsr.RETRY_SECONDS + 1
+    )
+    assert client.get("pcu").name == "pcu"
+
+
+def test_error_of_a_remembered_failure_collects_no_notes(server):
+    """Callers add notes to the error; the next one must start without."""
+    server.status.update(primary=503, fallback=503)
+    client = rcsr.RcsrClient()
+    for _ in range(2):
+        with pytest.raises(rcsr.RcsrDownloadError) as caught:
+            client.get("pcu")
+        assert not hasattr(caught.value, "__notes__")
+        caught.value.add_note("Did you mean something else?")
+
+
+def test_connecting_gives_up_sooner_than_reading(server, monkeypatch):
+    """A firewall that drops packets is noticed soon, a slow answer waited for.
+
+    The host may have many addresses, and each is tried for this long.
+    """
+    connected = []
+    original = socket.create_connection
+
+    def create_connection(address, timeout, *args, **kwargs):
+        connected.append(timeout)
+        return original(address, timeout, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "create_connection", create_connection)
+    monkeypatch.setattr(rcsr, "CONNECT_SECONDS", 0.2)
+    server.delay = 0.6
+
+    assert rcsr.RcsrClient().get("pcu").name == "pcu"
+    assert connected == [0.2]
+
+
+def test_trickling_download_is_given_up(server, cache, monkeypatch):
+    """Each byte arrives in time, but the whole would take for ever."""
+    monkeypatch.setattr(rcsr, "DOWNLOAD_SECONDS", 0.3)
+    server.trickle = 0.05
+
+    with pytest.raises(rcsr.RcsrDownloadError, match="longer than"):
         rcsr.RcsrClient().get("pcu")
-    assert cached_files(cache) == ["3dall.txt"]
+    assert cached_files(cache) == []
+
+
+def test_threads_that_need_the_same_file_download_it_once(server):
+    """The web page asks for a net and for the list of nets at once."""
+    client = rcsr.RcsrClient()
+    server.delay = 0.1
+
+    with ThreadPoolExecutor(4) as pool:
+        lists = list(pool.map(lambda _: client.names(2), range(4)))
+
+    assert server.requested() == [("primary", "2dall.txt")]
+    assert lists[0] == lists[3]
 
 
 def test_concurrent_writers_all_succeed(server, cache):
@@ -502,7 +674,7 @@ def test_database_downloads_an_unbundled_topology(server, monkeypatch):
     monkeypatch.setattr(
         pormake.Topology,
         "from_net",
-        staticmethod(lambda net, local_structure_func=None: net),
+        staticmethod(lambda net, **options: net),
         raising=False,
     )
     database = pormake.Database()

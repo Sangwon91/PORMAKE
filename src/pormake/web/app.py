@@ -21,7 +21,12 @@ from ..database import Database
 from ..log import logger
 from ..rcsr import RcsrError
 from . import selection as s
-from .builds import BuildRunner, TooManyBuildsError, check_size
+from .builds import (
+    BuildRunner,
+    TooManyBuildsError,
+    check_size,
+    collect_warnings,
+)
 from .catalog import (
     MAX_UPLOAD_BYTES,
     Catalog,
@@ -144,8 +149,16 @@ class Application:
                 {"error": str(error)}, HTTPStatus.NOT_FOUND
             )
         except (s.NetUnavailableError, RcsrError) as error:
+            # The reason names directories of this computer.
+            logger.warning("%s", error.__cause__ or error)
+            if isinstance(error, RcsrError):
+                error = "The data of RCSR is not available."
             response = _json_response(
-                {"error": str(error)}, HTTPStatus.SERVICE_UNAVAILABLE
+                {
+                    "error": f"{error} The terminal PORMAKE runs in shows the "
+                    "reason."
+                },
+                HTTPStatus.SERVICE_UNAVAILABLE,
             )
         except s.SelectionError as error:
             response = _json_response(
@@ -203,7 +216,9 @@ class Application:
 
         A site can point its own name at this address (DNS rebinding), which
         the ``Host`` header reveals, or make the browser send requests here,
-        which the browser marks.
+        which the browser marks. It does so only over HTTPS and on this
+        computer, so the page marks its own requests as well: no site can
+        add a header to requests for another without asking that one first.
         """
         if not self._is_own_host(environ.get("HTTP_HOST", "")):
             raise _RequestError(
@@ -225,6 +240,12 @@ class Application:
             raise _RequestError(
                 HTTPStatus.FORBIDDEN,
                 "Requests from other web sites are refused.",
+            )
+        if not environ.get("HTTP_X_PORMAKE"):
+            raise _RequestError(
+                HTTPStatus.FORBIDDEN,
+                "Only the page may ask here. A program has to send the header "
+                "'X-Pormake: 1'.",
             )
 
     def _is_own_host(self, host: str) -> bool:
@@ -258,13 +279,17 @@ class Application:
 
     def _rcsr_topologies(self) -> _Response:
         """List the nets of RCSR, downloading the list on first use."""
-        return _json_response(
-            {"names": self._catalog.database.rcsr_topology_list}
-        )
+        with collect_warnings() as warnings:
+            names = self._catalog.database.rcsr_topology_list
+        return _json_response({"names": names, "warnings": warnings})
 
     def _topology(self, name: str) -> _Response:
         """Describe a net."""
-        return _json_response(describe_topology(self._catalog.topology(name)))
+        with collect_warnings() as warnings:
+            topology = self._catalog.topology(name)
+        return _json_response(
+            describe_topology(topology) | {"warnings": warnings}
+        )
 
     def _fits(self, name: str, node_type: str) -> _Response:
         """Stream one line of JSON per building block, as they are compared."""
@@ -411,7 +436,13 @@ def _read_json(environ: dict) -> dict:
             f"The request is larger than {MAX_BODY_BYTES // 1024} KB.",
         )
     try:
-        body = json.loads(environ["wsgi.input"].read(int(length)))
+        data = environ["wsgi.input"].read(int(length))
+    except OSError:
+        raise _RequestError(
+            HTTPStatus.REQUEST_TIMEOUT, "The request did not arrive."
+        ) from None
+    try:
+        body = json.loads(data)
     except (ValueError, RecursionError):
         raise _bad_request("The body is not valid JSON.") from None
     if not isinstance(body, dict):

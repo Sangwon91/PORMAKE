@@ -24,6 +24,7 @@ from functools import cached_property
 import numpy as np
 
 from .periodic_block import PeriodicBlock
+from .twist import MAX_CHAIN_BEND, MAX_OUT_OF_PLANE_SPREAD, unit
 
 # Angstrom. Bending a bond by 0.1 rad costs roughly as much energy as
 # stretching it by 0.05 angstrom.
@@ -36,13 +37,6 @@ TWIST_WEIGHT = 0.01
 # A linker with several points at one end only fits connection points whose
 # mutual distances differ by less than this (angstrom).
 PORT_TOLERANCE = 0.3
-
-# The bonds next to a connection point count as planar when their spread out
-# of their best plane is below this fraction of their spread within it.
-MAX_OUT_OF_PLANE_SPREAD = 0.25
-
-# Bonds bent by less than this (degrees) continue a straight line.
-MAX_STRAIGHT_BEND = 15.0
 
 
 @dataclass(frozen=True)
@@ -60,12 +54,20 @@ class Sites:
         The sign is arbitrary.
     anchors : numpy.ndarray of int, shape (n,)
         Index of the atom each ``X`` atom is bonded to.
+    lengths : numpy.ndarray of shape (n,)
+        Length of that bond.
     """
 
     points: np.ndarray
     directions: np.ndarray
     normals: np.ndarray
     anchors: np.ndarray
+    lengths: np.ndarray
+
+    @property
+    def anchor_points(self):
+        """numpy.ndarray of shape (n, 3): Positions of the anchors."""
+        return self.points - self.lengths[:, np.newaxis] * self.directions
 
     def moved(self, matrix, shift=0.0):
         """Return the sites after a rotation or reflection and a shift."""
@@ -74,6 +76,7 @@ class Sites:
             self.directions @ matrix,
             self.normals @ matrix,
             self.anchors,
+            self.lengths,
         )
 
     def ordered(self, order):
@@ -84,6 +87,7 @@ class Sites:
             self.directions[order],
             self.normals[order],
             self.anchors[order],
+            self.lengths[order],
         )
 
 
@@ -94,6 +98,7 @@ NO_LINKER = Sites(
     directions=np.array([[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]]),
     normals=np.zeros((2, 3)),
     anchors=np.zeros(2, dtype=int),
+    lengths=np.zeros(2),
 )
 
 
@@ -127,7 +132,7 @@ def block_sites(block):
         bonded[i].append((j, vector))
         bonded[j].append((i, -vector))
 
-    directions, normals, anchors = [], [], []
+    directions, normals, anchors, lengths = [], [], [], []
     for point in block.connection_point_indices:
         if len(bonded[point]) != 1:
             raise ValueError(
@@ -136,13 +141,15 @@ def block_sites(block):
             )
         anchor, inward = bonded[point][0]
         anchors.append(anchor)
-        directions.append(-_unit(inward))
+        lengths.append(np.linalg.norm(inward))
+        directions.append(-unit(inward))
         normals.append(_group_normal(bonded, point))
     return Sites(
         positions[block.connection_point_indices],
         np.array(directions).reshape(-1, 3),
         np.array(normals).reshape(-1, 3),
         np.array(anchors, dtype=int),
+        np.array(lengths),
     )
 
 
@@ -156,16 +163,13 @@ def distinct_bonds(bb):
     return bonds, [bb.bond_types[k] for k in first]
 
 
-def _unit(vector):
-    """Return a vector scaled to length 1."""
-    return vector / np.linalg.norm(vector)
-
-
 def _group_normal(bonded, point):
     """Return the unit normal of the planar group next to a connection point.
 
     Straight chains such as an alkyne are followed to their end, since they
-    are conjugated with what comes after.
+    are conjugated with what comes after. The counterpart in
+    :mod:`~pormake.twist` goes by atoms instead of bonds, which cannot tell
+    the periodic images of a neighbor apart.
     """
     visited = {point}
     atom, inward = bonded[point][0]
@@ -178,9 +182,9 @@ def _group_normal(bonded, point):
         others.pop(back)
         if not others:
             break
-        bonds = np.array([_unit(-inward), *(_unit(v) for _, v in others)])
+        bonds = np.array([unit(-inward), *(unit(v) for _, v in others)])
         if len(others) == 1 and bonds[0] @ bonds[1] < -np.cos(
-            np.radians(MAX_STRAIGHT_BEND)
+            np.radians(MAX_CHAIN_BEND)
         ):
             atom, inward = others[0]
             continue
@@ -221,8 +225,8 @@ class Linker:
         if self.size != 1:
             return False
         axis = self.sites.points[1] - self.sites.points[0]
-        along = self.sites.directions @ _unit(axis)
-        limit = np.cos(np.radians(MAX_STRAIGHT_BEND))
+        along = self.sites.directions @ unit(axis)
+        limit = np.cos(np.radians(MAX_CHAIN_BEND))
         return bool(along[0] < -limit and along[1] > limit)
 
     @cached_property
@@ -274,7 +278,7 @@ class Linker:
         """Return the rotation of a straight linker with its best twist."""
         # The fit leaves the rotation about the axis to rounding errors, so
         # the linker is mounted in a frame that depends on the axis only.
-        axis = _unit(
+        axis = unit(
             own.directions[1] - own.directions[0]
             if self.sites is NO_LINKER
             else own.points[1] - own.points[0]
@@ -292,7 +296,12 @@ class Linker:
                 np.conj(twist(own.normals, frame)[0])
                 * twist(targets.normals, new_frame)[0]
             )
-        angle = np.angle(pull) / 2 if abs(pull) > 1e-6 else 0.0
+        # Bonds that are not quite in line with the axis move with the turn.
+        bend = np.sum(
+            np.conj(_across(own.directions, frame))
+            * _across(targets.directions, new_frame)
+        )
+        angle = _best_angle(2 * BEND_LENGTH**2 * bend, TWIST_WEIGHT * pull)
         return frame.T @ _turn(angle) @ new_frame
 
     def turned(self, order, matrix, shift, angle):
@@ -311,7 +320,7 @@ class Linker:
         shift : numpy.ndarray of shape (3,)
         """
         points = self.sites.points[list(order)]
-        frame = _axis_frame(_unit(points[1] - points[0]) @ matrix)
+        frame = _axis_frame(unit(points[1] - points[0]) @ matrix)
         new_matrix = matrix @ frame.T @ _turn(angle) @ frame
         center = points.mean(axis=0)
         return new_matrix, shift + center @ (matrix - new_matrix)
@@ -323,12 +332,40 @@ def _turn(angle):
     return np.array([[1.0, 0.0, 0.0], [0.0, cos, sin], [0.0, -sin, cos]])
 
 
+def _best_angle(bend, pull):
+    """Return the angle that fits both the bonds and the planes at the ends.
+
+    It minimizes ``Re(bend * exp(-1j * angle) - pull * exp(-2j * angle))``. The
+    second term is the same after half a turn, the first one is not.
+    """
+    if abs(pull) < 1e-8:
+        pull = 0.0
+    if abs(bend) < 1e-6:
+        return np.angle(pull) / 2
+
+    def cost(angle):
+        z = np.exp(-1j * angle)
+        return np.real(bend * z - pull * z**2)
+
+    # The derivative vanishes at the roots of a polynomial in exp(1j * angle).
+    roots = np.roots([-2 * np.conj(pull), np.conj(bend), 0.0, -bend, 2 * pull])
+    return min(
+        np.angle(roots[roots != 0]).tolist(),
+        key=lambda angle: (cost(angle).round(6), round(abs(angle), 6), -angle),
+    )
+
+
 def _axis_frame(axis):
     """Return a right-handed frame, as rows, whose first vector is an axis."""
     # Rounding: nearly parallel axes must not flip between references.
     reference = np.eye(3)[np.argmin(np.abs(axis).round(3))]
-    up = _unit(np.cross(axis, reference))
+    up = unit(np.cross(axis, reference))
     return np.array([axis, up, np.cross(axis, up)])
+
+
+def _across(vectors, frame):
+    """Return the parts of vectors across an axis as complex numbers."""
+    return vectors @ frame[1] + 1j * (vectors @ frame[2])
 
 
 def twist(normals, frame):
@@ -351,7 +388,7 @@ def twist(normals, frame):
         The absolute value decreases from 1 to 0 as a plane tilts away from
         the axis and its twist loses its meaning.
     """
-    return (normals @ frame[1] + 1j * (normals @ frame[2])) ** 2
+    return _across(normals, frame) ** 2
 
 
 def superpose(points, directions, target_points, target_directions, ends=None):
@@ -576,6 +613,7 @@ def joined(link, first, second, lattice):
         np.vstack([one.directions, two.directions]),
         np.vstack([one.normals, two.normals]),
         np.concatenate([one.anchors, two.anchors]),
+        np.concatenate([one.lengths, two.lengths]),
     )
 
 
@@ -583,10 +621,15 @@ def joint_cost(linker, link, targets):
     """Return the misfit of a linker in square angstrom, twist included."""
     matrix, shift = linker.placed(link.order, targets)
     own = linker.sites.ordered(link.order).moved(matrix, shift)
-    return (
-        np.sum((own.points - targets.points) ** 2)
-        + BEND_LENGTH**2 * np.sum((own.directions + targets.directions) ** 2)
-        + TWIST_WEIGHT * np.sum(twist_mismatches(linker, own, targets))
+    return joint_misfit(own, targets) + TWIST_WEIGHT * np.sum(
+        twist_mismatches(linker, own, targets)
+    )
+
+
+def joint_misfit(own, targets):
+    """Return the squared gaps and bends of a placed linker (angstrom)."""
+    return np.sum((own.points - targets.points) ** 2) + BEND_LENGTH**2 * np.sum(
+        (own.directions + targets.directions) ** 2
     )
 
 

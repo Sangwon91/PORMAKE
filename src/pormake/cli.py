@@ -172,17 +172,28 @@ class _VersionAction(argparse.Action):
 
 
 def _count(text: str) -> int:
-    """Parse a number of items."""
-    if (value := int(text)) < 0:
-        raise ValueError
-    return value
+    """Parse a number of building blocks."""
+    if not text.isdecimal():
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of blocks")
+    return int(text)
 
 
 def _port(text: str) -> int:
     """Parse a TCP port."""
-    if not 0 <= (value := int(text)) <= 65535:
-        raise ValueError
-    return value
+    if not text.isdecimal() or int(text) > 65535:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a port from 0 to 65535"
+        )
+    return int(text)
+
+
+def _explain(error: Exception) -> _UsageError:
+    """Turn a problem with the selection into a message for the terminal."""
+    from .web.selection import NetUnavailableError
+
+    if isinstance(error, NetUnavailableError):
+        return _UsageError(f"{error} Reason: {error.__cause__}")
+    return _UsageError(error)
 
 
 def _split_pairs(items: list[str], parse_type: Callable) -> dict:
@@ -238,7 +249,7 @@ def _build(args: argparse.Namespace) -> None:
             selection, topology, lambda name: s.load_block(database, name)
         )
     except s.SelectionError as error:
-        raise _UsageError(error) from error
+        raise _explain(error) from error
 
     if selection.supercell != (1, 1, 1):
         topology = topology * selection.supercell
@@ -277,7 +288,7 @@ def _describe(args: argparse.Namespace) -> None:
     try:
         topology = s.load_topology(database, args.topology)
     except s.SelectionError as error:
-        raise _UsageError(error) from error
+        raise _explain(error) from error
     topology.describe(file=sys.stdout)
     if not args.fits:
         return
