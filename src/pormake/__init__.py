@@ -38,6 +38,10 @@ Scaler
     Rescales the topology cell to fit the chosen building blocks.
 Topology
     Abstract net of nodes and edge centers with connectivity.
+log
+    Switches for the messages, such as ``log.disable_print()``.
+utils
+    Readers of block files and geometry helpers.
 """
 
 import importlib
@@ -45,6 +49,7 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from . import log, utils
     from .builder import Builder
     from .building_block import BuildingBlock
     from .database import Database
@@ -79,6 +84,9 @@ __all__ = [
     "PeriodicBuilder",
     "Scaler",
     "Topology",
+    # Scripts use these after ``from pormake import *``.
+    "log",
+    "utils",
 ]
 
 

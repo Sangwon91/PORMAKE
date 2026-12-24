@@ -37,3 +37,11 @@ def test_version_is_the_one_in_the_distribution_metadata():
 
 def test_package_is_marked_as_typed():
     assert (files("pormake") / "py.typed").is_file()
+
+
+def test_star_import_brings_the_modules_that_scripts_use():
+    """Scripts call ``log.disable_print()`` after ``from pormake import *``."""
+    names = {}
+    exec("from pormake import *", names)
+    assert names["log"] is pormake.log
+    assert names["utils"] is pormake.utils
