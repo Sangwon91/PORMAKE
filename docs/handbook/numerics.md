@@ -110,6 +110,7 @@ angle. All weights below are relative to the first term.
 | `MAX_OUT_OF_PLANE_SPREAD` | 0.25 | `src/pormake/twist.py` | A group is planar below this ratio. It separates sp2 atoms from sp3 atoms and metal centres in the bundled blocks |
 | `MAX_CHAIN_BEND` | 15.0 | `src/pormake/twist.py` | Bonds bent by less continue a straight chain, for example an alkyne |
 | `STRAIGHT_LINKER_RADIUS` | 0.5 | `src/pormake/twist.py` | A linker without an atom farther from its axis has no twist |
+| `SAME_BLOCK` | 0.1 | `src/pormake/contacts.py` | When the contacts of a packed framework are measured, an image of a rod or sheet is the same block if it lies this close (ångström) to its axis or plane |
 | `CLASH_FRACTION` | 0.75 | `src/pormake/contacts.py` | Atoms overlap when they are closer than this fraction of the sum of their van der Waals radii. Hydrogens of two rings in one plane, which do occur in crystals, stay just above it |
 | `DEFAULT_RADIUS` | 2.0 | `src/pormake/contacts.py` | Radius of metals that have no tabulated value |
 | `MIN_CELL_HEIGHT` | 2.0 | `src/pormake/contacts.py` | No sound structure has lattice planes closer than this. Contacts are not searched for in such a cell, because every atom has a nearly unlimited number of neighbours there |

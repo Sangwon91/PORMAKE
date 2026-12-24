@@ -50,7 +50,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from .builder import Builder
-from .contacts import CLASH_FRACTION, clash_radii, has_room
+from .contacts import CLASH_FRACTION, clash_radii, has_room, number_parts
 from .framework import Framework
 from .log import logger
 from .net import NetDescription, NetEdge, NetNode
@@ -272,7 +272,8 @@ class PeriodicBuilder:
                 a fraction of the sum of their van der Waals radii. Values
                 below about 0.75 mean that atoms overlap. Atoms of the same
                 rod, sheet or linker do not count, as blocks are rigid, but
-                those of its periodic images do. Straight linkers are turned
+                those of its periodic images do, and so do two caps that
+                replace the same linker. Straight linkers are turned
                 about their axes, away from the coplanar arrangement, where
                 that prevents overlap. Bent linkers with two connection points
                 are turned about the line between them, which bends their bonds
@@ -463,7 +464,7 @@ class _Merged:
 
     ``vectors`` point from the first to the second atom of every bond, which
     tells which of its periodic images an atom is bonded to. ``owners`` numbers
-    the block of every atom, those on the nodes first.
+    the block of every atom, those on the nodes first. Every cap has its own.
     """
 
     atoms: ase.Atoms
@@ -1596,7 +1597,7 @@ class _Assembly:
         renumbered[real] = np.arange(len(real))
         bonds = renumbered[bonds]
         kept = (bonds >= 0).all(axis=1)
-        owners = np.repeat(np.arange(len(pieces)), [p.n_atoms for p in pieces])
+        owners = number_parts(pieces)
         return _Merged(
             atoms=atoms[real],
             bonds=bonds[kept],

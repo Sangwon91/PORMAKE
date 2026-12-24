@@ -12,6 +12,7 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field, replace
 
 from .blocks import short_name
+from .defects import Missing
 from .selection import Selection, edge_order, plain_text
 
 #: Longest name of a structure, and longest part of it for one block.
@@ -74,6 +75,13 @@ class Combinations:
     def references(self) -> list[tuple[str, ...]]:
         """list: The blocks to choose from at every place."""
         return [getattr(self, group)[key] for group, key in self.places]
+
+    def without_idle(self, missing: Missing | None) -> "Combinations":
+        """Return the same with titles that name only what is really out.
+
+        ``missing`` is that of :attr:`with_most_linkers`.
+        """
+        return replace(self, selection=self.selection.without_idle(missing))
 
     def __len__(self) -> int:
         """Return the number of combinations."""

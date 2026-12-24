@@ -57,6 +57,19 @@ def test_the_page_learns_which_slots_are_missing(app):
     assert "missing" not in ask(app, "/api/code", PCU)
 
 
+def test_a_share_that_takes_nothing_out_is_said(app):
+    """Neither the page nor the name of the file claim a defect."""
+    body = PCU | {"drawn": {"0-0": "1%"}}
+    [note] = ask(app, "/api/code", body)["missing"]["notes"]
+    assert note.startswith("1% of 6 linkers is less than one")
+    result = ask(app, "/api/builds", body)
+    assert note in result["warnings"]
+    assert result["title"] == ask(app, "/api/builds", PCU)["title"]
+    # The name of another structure is not used again.
+    again = body | {"taken": [result["title"]]}
+    assert ask(app, "/api/builds", again)["title"] == f"{result['title']}-2"
+
+
 @pytest.mark.parametrize("path", ["/api/builds", "/api/code"])
 def test_a_larger_cell_is_offered_if_no_node_is_left(app, path):
     """The page turns the choice into a button."""
@@ -157,6 +170,14 @@ def test_the_command_line_removes_nodes(tmp_path):
     args = ["build", "pcu", "-n", "0=N16", "-e", "0-0=E14", "-s", "2x1x1"]
     assert cli.main([*args, "--remove", "4", "-o", str(output)]) == 0
     assert "H" in ase.io.read(output).symbols
+
+
+def test_the_command_line_warns_if_nothing_is_left_out(tmp_path, capsys):
+    args = ["build", "pcu", "-n", "0=N16", "-e", "0-0=E14"]
+    args += ["--remove-linkers", "0-0=1%", "-o", str(tmp_path / "out.cif")]
+    assert cli.main(args) == 0
+    err = capsys.readouterr().err
+    assert "warning: 1% of 3 linkers is less than one" in err
 
 
 def test_the_command_line_leaves_out_the_linkers_of_the_page(

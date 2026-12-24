@@ -145,6 +145,15 @@ def test_results_can_be_saved_in_any_choice_and_order(client):
             },
         },
         {
+            "topology": "pcu",
+            "supercell": "2",
+            "symmetry": "0.0",
+            "nodes": {"0": ["N16"], "1": ["N16"]},
+            # How many are drawn differs between the combinations.
+            "edges": {"-1": ["E14"], "-2": ["", "E1"]},
+            "drawn": {"-1": "15%", "-2": "15%"},
+        },
+        {
             "topology": "hcb",
             "nodes": {"0": ["Zn-dobpdc", "Al-MIL-53"]},  # the latter fails
             "edges": {"0-0": ["", "phenylene"]},
@@ -157,7 +166,13 @@ def test_results_can_be_saved_in_any_choice_and_order(client):
             "nets": 2,
         },
     ],
-    ids=["ordinary blocks and slots", "missing linkers", "rods", "nets"],
+    ids=[
+        "ordinary blocks and slots",
+        "missing linkers",
+        "a share of two classes",
+        "rods",
+        "nets",
+    ],
 )
 def test_code_builds_the_same_files(
     client, tmp_path, monkeypatch, capsys, order

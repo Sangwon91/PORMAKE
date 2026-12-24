@@ -78,6 +78,9 @@ class BuildingBlock:
         comment line.
     connection_point_indices : numpy.ndarray
         Indices into ``atoms`` of the ``"X"`` connection points.
+    cap : BuildingBlock or None
+        If :mod:`pormake.capping` made this block, what sits on its ends. All
+        its atoms belong to copies of that block, one after the other.
     local_structure_func : callable or None
         The normalization function forwarded to ``LocalStructure``.
     """
@@ -136,6 +139,7 @@ class BuildingBlock:
         self._has_metal = None
         self.local_structure_func = local_structure_func
         self._replaces = None
+        self.cap = None
 
         self.check_bonds()
 
@@ -172,6 +176,8 @@ class BuildingBlock:
         _bb.atoms.set_positions(-_bb.atoms.get_positions())
         if self.replaces is not None:
             _bb.replaces = self.replaces.make_chiral_building_block()
+        if self.cap is not None:
+            _bb.cap = self.cap.make_chiral_building_block()
         return _bb
 
     def local_structure(self):
@@ -346,6 +352,26 @@ class BuildingBlock:
     def replaces(self, bb):
         """Set the block, which must lie in the same place."""
         self._replaces = bb
+
+    @property
+    def parts(self):
+        """Which atoms were put together on purpose.
+
+        The atoms of a block belong together, even if they are close without a
+        bond. This does not hold for caps: each of them was made on its own.
+
+        Returns
+        -------
+        numpy.ndarray of int, shape (n_atoms,)
+            The number of the cap that an atom belongs to, or 0 in a block that
+            does not consist of caps. Connection points have 0, too.
+        """
+        parts = np.zeros(self.n_atoms, dtype=int)
+        if self.cap is not None:
+            real = self.atoms.numbers > 0
+            size = np.count_nonzero(self.cap.atoms.numbers)
+            parts[real] = np.arange(np.count_nonzero(real)) // size
+        return parts
 
     @property
     def n_connection_points(self):

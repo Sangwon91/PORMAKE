@@ -48,11 +48,14 @@ const SPECIAL = [
 ];
 // Every net has two nodes and three edges per cell; the last edge is in a class
 // of its own. Nets called "layer" are layers. One called "layers" has two types
-// of nodes, as has every net after a step of symmetry.
+// of nodes, as has every net after a step of symmetry. In "splits", that makes
+// the class a type of its own.
 function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
   const cells = supercell.split("x").reduce((product, n) => product * n, 1);
   const types = name === "layers" || symmetry ? [0, 1] : [0, 0];
   const pair = `${types[0]}-${types[1]}`;
+  const lastPair = name === "splits" && symmetry ? "1-1" : pair;
+  const classes = [{ type: "-1", count: 2 * cells }, { type: "-2", count: cells }];
   const slots = (first, n) => Array.from({ length: cells * n }, (_, i) => 5 * Math.floor(i / n) + first + (i % n));
   const position = [0, 0, 0];
   return {
@@ -60,10 +63,11 @@ function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
     n_nodes: 2 * cells, n_edges: 3 * cells, cell: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
     entries: name.endsWith(".cgd") ? ["first", "second"] : [], steps: symmetry ? symmetry.split(".") : [],
     node_types: [...new Set(types)].map((type) => ({ type, connections: 3, count: 2 * cells / new Set(types).size })),
-    edge_types: [{ type: pair, count: 3 * cells, classes: [{ type: "-1", count: 2 * cells }, { type: "-2", count: cells }] }],
+    edge_types: lastPair === pair ? [{ type: pair, count: 3 * cells, classes }]
+      : [pair, lastPair].map((type, i) => ({ type, count: classes[i].count, classes: [classes[i]] })),
     nodes: slots(0, 2).map((slot) => ({ slot, type: types[slot % 5], position })),
     edges: slots(2, 3).map((slot) => ({
-      slot, type: pair, symmetry_type: slot % 5 === 4 ? -2 : -1,
+      slot, type: slot % 5 === 4 ? lastPair : pair, symmetry_type: slot % 5 === 4 ? -2 : -1,
       ends: [0, 1].map((end) => ({ slot: slot - (slot % 5) + end, position })),
     })),
   };
@@ -86,6 +90,7 @@ const describeArrangement = (title, a, more = {}) => ({
 const describeMissing = ({ removed = [], drawn = {}, seed }) => ({
   slots: [...removed, ...Object.keys(drawn).map(() => 1 + seed)],
   drawn: Object.fromEntries(Object.keys(drawn).map((type) => [type, [1, 3]])),
+  notes: Object.values(drawn).filter((amount) => amount === "1%").map(() => "This takes nothing out."),
   ...(removed.includes(0) && removed.includes(1) && removed.length === 2
     ? { problem: "Nothing is left.", choices: { cells: [2, 1, 1] } } : {}),
 });
@@ -1095,8 +1100,12 @@ const CHECKS = {
     enter($("draw-amount"), "0");
     $("draw").click();
     equal($("cap-message").textContent.startsWith("Take out more than 0"), true, "the message");
+    enter($("draw-amount"), "1");
+    $("draw").click();
+    await until(() => $("defects-problem").textContent === "This takes nothing out.", "the warning");
     enter($("draw-amount"), "12.5");
     $("draw").click();
+    await until(() => $("defects-problem").textContent === "", "the end of the warning");
     equal(text([lastCode().drawn, lastCode().seed]), '[{"0-0":"12.5%"},1]', "the order");
     await until(() => $("taken-out").textContent.includes("1 of 3 linkers of edge 0-0, 12.5%"), "the number");
     await until(() => $("slot-edge-0-0").textContent.includes("1 taken out"), "the note at the type");
@@ -1146,6 +1155,22 @@ const CHECKS = {
     (await until(() => $("subgroups").querySelector("button"), "a subgroup")).click();
     await until(() => $("slot-node-1"), "the second type");
     equal(text(lastCode().drawn), '{"0-1":"20%","-2":"1"}', "what chance takes by the new types");
+  },
+
+  async a_number_becomes_a_share_of_several_types() {
+    history.pushState(null, "", "?net=splits&node.0=N1&edge.0-0=L1&drawn.0-0=2");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("taken-out").textContent.includes("1 of 3 linkers"), "the number");
+    $("symmetry").open = true;
+    (await until(() => $("subgroups").querySelector("button"), "a subgroup")).click();
+    await until(() => $("slot-node-1"), "the second type");
+    equal(text(lastCode().drawn), '{"0-1":"66.667%","1-1":"66.667%"}', "what chance takes of both");
+  },
+
+  async a_type_without_one_of_its_classes_is_named() {
+    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&drawn.0-0=1&drawn.-2=1");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("taken-out").textContent.includes("1 of 3 linkers of edge 0-0 (its other classes)"), "it");
   },
 
   async a_file_can_be_the_cap() {

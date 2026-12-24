@@ -190,8 +190,8 @@ methods are the same as well. Please check these points:
 - Rounding errors do not decide between arrangements that fit equally well, so
   `PeriodicBuilder` returns the same ones in the same order on every platform.
 - `info["min_contact"]`, the closest contact relative to the van der Waals radii. Atoms in
-  the same block do not count, but those in its periodic images do. Below about 0.75, atoms
-  overlap, and a warning says so.
+  the same block do not count, but those in its periodic images do, and so do two caps that
+  replace one block. Below about 0.75, atoms overlap, and a warning says so.
 - `pormake.decompose` takes the CIF file of a crystal apart into building blocks and their
   net, and accounts for every other atom in it: guests, ions, disorder, missing hydrogen.
   `verify` builds the crystal again from the parts and compares all atoms, `replace`

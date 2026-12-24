@@ -28,7 +28,9 @@ export const state = {
   extra: new Map(), // "node 0" or "edge 0-1" -> further blocks, for "many"
   turns: {}, // slot -> fixed order of the connection points
   removed: new Set(), // slots that somebody has taken out
-  drawn: {}, // edge type or class -> how many linkers chance takes out, "3" or "10%"
+  // Edge type or class -> how many linkers chance takes out, "3" or "10%". A
+  // class that is listed here no longer counts for its type.
+  drawn: {},
   seed: 1, // another one draws other linkers
   cap: "H", // element or block that closes the open ends
   elements: [], // those that can be a cap
@@ -382,6 +384,18 @@ function originOf(newCells) {
   };
 }
 
+// The amounts for the types that one type falls into. The server draws the same
+// share of several types as if they were one, so a number becomes the share
+// that it is.
+function amountsFor(types, amount, type) {
+  if (types.length > 1 && !amount.endsWith("%")) {
+    const all = state.missing?.drawn[type]?.[1]
+      ?? edgesOf(state.net, type).filter((slot) => hasLinker(slot) && !state.removed.has(slot)).length;
+    if (all) return types.map((each) => [each, `${Number((100 * Math.min(1, amount / all)).toFixed(3))}%`]);
+  }
+  return types.map((each) => [each, amount]);
+}
+
 const mostFrequent = (values) => {
   const counts = new Map();
   for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
@@ -405,8 +419,7 @@ function carryDefects(net, origin) {
     const old = new Set(edgesOf(state.net, type));
     const key = type.startsWith("-") ? "symmetry_type" : "type";
     const types = [...new Set(net.edges.filter(({ slot }) => old.has(origin(slot))).map((edge) => String(edge[key])))];
-    // A share is the same of every part, a number is not.
-    for (const each of amount.endsWith("%") ? types : types.slice(0, 1)) drawn[each] = amount;
+    Object.assign(drawn, Object.fromEntries(amountsFor(types, amount, type)));
   }
   return { removed, drawn };
 }
