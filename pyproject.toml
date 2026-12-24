@@ -40,6 +40,8 @@ dependencies = [
     "numpy>=1.26",
     "pymatgen>=2023.8.10",
     "scipy>=1.11.1",
+    # Older versions misidentify subgroups, e.g. R-3m as P-1.
+    "spglib>=2.7.0",
 ]
 
 [project.urls]

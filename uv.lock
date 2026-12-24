@@ -2637,6 +2637,7 @@ dependencies = [
     { name = "pymatgen" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "spglib" },
 ]
 
 [package.dev-dependencies]
@@ -2658,6 +2659,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "pymatgen", specifier = ">=2023.8.10" },
     { name = "scipy", specifier = ">=1.11.1" },
+    { name = "spglib", specifier = ">=2.7.0" },
 ]
 
 [package.metadata.requires-dev]
