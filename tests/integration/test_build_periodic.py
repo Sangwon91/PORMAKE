@@ -402,14 +402,32 @@ def test_the_arrangement_that_bends_least_to_make_room_wins(database):
     assert np.allclose(found[0].atoms.positions, framework.atoms.positions)
 
 
-def test_joints_are_not_bent_where_an_arrangement_fits(hcb, database):
-    """Not even if the joints of that one are bent more by themselves.
-
-    One that fits perfectly could make room by bending them by 3 degrees.
-    """
+def test_joints_are_bent_on_purpose_where_that_fits_better(hcb, database):
+    """The best arrangement that has room by itself bends them by 11 degrees."""
     framework = build(hcb, load("Zn-IRMOF-74"), database.get_bb("E54"))
     assert framework.info["min_contact"] >= 0.75
-    assert 9 < framework.info["max_bend"] < 12
+    assert framework.info["max_bend"] < 4
+
+
+def test_joints_are_not_bent_on_purpose_where_an_arrangement_fits(
+    sql, database
+):
+    """Not even if that brings planes closer to being coplanar."""
+    bbs = blocks(sql, load("Al-MIL-53"), database.get_bb("E85"))
+    found = [f.info for f in PeriodicBuilder().build_all(sql, bbs)]
+    free = [info for info in found if info["min_contact"] >= 0.75]
+    assert free[0]["max_bend"] < 0.1
+    assert any(
+        info["max_bend"] > 10 and info["max_twist"] < free[0]["max_twist"] - 60
+        for info in free
+    )
+
+
+def test_straight_joints_come_before_coplanar_groups(hcb, database):
+    """Another arrangement has smaller twists, but bends of 10 degrees."""
+    framework = build(hcb, load("Zn-IRMOF-74"), database.get_bb("E81"))
+    assert framework.info["min_contact"] >= 0.75
+    assert framework.info["max_bend"] < 0.1
 
 
 @pytest.mark.parametrize(
