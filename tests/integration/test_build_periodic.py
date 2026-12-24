@@ -512,6 +512,85 @@ def test_the_net_decides_how_rods_are_arranged(kgm):
     assert 10 < framework.info["max_bend"] < 30
 
 
+# Handedness.
+
+
+def with_stereocenters(rod):
+    """Return the MOF-74 rod with one CHFCl group on every Zn, all alike."""
+    atoms = rod.atoms.copy()
+    for zn in np.flatnonzero(rod.atoms.numbers == 30):
+        # The open site points away from the axis of the rod.
+        outward = atoms.positions[zn] * [1, 1, 0]
+        outward /= np.linalg.norm(outward)
+        side = np.cross([0, 0, 1], outward)
+        carbon = atoms.positions[zn] + 2.0 * outward
+        atoms += ase.Atoms("C", [carbon])
+        for k, (symbol, length) in enumerate(
+            [("H", 1.09), ("F", 1.36), ("Cl", 1.77)]
+        ):
+            angle = 2 * np.pi * k / 3
+            across = np.array([0, 0, np.cos(angle)]) + np.sin(angle) * side
+            arm = outward / 3 + 8**0.5 / 3 * across
+            atoms += ase.Atoms(symbol, [carbon + length * arm])
+    return PeriodicBlock.from_atoms("enantiopure", atoms)
+
+
+def hands(framework):
+    """Return how many of the CHFCl groups are left- and right-handed."""
+    atoms = framework.atoms
+    count = Counter()
+    for carbon in np.flatnonzero(atoms.numbers == 6):
+        arms = {
+            atoms.symbols[k]: atoms.get_distance(carbon, k, True, True)
+            for k in framework.bonds[(framework.bonds == carbon).any(axis=1)]
+            .ravel()
+            .tolist()
+            if k != carbon
+        }
+        if "Cl" in arms:
+            volume = np.linalg.det([arms["H"], arms["F"], arms["Cl"]])
+            count[bool(volume > 0)] += 1
+    return sorted(count.values())
+
+
+def test_an_enantiopure_rod_gives_an_enantiopure_framework(hcb):
+    """Stereocenters do not change their hand unless asked to."""
+    bbs = blocks(hcb, with_stereocenters(load("Zn-MOF-74")), load("dobdc-ring"))
+    builder = PeriodicBuilder()
+    for framework in builder.build_all(hcb, bbs):
+        assert hands(framework) == [6]
+        assert framework.info["mirrored"] == ()
+
+    racemic = builder.build(hcb, bbs, mirror=True)
+    assert hands(racemic) == [3, 3]
+
+
+def test_mirrored_rods_are_reported(hcb, caplog):
+    """The rod of MOF-74 is a helix, and the crystal contains both hands."""
+    bbs = blocks(hcb, load("Zn-MOF-74"), load("dobdc-ring"))
+    caplog.set_level("INFO", logger="pormake")
+    framework = PeriodicBuilder().build(hcb, bbs)
+    assert len(framework.info["mirrored"]) == 1
+    assert "mirror image" in caplog.text
+    assert "Zn-MOF-74" in caplog.text
+
+
+def test_mirroring_can_be_forbidden(hcb):
+    """Rods of one hand cannot be related by the inversion of R-3."""
+    bbs = blocks(hcb, load("Zn-dobpdc"))
+    framework = PeriodicBuilder().build(hcb, bbs, mirror=False)
+    assert framework.info["mirrored"] == ()
+    # COD 1567635, or its mirror image.
+    assert symmetry(framework.atoms)[0] in {152, 154}
+
+
+def test_a_mirrored_rod_that_equals_the_original_is_not_reported(sql, kgm):
+    """The chain of MIL-53 has mirror planes."""
+    for net in (sql, kgm):
+        framework = build(net, load("Al-MIL-53"), load("phenylene"))
+        assert framework.info["mirrored"] == ()
+
+
 # The report on the fit.
 
 

@@ -207,3 +207,49 @@ def test_cutting_checks_what_it_is_given(crystal):
     crystal += ase.Atoms("O", [[0, 2, 0]])
     with pytest.raises(ValueError, match="in all three directions"):
         cut_blocks(crystal, [])
+
+
+@pytest.mark.parametrize(
+    ("name", "is_chiral"),
+    [
+        # Helices along a threefold screw axis.
+        ("Zn-MOF-74", True),
+        ("Zn-dobpdc", True),
+        # Mirror planes.
+        ("Al-MIL-53", False),
+        ("Zn2-bdc2", False),
+        ("Zn2-bdc2-py2", False),
+    ],
+)
+def test_chiral_blocks_differ_from_their_mirror_images(name, is_chiral):
+    """The answer does not depend on how the block lies in its frame."""
+    block = load_periodic_block(name)
+    assert block.is_chiral == is_chiral
+    assert not block.stereocenters.size
+    angle = 0.3
+    turn = np.array(
+        [
+            [np.cos(angle), np.sin(angle), 0],
+            [-np.sin(angle), np.cos(angle), 0],
+            [0, 0, 1],
+        ]
+    )
+    if block.periodicity == 1:
+        moved = block.transformed(turn, (1.0, 2.0, 3.0))
+        assert moved.is_chiral == is_chiral
+
+
+def test_only_centers_with_four_different_groups_are_stereocenters():
+    """In CHFCl-Zn, the metal is no stereocenter, and CH2F has none."""
+    tetrahedron = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+    for symbols, expected in (("HFCl", [1]), ("HHF", [])):
+        atoms = ase.Atoms(
+            "ZnC" + symbols,
+            positions=np.vstack([[2, 2, 2], [0, 0, 0], tetrahedron[1:]]),
+            cell=[0, 0, 7],
+            pbc=[False, False, True],
+        )
+        rod = PeriodicBlock.from_atoms(
+            "rod", atoms, bonds=[(1, 0), (1, 2), (1, 3), (1, 4)]
+        )
+        assert rod.stereocenters.tolist() == expected

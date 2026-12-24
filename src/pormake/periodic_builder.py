@@ -45,7 +45,12 @@ from .contacts import CLASH_FRACTION, clash_radii
 from .framework import Framework
 from .log import logger
 from .net import NetDescription, NetEdge, NetNode
-from .periodic_block import PeriodicBlock
+from .periodic_block import (
+    SAME_PLACE,
+    PeriodicBlock,
+    rotation,
+    sheet_symmetries,
+)
 from .periodic_joints import (
     BEND_LENGTH,
     NO_LINKER,
@@ -81,9 +86,7 @@ N_REFINED = 16
 # Pairings of connection points tried per edge and pair of orientations.
 MAX_JOINTS = 4
 
-# Two orientations of a block, or two crystals, are the same if their atoms
-# agree this well (angstrom), and their lattices this well (relative).
-SYMMETRY_TOLERANCE = 0.05
+# Lattices are the same if their vectors agree this well (relative).
 LATTICE_TOLERANCE = 5e-3
 
 # Crystals are compared only if their scores (square angstrom) and volumes
@@ -193,7 +196,7 @@ class PeriodicBuilder:
         bbs = Builder().make_bbs_by_type(topology, node_bbs, edge_bbs)
         return self.build(topology, bbs, **kwargs)
 
-    def build(self, topology, bbs, *, wrap=True):
+    def build(self, topology, bbs, *, mirror=None, wrap=True):
         """Build a framework from a block for every slot of the net.
 
         Parameters
@@ -207,6 +210,11 @@ class PeriodicBuilder:
             ``BuildingBlock``, or ``None`` to bond the nodes directly. A
             linker needs an even number of connection points, half of which
             go to each side.
+        mirror : bool, optional
+            Whether rods and sheets may be placed as their mirror images. By
+            default, all but those with stereocenters may. A rod can be
+            chiral without them: MOF-74 contains helices of both hands.
+            Linkers are never mirrored.
         wrap : bool, optional
             Whether to move all atoms into the unit cell.
 
@@ -231,6 +239,8 @@ class PeriodicBuilder:
                 below about 0.75 mean that atoms overlap. Straight linkers
                 are turned about their axes, away from the coplanar
                 arrangement, where that prevents it.
+            ``mirrored``
+                The node slots with the mirror image of a chiral block.
             ``strains``
                 Per slot, the relative change of the period of a node.
             ``relax_obj``
@@ -245,9 +255,9 @@ class PeriodicBuilder:
             connection points unpaired or cannot be joined without large
             gaps or bends.
         """
-        return self._frameworks(topology, bbs, wrap, only_best=True)[0]
+        return self._frameworks(topology, bbs, mirror, wrap, only_best=True)[0]
 
-    def build_all(self, topology, bbs, *, wrap=True):
+    def build_all(self, topology, bbs, *, mirror=None, wrap=True):
         """Build every distinct way in which the blocks fit together.
 
         Rods and sheets can often be joined in several ways, for example with
@@ -256,7 +266,7 @@ class PeriodicBuilder:
 
         Parameters
         ----------
-        topology, bbs, wrap
+        topology, bbs, mirror, wrap
             See :meth:`build`.
 
         Returns
@@ -271,11 +281,11 @@ class PeriodicBuilder:
         PeriodicBuildError
             See :meth:`build`.
         """
-        return self._frameworks(topology, bbs, wrap, only_best=False)
+        return self._frameworks(topology, bbs, mirror, wrap, only_best=False)
 
-    def _frameworks(self, topology, bbs, wrap, only_best):
+    def _frameworks(self, topology, bbs, mirror, wrap, only_best):
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
-        assembly = _Assembly(topology, bbs)
+        assembly = _Assembly(topology, bbs, mirror)
         solutions = sorted(
             (assembly.refine(start) for start in assembly.search()),
             key=lambda solution: round(solution.score, 6),
@@ -300,6 +310,13 @@ class PeriodicBuilder:
                 "Atoms overlap: the closest are at %.0f%% of their van der "
                 "Waals distance.",
                 100 * contact,
+            )
+        used = frameworks[:1] if only_best else frameworks
+        if mirrored := {bbs[i].name for f in used for i in f.info["mirrored"]}:
+            logger.info(
+                "Contains the mirror image of %s, see info['mirrored']; pass "
+                "mirror=False to keep all blocks as they are.",
+                " and ".join(sorted(mirrored)),
             )
         return frameworks
 
@@ -422,7 +439,7 @@ class _Crystal:
         _, found = self.tree.query(self._wrapped(points))
         offsets = (points - self.positions[found]) @ np.linalg.inv(self.cell)
         offsets = (offsets - np.rint(offsets)) @ self.cell
-        close = np.linalg.norm(offsets, axis=-1) < SYMMETRY_TOLERANCE
+        close = np.linalg.norm(offsets, axis=-1) < SAME_PLACE
         return (close & (self.numbers[found] == numbers)).all(axis=1)
 
 
@@ -432,7 +449,7 @@ def _isometries(cell, other):
     steps = np.array(list(itertools.product((-1, 0, 1), repeat=3))) @ other
     lengths = np.linalg.norm(steps, axis=1)
     candidates = [
-        steps[np.abs(lengths - length) < SYMMETRY_TOLERANCE]
+        steps[np.abs(lengths - length) < SAME_PLACE]
         for length in np.linalg.norm(cell, axis=1)
     ]
     inverse = np.linalg.inv(cell)
@@ -446,7 +463,7 @@ def _isometries(cell, other):
 class _Assembly:
     """The working state of one build."""
 
-    def __init__(self, topology, bbs):
+    def __init__(self, topology, bbs, mirror):
         """Check the input and derive everything that does not change."""
         self.topology = topology
         self.linker_bbs = {int(e): bbs[e] for e in topology.edge_indices}
@@ -472,6 +489,10 @@ class _Assembly:
                     f"the linker {self.linker_bbs[e].name} on edge slot {e} "
                     f"has {n} connection points; an even number is needed"
                 )
+        self.may_mirror = {
+            i: not bbs[i].stereocenters.size if mirror is None else mirror
+            for i in self.nodes
+        }
         self.poses = {i: self._find_poses(i, directions[i]) for i in self.nodes}
 
     # Stage 2: orientations.
@@ -500,6 +521,8 @@ class _Assembly:
 
         found = {}
         for variant, matrix in enumerate(self._orthogonal_matrices(block)):
+            if np.linalg.det(matrix) < 0 and not self.may_mirror[node]:
+                continue
             cosines = flat @ matrix @ directions.T
             ends = np.argmax(cosines.round(6), axis=1)
             if len(set(ends.tolist())) < len(directions):
@@ -514,7 +537,7 @@ class _Assembly:
             found.values(), key=lambda item: item[0].round(6)
         ):
             image = block.transformed(matrix)
-            if any(self._is_same(image, other) for other in images):
+            if any(image.coincides_with(other) for other in images):
                 continue
             images.append(image)
             poses.append(
@@ -546,44 +569,12 @@ class _Assembly:
             # As it is, turned over, mirrored, turned over and mirrored.
             for signs in [(1, 1, 1), (1, -1, -1), (1, -1, 1), (1, 1, -1)]:
                 for k in range(self.n_rotations):
-                    yield np.diag(signs) @ _rotation(
+                    yield np.diag(signs) @ rotation(
                         np.radians(k * ROD_ROTATION_STEP)
                     )
             return
 
-        # Sheets: the symmetry operations of their lattice, up or down.
-        lattice = block.lattice[:, :2]
-        metric = lattice @ lattice.T
-        entries = itertools.product((1, 0, -1), repeat=4)
-        for w in (np.array(e).reshape(2, 2) for e in entries):
-            if np.abs(w @ metric @ w.T - metric).max() > 1e-3 * metric.max():
-                continue
-            # Remove the tiny strain allowed by the tolerance.
-            u, _, vt = np.linalg.svd(np.linalg.inv(lattice) @ w @ lattice)
-            for up in (1.0, -1.0):
-                matrix = np.diag([0.0, 0.0, up])
-                matrix[:2, :2] = u @ vt
-                yield matrix
-
-    def _is_same(self, block, other):
-        """Return whether two blocks differ only by a translation."""
-        numbers = block.atoms.numbers
-        kinds, counts = np.unique(numbers, return_counts=True)
-        rare = np.flatnonzero(numbers == kinds[np.argmin(counts)])
-        inverse = np.linalg.pinv(self.lattice)
-        differs = numbers[:, np.newaxis] != numbers
-        for k in rare:
-            shift = other.atoms.positions[rare[0]] - block.atoms.positions[k]
-            offsets = (
-                block.atoms.positions[:, np.newaxis]
-                + shift
-                - other.atoms.positions
-            )
-            offsets -= np.rint(offsets @ inverse) @ self.lattice
-            distances = np.linalg.norm(offsets, axis=-1) + 1e3 * differs
-            if distances.min(axis=1).max() < SYMMETRY_TOLERANCE:
-                return True
-        return False
+        yield from sheet_symmetries(block.lattice)
 
     # Stage 3: combination.
 
@@ -594,6 +585,10 @@ class _Assembly:
         and only the best partial combinations are kept.
         """
         cache = {}
+        mirrored = {
+            i: [np.linalg.det(pose.matrix) < 0 for pose in poses]
+            for i, poses in self.poses.items()
+        }
 
         def joints(edge, pose, other_pose):
             """Return the joints of an edge for two poses, given by index."""
@@ -635,7 +630,13 @@ class _Assembly:
                     )
             if not grown:
                 self._raise_unpaired(edges)
-            grown.sort(key=lambda state: round(state.cost, 6))
+            # Among equals, blocks as they are come before mirror images.
+            grown.sort(
+                key=lambda state: (
+                    round(state.cost, 6),
+                    sum(mirrored[i][pose] for i, pose in state.poses.items()),
+                )
+            )
             states = grown[:BEAM_WIDTH]
 
         starts = [self._close(state) for state in states]
@@ -857,7 +858,7 @@ class _Assembly:
         twist : float
             Sum of the twist mismatches of all joints.
         """
-        turns = dict(zip(self.nodes, map(_rotation, angles), strict=True))
+        turns = dict(zip(self.nodes, map(rotation, angles), strict=True))
         positions = dict(zip(self.nodes, positions, strict=True))
         poses = {i: self.poses[i][poses[i]] for i in self.nodes}
         placed = {
@@ -917,7 +918,7 @@ class _Assembly:
         def residuals(x):
             """Return gaps and bends of all joints."""
             free, shifts, angles = unpack(x)
-            rotations = np.array([_rotation(angle) for angle in angles])
+            rotations = np.array([rotation(angle) for angle in angles])
             parts = []
             for group in groups:
                 turn = rotations[group.nodes]
@@ -1017,12 +1018,22 @@ class _Assembly:
             "max_bend": max(j.bend for j in junctions),
             "max_twist": max(twists) if twists else np.nan,
             "min_contact": _min_contact(atoms, bonds, vectors),
+            "mirrored": self._mirrored(solution),
             "strains": self.strains,
             "relax_obj": solution.misfit,
             "max_rmsd": max(rmsds),
             "mean_rmsd": float(np.mean(rmsds)),
         }
         return Framework(atoms, bonds, bond_types, info, wrap=wrap)
+
+    def _mirrored(self, solution):
+        """Return the nodes with a block that differs from the original."""
+        return tuple(
+            i
+            for i in self.nodes
+            if np.linalg.det(solution.matrices[i]) < 0
+            and self.blocks[i].is_chiral
+        )
 
     def _without_overlap(self, solution):
         """Turn straight linkers about their axes where atoms overlap.
@@ -1269,12 +1280,6 @@ class _LinkGroup:
     directions: np.ndarray
     own_points: np.ndarray
     own_directions: np.ndarray
-
-
-def _rotation(angle):
-    """Return the matrix that turns row vectors about z by an angle."""
-    cos, sin = np.cos(angle), np.sin(angle)
-    return np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]])
 
 
 def _volume(vectors):
