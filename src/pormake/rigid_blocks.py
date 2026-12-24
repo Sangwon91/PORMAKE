@@ -64,7 +64,7 @@ HINGE_WEIGHT = BEND_WEIGHT / 12
 SKIN = 0.8
 
 # Bounds of the search for a minimum: steps, attempts to shorten a step, and
-# the longest step (angstrom or radians).
+# the longest step of a block (angstrom or radians).
 MAX_STEPS = 60
 MAX_ATTEMPTS = 12
 MAX_MOVE = 0.6
@@ -759,9 +759,10 @@ class RigidBlocks:
         if self._pairs is None:
             return True
         *_, positions, cell = self._pairs
-        moved = np.abs(self.positions(arrangement) - positions).max()
-        strained = np.abs(arrangement.cell - cell).max()
-        return max(moved, strained) > SKIN / 4
+        moved = self.positions(arrangement) - positions
+        strained = arrangement.cell - cell
+        longest = np.linalg.norm(np.vstack([moved, strained]), axis=1).max()
+        return longest > SKIN / 4
 
     # --- Relaxation ---------------------------------------------------------
 
@@ -829,7 +830,7 @@ class RigidBlocks:
             solve = _damped_solver(reduced.T @ reduced, gradient)
             for _ in range(MAX_ATTEMPTS):
                 step = -(motions @ solve(damping))
-                size = np.abs(step).max()
+                size = np.linalg.norm(step.reshape(-1, 3), axis=1).max()
                 step *= min(1.0, MAX_MOVE / size)
                 trial = self.moved(arrangement, step)
                 trial_strain = self._strain(trial)

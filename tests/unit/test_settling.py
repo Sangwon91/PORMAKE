@@ -5,8 +5,9 @@ from ase.geometry import cell_to_cellpar
 from settling_tools import bonds_and_angles, build, joined_blocks
 
 import pormake
+from pormake.joint_symmetry import Symmetry
 from pormake.rigid_blocks import RigidBlocks
-from pormake.settling import SAME_STRAIN, _Symmetry, settle
+from pormake.settling import SAME_STRAIN, settle
 
 HKUST1 = ("tbo", ("N10", "N409"))
 ZIF8 = ("sod", "N_tetrahedral_Zn", "E_2-methylimidazolate")
@@ -135,6 +136,20 @@ def test_result_does_not_depend_on_the_description(structure, settled, change):
     )
 
 
+@pytest.mark.slow
+def test_equally_good_sides_do_not_depend_on_the_numbers():
+    """This net has several orbits of linkers that can bend to four sides."""
+    structure = joined_blocks(build("zni", "N_tetrahedral_Zn", "E_imidazolate"))
+    first, again = (
+        settle(*renumbered(*structure, np.random.default_rng(seed)))
+        for seed in (1, 2)
+    )
+    assert again.space_group == first.space_group
+    np.testing.assert_allclose(
+        cell_parameters(again), cell_parameters(first), atol=2e-3
+    )
+
+
 def test_result_is_reproducible(structure, settled):
     again = settle(*structure)
     assert np.array_equal(again.cell, settled.cell)
@@ -176,12 +191,13 @@ class TestSymmetry:
             (CHABAZITE, "R-3m"),
             (CARBOXYLATE, "Fd-3m"),
             (("mfi", "N_tetrahedral_Si", "E_oxide"), "Pnma"),
+            (("pcu", "N16", None, (3, 3, 3)), "Pm-3m"),
         ],
     )
     def test_of_the_joints_is_that_of_the_net(self, case, symbol):
         """The groups are those of the nets in RCSR, and of the zeolite MFI."""
         model = RigidBlocks(*joined_blocks(build(*case)))
-        symmetry = _Symmetry(model)
+        symmetry = Symmetry(model)
         assert symmetry.symbol(symmetry.full.members) == symbol
 
     def test_different_blocks_are_not_equivalent(self):
@@ -190,7 +206,7 @@ class TestSymmetry:
         first = next(i for i, b in enumerate(blocks) if b.name != "E_oxide")
         germanium.atoms.translate(blocks[first].centroid)
         blocks = [*blocks[:first], germanium, *blocks[first + 1 :]]
-        symmetry = _Symmetry(RigidBlocks(blocks, joints, cell))
+        symmetry = Symmetry(RigidBlocks(blocks, joints, cell))
         assert len(symmetry.full.members) == 4
 
 
@@ -199,14 +215,14 @@ class TestVolume:
         """Without a bend nothing can be larger than primitive cubic MOF-5."""
         model = RigidBlocks(*joined_blocks(build("pcu", "N16", "E14")))
         cell = model.placed.cell
-        assert _Symmetry(model).min_volume(cell) == pytest.approx(
+        assert Symmetry(model).min_volume(cell) == pytest.approx(
             0.5 * abs(np.linalg.det(cell)), rel=1e-3
         )
 
     def test_a_folded_cell_must_not_lose_more(self):
         model = RigidBlocks(*joined_blocks(build("pcu", "N16", "E14")))
         flat = model.placed.cell @ np.diag([1, 1, 0.3])
-        assert _Symmetry(model).min_volume(flat) == pytest.approx(
+        assert Symmetry(model).min_volume(flat) == pytest.approx(
             abs(np.linalg.det(flat))
         )
 
@@ -214,7 +230,7 @@ class TestVolume:
         """Chains of bent joints would flatten this net without strain."""
         blocks, joints, cell = joined_blocks(build("srs-a", "N411", "E1"))
         settled = settle(blocks, joints, cell)
-        minimum = _Symmetry(RigidBlocks(blocks, joints, cell)).min_volume(cell)
+        minimum = Symmetry(RigidBlocks(blocks, joints, cell)).min_volume(cell)
         assert settled.folded
         assert abs(np.linalg.det(settled.cell)) > 0.97 * minimum
 

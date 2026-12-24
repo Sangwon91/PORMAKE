@@ -71,9 +71,9 @@ def test_derivative_agrees_with_finite_differences(case):
 
 
 def test_only_the_shape_counts():
-    """Turning everything, or shifting it, changes no strain."""
+    """Turning everything, or shifting it, changes no strain and no step."""
     model = model_of(ZIF8)
-    start = disturbed(model, 0.05)
+    start = disturbed(model, 0.3)
     turn = np.linalg.qr(np.random.default_rng(3).normal(size=(3, 3)))[0]
     turn *= np.linalg.det(turn)
     turned = start._replace(
@@ -82,6 +82,8 @@ def test_only_the_shape_counts():
         cell=start.cell @ turn,
     )
     assert model.strain(turned) == pytest.approx(model.strain(start), rel=1e-9)
+    strains = [model.relax(a, steps=5)[1] for a in (start, turned)]
+    assert strains[1] == pytest.approx(strains[0], rel=1e-6)
 
 
 @pytest.mark.parametrize("case", [ZIF8, SODALITE])
