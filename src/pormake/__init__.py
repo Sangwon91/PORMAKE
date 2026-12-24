@@ -41,6 +41,8 @@ Topology
 cut_blocks, load_periodic_block, stack
     Make a rod or sheet from a crystal, load a bundled one, and arrange
     sheets without connection points.
+decompose
+    Take a crystal apart into building blocks and their net.
 log
     Switches for the messages, such as ``log.disable_print()``.
 utils
@@ -56,6 +58,7 @@ if TYPE_CHECKING:
     from .builder import Builder
     from .building_block import BuildingBlock
     from .database import Database
+    from .decomposer import decompose
     from .locator import Locator
     from .periodic_block import PeriodicBlock, cut_blocks, load_periodic_block
     from .periodic_builder import PeriodicBuilder, stack
@@ -77,6 +80,7 @@ _MODULE_OF = {
     "Scaler": "scaler",
     "Topology": "topology",
     "cut_blocks": "periodic_block",
+    "decompose": "decomposer",
     "load_periodic_block": "periodic_block",
     "stack": "periodic_builder",
 }
@@ -91,6 +95,7 @@ __all__ = [
     "Scaler",
     "Topology",
     "cut_blocks",
+    "decompose",
     "load_periodic_block",
     # Scripts use this and ``utils`` after ``from pormake import *``.
     "log",

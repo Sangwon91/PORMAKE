@@ -1,0 +1,152 @@
+"""One framework of a crystal with the net its units lie on."""
+
+from collections import Counter
+from dataclasses import dataclass, field
+from functools import cached_property
+
+from .errors import DecompositionError
+from .network import identify
+from .rebuild import net_of_crystal, place_vertices, with_single_edges
+from .rods import net_between_rods, place_rods, shrink
+
+
+@dataclass(eq=False)
+class FrameworkNet:
+    """One framework of a crystal: its units and how they are joined.
+
+    Attributes
+    ----------
+    crystal : Crystal
+        Where it comes from.
+    network : Network
+        Vertices and edges.
+    units : list of (Unit, Member)
+        The unit of every fragment of the framework.
+    copies : int
+        How many separate frameworks the lattice vectors of the crystal make of
+        this one.
+    database : Database
+        Known nets.
+    """
+
+    crystal: object
+    network: object
+    units: list
+    copies: int
+    database: object = field(repr=False)
+
+    @property
+    def has_rods(self):
+        """bool: Whether some units are rods or sheets."""
+        return any(unit.is_periodic for unit, _ in self.units)
+
+    @cached_property
+    def problem(self):
+        """str: Why the framework has no net, empty if it has one."""
+        if not self.network.edges:
+            return "it has no edges"
+        try:
+            self._shrunk  # noqa: B018
+        except DecompositionError as error:
+            return str(error)
+        return ""
+
+    @cached_property
+    def _shrunk(self):
+        """The net between rods or sheets."""
+        return shrink(self.network)
+
+    @cached_property
+    def identity(self):
+        """NetIdentity or None: Which known net this is."""
+        if self.has_rods:
+            if self.problem:
+                return None
+            graph, cell, positions = place_rods(self.crystal, self._shrunk)
+        elif self.network.edges:
+            graph = self.network.graph
+            cell, positions = place_vertices(self.crystal, self.network)
+        else:
+            return None
+        return identify(graph, self.database, cell=cell, positions=positions)
+
+    @cached_property
+    def topology(self):
+        """Topology: The net in the geometry of the crystal.
+
+        Raises
+        ------
+        DecompositionError
+            If there is none, with the reason.
+        """
+        if self.problem and (self.has_rods or not self.network.edges):
+            raise DecompositionError(f"There is no net, {self.problem}.")
+        name = self.crystal.name
+        try:
+            if self.has_rods:
+                return net_between_rods(self.crystal, self._shrunk, name)
+            return net_of_crystal(
+                self.crystal, with_single_edges(self.network), name
+            )
+        except ValueError as error:
+            raise DecompositionError(f"There is no net, {error}.") from error
+
+    @property
+    def names(self):
+        """tuple of str: All names of the net, the most common one first."""
+        return () if self.identity is None else tuple(self.identity.names)
+
+    @property
+    def name(self):
+        """str or None: The most common name of the net."""
+        return self.names[0] if self.names else None
+
+    @property
+    def certainty(self):
+        """str: What the name, or that there is none, is worth."""
+        if self.identity is None:
+            return self.problem
+        return str(self.identity.certainty)
+
+    @property
+    def periodicity(self):
+        """int: Number of directions in which the net repeats."""
+        blocks = max((len(unit.shape.lattice) for unit, _ in self.units))
+        return self.network.rank - blocks
+
+    @cached_property
+    def coordination(self):
+        """dict: Number of vertices per cell, by unit and by neighbors."""
+        ends = [edge.ends for edge in self.network.edges]
+        if self.has_rods and not self.problem:
+            ends = self._shrunk.ends
+        degrees = Counter(v for pair in ends for v in pair)
+        found = Counter(
+            (self.units[f][0].name, degrees[v])
+            for v, f in enumerate(self.network.vertices)
+        )
+        return dict(sorted(found.items()))
+
+    def describe(self):
+        """Return the net in a few words."""
+        if self.name:
+            text = f"{self.name} ({self.certainty})"
+            if others := self.names[1:]:
+                text += f", also called {', '.join(others)}"
+            return text
+        if self.identity is None:
+            return f"none, {self.certainty}"
+        kind = {3: "net", 2: "layer", 1: "chain"}.get(self.periodicity, "net")
+        degrees = sorted({n for _, n in self.coordination})
+        return (
+            f"a {kind} without a known name ({self.certainty}), "
+            f"{','.join(map(str, degrees))}-connected"
+        )
+
+    def __repr__(self):
+        """Return the name of the net and its size."""
+        return (
+            f"FrameworkNet: {self.describe()}, "
+            f"{len(self.network.vertices)} vertices, "
+            f"{len(self.network.edges)} edges"
+        )
