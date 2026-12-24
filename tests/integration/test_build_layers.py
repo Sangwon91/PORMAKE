@@ -82,6 +82,18 @@ def test_a_flat_layer_gets_the_spacing_of_eclipsed_layers(hcb, database):
     assert np.ptp(framework.atoms.positions[:, 2]) < 0.1
 
 
+def test_blocks_that_fit_perfectly_have_no_strain(hcb, database):
+    """Rounding errors must not push it below zero, which nothing can beat."""
+    info = build(database, hcb, "N10", "E14").info
+    assert info["max_rmsd"] < 1e-3
+    assert info["max_twist"] < 0.1
+    np.testing.assert_allclose(
+        info["topology"].atoms.cell.cellpar()[:3],
+        [14.89, 14.89, 6.18],
+        atol=0.05,
+    )
+
+
 @pytest.mark.parametrize("gap", [3.4, 8.0])
 def test_the_gap_separates_the_atoms_of_layers(bilayer, database, gap):
     framework = build(database, bilayer, "N482", "E14", gap=gap)

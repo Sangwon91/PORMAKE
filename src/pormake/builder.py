@@ -51,7 +51,13 @@ from .log import logger
 from .orientation import NodeOrientations
 from .scaler import Scaler
 from .topology import Topology
-from .twist import CLASH_WEIGHT, JointReport, lay_linkers, measure_joints
+from .twist import (
+    CLASH_WEIGHT,
+    JointReport,
+    lay_linkers,
+    measure_joints,
+    stand_up,
+)
 
 # A structure with less strain per edge than this needs no further attempts to
 # improve it.
@@ -735,6 +741,12 @@ class Builder:
         supercell : tuple of int or None
             Repeats of the net that promise a better arrangement.
         """
+        linkers = {
+            id(bbs[edge.slot]): stand_up(bbs[edge.slot])
+            for edge in edges
+            if bbs[edge.slot] is not None
+        }
+        bbs = [linkers.get(id(bb), bb) for bb in bbs]
         fits = _list_fits(topology, bbs, given, gains)
         orientations = NodeOrientations(
             topology, edges, bbs, permutations, fits

@@ -194,3 +194,12 @@ def test_atoms_of_one_block_are_no_contacts_but_its_copies_are():
 def test_crushed_cell_has_no_contact_to_measure():
     atoms = ase.Atoms("He2", [[0, 0, 0], [0.5, 0, 0]], cell=[1] * 3, pbc=True)
     assert closest_contact(atoms, NO_BONDS, NO_IMAGES) == 0.0
+
+
+def test_blocks_without_any_contact_are_as_far_apart_as_can_be():
+    """Nothing is left to compare if all atoms belong to one block."""
+    atoms = ase.Atoms("CO", [[5, 5, 5], [5, 5, 7]], cell=[30] * 3, pbc=True)
+    no_bonds = np.empty((0, 2), dtype=int), np.empty((0, 3), dtype=int)
+    assert closest_contact(atoms, *no_bonds) < 1
+    assert closest_contact(atoms, *no_bonds, blocks=[0, 0]) == 1
+    assert total_overlap(atoms, *no_bonds, blocks=[0, 0]) == 0
