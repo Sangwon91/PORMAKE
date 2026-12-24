@@ -97,6 +97,9 @@ workflow file directly (OIDC), so there is no token to keep.
    link at the end of the file.
 2. Merge it after the checks have passed.
 3. Tag the merge commit as `vX.Y.Z`, with the `v`, and push the tag.
+4. In the next pull request, set the version of the coming release with `.dev0` at the
+   end, such as `uv version 0.4.0.dev0`. A package built from the repository is then
+   not mistaken for the one on PyPI.
 
 `.github/workflows/release.yml` then checks that the tag equals the version and that
 the changelog has a section for it, runs all checks again, uploads the files that

@@ -1,6 +1,6 @@
 [project]
 name = "pormake"
-version = "0.2.3"
+version = "0.3.0.dev0"
 description = "Python library for the construction of porous materials using topology and building blocks"
 license = "MIT"
 license-files = ["LICENSE.md"]
@@ -39,8 +39,9 @@ dependencies = [
     "numpy>=1.26",
     "pymatgen>=2024.5.1",
     "scipy>=1.11.2",
-    # Older versions misidentify subgroups, e.g. R-3m as P-1.
-    "spglib>=2.7.0",
+    # Older versions misidentify subgroups, e.g. R-3m as P-1. There is none for
+    # web browsers (Pyodide), where only lowering the symmetry needs it.
+    "spglib>=2.7.0; sys_platform != 'emscripten'",
 ]
 
 [project.scripts]
