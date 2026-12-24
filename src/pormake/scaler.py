@@ -137,7 +137,8 @@ class Scaler:
             _strain,
             x0=np.concatenate(
                 [
-                    topology.atoms.get_scaled_positions().reshape(-1),
+                    # Folding -1e-17 to 1 would contradict the edge images.
+                    topology.atoms.get_scaled_positions(wrap=False).reshape(-1),
                     topology.atoms.cell[:].reshape(-1),
                 ]
             ),

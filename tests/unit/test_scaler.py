@@ -141,3 +141,28 @@ def test_length_weight_favors_lengths_over_angles(database, locator):
         )
 
     assert length_error(100.0) < 0.5 * length_error(1.0)
+
+
+def test_noise_at_the_cell_face_does_not_move_a_node(database, locator):
+    """A coordinate of -1e-12 is 0, not 1.
+
+    Folding it into the cell would move the node by a whole cell while its
+    edges still lead to where it was.
+    """
+    topology = database.get_topo("ggl")
+    nodes = {0: database.get_bb("N164"), 1: database.get_bb("N285")}
+    blocks, permutations = place(topology, locator, nodes)
+
+    def misfit(value):
+        noisy = topology.copy()
+        scaled = noisy.atoms.get_scaled_positions(wrap=False).round(9)
+        assert (scaled[topology.node_indices] == 0).any()
+        scaled[scaled % 1 == 0] = value
+        noisy.atoms.set_scaled_positions(scaled)
+        return (
+            Scaler()
+            .scale(noisy, blocks, permutations, return_result=True)[1]
+            .fun
+        )
+
+    assert misfit(-1e-12) == pytest.approx(misfit(0.0), rel=1e-3)
