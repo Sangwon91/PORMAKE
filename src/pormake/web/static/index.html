@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PORMAKE</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>PORMAKE</h1>
+    <p>Put building blocks on a net, look at the structure, save it as CIF.</p>
+  </header>
+
+  <main>
+    <section id="setup" aria-labelledby="setup-title">
+      <h2 id="setup-title">Structure</h2>
+      <form id="net-form">
+        <label for="net">Net</label>
+        <div class="row">
+          <input id="net" list="net-names" autocomplete="off" autocapitalize="off"
+                 spellcheck="false" placeholder="Such as tbo" required>
+          <button type="submit">Open</button>
+        </div>
+        <datalist id="net-names"></datalist>
+        <p id="net-count" class="hint"></p>
+      </form>
+      <p id="net-message" class="message" role="alert"></p>
+
+      <div id="net-details" hidden>
+        <p id="net-facts"></p>
+        <h3>Nodes</h3>
+        <ul id="node-types" class="slots"></ul>
+        <h3>Edges, by the nodes they join</h3>
+        <ul id="edge-types" class="slots"></ul>
+
+        <fieldset id="cells">
+          <legend>Unit cells along a, b, c</legend>
+          <div class="row">
+            <input type="number" min="1" max="9" value="1" aria-label="Cells along a">
+            <input type="number" min="1" max="9" value="1" aria-label="Cells along b">
+            <input type="number" min="1" max="9" value="1" aria-label="Cells along c">
+          </div>
+        </fieldset>
+
+        <div class="row">
+          <button id="build" class="primary" type="button">Build</button>
+          <button id="cancel" type="button" hidden>Cancel</button>
+        </div>
+        <p id="build-status" role="status"></p>
+        <p id="build-message" class="message" role="alert"></p>
+      </div>
+    </section>
+
+    <section id="picker" aria-labelledby="picker-title">
+      <h2 id="picker-title">Building blocks</h2>
+      <p id="picker-hint" class="hint">Open a net to choose its building blocks.</p>
+      <div id="picker-body" hidden>
+        <div class="row">
+          <input id="filter" type="search" autocomplete="off" spellcheck="false"
+                 aria-label="Filter by name or element" placeholder="Name or element, such as Zn">
+          <button id="upload" type="button">Add .xyz file</button>
+          <input id="upload-file" type="file" accept=".xyz" hidden>
+        </div>
+        <p id="upload-message" class="message" role="alert"></p>
+        <div class="columns" aria-hidden="true">
+          <span>Name</span><span>Formula</span><span id="measure"></span>
+        </div>
+        <div id="blocks" role="radiogroup" aria-labelledby="picker-title"></div>
+        <p id="no-blocks" class="hint" hidden>No building block matches.</p>
+      </div>
+    </section>
+
+    <section id="view" aria-labelledby="view-title">
+      <div class="view-head">
+        <h2 id="view-title">3D view</h2>
+        <div id="tabs" role="group" aria-label="Show">
+          <button type="button" data-view="net" aria-pressed="true" disabled>Net</button>
+          <button type="button" data-view="block" aria-pressed="false" disabled>Block</button>
+          <button type="button" data-view="framework" aria-pressed="false" disabled>Structure</button>
+        </div>
+      </div>
+      <div id="viewer" tabindex="0" role="application"
+           aria-label="3D view. Arrow keys turn it, plus and minus zoom, 0 resets it."></div>
+      <p id="caption" class="hint"></p>
+
+      <div id="result" hidden>
+        <div class="view-head">
+          <h2 id="result-title"></h2>
+          <a id="download" class="button primary">Download CIF</a>
+        </div>
+        <ul id="warnings"></ul>
+        <dl id="facts"></dl>
+      </div>
+
+      <div id="code-panel" hidden>
+        <div class="view-head">
+          <h2>The same in Python</h2>
+          <button id="copy" type="button">Copy</button>
+        </div>
+        <pre id="code" tabindex="0" aria-label="Python code"></pre>
+      </div>
+    </section>
+  </main>
+  <noscript><p class="message">This page needs JavaScript.</p></noscript>
+</body>
+</html>
