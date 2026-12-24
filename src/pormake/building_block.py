@@ -13,6 +13,7 @@ import copy
 import ase
 import ase.visualize
 import numpy as np
+from ase.data import covalent_radii
 from ase.neighborlist import natural_cutoffs
 
 from .local_structure import LocalStructure
@@ -188,6 +189,43 @@ class BuildingBlock:
             Positions of the connection-point atoms.
         """
         return self.atoms.positions[self.connection_point_indices]
+
+    @property
+    def attached_atoms(self):
+        """Atoms that the ``"X"`` connection points are attached to.
+
+        These are bonded to the neighboring blocks in place of the
+        connection points. If a connection point is close enough to several
+        atoms to be listed as bonded to each, it belongs to the one that is
+        nearest for its size: the hydrogen on a carbon atom is no candidate
+        although it may be a little closer.
+
+        Returns
+        -------
+        numpy.ndarray of int, shape (n_connection_points,)
+            Indices into ``atoms``, in the order of
+            ``connection_point_indices``.
+
+        Raises
+        ------
+        ValueError
+            If a connection point has no bond.
+        """
+        pairs = np.reshape(self.bonds, (-1, 2))
+        points, others = np.concatenate([pairs, pairs[:, ::-1]]).T
+        positions = self.atoms.positions
+        distances = np.linalg.norm(
+            positions[points] - positions[others], axis=1
+        )
+        distances /= covalent_radii[self.atoms.numbers[others]]
+
+        attached = []
+        for point in self.connection_point_indices:
+            mine = np.flatnonzero(points == point)
+            if not mine.size:
+                raise ValueError(f"X atom {point} of {self.name} has no bond")
+            attached.append(others[mine[np.argmin(distances[mine])]])
+        return np.array(attached)
 
     @property
     def n_connection_points(self):

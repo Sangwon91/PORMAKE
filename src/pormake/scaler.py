@@ -16,7 +16,14 @@ import scipy.optimize
 
 from .edge_ends import resolve_edge_ends
 from .log import logger
-from .utils import bound_values
+
+# Some nets can fold up without changing any length or angle, until nodes
+# that share no edge lie on top of each other. The nets of sound frameworks
+# keep more than the first fraction of the volume they have with regular
+# nodes. Below it, the net is scaled again with resistance against volumes
+# under the second one.
+MIN_VOLUME_FRACTION = 0.3
+FOLDING_VOLUME_FRACTION = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +71,8 @@ class Scaler:
     between connection-point vectors (encoding both bond lengths and
     angles) from the building blocks, then runs an L-BFGS-B geometry
     optimization over the scaled atomic positions and the 3x3 cell matrix
-    to match those targets. It finishes by rebuilding the topology's
+    to match those targets. If the net folds up on the way, the optimization
+    is repeated with a penalty on small volumes. It finishes by rebuilding the topology's
     neighbor list with the rescaled edge geometry.
 
     Parameters
@@ -117,10 +125,10 @@ class Scaler:
             and neighbor list.
         result : scipy.optimize.OptimizeResult
             The optimizer result, returned only when ``return_result``
-            is ``True``.
+            is ``True``. Its ``fun`` is the remaining misfit, and its
+            ``folded`` tells whether the net had to be kept from folding up,
+            so that the building blocks do not determine its volume.
         """
-        logger.debug("Scaler.scale starts.")
-
         edges = resolve_edge_ends(topology)
         spokes = _collect_spokes(edges, bbs, perms)
         pairs = _pair_spokes(spokes)
@@ -132,26 +140,33 @@ class Scaler:
         # The optimizer converges best when the numbers are close to one.
         unit = np.mean(np.abs(targets))
 
-        logger.info("Topology optimization starts.")
-        result = scipy.optimize.minimize(
-            _strain,
-            x0=np.concatenate(
-                [
-                    topology.atoms.get_scaled_positions().reshape(-1),
-                    topology.atoms.cell[:].reshape(-1),
-                ]
-            ),
-            args=(spokes, pairs, targets / unit, weights),
-            jac=True,
-            method="L-BFGS-B",
-            # Scaled positions stay inside the cell, the cell is free.
-            bounds=[(0.0, 1.0)] * (3 * topology.n_slots) + [(None, None)] * 9,
-            options={"maxiter": 1000},
+        # Folding -1e-17 to 1 would contradict the edge images.
+        start = np.concatenate(
+            [
+                topology.atoms.get_scaled_positions(wrap=False).reshape(-1),
+                topology.atoms.cell[:].reshape(-1),
+            ]
         )
-        logger.info("MESSAGE: %s", result.message)
-        logger.info("SUCCESS: %s", result.success)
-        logger.info("ITER: %s", result.nit)
-        logger.info("OBJ: %.3f", result.fun)
+        problem = (spokes, pairs, targets / unit, weights)
+        natural = _natural_volume(start, spokes, np.sqrt(unit))
+
+        result = _minimize(_strain, start, problem)
+        folded = _volume(result.x) < MIN_VOLUME_FRACTION * natural
+        if folded:
+            result = _minimize(
+                _strain_with_room,
+                start,
+                (FOLDING_VOLUME_FRACTION * natural, *problem),
+            )
+            result.fun, _ = _strain(result.x, *problem)
+        result.folded = folded
+        logger.debug(
+            "Scaled %s in %d steps to a misfit of %.3f: %s",
+            topology.name,
+            result.nit,
+            result.fun,
+            result.message,
+        )
 
         scaled_positions = result.x[:-9].reshape(-1, 3)
         cell = result.x[-9:].reshape(3, 3) * np.sqrt(unit)
@@ -265,6 +280,49 @@ def _strain(x, spokes, pairs, targets, weights):
     return value, np.concatenate([d_s.reshape(-1), d_cell.reshape(-1)])
 
 
+def _strain_with_room(x, min_volume, *problem):
+    """Return :func:`_strain` plus a penalty on volumes below a minimum."""
+    value, gradient = _strain(x, *problem)
+    shortfall = np.log(_volume(x) / min_volume)
+    if shortfall < 0:
+        value += shortfall**2
+        inverse = np.linalg.inv(x[-9:].reshape(3, 3))
+        gradient[-9:] += 2 * shortfall * inverse.T.reshape(-1)
+    return value, gradient
+
+
+def _minimize(function, start, args):
+    """Return the result of minimizing a function that has a gradient."""
+    return scipy.optimize.minimize(
+        function,
+        x0=start,
+        args=args,
+        jac=True,
+        method="L-BFGS-B",
+        options={"maxiter": 1000},
+    )
+
+
+def _volume(x):
+    """Return the volume of the cell among the variables of the scaler."""
+    return abs(np.linalg.det(x[-9:].reshape(3, 3)))
+
+
+def _natural_volume(start, spokes, unit):
+    """Return the volume of the net at its original shape.
+
+    It is resized as a whole so that the average edge has the length that
+    the building blocks ask for, in multiples of ``unit``.
+    """
+    scaled = start[:-9].reshape(-1, 3)
+    fractional = scaled[spokes.stop] - scaled[spokes.start] + spokes.image
+    vectors = fractional @ start[-9:].reshape(3, 3)
+    length, wanted = (
+        np.mean(np.linalg.norm(v, axis=1)) for v in (vectors, spokes.wanted)
+    )
+    return _volume(start) * (wanted / unit / length) ** 3
+
+
 def _resize(topology, edges, scaled_positions, cell):
     """Return a copy of a topology with new node positions and cell.
 
@@ -273,8 +331,6 @@ def _resize(topology, edges, scaled_positions, cell):
     topology stay valid.
     """
     positions = scaled_positions @ cell
-    inverse_cell = np.linalg.inv(cell)
-
     neighbors = [
         [None] * len(topology.neighbor_list[slot])
         for slot in range(topology.n_slots)
@@ -283,13 +339,7 @@ def _resize(topology, edges, scaled_positions, cell):
         i, j = edge.nodes
         span = positions[j] - positions[i] + np.array(edge.image) @ cell
 
-        # Of the two equivalent midpoints prefer the one inside the cell.
-        center = positions[i] + 0.5 * span
-        inside = bound_values(center @ inverse_cell)
-        if (inside < 0).any() or (inside > 1).any():
-            center = np.around(positions[j] - 0.5 * span, decimals=3)
-        positions[edge.slot] = center
-
+        positions[edge.slot] = positions[i] + 0.5 * span
         neighbors[edge.slot] = [(i, -0.5 * span), (j, 0.5 * span)]
         neighbors[i][edge.connections[0]] = (edge.slot, 0.5 * span)
         neighbors[j][edge.connections[1]] = (edge.slot, -0.5 * span)

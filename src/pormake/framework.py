@@ -24,12 +24,21 @@ from . import cif
 MAX_BOND_LENGTH = 3.5
 # Cell translations searched around the minimum image of a bonded pair.
 _IMAGE_OFFSETS = list(itertools.product(range(-2, 3), repeat=3))
+# Half of the last digit of a fractional coordinate in a CIF file. An atom
+# this close to the upper face would be written at 1 instead of 0.
+_FACE_TOLERANCE = 5e-6
+
+
+def _cells(atoms):
+    """Return the unit cell in which each atom lies, shape ``(n, 3)``."""
+    scaled = atoms.get_scaled_positions(wrap=False)
+    return np.floor(scaled + _FACE_TOLERANCE).astype(int)
 
 
 def _periodic_bonds(cell, fractional, pairs, types):
-    """Assign a lattice image to each bonded atom pair.
+    """Guess the lattice image of each bonded atom pair from distances.
 
-    The builder records bonds as atom indices only. A pair listed several
+    Needed for bonds given as atom indices only. A pair listed several
     times can be joined through different images (a net with one node per
     cell is bonded to its own copies), so the entries of a pair take the
     nearest images in turn. An image out of bonding range is not used:
@@ -108,8 +117,13 @@ class Framework:
         ``relax_obj`` value, and the ``max_rmsd``/``mean_rmsd`` of the
         node placements. Used when writing CIF comments.
     wrap : bool, optional
-        If ``True`` (default), fold atoms into the unit cell and nudge
-        them off the cell boundary via :meth:`wrap` on construction.
+        If ``True`` (default), fold atoms into the unit cell via
+        :meth:`wrap` on construction.
+    bond_images : array_like of int, shape (n_bonds, 3), optional
+        For each bond from atom ``i`` to atom ``j``, the lattice translation
+        of the copy of ``j`` it leads to, for ``atoms`` as given. Without
+        it the nearest copies are assumed when writing a CIF file, which is
+        wrong for a bond stretched beyond half of the cell.
 
     Attributes
     ----------
@@ -121,40 +135,72 @@ class Framework:
         A deep copy of the input bond type labels.
     info : dict
         A deep copy of the input build metadata.
+    bond_images : numpy.ndarray or None
+        Lattice translations of the bonds for the current ``atoms``. Fold
+        atoms with :meth:`wrap`, which keeps them up to date.
     """
 
-    def __init__(self, atoms, bonds, bond_types, info, wrap=True):
+    def __init__(
+        self, atoms, bonds, bond_types, info, wrap=True, bond_images=None
+    ):
         """Store copies of the geometry, bonds, and metadata."""
         # Save data to attributes.
         self.atoms = atoms.copy()
         self.bonds = bonds.copy()
         self.bond_types = copy.deepcopy(bond_types)
         self.info = copy.deepcopy(info)
+        self.bond_images = None
+        if bond_images is not None:
+            self.bond_images = np.array(bond_images, dtype=int).reshape(-1, 3)
+            if len(self.bond_images) != len(self.bonds):
+                raise ValueError(
+                    f"{len(self.bond_images)} bond images were given for "
+                    f"{len(self.bonds)} bonds"
+                )
 
         if wrap:
             self.wrap()
 
     def wrap(self):
-        """Fold atoms into the cell and off its boundary.
+        """Fold all atoms into the unit cell.
 
-        Exists to keep every atom inside the unit cell and, critically,
-        to avoid fractional coordinates that sit exactly on a cell
-        boundary (0 or 1). Building blocks placed by the builder can land
-        slightly outside the cell or precisely on a face; many CIF
-        parsers and visualizers either reject or double-count atoms whose
-        fractional coordinates equal 0 or 1. This routine first
-        shifts coordinates back into the ``[0, 1)`` range and then nudges
-        any value within ``1e-3`` of a boundary inward (to ``0.0001`` or
-        ``0.9999``) so the emitted structure is numerically safe
-        downstream. Modifies ``self.atoms`` in place.
+        Atoms move by whole lattice vectors only, so no distance changes.
+        An atom on a face ends up at the lower one: fractional coordinates
+        are at least 0 and less than 1, except that up to 5e-6 below 0 is
+        left alone as noise. Modifies ``atoms`` and ``bond_images``.
         """
-        # Atoms built without periodic boundaries are folded here too.
-        s = self.atoms.get_scaled_positions() % 1.0
+        cells = _cells(self.atoms)
+        self.atoms.positions -= cells @ self.atoms.cell.array
+        self.bond_images = self._shifted_images(cells)
 
-        s[np.abs(s - 1) < 1e-3] = 0.9999
-        s[np.abs(s) < 1e-3] = 0.0001
+    def _shifted_images(self, cells):
+        """Return the bond images after moving atoms by ``-cells``."""
+        if self.bond_images is None:
+            return None
+        i, j = self.bonds.T
+        return self.bond_images + cells[j] - cells[i]
 
-        self.atoms.set_scaled_positions(s)
+    def _bonds_for_cif(self, fractional, cells):
+        """Return the bonds between atoms folded by ``-cells``."""
+        cell = self.atoms.cell.array
+        images = self._shifted_images(cells)
+        if images is None:
+            return _periodic_bonds(
+                cell, fractional, self.bonds, self.bond_types
+            )
+        i, j = self.bonds.T
+        vectors = (fractional[j] + images - fractional[i]) @ cell
+        return [
+            cif.Bond(int(a), int(b), float(length), tuple(image), bond_type)
+            for a, b, length, image, bond_type in zip(
+                i,
+                j,
+                np.linalg.norm(vectors, axis=1),
+                images.tolist(),
+                self.bond_types,
+                strict=True,
+            )
+        ]
 
     def write_cif(self, filename):
         """Write the framework to a P1 CIF file.
@@ -177,17 +223,17 @@ class Framework:
             is left untouched.
         """
         path = cif.cif_path(filename)
-        fractional = self.atoms.get_scaled_positions()
+        cells = _cells(self.atoms)
+        fractional = self.atoms.get_scaled_positions(wrap=False) - cells
         cif.write_cif(
             path,
             name=path.stem,
             cell=self.atoms.cell,
             symbols=self.atoms.get_chemical_symbols(),
-            fractional=fractional,
+            # Adding 0 turns -0.0 into 0.0.
+            fractional=fractional.round(5) + 0.0,
             charges=self.atoms.get_initial_charges(),
-            bonds=_periodic_bonds(
-                self.atoms.cell.array, fractional, self.bonds, self.bond_types
-            ),
+            bonds=self._bonds_for_cif(fractional, cells),
             comments=self._cif_comments(),
         )
 

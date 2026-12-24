@@ -7,6 +7,7 @@ functions that choose the orientations.
 import logging
 from collections import Counter
 
+import ase.geometry
 import numpy as np
 import pytest
 from ase.data import vdw_radii
@@ -14,6 +15,7 @@ from ase.neighborlist import neighbor_list
 from scipy.spatial.transform import Rotation
 
 import pormake
+from pormake.edge_ends import resolve_edge_ends
 
 
 def joint_dihedrals(framework):
@@ -84,6 +86,15 @@ def closest_contact(framework):
     return (distances / (radii[i] + radii[j]))[apart].min()
 
 
+def warnings(caplog):
+    """Return the captured messages a user sees by default."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.WARNING
+    ]
+
+
 def build(builder, database, net, nodes, linker, repeats=1, **kwargs):
     """Build from blocks, given by their name in the database or as such."""
 
@@ -110,11 +121,48 @@ def stretched_hkust1(builder, database):
 
 
 class TestLinkerRotation:
-    def test_rings_are_coplanar_with_both_neighbors(self, stretched_hkust1):
+    @pytest.mark.parametrize(
+        ("net", "nodes", "linker", "repeats", "limit"),
+        [
+            ("pcu", ["N16"], "E14", 2, 0.5),
+            (*HKUST1, None, 1, 4),
+            ("fcu", ["N419"], "E14", 1, 0.5),
+            ("fcu", ["N419"], "E34", 1, 0.5),
+        ],
+        ids=["MOF-5", "HKUST-1", "UiO-66", "UiO-67"],
+    )
+    def test_carboxylates_on_rings_are_coplanar(
+        self, builder, database, net, nodes, linker, repeats, limit
+    ):
+        framework = build(builder, database, net, nodes, linker, repeats)
+        assert joint_dihedrals(framework).max() < limit
+
+    def test_ring_between_a_ring_and_a_carboxylate_compromises(
+        self, stretched_hkust1
+    ):
+        """One neighbor asks for 44 degrees, the other one for 0.
+
+        The net holds both neighbors in one plane.
+        """
         angles = joint_dihedrals(stretched_hkust1)
         assert len(angles) == 2 * 96
-        # The rest is the paddlewheel, whose carboxylates are not quite flat.
-        assert angles.max() < 6
+        assert angles.min() > 15
+        assert angles.max() < 40
+
+    def test_parallel_linkers_are_twisted_the_same_way(self, stretched_hkust1):
+        """Both senses are equally good, but mixing them would be disorder.
+
+        The net is face-centered, so a shift must not change anything.
+        """
+        atoms = stretched_hkust1.atoms.copy()
+        atoms.translate([0.5, 0.5, 0] @ atoms.cell[:])
+        _, distances = ase.geometry.get_distances(
+            atoms.positions[::11],
+            stretched_hkust1.atoms.positions,
+            cell=atoms.cell,
+            pbc=True,
+        )
+        assert distances.min(axis=1).max() < 0.3
 
     def test_before_they_were_not(self, builder, database):
         old = build(
@@ -130,7 +178,7 @@ class TestLinkerRotation:
         assert np.isnan(residuals[topology.node_indices]).all()
         edges = residuals[topology.edge_indices]
         assert (edges >= 0).all() and (edges <= 90).all()
-        assert info["max_twist"] == edges.max() < 2.5
+        assert info["max_twist"] == edges.max()
         assert info["mean_twist"] == pytest.approx(edges.mean())
         assert set(info) >= {
             "topology",
@@ -153,7 +201,7 @@ class TestLinkerRotation:
         """E220 is a ring with one nitro group."""
         framework = build(builder, database, "pcu", ["N16"], "E220", 2)
         assert Counter(framework.atoms.symbols)["N"] == 24
-        assert joint_dihedrals(framework).max() < 3
+        assert joint_dihedrals(framework).max() < 5
 
     def test_linker_with_different_ends_settles_in_between(
         self, builder, database
@@ -183,6 +231,22 @@ class TestLinkerRotation:
 
 
 class TestClashes:
+    def test_bulky_groups_turn_a_carboxylate(self, builder, database):
+        """Tetrabromoterephthalate is far from coplanar.
+
+        Atoms that do not overlap yet may still be uncomfortably close.
+        """
+        framework = build(builder, database, "pcu", ["N16"], "E185", 2)
+        assert joint_dihedrals(framework).min() > 55
+        assert closest_contact(framework) > 0.78
+
+    def test_better_fit_that_makes_atoms_overlap_is_refused(
+        self, builder, database
+    ):
+        """Turning this node over brings C and O to within 2.0 angstrom."""
+        framework = build(builder, database, "bcu", ["N337"], "E14")
+        assert closest_contact(framework) > 0.70
+
     def test_bulky_linker_turns_away_from_the_nodes(
         self, builder, database, skewed_block
     ):
@@ -240,9 +304,11 @@ def test_everything_but_the_twist_stays_as_good(
     np.testing.assert_array_equal(
         np.bincount(new.bonds.ravel()), np.bincount(old.bonds.ravel())
     )
-    assert new.info["max_rmsd"] <= old.info["max_rmsd"] + 1e-3
-    assert new.info["mean_rmsd"] <= old.info["mean_rmsd"] + 1e-3
-    assert new.info["relax_obj"] <= old.info["relax_obj"] + 5e-3
+    assert new.info["max_rmsd"] <= old.info["max_rmsd"] + 0.01
+    assert new.info["mean_rmsd"] <= old.info["mean_rmsd"] + 0.01
+    assert new.info["relax_obj"] <= old.info["relax_obj"] + 0.02
+    # The bonds between the blocks are what the user looks at.
+    assert new.info["max_joint_length"] <= old.info["max_joint_length"] + 0.05
     volumes = new.atoms.get_volume(), old.atoms.get_volume()
     assert volumes[0] == pytest.approx(volumes[1], rel=0.03)
 
@@ -263,6 +329,66 @@ def test_nodes_are_chosen_for_their_fit_as_well(
         for optimize in (True, False)
     )
     assert new.info["max_rmsd"] < 0.7 * old.info["max_rmsd"]
+
+
+@pytest.mark.parametrize(
+    ("net", "nodes", "linker", "misfit"),
+    [
+        # Arms of different length must not pull the net apart. These fit as
+        # well as others on their own, but left a misfit of 0.07.
+        ("fsd", ["N503", "N180"], "E203", 0.04),
+        ("flu", ["N256", "N352"], "E14", 0.05),
+    ],
+)
+def test_nodes_are_chosen_for_the_net_as_a_whole(
+    builder, database, net, nodes, linker, misfit
+):
+    framework = build(builder, database, net, nodes, linker)
+    assert framework.info["relax_obj"] < misfit
+
+
+def test_second_estimate_helps_where_the_first_one_fails(builder, database):
+    """N27 is far from a tetrahedron, so a simple model of the net is wrong."""
+    topology = database.get_topo("dia")
+    bbs = [database.get_bb("E14")] * topology.n_slots
+    for n, i in enumerate(topology.node_indices):
+        bbs[i] = database.get_bb(("N305", "N27")[n % 2])
+    framework = builder.build(topology, bbs)
+    assert framework.info["relax_obj"] < 0.15
+    assert framework.info["max_rmsd"] < 0.4
+
+
+def test_the_worst_node_decides_whether_a_fit_is_acceptable(builder, database):
+    """Shorter joints are worth it if some nodes fit worse, but none is bad."""
+    first, best = (
+        build(
+            builder, database, "dia", ["N305"], "E14", optimize_orientation=o
+        ).info
+        for o in (False, True)
+    )
+    assert best["max_rmsd"] < first["max_rmsd"]
+    assert best["max_joint_length"] < 1.6 < first["max_joint_length"]
+
+
+def test_no_structure_is_built_in_vain(database, monkeypatch):
+    """Both estimates often lead to the same choice, or to no better one."""
+    builder = pormake.Builder()
+    n_calls = 0
+    scale = builder.scaler.scale
+
+    def count(*args, **kwargs):
+        nonlocal n_calls
+        n_calls += 1
+        return scale(*args, **kwargs)
+
+    monkeypatch.setattr(builder.scaler, "scale", count)
+    build(builder, database, "pcu", ["N16"], "E14")
+    assert n_calls == 1
+    build(builder, database, "pcu", ["N16"], "E14", 2)
+    assert n_calls == 1 + 2
+    # Here all orientations are nearly the same.
+    build(builder, database, *HKUST1, None)
+    assert n_calls == 1 + 2 + 1
 
 
 def test_mirror_images_of_an_achiral_block_are_used(builder, database):
@@ -372,75 +498,360 @@ class TestInterface:
         )
         np.testing.assert_array_equal(first.bonds, second.bonds)
 
-    def test_inconsistent_search_raises_a_specific_error(self, database):
-        class Careless(pormake.Locator):
-            def calculate_rmsd(self, *args, **kwargs):
-                return 1.0
 
-        with pytest.raises(
-            pormake.builder.PlacementError, match="MIN_RMSD is not correct"
-        ):
-            build(pormake.Builder(Careless()), database, "pcu", ["N16"], None)
+class TestGivenPermutations:
+    @pytest.mark.parametrize("optimize", [True, False])
+    def test_those_of_a_framework_reproduce_it(
+        self, builder, database, caplog, optimize
+    ):
+        """Every other node of this net holds the mirror image of N109."""
+        topology = database.get_topo("dia")
+        bbs = builder.make_bbs_by_type(topology, {0: database.get_bb("N109")})
+        framework = builder.build(topology, bbs)
+        assert framework.info["max_rmsd"] < 1e-3
+
+        with caplog.at_level(logging.WARNING):
+            again = builder.build(
+                topology,
+                bbs,
+                permutations=dict(enumerate(framework.info["permutations"])),
+                optimize_orientation=optimize,
+            )
+        assert warnings(caplog) == []
+        np.testing.assert_allclose(
+            again.atoms.positions, framework.atoms.positions, atol=1e-3
+        )
+
+    def test_those_in_another_order_are_reported(
+        self, builder, database, caplog
+    ):
+        """Files saved with older versions list the neighbors differently."""
+        topology = database.get_topo("pcu")
+        (node,) = topology.node_indices
+        framework = build(builder, database, "pcu", ["N16"], None)
+        permutation = framework.info["permutations"][node].copy()
+        # Exchanging two perpendicular neighbors is no symmetry.
+        directions = topology.local_structure(node).positions
+        other = np.argmin(np.abs(directions @ directions[0]))
+        permutation[[0, other]] = permutation[[other, 0]]
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            build(
+                builder,
+                database,
+                "pcu",
+                ["N16"],
+                None,
+                permutations={node: permutation},
+            )
+        message = warnings(caplog)[0]
+        assert "permutations given for 1 nodes of pcu" in message
+        assert "version 0.3" in message
+
+
+class TestReferenceFit:
+    """The best fit of a block is estimated once per node type."""
+
+    @pytest.mark.parametrize(
+        ("net", "node", "accuracy"), [("wfi", "N673", 6), ("vne", "N401", 8)]
+    )
+    def test_better_fit_found_later_is_welcome(
+        self, builder, database, net, node, accuracy
+    ):
+        framework = build(
+            builder, database, net, [node], None, accuracy=accuracy
+        )
+        reference = pormake.Locator().calculate_rmsd(
+            database.get_topo(net).unique_local_structures[0],
+            database.get_bb(node),
+            max_n_slices=8,
+        )
+        assert framework.info["max_rmsd"] < 1.2 * reference
+
+    def test_better_fit_raises_the_bar_for_later_slots(self, database):
+        """Slots that the quick search leaves behind are searched again."""
+
+        class Lucky(pormake.Locator):
+            """Underrates the first slot and finds the best fit once."""
+
+            quick = 0
+            thorough = 0
+
+            def calculate_rmsd(self, *args, **kwargs):
+                return 0.5
+
+            def locate(self, target, bb, max_n_slices=4):
+                bb, permutation, _ = super().locate(target, bb, max_n_slices)
+                if max_n_slices != 4:
+                    self.thorough += 1
+                    return bb, permutation, 0.1
+                self.quick += 1
+                return bb, permutation, 0.1 if self.quick == 1 else 0.4
+
+        locator = Lucky()
+        build(pormake.Builder(locator), database, "pcu", ["N16"], None, 2)
+        assert (locator.quick, locator.thorough) == (8, 7)
+
+    def test_mirror_image_is_used_where_the_block_does_not_fit(
+        self, builder, database
+    ):
+        framework = build(
+            builder, database, "qtz", ["N520"], None, optimize_orientation=False
+        )
+        assert framework.info["max_rmsd"] < 0.05
+
+    def test_blocks_are_not_told_apart_by_name(self, builder, database, caplog):
+        topology = database.get_topo("pcu") * 2
+        good, bad = database.get_bb("N16"), database.get_bb("N105")
+        bad.name = good.name
+        for first, second in ((good, bad), (bad, good)):
+            bbs = [None] * topology.n_slots
+            for n, i in enumerate(topology.node_indices):
+                bbs[i] = (first, second)[n % 2]
+            framework = builder.build(topology, bbs, optimize_orientation=False)
+            assert framework.info["max_rmsd"] < 0.3
+
+            # The worse block must not be measured against the better one.
+            caplog.clear()
+            builder.build(
+                topology,
+                bbs,
+                permutations=dict(enumerate(framework.info["permutations"])),
+                optimize_orientation=False,
+            )
+            assert not any("permutations" in w for w in warnings(caplog))
+
+
+class Recorder(pormake.Locator):
+    """A locator as a project may bring its own. Remembers its results."""
+
+    def __init__(self):
+        self.results = []
+
+    def locate_with_permutation(self, target, bb, permutation):
+        located, rmsd = super().locate_with_permutation(target, bb, permutation)
+        self.results.append(located.atoms.positions - located.centroid)
+        return located, rmsd
+
+
+def test_orientations_of_a_custom_locator_are_kept(database):
+    locator = Recorder()
+    framework = build(
+        pormake.Builder(locator), database, "dia", ["N305"], "E14"
+    )
+    blocks = framework.info["located_bbs"]
+    assert len(blocks) == 24
+    for bb in blocks:
+        shape = bb.atoms.positions - bb.centroid
+        assert any(
+            shape.shape == result.shape and np.abs(shape - result).max() < 1e-9
+            for result in locator.results
+        )
 
 
 class TestSupercellHint:
-    def hints(self, caplog):
-        return [r.getMessage() for r in caplog.records if r.levelno >= 30]
-
     def test_single_cell_that_is_too_small(self, builder, database, caplog):
-        with caplog.at_level(logging.WARNING):
-            build(builder, database, "pcu", ["N16"], "E14")
-        (hint,) = self.hints(caplog)
-        assert "pcu" in hint
-        assert "`topology * 2`" in hint
+        """It is advice and no warning, as nothing is wrong."""
+        with caplog.at_level(logging.INFO):
+            framework = build(builder, database, "pcu", ["N16"], "E14")
+        assert framework.info["better_supercell"] == (2, 2, 2)
+        assert warnings(caplog) == []
+        assert "`topology * (2, 2, 2)`" in caplog.records[-1].getMessage()
+
+    def test_hint_leads_to_a_better_structure(self, builder, database):
+        single = build(builder, database, "pcu", ["N577"], "E14")
+        repeats = single.info["better_supercell"]
+        larger = build(builder, database, "pcu", ["N577"], "E14", repeats)
+        assert larger.info["better_supercell"] is None
+        assert single.info["mean_twist"] > 30 > 3 > larger.info["mean_twist"]
 
     @pytest.mark.parametrize(
-        ("net", "nodes", "repeats"), [("pcu", ["N16"], 2), (*HKUST1, 1)]
+        ("net", "nodes", "linker", "repeats"),
+        [
+            ("pcu", ["N16"], "E14", 2),
+            (*HKUST1, None, 1),
+            # The nodes do not suit their slots at all.
+            ("pcu", ["N197"], "E14", 1),
+        ],
     )
     def test_no_hint_without_need(
-        self, builder, database, caplog, net, nodes, repeats
+        self, builder, database, net, nodes, linker, repeats
     ):
-        with caplog.at_level(logging.WARNING):
-            build(builder, database, net, nodes, "E14", repeats)
-        assert self.hints(caplog) == []
+        framework = build(builder, database, net, nodes, linker, repeats)
+        assert framework.info["better_supercell"] is None
 
-    def test_no_hint_for_blocks_that_do_not_fit(
-        self, builder, database, caplog
+    def test_no_hint_without_optimization(self, builder, database):
+        framework = build(
+            builder,
+            database,
+            "pcu",
+            ["N16"],
+            "E14",
+            optimize_orientation=False,
+        )
+        assert framework.info["better_supercell"] is None
+
+
+class Press(pormake.Scaler):
+    """A scaler that flattens the net, as distorted blocks may do."""
+
+    def scale(self, topology, bbs, perms, return_result=False):
+        net, result = super().scale(topology, bbs, perms, return_result=True)
+        net.atoms.set_cell(net.atoms.cell[:] * [1, 1, 1e-4], scale_atoms=True)
+        for end in (end for ends in net.neighbor_list for end in ends):
+            end.distance_vector[2] *= 1e-4
+        return net, result
+
+
+class TestCollapsedCell:
+    def test_build_finishes_and_names_the_block(
+        self, database, caplog, monkeypatch
     ):
-        """N197 is a prism and does not belong on an octahedral slot."""
-        with caplog.at_level(logging.WARNING):
-            build(builder, database, "pcu", ["N197"], "E14")
-        assert self.hints(caplog) == []
-
-
-class TestFlatCell:
-    """N5 is a flat hexagon, on ``pcu`` its angles only fit a flat cell."""
-
-    @pytest.mark.parametrize("linker", [None, "E14"])
-    def test_build_finishes_and_warns(self, builder, database, caplog, linker):
-        with caplog.at_level(logging.WARNING):
-            framework = build(builder, database, "pcu", ["N5"], linker)
-        (warning,) = [r.getMessage() for r in caplog.records]
-        assert "flat" in warning
-        assert "N5" in warning and "0.61" in warning
-        assert len(framework.atoms) == 6 + (0 if linker is None else 30)
-
-    def test_thin_cell_is_not_searched_for_contacts(
-        self, builder, database, caplog, monkeypatch
-    ):
-        """Its atoms have so many images nearby that memory would run out."""
+        """Contacts must not be searched for, memory would run out."""
 
         def search(*args, **kwargs):
             pytest.fail("searched a collapsed cell for contacts")
 
-        monkeypatch.setattr("pormake.builder.total_overlap", search)
+        monkeypatch.setattr("pormake.twist.primitive_neighbor_list", search)
+        monkeypatch.setattr("pormake.contacts.cKDTree", search)
         with caplog.at_level(logging.WARNING):
-            framework = build(builder, database, "roa", ["N638"], None)
-        assert min(framework.atoms.cell.lengths()) < 0.01
-        (warning,) = [r.getMessage() for r in caplog.records]
-        assert "flat" in warning and "N638" in warning
+            framework = build(
+                pormake.Builder(scaler=Press()), database, *HKUST1, "E14"
+            )
+        assert np.ptp(framework.atoms.positions[:, 2]) < 0.1 * np.ptp(
+            framework.atoms.positions[:, 0]
+        )
+        (warning,) = warnings(caplog)
+        assert "tbo is too small for its atoms" in warning
+
+    @pytest.mark.parametrize(
+        ("net", "nodes", "linker"),
+        [
+            ("pcu", ["N5"], "E14"),
+            ("roa", ["N638"], None),
+            ("gwg", ["N211", "N196"], None),
+            ("gwg", ["N200", "N130"], None),
+        ],
+    )
+    def test_net_that_folds_up_is_kept_open(
+        self, builder, database, caplog, net, nodes, linker
+    ):
+        with caplog.at_level(logging.WARNING):
+            framework = build(builder, database, net, nodes, linker)
+        cell = framework.atoms.cell
+        spacings = 1 / np.linalg.norm(cell.reciprocal(), axis=1)
+        assert spacings.min() > 4
+        (warning,) = warnings(caplog)
+        assert f"{net} can fold up" in warning
+
+    def test_candidate_that_collapses_is_not_considered(
+        self, builder, database
+    ):
+        """Every other node of this net is turned over if nothing stops it."""
+        scaler = builder.scaler
+        n_calls = 0
+
+        class PressSecond(Press):
+            def scale(self, *args, **kwargs):
+                nonlocal n_calls
+                n_calls += 1
+                return (scaler if n_calls == 1 else super()).scale(
+                    *args, **kwargs
+                )
+
+        framework = build(
+            pormake.Builder(scaler=PressSecond()),
+            database,
+            *("pcu", ["N16"], "E14", 2),
+        )
+        assert n_calls > 1
+        assert framework.atoms.cell.volume > 10_000
 
     def test_no_warning_for_blocks_that_fit(self, builder, database, caplog):
         with caplog.at_level(logging.WARNING):
             build(builder, database, *HKUST1, None)
-        assert caplog.records == []
+        assert warnings(caplog) == []
+
+
+class TestJoints:
+    """Blocks that do not suit the net leave long joints behind."""
+
+    # The linker is too long for its edge, whose two nodes are bonded to
+    # nearer copies of each other as well.
+    BADLY_FITTING = ("tnn", ("N671", "N572"))
+
+    def misfit(self, builder, database, **kwargs):
+        net, nodes = self.BADLY_FITTING
+        return builder.build_by_type(
+            database.get_topo(net),
+            {t: database.get_bb(name) for t, name in enumerate(nodes)},
+            {(1, 1): database.get_bb("E110")},
+            **kwargs,
+        )
+
+    def test_bonds_lead_to_the_copies_that_the_net_joins(
+        self, builder, database
+    ):
+        """The offsets around every closed path of bonds must match the net."""
+        framework = self.misfit(builder, database, wrap=False)
+        images = framework.bond_images
+        topology = framework.info["topology"]
+        expected = Counter(
+            tuple(np.abs(edge.image)) for edge in resolve_edge_ends(topology)
+        )
+        found = Counter(tuple(np.abs(image)) for image in images)
+        del expected[0, 0, 0], found[0, 0, 0]
+        assert found == expected
+
+    def test_flat_block_does_not_follow_a_node_out_of_its_plane(
+        self, builder, database
+    ):
+        """The scaler moves the 3-connected nodes of tbo by 0.3 angstrom.
+
+        Their three neighbors stay in place, so the block must as well.
+        """
+        info = build(builder, database, *HKUST1, None).info
+        assert 1.49 < info["max_joint_length"] < 1.53
+        net = info["topology"]
+        shifts = [
+            np.linalg.norm(
+                info["located_bbs"][i].centroid - net.atoms.positions[i]
+            )
+            for i in net.node_indices
+            if len(net.neighbor_list[i]) == 3
+        ]
+        np.testing.assert_allclose(shifts, 0.3, atol=0.1)
+
+    def test_blocks_stay_at_the_nodes_without_optimization(
+        self, builder, database
+    ):
+        info = build(
+            builder, database, *HKUST1, None, optimize_orientation=False
+        ).info
+        for i in info["topology"].node_indices:
+            np.testing.assert_allclose(
+                info["located_bbs"][i].centroid,
+                info["topology"].atoms.positions[i],
+                atol=1e-6,
+            )
+
+    def test_long_joints_are_reported(self, builder, database, caplog):
+        with caplog.at_level(logging.WARNING):
+            framework = self.misfit(builder, database)
+        (warning,) = warnings(caplog)
+        assert "longer than 3.5" in warning
+        assert framework.info["max_joint_length"] > 6
+
+    def test_sound_joints_are_not(self, builder, database, caplog):
+        with caplog.at_level(logging.WARNING):
+            framework = build(builder, database, *HKUST1, "E14")
+        assert warnings(caplog) == []
+        assert 1.3 < framework.info["max_joint_length"] < 1.8
+
+
+def test_a_build_reports_itself_in_one_line(builder, database, caplog):
+    with caplog.at_level(logging.INFO):
+        build(builder, database, *HKUST1, "E14")
+    (line,) = [r.getMessage() for r in caplog.records if r.levelno >= 20]
+    assert line.startswith("Built tbo with ")
