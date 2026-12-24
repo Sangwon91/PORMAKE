@@ -7,7 +7,6 @@ import pormake as pm
 from pormake.decomposer.matching import fit
 from pormake.decomposer.rebuild import (
     Slot,
-    _without_settling,
     build_again,
     build_from_slots,
 )
@@ -64,11 +63,18 @@ def test_a_proof_judges_by_itself(nearly_achiral, caplog):
     assert not caplog.records
 
 
-def test_blocks_do_not_settle():
-    """Once the builder lets them, a proof has to forbid it."""
-
-    def build(topology, bbs, *, settle=True):
-        """Stand in for a builder that settles."""
-
-    assert _without_settling(build) == {"settle": False}
-    assert _without_settling(lambda topology, bbs: None) == {}
+def test_only_new_materials_settle():
+    """In a proof the blocks have to stay where the net puts them."""
+    database = pm.Database()
+    zif8 = pm.Builder().build_by_type(
+        database.get_topo("sod"),
+        {0: database.get_bb("N_tetrahedral_Zn")},
+        {(0, 0): database.get_bb("E_2-methylimidazolate")},
+    )
+    assert zif8.info["settled"]
+    parts = pm.decompose(zif8)
+    for kind in ("own net", "ideal net"):
+        assert not parts.verify().worst(kind).framework.info["settled"]
+    other = parts.replace({"linker1": database.get_bb("E_imidazolate")})
+    assert other.build(net="ideal").info["settled"]
+    assert not other.build().info["settled"]

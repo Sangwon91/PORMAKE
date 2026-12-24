@@ -52,6 +52,8 @@ def test_random_frameworks_come_back(disguise, case):
         topology,
         {t: database.get_bb(name) for t, name in nodes.items()},
         {t: database.get_bb(name) for t, name in linkers.items()},
+        # Blocks that have settled are not where the net puts them.
+        settle=False,
     )
     expected = Counter(
         nodes[int(topology.node_types[i])] for i in topology.node_indices

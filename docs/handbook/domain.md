@@ -140,6 +140,12 @@ The **strain** of a structure is the sum of what is wrong with it: twisted, stre
 and bent joints, and overlapping atoms. `Builder` compares structures by it. It has no
 physical unit and is not an energy of the material.
 
+In the end the blocks **settle**: all of them move and turn as rigid bodies, and the cell
+changes with them, until the strain is least. Before, every linker lies on the straight line
+between two nodes. A **bent** linker, such as an imidazolate or the oxygen of a zeolite, has to
+leave it, and the nodes turn towards it. A net **folds up** if its blocks can turn together until
+the pores are gone, without any strain. Its volume is then not determined by the blocks.
+
 ## Defect and cap
 
 Real crystals lack some linkers and clusters. The net keeps all its slots, so each missing

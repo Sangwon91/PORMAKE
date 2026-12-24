@@ -32,7 +32,7 @@ methods are the same as well. Please check these points:
 
   | Material | With the blocks of 0.2.3 (Å) | Now (Å) | Crystal (Å) |
   | --- | --- | --- | --- |
-  | HKUST-1 | 27.14 | 26.39 | 26.34 |
+  | HKUST-1 | 27.14 | 26.41 | 26.34 |
   | MOF-5 | 26.49 | 25.93 | 25.82 |
   | UiO-66 | 19.86, 21.33, 21.11 | 20.72 | 20.75 |
   | UiO-67 | 26.16, 27.99, 27.73 | 26.90 | 26.88 |
@@ -53,11 +53,31 @@ methods are the same as well. Please check these points:
   `optimize_orientation=False` to `Builder.build` or `build_by_type` to keep the
   orientation arbitrary and the nodes in place, as before.
 
-  58 structures were built with 0.2.3 and with this version. The longest bond between two
+  58 structures were built with 0.2.3 and with this version, but without the next point
+  (`settle=False`). The longest bond between two
   blocks fell from 1.70 to 1.56 Å in the median, and from 7.69 to 3.95 Å in the worst
   structure. Atoms closer than half the sum of their van der Waals radii occur in 8
   structures instead of 28, and no cell collapses any more (2 before). In 8 structures the
   nodes fit slightly worse (`max_rmsd`), in 8 others better.
+- **Blocks move off the lines of the net, and cells change with them.** Until now, every
+  linker lay on the straight line between two nodes, which bends the bonds of a linker that
+  is itself bent. Now all blocks settle in the end: they move and turn as a whole, together
+  with the cell, until the bonds between them have the right length and direction. Which
+  atoms are bonded, the hand of each block and the permutations stay the same. *What to do:*
+  nothing, or pass `settle=False` to keep the blocks on the lines.
+
+  | Material | On the lines (Å) | Settled (Å) | Crystal (Å) |
+  | --- | --- | --- | --- |
+  | ZIF-8 | 16.78 | 16.97 | 17.10 |
+  | ZIF-7 | 23.77, 14.56 | 22.86, 15.70 | 22.99, 15.76 |
+  | Faujasite, SiO₂ | 23.57 | 24.35 | 24.26 |
+  | HKUST-1 | 26.39, angles 90.3 to 91.2° | 26.41, angles 90° | 26.34, angles 90° |
+
+  The cells of MOF-5, IRMOF-10, UiO-66 and UiO-67 do not change. Of 114 structures with
+  blocks chosen at random among those that fit the nodes, 105 changed. The median of the new
+  `info["strain"]` fell from 12.9 to 2.4, and atoms overlapped in 46 instead of 80. In none
+  did an overlap appear or grow. Of 94 structures whose symmetry was measured, 6 gained
+  some and 2 lost some; the nets of these two fold up.
 - **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with
   the wrong number of connection points, a missing node block, a linker for a type of edge
   that the net does not have, or a permutation that is not an order of the connection
@@ -115,6 +135,15 @@ methods are the same as well. Please check these points:
   from its crystal, agrees with this crystal within 0.03 Å for every atom. `info` of a
   framework has the new entries `twist_residuals`, `max_twist` and `mean_twist`: how far
   the angles are from the preferred ones.
+- The option `settle` of `Builder.build` and `build_by_type`, on by default, and
+  `--no-settle` of `pormake build`: blocks and cell move until the bonds between blocks are
+  as good as they can be, see [above](#changes-that-affect-existing-scripts). New entries of
+  `info`: `settled`, `settled_symmetry` (the space group that was kept), `strain_before`,
+  `strain` and `folded`. A warning tells when the bonds are still badly strained afterwards.
+- Building blocks for zeolites and zeolitic imidazolate frameworks: tetrahedral atoms as
+  nodes (`N_tetrahedral_Zn`, and the same with Al, B, Cd, Co, Ge, P and Si), and the bent
+  linkers `E_oxide`, `E_imidazolate`, `E_2-methylimidazolate`, `E_2-nitroimidazolate` and
+  `E_benzimidazolate`.
 - Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
   and caps (hydrogen, another element, or a block with one connection point) close the ends
   of the neighbors. Everything that is not next to a defect stays where it is in the whole
@@ -216,9 +245,11 @@ methods are the same as well. Please check these points:
   the last digits.
 - A build gives the same structure on every platform, however the blocks were turned in their
   files.
-- `Locator.locate` is more than three times faster. A build takes as long as before in the
-  median of the 58 structures above (0.20 s; 0.21 s with 0.2.3), but up to 2.5 s instead
-  of 0.6 s where atoms overlap, because more arrangements are compared.
+- `Locator.locate` is more than three times faster. With `settle=False`, a build takes as
+  long as before in the median of the 58 structures above (0.20 s; 0.21 s with 0.2.3), but
+  up to 2.5 s instead of 0.6 s where atoms overlap, because more arrangements are compared.
+  Settling adds 0.3 s in the median and up to 3.5 s. A cell with 5400 atoms took 14 s
+  longer.
 - `Database.serialize()` does nothing except to show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name.

@@ -48,6 +48,7 @@
 | `SAME_FIT` | 1e-3 | `src/pormake/builder.py` | If the sum of `max_rmsd` and `relax_obj` differs by less than this too, the first one is taken, and not the one that rounding errors prefer |
 | `MIN_CONTACT_GAIN` | 0.05 | `src/pormake/builder.py` | If atoms overlap, mirror images are used when they remove the overlap or raise the closest contact by this fraction of the van der Waals distance |
 | `MIN_GAIN_OF_SUPERCELL` | 0.1 | `src/pormake/builder.py` | A larger cell is named when it promises to save this much strain per edge, and this fraction of all strain |
+| `MAX_SOUND_STRAIN` | 4.0 | `src/pormake/builder.py` | A warning follows if this much strain per bond is left after the blocks settled. It is that of bonds that are all bent by 30 degrees. Without it, blocks that do not suit a net could go unnoticed, because settling removes most overlaps |
 | `MAX_RMSD_FOR_ADVICE` | 0.3 | `src/pormake/builder.py` | Blocks that fit worse get no hint about a supercell |
 | `MAX_EXCESS_RMSD` | 0.1 | `src/pormake/builder.py` | Permutations given by the user are reported when their RMSD exceeds the best one by this and by the next value |
 | `MAX_EXCESS_RATIO` | 2.0 | `src/pormake/builder.py` | The factor that belongs to it |
@@ -131,6 +132,46 @@ angle. All weights below are relative to the first term.
 | `SAME_COST` | 1e-3 | `src/pormake/choice.py` | Combinations whose costs differ by less are equal, and the first one is taken |
 | `MIN_GAIN_PER_EDGE` | 0.01 | `src/pormake/orientation.py` | Average improvement per edge worth building a structure for. Two planes 6 degrees apart cost 0.02 |
 | `MAX_SUPERCELL_NODES` | 2000 | `src/pormake/orientation.py` | Largest net for which a larger cell is considered; limits time |
+
+## Settling
+
+After the last arrangement is chosen, all blocks move and turn as rigid bodies, together with
+the cell, until the strain of all joints is least. The strain has the weights of the table
+[above](#twist-and-overlap). `src/pormake/settling.py` explains the search, and
+`src/pormake/rigid_blocks.py` the strain and its derivative.
+
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `SAME_STRAIN` | 0.01 | `src/pormake/settling.py` | Strains per joint that differ by less are equal, and the more symmetric arrangement is taken. It is the strain of a gap of 0.01 ångström or a bend of 1.5 degrees, about the accuracy of the blocks. The given arrangement is kept if less than this is gained, so MOF-5 stays as it is |
+| `SAME_CELL` | 1e-3 | `src/pormake/settling.py` | A cell whose vectors are within this fraction of a symmetric one has the symmetry already |
+| `TURN_LIMITS` | 20, 5, 1 | `src/pormake/settling.py` | Largest turn (degrees) of a block when an arrangement is made symmetric. The first value that gives a symmetry is used, and the others as alternatives |
+| `MAX_ASYMMETRY` | 0.2 | `src/pormake/joint_symmetry.py` | A block has a symmetry if its connection points deviate by less than this (ångström). Paddle wheel `N409` is no exact square, and the cell of HKUST-1 is cubic nevertheless |
+| `MAX_ATOM_SHIFT` | 0.6 | `src/pormake/joint_symmetry.py` | The same for its atoms |
+| `MAX_IMAGES` | 1,000,000 | `src/pormake/joint_symmetry.py` | Bound for the operations times the blocks of one net; limits memory |
+| `HINGE_WEIGHT` | `BEND_WEIGHT` / 12 | `src/pormake/rigid_blocks.py` | How strongly a single atom between two blocks, such as the oxygen of a zeolite, keeps its angle. Five silica crystals have 139 to 160 degrees there. Their cells change by less than 1 % for weights between 0.4 and 3 |
+| `MIN_BEND` | 15 | `src/pormake/rigid_blocks.py` | A linker is bent if its two bonds deviate from a straight line by more than this (degrees). Then the side to which it points is searched |
+| `MIN_STEP` | 0.5 | `src/pormake/rigid_blocks.py` | A linker is stepped if its two bonds are parallel but this far (ångström) beside each other. 46 of the bundled linkers are, all others have less than 0.25. Such a linker has a side, too, and COF-300 gets its space group only if it is searched |
+| `CLEARANCES` | 1.01, 1.02, 1.04, 1.08 | `src/pormake/settling.py` | If atoms overlap in the end, they are kept apart by these factors more than needed, one after the other. An arrangement with more overlap than before is never taken |
+| `FIRST_STEPS`, `MAX_STEPS`, `LAST_STEPS` | 10, 60, 500 | `src/pormake/settling.py`, `src/pormake/rigid_blocks.py` | Steps of the search for a minimum: to compare starts, to relax the best ones, and to finish the one that is taken. If it is not finished, the result depends on rounding errors |
+| `MAX_ATTEMPTS` | 20 | `src/pormake/rigid_blocks.py` | How often a step is shortened before the search ends. With 12, three of 43 structures ended before the minimum |
+| `MAX_GROUPS`, `MAX_DEPTH`, `MAX_RELAXED_BLOCKS` | 40, 3, 6000 | `src/pormake/settling.py` | Bounds of the search over symmetries; they limit time |
+
+Blocks that were cut from crystals are never quite symmetric, and a lopsided cell can absorb
+this. The first cell of HKUST-1 therefore looks better than the cubic one by 0.003 per joint.
+So a symmetric arrangement may have a little more strain than the given one: the square root of
+the strain, which is linear in the error of the shapes, may rise by that of `SAME_STRAIN`. This
+holds only if the symmetric one is as good with blocks that are made exactly symmetric.
+
+A net that can fold up keeps the volume that the scaler gave it. For all others the limit is half
+of the largest volume that the lengths of the joints allow: sound frameworks with bent linkers
+keep more, and several nets have to shrink to it before their strain is small.
+
+`info["strain"]` and `info["strain_before"]` are the values of this model per joint. They
+include what no arrangement avoids, such as hydrogen atoms that touch across a joint. A
+sound framework need not have 0: HKUST-1 has 0.46 and UiO-66 0.58. `max_rmsd`, `mean_rmsd`
+and `relax_obj` are those of the scaled net, before anything settled. After it, they would
+say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are 0.33
+ångström from the straight lines.
 
 ## Caps and open ends
 

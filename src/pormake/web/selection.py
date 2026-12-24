@@ -58,6 +58,7 @@ class Options:
     accuracy: int = 6
     optimize_orientation: bool = True
     gap: float = 3.4
+    settle: bool = True
 
     def changed(self) -> dict:
         """Return the options that differ from the defaults."""
@@ -516,8 +517,9 @@ def _check_periodic(
             )
     if selection.turns or selection.options.changed():
         raise SelectionError(
-            "Turns of single blocks, the accuracy, the orientation and the "
-            f"gap can only be set for ordinary blocks, not for {kind}s."
+            "Turns of single blocks, the accuracy, the orientation, the gap "
+            "and whether blocks settle can only be set for ordinary blocks, "
+            f"not for {kind}s."
         )
     along = [n > 1 for n in selection.net.supercell]
     if kind == "rod" and along[2]:

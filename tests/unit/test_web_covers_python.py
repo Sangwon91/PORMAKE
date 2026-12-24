@@ -140,6 +140,7 @@ NOT_NEEDED = {
     "Builder": "the page has one",
     "Builder(locator)": _OWN_OBJECTS,
     "Builder(scaler)": _OWN_OBJECTS,
+    "Builder.build(settle)": "a control is still missing; blocks always settle",
     "Builder.build(wrap)": _WRAPPED,
     "BuildingBlock(local_structure_func)": _OWN_OBJECTS,
     "BuildingBlock.calculate_bonds": "done while a file is read",

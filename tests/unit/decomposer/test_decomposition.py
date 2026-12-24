@@ -24,12 +24,13 @@ MOFS = {
 }
 
 
-def build(net, nodes, linkers):
+def build(net, nodes, linkers, **options):
     database = pm.Database()
     return pm.Builder().build_by_type(
         database.get_topo(net),
         {t: database.get_bb(name) for t, name in nodes.items()},
         {t: database.get_bb(name) for t, name in linkers.items()},
+        **options,
     )
 
 
@@ -92,7 +93,8 @@ def test_cell_order_and_origin_do_not_matter(disguise, name, whole):
 )
 def test_twist_of_linkers_is_told_apart(disguise, case):
     """A straight linker turns on its axis, a bent one swings around it."""
-    framework = build(*case)
+    # Blocks that have settled are not where the net puts them.
+    framework = build(*case, settle=False)
     parts = pm.decompose(disguise(framework.atoms, np.eye(3, dtype=int)))
     atoms = parts.crystal.atoms.copy()
     # Turn one linker about the line between its connection points.

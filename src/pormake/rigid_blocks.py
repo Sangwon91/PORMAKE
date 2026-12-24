@@ -51,6 +51,11 @@ from .twist import (
 # from pointing in opposite directions.
 MIN_BEND = 15.0
 
+# A linker is stepped if it is not bent, but its connections run side by side at
+# more than this distance (angstrom), like those of an azobenzene. Straight
+# linkers from crystals stay below half of it.
+MIN_STEP = 0.5
+
 # Weight of the squared change (radians) of the angle at a hinge. It has to be
 # small against that of a bend: in silica as faujasite, LTA, quartz,
 # cristobalite and sodalite (COD 7224240, 4003210, 9013321, 9001578, 1541168)
@@ -63,10 +68,11 @@ HINGE_WEIGHT = BEND_WEIGHT / 12
 # contact, so that the list stays valid for a few steps.
 SKIN = 0.8
 
-# Bounds of the search for a minimum: steps, attempts to shorten a step, and
-# the longest step of a block (angstrom or radians).
+# Bounds of the search for a minimum: steps, attempts to shorten a step,
+# enough to get from the least damping to the most, and the longest step of a
+# block (angstrom or radians).
 MAX_STEPS = 60
-MAX_ATTEMPTS = 12
+MAX_ATTEMPTS = 20
 MAX_MOVE = 0.6
 
 # The search ends when a step lowers the strain by less than this fraction.
@@ -274,13 +280,17 @@ class RigidBlocks:
     points, directions : list of numpy.ndarray of shape (k, 3)
         Per block its connection points, relative to its center, and the
         unit vectors to them from the atoms they are attached to.
-    linkers, hinges, bent : numpy.ndarray of bool, shape (n,)
+    linkers, hinges, bent, stepped : numpy.ndarray of bool, shape (n,)
         Which blocks have two connection points, which of them are a single
-        atom with a soft angle, and which are bent.
+        atom with a soft angle, which are bent, and which have parallel
+        connections side by side.
     min_volume : float
         Cells smaller than this are strained. A cell that is too small by a
         few percent counts like atoms that overlap by the same fraction at
         every joint. There is no limit at first.
+    clearance : float
+        Atoms overlap if they are closer than the smallest distance that is
+        tolerated times this factor, 1 at first and at most 1.1.
     """
 
     def __init__(self, blocks, joints, cell):
@@ -292,6 +302,7 @@ class RigidBlocks:
         self.n = len(blocks)
         self.n_motions = 6 * self.n + 6
         self.min_volume = 0.0
+        self.clearance = 1.0
 
         # Blocks of a type are copies of each other, but turned.
         self.groups = [connection_groups(block) for block in blocks]
@@ -326,7 +337,7 @@ class RigidBlocks:
         return block.atoms.positions[block.atoms.numbers != 0]
 
     def _find_linkers(self):
-        """Tell straight, bent and one-atomic linkers apart."""
+        """Tell straight, bent, stepped and one-atomic linkers apart."""
         self.linkers = np.array(
             [b.n_connection_points == 2 for b in self.blocks]
         )
@@ -335,6 +346,18 @@ class RigidBlocks:
             [
                 linker and bool(d[0] @ d[1] > cosine)
                 for linker, d in zip(self.linkers, self.directions, strict=True)
+            ]
+        )
+        self.stepped = np.array(
+            [
+                linker and not bent and _step(b, d) > MIN_STEP
+                for linker, bent, b, d in zip(
+                    self.linkers,
+                    self.bent,
+                    self.blocks,
+                    self.directions,
+                    strict=True,
+                )
             ]
         )
         single = np.array(
@@ -688,7 +711,7 @@ class RigidBlocks:
             + self._turned(b, arrangement)
             - self._turned(a, arrangement)
         )
-        limits = self._radii[first] + self._radii[second]
+        limits = self.clearance * (self._radii[first] + self._radii[second])
         _add_closeness(rows, apart, limits, CLASH_WEIGHT**0.5 / limits)
 
     def _add_shortfall(self, rows, arrangement):
@@ -744,6 +767,25 @@ class RigidBlocks:
             cell,
         )
         return True
+
+    def closest(self, arrangement):
+        """Return how close atoms of different blocks come to each other.
+
+        Returns
+        -------
+        float
+            The smallest distance as a fraction of what is tolerated. Atoms
+            overlap if it is below 1. It is 0 without room for the atoms, and
+            infinite if no atoms are near each other.
+        """
+        if not self.find_pairs(arrangement):
+            return 0.0
+        first, second, images, positions, cell = self._pairs
+        apart = positions[second] + images @ cell - positions[first]
+        limits = self._radii[first] + self._radii[second]
+        return float(
+            np.min(np.linalg.norm(apart, axis=1) / limits, initial=np.inf)
+        )
 
     def _pair_codes(self, first, second, images):
         """Return an integer for each pair of atoms and lattice translation.
@@ -885,6 +927,14 @@ class RigidBlocks:
             )
             placed.append(copy)
         return placed
+
+
+def _step(linker, directions):
+    """Return how far the two connections of a linker run side by side."""
+    first, second = linker.connection_points
+    along = unit(directions[1] - directions[0])
+    span = second - first
+    return np.linalg.norm(span - (span @ along) * along)
 
 
 def _add_bends(rows, sums):

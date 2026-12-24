@@ -1782,6 +1782,11 @@ _SAME_FOR_ALL = (
     "mean_twist",
     "max_gap",
     "max_bend",
+    "settled",
+    "strain",
+    "strain_before",
+    "settled_symmetry",
+    "folded",
 )
 
 

@@ -1,6 +1,6 @@
 # MOF Decomposer
 
-> For new work, use [`pormake.decompose`](../../../../README.md#12-taking-a-crystal-apart).
+> For new work, use [`pormake.decompose`](../../../../README.md#14-taking-a-crystal-apart).
 > It also finds the net, handles rods, disorder and guests, and proves its answer by
 > building the crystal again. This module stays for existing scripts.
 

@@ -6,7 +6,6 @@ the crystal by what these copies and the net do not say. It is built by
 :class:`~pormake.periodic_builder.PeriodicBuilder` as any other framework.
 """
 
-import inspect
 from collections import defaultdict
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
@@ -463,17 +462,7 @@ class _Rebuilder(Builder):
         )
 
 
-def _without_settling(build):
-    """Return the options with which a builder leaves blocks at their nodes.
-
-    Settling brings blocks to where the bonds between them are best. A crystal
-    is what it is, so it is compared with what its net says.
-    """
-    has_option = "settle" in inspect.signature(build).parameters
-    return {"settle": False} if has_option else {}
-
-
-def build_from_slots(topology, slots, originals=None):
+def build_from_slots(topology, slots, originals=None, *, settle=True):
     """Build with given blocks on a net made from the framework.
 
     Parameters
@@ -486,6 +475,9 @@ def build_from_slots(topology, slots, originals=None):
         The blocks of the crystal. If they are given, the lengths and angles
         of the net are those of the crystal, but for what other blocks change.
         If not, they follow from the blocks alone.
+    settle : bool, optional
+        Whether the blocks may settle in the end. They never do if the lengths
+        and angles are those of the crystal.
 
     Returns
     -------
@@ -515,7 +507,8 @@ def build_from_slots(topology, slots, originals=None):
                     if slot.permutation is not None
                 },
                 wrap=False,
-                **_without_settling(Builder.build),
+                # The ends of joints of several bonds meet only later.
+                settle=settle and not has_wide_joints,
             )
     except ValueError as error:
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
@@ -527,6 +520,10 @@ def build_from_slots(topology, slots, originals=None):
 
 def build_again(topology, slots, *, keep_cell):
     """Build with the blocks of the crystal.
+
+    They do not settle. This would bring them to where the bonds between them are
+    best, but a crystal is what it is, so it is compared with what the blocks and
+    the net say.
 
     Parameters
     ----------
@@ -544,7 +541,7 @@ def build_again(topology, slots, *, keep_cell):
     """
     with without_messages():
         framework = build_from_slots(
-            topology, slots, slots if keep_cell else None
+            topology, slots, slots if keep_cell else None, settle=False
         )
     return framework, np.concatenate([slot.atoms for slot in slots])
 
