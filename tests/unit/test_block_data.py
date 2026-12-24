@@ -34,10 +34,9 @@ MEAN_LENGTHS = {
     ("C", "C", "T"): (1.15, 1.25),
 }
 MEAN_EXCEPTIONS = {
-    ("C", "C", "A"): {"N471"},
-    ("C", "C", "D"): {"E111", "E119", "E213", "E225", "N367", "N471"},
+    ("C", "C", "D"): {"E111", "E119", "E213", "E225"},
     ("C", "C", "T"): {"E170"},
-    ("N", "N", "D"): {"E119", "N498"},
+    ("N", "N", "D"): {"E119"},
 }
 
 # Length of each single bond, whatever its type.
@@ -48,9 +47,9 @@ LENGTHS = {
     ("C", "H"): (0.80, 1.25),
 }
 LENGTH_EXCEPTIONS = {
-    ("C", "C"): {"N207", "N367", "N404", "N468"},
+    ("C", "C"): {"N207", "N404"},
     ("C", "N"): {"N207", "N595"},
-    ("C", "O"): {"N52", "N662", "N696"},
+    ("C", "O"): {"N52", "N696"},
 }
 
 
@@ -116,6 +115,21 @@ def test_each_bond_length_is_possible(blocks, kind):
         if pair == kind and not low <= length <= high
     }
     assert wrong == LENGTH_EXCEPTIONS.get(kind, set())
+
+
+def test_saturated_carbon_atoms_have_single_bonds(blocks):
+    wrong = set()
+    for block in blocks:
+        n_bonds = np.bincount(block.bonds.ravel(), minlength=block.n_atoms)
+        saturated = (block.atoms.symbols == "C") & (n_bonds == 4)
+        # Ethylene on a metal also has four neighbours, but a double bond.
+        single = np.array(block.bond_types) == "S"
+        bonds = block.bonds[saturated[block.bonds].all(axis=1) & single]
+        ends = block.atoms.positions[bonds]
+        lengths = np.linalg.norm(ends[:, 0] - ends[:, 1], axis=1)
+        if ((lengths < 1.42) | (lengths > 1.65)).any():
+            wrong.add(block.name)
+    assert wrong == {"N46"}
 
 
 def missing_bond(block, x):
@@ -211,7 +225,7 @@ def test_bonds_and_distances_fit_the_covalent_radii(blocks):
         if (~bonded & (ratio < limit)).any():
             overlapping.add(block.name)
     assert overlong == set()
-    assert too_short == {"N191", "N349", "N498", "N655"}
+    assert too_short == {"N191", "N349", "N655"}
     assert overlapping == {"N15"}
 
 
