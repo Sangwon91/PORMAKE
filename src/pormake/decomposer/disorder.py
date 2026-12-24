@@ -149,6 +149,7 @@ def choose_arrangement(
     work.drop_lone_hydrogen()
     work.compare_composition()
     work.report_twins()
+    work.report_given_up()
     return Choice(
         work.kept, work.reasons, work.warnings, work.describe_conflicts()
     )
@@ -176,6 +177,8 @@ class _Arrangement:
         self.conflicts = defaultdict(list)
         # Atoms with more neighbors than their elements can have.
         self.crowded = {}
+        # Sets of positions for which there may be a better selection.
+        self.given_up = []
         # Atoms that are always there according to the file, which cannot be.
         self.overlaid = set()
         # Atoms that were left out, and others that stand for them.
@@ -440,6 +443,8 @@ class _Arrangement:
         chosen, is_best = set(region), True
         if puzzle.has_choice:
             selection, is_best = select(puzzle.problem)
+            if not is_best:
+                self.given_up.append(region)
             chosen = {
                 i for i, stays in zip(region, selection, strict=True) if stays
             }
@@ -655,6 +660,19 @@ class _Arrangement:
             f"take their place, for example {self.labels[first[0]]} from "
             f"{self.labels[first[1]]}. The file seems to list both positions "
             "of disordered atoms, so one of each two was left out."
+        )
+
+    def report_given_up(self):
+        """Say where the best selection was not found."""
+        if not self.given_up:
+            return
+        places = len(self.given_up)
+        self.warnings.append(
+            "The search for the best arrangement of the disordered positions "
+            f"{self._names(self.given_up[0])}"
+            + (f" and at {places - 1} other places" if places > 1 else "")
+            + " was given up after a fixed amount of work. Another one may "
+            "agree better with the file."
         )
 
     def describe_conflicts(self):

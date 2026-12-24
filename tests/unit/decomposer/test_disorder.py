@@ -3,8 +3,11 @@
 from collections import Counter
 
 import numpy as np
+import pytest
 
+from pormake.decomposer import disorder
 from pormake.decomposer.crystal import read_crystal
+from pormake.decomposer.selection import select
 
 
 def ring(turn, start=(1.4, 0.0, 0.0), axis_only=False):
@@ -86,6 +89,25 @@ def test_turned_ring_without_groups(tmp_path):
             assert is_ring(crystal), (turn, share)
             assert len({n[-1] for n in crystal.labels[2:]}) == 1, (turn, share)
             assert not crystal.conflicts
+
+
+@pytest.mark.parametrize("columns", [["occupancy", "disorder_group"], []])
+def test_search_that_was_given_up_is_mentioned(tmp_path, monkeypatch, columns):
+    rows = [
+        row if columns else row[:3] for row in disordered_ring(40, 0.6, False)
+    ]
+    path = write(tmp_path / "a.cif", rows, columns)
+    before = read_crystal(path)
+    monkeypatch.setattr(
+        disorder, "select", lambda problem: (select(problem)[0], False)
+    )
+    crystal = read_crystal(path)
+
+    assert not any("given up" in text for text in before.warnings)
+    assert len(crystal.atoms) == len(before.atoms)
+    (warning,) = [w for w in crystal.warnings if w not in before.warnings]
+    assert "given up" in warning
+    assert "C1A" in warning
 
 
 def test_equal_groups_are_named(tmp_path):

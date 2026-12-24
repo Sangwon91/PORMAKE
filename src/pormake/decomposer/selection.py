@@ -2,8 +2,8 @@
 
 This is the combinatorial part of :mod:`~pormake.decomposer.disorder` and knows
 nothing about atoms. It is an integer linear program, which HiGHS solves. Its work
-is bounded by a number of branches, so that the answer does not depend on the speed
-of the computer.
+is bounded by the size of the program and the number of branches, never by a time, so
+that the answer does not depend on the speed of the computer.
 """
 
 from dataclasses import dataclass, field
@@ -12,11 +12,12 @@ import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import coo_matrix
 
-# Branches and seconds of the solver. Most problems need one branch.
+# Conditions in the largest problem that is solved exactly.
+_MAX_CONDITIONS = 20_000
+# The work for one problem: branches times conditions, and the most branches. Most
+# problems need one branch.
+_MAX_WORK = 500_000
 _MAX_BRANCHES = 2000
-_MAX_SECONDS = 20.0
-# Things in the largest problem that is solved exactly.
-_MAX_THINGS = 2000
 # Of equally good selections the one with the first things is taken.
 _FIRST = 1e-3
 
@@ -70,17 +71,16 @@ def select(problem):
         was given up.
     """
     n = len(problem.value)
-    if n > _MAX_THINGS:
-        return _one_by_one(problem), False
     rows = _Rows(problem)
+    if len(rows) > _MAX_CONDITIONS:
+        return _one_by_one(problem), False
     result = milp(
         rows.costs,
         integrality=rows.integrality,
         bounds=Bounds(0.0, rows.upper),
         constraints=rows.constraints(),
         options={
-            "node_limit": _MAX_BRANCHES,
-            "time_limit": _MAX_SECONDS,
+            "node_limit": min(_MAX_BRANCHES, _MAX_WORK // max(len(rows), 1)),
             "mip_rel_gap": 1e-4,
         },
     )
@@ -133,6 +133,10 @@ class _Rows:
         for i, others in problem.needs:
             row = [(j, 1.0) for j in others]
             self._add([*row, (i, -1.0)], 0.0, np.inf)
+
+    def __len__(self):
+        """Return the number of conditions."""
+        return len(self._low)
 
     def _add(self, row, low, high):
         """Add an inequality, given by pairs of a variable and its factor."""
