@@ -166,6 +166,17 @@ def test_coordination_sequences_belong_to_the_nodes_in_order():
     assert sequences == [(1, 1), (2, 0)]
 
 
+def test_a_file_without_edges_means_the_nearest_neighbors():
+    """So does Systre read it, unless edges or their centers are listed."""
+    lines = PCU.splitlines(keepends=True)
+    [edge] = [line for line in lines if line.startswith("  EDGE")]
+    (net,) = parse_cgd(PCU.replace(edge, ""))
+    assert net.nearest_neighbors
+    assert len(expand(net).ends) == 3
+    for listed in PCU, PCU.replace(edge, "EDGE_CENTER 0 0 0.5\n"):
+        assert not parse_cgd(listed)[0].nearest_neighbors
+
+
 def test_edge_centers_may_be_given_like_nodes():
     """Systre wants a label and the number of neighbors, which is two."""
     lines = ["NAME x", "GROUP P1", "NODE 1 2 0 0 0"]

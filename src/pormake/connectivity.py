@@ -11,8 +11,9 @@ group permutes vertices, those integers follow exactly from the integers of
 one representative edge; coordinates are only compared to find out which
 vertex an end point in the source stands for.
 
-Sources that list edge midpoints only, or no edges at all, leave a choice.
-It is resolved by searching for the shortest edges that reproduce the
+A Systre file without edges means that every node is joined to its nearest
+neighbors. Other sources that list no edges, or edge midpoints only, leave a
+choice. It is resolved by searching for the shortest edges that reproduce the
 coordination number of every vertex and, where the source publishes them, the
 coordination sequences and the number of interpenetrating nets. Sequences are
 blind to interpenetration, so neither alone is enough: without both, a result
@@ -54,6 +55,9 @@ _TOLERANCE = 2e-3
 # Coordinates beyond this many unit cells are typing errors. Edges that long
 # would overflow the integers by which vertices and edges are numbered.
 _FAR = 100
+
+# Unit cells around a point, in every direction, in which neighbors are sought.
+_REACH = 2
 
 # Bounds of the search for edges that a source leaves out.
 _MAX_NEIGHBORS = 200
@@ -263,10 +267,12 @@ def expand(net: NetDescription) -> ExpandedNet:
         expanded = _assemble(net, symmetry, vertices, orbits)
         if reason := _mismatch(net, expanded):
             raise _error(net, reason)
-    elif net.cell is not None:
-        expanded = _infer_edges(net, symmetry, vertices)
-    else:
+    elif net.cell is None:
         raise _error(net, "edges cannot be inferred without a cell")
+    elif net.nearest_neighbors and not net.edges:
+        expanded = _join_nearest(net, symmetry, vertices)
+    else:
+        expanded = _infer_edges(net, symmetry, vertices)
     return _with_standard_axes(net, expanded)
 
 
@@ -757,6 +763,81 @@ def _cycles(net: ExpandedNet) -> tuple[np.ndarray, np.ndarray]:
     return components, placed[starts] + net.images - placed[stops]
 
 
+def _join_nearest(
+    net: NetDescription, symmetry: _Symmetry, vertices: _Vertices
+) -> ExpandedNet:
+    """Join every vertex to its nearest neighbors, as Systre does.
+
+    A vertex takes as many as its coordination number says. It is an error,
+    in Systre as well, if others that count it among their nearest neighbors
+    give it more edges than that.
+    """
+    first_of_type = np.unique(vertices.types, return_index=True)[1]
+    orbits = [
+        _edge_orbit(symmetry, vertices, index, image)
+        for node, vertex in zip(net.nodes, first_of_type, strict=True)
+        for _, index, image in _nearest_pairs(net, node, vertex, vertices)
+    ]
+    if not orbits:
+        raise _error(net, "none of its nodes has a neighbor")
+    expanded = _assemble(net, symmetry, vertices, orbits)
+    if reason := _mismatch(net, expanded):
+        raise _error(
+            net,
+            f"{reason}, if every node is joined to its nearest neighbors; "
+            "list the edges",
+        )
+    # Most edges were found from both ends, and are only numbered once.
+    numbers = np.unique(expanded.edge_types, return_inverse=True)[1]
+    return dataclasses.replace(expanded, edge_types=numbers)
+
+
+def _nearest_pairs(
+    net: NetDescription, node: NetNode, vertex: int, vertices: _Vertices
+) -> list[_Pair]:
+    """Return the pairs of a vertex and its nearest neighbors.
+
+    Systre leaves it to chance which of several neighbors at the same
+    distance is taken. Here, that is an error.
+    """
+    cell = _lattice(net.cell)
+    # Layers and rods have no neighbors across the spacing between them.
+    axes = {3: [0, 1, 2], 2: [0, 1], 1: [2]}[net.periodicity]
+    spacing = [axis for axis in range(3) if axis not in axes]
+    number = node.coordination_number
+    pairs = [
+        pair
+        for pair in _pairs_from(vertex, vertices, cell)
+        if not pair[2][1, spacing].any()
+    ][: number + 1]
+    # Beyond this distance, neighbors may be missing.
+    height = 1 / np.linalg.norm(np.linalg.inv(cell)[:, axes], axis=0).max()
+    if len(pairs) <= number or pairs[-1][0] > (_REACH + 0.5) * height:
+        raise _error(
+            net,
+            f"its cell is too oblique to tell the {number} nearest neighbors "
+            f"of node {node.label}; list the edges",
+        )
+    last, following = [0.0, *(length for length, _, _ in pairs)][-2:]
+    if following < _LENGTH_TOLERANCE * last:
+        raise _error(
+            net,
+            f"neighbors {number} and {number + 1} of node {node.label} are "
+            f"{last:.4g} and {following:.4g} away, which does not tell the "
+            "nearest ones; list the edges",
+        )
+    if following < _RIVAL_MARGIN * last:
+        logger.info(
+            "Net %s lists no edges, so its nodes are joined to their nearest "
+            "neighbors. Another neighbor of node %s is only %.2f times as far "
+            "away as the last of them.",
+            net.name,
+            node.label,
+            following / last,
+        )
+    return pairs[:number]
+
+
 def _infer_edges(
     net: NetDescription, symmetry: _Symmetry, vertices: _Vertices
 ) -> ExpandedNet:
@@ -1141,7 +1222,7 @@ def _surroundings(
     center: np.ndarray, vertices: _Vertices, cell: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return the vertices around a point, their cells and distances."""
-    reach = np.arange(-2, 3)
+    reach = np.arange(-_REACH, _REACH + 1)
     shifts = np.stack(np.meshgrid(reach, reach, reach), axis=-1).reshape(-1, 3)
     images = np.rint(center - vertices.positions)[:, np.newaxis] + shifts
     vectors = vertices.positions[:, np.newaxis] + images - center

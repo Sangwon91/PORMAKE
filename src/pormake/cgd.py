@@ -16,6 +16,8 @@ Numbers may be fractions. ``#`` starts a comment.
     END
 
 The label of a node may stand for its coordinates at either end of an edge.
+Without any ``EDGE`` or ``EDGE_CENTER``, every node is joined to its nearest
+neighbors, as many as the coordination number says.
 ``COORDINATION_SEQUENCE`` lines, one per node and in the order of the nodes,
 are used to verify the edges.
 
@@ -300,6 +302,7 @@ def _net(record: _Record) -> NetDescription:
         nodes=tuple(nodes),
         edges=tuple(edges),
         periodicity=periodicity,
+        nearest_neighbors=not edges,
         source=f"{record.start.source}:{record.start.number}",
     )
 
