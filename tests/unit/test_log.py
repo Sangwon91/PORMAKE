@@ -82,21 +82,17 @@ def test_disable_print_silences_info_until_enabled_again(tmp_path):
     assert ">>> shown\n" in stderr
 
 
-def test_disable_print_leaves_a_build_that_warns_silent(tmp_path):
-    """Whoever turned the messages off sees none, warnings included."""
-    build = """
-        log.disable_print()
-        database = pormake.Database(download=False)
-        pormake.Builder().build_by_type(
-            database.get_topology("pcu"),
-            {0: database.get_building_block("N16")},
-        )
+def test_disable_print_keeps_warnings(tmp_path):
+    """They say that a structure is not usable, as in earlier versions."""
+    stderr = run(
         """
-    assert run(build, tmp_path) == ""
-    # The same build does warn, so the silence above means something.
-    assert "topology * 2" in run(
-        build.replace("disable_print", "enable_print"), tmp_path
+        log.disable_print()
+        log.logger.warning("flat cell")
+        """,
+        tmp_path,
     )
+
+    assert stderr == ">>> flat cell\n"
 
 
 def test_disable_print_keeps_warnings_for_the_application(tmp_path):

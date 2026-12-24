@@ -33,9 +33,6 @@ logger.addHandler(console_log_handler)
 #: published scripts call ``log.file_log_handler.close()``.
 file_log_handler = logging.NullHandler()
 
-#: Above every level, for a console that stays silent.
-_NEVER = logging.CRITICAL + 1
-
 
 def _has_file_log():
     """Return whether messages are being written to a file."""
@@ -59,13 +56,13 @@ _refresh_logger_level()
 
 
 def disable_print():
-    """Print nothing on the console any more, not even warnings.
+    """Print only warnings and errors on the console from now on.
 
-    To keep the warnings, use
-    ``log.console_log_handler.setLevel(logging.WARNING)`` instead. An
-    application that prints log records itself still receives them.
+    A warning means that a structure may not be usable, so even scripts that
+    build thousands of them should show it. To hide warnings as well, use
+    ``log.console_log_handler.setLevel(logging.ERROR)``.
     """
-    console_log_handler.setLevel(_NEVER)
+    console_log_handler.setLevel(logging.WARNING)
     _refresh_logger_level()
 
 
