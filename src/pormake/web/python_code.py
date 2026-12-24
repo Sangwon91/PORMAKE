@@ -11,7 +11,7 @@ from ..periodic_block import periodic_block_names
 from ..topology import Topology
 from .blocks import is_file, split_reference
 from .combinations import Combinations
-from .defects import Missing, edges_of
+from .defects import Missing, edges_by_type
 from .nets import P1, STACK, Net, node_coordination
 from .selection import MIRROR, Selection, edge_order
 
@@ -305,12 +305,19 @@ def _write_missing(
     lines = []
     if missing.linkers:
         lines.append(remove("remove_linkers", missing.linkers))
+    edges = edges_by_type(topology)
+    known = {*missing.linkers, *missing.beside}
     for edge_type in missing.drawn:
         kind = f"tuple(topology.edge_types[i]) == {edge_type}"
         if isinstance(edge_type, int):
             kind = f"topology.node_types[i] == {edge_type}"
-        known = {*missing.linkers, *missing.beside}
-        gone = [i for i in edges_of(topology, edge_type) if i in known]
+        gone = [i for i in edges[edge_type] if i in known]
+        conditions = f"    if {kind} and bbs[i] is not None"
+        if gone:
+            conditions = (
+                f"    if {kind}\n    and bbs[i] is not None\n"
+                f"    and i not in {wrap(gone, 17)}"
+            )
         amount = defects.drawn[edge_type]
         if amount.endswith("%"):
             share = f"{float(amount[:-1]):g}"
@@ -319,8 +326,7 @@ def _write_missing(
             "linkers = [",
             "    i",
             "    for i in topology.edge_indices",
-            f"    if {kind} and bbs[i] is not None",
-            *([f"    and i not in {wrap(gone, 17)}"] if gone else []),
+            conditions,
             "]",
             f"chance = random.Random({defects.seed})",
             "linkers.sort(key=lambda i: chance.random())",

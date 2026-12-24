@@ -304,7 +304,8 @@ def iter_fits(
     for block in blocks:
         if (
             isinstance(block, BuildingBlock)
-            and block.n_connection_points == needed
+            # A single point has no shape to compare.
+            and block.n_connection_points == needed > 1
         ):
             yield block.name, float(locator.calculate_rmsd(target, block))
 

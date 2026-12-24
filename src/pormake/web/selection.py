@@ -383,6 +383,12 @@ def resolve_blocks(
                 f"{place.reference} has {place.block.n_connection_points} "
                 f"connection points, but {place.name} needs {place.needed}."
             )
+        if place.needed == 1:
+            raise SelectionError(
+                f"{place.name.capitalize()} has only one neighbor, which "
+                "does not tell how to turn a block. Use a net without loose "
+                "ends."
+            )
     for i in selection.turns:
         _check_turn(selection, topology, i)
     return blocks

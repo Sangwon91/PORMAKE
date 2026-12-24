@@ -80,6 +80,29 @@ def test_caps_without_room_are_explained(app):
     assert error.startswith("This cannot be taken out. E50 is too short")
 
 
+def test_a_cap_is_no_block_for_a_node(app):
+    """One point gives a block no direction, even if a node has one edge."""
+    net = """CRYSTAL
+  NAME loose
+  GROUP P1
+  CELL 1 1 1 90 90 90
+  NODE a 5 0 0 0
+  NODE b 1 0.4 0.4 0.4
+  EDGE 0 0 0 1 0 0
+  EDGE 0 0 0 0 1 0
+  EDGE a b
+END
+"""
+    cap = "2\n\nF 0.6 0 0\nX 0 0 0\n"
+    body = {"topology": "loose.cgd", "uploads": {"loose.cgd": net}}
+    upload = body | {"filename": "cap.xyz", "text": cap}
+    assert ask(app, "/api/building-blocks", upload)["fits"] == {}
+    body["uploads"]["cap.xyz"] = cap
+    body["nodes"] = {"0": "N133", "1": "cap.xyz"}
+    error = ask(app, "/api/builds", body)["error"]
+    assert "Node type 1 has only one neighbor" in error
+
+
 def test_large_caps_count_for_the_size(app):
     """Many caps of a large molecule are no way around the limit."""
     rows = "\n".join(f"C 0 {i} 0" for i in range(900))

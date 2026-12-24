@@ -7,6 +7,7 @@ are those of :mod:`pormake.capping`.
 
 import random
 import re
+from collections import defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from itertools import chain
@@ -153,8 +154,9 @@ def find_missing(
     beside = {n.index for i in nodes for n in topology.neighbor_list[i]}
     drawn, pools = {}, {}
     taken = {*slots, *beside, *empty}
+    edges = edges_by_type(topology)
     for edge_type, amount in defects.drawn.items():
-        pool = [i for i in edges_of(topology, edge_type) if i not in taken]
+        pool = [i for i in edges.get(edge_type, []) if i not in taken]
         chance = random.Random(defects.seed)
         # Python promises the same sequence for random() alone, not for
         # sample(). A larger share contains the smaller ones.
@@ -170,19 +172,15 @@ def find_missing(
     )
 
 
-def edges_of(topology: Topology, edge_type: EdgeType | int) -> list[int]:
-    """Return the slots of the edges of a type or class."""
-    if isinstance(edge_type, int):
-        return [
-            i
-            for i in topology.edge_indices.tolist()
-            if topology.node_types[i] == edge_type
-        ]
-    return [
-        i
-        for i in topology.edge_indices.tolist()
-        if tuple(topology.edge_types[i]) == edge_type
-    ]
+def edges_by_type(topology: Topology) -> dict[EdgeType | int, list[int]]:
+    """Return the slots of the edges of every type and of every class."""
+    pairs = topology.edge_types.tolist()
+    classes = topology.node_types.tolist()
+    edges = defaultdict(list)
+    for i in topology.edge_indices.tolist():
+        edges[tuple(pairs[i])].append(i)
+        edges[classes[i]].append(i)
+    return edges
 
 
 def check_missing(
