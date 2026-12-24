@@ -194,17 +194,20 @@ methods are the same as well. Please check these points:
   replace one block. Below about 0.75, atoms overlap, and a warning says so.
 - `pormake.decompose` takes the CIF file of a crystal apart into building blocks and their
   net, and accounts for every other atom in it: guests, ions, disorder, missing hydrogen.
-  `verify` builds the crystal again from the parts and compares all atoms, `replace`
+  `verify` lays the blocks back into the crystal, follows the edges of the net from bond to
+  bond, and builds the crystal again from both, on its own net and on the ideal one; `replace`
   exchanges blocks, `nets` names the net under five conventions, among them the points of
   extension by which frameworks with rods are usually named, and `write` saves
   everything. Rods, sheets, frameworks without metal atoms, interpenetrating frameworks
   and, as an option, frameworks held by hydrogen bonds are included. Of a disordered
   crystal it takes the arrangement that agrees with the occupancies, and refuses the file
-  if there is none. Tests compare the nets and units of 35 crystals with the publications.
+  if there is none. `parts.net.blocks_by_type` gives a known net with the units for its
+  types, to go on with `Builder.build_by_type`. Tests compare the nets and units of 35 crystals with the publications.
   The web page does the same under "Crystal to blocks", where a crystal can also be cut by
   hand.
 - `pormake.decomposer.Library` does this for many files, with limits on time and memory for
-  each, and collects their distinct blocks.
+  each, and collects their distinct blocks. Files that were read by another version of
+  PORMAKE are read again when they are added.
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
   that runs on your own computer and needs no other package. Both build with rods and
   sheets, too: the page shows every arrangement that was found, and the command chooses one

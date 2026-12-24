@@ -36,6 +36,7 @@ from .contacts import (
     clash_radii,
     has_room,
 )
+from .time_limit import check_time
 from .twist import (
     BEND_WEIGHT,
     CLASH_WEIGHT,
@@ -863,6 +864,11 @@ class RigidBlocks:
         -------
         arrangement : Arrangement
         strain : float
+
+        Raises
+        ------
+        TimeIsOver
+            If a limit was set with :func:`pormake.time_limit.until`.
         """
         if motions is None:
             motions = scipy.sparse.identity(self.n_motions, format="csr")
@@ -879,6 +885,7 @@ class RigidBlocks:
                 break
             solve = _damped_solver(reduced.T @ reduced, gradient)
             for _ in range(MAX_ATTEMPTS):
+                check_time()
                 step = -(motions @ solve(damping))
                 size = np.linalg.norm(step.reshape(-1, 3), axis=1).max()
                 step *= min(1.0, MAX_MOVE / size)

@@ -32,7 +32,7 @@ verifiability as the open problem and advises to run two programs and compare.
 
 1. **Proof.** `verify()` rebuilds the framework from the extracted blocks and the net,
    and reports the largest distance between matching atoms and the change of the cell.
-   A result that was not verified says so. See [The three checks](#the-three-checks).
+   A result that was not verified says so. See [The five checks](#the-five-checks).
 2. **Nothing disappears silently.** Every atom of the file is accounted for: framework,
    coordinated solvent or terminal ligand, free guest, counter-ion, second position of a
    disordered atom, dropped duplicate. Missing hydrogen atoms and an unbalanced charge
@@ -85,6 +85,10 @@ new = parts.replace({"E14": db.get_bb("E34")}).build()
 new = parts.replace({"E14": e34}).build(net="ideal")   # default: net="crystal"
 parts.nets()                                  # the net under every convention
 
+choice = parts.net.blocks_by_type             # a known net and units for its types
+pm.Builder().build_by_type(choice.topology, choice.node_bbs, choice.edge_bbs)
+parts.net.units_by_slot                       # one unit for each slot of parts.net.topology
+
 library = pm.decomposer.Library("folder")     # blocks of many files
 library.add("folder-with-cif-files", seconds=120, gigabytes=2)
 ```
@@ -95,14 +99,22 @@ Options of `decompose`, all by keyword:
 |---|---|---|
 | `convention` | `"blocks"`, `"single-node"`, `"all-node"`, `"ligand"` | See [Conventions](#conventions-for-cutting) |
 | `block` | the first with atoms, a name or a number | Data block of the CIF file |
-| `bonds` | `"auto"`, `"file"`, `"distances"` | `"auto"` believes a file that gives bonds with their types, as those of PORMAKE do. Other programs list a selection of bonds |
+| `bonds` | `"auto"`, `"file"`, `"distances"` | See [Bonds that a file lists](#bonds-that-a-file-lists) |
 | `solvent` | `"keep"`, `"remove"` | Neutral molecules that end on a metal atom |
 | `hydrogen` | `"report"`, `"add"` | Added only where the shape of a carbon atom defines the place |
 | `hydrogen_bonds` | `False`, `True` | See [Hydrogen bonds](#hydrogen-bonds) |
 | `ambiguous` | `"raise"`, `"accept"` | What happens when a file leaves the arrangement open |
 | `database`, `name` | | Known nets; name of the crystal |
 
-Errors are `DecompositionError` (a `ValueError`) with a sentence that names the cause.
+Errors are `DecompositionError` (a `ValueError`) with a sentence that names the cause in
+`reason`. If another option gives an answer, it is in `options`, and `str(error)` ends with
+the advice to pass it. Notes and warnings hold no advice for Python, because the web page
+shows them, too; the docstrings do.
+
+`blocks_by_type` refuses what the types of a net cannot say: several linkers between the
+same two nodes, or different units on one type. It tells no more than the types do, so the
+builder may turn a block otherwise than in the crystal. `Decomposition.build` knows which
+connection point belongs to which neighbor and keeps that.
 
 ## Pipeline and modules
 
@@ -112,13 +124,15 @@ Errors are `DecompositionError` (a `ValueError`) with a sentence that names the 
 | `decomposer/contents.py` | Split the periodic graph into frameworks, guests, ions, coordinated solvent; count interpenetrating frameworks. `valence.py` finds charges and missing hydrogen, `hydrogen.py` adds it. |
 | `decomposer/ligands.py`, `cutting.py` | Find the groups by which ligands hold metal atoms, and decide which bonds to cut under a convention. Pure graph code. |
 | `decomposer/extension.py` | The net of the [points of extension](#points-of-extension). |
-| `decomposer/units.py` | Turn atoms and cuts into blocks with connection points and group equal ones, with `matching.py` (graph isomorphism of units). `periods.py` finds the shortest period of rods and sheets, `recognition.py` the bundled block. |
+| `decomposer/units.py` | Turn atoms and cuts into blocks with connection points and group equal ones, with `matching.py` (graph isomorphism of units). `periods.py` finds the shortest period of rods and sheets, `recognition.py` the bundled block, and `forms.py` tells isomers apart. |
 | `decomposer/network.py`, `framework_net.py` | The graph of units and linkers, and what is known about it. |
 | `net_identity.py` | Periodic graphs: components, copies, exact isomorphism with known nets, a `Topology` for any graph. Knows nothing of chemistry. |
 | `decomposer/rebuild.py`, `rods.py`, `crystal_scaler.py`, `closing.py` | Build again, with finite nodes and with rods or sheets, and [close joints of several bonds](#joints-of-several-bonds). |
-| `decomposer/comparison.py`, `movement.py`, `proof.py` | Compare two crystals atom by atom, say which units moved, and draw up the three checks. |
+| `decomposer/laying_back.py` | Measure the blocks and follow the edges of the net in the crystal, without trust in the modules above. |
+| `decomposer/comparison.py`, `movement.py`, `proof.py` | Compare two crystals atom by atom, say which units moved, and draw up the five checks. |
 | `decomposer/redesign.py` | Exchange blocks. |
-| `decomposer/library.py` | Many files. Each runs in a process of its own (`bounded.py`, shared with the web page). |
+| `decomposer/library.py` | Many files. Each runs in a process of its own (`bounded.py`, shared with the web page). The index (`library_index.py`) notes content, options and version of PORMAKE for each file, so that one library does not mix results of two versions. |
+| `decomposer/options.py` | The options and their values, checked once before anything is read. |
 
 `net_identity` knows no chemistry. `cutting` sees elements and bonds, never coordinates.
 `rebuild` uses `Builder` and `PeriodicBuilder`. The scaler has a hook,
@@ -191,8 +205,14 @@ pyrazine. No bond outside of a ring separates them. Then these rings are opened,
 bonds on the side of the branch point, and the two atoms between go with the linker. The
 joint consists of two bonds, like that of a carboxylate that was cut at the metal.
 
-A bundled block is named if it has the same atoms and bonds as the unit. If several have,
-the form decides, and then the main collection (`N…`, `E…`) comes first.
+A bundled block is named if it has the same atoms, bonds and form as the unit. The form is
+what no turn about a single bond changes: the angles at every atom, the sense in which its
+neighbors follow each other, and the sides of double bonds. A unit with the same bonds in
+another form gets no name but the remark "same bonds as E79 in another form" or "mirror
+image of E79". The mirror image of a chiral block has the name only if the crystal
+contains both hands. A unit that is turned about its single bonds keeps the name with the
+remark "in another conformation". If several blocks fit, the one that lies closest is
+named, and among equally close ones that of the main collection (`N…`, `E…`).
 
 ### Points of extension
 
@@ -229,6 +249,24 @@ have. One of the two is left out, with a warning, if both are the same part: the
 with the same bonds, held by the same atoms. Otherwise there is no telling what is wrong
 with the file, and that is a conflict, too.
 
+### Bonds that a file lists
+
+`"auto"` uses a list of bonds if it gives their types, as the files of PORMAKE do. Files of
+the crystallographic databases list a selection, without types.
+
+The list is compared with the distances. A listed bond stays a bond at any length, because
+the joints of a structure that was built can be stretched. A pair that is as close as bonded
+atoms but not in the list is one of two things. Either the list has a gap: a single missing
+line makes `sql` of a `pcu`, so the bond is added. Or atoms of different blocks collide in a
+structure that was built: then one of them already has all its bonds, or both share a
+neighbor, and they stay unbonded. In the bundled blocks the listed bonds between atoms other
+than metals are those of the distances for all but one of 883 blocks, so a gap is no
+matter of taste. Bonds of metal atoms are, and adding them does no harm: the same rule names
+the bundled blocks.
+
+`"file"` takes the list as it is. In every case a warning names the pairs for which the two
+sources disagree.
+
 ### Hydrogen bonds
 
 With `hydrogen_bonds=True`, molecules that make up no framework otherwise are joined through
@@ -244,17 +282,34 @@ Known nets have at most one edge between two nodes and the same image. For the n
 crystal, each such linker becomes a vertex with two edges, so it can be built. The ideal net
 is refused with this reason, and the summary says which net it is if they count as one edge.
 
-## The three checks
+## The five checks
 
-`verify()` answers three questions, because one number would hide where a difference comes
+`verify()` answers five questions, because one number would hide where a difference comes
 from:
 
 1. **Parts.** Every block is laid back on each of its copies in the crystal. This shows what
    it costs that one copy stands for all. The copy closest to the mean of all is taken.
-2. **Own net.** The framework is built on the net of the crystal, whose edges keep the
+2. **Net.** Every edge is followed through the crystal from bond to bond. The name is checked
+   by a map between all edges of this net and those of the known one.
+3. **Own net.** The framework is built on the net of the crystal, whose edges keep the
    lengths and angles that they have there.
-3. **Ideal net.** The framework is built on the known net of the same name, with all lengths
+4. **Ideal net.** The framework is built on the known net of the same name, with all lengths
    and angles from the blocks. This is where the names alone put the blocks.
+5. **Ideal net, blocks settled.** The same, after the blocks moved to where the bonds between
+   them fit best. This is what `build(net="ideal")` returns.
+
+Only the first two decide whether blocks and net are right, each for itself. They must be
+able to fail, so they believe nothing that was noted when the crystal was taken apart, except
+which atom belongs to which: the block is taken as it is now, moved as a rigid body, and
+measured. An atom except hydrogen or a connection point more than 0.5 Å from its place, a bond
+that is missing, occurs twice or leads into another cell, or a name of another net makes them
+fail. The last three say how far PORMAKE gets with the parts, and a failure there is no
+verdict on them. The conclusion says for each what was not shown.
+
+A structure that fits only the mirror image of a chiral crystal does not count as the
+crystal. `PeriodicBuilder` may mirror rods without a stereocentre, and builds Co-BDP
+(P222<sub>1</sub>) that way. Whether the crystal is chiral follows from its symmetry
+operations, without hydrogen.
 
 The own net keeps lengths and angles because the scaler assumes that the bond between two
 units continues the arm of each. Real joints are bent. With the plain scaler, the cells of
@@ -278,8 +333,8 @@ to the crystal is reported, with the number of ways.
 ### Settling
 
 `Builder.build` lets the blocks settle in the end: it moves them and the cell until the bonds
-between them are as straight and as long as they can be. The checks switch this off
-(`settle=False`), because they ask where the parts and the net put the atoms. Settling could
+between them are as straight and as long as they can be. The other checks switch this
+off (`settle=False`), because they ask where the parts and the net put the atoms. Settling could
 hide a wrong unit, and it moves blocks that are right if the crystal has bonds that no rule
 knows: in the rubidium framework ETEPID, whose own net gives the crystal within 0.01 Å, it
 moves atoms by 6 Å.
@@ -290,20 +345,31 @@ sheets, atoms within 0.5 Å of the crystal (heavy atoms only):
 | Built on | Sample | Plain | Settled |
 |---|---|---|---|
 | the own net | 23 test crystals | 13 | 20 |
-| the known net | 22 test crystals | 10 | 17 |
-| the known net | 107 MOFs of CoRE MOF | 19 | 64 |
-| the known net | 88 COFs of CURATED COFs | 16 | 45 |
+| the known net | 24 test crystals | 12 | 18 |
+| the known net | 126 MOFs of CoRE MOF | 25 | 81 |
+| the known net | 85 COFs of CURATED COFs | 15 | 46 |
 
-ZIF-8 comes from 3.4 Å to 0.2 Å, NU-1000 on `csq` from 0.4 Å to 0.0 Å. Zinc
-2-methylimidazolate with the net `qtz` is the only test crystal that gets worse, from 1.2 Å
-to 2.5 Å on its own net.
+ZIF-8 comes from 3.4 Å to 0.2 Å, NU-1000 on `csq` from 0.4 Å to 0.0 Å. No framework that is
+within 0.5 Å without settling is farther away with it. Zinc 2-methylimidazolate with the net
+`qtz` is the only test crystal that gets worse, from 1.2 Å to 2.4 Å on its own net.
 
 So a new material settles if it is built on the known net,
 `replace(...).build(net="ideal")`. On the net of the crystal nothing settles, since its edges
 have the lengths and angles that they are meant to have.
 
-Open: whether the third check should tell the settled result as well. It is what a user gets
-who builds with the names.
+The last check tells the settled result, because a user who builds on the ideal net gets
+it. The conclusion mentions it only if it is close to the crystal, and never judges the
+blocks and the net by it. It comes last, so that it is the one that is missing if the time is
+over. Settling is a search inside of `Builder.build`, which has no argument for a time limit,
+so `time_limit.py` sets one around the call.
+
+It is not what `Builder.build` gives with the blocks and the net alone. The proof knows which
+connection point of a node belongs to which linker, and the builder has to choose. Of 23
+test crystals, 17 come within 0.5 Å with this knowledge and 9 without it: ZIF-8 stays at
+2.0 Å, and MOF-801 at 1.0 Å. A structure that settles from another start ends elsewhere.
+
+Rods and sheets do not settle, nor do blocks that are joined by several bonds at a time. The
+entry then says so.
 
 ### Joints of several bonds
 
@@ -405,4 +471,6 @@ Taken apart but not built again: chains, rods that cross, and rods together with
 nodes or sheets, because `PeriodicBuilder` has no such frameworks.
 
 Open: a framework with defects is taken apart and built again correctly, but a net with gaps
-is not recognised as the known net without them.
+is not recognised as the known net without them. By chance it can be another known net: MOF-5
+in a doubled cell without one linker is `fsg`, proven. A warning names clusters that differ
+from others by nothing but hydrogen atoms and fewer connection points.

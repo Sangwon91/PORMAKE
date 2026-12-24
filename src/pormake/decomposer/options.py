@@ -1,0 +1,74 @@
+"""The options of the decomposer and the values that they take."""
+
+import inspect
+
+# Where linkers and nodes are separated.
+CONVENTIONS = ("blocks", "single-node", "all-node", "ligand")
+# Names a net in the results. Its vertices are no building blocks, so it is no option.
+POINTS_OF_EXTENSION = "points-of-extension"
+
+_CHOICES = {
+    "convention": CONVENTIONS,
+    "bonds": ("auto", "file", "distances"),
+    "solvent": ("keep", "remove"),
+    "hydrogen": ("report", "add"),
+    "ambiguous": ("raise", "accept"),
+}
+_SWITCHES = ("hydrogen_bonds",)
+
+
+def check_options(options):
+    """Refuse options with a value that does not exist.
+
+    Parameters
+    ----------
+    options : dict
+        Values by the name of the option. Names without a fixed set of values are
+        ignored.
+
+    Raises
+    ------
+    ValueError
+        If a value is not one of those that the option takes.
+    """
+    if options.get("convention") == POINTS_OF_EXTENSION:
+        raise ValueError(
+            f"{POINTS_OF_EXTENSION!r} names a net only, its vertices are no "
+            "building blocks: decompose with another convention and "
+            f"look at nets()[{POINTS_OF_EXTENSION!r}]"
+        )
+    for name, value in options.items():
+        choices = _CHOICES.get(name)
+        if choices is not None and value not in choices:
+            raise ValueError(
+                f"{name} must be one of {', '.join(choices)}, not {value!r}"
+            )
+        if name in _SWITCHES and not isinstance(value, bool):
+            raise ValueError(f"{name} must be True or False, not {value!r}")
+
+
+def check_names(options, function):
+    """Refuse options that a function does not have.
+
+    Parameters
+    ----------
+    options : dict
+        Values by the name of the option.
+    function : callable
+        The function that will get them as keywords.
+
+    Raises
+    ------
+    TypeError
+        If the function has no option with one of the names.
+    """
+    possible = [
+        name
+        for name, parameter in inspect.signature(function).parameters.items()
+        if parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    ]
+    if unknown := sorted(set(options).difference(possible)):
+        raise TypeError(
+            f"there is no option {', '.join(unknown)}; possible are "
+            f"{', '.join(possible)}"
+        )

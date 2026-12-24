@@ -41,8 +41,6 @@ from .network import complete_basis
 # clusters whose nets are in print need 1.60 to 1.68.
 _DETOUR = 1.64
 
-POINTS_OF_EXTENSION = "points-of-extension"
-
 # Points closer than this are the same one (angstrom).
 _SAME_PLACE = 1e-3
 

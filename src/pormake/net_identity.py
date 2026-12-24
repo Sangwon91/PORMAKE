@@ -211,7 +211,9 @@ class NetIdentity:
         the limits, or cannot be loaded.
     notes : tuple of str
         Sentences about what the answer does not cover, e.g. that the nets of
-        RCSR are not available.
+        RCSR are not available. If some vertices are joined by several edges,
+        which no known net has, :meth:`PeriodicGraph.without_parallel_edges`
+        gives a graph that can have a name.
     """
 
     names: tuple[str, ...]
@@ -312,8 +314,8 @@ def identify(
             )
     if graph.without_parallel_edges().n_edges < graph.n_edges:
         notes.append(
-            "Some vertices are joined by several edges. No known net has such "
-            "edges; without_parallel_edges() removes them."
+            "Some vertices are joined by several edges, and no known net has such "
+            "edges."
         )
     if found:
         certainty = Certainty.PROVEN
@@ -330,6 +332,38 @@ def identify(
         undecided=tuple(undecided),
         notes=tuple(notes),
     )
+
+
+def is_net(
+    graph: PeriodicGraph, name: str, nets: Database | None = None
+) -> bool:
+    """Check whether a graph is the net of this name.
+
+    Parameters
+    ----------
+    graph : PeriodicGraph
+        A connected graph.
+    name : str
+        Name of a known net.
+    nets : Database, optional
+        Where the known nets come from, see :func:`identify`.
+
+    Returns
+    -------
+    bool
+        Whether there is a map between all vertices and edges of both. If the
+        search for it ends without an answer, this is false.
+    """
+    pieces = components(graph)
+    if len(pieces) != 1:
+        return False
+    database = _default_database() if nets is None else nets
+    try:
+        with _quiet():
+            topology, _ = _load(database, name)
+        return _correspondence(pieces[0], topology, None) is not None
+    except (KeyError, ValueError, SearchLimitError):
+        return False
 
 
 def graph_from_topology(topology: Topology) -> PeriodicGraph:
@@ -397,13 +431,13 @@ def topology_from_graph(
         If there is no topology: the graph is finite, has a vertex without
         edges or several edges between the same two vertices, or two vertices
         are at the same place. Also if the cell and the positions do not
-        belong to the graph.
+        belong to the graph. To keep several edges, make the linkers vertices of
+        their own; :meth:`PeriodicGraph.without_parallel_edges` leaves one.
     """
     if graph.without_parallel_edges().n_edges < graph.n_edges:
         raise ValueError(
             "some vertices are joined by several edges, for which a topology "
-            "has only one slot; make the linkers vertices of their own, or "
-            "use without_parallel_edges()"
+            "has only one slot"
         )
     alone = np.setdiff1d(np.arange(graph.n_vertices), graph.ends)
     if len(alone):

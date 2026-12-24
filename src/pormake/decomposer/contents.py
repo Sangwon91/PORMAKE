@@ -15,7 +15,7 @@ from ase.data import atomic_numbers, chemical_symbols
 from .crystal import Crystal, SetAside
 from .elements import CARBON, HYDROGEN, formula, is_metal
 from .errors import DecompositionError
-from .graph import copies_per_cell
+from .graph import BondGraph, copies_per_cell
 from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
 from .valence import OXYGEN, find_missing_hydrogen, formal_charge
 
@@ -186,7 +186,9 @@ def take_stock(crystal, *, certain=True):
     graph, numbers = crystal.graph, crystal.atoms.numbers
     frameworks = [piece for piece in graph.whole if piece.rank]
     others = [piece for piece in graph.whole if not piece.rank]
-    missing = find_missing_hydrogen(crystal)
+    missing = find_missing_hydrogen(
+        crystal.atoms.numbers, crystal.bonds, crystal.bond_vectors
+    )
     judge = _Judge(crystal, missing)
     guests = _group(judge.free(piece) for piece in others)
     if not frameworks:
@@ -203,9 +205,14 @@ def take_stock(crystal, *, certain=True):
                 f"{crystal.labels[i]}-{crystal.labels[j]} with "
                 f"{distance:.2f} Å."
             )
-        raise DecompositionError(
-            text + _hint_at_disorder(crystal) + _hint_at_hydrogen_bonds(crystal)
-        )
+        text += _hint_at_disorder(crystal)
+        if hint := _hint_at_hydrogen_bonds(crystal):
+            raise DecompositionError(
+                text + hint,
+                options={"hydrogen_bonds": True},
+                purpose="to take them as connections",
+            )
+        raise DecompositionError(text)
 
     ligands, solvent, charges = [], [], []
     contents = []
@@ -289,8 +296,7 @@ def _hint_at_hydrogen_bonds(crystal):
     return (
         f" The molecules are linked in {rank} direction{'s' * (rank > 1)} by "
         f"hydrogen bonds, the shortest one is {labels[d]}-{labels[h]}...{labels[a]} "
-        f"with {length:.2f} Å. Pass hydrogen_bonds=True to take them as "
-        "connections."
+        f"with {length:.2f} Å."
     )
 
 
@@ -301,6 +307,7 @@ class _Judge:
         self.crystal = crystal
         self.incomplete = {m.atom for m in missing}
         self._known = {}
+        self._names = {}
 
     def charge(self, atoms):
         """Return the ``Charge`` of a part without metal atoms, or None."""
@@ -333,7 +340,9 @@ class _Judge:
         # An atom on a metal atom differs from others of its element.
         marked = np.array(numbers)
         marked[bound] += 1000
-        key = _fingerprint(marked.tolist(), bonds, lengths.round(1).tolist())
+        key = _fingerprint(
+            marked.tolist(), bonds, lengths.round(1).tolist(), self._names
+        )
         if key not in self._known:
             result = formal_charge(numbers, bonds, lengths, bound)
             # Cyanide and carbonyl ligands lack no hydrogen.
@@ -377,16 +386,23 @@ class _Judge:
         return Content(kind, text, name, 1, charge, atoms, note)
 
 
-def _fingerprint(numbers, bonds, lengths):
-    """Return a value that is equal for equal molecules."""
+def _fingerprint(numbers, bonds, lengths, names):
+    """Return a value that is equal for equal molecules.
+
+    `names` numbers the surroundings of atoms. Fingerprints with the same `names`
+    can be compared, which grows with new surroundings.
+    """
     near = [[] for _ in numbers]
     for (i, j), length in zip(bonds, lengths, strict=True):
         near[i].append((j, length))
         near[j].append((i, length))
-    colors = list(numbers)
+    colors = [names.setdefault(n, len(names)) for n in numbers]
     for _ in range(6):
         colors = [
-            hash((colors[i], *sorted((colors[j], d) for j, d in near[i])))
+            names.setdefault(
+                (colors[i], *sorted((colors[j], d) for j, d in near[i])),
+                len(names),
+            )
             for i in range(len(numbers))
         ]
     return tuple(sorted(colors))
@@ -526,26 +542,55 @@ def _shows_hydroxide(crystal, members):
 
 
 def _contact_warnings(crystal, frameworks):
-    """Name contacts that would join parts if they were bonds."""
+    """Name contacts that would change the frameworks if they were bonds."""
     owner = {
         i: k for k, piece in enumerate(crystal.graph.whole) for i in piece.cells
     }
     repeating = {owner[next(iter(piece.cells))] for piece in frameworks}
+    joining, between_others = [], []
+    for contact in crystal.contacts:
+        n_repeating = len(repeating & {owner[contact[0]], owner[contact[1]]})
+        if not n_repeating:
+            between_others.append(contact)
+        elif owner[contact[0]] != owner[contact[1]]:
+            joining.append(contact)
+    warnings = []
+    if joining:
+        warnings.append(
+            "Some atoms are a little too far apart for a bond, and bonds there "
+            f"would join separate parts: {_list_contacts(crystal, joining)}."
+        )
+    joined = BondGraph(
+        crystal.graph.n_vertices,
+        [*crystal.bonds.tolist(), *(c[:2] for c in between_others)],
+        [*crystal.bond_images.tolist(), *(c[2] for c in between_others)],
+    )
+    more = {
+        i
+        for piece in (joined.whole if between_others else ())
+        if piece.rank and owner[next(iter(piece.cells))] not in repeating
+        for i in piece.cells
+    }
+    if more:
+        contacts = [c for c in between_others if c[0] in more]
+        warnings.append(
+            f"{len(more)} atoms beside the framework would be another framework "
+            "if atoms that are a little too far apart were bonded: "
+            f"{_list_contacts(crystal, contacts)}."
+        )
+    return warnings
+
+
+def _list_contacts(crystal, contacts):
+    """Name the shortest contacts, each pair of sites once."""
     found = {}
-    for i, j, _, distance in crystal.contacts:
-        if owner[i] != owner[j] and repeating & {owner[i], owner[j]}:
-            key = crystal.labels[i], crystal.labels[j]
-            found[key] = min(distance, found.get(key, 9.0))
-    if not found:
-        return []
-    listed = ", ".join(
+    for i, j, _, distance in contacts:
+        key = crystal.labels[i], crystal.labels[j]
+        found[key] = min(distance, found.get(key, 9.0))
+    return ", ".join(
         f"{a}-{b} {distance:.2f} Å"
         for (a, b), distance in sorted(found.items(), key=lambda x: x[1])[:4]
     )
-    return [
-        "Some atoms are a little too far apart for a bond, and bonds there "
-        f"would join separate parts: {listed}."
-    ]
 
 
 def _balance(crystal, frameworks, likely, highest):

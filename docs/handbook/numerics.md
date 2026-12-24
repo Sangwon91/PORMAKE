@@ -15,6 +15,11 @@
 - Integers that number pairs or places are made with 64 bits, `np.int64`. The default integer
   of NumPy has 32 bits in web browsers (Pyodide), where the number of a pair of atoms
   overflowed without an error. Overlaps went unnoticed, and blocks settled elsewhere.
+- No result depends on `hash()`. Python has other hashes in a browser, in another order, so
+  that a choice among equal atoms by their hashes was another one there. Name what is equal
+  by its content or by a number from a dictionary.
+- The order of the lines in a file decides nothing. `read_cif` sorts the atoms by label, and
+  groups of similar things are made so that each member is compared with all others.
 - An RMSD of a node compares *directions* before scaling (no unit) and positions
   of connection points in ångström after it. `info["max_rmsd"]` is the second one.
 
@@ -227,6 +232,7 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 | `LATTICE_TOLERANCE` | 5e-3 | `src/pormake/periodic_builder.py` | Two lattices are the same if their vectors agree this well (relative) |
 | `SCORE_TOLERANCE` | 1e-4 | `src/pormake/periodic_builder.py` | Two arrangements fit equally well within this (square ångström), and one with a smaller misfit has no gaps and bends. Atoms are compared only within it, to find out if two arrangements are the same crystal |
 | `VOLUME_TOLERANCE` | 1e-3 | `src/pormake/periodic_builder.py` | Atoms are compared only if the volumes agree this well, too (relative) |
+| `FLAT_CELL` | 1e-6 | `src/pormake/periodic_builder.py` | A cell with less volume than this, relative to a box with the same edges, is flat. Joints that fit badly can span one, and no refinement opened it (92 of the 300 starts of a crystal with 16 connection points per rod). The volume is 1e-16 then |
 | `SAME_CONTACT` | 0.01 | `src/pormake/periodic_builder.py` | Closest contacts are equal within this fraction of the van der Waals distance. Of arrangements that fit equally well, the one with more room comes first, and if that is equal, the denser one |
 | `SAME_PLACE` | 0.05 | `src/pormake/periodic_block.py` | Atoms closer than this are at the same place when blocks or crystals are compared |
 | `ROD_ROTATION_STEP` | 5 | `src/pormake/periodic_builder.py` | Start angles of a rod; the refinement finds the exact one |
@@ -249,26 +255,47 @@ module. They are at the top of the modules, each with its reason.
 | `BOND_SCALE` | 1.2 | `bonding.py` | Atoms closer than this multiple of the sum of their covalent radii are bonded |
 | `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | The same between two metal atoms, and at most this long. The wide limit would join the metal atoms of an oxide cluster across its oxygen atoms |
 | `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
+| `_BEHIND` | 1.05 | `bonding.py` | A metal atom that is bonded to one of two bonded atoms is not bonded to the other one if that is relatively farther by more than this. Atoms that are held side by side, as in a peroxide, a nitrate or a ring on whose face the metal atom sits, differ by up to 1.02 in 335 crystals. A carbon atom next to a bonded donor does not count as bonded at any distance |
+| `_LENGTH_ERROR` | 0.1 | `listed_bonds.py` | A list of bonds is not used if one of its lengths differs by more (angstrom) from the distance of the two atoms. PORMAKE writes three decimals. A larger error means that the list and the atoms do not belong together, or that the image of an atom is wrong |
 | `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded. For two carbon atoms it is 2.05 Å, closer than atoms of different molecules ever are |
 | `MIN_BOND`, `_MIN_BOND_DISORDERED` | 0.6, 0.82 | `disorder.py` | Shorter distances are no bonds. The second value holds for atoms that are not always there: positions of a disordered ring can be as close as the shortest real bonds |
 | `_METALS_APART` | 0.8 | `disorder.py` | The same between two metal atoms that are not always there. Those of one cluster are farther apart, those of a cluster in two orientations are closer |
 | `_APART`, `_APART_CH`, `_APART_HH` | 2.05, 1.7, 1.2 | `disorder.py` | Atoms that are not bonded are at least this far apart. Two positions that are closer exclude each other below `_AVERAGED` = 0.85 of it, in between it speaks against having both |
 | `FULL` | 0.99 | `disorder.py` | An atom with this occupancy is always there |
+| `_MAX_BRANCHES`, `_MAX_WORK`, `_MAX_CONDITIONS` | 2000, 500,000, 20,000 | `selection.py` | Limits of the search for one disordered place: branches, branches times conditions, and conditions of the program. They count work instead of time, so the answer does not depend on the speed of the computer. In 435 crystals the longest search took 135 branches, and the one with the most unknowns, 362, took one. Atoms at random places in a box reach the limit after some seconds. A warning tells when a search was given up |
+| `_MAX_BRANCHES` | 1000 | `valence.py` | The same for the double bonds of one ligand. Beyond it, the charge is unknown |
 | `_MOST_NEIGHBORS` | 4 for C and N, 3 for O, 1 for H and F, 4 for heavier halogens | `disorder.py` | Atoms with more neighbors sit next to several positions of a disordered part. Metal atoms do not count, and atoms next to boron may have more |
 | `_ROUNDS` | 8 | `disorder.py` | Two parts are the same if their atoms have the same elements around them up to this many bonds away. Rings and small ligands are not larger |
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
+| `_MAX_OPERATIONS` | 192 | `cif_file.py` | No space group has more operations in its usual cell. A file with more is damaged and would only fill the memory |
+| `_MAX_POSITIONS` | 200,000 | `cif_file.py` | Atoms times operations. The largest frameworks have some ten thousand atoms per cell. Reading 53,000 atoms takes a second and 0.3 GB |
+| `_SINGLE_METAL_OXYGEN` | 1.9 | `contents.py` | An oxygen atom with a longer bond (angstrom) to its only metal atom can carry hydrogen that the file lacks. Double bonds, as in vanadyl and uranyl, have 1.6 to 1.8 Å, hydroxide and water about 1.9 and more |
 | `MAX_CHELATE_RING` | 7 | `ligands.py` | Atoms in the largest ring that one metal atom closes with a ligand |
 | `MAX_TIE_RING` | 8 | `ligands.py` | Atoms in the largest ring that ties two metal atoms together, that of two carboxylates |
 | `MOLECULAR_RINGS` | 20 to 6 | `ligands.py` | Largest ring that belongs to a molecule. Larger ones are pores. An 18-crown-6 has 18 atoms. The next value counts when the rings do not separate into molecules with the one before |
 | `_DETOUR` | 1.64 | `extension.py` | Two points of extension are neighbors unless the way over a third one, closer to both, is less than this many times as long. Values from 1.60 to 1.68 give the names in print for 12 frameworks |
 | `MAX_LENGTH`, `MIN_ANGLE` | 3.1, 140 | `hydrogen_bonds.py` | Strong and medium hydrogen bonds between N and O |
 | `SAME_SHAPE` | 0.3 | `units.py` | Copies of which some atom except hydrogen is farther from its counterpart have another shape and become a unit of their own. Wider limits give few units less, and a rod that is wrong by half an angstrom already makes other arrangements of the rods fit better than that of the crystal (MIL-68) |
+| `_ANCHOR_TOLERANCE` | 0.7 | `matching.py` | Three atoms of a unit are brought to three of a copy if their distances agree this well (angstrom). Values from 0.3 to 1.2 give the same units for all test crystals. It is wide, because a guess that is off is improved with all atoms afterwards |
+| `_MAX_PLACEMENTS` | 600 | `matching.py` | First guesses that are tried for one pair of units. The best one was among the first 18 for all units of the test crystals. The limit only matters for units with many equal atoms |
+| `_MAX_MOVES` | 5 | `units.py` | Copies of a unit are grouped around a representative. It begins as the copy in the middle, sorted by `Shape.extent`, and moves to the mean of its group at most this often. Neither step depends on the order of the atoms in the file. In the crystals tried so far it stays after one or two moves |
 | `SAME_ENDS` | 0.5 | `units.py` | The same for connection points, if the unit has at least `_ATOMS_WITH_SHAPE` (4) heavy atoms. A neighbor that is bent aside moves them by some tenths of an angstrom although the unit is the same. For smaller units, such as a single zinc atom, the connection points are the shape |
-| `_SAME_FORM` | 0.25 | `recognition.py` | Bundled blocks that fit a unit this equally well have the same form; then the one of the main collection is named |
+| `_SAME_FIT` | 0.25 | `recognition.py` | Bundled blocks that fit a unit this equally well are twins; then the one of the main collection is named |
+| `_SAME_CONFORMATION` | 0.5 | `recognition.py` | A unit in which an atom except hydrogen is farther (angstrom) from its place in the bundled block gets the remark "in another conformation". The same limit as `FARTHEST` |
+| `_SAME_ANGLE` | 40 | `forms.py` | Two bonds of an atom may enclose an angle that differs by this (degrees) in units of the same form. A square and a tetrahedron differ by 70, an octahedron and a prism by 45. Of 327 units of other crystals with the bonds of a bundled block, 12 are beyond it, for example a metal atom with four bonds that is no tetrahedron, or a bent linker in place of a linear one |
+| `_FLAT` | 0.3 | `forms.py` | Three bonds whose unit vectors span a smaller volume are too flat to tell an atom from its mirror image. The volume is 0.77 in a tetrahedron and 1 in an octahedron |
+| `_DOUBLE_BOND` | 0.93 | `forms.py` | A bond between non-metal atoms with at most three neighbors that is shorter than this, in units of the covalent radii, does not turn. Bonds in aromatic rings and amides have 0.91, those between two rings 0.97 |
+| `_ON_A_SIDE` | 0.5 | `forms.py` | Along a double bond, two groups are on the same side or on opposite sides if the cosine of the angle between them is larger than this. It is 1 in a flat group, so half of it leaves room for twisted ones |
 | `_SAME_BLOCK` | 1.0 | `library.py` | The same between units of different crystals. A library is more useful if a linker that is bent a little in one of them is one entry |
 | `_WORTH_MENTIONING` | 0.1 | `decomposition.py` | Copies that differ by more are mentioned in the summary |
 | `_SHARE_OF_TIME` | 0.7 | `library.py` | After this part of the time for one file, `verify` begins no further check. The rest is for writing the blocks, so that a slow proof does not lose them |
 | `REPRODUCED` | 0.5 | `proof.py` | A framework is reproduced if no atom except hydrogen is farther from its place. It is a third of a bond length |
+| `FARTHEST`, `FARTHEST_HYDROGEN` | 0.5, 1.0 | `laying_back.py` | A block of which an atom or connection point is farther from its place in the crystal is not the one that is there. These are the widest limits by which copies are counted as one unit, `SAME_ENDS` and the tolerance of `superpose` in `matching.py`, so no right block fails |
+| `_PERIOD_ERROR` | 0.15 | `laying_back.py` | The same for the period of a rod or sheet, as a share of its length. `matching.py` uses this value, too |
+| `_SYMMETRY_ERROR` | 0.05 | `comparison.py` | An operation is a symmetry of a crystal if it brings every atom except hydrogen this close to an equal one. Files have about three decimals |
+| `_AS_GOOD` | 0.05 | `proof.py` | A structure that has to be mirrored is preferred to one that need not be only if it is closer by more than this (root mean square). It is the distance below which a comparison ends anyway |
+| `_COARSE` | 1.8 | `comparison.py` | How far (angstrom) an atom may be from its partner in a first guess, before all atoms are paired within `MAX_DISPLACEMENT`. Only atoms of the rarest kind count here, mostly metal atoms, which are off by less than others. With 1.0, 27 of 28 test crystals give the same results |
+| `_MAX_FULL_TRIALS`, `_MAX_PAIRED_ATOMS` | 200, 60,000 | `comparison.py` | First guesses, the best ones first, for which every atom is given a partner, and the number of atoms in all of them. The operations of the lattice make guesses that are equally good at first: up to 192, and the right one was the 61st for ZIF-8. Beyond the limits, the proof says that the search was cut |
 | `MAX_DISPLACEMENT` | 3.0 | `comparison.py` | Atoms farther apart are not partners |
 | `MAX_STRAIN` | 0.12 | `comparison.py` | Largest difference of lengths between two cells that are compared |
 | `CH_BOND` | 1.09 | `valence.py` | Length of the bonds to added hydrogen atoms |

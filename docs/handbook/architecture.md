@@ -102,7 +102,7 @@ A module may import modules from its own group and from the groups above it.
 
 | Group | Modules in `src/pormake/` | Responsibility |
 | --- | --- | --- |
-| 1. Base | `log.py`, `bounded.py`, `net.py`, `periodic_graph.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py`, `chirality.py` | Logging; work in a process with limits on time and memory; the description of a net; graphs that repeat; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot; stereocentres |
+| 1. Base | `log.py`, `bounded.py`, `time_limit.py`, `net.py`, `periodic_graph.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py`, `chirality.py` | Logging; work in a process with limits on time and memory; a time limit for a search deep inside of a call; the description of a net; graphs that repeat; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot; stereocentres |
 | 2. Readers | `cgd.py`, `rcsr_format.py` | Text to `NetDescription`. No symmetry, no slots |
 | 3. Net | `connectivity.py`, `topology.py`, `subgroups.py`, `draws.py` | Description to a full cell with checked edges; slots and types; lower symmetry; edges chosen at random |
 | 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `database.py` | Download and cache; blocks; names to objects |
@@ -120,12 +120,12 @@ groups above it:
 
 | Group | Modules in `src/pormake/decomposer/` | Responsibility |
 | --- | --- | --- |
-| 1. Base | `errors.py`, `elements.py`, `graph.py` | The error; what is a metal; graphs whose bonds carry an image |
-| 2. Reading | `cif_file.py`, `selection.py`, `disorder.py`, `bonding.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds |
-| 3. Taking stock | `valence.py`, `contents.py`, `hydrogen.py` | What every atom belongs to; charges; hydrogen atoms |
-| 4. Units | `ligands.py`, `cutting.py`, `matching.py`, `units.py`, `periods.py`, `recognition.py`, `network.py` | Cuts, blocks, their names, and how they are joined |
-| 5. Building again | `comparison.py`, `closing.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `movement.py`, `framework_net.py`, `extension.py`, `proof.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal |
-| 6. Entrance | `decomposition.py`, `library.py` | One crystal; many files |
+| 1. Base | `errors.py`, `options.py`, `elements.py`, `graph.py` | The error; the options and their values; what is a metal; graphs whose bonds carry an image |
+| 2. Reading | `cif_file.py`, `selection.py`, `disorder.py`, `bonding.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds; what the bonds of an atom tell about its charge and missing hydrogen |
+| 3. Taking stock | `contents.py`, `hydrogen.py` | What every atom belongs to; charges; hydrogen atoms |
+| 4. Units | `ligands.py`, `cutting.py`, `matching.py`, `units.py`, `periods.py`, `forms.py`, `recognition.py`, `network.py` | Cuts, blocks, their names, and how they are joined |
+| 5. Building again | `comparison.py`, `closing.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `movement.py`, `framework_net.py`, `extension.py`, `blocks_by_type.py`, `laying_back.py`, `proof.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal |
+| 6. Entrance | `decomposition.py`, `library_index.py`, `library.py` | One crystal; many files |
 
 Three details of the dependencies matter in practice:
 

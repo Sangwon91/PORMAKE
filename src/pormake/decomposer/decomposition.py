@@ -7,6 +7,7 @@ in the crystal. :meth:`Decomposition.verify` proves the answer, and
 """
 
 import json
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,15 +16,17 @@ import numpy as np
 from ..net_identity import _default_database
 from .contents import Inventory, take_stock, without
 from .crystal import read_crystal
-from .cutting import CONVENTIONS, find_cuts
+from .cutting import find_cuts
+from .elements import HYDROGEN
 from .errors import DecompositionError
-from .extension import POINTS_OF_EXTENSION, find_extension_net
+from .extension import find_extension_net
 from .framework_net import FrameworkNet
 from .graph import add, copies_per_cell, reduce_cell, subtract
 from .hydrogen import with_hydrogen
 from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
 from .matching import Colors
 from .network import find_network
+from .options import CONVENTIONS, POINTS_OF_EXTENSION, check_options
 from .periods import with_shortest_periods
 from .proof import prove
 from .recognition import recognize, recognize_without_hydrogen
@@ -64,7 +67,8 @@ def decompose(
         Data block of the CIF file, by default the first one with atoms.
     bonds : {"auto", "file", "distances"}, optional
         Whether bonds are taken from the file. By default they are if it lists
-        them with their types, as files written by PORMAKE do.
+        them with their types, as files written by PORMAKE do. Those that the
+        distances show in addition are bonds, too, see :func:`read_crystal`.
     solvent : {"keep", "remove"}, optional
         What happens to neutral molecules that end on a metal atom. They are
         part of the cluster unless they are removed.
@@ -91,7 +95,8 @@ def decompose(
     Raises
     ------
     DecompositionError
-        If there is no answer, with the reason.
+        If there is no answer, with the reason. If there is one with other options,
+        they are in its attribute ``options``.
 
     Examples
     --------
@@ -100,22 +105,16 @@ def decompose(
     >>> print(parts.summary())
     >>> parts.verify().max_displacement
     """
-    for value, choices, what in (
-        (convention, CONVENTIONS, "convention"),
-        (solvent, ("keep", "remove"), "solvent"),
-        (hydrogen, ("report", "add"), "hydrogen"),
-        (ambiguous, ("raise", "accept"), "ambiguous"),
-    ):
-        if value == POINTS_OF_EXTENSION:
-            raise ValueError(
-                f"{POINTS_OF_EXTENSION!r} names a net only, its vertices are no "
-                "building blocks: decompose with another convention and "
-                f"look at nets()[{POINTS_OF_EXTENSION!r}]"
-            )
-        if value not in choices:
-            raise ValueError(
-                f"{what} must be one of {', '.join(choices)}, not {value!r}"
-            )
+    check_options(
+        {
+            "convention": convention,
+            "bonds": bonds,
+            "solvent": solvent,
+            "hydrogen": hydrogen,
+            "hydrogen_bonds": hydrogen_bonds,
+            "ambiguous": ambiguous,
+        }
+    )
     crystal = read_crystal(source, block=block, bonds=bonds, name=name)
     if (
         hydrogen_bonds
@@ -154,12 +153,35 @@ def _judge_conflicts(crystal, stock, ambiguous):
         elif ambiguous == "raise":
             raise DecompositionError(
                 f"The file does not tell which atoms the framework of "
-                f"{crystal.name} consists of. {text} Pass ambiguous='accept' "
-                "to take the most likely arrangement."
+                f"{crystal.name} consists of. {text}",
+                options={"ambiguous": "accept"},
+                purpose="to take the most likely arrangement",
             )
         else:
             warnings.append(text)
     return warnings
+
+
+def _find_name(unit, colors, with_rods):
+    """Look for a unit among the bundled blocks and note the result."""
+    known = recognize(unit.shape, colors, with_rods=with_rods)
+    if known:
+        best = known[0]
+        # The unit stands for its mirror image, too, if the crystal contains both.
+        has_both_hands = any(m.is_mirrored for m in unit.members)
+        if best.form == "same" or (best.form == "mirrored" and has_both_hands):
+            unit.known_as = best.name
+            unit.remark = "in another conformation" if best.is_turned else ""
+        elif best.form == "mirrored":
+            unit.remark = f"mirror image of {best.name}"
+        else:
+            unit.remark = f"same bonds as {best.name} in another form"
+    elif near := recognize_without_hydrogen(unit.shape, colors):
+        name, more = near[0]
+        unit.remark = (
+            f"{name} with {abs(more)} hydrogen atoms "
+            f"{'less' if more > 0 else 'more'}"
+        )
 
 
 def _take_apart(crystal, stock, doubts, convention, database):
@@ -176,16 +198,7 @@ def _take_apart(crystal, stock, doubts, convention, database):
     with_rods = any(unit.is_periodic for unit in units)
     for unit in units:
         unit.count *= n_cells
-        known = recognize(unit.shape, colors, with_rods=with_rods)
-        unit.known_as = known[0] if known else None
-        if not known and (
-            near := recognize_without_hydrogen(unit.shape, colors)
-        ):
-            name, more = near[0]
-            unit.remark = (
-                f"{name} with {abs(more)} hydrogen atoms "
-                f"{'less' if more > 0 else 'more'}"
-            )
+        _find_name(unit, colors, with_rods)
     owners = [[None] * len(part.fragments) for part in parts]
     for unit in units:
         for member in unit.members:
@@ -214,9 +227,34 @@ def _take_apart(crystal, stock, doubts, convention, database):
             *stock.warnings,
             *cuts.warnings,
             *_contacts_between_units(crystal, parts),
+            *_signs_of_defects(units),
         ],
         doubts=doubts,
     )
+
+
+def _signs_of_defects(units):
+    """Name clusters that are like others but hold fewer linkers."""
+    alike = defaultdict(list)
+    for unit in units:
+        numbers = unit.block.atoms.numbers
+        heavy = Counter(numbers[numbers > HYDROGEN].tolist())
+        # Single metal atoms often have several coordination numbers.
+        if unit.kind == "node" and not unit.is_periodic and heavy.total() > 1:
+            alike[tuple(sorted(heavy.items()))].append(unit)
+    found = []
+    for group in alike.values():
+        whole = max(group, key=lambda unit: unit.n_connection_points)
+        most = whole.n_connection_points
+        found += [
+            f"{unit.name} has the atoms of {whole.name} except for hydrogen, but "
+            f"{unit.n_connection_points} connection points instead of {most}. If "
+            "linkers are missing there, the net is that of the crystal with its "
+            "gaps, not of the framework without defects."
+            for unit in group
+            if unit.n_connection_points < most
+        ]
+    return found
 
 
 def _contacts_between_units(crystal, parts):
@@ -356,16 +394,16 @@ class Decomposition:
         Parameters
         ----------
         seconds : float, optional
-            About the longest time. Whether the blocks account for all atoms
-            and bonds is checked in any case. A search that is not finished by
+            About the longest time. Whether the blocks and the net are those of
+            the crystal is checked in any case. A search that is not finished by
             then is given up, and the result says so.
 
         Returns
         -------
         Proof
-            For every framework, whether the blocks account for all atoms and
-            bonds, and how close PORMAKE comes to the crystal on its own net
-            and on the ideal one.
+            For every framework, whether the blocks and the net are those of the
+            crystal, and how close PORMAKE comes to it on its own net and on the
+            ideal one.
         """
         if self.proof is None or (
             self.proof.is_cut and self.proof.seconds < seconds
@@ -554,6 +592,8 @@ class Decomposition:
                         "without_twist": _number(check.without_twist),
                         "rms_displacement": _number(check.rms_displacement),
                         "cell_change": _number(check.cell_change),
+                        "is_mirrored": check.is_mirrored,
+                        "is_cut": check.is_cut,
                     }
                     for check in checks
                 ]
@@ -609,7 +649,7 @@ def _line_of(unit):
     text = f"{unit.name}: {unit.formula}"
     if unit.known_as:
         text += f" = {unit.known_as}"
-    elif unit.remark:
+    if unit.remark:
         text += f", {unit.remark}"
     if unit.is_periodic:
         text += {1: ", a rod", 2: ", a sheet"}[len(unit.shape.lattice)]

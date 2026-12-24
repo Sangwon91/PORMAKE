@@ -61,6 +61,10 @@ def test_molecules_are_refused_with_a_hint(framework):
     assert "it consists of molecules: 8 C29H20O8" in text
     assert "linked in 3 directions by hydrogen bonds" in text
     assert "hydrogen_bonds=True" in text
+    assert info.value.options == {"hydrogen_bonds": True}
+    assert info.value.reason == text.removesuffix(
+        " Pass hydrogen_bonds=True to take them as connections."
+    )
 
 
 def test_pairs_of_acids_are_linkers(framework):
