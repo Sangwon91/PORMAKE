@@ -5,6 +5,7 @@ import pprint
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 
+from ..database import Database
 from ..periodic_block import periodic_block_names
 from ..topology import Topology
 from .blocks import is_file, split_reference
@@ -20,6 +21,7 @@ def python_code(
     periodic: bool = False,
     arrangement: int = 1,
     steps: Sequence[str] = (),
+    database: str = "pm.Database()",
 ) -> str:
     """Write a script that builds the selection with the Python API.
 
@@ -38,6 +40,8 @@ def python_code(
         Which arrangement of rods or sheets to write, counted from 1.
     steps : sequence of str, optional
         What each step down in symmetry leads to, for comments.
+    database : str, optional
+        The call that makes the database, see :func:`write_database`.
     """
     periodic = periodic or _is_periodic(selection.nodes.values())
     node_class = "PeriodicBlock" if periodic else "BuildingBlock"
@@ -82,7 +86,7 @@ def python_code(
         lines += _build(blocks, by_slot, selection)
     file_name = selection.title(arrangement) + ".cif"
     lines.append(f"framework.write_cif({quote(file_name)})")
-    return _script(["import pormake as pm", *imports], lines)
+    return _script(["import pormake as pm", *imports], lines, database)
 
 
 def python_code_of_all(
@@ -91,6 +95,7 @@ def python_code_of_all(
     *,
     periodic: bool = False,
     steps: Sequence[str] = (),
+    database: str = "pm.Database()",
 ) -> str:
     """Write a script that builds every combination.
 
@@ -98,7 +103,7 @@ def python_code_of_all(
     ----------
     combinations : Combinations
         What to build.
-    topology, periodic, steps
+    topology, periodic, steps, database
         As for :func:`python_code`.
     """
     selection = combinations.selection
@@ -191,15 +196,25 @@ def python_code_of_all(
         '    framework.write_cif(f"{title}.cif")',
         '    print(title, framework.info["max_rmsd"])',
     ]
-    return _script(
-        ["import itertools", "", "import pormake as pm", *imports], lines
-    )
+    imports = ["import itertools", "", "import pormake as pm", *imports]
+    return _script(imports, lines, database)
 
 
-def _script(imports: list[str], lines: list[str]) -> str:
+def write_database(database: Database) -> str:
+    """Write the call that makes a database with the same directories."""
+    usual = Database()
+    arguments = [
+        f"{name}={quote(str(getattr(database, name)))}"
+        for name in ("topo_dir", "bb_dir")
+        if getattr(database, name) != getattr(usual, name)
+    ]
+    return f"pm.Database({', '.join(arguments)})"
+
+
+def _script(imports: list[str], lines: list[str], database: str) -> str:
     """Join the parts of a script; add the database if it is used."""
     if any("database." in line for line in lines):
-        lines = ["database = pm.Database()", *lines]
+        lines = [f"database = {database}", *lines]
     return "\n".join([*imports, "", *lines]) + "\n"
 
 

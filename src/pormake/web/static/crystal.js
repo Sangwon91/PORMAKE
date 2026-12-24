@@ -19,7 +19,11 @@ const keyOf = (pair) => [...pair].sort((a, b) => a - b).join("-");
 const cutPairs = () => [...crystal.cuts].map((key) => key.split("-").map(Number));
 const fileOf = () => ({ filename: crystal.filename, text: crystal.text });
 
-export const crystalToSave = () => (crystal ? { ...fileOf(), cuts: cutPairs(), names: [...crystal.names] } : null);
+// What openCrystal() needs to get here again. A crystal of an earlier load of
+// the page may not have been opened yet.
+export const crystalToSave = () => (crystal ? {
+  ...fileOf(), cuts: cutPairs(), names: [...crystal.names], isCut: Boolean(crystal.units),
+} : storedCrystal());
 export const cifOfCrystal = () => crystal?.cif;
 export const markedBonds = () => (crystal ? cutPairs() : []);
 
@@ -31,7 +35,24 @@ function store() {
   }
 }
 
-export async function openCrystal({ filename, text, cuts = [], names = [] }) {
+function storedCrystal() {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(STORED));
+    return isCrystal(stored) ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+// Tells whether a value from a file is what crystalToSave() returns.
+export function isCrystal(value) {
+  const arePairs = (pairs, isPart) => Array.isArray(pairs)
+    && pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isPart));
+  return typeof value?.filename === "string" && typeof value.text === "string"
+    && arePairs(value.cuts, Number.isInteger) && arePairs(value.names, (each) => typeof each === "string");
+}
+
+export async function openCrystal({ filename, text, cuts = [], names = [], isCut = false }) {
   cutting.abort();
   reading?.abort();
   reading = new AbortController();
@@ -47,6 +68,7 @@ export async function openCrystal({ filename, text, cuts = [], names = [] }) {
     store();
     drawCrystal();
     page.showCrystal();
+    if (isCut && crystal.cuts.size) cut();
   });
   if (!signal.aborted) $("crystal-status").textContent = "";
 }
@@ -54,10 +76,7 @@ export async function openCrystal({ filename, text, cuts = [], names = [] }) {
 // Opens what was there before the page was loaded again.
 export function restoreCrystal() {
   if (reading) return;
-  let stored = null;
-  try {
-    stored = JSON.parse(sessionStorage.getItem(STORED));
-  } catch { /* as in store() */ }
+  const stored = storedCrystal();
   if (stored) openCrystal(stored);
 }
 
@@ -131,10 +150,10 @@ async function cut() {
     const answer = await requestJson("/api/crystals/blocks", { body: { ...fileOf(), cuts: cutPairs() }, signal });
     crystal.units = answer.units;
     nameUnits();
+    store();
     drawUnits(answer.warnings);
     const [first] = crystal.units;
     if (first) showUnit(first);
-    revealIfNarrow("units");
   });
   if (!signal.aborted) {
     $("crystal-status").textContent = "";
@@ -230,6 +249,9 @@ export function connectCrystal(callbacks) {
       await openCrystal({ filename: file.name, text: await file.text() });
     });
   });
-  $("cut").addEventListener("click", cut);
+  $("cut").addEventListener("click", async () => {
+    await cut();
+    revealIfNarrow("units");
+  });
   $("cut-none").addEventListener("click", () => setCuts([...cutPairs()], false));
 }

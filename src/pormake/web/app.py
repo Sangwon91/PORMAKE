@@ -21,7 +21,7 @@ from importlib.resources import files
 from ..building_block import BuildingBlock
 from ..database import Database
 from ..log import logger
-from ..rcsr import RcsrError
+from ..rcsr import RcsrDownloadError, RcsrError, RcsrOfflineError
 from ..topology import Topology
 from . import builds, crystals
 from .batches import MAX_COMBINATIONS, Batch, Batches
@@ -59,7 +59,7 @@ from .nets import (
     parse_symmetry,
 )
 from .processes import BusyError, Failure, Runner
-from .python_code import python_code, python_code_of_all
+from .python_code import python_code, python_code_of_all, write_database
 from .selection import (
     BUILDER_MIRRORS,
     Options,
@@ -88,6 +88,7 @@ STATIC_FILES = {
     "crystal.js": "text/javascript; charset=utf-8",
     "many.js": "text/javascript; charset=utf-8",
     "choices.js": "text/javascript; charset=utf-8",
+    "work.js": "text/javascript; charset=utf-8",
     "common.js": "text/javascript; charset=utf-8",
     "viewer.js": "text/javascript; charset=utf-8",
     "icon.svg": "image/svg+xml",
@@ -187,8 +188,11 @@ class Application:
     ):
         """Prepare the routes; nets are loaded on demand."""
         self._limits = limits = limits or Limits()
+        database = database or Database()
+        self._database_code = write_database(database)
+        self._updating = threading.Lock()
         self._catalog = Catalog(
-            database or Database(),
+            database,
             Runner(
                 MAX_CONCURRENT_NETS,
                 limits.bytes,
@@ -214,6 +218,7 @@ class Application:
             ("GET", r"/static/(.+)", self._static),
             ("GET", r"/api/topologies", self._topologies),
             ("GET", r"/api/rcsr-topologies", self._rcsr_topologies),
+            ("POST", r"/api/rcsr-topologies", self._update_topologies),
             ("POST", r"/api/topologies", self._topology),
             ("POST", r"/api/topologies/fits", self._fits),
             ("POST", r"/api/topologies/subgroups", self._subgroups),
@@ -391,6 +396,35 @@ class Application:
             names = self._catalog.database.rcsr_topology_list
         return _json_response({"names": names, "warnings": warnings})
 
+    def _update_topologies(self, body: dict) -> _Response:
+        """Download what changed at RCSR and list its nets."""
+        if not self._updating.acquire(blocking=False):
+            raise _RequestError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "The nets of RCSR are already being updated.",
+            )
+        try:
+            with collect_warnings() as warnings:
+                names = self._catalog.update()
+        except RcsrOfflineError:
+            raise SelectionError(
+                "PORMAKE was told to stay offline, so it cannot update the "
+                "nets of RCSR. Start it without --offline and without "
+                "PORMAKE_OFFLINE for that."
+            ) from None
+        except RcsrDownloadError as error:
+            # The reason names directories of this computer.
+            logger.warning("%s", error)
+            raise _RequestError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "The nets of RCSR could not be downloaded, so those that were "
+                "there stay. Check the network connection. The terminal "
+                "PORMAKE runs in shows the reason.",
+            ) from None
+        finally:
+            self._updating.release()
+        return _json_response({"names": names, "warnings": warnings})
+
     def _open_net(self, body: dict) -> tuple[Net, OpenNet, str | None]:
         """Open the net that a request is about."""
         net = _read_net(body)
@@ -445,6 +479,7 @@ class Application:
             {
                 "blocks": self._catalog.describe_blocks(),
                 "mirrors": BUILDER_MIRRORS,
+                "warnings": self._catalog.problems,
             }
         )
 
@@ -508,6 +543,7 @@ class Application:
         if isinstance(outcome, Failure):
             raise SelectionError(
                 f"Reading {name} {outcome.what}. Use a smaller crystal."
+                + outcome.advice
             )
         if isinstance(outcome, SelectionError):
             raise outcome
@@ -547,6 +583,7 @@ class Application:
             periodic=_flag(body, "periodic", False),
             arrangement=_integer(body, "arrangement", 1, 1, 1000),
             steps=opened.steps,
+            database=self._database_code,
         )
         return _json_response({"code": code})
 
@@ -622,6 +659,7 @@ class Application:
             opened.topology,
             periodic=_flag(body, "periodic", False),
             steps=opened.steps,
+            database=self._database_code,
         )
         return _json_response({"code": code})
 
@@ -678,7 +716,7 @@ def _explain_failure(failure: Failure) -> dict:
         return {"error": f"The build {failure.what}"}
     return {
         "error": f"The build {failure.what}. Check the fit of the blocks, or "
-        "use the Python code instead."
+        f"use the Python code instead.{failure.advice}"
     }
 
 

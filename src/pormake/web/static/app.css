@@ -51,7 +51,10 @@ h1, h2, h3, p, ul, dl, pre { margin: 0; }
 h1 { font-size: 1.15rem; }
 h2 { font-size: 1rem; }
 h3 { margin: 0.9rem 0 0.3rem; font-size: 0.9rem; }
-header p, .hint { color: var(--muted); }
+#tagline, .hint { color: var(--muted); }
+#work { margin-left: auto; }
+#work-message { flex-basis: 100%; }
+#work-message:empty { display: none; }
 
 section { padding: 0.9rem 1rem; min-width: 0; }
 section > h2 { margin-bottom: 0.6rem; }
@@ -101,7 +104,7 @@ details > * + * { margin-top: 0.4rem; }
 #cells-hint:not(:empty) { margin-top: 0.25rem; }
 .message { color: var(--bad); overflow-wrap: anywhere; }
 .message:not(:empty) { margin: 0.5rem 0; }
-#net-count { margin-top: 0.25rem; }
+.hint:has(#net-count) { margin-top: 0.25rem; }
 #net-facts { margin-top: 0.6rem; }
 
 /* Node and edge types */
@@ -238,7 +241,9 @@ pre {
   #blocks { max-height: 22rem; overflow-y: auto; }
   #viewer { height: 20rem; }
   input, select, textarea, button, .button { min-height: 2.5rem; }
-  #areas { width: 100%; }
+  #tagline { display: none; }
+  #areas { order: 1; width: 100%; margin-top: 0.5rem; }
+  #work-message { order: 2; }
   #areas button { flex: auto; padding: 0.2rem 0.4rem; }
   input, select { font-size: 16px; }
 }

@@ -133,9 +133,11 @@ async function open(name) {
   await until(() => $("net-facts").textContent.startsWith(`${name}:`), `net ${name}`);
 }
 
-function upload(name, input = "upload-file") {
+const upload = (name, input = "upload-file") => uploadText(name, `text of ${name}`, input);
+
+function uploadText(name, content, input) {
   const files = new DataTransfer();
-  files.items.add(new File([`text of ${name}`], name));
+  files.items.add(new File([content], name));
   $(input).files = files.files;
   $(input).dispatchEvent(new Event("change"));
 }
@@ -803,6 +805,52 @@ const CHECKS = {
     document.querySelector("#bond-kinds input").click();
     const { filename, cuts } = JSON.parse(sessionStorage.getItem("crystal"));
     equal(text([filename, cuts]), '["quick.cif",[[0,1],[2,3]]]', "what a reload finds");
+  },
+
+  async work_returns_from_a_file() {
+    const wrong = { format: "pormake-web-1", address: "//elsewhere", files: {}, crystal: null };
+    if (!sessionStorage.getItem("saved")) {
+      await open("one");
+      upload("own.xyz");
+      await until(() => chosenFor("node-0") === "own.xyz", "the block");
+      area("crystal").click();
+      upload("ring.cif", "crystal-file");
+      await until(() => $("bond-kinds").childElementCount, "the bonds");
+      document.querySelector("#bond-kinds input").click();
+      const blobs = [];
+      URL.createObjectURL = (blob) => { blobs.push(blob); return "#"; };
+      $("work-save").click();
+      const saved = await blobs[0].text();
+      uploadText("wrong.json", text(wrong), "work-file");
+      await until(() => $("work-message").textContent.startsWith("wrong.json was not saved"), "the refusal");
+      equal($("bond-kinds").childElementCount, 2, "number of bonds that stay");
+      sessionStorage.clear();
+      sessionStorage.setItem("done", Object.keys(CHECKS).indexOf("work_returns_from_a_file"));
+      sessionStorage.setItem("saved", saved);
+      history.replaceState(null, "", "/");
+      uploadText("work.json", saved, "work-file");
+      await new Promise(() => {}); // the page is loaded again, see below
+    }
+    equal(location.search, "?net=one&area=crystal&node.0=own.xyz", "the address");
+    await until(() => $("cut").textContent === "Cut 2 bonds", "the crystal");
+    area("one").click();
+    await until(() => chosenFor("node-0") === "own.xyz", "the block after the start");
+    equal(lastCode().nodes[0], "own.xyz", "the block in the code");
+  },
+
+  async list_of_nets_can_be_updated() {
+    const count = () => $("net-count").textContent;
+    await until(() => count().startsWith("2 nets"), "the start");
+    held = /rcsr/;
+    $("update").click();
+    equal($("update").disabled, true, "rest of the link");
+    (await requested(/rcsr/)).answer({ error: "No network." }, 503);
+    await until(() => $("net-message").textContent === "No network.", "the reason");
+    $("update").click();
+    await until(() => requests.at(-1).body, "a new request");
+    requests.at(-1).answer({ names: ["three"], warnings: [] });
+    await until(() => count() === "3 nets to choose from. Up to date, 1 new net.", "the new number");
+    equal($("update").disabled, false, "readiness of the link");
   },
 
   async all_numbers_of_a_result_are_listed() {

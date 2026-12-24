@@ -124,9 +124,25 @@ class Catalog:
         if isinstance(outcome, Failure):
             raise SelectionError(
                 f"Reading this net {outcome.what}. Use a smaller net or "
-                "fewer cells."
+                f"fewer cells.{outcome.advice}"
             )
         return outcome
+
+    def update(self) -> list[str]:
+        """Bring the nets of RCSR up to date and return their names.
+
+        Raises
+        ------
+        pormake.rcsr.RcsrError
+            If that is not possible. What was there before stays.
+        """
+        try:
+            self.database.update_topologies()
+        finally:
+            # One of several files may have changed even then.
+            self._opened.cache_clear()
+            self._known_fits.cache_clear()
+        return self.database.rcsr_topology_list
 
     def describe_subgroups(self, net: Net, text: str | None) -> list[dict]:
         """List the next steps down in symmetry of a net."""
@@ -139,10 +155,42 @@ class Catalog:
         return {}
 
     @functools.cached_property
+    def _read_blocks(self) -> tuple[dict[str, BuildingBlock], list[str]]:
+        """Read all building blocks; say which files are of no use, and why.
+
+        The directory may be one of the user, in which anything can be.
+        """
+        blocks, problems = {}, []
+        for name in self.database.building_block_list:
+            if name in periodic_block_names():
+                problems.append(
+                    f"{name}.xyz has the name of a block that comes with "
+                    "PORMAKE. Give it another one."
+                )
+                continue
+            try:
+                block = read_block_file(self.database.bb_dir / f"{name}.xyz")
+            except SelectionError as error:
+                problems.append(str(error))
+                continue
+            if isinstance(block, PeriodicBlock):
+                problems.append(
+                    f"{name}.xyz is a rod or sheet, which a directory of "
+                    "building blocks cannot hold. Add the file on the page."
+                )
+                continue
+            blocks[name] = block
+        return blocks, problems
+
+    @property
     def blocks(self) -> dict[str, BuildingBlock]:
         """dict: Every building block of the database by name."""
-        names = self.database.building_block_list
-        return {name: self.database.get_building_block(name) for name in names}
+        return self._read_blocks[0]
+
+    @property
+    def problems(self) -> list[str]:
+        """list of str: Why files of the database are not listed."""
+        return self._read_blocks[1]
 
     @functools.cached_property
     def periodic_blocks(self) -> dict[str, Block]:

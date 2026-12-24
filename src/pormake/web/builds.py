@@ -17,7 +17,7 @@ from ..periodic_builder import (
 )
 from ..topology import Topology
 from .blocks import GOOD_FIT, Block
-from .messages import SelectionError, collect_warnings
+from .messages import SelectionError, allow_more, collect_warnings
 from .nets import node_coordination
 from .selection import (
     MIRROR,
@@ -52,7 +52,7 @@ def check_size(topology: Topology, blocks: Blocks, max_atoms: int) -> None:
     if n_atoms > max_atoms:
         raise SelectionError(
             f"This structure would have about {n_atoms} atoms. The web page "
-            f"builds at most {max_atoms}; use the Python code instead."
+            f"builds at most {max_atoms}." + allow_more("--max-atoms")
         )
 
 

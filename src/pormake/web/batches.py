@@ -397,7 +397,7 @@ class Batches:
                         number, _ = jobs[n_done]
                         event = {
                             "number": number,
-                            "error": f"The build {event.what}.",
+                            "error": f"The build {event.what}.{event.advice}",
                         }
                     batch.add(event)
                     n_done += 1

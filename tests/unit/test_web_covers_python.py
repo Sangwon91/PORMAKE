@@ -1,9 +1,8 @@
 """Whoever uses the web page instead of Python must not miss anything.
 
 The public functions and their options are collected from the package itself.
-Each has to be found in one of three tables: with the control of the page
-that offers it, with the reason why the page does not need it, or among the
-gaps that are still open.
+Each has to be found in one of two tables: with the control of the page that
+offers it, or with the reason why the page does not need it.
 """
 
 import importlib
@@ -15,6 +14,7 @@ from importlib.resources import files
 import pytest
 
 import pormake as pm
+from pormake import cli
 from pormake.web.app import Application
 
 #: Modules that nobody has to import to build a structure.
@@ -37,7 +37,8 @@ INTERNAL_MODULES = {
     "web": "the page itself",
 }
 
-#: What the page offers: the id of a control, or a part of its interface.
+#: What the page offers: the id of a control, a part of its interface, or an
+#: option of the command that starts it.
 ON_PAGE = {
     "Builder.build": "#build",
     "Builder.build(accuracy)": "#accuracy",
@@ -54,9 +55,12 @@ ON_PAGE = {
     "BuildingBlock.write": "#block-xyz",
     "BuildingBlock.write_cif": "#block-cif",
     "Database": "#net",
+    "Database(bb_dir)": "pormake web --building-blocks",
+    "Database(topo_dir)": "pormake web --nets",
     "Database.get_building_block": "#blocks",
     "Database.get_topology": "#net",
     "Database.get_topology(copies)": "#copies",
+    "Database.update_topologies": "#update",
     "Framework.view": "#viewer",
     "Framework.write_cif": "#download",
     "Locator.calculate_rmsd": "/api/topologies/fits",
@@ -69,6 +73,8 @@ ON_PAGE = {
     "PeriodicBuilder.build_all(mirror)": "#mirror",
     "PeriodicBuilder.build_by_type": "#build",
     "PeriodicBuilder.build_by_type(edge_bbs)": "#edge-types",
+    "RcsrClient(offline)": "pormake web --offline",
+    "RcsrClient.update": "#update",
     "Topology": "#net-file",
     "Topology(copies)": "#copies",
     "Topology.__mul__": "#cells",
@@ -114,6 +120,7 @@ NOT_NEEDED = {
     "BuildingBlock.copy": _FOR_PROGRAMS,
     "BuildingBlock.local_structure": _FOR_PROGRAMS,
     "BuildingBlock.set_centroid": "builders place the blocks",
+    "Database(download)": "pormake web --offline forbids the same downloads",
     "Database.get_bb": _ANOTHER_NAME,
     "Database.get_topo": _ANOTHER_NAME,
     "Database.get_topo(copies)": _ANOTHER_NAME,
@@ -150,6 +157,7 @@ NOT_NEEDED = {
     "rotation": _PART_OF_BUILD,
     "sheet_symmetries": _PART_OF_BUILD,
     "RcsrClient": "Database has one",
+    "RcsrClient(cache_dir)": "PORMAKE_CACHE_DIR sets it for the page, too",
     "RcsrClient.get": "Database calls it",
     "RcsrClient.names": "Database calls it",
     "RcsrClient.names(periodicity)": "the page offers all of them",
@@ -177,17 +185,6 @@ NOT_NEEDED = {
     "Topology.update_properties": "done while a net is read",
     "Topology.view(show_edge_centers)": "a click on an edge names its slot",
     "parse_cgd(source)": "only changes the messages",
-}
-
-#: What is still missing on the page, with what will offer it.
-OPEN = {
-    "Database(bb_dir)": "pormake web --building-blocks",
-    "Database(download)": "pormake web --offline",
-    "Database(topo_dir)": "pormake web --nets",
-    "Database.update_topologies": "#update",
-    "RcsrClient(cache_dir)": "pormake web --cache",
-    "RcsrClient(offline)": "pormake web --offline",
-    "RcsrClient.update": "#update",
 }
 
 
@@ -236,30 +233,26 @@ def _public_interface():
 def test_every_option_of_python_is_accounted_for():
     """A new option cannot be forgotten: it has to enter one of the tables."""
     interface = set(_public_interface())
-    tables = [set(ON_PAGE), set(NOT_NEEDED), set(OPEN)]
-    accounted = set().union(*tables)
+    accounted = set(ON_PAGE) | set(NOT_NEEDED)
 
     assert interface - accounted == set(), "add it to the page or say why not"
     assert accounted - interface == set(), "it is gone from Python"
-    assert len(accounted) == sum(map(len, tables)), "it is listed twice"
+    assert set(ON_PAGE).isdisjoint(NOT_NEEDED), "it is listed twice"
 
 
-def test_the_controls_exist():
+def test_the_controls_exist(capsys):
     """What the page is said to offer is there."""
     html = files("pormake.web").joinpath("static", "index.html").read_text()
     ids = set(re.findall(r'id="([^"]+)"', html))
     routes = {pattern for _, pattern, _ in Application().routes}
 
-    missing = {
-        name: control
-        for name, control in ON_PAGE.items()
-        if not (control in routes or control.removeprefix("#") in ids)
+    with pytest.raises(SystemExit):
+        cli.main(["web", "--help"])
+    options = re.findall(r"^  (--[\w-]+)", capsys.readouterr().out, re.M)
+    offered = {
+        *routes,
+        *(f"#{each}" for each in ids),
+        *(f"pormake web {option}" for option in options),
     }
 
-    assert not missing
-
-
-@pytest.mark.xfail(strict=True, reason="the page is not finished")
-def test_nothing_is_open():
-    """The page does everything that Python can do."""
-    assert not OPEN
+    assert set(ON_PAGE.values()) <= offered

@@ -64,3 +64,8 @@ def collect_warnings() -> Iterator[list[str]]:
         yield handler.messages
     finally:
         logger.removeHandler(handler)
+
+
+def allow_more(option: str) -> str:
+    """Say how whoever runs the page raises a limit, to append to a message."""
+    return f" To allow more, start the page with 'pormake web {option}'."

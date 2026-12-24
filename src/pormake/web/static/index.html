@@ -17,7 +17,13 @@
       <button type="button" data-area="many">Many structures</button>
       <button type="button" data-area="crystal">Crystal to blocks</button>
     </div>
-    <p>Put building blocks on a net, look at the structure, save it as CIF.</p>
+    <p id="tagline">Put building blocks on a net, look at the structure, save it as CIF.</p>
+    <div id="work" class="row" role="group" aria-label="All choices and files">
+      <button id="work-save" type="button">Save work</button>
+      <button id="work-open" type="button">Open work</button>
+      <input id="work-file" type="file" accept=".json" hidden>
+    </div>
+    <p id="work-message" class="message" role="alert"></p>
   </header>
 
   <main>
@@ -31,7 +37,8 @@
           <button type="submit">Open</button>
         </div>
         <datalist id="net-names"></datalist>
-        <p id="net-count" class="hint"></p>
+        <p class="hint"><span id="net-count"></span>
+          <button type="button" class="link" id="update">Update list</button></p>
         <p class="hint">Rods go on layers, such as <button type="button" class="link" data-net="hcb">hcb</button>
           or <button type="button" class="link" data-net="sql">sql</button>, and sheets on the net
           <button type="button" class="link" data-net="stack">stack</button>. For a net of your own,
@@ -153,6 +160,7 @@
           <button id="tick-good" type="button" class="link">good fits</button>
           <button id="tick-none" type="button" class="link">none</button></p>
         <p id="upload-message" class="message" role="alert"></p>
+        <p id="blocks-note" class="hint"></p>
         <div class="columns" aria-hidden="true">
           <span>Name</span><span>Formula</span><span id="measure"></span>
         </div>

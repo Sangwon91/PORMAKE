@@ -17,6 +17,7 @@ import {
   $, capitalize, make, plural, readLines, reportTo, request, requestJson, revealIfNarrow, saveFile,
 } from "./common.js";
 import { Viewer, typeColor } from "./viewer.js";
+import { openWork, saveWork } from "./work.js";
 
 const GOOD_FIT = 0.3;
 const MAX_UPLOAD_BYTES = 256 * 1024;
@@ -171,6 +172,22 @@ function addNetNames(names) {
     value, label: value === "stack" ? "stack: sheets on top of each other, such as pillared layers" : "",
   })));
   showNetCount();
+}
+
+// Downloads what changed since the nets of RCSR were first needed.
+async function updateNets() {
+  const known = netNames.size;
+  $("update").disabled = true;
+  $("update").textContent = "Updating…";
+  await reportTo("net-message", async () => {
+    const answer = await requestJson("/api/rcsr-topologies", { body: {} });
+    netNote = "";
+    addNetNames(answer.names);
+    netNote = [`Up to date, ${plural(netNames.size - known, "new net")}.`, ...answer.warnings].join(" ");
+    showNetCount();
+  });
+  $("update").textContent = "Update list";
+  $("update").disabled = false;
 }
 
 let offered = { net: "", copies: [] }; // numbers of copies that a net allows
@@ -1262,6 +1279,7 @@ function connectNetControls() {
     event.target.value = "";
     if (file) addNetFile(file);
   });
+  $("update").addEventListener("click", updateNets);
   $("net-paste").addEventListener("click", () => {
     showTextForm($("net-text-form").hidden);
     if (!$("net-text-form").hidden) $("net-text").focus();
@@ -1342,7 +1360,18 @@ async function useBlock(filename, text) {
   storeFiles();
 }
 
+function connectWork() {
+  $("work-save").addEventListener("click", saveWork);
+  $("work-open").addEventListener("click", () => $("work-file").click());
+  $("work-file").addEventListener("change", (event) => {
+    const [file] = event.target.files;
+    event.target.value = "";
+    if (file) reportTo("work-message", () => openWork(file));
+  });
+}
+
 function connectControls() {
+  connectWork();
   connectManyControls();
   connectCrystal({
     showCrystal: () => { if (state.area === "crystal") show("crystal"); },
@@ -1438,11 +1467,13 @@ async function start() {
   drawAreas();
   state.netFiles = new Map(storedFiles("nets"));
   await reportTo("net-message", async () => {
-    const [{ names }, { blocks, mirrors }] = await Promise.all([
+    const [{ names }, { blocks, mirrors, warnings = [] }] = await Promise.all([
       requestJson("/api/topologies"), requestJson("/api/building-blocks"),
     ]);
     state.blocks = new Map(blocks.map((block) => [block.name, block]));
     state.canMirror = Boolean(mirrors);
+    // Such as files in a directory of the user that hold no block.
+    $("blocks-note").textContent = warnings.slice(0, 5).join(" ") + (warnings.length > 5 ? ` And ${warnings.length - 5} more.` : "");
     if (!readAddress().spec) drawExamples();
     addNetNames(names);
     openFromAddress();

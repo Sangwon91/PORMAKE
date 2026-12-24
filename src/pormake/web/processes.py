@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from ..log import console_log_handler, logger
+from .messages import allow_more
 
 #: Pause between signs of life, at each of which the limits are checked. A
 #: visitor who left is noticed at the second one.
@@ -42,9 +43,18 @@ class Failure:
     ----------
     what : str
         What happened, to go on after "The build".
+    option : str
+        The option of ``pormake web`` that sets the limit it ran into, if
+        there is one.
     """
 
     what: str
+    option: str = ""
+
+    @property
+    def advice(self) -> str:
+        """str: How to allow more, as a sentence to append."""
+        return allow_more(self.option) if self.option else ""
 
 
 class _End:
@@ -156,10 +166,13 @@ class Runner:
         while not receiver.poll(_HEARTBEAT_SECONDS):
             if _memory_of(process.pid) > self._max_bytes:
                 size = self._max_bytes / 2**30
-                return Failure(f"was stopped at {size:.3g} GB of memory")
+                return Failure(
+                    f"was stopped at {size:.3g} GB of memory", "--max-memory"
+                )
             if time.monotonic() > deadline:
                 return Failure(
-                    f"was stopped after {self._max_seconds:g} seconds"
+                    f"was stopped after {self._max_seconds:g} seconds",
+                    "--max-seconds",
                 )
             yield None
         return _receive(process, receiver)

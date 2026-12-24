@@ -24,6 +24,7 @@ import pytest
 
 import pormake
 from pormake.log import logger
+from pormake.rcsr import RcsrDownloadError, RcsrOfflineError
 from pormake.web import (
     builds,
     catalog,
@@ -205,8 +206,9 @@ class StubServer(contextlib.nullcontext):
 
     server_port = 8357
 
-    def __init__(self, host, port):
+    def __init__(self, host, port, **options):
         super().__init__(self)
+        self.options = options
         self.server_address = (host, port)
 
     def serve_forever(self):
@@ -239,6 +241,132 @@ def test_start_opens_the_page_and_warns_about_the_network(
     out, err = capsys.readouterr()
     assert url in out
     assert ("There is no login" in err) == warns
+
+
+def test_server_uses_the_given_database_and_limits(tmp_path):
+    """What the command line is told reaches the page."""
+    database = pormake.Database(bb_dir=tmp_path)
+    limits = Limits(atoms=5)
+    with server.make_server(
+        "127.0.0.1", 0, database=database, limits=limits
+    ) as httpd:
+        client = Client(httpd.get_app())
+    assert client.get("/api/building-blocks").json["blocks"] != []  # rods
+    assert "N10" not in client.get("/api/building-blocks").data.decode()
+
+
+# Directories of the user
+
+
+@pytest.fixture
+def own(tmp_path):
+    """Return a page with nets and blocks of its own."""
+    (tmp_path / "nets").mkdir()
+    (tmp_path / "blocks").mkdir()
+    for name in ("N10", "N409"):
+        text = (BBS / f"{name}.xyz").read_text()
+        (tmp_path / "blocks" / f"my-{name}.xyz").write_text(text)
+    source = Path(pormake.__file__).parent / "database" / "topologies"
+    text = (source / "tbo.cgd").read_text()
+    (tmp_path / "nets" / "mine.cgd").write_text(text)
+    database = pormake.Database(tmp_path / "nets", tmp_path / "blocks")
+    client = Client(Application(database))
+    client.directory = tmp_path
+    return client
+
+
+def test_page_offers_the_directories_of_the_user(own):
+    """Nets and blocks are those of the given directories."""
+    assert own.get("/api/topologies").json["names"] == ["mine", "stack"]
+    blocks = own.get("/api/building-blocks").json
+    ordinary = [b["name"] for b in blocks["blocks"] if "kind" not in b]
+    assert ordinary == ["my-N10", "my-N409"]
+    assert blocks["warnings"] == []
+
+
+def test_files_of_no_use_are_named_and_left_out(own):
+    """One bad file must not take the others away."""
+    blocks = own.directory / "blocks"
+    (blocks / "broken.xyz").write_text("no block")
+    (blocks / "rod.xyz").write_text(MOF_74_ROD)
+    (blocks / "Zn-MOF-74.xyz").write_text(N10)
+
+    answer = own.get("/api/building-blocks")
+
+    listed = {b["name"] for b in answer.json["blocks"]}
+    assert {"my-N10", "my-N409"} <= listed
+    assert listed.isdisjoint({"broken", "rod"})
+    broken, rod, taken = sorted(answer.json["warnings"], key=str.lower)
+    assert broken.startswith("broken.xyz is not a readable building block")
+    assert rod.startswith("rod.xyz is a rod or sheet")
+    assert taken.startswith("Zn-MOF-74.xyz has the name of a block")
+    assert str(own.directory) not in answer.data.decode()
+
+
+@pytest.mark.parametrize("path", ["/api/code", "/api/batches/code"])
+def test_code_uses_the_directories_of_the_user(own, path, monkeypatch):
+    """The script finds the same nets and blocks as the page."""
+    many = "batches" in path
+    nodes = {"0": "my-N10", "1": "my-N409"}
+    if many:
+        nodes = {t: [name] for t, name in nodes.items()}
+    code = own.post(path, {"topology": "mine", "nodes": nodes}).json["code"]
+    nets, blocks = (str(own.directory / d) for d in ("nets", "blocks"))
+    assert f'pm.Database(topo_dir="{nets}", bb_dir="{blocks}")' in code
+
+    monkeypatch.chdir(own.directory)
+    exec(compile(code, "script", "exec"), {})
+    [written] = own.directory.glob("*.cif")
+    assert len(ase.io.read(written)) == 624
+
+
+# RCSR
+
+
+def test_nets_of_rcsr_can_be_updated(monkeypatch):
+    """The page forgets what it knew and lists the new nets."""
+    app = Application()
+    client = Client(app)
+    database = app._catalog.database
+    names = ["old"]
+    monkeypatch.setattr(
+        type(database), "rcsr_topology_list", property(lambda _: names)
+    )
+    monkeypatch.setattr(
+        database, "update_topologies", lambda: names.append("new")
+    )
+    before = client.post("/api/topologies", {"topology": "pcu"}).json
+    opened = app._catalog.open_net(Net("pcu"))
+
+    answer = client.post("/api/rcsr-topologies", {})
+
+    assert answer.json == {"names": ["old", "new"], "warnings": []}
+    assert app._catalog.open_net(Net("pcu")) is not opened
+    after = client.post("/api/topologies", {"topology": "pcu"}).json
+    assert after == before
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "words"),
+    [
+        (RcsrOfflineError("in /private/place"), 400, "--offline"),
+        (RcsrDownloadError("in /private/place"), 503, "stay"),
+    ],
+)
+def test_failed_update_is_explained(monkeypatch, error, status, words):
+    """The visitor learns what to do, but no directory."""
+    app = Application()
+
+    def fail():
+        raise error
+
+    monkeypatch.setattr(app._catalog.database, "update_topologies", fail)
+    client = Client(app)
+    for _ in range(2):  # the next one may try again
+        answer = client.post("/api/rcsr-topologies", {})
+        assert answer.status == status
+        assert words in answer.json["error"]
+        assert "/private" not in answer.json["error"]
 
 
 # Who may ask
@@ -287,7 +415,7 @@ def test_host_name_is_accepted_when_it_was_asked_for(database):
 def test_requests_of_other_sites_are_refused_everywhere(client, marks):
     """No other site can use the interface through a visitor's browser."""
     routes = [r for r in concrete_paths(client.app) if "/api/" in r[1]]
-    assert len(routes) == 23
+    assert len(routes) == 24
     for method, path in routes:
         answer = client.request(method, path, **marks)
         assert_refused(answer, 403, "other web sites")

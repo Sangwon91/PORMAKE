@@ -7,6 +7,8 @@ package is imported when a command runs, so that ``--help`` stays fast.
 import argparse
 import importlib.metadata
 import logging
+import math
+import os
 import sys
 import warnings
 from collections.abc import Callable, Sequence
@@ -176,6 +178,48 @@ def _make_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not open the browser",
     )
+    contents = web.add_argument_group("nets and building blocks")
+    contents.add_argument(
+        "--nets",
+        metavar="DIR",
+        type=_directory,
+        help="use the .cgd files in this directory instead of the bundled "
+        "ones; the nets of RCSR stay available",
+    )
+    contents.add_argument(
+        "--building-blocks",
+        metavar="DIR",
+        type=_directory,
+        help="use the .xyz files in this directory instead of the bundled "
+        "building blocks",
+    )
+    contents.add_argument(
+        "--offline",
+        action="store_true",
+        help="never download nets from RCSR; those that are cached stay "
+        "available",
+    )
+    limits = web.add_argument_group(
+        "limits", "For every structure, so that none can stall the computer."
+    )
+    limits.add_argument(
+        "--max-atoms",
+        metavar="N",
+        type=_position,
+        help="size of the largest structure to build (default: 30000)",
+    )
+    limits.add_argument(
+        "--max-memory",
+        metavar="GB",
+        type=_amount,
+        help="memory that building one may take (default: 2)",
+    )
+    limits.add_argument(
+        "--max-seconds",
+        metavar="S",
+        type=_amount,
+        help="time that building one may take (default: 300)",
+    )
     web.set_defaults(run=_serve)
     return parser
 
@@ -205,6 +249,24 @@ def _position(text: str) -> int:
     if not text.isdecimal() or int(text) < 1:
         raise argparse.ArgumentTypeError(f"{text!r} is not a number from 1")
     return int(text)
+
+
+def _amount(text: str) -> float:
+    """Parse a limit, which has to leave room for something."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not 0 < value < math.inf:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number above 0")
+    return value
+
+
+def _directory(text: str) -> Path:
+    """Parse a directory that has to be there."""
+    if not Path(text).is_dir():
+        raise argparse.ArgumentTypeError(f"there is no directory {text!r}")
+    return Path(text)
 
 
 def _port(text: str) -> int:
@@ -460,11 +522,27 @@ def _print_periodic_blocks(topology) -> None:
 
 def _serve(args: argparse.Namespace) -> None:
     """Run ``pormake web``."""
+    from .database import Database
+    from .web.app import Limits
     from .web.server import serve
 
     _show_only_warnings()
+    if args.offline:
+        # Also for the processes that the page starts.
+        os.environ["PORMAKE_OFFLINE"] = "1"
+    given = {
+        "atoms": args.max_atoms,
+        "bytes": args.max_memory and args.max_memory * 2**30,
+        "seconds": args.max_seconds,
+    }
     try:
-        serve(args.host, args.port, open_browser=not args.no_browser)
+        serve(
+            args.host,
+            args.port,
+            open_browser=not args.no_browser,
+            database=Database(args.nets, args.building_blocks),
+            limits=Limits(**{k: v for k, v in given.items() if v is not None}),
+        )
     except OSError as error:
         raise _UsageError(
             f"cannot listen on {args.host}, port {args.port}: "
