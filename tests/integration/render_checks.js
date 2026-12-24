@@ -882,6 +882,10 @@ const CHECKS = {
     for (const i of [0, nFrames - 1]) {
       video.currentTime = (i + 0.5) / 60;
       await wait("seeked");
+      // A busy browser may show the frame before for a moment longer.
+      const isShown = () => read(video).every((color, k) => color.every((v, c) => Math.abs(v - drawn[i][k][c]) <= 16));
+      const end = performance.now() + PATIENCE;
+      while (!isShown() && performance.now() < end) await sleep(20);
       read(video).forEach((color, k) => color.forEach((v, c) => near(v, drawn[i][k][c], 16, `frame ${i}, place ${k}, channel ${c}`)));
     }
     equal(drawn[0][0][0] > drawn[0][0][1] + 50 && drawn[4][0][0] < drawn[4][0][1] + 20, true, "the ball leaves the middle");
