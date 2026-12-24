@@ -32,7 +32,7 @@ verifiability as the open problem and advises to run two programs and compare.
 
 1. **Proof.** `verify()` rebuilds the framework from the extracted blocks and the net,
    and reports the largest distance between matching atoms and the change of the cell.
-   A result that was not verified says so. See [The three checks](#the-three-checks).
+   A result that was not verified says so. See [The four checks](#the-four-checks).
 2. **Nothing disappears silently.** Every atom of the file is accounted for: framework,
    coordinated solvent or terminal ligand, free guest, counter-ion, second position of a
    disordered atom, dropped duplicate. Missing hydrogen atoms and an unbalanced charge
@@ -116,7 +116,7 @@ Errors are `DecompositionError` (a `ValueError`) with a sentence that names the 
 | `decomposer/network.py`, `framework_net.py` | The graph of units and linkers, and what is known about it. |
 | `net_identity.py` | Periodic graphs: components, copies, exact isomorphism with known nets, a `Topology` for any graph. Knows nothing of chemistry. |
 | `decomposer/rebuild.py`, `rods.py`, `crystal_scaler.py`, `closing.py` | Build again, with finite nodes and with rods or sheets, and [close joints of several bonds](#joints-of-several-bonds). |
-| `decomposer/comparison.py`, `movement.py`, `proof.py` | Compare two crystals atom by atom, say which units moved, and draw up the three checks. |
+| `decomposer/comparison.py`, `movement.py`, `proof.py` | Compare two crystals atom by atom, say which units moved, and draw up the four checks. |
 | `decomposer/redesign.py` | Exchange blocks. |
 | `decomposer/library.py` | Many files. Each runs in a process of its own (`bounded.py`, shared with the web page). |
 
@@ -244,9 +244,9 @@ Known nets have at most one edge between two nodes and the same image. For the n
 crystal, each such linker becomes a vertex with two edges, so it can be built. The ideal net
 is refused with this reason, and the summary says which net it is if they count as one edge.
 
-## The three checks
+## The four checks
 
-`verify()` answers three questions, because one number would hide where a difference comes
+`verify()` answers four questions, because one number would hide where a difference comes
 from:
 
 1. **Parts.** Every block is laid back on each of its copies in the crystal. This shows what
@@ -255,6 +255,10 @@ from:
    lengths and angles that they have there.
 3. **Ideal net.** The framework is built on the known net of the same name, with all lengths
    and angles from the blocks. This is where the names alone put the blocks.
+4. **Ideal net, blocks settled.** The same, after the blocks moved to where the bonds between
+   them fit best. This is what `build(net="ideal")` returns.
+
+Only the first two decide whether blocks and net are right.
 
 The own net keeps lengths and angles because the scaler assumes that the bond between two
 units continues the arm of each. Real joints are bent. With the plain scaler, the cells of
@@ -278,8 +282,8 @@ to the crystal is reported, with the number of ways.
 ### Settling
 
 `Builder.build` lets the blocks settle in the end: it moves them and the cell until the bonds
-between them are as straight and as long as they can be. The checks switch this off
-(`settle=False`), because they ask where the parts and the net put the atoms. Settling could
+between them are as straight and as long as they can be. The first three checks switch this
+off (`settle=False`), because they ask where the parts and the net put the atoms. Settling could
 hide a wrong unit, and it moves blocks that are right if the crystal has bonds that no rule
 knows: in the rubidium framework ETEPID, whose own net gives the crystal within 0.01 Å, it
 moves atoms by 6 Å.
@@ -302,8 +306,19 @@ So a new material settles if it is built on the known net,
 `replace(...).build(net="ideal")`. On the net of the crystal nothing settles, since its edges
 have the lengths and angles that they are meant to have.
 
-Open: whether the third check should tell the settled result as well. It is what a user gets
-who builds with the names.
+The fourth check tells the settled result, because a user who builds on the ideal net gets
+it. The conclusion mentions it only if it is close to the crystal, and never judges the
+blocks and the net by it. It comes last, so that it is the one that is missing if the time is
+over. Settling is a search inside of `Builder.build`, which has no argument for a time limit,
+so `time_limit.py` sets one around the call.
+
+It is not what `Builder.build` gives with the blocks and the net alone. The proof knows which
+connection point of a node belongs to which linker, and the builder has to choose. Of 23
+test crystals, 18 come within 0.5 Å with this knowledge and 9 without it: ZIF-8 stays at
+2.0 Å, and MOF-801 at 1.0 Å. A structure that settles from another start ends elsewhere.
+
+Rods and sheets do not settle, nor do blocks that are joined by several bonds at a time. The
+entry then says so.
 
 ### Joints of several bonds
 
