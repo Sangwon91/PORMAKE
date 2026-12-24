@@ -1,0 +1,16 @@
+version = 2
+
+[[repo]]
+name = "agent-orchestration"
+
+[[repo]]
+name = "architecting"
+
+[[repo]]
+name = "coding"
+
+[[repo]]
+name = "skills"
+
+[[repo]]
+name = "writing"
