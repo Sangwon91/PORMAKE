@@ -134,6 +134,13 @@ methods are the same as well. Please check these points:
   where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
   overlap otherwise. `pormake.periodic_builder.find_doubts` tells what speaks against an
   arrangement.
+- `PeriodicBuilder.build_all` returns up to 48 arrangements of the same rods or sheets.
+  Those without overlapping atoms come first, then those that fit best. If bonds were bent
+  on purpose to make room, the arrangement comes after all that fit as well without.
+- Rounding errors do not decide between arrangements that fit equally well, so
+  `PeriodicBuilder` returns the same ones in the same order on every platform.
+- `info["min_contact"]`, the closest contact relative to the van der Waals radii. Atoms in
+  the same block do not count, but those in its periodic images do.
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
   that runs on your own computer and needs no other package. Both build with rods and
   sheets, too: the page shows every arrangement that was found, and the command chooses one

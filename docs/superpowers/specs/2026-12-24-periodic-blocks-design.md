@@ -88,13 +88,15 @@ not built.
    Where this is not enough, bent linkers are turned, too, about the line between
    their two connection points. This bends their joints, so of all angles that
    make enough room while every joint still holds, the one with the smallest
-   misfit is taken (steps of 5 degrees, then of 1). It must cost less than the
-   overlap of the best arrangement without it, with the weights of the finite
-   builder; otherwise the linkers stay as they are.
-   Arrangements that need no bent joints come first, then those that do, and
-   those that still overlap last. So joints are never bent if any arrangement fits
-   without. Within each group the fit after the turns counts, then the closest
-   contact, then the density.
+   misfit is taken (steps of 5 degrees, then of 1). If all arrangements overlap
+   without it, it must cost less than the overlap of the best one, with the weights
+   of the finite builder; otherwise the linkers stay as they are.
+7. **Order.** Arrangements without overlap come before those with it. Among them,
+   those without gaps and bends (misfit up to `1e-4`) come first, whatever their
+   twist, and the others follow by gaps, bends and twists together. One whose
+   joints were bent on purpose comes after every other that is as good by gaps and
+   bends alone or together with the twists. Of equal ones, the one with more room
+   comes first, then the denser one.
 
 **Ties.** Blocks are symmetric, so many choices are equally good, and rounding
 errors, which differ between OpenBLAS and Accelerate, would pick one. Every
@@ -184,16 +186,16 @@ and the experiment is another crystal. The last three have longer linkers.
 - Bent linkers often fit in a continuum of ways, of which one is returned, and
   bulky ones overlap at the short period of a rod. Of 55 database linkers (every
   fourth) in 3 hosts, 140 of 165 builds are free of overlap, 9 overlap and 16 are
-  refused. Of the 149 that are built, 29 have a bend above 10 degrees and 84 have
+  refused. Of the 149 that are built, 27 have a bend above 10 degrees and 84 have
   another arrangement that fits as well.
 - Making room bends joints up to the limit of 30 degrees, for instance by 18 for the linker
   E212 between sheets. All linkers turn by the same angle, and neither the rods nor
   the cell give way.
-- Joints that are bent on purpose come last even where they are bent less than
-  others are by themselves. With E54 between rods of Zn-IRMOF-74, `build` returns
-  bends of 11 degrees, while 3 degrees would make room in another arrangement.
+- An arrangement without bends comes first even if its planes are far from
+  coplanar. With E81 between rods of Zn-IRMOF-74, `build` returns a twist of 82
+  degrees and no bend; a later one has 20 degrees and bends of 10.
 - All 149 lists of arrangements are the same with OpenBLAS and Accelerate, and with
-  inputs that are off by 1e-12 angstrom where that was tried. Listing the atoms
+  inputs that are off by 1e-12 angstrom. Listing the atoms
   in another order, or turning a rod in its file, may pick another arrangement
   that fits equally well, has the same closest contact to 1 % and the same density.
   Bent linkers that fit over a wide range may end up elsewhere in it.
@@ -214,9 +216,16 @@ which hide 6 more of the 165.
 - *Coplanar linkers in every case.* Only 78 of the 165 builds above are free of
   overlap then.
 - *Turning only straight linkers.* 119 of these builds are free of overlap then.
-- *Ranking arrangements with joints bent on purpose among the others.* 20 of the 119
-  changed, and in two of them joints were bent although another arrangement had
-  room.
+- *Joints bent on purpose always last.* With E54 between rods of Zn-IRMOF-74, `build`
+  returned bends of 11 degrees, although 3 degrees make room in another
+  arrangement. This and the next two were compared with all 219 linkers in the 3
+  hosts; the order above changes 10 of these 657 builds.
+- *One order by gaps, bends and twists together.* It changes 45, all to joints bent on
+  purpose, and trades bends for twists: with E85 in MIL-53, 11 degrees of bend
+  replace none, because the twist falls from 90 to 19 degrees.
+- *One order by gaps and bends alone.* It changes 25, and some gain next to nothing:
+  with E68, the bend falls from 5.8 to 5.6 degrees and the twist rises from 11 to
+  57.
 - *Turning bent linkers whenever that makes enough room.* E119 between rods of
   Zn-IRMOF-74 was bent by 23 degrees to raise its closest contact from 0.746 to
   0.76 of the van der Waals distance.
