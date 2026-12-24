@@ -20,21 +20,24 @@ Symmetry
     find their own place in the symmetric cell at the end.
 
 Starts
-    A bent linker may point to several sides of the line. Which sides are
+    A bent linker may point to several sides of the line, and so may a
+    stepped one, whose connections run side by side. Which sides are
     equivalent is again a matter of symmetry: a group leaves each linker only
     those directions that the operations keep that map it onto itself. So
-    the groups are tried from the full one downwards, and in each of them the
-    bends start towards the other arms of the neighboring nodes, away from
-    them, and to either side.
+    the groups are tried downwards from all operations that the shapes of the
+    blocks allow, and in each of them the linkers start towards the other arms
+    of the neighboring nodes, away from them, and to either side.
 
 Choice
     The least strain wins. Differences below ``SAME_STRAIN`` say nothing,
     because blocks are not known better than that, and then the more
     symmetric arrangement is taken. The given arrangement is kept if the
-    gain over it is that small, unless its cell is not as symmetric. A block
-    that is not quite symmetric itself, like a paddle wheel from a crystal,
-    strains a lopsided cell a little less than the symmetric one, which says
-    something about the block and not about the framework.
+    gain over it is that small, unless its cell or the turns of its linkers
+    are not as symmetric. A block that is not quite symmetric itself, like a
+    paddle wheel from a crystal, strains a lopsided cell a little less than
+    the symmetric one, which says something about the block and not about the
+    framework. For the same reason the cell keeps the symmetry that it has
+    when linkers without symmetry pull it a little askew.
 
 Atoms that are pushed against each other end a little closer than what counts
 as overlap, where the forces are in balance. So they are moved apart in the
@@ -95,6 +98,11 @@ MAX_RELAXED_BLOCKS = 6000
 # Starts are compared after this many steps, and only the best goes on.
 FIRST_STEPS = 10
 
+# The arrangement that is chosen in the end gets as many steps as it needs, up
+# to this number. Most need none, but atoms without any symmetry that slide
+# along each other take some hundred.
+LAST_STEPS = 500
+
 # Two starts are the same if no bend differs by more than this (radians).
 SAME_BEND = 1e-2
 
@@ -145,8 +153,8 @@ class _Candidate(NamedTuple):
         With blocks that are made symmetric.
     strains : numpy.ndarray of shape (k, 6)
         What the cell may do without losing the symmetry.
-    order : int
-        Number of operations.
+    members : numpy.ndarray of int
+        Numbers of the operations in the full group.
     skew, turn : float
         How far the given cell is from having the symmetry, and how far
         (degrees) a given block has to turn for it.
@@ -156,10 +164,15 @@ class _Candidate(NamedTuple):
     arrangement: Arrangement
     strain: float
     strains: np.ndarray
-    order: int
+    members: np.ndarray
     skew: float
     turn: float
     space_group: str
+
+    @property
+    def order(self):
+        """Number of operations."""
+        return len(self.members)
 
 
 def unsettled(blocks, joints, cell):
@@ -273,14 +286,15 @@ def _choose_improvement(given, candidates, before, same):
     limit = _tolerated(before, same)
     closest = min(1.0, model.closest(model.placed))
     while candidates:
-        best = _choose(candidates, same)
+        found = _choose(candidates, same)
+        best = _finished(given, found)
         motions = scipy.sparse.block_diag(
             [scipy.sparse.identity(6 * model.n), best.strains.T], "csr"
         )
-        found = *_with_own_shapes(model, best, motions, same), motions
+        moved = *_with_own_shapes(model, best, motions, same), motions
         if best.skew <= SAME_CELL:
-            found = _in_given_lattice(given, found, same)
-        arrangement, strain, motions = found
+            moved = _in_given_lattice(given, moved, same)
+        arrangement, strain, motions = moved
         accepted = before - same
         if best.strain < before + same:
             if best.skew > SAME_CELL or best.turn > TURN_LIMITS[0]:
@@ -295,9 +309,19 @@ def _choose_improvement(given, candidates, before, same):
             if not _is_worse(model, arrangement, closest):
                 return best, arrangement, strain
         candidates = [
-            c for c in candidates if c is not best and c.strain < before - same
+            c for c in candidates if c is not found and c.strain < before - same
         ]
     return None
+
+
+def _finished(given, candidate):
+    """Relax a candidate with its symmetry until nothing changes any more."""
+    symmetry, start = given.symmetry, candidate.arrangement
+    action = symmetry.action(candidate.members, start.cell)
+    arrangement, strain = _relax(
+        given.model, symmetry, given.shapes, action, start, LAST_STEPS
+    )
+    return candidate._replace(arrangement=arrangement, strain=strain)
 
 
 def _tolerated(strain, same):
@@ -349,7 +373,7 @@ def _in_given_lattice(given, found, same):
     start = arrangement._replace(
         centers=fractional @ action.cell, cell=action.cell
     )
-    held, cost = model.relax(start, motions)
+    held, cost = model.relax(start, motions, LAST_STEPS)
     return (held, cost, motions) if cost < _tolerated(strain, same) else found
 
 
@@ -410,7 +434,7 @@ def _with_own_shapes(model, candidate, motions, same):
     strain = model.strain(candidate.arrangement)
     if strain <= candidate.strain + same:
         return candidate.arrangement, strain
-    return model.relax(candidate.arrangement, motions, FIRST_STEPS)
+    return model.relax(candidate.arrangement, motions, LAST_STEPS)
 
 
 def _choose(candidates, same):
@@ -541,7 +565,7 @@ def _candidate(given, members, action, relaxed):
     return _Candidate(
         *relaxed,
         kept_strains(action, given.symmetry.layers),
-        len(members),
+        members,
         skew(given.model.placed.cell, action.rotations),
         given.comparison.turns[members].max(),
         given.symmetry.symbol(members),
