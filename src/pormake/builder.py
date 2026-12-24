@@ -50,6 +50,11 @@ MAX_MISFIT_INCREASE = 5e-3
 # lengths has collapsed to a plane. All bundled nets fill more than 0.8.
 MIN_CELL_FILL = 0.05
 
+# A cell thinner than this (angstrom) in any direction has collapsed too: no
+# two atoms are that close. Contacts must not be searched for in it, as every
+# atom has a practically unlimited number of images nearby.
+MIN_CELL_HEIGHT = 1.0
+
 # Blocks that fit worse than this do not suit their slot at all, and advice
 # on how to arrange them would be misleading.
 MAX_RMSD_FOR_ADVICE = 0.3
@@ -682,8 +687,16 @@ class Builder:
 
 
 def _is_flat(cell):
-    """Return whether a unit cell has next to no volume for its size."""
-    return abs(cell.volume) < MIN_CELL_FILL * np.prod(cell.lengths())
+    """Return whether a unit cell has collapsed to a plane, line or point."""
+    volume = abs(cell.volume)
+    a, b, c = cell[:]
+    faces = np.linalg.norm(
+        [np.cross(b, c), np.cross(c, a), np.cross(a, b)], axis=1
+    )
+    return bool(
+        volume < MIN_CELL_FILL * np.prod(cell.lengths())
+        or volume < MIN_CELL_HEIGHT * faces.max()
+    )
 
 
 def _order_linker(topology, edge, bbs, given):

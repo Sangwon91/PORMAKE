@@ -418,6 +418,21 @@ class TestFlatCell:
         assert "N5" in warning and "0.61" in warning
         assert len(framework.atoms) == 6 + (0 if linker is None else 30)
 
+    def test_thin_cell_is_not_searched_for_contacts(
+        self, builder, database, caplog, monkeypatch
+    ):
+        """Its atoms have so many images nearby that memory would run out."""
+
+        def search(*args, **kwargs):
+            pytest.fail("searched a collapsed cell for contacts")
+
+        monkeypatch.setattr("pormake.builder.total_overlap", search)
+        with caplog.at_level(logging.WARNING):
+            framework = build(builder, database, "roa", ["N638"], None)
+        assert min(framework.atoms.cell.lengths()) < 0.01
+        (warning,) = [r.getMessage() for r in caplog.records]
+        assert "flat" in warning and "N638" in warning
+
     def test_no_warning_for_blocks_that_fit(self, builder, database, caplog):
         with caplog.at_level(logging.WARNING):
             build(builder, database, *HKUST1, None)
