@@ -130,7 +130,7 @@ class Scaler:
             so that the building blocks do not determine its volume.
         """
         edges = resolve_edge_ends(topology)
-        spokes = _collect_spokes(edges, bbs, perms)
+        spokes = self.collect_spokes(topology, edges, bbs, perms)
         pairs = _pair_spokes(spokes)
         targets = np.sum(
             spokes.wanted[pairs[0]] * spokes.wanted[pairs[1]], axis=-1
@@ -175,6 +175,26 @@ class Scaler:
             return scaled_topology, result
         else:
             return scaled_topology
+
+    def collect_spokes(self, topology, edges, bbs, perms):
+        """Return the edges as seen from their nodes, with their targets.
+
+        Subclasses that know more about the wanted geometry than what the
+        connection points of the building blocks say can override this.
+
+        Parameters
+        ----------
+        topology, bbs, perms
+            See :meth:`scale`.
+        edges : list of EdgeEnds
+            The edges of the topology.
+
+        Returns
+        -------
+        _Spokes
+            Two for every edge.
+        """
+        return _collect_spokes(edges, bbs, perms)
 
     def _weigh_pairs(self, spokes, pairs):
         """Return the weight of every pair of spokes in the objective.
