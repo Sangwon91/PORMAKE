@@ -345,7 +345,9 @@ def test_joints_of_several_bonds_are_built_again():
     )
     parts = pm.decompose(built.atoms, convention="ligand")
     assert {u.block.n_connection_points for u in parts.units} == {4, 12}
-    framework = parts.verify().worst("own net").framework
+    proof = parts.verify()
+    assert proof.is_reproduced
+    framework = proof.worst("own net").framework
     n_copies = len(framework.atoms) / len(built.atoms)
     assert len(framework.bonds) == n_copies * len(built.bonds)
     assert len(framework.bond_images) == len(framework.bonds)

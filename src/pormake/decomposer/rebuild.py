@@ -7,7 +7,9 @@ the crystal by what these copies and the net do not say. It is built by
 """
 
 from collections import defaultdict
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import ase
 import numpy as np
@@ -15,18 +17,34 @@ import numpy as np
 from ..builder import Builder
 from ..building_block import BuildingBlock
 from ..edge_ends import resolve_edge_ends
+from ..log import logger
 from ..net_identity import topology_from_graph
 from ..scaler import Scaler
+from .closing import Contact, close_contacts
 from .comparison import Periodic
 from .crystal_scaler import CrystalScaler
 from .errors import DecompositionError
 from .graph import HOME, add, subtract
-from .matching import Colors
+from .matching import Colors, fit
 from .network import NetEdge, Network
 from .units import Fragment, block_of, shape_of, sort_by_shape
 
 # Length (angstrom) of the cell vectors along which a layer does not repeat.
 _SPACING = 20.0
+
+
+@contextmanager
+def without_messages():
+    """Hold back what PORMAKE prints about a build that somebody else judges."""
+
+    def stop(record):
+        return False
+
+    logger.addFilter(stop)
+    try:
+        yield
+    finally:
+        logger.removeFilter(stop)
 
 
 @dataclass(frozen=True, eq=False)
@@ -47,12 +65,16 @@ class Slot:
         For every neighbor the atoms of the block that are bonded to it, the
         one that holds the connection point first. Empty if every neighbor has
         one bond.
+    points : list of numpy.ndarray of shape (k, 3)
+        For every neighbor the connection points that were joined to one, in
+        the same order as the atoms that hold them.
     """
 
     block: object
     permutation: object
     atoms: np.ndarray
     holders: list = field(default_factory=list)
+    points: list = field(default_factory=list)
 
 
 _EMPTY = Slot(None, None, np.zeros(0, dtype=int))
@@ -153,8 +175,9 @@ def _with_joints(block, member, joints):
     if all(len(joint) == 1 for joint in joints):
         permutation = np.array([joint[0] for joint in joints])
         return Slot(block, permutation, member.atoms)
+    points = [block.connection_points[joint] for joint in joints]
     block, holders = _with_joined_points(block, joints)
-    return Slot(block, np.arange(len(joints)), member.atoms, holders)
+    return Slot(block, np.arange(len(joints)), member.atoms, holders, points)
 
 
 def _with_joined_points(block, joints):
@@ -188,7 +211,10 @@ def _with_joined_points(block, joints):
     bonds = [(i, j) for i, j, _ in kept]
     bonds += [(atom[0], len(real) + k) for k, atom in enumerate(holders)]
     types = [kind for *_, kind in kept] + ["S"] * len(joints)
-    return BuildingBlock.from_atoms(merged, block.name, bonds, types), holders
+    # Atoms that only hold a further bond look as if they had none.
+    with without_messages():
+        merged = BuildingBlock.from_atoms(merged, block.name, bonds, types)
+    return merged, holders
 
 
 def _chains(crystal, network):
@@ -457,7 +483,7 @@ def build_from_slots(topology, slots, originals=None):
     Returns
     -------
     Framework
-        The result, not wrapped into the unit cell.
+        The result with all bonds, not wrapped into the unit cell.
 
     Raises
     ------
@@ -469,23 +495,30 @@ def build_from_slots(topology, slots, originals=None):
         # The builder chooses the permutations of new blocks.
         is_kept = [slot.permutation is not None for slot in slots]
         scaler = CrystalScaler(originals, is_kept)
+    has_wide_joints = any(slot.holders for slot in slots)
     try:
-        return _Rebuilder(scaler=scaler).build(
-            topology,
-            [slot.block for slot in slots],
-            permutations={
-                k: slot.permutation
-                for k, slot in enumerate(slots)
-                if slot.permutation is not None
-            },
-            wrap=False,
-        )
+        # The builder measures joints of several bonds before they are closed.
+        with without_messages() if has_wide_joints else nullcontext():
+            framework = _Rebuilder(scaler=scaler).build(
+                topology,
+                [slot.block for slot in slots],
+                permutations={
+                    k: slot.permutation
+                    for k, slot in enumerate(slots)
+                    if slot.permutation is not None
+                },
+                wrap=False,
+            )
     except ValueError as error:
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
+    if has_wide_joints:
+        _close_wide_joints(framework, slots)
+        _add_further_bonds(framework, slots)
+    return framework
 
 
 def build_again(topology, slots, *, keep_cell):
-    """Build with the blocks of the crystal, including all bonds.
+    """Build with the blocks of the crystal.
 
     Parameters
     ----------
@@ -502,14 +535,67 @@ def build_again(topology, slots, *, keep_cell):
         For every atom the one of the crystal that it stands for.
     """
     framework = build_from_slots(topology, slots, slots if keep_cell else None)
-    _add_further_bonds(framework, slots)
     return framework, np.concatenate([slot.atoms for slot in slots])
+
+
+def _close_wide_joints(framework, slots):
+    """Move the blocks until the ends of all their bonds meet.
+
+    The builder has only seen the middle of each joint.
+    """
+    located = framework.info["located_bbs"]
+    permutations = framework.info["permutations"]
+    bodies, ranges = [], []
+    for slot, block, permutation in zip(
+        slots, located, permutations, strict=True
+    ):
+        if block is None:
+            bodies.append(np.zeros((1, 3)))
+            ranges.append([])
+            continue
+        joints = [[point] for point in block.connection_points[permutation]]
+        if slot.points:
+            matrix, shift = fit(
+                slot.block.atoms.positions, block.atoms.positions
+            )
+            joints = [points @ matrix + shift for points in slot.points]
+        stops = np.cumsum([0, *map(len, joints)]).tolist()
+        bodies.append(np.vstack(joints))
+        ranges.append([list(range(*pair)) for pair in pairwise(stops)])
+
+    cell, contacts = framework.atoms.cell[:], []
+    for edge in resolve_edge_ends(framework.info["topology"]):
+        (first, second), (a, b) = edge.nodes, edge.connections
+        image = np.array(edge.image) @ cell
+        ends = ranges[first][a], ranges[second][b]
+        linker = ranges[edge.slot]
+        if linker:
+            home = np.zeros(3)
+            contacts += [
+                Contact((edge.slot, first), (linker[0], ends[0]), home),
+                Contact((edge.slot, second), (linker[1], ends[1]), image),
+            ]
+        else:
+            contacts.append(Contact((first, second), ends, image))
+
+    offsets = np.cumsum([0, *(len(slot.atoms) for slot in slots)]).tolist()
+    for block, (matrix, shift), inside in zip(
+        located,
+        close_contacts(bodies, contacts),
+        pairwise(offsets),
+        strict=True,
+    ):
+        if block is None:
+            continue
+        block.atoms.positions = block.atoms.positions @ matrix + shift
+        inside = slice(*inside)
+        framework.atoms.positions[inside] = (
+            framework.atoms.positions[inside] @ matrix + shift
+        )
 
 
 def _add_further_bonds(framework, slots):
     """Add the bonds of joints that consist of more than one."""
-    if not any(slot.holders for slot in slots):
-        return
     sizes = [len(slot.atoms) for slot in slots]
     offsets = np.cumsum([0, *sizes])
 

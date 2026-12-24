@@ -152,9 +152,10 @@ Values that are not listed only limit the time of a search. They are at the top 
 | `MAX_TIE_RING` | 8 | `cutting.py` | Atoms in the largest ring that ties two metal atoms together, that of two carboxylates |
 | `MOLECULAR_RINGS` | 20 to 6 | `cutting.py` | Largest ring that belongs to a molecule. Larger ones are pores. An 18-crown-6 has 18 atoms. The next value counts when the rings do not separate into molecules with the one before |
 | `MAX_LENGTH`, `MIN_ANGLE` | 3.1, 140 | `hydrogen_bonds.py` | Strong and medium hydrogen bonds between N and O |
-| `SAME_SHAPE` | 1.0 | `units.py` | Copies whose atoms are farther apart have another shape and become a unit of their own |
+| `SAME_SHAPE` | 0.3 | `units.py` | Copies of which some atom except hydrogen is farther from its counterpart have another shape and become a unit of their own. Wider limits give few units less, and a rod that is wrong by half an angstrom already makes other arrangements of the rods fit better than that of the crystal (MIL-68) |
 | `_SAME_FORM` | 0.25 | `recognition.py` | Bundled blocks that fit a unit this equally well have the same form; then the one of the main collection is named |
-| `_WORTH_MENTIONING` | 0.3 | `decomposition.py` | Copies that differ by more are mentioned in the warnings |
+| `_SAME_BLOCK` | 1.0 | `library.py` | The same between units of different crystals. A library is more useful if a linker that is bent a little in one of them is one entry |
+| `_WORTH_MENTIONING` | 0.1 | `decomposition.py` | Copies that differ by more are mentioned in the summary |
 | `REPRODUCED` | 0.5 | `proof.py` | A framework is reproduced if no atom except hydrogen is farther from its place. It is a third of a bond length |
 | `MAX_DISPLACEMENT` | 3.0 | `comparison.py` | Atoms farther apart are not partners |
 | `MAX_STRAIN` | 0.12 | `comparison.py` | Largest difference of lengths between two cells that are compared |

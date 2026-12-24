@@ -29,6 +29,10 @@ from .matching import Colors
 from .recognition import shape_of_block
 from .units import lay_on
 
+# Units of different crystals whose atoms are within this distance (angstrom) are
+# one block.
+_SAME_BLOCK = 1.0
+
 _INDEX = "index.jsonl"
 _FOLDERS = {BuildingBlock: "blocks", PeriodicBlock: "periodic_blocks"}
 
@@ -323,7 +327,7 @@ class Library:
         if known_as is not None and known_as not in self._blocks:
             self._remember(LibraryBlock(known_as, None))
         for known in self._by_signature[shape.signature]:
-            placement = lay_on(known.shape, shape)
+            placement = lay_on(known.shape, shape, _SAME_BLOCK)
             if placement is not None:
                 return known.name, round(float(placement.distances.max()), 4)
         text, number = formula(block.atoms.numbers), 1

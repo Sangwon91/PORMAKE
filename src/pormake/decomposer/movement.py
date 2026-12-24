@@ -5,6 +5,7 @@ whole unit. For linkers the turn about their own axis is looked at separately, b
 neither the blocks nor the net say anything about it.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass
 
 import numpy as np
@@ -87,9 +88,13 @@ def find_movements(crystal, framework, order, result, known=None):
     cell = crystal.atoms.cell.array
     inverse = np.linalg.inv(network.basis)
     index = {int(i): k for k, i in enumerate(order)}
+    joints = defaultdict(list)
+    for joint in network.part.joints:
+        for side, fragment in enumerate(joint.fragments):
+            joints[fragment].append([pair[side] for pair in joint.bonds])
     found, without_twist = {}, 0.0
-    for fragment, (unit, _) in zip(
-        network.part.fragments, framework.units, strict=True
+    for number, (fragment, (unit, _)) in enumerate(
+        zip(network.part.fragments, framework.units, strict=True)
     ):
         atoms = list(fragment.atoms)
         cells = np.array(fragment.cells)
@@ -107,10 +112,13 @@ def find_movements(crystal, framework, order, result, known=None):
             own = result.positions[known[numbers]]
             if moved[2] > _RIGID:
                 moved = (moved[0], *_movement(before, own)[1:])
-            if unit.kind == "linker" and len(ends) == 2:
+            if unit.kind == "linker" and len(joints[number]) == 2:
                 lattice = (network.basis @ cell)[: network.rank]
                 own = own + _nearest_period(before - own, lattice)
-                rest = np.minimum(rest, _without_twist(before, own, ends))
+                axis = [ends[joint].mean(axis=0) for joint in joints[number]]
+                rest = np.minimum(
+                    rest, _without_twist(before, own, np.array(axis))
+                )
         heavy = crystal.atoms.numbers[atoms] != 1
         without_twist = max(without_twist, float(rest[heavy].max(initial=0.0)))
         largest = found.get(unit.name, (0.0, 0.0, 0.0))
@@ -145,7 +153,7 @@ def _without_twist(before, after, ends):
     before, after : numpy.ndarray of shape (n, 3)
         The atoms of a linker in the crystal and in the structure.
     ends : numpy.ndarray of shape (2, 3)
-        Its connection points in the crystal.
+        The two points where it is joined to others in the crystal.
 
     Returns
     -------

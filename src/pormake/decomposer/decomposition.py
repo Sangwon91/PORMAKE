@@ -30,7 +30,7 @@ from .redesign import Design
 from .units import find_units, take_apart
 
 # Copies of a unit that differ by more than this (angstrom) are mentioned.
-_WORTH_MENTIONING = 0.3
+_WORTH_MENTIONING = 0.1
 
 
 def decompose(
@@ -156,11 +156,11 @@ def _take_apart(crystal, stock, doubts, convention, database):
     """Cut a crystal and describe its parts."""
     whole = crystal
     cuts = find_cuts(crystal.graph, crystal.atoms.numbers, convention)
-    parts = take_apart(crystal, cuts.bonds)
+    parts = take_apart(crystal, cuts)
     crystal, n_cells = with_shortest_periods(crystal, parts)
     if n_cells > 1:
         cuts = find_cuts(crystal.graph, crystal.atoms.numbers, convention)
-        parts = take_apart(crystal, cuts.bonds)
+        parts = take_apart(crystal, cuts)
     colors = Colors()
     units = find_units(crystal, parts, colors)
     with_rods = any(unit.is_periodic for unit in units)
@@ -204,7 +204,6 @@ def _take_apart(crystal, stock, doubts, convention, database):
             *stock.warnings,
             *cuts.warnings,
             *_contacts_between_units(crystal, parts),
-            *_differing_copies(units),
         ],
         doubts=doubts,
     )
@@ -240,16 +239,6 @@ def _contacts_between_units(crystal, parts):
     return [
         "Some units are a little too far apart for a bond. The net is another "
         f"one if these are bonds: {listed}."
-    ]
-
-
-def _differing_copies(units):
-    """Name units whose copies are not alike."""
-    return [
-        f"The {unit.count} copies of {unit.name} differ by up to "
-        f"{unit.spread:.2f} Å. The block is the copy closest to their mean."
-        for unit in units
-        if unit.spread > _WORTH_MENTIONING
     ]
 
 

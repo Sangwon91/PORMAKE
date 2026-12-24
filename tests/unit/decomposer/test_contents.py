@@ -86,8 +86,9 @@ def test_solvent_on_metal_atoms_is_kept_or_removed(hkust1):
     assert left_out.note == "removed from the metal atoms"
     assert dry.verify().is_reproduced
     assert not dry.warnings
-    # The molecules are turned differently, nothing else is doubtful.
-    assert ["copies of node1 differ" in w for w in kept.warnings] == [True]
+    # The molecules are turned differently, which makes no other unit.
+    assert node.spread > 0.3
+    assert not kept.warnings
 
 
 def test_water_without_hydrogen_is_solvent_with_a_warning():

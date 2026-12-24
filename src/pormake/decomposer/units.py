@@ -15,14 +15,14 @@ import numpy as np
 
 from ..building_block import BuildingBlock
 from ..periodic_block import PeriodicBlock
-from .elements import formula, is_metal
+from .elements import HYDROGEN, formula, is_metal
 from .graph import HOME, add, copies_per_cell, reduce_cell, subtract
 from .matching import Colors, Placement, Shape, superpose
 
-# Copies of a unit whose atoms are farther apart than this (angstrom) after
-# they were laid on top of each other have another shape, and become a unit of
-# their own.
-SAME_SHAPE = 1.0
+# Copies of a unit of which some atom except hydrogen is farther than this
+# (angstrom) from its counterpart, after they were laid on top of each other, have
+# another shape and become a unit of their own.
+SAME_SHAPE = 0.3
 
 
 @dataclass(frozen=True)
@@ -55,12 +55,15 @@ class Fragment:
         Translations that map the fragment onto itself.
     ends : tuple of End
         The cut bonds, one per connection point.
+    ties : tuple of (int, int)
+        Atoms that belong together although no bonds connect them.
     """
 
     atoms: tuple
     cells: tuple
     lattice: tuple
     ends: tuple
+    ties: tuple = ()
 
     @cached_property
     def cell_of(self):
@@ -136,21 +139,23 @@ def take_apart(crystal, cuts):
     ----------
     crystal : Crystal
         Atoms and bonds.
-    cuts : collection of int
-        Numbers of the bonds between units.
+    cuts : Cuts
+        Which bonds separate the units.
 
     Returns
     -------
     list of Part
         One per framework. Pieces that do not repeat are left out.
     """
-    graph = crystal.graph
+    graph, cut = crystal.graph, cuts.bonds
+    ties = sorted(cuts.ties)
+    tied = graph.with_bonds(ties) if ties else graph
     parts = []
     for piece in graph.whole:
         if piece.rank == 0:
             continue
         fragments, owner = [], {}
-        for unit in graph.pieces(piece.cells, cuts):
+        for unit in tied.pieces(piece.cells, cut):
             # Place it so that it is a part of the framework as given.
             first = next(iter(unit.cells))
             shift = subtract(piece.cells[first], unit.cells[first])
@@ -158,7 +163,7 @@ def take_apart(crystal, cuts):
             ends = []
             for i in atoms:
                 for bond in sorted({b for *_, b in graph.neighbors[i]}):
-                    if bond in cuts:
+                    if bond in cut:
                         i0, j0, _ = graph.bonds[bond]
                         ends += [
                             End(bond, side)
@@ -173,6 +178,7 @@ def take_apart(crystal, cuts):
                     tuple(add(unit.cells[i], shift) for i in atoms),
                     unit.lattice,
                     tuple(ends),
+                    tuple((i, j) for i, j, _ in ties if i in unit.cells),
                 )
             )
         parts.append(Part(piece, fragments, _joints(graph, fragments, owner)))
@@ -351,6 +357,7 @@ def shape_of(crystal, fragment):
         np.vstack([positions, *points]),
         bonds,
         np.array(fragment.lattice, dtype=float).reshape(-1, 3) @ cell,
+        ties=[(index[i], index[j]) for i, j in fragment.ties],
     )
 
 
@@ -548,23 +555,28 @@ def _lay_on(chosen, copies):
     return placed, rest
 
 
-def lay_on(shape, other):
+def lay_on(shape, other, within=SAME_SHAPE):
     """Lay a unit on another one of the same shape.
 
     Parameters
     ----------
     shape, other : Shape
         Units painted by the same :class:`Colors`.
+    within : float, optional
+        Largest distance of corresponding atoms (angstrom). Hydrogen atoms may
+        be up to 1 angstrom apart in any case.
 
     Returns
     -------
     Placement or None
         ``None`` if they have other atoms, bonds or shapes.
     """
+    heavy = shape.numbers != HYDROGEN
     good = [
         placement
-        for placement in superpose(shape, other, tolerance=SAME_SHAPE)
+        for placement in superpose(shape, other)
         if placement is not None
+        and placement.distances[heavy].max(initial=0.0) <= within
         and _keeps_bonds(shape, other, placement.order.tolist())
     ]
     # Prefer a rotation unless the mirror image fits clearly better.
