@@ -28,6 +28,7 @@ import functools
 import heapq
 import itertools
 import operator
+import warnings
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
@@ -50,11 +51,16 @@ from .net import (
 # position printed that way scatter by a few units in the last digit.
 _TOLERANCE = 2e-3
 
+# Coordinates beyond this many unit cells are typing errors. Edges that long
+# would overflow the integers by which vertices and edges are numbered.
+_FAR = 100
+
 # Bounds of the search for edges that a source leaves out.
 _MAX_NEIGHBORS = 200
 _MAX_OPTIONS = 12
 _MAX_OPTIONS_BY_DISTANCE = 60
 _MAX_PICKS = 20_000
+_MAX_STEPS = 100_000
 _MAX_CHOICES = 100
 
 # How much longer the longest edge of a rival net must be before the net with
@@ -388,9 +394,11 @@ def _error(net: NetDescription, reason: str) -> NetConnectivityError:
 @functools.cache
 def _operations(space_group: str) -> _Symmetry:
     """Look up a space group, keeping the order ``pymatgen`` gives it."""
-    matrices = np.array(
-        [op.affine_matrix for op in SpaceGroup(space_group).symmetry_ops]
-    )
+    with warnings.catch_warnings():
+        # pymatgen has no full symbol for some settings, which is not used.
+        warnings.filterwarnings("ignore", "Full symbol not available")
+        operations = SpaceGroup(space_group).symmetry_ops
+    matrices = np.array([op.affine_matrix for op in operations])
     return _Symmetry(matrices[:, :3, :3], matrices[:, :3, 3])
 
 
@@ -408,11 +416,14 @@ def _checked_cell(net: NetDescription, symmetry: _Symmetry) -> Cell:
     Where the group fixes all angles, wrong ones are corrected; a length that
     contradicts the group cannot be.
     """
+    impossible = _error(net, f"{net.cell} is no cell of {net.space_group}")
+    if not np.isfinite(net.cell).all() or min(net.cell) <= 0:
+        raise impossible
     lattice = _lattice(net.cell)
     metric = lattice @ lattice.T
     squares = np.diag(metric)
     scale = np.sqrt(np.outer(squares, squares))
-    if np.allclose(
+    if _encloses_volume(net.cell) and np.allclose(
         _invariant(metric, symmetry) / scale, metric / scale, 0, 0.01
     ):
         return net.cell
@@ -429,7 +440,7 @@ def _checked_cell(net: NetDescription, symmetry: _Symmetry) -> Cell:
     if np.linalg.matrix_rank(basis.reshape(6, 9)) > 3 or not np.allclose(
         np.diag(metric), squares, rtol=0.02
     ):
-        raise _error(net, f"cell {net.cell} contradicts {net.space_group}")
+        raise impossible
     cell = _parameters(metric)
     logger.info(
         "Net %s: replaced the cell angles %s, which contradict %s, by %s",
@@ -439,6 +450,14 @@ def _checked_cell(net: NetDescription, symmetry: _Symmetry) -> Cell:
         tuple(round(angle, 4) for angle in cell[3:]),
     )
     return cell
+
+
+def _encloses_volume(cell: Cell) -> bool:
+    """Tell whether three vectors can have the angles of a cell."""
+    cosines = np.cos(np.radians(cell[3:]))
+    return max(cell[3:]) < 180 and bool(
+        1 + 2 * cosines.prod() > (cosines**2).sum()
+    )
 
 
 def _elementary_metric(i: int, j: int) -> np.ndarray:
@@ -475,10 +494,23 @@ def _expand_nodes(net: NetDescription, symmetry: _Symmetry) -> _Vertices:
                 f"{node.label} at {node.position}, which should give "
                 f"{node.multiplicity}",
             )
-    return _Vertices(
+    vertices = _Vertices(
         np.concatenate(orbits),
         np.repeat(np.arange(len(orbits)), [len(orbit) for orbit in orbits]),
     )
+    # Of a node that is listed twice, only one copy would get edges.
+    starts = np.unique(vertices.types, return_index=True)[1]
+    for k, start in enumerate(starts[1:], start=1):
+        earlier = _Vertices(vertices.positions[:start], vertices.types[:start])
+        (i,), _, (found,) = earlier.locate(vertices.positions[[start]])
+        if found:
+            first = net.nodes[vertices.types[i]].label
+            raise _error(
+                net,
+                f"nodes {first} and {net.nodes[k].label} are equivalent in "
+                f"{net.space_group}; list only one of them",
+            )
+    return vertices
 
 
 def _snap(point: np.ndarray, symmetry: _Symmetry) -> np.ndarray:
@@ -515,10 +547,14 @@ def _given_orbit(
 ) -> _EdgeOrbit:
     """Generate the edges equivalent to one with known end points."""
     points = np.array(edge.endpoints)
-    index, image, found = vertices.locate(points)
+    index, image, found = vertices.locate(np.clip(points, -_FAR, _FAR))
+    found &= np.abs(points).max(axis=1) < _FAR
     if not found.all():
         point = edge.endpoints[int(np.argmin(found))]
         raise _error(net, f"no node lies at the end point {point} of an edge")
+    if index[0] == index[1] and (image[0] == image[1]).all():
+        label = net.nodes[vertices.types[index[0]]].label
+        raise _error(net, f"an edge joins node {label} to itself")
     return _edge_orbit(symmetry, vertices, index, image)
 
 
@@ -838,7 +874,7 @@ def _first_consistent(
         if longest * _LENGTH_TOLERANCE < shortest:
             result, shortest = expanded, longest
     return result, reason or (
-        "no set of edges gives every node its coordination number"
+        "found no edges that give every node its coordination number"
     )
 
 
@@ -923,12 +959,15 @@ def _choices_by_distance(
         -1, len(target)
     )
     trusted = [k for k in range(len(options)) if k not in suspects]
+    steps = _limited_steps(net)
     picks = _cheapest_picks([options[k] for k in trusted])
     for picked in itertools.islice(picks, _MAX_CHOICES):
         missing = target - sum(option.degrees for option in picked)
         if (missing < 0).any():
             continue
-        for subset in _exact_subsets(degrees, missing, len(suspects) or None):
+        for subset in _exact_subsets(
+            degrees, missing, len(suspects) or None, steps
+        ):
             chosen = dict(zip(trusted, picked, strict=True))
             slots = suspects or range(len(subset))
             chosen.update(
@@ -1002,13 +1041,29 @@ def _cheapest_picks(
                 heapq.heappush(queue, (cost + step, raised))
 
 
+def _limited_steps(net: NetDescription) -> Iterator[int]:
+    """Yield numbers until a search, which may grow exponentially, must end.
+
+    Raises
+    ------
+    NetConnectivityError
+        At the end. What was found until then may have a rival.
+    """
+    yield from range(_MAX_STEPS)
+    raise _error(net, "there are too many ways to join its nodes")
+
+
 def _exact_subsets(
-    degrees: np.ndarray, target: np.ndarray, size: int | None
+    degrees: np.ndarray,
+    target: np.ndarray,
+    size: int | None,
+    steps: Iterator[int],
 ) -> Iterator[list[int]]:
     """Yield the sets of rows that sum to ``target``.
 
     Sets whose last row comes earlier are yielded first. ``size`` limits the
-    number of rows in a set, if given.
+    number of rows in a set, if given. Every step of the search takes one
+    item from ``steps``.
     """
     for last in range(len(degrees)):
         left = target - degrees[last]
@@ -1019,6 +1074,7 @@ def _exact_subsets(
         rest[:-1] = np.cumsum(degrees[:last][::-1], axis=0)[::-1]
         stack: list[tuple[int, np.ndarray, list[int]]] = [(0, left, [])]
         while stack:
+            next(steps)
             k, missing, chosen = stack.pop()
             if not missing.any():
                 if size is None or len(chosen) + 1 == size:
@@ -1035,13 +1091,20 @@ def _exact_subsets(
 def _pairs_through(
     center: np.ndarray, vertices: _Vertices, cell: np.ndarray
 ) -> Iterator[_Pair]:
-    """Yield the vertex pairs that a point bisects, closest pairs first."""
+    """Yield the vertex pairs that a point bisects, closest pairs first.
+
+    There are none if a vertex lies at the point itself, because an edge does
+    not pass through a third vertex.
+    """
     index, image, distance = _surroundings(center, vertices, cell)
     points = vertices.positions[index] + image
     # Mirroring a point doubles the rounding error of the center.
     other, other_image, found = vertices.locate(
         2 * center - points, tolerance=2 * _TOLERANCE
     )
+    same = (index == other) & (image == other_image).all(axis=1)
+    if (found & same).any():
+        return
     for k in np.flatnonzero(found):
         yield (
             2 * float(distance[k]),

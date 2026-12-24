@@ -12,6 +12,8 @@ how the pieces of a weaving are entangled.
 """
 
 import dataclasses
+import time
+import warnings
 
 import numpy as np
 import pytest
@@ -177,6 +179,26 @@ def test_midpoints_without_sequences_give_the_shortest_edges():
     np.testing.assert_array_equal(expand(bare).images, expand(net).images)
 
 
+def test_the_search_for_edges_ends():
+    """The number of sets of edges grows exponentially with the nodes."""
+    umt = pcu(
+        space_group="P63/m",
+        cell=(3.56422, 3.56422, 4.26416, 90.0, 90.0, 120.0),
+        nodes=(
+            NetNode("V1", 6, (0.36731, 0.40471, 0.06275)),
+            NetNode("V2", 6, (0.17315, 0.32371, 0.25)),
+            NetNode("V3", 3, (0.33333, 0.66667, 0.06796)),
+            NetNode("V4", 3, (0.28077, 0.10199, 0.12634)),
+            NetNode("V5", 3, (0.47065, 0.03021, 0.25)),
+        ),
+        edges=(),
+    )
+    start = time.perf_counter()
+    with pytest.raises(NetConnectivityError, match="too many ways"):
+        expand(umt)
+    assert time.perf_counter() - start < 20
+
+
 def test_equivalent_edges_in_the_source_count_once():
     """Some files list an edge again as one of its images."""
     twice = pcu(
@@ -213,7 +235,28 @@ def test_equivalent_edges_in_the_source_count_once():
             {"edges": (NetEdge((0, 0, 0.3), ((0, 0, 0), (0, 0, 0.6))),)},
             r"no node lies at the end point \(0, 0, 0.6\)",
         ),
-        ({"cell": (1.0, 1.0, 1.2, 90.0, 90.0, 90.0)}, "contradicts Pm-3m"),
+        (
+            {"edges": (NetEdge((0, 0, 5e307), ((0, 0, 0), (0, 0, 1e308))),)},
+            "no node lies at the end point",
+        ),
+        (
+            {"edges": (NetEdge((0, 0, 0), ((0, 0, 0), (0, 0, 0))),)},
+            "an edge joins node V1 to itself",
+        ),
+        ({"edges": (NetEdge((0, 0, 0)),)}, "no two nodes lie opposite"),
+        (
+            {
+                "nodes": (
+                    NetNode("V1", 6, (0.0, 0.0, 0.0)),
+                    NetNode("V2", 6, (1.0, 0.0, 0.0)),
+                )
+            },
+            "nodes V1 and V2 are equivalent in Pm-3m; list only one",
+        ),
+        ({"cell": (1.0, 1.0, 1.2, 90.0, 90.0, 90.0)}, "is no cell of Pm-3m"),
+        ({"cell": (0.0, 0.0, 0.0, 90.0, 90.0, 90.0)}, "is no cell"),
+        ({"cell": (1.0, 1.0, 1.0, 90.0, 0.0, 90.0)}, "is no cell"),
+        ({"cell": (1.0, 1.0, float("nan"), 90, 90, 90)}, "is no cell"),
         ({"cell": None, "edges": ()}, "without a cell"),
         ({"edges": (NetEdge((0.1, 0.2, 0.3)),)}, "no two nodes lie opposite"),
         ({"periodicity": 2}, "repeats along more than 2 axes"),
@@ -224,6 +267,30 @@ def test_inconsistent_descriptions_are_refused(changes, reason):
     """The reason names what is wrong in terms of the source."""
     with pytest.raises(NetConnectivityError, match=reason):
         expand(pcu(**changes))
+
+
+@pytest.mark.parametrize("angles", [(90.0, 90.0, 200.0), (60.0, 60.0, 130.0)])
+def test_impossible_angles_are_refused_unless_the_group_fixes_them(angles):
+    """RCSR prints 1200.0 for 120.0 in some records."""
+    cell = (1.0, 1.0, 1.0, *angles)
+    np.testing.assert_allclose(
+        expand(pcu(cell=cell)).cell, np.eye(3), atol=1e-9
+    )
+    with pytest.raises(NetConnectivityError, match="is no cell of P1"):
+        expand(pcu(cell=cell, space_group="P1"))
+
+
+def test_nets_in_unusual_settings_load_without_warnings():
+    """``pymatgen`` lacks the full symbol of some monoclinic settings."""
+    x = np.array([0.03, 0.05, 0.08])
+    pair = pcu(
+        space_group="C12/n1",
+        nodes=(NetNode("V1", 1, tuple(x)),),
+        edges=(NetEdge((0, 0, 0), (tuple(x), tuple(-x))),),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert len(expand(pair).ends) == 4
 
 
 def test_rounded_coordinates_are_moved_to_their_special_position():
