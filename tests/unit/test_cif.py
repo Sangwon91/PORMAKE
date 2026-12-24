@@ -137,8 +137,16 @@ def test_inconsistent_input_raises_and_keeps_the_existing_file(
 
 @pytest.mark.parametrize(
     ("filename", "expected"),
-    [("mof", "mof.cif"), ("mof.cif", "mof.cif"), ("mof.xyz", "mof.cif")],
+    [
+        ("mof", "mof.cif"),
+        ("mof.cif", "mof.cif"),
+        ("mof.CIF", "mof.CIF"),
+        # Only what is a suffix for sure is taken for one.
+        ("MOF-1.5", "MOF-1.5.cif"),
+        ("x.v2.dat", "x.v2.dat.cif"),
+        ("mof.xyz", "mof.xyz.cif"),
+    ],
 )
 def test_cif_path_enforces_the_suffix(tmp_path, filename, expected):
-    """The writers accept names with or without ``.cif``."""
+    """The writers accept names with or without ``.cif``; nothing is lost."""
     assert cif_path(tmp_path / filename) == tmp_path.resolve() / expected
