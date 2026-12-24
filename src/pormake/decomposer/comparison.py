@@ -247,11 +247,12 @@ def compare(rebuilt, crystal, partners=None, groups=None):
         matrix = np.linalg.inv(rebuilt.frame) @ crystal.frame
         offsets = crystal.positions[partners] - rebuilt.positions @ matrix
         # All offsets are equal up to lattice vectors and displacements.
-        inverse = np.linalg.pinv(crystal.lattice)
+        lattice = _short_basis(crystal.lattice)
+        inverse = np.linalg.pinv(lattice)
         for _ in range(3):
             middle = np.median(offsets, axis=0)
             steps = np.rint((offsets - middle) @ inverse)
-            offsets -= steps @ crystal.lattice
+            offsets -= steps @ lattice
         whole = np.eye(k, dtype=int)
         shift = np.median(offsets, axis=0)
         known = np.argsort(partners), groups or []
@@ -295,7 +296,8 @@ def _pair(rebuilt, crystal, matrix, shift, ours, theirs, known=None):
     cell, moved = crystal.cell, rebuilt.positions @ matrix + shift
     for attempt in range(4):
         if known is not None:
-            found = _match_groups(crystal.positions, moved, cell, *known)
+            lattice = _short_basis(crystal.lattice)
+            found = _match_groups(crystal.positions, moved, lattice, *known)
         else:
             found = _match(crystal, rebuilt.numbers, moved, cell)
         if found is None:
@@ -321,7 +323,7 @@ def _pair(rebuilt, crystal, matrix, shift, ours, theirs, known=None):
     )
 
 
-def _match_groups(positions, moved, cell, partners, groups):
+def _match_groups(positions, moved, lattice, partners, groups):
     """Let the atoms of each group exchange their partners.
 
     Returns
@@ -329,16 +331,16 @@ def _match_groups(positions, moved, cell, partners, groups):
     tuple
         The partners and the vectors to them.
     """
-    inverse = np.linalg.inv(cell)
+    inverse = np.linalg.pinv(lattice)
     partners = partners.copy()
     for group in groups:
         theirs = partners[group]
         gaps = moved[theirs] - positions[group, np.newaxis]
-        gaps -= np.rint(gaps @ inverse) @ cell
+        gaps -= np.rint(gaps @ inverse) @ lattice
         _, order = linear_sum_assignment(np.sum(gaps**2, axis=-1))
         partners[group] = theirs[order]
     offsets = moved[partners] - positions
-    return partners, offsets - np.rint(offsets @ inverse) @ cell
+    return partners, offsets - np.rint(offsets @ inverse) @ lattice
 
 
 def _match(crystal, numbers, moved, cell):

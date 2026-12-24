@@ -22,7 +22,8 @@ class FrameworkNet:
     Attributes
     ----------
     crystal : Crystal
-        Where it comes from.
+        Where it comes from. With rods or sheets, this has a primitive cell and
+        only the atoms of the frameworks.
     network : Network
         Vertices and edges.
     units : list of (Unit, Member)

@@ -22,6 +22,7 @@ from .graph import copies_per_cell
 from .hydrogen import with_hydrogen
 from .matching import Colors
 from .network import find_network
+from .periods import with_shortest_periods
 from .proof import prove
 from .recognition import recognize, recognize_without_hydrogen
 from .redesign import Design
@@ -143,11 +144,17 @@ def _judge_conflicts(crystal, stock, ambiguous):
 
 def _take_apart(crystal, contents, warnings, convention, database):
     """Cut a crystal and describe its parts."""
+    whole = crystal
     cuts = find_cuts(crystal.graph, crystal.atoms.numbers, convention)
     parts = take_apart(crystal, cuts.bonds)
+    crystal, n_cells = with_shortest_periods(crystal, parts)
+    if n_cells > 1:
+        cuts = find_cuts(crystal.graph, crystal.atoms.numbers, convention)
+        parts = take_apart(crystal, cuts.bonds)
     colors = Colors()
     units = find_units(crystal, parts, colors)
     for unit in units:
+        unit.count *= n_cells
         known = recognize(unit.shape, colors)
         unit.known_as = known[0] if known else None
         if not known and (
@@ -175,7 +182,7 @@ def _take_apart(crystal, contents, warnings, convention, database):
         for part, owned in zip(parts, owners, strict=True)
     ]
     return Decomposition(
-        crystal,
+        whole,
         convention,
         units,
         frameworks,
@@ -331,7 +338,7 @@ class Decomposition:
             and on the ideal one.
         """
         if self.proof is None:
-            self.proof = prove(self.crystal, self.frameworks)
+            self.proof = prove(self.frameworks)
         return self.proof
 
     def nets(self):

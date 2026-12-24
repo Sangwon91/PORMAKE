@@ -254,13 +254,11 @@ class Proof:
         )
 
 
-def prove(crystal, frameworks):
+def prove(frameworks):
     """Check all frameworks of a crystal.
 
     Parameters
     ----------
-    crystal : Crystal
-        Atoms and bonds.
     frameworks : list of FrameworkNet
         The frameworks with their nets and units.
 
@@ -272,9 +270,9 @@ def prove(crystal, frameworks):
     return Proof(
         [
             [
-                _check_parts(crystal, framework),
-                _check_own_net(crystal, framework),
-                _check_ideal_net(crystal, framework),
+                _check_parts(framework.crystal, framework),
+                _check_own_net(framework.crystal, framework),
+                _check_ideal_net(framework.crystal, framework),
             ]
             for framework in frameworks
         ]
