@@ -89,7 +89,7 @@ methods are the same as well. Please check these points:
   be given by name only.
 - **No `runtime.log` appears any more.** *What to do:* call
   `pm.log.start_file_log("runtime.log")` if you want the file.
-- **Python 3.11.5 or newer is required** (0.2.3 accepted 3.10).
+- **Python 3.12 or newer is required** (0.2.3 accepted 3.10).
 
 ### Added
 
@@ -171,7 +171,7 @@ methods are the same as well. Please check these points:
 - The license of the package is `MIT AND BSD-3-Clause`. PORMAKE itself is still under MIT;
   the web page contains a copy of 3Dmol.js, which is under BSD-3-Clause.
 - The wheel is smaller, and neither figures nor documents are in the source archive.
-- Lower bounds of the dependencies: `numpy>=1.26`, `scipy>=1.11.1` and
+- Lower bounds of the dependencies: `numpy>=1.26`, `scipy>=1.11.2` and
   `spglib>=2.7.0` are now listed because PORMAKE imports them directly.
 
 ### Fixed

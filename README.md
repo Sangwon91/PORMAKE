@@ -27,7 +27,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 
 ## Installation
 
-PORMAKE needs Python 3.11.5 or newer. It is tested on Linux and macOS.
+PORMAKE needs Python 3.12 or newer. It is tested on Linux and macOS.
 
 ### 1. Using PIP
 

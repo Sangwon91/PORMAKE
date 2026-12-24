@@ -85,7 +85,8 @@ def count_pieces(net, n):
         number(j, cells + image)
         for j, image in zip(net.ends[:, 1], net.images, strict=True)
     ]
-    pairs = np.concatenate(starts), np.concatenate(stops)
+    # Older versions of SciPy accept only 32-bit indices here.
+    pairs = tuple(np.concatenate(p).astype(np.int32) for p in (starts, stops))
     shape = (size * n**3,) * 2
     graph = coo_array((np.ones(len(pairs[0])), pairs), shape)
     return connected_components(graph, directed=False)[0]
