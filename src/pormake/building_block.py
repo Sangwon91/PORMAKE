@@ -17,7 +17,7 @@ from ase.neighborlist import natural_cutoffs
 
 from .local_structure import LocalStructure
 from .log import logger
-from .utils import METAL_LIKE, read_budiling_block_xyz, write_molecule_cif
+from .utils import METAL_LIKE, read_building_block_xyz, write_molecule_cif
 
 
 class BuildingBlock:
@@ -69,7 +69,7 @@ class BuildingBlock:
 
     def __init__(self, bb_file, local_structure_func=None):
         """Read a building block from an ``.xyz`` file."""
-        self.atoms = read_budiling_block_xyz(bb_file)
+        self.atoms = read_building_block_xyz(bb_file)
         self.name = self.atoms.info["name"]
         self.connection_point_indices = np.array(self.atoms.info["cpi"])
         self._bonds = self.atoms.info["bonds"]
