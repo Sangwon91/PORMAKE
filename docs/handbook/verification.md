@@ -16,12 +16,12 @@ uv run ruff format --check
 uv run pytest -n auto
 ```
 
-All three must succeed. The test suite takes about 90 seconds with two processes.
+All three must succeed. The test suite takes 30 to 90 seconds with two processes.
 It needs no network: `tests/conftest.py` gives the tests an empty cache and sets
 `PORMAKE_OFFLINE`, so that they neither use nor change the files of the developer.
 
-The one test that needs the network is not selected by default. Run it after
-a change of `src/pormake/rcsr.py`:
+Tests that need the network are not selected by default. Run them after a change
+of `src/pormake/rcsr.py`:
 
 ```bash
 uv run pytest -m network
@@ -33,7 +33,7 @@ uv run pytest -m network
 | --- | --- | --- |
 | How nets are read or expanded | `tests/smoke/test_topology_samples.py`, `tests/unit/test_connectivity.py`, `tests/unit/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
 | The RCSR reader or a correction | `tests/unit/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
-| Download or cache | `tests/unit/test_rcsr.py`, and the network test | Every failure leaves the old cached file in place |
+| Download or cache | `tests/unit/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
 | The scaler | `tests/unit/test_scaler.py`, `tests/integration/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow |
 | Fitting or orientation of blocks | `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | Every atom of MOF-5 is within 0.03 ångström of the crystal, in space group Fm-3m; atoms, bonds and fit of the other builds do not get worse |
 | Rods and sheets | `tests/integration/test_build_periodic.py`, `tests/unit/test_periodic_block.py` | MOF-74, MIL-53 and the pillared layer equal the experiment |
