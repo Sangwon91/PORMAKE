@@ -8,7 +8,7 @@ moves and turns rigid blocks, and strains the cell, until the joints are as
 good as they can be (:mod:`pormake.rigid_blocks`). Joints, bonds and their
 lattice translations stay as they are, and so does the hand of every block.
 
-Three things make the result more than the nearest minimum.
+Four things make the result more than the nearest minimum.
 
 Symmetry
     The joints alone tell which operations could map the structure onto
@@ -26,12 +26,25 @@ Starts
     those directions that the operations keep that map it onto itself. So
     the groups are tried downwards from all operations that the shapes of the
     blocks allow, and in each of them the linkers start towards the other arms
-    of the neighboring nodes, away from them, and to either side.
+    of the neighboring nodes, away from them, and to either side. Atoms in the
+    way can hold a linker back that would fit behind them. So every start is
+    relaxed for some steps with and without contacts, and goes on from the
+    better of the two arrangements.
+
+Ridges
+    The least strain that a symmetry allows can be a ridge between two better
+    arrangements without this symmetry. All forces along the ridge are in
+    balance, and only rounding errors would decide whether a relaxation falls
+    off. So the strain of the best arrangement is examined for directions
+    that break its symmetry and lead down, and the blocks are pushed there.
 
 Choice
-    The least strain wins. Differences below ``SAME_STRAIN`` say nothing,
-    because blocks are not known better than that, and then the more
-    symmetric arrangement is taken. The given arrangement is kept if the
+    The least strain wins. Differences that ``SAME_STRAIN`` can explain say
+    nothing, because blocks are not known better than that. Then the more
+    symmetric arrangement is taken, and the larger cell of two that are
+    equally symmetric. If the best one nearly has more symmetry than it was
+    relaxed with, it is relaxed with that, too, so that it does not matter
+    which groups were tried. The given arrangement is kept if the
     gain over it is that small, unless its cell or the turns of its linkers
     are not as symmetric. A block that is not quite symmetric itself, like a
     paddle wheel from a crystal, strains a lopsided cell a little less than
@@ -60,6 +73,7 @@ from .joint_symmetry import (
     Shapes,
     Symmetry,
     best_rotations,
+    breaking_motions,
     cell_operations,
     kept_directions,
     kept_strains,
@@ -71,9 +85,8 @@ from .joint_symmetry import (
 from .rigid_blocks import MAX_STEPS, Arrangement, RigidBlocks
 from .twist import REFERENCE, unit
 
-# Strains per joint that differ by less than this are equal. It is the strain
-# of a gap of 0.01 angstrom or a bend of 1.5 degrees, about the accuracy of
-# the shapes of blocks.
+# Strain per joint that the shapes of blocks can cause alone, since they are
+# not known better: that of a gap of 0.01 angstrom or a bend of 1.5 degrees.
 SAME_STRAIN = 0.01
 
 # An arrangement is made symmetric if no block has to turn farther than one
@@ -90,12 +103,19 @@ SAME_CELL = 1e-3
 CLEARANCES = (1.01, 1.02, 1.04, 1.08)
 
 # Bounds of the search over groups: groups looked at, steps down from the
-# full group, and blocks relaxed, counted once for each start.
+# full group, and blocks relaxed, counted once for each start. The first one
+# also bounds how many arrangements are found below ridges.
 MAX_GROUPS = 40
 MAX_DEPTH = 3
-MAX_RELAXED_BLOCKS = 6000
+MAX_RELAXED_BLOCKS = 3000
 
-# Starts are compared after this many steps, and only the best goes on.
+# How far (angstrom or radians) the block that moves farthest is pushed from a
+# ridge, and how many motions may lead down from it.
+PUSHES = (0.05, 0.1, 0.2, 0.4, 0.8)
+MAX_BREAKING_MOTIONS = 200
+
+# The two ways to begin with a start are compared after this many steps, and
+# only the better one goes on.
 FIRST_STEPS = 10
 
 # The arrangement that is chosen in the end gets as many steps as it needs, up
@@ -240,6 +260,8 @@ def settle(blocks, joints, cell, *, keep_volume=False):
     candidates = _settle_bends(given, same) if leaning else []
     if not any(c.strain <= same for c in candidates):
         candidates += _settle_as_placed(given, freely=not candidates)
+        candidates = _leave_ridges(given, candidates, same)
+    candidates += _with_hidden_symmetry(given, candidates, same)
     chosen = _choose_improvement(given, candidates, before, same)
     if chosen is None:
         return unchanged
@@ -440,11 +462,12 @@ def _with_own_shapes(model, candidate, motions, same):
 def _choose(candidates, same):
     """Return the most symmetric of the candidates with the least strain.
 
-    Among equally symmetric ones the largest cell wins, since the pores of a
-    crystal are filled when it grows.
+    Those count whose strain differs from the least one by no more than the
+    shapes of blocks can explain. Among equally symmetric ones the largest
+    cell wins, since the pores of a crystal are filled when it grows.
     """
-    least = min(c.strain for c in candidates)
-    good = [c for c in candidates if c.strain <= least + same]
+    limit = _tolerated(min(c.strain for c in candidates), same)
+    good = [c for c in candidates if c.strain <= limit]
     order = max(c.order for c in good)
     good = [c for c in good if c.order == order]
     volumes = np.array([abs(np.linalg.det(c.arrangement.cell)) for c in good])
@@ -485,9 +508,6 @@ class _Given:
 def _settle_as_placed(given, freely):
     """Relax the given arrangement with the symmetry that it nearly has.
 
-    The symmetry may only show once the worst strain is gone, so the best
-    result is examined once more.
-
     Parameters
     ----------
     given : _Given
@@ -499,65 +519,168 @@ def _settle_as_placed(given, freely):
     -------
     list of _Candidate
     """
-    done = set()
-    candidates = _settle_from(
-        given, given.model.placed, given.action, given.comparison, freely, done
+    found = _near_symmetries(given.symmetry, given.comparison)
+    if freely:
+        found.append(np.array([0]))
+    return _settle_from(given, given.model.placed, found)
+
+
+def _with_hidden_symmetry(given, candidates, same):
+    """Relax the best candidate with more symmetry if it nearly has that.
+
+    A symmetry may only show once the worst strain is gone. It may also have
+    been left out of the search, which cannot try all groups.
+
+    Parameters
+    ----------
+    given : _Given
+        The blocks and their symmetry.
+    candidates : list of _Candidate
+        What was found.
+    same : float
+        Strain that is not noticeable.
+
+    Returns
+    -------
+    list of _Candidate
+    """
+    n_operations = len(given.action.bodies)
+    if not candidates or n_operations == 1:
+        return []
+    best = _choose(candidates, same)
+    if best.order == n_operations:
+        return []
+    symmetry, arrangement = given.symmetry, best.arrangement
+    action = symmetry.action(symmetry.full.members, arrangement.cell)
+    found = _near_symmetries(
+        symmetry, given.shapes.compare(action, arrangement)
     )
-    if candidates:
-        best = min(candidates, key=lambda c: c.strain)
-        if best.order < len(given.action.bodies):
-            action = given.symmetry.action(
-                given.symmetry.full.members, best.arrangement.cell
-            )
-            comparison = given.shapes.compare(action, best.arrangement)
-            candidates += _settle_from(
-                given, best.arrangement, action, comparison, False, done
-            )
-    return candidates
+    return _settle_from(
+        given, arrangement, [m for m in found if len(m) > best.order]
+    )
 
 
-def _settle_from(given, arrangement, action, comparison, freely, done):
-    """Relax an arrangement with every symmetry that it nearly has.
+def _near_symmetries(symmetry, comparison):
+    """Return the groups that an arrangement nearly has, without repeats."""
+    turns = comparison.turns.max(axis=1)
+    chosen = [np.flatnonzero(turns <= limit) for limit in TURN_LIMITS]
+    found = {m.tobytes(): m for m in symmetry.closed_groups(chosen)}
+    return [*found.values()]
+
+
+def _settle_from(given, arrangement, groups):
+    """Relax an arrangement once with each of some groups.
 
     Parameters
     ----------
     given : _Given
         The blocks and their symmetry.
     arrangement : Arrangement
-        Where to start.
-    action : Action
-        All operations of the joints.
-    comparison : Comparison
-        The arrangement compared with its images under them.
-    freely : bool
-        Whether to relax it without any symmetry, too.
-    done : set of bytes
-        Groups that are left out. Those used are added.
+        Where to start. It nearly has the symmetry of the groups.
+    groups : list of numpy.ndarray of int
+        Numbers of their operations in the full group.
 
     Returns
     -------
     list of _Candidate
     """
-    symmetry = given.symmetry
-    turns = comparison.turns.max(axis=1)
-    chosen = [np.flatnonzero(turns <= limit) for limit in TURN_LIMITS]
-    if freely:
-        chosen.append(np.array([0]))
-
+    model, symmetry, shapes = given.model, given.symmetry, given.shapes
     candidates = []
-    for members in symmetry.closed_groups(chosen):
-        if members.tobytes() in done:
-            continue
-        done.add(members.tobytes())
-        if len(members) < len(turns):
-            action = symmetry.action(members, arrangement.cell)
-            comparison = given.shapes.compare(action, arrangement)
+    for members in groups:
+        action = symmetry.action(members, arrangement.cell)
+        comparison = shapes.compare(action, arrangement)
         start = symmetrized(symmetry, action, comparison, arrangement)
-        relaxed = _relax(
-            given.model, symmetry, given.shapes, action, start, MAX_STEPS
-        )
+        relaxed = _relax(model, symmetry, shapes, action, start, MAX_STEPS)
         candidates.append(_candidate(given, members, action, relaxed))
     return candidates
+
+
+def _leave_ridges(given, candidates, same):
+    """Follow motions that break the symmetry and lower the strain.
+
+    An arrangement that was relaxed with a symmetry can lie on a ridge: any
+    step to its side leads down, but the symmetry forbids it. Rounding errors
+    would decide whether a relaxation with less symmetry leaves the ridge,
+    so it is pushed.
+
+    Parameters
+    ----------
+    given : _Given
+        The blocks and their symmetry.
+    candidates : list of _Candidate
+        What was found.
+    same : float
+        Strain that is not noticeable.
+
+    Returns
+    -------
+    list of _Candidate
+        The same ones, the best of them relaxed to its end, and those found
+        below it.
+    """
+    found, latest = [*candidates], candidates
+    while latest and len(found) < len(candidates) + MAX_GROUPS:
+        best = _choose(latest, same)
+        if best.strain <= same or best.order == 1:
+            break
+        finished = _finished(given, best)
+        found = [finished if c is best else c for c in found]
+        latest = _pushed(given, finished)
+        found += latest
+        if not any(
+            _tolerated(c.strain, same) < finished.strain for c in latest
+        ):
+            break
+    return found
+
+
+def _pushed(given, candidate):
+    """Relax a candidate with less symmetry where that lowers its strain.
+
+    Parameters
+    ----------
+    given : _Given
+        The blocks and their symmetry.
+    candidate : _Candidate
+        Has the least strain that its symmetry allows.
+
+    Returns
+    -------
+    list of _Candidate
+        None if it is a minimum.
+    """
+    model, symmetry, shapes = given.model, given.symmetry, given.shapes
+    arrangement = candidate.arrangement
+    group = symmetry.subgroup(candidate.members)
+    whole = symmetry.action(group.members, arrangement.cell)
+    found = []
+    for subgroup in symmetry.subgroups(group, set()):
+        action = symmetry.action(subgroup.members, arrangement.cell)
+        motions = breaking_motions(whole, action, symmetry.layers)
+        if not 0 < motions.shape[1] <= MAX_BREAKING_MOTIONS:
+            continue
+        model.set_shapes(*shapes.average(whole, arrangement))
+        motion, curvature = model.softest_motion(arrangement, motions)
+        if curvature >= 0:
+            continue
+        # The operations that a subgroup of half the size lacks turn the
+        # motion around.
+        halved = 2 * len(subgroup.members) == len(group.members)
+        level = model.strain(arrangement)
+        for sense in (1,) if halved else (1, -1):
+            starts = [
+                model.moved(arrangement, sense * push * motion)
+                for push in PUSHES
+            ]
+            strains = [model.strain(start) for start in starts]
+            if min(strains) >= level:
+                continue
+            start = starts[int(np.argmin(strains))]
+            relaxed = _relax(model, symmetry, shapes, action, start, MAX_STEPS)
+            found.append(_candidate(given, subgroup.members, action, relaxed))
+            model.set_shapes(*shapes.average(whole, arrangement))
+    model.set_shapes(model.points, model.directions)
+    return found
 
 
 def _candidate(given, members, action, relaxed):
@@ -576,11 +699,11 @@ def _settle_bends(given, same):
     """Lay bent and stepped linkers anew in every way that is worth trying.
 
     The groups are visited downwards from that of all operations that the
-    shapes of the blocks allow. An arrangement
-    without noticeable strain ends the search after the groups of the same
-    size, as no smaller one can do better. Otherwise it goes on below the
-    best group of a step, as long as that is noticeably better than those
-    above it, and below all groups that the blocks cannot have.
+    shapes of the blocks allow. An arrangement without noticeable strain ends
+    the search after the groups of the same size, as no smaller one can do
+    better. Otherwise it goes on below the best group of a step, as long as
+    that is noticeably better than those above it, and below all groups that
+    the blocks cannot have.
 
     Parameters
     ----------
@@ -802,18 +925,20 @@ class _Bends:
             )
             if k == 0 and not self._obeys(action, start):
                 return _Attempt(None, None, 0)
-            strain, relaxed = self._try(action, start)
+            strain, relaxed = self._try(action, start, same)
             n_relaxed += relaxed is not None
             if strain < least - same:
                 best, least = relaxed, strain
-        if best is None:
-            return _Attempt(least, None, n_relaxed)
-        relaxed = self._relax(action, best, MAX_STEPS)
-        candidate = _candidate(given, members, action, relaxed)
-        return _Attempt(candidate.strain, candidate, n_relaxed + 1)
+        if best is not None:
+            best = _candidate(given, members, action, (best, least))
+        return _Attempt(least, best, n_relaxed)
 
-    def _try(self, action, start):
-        """Relax a start with a few steps unless it was tried before.
+    def _try(self, action, start, same):
+        """Relax a start unless it was tried before.
+
+        In many drafts the linkers are in each other's way, and a relaxation
+        that never lets them pass gets stuck. So the first steps are also
+        taken as if atoms had no size, and the better way is followed.
 
         A start that a larger group has led to keeps the symmetry of that
         group while it relaxes, so nothing new can come out of it. The same
@@ -838,7 +963,15 @@ class _Bends:
             images *= self.senses[:, :, None]
             if (np.abs(images - bends).max(axis=(1, 2)) < SAME_BEND).any():
                 return strain, None
-        relaxed, strain = self._relax(action, start, FIRST_STEPS)
+        begun, strain = self._relax(action, start, FIRST_STEPS)
+        if strain > same:
+            self.model.clearance = 0.0
+            passed, _ = self._relax(action, start, FIRST_STEPS)
+            self.model.clearance = 1.0
+            passed, less = self._relax(action, passed, FIRST_STEPS)
+            if less < strain:
+                begun = passed
+        relaxed, strain = self._relax(action, begun, MAX_STEPS)
         self.tried.append((bends, strain))
         return strain, relaxed
 

@@ -84,7 +84,7 @@ def put_in_order(blocks, joints):
     def keys(origin):
         # No simple fraction is on the border between two steps.
         steps = np.floor(((x - x[origin]) % 1.0 + BORDER) * STEPS) % STEPS
-        return kinds * STEPS**3 + steps.astype(int) @ [STEPS**2, STEPS, 1]
+        return _place_codes(kinds, steps)
 
     best = min(origins, key=lambda origin: np.sort(keys(origin)).tolist())
     order = np.argsort(keys(best), kind="stable")
@@ -98,6 +98,19 @@ def put_in_order(blocks, joints):
     ]
     joints[swapped] = back[swapped]
     return order, joints[np.lexsort(joints.T[::-1])]
+
+
+def _place_codes(kinds, steps):
+    """Return an integer for each block that sorts by kind and position.
+
+    Parameters
+    ----------
+    kinds : numpy.ndarray of int, shape (n,)
+    steps : numpy.ndarray of shape (n, 3)
+        Whole numbers from 0 to ``STEPS - 1``.
+    """
+    strides = np.array([STEPS**2, STEPS, 1], dtype=np.int64)
+    return kinds.astype(np.int64) * STEPS**3 + steps.astype(np.int64) @ strides
 
 
 class JointNet(_Net):
@@ -359,13 +372,28 @@ class Symmetry:
             The full group if there is no such group.
         """
         elements = np.flatnonzero(np.isfinite(comparison.turns).all(axis=1))
-        group = self.full.group
         if len(elements) == len(comparison.turns) or not _is_closed(
-            group, elements
+            self.full.group, elements
         ):
             return self.full
-        members = _subset_elements(group, elements)
-        return Subgroup(_Group(group.subset(elements), self.net), members)
+        return self.subgroup(elements)
+
+    def subgroup(self, members):
+        """Return the group that consists of some operations.
+
+        Parameters
+        ----------
+        members : numpy.ndarray of int
+            Their numbers in the full group, in any order.
+        """
+        group = self.full.group
+        if group is None:
+            return self.full
+        members = np.sort(members)
+        return Subgroup(
+            _Group(group.subset(members), self.net),
+            _subset_elements(group, members),
+        )
 
     def subgroups(self, parent, seen):
         """Return the maximal subgroups of a group, one of each kind.
@@ -819,6 +847,29 @@ def symmetric_motions(action, layers):
     return scipy.sparse.csr_matrix(
         (entries, (rows, columns)), shape=(6 * n + 6, count)
     )
+
+
+def breaking_motions(action, subgroup, layers):
+    """Return the motions that keep a subgroup but not the whole group.
+
+    Parameters
+    ----------
+    action : Action
+        The operations of the whole group.
+    subgroup : Action
+        Some of these operations.
+    layers : numpy.ndarray of shape (d, 3)
+        Reciprocal directions along which the cell must not be strained.
+
+    Returns
+    -------
+    scipy.sparse.csr_matrix of shape (6 n + 6, m)
+        Orthonormal motions as columns.
+    """
+    motions = symmetric_motions(subgroup, layers)
+    shared = (symmetric_motions(action, layers).T @ motions).toarray()
+    values, vectors = np.linalg.eigh(shared.T @ shared)
+    return scipy.sparse.csr_matrix(motions @ vectors[:, values < 0.5])
 
 
 def kept_directions(turns):

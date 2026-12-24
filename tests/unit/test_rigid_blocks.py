@@ -238,3 +238,19 @@ class TestLinkers:
         first, second = model.directions[int(np.flatnonzero(model.bent)[0])]
         angle = np.degrees(np.arccos(first @ second))
         assert angle < 180 - MIN_BEND
+
+
+def test_pairs_of_atoms_have_distinct_codes_with_short_integers():
+    model = model_of(MOF5)
+    n = len(model.numbers)
+    first, second = np.divmod(np.arange(0, n * n, 97), n)
+    images = np.stack([first % 3, second % 3, first % 2], axis=1) - 1
+
+    codes = model._pair_codes(first, second, images)
+    # The default integers of a web browser have 32 bits.
+    short = model._pair_codes(
+        *(v.astype(np.int32) for v in (first, second, images))
+    )
+
+    assert len(np.unique(codes)) == len(codes)
+    np.testing.assert_array_equal(short, codes)
