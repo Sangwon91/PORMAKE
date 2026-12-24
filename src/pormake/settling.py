@@ -545,16 +545,20 @@ def _with_own_shapes(model, candidate, motions, same):
 def _choose(candidates, same):
     """Return the most symmetric of the candidates with the least strain.
 
-    Those count whose strain differs from the least one by no more than the
-    shapes of blocks can explain. Among equally symmetric ones the largest
-    cell wins, since the pores of a crystal are filled when it grows. What is
-    left differs in nothing but its orientation, so one with a symmetry that
-    the given arrangement has already is preferred.
+    A symmetry may cost as much strain as the shapes of blocks can explain,
+    since blocks are never quite symmetric, but crystals are. Among equally
+    symmetric ones the least strain wins. If that differs by no more than
+    the shapes alone would strain perfect joints, the largest cell does, since
+    the pores of a crystal are filled when it grows. What is left differs in
+    nothing but its orientation, so one with a symmetry that the given
+    arrangement has already is preferred.
     """
     limit = _tolerated(min(c.strain for c in candidates), same)
     good = [c for c in candidates if c.strain <= limit]
     order = max(c.order for c in good)
     good = [c for c in good if c.order == order]
+    limit = min(c.strain for c in good) + same
+    good = [c for c in good if c.strain <= limit]
     volumes = np.array([abs(np.linalg.det(c.arrangement.cell)) for c in good])
     good = [good[i] for i in np.flatnonzero(volumes > volumes.max() * 0.9999)]
     return next((c for c in good if c.turn <= TURN_LIMITS[0]), good[0])

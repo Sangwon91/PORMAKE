@@ -179,7 +179,7 @@ def test_result_does_not_depend_on_the_description(structure, settled, change):
     ],
     ids=["dia", "nbo"],
 )
-def test_the_largest_cell_does_not_depend_on_names(case):
+def test_the_cell_does_not_depend_on_names(case):
     structure = joined_blocks(build(*case))
     volumes = []
     for seed in range(3):

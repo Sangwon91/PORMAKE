@@ -43,14 +43,7 @@ def test_crystal_is_built_again(name):
 
 
 @pytest.mark.parametrize(
-    "name",
-    crystals(
-        ["COF-300", "MOF-801", "PCN-225", "ZIF-8"],
-        expected_failures={
-            "COF-300": "one of its seven nets, alone, settles to a cell that is "
-            "wider and shorter than that of the crystal"
-        },
-    ),
+    "name", crystals(["COF-300", "MOF-801", "PCN-225", "ZIF-8"])
 )
 def test_blocks_settle_on_the_ideal_net_to_where_they_are(name):
     """Bent linkers and turned nodes are off before they settle."""
