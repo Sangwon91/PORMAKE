@@ -443,6 +443,15 @@ class PeriodicBlock:
         )
 
 
+def nearest(numbers):
+    """Round to the nearest integers.
+
+    Halves are rounded down, and numbers that miss them by rounding errors,
+    too. Blocks with symmetry are often half a period apart.
+    """
+    return np.ceil(np.asarray(numbers) - 0.5 - 1e-6).astype(int)
+
+
 def rotation(angle):
     """Return the matrix that turns row vectors about z by an angle."""
     cos, sin = np.cos(angle), np.sin(angle)
@@ -552,7 +561,7 @@ def _nearest_images(atoms, bonds):
     rank = defaultdict(int)
     for n, (i, j) in enumerate(bonds.tolist()):
         delta = atoms.positions[j] - atoms.positions[i]
-        home = np.rint(delta @ np.linalg.pinv(lattice))
+        home = nearest(delta @ np.linalg.pinv(lattice))
         images = delta - home @ lattice + offsets
         if i == j:
             # The images s and -s of an atom describe the same bond.
