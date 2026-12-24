@@ -86,10 +86,11 @@ def find_best_orientation(p, q):
         Per-point RMSD of the aligned configuration.
     """
     with warnings.catch_warnings():
-        if len(p) == 2:
-            # Two points leave the rotation about their axis open. Whoever
-            # fits a linker knows that, so there is nothing to warn about.
-            warnings.simplefilter("ignore", UserWarning)
+        # SciPy warns if several rotations fit equally well. Two points leave
+        # the one about their axis open, which whoever fits a linker knows.
+        # With more points it happens for trial permutations that only a mirror
+        # image could satisfy, and their large deviation says the same.
+        warnings.simplefilter("ignore", UserWarning)
         # This function gives root "sum" squared distance...
         U, rmsd = scipy.spatial.transform.Rotation.align_vectors(p, q)
     return U.as_matrix().T, np.sqrt(np.square(rmsd) / len(p))

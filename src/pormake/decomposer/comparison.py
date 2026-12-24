@@ -13,8 +13,8 @@ from dataclasses import dataclass
 import numpy as np
 from ase.data import chemical_symbols, covalent_radii
 from scipy.optimize import linear_sum_assignment
-from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import min_weight_full_bipartite_matching
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from ..contacts import touching_pairs
 from .bonding import BOND_SCALE
@@ -25,6 +25,12 @@ MAX_DISPLACEMENT = 3.0
 
 # Lengths and volumes of corresponding cells may differ by this share.
 MAX_STRAIN = 0.12
+
+# Partners are looked for within these distances (angstrom), one after the other. A
+# short one keeps groups of atoms apart that have nothing to do with each other.
+_REACHES = (0.75, 1.5, MAX_DISPLACEMENT)
+# Most atoms whose partners depend on each other.
+_MAX_ENTANGLED = 3000
 
 # A structure that fits as well as this (angstrom) need not be improved.
 _GOOD_ENOUGH = 0.05
@@ -352,7 +358,7 @@ def _match_groups(positions, moved, lattice, partners, groups):
     return partners, offsets - np.rint(offsets @ inverse) @ lattice
 
 
-def _match(crystal, numbers, moved, cell):
+def _match(crystal, numbers, moved, cell, reaches=_REACHES):
     """Give each atom of the crystal its own partner of the same element.
 
     Returns
@@ -360,26 +366,70 @@ def _match(crystal, numbers, moved, cell):
     tuple or None
         The partners and the vectors to them. ``None`` if some atom gets none.
     """
-    n = len(numbers)
-    first, second, distances, images = _nearest_pairs(
-        crystal, numbers, moved, cell
-    )
-    weights = csr_matrix((distances**2 + 1e-6, (first, second)), (n, n))
-    try:
-        rows, partners = min_weight_full_bipartite_matching(weights)
-    except ValueError:
+    for reach in reaches:
+        first, second, distances, images = _nearest_pairs(
+            crystal, numbers, moved, cell, reach
+        )
+        chosen = _assign(len(numbers), first, second, distances**2)
+        if chosen is not None:
+            partners = second[chosen]
+            return partners, (
+                moved[partners] + images[chosen] @ cell - crystal.positions
+            )
+    return None
+
+
+def _assign(n, first, second, costs):
+    """Choose pairs so that everything is in one of them, at the lowest cost.
+
+    Parameters
+    ----------
+    n : int
+        Number of things on both sides.
+    first, second, costs : numpy.ndarray
+        The possible pairs, sorted by ``first``.
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (n,) or None
+        The pair of everything on the first side. ``None`` if there is no way,
+        or if too many choices depend on each other.
+    """
+    if len(np.unique(first)) < n or len(np.unique(second)) < n:
         return None
-    partners = partners[np.argsort(rows)]
-    chosen = np.searchsorted(
-        first.astype(np.int64) * n + second,
-        np.arange(n, dtype=np.int64) * n + partners,
+    links = coo_matrix(
+        (np.ones(len(first)), (first, n + second)), (2 * n, 2 * n)
     )
-    return partners, (
-        moved[partners] + images[chosen] @ cell - crystal.positions
-    )
+    n_groups, groups = connected_components(links, directed=False)
+    sizes = np.bincount(groups[:n], minlength=n_groups)
+    if (sizes != np.bincount(groups[n:], minlength=n_groups)).any():
+        return None
+    if sizes.max() > _MAX_ENTANGLED:
+        return None
+    chosen = np.empty(n, dtype=int)
+    group_of_pair = groups[first]
+    order = np.argsort(group_of_pair, kind="stable")
+    borders = np.searchsorted(group_of_pair[order], np.arange(n_groups + 1))
+    for low, high in itertools.pairwise(borders.tolist()):
+        pairs = order[low:high]
+        if len(pairs) == 1:
+            chosen[first[pairs]] = pairs
+            continue
+        rows, i = np.unique(first[pairs], return_inverse=True)
+        columns, j = np.unique(second[pairs], return_inverse=True)
+        table = np.full((len(rows), len(columns)), np.inf)
+        table[i, j] = costs[pairs]
+        try:
+            _, partners = linear_sum_assignment(table)
+        except ValueError:
+            return None
+        where = np.empty(table.shape, dtype=int)
+        where[i, j] = pairs
+        chosen[rows] = where[np.arange(len(rows)), partners]
+    return chosen
 
 
-def _nearest_pairs(crystal, numbers, moved, cell):
+def _nearest_pairs(crystal, numbers, moved, cell, reach):
     """Return all pairs of equal atoms near each other, sorted and once each.
 
     Returns
@@ -396,7 +446,7 @@ def _nearest_pairs(crystal, numbers, moved, cell):
     first, second, distances, images = touching_pairs(
         np.vstack([crystal.positions, moved]),
         cell,
-        np.full(2 * n, MAX_DISPLACEMENT / 2),
+        np.full(2 * n, reach / 2),
     )
     wanted = (
         (first < n)

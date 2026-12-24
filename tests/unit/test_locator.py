@@ -1,8 +1,11 @@
+import warnings
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
 import pormake
+from pormake.locator import find_best_orientation
 
 
 def make_topology(database, name):
@@ -99,3 +102,12 @@ def test_fitting_a_linker_does_not_warn(database, locator):
     assert rmsd == pytest.approx(0, abs=1e-6)
     axis = located.connection_points[1] - located.connection_points[0]
     np.testing.assert_allclose(axis[:2], 0, atol=1e-6)
+
+
+def test_trial_permutations_do_not_warn():
+    """An octahedron laid on its mirror image fits in several bad ways."""
+    octahedron = np.vstack([np.eye(3), -np.eye(3)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _, rmsd = find_best_orientation(octahedron, -octahedron)
+    assert rmsd > 0.5

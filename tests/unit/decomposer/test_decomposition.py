@@ -257,3 +257,19 @@ def test_a_joint_that_is_too_long_for_a_bond_is_named(whole):
     assert parts.net.periodicity == 2
     (warning,) = [w for w in parts.warnings if "too far apart" in w]
     assert "1.8" in warning
+
+
+def test_joints_of_several_bonds_are_built_again():
+    """Cut at the metal atoms, a carboxylate holds a node with two bonds."""
+    database = pm.Database()
+    built = pm.Builder().build_by_type(
+        database.get_topo("pcu"),
+        {0: database.get_bb("N16")},
+        {(0, 0): database.get_bb("E14")},
+    )
+    parts = pm.decompose(built.atoms, convention="ligand")
+    assert {u.block.n_connection_points for u in parts.units} == {4, 12}
+    framework = parts.verify().worst("own net").framework
+    n_copies = len(framework.atoms) / len(built.atoms)
+    assert len(framework.bonds) == n_copies * len(built.bonds)
+    assert len(framework.bond_images) == len(framework.bonds)

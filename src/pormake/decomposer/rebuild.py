@@ -518,8 +518,10 @@ def _add_further_bonds(framework, slots):
             bonds += pairs
             images += [image] * len(pairs)
     if bonds:
+        # A framework guesses the images of bonds that were added.
+        images = np.vstack([framework.bond_images, images])
         framework.bonds = np.vstack([framework.bonds, bonds])
-        framework.bond_images = np.vstack([framework.bond_images, images])
+        framework.bond_images = images
         framework.bond_types += ["S"] * len(bonds)
 
 

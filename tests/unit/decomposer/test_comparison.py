@@ -5,6 +5,7 @@ from scipy.spatial.transform import Rotation
 import pormake
 from pormake.decomposer.comparison import (
     Periodic,
+    _assign,
     compare,
     composition_difference,
 )
@@ -187,3 +188,37 @@ def test_known_partners(mof5):
     result = compare(mof5, other, np.argsort(order))
     assert result.max_displacement < 1e-6
     assert not result.is_mirrored
+
+
+def test_atoms_between_two_places_get_partners():
+    """Every atom is as close to four partners as to any other."""
+    square = np.stack(np.meshgrid(range(12), range(12), [0.0]), -1)
+    places = 1.5 * square.reshape(-1, 3)
+    lattice = np.diag([18.0, 18.0, 9.0])
+    numbers = np.ones(len(places), dtype=int)
+    crystal = Periodic(numbers, places, lattice)
+    shifted = Periodic(numbers, places + np.array([0.75, 0.75, 0.0]), lattice)
+    result = compare(shifted, crystal)
+    assert result.max_displacement < 1e-6
+    assert sorted(result.partners[0].tolist()) == list(range(len(places)))
+
+
+def test_partners_are_those_with_the_smallest_displacements():
+    """A chain of pairs can only be resolved as a whole."""
+    n, step = 40, 0.5
+    crystal = np.zeros((n, 3))
+    crystal[:, 0] = step * np.arange(n)
+    ours = crystal[::-1] + np.array([0.4 * step, 0.0, 0.0])
+    first, second = (np.repeat(np.arange(n), n), np.tile(np.arange(n), n))
+    distances = np.linalg.norm(crystal[first] - ours[second], axis=1)
+    near = distances < 3 * step
+    chosen = _assign(n, first[near], second[near], distances[near] ** 2)
+    assert (second[near][chosen] == np.arange(n)[::-1]).all()
+
+
+def test_assignment_without_a_solution():
+    first, second = np.array([0, 1, 2]), np.array([0, 0, 1])
+    assert _assign(3, first, second, np.ones(3)) is None
+    # Everything has a neighbor, but two compete for one.
+    first, second = np.array([0, 1, 2, 2]), np.array([0, 0, 1, 2])
+    assert _assign(3, first, second, np.ones(4)) is None
