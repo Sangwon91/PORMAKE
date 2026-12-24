@@ -166,15 +166,27 @@ def read_crystal(source, *, block=None, bonds="auto", name=None):
     if isinstance(source, Crystal):
         return source
     if isinstance(source, Framework):
-        return _from_framework(source, bonds, name)
+        return _right_handed(_from_framework(source, bonds, name))
     if isinstance(source, ase.Atoms):
-        return _from_atoms(source, bonds, name)
+        return _right_handed(_from_atoms(source, bonds, name))
     if isinstance(source, (str, Path)):
         return _from_cif(Path(source), block, bonds, name)
     raise TypeError(
         "a crystal is read from a CIF file, ase.Atoms or a Framework, not "
         f"from {type(source).__name__}"
     )
+
+
+def _right_handed(crystal):
+    """Turn around the cell vectors of a crystal if they are left-handed."""
+    if np.linalg.det(crystal.atoms.cell.array) < 0:
+        crystal.atoms.set_cell(-crystal.atoms.cell.array)
+        crystal.bond_images = -crystal.bond_images
+        crystal.contacts = [
+            (i, j, tuple(-x for x in image), distance)
+            for i, j, image, distance in crystal.contacts
+        ]
+    return crystal
 
 
 def _from_framework(framework, bonds, name):

@@ -7,7 +7,7 @@ was cut. How far the other copies are from it is part of the result.
 """
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import cached_property
 
 import ase
@@ -435,12 +435,12 @@ def find_units(crystal, parts, colors=None):
         for f, fragment in enumerate(part.fragments):
             shape = colors.paint(shape_of(crystal, fragment))
             key = kinds[f], len(part.neighbors[f]), shape.signature
-            groups[key].append((p, f, shape))
+            groups[key].append((p, f, shape, fragment.atoms))
 
     found = [
         (kind, shape, members)
         for (kind, *_), copies in groups.items()
-        for shape, members in _sort_by_shape(copies)
+        for shape, members in sort_by_shape(copies)
     ]
     found.sort(
         key=lambda entry: (
@@ -456,15 +456,6 @@ def find_units(crystal, parts, colors=None):
     for kind, shape, members in found:
         numbers[kind] += 1
         name = f"{kind}{numbers[kind]}"
-        members = [
-            replace(
-                member,
-                atoms=np.array(
-                    parts[member.part].fragments[member.fragment].atoms
-                )[member.atoms],
-            )
-            for member in members
-        ]
         count = sum(
             copies_per_cell(parts[member.part].piece.lattice)
             for member in members
@@ -492,21 +483,20 @@ def _kinds(crystal, part):
     return ["node"] * len(kinds)
 
 
-def _sort_by_shape(copies):
+def sort_by_shape(copies):
     """Lay equal fragments on top of each other and pick one for all.
 
     Parameters
     ----------
-    copies : list of (int, int, Shape)
-        Part, fragment and shape of units with equal signatures.
+    copies : list of (int, int, Shape, tuple of int)
+        Part, fragment, shape and atoms of units with equal signatures.
 
     Yields
     ------
     shape : Shape
         The copy that represents the others.
     members : list of Member
-        All copies of this shape, the representative one first. Their atoms are
-        numbered as in the fragment.
+        All copies of this shape, the representative one first.
     """
     while copies:
         placed, rest = _lay_on(copies[0], copies)
@@ -525,12 +515,12 @@ def _sort_by_shape(copies):
                 Member(
                     part,
                     fragment,
-                    placement.order[:n_atoms],
+                    np.array(atoms)[placement.order[:n_atoms]],
                     placement.order[n_atoms:] - n_atoms,
                     placement.is_mirrored,
                     placement.distances,
                 )
-                for (part, fragment, _), placement in placed
+                for (part, fragment, _, atoms), placement in placed
             ],
         )
         copies = rest
