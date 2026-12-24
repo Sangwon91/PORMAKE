@@ -320,6 +320,21 @@ const CHECKS = {
     near(moving, traced, 0.1, "share of light in the shadow");
   },
 
+  // Row by row, down through the reflection of a black ball. Most of the light
+  // comes from the box at the back, from above the direction of the mirror.
+  async table_mirrors_the_same_both_ways() {
+    const ball = { radius: 0.26, color: [0, 0, 0], roughness: 1, index: 1 };
+    const foot = { ...ball, center: [-3, -0.28, 0], radius: 0.1 }; // the table is at -0.38
+    const size = [24, 160];
+    const stage = setUp(spheres(ball, foot), makeStudio("dark"), { size, distance: 7.7, target: [0, 0, 0] });
+    const rows = [draw(stage), trace(stage, 256)].map((picture) => (
+      Array.from({ length: 60 }, (_, y) => mean([10, 11, 12, 13].map((x) => picture.at(x, y)[1])))));
+    const [moving, traced] = rows;
+    equal(Math.max(...traced) > 5 * Math.min(...traced), true, "the ball is seen on the table");
+    near(mean(moving) / mean(traced), 1, 0.05, "mean relative to the traced picture");
+    near(mean(moving.map((v, y) => Math.abs(v - traced[y]))) / mean(traced), 0, 0.07, "mean difference of a row");
+  },
+
   // A ray through the middle plane of a ball of glass, against Snell's law and
   // Fresnel's formulas. The room is bright on one side only, so the light
   // tells where the ray went.

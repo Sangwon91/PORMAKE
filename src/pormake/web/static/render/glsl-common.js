@@ -272,6 +272,16 @@ vec3 fresnel(vec3 f0, float cosine) {
   float grazing = min(1.0, 50.0 * f0.g);
   return f0 + (grazing - f0) * pow(1.0 - cosine, 5.0);
 }
+// The normal of a small mirror that is seen from v, as in albedo.js. The
+// surface lies in x and y.
+vec3 visibleMirror(vec3 v, float alpha, vec2 u) {
+  vec3 flat_ = normalize(vec3(alpha * v.xy, v.z));
+  float angle = 2.0 * PI * u.x;
+  float up = (1.0 - u.y) * (1.0 + flat_.z) - flat_.z;
+  float r = sqrt(clamp(1.0 - up * up, 0.0, 1.0));
+  vec3 h = vec3(r * cos(angle), r * sin(angle), up) + flat_;
+  return normalize(vec3(alpha * h.xy, h.z));
+}
 `;
 
 // Glass. `thinGlass` is a pane whose thickness does not matter: the share of

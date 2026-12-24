@@ -136,7 +136,7 @@ export class Raster {
     const { gpu } = this;
     gpu.gl.disable(gpu.gl.BLEND);
     this.studioLayers.forEach((layer, i) => {
-      gpu.fill(layer, this.programs.studio, { ...studio.uniforms(), uLayer: i, uSize: [layer.width, layer.height] });
+      gpu.fill(layer, this.programs.studio, { ...studio.uniforms(), uAlbedo: this.albedo, uLayer: i, uSize: [layer.width, layer.height] });
     });
     this.#lightProgram({ MIRROR: this.hasMirror }); // the compiler can start with it
   }

@@ -309,7 +309,7 @@ void frameOf(vec3 n, out vec3 x, out vec3 y) {
   y = vec3(b, sign_ + n.y * n.y * a, -n.y);
 }
 
-// Visible mirrors as in albedo.js, or directions in proportion to the cosine.
+// Visible mirrors, or directions in proportion to the cosine.
 vec3 sampleSurface(Surface s, Layers y, vec3 v, vec2 u, float choice) {
   vec3 x, z;
   frameOf(s.normal, x, z);
@@ -319,13 +319,8 @@ vec3 sampleSurface(Surface s, Layers y, vec3 v, vec2 u, float choice) {
     return normalize(r * cos(angle) * x + r * sin(angle) * z + sqrt(max(0.0, 1.0 - u.y)) * s.normal);
   }
   float alpha = max(1e-3, square(choice < y.pCoat ? s.coatRoughness : s.roughness));
-  vec3 local = vec3(dot(v, x), dot(v, z), max(0.02, dot(v, s.normal)));
-  vec3 flat_ = normalize(vec3(alpha * local.xy, local.z));
-  float up = (1.0 - u.y) * (1.0 + flat_.z) - flat_.z;
-  float r = sqrt(clamp(1.0 - up * up, 0.0, 1.0));
-  vec3 h = vec3(r * cos(angle), r * sin(angle), up) + flat_;
-  h = normalize(vec3(alpha * h.xy, h.z));
-  vec3 l = reflect(-normalize(local), h);
+  vec3 local = normalize(vec3(dot(v, x), dot(v, z), max(0.02, dot(v, s.normal))));
+  vec3 l = reflect(-local, visibleMirror(local, alpha, u));
   return normalize(l.x * x + l.y * z + l.z * s.normal);
 }
 

@@ -282,20 +282,66 @@ void main() {
   result = vec4(here.z == 0u ? 1.0 : sum.x / sum.y);
 }`;
 
-// The studio as rough surfaces reflect it, for every direction, and in the
-// last layer what arrives on a matte one. The room is in the red channel, one
-// box in each of the others, because their shadows are different.
-export const STUDIO_LAYERS = 8;
-export const STUDIO_MAP = `${HEAD}${STUDIO}${OCTAHEDRON}
+// The studio as rough surfaces reflect it, for every direction, then as the
+// table does, and in the last layer what arrives on a matte surface. The room
+// is in the red channel, one box in each of the others, because their shadows
+// are different.
+export const STUDIO_LAYERS = 9;
+const [TABLE_LAYER, MATTE_LAYER] = [STUDIO_LAYERS - 2, STUDIO_LAYERS - 1];
+export const STUDIO_MAP = `${HEAD}${STUDIO}${OCTAHEDRON}${MATERIALS}
 uniform int uLayer;
 uniform vec2 uSize;
+uniform float uTableRoughness, uTableIndex;
 out vec4 result;
 const int SAMPLES = 256;
+
+// The same as below for the table. It is seen at a slant, where a round lobe
+// would be wrong, but always from above, so that a direction is enough. The
+// folds of the square would show here, so this layer has the angle around the
+// table in x, with its ends toward the camera, and the height in y.
+vec4 tableMirror(vec2 at) {
+  if (uTableIndex <= 1.0) return vec4(0.0);
+  float nv = max(0.02, at.y);
+  float alpha = square(uTableRoughness);
+  vec3 f0 = vec3(normalReflectance(uTableIndex));
+  float around = 2.0 * PI * (at.x - 0.5);
+  vec3 v = vec3(sqrt(1.0 - nv * nv) * vec2(-sin(around), cos(around)), nv);
+  float sum = 0.0;
+  float total = 0.0;
+  for (int i = 0; i < SAMPLES; i += 1) {
+    vec3 h = visibleMirror(v, alpha, vec2(fract(0.618034 * float(i)), (float(i) + 0.5) / float(SAMPLES)));
+    vec3 l = reflect(-v, h);
+    if (l.z <= 0.0) continue;
+    float weight = fresnel(f0, dot(v, h)).g * visibility(alpha, l.z, nv) * l.z;
+    sum += weight * brightness(room(l.xzy));
+    total += weight;
+  }
+  vec3 boxes = vec3(0.0);
+  for (int k = 0; k < 3; k += 1) {
+    ivec2 steps = ivec2(ceil(uBoxSize[k] / 0.0125)); // the lobe is narrow from side to side
+    for (int i = 0; i < steps.x * steps.y; i += 1) {
+      vec2 at = 2.0 * (vec2(i % steps.x, i / steps.x) + 0.5) / vec2(steps) - 1.0;
+      vec3 w = uBoxDirection[k] + at.x * uBoxSize[k].x * uBoxRight[k] + at.y * uBoxSize[k].y * uBoxUp[k];
+      float share = 4.0 * uBoxSize[k].x * uBoxSize[k].y / (float(steps.x * steps.y) * pow(dot(w, w), 1.5));
+      vec3 l = normalize(w).xzy;
+      if (l.z <= 0.0) continue;
+      vec3 h = normalize(l + v);
+      boxes[k] += boxAt(k, l.xzy) * share * l.z * lobe(alpha, h.z) * visibility(alpha, l.z, nv) * fresnel(f0, dot(v, h)).g;
+    }
+  }
+  vec2 split = fetchAlbedo(nv, uTableRoughness);
+  return vec4(sum / total, boxes / (f0.g * split.x + split.y));
+}
+
 void main() {
+  if (uLayer == ${TABLE_LAYER}) {
+    result = tableMirror(gl_FragCoord.xy / uSize);
+    return;
+  }
   vec3 n = fromSquare(gl_FragCoord.xy / uSize);
   vec3 right = normalize(abs(n.y) < 0.9 ? cross(vec3(0, 1, 0), n) : cross(vec3(1, 0, 0), n));
   vec3 up = cross(n, right);
-  bool isMatte = uLayer == ${STUDIO_LAYERS - 1};
+  bool isMatte = uLayer == ${MATTE_LAYER};
   float alpha = square(0.1 + 0.15 * float(uLayer));
   vec4 sum = vec4(0.0);
   float total = 0.0;
@@ -545,7 +591,7 @@ vec3 shade(Surface s, Probe probe, vec3 p, vec3 v, vec3 flatNormal, float ao, fl
   vec3 r = reflect(-v, n);
   vec3 wn = uStudio * n;
   vec3 wr = uStudio * r;
-  vec4 matte = texture(uStudioMap, vec3(toSquare(wn), ${STUDIO_LAYERS - 1}.0));
+  vec4 matte = texture(uStudioMap, vec3(toSquare(wn), ${MATTE_LAYER}.0));
 #ifdef INSIDE
   // Some light finds its way from everywhere.
   mat3 lit = mat3(0.22 * uBoxColor[0], 0.7 * uBoxColor[1], 0.4 * uBoxColor[2]);
@@ -704,6 +750,14 @@ float occlusionAt(vec2 place, float t) {
   return sum.y > 0.0 ? sum.x / sum.y : 1.0;
 }
 
+#ifdef MIRROR
+// Where the picture shows a point.
+vec2 placeOf(vec3 p) {
+  p -= uEye;
+  return 0.5 + 0.5 * (vec2(dot(p, uRight), dot(p, uUp)) / (-dot(p, uBack) * uTan) + uShift);
+}
+#endif
+
 // The light from a point of the table, which passes over into the backdrop far
 // away from the model.
 vec3 tableLight(vec3 p, vec3 d, vec2 place, float t, float ao, float turn, vec3 behind) {
@@ -711,20 +765,25 @@ vec3 tableLight(vec3 p, vec3 d, vec2 place, float t, float ao, float turn, vec3 
   vec3 f = p - uTablePlace;
   float fade = smoothstep(5.0 * uRadius, 14.0 * uRadius, length(f));
   if (fade >= 1.0) return behind;
-  vec4 matte = texture(uStudioMap, vec3(toSquare(vec3(0, 1, 0)), ${STUDIO_LAYERS - 1}.0));
+  vec4 matte = texture(uStudioMap, vec3(toSquare(vec3(0, 1, 0)), ${MATTE_LAYER}.0));
   vec3 inStudio = uStudio * f;
   float shaded = texture(uTableShade, 0.5 + 0.5 * inStudio.xz / uTableReach).r
     * (1.0 - smoothstep(0.7, 1.0, max(abs(inStudio.x), abs(inStudio.z)) / uTableReach));
   float open = (1.0 - shaded) * ao;
-  vec3 color = uPaint * (mix(0.6 * uModelColor * uMeanLight, uRoomTint * matte.r, open)
-    + litAt(p, n, vec3(1.0), turn, true) * matte.gba);
+  mat3 lit = litAt(p, n, vec3(1.0), turn, true);
+  vec3 color = uPaint * (mix(0.6 * uModelColor * uMeanLight, uRoomTint * matte.r, open) + lit * matte.gba);
   if (uTableIndex > 1.0) {
     vec3 gain;
-    vec3 share = layerAlbedo(vec3(normalReflectance(uTableIndex)), clamp(dot(n, -d), 0.02, 1.0), uTableRoughness, gain);
-    vec4 there = studioAt(uStudio * reflect(d, n), uTableRoughness);
-    vec3 mirrored = uRoomTint * there.r + there.g * uBoxColor[0] + there.b * uBoxColor[1] + there.a * uBoxColor[2];
+    float steep = clamp(dot(n, -d), 0.02, 1.0);
+    vec3 share = layerAlbedo(vec3(normalReflectance(uTableIndex)), steep, uTableRoughness, gain);
+    vec3 ahead = uStudio * reflect(d, n);
+    vec4 there = texture(uStudioMap, vec3(0.5 + atan(ahead.x, -ahead.z) / (2.0 * PI), ahead.y, ${TABLE_LAYER}));
 #ifdef MIRROR
-    // The mirrored model, less sharp the further it is from the table.
+    // The mirrored model, met by rays that spread as in path tracing. They go
+    // to a guessed distance first, then to the right one. How much of the room
+    // and of each box they miss is a ratio of two sums, which has less noise
+    // than the light itself (Heitz et al., "Combining analytic direct
+    // illumination and stochastic shadows", 2018).
     float away = 0.0;
     float found = 0.0;
     float wide = 1.4 * square(uTableRoughness);
@@ -734,9 +793,37 @@ vec3 tableLight(vec3 p, vec3 d, vec2 place, float t, float ao, float turn, vec3 
       if (other.z != 0u) { away += max(0.0, uintBitsToFloat(other.y) - t); found += 1.0; }
     }
     away = found > 0.0 ? away / found : 0.5 * uRadius;
-    vec4 sum = vec4(0.0);
-    for (int k = 0; k < 16; k += 1) sum += texture(uMirror, place + spiral(k, 16, turn) * wide * away / (2.0 * t * uTan));
-    mirrored = mirrored * (1.0 - sum.a / 16.0) + sum.rgb / 16.0;
+    vec3 v = vec3(sqrt(1.0 - steep * steep), 0.0, steep);
+    vec3 along = normalize(-d - steep * n);
+    vec3 aside = cross(n, along);
+    vec4 model = vec4(0.0);
+    vec3 boxes = vec3(0.0);
+    vec3 free = vec3(0.0);
+    float sum = 0.0;
+    for (int k = 0; k < 16; k += 1) {
+      // More of the rays that go far to the side, where the boxes are.
+      float rest = 1.0 - (float(k) + turn) / 16.0;
+      vec3 h = visibleMirror(v, square(uTableRoughness), vec2(fract(0.618034 * float(k) + turn), 1.0 - rest * rest));
+      vec3 l = reflect(-v, h);
+      if (l.z <= 0.0) continue;
+      vec3 level = l.x * along + l.y * aside;
+      vec2 at = placeOf(p + away * (level - l.z * n));
+      uvec4 other = texelFetch(uMirrorGeometry, ivec2(at * vec2(textureSize(uMirrorGeometry, 0))), 0);
+      if (other.z != 0u) at = placeOf(p + max(0.0, uintBitsToFloat(other.y) - t) * (level - l.z * n));
+      vec4 seen = texture(uMirror, at);
+      vec3 w = uStudio * (level + l.z * n);
+      float part = rest * fresnel(vec3(normalReflectance(uTableIndex)), dot(v, h)).g;
+      vec3 light = part * vec3(boxAt(0, w), boxAt(1, w), boxAt(2, w));
+      model += part * seen;
+      sum += part;
+      boxes += light;
+      free += light * (1.0 - seen.a);
+    }
+    model /= max(sum, 1e-4);
+    vec3 mirrored = model.rgb + uRoomTint * there.r * (1.0 - model.a);
+    for (int i = 0; i < 3; i += 1) mirrored += there[i + 1] * (boxes[i] > 1e-4 ? uBoxColor[i] * free[i] / boxes[i] : lit[i]);
+#else
+    vec3 mirrored = uRoomTint * there.r + lit * there.gba;
 #endif
     color = color * (1.0 - share) + share * mirrored;
   }
