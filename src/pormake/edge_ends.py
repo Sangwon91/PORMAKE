@@ -8,8 +8,6 @@ once here, from slot indices, instead of being searched for in every stage.
 
 from dataclasses import dataclass
 
-import numpy as np
-
 
 @dataclass(frozen=True, slots=True)
 class EdgeEnds:
@@ -51,27 +49,18 @@ def resolve_edge_ends(topology):
     list of EdgeEnds
         One entry per edge slot, in the order of ``topology.edge_indices``.
     """
-    positions = topology.atoms.positions
-    inverse_cell = np.linalg.inv(topology.atoms.cell[:])
-
     ends = []
-    for slot in topology.edge_indices:
-        slot = int(slot)
-        first, second = topology.neighbor_list[slot]
-        i, j = int(first.index), int(second.index)
-
-        span = second.distance_vector - first.distance_vector
-        offset = (span - (positions[j] - positions[i])) @ inverse_cell
-
+    for slot in map(int, topology.edge_indices):
+        first, second, image = topology.get_edge_ends(slot)
         ends.append(
             EdgeEnds(
                 slot=slot,
-                nodes=(i, j),
-                connections=(
-                    _connection_towards(topology, slot, first),
-                    _connection_towards(topology, slot, second),
+                nodes=(first, second),
+                connections=tuple(
+                    _connection_towards(topology, slot, end)
+                    for end in topology.neighbor_list[slot]
                 ),
-                image=tuple(int(n) for n in np.rint(offset)),
+                image=tuple(image.tolist()),
             )
         )
     return ends

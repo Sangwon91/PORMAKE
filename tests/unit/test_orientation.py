@@ -7,10 +7,9 @@ from scipy.spatial.transform import Rotation
 import pormake
 from pormake.edge_ends import resolve_edge_ends
 from pormake.orientation import (
-    _improve,
+    NodeOrientations,
     _Joint,
-    _settle,
-    choose_node_fits,
+    _Problem,
     good_fits,
     is_achiral,
 )
@@ -116,20 +115,133 @@ def test_propeller_differs_from_its_mirror_image(tmp_path):
     assert not is_achiral(pormake.BuildingBlock(path))
 
 
-def random_joints(rng, sizes, pairs):
-    joints = []
-    for i, j in pairs:
-        table = rng.uniform(0, 1, (sizes[i], sizes[j]))
-        joints.append(_Joint(i, j, (0, 0, 0), table, table))
-    return joints
+def make_joint(i, j, energies, image=(0, 0, 0), starts=None, stops=None):
+    """Return a joint that does not strain the net unless told otherwise."""
+    energies = np.asarray(energies, dtype=float)
+    n, m = energies.shape
+    return _Joint(
+        i,
+        j,
+        image,
+        energies,
+        np.zeros_like(energies),
+        np.zeros((n, 3)) if starts is None else starts,
+        np.zeros((m, 3)) if stops is None else stops,
+    )
 
 
-def cost_of(states, joints):
-    return sum(j.costs[states[j.first], states[j.second]] for j in joints)
+# Four nodes and enough edges to form rings within the cell and across it.
+SIZES = [3, 2, 4, 3]
+PAIRS = [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (1, 1), (2, 0), (3, 1)]
+IMAGES = [(0, 0, 0)] * 4 + [(1, 0, 0), (0, 1, 0), (0, 0, 1), (0, -1, 1)]
+
+
+def frustrated_net(seed, shape_weight=1.0):
+    """Return a problem where not all joints can be satisfied at once."""
+    rng = np.random.default_rng(seed)
+    joints = [
+        make_joint(
+            i,
+            j,
+            rng.uniform(0, 1, (SIZES[i], SIZES[j])),
+            image,
+            rng.normal(scale=0.4, size=(SIZES[i], 3)),
+            rng.normal(scale=0.4, size=(SIZES[j], 3)),
+        )
+        for (i, j), image in zip(PAIRS, IMAGES, strict=True)
+    ]
+    return _Problem(SIZES, joints, shape_weight)
+
+
+def slow_cost(problem, states):
+    """Return the cost of a choice from its definition.
+
+    The strain is what a least-squares fit of the positions of all nodes and
+    of the cell leaves of the vectors that the blocks want for the edges.
+    """
+    energy, rows, wanted = 0.0, [], []
+    for joint in problem.joints:
+        s, t = states[joint.first], states[joint.second]
+        energy += joint.energies[s, t]
+        row = np.zeros(len(problem.sizes) + 3)
+        row[joint.second] += 1
+        row[joint.first] -= 1
+        row[-3:] = joint.image
+        rows.append(row)
+        wanted.append(joint.starts[s] - joint.stops[t])
+    net, *_ = np.linalg.lstsq(np.array(rows), np.array(wanted))
+    strain = np.sum((np.array(rows) @ net - wanted) ** 2)
+    return energy + problem.shape_weight * strain
+
+
+def test_cost_is_energy_plus_what_no_net_can_absorb():
+    problem = frustrated_net(0, shape_weight=3.0)
+    choices = list(product(*map(range, SIZES)))
+    np.testing.assert_allclose(
+        problem.costs(choices), [slow_cost(problem, c) for c in choices]
+    )
+
+
+def test_cost_of_a_repeated_arrangement_is_a_multiple():
+    problem = frustrated_net(1)
+    states = (2, 1, 3, 0)
+    larger = problem.repeated((2, 1, 3))
+    np.testing.assert_allclose(
+        larger.costs([states * 6]), 6 * problem.costs([states])
+    )
+
+
+@pytest.mark.parametrize("shape_weight", [0.0, 1.0, 10.0])
+def test_search_finds_the_optimum_of_small_nets(shape_weight):
+    for seed in range(20):
+        problem = frustrated_net(seed, shape_weight)
+        choices = list(product(*map(range, SIZES)))
+        lowest = min(slow_cost(problem, choice) for choice in choices)
+        states, cost, is_optimal = problem.solve()
+        assert is_optimal
+        assert cost == pytest.approx(lowest)
+        assert slow_cost(problem, states) == pytest.approx(lowest)
+
+
+def test_search_mostly_finds_the_optimum_of_larger_nets(monkeypatch):
+    """It is not proven then, and forced moves beat the quick search."""
+    monkeypatch.setattr("pormake.orientation.MAX_LISTED_CHOICES", 0)
+    n_quick = n_forced = 0
+    for seed in range(100):
+        problem = frustrated_net(seed)
+        lowest = problem.costs(list(product(*map(range, SIZES)))).min()
+        _, cost, is_optimal = problem.solve()
+        assert not is_optimal
+        n_forced += cost < lowest + 0.011
+        n_quick += problem.solve_quickly()[1] < lowest + 0.011
+    assert n_forced > 97 > n_quick
+
+
+def test_forced_moves_let_the_neighbors_settle():
+    """The larger the net, the more depends on holding the forced node."""
+    n = 24
+    gains = []
+    for seed in range(12):
+        rng = np.random.default_rng(seed)
+        sizes = rng.integers(2, 9, n).tolist()
+        joints = [
+            make_joint(
+                i,
+                (i + step) % n,
+                rng.uniform(0, 1, (sizes[i], sizes[(i + step) % n]))
+                * rng.integers(0, 3),
+            )
+            for i in range(n)
+            for step in (1, 3, n // 2)
+        ]
+        problem = _Problem(sizes, joints, 0.0)
+        gains.append(problem.solve_quickly()[1] - problem.solve()[1])
+    # It is 0.43 if the node may turn back at once.
+    assert np.mean(gains) > 0.55
 
 
 @pytest.mark.parametrize("seed", range(10))
-def test_settle_satisfies_all_joints_when_that_is_possible(seed):
+def test_search_satisfies_all_joints_when_that_is_possible(seed):
     """Hide a perfect choice in the ratings and look for it."""
     rng = np.random.default_rng(seed)
     n_states, n_nodes = 4, 12
@@ -140,37 +252,39 @@ def test_settle_satisfies_all_joints_when_that_is_possible(seed):
     for i, j in pairs:
         fits = np.zeros((n_states, n_states), dtype=bool)
         fits[turns[i], turns[j]] = True
-        table = np.where(fits, 0.0, rng.uniform(0.5, 2, fits.shape))
-        joints.append(_Joint(i, j, (0, 0, 0), table, table))
+        joints.append(
+            make_joint(
+                i, j, np.where(fits, 0.0, rng.uniform(0.5, 2, fits.shape))
+            )
+        )
 
-    assert cost_of(_settle([n_states] * n_nodes, joints), joints) == 0
-
-
-def test_settle_mostly_finds_the_optimum_of_frustrated_nets():
-    """It is a heuristic, but it must beat the start and rarely miss."""
-    sizes = [3, 2, 4, 3, 2, 3]
-    pairs = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0), (0, 3), (1, 4)]
-    pairs.append((2, 2))
-    n_optimal = 0
-    for seed in range(40):
-        joints = random_joints(np.random.default_rng(seed), sizes, pairs)
-        found = cost_of(_settle(sizes, joints), joints)
-        assert found <= cost_of([0] * 6, joints)
-        lowest = min(cost_of(s, joints) for s in product(*map(range, sizes)))
-        n_optimal += found < lowest + 0.01
-    assert n_optimal >= 32
+    _, cost, is_optimal = _Problem([n_states] * n_nodes, joints, 1.0).solve()
+    assert cost == 0
+    assert is_optimal
 
 
-def test_settle_keeps_the_current_orientations_without_a_real_gain():
-    table = np.array([[0.004, 0.0], [0.0, 0.004]])
-    assert _settle([2, 2], [_Joint(0, 1, (0, 0, 0), table, table)]) == [0, 0]
+def test_search_keeps_the_current_orientations_without_a_real_gain():
+    table = [[0.004, 0.0], [0.0, 0.004]]
+    problem = _Problem([2, 2], [make_joint(0, 1, table)], 1.0)
+    assert problem.solve()[0] == (0, 0)
 
 
-def test_improve_stops_at_a_choice_no_single_node_can_better():
-    table = np.array([[1.0, 0.0], [0.0, 1.0]])
-    neighbors = [[(1, table)], [(0, table.T)]]
-    states = _improve({0: 0, 1: 0}, [np.zeros(2)] * 2, neighbors)
-    assert states[0] != states[1]
+def test_work_of_the_search_is_limited(monkeypatch):
+    monkeypatch.setattr("pormake.orientation.MAX_LISTED_CHOICES", 0)
+    problem = frustrated_net(0)
+    n_calls = 0
+    improve = _Problem._improve
+
+    def count(*args, **kwargs):
+        nonlocal n_calls
+        n_calls += 1
+        return improve(*args, **kwargs)
+
+    monkeypatch.setattr(_Problem, "_improve", count)
+    monkeypatch.setattr("pormake.orientation.MAX_FORCED_MOVES", 5)
+    problem.solve()
+    # One for every start, and two for every forced move.
+    assert n_calls <= 1 + SIZES[0] + 2 * 5
 
 
 class ClustersOnPcu:
@@ -189,14 +303,13 @@ class ClustersOnPcu:
                 self.cluster.local_structure().positions,
             )[0].permutation
 
-    def choose(self, **kwargs):
-        return choose_node_fits(
+    def orientations(self, **kwargs):
+        return NodeOrientations(
             self.topology,
             self.topology,
             resolve_edge_ends(self.topology),
             self.blocks,
             self.permutations,
-            bend_weight=10.0,
             **kwargs,
         )
 
@@ -225,30 +338,52 @@ class ClustersOnPcu:
 
 def test_neighboring_clusters_point_opposite_ways(database):
     clusters = ClustersOnPcu(database, 2)
-    choice = clusters.choose()
+    # Both estimates agree, and the same choice is not offered twice.
+    (choice,) = clusters.orientations().choices()
+    assert choice.is_optimal
     pointing = clusters.pointing(choice)
     for edge in resolve_edge_ends(clusters.topology):
         i, j = edge.nodes
         assert pointing[i] == -pointing[j]
-    assert choice.supercell is None
+
+
+def test_orientations_that_look_the_same_are_listed_once(database):
+    """N16 fits an octahedron in 48 ways, of which its core tells two apart."""
+    orientations = ClustersOnPcu(database, 1).orientations()
+    assert [len(fits) for fits in orientations.fits] == [2]
 
 
 def test_single_cell_names_the_supercell_that_would_help(database):
-    choice = ClustersOnPcu(database, 1).choose()
-    assert choice.fits == {}
-    assert choice.supercell == (2, 2, 2)
+    orientations = ClustersOnPcu(database, 1).orientations()
+    assert list(orientations.choices()) == []
+    assert orientations.find_better_supercell(0.5) == (2, 2, 2)
+    # Three edges cannot save more than 2 each.
+    assert orientations.find_better_supercell(6.5) is None
 
 
 def test_supercell_is_no_larger_than_needed(database):
-    choice = ClustersOnPcu(database, (2, 2, 1)).choose()
-    assert choice.supercell == (1, 1, 2)
+    orientations = ClustersOnPcu(database, (2, 2, 1)).orientations()
+    assert orientations.find_better_supercell(0.5) == (1, 1, 2)
+
+
+def test_no_supercell_is_better_than_an_ideal_arrangement(database):
+    orientations = ClustersOnPcu(database, 2).orientations()
+    assert orientations.find_better_supercell(0.5) is None
 
 
 def test_fixed_nodes_are_not_turned(database):
     clusters = ClustersOnPcu(database, 2)
-    turned = set(clusters.choose().fits)
-    choice = clusters.choose(fixed=turned)
+    (choice,) = clusters.orientations().choices()
+    turned = set(choice.fits)
+    (choice,) = clusters.orientations(fixed=turned).choices()
     assert not turned & set(choice.fits)
     # The others can turn instead, with the same result.
     pointing = clusters.pointing(choice)
     assert sorted(pointing.values()) == [-1] * 4 + [1] * 4
+
+
+def test_without_a_choice_there_is_nothing_to_do(database):
+    clusters = ClustersOnPcu(database, 1)
+    orientations = clusters.orientations(fixed=clusters.nodes)
+    assert list(orientations.choices()) == []
+    assert orientations.find_better_supercell(0.5) is None

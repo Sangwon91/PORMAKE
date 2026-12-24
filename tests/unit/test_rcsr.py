@@ -326,21 +326,58 @@ def test_update_replaces_what_the_fallback_served(server):
     assert "forged" not in client.names(3)
 
 
-def test_etag_of_the_main_server_is_not_sent_to_the_fallback(server):
-    """It would let the mirror claim that nothing has changed."""
+@pytest.mark.parametrize("origin", ["main server", "by hand", "read-only"])
+def test_update_keeps_a_good_copy_while_the_main_server_is_down(
+    server, cache, origin
+):
+    """The mirror may lag behind; its file must not replace a newer one."""
+    server.files["primary"]["3dall.txt"] = data_file(
+        net_record, ["pcu", "new-net"], 1000
+    )
+    if origin == "read-only":
+        cache.write_text("a file where the directory should be")
     client = rcsr.RcsrClient()
-    client.get("pcu")
+    client.get("new-net")
+    if origin == "by hand":
+        (cache / "3dall.txt.etag").unlink()
+        client = rcsr.RcsrClient()
     server.status["primary"] = 503
     server.requests.clear()
 
+    with pytest.raises(
+        rcsr.RcsrDownloadError, match="older than the copy at hand"
+    ):
+        client.update()
+
+    assert client.get("new-net").name == "new-net"
+    assert server.requested() == [("primary", "3dall.txt")]
+    if origin != "read-only":
+        assert rcsr.RcsrClient().get("new-net").name == "new-net"
+
+
+def test_update_from_the_fallback_repairs_a_damaged_copy(server, cache):
+    rcsr.RcsrClient().get("pcu")
+    (cache / "3dall.txt").write_bytes(b"cut off")
+    server.status["primary"] = 503
+
+    client = rcsr.RcsrClient()
     client.update()
 
-    sent = {
-        (mirror, name): headers.get("If-None-Match")
-        for mirror, name, headers in server.requests
-    }
-    assert sent["primary", "3dall.txt"] == '"v1-3dall.txt"'
-    assert sent["fallback", "3dall.txt"] is None
+    assert client.get("pcu").name == "pcu"
+
+
+def test_update_from_the_fallback_replaces_its_own_older_copy(server):
+    server.status["primary"] = 503
+    client = rcsr.RcsrClient()
+    client.get("pcu")
+    server.files["fallback"]["3dall.txt"] = data_file(
+        net_record, ["pcu", "new-net"], 1000
+    )
+    server.versions["fallback"] = "v2"
+
+    client.update()
+
+    assert client.get("new-net").name == "new-net"
 
 
 @pytest.mark.parametrize(
@@ -576,19 +613,21 @@ def test_missing_home_directory_is_explained(server, monkeypatch):
         rcsr.RcsrClient()
 
 
-def test_failed_download_is_not_repeated_for_every_name(server, monkeypatch):
-    """Behind some firewalls each attempt takes a minute."""
+def test_failed_download_is_not_repeated_for_every_name(server):
+    """Behind some firewalls each attempt takes a minute.
+
+    Scripts tend to make a new database for every name.
+    """
     server.status.update(primary=503, fallback=503)
-    client = rcsr.RcsrClient()
 
     for name in ("a", "b", "c"):
         with pytest.raises(rcsr.RcsrDownloadError, match="cannot download"):
-            client.get(name)
+            rcsr.RcsrClient().get(name)
     assert len(server.requests) == 2
 
     server.status.clear()
-    client.update()
-    assert client.get("pcu").name == "pcu"
+    rcsr.RcsrClient().update()
+    assert rcsr.RcsrClient().get("pcu").name == "pcu"
 
 
 def test_failed_download_is_repeated_after_a_while(server, monkeypatch):
@@ -604,6 +643,22 @@ def test_failed_download_is_repeated_after_a_while(server, monkeypatch):
         rcsr.time, "monotonic", lambda: now + rcsr.RETRY_SECONDS + 1
     )
     assert client.get("pcu").name == "pcu"
+
+
+def test_failed_download_does_not_block_another_cache_or_server(
+    server, tmp_path, monkeypatch
+):
+    server.status.update(primary=503, fallback=503)
+    with pytest.raises(rcsr.RcsrDownloadError):
+        rcsr.RcsrClient().get("pcu")
+    server.status.clear()
+
+    # The message tells where to put the file, which differs.
+    other_cache = rcsr.RcsrClient(cache_dir=tmp_path / "other")
+    assert other_cache.get("pcu").name == "pcu"
+
+    monkeypatch.setattr(rcsr, "BASE_URLS", rcsr.BASE_URLS[:1])
+    assert rcsr.RcsrClient().get("pcu").name == "pcu"
 
 
 def test_error_of_a_remembered_failure_collects_no_notes(server):

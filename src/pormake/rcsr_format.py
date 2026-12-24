@@ -70,6 +70,14 @@ _ERRATA: dict[str, list[tuple[str, str]]] = {
     # An edge center copied from qtz, whose c axis is twice as long. It gives
     # one distorted net instead of two regular ones.
     "qtz-c": [("0.2500 0.5000 0.5000", "0.2500 0.5000 0.0000")],
+    # Edge centers that fit by accident. In dmp-c, it differs from the symbolic
+    # position, which gives two nets with unit edges instead of four with
+    # edges of two lengths. There is no other such record: some 330 positions
+    # still differ from their symbolic ones, but most of the latter fit no net
+    # at all, and none a clearly better one.
+    "dmp-c": [("0.0000 0.5000 0.0000", "0.5000 0.0000 0.0000")],
+    # Here, the honeycombs get sides of 5.7, 5.7 and 11.0.
+    "hcb-c**": [("0.75 0.25 0.25", "0.5 0.5 0.5")],
     # Vertex positions where the symbolic position is wrong as well.
     "shb": [("0.0000 0.0000 0.0000", "0.0000 0.0000 0.5000")],
     "alc": [("0.0000 0.0000 0.0000", "0.0000 0.0000 0.5000")],

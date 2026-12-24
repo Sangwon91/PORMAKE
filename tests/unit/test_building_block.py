@@ -104,3 +104,30 @@ def test_inferred_bonds_are_those_listed_in_the_file(database):
     assert all(i < j for i, j in inferred)
     assert set(inferred) == listed
     assert len(inferred) == len(bb.bond_types) == len(listed)
+
+
+@pytest.mark.parametrize(
+    ("other", "distance"), [("H", 0.7), ("C", 1.1)], ids=["H", "C"]
+)
+def test_connection_point_belongs_to_the_atom_it_replaces_a_bond_of(
+    tmp_path, other, distance
+):
+    """A bond may be listed to an atom that is there by accident as well.
+
+    The hydrogen is even closer than the right atom, but not for its size.
+    """
+    xyz = tmp_path / "doubtful.xyz"
+    xyz.write_text(
+        f"4\ndoubtful\n{other} 0 {distance} 0\nC 0 0 0.75\nX 0 0 0\n"
+        "X 0 0 1.5\n0 2 S\n1 2 S\n1 3 S\n"
+    )
+    bb = pormake.BuildingBlock(xyz)
+    assert bb.attached_atoms.tolist() == [1, 1]
+
+
+def test_connection_point_without_a_bond_is_an_error(tmp_path):
+    xyz = tmp_path / "loose.xyz"
+    xyz.write_text("3\nloose\nX 0 0 0\nC 1 0 0\nX 9 0 0\n0 1 S\n")
+    bb = pormake.BuildingBlock(xyz)
+    with pytest.raises(ValueError, match="X atom 2 of loose has no bond"):
+        _ = bb.attached_atoms

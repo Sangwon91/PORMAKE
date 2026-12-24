@@ -102,6 +102,11 @@ class NetDescription:
         Symmetry-distinct vertices and edges. Their order defines the node
         types ``0, 1, ...`` and the edge tags ``-1, -2, ...``. ``edges``
         is empty when the source leaves out the edges altogether.
+    nearest_neighbors : bool
+        What the source means by leaving out the edges. If true, every node
+        is joined to its nearest neighbors, as many as its coordination
+        number says; Systre files mean that. Otherwise the edges are unknown
+        and have to be found.
     periodicity : int
         3 for nets, 2 for layers, 1 for rods. A description keeps the axes
         of its source, which may stack layers along any of them;
@@ -124,6 +129,7 @@ class NetDescription:
     edges: tuple[NetEdge, ...]
     periodicity: int = 3
     copies: int | None = None
+    nearest_neighbors: bool = False
     source: str = field(default="", compare=False)
 
 

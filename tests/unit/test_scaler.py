@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from pormake import Scaler
+from pormake import Builder, Scaler
 from pormake.edge_ends import resolve_edge_ends
 from pormake.scaler import _collect_spokes, _pair_spokes, _strain
 
@@ -141,3 +141,91 @@ def test_length_weight_favors_lengths_over_angles(database, locator):
         )
 
     assert length_error(100.0) < 0.5 * length_error(1.0)
+
+
+def test_noise_at_the_cell_face_does_not_move_a_node(database, locator):
+    """A coordinate of -1e-12 is 0, not 1.
+
+    Folding it into the cell would move the node by a whole cell while its
+    edges still lead to where it was.
+    """
+    topology = database.get_topo("ggl")
+    nodes = {0: database.get_bb("N164"), 1: database.get_bb("N285")}
+    blocks, permutations = place(topology, locator, nodes)
+
+    def misfit(value):
+        noisy = topology.copy()
+        scaled = noisy.atoms.get_scaled_positions(wrap=False).round(9)
+        assert (scaled[topology.node_indices] == 0).any()
+        scaled[scaled % 1 == 0] = value
+        noisy.atoms.set_scaled_positions(scaled)
+        return (
+            Scaler()
+            .scale(noisy, blocks, permutations, return_result=True)[1]
+            .fun
+        )
+
+    assert misfit(-1e-12) == pytest.approx(misfit(0.0), rel=1e-3)
+
+
+def test_every_angle_and_length_counts_once(hkust1):
+    """The pairs come in both orders, which must not favor the angles."""
+    topology, blocks, permutations = hkust1
+    spokes = _collect_spokes(resolve_edge_ends(topology), blocks, permutations)
+    pairs = _pair_spokes(spokes)
+    weights = Scaler()._weigh_pairs(spokes, pairs)
+    x = np.concatenate(
+        [
+            topology.atoms.get_scaled_positions(wrap=False).reshape(-1),
+            topology.atoms.cell[:].reshape(-1),
+        ]
+    )
+    value, _ = _strain(x, spokes, pairs, np.zeros(len(weights)), weights)
+
+    starts, stops = topology.atoms.positions[[spokes.start, spokes.stop]]
+    vectors = stops - starts + spokes.image @ topology.atoms.cell[:]
+    products = [
+        vectors[a] @ vectors[b]
+        for a in range(len(vectors))
+        for b in range(a + 1)
+        if spokes.start[a] == spokes.start[b]
+    ]
+    assert value == pytest.approx(
+        2 * np.sum(np.square(products)) / len(weights)
+    )
+
+
+def scale(database, net, names, linker=None):
+    topology = database.get_topo(net)
+    nodes = {t: database.get_bb(name) for t, name in enumerate(names)}
+    bbs = Builder().make_bbs_by_type(topology, nodes)
+    blocks, permutations = Builder()._match_nodes(topology, bbs, {}, 6)
+    for i in topology.edge_indices:
+        blocks[i] = linker and database.get_bb(linker)
+    return topology, *Scaler().scale(
+        topology, blocks, permutations, return_result=True
+    )
+
+
+def test_nodes_may_cross_the_faces_of_the_cell(database):
+    """Where the cell begins is arbitrary, so it must not hold them back."""
+    _, _, result = scale(database, "cor", ["N237", "N214"])
+    assert result.fun < 0.2
+    assert not result.folded
+
+
+@pytest.mark.parametrize(
+    ("net", "nodes", "linker"),
+    [("twt", ["N10"], "E142"), ("gwg", ["N211", "N196"], None)],
+)
+def test_net_that_can_fold_up_freely_stays_open(database, net, nodes, linker):
+    """These fit their blocks exactly at any volume down to zero."""
+    topology, scaled, result = scale(database, net, nodes, linker)
+    lengths = [
+        np.mean([t.get_edge_length(i) for i in t.edge_indices])
+        for t in (topology, scaled)
+    ]
+    natural = topology.atoms.cell.volume * (lengths[1] / lengths[0]) ** 3
+    assert scaled.atoms.cell.volume > 0.4 * natural
+    assert result.fun < 0.005
+    assert result.folded
