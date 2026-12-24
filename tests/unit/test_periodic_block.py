@@ -207,6 +207,14 @@ def test_cutting_a_crystal_gives_its_guests_as_well(crystal):
     assert guest.n_connection_points == 0
 
 
+@pytest.mark.parametrize("name", ["bdc/2", "../bdc", "", "bdc\n2"])
+def test_units_can_have_any_name(crystal, name):
+    """The name of a unit is not the name of a file."""
+    rod, linker = cut_blocks(crystal, [(0, 2), (3, 0)], ["Mg/O", name])
+    assert (rod.name, linker.name) == ("Mg/O", name)
+    assert linker.atoms.info["name"] == name
+
+
 def test_a_unit_that_repeats_twice_becomes_a_sheet(crystal):
     """The bonds that are left decide between rods and sheets."""
     (sheet,) = cut_blocks(crystal, [])

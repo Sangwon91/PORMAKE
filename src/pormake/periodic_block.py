@@ -708,7 +708,7 @@ def _unit(name, crystal, cells, periods, kept, ends):
 
 def _finite_block(name, atoms, bonds):
     """Return an ordinary building block, which only a file can define."""
-    lines = [str(len(atoms)), name]
+    lines = [str(len(atoms)), ""]
     lines += [
         f"{symbol} {x:.10f} {y:.10f} {z:.10f}"
         for symbol, (x, y, z) in zip(
@@ -717,9 +717,13 @@ def _finite_block(name, atoms, bonds):
     ]
     lines += [f"{i} {j} S" for i, j in bonds]
     with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
-        path = Path(directory, f"{name}.xyz")
+        # The given name need not suit a file, or could name one elsewhere.
+        # Warnings about the atoms show this one.
+        path = Path(directory, "unit cut from a crystal.xyz")
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return BuildingBlock(path)
+        block = BuildingBlock(path)
+    block.name = block.atoms.info["name"] = name
+    return block
 
 
 def _shortest_basis(vectors, dimension):
