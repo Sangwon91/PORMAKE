@@ -228,7 +228,7 @@ def _from_atoms(atoms, bonds, name):
 def _from_cif(path, block, bonds, name):
     """Return the content of a CIF file as a crystal."""
     content = read_cif(path, block)
-    site, fractional, warnings = _expand(content)
+    site, fractional, copies, warnings = _expand(content)
     sites = content.sites
     choice = choose_arrangement(
         np.array([sites[k].number for k in site]),
@@ -237,6 +237,7 @@ def _from_cif(path, block, bonds, name):
         np.array([sites[k].occupancy for k in site]),
         [sites[k].group for k in site],
         [sites[k].label for k in site],
+        copies,
     )
     kept = np.flatnonzero(choice.kept)
     new_index = {int(i): k for k, i in enumerate(kept)}
@@ -308,6 +309,8 @@ def _expand(content):
         For every position in the unit cell, the entry of the file.
     fractional : numpy.ndarray of shape (n, 3)
         Coordinates between 0 and 1.
+    copies : list of set of int
+        Numbers of the symmetry operations that lead to every position.
     warnings : list of str
         What is doubtful about the symmetry.
     """
@@ -316,11 +319,10 @@ def _expand(content):
         for operations in content.operations
     ]
     if len(results) == 1:
-        site, fractional, warnings = results[0]
-        return site, fractional, warnings
+        return results[0]
     # Several settings have the same name. Only one makes sense for the atoms.
     wrong = []
-    for site, fractional, _ in results:
+    for site, fractional, *_ in results:
         full = [
             k for k, i in enumerate(site) if content.sites[i].occupancy >= FULL
         ]
@@ -333,7 +335,7 @@ def _expand(content):
             else 0
         )
     good = [k for k, n in enumerate(wrong) if n == min(wrong)]
-    site, fractional, warnings = results[good[0]]
+    site, fractional, copies, warnings = results[good[0]]
     if len(good) > 1:
         warnings = [
             *warnings,
@@ -341,15 +343,18 @@ def _expand(content):
             f"{len(good)} settings of this space group suit the atoms. The "
             "first one was taken.",
         ]
-    return site, fractional, warnings
+    return site, fractional, copies, warnings
 
 
 def _apply(sites, cell, rotations, translations):
     """Return the copies of all atoms under some operations."""
-    owners, positions, warnings = [], [], []
+    owners, positions, sources, warnings = [], [], [], []
     for k, site in enumerate(sites):
         copies = rotations @ np.array(site.position) + translations
-        copies, moved = _merge_copies(copies, cell, site.occupancy >= FULL)
+        copies, united, moved = _merge_copies(
+            copies, cell, site.occupancy >= FULL
+        )
+        sources += united
         if moved > _SAME_COPY:
             warnings.append(
                 f"{site.label} is {moved:.2f} Å away from its own copy. They "
@@ -365,7 +370,7 @@ def _apply(sites, cell, rotations, translations):
                 warnings.append(text)
         owners += [k] * len(copies)
         positions.append(copies)
-    return owners, np.concatenate(positions), warnings
+    return owners, np.concatenate(positions), sources, warnings
 
 
 def _merge_copies(copies, cell, is_full):
@@ -375,6 +380,8 @@ def _merge_copies(copies, cell, is_full):
     -------
     copies : numpy.ndarray of shape (n, 3)
         Distinct positions, each the mean of what was united.
+    united : list of set of int
+        The copies that make up each of them.
     moved : float
         Largest distance (angstrom) between two united copies.
     """
@@ -383,7 +390,7 @@ def _merge_copies(copies, cell, is_full):
     deltas -= np.rint(deltas)
     distances = np.linalg.norm(deltas @ cell, axis=-1)
     left = np.ones(len(copies), dtype=bool)
-    merged, moved = [], 0.0
+    merged, united, moved = [], [], 0.0
     for k in range(len(copies)):
         if not left[k]:
             continue
@@ -396,10 +403,11 @@ def _merge_copies(copies, cell, is_full):
             same = grown
         left &= ~same
         merged.append(copies[k] - deltas[k, same].mean(axis=0))
+        united.append(set(np.flatnonzero(same).tolist()))
         moved = max(moved, distances[np.ix_(same, same)].max())
     merged = np.array(merged)
     merged -= np.floor(merged + 1e-9)
-    return merged, moved
+    return merged, united, moved
 
 
 # Bonds.

@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from ..database import Database
-from .contents import take_stock, without
+from .contents import Inventory, take_stock, without
 from .crystal import read_crystal
 from .cutting import CONVENTIONS, find_cuts
 from .errors import DecompositionError
@@ -125,9 +125,7 @@ def decompose(
     if hydrogen == "add" and stock.missing_hydrogen:
         crystal = with_hydrogen(crystal, stock.missing_hydrogen)
         stock = take_stock(crystal)
-    return _take_apart(
-        crystal, stock.contents, doubts + stock.warnings, convention, database
-    )
+    return _take_apart(crystal, stock, doubts, convention, database)
 
 
 def _judge_conflicts(crystal, stock, ambiguous):
@@ -154,7 +152,7 @@ def _judge_conflicts(crystal, stock, ambiguous):
     return warnings
 
 
-def _take_apart(crystal, contents, warnings, convention, database):
+def _take_apart(crystal, stock, doubts, convention, database):
     """Cut a crystal and describe its parts."""
     whole = crystal
     cuts = find_cuts(crystal.graph, crystal.atoms.numbers, convention)
@@ -199,14 +197,16 @@ def _take_apart(crystal, contents, warnings, convention, database):
         convention,
         units,
         frameworks,
-        contents,
+        stock.contents,
         [
+            *doubts,
             *crystal.warnings,
-            *warnings,
+            *stock.warnings,
             *cuts.warnings,
             *_contacts_between_units(crystal, parts),
             *_differing_copies(units),
         ],
+        doubts=doubts,
     )
 
 
@@ -274,6 +274,10 @@ class Decomposition:
         What is uncertain, in sentences.
     proof : Proof or None
         Result of :meth:`verify`, ``None`` until it was called.
+    doubts : list of str
+        Those of the warnings that concern the atoms themselves: how the
+        chosen arrangement of a disordered framework disagrees with the file.
+        Without ``ambiguous="accept"`` there are none.
     """
 
     crystal: object
@@ -283,6 +287,7 @@ class Decomposition:
     contents: list
     warnings: list
     proof: object = field(default=None, repr=False)
+    doubts: list = field(default_factory=list)
 
     @property
     def name(self):
@@ -385,7 +390,11 @@ class Decomposition:
                 continue
             try:
                 other = _take_apart(
-                    self.crystal, [], [], convention, self.net.database
+                    self.crystal,
+                    Inventory(self.contents, []),
+                    self.doubts,
+                    convention,
+                    self.net.database,
                 )
             except DecompositionError as error:
                 found[convention] = str(error)
@@ -433,6 +442,9 @@ class Decomposition:
             Units, nets, contents, notes, warnings, and the proof.
         """
         lines = [f"{self.name}, cut by the convention {self.convention!r}"]
+        if self.doubts:
+            lines += ["", "It is not certain which atoms the framework has"]
+            lines += [f"  {text}" for text in self.doubts]
         lines.append("")
         lines.append("Building units")
         lines += [f"  {_line_of(unit)}" for unit in self.units]
@@ -452,7 +464,7 @@ class Decomposition:
         lines += [f"  {c.kind}: {c}" for c in self.contents]
         for title, texts in (
             ("Assumptions", self.crystal.notes),
-            ("Warnings", self.warnings),
+            ("Warnings", [w for w in self.warnings if w not in self.doubts]),
         ):
             if texts:
                 lines += ["", title, *(f"  {text}" for text in texts)]
@@ -512,6 +524,7 @@ class Decomposition:
             ],
             "notes": list(self.crystal.notes),
             "warnings": list(self.warnings),
+            "doubts": list(self.doubts),
             "proof": None,
         }
         if self.proof is not None:

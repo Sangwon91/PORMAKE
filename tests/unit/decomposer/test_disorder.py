@@ -1,5 +1,7 @@
 """One arrangement is chosen where atoms have several positions."""
 
+from collections import Counter
+
 import numpy as np
 
 from pormake.decomposer.crystal import read_crystal
@@ -16,12 +18,18 @@ def ring(turn, start=(1.4, 0.0, 0.0), axis_only=False):
     return np.array(points) + start
 
 
-def write(path, rows, columns, size=12.0):
-    """Write atoms as (label, symbol, position, *columns) to a P1 file."""
+def write(path, rows, columns, size=12.0, mirror=False):
+    """Write atoms as (label, symbol, position, *columns) to a P1 file.
+
+    With `mirror`, there is a second copy of everything with the opposite y.
+    """
     lines = ["data_x"]
     lines += [f"_cell_length_{x} {size}" for x in "abc"]
     lines += [f"_cell_angle_{x} 90" for x in ("alpha", "beta", "gamma")]
-    lines += ["loop_", "_symmetry_equiv_pos_as_xyz", "x,y,z", "loop_"]
+    lines += ["loop_", "_symmetry_equiv_pos_as_xyz", "x,y,z"]
+    if mirror:
+        lines.append("x,4/5-y,z")
+    lines.append("loop_")
     tags = ["label", "type_symbol", "fract_x", "fract_y", "fract_z", *columns]
     lines += [f"_atom_site_{tag}" for tag in tags]
     for label, symbol, position, *rest in rows:
@@ -131,3 +139,92 @@ def test_positions_that_match_no_occupancy_are_a_conflict(tmp_path):
     ((atoms, text),) = crystal.conflicts
     assert {crystal.atoms.symbols[i] for i in atoms} == {"F"}
     assert "2 F instead of 3.0" in text
+
+
+def test_copies_of_a_negative_group_exclude_each_other(tmp_path):
+    # A methoxy group on a mirror plane, next to its image. The two carbon atoms
+    # are as far apart as if they were bonded.
+    rows = [
+        ("Zn1", "Zn", (0, 0, 0), 1, "."),
+        ("O1", "O", (1.9, 0, 0), 1, "."),
+        ("C1", "C", (2.5, 0.75, 1.0), 0.5, -1),
+    ]
+    columns = ["occupancy", "disorder_group"]
+    path = write(tmp_path / "a.cif", rows, columns, mirror=True)
+
+    crystal = read_crystal(path)
+
+    assert sorted(crystal.labels) == ["C1", "O1", "Zn1"]
+    assert not crystal.conflicts
+
+
+def test_three_positions_that_share_their_neighbors(tmp_path):
+    # A ring that turns about its axis in steps of 60 degrees, on symmetry
+    # elements, so that all positions have the same label.
+    rows = [(f"C{k}", "C", p, 1) for k, p in enumerate(ring(0, axis_only=True))]
+    for angle in (0, 60, 120):
+        rows += [
+            ("C9", "C", p, 0.333)
+            for k, p in enumerate(ring(angle))
+            if k not in (0, 3)
+        ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
+
+    assert is_ring(crystal)
+    assert not crystal.conflicts
+    assert not crystal.warnings
+
+
+def test_cluster_in_two_orientations(tmp_path):
+    # Two tetrahedra of metal atoms that make up a cube.
+    corners = np.array(np.meshgrid([0, 1], [0, 1], [0, 1])).reshape(3, 8).T
+    rows = [("Zn1", "Zn", 2.2 * corner, 0.5) for corner in corners]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
+
+    distances = crystal.atoms.get_all_distances()
+    assert len(crystal.atoms) == 4
+    assert distances[~np.eye(4, dtype=bool)].min() > 3.0
+    assert not crystal.conflicts
+
+
+def test_both_positions_listed_as_if_they_were_always_there(tmp_path):
+    rows = [(f"C{k}", "C", p) for k, p in enumerate(ring(0, axis_only=True))]
+    for name, angle in (("A", 0), ("B", 40)):
+        rows += [
+            (f"C{k}{name}", "C", p)
+            for k, p in enumerate(ring(angle))
+            if k not in (0, 3)
+        ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert is_ring(crystal)
+    assert not crystal.conflicts
+    (warning,) = crystal.warnings
+    assert "4 atoms are only 0.82 to 0.82" in warning
+
+
+def test_two_elements_at_one_place_are_a_conflict(tmp_path):
+    rows = [
+        ("C1", "C", (0, 0, 0)),
+        ("N1", "N", (1.35, 0, 0)),
+        ("O1", "O", (1.2, 0.5, 0)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert len(crystal.atoms) == 2
+    assert len(crystal.conflicts) == 1
+
+
+def test_equal_conflicts_are_described_once(tmp_path):
+    rows = []
+    for k in range(3):
+        rows += [
+            (f"C{k}", "C", (0, 0, 3 * k)),
+            (f"N{k}", "N", (1.35, 0, 3 * k)),
+            (f"O{k}", "O", (1.2, 0.5, 3 * k)),
+        ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    ((atoms, text),) = crystal.conflicts
+    assert Counter(crystal.atoms.symbols[i] for i in atoms).total() == 3
+    assert "3 such places" in text

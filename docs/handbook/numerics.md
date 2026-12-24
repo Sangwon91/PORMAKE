@@ -144,6 +144,8 @@ Values that are not listed only limit the time of a search. They are at the top 
 | `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
 | `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded. For two carbon atoms it is 2.05 Å, closer than atoms of different molecules ever are |
 | `MIN_BOND`, `_MIN_BOND_DISORDERED` | 0.6, 0.82 | `disorder.py` | Shorter distances are no bonds. The second value holds for atoms that are not always there: positions of a disordered ring can be as close as the shortest real bonds |
+| `_METALS_APART` | 0.8 | `disorder.py` | The same between two metal atoms that are not always there. Those of one cluster are farther apart, those of a cluster in two orientations are closer |
+| `_APART`, `_APART_CH`, `_APART_HH` | 2.05, 1.7, 1.2 | `disorder.py` | Atoms that are not bonded are at least this far apart. Two positions that are closer exclude each other below `_AVERAGED` = 0.85 of it, in between it speaks against having both |
 | `FULL` | 0.99 | `disorder.py` | An atom with this occupancy is always there |
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
 | `MAX_CHELATE_RING` | 7 | `cutting.py` | Atoms in the largest ring that one metal atom closes with a ligand |
@@ -160,6 +162,13 @@ Values that are not listed only limit the time of a search. They are at the top 
 
 The number of missing hydrogen atoms follows from the lengths and angles of the bonds of
 a carbon atom. The limits are in `valence.py`.
+
+Which positions of a disordered crystal are taken together is an integer linear program:
+none that exclude each other, and as many of every site as its occupancy says. The costs
+`_COST_COUNT`, `_COST_AROUND`, `_COST_CLOSE` and `_GAIN_BOND` in `disorder.py` have to stay
+in this order, so that the number of atoms counts more than the comfort of any one. If the
+number still disagrees by more than 0.6 atoms and 15 %, the file does not tell which atoms
+there are, and `decompose` refuses the framework.
 
 ## Bonds and output
 

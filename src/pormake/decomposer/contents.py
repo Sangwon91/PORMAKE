@@ -200,7 +200,9 @@ def take_stock(crystal):
                 f"{crystal.labels[i]}-{crystal.labels[j]} with "
                 f"{distance:.2f} Å."
             )
-        raise DecompositionError(text + _hint_at_hydrogen_bonds(crystal))
+        raise DecompositionError(
+            text + _hint_at_disorder(crystal) + _hint_at_hydrogen_bonds(crystal)
+        )
 
     ligands, solvent, total = [], [], Counter()
     contents = []
@@ -236,6 +238,28 @@ def take_stock(crystal):
     if not warnings and not total["unknown"]:
         warnings += _balance(crystal, frameworks, total["ligands"], guests)
     return Inventory(contents, frameworks, tuple(solvent), missing, warnings)
+
+
+def _hint_at_disorder(crystal):
+    """Name the atoms that were left out, which can take a framework apart."""
+    left = Counter()
+    for each in crystal.set_aside:
+        if each.symbol and each.symbol != "H" and each.count:
+            left[each.label, each.symbol, each.reason] += each.count
+    if not left:
+        return ""
+    # Metal atoms first, a cluster falls apart without them.
+    order = sorted(
+        left, key=lambda k: (not is_metal(atomic_numbers[k[1]]), -left[k])
+    )
+    named = "; ".join(
+        f"{left[key]} at {key[0]} ({key[2]})" for key in order[:4]
+    )
+    more = f"; and {len(order) - 4} more sites" if len(order) > 4 else ""
+    return (
+        f" That may be due to disorder, because {sum(left.values())} positions "
+        f"of the file were left out: {named}{more}."
+    )
 
 
 def _hint_at_hydrogen_bonds(crystal):

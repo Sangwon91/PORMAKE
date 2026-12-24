@@ -188,6 +188,58 @@ def test_molecules_are_refused():
         pm.decompose(atoms)
 
 
+def write_cyanide(path, occupancy, *more):
+    """Write metal atoms on a cubic lattice that cyanide joins.
+
+    `more` are further atoms as ``(label, symbol, x, occupancy)`` on the first
+    axis, and `occupancy` is that of the metal atom.
+    """
+    rows = [("Zn1", "Zn", (0, 0, 0), occupancy)]
+    for k in range(3):
+        for symbol, x in (("C", 0.38), ("N", 0.61)):
+            place = [0.0, 0.0, 0.0]
+            place[k] = x
+            rows.append((f"{symbol}{k}", symbol, place, 1))
+    rows += [
+        (name, symbol, (x, 0, 0), share) for name, symbol, x, share in more
+    ]
+    tags = ["label", "type_symbol", *(f"fract_{x}" for x in "xyz"), "occupancy"]
+    lines = ["data_x", *(f"_cell_length_{x} 5.0" for x in "abc")]
+    lines += [f"_cell_angle_{x} 90" for x in ("alpha", "beta", "gamma")]
+    lines += ["loop_", *(f"_atom_site_{tag}" for tag in tags)]
+    lines += [
+        f"{name} {symbol} {x} {y} {z} {share}"
+        for name, symbol, (x, y, z), share in rows
+    ]
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_refusal_names_what_was_left_out(tmp_path):
+    # An oxygen atom that is there more often than the metal atom.
+    path = write_cyanide(tmp_path / "a.cif", 0.2, ("O1", "O", 0.12, 0.8))
+
+    with pytest.raises(pm.decomposer.DecompositionError) as error:
+        pm.decompose(path)
+
+    assert "1 at Zn1 (second position" in str(error.value)
+
+
+def test_doubts_about_the_atoms_come_first(tmp_path):
+    # Oxygen and carbon at almost the same place.
+    path = write_cyanide(tmp_path / "a.cif", 1, ("O1", "O", 0.42, 1))
+
+    with pytest.raises(pm.decomposer.DecompositionError, match="C0, O1"):
+        pm.decompose(path)
+    parts = pm.decompose(path, ambiguous="accept")
+
+    assert parts.net.names == ("pcu",)
+    (doubt,) = parts.doubts
+    assert parts.warnings[0] == doubt
+    assert parts.summary().index(doubt) < parts.summary().index("Building")
+    assert parts.summary().count(doubt) == 1
+
+
 def test_linker_is_exchanged(mof5):
     database = pm.Database()
     parts = pm.decompose(mof5)

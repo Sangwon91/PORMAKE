@@ -8,8 +8,10 @@ this order of preference:
    groups that exclude each other, the one with the highest occupancy stays.
 2. Without groups, positions exclude each other if two atoms there would be
    closer than a bond, too far for a bond but too close for anything else, or
-   would close a ring of three. Starting from the position with the highest
-   occupancy, atoms are added along bonds as long as they fit.
+   would close a ring of three. Among all selections in which nothing collides,
+   the one is taken in which every site of the file is occupied as often as its
+   occupancy says. Of several such selections, the atoms of the best one are
+   bonded to each other and stay away from the others.
 
 Whether the outcome is certain is measured, not assumed: the number of atoms
 that were kept has to match the sum of the occupancies.
@@ -23,7 +25,8 @@ from ase.data import chemical_symbols, covalent_radii
 
 from ..contacts import touching_pairs
 from .elements import CARBON, HYDROGEN, is_metal
-from .graph import HOME, add
+from .graph import add
+from .selection import Problem, select
 
 # An atom with at least this occupancy is always there.
 FULL = 0.99
@@ -42,8 +45,11 @@ _APART = 2.05
 _APART_CH = 1.7
 _APART_HH = 1.2
 # The positions of a molecule with less symmetry than its place are averages
-# and may be closer. This share of the distances is tried if they are too few.
-_AVERAGED = (1.0, 0.92, 0.85)
+# and may be closer. At this share of the distances they exclude each other.
+_AVERAGED = 0.85
+# Metal atoms in alternative positions are closer than this multiple of the sum
+# of their radii, those of one cluster are not.
+_METALS_APART = 0.8
 
 # Positions this close (angstrom) are the same place.
 _SAME_PLACE = 0.1
@@ -55,10 +61,25 @@ _SAME_ATOM = 0.5
 _MOST_NEIGHBORS = {1: 1, 5: 4, 6: 4, 7: 4, 8: 3, 9: 1, 17: 4, 35: 4, 53: 4}
 _COUNT_METALS = (6, 7)
 
-# Arrangements that are tried for one set of positions, and the largest set for
-# which all second positions are tried as well.
-_MAX_STARTS = 12
-_SMALL_REGION = 60
+# What a selection of positions costs: an atom more or less than the occupancy
+# of its site says, the same among the neighbors of an atom that is always there,
+# two atoms as close as they can just be without excluding each other. Hydrogen
+# atoms count for a share of that. Bonds between chosen atoms are worth something,
+# but less if the occupancies of the two differ.
+_COST_COUNT = 10.0
+_COST_AROUND = 3.0
+_HYDROGEN = 0.1
+_COST_CLOSE = 5.0
+_GAIN_BOND = 0.5
+_GAIN_UNEQUAL = 0.3
+# Bonds longer than this multiple of the radii count less, down to nothing.
+_LONG_BOND = 1.05
+# Occupancies that differ by less are equal.
+_SAME_SHARE = 0.02
+# So many more positions than atoms leave a choice.
+_SURPLUS = 0.7
+# Those of all alternatives for one place add up to 1 up to this.
+_ALL_SHARES = 0.05
 
 
 @dataclass(frozen=True)
@@ -84,7 +105,9 @@ class Choice:
     conflicts: list
 
 
-def choose_arrangement(numbers, fractional, cell, occupancies, groups, labels):
+def choose_arrangement(
+    numbers, fractional, cell, occupancies, groups, labels, copies=None
+):
     """Choose atoms that can exist at the same time.
 
     Parameters
@@ -100,43 +123,52 @@ def choose_arrangement(numbers, fractional, cell, occupancies, groups, labels):
     groups : list of ((str, int) or None)
         Disorder assembly and group of each position.
     labels : list of str
-        Names for messages.
+        Names for messages. Positions with the same label belong to one site.
+    copies : list of set of int, optional
+        Numbers of the symmetry operations that made each position from its
+        site.
 
     Returns
     -------
     Choice
         The atoms that stay.
     """
-    work = _Arrangement(numbers, fractional, cell, occupancies, groups, labels)
+    work = _Arrangement(
+        numbers, fractional, cell, occupancies, groups, labels, copies
+    )
     work.merge_same_atoms()
     work.choose_groups()
     work.choose_by_geometry()
     work.drop_lone_hydrogen()
     work.compare_composition()
-    conflicts = [
-        ([i for i in atoms if work.kept[i]], text)
-        for text, atoms in work.conflicts.items()
-    ]
-    return Choice(work.kept, work.reasons, work.warnings, conflicts)
+    work.report_twins()
+    return Choice(
+        work.kept, work.reasons, work.warnings, work.describe_conflicts()
+    )
 
 
 class _Arrangement:
     """The positions of a crystal while some are left out."""
 
-    def __init__(self, numbers, fractional, cell, occupancies, groups, labels):
+    def __init__(
+        self, numbers, fractional, cell, occupancies, groups, labels, copies
+    ):
         self.numbers = np.asarray(numbers)
         self.occupancies = np.asarray(occupancies, dtype=float)
         # Occupancies among the positions that are still open.
         self.shares = self.occupancies.copy()
         self.groups = groups
         self.labels = labels
+        self.copies = copies
         self.kept = np.ones(len(self.numbers), dtype=bool)
         self.reasons = {}
         self.warnings = []
+        # Sets of positions by what is wrong with those that were chosen.
         self.conflicts = defaultdict(list)
-
-        # Share of the distances between atoms that are apart.
-        self._scale = 1.0
+        # Atoms that were left out, and others that stand for them.
+        self.twins = {}
+        # Atoms that the file lists although the crystal does not have them.
+        self.surplus = set()
 
         radii = covalent_radii[self.numbers]
         # Wide enough for two atoms that are apart without being bonded.
@@ -188,6 +220,8 @@ class _Arrangement:
                 same = self.numbers[i] == self.numbers[j]
                 if same and distance < (_SAME_ATOM if full else _SAME_PLACE):
                     self._drop(j, f"at the same place as {self.labels[i]}")
+                    if full:
+                        self.surplus.add(j)
                 elif distance < _SAME_PLACE and self.numbers[j] != HYDROGEN:
                     self._drop(j, f"shares its place with {self.labels[i]}")
                     mixed[self._place(i), self._place(j)] += 1
@@ -234,8 +268,17 @@ class _Arrangement:
             for group in order[1:]:
                 for i in members[group]:
                     self._drop(i, "second position of a disordered part")
-            # Now they are always there.
-            self.shares[members[best]] = 1.0
+            # They are always there now, unless there are other alternatives,
+            # such as copies of them by symmetry.
+            others = {sum(shares[group] for group in order[1:])}
+            for group in order[1:]:
+                others.update(self.occupancies[members[group]].tolist())
+            for i in members[best]:
+                if any(
+                    abs(self.occupancies[i] + other - 1.0) < _ALL_SHARES
+                    for other in others
+                ):
+                    self.shares[i] = 1.0
 
     def _same_assembly(self, i, j, ratio):
         """Return whether two labelled atoms belong to one disordered part."""
@@ -260,27 +303,53 @@ class _Arrangement:
     # Geometry.
 
     def relation(self, i, j, distance, ratio):
-        """Return whether two atoms are bonded, exclude each other, or neither."""
-        pair = {int(self.numbers[i]), int(self.numbers[j])}
-        if pair == {HYDROGEN}:
-            return self._if_closer(distance, _APART_HH)
-        partial = self._is_partial(i) and self._is_partial(j)
-        disordered = partial and not any(map(is_metal, pair))
-        if ratio < (_MIN_BOND_DISORDERED if disordered else MIN_BOND):
-            return "excluded"
-        if ratio <= MAX_BOND:
-            return "bonded"
-        if any(map(is_metal, pair)):
-            return None
-        if pair == {HYDROGEN, CARBON}:
-            return self._if_closer(distance, _APART_CH)
-        if HYDROGEN in pair:
-            return None
-        return self._if_closer(distance, _APART)
+        """Return how two positions get along.
 
-    def _if_closer(self, distance, limit):
-        """Return the relation of two atoms that are not bonded."""
-        return "excluded" if distance < self._scale * limit else None
+        Returns
+        -------
+        kind : {"excluded", "bonded", "apart"}
+            Whether both can be there, and are bonded then.
+        cost : float
+            How much is wrong with having both, from 0 to 1.
+        """
+        pair = {int(self.numbers[i]), int(self.numbers[j])}
+        metals = sum(is_metal(int(self.numbers[k])) for k in (i, j))
+        if pair == {HYDROGEN}:
+            return _if_closer(distance, _APART_HH)
+        partial = self._is_partial(i) and self._is_partial(j)
+        shortest = MIN_BOND
+        if partial and metals != 1:
+            shortest = _METALS_APART if metals else _MIN_BOND_DISORDERED
+        if ratio < shortest:
+            return "excluded", 1.0
+        if ratio <= MAX_BOND:
+            if self._are_separate_copies(i, j):
+                return "excluded", 1.0
+            if metals == 2 and partial:
+                return "apart", max(0.0, (1.0 - ratio) / (1.0 - shortest))
+            return "bonded", 0.0
+        if metals:
+            return "apart", 0.0
+        if pair == {HYDROGEN, CARBON}:
+            return _if_closer(distance, _APART_CH)
+        if HYDROGEN in pair:
+            return "apart", 0.0
+        return _if_closer(distance, _APART)
+
+    def _are_separate_copies(self, i, j):
+        """Return whether symmetry made two atoms that are not bonded.
+
+        Files mark atoms by a negative group if they are disordered around a
+        symmetry element. Copies of them that touch are alternatives.
+        """
+        group = self.groups[i]
+        return (
+            self.copies is not None
+            and group is not None
+            and group == self.groups[j]
+            and group[1] < 0
+            and self.copies[i].isdisjoint(self.copies[j])
+        )
 
     def choose_by_geometry(self):
         """Settle everything that the groups of the file leave open."""
@@ -292,61 +361,138 @@ class _Arrangement:
             for j, _, _, ratio in self.near[i]:
                 if self.kept[j] and ratio < MIN_BOND:
                     open_atoms |= {i, j}
+        # Their hydrogen atoms come and go with them.
+        for i in list(open_atoms):
+            open_atoms.update(
+                j
+                for j, _, _, ratio in self.near[i]
+                if self.numbers[j] == HYDROGEN
+                and self.kept[j]
+                and ratio <= MAX_BOND
+            )
         if not open_atoms:
             return
+        self.open = open_atoms
         for region in self._regions(open_atoms, lambda i, j, ratio: True):
             self._settle(region)
 
     def _settle(self, region):
         """Choose among positions that touch each other."""
-        best = None
-        for self._scale in _AVERAGED:
-            chosen = self._arrange(region)
-            if chosen is None:
-                return
-            surplus = self._difference(region, chosen)
-            error = sum(abs(kept - wanted) for _, kept, wanted in surplus)
-            if best is None or error < best[0]:
-                best = error, chosen, surplus
-            if not surplus:
-                break
-        self._scale = 1.0
-        _, chosen, surplus = best
+        puzzle = _Puzzle(self, region)
+        if puzzle.has_choice:
+            selection, is_best = select(puzzle.problem)
+            chosen = {
+                i for i, stays in zip(region, selection, strict=True) if stays
+            }
+            for i in region:
+                if i not in chosen:
+                    self._drop(i, "second position of a disordered part")
+            self._report(region, chosen, is_best)
+        self.open.difference_update(region)
+
+    def _report(self, region, chosen, is_best):
+        """Say where a selection does not agree with the occupancies."""
+        surplus = self._difference(region, chosen)
+        if not surplus:
+            return
+        twins = self._find_twins(region, chosen)
+        if twins is None:
+            self.conflicts[surplus, is_best].append((region, sorted(chosen)))
+        else:
+            self.twins |= twins
+            self.surplus.update(i for i in region if i not in chosen)
+
+    def _find_twins(self, region, chosen):
+        """Return atoms that stand for all those that were left out.
+
+        If a file lists both positions of a disordered atom as if they were
+        there at the same time, it does not matter which one is taken, as long
+        as those that stay have all the bonds of the others.
+
+        Returns
+        -------
+        dict or None
+            Maps every atom that was left out to one that was chosen. ``None``
+            if there is not one for each, or if the file says that some of the
+            atoms are missing in some unit cells. Hydrogen atoms do not count.
+        """
+        if any(map(self._is_partial, region)):
+            return None
+        twins = {}
         for i in region:
-            if i not in chosen:
-                self._drop(i, "second position of a disordered part")
-        if surplus:
+            if i in chosen or self.numbers[i] == HYDROGEN:
+                continue
+            closest = [
+                (distance, j)
+                for j, _, distance, _ in self.near[i]
+                if j in chosen and self.numbers[j] == self.numbers[i]
+            ]
+            if not closest:
+                return None
+            twins[i] = min(closest)[1]
+        if len(set(twins.values())) < len(twins):
+            return None
+        for i, twin in twins.items():
+            bonds = {twins.get(j, j) for j in self._partners(i, twins)}
+            if not bonds - {twin} <= set(self._partners(twin, twins)):
+                return None
+        return twins
+
+    def _partners(self, i, others):
+        """Return the atoms bonded to one that are there, or are `others`."""
+        return [
+            j
+            for j, _, _, ratio in self.near[i]
+            if MIN_BOND <= ratio <= MAX_BOND
+            and (self.kept[j] or j in others)
+            and self.numbers[j] != HYDROGEN
+        ]
+
+    def report_twins(self):
+        """Say which atoms are listed twice."""
+        if not self.twins:
+            return
+        distances = [
+            min(d for k, _, d, _ in self.near[i] if k == j)
+            for i, j in self.twins.items()
+        ]
+        first = next(iter(self.twins.items()))
+        self.warnings.append(
+            f"{len(self.twins)} atoms are only {min(distances):.2f} to "
+            f"{max(distances):.2f} Å from others of the same element that "
+            f"take their place, for example {self.labels[first[0]]} from "
+            f"{self.labels[first[1]]}. The file seems to list both positions "
+            "of disordered atoms, so one of each two was left out."
+        )
+
+    def describe_conflicts(self):
+        """Return the conflicts with a sentence or two for each kind."""
+        described = []
+        for (surplus, is_best), places in self.conflicts.items():
             counts = ", ".join(
                 f"{kept} {symbol} instead of {wanted:.1f}"
                 for symbol, kept, wanted in surplus
             )
-            self.conflicts[
+            text = (
                 f"The file does not say which of the positions "
-                f"{self._names(region)} are taken together. Those that fit "
-                f"to each other amount to {counts} according to the "
+                f"{self._names(places[0][0])} are taken together. Those that "
+                f"fit to each other amount to {counts} according to the "
                 "occupancies."
-            ] += sorted(chosen)
-
-    def _arrange(self, region):
-        """Return positions of a region that fit to each other.
-
-        The result is ``None`` if there is nothing to choose.
-        """
-        puzzle = _Puzzle(self, region)
-        if not puzzle.has_choice:
-            return None
-        starts = [(i,) for i in puzzle.order[:_MAX_STARTS]]
-        if len(region) <= _SMALL_REGION:
-            # Where many positions are alike, the first two decide the rest.
-            starts += [(puzzle.order[0], i) for i in puzzle.order[1:]]
-        return max(map(puzzle.solve, starts), key=lambda result: result[1])[0]
+            )
+            if len(places) > 1:
+                text += f" There are {len(places)} such places."
+            if not is_best:
+                text += " The search for a better selection was given up."
+            atoms = [i for _, chosen in places for i in chosen if self.kept[i]]
+            described.append((atoms, text))
+        return described
 
     def _difference(self, region, chosen):
         """Compare the number of atoms with the occupancies.
 
         Returns
         -------
-        list of (str, int, float)
+        tuple of (str, int, float)
             Elements whose number is off, with the number of atoms that were
             chosen and the sum of the occupancies.
         """
@@ -354,12 +500,12 @@ class _Arrangement:
         for i in region:
             expected[int(self.numbers[i])] += self.shares[i]
             kept[int(self.numbers[i])] += i in chosen
-        return [
-            (chemical_symbols[n], kept[n], expected[n])
+        return tuple(
+            (chemical_symbols[n], kept[n], round(expected[n], 1))
             for n in expected
             if n != HYDROGEN
             and abs(kept[n] - expected[n]) > max(0.6, 0.15 * expected[n])
-        ]
+        )
 
     def drop_lone_hydrogen(self):
         """Leave out hydrogen atoms whose carriers were left out."""
@@ -377,14 +523,10 @@ class _Arrangement:
     def compare_composition(self):
         """Report elements of which the arrangement has too few or too many."""
         kept, expected = Counter(), Counter()
-        for number, occupancy, stays in zip(
-            self.numbers.tolist(),
-            self.occupancies.tolist(),
-            self.kept.tolist(),
-            strict=True,
-        ):
-            expected[number] += occupancy
-            kept[number] += stays
+        for i, number in enumerate(self.numbers.tolist()):
+            if i not in self.surplus:
+                expected[number] += float(self.occupancies[i])
+                kept[number] += int(self.kept[i])
         off = [
             f"{kept[n]} {chemical_symbols[n]} instead of {expected[n]:.1f}"
             for n in sorted(expected)
@@ -400,6 +542,14 @@ class _Arrangement:
             )
 
 
+def _if_closer(distance, limit):
+    """Return the relation of two atoms that are not bonded."""
+    if distance >= limit:
+        return "apart", 0.0
+    cost = (1.0 - distance / limit) / (1.0 - _AVERAGED)
+    return ("excluded", 1.0) if cost > 1.0 else ("apart", cost)
+
+
 class _Puzzle:
     """A set of positions of which some exclude each other.
 
@@ -412,145 +562,164 @@ class _Puzzle:
 
     Attributes
     ----------
-    order : list of int
-        The positions, those to begin with first.
+    problem : Problem
+        The same with numbers from zero.
     has_choice : bool
         Whether not all of them can stay.
     """
 
     def __init__(self, crystal, region):
         self.crystal = crystal
-        self.inside = set(region)
-        self.excluded = defaultdict(set)
-        self.bonds = {}
+        self.index = {i: k for k, i in enumerate(region)}
+        self._bonds = {}
+        self.problem = Problem(np.zeros(len(region)))
+        sites = defaultdict(list)
         for i in region:
-            self.bonds[i] = self._bonds_of(i)
-        numbers, shares = crystal.numbers, crystal.occupancies
-        # Hydrogen atoms follow the atoms that carry them, if these are open.
-        self.followers = {
-            i
-            for i in region
-            if numbers[i] == HYDROGEN
-            and any(j in self.inside for j, _ in self.bonds[i])
-        }
-        self.order = sorted(
-            region,
-            key=lambda i: (
-                i in self.followers,
-                -round(shares[i], 2),
-                -len(self.bonds[i]),
-                i,
-            ),
+            sites[crystal.labels[i]].append(i)
+        for atoms in sites.values():
+            self._expect(atoms, _COST_COUNT)
+        # The most positions of a site that are too many.
+        self.surplus = max(
+            len(atoms) - crystal.shares[atoms].sum() for atoms in sites.values()
         )
-        self.has_choice = any(
-            not self.excluded[i].isdisjoint(self.inside)
-            or not self._has_room(i, self.inside - {i})
-            for i in region
+        for i in region:
+            self._add_neighbors(i)
+        self._add_rings(region)
+        self._add_limits(region)
+        self.has_choice = self._collides()
+
+    def _expect(self, atoms, cost):
+        """Ask for as many of some atoms as their occupancies say."""
+        crystal = self.crystal
+        if crystal.numbers[atoms[0]] == HYDROGEN:
+            cost *= _HYDROGEN
+        self.problem.counts.append(
+            (
+                [self.index[i] for i in atoms],
+                float(crystal.shares[atoms].sum()),
+                cost,
+            )
         )
 
     def _bonds_of(self, i):
-        """Return the bonds of an atom, and remember what it excludes."""
-        crystal, bonds = self.crystal, []
-        for j, image, distance, ratio in crystal.near[i]:
-            if not crystal.kept[j]:
-                continue
-            relation = crystal.relation(i, j, distance, ratio)
-            if relation == "excluded":
-                self.excluded[i].add(j)
-            elif relation == "bonded":
-                bonds.append((j, image))
-        return bonds
-
-    def _present(self, i, chosen):
-        """Return the bonds of an atom to those that are chosen or fixed."""
-        if i not in self.bonds:
-            self.bonds[i] = self._bonds_of(i)
-        numbers = self.crystal.numbers
-        with_metals = numbers[i] in _COUNT_METALS
-        return [
-            (j, image)
-            for j, image in self.bonds[i]
-            if (j in chosen or j not in self.inside)
-            and (with_metals or not is_metal(numbers[j]))
-        ]
-
-    def _has_room(self, i, chosen):
-        """Return whether an atom fits to the neighbors it would get."""
-        numbers = self.crystal.numbers
-        mine = self._present(i, chosen)
-        if len(mine) > _MOST_NEIGHBORS.get(int(numbers[i]), 6):
-            return False
-        for j, image in mine:
-            if is_metal(numbers[j]):
-                continue
-            others = [
-                (k, there)
-                for k, there in self._present(j, chosen)
-                if (k, add(image, there)) != (i, HOME)
+        """Return the bonds of an atom to positions that are still there."""
+        if i not in self._bonds:
+            crystal = self.crystal
+            self._bonds[i] = [
+                (j, image)
+                for j, image, distance, ratio in crystal.near[i]
+                if crystal.kept[j]
+                and (j in self.index or j not in crystal.open)
+                and crystal.relation(i, j, distance, ratio)[0] == "bonded"
             ]
-            if len(others) >= _MOST_NEIGHBORS.get(int(numbers[j]), 6):
-                return False
-            # A third atom bonded to both would close a ring of three.
-            if any(
-                (k, add(image, there)) in mine and not is_metal(numbers[k])
-                for k, there in others
-            ):
-                return False
-        return True
+        return self._bonds[i]
 
-    def solve(self, start):
-        """Add atoms along bonds, beginning with some, until none fits.
+    def _add_neighbors(self, i):
+        """Add what one position has to do with those around it."""
+        crystal, problem, k = self.crystal, self.problem, self.index[i]
+        for j, _, distance, ratio in crystal.near[i]:
+            other = self.index.get(j)
+            if not crystal.kept[j] or (other is None and j in crystal.open):
+                continue
+            if other is not None and other < k:
+                continue
+            kind, cost = crystal.relation(i, j, distance, ratio)
+            if kind == "excluded":
+                clash = (k,) if other in (None, k) else (k, other)
+                problem.clashes.append(clash)
+                continue
+            worth = -_COST_CLOSE * cost
+            if kind == "bonded":
+                worth += self._gain(i, j, ratio)
+            if worth == 0.0 or other == k:
+                continue
+            if other is None:
+                problem.value[k] += worth
+            else:
+                pair = (k, other)
+                problem.pairs[pair] = problem.pairs.get(pair, 0.0) + worth
 
-        Returns
-        -------
-        chosen : set of int
-            The atoms of this arrangement.
-        score : tuple
-            Larger for better arrangements.
-        """
+    def _gain(self, i, j, ratio):
+        """Return what a bond is worth."""
         crystal = self.crystal
-        chosen, blocked, frontier = set(), set(), set(start)
-        rank = {i: k for k, i in enumerate(self.order)}
-        repulsion, bonds = 0.0, 0
+        if HYDROGEN in (crystal.numbers[i], crystal.numbers[j]):
+            return 0.0
+        shares = crystal.occupancies[[i, j]]
+        partial = max(shares) < FULL
+        gain = _GAIN_BOND
+        if partial and abs(shares[0] - shares[1]) > _SAME_SHARE:
+            gain = _GAIN_UNEQUAL
+        return gain * min(1.0, (MAX_BOND - ratio) / (MAX_BOND - _LONG_BOND))
 
-        def closeness(i):
-            """Return how close the atom comes to those that were chosen."""
-            return sum(
-                (1.0 / distance**2)
-                for j, _, distance, _ in crystal.near[i]
-                if j in chosen and j not in linked[i]
-            )
+    def _add_rings(self, region):
+        """Exclude rings of three atoms."""
+        numbers = self.crystal.numbers
+        for i in region:
+            bonds = [
+                (j, image)
+                for j, image in self._bonds_of(i)
+                if not is_metal(numbers[j])
+            ]
+            if is_metal(numbers[i]):
+                continue
+            around = set(bonds)
+            for j, image in bonds:
+                for m, there in self._bonds_of(j):
+                    if (m, add(image, there)) not in around or m <= j:
+                        continue
+                    ring = {self.index[x] for x in (i, j, m) if x in self.index}
+                    self.problem.clashes.append(tuple(sorted(ring)))
 
-        linked = {i: {j for j, _ in self.bonds[i]} for i in self.inside}
-        for waiting in (self.inside - self.followers, set(self.followers)):
-            while waiting:
-                pool = frontier & waiting or {min(waiting, key=rank.get)}
-                fitting = {
-                    i: round(closeness(i), 3)
-                    for i in pool
-                    if i not in blocked
-                    and i not in self.excluded[i]
-                    and self._has_room(i, chosen)
-                }
-                waiting -= pool - set(fitting)
-                if not fitting:
-                    continue
-                best = min(
-                    fitting,
-                    key=lambda i: (
-                        -round(crystal.occupancies[i], 2),
-                        fitting[i],
-                        rank[i],
-                    ),
-                )
-                waiting.discard(best)
-                bonds += len(self._present(best, chosen))
-                repulsion += fitting[best]
-                chosen.add(best)
-                blocked |= self.excluded[best]
-                frontier |= linked[best] & self.inside
-        weight = sum(crystal.occupancies[i] for i in sorted(chosen))
-        return chosen, (round(weight, 2), bonds, -round(repulsion, 3))
+    def _add_limits(self, region):
+        """Limit the neighbors of every atom, and leave none alone."""
+        numbers = self.crystal.numbers
+        around = {j for i in region for j, _ in self._bonds_of(i)}
+        for i in sorted(around | set(region)):
+            if is_metal(numbers[i]):
+                continue
+            element = int(numbers[i])
+            bonds = [j for j, _ in self._bonds_of(i)]
+            counted = [
+                j
+                for j in bonds
+                if element in _COUNT_METALS or not is_metal(numbers[j])
+            ]
+            open_ones = [self.index[j] for j in counted if j in self.index]
+            most = _MOST_NEIGHBORS.get(element, 6)
+            left = most - (len(counted) - len(open_ones))
+            if len(open_ones) > left:
+                here = self.index.get(i)
+                if here is not None and left < 0:
+                    self.problem.clashes.append((here,))
+                else:
+                    self.problem.limits.append((here, open_ones, max(left, 0)))
+            if i not in self.index:
+                elements = defaultdict(list)
+                for j in dict.fromkeys(bonds):
+                    if j in self.index:
+                        elements[int(numbers[j])].append(j)
+                for atoms in elements.values():
+                    if len(atoms) > 1:
+                        self._expect(atoms, _COST_AROUND)
+            else:
+                carriers = [j for j in bonds if numbers[j] != HYDROGEN]
+                if carriers and all(j in self.index for j in carriers):
+                    self.problem.needs.append(
+                        (self.index[i], [self.index[j] for j in carriers])
+                    )
+
+    def _collides(self):
+        """Return whether something is wrong with keeping all positions."""
+        problem = self.problem
+        if problem.clashes or any(
+            len(others) > limit for _, others, limit in problem.limits
+        ):
+            return True
+        # Positions that are just possible together, but too many of them.
+        return (
+            self.surplus > _SURPLUS
+            and min(problem.pairs.values(), default=0.0) < 0.0
+        )
 
 
 def count_impossible(numbers, positions, cell):
