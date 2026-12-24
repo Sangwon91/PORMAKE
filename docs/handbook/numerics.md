@@ -172,18 +172,25 @@ the cell, until the strain of all joints is least. The strain has the weights of
 | `MAX_BREAKING_MOTIONS` | 200 | `src/pormake/settling.py` | Up to this many motions that break a symmetry are examined for a way down; limits time |
 | `MAX_GROUPS`, `MAX_DEPTH`, `MAX_RELAXED_BLOCKS` | 40, 3, 3000 | `src/pormake/settling.py` | Bounds of the search over symmetries; they limit time |
 | `MAX_COMBINATIONS` | 16 | `src/pormake/settling.py` | Linkers that no operation of a group connects can lean to different sides. Up to this many combinations are all tried. With more, all linkers go on to their next side together, and the result can depend on [how the net is described](#names-of-the-lattice-vectors); limits time |
+| `MAX_PLACES` | 48 | `src/pormake/settling.py` | A symmetry can be kept in several places of a net, such as along each diagonal of a cube. This many are compared at most; limits time |
+| `SAME_PLACE` | 0.01 | `src/pormake/settling.py` | Two such places are the same for the blocks if the roots of their strains differ by less than this fraction of the root of `SAME_STRAIN`. For most blocks all are, and nothing more is calculated |
 | `WAY_STEPS` | 32 | `src/pormake/strands.py` | In how many steps the way of the blocks is looked at, to see whether two nets passed through each other |
 | `SAME_PLANE` | 1e-6 | `src/pormake/strands.py` | Two bonds that are this close (ångström) to one plane are on neither side of each other. Symmetry puts many there |
 
 ### Which of two arrangements is taken
 
-The square root of the strain is linear in the errors of the shapes. So two arrangements are
-equally good if these roots differ by no more than the root of `SAME_STRAIN`. Of several that
-are as good as the best one,
-
-1. the most symmetric one is taken,
-2. of those the one with the largest cell, since pores are not empty when a crystal grows, and
-3. if the cells are equally large, the one that keeps the symmetry of the given arrangement.
+1. The square root of the strain is linear in the errors of the shapes. So blocks that are
+   known no better than `SAME_STRAIN` can explain a difference of these roots of up to the root
+   of `SAME_STRAIN`. A symmetry may cost that much, because crystals are symmetric and blocks
+   cut from them are not quite. Of all arrangements within this limit, the most symmetric one is
+   taken. ZIF-7 needs this: the best arrangement without its threefold axis has 0.21 per joint
+   and the one with it 0.24.
+2. Of several that are equally symmetric, the one with the least strain is taken. One limit for
+   both would be wrong: a single net of COF-300 has nearly the shape of the crystal at a strain of
+   1.05, and larger cells of the same symmetry, which do not, at 1.09 and 1.26.
+3. If their strain differs by less than `SAME_STRAIN` per joint, the one with the largest cell is taken,
+   since pores are not empty when a crystal grows.
+4. If the cells are equally large, the one that keeps the symmetry of the given arrangement is taken.
 
 None of this depends on the last digits. For zinc imidazolate on 13 nets, the result is the same if
 the blocks are numbered in another order, if the operations of the net are listed in another
@@ -203,20 +210,18 @@ symmetric one is as good with blocks that are made exactly symmetric.
 
 Two sources can describe the same net with other lattice vectors, another order of the nodes
 or another orientation. So all calculations use a description that depends on the net alone
-(`src/pormake/joint_net.py`), and the result is turned back in the end. 32 nets were each
-described in three ways, with bent and straight linkers. 25 gave the same structure each time.
-In five the volume differed by up to 0.6 %. The other two were `nbo` with paddle wheel `N409`:
-2.4 % with `E6`, and 5.3 % with a single oxygen atom, which folds that net to the smallest volume
-allowed. There are two reasons:
+(`src/pormake/joint_net.py`), and the result is turned back in the end. A net with
+symmetry still leaves a choice. For symmetric blocks it does not matter, but the connection points
+of a paddle wheel from a crystal are no exact square. So the arrangement that was
+found is compared with its images under all operations of the net.
 
-- Several names are equivalent for a symmetric net, and those closest to the given ones are
-  used. For blocks that are not quite symmetric themselves they differ a little. The connection
-  points of this paddle wheel are no exact square.
-- With more than `MAX_COMBINATIONS` sides, not all are tried. For `fcu` with `N419` and `E6`,
-  the strain is 0.90 or 1.08.
+32 nets were each described in three ways, with bent and straight linkers. 31 gave the same
+structure each time. The other one is `nbo` with paddle wheel `N409` and a single oxygen atom, which
+folds up: its strain is 0.23 or 0.27, and the volumes differ by 5 %.
 
-If the blocks do not suit the net and no symmetry is left, the difference can be larger: `ecf`
-with `N348` and `E198` ends with a strain between 7.5 and 9.0.
+If the blocks do not suit the net and no symmetry is left, there are more sides to try than
+`MAX_COMBINATIONS`, and it depends on the description which of them are. `ecf` with `N348` and `E198`
+ends with a strain between 7.6 and 9.1, although there is an arrangement with 1.7.
 
 ### Volume and strain
 

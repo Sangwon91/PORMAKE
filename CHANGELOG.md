@@ -75,9 +75,9 @@ methods are the same as well. Please check these points:
 
   The cells of MOF-5, IRMOF-10, UiO-66 and UiO-67 do not change. Of 114 structures with
   blocks chosen at random among those that fit the nodes, 105 changed. The median of the new
-  `info["strain"]` fell from 12.7 to 2.4, and atoms overlapped in 46 instead of 79. In none
-  did an overlap appear or grow. Of 94 structures whose symmetry was measured, 5 gained
-  some and none lost any.
+  `info["strain"]` fell from 12.7 to 2.3, and atoms overlapped in 46 instead of 79. In none
+  did an overlap appear or grow. Of 94 structures whose symmetry was measured, 6 gained
+  some and 1 lost some. The blocks of that one do not suit its net.
 - **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with
   the wrong number of connection points, a missing node block, a linker for a type of edge
   that the net does not have, or a permutation that is not an order of the connection
@@ -254,7 +254,7 @@ methods are the same as well. Please check these points:
 - `Locator.locate` is more than three times faster. With `settle=False`, a build takes as
   long as before in the median of the 58 structures above (0.20 s; 0.21 s with 0.2.3), but
   up to 2.5 s instead of 0.6 s where atoms overlap, because more arrangements are compared.
-  Settling adds 0.5 s in the median and up to 8 s. A cell with 5400 atoms took 26 s longer.
+  Settling adds 0.4 s in the median and up to 7 s. A cell with 5400 atoms took 17 s longer.
 - `Database.serialize()` does nothing except to show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name.

@@ -40,19 +40,21 @@ Ridges
     that break its symmetry and lead down, and the blocks are pushed there.
 
 Choice
-    The least strain wins. Differences that ``SAME_STRAIN`` can explain say
-    nothing, because blocks are not known better than that. Then the more
-    symmetric arrangement is taken, the larger cell of two that are equally
-    symmetric, and of equally large ones the one that keeps the symmetry of
-    the given arrangement. If the best one nearly has more symmetry than it was
-    relaxed with, it is relaxed with that, too, so that it does not matter
-    which groups were tried. The given arrangement is kept if the
-    gain over it is that small, unless its cell or the turns of its linkers
-    are not as symmetric. A block that is not quite symmetric itself, like a
-    paddle wheel from a crystal, strains a lopsided cell a little less than
-    the symmetric one, which says something about the block and not about the
-    framework. For the same reason the cell keeps the symmetry that it has
-    when linkers without symmetry pull it a little askew.
+    The least strain wins, but a symmetry may cost what ``SAME_STRAIN`` can
+    explain, because blocks are not known better than that. Of two equally
+    symmetric arrangements with the same strain, the one with the larger cell
+    is taken, and of equally large ones the one that keeps the symmetry of
+    the given arrangement. Blocks that are not quite symmetric can suit one
+    place of a symmetry in the net better than another, so all are compared.
+    If the best one nearly has more symmetry than it was relaxed with, it is
+    relaxed with that, too, so that it does not matter which groups were
+    tried. The given arrangement is kept if the gain over it is that small,
+    unless its cell or the turns of its linkers are not as symmetric. A block
+    that is not quite symmetric itself, like a paddle wheel from a crystal,
+    strains a lopsided cell a little less than the symmetric one, which says
+    something about the block and not about the framework. For the same reason
+    the cell keeps the symmetry that it has when linkers without symmetry pull
+    it a little askew.
 
 Atoms that are pushed against each other end a little closer than what counts
 as overlap, where the forces are in balance. So they are moved apart in the

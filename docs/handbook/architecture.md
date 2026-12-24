@@ -64,9 +64,9 @@ a source describes it. `joint_symmetry.py` finds the operations that these joint
 `rigid_blocks.py` moves the blocks along the slope of the strain while a group of these
 operations is kept. Where that leads to a ridge between two better arrangements, the symmetry
 is lowered. The arrangement with the least strain is taken, or the more symmetric one of two
-that are [as good](numerics.md#which-of-two-arrangements-is-taken). If nothing is gained, if
-atoms would overlap more than before, or if two nets would have to pass through each other
-(`strands.py`), the structure stays as it is to the last digit. Afterwards the net gets the new
+that are [as good](numerics.md#which-of-two-arrangements-is-taken). None is taken in which atoms
+overlap more than before, or for which two nets would have to pass through each other
+(`strands.py`). If nothing is gained, the structure stays as it is to the last digit. Afterwards the net gets the new
 cell and node positions, layers are packed again, and everything in `info` is measured anew,
 except for the fit of the nodes to the net. A custom scaler or locator, or
 `optimize_orientation=False`, switches this stage off, for the same reason as above.
