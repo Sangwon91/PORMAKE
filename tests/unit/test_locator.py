@@ -3,6 +3,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 import pormake
+from pormake.locator import find_best_orientation
 
 
 def make_topology(database, name):
@@ -99,3 +100,31 @@ def test_fitting_a_linker_does_not_warn(database, locator):
     assert rmsd == pytest.approx(0, abs=1e-6)
     axis = located.connection_points[1] - located.connection_points[0]
     np.testing.assert_allclose(axis[:2], 0, atol=1e-6)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("target", [[0.6, 0.8, 0], [1, 0, 0], [-1, 0, 0]])
+def test_two_points_are_rotated_as_little_as_possible(target):
+    """Nothing else defines how a linker is turned about its axis."""
+    points = np.array([[1.0, 0, 0], [-1.0, 0, 0]])
+    target = np.array([target, np.negative(target)], dtype=float)
+    rotation, rmsd = find_best_orientation(target, points)
+    assert rmsd == pytest.approx(0, abs=1e-9)
+    np.testing.assert_allclose(points @ rotation, target, atol=1e-9)
+    assert np.linalg.det(rotation) == pytest.approx(1)
+    angle = np.arccos(np.clip(points[0] @ target[0], -1, 1))
+    assert Rotation.from_matrix(rotation).magnitude() == pytest.approx(angle)
+
+
+def test_first_of_equal_fits_is_kept(database, locator):
+    """A cube fits in 24 ways. Tiny errors must not choose among them."""
+    target = make_topology(database, "bcu").unique_local_structures[0]
+    block = database.get_bb("N337")
+    _, expected, _ = locator.locate(target, block)
+    rng = np.random.default_rng(0)
+    for _ in range(5):
+        noisy = block.copy()
+        noisy.atoms.positions += 1e-12 * rng.normal(size=(block.n_atoms, 3))
+        np.testing.assert_array_equal(
+            locator.locate(target, noisy)[1], expected
+        )

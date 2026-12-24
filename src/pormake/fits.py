@@ -12,12 +12,13 @@ the block, see :func:`mirror_gain`.
 
 import math
 from dataclasses import dataclass
+from itertools import permutations
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from .chirality import find_stereocenters
-from .twist import cross, unit
+from .twist import REFERENCE, cross, unit
 
 # Fits are equally good when their RMSDs differ by less than this.
 RELATIVE_RMSD_TOLERANCE = 1e-2
@@ -33,6 +34,10 @@ MAX_MIRROR_DISPLACEMENT = 1.0
 # tenth of what makes a block unsuitable for a slot, and turns the connections
 # by about 2 degrees.
 MIN_MIRROR_GAIN = 0.03
+
+# All orders of the connection points are tried if there are at most this many
+# points. That is 720 orders, which takes some milliseconds.
+MAX_POINTS_FOR_ALL_ORDERS = 6
 
 # How many pairs of connection points are laid over each pair of directions.
 # One pair finds the best fit of 98% of all blocks and slots, ten of all but 1
@@ -95,8 +100,9 @@ def mirror_gain(bb, mirror=None):
 def good_fits(target, points, gain=math.inf, permutation=None):
     """Find every way to fit connection points that is as good as the best.
 
-    Every good fit brings two given points close to some pair of target
-    directions, so trying all pairs finds them all.
+    Every order is tried if there are few points. Otherwise the fits are found
+    by laying two given points over all pairs of target directions, since a
+    good fit brings them close to one of these.
 
     Parameters
     ----------
@@ -119,10 +125,12 @@ def good_fits(target, points, gain=math.inf, permutation=None):
     hands = {}
     for mirrored in (False, True) if gain < math.inf else (False,):
         hand = -points if mirrored else points
-        if permutation is None:
-            matches = _match_by_pairs(unit(target), unit(hand))
-        else:
+        if permutation is not None:
             matches = np.array([permutation])
+        elif len(points) <= MAX_POINTS_FOR_ALL_ORDERS:
+            matches = np.array([*permutations(range(len(points)))])
+        else:
+            matches = _match_by_pairs(unit(target), unit(hand))
         _, rmsds = superimpose(target, hand[matches])
         hands[mirrored] = [
             Fit(match, mirrored, float(rmsd))
@@ -192,14 +200,40 @@ def superimpose(target, points):
         Proper rotations to apply as ``points @ rotation``.
     rmsds : numpy.ndarray of shape (...)
         Per-point deviation after rotation.
+
+    Notes
+    -----
+    Points on one line leave the turn about it open. They are rotated as
+    little as possible.
     """
-    left, _, right = np.linalg.svd(np.swapaxes(points, -1, -2) @ target)
+    left, sizes, right = np.linalg.svd(np.swapaxes(points, -1, -2) @ target)
     # Flipping the weakest axis turns a reflection into a rotation.
     flip = np.sign(np.linalg.det(left @ right))
     left[..., :, 2] *= flip[..., np.newaxis]
     rotations = left @ right
+    for index in np.argwhere(sizes[..., 1] <= 1e-6 * sizes[..., 0]):
+        index = tuple(index)
+        rotations[index] = _shortest_turn(left[index][:, 0], right[index][0])
     deviations = points @ rotations - target
     return rotations, np.sqrt(np.mean(np.sum(deviations**2, -1), -1))
+
+
+def _shortest_turn(start, stop):
+    """Return the smallest rotation, as a matrix, of one unit vector to another.
+
+    It is applied from the right.
+    """
+    middle = start + stop
+    if middle @ middle < 1e-12:
+        # Any axis across is as good for half a turn.
+        axis = unit(cross(start, REFERENCE))
+        return 2 * np.outer(axis, axis) - np.eye(3)
+    # Two half turns, about the start and about the middle, make the turn.
+    middle = unit(middle)
+    first, second = (
+        2 * np.outer(axis, axis) - np.eye(3) for axis in (start, middle)
+    )
+    return first @ second
 
 
 def _match_by_pairs(slot, directions):
