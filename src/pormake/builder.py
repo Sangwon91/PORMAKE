@@ -55,6 +55,7 @@ from .orientation import NodeOrientations
 from .scaler import Scaler, _resize
 from .topology import Topology
 from .twist import (
+    BEND_WEIGHT,
     CLASH_WEIGHT,
     JointReport,
     lay_linkers,
@@ -85,6 +86,11 @@ MIN_GAIN_OF_SUPERCELL = 0.1
 # value and by this factor.
 MAX_EXCESS_RMSD = 0.1
 MAX_EXCESS_RATIO = 2.0
+
+# Blocks do not suit a net if the bonds between them stay more strained than
+# this after they settled. It corresponds to a bend of 30 degrees at each of
+# them. Those of the crystals in the tests stay below 1.
+MAX_SOUND_STRAIN = 4.0
 
 # Blocks that fit worse than this do not suit their slot at all, and advice
 # on how to arrange them would be misleading.
@@ -535,17 +541,14 @@ class Builder:
             ):
                 draft, supercell = own, own_supercell
         loose_cell = draft.loose_cell
-        draft = _settle(
-            draft,
-            edges,
-            gap,
-            topology.atoms.cell[:],
-            # Objects with ideas of their own have the last word.
+        # Objects with ideas of their own have the last word.
+        may_settle = (
             settle
             and optimize_orientation
             and type(self.locator) is Locator
-            and type(self.scaler) is Scaler,
+            and type(self.scaler) is Scaler
         )
+        draft = _settle(draft, edges, gap, topology.atoms.cell[:], may_settle)
         settled = draft.settled
         if settled.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
             edges
@@ -560,6 +563,10 @@ class Builder:
             )
         if draft.has_room:
             _warn_long_joints(topology, draft.joint_lengths)
+            if may_settle:
+                _warn_strain(
+                    topology, settled.strain / len(draft.joint_lengths)
+                )
             if draft.contact < CLASH_FRACTION:
                 logger.warning(
                     "Atoms overlap: the closest are at %.0f%% of their van "
@@ -1219,6 +1226,18 @@ def _warn_long_joints(topology, lengths):
         )
 
 
+def _warn_strain(topology, strain):
+    """Tell the user about blocks that settled and still do not fit."""
+    if strain > MAX_SOUND_STRAIN:
+        logger.warning(
+            "The building blocks do not suit %s: after they settled, the bonds "
+            "between them are still strained as if each was bent by %.0f "
+            "degrees.",
+            topology.name,
+            np.degrees((strain / BEND_WEIGHT) ** 0.5),
+        )
+
+
 def _close_gaps(net, edges, bbs, permutations):
     """Shift the node blocks so that the gaps between blocks are smallest.
 
@@ -1315,7 +1334,7 @@ def _finish(net, edges, located_bbs, permutations, gap, regular_cell):
     }
 
 
-def _settle(draft, edges, gap, regular_cell, may_move):
+def _settle(draft, edges, gap, regular_cell, may_settle):
     """Let the blocks of a structure settle together with its cell.
 
     Parameters
@@ -1328,7 +1347,7 @@ def _settle(draft, edges, gap, regular_cell, may_move):
         Distance between layers or rods.
     regular_cell : numpy.ndarray of shape (3, 3)
         Cell of the net before scaling.
-    may_move : bool
+    may_settle : bool
         Otherwise only the strain is measured.
 
     Returns
@@ -1343,7 +1362,7 @@ def _settle(draft, edges, gap, regular_cell, may_move):
         _list_joints(edges, draft.located_bbs, draft.permutations, slots),
         draft.net.atoms.cell[:],
     )
-    if may_move:
+    if may_settle:
         # A net that can fold up freely got its volume from the scaler.
         keep_volume = draft.loose_cell == "volume"
         settled = settling.settle(*structure, keep_volume=keep_volume)
