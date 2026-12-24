@@ -42,7 +42,7 @@ def test_locate_undoes_a_random_rotation(database, locator, name):
     bb = database.get_bb(name)
     rng = np.random.default_rng(3)
     order = rng.permutation(bb.n_connection_points)
-    turned = Rotation.random(rng=rng).apply(bb.connection_points)[order]
+    turned = Rotation.random(None, rng).apply(bb.connection_points)[order]
     target = pormake.local_structure.LocalStructure(turned, order)
 
     located, permutation, rmsd = locator.locate(target, bb)
