@@ -76,7 +76,7 @@ def test_total_overlap_per_cell_does_not_depend_on_the_cell(repeats):
 def test_total_overlap_knows_the_image_at_the_end_of_a_bond():
     """The angle at an atom on the face of the cell spans two images."""
     atoms = ase.Atoms(
-        "CO2", [[0, 0, 0], [1.2, 0, 0], [8.8, 0, 0]], cell=[10] * 3, pbc=True
+        "CO2", [[0, 0, 0], [1.1, 0, 0], [8.9, 0, 0]], cell=[10] * 3, pbc=True
     )
     bonds = np.array([[0, 1], [2, 0]])
     assert total_overlap(atoms, bonds, [[0, 0, 0], [1, 0, 0]]) == 0
