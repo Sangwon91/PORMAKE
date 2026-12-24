@@ -285,7 +285,10 @@ meet. Joints of one bond are left alone: closing them, too, would hide how well 
 connection points alone predict the structure, and it does worse for several crystals.
 
 Units of one crystal are one block if they can be laid on each other within 0.3 Å, heavy
-atoms only. Two rods that differ by 0.4 Å (MIL-68) are two blocks.
+atoms only. Two rods that differ by 0.4 Å (MIL-68) are two blocks. Connection points may
+be 0.5 Å apart in units with at least four heavy atoms, because a neighbor that is bent
+aside moves them although the unit is the same. In smaller units, such as a single metal
+atom, they are the shape.
 
 ## What the builders would need
 
