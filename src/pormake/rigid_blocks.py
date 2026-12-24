@@ -1055,10 +1055,16 @@ class RigidBlocks:
             Second derivative of the strain, for a step of length 1, or 0 if
             it cannot be told from that. The arrangement is no minimum if it is
             negative.
+
+        Raises
+        ------
+        TimeIsOver
+            If a limit was set with :func:`pormake.time_limit.until`.
         """
         self.find_pairs(arrangement)
 
         def slope(step):
+            check_time()
             moved = self.moved(arrangement, motions @ step)
             residuals, jacobian = self.residuals(moved)
             return 2 * (jacobian @ motions).T @ residuals

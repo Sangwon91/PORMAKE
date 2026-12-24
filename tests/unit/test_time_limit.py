@@ -3,8 +3,12 @@
 import time
 
 import pytest
+import scipy.sparse
+from settling_tools import build, joined_blocks
 
 import pormake as pm
+from pormake.joint_symmetry import Shapes, Symmetry
+from pormake.rigid_blocks import RigidBlocks
 from pormake.time_limit import TimeIsOver, check_time, until
 
 
@@ -27,6 +31,22 @@ def test_an_inner_limit_cannot_give_more_time():
         until(time.monotonic() + 60),
     ):
         check_time()
+
+
+def test_every_long_step_of_settling_looks_at_the_clock():
+    """In a large cell each of them takes seconds."""
+    structure = joined_blocks(build("qtz", "N_tetrahedral_Zn", "E_imidazolate"))
+    model = RigidBlocks(*structure)
+    symmetry, shapes = Symmetry(model), Shapes(model)
+    action = symmetry.action(symmetry.full.members, model.placed.cell)
+    motions = scipy.sparse.identity(model.n_motions, format="csr")
+    for step in (
+        lambda: model.relax(model.placed),
+        lambda: model.softest_motion(model.placed, motions),
+        lambda: shapes.compare(action, model.placed),
+    ):
+        with pytest.raises(TimeIsOver), until(time.monotonic() - 1):
+            step()
 
 
 def test_blocks_stop_settling_when_the_time_is_over(database):

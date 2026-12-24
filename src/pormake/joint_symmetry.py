@@ -33,6 +33,7 @@ from .subgroups import (
     _maximal_subgroups,
     _space_group,
 )
+from .time_limit import check_time
 from .twist import unit
 
 # A block may deviate this much (angstrom) from the symmetry of its place, as
@@ -560,6 +561,7 @@ class Shapes:
         number = np.full(len(self.owners), -1)
         number[rows] = np.arange(len(rows))
         for g, turn in enumerate(action.turns):
+            check_time()
             own = points[:, number[action.points[g][rows]]]
             goal = self.owners[action.points[g][rows]]
             images = points @ turn
