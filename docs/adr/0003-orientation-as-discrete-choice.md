@@ -39,10 +39,11 @@ scaled net, and chooses one combination for the net as a whole.
 - **Combination.** Two estimates rate a combination without building it: how well the
   angles fit, and how well the blocks close the edges of the net. Up to 5000
   combinations all are rated. Above, a heuristic looks for the best one.
-- **Check.** The best combination of each estimate is built, and the structure with the
-  least strain is kept. Nodes and cell may fit slightly worse than in the first
-  structure, by an amount that cannot be seen (`MAX_RMSD_INCREASE` and
-  `MAX_MISFIT_INCREASE` in the [Handbook](../handbook/numerics.md#placing-nodes-and-scaling)).
+- **Check.** Up to three combinations of each estimate are built, and the structure with
+  the least strain is kept. Among those that differ by less than 2 %, the one whose nodes
+  and cell fit best is taken (`SAME_STRAIN` in the
+  [Handbook](../handbook/numerics.md#placing-nodes-and-scaling)). The estimates ignore
+  atoms far from the joints, so the first combination is not always the best one.
 
 ## Trade-off
 
@@ -73,6 +74,6 @@ for it.
 - `info` reports how far the angles are from the preferred ones, so that a user can
   judge them.
 - When a larger cell may allow a better arrangement, `info["better_supercell"]` and the
-  log name it. This is an estimate: of 95 such hints, 72 led to a clearly better
-  structure and 8 to a worse one. PORMAKE does not enlarge the cell by itself, because
+  log name it. This is an estimate: of 142 such hints, 99 led to a clearly better
+  structure and 24 to a worse one. PORMAKE does not enlarge the cell by itself, because
   that changes the slot numbers.

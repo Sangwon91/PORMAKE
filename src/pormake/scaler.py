@@ -98,8 +98,8 @@ class Scaler:
     to match those targets. Of several shapes that match them equally well,
     it takes the one closest to the regular net. If the net folds up on the
     way, the optimization is repeated with a penalty on small volumes, and if
-    it turns into its mirror image, it is turned back. The method finishes by rebuilding the topology's neighbor list with the rescaled
-    edge geometry.
+    it turns into its mirror image, it is turned back. The method finishes by
+    rebuilding the topology's neighbor list with the rescaled edge geometry.
 
     Parameters
     ----------
