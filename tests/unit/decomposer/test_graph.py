@@ -66,19 +66,13 @@ def test_bridges_of_a_ring_with_a_tail():
     graph = BondGraph(5, ends, np.zeros((5, 3)))
     (piece,) = graph.whole
 
-    bridges = graph.bridges(piece)
-
-    assert set(bridges) == {3, 4}
-    assert {frozenset(range(5)) - bridges[3], bridges[3]} == {
-        frozenset({0, 1, 2}),
-        frozenset({3, 4}),
-    }
+    assert graph.bridges(piece) == {3, 4}
 
 
 def test_two_bonds_between_one_pair_are_no_bridge():
     graph = BondGraph(2, [(0, 1), (0, 1)], [(0, 0, 0), (0, 0, 0)])
 
-    assert graph.bridges(graph.whole[0]) == {}
+    assert graph.bridges(graph.whole[0]) == set()
 
 
 def test_a_path_to_the_next_cell_is_not_a_ring():

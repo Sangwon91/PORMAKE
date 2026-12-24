@@ -9,6 +9,7 @@ Everything here is exact arithmetic on integers. Nothing knows about chemistry
 or distances.
 """
 
+import itertools
 from collections import deque
 from dataclasses import dataclass
 from functools import cached_property
@@ -227,39 +228,33 @@ class BondGraph:
             pieces.append(Piece(cells, lattice_basis(loops)))
         return pieces
 
-    def bridges(self, piece, cut=frozenset()):
+    def bridges(self, piece):
         """Return the bonds without which a finite piece falls apart.
 
         Parameters
         ----------
         piece : Piece
             A piece that does not repeat.
-        cut : collection of int, optional
-            Numbers of bonds that are already cut.
 
         Returns
         -------
-        dict
-            Maps the number of each such bond to the vertices on the side of
-            its end that was reached last, as a frozenset.
+        set of int
+            Numbers of the bonds, which are those that lie on no ring.
         """
-        order, low, result = {}, {}, {}
         start = next(iter(piece.cells))
-        # One depth-first walk; the vertices below a bridge are those that
-        # were reached after it and before the walk came back.
-        order[start] = low[start] = 0
-        sequence = [start]
+        # When a depth-first walk reaches a vertex, and the earliest vertex
+        # that a ring leads back to from there or later.
+        order, low, result = {start: 0}, {start: 0}, set()
         stack = [(start, None, iter(self.neighbors[start]))]
         while stack:
             i, entered, rest = stack[-1]
             for j, _, bond in rest:
-                if bond == entered or bond in cut or j not in piece.cells:
+                if bond == entered or j not in piece.cells:
                     continue
                 if j in order:
                     low[i] = min(low[i], order[j])
                 else:
                     order[j] = low[j] = len(order)
-                    sequence.append(j)
                     stack.append((j, bond, iter(self.neighbors[j])))
                     break
             else:
@@ -268,7 +263,7 @@ class BondGraph:
                     parent = stack[-1][0]
                     low[parent] = min(low[parent], low[i])
                     if low[i] > order[parent]:
-                        result[entered] = frozenset(sequence[order[i] :])
+                        result.add(entered)
         return result
 
     def shortest_path(self, start, goal, limit, skip_bond=None, allowed=None):
@@ -354,9 +349,7 @@ class BondGraph:
                 if walk is None:
                     continue
                 found.add(bond)
-                for (a, here), (b, there) in zip(
-                    walk[:-1], walk[1:], strict=True
-                ):
+                for (a, here), (b, there) in itertools.pairwise(walk):
                     step = subtract(there, here)
                     found.update(
                         number
