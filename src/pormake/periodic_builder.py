@@ -1,0 +1,1351 @@
+"""Build frameworks from rods or sheets joined by linkers.
+
+A block that repeats in ``d`` directions already fills these directions of
+space. Shrink every such block to a point, and what remains of the framework
+is a net that repeats in the other ``3 - d`` directions only: a layer for
+parallel rods (``hcb`` for MOF-74, ``sql`` for MIL-53), and a simple chain
+for a stack of sheets (:func:`stack`). :class:`PeriodicBuilder` takes such a
+net, a :class:`~pormake.periodic_block.PeriodicBlock` for every node and a
+linker for every edge. One edge stands for all linkers between two blocks,
+as many per period as there are connection points facing each other.
+
+The build is a search followed by a refinement:
+
+1. Give all blocks a common period along the directions in which they repeat.
+2. For every node, list the orientations of its block, rotated, turned over
+   or mirrored, that point connection points at every neighbor.
+3. For every edge and every pair of orientations, find the ways to pair up
+   the connection points through linkers (:mod:`~pormake.periodic_joints`),
+   and combine the best ones over the whole net.
+4. Refine the most promising combinations: the free cell vectors, the
+   position of every block, and the rotation of rods about their axis are
+   chosen such that all joints fit as well as possible. Blocks and linkers
+   stay rigid.
+5. Turn straight linkers about their axes where atoms would overlap, and fuse
+   the bonds into a :class:`~pormake.framework.Framework`. The best fit among
+   the arrangements without overlap wins.
+
+Rods are parallel, and finite nodes cannot be mixed with periodic ones.
+"""
+
+import itertools
+from collections import defaultdict
+from dataclasses import dataclass, replace
+
+import ase
+import ase.neighborlist
+import numpy as np
+import scipy.optimize
+import scipy.sparse
+from ase.data import vdw_radii
+
+from .builder import Builder
+from .framework import Framework
+from .log import logger
+from .net import NetDescription, NetEdge, NetNode
+from .periodic_block import PeriodicBlock
+from .periodic_joints import (
+    BEND_LENGTH,
+    NO_LINKER,
+    TWIST_WEIGHT,
+    Linker,
+    Sites,
+    block_sites,
+    distinct_bonds,
+    find_joints,
+    joined,
+    superpose,
+    twist_mismatches,
+)
+from .topology import Topology
+
+# Blocks with different periods are stretched to a common one by at most this.
+MAX_STRAIN = 0.02
+MAX_REPEATS = 4
+
+# Joints that fit worse than this are not bonds any more (angstrom, degrees).
+MAX_GAP = 0.5
+MAX_BEND = 30.0
+
+# Atoms that are not bonded overlap below this fraction of the sum of their
+# van der Waals radii. Metals without a tabulated radius get the default.
+MIN_CONTACT = 0.75
+DEFAULT_RADIUS = 2.0
+# Where coplanar linkers would overlap, they are turned in steps of this
+# (degrees).
+TURN_STEP = 15
+
+# Combinations of orientations kept during the search, and refined after it.
+# In 60 builds with database linkers, 58 found the best fit of a search that
+# was several times wider.
+BEAM_WIDTH = 300
+N_REFINED = 16
+# Pairings of connection points tried per edge and pair of orientations.
+MAX_JOINTS = 4
+
+# Arrangements are different if their scores or volumes per cell differ by
+# more than this (square angstrom, relative).
+SCORE_TOLERANCE = 1e-4
+VOLUME_TOLERANCE = 1e-3
+
+# Two orientations of a block are the same if its atoms agree this well.
+SYMMETRY_TOLERANCE = 0.05
+
+# Rotations about the rod axis that are tried, in degrees.
+ROD_ROTATION_STEP = 5
+
+
+class PeriodicBuildError(ValueError):
+    """The blocks cannot be joined on the net."""
+
+
+@dataclass(frozen=True)
+class Junction:
+    """How well two blocks fit together at one bond between them.
+
+    Attributes
+    ----------
+    edge : int
+        Edge slot of the net.
+    node : int
+        Node slot on this side of the bond.
+    connection_point : int
+        Atom index of the connection point in the block at ``node``.
+    gap : float
+        Distance in angstrom between the connection points of both blocks.
+    bend : float
+        Angle in degrees by which the bonds to them miss a straight line.
+    twist : float
+        Angle in degrees between the planes that meet here, from 0 to 90.
+        NaN if one side has no planar group.
+    """
+
+    edge: int
+    node: int
+    connection_point: int
+    gap: float
+    bend: float
+    twist: float
+
+
+def stack(n_sheets=1):
+    """Return the net for a stack of sheets.
+
+    Parameters
+    ----------
+    n_sheets : int, optional
+        Number of sheets in one period of the stack. Each has a node type of
+        its own, so ``stack(2)`` allows for two different sheets.
+
+    Returns
+    -------
+    Topology
+        A chain along the third cell vector.
+    """
+    n = n_sheets
+    return Topology.from_net(
+        NetDescription(
+            name="stack",
+            space_group="P1",
+            cell=(10.0, 10.0, float(n), 90.0, 90.0, 90.0),
+            nodes=tuple(
+                NetNode(f"V{k + 1}", 2, (0.0, 0.0, k / n)) for k in range(n)
+            ),
+            edges=tuple(
+                NetEdge(
+                    (0.0, 0.0, (k + 0.5) / n),
+                    ((0.0, 0.0, k / n), (0.0, 0.0, (k + 1) / n)),
+                )
+                for k in range(n)
+            ),
+            periodicity=1,
+        )
+    )
+
+
+class PeriodicBuilder:
+    """Build frameworks from rods or sheets joined by linkers.
+
+    The counterpart of :class:`~pormake.builder.Builder` for nets whose nodes
+    are :class:`~pormake.periodic_block.PeriodicBlock` instances.
+    """
+
+    def build_by_type(self, topology, node_bbs, edge_bbs=None, **kwargs):
+        """Build a framework from the blocks of each node and edge type.
+
+        Parameters
+        ----------
+        topology : Topology
+            See :meth:`build`.
+        node_bbs : dict
+            Maps node type to its periodic block.
+        edge_bbs : dict, optional
+            Maps edge type (tuple of two node types) to its linker. The
+            blocks at both ends of other edges are bonded directly.
+        **kwargs
+            Forwarded to :meth:`build`.
+
+        Returns
+        -------
+        Framework
+            See :meth:`build`.
+        """
+        bbs = Builder().make_bbs_by_type(topology, node_bbs, edge_bbs)
+        return self.build(topology, bbs, **kwargs)
+
+    def build(self, topology, bbs, *, wrap=True):
+        """Build a framework from a block for every slot of the net.
+
+        Parameters
+        ----------
+        topology : Topology
+            A layer (``periodicity`` 2) for rods, a chain (``periodicity`` 1,
+            see :func:`stack`) for sheets. Only its connectivity and the
+            approximate directions of its edges are used.
+        bbs : list
+            Block of every slot: a ``PeriodicBlock`` for nodes; for edges a
+            ``BuildingBlock``, or ``None`` to bond the nodes directly. A
+            linker needs an even number of connection points, half of which
+            go to each side.
+        wrap : bool, optional
+            Whether to move all atoms into the unit cell.
+
+        Returns
+        -------
+        Framework
+            The framework. Rods run along the third cell vector, sheets
+            along the first two. ``info`` holds
+
+            ``topology``
+                The net in its final geometry.
+            ``located_bbs``
+                Per slot, the placed ``PeriodicBlock`` of a node, or a tuple
+                with the placed linkers of an edge.
+            ``junctions``
+                A :class:`Junction` for each side of every new bond.
+            ``max_gap``, ``max_bend``, ``max_twist``
+                Largest values among the junctions.
+            ``min_contact``
+                Shortest distance between atoms more than two bonds apart, as
+                a fraction of the sum of their van der Waals radii. Values
+                below about 0.75 mean that atoms overlap. Straight linkers
+                are turned about their axes, away from the coplanar
+                arrangement, where that prevents it.
+            ``strains``
+                Per slot, the relative change of the period of a node.
+            ``relax_obj``
+                Sum of squares that was minimized (square angstrom).
+            ``max_rmsd``, ``mean_rmsd``
+                Root mean square gap of the linkers in angstrom.
+
+        Raises
+        ------
+        PeriodicBuildError
+            If the blocks do not suit the net, have no common period, leave
+            connection points unpaired or cannot be joined without large
+            gaps or bends.
+        """
+        return self._frameworks(topology, bbs, wrap, only_best=True)[0]
+
+    def build_all(self, topology, bbs, *, wrap=True):
+        """Build every distinct way in which the blocks fit together.
+
+        Rods and sheets can often be joined in several ways, for example with
+        neighboring rods of equal or of opposite handedness, and which one a
+        material adopts may depend on more than the fit of its bonds.
+
+        Parameters
+        ----------
+        topology, bbs, wrap
+            See :meth:`build`.
+
+        Returns
+        -------
+        list of Framework
+            The frameworks that were found, those without overlapping atoms
+            first, and then by how well the blocks fit. The first is the
+            result of :meth:`build`. Mirror images are left out.
+
+        Raises
+        ------
+        PeriodicBuildError
+            See :meth:`build`.
+        """
+        return self._frameworks(topology, bbs, wrap, only_best=False)
+
+    def _frameworks(self, topology, bbs, wrap, only_best):
+        """Return the frameworks for :meth:`build` and :meth:`build_all`."""
+        assembly = _Assembly(topology, bbs)
+        solutions = sorted(
+            (assembly.refine(state) for state in assembly.search()),
+            key=lambda solution: round(solution.score, 6),
+        )
+        distinct = []
+        for solution in solutions:
+            if not any(solution.is_like(other) for other in distinct):
+                distinct.append(solution)
+
+        frameworks, refusal = [], None
+        for solution in distinct:
+            try:
+                framework = assembly.framework(solution, wrap)
+            except PeriodicBuildError as error:
+                # The first one has the smallest misfit.
+                refusal = refusal or error
+                continue
+            frameworks.append(framework)
+            if only_best and framework.info["min_contact"] >= MIN_CONTACT:
+                break
+        if not frameworks:
+            raise refusal
+        # No fit makes up for atoms on top of each other.
+        frameworks.sort(key=lambda f: f.info["min_contact"] < MIN_CONTACT)
+        if (contact := frameworks[0].info["min_contact"]) < MIN_CONTACT:
+            logger.warning(
+                "Atoms overlap: the closest are at %.0f%% of their van der "
+                "Waals distance.",
+                100 * contact,
+            )
+        return frameworks
+
+
+@dataclass(frozen=True)
+class _Edge:
+    """An edge of the net, from the first node to an image of the second."""
+
+    slot: int
+    nodes: tuple[int, int]
+    image: np.ndarray
+    ends: tuple[int, int]
+
+
+@dataclass(frozen=True)
+class _Pose:
+    """An orientation of a block that serves every edge of its node.
+
+    Attributes
+    ----------
+    matrix : numpy.ndarray of shape (3, 3)
+        Rotation or reflection, applied to row vectors from the right.
+    sites : Sites
+        The connection points after applying it.
+    ports : tuple of list of int
+        For each edge end at the node, the connection points that serve it.
+    """
+
+    matrix: np.ndarray
+    sites: Sites
+    ports: tuple[list[int], ...]
+
+
+@dataclass(frozen=True)
+class _State:
+    """A choice of a pose for every node and a joint for every edge."""
+
+    poses: dict
+    joints: dict
+    cost: float
+
+
+@dataclass(frozen=True)
+class _Closed:
+    """A state with positions, a cell and links that close the net.
+
+    ``positions`` has one row per node, and ``links`` holds the links of
+    every edge slot.
+    """
+
+    cost: float
+    poses: dict
+    links: dict
+    positions: np.ndarray
+    cell: np.ndarray
+
+
+@dataclass(frozen=True)
+class _Solution:
+    """A refined arrangement.
+
+    ``matrices`` and ``positions`` place the block of every node, ``cell``
+    holds the unit cell, and ``links`` the linkers of every edge slot as
+    ``(link, targets, matrix, shift)``.
+    """
+
+    cell: np.ndarray
+    matrices: dict
+    positions: dict
+    links: dict
+    misfit: float
+    score: float
+
+    def is_like(self, other):
+        """Return whether two solutions are most likely mirror images."""
+        return _is_alike(self.score, self.cell, other.score, other.cell)
+
+
+def _is_alike(cost, cell, other_cost, other_cell):
+    """Return whether two arrangements are most likely copies.
+
+    Copies under a symmetry of the net or the blocks, mirror images included,
+    fit equally well and have the same volume.
+    """
+    ratio = abs(np.linalg.det(cell) / np.linalg.det(other_cell))
+    return (
+        abs(cost - other_cost) < SCORE_TOLERANCE
+        and abs(ratio - 1.0) < VOLUME_TOLERANCE
+    )
+
+
+class _Assembly:
+    """The working state of one build."""
+
+    def __init__(self, topology, bbs):
+        """Check the input and derive everything that does not change."""
+        self.topology = topology
+        self.linker_bbs = {int(e): bbs[e] for e in topology.edge_indices}
+        self.nodes = [int(i) for i in topology.node_indices]
+        d = _check_blocks(topology, bbs)
+
+        # Directions in which the blocks repeat, and those of the net.
+        self.block_axes = [2] if d == 1 else [0, 1]
+        self.net_axes = [k for k in range(3) if k not in self.block_axes]
+        self.blocks, self.strains = _with_common_period(
+            {i: bbs[i] for i in self.nodes}
+        )
+        self.lattice = self.blocks[self.nodes[0]].lattice
+
+        self.edges, directions = _read_edges(topology, self.net_axes)
+        self.linkers = {
+            e: Linker(NO_LINKER if bb is None else block_sites(bb))
+            for e, bb in self.linker_bbs.items()
+        }
+        for e, linker in self.linkers.items():
+            if (n := len(linker.sites.points)) % 2 or n == 0:
+                raise PeriodicBuildError(
+                    f"the linker {self.linker_bbs[e].name} on edge slot {e} "
+                    f"has {n} connection points; an even number is needed"
+                )
+        self.poses = {i: self._find_poses(i, directions[i]) for i in self.nodes}
+
+    # Stage 2: orientations.
+
+    def _find_poses(self, node, directions):
+        """Return the distinct orientations of a block that serve its edges.
+
+        ``directions`` are those of the edge ends at the node.
+        """
+        block = self.blocks[node]
+        sites = block_sites(block)
+        directions = directions / np.linalg.norm(
+            directions, axis=1, keepdims=True
+        )
+
+        # Only the direction towards a neighbor counts, not the slope.
+        flat = sites.directions.copy()
+        flat[:, self.block_axes] = 0.0
+        norms = np.linalg.norm(flat, axis=1, keepdims=True)
+        if norms.min(initial=1.0) < 1e-3:
+            raise PeriodicBuildError(
+                f"{block.name}: a connection point is directed along the "
+                "block instead of towards a neighbor"
+            )
+        flat = flat / norms
+
+        found = {}
+        for variant, matrix in enumerate(self._orthogonal_matrices(block)):
+            cosines = flat @ matrix @ directions.T
+            ends = np.argmax(cosines.round(6), axis=1)
+            if len(set(ends.tolist())) < len(directions):
+                continue
+            misfit = np.sum((flat @ matrix - directions[ends]) ** 2)
+            key = (variant // self.n_rotations, tuple(ends.tolist()))
+            if key not in found or misfit < found[key][0] - 1e-6:
+                found[key] = (misfit, matrix, ends)
+
+        poses, images = [], []
+        for _, matrix, ends in sorted(
+            found.values(), key=lambda item: item[0].round(6)
+        ):
+            image = block.transformed(matrix)
+            if any(self._is_same(image, other) for other in images):
+                continue
+            images.append(image)
+            poses.append(
+                _Pose(
+                    matrix,
+                    sites.moved(matrix),
+                    tuple(
+                        np.flatnonzero(ends == end).tolist()
+                        for end in range(len(directions))
+                    ),
+                )
+            )
+        if not poses:
+            raise PeriodicBuildError(
+                f"{block.name} on node slot {node} cannot point its "
+                f"{len(sites.points)} connection points per period at "
+                f"{len(directions)} neighbors"
+            )
+        return poses
+
+    @property
+    def n_rotations(self):
+        """int: Consecutive matrices that differ by a rotation of a rod."""
+        return 360 // ROD_ROTATION_STEP if self.block_axes == [2] else 1
+
+    def _orthogonal_matrices(self, block):
+        """Yield all candidate rotations and reflections of a block."""
+        if self.block_axes == [2]:
+            # As it is, turned over, mirrored, turned over and mirrored.
+            for signs in [(1, 1, 1), (1, -1, -1), (1, -1, 1), (1, 1, -1)]:
+                for k in range(self.n_rotations):
+                    yield np.diag(signs) @ _rotation(
+                        np.radians(k * ROD_ROTATION_STEP)
+                    )
+            return
+
+        # Sheets: the symmetry operations of their lattice, up or down.
+        lattice = block.lattice[:, :2]
+        metric = lattice @ lattice.T
+        entries = itertools.product((1, 0, -1), repeat=4)
+        for w in (np.array(e).reshape(2, 2) for e in entries):
+            if np.abs(w @ metric @ w.T - metric).max() > 1e-3 * metric.max():
+                continue
+            # Remove the tiny strain allowed by the tolerance.
+            u, _, vt = np.linalg.svd(np.linalg.inv(lattice) @ w @ lattice)
+            for up in (1.0, -1.0):
+                matrix = np.diag([0.0, 0.0, up])
+                matrix[:2, :2] = u @ vt
+                yield matrix
+
+    def _is_same(self, block, other):
+        """Return whether two blocks differ only by a translation."""
+        numbers = block.atoms.numbers
+        kinds, counts = np.unique(numbers, return_counts=True)
+        rare = np.flatnonzero(numbers == kinds[np.argmin(counts)])
+        inverse = np.linalg.pinv(self.lattice)
+        differs = numbers[:, np.newaxis] != numbers
+        for k in rare:
+            shift = other.atoms.positions[rare[0]] - block.atoms.positions[k]
+            offsets = (
+                block.atoms.positions[:, np.newaxis]
+                + shift
+                - other.atoms.positions
+            )
+            offsets -= np.rint(offsets @ inverse) @ self.lattice
+            distances = np.linalg.norm(offsets, axis=-1) + 1e3 * differs
+            if distances.min(axis=1).max() < SYMMETRY_TOLERANCE:
+                return True
+        return False
+
+    # Stage 3: combination.
+
+    def search(self):
+        """Return the most promising combinations of poses and joints.
+
+        Nodes are added one by one, each next to one that is already placed,
+        and only the best partial combinations are kept.
+        """
+        cache = {}
+
+        def joints(edge, pose, other_pose):
+            """Return the joints of an edge for two poses, given by index."""
+            key = (edge.slot, pose, other_pose)
+            if key not in cache:
+                i, j = edge.nodes
+                one, two = self.poses[i][pose], self.poses[j][other_pose]
+                cache[key] = find_joints(
+                    one.sites,
+                    one.ports[edge.ends[0]],
+                    two.sites,
+                    two.ports[edge.ends[1]],
+                    self.linkers[edge.slot],
+                    self.lattice,
+                )[:MAX_JOINTS]
+            return cache[key]
+
+        states = [_State({}, {}, 0.0)]
+        for node, edges in self._growth():
+            grown = []
+            for state, pose in itertools.product(
+                states, range(len(self.poses[node]))
+            ):
+                poses = {**state.poses, node: pose}
+                options = [
+                    joints(edge, *(poses[i] for i in edge.nodes))
+                    for edge in edges
+                ]
+                for chosen in itertools.product(*options):
+                    cost = state.cost + sum(joint.cost for joint in chosen)
+                    slots = (edge.slot for edge in edges)
+                    grown.append(
+                        _State(
+                            poses,
+                            state.joints
+                            | dict(zip(slots, chosen, strict=True)),
+                            cost,
+                        )
+                    )
+            if not grown:
+                self._raise_unpaired(edges)
+            grown.sort(key=lambda state: round(state.cost, 6))
+            states = grown[:BEAM_WIDTH]
+
+        closed = [self._close(state) for state in states]
+        closed.sort(key=lambda item: round(item.cost, 6))
+        # The net and the blocks have symmetries, so most combinations are
+        # copies of others, which must not take the place of different ones.
+        distinct = []
+        for item in closed:
+            if not any(
+                _is_alike(item.cost, item.cell, other.cost, other.cell)
+                for other in distinct
+            ):
+                distinct.append(item)
+            if len(distinct) == N_REFINED:
+                break
+        return distinct
+
+    def _growth(self):
+        """Yield the nodes in an order in which the net grows connected.
+
+        Each comes with its edges to itself and to the nodes before it.
+        """
+        placed, queue = [], [self.nodes[0]]
+        while queue:
+            node = queue.pop(0)
+            placed.append(node)
+            yield (
+                node,
+                [
+                    edge
+                    for edge in self.edges
+                    if node in edge.nodes and set(edge.nodes) <= set(placed)
+                ],
+            )
+            for edge in self.edges:
+                for one, two in (edge.nodes, edge.nodes[::-1]):
+                    if one == node and two not in (*placed, *queue):
+                        queue.append(two)
+        if len(placed) < len(self.nodes):
+            raise PeriodicBuildError(
+                f"the net {self.topology.name} is not connected"
+            )
+
+    def _raise_unpaired(self, edges):
+        """Report why no joint was found on any of some edges."""
+        for edge in edges:
+            i, j = edge.nodes
+            counts = [
+                sorted({len(pose.ports[end]) for pose in self.poses[node]})
+                for node, end in zip(edge.nodes, edge.ends, strict=True)
+            ]
+            linker = self.linker_bbs[edge.slot]
+            size = 2 * self.linkers[edge.slot].size
+            if counts[0] != counts[1] or any(
+                n % (size // 2) for n in counts[0] + counts[1]
+            ):
+                raise PeriodicBuildError(
+                    f"edge slot {edge.slot} joins {self.blocks[i].name} "
+                    f"(node slot {i}), which has {counts[0]} connection "
+                    f"points per {self._period_text()} on this side, to "
+                    f"{self.blocks[j].name} (node slot {j}) with {counts[1]}; "
+                    f"a linker with {size} connection points needs equal "
+                    f"multiples of {size // 2}"
+                )
+        names = [self.linker_bbs[edge.slot] for edge in edges]
+        raise PeriodicBuildError(
+            "no arrangement pairs up all connection points on the edge slots "
+            f"{[edge.slot for edge in edges]} with the linkers {names}; the "
+            f"distances between the connection points of {linker} do not "
+            "occur in the blocks"
+        )
+
+    def _period_text(self):
+        """Return the size of the common period for messages."""
+        return (
+            " x ".join(f"{v:.2f}" for v in np.linalg.norm(self.lattice, axis=1))
+            + " angstrom"
+        )
+
+    def _close(self, state):
+        """Fit positions and cell to the displacements across all edges.
+
+        Displacements are known up to a period of the blocks. The free
+        vectors of the cell absorb this on some edges; on all others, the
+        period has to be chosen such that the net closes.
+
+        Returns
+        -------
+        _Closed
+            The start of a refinement.
+        """
+        inverse = np.linalg.pinv(self.lattice)
+        # Follow the net from node to node, without wrapping into the cell.
+        positions = {self.nodes[0]: np.zeros(3)}
+        cells = {self.nodes[0]: np.zeros(3, dtype=int)}
+        loops = []
+        remaining = list(self.edges)
+        while remaining:
+            for edge in list(remaining):
+                i, j = edge.nodes
+                joint = state.joints[edge.slot]
+                if i in positions and j in positions:
+                    loops.append(edge)
+                elif i in positions:
+                    positions[j] = positions[i] + joint.displacement
+                    cells[j] = cells[i] + edge.image
+                elif j in positions:
+                    positions[i] = positions[j] - joint.displacement
+                    cells[i] = cells[j] - edge.image
+                else:
+                    continue
+                remaining.remove(edge)
+
+        def crossing(edge):
+            """Return the free cell vectors an edge crosses."""
+            i, j = edge.nodes
+            return (edge.image + cells[i] - cells[j])[self.net_axes]
+
+        # Cell vectors follow from as many loops as there are vectors.
+        best = min(
+            (
+                chosen
+                for chosen in itertools.combinations(loops, len(self.net_axes))
+                if _volume([crossing(edge) for edge in chosen]) > 0
+            ),
+            key=lambda chosen: _volume([crossing(edge) for edge in chosen]),
+        )
+        vectors = np.linalg.solve(
+            np.array([crossing(edge) for edge in best], dtype=float),
+            np.array(
+                [
+                    state.joints[edge.slot].displacement
+                    - positions[edge.nodes[1]]
+                    + positions[edge.nodes[0]]
+                    for edge in best
+                ]
+            ),
+        )
+
+        links, rows, displacements = {}, [], []
+        n_free = len(self.nodes) - 1
+        for edge in self.edges:
+            i, j = edge.nodes
+            joint = state.joints[edge.slot]
+            actual = positions[j] + crossing(edge) @ vectors - positions[i]
+            shift = np.rint((joint.displacement - actual) @ inverse).astype(int)
+            links[edge.slot] = [link.moved(shift) for link in joint.links]
+            displacements.append(joint.displacement - shift @ self.lattice)
+            row = np.zeros(n_free + len(self.net_axes))
+            for node, sign in ((i, -1.0), (j, 1.0)):
+                if node != self.nodes[0]:
+                    row[self.nodes.index(node) - 1] += sign
+            row[n_free:] = edge.image[self.net_axes]
+            rows.append(row)
+        rows, displacements = np.array(rows), np.array(displacements)
+        solution = np.linalg.lstsq(rows, displacements, rcond=None)[0]
+        cost = state.cost + np.sum((rows @ solution - displacements) ** 2)
+        return _Closed(
+            cost=cost,
+            poses=state.poses,
+            links=links,
+            positions=np.vstack([np.zeros(3), solution[:n_free]]),
+            cell=self._cell(solution[n_free:]),
+        )
+
+    def _cell(self, free):
+        """Return the unit cell with the given free vectors."""
+        cell = np.zeros((3, 3))
+        cell[self.net_axes] = free
+        cell[self.block_axes] = self.lattice
+        return cell
+
+    # Stage 4: refinement.
+
+    def refine(self, closed):
+        """Move the blocks and change the cell until the joints fit best."""
+        poses, links, positions = closed.poses, closed.links, closed.positions
+        vectors = closed.cell[self.net_axes]
+        sites = [self.poses[i][poses[i]].sites for i in self.nodes]
+        groups = self._link_arrays(links, sites)
+        n_vectors, n_free = len(vectors), len(self.nodes) - 1
+        turns = self.block_axes == [2]
+
+        def unpack(x):
+            """Return the free cell vectors, positions and rotations."""
+            split = 3 * n_vectors
+            shifts = np.zeros((len(self.nodes), 3))
+            shifts[1:] = x[split : split + 3 * n_free].reshape(-1, 3)
+            angles = np.zeros(len(self.nodes))
+            if turns:
+                angles[1:] = x[split + 3 * n_free :]
+            return x[:split].reshape(-1, 3), shifts, angles
+
+        def residuals(x):
+            """Return gaps and bends of all joints."""
+            free, shifts, angles = unpack(x)
+            rotations = np.array([_rotation(angle) for angle in angles])
+            parts = []
+            for group in groups:
+                turn = rotations[group.nodes]
+                points = (
+                    np.einsum("mkx,mkxy->mky", group.points, turn)
+                    + shifts[group.nodes]
+                    + group.images @ free
+                )
+                directions = np.einsum("mkx,mkxy->mky", group.directions, turn)
+                matrices = superpose(
+                    group.own_points,
+                    group.own_directions,
+                    points,
+                    directions,
+                )
+                gaps = group.own_points @ matrices - points
+                gaps -= gaps.mean(axis=1, keepdims=True)
+                bends = group.own_directions @ matrices + directions
+                parts += [gaps.ravel(), BEND_LENGTH * bends.ravel()]
+            return np.concatenate(parts)
+
+        start = np.concatenate(
+            [
+                vectors.ravel(),
+                positions[1:].ravel(),
+                np.zeros(n_free if turns else 0),
+            ]
+        )
+        result = scipy.optimize.least_squares(
+            residuals, start, xtol=1e-10, ftol=1e-10, gtol=1e-10
+        )
+        free, shifts, angles = unpack(result.x)
+        # A cell vector may be exchanged for one that is a period further.
+        periods = np.rint(free @ np.linalg.pinv(self.lattice)).astype(int)
+        free = free - periods @ self.lattice
+        cell = self._cell(free)
+
+        matrices = {
+            i: self.poses[i][poses[i]].matrix @ _rotation(angle)
+            for i, angle in zip(self.nodes, angles, strict=True)
+        }
+        places = dict(zip(self.nodes, shifts, strict=True))
+        placed = {
+            i: site.moved(_rotation(angle), shift)
+            for i, site, angle, shift in zip(
+                self.nodes, sites, angles, shifts, strict=True
+            )
+        }
+        laid, twists = {}, 0.0
+        for edge in self.edges:
+            i, j = edge.nodes
+            linker = self.linkers[edge.slot]
+            laid[edge.slot] = []
+            for link in links[edge.slot]:
+                link = link.moved(edge.image[self.net_axes] @ periods)
+                far = placed[j].moved(np.eye(3), edge.image @ cell)
+                targets = joined(link, placed[i], far, self.lattice)
+                matrix, shift = linker.placed(link.order, targets)
+                own = linker.sites.ordered(link.order).moved(matrix, shift)
+                twists += np.sum(twist_mismatches(linker, own, targets))
+                laid[edge.slot].append((link, targets, matrix, shift))
+        misfit = 2.0 * float(result.cost)
+        return _Solution(
+            cell=cell,
+            matrices=matrices,
+            positions=places,
+            links=laid,
+            misfit=misfit,
+            score=misfit + TWIST_WEIGHT * twists,
+        )
+
+    def _link_arrays(self, links, sites):
+        """Collect the links into arrays, grouped by the size of the linker."""
+        groups = defaultdict(list)
+        for edge in self.edges:
+            i, j = (self.nodes.index(node) for node in edge.nodes)
+            linker = self.linkers[edge.slot]
+            for link in links[edge.slot]:
+                targets = joined(link, sites[i], sites[j], self.lattice)
+                own = linker.sites.ordered(link.order)
+                q = linker.size
+                images = np.zeros((2 * q, len(self.net_axes)))
+                images[q:] = edge.image[self.net_axes]
+                groups[q].append(
+                    (
+                        np.array([i] * q + [j] * q),
+                        images,
+                        targets.points,
+                        targets.directions,
+                        own.points,
+                        own.directions,
+                    )
+                )
+        return [
+            _LinkGroup(
+                *(np.array(column) for column in zip(*rows, strict=True))
+            )
+            for rows in groups.values()
+        ]
+
+    # Stage 5: the framework.
+
+    def framework(self, solution, wrap):
+        """Turn a refined arrangement into a framework."""
+        self._check_fit(self._measure(solution))
+        solution = self._without_overlap(solution)
+        junctions = self._measure(solution)
+
+        located = self._locate(solution)
+        atoms, bonds, bond_types = self._fuse(solution, located)
+        twists = [j.twist for j in junctions if not np.isnan(j.twist)]
+        gaps = defaultdict(list)
+        for junction in junctions:
+            gaps[junction.edge].append(junction.gap)
+        rmsds = [np.sqrt(np.mean(np.square(g))) for g in gaps.values()]
+        info = {
+            "topology": self._final_net(solution),
+            "located_bbs": located,
+            "junctions": junctions,
+            "max_gap": max(j.gap for j in junctions),
+            "max_bend": max(j.bend for j in junctions),
+            "max_twist": max(twists) if twists else np.nan,
+            "min_contact": _min_contact(atoms, bonds),
+            "strains": self.strains,
+            "relax_obj": solution.misfit,
+            "max_rmsd": max(rmsds),
+            "mean_rmsd": float(np.mean(rmsds)),
+        }
+        return Framework(atoms, bonds, bond_types, info, wrap=wrap)
+
+    def _without_overlap(self, solution):
+        """Turn straight linkers about their axes where atoms overlap.
+
+        All turn by the same angle, so that rotations and inversions of the
+        crystal survive. It is the smallest that makes enough room, because
+        planar groups prefer to be coplanar, or else the one that makes most.
+        """
+
+        def contact(solution):
+            atoms, bonds, _ = self._fuse(solution, self._locate(solution))
+            return _min_contact(atoms, bonds)
+
+        best, most_room = solution, contact(solution)
+        if not any(
+            linker.is_straight and linker.sites is not NO_LINKER
+            for linker in self.linkers.values()
+        ):
+            return best
+        # Angles in the order 15, -15, 30, ... 90.
+        for step in range(TURN_STEP, 90 + TURN_STEP, TURN_STEP):
+            for angle in (step, -step):
+                if most_room >= MIN_CONTACT:
+                    return best
+                turned = self._turned(solution, np.radians(angle))
+                room = contact(turned)
+                # The ends of a linker are not exactly in line, so a turn may
+                # bend its bonds.
+                if room > most_room and _is_joined(self._measure(turned)):
+                    best, most_room = turned, room
+        return best
+
+    def _turned(self, solution, angle):
+        """Return a solution with all straight linkers turned by an angle.
+
+        Around every node, all turn in the same sense if the net can be
+        divided into two kinds of nodes that are neighbors of each other only.
+        """
+        kinds = {}
+        for node, edges in self._growth():
+            others = [i for edge in edges for i in edge.nodes if i != node]
+            kinds[node] = 1 - kinds[others[0]] if others else 0
+
+        links = dict(solution.links)
+        for edge in self.edges:
+            linker = self.linkers[edge.slot]
+            if not linker.is_straight or linker.sites is NO_LINKER:
+                continue
+            i, j = edge.nodes
+            signed = -angle if kinds[i] > kinds[j] else angle
+            links[edge.slot] = [
+                (
+                    link,
+                    targets,
+                    *linker.turned(link.order, matrix, shift, signed),
+                )
+                for link, targets, matrix, shift in links[edge.slot]
+            ]
+        return replace(solution, links=links)
+
+    def _locate(self, solution):
+        """Return the placed block, or tuple of linkers, for every slot."""
+        located = [None] * self.topology.n_slots
+        for i in self.nodes:
+            located[i] = self.blocks[i].transformed(
+                solution.matrices[i], solution.positions[i]
+            )
+        for edge in self.edges:
+            bb = self.linker_bbs[edge.slot]
+            if bb is None:
+                continue
+            copies = []
+            for _, _, matrix, shift in solution.links[edge.slot]:
+                placed = bb.copy()
+                placed.atoms.set_positions(bb.atoms.positions @ matrix + shift)
+                copies.append(placed)
+            located[edge.slot] = tuple(copies)
+        return located
+
+    def _measure(self, solution):
+        """Return a junction for each side of every new bond."""
+        junctions = []
+        for edge in self.edges:
+            linker = self.linkers[edge.slot]
+            q = linker.size
+            for link, targets, matrix, shift in solution.links[edge.slot]:
+                own = linker.sites.ordered(link.order).moved(matrix, shift)
+                points, directions = own.points, own.directions
+                if self.linker_bbs[edge.slot] is None:
+                    # Each block faces the other one.
+                    points = targets.points[::-1]
+                    directions = targets.directions[::-1]
+                gaps = np.linalg.norm(points - targets.points, axis=1)
+                bends = np.degrees(
+                    2
+                    * np.arcsin(
+                        np.clip(
+                            np.linalg.norm(
+                                directions + targets.directions, axis=1
+                            )
+                            / 2,
+                            0,
+                            1,
+                        )
+                    )
+                )
+                twists = _twist_angles(linker, own, targets)
+                points = link.first + link.second
+                for k in range(2 * q):
+                    node = edge.nodes[k // q]
+                    indices = self.blocks[node].connection_point_indices
+                    junctions.append(
+                        Junction(
+                            edge=edge.slot,
+                            node=node,
+                            connection_point=int(indices[points[k]]),
+                            gap=float(gaps[k]),
+                            bend=float(bends[k]),
+                            twist=float(twists[k]),
+                        )
+                    )
+        return junctions
+
+    def _check_fit(self, junctions):
+        """Refuse a framework in which some joints are not bonds."""
+        if not _is_joined(junctions):
+            worst = max(
+                junctions,
+                key=lambda j: max(j.gap / MAX_GAP, j.bend / MAX_BEND),
+            )
+            linker = self.linker_bbs[worst.edge]
+            raise PeriodicBuildError(
+                f"the blocks do not fit together on {self.topology.name}: at "
+                f"best, connection point {worst.connection_point} of "
+                f"{self.blocks[worst.node].name} (node slot {worst.node}) is "
+                f"{worst.gap:.2f} angstrom away from its partner and bent by "
+                f"{worst.bend:.0f} degrees on edge slot {worst.edge} "
+                f"({'no linker' if linker is None else linker.name}); the "
+                f"limits are {MAX_GAP} angstrom and {MAX_BEND:.0f} degrees"
+            )
+
+    def _fuse(self, solution, located):
+        """Merge all blocks, replacing connection points by bonds."""
+        pieces = [located[i] for i in self.nodes]
+        offsets, total = {}, 0
+        for i, piece in zip(self.nodes, pieces, strict=True):
+            offsets[i] = total
+            total += piece.n_atoms
+
+        fused = []
+        for edge in self.edges:
+            placed = located[edge.slot]
+            q = self.linkers[edge.slot].size
+            for n, (link, targets, _, _) in enumerate(
+                solution.links[edge.slot]
+            ):
+                ends = [
+                    offsets[edge.nodes[k // q]] + targets.anchors[k]
+                    for k in range(2 * q)
+                ]
+                if placed is None:
+                    fused.append(tuple(ends))
+                    continue
+                own = self.linkers[edge.slot].sites.anchors[list(link.order)]
+                fused += zip(ends, (own + total).tolist(), strict=True)
+                pieces.append(placed[n])
+                total += placed[n].n_atoms
+
+        atoms = ase.Atoms(cell=solution.cell, pbc=True)
+        bonds, bond_types = [], []
+        for piece in pieces:
+            own, types = piece.bonds, piece.bond_types
+            if not isinstance(piece, PeriodicBlock):
+                own, types = distinct_bonds(piece)
+            bonds.append(own + len(atoms))
+            bond_types += types
+            part = piece.atoms.copy()
+            part.info = {}
+            atoms += part
+        bonds = np.vstack([*bonds, np.array(fused)])
+        bond_types += ["S"] * len(fused)
+
+        # Every connection point has one bond, which the fused bonds replace.
+        real = np.flatnonzero(atoms.numbers != 0)
+        renumbered = np.full(len(atoms), -1)
+        renumbered[real] = np.arange(len(real))
+        bonds = renumbered[bonds]
+        kept = (bonds >= 0).all(axis=1)
+        bond_types = [t for t, k in zip(bond_types, kept, strict=True) if k]
+        return atoms[real], bonds[kept], bond_types
+
+    def _final_net(self, solution):
+        """Return a copy of the net with its nodes on the blocks."""
+        net = self.topology.copy()
+        positions = net.atoms.positions.copy()
+        for i, position in solution.positions.items():
+            positions[i] = position
+        records = [[] for _ in range(net.n_slots)]
+        for edge in self.edges:
+            i, j = edge.nodes
+            half = (
+                positions[j] + edge.image @ solution.cell - positions[i]
+            ) / 2
+            positions[edge.slot] = positions[i] + half
+            records[edge.slot] = [(i, -half), (j, half)]
+            records[i].append((edge.slot, half))
+            records[j].append((edge.slot, -half))
+        net.atoms.set_cell(solution.cell)
+        net.atoms.set_positions(positions)
+        net.neighbor_list.set_data(records)
+        return net
+
+
+@dataclass(frozen=True)
+class _LinkGroup:
+    """Arrays over ``m`` links with ``k`` connection points each.
+
+    ``nodes`` has shape ``(m, k)``, ``images`` ``(m, k, n_free)`` and all
+    others ``(m, k, 3)``.
+    """
+
+    nodes: np.ndarray
+    images: np.ndarray
+    points: np.ndarray
+    directions: np.ndarray
+    own_points: np.ndarray
+    own_directions: np.ndarray
+
+
+def _rotation(angle):
+    """Return the matrix that turns row vectors about z by an angle."""
+    cos, sin = np.cos(angle), np.sin(angle)
+    return np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _volume(vectors):
+    """Return the volume spanned by integer vectors, as an integer."""
+    return abs(round(np.linalg.det(np.array(vectors))))
+
+
+def _is_joined(junctions):
+    """Return whether all joints fit well enough to be bonds."""
+    return all(j.gap <= MAX_GAP and j.bend <= MAX_BEND for j in junctions)
+
+
+def _min_contact(atoms, bonds):
+    """Return the shortest contact between atoms that are not bonded.
+
+    Atoms at most two bonds apart are left out, as they are close anyway. The
+    result is relative to the van der Waals radii and 1 at most.
+    """
+    radii = vdw_radii[atoms.numbers]
+    radii = np.where(np.isnan(radii), DEFAULT_RADIUS, radii)
+    first, second, distances = ase.neighborlist.neighbor_list(
+        "ijd", atoms, radii
+    )
+    n = len(atoms)
+    links = scipy.sparse.coo_array(
+        (np.ones(len(bonds), dtype=int), bonds.T), (n, n)
+    ).tocsr()
+    links = links + links.T
+    near = scipy.sparse.coo_array(links + links @ links)
+    apart = ~np.isin(first * n + second, near.row * n + near.col)
+    ratios = distances / (radii[first] + radii[second])
+    return float(ratios[apart].min(initial=1.0))
+
+
+def _twist_angles(linker, own, targets):
+    """Return the angle in degrees between the planes at each joint."""
+    facing = own.normals
+    if linker.is_straight and not linker.has_planes:
+        facing = targets.normals[::-1]
+    angles = []
+    for normal, other, axis in zip(
+        targets.normals, facing, own.directions, strict=True
+    ):
+        # Compare the planes along the joint: drop what lies along its axis.
+        one = normal - (normal @ axis) * axis
+        two = other - (other @ axis) * axis
+        norms = np.linalg.norm(one) * np.linalg.norm(two)
+        angles.append(
+            np.degrees(np.arccos(np.clip(abs(one @ two) / norms, 0.0, 1.0)))
+            if norms > 0.1
+            else np.nan
+        )
+    return angles
+
+
+def _check_blocks(topology, bbs):
+    """Check that the blocks repeat where the net does not.
+
+    Returns
+    -------
+    int
+        Number of directions in which the blocks repeat.
+    """
+    needed = 3 - topology.periodicity
+    if needed == 0:
+        raise PeriodicBuildError(
+            f"the net {topology.name} repeats in three directions and leaves "
+            "none to rods or sheets; use a layer for rods, "
+            "pormake.periodic_builder.stack() for sheets, or "
+            "pormake.Builder for finite blocks"
+        )
+    for i in topology.node_indices:
+        found = bbs[i].periodicity if isinstance(bbs[i], PeriodicBlock) else 0
+        if found != needed:
+            raise PeriodicBuildError(
+                f"the net {topology.name} repeats in {topology.periodicity} "
+                f"direction(s), so its nodes have to be blocks that repeat in "
+                f"the other {needed}, but {bbs[i]!r} on node slot {i} repeats "
+                f"in {found}"
+            )
+    return needed
+
+
+def _with_common_period(blocks):
+    """Repeat and stretch blocks until all have the same lattice.
+
+    Parameters
+    ----------
+    blocks : dict
+        Periodic block of every node slot.
+
+    Returns
+    -------
+    blocks : dict
+        The adapted blocks.
+    strains : dict
+        Largest relative change of a period of each.
+    """
+    lattices = np.array([block.lattice for block in blocks.values()])
+    names = [block.name for block in blocks.values()]
+    lengths = np.linalg.norm(lattices, axis=2)
+    repeats = np.column_stack(
+        [_common_multiple(column, names) for column in lengths.T]
+    )
+    targets = np.mean(lengths * repeats, axis=0)
+    common = np.diag(targets)
+    if len(targets) == 1:
+        common = np.array([[0.0, 0.0, targets[0]]])
+    else:
+        cosines = np.sum(lattices[:, 0] * lattices[:, 1], axis=1) / np.prod(
+            lengths, axis=1
+        )
+        angles = np.degrees(np.arccos(cosines))
+        if np.ptp(angles) > np.degrees(MAX_STRAIN):
+            raise PeriodicBuildError(
+                "the sheets have different cell angles: "
+                + ", ".join(
+                    f"{name} {angle:.1f} degrees"
+                    for name, angle in zip(names, angles, strict=True)
+                )
+            )
+        angle = np.radians(np.mean(angles))
+        common = np.array(
+            [
+                [targets[0], 0.0, 0.0],
+                [
+                    targets[1] * np.cos(angle),
+                    targets[1] * np.sin(angle),
+                    0.0,
+                ],
+            ]
+        )
+        common[np.abs(common) < 1e-9] = 0.0
+
+    adapted = {
+        i: block.fitted(count.tolist(), common)
+        for (i, block), count in zip(blocks.items(), repeats, strict=True)
+    }
+    strains = {
+        i: float(np.abs(targets / length - 1.0).max())
+        for i, length in zip(blocks, lengths * repeats, strict=True)
+    }
+    return adapted, strains
+
+
+def _common_multiple(lengths, names):
+    """Return small multiples of some periods that agree with each other."""
+    best = None
+    for first in range(1, MAX_REPEATS + 1):
+        repeats = np.rint(first * lengths[0] / lengths).astype(int)
+        if repeats.min() < 1 or repeats.max() > MAX_REPEATS:
+            continue
+        multiples = repeats * lengths
+        strain = np.abs(multiples.mean() / multiples - 1.0).max()
+        if strain <= MAX_STRAIN:
+            return repeats
+        if best is None or strain < best[0]:
+            best = (strain, repeats)
+    periods = dict.fromkeys(
+        f"{name} ({length:.3f} angstrom)"
+        for name, length in zip(names, lengths, strict=True)
+    )
+    message = "no common period for " + ", ".join(periods)
+    if best is not None:
+        message += (
+            f": {best[1].tolist()} periods come closest, but need a strain of "
+            f"{100 * best[0]:.1f}%, the limit is {100 * MAX_STRAIN:.0f}%"
+        )
+    raise PeriodicBuildError(message)
+
+
+def _read_edges(topology, net_axes):
+    """Return the edges of a net and the directions at every node.
+
+    Returns
+    -------
+    edges : list of _Edge
+        In the order of their slots.
+    directions : dict
+        For every node slot, one vector per edge end, which ``_Edge.ends``
+        refers to. Components along the other axes are zero.
+    """
+    positions = topology.atoms.positions
+    inverse = np.linalg.inv(topology.atoms.cell.array)
+    edges, directions = [], defaultdict(list)
+    for e in topology.edge_indices.tolist():
+        first, second = topology.neighbor_list[e]
+        i, j = int(first.index), int(second.index)
+        vector = second.distance_vector - first.distance_vector
+        image = np.rint(
+            (positions[i] + vector - positions[j]) @ inverse
+        ).astype(int)
+        flat = np.zeros(3)
+        flat[net_axes] = vector[net_axes]
+        directions[i].append(flat)
+        directions[j].append(-flat)
+        ends = (len(directions[i]) - 1, len(directions[j]) - 1)
+        if i == j:
+            ends = (len(directions[i]) - 2, len(directions[i]) - 1)
+        edges.append(_Edge(e, (i, j), image, ends))
+    return edges, {i: np.array(v) for i, v in directions.items()}

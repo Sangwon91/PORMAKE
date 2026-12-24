@@ -1,0 +1,209 @@
+"""The file format of rods and sheets, and how blocks are cut from crystals."""
+
+import ase
+import numpy as np
+import pytest
+
+from pormake import BuildingBlock
+from pormake.periodic_block import (
+    PeriodicBlock,
+    cut_blocks,
+    load_periodic_block,
+    periodic_block_names,
+)
+
+# A chain -Mg-O-Mg-O- with two connection points on the metal. Both neighbors
+# of an atom in the chain are images of the same atom.
+CHAIN = """\
+4
+Lattice="9 0 0 0 9 0 0 0 4" pbc="F F T" source="made up"
+Mg 0.0 0.0 0.0
+O  0.0 0.0 2.0
+X  1.0 0.0 0.0
+X -1.0 0.0 0.0
+"""
+
+
+def write(path, text):
+    """Write a block file and return its path."""
+    path.write_text(text)
+    return path
+
+
+def bond_lengths(block):
+    """Return the sorted lengths of all bonds of a block."""
+    return np.sort(np.linalg.norm(block.bond_vectors, axis=1))
+
+
+@pytest.fixture
+def chain():
+    """Return a rod with a period of 4 angstrom."""
+    atoms = ase.Atoms(
+        ["Mg", "O", "X", "X"],
+        [[0, 0, 0], [0, 0, 2], [1, 0, 0], [-1, 0, 0]],
+        cell=[0, 0, 4],
+        pbc=[False, False, True],
+    )
+    return PeriodicBlock.from_atoms("chain", atoms)
+
+
+def test_bonds_reach_into_the_next_period(chain):
+    """A pair joined through two images gives two bonds of equal length."""
+    assert sorted(chain.bonds.tolist()) == [[0, 1], [0, 1], [0, 2], [0, 3]]
+    np.testing.assert_allclose(bond_lengths(chain), [1, 1, 2, 2])
+    along = chain.bond_vectors[(chain.bonds == [0, 1]).all(axis=1), 2]
+    assert sorted(along) == [-2, 2]
+
+
+def test_a_rod_is_turned_onto_the_z_axis(tmp_path):
+    """The repeating direction may point anywhere in the file."""
+    along_x = """\
+4
+Lattice="0 9 0 0 0 9 4 0 0" pbc="F F T"
+Mg 0.0 0.0  0.0
+O  2.0 0.0  0.0
+X  0.0 0.0  1.0
+X  0.0 0.0 -1.0
+"""
+    rod = PeriodicBlock(write(tmp_path / "rod.xyz", along_x))
+    np.testing.assert_allclose(rod.lattice, [[0, 0, 4]], atol=1e-12)
+    np.testing.assert_allclose(rod.connection_points[:, 2], 0, atol=1e-12)
+    np.testing.assert_allclose(bond_lengths(rod), [1, 1, 2, 2])
+
+
+@pytest.mark.parametrize("name", ["Zn-MOF-74", "Al-MIL-53", "Zn2-bdc2"])
+def test_a_written_block_is_read_back_unchanged(name, tmp_path):
+    """Writing keeps atoms, lattice, bonds and the source."""
+    block = load_periodic_block(name)
+    block.write(tmp_path / f"{name}.xyz")
+    again = PeriodicBlock(tmp_path / f"{name}.xyz")
+    assert again.name == name
+    assert again.atoms.info == block.atoms.info
+    assert again.periodicity == block.periodicity
+    np.testing.assert_allclose(again.lattice, block.lattice, atol=1e-4)
+    np.testing.assert_allclose(
+        again.atoms.positions, block.atoms.positions, atol=1e-5
+    )
+    np.testing.assert_array_equal(again.bonds, block.bonds)
+    np.testing.assert_allclose(
+        again.bond_vectors, block.bond_vectors, atol=2e-4
+    )
+
+
+@pytest.mark.parametrize("name", periodic_block_names())
+def test_every_bundled_block_loads_and_names_its_source(name):
+    """Bonds found from distances agree with those listed in the files."""
+    block = load_periodic_block(name)
+    if isinstance(block, BuildingBlock):
+        return
+    assert "source" in block.atoms.info
+    found = PeriodicBlock.from_atoms(name, block.atoms)
+    assert sorted(map(sorted, found.bonds.tolist())) == sorted(
+        map(sorted, block.bonds.tolist())
+    )
+
+
+def test_an_unknown_name_lists_the_bundled_blocks():
+    """The error tells which names there are."""
+    with pytest.raises(KeyError, match="Zn-MOF-74"):
+        load_periodic_block("MOF-74")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ('pbc="F F T"', 'pbc="T T T"', "rod or 'T T F' for a sheet"),
+        ('Lattice="9 0 0 0 9 0 0 0 4"', "", "no Lattice entry"),
+        ("9 0 0 0 4", "9 0 0 0 0", "vanish"),
+        ("X  1.0 0.0 0.0", "X  9.0 0.0 0.0", "connection point 2 has 0 bonds"),
+    ],
+)
+def test_a_file_that_is_no_rod_or_sheet_is_refused(old, new, message, tmp_path):
+    """Each defect of a file is named."""
+    path = write(tmp_path / "bad.xyz", CHAIN.replace(old, new))
+    with pytest.raises(ValueError, match=message):
+        PeriodicBlock(path)
+
+
+def test_two_periods_of_a_block_are_the_same_infinite_rod(chain):
+    """Repeating multiplies atoms and bonds and keeps all distances."""
+    double = chain.fitted((2,), 2 * chain.lattice)
+    assert double.n_atoms == 2 * chain.n_atoms
+    np.testing.assert_allclose(double.lattice, [[0, 0, 8]])
+    np.testing.assert_allclose(
+        bond_lengths(double), np.repeat(bond_lengths(chain), 2)
+    )
+    # Every bond vector leads from the first atom to an image of the second.
+    ends = double.atoms.positions[double.bonds]
+    miss = ends[:, 0] + double.bond_vectors - ends[:, 1]
+    np.testing.assert_allclose(miss[:, :2], 0, atol=1e-9)
+    np.testing.assert_allclose(np.rint(miss[:, 2] / 8), miss[:, 2] / 8)
+
+
+def test_a_repeated_sheet_keeps_its_bonds():
+    """Bonds across both lattice vectors lead to the right copies."""
+    sheet = load_periodic_block("Zn2-bdc2")
+    large = sheet.fitted((3, 2), sheet.lattice * [[3], [2]])
+    offsets = (
+        large.atoms.positions[large.bonds[:, 1]]
+        - large.atoms.positions[large.bonds[:, 0]]
+        - large.bond_vectors
+    ) @ np.linalg.pinv(large.lattice)
+    np.testing.assert_allclose(offsets, np.rint(offsets), atol=1e-6)
+    np.testing.assert_allclose(
+        bond_lengths(large), np.sort(np.tile(bond_lengths(sheet), 6))
+    )
+
+
+def test_stretching_a_rod_leaves_its_cross_section_alone(chain):
+    """Only the components along the period change."""
+    longer = chain.fitted((1,), [[0, 0, 4.2]])
+    np.testing.assert_allclose(longer.atoms.positions[1], [0, 0, 2.1])
+    np.testing.assert_allclose(
+        longer.connection_points, chain.connection_points
+    )
+
+
+@pytest.fixture
+def crystal():
+    """Return MgO chains along c, bridged by O2 dumbbells along a."""
+    return ase.Atoms(
+        ["Mg", "O", "O", "O"],
+        [[0, 0, 0], [0, 0, 2], [2, 0, 0], [3.4, 0, 0]],
+        cell=[5.4, 7, 4],
+        pbc=True,
+    )
+
+
+def test_cutting_a_crystal_gives_rods_and_linkers(crystal):
+    """Connection points are in the middle of the bonds that were cut."""
+    rod, linker = cut_blocks(crystal, [(0, 2), (3, 0)], ["rod", "linker"])
+    assert (rod.name, rod.periodicity) == ("rod", 1)
+    np.testing.assert_allclose(rod.lattice, [[0, 0, 4]], atol=1e-12)
+    np.testing.assert_allclose(
+        np.sort(rod.connection_points, axis=0),
+        [[-1, 0, 0], [1, 0, 0]],
+        atol=1e-12,
+    )
+    assert linker.get_chemical_formula() == "O2X2"
+    assert linker.get_distance(2, 3) == pytest.approx(3.4)
+
+
+def test_a_unit_that_repeats_twice_becomes_a_sheet(crystal):
+    """The bonds that are left decide between rods and sheets."""
+    (sheet,) = cut_blocks(crystal, [])
+    assert sheet.periodicity == 2
+    assert sheet.n_connection_points == 0
+    np.testing.assert_allclose(
+        np.sort(np.linalg.norm(sheet.lattice, axis=1)), [4.0, 5.4]
+    )
+
+
+def test_cutting_checks_what_it_is_given(crystal):
+    """Atoms without a bond cannot be cut apart, nor is a network a block."""
+    with pytest.raises(ValueError, match=r"not bonded: \[\[1, 2\]\]"):
+        cut_blocks(crystal, [(1, 2)])
+    crystal.set_cell([5.4, 4.0, 4.0])
+    crystal += ase.Atoms("O", [[0, 2, 0]])
+    with pytest.raises(ValueError, match="in all three directions"):
+        cut_blocks(crystal, [])
