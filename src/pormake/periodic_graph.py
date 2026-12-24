@@ -1,0 +1,419 @@
+"""Graphs that repeat along the vectors of a lattice.
+
+A crystal, a net or a layer has infinitely many vertices, but a
+:class:`PeriodicGraph` describes it by the vertices of one unit cell. An edge
+is given by the vertices ``i`` and ``j`` it joins and the lattice vector from
+the cell of the first to the cell of the second. There are no coordinates, so
+nothing here depends on a tolerance.
+
+:func:`components` takes a graph apart. A piece may repeat in fewer directions
+than the graph, and only after several cells: two nets that interpenetrate may
+well have one vertex per cell between them, because a lattice vector leads from
+one to the other. How a piece repeats is told by the closed walks in the cell.
+Along each edge that closes a cycle, one arrives at an image of the vertex one
+started from, and these lattice vectors generate all translations that map the
+piece onto itself.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+# Shells of how many vertices are counted at once. Bounds the memory.
+_ORIGINS_AT_ONCE = 100
+
+
+@dataclass(frozen=True, eq=False)
+class PeriodicGraph:
+    """Vertices of one unit cell and the edges that start in it.
+
+    Attributes
+    ----------
+    n_vertices : int
+        Number of vertices per cell. They are numbered from 0.
+    ends : numpy.ndarray of int, shape (m, 2)
+        The two vertices each edge joins, in any order.
+    images : numpy.ndarray of int, shape (m, 3)
+        Cell of the second end of each edge relative to that of the first.
+        Several edges may join the same two vertices, and an edge may join a
+        vertex to its own image in another cell.
+
+    Raises
+    ------
+    ValueError
+        If the arrays do not describe such edges.
+    """
+
+    n_vertices: int
+    ends: np.ndarray
+    images: np.ndarray
+
+    def __post_init__(self):
+        """Check the arrays and keep private copies of them."""
+        ends = _integers(self.ends, 2, "ends")
+        images = _integers(self.images, 3, "images")
+        if len(ends) != len(images):
+            raise ValueError(
+                f"{len(ends)} pairs of ends, but {len(images)} images"
+            )
+        if ends.size and not 0 <= ends.min() <= ends.max() < self.n_vertices:
+            raise ValueError(
+                f"an edge ends at a vertex that is not in 0 ... "
+                f"{self.n_vertices - 1}"
+            )
+        loops = (ends[:, 0] == ends[:, 1]) & ~images.any(axis=1)
+        if loops.any():
+            raise ValueError(
+                f"edge {loops.argmax()} joins vertex "
+                f"{ends[loops.argmax(), 0]} to itself in the same cell"
+            )
+        object.__setattr__(self, "ends", ends)
+        object.__setattr__(self, "images", images)
+
+    @property
+    def n_edges(self) -> int:
+        """Number of edges per cell."""
+        return len(self.ends)
+
+    def subgraph(self, vertices: np.ndarray, edges: np.ndarray):
+        """Return some vertices and edges, numbered in the order given.
+
+        Parameters
+        ----------
+        vertices, edges : numpy.ndarray of int
+            What to keep. Both ends of every edge must be among the vertices.
+
+        Returns
+        -------
+        PeriodicGraph
+            The part, on the same lattice.
+        """
+        numbers = np.full(self.n_vertices, -1)
+        numbers[vertices] = np.arange(len(vertices))
+        return PeriodicGraph(
+            len(vertices), numbers[self.ends[edges]], self.images[edges]
+        )
+
+    def shell_sizes(
+        self, shells: int, origins: np.ndarray | None = None
+    ) -> np.ndarray:
+        """Count the vertices at each distance from some vertices.
+
+        Parameters
+        ----------
+        shells : int
+            Number of shells to count. The first holds the neighbors.
+        origins : numpy.ndarray of int, optional
+            Vertices to start from; all of them by default.
+
+        Returns
+        -------
+        numpy.ndarray of int, shape (number of origins, shells)
+            The coordination sequence of each origin.
+        """
+        if origins is None:
+            origins = np.arange(self.n_vertices)
+        counts = [
+            self._shell_sizes(shells, origins[k : k + _ORIGINS_AT_ONCE])
+            for k in range(0, len(origins), _ORIGINS_AT_ONCE)
+        ]
+        return np.concatenate([np.empty((0, shells), dtype=int), *counts])
+
+    def _shell_sizes(self, shells: int, origins: np.ndarray) -> np.ndarray:
+        """Count the shells around all origins at the same time."""
+        n = self.n_vertices
+        reach = shells * int(np.abs(self.images).max(initial=0)) + 1
+        base = 2 * reach + 1
+        # A vertex of the infinite graph is one integer: the origin its shell
+        # grows from, its cell and its index. Adding a constant follows an
+        # edge.
+        strides = np.array([base * base, base, 1]) * n
+        starts, stops = self.ends.T
+        jumps = self.images @ strides
+        tails = np.concatenate([starts, stops])
+        steps = np.concatenate([stops - starts + jumps, starts - stops - jumps])
+        order = np.argsort(tails, kind="stable")
+        degrees = np.bincount(tails, minlength=n)
+        # Pad short rows with a repeated step, which adds no new vertex.
+        rows = np.cumsum(degrees) - degrees
+        columns = np.arange(degrees.max(initial=0))
+        padded = np.minimum(columns, np.maximum(degrees, 1)[:, np.newaxis] - 1)
+        table = steps[order][rows[:, np.newaxis] + padded]
+
+        block = base**3 * n
+        if block * len(origins) > np.iinfo(np.int64).max:
+            raise ValueError(
+                "the edges reach too many cells away to count shells; choose "
+                "a less skewed cell"
+            )
+        shell = (
+            np.arange(len(origins)) * block + reach * strides.sum() + origins
+        )
+        previous = np.empty(0, dtype=np.int64)
+        sizes = []
+        for _ in range(shells):
+            reached = np.unique(shell[:, np.newaxis] + table[shell % n])
+            # Neighbors of a shell lie in it, before it or after it.
+            reached = np.setdiff1d(reached, previous, assume_unique=True)
+            reached = np.setdiff1d(reached, shell, assume_unique=True)
+            previous, shell = shell, reached
+            sizes.append(np.bincount(shell // block, minlength=len(origins)))
+        return np.stack(sizes, axis=1)
+
+
+@dataclass(frozen=True, eq=False)
+class Component:
+    """A connected piece of a periodic graph.
+
+    Attributes
+    ----------
+    vertices, edges : numpy.ndarray of int
+        Which vertices and edges of the graph belong to it, in ascending
+        order.
+    graph : PeriodicGraph
+        These alone, in the same order and with the same cell.
+    copies : int
+        How many separate copies there are per cell. They are images of each
+        other under lattice vectors. For a piece that repeats in fewer than
+        three directions, copies that lie in different cells along the others
+        are not counted.
+    lattice : numpy.ndarray of int, shape (periodicity, 3)
+        A basis of the lattice vectors that map a copy onto itself, chosen
+        short. For a rod it is the direction of the rod.
+    cells : numpy.ndarray of int, shape (len(vertices), 3)
+        The vertices of one copy: vertex ``k`` of ``graph``, taken from the
+        cell ``cells[k]``, belongs to the same copy as all others.
+    """
+
+    vertices: np.ndarray
+    edges: np.ndarray
+    graph: PeriodicGraph
+    copies: int
+    lattice: np.ndarray
+    cells: np.ndarray
+
+    @property
+    def periodicity(self) -> int:
+        """In how many directions the piece repeats, 0 to 3."""
+        return len(self.lattice)
+
+
+def components(graph: PeriodicGraph) -> list[Component]:
+    """Take a periodic graph apart into its connected pieces.
+
+    Parameters
+    ----------
+    graph : PeriodicGraph
+        Any graph.
+
+    Returns
+    -------
+    list of Component
+        The pieces, in the order of their first vertices.
+    """
+    numbers, cells, cycles = walk(graph)
+    pieces = []
+    for number in range(numbers.max(initial=-1) + 1):
+        vertices = np.flatnonzero(numbers == number)
+        edges = np.flatnonzero(numbers[graph.ends[:, 0]] == number)
+        basis = lattice_basis(cycles[edges])
+        pieces.append(
+            Component(
+                vertices=vertices,
+                edges=edges,
+                graph=graph.subgraph(vertices, edges),
+                copies=count_cosets(basis),
+                lattice=short_basis(basis, cycles[edges]),
+                cells=cells[vertices],
+            )
+        )
+    return pieces
+
+
+def walk(graph: PeriodicGraph) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Find what is connected and how it repeats.
+
+    Returns
+    -------
+    components : numpy.ndarray of shape (n,)
+        Number of the connected piece each vertex belongs to.
+    cells : numpy.ndarray of shape (n, 3)
+        Cell in which a walk from the first vertex of the piece, which is in
+        cell 0, reaches each vertex.
+    cycles : numpy.ndarray of shape (m, 3)
+        Lattice vector between the ends of the cycle that each edge closes
+        with a spanning tree. Those of one piece generate all lattice vectors
+        along which it repeats.
+    """
+    neighbors: list[list[tuple[int, np.ndarray]]] = [
+        [] for _ in range(graph.n_vertices)
+    ]
+    for (i, j), image in zip(graph.ends.tolist(), graph.images, strict=True):
+        neighbors[i].append((j, image))
+        neighbors[j].append((i, -image))
+    components = np.full(graph.n_vertices, -1)
+    # Place every vertex in the cell a walk reaches it in. The edges the
+    # walks did not use close cycles, which end where they began or in
+    # another cell.
+    cells = np.zeros((graph.n_vertices, 3), dtype=int)
+    for number, origin in enumerate(iter(lambda: _first(components), -1)):
+        components[origin] = number
+        reached = [origin]
+        for i in reached:
+            for j, image in neighbors[i]:
+                if components[j] < 0:
+                    components[j] = number
+                    cells[j] = cells[i] + image
+                    reached.append(j)
+    starts, stops = graph.ends.T
+    return components, cells, cells[starts] + graph.images - cells[stops]
+
+
+def _first(components: np.ndarray) -> int:
+    """Return the first vertex without a number, or -1."""
+    left = np.flatnonzero(components < 0)
+    return int(left[0]) if len(left) else -1
+
+
+def lattice_basis(vectors: np.ndarray) -> np.ndarray:
+    """Reduce integer vectors to a triangular basis of what they span.
+
+    The first component that is not zero is positive in every row and moves to
+    the right from row to row.
+    """
+    left = np.unique(vectors, axis=0)
+    basis = []
+    for axis in range(vectors.shape[1]):
+        # Euclid's algorithm on one coordinate of all vectors at once.
+        while len(left := left[left.any(axis=1)]):
+            size = np.abs(left[:, axis])
+            size[size == 0] = np.iinfo(size.dtype).max
+            pivot = left[size.argmin()].copy()
+            if pivot[axis] == 0:
+                break
+            left = left - left[:, axis, np.newaxis] // pivot[axis] * pivot
+            if not left[:, axis].any():
+                basis.append(pivot * np.sign(pivot[axis]))
+                break
+            left = np.vstack([left, pivot])
+    return np.array(basis, dtype=int).reshape(-1, vectors.shape[1])
+
+
+def count_cosets(basis: np.ndarray) -> int:
+    """Count the lattice points per point of the sublattice with this basis.
+
+    Only points in the span of the sublattice count. Their number is the
+    greatest common divisor of all minors of the triangular basis.
+    """
+    match len(basis):
+        case 0:
+            return 1
+        case 1:
+            minors = basis[0]
+        case 2:
+            minors = np.cross(*basis)
+        case _:
+            return int(basis.diagonal().prod())
+    return int(np.gcd.reduce(minors))
+
+
+def reduce_modulo(
+    vectors: np.ndarray, basis: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Take multiples of the rows of a triangular basis off integer vectors.
+
+    Parameters
+    ----------
+    vectors : numpy.ndarray of int, shape (n, d)
+        What to reduce.
+    basis : numpy.ndarray of int, shape (r, d)
+        A basis as returned by :func:`lattice_basis`.
+
+    Returns
+    -------
+    rest : numpy.ndarray of int, shape (n, d)
+        The same for vectors that differ by a vector of the lattice, and 0 for
+        vectors of the lattice.
+    multiples : numpy.ndarray of int, shape (n, r)
+        ``vectors == rest + multiples @ basis``.
+    """
+    rest = vectors.copy()
+    multiples = np.empty((len(vectors), len(basis)), dtype=int)
+    for k, row in enumerate(basis):
+        axis = np.flatnonzero(row)[0]
+        multiples[:, k] = rest[:, axis] // row[axis]
+        rest -= multiples[:, k, np.newaxis] * row
+    return rest, multiples
+
+
+def short_basis(basis: np.ndarray, cycles: np.ndarray) -> np.ndarray:
+    """Choose short vectors as the basis of the lattice of a graph.
+
+    Without coordinates, a vector is short if few steps through the graph lead
+    along it. What serves as the squared length is the quadratic form that is
+    dual to the sum of the squares of all cycles. It belongs to the graph, so
+    the result does not get worse if the unit cell is a skewed one.
+
+    Parameters
+    ----------
+    basis : numpy.ndarray of int, shape (r, d)
+        Triangular basis of the lattice.
+    cycles : numpy.ndarray of int, shape (m, d)
+        Vectors that generate it, one per edge.
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (r, d)
+        Another basis of the same lattice.
+    """
+    multiples = reduce_modulo(cycles, basis)[1].astype(object)
+    products = _adjugate(multiples.T @ multiples)
+    basis = basis.astype(object)
+    pairs = [
+        (i, j) for i in range(len(basis)) for j in range(len(basis)) if i != j
+    ]
+    shorter = True
+    while shorter:
+        shorter = False
+        for i, j in pairs:
+            square = products[j, j]
+            if 2 * abs(products[i, j]) > square:
+                times = (2 * products[i, j] + square) // (2 * square)
+                basis[i] -= times * basis[j]
+                products[i] -= times * products[j]
+                products[:, i] -= times * products[:, j]
+                shorter = True
+    return basis.astype(int)
+
+
+def _adjugate(matrix: np.ndarray) -> np.ndarray:
+    """Invert a symmetric integer matrix of up to three rows, times its determinant."""
+    match len(matrix):
+        case 0 | 1:
+            return np.ones_like(matrix)
+        case 2:
+            (a, b), (_, d) = matrix
+            return np.array([[d, -b], [-b, a]], dtype=object)
+    x, y, z = matrix
+    return np.array([_cross(y, z), _cross(z, x), _cross(x, y)], dtype=object)
+
+
+def _cross(x: np.ndarray, y: np.ndarray) -> list[int]:
+    """Return the cross product of vectors of Python integers."""
+    return [x[k - 2] * y[k - 1] - x[k - 1] * y[k - 2] for k in range(3)]
+
+
+def _integers(values, width: int, what: str) -> np.ndarray:
+    """Return a read-only integer array of the given width."""
+    array = np.asarray(values)
+    if array.size == 0:
+        array = array.reshape(0, width)
+    if array.ndim != 2 or array.shape[1] != width:
+        raise ValueError(
+            f"{what} must have the shape (m, {width}), not {array.shape}"
+        )
+    result = array.astype(np.int64)
+    if (result != array).any():
+        raise ValueError(f"{what} must be integers")
+    result.flags.writeable = False
+    return result
