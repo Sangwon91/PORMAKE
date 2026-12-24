@@ -271,14 +271,34 @@ class Linker:
                 * twist(targets.normals, new_frame)[0]
             )
         angle = np.angle(pull) / 2 if abs(pull) > 1e-6 else 0.0
-        turn = np.array(
-            [
-                [1.0, 0.0, 0.0],
-                [0.0, np.cos(angle), np.sin(angle)],
-                [0.0, -np.sin(angle), np.cos(angle)],
-            ]
-        )
-        return frame.T @ turn @ new_frame
+        return frame.T @ _turn(angle) @ new_frame
+
+    def turned(self, order, matrix, shift, angle):
+        """Return a placement turned about the axis of a straight linker.
+
+        Parameters
+        ----------
+        order, matrix, shift
+            As for and from :meth:`placed`.
+        angle : float
+            Angle in radians, seen from the first end.
+
+        Returns
+        -------
+        matrix : numpy.ndarray of shape (3, 3)
+        shift : numpy.ndarray of shape (3,)
+        """
+        points = self.sites.points[list(order)]
+        frame = _axis_frame(_unit(points[1] - points[0]) @ matrix)
+        new_matrix = matrix @ frame.T @ _turn(angle) @ frame
+        center = points.mean(axis=0)
+        return new_matrix, shift + center @ (matrix - new_matrix)
+
+
+def _turn(angle):
+    """Return the matrix that turns row vectors about x by an angle."""
+    cos, sin = np.cos(angle), np.sin(angle)
+    return np.array([[1.0, 0.0, 0.0], [0.0, cos, sin], [0.0, -sin, cos]])
 
 
 def _axis_frame(axis):

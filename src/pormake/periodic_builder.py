@@ -29,7 +29,7 @@ Rods are parallel, and finite nodes cannot be mixed with periodic ones.
 
 import itertools
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import ase
 import ase.neighborlist
@@ -69,6 +69,9 @@ MAX_BEND = 30.0
 # van der Waals radii. Metals without a tabulated radius get the default.
 MIN_CONTACT = 0.75
 DEFAULT_RADIUS = 2.0
+# Where coplanar linkers would overlap, they are turned in steps of this
+# (degrees).
+TURN_STEP = 15
 
 # Combinations of orientations kept during the search, and refined after it.
 BEAM_WIDTH = 100
@@ -221,7 +224,9 @@ class PeriodicBuilder:
             ``min_contact``
                 Shortest distance between atoms more than two bonds apart, as
                 a fraction of the sum of their van der Waals radii. Values
-                below about 0.75 mean that atoms overlap.
+                below about 0.75 mean that atoms overlap. Straight linkers
+                are turned about their axes, away from the coplanar
+                arrangement, where that prevents it.
             ``strains``
                 Per slot, the relative change of the period of a node.
             ``relax_obj``
@@ -829,25 +834,11 @@ class _Assembly:
 
     def framework(self, solution, wrap):
         """Turn a refined arrangement into a framework."""
+        self._check_fit(self._measure(solution))
+        solution = self._without_overlap(solution)
         junctions = self._measure(solution)
-        self._check_fit(junctions)
 
-        located = [None] * self.topology.n_slots
-        for i in self.nodes:
-            located[i] = self.blocks[i].transformed(
-                solution.matrices[i], solution.positions[i]
-            )
-        for edge in self.edges:
-            bb = self.linker_bbs[edge.slot]
-            if bb is None:
-                continue
-            copies = []
-            for _, _, matrix, shift in solution.links[edge.slot]:
-                placed = bb.copy()
-                placed.atoms.set_positions(bb.atoms.positions @ matrix + shift)
-                copies.append(placed)
-            located[edge.slot] = tuple(copies)
-
+        located = self._locate(solution)
         atoms, bonds, bond_types = self._fuse(solution, located)
         twists = [j.twist for j in junctions if not np.isnan(j.twist)]
         gaps = defaultdict(list)
@@ -874,6 +865,73 @@ class _Assembly:
                 100 * info["min_contact"],
             )
         return Framework(atoms, bonds, bond_types, info, wrap=wrap)
+
+    def _without_overlap(self, solution):
+        """Turn straight linkers about their axes where atoms overlap.
+
+        All turn by the same angle, so that rotations and inversions of the
+        crystal survive. It is the smallest that makes enough room, because
+        planar groups prefer to be coplanar, or else the one that makes most.
+        """
+
+        def contact(solution):
+            atoms, bonds, _ = self._fuse(solution, self._locate(solution))
+            return _min_contact(atoms, bonds)
+
+        best, most_room = solution, contact(solution)
+        if not any(
+            linker.is_straight and linker.sites is not NO_LINKER
+            for linker in self.linkers.values()
+        ):
+            return best
+        # Angles in the order 15, -15, 30, ... 90.
+        for step in range(TURN_STEP, 90 + TURN_STEP, TURN_STEP):
+            for angle in (step, -step):
+                if most_room >= MIN_CONTACT:
+                    return best
+                turned = self._turned(solution, np.radians(angle))
+                room = contact(turned)
+                # The ends of a linker are not exactly in line, so a turn may
+                # bend its bonds.
+                if room > most_room and _is_joined(self._measure(turned)):
+                    best, most_room = turned, room
+        return best
+
+    def _turned(self, solution, angle):
+        """Return a solution with all straight linkers turned by an angle."""
+        links = {}
+        for slot, laid in solution.links.items():
+            linker = self.linkers[slot]
+            links[slot] = laid
+            if linker.is_straight and linker.sites is not NO_LINKER:
+                links[slot] = [
+                    (
+                        link,
+                        targets,
+                        *linker.turned(link.order, matrix, shift, angle),
+                    )
+                    for link, targets, matrix, shift in laid
+                ]
+        return replace(solution, links=links)
+
+    def _locate(self, solution):
+        """Return the placed block, or tuple of linkers, for every slot."""
+        located = [None] * self.topology.n_slots
+        for i in self.nodes:
+            located[i] = self.blocks[i].transformed(
+                solution.matrices[i], solution.positions[i]
+            )
+        for edge in self.edges:
+            bb = self.linker_bbs[edge.slot]
+            if bb is None:
+                continue
+            copies = []
+            for _, _, matrix, shift in solution.links[edge.slot]:
+                placed = bb.copy()
+                placed.atoms.set_positions(bb.atoms.positions @ matrix + shift)
+                copies.append(placed)
+            located[edge.slot] = tuple(copies)
+        return located
 
     def _measure(self, solution):
         """Return a junction for each side of every new bond."""
@@ -921,10 +979,11 @@ class _Assembly:
 
     def _check_fit(self, junctions):
         """Refuse a framework in which some joints are not bonds."""
-        worst = max(
-            junctions, key=lambda j: max(j.gap / MAX_GAP, j.bend / MAX_BEND)
-        )
-        if worst.gap > MAX_GAP or worst.bend > MAX_BEND:
+        if not _is_joined(junctions):
+            worst = max(
+                junctions,
+                key=lambda j: max(j.gap / MAX_GAP, j.bend / MAX_BEND),
+            )
             linker = self.linker_bbs[worst.edge]
             raise PeriodicBuildError(
                 f"the blocks do not fit together on {self.topology.name}: at "
@@ -1037,6 +1096,11 @@ def _best_turn(vectors, targets):
 def _volume(vectors):
     """Return the volume spanned by integer vectors, as an integer."""
     return abs(round(np.linalg.det(np.array(vectors))))
+
+
+def _is_joined(junctions):
+    """Return whether all joints fit well enough to be bonds."""
+    return all(j.gap <= MAX_GAP and j.bend <= MAX_BEND for j in junctions)
 
 
 def _min_contact(atoms, bonds):

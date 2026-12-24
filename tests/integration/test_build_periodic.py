@@ -330,6 +330,28 @@ def test_a_longer_pillar_moves_sheets_apart(database):
     assert symmetry(long.atoms)[0] == 65
 
 
+@pytest.mark.parametrize("linker", ["E17", "E213"])
+def test_bulky_linkers_turn_about_their_axis_to_make_room(
+    sql, database, linker
+):
+    """Coplanar with the carboxylates, they would run into each other."""
+    framework = build(sql, load("Al-MIL-53"), database.get_bb(linker))
+
+    assert framework.info["min_contact"] > 0.75
+    assert 10.0 < framework.info["max_twist"] <= 90.0
+    # Turning costs neither gaps nor bends.
+    assert framework.info["max_gap"] < 0.05
+    assert framework.info["max_bend"] < 2.0
+    assert_sound(framework)
+
+
+def test_an_overlap_that_no_turn_removes_is_reported(sql, database, caplog):
+    framework = build(sql, load("Al-MIL-53"), database.get_bb("E89"))
+
+    assert framework.info["min_contact"] < 0.75
+    assert "Atoms overlap" in caplog.text
+
+
 def test_the_net_decides_how_rods_are_arranged(kgm):
     """The chains of MIL-53 on a kagome net give MIL-68."""
     framework = build(kgm, load("Al-MIL-53"), load("phenylene"))
