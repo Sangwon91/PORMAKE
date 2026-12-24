@@ -25,6 +25,7 @@ Vectors are rows, so a rotation is applied as ``vector @ rotation``.
 """
 
 from dataclasses import dataclass
+from functools import cached_property
 from typing import NamedTuple
 
 import numpy as np
@@ -181,29 +182,45 @@ class _AcrossHinges:
     second: _Ends
 
 
-@dataclass(frozen=True, slots=True)
 class _Moving:
     """Vectors in space and how they change with the motions of the blocks.
 
-    Attributes
+    Most steps of a relaxation only need the strain, so the changes are not
+    calculated before they are used.
+
+    Parameters
     ----------
     value : numpy.ndarray of shape (m, 3)
         The vectors.
+    find_changes : callable
+        Returns the attribute ``changes``.
+
+    Attributes
+    ----------
     changes : list of (numpy.ndarray, numpy.ndarray)
         First motion, shape (m,), and derivative with respect to it and the
         following ones, shape (m, 3, k).
     """
 
-    value: np.ndarray
-    changes: list
+    def __init__(self, value, find_changes):
+        """Remember how to find the changes."""
+        self.value = value
+        self._find_changes = find_changes
+
+    @cached_property
+    def changes(self):
+        """Derivatives with respect to the motions."""
+        return self._find_changes()
 
     def __add__(self, other):
         """Return the sums of two lists of vectors."""
-        return _Moving(self.value + other.value, self.changes + other.changes)
+        return _Moving(
+            self.value + other.value, lambda: self.changes + other.changes
+        )
 
     def __neg__(self):
         """Return the opposite vectors."""
-        return _Moving(-self.value, [(c, -d) for c, d in self.changes])
+        return _Moving(-self.value, lambda: [(c, -d) for c, d in self.changes])
 
     def __sub__(self, other):
         """Return the differences of two lists of vectors."""
@@ -212,7 +229,8 @@ class _Moving:
     def __getitem__(self, rows):
         """Return some of the vectors."""
         return _Moving(
-            self.value[rows], [(c[rows], d[rows]) for c, d in self.changes]
+            self.value[rows],
+            lambda: [(c[rows], d[rows]) for c, d in self.changes],
         )
 
     def through(self, matrices):
@@ -229,16 +247,22 @@ class _Moving:
         """Return the cross products with other vectors."""
         return _Moving(
             np.cross(self.value, other.value),
-            self.through(-_cross_matrix(other.value))
-            + other.through(_cross_matrix(self.value)),
+            lambda: (
+                self.through(-_cross_matrix(other.value))
+                + other.through(_cross_matrix(self.value))
+            ),
         )
 
     def normalized(self):
         """Return the directions of the vectors."""
         lengths = np.linalg.norm(self.value, axis=1)
         value = self.value / lengths[:, None]
-        across = np.eye(3) - value[:, :, None] * value[:, None, :]
-        return _Moving(value, self.through(across / lengths[:, None, None]))
+
+        def changes():
+            across = np.eye(3) - value[:, :, None] * value[:, None, :]
+            return self.through(across / lengths[:, None, None])
+
+        return _Moving(value, changes)
 
 
 class _Residuals:
@@ -249,7 +273,7 @@ class _Residuals:
         self.n_motions = n_motions
         self.n_rows = 0
         self.values = []
-        self.entries = []
+        self.changes = []
 
     def add(self, values, changes):
         """Append residuals.
@@ -258,19 +282,13 @@ class _Residuals:
         ----------
         values : numpy.ndarray of shape (m, r)
             ``r`` residuals for each of ``m`` interactions.
-        changes : list of (numpy.ndarray, numpy.ndarray)
-            First motion, shape (m,), and derivatives, shape (m, r, k).
+        changes : callable
+            Returns their derivatives as a list of the first motion, shape
+            (m,), and derivatives for it and the following ones, shape
+            (m, r, k).
         """
         rows = self.n_rows + np.arange(values.size).reshape(values.shape)
-        for first, derivative in changes:
-            columns = first[:, None, None] + np.arange(derivative.shape[2])
-            self.entries.append(
-                (
-                    np.broadcast_to(rows[:, :, None], derivative.shape).ravel(),
-                    np.broadcast_to(columns, derivative.shape).ravel(),
-                    derivative.ravel(),
-                )
-            )
+        self.changes.append((rows, changes))
         self.values.append(values.ravel())
         self.n_rows += values.size
 
@@ -280,8 +298,18 @@ class _Residuals:
 
     def jacobian(self):
         """Return their derivatives as a sparse matrix."""
+        parts = []
+        for numbers, changes in self.changes:
+            for first, derivative in changes():
+                columns = first[:, None, None] + np.arange(derivative.shape[2])
+                parts.append(
+                    [
+                        np.broadcast_to(part, derivative.shape).ravel()
+                        for part in (numbers[:, :, None], columns, derivative)
+                    ]
+                )
         rows, columns, entries = (
-            np.concatenate(part) for part in zip(*self.entries, strict=True)
+            np.concatenate(part) for part in zip(*parts, strict=True)
         )
         return scipy.sparse.csr_matrix(
             (entries, (rows, columns)), shape=(self.n_rows, self.n_motions)
@@ -649,24 +677,24 @@ class RigidBlocks:
         value = np.einsum(
             "mi,mij->mj", ends.vectors, arrangement.rotations[ends.bodies]
         )
-        return _Moving(
-            value, [(3 * self.n + 3 * ends.bodies, -_cross_matrix(value))]
-        )
+        first = 3 * self.n + 3 * ends.bodies
+        return _Moving(value, lambda: [(first, -_cross_matrix(value))])
 
     def _between(self, first, second, images, arrangement):
         """Return the vectors between the centers of two blocks."""
         centers, _, cell = arrangement
         value = centers[second] + images @ cell - centers[first]
-        ones = np.broadcast_to(np.eye(3), (len(value), 3, 3))
-        strained = np.einsum("mi,kij->mjk", value, STRAINS)
-        return _Moving(
-            value,
-            [
+
+        def changes():
+            ones = np.broadcast_to(np.eye(3), (len(value), 3, 3))
+            strained = np.einsum("mi,kij->mjk", value, STRAINS)
+            return [
                 (3 * second, ones),
                 (3 * first, -ones),
                 (np.full(len(value), 6 * self.n), strained),
-            ],
-        )
+            ]
+
+        return _Moving(value, changes)
 
     def residuals(self, arrangement):
         """Return the numbers whose squares add up to the strain.
@@ -711,7 +739,7 @@ class RigidBlocks:
         )
         weight = STRETCH_WEIGHT**0.5
         ones = np.broadcast_to(weight * np.eye(3), (len(gap.value), 3, 3))
-        rows.add(weight * gap.value, gap.through(ones))
+        rows.add(weight * gap.value, lambda: gap.through(ones))
         _add_bends(
             rows,
             self._turned(inward, arrangement)
@@ -730,21 +758,23 @@ class RigidBlocks:
         hinges = self._hinges
         lengths = np.linalg.norm(bonds.value, axis=1)
         weight = STRETCH_WEIGHT**0.5
+        arms = bonds.normalized()
         rows.add(
             weight * (lengths - hinges.arms)[:, None],
-            bonds.through((weight * bonds.value / lengths[:, None])[:, None]),
+            lambda: bonds.through(weight * arms.value[:, None]),
         )
-        bonds = bonds.normalized()
-        _add_bends(rows, bonds + self._turned(hinges.directions, arrangement))
+        _add_bends(rows, arms + self._turned(hinges.directions, arrangement))
 
         # The deviation of the cosine, scaled to that of the angle.
-        first, second = bonds[::2], bonds[1::2]
+        first, second = arms[::2], arms[1::2]
         scale = np.sqrt(HINGE_WEIGHT / (1 - hinges.cosines**2))
         cosine = np.einsum("mi,mi->m", first.value, second.value)
         rows.add(
             (scale * (cosine - hinges.cosines))[:, None],
-            first.through((scale[:, None] * second.value)[:, None])
-            + second.through((scale[:, None] * first.value)[:, None]),
+            lambda: (
+                first.through((scale[:, None] * second.value)[:, None])
+                + second.through((scale[:, None] * first.value)[:, None])
+            ),
         )
 
     def _add_hinge_twists(self, rows, arrangement, bonds):
@@ -826,7 +856,7 @@ class RigidBlocks:
         slope = -weight * np.trace(STRAINS, axis1=1, axis2=2)
         rows.add(
             np.array([[weight * shortfall]]),
-            [(np.array([6 * self.n]), slope[None, None])],
+            lambda: [(np.array([6 * self.n]), slope[None, None])],
         )
 
     # --- Overlap ------------------------------------------------------------
@@ -918,12 +948,13 @@ class RigidBlocks:
         """Return the strain of an arrangement, infinite without room."""
         if not self.find_pairs(arrangement):
             return np.inf
-        return self._strain(arrangement)
+        return self._rows_and_strain(arrangement)[1]
 
-    def _strain(self, arrangement):
-        """Return the strain with the present list of pairs."""
-        residuals = self._rows(arrangement).vector()
-        return float(residuals @ residuals)
+    def _rows_and_strain(self, arrangement):
+        """Return residuals and strain with the present list of pairs."""
+        rows = self._rows(arrangement)
+        residuals = rows.vector()
+        return rows, float(residuals @ residuals)
 
     def moved(self, arrangement, step):
         """Return an arrangement after a step.
@@ -968,10 +999,10 @@ class RigidBlocks:
 
         damping = 1e-2
         self.find_pairs(arrangement)
-        residuals, jacobian = self.residuals(arrangement)
-        strain = residuals @ residuals
+        rows, strain = self._rows_and_strain(arrangement)
         for _ in range(steps):
-            reduced = jacobian @ motions
+            residuals = rows.vector()
+            reduced = rows.jacobian() @ motions
             gradient = reduced.T @ residuals
             if np.abs(gradient).max() < 1e-9:
                 break
@@ -981,7 +1012,7 @@ class RigidBlocks:
                 size = np.linalg.norm(step.reshape(-1, 3), axis=1).max()
                 step *= min(1.0, MAX_MOVE / size)
                 trial = self.moved(arrangement, step)
-                trial_strain = self._strain(trial)
+                rows, trial_strain = self._rows_and_strain(trial)
                 if trial_strain < strain:
                     break
                 damping *= 6
@@ -990,10 +1021,10 @@ class RigidBlocks:
             gain = strain - trial_strain
             arrangement = trial
             damping = max(damping / 5, 1e-9)
+            strain = trial_strain
             if self._is_outdated(arrangement):
                 self.find_pairs(arrangement)
-            residuals, jacobian = self.residuals(arrangement)
-            strain = residuals @ residuals
+                rows, strain = self._rows_and_strain(arrangement)
             if gain < CONVERGED * max(1.0, strain) and size < 1e-4:
                 break
         return arrangement, self.strain(arrangement)
@@ -1106,9 +1137,11 @@ def _add_twist(rows, axes, first, second):
     across = np.cross(n, m)
     rows.add(
         weight * np.einsum("mi,mi->m", t, across)[:, None],
-        axes.through(weight * across[:, None])
-        + first.through(weight * np.cross(m, t)[:, None])
-        + second.through(weight * np.cross(t, n)[:, None]),
+        lambda: (
+            axes.through(weight * across[:, None])
+            + first.through(weight * np.cross(m, t)[:, None])
+            + second.through(weight * np.cross(t, n)[:, None])
+        ),
     )
 
 
@@ -1133,13 +1166,17 @@ def _add_bends(rows, sums):
         1 + squares / 24,
         2 * np.arcsin(np.clip(lengths / 2, 0, 1)) / safe,
     )
-    cosines = np.sqrt(np.maximum(1 - squares / 4, 1e-12))
-    slope = np.where(small, 1 / 12, (1 / cosines - scale) / safe**2)
     weight = BEND_WEIGHT**0.5
-    matrices = scale[:, None, None] * np.eye(3) + slope[:, None, None] * (
-        value[:, :, None] * value[:, None, :]
-    )
-    rows.add(weight * scale[:, None] * value, sums.through(weight * matrices))
+
+    def changes():
+        cosines = np.sqrt(np.maximum(1 - squares / 4, 1e-12))
+        slope = np.where(small, 1 / 12, (1 / cosines - scale) / safe**2)
+        matrices = scale[:, None, None] * np.eye(3) + slope[:, None, None] * (
+            value[:, :, None] * value[:, None, :]
+        )
+        return sums.through(weight * matrices)
+
+    rows.add(weight * scale[:, None] * value, changes)
 
 
 def _add_closeness(rows, apart, limits, weight):
@@ -1160,11 +1197,12 @@ def _add_closeness(rows, apart, limits, weight):
     close = np.flatnonzero(distances < limits)
     weight = np.broadcast_to(weight, limits.shape)[close]
     apart, distances = apart[close], distances[close]
-    outward = apart.value / np.maximum(distances, 1e-9)[:, None]
-    rows.add(
-        (weight * (limits[close] - distances))[:, None],
-        apart.through((-weight[:, None] * outward)[:, None]),
-    )
+
+    def changes():
+        outward = apart.value / np.maximum(distances, 1e-9)[:, None]
+        return apart.through((-weight[:, None] * outward)[:, None])
+
+    rows.add((weight * (limits[close] - distances))[:, None], changes)
 
 
 def _cross_matrix(vectors):

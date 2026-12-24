@@ -7,8 +7,6 @@ just above that limit, while a chlorine atom pushed into a carboxylate falls
 below it.
 """
 
-from itertools import product
-
 import numpy as np
 from ase.data import vdw_radii
 from scipy.spatial import cKDTree
@@ -211,15 +209,14 @@ def _touching_pairs(positions, cell, radii):
     # All copies that lie in the cell or within reach of its faces.
     reach = 2 * np.max(radii)
     margin = reach * np.linalg.norm(inverse, axis=0)
-    copies, shifts = [], []
-    for shift in product(
-        *(range(-n, n + 1) for n in np.ceil(margin).astype(int))
-    ):
-        moved = fractional + shift
-        near = np.all((moved >= -margin) & (moved <= 1 + margin), axis=1)
-        copies.append(np.flatnonzero(near))
-        shifts.append(np.tile(shift, (len(copies[-1]), 1)))
-    copies, shifts = np.concatenate(copies), np.concatenate(shifts)
+    copies = np.arange(len(positions))
+    shifts = np.zeros((len(positions), 3), dtype=int)
+    for axis, width in enumerate(margin):
+        steps = np.arange(-np.ceil(width), np.ceil(width) + 1).astype(int)
+        moved = fractional[copies, axis] + steps[:, None]
+        step, near = np.nonzero((moved >= -width) & (moved <= 1 + width))
+        copies, shifts = copies[near], shifts[near]
+        shifts[:, axis] = steps[step]
 
     pairs = cKDTree(fractional @ cell).sparse_distance_matrix(
         cKDTree((fractional[copies] + shifts) @ cell),
