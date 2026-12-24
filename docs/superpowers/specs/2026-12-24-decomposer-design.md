@@ -32,7 +32,7 @@ verifiability as the open problem and advises to run two programs and compare.
 
 1. **Proof.** `verify()` rebuilds the framework from the extracted blocks and the net,
    and reports the largest distance between matching atoms and the change of the cell.
-   A result that was not verified says so.
+   A result that was not verified says so. See [The three checks](#the-three-checks).
 2. **Nothing disappears silently.** Every atom of the file is accounted for: framework,
    coordinated solvent or terminal ligand, free guest, counter-ion, second position of a
    disordered atom, dropped duplicate. Missing hydrogen atoms and an unbalanced charge
@@ -65,20 +65,41 @@ documentation points to the new package.
 import pormake as pm
 
 parts = pm.decompose("HKUST-1.cif")          # or ase.Atoms, or a Framework
-parts.net.name                                # "tbo", proven
+parts.frameworks                              # a FrameworkNet for each separate framework
+parts.net.name                                # "tbo", proven; the net of the first one
 parts.nodes, parts.linkers                    # distinct units: block, count, members
 parts.nodes[0].block                          # BuildingBlock or PeriodicBlock
 parts.nodes[0].known_as                       # "N409", or None
-parts.contents                                # what else was in the file
+parts.find("N409")                            # units by label or name, all shapes of them
+parts.contents                                # what every atom belongs to
+parts.set_aside                               # positions of the file that were left out
 parts.warnings                                # what is uncertain, in sentences
 proof = parts.verify()                        # rebuilds and compares
 proof.max_displacement, proof.cell_change
+proof.without_twist                           # the same if linkers were turned as they were
 print(parts.summary())
 parts.write("folder")                         # blocks, net, summary as JSON
 
 new = parts.replace({"E14": db.get_bb("E34")}).build()
+new = parts.replace({"E14": e34}).build(net="ideal")   # default: net="crystal"
 parts.nets()                                  # the net under every convention
+
+library = pm.decomposer.Library("folder")     # blocks of many files
+library.add("folder-with-cif-files", seconds=120, gigabytes=2)
 ```
+
+Options of `decompose`, all by keyword:
+
+| Option | Values, the default first | Meaning |
+|---|---|---|
+| `convention` | `"blocks"`, `"single-node"`, `"all-node"`, `"ligand"` | See [Conventions](#conventions-for-cutting) |
+| `block` | the first with atoms, a name or a number | Data block of the CIF file |
+| `bonds` | `"auto"`, `"file"`, `"distances"` | `"auto"` believes a file that gives bonds with their types, as those of PORMAKE do. Other programs list a selection of bonds |
+| `solvent` | `"keep"`, `"remove"` | Neutral molecules that end on a metal atom |
+| `hydrogen` | `"report"`, `"add"` | Added only where the shape of a carbon atom defines the place |
+| `hydrogen_bonds` | `False`, `True` | See [Hydrogen bonds](#hydrogen-bonds) |
+| `ambiguous` | `"raise"`, `"accept"` | What happens when a file leaves the arrangement open |
+| `database`, `name` | | Known nets; name of the crystal |
 
 Errors are `DecompositionError` (a `ValueError`) with a sentence that names the cause.
 
@@ -86,17 +107,24 @@ Errors are `DecompositionError` (a `ValueError`) with a sentence that names the 
 
 | Module | Task |
 |---|---|
-| `decomposer/crystal.py` | Read the file: occupancies, disorder groups, bonds from the CIF if given, otherwise from distances. One bond is `(i, j, image)`. |
-| `decomposer/contents.py` | Split the periodic graph into frameworks, guests, ions, coordinated solvent; count interpenetrating frameworks; report charge and missing hydrogen. |
+| `decomposer/crystal.py` | One arrangement of the atoms with bonds `(i, j, image)`. Uses `cif_file.py` (symmetry, occupancies, disorder groups), `disorder.py` (choice among alternatives) and `bonding.py` (bonds from distances). |
+| `decomposer/contents.py` | Split the periodic graph into frameworks, guests, ions, coordinated solvent; count interpenetrating frameworks. `valence.py` finds charges and missing hydrogen, `hydrogen.py` adds it. |
 | `decomposer/cutting.py` | Decide which bonds to cut under a convention. Pure graph code. |
-| `decomposer/units.py` | Turn atoms and cuts into blocks with connection points; group equal ones; recognise bundled ones. Uses `periodic_block.cut_blocks`. |
+| `decomposer/units.py` | Turn atoms and cuts into blocks with connection points and group equal ones, with `matching.py` (graph isomorphism of units). `periods.py` finds the shortest period of rods and sheets, `recognition.py` the bundled block. |
+| `decomposer/network.py`, `framework_net.py` | The graph of units and linkers, and what is known about it. |
 | `net_identity.py` | Periodic graphs: components, copies, exact isomorphism with known nets, a `Topology` for any graph. Knows nothing of chemistry. |
-| `decomposer/rebuild.py` | Rebuild, compare, replace. |
-| `decomposer/library.py` | Many files. |
+| `decomposer/rebuild.py`, `rods.py`, `crystal_scaler.py` | Build again, with finite nodes and with rods or sheets. |
+| `decomposer/comparison.py`, `movement.py`, `proof.py` | Compare two crystals atom by atom, say which units moved, and draw up the three checks. |
+| `decomposer/redesign.py` | Exchange blocks. |
+| `decomposer/library.py` | Many files. Each runs in a process of its own (`bounded.py`, shared with the web page). |
 
-`net_identity` depends on `topology`, `connectivity` and `rcsr` only. `cutting` sees
-elements and bonds, never coordinates. `rebuild` uses `Builder` and `PeriodicBuilder`
-as they are.
+`net_identity` knows no chemistry. `cutting` sees elements and bonds, never coordinates.
+`rebuild` uses `Builder` and `PeriodicBuilder`. The scaler has a hook,
+`Scaler.collect_spokes`, by which the lengths and angles can be given from outside.
+
+`units.py` does not use `periodic_block.cut_blocks`: that function guesses bonds from
+distances and takes connections as pairs of atoms, while the bonds of a crystal are known
+here and carry their images.
 
 ### Interface of `net_identity`
 
@@ -108,12 +136,13 @@ class PeriodicGraph:
     images: np.ndarray    # (m, 3): cell of the second end relative to the first
     # Parallel edges and edges from a vertex to its own image are allowed.
 
-def components(graph) -> list[Component]      # vertices, periodicity, copies per cell
-def identify(graph, nets=None) -> NetIdentity
-#   names (all isomorphic known nets), periodicity, coordination sequences,
-#   certainty, and for each name the vertex and edge slots of its Topology that the
-#   vertices and edges of the graph correspond to, with cells
-def topology_from_graph(graph, cell, positions, name) -> Topology
+def components(graph) -> list[Component]
+#   vertices, edges, graph, copies, lattice, cells, periodicity
+def identify(graph, nets=None, *, cell=None, positions=None) -> NetIdentity
+#   one connected graph; names, certainty, and for each name the vertex and edge slots of
+#   its Topology that the vertices and edges correspond to, with cells
+def topology_from_graph(graph, cell=None, positions=None, name="unnamed") -> Topology
+#   vertex k is slot k, edge k is slot n_vertices + k
 ```
 
 ### Conventions for cutting
@@ -132,6 +161,59 @@ it; a bond is cut only if it is covalent, acyclic after the groups are contracte
 leads from a cluster to the rest or between branch points. Where the rule has a tie,
 the result carries a warning and names both answers.
 
+A framework without metal atoms is cut at its branch points. Its pores are rings too, so
+rings are only taken for parts of a molecule up to 20 atoms. Where that joins everything,
+the next smaller limit counts, and a warning says so.
+
+A bundled block is named if it has the same atoms and bonds as the unit. If several have,
+the form decides, and then the main collection (`N…`, `E…`) comes first.
+
+### Hydrogen bonds
+
+With `hydrogen_bonds=True`, molecules that make up no framework otherwise are joined through
+the hydrogen bonds between N and O. A hydrogen atom with two partners then plays the part of
+a metal atom: the groups that hold it belong to the connection. A pair of carboxylic acids
+becomes a linker, in the same way as a paddlewheel becomes a node. Without the option, the
+error for a crystal of molecules says that they are linked by hydrogen bonds. It is an
+option, because nearly every crystal of organic molecules has some.
+
+### Several linkers between the same two nodes
+
+Known nets have at most one edge between two nodes and the same image. For the net of the
+crystal, each such linker becomes a vertex with two edges, so it can be built. The ideal net
+is refused with this reason, and the summary says which net it is if they count as one edge.
+
+## The three checks
+
+`verify()` answers three questions, because one number would hide where a difference comes
+from:
+
+1. **Parts.** Every block is laid back on each of its copies in the crystal. This shows what
+   it costs that one copy stands for all. The copy closest to the mean of all is taken.
+2. **Own net.** The framework is built on the net of the crystal, whose edges keep the
+   lengths and angles that they have there.
+3. **Ideal net.** The framework is built on the known net of the same name, with all lengths
+   and angles from the blocks. This is what a user would get who knows only the names.
+
+The own net keeps lengths and angles because the scaler assumes that the bond between two
+units continues the arm of each. Real joints are bent. With the plain scaler, the cells of
+flexible frameworks changed by up to half of their length although blocks and net were
+right. After an exchange of blocks, the lengths of the crystal are multiplied by the ratio
+of the new and the old wanted length, so that only what was exchanged changes.
+
+The rotation of a linker about its axis follows from neither the blocks nor the net. PORMAKE
+chooses it by chemical rules, and a crystal may differ, for example in imidazolates or
+anthracene. The checks therefore report a second number, `without_twist`: the largest
+distance if every linker were turned as in the crystal. It does not make a check pass.
+
+The atoms are compared twice. First each atom with the one that it came from. If this
+fails, every relation between the two lattices is searched without this knowledge, because
+an equal framework may have taken another place, for example with exchanged nodes. That
+answer counts only if all atoms, hydrogen included, are within 0.5 Å.
+
+Rods and sheets can often be joined in several ways that fit equally well. The one closest
+to the crystal is reported, with the number of ways.
+
 ## Verification
 
 - Every framework built by PORMAKE from random bundled blocks must decompose into the same
@@ -145,4 +227,15 @@ the result carries a warning and names both answers.
 
 ## Limits
 
-Every step has a bound on time and memory; a file that exceeds it is reported as such.
+Every search has a bound on its steps. `Library` also limits time and memory for each file,
+and reports a file that exceeds them.
+
+Refused with a reason: crystals of separate molecules; frameworks whose metal atoms are
+joined through single atoms in every direction in which they repeat; files that leave the
+arrangement of the framework open.
+
+Taken apart but not built again: chains, rods that cross, and rods together with finite
+nodes or sheets, because `PeriodicBuilder` has no such frameworks.
+
+Open: a framework with defects is taken apart and built again correctly, but a net with gaps
+is not recognised as the known net without them.
