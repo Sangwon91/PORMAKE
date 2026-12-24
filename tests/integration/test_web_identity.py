@@ -101,5 +101,8 @@ def endless(*args):
 def test_comparison_has_limits(monkeypatch):
     """A net that is hard to compare does not keep the computer busy."""
     monkeypatch.setattr("pormake.web.app.describe_identity", endless)
-    answer = request(Application(limits=Limits(seconds=1)), DIAMONDS, copies=3)
+    app = Application(limits=Limits(seconds=1))
+    # Opening the net has the same limit, too short for a busy computer.
+    monkeypatch.setattr(app._catalog._runner, "_max_seconds", 60)
+    answer = request(app, DIAMONDS, copies=3)
     assert "The comparison was stopped after 1 seconds" in answer["error"]
