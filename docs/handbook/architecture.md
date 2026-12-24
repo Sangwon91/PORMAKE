@@ -22,14 +22,15 @@
                                              │                         │
                                              └──────> Builder.build <──┘
                                                           │
-             1. match nodes   Locator: best rotation and permutation per node slot
-             2. assemble      Scaler: fit cell and nodes to the block sizes
+             1. list fits     fits: all good rotations and permutations per node slot
+             2. choose        orientation, choice: the most promising combinations
+             3. assemble      Scaler: fit cell and nodes to the block sizes
                               shift the nodes to close the gaps between blocks
                               twist: lay linkers and turn them about their axes
                               layers: set the distance of layers and rods
                               fuse: drop X atoms, bond the atoms behind them
-             3. turn nodes    orientation: choose among equally good fits,
-                              assemble again, keep the structure with least strain
+             2. and 3. again on the net of the structure with the least strain,
+                              until nothing better comes out
                                                           │
                                                           v
                                                       Framework ──> cif.py
@@ -40,14 +41,20 @@ Rods and sheets take a separate path. `PeriodicBuilder.build` in
 search over block orientations and joints, followed by a least-squares
 refinement. It starts from the same `Topology` and ends in the same `Framework`.
 
-Stage 3 exists because the connection points of a node do not decide between
+Stage 2 exists because the connection points of a node do not decide between
 orientations that fit equally well. It has two estimates of what a choice does to the
 net: one looks at the net as a whole, the other at every edge alone. Neither is always
-right, so the best choice of each is built, and the finished structures are compared.
-`optimize_orientation=False` leaves out this stage, the shift of the nodes and the
-choice of the twist. A custom locator has the same effect, because it has the last word
-on how blocks are oriented. See
+right, so up to three choices of each are built, and the finished structures are compared.
+If chiral blocks take part, the search is repeated without their mirror images, or with
+both hands when atoms overlap; no structure is built twice.
+With `optimize_orientation=False`, the `Locator` finds one fit per node, and the net is
+assembled once, without the shift of the nodes and the choice of the twist. A custom
+locator has the same effect, because it has the last word on how blocks are oriented. See
 [ADR 0003](../adr/0003-orientation-as-discrete-choice.md#decision).
+
+About two thirds of the time of a build go into stage 3, and nearly half of this into the
+scaler. How long it takes depends most on the number of structures: 8 on average and up
+to 25 in 240 random builds.
 
 ## Modules
 
@@ -55,11 +62,11 @@ A module may import modules from its own group and from the groups above it.
 
 | Group | Modules in `src/pormake/` | Responsibility |
 | --- | --- | --- |
-| 1. Base | `log.py`, `net.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py` | Logging; the description of a net; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot |
+| 1. Base | `log.py`, `net.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py`, `chirality.py` | Logging; the description of a net; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot; stereocentres |
 | 2. Readers | `cgd.py`, `rcsr_format.py` | Text to `NetDescription`. No symmetry, no slots |
 | 3. Net | `connectivity.py`, `topology.py`, `subgroups.py` | Description to a full cell with checked edges; slots and types; lower symmetry |
 | 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `database.py` | Download and cache; blocks; names to objects |
-| 5. Placement | `locator.py`, `scaler.py`, `layers.py`, `twist.py`, `orientation.py`, `periodic_joints.py` | One geometric question each |
+| 5. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `choice.py`, `orientation.py`, `periodic_joints.py` | One geometric question each |
 | 6. Assembly | `framework.py`, `builder.py`, `periodic_builder.py` | Run the stages and return a `Framework` |
 | 7. Clients | `cli.py`, `web/` | Pass the choices of a user to the Python API and show the result |
 

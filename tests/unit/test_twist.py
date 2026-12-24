@@ -11,9 +11,10 @@ from pormake.twist import (
     TWISTS,
     _clash_function,
     _coplanar_twist,
-    _find_neighbors,
+    _find_surroundings,
     _gather,
     _mount,
+    axis_frame,
     connection_groups,
     connection_normals,
     joint_energy,
@@ -123,7 +124,9 @@ def facing(first, second):
     for bb, side in ((first, 1), (second, -1)):
         atom = bb.atoms.positions[bb.attached_atoms[0]]
         outward = bb.connection_points[0] - atom
-        tips.append(connection_groups(bb).tips(0, side * outward, side))
+        tips.append(
+            connection_groups(bb).tips(0, axis_frame(side * outward), side)
+        )
     here, there = tips
     start = _coplanar_twist(here, there) or 0.0
     return here, there.turned([start]), there.turned(start + TWISTS)
@@ -401,6 +404,26 @@ def crowded(database):
     return rods, bbs, cell, framework
 
 
+@pytest.mark.parametrize("name", ["N16", "N10", "N337", "E14", "E1", "E185"])
+def test_groups_can_be_moved_with_their_block(database, name):
+    """The shortcut gives what a new search on the moved block finds."""
+    bb = database.get_bb(name)
+    moved = bb.copy()
+    rotation = Rotation.from_rotvec([0.4, -1.9, 0.7]).as_matrix()
+    moved.atoms.positions = bb.atoms.positions @ rotation + [3.0, 1.0, -2.0]
+    groups, expected = (
+        connection_groups(bb).moved(moved),
+        connection_groups(moved),
+    )
+    np.testing.assert_allclose(groups.vectors, expected.vectors, atol=1e-9)
+    # The sign of a normal is arbitrary.
+    np.testing.assert_allclose(
+        np.einsum("ni,nj->nij", groups.normals, groups.normals),
+        np.einsum("ni,nj->nij", expected.normals, expected.normals),
+        atol=1e-9,
+    )
+
+
 @pytest.mark.parametrize("squeeze", [1.0, 0.25])
 def test_clash_function_counts_every_pair_except_bonds_and_angles(
     crowded, squeeze
@@ -413,11 +436,10 @@ def test_clash_function_counts_every_pair_except_bonds_and_angles(
     rods, bbs, cell, framework = crowded
     cell = cell * [[1.0], [1.0], [squeeze]]
     crowd = _gather(rods, [0.0] * len(rods), bbs)
-    neighbors = _find_neighbors(rods, crowd, cell)
+    surroundings = _find_surroundings(rods, crowd, cell)
     atoms = framework.atoms.copy()
     atoms.set_cell(cell)
-    first = np.cumsum([0] + [len(crowd.atoms[slot]) for slot in crowd.atoms])
-    atoms.positions = np.concatenate(list(crowd.positions.values()))
+    atoms.positions = crowd.positions
 
     def overlap(own):
         """Return the overlap of some atoms with others, not among them."""
@@ -436,10 +458,9 @@ def test_clash_function_counts_every_pair_except_bonds_and_angles(
         return parts[0] - parts[1] - parts[2]
 
     twists = np.radians(np.arange(0, 360, 20))
-    for rod, near in zip(rods, neighbors, strict=True):
-        slot = list(crowd.atoms).index(rod.slot)
+    for rod, around in zip(rods, surroundings, strict=True):
         own = np.zeros(len(atoms), dtype=bool)
-        own[first[slot] : first[slot + 1]] = True
+        own[crowd.rows[rod.slot]] = True
         home = atoms.positions[own]
         expected = []
         for twist in twists:
@@ -449,5 +470,5 @@ def test_clash_function_counts_every_pair_except_bonds_and_angles(
 
         assert max(expected) > 0
         np.testing.assert_allclose(
-            _clash_function(rod, crowd, near, cell)(twists), expected, atol=1e-9
+            _clash_function(rod, crowd, around)(twists), expected, atol=1e-9
         )

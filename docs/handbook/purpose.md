@@ -58,12 +58,12 @@ of them are in the [roadmap](../../ROADMAP.md).
 
 | Limit | What a user sees | Where |
 | --- | --- | --- |
-| The scaler moves nodes and cell freely and does not keep the symmetry of the net | HKUST-1 comes out with cell angles between 89.7 and 90.8 degrees instead of 90 | `src/pormake/scaler.py` |
+| The scaler moves nodes and cell freely and does not keep the symmetry of the net | HKUST-1 comes out with cell angles between 90.3 and 91.2 degrees instead of 90 | `src/pormake/scaler.py` |
 | Layers and rods of a net are stacked right above each other | The distance between them is the `gap` of `Builder.build`. Other ways of stacking, such as shifted layers, have to be made by hand | `src/pormake/layers.py` |
 | Some nets can fold up without changing a length or an angle, so the blocks do not determine their volume | The net is held at about half of its regular volume, and a warning says so | `src/pormake/scaler.py` |
-| Node orientations are chosen with simple models of the net, and above 5000 combinations not all are tried | The result is reproducible and replaces the first fit only when the finished structure is better, but it may not be the best one | `src/pormake/orientation.py` |
+| Node orientations are chosen with simple models of the net, and above 5000 combinations not all are tried | The structure with the least strain among up to 18 finished ones is taken. The result is reproducible, but it may not be the best one | `src/pormake/orientation.py` |
 | A better arrangement may need a larger cell | `info["better_supercell"]` and a log line name one; it is not used automatically. It is an estimate, and only doubled cells are tried | `src/pormake/orientation.py` |
-| A node block may be replaced by its mirror image when only that image fits its slot | A chiral node can appear with the other hand | `Builder._match_nodes` in `src/pormake/builder.py` |
+| A chiral node block without a stereocentre may be replaced by its mirror image: if that fits its slot better by an RMSD of 0.03 in the finished structure, or as a last resort if atoms overlap otherwise | `info["mirrored"]` lists these nodes, and `mirror=False` prevents it | `Builder.build` in `src/pormake/builder.py`, `mirror_gain` in `src/pormake/fits.py` |
 | All rods in one build are parallel, and finite nodes cannot be mixed with rods or sheets | `PeriodicBuildError` | `src/pormake/periodic_builder.py` |
 | Building blocks are rigid | Flexible frameworks such as MIL-53 get the ideal angles of their blocks. One cell length of MIL-53(Al) comes out 3.7 % too long | `src/pormake/periodic_builder.py` |
 | Rods and sheets often fit in several ways that are equally good | `PeriodicBuilder.build` returns one of them and says so in the log; `build_all` returns all that were found, at most 48 | `src/pormake/periodic_builder.py` |

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -294,3 +296,28 @@ def test_layer_determines_its_cell(database):
     order = [np.arange(3)] * 2 + [None] * 3
     _, result = Scaler().scale(layer, blocks, order, return_result=True)
     assert result.loose_cell is None
+
+
+def test_net_is_not_turned_into_its_mirror_image(database):
+    """Scalar products do not notice it, but the blocks do not fit any more.
+
+    The search passes through a flat cell for this net, silicalite, with
+    whatever blocks.
+    """
+    nets = Path(__file__).parents[1] / "data" / "nets"
+    topology = Topology(nets / "mfi.cgd")
+    node = database.get_bb("N115")
+    info = (
+        Builder()
+        .build_by_type(
+            topology,
+            dict.fromkeys(topology.unique_node_types.tolist(), node),
+            optimize_orientation=False,
+        )
+        .info
+    )
+    before, after = (
+        np.linalg.det(net.atoms.cell[:]) for net in (topology, info["topology"])
+    )
+    assert before * after > 0
+    assert info["max_rmsd"] < 0.3

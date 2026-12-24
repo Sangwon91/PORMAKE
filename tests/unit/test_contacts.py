@@ -203,3 +203,9 @@ def test_blocks_without_any_contact_are_as_far_apart_as_can_be():
     assert closest_contact(atoms, *no_bonds) < 1
     assert closest_contact(atoms, *no_bonds, blocks=[0, 0]) == 1
     assert total_overlap(atoms, *no_bonds, blocks=[0, 0]) == 0
+
+
+def test_single_atom_has_no_contact():
+    atoms = ase.Atoms("Ar", cell=[20.0] * 3, pbc=True)
+    assert total_overlap(atoms, [], []) == 0.0
+    assert closest_contact(atoms, [], []) == 1.0
