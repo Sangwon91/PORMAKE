@@ -36,15 +36,17 @@ const VAN_DER_WAALS = table(
 const INDEX = new Map(SYMBOLS.map((symbol, i) => [symbol, i]));
 const NONMETALS = new Set(table("H He B C N O F Ne Si P S Cl Ar Ge As Se Br Kr Te I Xe At Rn"));
 
-// How much red, green and blue light polished metals reflect, from the optical
-// constants that were measured by Johnson and Christy (Phys. Rev. B 1972, 6,
-// 4370 and 1974, 9, 5056), and for the others by the authors in the Handbook of
-// Optical Constants of Solids (ed. Palik).
+// How much of red, green and blue daylight polished metals reflect, calculated
+// from measured optical constants: Johnson and Christy, Phys. Rev. B 1972, 6,
+// 4370 and 1974, 9, 5056; Rakic, Appl. Opt. 1995, 34, 4755 for Al; Rakic et al.,
+// Appl. Opt. 1998, 37, 5271 for W and Pt; Hagemann et al., J. Opt. Soc. Am. 1975,
+// 65, 742 for Mg; Querry, report CRDEC-CR-88009, 1987 for Zn and Zr.
 const REFLECTANCE = {
-  Al: [0.91, 0.92, 0.92], Ti: [0.54, 0.50, 0.45], V: [0.52, 0.53, 0.54], Cr: [0.55, 0.56, 0.55],
-  Mn: [0.58, 0.55, 0.52], Fe: [0.56, 0.57, 0.58], Co: [0.66, 0.66, 0.63], Ni: [0.66, 0.61, 0.53],
-  Cu: [0.95, 0.64, 0.54], Zn: [0.66, 0.82, 0.85], Pd: [0.73, 0.70, 0.65], Ag: [0.97, 0.96, 0.91],
-  W: [0.50, 0.50, 0.48], Pt: [0.67, 0.64, 0.59], Au: [1.00, 0.78, 0.34],
+  Mg: [0.96, 0.95, 0.95], Al: [0.91, 0.92, 0.92], Ti: [0.62, 0.58, 0.54], V: [0.52, 0.53, 0.57],
+  Cr: [0.55, 0.56, 0.55], Mn: [0.60, 0.57, 0.54], Fe: [0.53, 0.51, 0.49], Co: [0.68, 0.66, 0.62],
+  Ni: [0.70, 0.64, 0.56], Cu: [0.93, 0.62, 0.52], Zn: [0.74, 0.77, 0.77], Zr: [0.58, 0.57, 0.53],
+  Pd: [0.73, 0.70, 0.65], Ag: [0.99, 0.98, 0.98], W: [0.51, 0.50, 0.48], Pt: [0.68, 0.64, 0.58],
+  Au: [1.00, 0.73, 0.36],
 };
 
 const UNKNOWN = { color: "#ff1493", covalent: 0.8, vanDerWaals: 1.8, isMetal: false, reflectance: null };
