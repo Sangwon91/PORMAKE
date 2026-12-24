@@ -71,7 +71,50 @@ def bond_lengths(block):
 
 
 def test_all_blocks_are_checked(blocks):
-    assert len(blocks) == 867
+    assert len(blocks) == 870
+
+
+@pytest.mark.parametrize(
+    ("name", "elements", "donor_to_acceptor", "between_carbons"),
+    # Means of these crystals, from the Crystallography Open Database.
+    [
+        # 1555266, 7134136, 4518592: trimesic acid and two larger acids
+        ("E-carboxylic-acid-pair", "OO", 2.625, 3.81),
+        # 2101332: benzamide at 123 K
+        ("E-primary-amide-pair", "NO", 2.937, 4.173),
+        # 7115824, 4124207: two frameworks with four such groups per molecule
+        ("E-diaminotriazine-pair", "NN", 2.98, 8.60),
+    ],
+)
+def test_hydrogen_bonded_pairs_are_those_of_crystals(
+    blocks, name, elements, donor_to_acceptor, between_carbons
+):
+    [block] = [b for b in blocks if b.name == name]
+    symbols, positions = block.atoms.symbols, block.atoms.positions
+    distances = block.atoms.get_all_distances()
+    labels = np.arange(block.n_atoms)
+    for _ in labels:
+        for i, j in block.bonds:
+            labels[[i, j]] = min(labels[[i, j]])
+    apart = labels != labels[:, np.newaxis]
+    assert len(set(labels)) == 2
+
+    hydrogen_bonds = [
+        (int(d), int(h), int(a))
+        for d, h in [*block.bonds, *block.bonds[:, ::-1]]
+        for a in np.flatnonzero(apart[h] & (distances[h] < 2.1))
+        if symbols[h] == "H" and symbols[d] in "NO" and symbols[a] in "NO"
+    ]
+    assert len(hydrogen_bonds) == 2
+    for d, h, a in hydrogen_bonds:
+        assert symbols[d] + symbols[a] == elements
+        assert distances[d, a] == pytest.approx(donor_to_acceptor, abs=0.005)
+        assert block.atoms.get_angle(d, h, a) > 170
+    first, second = block.anchors
+    assert distances[first, second] == pytest.approx(between_carbons, abs=0.005)
+    # The pair has a center of symmetry and is flat.
+    assert np.abs(positions[:, 2]).max() < 1e-3
+    np.testing.assert_allclose(block.centroid, 0, atol=1e-3)
 
 
 def test_every_bond_is_listed_once(blocks):
