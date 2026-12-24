@@ -112,6 +112,7 @@ def test_a_built_structure_comes_apart_into_its_blocks(taken_apart, name):
     assert {t: known[k] for t, k in chosen["edges"].items()} == edges
     assert parts["nets"][0]["certainty"] == "proven"
     assert parts["doubts"] == []
+    assert parts["convention"] == "blocks"
     assert proof["proof"]["conclusion"].startswith(
         "The blocks and the net are right"
     )
@@ -297,6 +298,22 @@ def test_a_disordered_crystal_is_taken_on_request(ask):
     assert parts["doubts"][0] not in parts["warnings"]
     assert parts["nets"][0]["names"] == ["pcu"]
     assert proof["proof"]["conclusion"]
+
+
+def test_molecules_can_be_joined_by_hydrogen_bonds(ask):
+    """The page offers it for crystals that have no framework otherwise."""
+    body = {
+        "topology": "dia",
+        "nodes": {"0": "N600"},
+        "edges": {"0-0": "E_carboxylic_acid_pair"},
+    }
+    [built] = ask("/api/builds", body)
+    crystal = {"filename": "acid.cif", "text": built["cif"]}
+    [refused] = ask("/api/decompositions", crystal)
+    assert refused["choices"] == {"hydrogen_bonds": True}
+    assert "hydrogen_bonds=" not in refused["error"]
+    parts, *_ = ask("/api/decompositions", crystal | refused["choices"])
+    assert parts["selection"]["topology"] == "dia"
 
 
 @pytest.mark.parametrize(

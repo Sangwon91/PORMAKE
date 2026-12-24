@@ -102,6 +102,24 @@ const describeUnit = (number, formula, n) => ({
   number, count: 2, formula, connection_points: n, text: `text of ${formula}`, atoms: [], bonds: [], open_bonds: [],
 });
 
+// A crystal with two units, a chain and what joins it, and one free molecule.
+const describePart = (name, number, more = {}) => ({
+  name, kind: "node", known_as: null, remark: "", formula: "C2", connection_points: 3, periodicity: 0, count: 2, spread: 0,
+  text: `text of ${name}`, atoms: [["C", 0, 0, 0], ["X", 1, 0, 0]], bonds: [[0, 1]], open_bonds: [], ...more,
+});
+const describeParts = ({ filename }) => ({
+  name: filename.replace(".cif", ""), convention: "blocks", formula: "C4", n_atoms: 4, n_units: 2, n_frameworks: 1,
+  units: [describePart("node1", 0, { known_as: "N1" }), describePart("linker1", 1, { connection_points: 2, remark: "<b>new</b>" })],
+  nets: [{ names: ["one", "uno"], certainty: "proven", text: "one (proven), also called uno", notes: [], copies: 1, vertices: 2, edges: 3 }],
+  contents: [{ kind: "framework", formula: "C3", name: "", count: 1, charge: null, note: "" },
+    { kind: "guest", formula: "H2O", name: "water", count: 2, charge: null, note: "" }],
+  notes: [], warnings: [], doubts: [],
+  structure: { cif: CIF, owners: [0, 0, 1, 2], kinds: [0, 1, null], is_whole: true },
+  selection: { topology: "one", nodes: { 0: 0 }, edges: { "0-0": 1 } },
+});
+const PROOF = { conclusion: "All is right.", checks: ["Laid back: fine.", "Another check: far, but told why."], is_complete: true, is_cut: false, seconds: 20, more_seconds: null };
+const REST = { nets: [{ convention: "blocks", text: "one (proven)" }, { convention: "all-node", text: "no net here" }], files: btoa("all") };
+
 function normalAnswer({ path, body }) {
   if (path === "/api/topologies" && !body) return { names: ["one", "two"] };
   if (path === "/api/building-blocks" && !body) {
@@ -113,9 +131,14 @@ function normalAnswer({ path, body }) {
   if (path === "/api/building-blocks" && body.filename.startsWith("cap")) {
     return { ...describe(body.filename, 1), atoms: [], bonds: [], fits: {} };
   }
+  if (path === "/api/building-blocks" && body.filename.includes("linker")) {
+    return { ...describe(body.filename, 2), atoms: [], bonds: [], fits: {} };
+  }
   if (path === "/api/building-blocks") return { ...describe(body.filename, 3), atoms: [], bonds: [], fits: { 0: 0.1 } };
   if (path === "/api/crystals") return describeCrystal(body);
   if (path === "/api/crystals/blocks") return { units: [describeUnit(0, "C6", 3), describeUnit(3, "H2O", 0)], n_units: 4, warnings: [] };
+  if (path === "/api/decompositions") return [describeParts(body), { proof: PROOF }, REST];
+  if (path === "/api/decompositions/code") return { code: `parts of ${body.filename} ${JSON.stringify(body.blocks)}` };
   if (path === "/api/crystals/code") return { code: `code for ${body.filename}` };
   if (path.startsWith("/api/topologies/identity")) return [{ pieces: [{ count: 1, names: [], undecided: [] }], rcsr: true }];
   if (path === "/api/batches/code") return { code: "code for many" };
@@ -196,6 +219,8 @@ function enter(input, value) {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 const lastNet = () => requests.findLast((r) => /topologies\/[^/]+$/.test(r.path) && r.body).body;
+const way = (name) => document.querySelector(`#ways [data-way=${name}]`);
+const lastParts = () => requests.findLast((r) => r.path === "/api/decompositions");
 const divisionLink = () => document.querySelector("#edge-types .link");
 const area = (name) => document.querySelector(`#areas [data-area=${name}]`);
 const text = (value) => JSON.stringify(value);
@@ -820,6 +845,7 @@ const CHECKS = {
   async bonds_of_a_crystal_are_cut_by_kind() {
     area("crystal").click();
     equal([$("setup").hidden, $("crystal").hidden, location.search].join(), "true,false,?area=crystal", "the area");
+    way("hand").click();
     upload("ring.cif", "crystal-file");
     await until(() => $("bond-kinds").childElementCount === 2, "the bonds");
     equal($("cut").disabled, true, "rest of the button without bonds");
@@ -847,6 +873,7 @@ const CHECKS = {
   async blocks_from_a_crystal_are_used() {
     await open("one");
     area("crystal").click();
+    way("hand").click();
     upload("ring.cif", "crystal-file");
     await until(() => $("bond-kinds").childElementCount, "the bonds");
     document.querySelector("#bond-kinds input").click();
@@ -869,6 +896,7 @@ const CHECKS = {
 
   async latest_crystal_wins_and_returns() {
     area("crystal").click();
+    way("hand").click();
     held = /crystals$/;
     upload("slow.cif", "crystal-file");
     const slow = await requested(/crystals$/);
@@ -883,6 +911,124 @@ const CHECKS = {
     document.querySelector("#bond-kinds input").click();
     const { filename, cuts } = JSON.parse(sessionStorage.getItem("crystal"));
     equal(text([filename, cuts]), '["quick.cif",[[0,1],[2,3]]]', "what a reload finds");
+  },
+
+  async crystal_is_taken_apart_and_then_proven() {
+    area("crystal").click();
+    held = /decompositions$/;
+    upload("ring.cif", "crystal-file");
+    const { begin, line, end } = await requested(/decompositions$/);
+    equal([lastParts().body.convention, lastParts().body.ambiguous, "seconds" in lastParts().body].join(), "blocks,raise,false", "the wishes");
+    begin();
+    line(describeParts({ filename: "ring.cif" }));
+    await until(() => $("found-units").childElementCount === 2, "the units");
+    equal($("apart-nets").textContent, "one (proven)2 nodes and 3 edges per cell; also called uno.", "the net");
+    equal($("contents").textContent, "Framework: C3In the pores: 2 H2OWater", "what else is there");
+    equal($("found-units").querySelectorAll(".detail")[2].textContent, "<b>new</b>", "text from the server");
+    equal([$("proof").hidden, $("save-parts").disabled, $("apart-cancel").hidden].join(), "true,true,false", "the proof");
+    equal(isShown("crystal"), true, "the crystal in the 3D view");
+    line({ proof: PROOF });
+    await until(() => !$("proof").hidden, "the proof");
+    equal($("conclusion").textContent, "All is right.", "the headline");
+    equal([...$("checks").children].map((item) => item.textContent).join("|"), "Laid backFine.|Another checkFar, but told why.", "the checks");
+    line(REST);
+    end();
+    await until(() => $("apart-cancel").hidden, "the end");
+    equal($("save-parts").disabled, false, "readiness of the archive");
+    equal($("other-nets").querySelector("dl").textContent, "Every branch pointNo net here", "the other conventions");
+    document.querySelector("#found-units input").click();
+    equal($("caption").textContent, "node1 = N1, C2. Pink: the 3 connection points.", "the unit alone");
+    await until(() => $("code").textContent === "parts of ring.cif {}", "the code");
+  },
+
+  async refused_crystal_is_taken_on_request() {
+    area("crystal").click();
+    held = /decompositions$/;
+    upload("ring.cif", "crystal-file");
+    const refused = await requested(/decompositions$/);
+    refused.begin();
+    refused.line({ error: "The file leaves it open.", choices: { ambiguous: "accept" } });
+    refused.end();
+    const buttons = () => [...$("ways-out").children];
+    await until(() => buttons().length === 2, "the ways out");
+    equal($("apart-message").textContent, "The file leaves it open.", "the reason");
+    buttons()[0].click();
+    equal([buttons().length, $("ambiguous").checked, lastParts().body.ambiguous].join(), "0,true,accept", "the request");
+    const { begin, line } = lastParts();
+    begin();
+    line({ ...describeParts({ filename: "ring.cif" }), doubts: ["O or N"] });
+    await until(() => !$("doubts").hidden, "the doubts");
+    equal($("doubts").querySelector("ul").textContent, "O or N", "the list of doubts");
+    // The next crystal has to be asked about again.
+    upload("next.cif", "crystal-file");
+    await until(() => lastParts().body.filename === "next.cif", "the next crystal");
+    equal([$("doubts").hidden, lastParts().body.ambiguous].join(), "true,raise", "the wish for the next one");
+    lastParts().begin();
+    lastParts().line({ error: "It consists of molecules.", choices: {} });
+    lastParts().end();
+    await until(() => buttons().length === 1, "the other way");
+    held = /^$/;
+    buttons()[0].click();
+    await until(() => $("bond-kinds").childElementCount === 2, "the bonds");
+    equal(requests.findLast((r) => r.path === "/api/crystals").body.filename, "next.cif", "the same file");
+  },
+
+  async proof_can_be_stopped_and_taken_up() {
+    area("crystal").click();
+    held = /decompositions$/;
+    upload("ring.cif", "crystal-file");
+    const first = await requested(/decompositions$/);
+    first.begin();
+    first.line(describeParts({ filename: "ring.cif" }));
+    await until(() => $("found-units").childElementCount === 2, "the units");
+    $("apart-cancel").click();
+    await until(() => !$("more-time-choice").hidden, "the end");
+    equal([first.signal.aborted, $("found-units").childElementCount, $("more-time").textContent].join(), "true,2,Compare it", "what stays");
+    const [, exchange] = document.querySelectorAll("#found-units select");
+    enter(exchange, "L2");
+    $("more-time").click();
+    const { begin, line, end } = lastParts();
+    begin();
+    line(describeParts({ filename: "ring.cif" }));
+    line({ proof: { ...PROOF, is_cut: true, more_seconds: 120 } });
+    line(REST);
+    end();
+    await until(() => !$("more-time-choice").hidden, "the offer");
+    equal($("more-time").textContent, "Search for up to 120 s", "the offer");
+    equal([exchange.isConnected, exchange.value].join(), "true,L2", "the exchange that was chosen");
+    $("more-time").click();
+    equal(lastParts().body.seconds, 120, "the time");
+  },
+
+  async parts_of_a_crystal_are_exchanged_and_used() {
+    area("crystal").click();
+    upload("ring.cif", "crystal-file");
+    await until(() => !$("save-parts").disabled, "the parts");
+    const [, exchange] = document.querySelectorAll("#found-units select");
+    equal([...exchange.options].map((option) => option.value).join(), ",L1,L2,P2", "the linkers to choose from");
+    equal($("rebuild").hidden, true, "that nothing is to be built");
+    enter(exchange, "L2");
+    await until(() => $("code").textContent === 'parts of ring.cif {"linker1":"L2"}', "the code");
+    held = /builds$/;
+    $("rebuild-start").click();
+    const { body, begin, line, end } = await requested(/decompositions.builds$/);
+    equal(text([body.blocks, body.net, body.framework]), '[{"linker1":"L2"},"crystal",0]', "the order");
+    begin();
+    line(describeResult("ring-L2"));
+    end();
+    await until(() => $("result-title").textContent === "Built: ring-L2", "the result");
+    equal([isShown("framework"), $("outdated").hidden, $("adopt").hidden].join(), "true,true,true", "the view");
+    enter(exchange, "");
+    $("to-one").click();
+    await until(() => $("net-facts").textContent.startsWith("one:"), "the net");
+    equal(location.search, "?net=one&node.0=N1&edge.0-0=ring-linker1.xyz", "the address");
+    equal([lastCode().nodes[0], $("result").hidden].join(), "N1,true", "the other page");
+    area("crystal").click();
+    equal($("result-title").textContent, "Built: ring-L2", "the result that is still there");
+    held = /decompositions$/;
+    upload("next.cif", "crystal-file");
+    await until(() => $("result").hidden, "the end of the result");
+    equal($("found-units").childElementCount, 0, "number of units of the last crystal");
   },
 
   async own_net_is_told_which_one_it_is() {
@@ -1134,6 +1280,7 @@ const CHECKS = {
       upload("own.xyz");
       await until(() => chosenFor("node-0") === "own.xyz", "the block");
       area("crystal").click();
+      way("hand").click();
       upload("ring.cif", "crystal-file");
       await until(() => $("bond-kinds").childElementCount, "the bonds");
       document.querySelector("#bond-kinds input").click();

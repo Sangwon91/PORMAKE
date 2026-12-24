@@ -156,8 +156,36 @@ details > * + * { margin-top: 0.4rem; }
 .kinds .detail { display: block; color: var(--muted); font-size: 0.86rem; }
 .kinds .row { margin-top: 0.4rem; }
 .kinds sub { line-height: 0; }
-#crystal-facts { margin: 0.6rem 0; }
+.kinds select { flex: 1; min-width: 0; }
+.kinds select.changed { border-color: var(--accent); background: var(--selected); }
+.kinds .swatch { flex: none; }
+.sketch { flex: none; stroke: var(--muted); }
+.sketch circle { stroke: var(--text); stroke-width: 0.3; }
+.sketch .connection { fill: #ff3fa4; stroke: none; }
+#crystal-facts, #apart-facts:not(:empty) { margin: 0.6rem 0; }
 #crystal .hint { margin-bottom: 0.4rem; }
+#drop { display: flex; gap: 0.6rem; align-items: center; margin-bottom: 0.4rem; padding: 0.5rem; border: 1px dashed var(--control); border-radius: 4px; }
+#drop .hint { margin: 0; }
+#drop.over { border-color: var(--accent); background: var(--selected); }
+#ways { margin: 0.6rem 0; }
+#apart .row { align-items: center; justify-content: space-between; }
+#ways-out { display: grid; gap: 0.4rem; justify-items: start; }
+#doubts { margin: 0.6rem 0; padding: 0.5rem 0.7rem; border-left: 4px solid var(--bad); background: var(--panel); }
+#doubts h3 { margin: 0 0 0.3rem; color: var(--bad); }
+#doubts .warnings { color: inherit; }
+#proof { margin: 0.6rem 0; }
+#conclusion { padding-left: 0.6rem; border-left: 4px solid var(--accent); font-weight: 600; }
+#conclusion.poor { border-color: var(--bad); }
+#checks, .plain { padding: 0; list-style: none; }
+#checks li { margin-top: 0.4rem; }
+#checks .detail, .plain .detail { display: block; color: var(--muted); font-size: 0.86rem; }
+.plain li + li { margin-top: 0.3rem; }
+#other-nets dl { display: grid; gap: 0.1rem; }
+#other-nets dd { margin: 0 0 0.3rem; color: var(--muted); overflow-wrap: anywhere; }
+#assumptions ul { padding-left: 1.1rem; }
+#ways-options > select { margin-top: 0; }
+#rebuild { margin-bottom: 0.7rem; }
+#to-one-hint:not(:empty) { margin-top: 0.4rem; }
 
 /* List of building blocks */
 
@@ -281,7 +309,7 @@ pre {
   }
   section { overflow-y: auto; scroll-padding: 0.6rem 0; }
   /* Build stays in reach below a long list of types. */
-  #setup, #crystal { padding-bottom: 0; }
+  #setup, #crystal, #units { padding-bottom: 0; }
   .bar { position: sticky; bottom: 0; padding: 0.6rem 0; border-top: 1px solid var(--line); background: var(--page); }
   section + section { border-left: 1px solid var(--line); }
   #picker { display: flex; flex-direction: column; overflow: hidden; }

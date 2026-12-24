@@ -7,6 +7,7 @@ done is returned, not raised, with a sentence for the visitor.
 
 import base64
 import io
+import re
 import tempfile
 import zipfile
 from collections import Counter, defaultdict
@@ -40,7 +41,11 @@ MAX_SECONDS = 200
 MAX_UNITS = 60
 #: A net with more nodes would fill the page with types of nodes.
 _MAX_OWN_NODES = 60
-_REFUSED = "Pass ambiguous='accept'"
+#: What an error of the decomposer may ask for, and the option that does it.
+_WAYS_OUT = {
+    r"Pass ambiguous='accept'[^.]*\.": {"ambiguous": "accept"},
+    r"Pass hydrogen_bonds=True[^.]*\.": {"hydrogen_bonds": True},
+}
 
 
 @dataclass(frozen=True)
@@ -236,11 +241,12 @@ def _decompose(filename, text, options, max_atoms):
         try:
             parts = decompose(path, name=Path(filename).stem, **asdict(options))
         except DecompositionError as error:
-            text, can_accept, _ = str(error).partition(_REFUSED)
-            text = text.strip().replace(path.name, filename)
+            text, choices = _find_ways_out(str(error))
             raise SelectionError(
-                _sentence(text),
-                {"ambiguous": "accept"} if can_accept else None,
+                _sentence(
+                    text.replace(path.name, filename), Path(filename).stem
+                ),
+                choices,
             ) from error
     n_atoms = len(parts.crystal.atoms)
     if n_atoms > max_atoms:
@@ -251,9 +257,21 @@ def _decompose(filename, text, options, max_atoms):
     return parts
 
 
-def _sentence(text):
-    """Return a text with a capital letter and a full stop."""
-    text = text[:1].upper() + text[1:]
+def _find_ways_out(text: str) -> tuple[str, dict]:
+    """Take advice for Python out of an error; return it as options."""
+    choices = {}
+    for advice, option in _WAYS_OUT.items():
+        text, n = re.subn(advice, "", text)
+        if n:
+            choices |= option
+    return " ".join(text.split()), choices
+
+
+def _sentence(text: str, name: str = "") -> str:
+    """Return a text with a full stop, and a capital letter unless it starts
+    with the name of the crystal."""
+    if not (name and text.startswith(name)):
+        text = text[:1].upper() + text[1:]
     return text if text.endswith((".", "!", "?")) else f"{text}."
 
 
@@ -274,6 +292,7 @@ def _describe(parts) -> dict:
     doubts = set(told["doubts"])
     return {
         "name": parts.name,
+        "convention": parts.convention,
         "formula": parts.crystal.atoms.get_chemical_formula(),
         "n_atoms": len(parts.crystal.atoms),
         "units": blocks,
@@ -286,10 +305,6 @@ def _describe(parts) -> dict:
         ],
         "n_frameworks": parts.n_frameworks,
         "contents": told["contents"],
-        "set_aside": [
-            {"label": s.label, "count": s.count, "reason": s.reason}
-            for s in parts.set_aside
-        ],
         "notes": told["notes"],
         "warnings": [w for w in told["warnings"] if w not in doubts],
         "doubts": told["doubts"],

@@ -10,6 +10,13 @@ export function make(tag, properties = {}, ...children) {
   return element;
 }
 
+export function makeSvg(tag, attributes, ...children) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  element.append(...children);
+  return element;
+}
+
 export async function request(path, { body, signal } = {}) {
   let response;
   try {
@@ -66,7 +73,9 @@ export async function reportTo(id, task) {
 
 export const plural = (n, word) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
 export const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
-
+// Lets the numbers in a formula stand below the line.
+export const formula = (text) => text.split(/(\d+)/)
+  .map((part) => (/^\d/.test(part) ? make("sub", { textContent: part }) : part));
 
 // Gives text to the browser as a file to keep.
 export function saveFile(name, text, type = "text/plain") {

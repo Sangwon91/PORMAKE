@@ -1,31 +1,58 @@
-// Takes a crystal apart: opens a CIF file, lets the user choose the bonds to
-// cut, and offers the blocks that come out.
+// The crystal that is open, and the two ways to take it apart: automatically,
+// see apart.js, or by the bonds that the user chooses to cut.
 //
-// Where the cuts come from does not matter below cutsChanged(), so that a
-// program that finds them by itself can take the place of the clicks.
+// Where the cuts come from does not matter below cutsChanged().
 
-import { $, capitalize, make, plural, reportTo, requestJson, revealIfNarrow, saveFile } from "./common.js";
+import {
+  chosenWays, codeOfParts, connectApart, forgetDecisions, pickUnit, refreshExchanges, setWays, shownParts, takeApart,
+} from "./apart.js";
+import {
+  $, capitalize, formula, make, plural, readLines, reportTo, request, requestJson, revealIfNarrow, saveFile,
+} from "./common.js";
 
 const MAX_BYTES = 1024 * 1024;
 const STORED = "crystal";
+// Structures to try the page with. The server builds them, so that no
+// published crystals have to come with it.
+const EXAMPLES = {
+  "MOF-5": { topology: "pcu", nodes: { 0: "N16" }, edges: { "0-0": "E14" } },
+  "HKUST-1": { topology: "tbo", nodes: { 0: "N10", 1: "N409" } },
+  "UiO-66": { topology: "fcu", nodes: { 0: "N419" }, edges: { "0-0": "E14" } },
+  "MOF-74": { topology: "hcb", nodes: { 0: "Zn-MOF-74" }, edges: { "0-0": "dobdc-ring" } },
+};
 
 let page = {}; // what the page does for this module, see connectCrystal()
-// The file, its description, the bonds to cut ("0-12") and what came out.
+let file = null; // the name and the text of the crystal
+let way = "auto"; // or "hand"
+let wanted = {}; // cuts and names of an earlier time, until the bonds are known
+// The bonds, those to cut ("0-12"), and what came out. Only once somebody cuts.
 let crystal = null;
-let reading = null; // the latest file, which counts even while it is read
+let apartOf = null; // the file that was taken apart automatically
+let reading = new AbortController();
 let cutting = new AbortController();
 
 const keyOf = (pair) => [...pair].sort((a, b) => a - b).join("-");
 const cutPairs = () => [...crystal.cuts].map((key) => key.split("-").map(Number));
-const fileOf = () => ({ filename: crystal.filename, text: crystal.text });
 
 // What openCrystal() needs to get here again. A crystal of an earlier load of
 // the page may not have been opened yet.
-export const crystalToSave = () => (crystal ? {
-  ...fileOf(), cuts: cutPairs(), names: [...crystal.names], isCut: Boolean(crystal.units),
-} : storedCrystal());
-export const cifOfCrystal = () => crystal?.cif;
-export const markedBonds = () => (crystal ? cutPairs() : []);
+export function crystalToSave() {
+  if (!file) return storedCrystal();
+  const cuts = crystal ? { cuts: cutPairs(), names: [...crystal.names], isCut: Boolean(crystal.units) } : wanted;
+  return { ...file, way, ways: chosenWays(), ...cuts };
+}
+
+// What the 3D view shows of the crystal, null if there is nothing yet.
+export function shownCrystal() {
+  if (way === "auto") return shownParts();
+  return crystal && { cif: crystal.cif, marks: cutPairs(), caption: "Click a bond to cut it. Pink: the bonds to cut." };
+}
+
+// A click in the 3D view.
+export function pickInCrystal(hit) {
+  if (way === "auto") pickUnit(hit?.slot);
+  else if (hit?.kind === "bond") pickBond(hit.atoms);
+}
 
 function store() {
   try {
@@ -52,18 +79,50 @@ export function isCrystal(value) {
     && arePairs(value.cuts, Number.isInteger) && arePairs(value.names, (each) => typeof each === "string");
 }
 
-export async function openCrystal({ filename, text, cuts = [], names = [], isCut = false }) {
+// Without a `way`, it was saved when there was only the one by hand.
+function openCrystal({ filename, text, cuts = [], names = [], isCut = false, way: last = "hand", ways }) {
+  reading.abort();
   cutting.abort();
-  reading?.abort();
+  file = { filename, text };
+  wanted = { cuts, names, isCut };
+  crystal = null;
+  apartOf = null;
+  page.forget();
+  if (ways) setWays(ways);
+  $("crystal-details").hidden = true;
+  $("cut-row").hidden = true;
+  $("unit-list").replaceChildren();
+  $("crystal-message").textContent = "";
+  goBy(last === "auto" ? "auto" : "hand");
+}
+
+// Changes the way, and does what it needs for the crystal that is open.
+function goBy(next) {
+  way = next;
+  for (const button of document.querySelectorAll("#ways button")) button.ariaPressed = String(button.dataset.way === way);
+  for (const id of ["apart", "found"]) $(id).hidden = way !== "auto";
+  for (const id of ["by-hand", "cut-units"]) $(id).hidden = way !== "hand";
+  if (file) store();
+  page.showCrystal();
+  page.codeChanged();
+  if (way === "auto" && file && apartOf !== file) {
+    apartOf = file;
+    takeApart(file);
+  }
+  if (way === "hand" && file && !crystal) readBonds();
+}
+
+async function readBonds() {
+  reading.abort();
   reading = new AbortController();
   const { signal } = reading;
-  $("crystal-status").textContent = `Reading ${filename}…`;
+  $("crystal-status").textContent = `Reading ${file.filename}…`;
   await reportTo("crystal-message", async () => {
-    const answer = await requestJson("/api/crystals", { body: { filename, text }, signal });
+    const answer = await requestJson("/api/crystals", { body: file, signal });
     const known = new Set(answer.kinds.flatMap(({ pairs }) => pairs.map(keyOf)));
+    const { cuts, names, isCut } = wanted;
     crystal = {
-      ...answer, filename, text, cuts: new Set(cuts.map(keyOf).filter((key) => known.has(key))),
-      names: new Map(names), units: null, shown: null,
+      ...answer, cuts: new Set(cuts.map(keyOf).filter((key) => known.has(key))), names: new Map(names), units: null,
     };
     store();
     drawCrystal();
@@ -75,7 +134,10 @@ export async function openCrystal({ filename, text, cuts = [], names = [], isCut
 
 // Opens what was there before the page was loaded again.
 export function restoreCrystal() {
-  if (reading) return;
+  if (file) {
+    refreshExchanges();
+    return;
+  }
   const stored = storedCrystal();
   if (stored) openCrystal(stored);
 }
@@ -92,9 +154,6 @@ function drawCrystal() {
   $("bond-kinds").replaceChildren(...crystal.rows.map(({ element }) => element));
   cutsChanged();
 }
-
-// Lets the numbers in a formula stand below the line.
-const formula = (text) => text.split(/(\d+)/).map((part) => (/^\d/.test(part) ? make("sub", { textContent: part }) : part));
 
 function makeKind(kind) {
   const box = make("input", { type: "checkbox" });
@@ -135,7 +194,7 @@ function cutsChanged() {
 }
 
 // A click on a bond cuts it, or joins it again, with all that are like it.
-export function pickBond(atoms) {
+function pickBond(atoms) {
   const key = keyOf(atoms);
   const kind = crystal?.kinds.find(({ pairs }) => pairs.some((pair) => keyOf(pair) === key));
   if (kind) setCuts($("cut-single").checked ? [atoms] : kind.pairs, !crystal.cuts.has(key));
@@ -147,7 +206,7 @@ async function cut() {
   $("cut").disabled = true;
   $("crystal-status").textContent = "Cutting…";
   await reportTo("crystal-message", async () => {
-    const answer = await requestJson("/api/crystals/blocks", { body: { ...fileOf(), cuts: cutPairs() }, signal });
+    const answer = await requestJson("/api/crystals/blocks", { body: { ...file, cuts: cutPairs() }, signal });
     crystal.units = answer.units;
     nameUnits();
     store();
@@ -227,28 +286,93 @@ function showUnit(unit) {
 }
 
 export async function crystalCode() {
+  if (way === "auto") return codeOfParts();
   if (!crystal?.units) return "";
   const names = Object.fromEntries(crystal.units.map((unit) => [unit.number, `${nameOf(unit)}.xyz`]));
-  const { code } = await requestJson("/api/crystals/code", {
-    body: { filename: crystal.filename, cuts: cutPairs(), names },
-  });
+  const { code } = await requestJson("/api/crystals/code", { body: { filename: file.filename, cuts: cutPairs(), names } });
   return code;
+}
+
+// A new crystal is taken apart in the way that is chosen.
+function openNew(filename, text) {
+  forgetDecisions();
+  openCrystal({ filename, text, way });
+}
+
+const openFile = (chosen) => reportTo("crystal-message", async () => {
+  if (!/\.cif$/i.test(chosen.name)) throw new Error(`${chosen.name} is no CIF file.`);
+  if (chosen.size > MAX_BYTES) {
+    throw new Error(`${chosen.name} is larger than 1 MB. Remove what is not needed, such as reflection data.`);
+  }
+  openNew(chosen.name, await chosen.text());
+});
+
+const openExample = (name) => reportTo("crystal-message", async () => {
+  let built;
+  for await (const line of readLines(await request("/api/builds", { body: EXAMPLES[name] }))) built = line;
+  if (!built || built.error) throw new Error(built?.error ?? "The structure was not built. The terminal may say why.");
+  openNew(`${name}.cif`, built.cif ?? built.arrangements[0].cif);
+});
+
+// The page may be started with other blocks than those of the package.
+export function drawExamples(hasBlock) {
+  const names = Object.keys(EXAMPLES).filter((name) => {
+    const { nodes, edges = {} } = EXAMPLES[name];
+    return [...Object.values(nodes), ...Object.values(edges)].every(hasBlock);
+  });
+  $("crystal-examples").hidden = !names.length;
+  const links = names.flatMap((name) => {
+    const link = make("button", { type: "button", className: "link", textContent: name });
+    link.addEventListener("click", () => openExample(name));
+    return [link, ", "];
+  });
+  $("crystal-examples").append(...links.slice(0, -1), ".");
+}
+
+// A file may be dropped anywhere on this part of the page.
+function acceptDrops() {
+  const holdsFile = (event) => page.isOpen() && event.dataTransfer?.types.includes("Files");
+  const mark = (isOver) => $("drop").classList.toggle("over", isOver);
+  document.addEventListener("dragover", (event) => {
+    if (!holdsFile(event)) return;
+    event.preventDefault();
+    mark(true);
+  });
+  document.addEventListener("dragleave", (event) => { if (!event.relatedTarget) mark(false); });
+  document.addEventListener("drop", (event) => {
+    mark(false);
+    if (!holdsFile(event)) return;
+    event.preventDefault();
+    const [dropped] = event.dataTransfer.files;
+    if (dropped) openFile(dropped);
+  });
 }
 
 export function connectCrystal(callbacks) {
   page = callbacks;
+  connectApart({
+    ...callbacks,
+    // What arrives late does not take the view from somebody who cuts by hand.
+    showCrystal: () => { if (way === "auto") page.showCrystal(); },
+    showUnit: (...unit) => { if (way === "auto") page.showUnit(...unit); },
+    changed: () => { if (way === "auto") page.codeChanged(); },
+    stored: () => { if (file) store(); },
+    cutByHand: () => {
+      goBy("hand");
+      document.querySelector("#ways [data-way=hand]").focus();
+    },
+  });
+  goBy(way);
+  for (const button of document.querySelectorAll("#ways button")) {
+    button.addEventListener("click", () => goBy(button.dataset.way));
+  }
   $("crystal-open").addEventListener("click", () => $("crystal-file").click());
   $("crystal-file").addEventListener("change", (event) => {
-    const [file] = event.target.files;
+    const [chosen] = event.target.files;
     event.target.value = "";
-    if (!file) return;
-    reportTo("crystal-message", async () => {
-      if (file.size > MAX_BYTES) {
-        throw new Error(`${file.name} is larger than 1 MB. Remove what is not needed, such as reflection data.`);
-      }
-      await openCrystal({ filename: file.name, text: await file.text() });
-    });
+    if (chosen) openFile(chosen);
   });
+  acceptDrops();
   $("cut").addEventListener("click", async () => {
     await cut();
     revealIfNarrow("units");

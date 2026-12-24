@@ -105,6 +105,8 @@ STATIC_FILES = {
     "app.js": "text/javascript; charset=utf-8",
     "viewer.css": "text/css; charset=utf-8",
     "crystal.js": "text/javascript; charset=utf-8",
+    "apart.js": "text/javascript; charset=utf-8",
+    "sketch.js": "text/javascript; charset=utf-8",
     "many.js": "text/javascript; charset=utf-8",
     "choices.js": "text/javascript; charset=utf-8",
     "work.js": "text/javascript; charset=utf-8",
@@ -1115,7 +1117,7 @@ def _read_exchange(body: dict) -> dict[str, str]:
 
 def _read_target(body: dict) -> tuple[str, int]:
     """Return the shape of the net and the framework to build."""
-    net = body.get("net", "ideal")
+    net = body.get("net", "crystal")
     if net not in ("ideal", "crystal"):
         raise _bad_request("net must be ideal or crystal.")
     return net, _integer(body, "framework", 0, 0, 1000)
