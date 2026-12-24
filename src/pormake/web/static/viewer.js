@@ -183,8 +183,9 @@ export class Viewer {
   // Structures of rods are seen along the rods, which run along c. What a net
   // of rods or sheets looks like takes more than one cell to see. Returns how
   // many are drawn along each axis.
-  showStructure({ cif, kind }) {
+  showStructure({ cif, kind, repeats: wanted }) {
     this.net = null;
+    this.numbers = null;
     let { cell, atoms, bonds, origins } = readCif(cif);
     // A bond is picked at its middle, in all places where it is drawn.
     this.bondTargets = bonds.map(([i, j]) => ({
@@ -193,18 +194,28 @@ export class Viewer {
     }));
     this.markedBonds = [];
     if (kind === "rod") ({ cell, atoms } = turnUpright(cell, atoms));
-    let repeats = { rod: [2, 2, 1], sheet: [2, 2, 2] }[kind] ?? [1, 1, 1];
+    let repeats = wanted ?? { rod: [2, 2, 1], sheet: [2, 2, 2] }[kind] ?? [1, 1, 1];
     if (8 * atoms.length > MANY_ATOMS) repeats = [1, 1, 1];
+    const inCell = atoms.length;
     ({ atoms, bonds } = repeat(atoms, bonds, cell, repeats));
     this.#show(() => {
       const model = this.#addModel(atoms, bonds);
-      const style = { stick: { radius: 0.14, ...COLORS } };
-      if (atoms.length <= MANY_ATOMS) style.sphere = { scale: 0.22, ...COLORS };
+      const { numbers } = this;
+      const colors = numbers ? { colorfunc: ({ serial }) => typeColor(numbers[origins[serial % inCell]]) } : COLORS;
+      const style = { stick: { radius: 0.14, ...colors } };
+      if (atoms.length <= MANY_ATOMS) style.sphere = { scale: 0.22, ...colors };
       model.setStyle({}, style);
       this.#drawCell(cell);
       this.#drawMarkedBonds();
     }, { alongC: kind === "rod" });
     return repeats;
+  }
+
+  // Colors the structure by one number per atom of the CIF; null brings the
+  // colors of the elements back.
+  colorBy(numbers) {
+    this.numbers = numbers;
+    this.redraw();
   }
 
   // Marks bonds of the structure, each given by the numbers of its atoms.

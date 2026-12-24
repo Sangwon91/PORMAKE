@@ -105,6 +105,7 @@ STATIC_FILES = {
     "choices.js": "text/javascript; charset=utf-8",
     "work.js": "text/javascript; charset=utf-8",
     "defects.js": "text/javascript; charset=utf-8",
+    "packing.js": "text/javascript; charset=utf-8",
     "common.js": "text/javascript; charset=utf-8",
     "viewer.js": "text/javascript; charset=utf-8",
     "icon.svg": "image/svg+xml",
@@ -1117,5 +1118,6 @@ def _read_selection(body: dict) -> Selection:
         ),
         mirror=parse_mirror(str(body.get("mirror", "auto"))),
         defects=_read_defects(body),
+        packing=_read_packing(body),
     )
     return selection.numbered(set(taken))

@@ -42,7 +42,10 @@ function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
 const describeResult = (title) => ({
   title, cif: "", formula: "C", n_atoms: 1, cell: [1, 1, 1, 90, 90, 90],
   warnings: [], mean_rmsd: 0, max_rmsd: 0, max_joint_length: 1.5, larger_cell: null,
-  charge: null, relax_obj: 0, max_twist: null, mean_twist: null, owners: [], slots: [],
+  charge: null, relax_obj: 0, max_twist: null, mean_twist: null, owners: [], slots: [], packing: null,
+});
+const describePacked = (kind, copies) => ({
+  kind, copies, summary: `${copies} ${kind}`, room: 0.9, overlaps: false, copy_of_atom: Array(copies).fill(0),
 });
 const describeArrangement = (title, a, more = {}) => ({
   title, cif: "", cell: [a, 1, 1, 90, 90, 90], max_gap: 0, max_bend: 0, min_contact: 0.8,
@@ -89,6 +92,7 @@ function normalAnswer({ path, body }) {
   if (path === "/api/code" && (body.removed || body.drawn)) return { code: "", missing: describeMissing(body) };
   if (path === "/api/code") return { code: `code for ${body.topology}` };
   if (path.startsWith("/api/building-blocks/")) return { atoms: [], bonds: [] };
+  if (path === "/api/builds/room") return [{ room_for: 4 }];
   if (path === "/api/turns") return { turns: [[0, 1, 2], [1, 2, 0], [2, 0, 1]] };
   if (path.startsWith("/api/topologies/subgroups")) return { subgroups: [{ step: "0", label: "P1", splits: true }] };
   if (path.startsWith("/api/topologies/fits")) return ["N1", "N2", "N3"].map((name) => ({ name, rmsd: 0.1 }));
@@ -408,8 +412,8 @@ const CHECKS = {
     build.line({
       title: "best", formula: "C", n_atoms: 1, charge: null, owners: [], slots: [], warnings: [], n_arrangements: 5, may_have_more: false,
       arrangements: [
-        describeArrangement("best", 11, { mirrored: ["R3"] }),
-        describeArrangement("second", 22, { overlaps: true, min_contact: 0.5, warnings: ["Atoms overlap."] }),
+        describeArrangement("best", 11, { number: 1, mirrored: ["R3"] }),
+        describeArrangement("second", 22, { number: 2, overlaps: true, min_contact: 0.5, warnings: ["Atoms overlap."] }),
       ],
     });
     build.end();
@@ -979,6 +983,89 @@ const CHECKS = {
       $("filter").dispatchEvent(new Event("input"));
       equal(rows().filter(Boolean).join(), "P2", `the list for ${words}`);
     }
+  },
+
+  async layers_can_be_stacked() {
+    await open("one");
+    equal($("pack-layers").hidden, true, "absence of layers in a net");
+    await open("layer");
+    equal([$("packing").hidden, $("pack-nets").hidden].join(), "false,true", "the choice for layers only");
+    row("N1").click();
+    equal("stacking" in lastCode(), false, "layers as they are built");
+    const stack = (name) => document.querySelector(`#stackings input[value="${name}"]`);
+    stack("staggered").click();
+    equal([lastCode().stacking, "slip" in lastCode(), $("slip-choice").hidden].join(), "staggered,false,true", "nodes over pores");
+    stack("inclined").click();
+    enter($("slip"), "2.5");
+    enter($("direction"), "-30");
+    enter($("spacing"), "3.46");
+    equal(location.search.endsWith("&stacking=inclined&slip=2.5&direction=-30&spacing=3.46"), true, "the address");
+    stack("").click();
+    equal(text([lastCode().stacking, lastCode().slip, lastCode().spacing]), '["eclipsed",null,3.46]', "the distance alone");
+    enter($("spacing"), "");
+    equal("stacking" in lastCode(), false, "layers as they are built again");
+    stack("abc").click();
+    row("R3").click();
+    equal("stacking" in lastCode(), false, "layers between rods");
+    equal($("pack-nets").hidden, false, "the choice for nets of rods");
+  },
+
+  async another_packing_is_built_at_once() {
+    await open("one");
+    row("N1").click();
+    enter($("nets"), "2");
+    equal(requests.some(({ path }) => path === "/api/builds"), false, "a build that nobody asked for");
+    held = /builds$/;
+    $("build").click();
+    let build = await requested(/builds$/);
+    const finish = async (result) => {
+      build.begin();
+      build.line(result);
+      build.end();
+      await until(() => $("build").disabled === false, "the end of the build");
+    };
+    const next = async () => { build = await until(() => requests.findLast((r) => r.path === "/api/builds" && r !== build), "a build"); };
+    await finish({ ...describeResult("two nets"), packing: describePacked("nets", 2) });
+    equal($("facts").textContent.includes("Packing2 netsBetween nets90%"), true, "the facts");
+
+    enter($("nets"), "3");
+    await until(() => requests.findLast((r) => r.path === "/api/builds").body.nets === 3, "the build of 3");
+    enter($("nets"), "9");
+    await until(() => requests.findLast((r) => r.path === "/api/builds").body.nets === 9, "the build of 9");
+    equal(requests.findLast((r) => r.body?.nets === 3 && r.path === "/api/builds").signal.aborted, true, "end of the build of 3");
+    await next();
+    await finish({ error: "There is no room.", choices: { nets: 4 } });
+    equal($("build-message").textContent, "There is no room.", "the message");
+    equal($("fewer-nets").textContent, "Use 4 nets", "the offer");
+    $("fewer-nets").click();
+    await until(() => requests.findLast((r) => r.path === "/api/builds").body.nets === 4, "the build of 4");
+    equal($("fewer-nets").hidden, true, "the offer that was taken");
+    await next();
+    await finish({ ...describeResult("four nets"), packing: describePacked("nets", 4) });
+    equal([$("nets").value, $("outdated").hidden].join(), "4,true", "the choice and the structure");
+    const { length } = requests.filter((r) => r.path === "/api/builds");
+    row("N2").click();
+    enter($("nets"), "5");
+    await sleep(50);
+    equal(requests.filter((r) => r.path === "/api/builds").length, length, "number of builds after another block");
+  },
+
+  async room_for_nets_is_told() {
+    await open("one");
+    $("room").click();
+    equal($("build-message").textContent.startsWith("Choose a building block"), true, "the message");
+    row("N1").click();
+    $("room").click();
+    await until(() => $("room-answer").textContent === "Up to 4 nets have room. Real materials often have fewer.", "it");
+    enter($("nets"), "2");
+    equal($("room-answer").textContent.startsWith("Up to 4"), true, "the answer for the same structure");
+    row("N2").click();
+    equal($("room-answer").textContent, "", "the answer for another one");
+    history.pushState(null, "", "?net=one&node.0=N1&nets=3&inverted=true&stacking=abc");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => lastCode().nets === 3, "the choice in an address");
+    equal([lastCode().inverted, $("inverted").checked, $("packing").open, "stacking" in lastCode()].join(),
+      "true,true,true,false", "the rest of it");
   },
 
   async work_returns_from_a_file() {

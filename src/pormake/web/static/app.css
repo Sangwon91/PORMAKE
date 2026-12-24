@@ -106,6 +106,16 @@ details > * + * { margin-top: 0.4rem; }
 #seed-choice .buttons { display: flex; gap: 0.25rem; }
 #taken-out { max-height: 11rem; padding: 0; overflow-y: auto; list-style: none; }
 #taken-out li { display: flex; gap: 0.5rem; justify-content: space-between; padding: 0.2rem 0; border-bottom: 1px solid var(--line); }
+#stackings { display: grid; }
+#stackings label { display: flex; gap: 0.6rem; align-items: center; margin: 0; padding: 0.15rem 0; font-weight: 400; cursor: pointer; }
+#stackings label + label { border-top: 1px solid var(--line); }
+#stackings input { flex: none; min-height: 0; margin: 0; accent-color: var(--accent); }
+#stackings svg { flex: none; stroke: var(--muted); fill: var(--accent); }
+#stackings circle { stroke: none; }
+#stackings strong { display: block; }
+#stackings .detail { color: var(--muted); font-size: 0.86rem; }
+#pack-nets > * + * { margin-top: 0.4rem; }
+#fewer-nets { margin-bottom: 0.5rem; }
 #defects-cells { margin-bottom: 0.5rem; }
 #cells-hint:not(:empty) { margin-top: 0.25rem; }
 .message { color: var(--bad); overflow-wrap: anywhere; }
