@@ -200,14 +200,14 @@ def describe_topology(topology: Topology) -> dict:
             for pair in pairs
         ],
         "cell": topology.atoms.cell.array.round(4).tolist(),
-        "nodes": [
-            [int(topology.node_types[i]), *centers[i].round(4).tolist()]
-            for i in topology.node_indices
-        ],
-        # Both ends of every edge, which may lie outside the cell.
+        # Node type and position of both ends of every edge. An end may lie
+        # outside the cell.
         "edges": [
             [
-                (centers[i] + n.distance_vector).round(4).tolist()
+                [
+                    int(topology.node_types[n.index]),
+                    *(centers[i] + n.distance_vector).round(3).tolist(),
+                ]
                 for n in topology.neighbor_list[i]
             ]
             for i in topology.edge_indices

@@ -1,0 +1,142 @@
+"""The command line and the web page as separate processes, over HTTP."""
+
+import http.client
+import json
+import re
+import signal
+import subprocess
+import sys
+import threading
+
+import ase.io
+import pytest
+
+from pormake.web import builds
+from pormake.web.server import make_server
+
+HKUST1 = {
+    "topology": "tbo",
+    "nodes": {"0": "N10", "1": "mine.xyz"},
+    "edges": {"0-1": "E41"},
+}
+
+
+def ask(address, method, path, body=None):
+    """Send a request over the network; return status and body."""
+    connection = http.client.HTTPConnection(*address, timeout=60)
+    try:
+        connection.request(
+            method,
+            path,
+            body=body and json.dumps(body),
+            headers={"Content-Type": "application/json"},
+        )
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def address():
+    """Serve the page in this process on a free port."""
+    with make_server("127.0.0.1", 0) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        yield server.server_address
+        server.shutdown()
+        thread.join()
+
+
+def test_python_code_builds_what_the_page_builds(
+    address, database, tmp_path, monkeypatch
+):
+    """The code on the page is the bridge to the API, so it has to be right."""
+    own_block = (database.bb_dir / "N409.xyz").read_text()
+    request = HKUST1 | {"uploads": {"mine.xyz": own_block}}
+    status, body = ask(address, "POST", "/api/builds", request)
+    assert status == 200
+    result = json.loads(body.splitlines()[-1])
+    assert result["n_atoms"] == 1200
+
+    code = json.loads(ask(address, "POST", "/api/code", HKUST1)[1])["code"]
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "mine.xyz").write_text(own_block)
+    exec(compile(code, "code", "exec"), {})
+
+    [path] = tmp_path.glob("*.cif")
+    assert path.stem == result["title"] == "tbo-N10-mine-E41"
+    atoms = ase.io.read(path)
+    assert atoms.get_chemical_formula() == result["formula"]
+    assert atoms.cell.cellpar() == pytest.approx(result["cell"], abs=0.1)
+
+
+def test_server_answers_while_a_build_runs(address, monkeypatch):
+    """A long build does not freeze the page."""
+    started, release = threading.Event(), threading.Event()
+
+    class SlowBuilder:
+        """A build that lasts until the page has answered."""
+
+        def build_by_type(self, *args):
+            """Wait for the test."""
+            started.set()
+            release.wait(60)
+            raise RuntimeError("done waiting")
+
+    monkeypatch.setattr(builds, "Builder", SlowBuilder)
+    selection = {"topology": "srs", "nodes": {"0": "N10"}}
+    answers = []
+    thread = threading.Thread(
+        target=lambda: answers.append(
+            ask(address, "POST", "/api/builds", selection)
+        )
+    )
+    thread.start()
+    try:
+        assert started.wait(60)
+        assert ask(address, "GET", "/api/topologies/srs")[0] == 200
+        assert answers == []
+    finally:
+        release.set()
+        thread.join()
+    assert b"done waiting" in answers[0][1]
+
+
+def test_build_command(tmp_path):
+    """``python -m pormake build`` works in a process of its own."""
+    command = "build tbo --node 0=N10 --node 1=N409 --output HKUST-1.cif"
+    done = subprocess.run(
+        [sys.executable, "-m", "pormake", *command.split()],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert (done.returncode, done.stderr) == (0, "")
+    assert "atoms: 624 (C288H96Cu48O192)" in done.stdout
+    assert len(ase.io.read(tmp_path / "HKUST-1.cif")) == 624
+    assert len(list(tmp_path.iterdir())) == 1
+
+
+def test_web_command_serves_until_interrupted(tmp_path):
+    """``pormake web`` prints its address and ends cleanly on Ctrl+C."""
+    process = subprocess.Popen(
+        [sys.executable, "-m", "pormake", "web", "--no-browser", "--port=0"],
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        match = re.search(
+            r"http://127\.0\.0\.1:(\d+)/", process.stdout.readline()
+        )
+        status, body = ask(("127.0.0.1", int(match[1])), "GET", "/")
+        assert status == 200
+        assert b"<title>PORMAKE</title>" in body
+        process.send_signal(signal.SIGINT)
+        _, errors = process.communicate(timeout=30)
+    finally:
+        process.kill()
+    assert (process.returncode, errors) == (0, "")

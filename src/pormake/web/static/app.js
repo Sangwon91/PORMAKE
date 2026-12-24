@@ -91,6 +91,11 @@ const slotName = (slot) => `${slot.kind} type ${slot.type}`;
 const plural = (n, word) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
 const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
 
+// In the narrow layout the next step may be below the fold.
+function revealIfNarrow(id) {
+  if (window.matchMedia("(max-width: 1023px)").matches) $(id).scrollIntoView();
+}
+
 function slots() {
   if (!state.net) return [];
   return [
@@ -153,7 +158,10 @@ function storedUploads() {
 
 // -------------------------------------------------------------------- net
 
+let openedName = null; // the net that is open or being opened
+
 async function openNet(name, wanted = {}, { push = true } = {}) {
+  openedName = name;
   netRequest.abort();
   fitRequest.abort();
   netRequest = new AbortController();
@@ -173,6 +181,9 @@ async function openNet(name, wanted = {}, { push = true } = {}) {
       if (removed.length) {
         throw new Error(`Not used, because this net or this tab has no place for it: ${removed.join(", ")}.`);
       }
+    } catch (error) {
+      if (!signal.aborted) openedName = state.net?.name;
+      throw error;
     } finally {
       if (!signal.aborted) showNetCount();
     }
@@ -238,7 +249,7 @@ function drawSlots() {
       else swatch.style.visibility = "hidden";
       const detail = kind === "node"
         ? `${plural(slot.connections, "connection")}, ${slot.count} per cell`
-        : `between nodes ${slot.type.replace("-", " and ")}, ${slot.count} per cell`;
+        : `${slot.count} per cell`;
       const button = make(
         "button",
         { type: "button", id: `slot-${kind}-${slot.type}` },
@@ -253,8 +264,7 @@ function drawSlots() {
         selectSlot(slot);
         const block = chosen(slot);
         if (block) showBlock(block);
-        // In the narrow layout the list is below the fold.
-        if (window.matchMedia("(max-width: 1023px)").matches) $("picker").scrollIntoView();
+        revealIfNarrow("picker");
       });
       return make("li", {}, button);
     }));
@@ -501,7 +511,12 @@ async function build() {
     drawResult();
     status = `${result.title} is ready.`;
     // Do not take the view away from someone who went on to something else.
-    show(state.actions === actions ? "framework" : state.view);
+    if (state.actions === actions) {
+      show("framework");
+      revealIfNarrow("view");
+    } else {
+      show(state.view);
+    }
   });
   clearInterval(timer);
   $("build-status").textContent = buildRequest.signal.aborted ? "Canceled." : status;
@@ -558,8 +573,11 @@ async function copyCode() {
 function connectControls() {
   $("net-form").addEventListener("submit", (event) => {
     event.preventDefault();
+    const name = $("net").value.trim();
+    // Opening the same net again would discard the chosen blocks.
+    if (name === openedName) return;
     state.actions += 1;
-    openNet($("net").value.trim());
+    openNet(name);
   });
   // Choosing a suggestion opens it without a further click.
   $("net").addEventListener("input", (event) => {

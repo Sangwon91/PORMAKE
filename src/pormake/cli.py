@@ -278,7 +278,7 @@ def _describe(args: argparse.Namespace) -> None:
         topology = s.load_topology(database, args.topology)
     except s.SelectionError as error:
         raise _UsageError(error) from error
-    topology.describe()
+    topology.describe(file=sys.stdout)
     if not args.fits:
         return
 

@@ -5,6 +5,8 @@ import { createViewer } from "./vendor/3Dmol.es6-min.js";
 // Colors that stay apart for color-blind readers (Okabe and Ito).
 const TYPE_COLORS = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#b5a800", "#7a7a7a"];
 const CONNECTION_COLOR = "#ff3fa4";
+// The default colors make copper look like oxygen.
+const COLORS = { colorscheme: "Jmol" };
 // Above this number, atoms are drawn without spheres to keep turning smooth.
 const MANY_ATOMS = 6000;
 
@@ -37,10 +39,10 @@ export class Viewer {
   #onKey(event) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const actions = {
-      ArrowLeft: () => this.viewer.rotate(-10, "y"),
-      ArrowRight: () => this.viewer.rotate(10, "y"),
-      ArrowUp: () => this.viewer.rotate(-10, "x"),
-      ArrowDown: () => this.viewer.rotate(10, "x"),
+      ArrowLeft: () => this.viewer.rotate(-10, "vy"),
+      ArrowRight: () => this.viewer.rotate(10, "vy"),
+      ArrowUp: () => this.viewer.rotate(-10, "vx"),
+      ArrowDown: () => this.viewer.rotate(10, "vx"),
       "+": () => this.viewer.zoom(1.2),
       "=": () => this.viewer.zoom(1.2),
       "-": () => this.viewer.zoom(1 / 1.2),
@@ -61,23 +63,27 @@ export class Viewer {
       this.viewer.render();
     };
     this.redraw();
+    // Look along b with c upright, then a little from the side and above.
     this.viewer.setView([0, 0, 0, 0, 0, 0, 0, 1]);
-    this.viewer.rotate(-75, "x");
-    this.viewer.rotate(12, "y");
+    this.viewer.rotate(-90, "vx");
+    this.viewer.rotate(18, "vy");
+    this.viewer.rotate(12, "vx");
     this.viewer.zoomTo();
     this.viewer.render();
   }
 
   showNet(net) {
     this.#show(() => {
-      const lengths = net.edges.map(([a, b]) => Math.hypot(...a.map((v, i) => v - b[i])));
+      const ends = net.edges.map((edge) => edge.map(([, ...position]) => position));
+      const lengths = ends.map(([a, b]) => Math.hypot(...a.map((v, i) => v - b[i])));
       const size = Math.min(...lengths);
       const edges = this.viewer.addShape({ color: this.lineColor });
-      for (const [a, b] of net.edges) {
+      for (const [a, b] of ends) {
         edges.addCylinder({ start: point(a), end: point(b), radius: 0.035 * size, fromCap: 1, toCap: 1 });
       }
       const shapes = new Map();
-      for (const [type, ...position] of net.nodes) {
+      const nodes = new Map(net.edges.flat().map((node) => [node.join(), node]));
+      for (const [type, ...position] of nodes.values()) {
         const color = typeColor(type);
         if (!shapes.has(color)) shapes.set(color, this.viewer.addShape({ color }));
         shapes.get(color).addSphere({ center: point(position), radius: 0.14 * size });
@@ -89,7 +95,7 @@ export class Viewer {
   showBlock({ atoms, bonds }) {
     this.#show(() => {
       const model = this.#addModel(atoms, bonds);
-      model.setStyle({}, { stick: { radius: 0.12 }, sphere: { scale: 0.25 } });
+      model.setStyle({}, { stick: { radius: 0.12, ...COLORS }, sphere: { scale: 0.25, ...COLORS } });
       model.setStyle({ elem: "X" }, {
         stick: { radius: 0.06, color: CONNECTION_COLOR },
         sphere: { radius: 0.3, color: CONNECTION_COLOR },
@@ -101,8 +107,8 @@ export class Viewer {
     const { cell, atoms, bonds } = readCif(cif);
     this.#show(() => {
       const model = this.#addModel(atoms, bonds);
-      const style = { stick: { radius: 0.14 } };
-      if (atoms.length <= MANY_ATOMS) style.sphere = { scale: 0.22 };
+      const style = { stick: { radius: 0.14, ...COLORS } };
+      if (atoms.length <= MANY_ATOMS) style.sphere = { scale: 0.22, ...COLORS };
       model.setStyle({}, style);
       this.#drawCell(cell);
     });
