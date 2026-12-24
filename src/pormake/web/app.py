@@ -23,7 +23,7 @@ from ..database import Database
 from ..log import logger
 from ..rcsr import RcsrError
 from ..topology import Topology
-from . import builds
+from . import builds, crystals
 from .batches import MAX_COMBINATIONS, Batch, Batches
 from .blocks import (
     Block,
@@ -85,6 +85,7 @@ _NET_PATIENCE = 20
 STATIC_FILES = {
     "app.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "crystal.js": "text/javascript; charset=utf-8",
     "many.js": "text/javascript; charset=utf-8",
     "choices.js": "text/javascript; charset=utf-8",
     "common.js": "text/javascript; charset=utf-8",
@@ -197,6 +198,9 @@ class Application:
             limits.slots,
         )
         self._hosts = {"localhost", *(host.lower() for host in hosts)}
+        self._crystals = Runner(
+            MAX_CONCURRENT_NETS, limits.bytes, limits.seconds
+        )
         self._builds = Runner(
             MAX_CONCURRENT_BUILDS, limits.bytes, limits.seconds
         )
@@ -219,6 +223,9 @@ class Application:
             ("POST", r"/api/building-blocks", self._check_upload),
             ("POST", r"/api/building-blocks/files", self._block_files),
             ("POST", r"/api/turns", self._turns),
+            ("POST", r"/api/crystals", self._crystal),
+            ("POST", r"/api/crystals/blocks", self._cut_crystal),
+            ("POST", r"/api/crystals/code", self._crystal_code),
             ("POST", r"/api/code", self._code),
             ("POST", r"/api/builds", self._build),
             ("POST", r"/api/batches", self._start_batch),
@@ -493,6 +500,41 @@ class Application:
         ):
             raise SelectionError(f"The block does not go on slot {slot}.")
         return _json_response({"turns": find_turns(topology, slot, block)})
+
+    def _run_crystal(self, task: Callable, body: dict, *arguments) -> dict:
+        """Run a task about an uploaded crystal in a process of its own."""
+        name, text = _read_crystal_name(body), _text(body, "text")
+        outcome = self._crystals.run(task, name, text, *arguments)
+        if isinstance(outcome, Failure):
+            raise SelectionError(
+                f"Reading {name} {outcome.what}. Use a smaller crystal."
+            )
+        if isinstance(outcome, SelectionError):
+            raise outcome
+        return outcome
+
+    def _crystal(self, body: dict) -> _Response:
+        """Describe a crystal and its bonds."""
+        return _json_response(self._run_crystal(crystals.read_crystal, body))
+
+    def _cut_crystal(self, body: dict) -> _Response:
+        """Cut bonds of a crystal and return the blocks."""
+        cuts = _read_cuts(body)
+        return _json_response(
+            self._run_crystal(crystals.cut_crystal, body, cuts)
+        )
+
+    def _crystal_code(self, body: dict) -> _Response:
+        """Write the Python code that cuts a crystal and saves blocks."""
+        names = body.get("names", {})
+        if not isinstance(names, dict):
+            raise _bad_request("names must be an object.")
+        code = crystals.crystal_code(
+            _read_crystal_name(body),
+            _read_cuts(body),
+            {parse_slot(number): _text(names, number) for number in names},
+        )
+        return _json_response({"code": code})
 
     def _code(self, body: dict) -> _Response:
         """Write the Python code for a selection, finished or not."""
@@ -773,6 +815,30 @@ def _is_file_name(name: str) -> bool:
         and name.isprintable()
         and set(name).isdisjoint("/\\")
     )
+
+
+def _read_crystal_name(body: dict) -> str:
+    """Return the name of the file that a crystal comes from."""
+    name = _text(body, "filename")
+    if not (_is_file_name(name) and name.lower().endswith(".cif")):
+        raise SelectionError(
+            "The file name must end in .cif, have at most 100 characters and "
+            "contain no slashes."
+        )
+    return name
+
+
+def _read_cuts(body: dict) -> list[tuple[int, int]]:
+    """Return the pairs of atoms to separate, each once and in order."""
+    cuts = body.get("cuts", [])
+    if not isinstance(cuts, list) or not all(
+        isinstance(pair, list)
+        and len(pair) == 2
+        and all(type(i) is int and i >= 0 for i in pair)
+        for pair in cuts
+    ):
+        raise _bad_request("cuts must be a list of pairs of atoms.")
+    return sorted({(min(pair), max(pair)) for pair in cuts})
 
 
 def _numbers(body: dict) -> list[int] | None:

@@ -71,7 +71,7 @@ def python_code(
             by_slot.append(f"bbs[{slots[0]}] = {call}")
         else:
             by_slot += [
-                f"for i in {_wrap(slots, indent=len('for i in '))}:",
+                f"for i in {wrap(slots, indent=len('for i in '))}:",
                 f"    bbs[i] = {call}",
             ]
 
@@ -81,7 +81,7 @@ def python_code(
     else:
         lines += _build(blocks, by_slot, selection)
     file_name = selection.title(arrangement) + ".cif"
-    lines.append(f"framework.write_cif({_quote(file_name)})")
+    lines.append(f"framework.write_cif({quote(file_name)})")
     return _script(["import pormake as pm", *imports], lines)
 
 
@@ -121,7 +121,7 @@ def python_code_of_all(
             else "BuildingBlock"
         )
         call = _load(reference, file_class) if reference else "None"
-        lines.append(f"    {_quote(label)}: {call},")
+        lines.append(f"    {quote(label)}: {call},")
     lines.append("}")
     for group in ("nodes", "edges", "slots"):
         choices = getattr(combinations, group)
@@ -133,7 +133,7 @@ def python_code_of_all(
                 found = [labels[reference] for reference in choices[key]]
                 start = f"    {key}: "
                 # Labels are plain, so no quotes can be inside of them.
-                text = _wrap(found, len(start)).replace("'", '"')
+                text = wrap(found, len(start)).replace("'", '"')
                 lines.append(f"{start}{text},")
         lines.append("}")
 
@@ -212,11 +212,11 @@ def _load(reference: str, file_class: str = "BuildingBlock") -> str:
     """Write the call that loads a block; ``file_class`` is for files."""
     name, mirrored = split_reference(reference)
     if is_file(name):
-        call = f"pm.{file_class}({_quote(name)})"
+        call = f"pm.{file_class}({quote(name)})"
     elif name in periodic_block_names():
-        call = f"pm.load_periodic_block({_quote(name)})"
+        call = f"pm.load_periodic_block({quote(name)})"
     else:
-        call = f"database.get_building_block({_quote(name)})"
+        call = f"database.get_building_block({quote(name)})"
     return call + ".make_chiral_building_block()" * mirrored
 
 
@@ -239,14 +239,14 @@ def _write_net(net: Net, steps: Sequence[str]) -> tuple[list, list]:
     if net.name == STACK:
         call = "pm.stack()" if net.sheets == 1 else f"pm.stack({net.sheets})"
     elif not net.is_file:
-        call = f"database.get_topology({_quote(net.name)}{copies})"
+        call = f"database.get_topology({quote(net.name)}{copies})"
     elif net.entry is None:
-        call = f"pm.Topology({_quote(net.name)}{copies})"
+        call = f"pm.Topology({quote(net.name)}{copies})"
     else:
         imports.append("from pormake.cgd import read_cgd_nets")
         call = (
             f"pm.Topology.from_net(\n    "
-            f"read_cgd_nets({_quote(net.name)})[{net.entry}]{copies}\n)"
+            f"read_cgd_nets({quote(net.name)})[{net.entry}]{copies}\n)"
         )
     if net.supercell != (1, 1, 1):
         call += f" * {net.supercell}"
@@ -322,13 +322,13 @@ def _build_periodic(
     ]
 
 
-def _wrap(items: list, indent: int) -> str:
+def wrap(items: list, indent: int) -> str:
     """Write a list over as many lines as it takes."""
     text = pprint.pformat(items, width=78 - indent, compact=True)
     return text.replace("\n", "\n" + " " * indent)
 
 
-def _quote(text: str) -> str:
+def quote(text: str) -> str:
     """Write a string literal that Python reads back unchanged."""
     # Printable text reads the same as JSON and as Python, with the double
     # quotes that the documentation uses.

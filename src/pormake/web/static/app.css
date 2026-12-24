@@ -128,6 +128,18 @@ details > * + * { margin-top: 0.4rem; }
 .slots .link { width: auto; margin: 0.15rem 0 0 1.9rem; }
 .slots .fit { font-size: 0.86rem; text-align: right; }
 
+/* Bonds of a crystal and what is left without them */
+
+.kinds { margin-top: 0.5rem; padding: 0; list-style: none; }
+.kinds li { padding: 0.4rem 0; border-top: 1px solid var(--line); }
+.kinds label { display: flex; gap: 0.5rem; align-items: center; margin: 0; font-weight: 400; cursor: pointer; }
+.kinds label input { min-height: 0; margin: 0; accent-color: var(--accent); }
+.kinds .detail { display: block; color: var(--muted); font-size: 0.86rem; }
+.kinds .row { margin-top: 0.4rem; }
+.kinds sub { line-height: 0; }
+#crystal-facts { margin: 0.6rem 0; }
+#crystal .hint { margin-bottom: 0.4rem; }
+
 /* List of building blocks */
 
 #picker-hint { margin-bottom: 0.6rem; }
@@ -160,10 +172,9 @@ details > * + * { margin-top: 0.4rem; }
 .view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 1rem; margin-bottom: 0.5rem; }
 .view-head h2 { min-width: 0; overflow-wrap: anywhere; }
 .switch { display: flex; }
-.switch button { border-radius: 0; }
-.switch button + button { border-left: 0; }
-.switch button:first-child { border-radius: 4px 0 0 4px; }
-.switch button:last-child { border-radius: 0 4px 4px 0; }
+.switch button { border-left-width: 0; border-radius: 0; }
+.switch button:nth-child(1 of :not([hidden])) { border-left-width: 1px; border-radius: 4px 0 0 4px; }
+.switch button:nth-last-child(1 of :not([hidden])) { border-radius: 0 4px 4px 0; }
 .switch button[aria-pressed="true"]:not(:disabled) { background: var(--selected); font-weight: 600; }
 
 #viewer {
@@ -176,8 +187,8 @@ details > * + * { margin-top: 0.4rem; }
 }
 #caption { min-height: 1.45em; margin-top: 0.3rem; }
 #batch, #result, #code-panel { margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid var(--line); }
-#warnings { padding-left: 1.1rem; color: var(--bad); }
-#warnings:not(:empty) { margin-bottom: 0.5rem; }
+.warnings { padding-left: 1.1rem; color: var(--bad); }
+.warnings:not(:empty) { margin-bottom: 0.5rem; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.1rem 1rem; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -227,6 +238,8 @@ pre {
   #blocks { max-height: 22rem; overflow-y: auto; }
   #viewer { height: 20rem; }
   input, select, textarea, button, .button { min-height: 2.5rem; }
+  #areas { width: 100%; }
+  #areas button { flex: auto; padding: 0.2rem 0.4rem; }
   input, select { font-size: 16px; }
 }
 
@@ -240,8 +253,8 @@ pre {
   }
   section { overflow-y: auto; scroll-padding: 0.6rem 0; }
   /* Build stays in reach below a long list of types. */
-  #setup { padding-bottom: 0; }
-  #build-bar { position: sticky; bottom: 0; padding: 0.6rem 0; border-top: 1px solid var(--line); background: var(--page); }
+  #setup, #crystal { padding-bottom: 0; }
+  .bar { position: sticky; bottom: 0; padding: 0.6rem 0; border-top: 1px solid var(--line); background: var(--page); }
   section + section { border-left: 1px solid var(--line); }
   #picker { display: flex; flex-direction: column; overflow: hidden; }
   #picker-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }

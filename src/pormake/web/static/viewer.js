@@ -129,16 +129,26 @@ export class Viewer {
   // Tells `onPick` what is under the pointer when it was not dragged.
   #pick(event) {
     const [x, y] = this.pressedAt ?? [];
-    if (Math.hypot(event.pageX - x, event.pageY - y) > 4 || !this.net) return;
-    const places = this.viewer.modelToScreen(this.targets.map(({ position }) => point(position)));
+    const targets = this.net ? this.targets : this.bondTargets;
+    if (Math.hypot(event.pageX - x, event.pageY - y) > 4 || !targets?.length) return;
+    const places = this.viewer.modelToScreen(targets.map(({ position }) => point(position)));
     const distances = places.map((place) => Math.hypot(place.x - event.pageX, place.y - event.pageY));
     const nearest = Math.min(...distances);
-    const target = this.targets[distances.indexOf(nearest)];
-    this.onPick?.(nearest < 16 ? { kind: target.kind, slot: target.slot } : null);
+    const target = targets[distances.indexOf(nearest)];
+    if (nearest >= 16) this.onPick?.(null);
+    else if (this.net) this.onPick?.({ kind: target.kind, slot: target.slot });
+    else this.onPick?.({ kind: "bond", atoms: target.atoms });
+  }
+
+  clear() {
+    this.net = null;
+    this.bondTargets = [];
+    this.#show(() => {});
   }
 
   showBlock({ atoms, bonds, open_bonds: openBonds }) {
     this.net = null;
+    this.bondTargets = [];
     this.#show(() => {
       const model = this.#addModel(atoms, bonds);
       model.setStyle({}, { stick: { radius: 0.12, ...COLORS }, sphere: { scale: 0.25, ...COLORS } });
@@ -146,6 +156,7 @@ export class Viewer {
         stick: { radius: 0.06, color: CONNECTION_COLOR },
         sphere: { radius: 0.3, color: CONNECTION_COLOR },
       });
+      if (!openBonds.length) return; // an empty shape would count for the zoom
       // The bonds with which a rod or a sheet goes on.
       const open = this.viewer.addShape({ color: this.lineColor });
       for (const [start, end] of openBonds) {
@@ -161,7 +172,13 @@ export class Viewer {
   // many are drawn along each axis.
   showStructure({ cif, kind }) {
     this.net = null;
-    let { cell, atoms, bonds } = readCif(cif);
+    let { cell, atoms, bonds, origins } = readCif(cif);
+    // A bond is picked at its middle, in all places where it is drawn.
+    this.bondTargets = bonds.map(([i, j]) => ({
+      atoms: [origins[i], origins[j]], ends: [atoms[i].slice(1), atoms[j].slice(1)],
+      position: [1, 2, 3].map((k) => (atoms[i][k] + atoms[j][k]) / 2),
+    }));
+    this.markedBonds = [];
     if (kind === "rod") ({ cell, atoms } = turnUpright(cell, atoms));
     let repeats = { rod: [2, 2, 1], sheet: [2, 2, 2] }[kind] ?? [1, 1, 1];
     if (8 * atoms.length > MANY_ATOMS) repeats = [1, 1, 1];
@@ -172,8 +189,25 @@ export class Viewer {
       if (atoms.length <= MANY_ATOMS) style.sphere = { scale: 0.22, ...COLORS };
       model.setStyle({}, style);
       this.#drawCell(cell);
+      this.#drawMarkedBonds();
     }, { alongC: kind === "rod" });
     return repeats;
+  }
+
+  // Marks bonds of the structure, each given by the numbers of its atoms.
+  markBonds(pairs) {
+    const keyOf = (pair) => [...pair].sort((a, b) => a - b).join();
+    const marked = new Set(pairs.map(keyOf));
+    this.markedBonds = this.bondTargets.filter(({ atoms }) => marked.has(keyOf(atoms)));
+    this.redraw();
+  }
+
+  #drawMarkedBonds() {
+    if (!this.markedBonds.length) return;
+    const shape = this.viewer.addShape({ color: SELECTED_COLOR });
+    for (const { ends: [start, end] } of this.markedBonds) {
+      shape.addCylinder({ start: point(start), end: point(end), radius: 0.22, fromCap: 1, toCap: 1 });
+    }
   }
 
   #addModel(atoms, bonds) {
@@ -260,11 +294,13 @@ export function readCif(text) {
     return [symbol, ...toCartesian(fractions[i], cell)];
   });
 
+  const origins = atoms.map((_, i) => i); // of the copies outside, too
   const outside = new Map();
   const copyOutside = (i, image) => {
     const key = `${i} ${image}`;
     if (!outside.has(key)) {
       outside.set(key, atoms.length);
+      origins.push(i);
       atoms.push([atoms[i][0], ...toCartesian(add(fractions[i], image), cell)]);
     }
     return outside.get(key);
@@ -280,5 +316,5 @@ export function readCif(text) {
       bonds.push([copyOutside(i, image.map((n) => -n)), j]);
     }
   }
-  return { cell, atoms, bonds };
+  return { cell, atoms, bonds, origins };
 }

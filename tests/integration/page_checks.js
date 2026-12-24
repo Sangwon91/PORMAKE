@@ -47,6 +47,18 @@ const describeArrangement = (title, a, more = {}) => ({
   strain: 0, relax_obj: 0, max_twist: null, max_rmsd: 0, mean_rmsd: 0, overlaps: false, mirrored: [], warnings: [], ...more,
 });
 
+// A crystal with four atoms in a ring. Two of its bonds look the same.
+const describeCrystal = ({ filename }) => ({
+  name: filename.replace(".cif", ""), formula: "C4", n_atoms: 4, cell: [9, 9, 9, 90, 90, 90], cif: "", warnings: [],
+  kinds: [
+    { ends: ["C(CO)", "O(C2)"], pairs: [[0, 1], [2, 3]], n: 2, length: 1.4 },
+    { ends: ["C(CO)", "C(CO)"], pairs: [[1, 2]], n: 1, length: 1.5 },
+  ],
+});
+const describeUnit = (number, formula, n) => ({
+  number, count: 2, formula, connection_points: n, text: `text of ${formula}`, atoms: [], bonds: [], open_bonds: [],
+});
+
 function normalAnswer({ path, body }) {
   if (path === "/api/topologies" && !body) return { names: ["one", "two"] };
   if (path === "/api/building-blocks" && !body) {
@@ -56,6 +68,9 @@ function normalAnswer({ path, body }) {
     return { ...describeRod(body.filename, 6), atoms: [], bonds: [], repeats: 3, open_bonds: [], fits: {} };
   }
   if (path === "/api/building-blocks") return { ...describe(body.filename, 3), atoms: [], bonds: [], fits: { 0: 0.1 } };
+  if (path === "/api/crystals") return describeCrystal(body);
+  if (path === "/api/crystals/blocks") return { units: [describeUnit(0, "C6", 3), describeUnit(3, "H2O", 0)], n_units: 4, warnings: [] };
+  if (path === "/api/crystals/code") return { code: `code for ${body.filename}` };
   if (path === "/api/batches/code") return { code: "code for many" };
   if (path === "/api/code") return { code: `code for ${body.topology}` };
   if (path.startsWith("/api/building-blocks/")) return { atoms: [], bonds: [] };
@@ -720,6 +735,74 @@ const CHECKS = {
     equal($("outdated").hidden, true, "that nothing is to be built again");
     area("many").click();
     equal(chosenFor("node-0"), "N1 and 2 more", "the ticked blocks");
+  },
+
+  async bonds_of_a_crystal_are_cut_by_kind() {
+    area("crystal").click();
+    equal([$("setup").hidden, $("crystal").hidden, location.search].join(), "true,false,?area=crystal", "the area");
+    upload("ring.cif", "crystal-file");
+    await until(() => $("bond-kinds").childElementCount === 2, "the bonds");
+    equal($("cut").disabled, true, "rest of the button without bonds");
+    const [box] = document.querySelectorAll("#bond-kinds input");
+    box.click();
+    equal($("cut").textContent, "Cut 2 bonds", "the button");
+    held = /blocks$/;
+    $("cut").click();
+    const old = await requested(/crystals.blocks$/);
+    equal(text(old.body.cuts), "[[0,1],[2,3]]", "the bonds");
+    box.click();
+    equal(old.signal.aborted, true, "end of the request for other bonds");
+    document.querySelectorAll("#bond-kinds input")[1].click();
+    held = /^$/;
+    $("cut").click();
+    await until(() => $("unit-list").childElementCount === 2, "the units");
+    equal($("cut").disabled, false, "readiness for other bonds");
+    equal(document.querySelector("#unit-list label").textContent, "C6Block with 3 connection points, 2 per cell", "a unit");
+    await until(() => $("code").textContent === "code for ring.cif", "the code");
+    box.click();
+    equal($("unit-list").childElementCount, 0, "number of units after a change");
+    await until(() => $("code-panel").hidden, "the end of the code");
+  },
+
+  async blocks_from_a_crystal_are_used() {
+    await open("one");
+    area("crystal").click();
+    upload("ring.cif", "crystal-file");
+    await until(() => $("bond-kinds").childElementCount, "the bonds");
+    document.querySelector("#bond-kinds input").click();
+    $("cut").click();
+    await until(() => $("unit-list").childElementCount, "the units");
+    const [name] = document.querySelectorAll("#unit-list .row input");
+    equal(name.value, "ring-C6", "the usual name");
+    enter(name, "a/b");
+    equal(name.value, "a_b", "a name for a file");
+    const [use, water] = document.querySelectorAll("#unit-list .row button:last-child");
+    equal(water.disabled, true, "rest of the button for a molecule");
+    use.click();
+    await until(() => $("units-done").textContent.startsWith("a_b.xyz is now"), "the end");
+    equal(requests.findLast((r) => r.path === "/api/building-blocks").body.text, "text of C6", "the file");
+    area("one").click();
+    row("a_b.xyz").click();
+    equal(chosenFor("node-0"), "a_b.xyz", "the block");
+    equal(lastCode().nodes[0], "a_b.xyz", "the block in the code");
+  },
+
+  async latest_crystal_wins_and_returns() {
+    area("crystal").click();
+    held = /crystals$/;
+    upload("slow.cif", "crystal-file");
+    const slow = await requested(/crystals$/);
+    // It is no reason to open an older one again.
+    area("one").click();
+    area("crystal").click();
+    equal(slow.signal.aborted, false, "end of the reading");
+    held = /^$/;
+    upload("quick.cif", "crystal-file");
+    await until(() => $("crystal-facts").textContent.startsWith("quick:"), "the second file");
+    equal(slow.signal.aborted, true, "end of the first request");
+    document.querySelector("#bond-kinds input").click();
+    const { filename, cuts } = JSON.parse(sessionStorage.getItem("crystal"));
+    equal(text([filename, cuts]), '["quick.cif",[[0,1],[2,3]]]', "what a reload finds");
   },
 
   async all_numbers_of_a_result_are_listed() {

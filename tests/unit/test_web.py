@@ -287,7 +287,7 @@ def test_host_name_is_accepted_when_it_was_asked_for(database):
 def test_requests_of_other_sites_are_refused_everywhere(client, marks):
     """No other site can use the interface through a visitor's browser."""
     routes = [r for r in concrete_paths(client.app) if "/api/" in r[1]]
-    assert len(routes) == 20
+    assert len(routes) == 23
     for method, path in routes:
         answer = client.request(method, path, **marks)
         assert_refused(answer, 403, "other web sites")

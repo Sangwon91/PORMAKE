@@ -15,6 +15,7 @@
     <div id="areas" class="switch" role="group" aria-label="What to do">
       <button type="button" data-area="one">One structure</button>
       <button type="button" data-area="many">Many structures</button>
+      <button type="button" data-area="crystal">Crystal to blocks</button>
     </div>
     <p>Put building blocks on a net, look at the structure, save it as CIF.</p>
   </header>
@@ -114,7 +115,7 @@
           </div>
         </details>
 
-        <div id="build-bar">
+        <div id="build-bar" class="bar">
           <div class="row">
             <button id="build" class="primary" type="button">Build</button>
             <button id="cancel" type="button" hidden>Cancel</button>
@@ -160,6 +161,39 @@
       </div>
     </section>
 
+    <section id="crystal" aria-labelledby="crystal-title" hidden>
+      <h2 id="crystal-title">Crystal</h2>
+      <p class="hint">Cut the bonds between the units of a known structure to get building blocks, rods and sheets.</p>
+      <button id="crystal-open" type="button">Open a CIF file</button>
+      <input id="crystal-file" type="file" accept=".cif" hidden>
+      <div id="crystal-details" hidden>
+        <p id="crystal-facts"></p>
+        <ul id="crystal-warnings" class="warnings"></ul>
+        <h3>Bonds to cut</h3>
+        <p class="hint">Each atom is named with those bonded to it. A click on a bond in the 3D view cuts all of its
+          kind.</p>
+        <label class="check"><input id="cut-single" type="checkbox"> Only the bond that I click</label>
+        <ul id="bond-kinds" class="kinds"></ul>
+      </div>
+      <div class="bar">
+        <div id="cut-row" class="row" hidden>
+          <button id="cut" class="primary" type="button" disabled>Cut</button>
+          <button id="cut-none" type="button">None</button>
+        </div>
+        <p id="crystal-status" role="status"></p>
+        <p id="crystal-message" class="message" role="alert"></p>
+      </div>
+    </section>
+
+    <section id="units" aria-labelledby="units-title" hidden>
+      <h2 id="units-title">Blocks from the crystal</h2>
+      <p id="units-hint" class="hint">Open a crystal first.</p>
+      <ul id="units-warnings" class="warnings"></ul>
+      <ul id="unit-list" class="kinds"></ul>
+      <p id="units-done" role="status"></p>
+      <p id="units-message" class="message" role="alert"></p>
+    </section>
+
     <section id="view" aria-labelledby="view-title">
       <div class="view-head">
         <h2 id="view-title">3D view</h2>
@@ -167,6 +201,8 @@
           <button type="button" data-view="net" aria-pressed="true" disabled>Net</button>
           <button type="button" data-view="block" aria-pressed="false" disabled>Block</button>
           <button type="button" data-view="framework" aria-pressed="false" disabled>Structure</button>
+          <button type="button" data-view="crystal" aria-pressed="false" disabled hidden>Crystal</button>
+          <button type="button" data-view="unit" aria-pressed="false" disabled hidden>Block</button>
         </div>
       </div>
       <div id="viewer" tabindex="0" role="application"
@@ -229,7 +265,7 @@
         </div>
         <p id="outdated" class="message" role="status" hidden>You have changed the selection since. Build again to
           see the new structure. The Python code below is already that of the new selection.</p>
-        <ul id="warnings"></ul>
+        <ul id="warnings" class="warnings"></ul>
         <div id="arrangements" hidden>
           <p id="arrangements-hint" class="hint"></p>
           <div class="scroll">

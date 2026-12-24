@@ -1,6 +1,9 @@
 // The page: draws what is chosen and asks the server for everything that
 // needs chemistry.
 
+import {
+  cifOfCrystal, connectCrystal, crystalCode, markedBonds, pickBond, restoreCrystal,
+} from "./crystal.js";
 import { connectBatch, isRunning, progress, resumeBatch, startBatch } from "./many.js";
 import {
   MIRRORED, REPEATING, allChosen, batchOrder, blockOfType, chooseAll, countCombinations, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
@@ -816,8 +819,11 @@ async function showBlock(reference) {
 }
 
 function drawTabs() {
-  const available = { net: state.net, block: state.block, framework: state.result };
+  const available = {
+    net: state.net, block: state.block, framework: state.result, crystal: cifOfCrystal(), unit: state.unit,
+  };
   for (const button of document.querySelectorAll("#tabs button")) {
+    button.hidden = ["crystal", "unit"].includes(button.dataset.view) !== (state.area === "crystal");
     button.disabled = !available[button.dataset.view];
     button.ariaPressed = String(button.dataset.view === state.view);
   }
@@ -838,6 +844,14 @@ function show(view) {
     $("caption").textContent = describeShownBlock();
     drawBlockActions();
     viewer?.showBlock(state.structure);
+  } else if (view === "crystal") {
+    $("caption").textContent = cifOfCrystal() ? "Click a bond to cut it. Pink: the bonds to cut." : "";
+    if (cifOfCrystal()) viewer?.showStructure({ cif: cifOfCrystal() });
+    else viewer?.clear?.();
+    viewer?.markBonds?.(markedBonds());
+  } else if (view === "unit") {
+    $("caption").textContent = state.unit.caption;
+    viewer?.showBlock(state.unit.structure);
   } else {
     const { title, cif } = shownStructure();
     const { kind, owners } = state.result;
@@ -852,6 +866,10 @@ function show(view) {
 
 // A click on a node, an edge or an atom selects its slot alone.
 function pick(hit) {
+  if (state.area === "crystal") {
+    if (hit?.kind === "bond" && state.view === "crystal") pickBond(hit.atoms);
+    return;
+  }
   const slot = hit?.slot;
   if (!state.slotInfo.has(slot) || (hit.kind === "atom" && !isCurrent())) return;
   state.actions += 1;
@@ -1115,12 +1133,14 @@ function largerCell() {
 const kept = {};
 
 function drawAreas() {
-  const names = { one: "One structure", many: `Many structures${progress()}` };
+  const names = { one: "One structure", many: `Many structures${progress()}`, crystal: "Crystal to blocks" };
   for (const button of document.querySelectorAll("#areas button")) {
     button.ariaPressed = String(button.dataset.area === state.area);
     button.textContent = names[button.dataset.area];
   }
   document.body.dataset.area = state.area;
+  for (const id of ["setup", "picker"]) $(id).hidden = state.area === "crystal";
+  for (const id of ["crystal", "units"]) $(id).hidden = state.area !== "crystal";
   $("adopt").hidden = state.area !== "many";
 }
 
@@ -1133,7 +1153,19 @@ function openArea(area) {
   clearStatus();
   drawAreas();
   $("result").hidden = !result;
-  if (!state.net) return;
+  if (area === "crystal" || !state.net) {
+    writeAddress();
+    updateCode();
+    drawTabs();
+    $("caption").textContent = "";
+    if (area === "crystal") {
+      restoreCrystal();
+      show(view === "unit" ? view : "crystal");
+    } else {
+      viewer?.clear?.();
+    }
+    return;
+  }
   if (result) drawResult();
   selectPlace(area === "many" ? { ...state.place, index: undefined } : state.place);
   writeAddress();
@@ -1179,6 +1211,13 @@ let codeRequest = 0;
 
 async function updateCode() {
   const number = ++codeRequest;
+  if (state.area === "crystal" || !state.net) {
+    const code = state.area === "crystal" ? await crystalCode().catch(() => "") : "";
+    if (number !== codeRequest) return;
+    $("code-panel").hidden = !code;
+    $("code").textContent = code;
+    return;
+  }
   const periodic = Boolean(repeatingKind());
   const many = state.area === "many";
   const body = many ? { ...batchOrder(), periodic }
@@ -1294,8 +1333,30 @@ function connectManyControls() {
   });
 }
 
+// Takes a block from elsewhere into the list of own files.
+async function useBlock(filename, text) {
+  const facts = await requestJson("/api/building-blocks", {
+    body: { ...(state.spec ? netOrder() : {}), filename, text },
+  });
+  state.uploads.set(filename, { ...facts, filename, text });
+  storeFiles();
+}
+
 function connectControls() {
   connectManyControls();
+  connectCrystal({
+    showCrystal: () => { if (state.area === "crystal") show("crystal"); },
+    markBonds: () => {
+      if (state.view === "crystal") viewer?.markBonds?.(markedBonds());
+      else show("crystal");
+    },
+    showUnit: (structure, caption) => {
+      state.unit = { structure, caption };
+      if (state.area === "crystal") show("unit");
+    },
+    codeChanged: () => { if (state.area === "crystal") updateCode(); },
+    use: useBlock,
+  });
   $("net-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const name = $("net").value.trim();

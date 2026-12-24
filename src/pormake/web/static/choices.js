@@ -417,6 +417,11 @@ const LISTS = { node: "nodes", edge: "edges", slot: "slots" };
 
 export function writeAddress({ push = false } = {}) {
   const { spec, options } = state;
+  if (!spec) {
+    // Only the part of the page is known, not a net.
+    history.replaceState(null, "", state.area === "one" ? "/" : `?area=${state.area}`);
+    return;
+  }
   const query = new URLSearchParams({ net: spec.name });
   for (const name of ["copies", "entry"]) if (spec[name] !== null) query.set(name, spec[name]);
   if (spec.sheets !== 1) query.set("sheets", spec.sheets);

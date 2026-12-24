@@ -81,6 +81,8 @@ ON_PAGE = {
     "Topology.write_cif": "#net-cif",
     "Topology.write_cif(scale)": "#net-scale",
     "Topology.write_cif(with_edge_atoms)": "#net-edge-atoms",
+    "cut_blocks": "#cut",
+    "find_bonds": "#bond-kinds",
     "find_doubts": "#warnings",
     "load_periodic_block": "#blocks",
     "lower_symmetry": "#subgroups",
@@ -151,6 +153,7 @@ NOT_NEEDED = {
     "RcsrClient.get": "Database calls it",
     "RcsrClient.names": "Database calls it",
     "RcsrClient.names(periodicity)": "the page offers all of them",
+    "cut_blocks(names)": "the page names the blocks that somebody keeps",
     "did_you_mean": "part of the messages",
     "Scaler": _PART_OF_BUILD,
     "Scaler(length_weight)": _OWN_OBJECTS,
@@ -185,8 +188,6 @@ OPEN = {
     "RcsrClient(cache_dir)": "pormake web --cache",
     "RcsrClient(offline)": "pormake web --offline",
     "RcsrClient.update": "#update",
-    "cut_blocks": "#cut",
-    "cut_blocks(names)": "#cut",
 }
 
 
