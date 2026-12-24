@@ -180,7 +180,14 @@ halves, single rings, or atoms). So the rule stays with what the bonds tell.
 
 A framework without metal atoms is cut at its branch points. Its pores are rings too, so
 rings are only taken for parts of a molecule up to 20 atoms. Where that joins everything,
-the next smaller limit counts, and a warning says so.
+the next smaller limit counts, and a warning says so. A framework that covalent bonds hold
+without its metal atoms is cut in the same way: the zinc atom of a porphyrin layer is an
+atom of the linker.
+
+Some covalent frameworks are ladders, their units are fused through rings such as dioxin or
+pyrazine. No bond outside of a ring separates them. Then these rings are opened, at the two
+bonds on the side of the branch point, and the two atoms between go with the linker. The
+joint consists of two bonds, like that of a carboxylate that was cut at the metal.
 
 A bundled block is named if it has the same atoms and bonds as the unit. If several have,
 the form decides, and then the main collection (`N…`, `E…`) comes first.
