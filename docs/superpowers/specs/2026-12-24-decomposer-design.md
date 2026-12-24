@@ -95,7 +95,7 @@ Options of `decompose`, all by keyword:
 |---|---|---|
 | `convention` | `"blocks"`, `"single-node"`, `"all-node"`, `"ligand"` | See [Conventions](#conventions-for-cutting) |
 | `block` | the first with atoms, a name or a number | Data block of the CIF file |
-| `bonds` | `"auto"`, `"file"`, `"distances"` | `"auto"` believes a file that gives bonds with their types, as those of PORMAKE do. Other programs list a selection of bonds |
+| `bonds` | `"auto"`, `"file"`, `"distances"` | See [Bonds that a file lists](#bonds-that-a-file-lists) |
 | `solvent` | `"keep"`, `"remove"` | Neutral molecules that end on a metal atom |
 | `hydrogen` | `"report"`, `"add"` | Added only where the shape of a carbon atom defines the place |
 | `hydrogen_bonds` | `False`, `True` | See [Hydrogen bonds](#hydrogen-bonds) |
@@ -229,6 +229,24 @@ show in atoms that are too close, or in atoms with more neighbors than their ele
 have. One of the two is left out, with a warning, if both are the same part: the same atoms
 with the same bonds, held by the same atoms. Otherwise there is no telling what is wrong
 with the file, and that is a conflict, too.
+
+### Bonds that a file lists
+
+`"auto"` uses a list of bonds if it gives their types, as the files of PORMAKE do. Files of
+the crystallographic databases list a selection, without types.
+
+The list is compared with the distances. A listed bond stays a bond at any length, because
+the joints of a structure that was built can be stretched. A pair that is as close as bonded
+atoms but not in the list is one of two things. Either the list has a gap: a single missing
+line makes `sql` of a `pcu`, so the bond is added. Or atoms of different blocks collide in a
+structure that was built: then one of them already has all its bonds, or both share a
+neighbor, and they stay unbonded. In the bundled blocks the listed bonds between atoms other
+than metals are those of the distances for all but one of 883 blocks, so a gap is no
+matter of taste. Bonds of metal atoms are, and adding them does no harm: the same rule names
+the bundled blocks.
+
+`"file"` takes the list as it is. In every case a warning names the pairs for which the two
+sources disagree.
 
 ### Hydrogen bonds
 

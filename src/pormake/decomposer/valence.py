@@ -34,9 +34,9 @@ _CHALCOGENS, _PNICTOGENS, _HALOGENS = {16, 34, 52}, {15, 33}, {17, 35, 53}
 # as a cation (ammonium).
 _ANIONIC = {5, 14, 15, 33}
 
-# Largest molecule whose double bonds are placed, and the time for it (s).
+# Largest molecule whose double bonds are placed, and the most branches of this search.
 _MAX_ATOMS = 600
-_MAX_SECONDS = 2.0
+_MAX_BRANCHES = 1000
 
 # The bonds of a carbon atom, by which its hydrogen atoms are counted: lengths
 # in angstrom, angles in degrees, and how far it lies above its three neighbors.
@@ -225,7 +225,7 @@ def _place_double_bonds(numbers, bonds, lacking, single, bound, rings):
         ),
         integrality=np.ones(len(gain)),
         bounds=Bounds(0, np.append(np.full(n, 2), np.ones(len(rings)))),
-        options={"time_limit": _MAX_SECONDS},
+        options={"node_limit": _MAX_BRANCHES},
     )
     if result.x is None or not result.success:
         return None
@@ -253,25 +253,26 @@ class MissingHydrogen:
     directions: np.ndarray | None
 
 
-def find_missing_hydrogen(crystal):
+def find_missing_hydrogen(numbers, bonds, bond_vectors):
     """Find the carbon atoms whose shape asks for more hydrogen atoms.
 
     Parameters
     ----------
-    crystal : Crystal
-        Atoms and bonds.
+    numbers : numpy.ndarray of int
+        Atomic numbers.
+    bonds : numpy.ndarray of int, shape (m, 2)
+        The two atoms of each bond.
+    bond_vectors : numpy.ndarray of shape (m, 3)
+        From the first atom of each bond to the second one.
 
     Returns
     -------
     list of MissingHydrogen
         In the order of the atoms.
     """
-    numbers = crystal.atoms.numbers
     vectors = [[] for _ in numbers]
     near = [[] for _ in numbers]
-    for (i, j), vector in zip(
-        crystal.bonds.tolist(), crystal.bond_vectors, strict=True
-    ):
+    for (i, j), vector in zip(bonds.tolist(), bond_vectors, strict=True):
         vectors[i].append(vector)
         vectors[j].append(-vector)
         near[i].append(j)

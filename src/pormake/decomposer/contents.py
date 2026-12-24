@@ -186,7 +186,9 @@ def take_stock(crystal, *, certain=True):
     graph, numbers = crystal.graph, crystal.atoms.numbers
     frameworks = [piece for piece in graph.whole if piece.rank]
     others = [piece for piece in graph.whole if not piece.rank]
-    missing = find_missing_hydrogen(crystal)
+    missing = find_missing_hydrogen(
+        crystal.atoms.numbers, crystal.bonds, crystal.bond_vectors
+    )
     judge = _Judge(crystal, missing)
     guests = _group(judge.free(piece) for piece in others)
     if not frameworks:

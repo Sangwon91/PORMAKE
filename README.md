@@ -1071,6 +1071,7 @@ Some options for real crystals:
 - `solvent="remove"` takes away neutral molecules that end on a metal atom.
 - `hydrogen="add"` adds missing hydrogen atoms where the shape of a carbon atom defines their place. Without it, they are only reported.
 - `ambiguous="accept"` takes the most likely arrangement of a disordered crystal. Without it, `decompose` stops with a `DecompositionError` if the file leaves the arrangement open, or if its composition does not follow from the occupancies. With it, the summary begins with what is uncertain, and `parts.doubts` lists it.
+- `bonds="file"` takes the bonds that a file lists as they are, and `bonds="distances"` ignores them. By default, a list with bond types is used, gaps in it are filled from the distances, and a warning names the pairs.
 - `hydrogen_bonds=True` joins molecules through their hydrogen bonds if they make up no framework otherwise.
 
 Read `parts.warnings` before you use a result. `decompose` refuses a crystal with a reason when it finds no answer, for example a crystal of separate molecules.

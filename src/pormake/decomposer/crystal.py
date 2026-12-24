@@ -6,7 +6,7 @@ atoms that can exist, all bonds between them, and a record of everything in the
 file that is not part of it.
 """
 
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -16,19 +16,17 @@ import numpy as np
 from ase.data import chemical_symbols
 
 from ..framework import Framework
-from .bonding import BOND_SCALE, find_bonds
+from .bonding import find_bonds
 from .cif_file import read_cif
 from .disorder import FULL, choose_arrangement, count_impossible
 from .errors import DecompositionError
 from .graph import BondGraph
+from .listed_bonds import choose_bonds
 
 # Copies of an atom this close (angstrom) are one atom on a symmetry element.
 _SAME_COPY = 0.1
 # Copies of an atom that is present in all unit cells may be farther apart.
 _SAME_FULL_COPY = 0.5
-
-# Largest error (angstrom) of the bond lengths that a file gives.
-_LENGTH_ERROR = 0.1
 
 
 @dataclass(frozen=True)
@@ -142,9 +140,13 @@ def read_crystal(source, *, block=None, bonds="auto", name=None):
     block : str or int, optional
         Data block of the CIF file, by default the first one with atoms.
     bonds : {"auto", "file", "distances"}, optional
-        Where the bonds come from. By default they are taken from the source
-        if it lists them with their types, as the files written by PORMAKE do,
-        and from the distances otherwise.
+        Where the bonds come from. By default all that the source lists are
+        taken if it gives their types, as the files written by PORMAKE do. Those
+        that the distances show in addition are bonds, too, because lists can
+        have gaps, unless the atoms merely collide: one of them already has all
+        its bonds, or a bond would make a ring of three.
+        ``"file"`` takes the list as it is, and ``"distances"`` ignores it. A
+        warning names the pairs for which list and distances disagree.
     name : str, optional
         Name of the structure, by default that of the file.
 
@@ -214,14 +216,74 @@ def _from_atoms(atoms, bonds, name):
         )
     if (atoms.numbers == 0).any():
         raise DecompositionError("the structure contains atoms of no element")
-    atoms = atoms.copy()
+    labels = [f"{symbol}{k}" for k, symbol in enumerate(atoms.symbols)]
+    arrangement = _arrange(
+        atoms.numbers,
+        atoms.get_scaled_positions(wrap=False),
+        atoms.cell.array,
+        np.ones(len(atoms)),
+        [None] * len(atoms),
+        labels,
+    )
+    atoms = atoms[arrangement.kept]
     found = find_bonds(atoms.numbers, atoms.positions, atoms.cell.array)
     return Crystal(
         name or atoms.info.get("name") or "crystal",
         atoms,
         found.ends,
         found.images,
+        labels=[labels[i] for i in arrangement.kept],
+        set_aside=arrangement.set_aside,
+        warnings=arrangement.warnings,
+        conflicts=arrangement.conflicts,
         contacts=found.contacts,
+    )
+
+
+@dataclass(frozen=True)
+class _Arrangement:
+    """Those of the listed atoms that exist at the same time.
+
+    Attributes
+    ----------
+    kept : numpy.ndarray of int
+        The atoms.
+    set_aside : list of SetAside
+        All others.
+    warnings, conflicts : list
+        See :class:`Crystal`.
+    """
+
+    kept: np.ndarray
+    set_aside: list
+    warnings: list
+    conflicts: list
+
+
+def _arrange(
+    numbers, fractional, cell, occupancies, groups, labels, copies=None
+):
+    """Choose one arrangement, see :func:`choose_arrangement`."""
+    choice = choose_arrangement(
+        numbers, fractional, cell, occupancies, groups, labels, copies
+    )
+    kept = np.flatnonzero(choice.kept)
+    new_index = {int(i): k for k, i in enumerate(kept)}
+    left_out = Counter(
+        (labels[i], int(numbers[i]), reason)
+        for i, reason in choice.reasons.items()
+    )
+    return _Arrangement(
+        kept,
+        [
+            SetAside(label, chemical_symbols[number], count, reason)
+            for (label, number, reason), count in left_out.items()
+        ],
+        choice.warnings,
+        [
+            ([new_index[i] for i in members], text)
+            for members, text in choice.conflicts
+        ],
     )
 
 
@@ -230,7 +292,7 @@ def _from_cif(path, block, bonds, name):
     content = read_cif(path, block)
     site, fractional, copies, warnings = _expand(content)
     sites = content.sites
-    choice = choose_arrangement(
+    arrangement = _arrange(
         np.array([sites[k].number for k in site]),
         fractional,
         content.cell,
@@ -239,12 +301,7 @@ def _from_cif(path, block, bonds, name):
         [sites[k].label for k in site],
         copies,
     )
-    kept = np.flatnonzero(choice.kept)
-    new_index = {int(i): k for k, i in enumerate(kept)}
-    left_out = Counter(
-        (sites[site[i]].label, sites[site[i]].number, reason)
-        for i, reason in choice.reasons.items()
-    )
+    kept = arrangement.kept
     atoms = ase.Atoms(
         numbers=[sites[site[i]].number for i in kept],
         scaled_positions=fractional[kept],
@@ -252,30 +309,26 @@ def _from_cif(path, block, bonds, name):
         pbc=True,
     )
     labels = [sites[site[i]].label for i in kept]
+    ends, images, types, contacts = choose_bonds(
+        content, atoms, labels, bonds, warnings
+    )
     crystal = Crystal(
         name or path.stem,
         atoms,
-        *_bonds_of_file(content, atoms, labels, bonds, warnings),
+        ends,
+        images,
+        types,
         labels=labels,
         occupancies=np.array([sites[site[i]].occupancy for i in kept]),
         set_aside=[
             SetAside(label, "", 1, reason) for label, reason in content.skipped
         ]
-        + [
-            SetAside(label, chemical_symbols[number], count, reason)
-            for (label, number, reason), count in left_out.items()
-        ],
+        + arrangement.set_aside,
         notes=content.notes,
-        warnings=warnings + choice.warnings,
-        conflicts=[
-            ([new_index[i] for i in members], text)
-            for members, text in choice.conflicts
-        ],
+        warnings=warnings + arrangement.warnings,
+        conflicts=arrangement.conflicts,
+        contacts=contacts,
     )
-    if crystal.bond_types is None:
-        found = find_bonds(atoms.numbers, atoms.positions, content.cell)
-        crystal.bonds, crystal.bond_images = found.ends, found.images
-        crystal.contacts = found.contacts
     partial = sorted(
         {
             f"{label} ({occupancy:.2f})"
@@ -408,45 +461,3 @@ def _merge_copies(copies, cell, is_full):
     merged = np.array(merged)
     merged -= np.floor(merged + 1e-9)
     return merged, united, moved
-
-
-# Bonds.
-
-
-def _bonds_of_file(content, atoms, labels, wanted, warnings):
-    """Return bonds, images and types as listed in a file, if they are usable."""
-    nothing = np.zeros((0, 2), dtype=int), np.zeros((0, 3), dtype=int), None
-    if wanted == "distances":
-        return nothing
-    index = defaultdict(list)
-    for k, label in enumerate(labels):
-        index[label].append(k)
-    ends, images, types, problem = [], [], [], None
-    if not content.bonds:
-        problem = "lists no bonds with their types for all atoms"
-    for a, b, image, length, kind in content.bonds:
-        if len(index[a]) != 1 or len(index[b]) != 1:
-            problem = f"lists a bond from {a} to {b}, which are not two atoms"
-            break
-        i, j = index[a][0], index[b][0]
-        vector = (
-            atoms.positions[j]
-            + np.array(image) @ atoms.cell.array
-            - atoms.positions[i]
-        )
-        if abs(np.linalg.norm(vector) - length) > _LENGTH_ERROR:
-            problem = f"gives a length for {a}-{b} that is not their distance"
-            break
-        ends.append((i, j))
-        images.append(image)
-        types.append(kind)
-    if problem is None:
-        return np.array(ends), np.array(images), types
-    if wanted == "file":
-        raise DecompositionError(f"the file {problem}")
-    if content.bonds:
-        warnings.append(
-            f"The file {problem}. So its bonds were not used, but found from "
-            f"the distances ({BOND_SCALE} times the covalent radii)."
-        )
-    return nothing

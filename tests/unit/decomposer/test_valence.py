@@ -20,6 +20,13 @@ def graph(text):
 RING = "0-1 1-2 2-3 3-4 4-5 5-0"
 
 
+def missing_hydrogen(crystal):
+    """Return what the carbon atoms of a crystal lack."""
+    return find_missing_hydrogen(
+        crystal.atoms.numbers, crystal.bonds, crystal.bond_vectors
+    )
+
+
 @pytest.mark.parametrize(
     "name, text, charge",
     [
@@ -158,7 +165,7 @@ def test_hydrogen_of_molecules_is_found_again(name, defined):
                 on_carbon.setdefault(a, []).append(h)
     gone = {h for bonded in on_carbon.values() for h in bonded}
     kept = [i for i in range(len(whole)) if i not in gone]
-    found = find_missing_hydrogen(read_crystal(whole[kept]))
+    found = missing_hydrogen(read_crystal(whole[kept]))
     assert {kept[m.atom]: m.count for m in found} == {
         a: len(bonded) for a, bonded in on_carbon.items()
     }
@@ -178,11 +185,11 @@ def test_hydrogen_of_molecules_is_found_again(name, defined):
 def test_complete_molecules_lack_nothing():
     for name in ("C6H6", "C3H8", "CH3CN", "CO", "CO2", "CH3CONH2"):
         atoms = molecule(name, cell=[15] * 3, pbc=True)
-        assert find_missing_hydrogen(read_crystal(atoms)) == []
+        assert missing_hydrogen(read_crystal(atoms)) == []
 
 
 def test_metal_carbonyls_and_cyanides_lack_nothing():
     atoms = ase.Atoms(
         "NiCO", [[0, 0, 0], [0, 0, 1.82], [0, 0, 2.97]], cell=[12] * 3, pbc=True
     )
-    assert find_missing_hydrogen(read_crystal(atoms)) == []
+    assert missing_hydrogen(read_crystal(atoms)) == []
