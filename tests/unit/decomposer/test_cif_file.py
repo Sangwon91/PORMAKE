@@ -116,7 +116,7 @@ def test_origin_is_the_one_that_suits_the_atoms(tmp_path):
 
 def test_rhombohedral_axes_are_told_by_the_cell(tmp_path):
     header = "_symmetry_space_group_name_H-M 'R -3 m'"
-    path = write(tmp_path / "a.cif", ["C1 0.07 0.42 0.19"], header=header)
+    path = write(tmp_path / "a.cif", ["C1 0.12 0.68 0.4"], header=header)
     counts = {}
     for gamma, angles in ((120, (90, 90, 120)), (80, (80, 80, 80))):
         text = path.read_text()
