@@ -9,7 +9,7 @@ import pormake
 from pormake.edge_ends import resolve_edge_ends
 from pormake.scaler import Scaler, _resize
 
-NETS = Path(__file__).parents[1] / "data" / "nets"
+NETS = Path(__file__).parent / "data" / "nets"
 
 
 class KeepsHand(Scaler):
