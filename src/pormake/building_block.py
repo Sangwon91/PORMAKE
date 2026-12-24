@@ -9,6 +9,7 @@ the placed blocks into a periodic framework.
 """
 
 import copy
+from pathlib import Path
 
 import ase
 import ase.visualize
@@ -41,6 +42,11 @@ class BuildingBlock:
     Whether the block contains a metal further distinguishes inorganic
     nodes from organic linkers when reconstructing a MOF.
 
+    A connection point that no atom of the block is bonded to is an
+    *open end*: the block touches its neighbor there, and no bond is made.
+    A block may consist of open ends only. As a linker it is a distance, as
+    a node a vacancy.
+
     Parameters
     ----------
     bb_file : str
@@ -70,7 +76,46 @@ class BuildingBlock:
 
     def __init__(self, bb_file, local_structure_func=None):
         """Read a building block from an ``.xyz`` file."""
-        self.atoms = read_building_block_xyz(bb_file)
+        self._set_up(read_building_block_xyz(bb_file), local_structure_func)
+
+    @classmethod
+    def from_atoms(cls, atoms, name, bonds=None, bond_types=None):
+        """Make a building block without a file.
+
+        Parameters
+        ----------
+        atoms : ase.Atoms
+            Atoms of the block. Those called ``"X"`` are its connection
+            points, in this order.
+        name : str
+            Name of the block.
+        bonds : array_like of int, shape (n_bonds, 2), optional
+            Pairs of bonded atoms. By default they follow from the
+            distances.
+        bond_types : sequence of str, optional
+            One label per bond, by default ``"S"``.
+
+        Returns
+        -------
+        BuildingBlock
+        """
+        atoms = atoms.copy()
+        if bonds is not None:
+            bonds = np.array(bonds, dtype=int).reshape(-1, 2)
+            bond_types = list(bond_types or ["S"] * len(bonds))
+        atoms.info = {
+            "name": name,
+            "cpi": np.flatnonzero(atoms.symbols == "X"),
+            "bonds": bonds,
+            "bond_types": bond_types,
+        }
+        block = cls.__new__(cls)
+        block._set_up(atoms, None)
+        return block
+
+    def _set_up(self, atoms, local_structure_func):
+        """Take over atoms whose ``info`` holds what a file says."""
+        self.atoms = atoms
         self.name = self.atoms.info["name"]
         self.connection_point_indices = np.array(self.atoms.info["cpi"])
         self._bonds = self.atoms.info["bonds"]
@@ -195,10 +240,7 @@ class BuildingBlock:
         """Atoms that the ``"X"`` connection points are attached to.
 
         These are bonded to the neighboring blocks in place of the
-        connection points. If a connection point is close enough to several
-        atoms to be listed as bonded to each, it belongs to the one that is
-        nearest for its size: the hydrogen on a carbon atom is no candidate
-        although it may be a little closer.
+        connection points. See :attr:`anchors` for blocks with open ends.
 
         Returns
         -------
@@ -209,23 +251,61 @@ class BuildingBlock:
         Raises
         ------
         ValueError
-            If a connection point has no bond.
+            If a connection point is an open end.
+        """
+        anchors = self.anchors
+        if (anchors < 0).any():
+            point = self.connection_point_indices[np.argmin(anchors)]
+            raise ValueError(
+                f"X atom {point} of {self.name} has no bond, so it is an "
+                "open end"
+            )
+        return anchors
+
+    @property
+    def anchors(self):
+        """Atom behind every connection point, -1 where there is none.
+
+        If a connection point is close enough to several atoms to be listed
+        as bonded to each, it belongs to the one that is nearest for its
+        size: the hydrogen on a carbon atom is no candidate although it may
+        be a little closer.
+
+        Returns
+        -------
+        numpy.ndarray of int, shape (n_connection_points,)
+            Indices into ``atoms``, in the order of
+            ``connection_point_indices``. Test for -1 before you use them:
+            as an index it would mean the last atom.
         """
         pairs = np.reshape(self.bonds, (-1, 2))
         points, others = np.concatenate([pairs, pairs[:, ::-1]]).T
+        real = self.atoms.numbers[others] > 0
+        points, others = points[real], others[real]
         positions = self.atoms.positions
         distances = np.linalg.norm(
             positions[points] - positions[others], axis=1
         )
         distances /= covalent_radii[self.atoms.numbers[others]]
 
-        attached = []
-        for point in self.connection_point_indices:
+        anchors = np.full(self.n_connection_points, -1)
+        for k, point in enumerate(self.connection_point_indices):
             mine = np.flatnonzero(points == point)
-            if not mine.size:
-                raise ValueError(f"X atom {point} of {self.name} has no bond")
-            attached.append(others[mine[np.argmin(distances[mine])]])
-        return np.array(attached)
+            if mine.size:
+                anchors[k] = others[mine[np.argmin(distances[mine])]]
+        return anchors
+
+    @property
+    def open_ends(self):
+        """Connection points without an atom, where no bond is made.
+
+        Returns
+        -------
+        numpy.ndarray of int
+            Positions in ``connection_points``, from 0 to
+            ``n_connection_points - 1``, in ascending order.
+        """
+        return np.flatnonzero(self.anchors < 0)
 
     @property
     def n_connection_points(self):
@@ -391,16 +471,19 @@ class BuildingBlock:
         Run at construction time as a sanity check: every atom in a
         well-formed fragment should appear in at least one bond. Any
         dangling atoms are logged as a warning (this commonly flags a
-        malformed ``.xyz`` or a connection point that failed to bond).
+        malformed ``.xyz``). Connection points without a bond are open ends
+        and not reported, unless that is only a guess from distances.
         """
-        if self._bonds is None:
+        guessed = self._bonds is None
+        if guessed:
             self.calculate_bonds()
 
         # Check whether all atoms has bond or not.
         indices = set(np.array(self._bonds).reshape(-1))
-        atom_indices = {a.index for a in self.atoms}
+        points = set(self.connection_point_indices.tolist())
+        atom_indices = set(range(self.n_atoms))
 
-        sub = list(atom_indices - indices)
+        sub = sorted(atom_indices - indices - points)
 
         if len(sub) != 0:
             pair = [(i, self.atoms.symbols[i]) for i in sub]
@@ -408,6 +491,15 @@ class BuildingBlock:
                 "There are atoms without bond: %s, %s.",
                 self.name,
                 pair,
+            )
+
+        if guessed and len(points) < self.n_atoms and self.open_ends.size:
+            logger.warning(
+                "The X atoms %s of %s are too far from all other atoms for a "
+                "bond, so they are open ends: nothing will be bonded there. "
+                "List the bonds in the file if that is wrong.",
+                self.connection_point_indices[self.open_ends].tolist(),
+                self.name,
             )
 
     def calculate_bonds(self):
@@ -418,7 +510,7 @@ class BuildingBlock:
         when their separation is below 1.2 times the sum of their
         natural covalent cutoffs; every inferred bond is labelled a
         single bond (``"S"``). Each unordered pair is recorded once
-        (with ``i < j``).
+        (with ``i < j``). Two connection points are never bonded.
         """
         logger.debug("Start calculating bonds.")
 
@@ -429,7 +521,9 @@ class BuildingBlock:
         norms = np.linalg.norm(diff, axis=-1)
         cutoffs = c[np.newaxis, :] + c[:, np.newaxis]
 
-        self._bonds = np.argwhere(np.triu(norms < cutoffs, k=1))
+        real = self.atoms.numbers > 0
+        close = (norms < cutoffs) & (real | real[:, np.newaxis])
+        self._bonds = np.argwhere(np.triu(close, k=1))
         self._bond_types = ["S" for _ in self.bonds]
 
     def view(self, *args, **kwargs):
@@ -457,6 +551,29 @@ class BuildingBlock:
         """
         msg = f"BuildingBlock: {self.name}, # of connection points: {self.n_connection_points}"
         return msg
+
+    def write(self, filename):
+        """Write the block to a file that :class:`BuildingBlock` reads.
+
+        The name of the file becomes the name of the block that is read.
+
+        Parameters
+        ----------
+        filename : str or pathlib.Path
+            Output path, by convention ending in ``.xyz``.
+        """
+        charges = self.atoms.get_initial_charges()
+        lines = [str(self.n_atoms), self.name]
+        for symbol, (x, y, z), charge in zip(
+            self.atoms.symbols, self.atoms.positions, charges, strict=True
+        ):
+            line = f"{symbol:<2} {x:12.6f} {y:12.6f} {z:12.6f}"
+            lines.append(line + (f" {charge:9.6f}" if charges.any() else ""))
+        lines += [
+            f"{i:4d} {j:4d} {t}"
+            for (i, j), t in zip(self.bonds, self.bond_types, strict=True)
+        ]
+        Path(filename).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def write_cif(self, filename):
         """Write the fragment to a CIF file.

@@ -1,3 +1,6 @@
+import logging
+
+import ase
 import numpy as np
 import pytest
 
@@ -131,3 +134,115 @@ def test_connection_point_without_a_bond_is_an_error(tmp_path):
     bb = pormake.BuildingBlock(xyz)
     with pytest.raises(ValueError, match="X atom 2 of loose has no bond"):
         _ = bb.attached_atoms
+
+
+@pytest.fixture
+def make_block(tmp_path):
+    """Return a function that reads a block from the text of its file."""
+
+    def make(name, text):
+        path = tmp_path / f"{name}.xyz"
+        path.write_text(text)
+        return pormake.BuildingBlock(path)
+
+    return make
+
+
+@pytest.fixture
+def warnings_of(caplog, monkeypatch):
+    """Return the messages of all warnings so far."""
+    monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
+    caplog.set_level(logging.WARNING, logger="pormake")
+    return lambda: [record.getMessage() for record in caplog.records]
+
+
+HALF_OPEN = "4\n\nX 0 0 0\nC 0.75 0 0\nH 1.8 0 0\nX 5 0 0\n0 1 S\n1 2 S\n"
+
+
+def test_a_connection_point_without_a_bond_is_an_open_end(
+    make_block, warnings_of
+):
+    bb = make_block("half", HALF_OPEN)
+    assert bb.open_ends.tolist() == [1]
+    assert bb.anchors.tolist() == [1, -1]
+    assert warnings_of() == []
+
+
+@pytest.mark.parametrize("tail", ["", "\n", "\n \n"])
+def test_a_block_may_consist_of_open_ends_only(make_block, warnings_of, tail):
+    bb = make_block("gap", "3\n\nX 0 0 0\nX 0.3 0 0\nX 0 8 0\n" + tail)
+    assert bb.open_ends.tolist() == [0, 1, 2]
+    assert bb.anchors.tolist() == [-1, -1, -1]
+    assert bb.bonds.shape == (0, 2)
+    assert list(bb.bond_types) == []
+    assert not bb.has_metal
+    assert bb.local_structure().positions.shape == (3, 3)
+    assert warnings_of() == []
+
+
+def test_a_bond_to_another_connection_point_does_not_count(make_block):
+    bb = make_block("pair", "2\n\nX 0 0 0\nX 1 0 0\n0 1 S\n")
+    assert bb.open_ends.tolist() == [0, 1]
+
+
+def test_an_end_that_is_open_because_an_atom_is_too_far_is_reported(
+    make_block, warnings_of
+):
+    """Nobody has said that it is open: the file lists no bonds at all."""
+    bb = make_block("loose", "3\n\nX 0 0 0\nC 0.75 0 0\nX 9 0 0\n")
+    assert bb.open_ends.tolist() == [1]
+    [message] = warnings_of()
+    assert "loose" in message
+    assert "open" in message
+
+
+def test_all_bundled_blocks_are_closed(database):
+    assert [
+        name
+        for name in database.bb_list
+        if database.get_bb(name).open_ends.size
+    ] == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        HALF_OPEN,
+        "2\n\nX 0 0 0\nX 4 0 0\n",
+        "3\n\nX 0 0 0 0.0\nO 0.66 0 0 -0.51234\nX 0.9 0.6 0 0.0\n1 0 S\n1 2 D\n",
+    ],
+    ids=["half open", "open", "charges"],
+)
+def test_a_block_survives_writing_and_reading(make_block, tmp_path, text):
+    bb = make_block("original", text)
+    bb.write(tmp_path / "copy.xyz")
+    copy = pormake.BuildingBlock(tmp_path / "copy.xyz")
+    assert copy.name == "copy"
+    assert list(copy.atoms.symbols) == list(bb.atoms.symbols)
+    np.testing.assert_allclose(
+        copy.atoms.positions, bb.atoms.positions, atol=1e-6
+    )
+    np.testing.assert_allclose(
+        copy.atoms.get_initial_charges(),
+        bb.atoms.get_initial_charges(),
+        atol=1e-6,
+    )
+    assert copy.bonds.tolist() == bb.bonds.tolist()
+    assert list(copy.bond_types) == list(bb.bond_types)
+    assert copy.open_ends.tolist() == bb.open_ends.tolist()
+
+
+def test_a_block_can_be_made_from_atoms():
+    atoms = ase.Atoms("XCX", positions=[[0, 0, 0], [0.75, 0, 0], [6, 0, 0]])
+    bb = pormake.BuildingBlock.from_atoms(atoms, "piece", [(0, 1)])
+    assert (bb.name, bb.n_connection_points) == ("piece", 2)
+    assert bb.open_ends.tolist() == [1]
+    assert list(bb.bond_types) == ["S"]
+    atoms.positions += 1
+    assert bb.atoms.positions[0].tolist() == [0, 0, 0]
+
+
+def test_open_ends_can_be_looked_at(make_block, tmp_path):
+    bb = make_block("gap", "2\n\nX 0 0 0\nX 4 0 0\n")
+    bb.write_cif(tmp_path / "gap.cif")
+    assert "nan" not in (tmp_path / "gap.cif").read_text()

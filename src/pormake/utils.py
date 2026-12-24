@@ -285,7 +285,9 @@ def read_building_block_xyz(bb_file):
             t = tokens[2]
             bonds.append((i, j))
             bond_types.append(t)
-        bonds = np.array(bonds)
+        # Without any, as after an empty last line, they are worked out later.
+        bonds = np.array(bonds) if bonds else None
+        bond_types = bond_types or None
 
     info = {}
     info["cpi"] = connection_point_indices
