@@ -94,14 +94,15 @@ CLEARANCES = (1.01, 1.02, 1.04, 1.08)
 # full group, and blocks relaxed, counted once for each start.
 MAX_GROUPS = 40
 MAX_DEPTH = 3
-MAX_RELAXED_BLOCKS = 6000
+MAX_RELAXED_BLOCKS = 3000
 
 # How far (angstrom or radians) the block that moves farthest is pushed from a
 # ridge, and how many motions may lead down from it.
 PUSHES = (0.05, 0.1, 0.2, 0.4, 0.8)
 MAX_BREAKING_MOTIONS = 200
 
-# Starts are compared after this many steps, and only the best goes on.
+# The two ways to begin with a start are compared after this many steps, and
+# only the better one goes on.
 FIRST_STEPS = 10
 
 # The arrangement that is chosen in the end gets as many steps as it needs, up
@@ -451,8 +452,8 @@ def _choose(candidates, same):
     Among equally symmetric ones the largest cell wins, since the pores of a
     crystal are filled when it grows.
     """
-    least = min(c.strain for c in candidates)
-    good = [c for c in candidates if c.strain <= least + same]
+    limit = _tolerated(min(c.strain for c in candidates), same)
+    good = [c for c in candidates if c.strain <= limit]
     order = max(c.order for c in good)
     good = [c for c in good if c.order == order]
     volumes = np.array([abs(np.linalg.det(c.arrangement.cell)) for c in good])
@@ -609,7 +610,9 @@ def _leave_ridges(given, candidates, same):
             break
         candidates = _pushed(given, _finished(given, best))
         found += candidates
-        if not any(c.strain < best.strain - same for c in candidates):
+        if not any(
+            _tolerated(c.strain, same) < best.strain for c in candidates
+        ):
             break
     return found
 
@@ -905,18 +908,20 @@ class _Bends:
             )
             if k == 0 and not self._obeys(action, start):
                 return _Attempt(None, None, 0)
-            strain, relaxed = self._try(action, start)
+            strain, relaxed = self._try(action, start, same)
             n_relaxed += relaxed is not None
             if strain < least - same:
                 best, least = relaxed, strain
-        if best is None:
-            return _Attempt(least, None, n_relaxed)
-        relaxed = self._relax(action, best, MAX_STEPS)
-        candidate = _candidate(given, members, action, relaxed)
-        return _Attempt(candidate.strain, candidate, n_relaxed + 1)
+        if best is not None:
+            best = _candidate(given, members, action, (best, least))
+        return _Attempt(least, best, n_relaxed)
 
-    def _try(self, action, start):
-        """Relax a start with a few steps unless it was tried before.
+    def _try(self, action, start, same):
+        """Relax a start unless it was tried before.
+
+        In many drafts the linkers are in each other's way, and a relaxation
+        that never lets them pass gets stuck. So the first steps are also
+        taken as if atoms had no size, and the better way is followed.
 
         A start that a larger group has led to keeps the symmetry of that
         group while it relaxes, so nothing new can come out of it. The same
@@ -941,24 +946,17 @@ class _Bends:
             images *= self.senses[:, :, None]
             if (np.abs(images - bends).max(axis=(1, 2)) < SAME_BEND).any():
                 return strain, None
-        relaxed, strain = min(
-            self._relax(action, start, FIRST_STEPS),
-            self._relax_freely(action, start),
-            key=lambda found: found[1],
-        )
+        begun, strain = self._relax(action, start, FIRST_STEPS)
+        if strain > same:
+            self.model.clearance = 0.0
+            passed, _ = self._relax(action, start, FIRST_STEPS)
+            self.model.clearance = 1.0
+            passed, less = self._relax(action, passed, FIRST_STEPS)
+            if less < strain:
+                begun = passed
+        relaxed, strain = self._relax(action, begun, MAX_STEPS)
         self.tried.append((bends, strain))
         return strain, relaxed
-
-    def _relax_freely(self, action, start):
-        """Relax a start whose atoms may pass through each other at first.
-
-        In many drafts the linkers are in each other's way, and a relaxation
-        that never lets them pass gets stuck.
-        """
-        self.model.clearance = 0.0
-        start, _ = self._relax(action, start, FIRST_STEPS)
-        self.model.clearance = 1.0
-        return self._relax(action, start, FIRST_STEPS)
 
     def _relax(self, action, start, steps):
         """Relax a symmetric arrangement."""

@@ -618,7 +618,7 @@ class RigidBlocks:
             self._add_hinges(rows, arrangement)
         self._add_planes(rows, arrangement)
         self._add_contacts(rows, arrangement)
-        if self._pairs is not None and self.clearance:
+        if self._pairs is not None:
             self._add_overlaps(rows, arrangement)
         self._add_shortfall(rows, arrangement)
         return rows
@@ -750,9 +750,11 @@ class RigidBlocks:
             Whether the cell has room for the atoms at all.
         """
         positions, cell = self.positions(arrangement), arrangement.cell
+        self._pairs = None
         if not has_room(len(positions), cell):
-            self._pairs = None
             return False
+        if not self.clearance:
+            return True
         first, second, _, images = _touching_pairs(
             positions, cell, self._radii + SKIN / 2
         )
