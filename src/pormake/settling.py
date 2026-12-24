@@ -28,10 +28,9 @@ Starts
     blocks allow, and in each of them the linkers start towards the other arms
     of the neighboring nodes, away from them, and to either side. If several
     linkers can choose independently, all combinations are tried as long as
-    they are few. Atoms in the
-    way can hold a linker back that would fit behind them. So every start is
-    relaxed for some steps with and without contacts, and goes on from the
-    better of the two arrangements.
+    they are few. Atoms in the way can hold a linker back that would fit
+    behind them. So every start is relaxed for some steps with and without
+    contacts, and goes on from the better of the two arrangements.
 
 Ridges
     The least strain that a symmetry allows can be a ridge between two better
@@ -57,9 +56,10 @@ Choice
 
 Atoms that are pushed against each other end a little closer than what counts
 as overlap, where the forces are in balance. So they are moved apart in the
-end, as far as that costs no noticeable strain. An arrangement whose atoms
-overlap more than in the given one is never taken, and neither is one whose
-nets would be linked in another way (:mod:`pormake.strands`).
+end, as far as that costs no noticeable strain, and without a loss of symmetry
+if that is possible. An arrangement whose atoms overlap more than in the given
+one is never taken, and neither is one whose nets would be linked in another
+way (:mod:`pormake.strands`).
 
 Some nets fold up like a scissor lift when their linkers are bent, and lose
 their pores without any strain. The positions at the mean of the neighbors
@@ -335,10 +335,8 @@ def _choose_improvement(given, candidates, before, same):
     while candidates:
         found = _choose(candidates, same)
         best = _finished(given, found)
-        motions = scipy.sparse.block_diag(
-            [scipy.sparse.identity(6 * model.n), best.strains.T], "csr"
-        )
-        moved = *_with_own_shapes(model, best, motions, same), motions
+        motions = _motions_of(given, best)
+        moved = *_with_own_shapes(model, best, motions[-1], same), motions
         if best.skew <= SAME_CELL:
             moved = _in_given_lattice(given, moved, same)
         arrangement, strain, motions = moved
@@ -374,6 +372,23 @@ def _finished(given, candidate):
     return candidate._replace(arrangement=arrangement, strain=strain)
 
 
+def _motions_of(given, candidate):
+    """Return the motions that keep all of a symmetry, or that of the cell.
+
+    Returns
+    -------
+    list of scipy.sparse.csr_matrix
+        The narrower choice first.
+    """
+    symmetry = given.symmetry
+    action = symmetry.action(candidate.members, candidate.arrangement.cell)
+    blocks = scipy.sparse.identity(6 * given.model.n)
+    return [
+        symmetric_motions(action, symmetry.layers),
+        scipy.sparse.block_diag([blocks, candidate.strains.T], "csr"),
+    ]
+
+
 def _tolerated(strain, same):
     """Return how much strain is as good as another one.
 
@@ -394,14 +409,14 @@ def _in_given_lattice(given, found, same):
     ----------
     given : _Given
         The given arrangement.
-    found : tuple of (Arrangement, float, scipy.sparse.csr_matrix)
+    found : tuple of (Arrangement, float, list of scipy.sparse.csr_matrix)
         A better arrangement, its strain and how it may move.
     same : float
         Strain that is not noticeable.
 
     Returns
     -------
-    tuple of (Arrangement, float, scipy.sparse.csr_matrix)
+    tuple of (Arrangement, float, list of scipy.sparse.csr_matrix)
     """
     model, symmetry = given.model, given.symmetry
     arrangement, strain, _ = found
@@ -424,7 +439,7 @@ def _in_given_lattice(given, found, same):
         centers=fractional @ action.cell, cell=action.cell
     )
     held, cost = model.relax(start, motions, LAST_STEPS)
-    return (held, cost, motions) if cost < _tolerated(strain, same) else found
+    return (held, cost, [motions]) if cost < _tolerated(strain, same) else found
 
 
 def _is_worse(model, arrangement, closest):
@@ -443,8 +458,9 @@ def _clear(model, arrangement, strain, motions, limits):
         Where they are.
     strain : float
         Their strain.
-    motions : scipy.sparse.csr_matrix
-        How they may move.
+    motions : list of scipy.sparse.csr_matrix
+        How they may move. The first choice that helps is taken: without a
+        symmetry, blocks on a ridge would slide off it by chance.
     limits : tuple of float
         How close atoms may be if they cannot be cleared, how much strain is
         accepted then, and how much of it is not noticeable.
@@ -460,9 +476,9 @@ def _clear(model, arrangement, strain, motions, limits):
     if found >= 1.0:
         return arrangement, strain
     best = arrangement, strain
-    for clearance in CLEARANCES:
+    for allowed, clearance in itertools.product(motions, CLEARANCES):
         model.clearance = clearance
-        moved, _ = model.relax(arrangement, motions, FIRST_STEPS)
+        moved, _ = model.relax(arrangement, allowed, FIRST_STEPS)
         model.clearance = 1.0
         moved = moved, model.strain(moved)
         apart = model.closest(moved[0])
