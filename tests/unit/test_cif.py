@@ -1,0 +1,144 @@
+"""The CIF writer, checked through what CIF readers parse back."""
+
+import ase.io
+import numpy as np
+import pytest
+from pymatgen.core import Structure
+
+from pormake.cif import Bond, cif_path, write_cif
+
+CELL = [[8.0, 0.0, 0.0], [1.0, 9.0, 0.0], [0.0, 2.0, 10.0]]
+SYMBOLS = ["Zn", "O", "C"]
+FRACTIONAL = [[0.1, 0.2, 0.3], [0.25, 0.2, 0.3], [0.9, 0.5, 0.7]]
+
+
+def bond_rows(path):
+    """Return the whitespace-split rows of the bond loop."""
+    lines = path.read_text().splitlines()
+    start = lines.index("_ccdc_geom_bond_type") + 1
+    return [line.split() for line in lines[start:]]
+
+
+@pytest.fixture
+def written(tmp_path):
+    """A small triclinic structure with charges, bonds and comments."""
+    path = tmp_path / "small.cif"
+    write_cif(
+        path,
+        name="small net",
+        cell=CELL,
+        symbols=SYMBOLS,
+        fractional=FRACTIONAL,
+        charges=[1.5, -1.0, 0.25],
+        bonds=[Bond(0, 1, 1.2), Bond(1, 2, 2.5, (-1, 0, 1), "A")],
+        comments=["first", "second\nthird"],
+    )
+    return path
+
+
+def test_ase_reads_back_cell_species_and_positions(written):
+    """The structure survives the round trip."""
+    atoms = ase.io.read(written)
+
+    np.testing.assert_allclose(
+        atoms.cell.cellpar(), ase.cell.Cell(CELL).cellpar(), atol=1e-3
+    )
+    assert atoms.get_chemical_symbols() == SYMBOLS
+    np.testing.assert_allclose(
+        atoms.get_scaled_positions(), FRACTIONAL, atol=1e-5
+    )
+
+
+def test_pymatgen_reads_back_the_same_composition(written):
+    """A second, stricter parser accepts the file."""
+    structure = Structure.from_file(written)
+
+    # pymatgen groups the sites by species, so compare without order.
+    parsed = {
+        (str(site.specie), *np.round(site.frac_coords, 5)) for site in structure
+    }
+    assert parsed == {
+        (symbol, *position)
+        for symbol, position in zip(SYMBOLS, FRACTIONAL, strict=True)
+    }
+
+
+def test_bonds_carry_labels_length_image_and_type(written):
+    """An image is written as a ``1_pqr`` code around 555."""
+    assert bond_rows(written) == [
+        ["Zn0", "O1", "1.200", ".", "S"],
+        ["O1", "C2", "2.500", "1_456", "A"],
+    ]
+
+
+def test_charges_are_written_per_atom(written):
+    """The partial charge is the sixth column of the atom loop."""
+    rows = [
+        line.split()
+        for line in written.read_text().splitlines()
+        if line.startswith(("Zn0 ", "O1 ", "C2 "))
+    ]
+
+    assert [row[5] for row in rows[:3]] == ["1.50000", "-1.00000", "0.25000"]
+
+
+def test_every_comment_line_is_prefixed(written):
+    """A multi-line comment cannot leak into the CIF body."""
+    lines = written.read_text().splitlines()
+
+    assert lines[:4] == ["# first", "# second", "# third", "data_small_net"]
+
+
+def test_without_charges_or_bonds_the_file_is_still_readable(tmp_path):
+    """Charges default to zero and an empty bond loop is left out."""
+    path = tmp_path / "bare.cif"
+
+    write_cif(
+        path,
+        name="bare",
+        cell=[5, 5, 5, 90, 90, 90],
+        symbols=["C"],
+        fractional=[[0.5, 0.5, 0.5]],
+    )
+
+    assert "_geom_bond" not in path.read_text()
+    assert "C0 C 0.50000 0.50000 0.50000 0.00000" in path.read_text()
+    assert len(Structure.from_file(path)) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"bonds": [Bond(0, 3, 1.0)]}, id="atom-index"),
+        pytest.param({"bonds": [Bond(-1, 0, 1.0)]}, id="negative-index"),
+        pytest.param({"bonds": [Bond(0, 1, 1.0, (5, 0, 0))]}, id="far-image"),
+        pytest.param({"charges": [0.0]}, id="charge-count"),
+        pytest.param({"symbols": ["C"]}, id="symbol-count"),
+    ],
+)
+def test_inconsistent_input_raises_and_keeps_the_existing_file(
+    tmp_path, change
+):
+    """Nothing is written unless the whole file can be produced."""
+    path = tmp_path / "kept.cif"
+    path.write_text("previous result")
+    arguments = {
+        "name": "bad",
+        "cell": CELL,
+        "symbols": SYMBOLS,
+        "fractional": FRACTIONAL,
+    } | change
+
+    with pytest.raises(ValueError):
+        write_cif(path, **arguments)
+
+    assert path.read_text() == "previous result"
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [("mof", "mof.cif"), ("mof.cif", "mof.cif"), ("mof.xyz", "mof.cif")],
+)
+def test_cif_path_enforces_the_suffix(tmp_path, filename, expected):
+    """The writers accept names with or without ``.cif``."""
+    assert cif_path(tmp_path / filename) == tmp_path.resolve() / expected
