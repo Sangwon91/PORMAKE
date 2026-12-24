@@ -1,6 +1,6 @@
 """Crystals in other descriptions, and nets that are not bundled."""
 
-import builtins
+import sys
 
 import ase.build
 import numpy as np
@@ -37,13 +37,13 @@ def disguise():
 
 @pytest.fixture
 def equal_hashes(monkeypatch):
-    """Let everything have the same hash.
+    """Let everything have the same hash in the modules of the decomposer.
 
     Two hashes are equal more often where Python has 32 bits, as in a browser.
     """
-    with monkeypatch.context() as patch:
-        patch.setattr(builtins, "hash", lambda value: 0)
-        yield
+    for name, module in list(sys.modules.items()):
+        if name.startswith("pormake.decomposer"):
+            monkeypatch.setattr(module, "hash", lambda _: 0, raising=False)
 
 
 @pytest.fixture(scope="session")
