@@ -101,8 +101,8 @@ The web page runs on the computer of the user, who has to install Python first. 
 address would let chemists try PORMAKE without any installation.
 
 **Current state.**
-`pormake web` serves one trusted user. It limits the size and number of builds, but has no
-login, and everybody who can reach it can use its computing time
+`pormake web` serves one trusted user. It limits the number of builds and the size, memory
+and time of each, but not per visitor. It has no login, and everybody who can reach it can use its computing time
 ([decision record 0005](./docs/adr/0005-python-api-first.md)).
 
 **Open questions.**
