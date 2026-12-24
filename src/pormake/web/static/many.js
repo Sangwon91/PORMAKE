@@ -16,6 +16,10 @@ const COLUMNS = [
     key: "min_contact", title: "Contact", digits: 0, scale: 100, unit: "%", limit: "min",
     note: "Closest atoms that are not bonded, relative to their van der Waals distance",
   },
+  {
+    key: "room", title: "Room", digits: 0, scale: 100, unit: "%", limit: "min",
+    note: "Closest atoms of different layers or nets, relative to their van der Waals distance",
+  },
   { key: "density", title: "Density", digits: 2, limit: "max", note: "Without solvent (g/cm³)" },
 ];
 const STORED = "pormake-batch";

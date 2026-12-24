@@ -21,13 +21,16 @@ from pormake.web.app import Application
 INTERNAL_MODULES = {
     "__main__": "starts the command line",
     "bounded": "limits the time and memory of tasks for Library and the page",
+    "choice": "finds the best turns of all nodes together for Builder",
     "cif": "writes the files behind every write_cif",
     "cli": "the command line",
     "connectivity": "finds the edges of a net for Topology",
     "contacts": "judges overlaps for the builders",
+    "fits": "finds the ways to put a block on a slot for Builder",
     "graph_isomorphism": "compares nets for net_identity",
     "graph_placement": "draws nets for net_identity",
     "edge_ends": "resolves the ends of edges for the builders",
+    "joint_symmetry": "finds what the joints allow for settling",
     "layers": "stacks layers for Builder",
     "log": "messages in the terminal; the page shows warnings by itself",
     "neighbor_list": "holds the neighbors of a slot for Topology",
@@ -36,6 +39,8 @@ INTERNAL_MODULES = {
     "periodic_graph": "nets as net_identity compares them",
     "periodic_joints": "joins rods and sheets for PeriodicBuilder",
     "rcsr_format": "reads the files of RCSR for Database",
+    "rigid_blocks": "moves blocks as rigid bodies for settling",
+    "settling": "lets blocks settle for Builder",
     "twist": "turns linkers for Builder",
     "utils": "helpers without results of their own",
     "web": "the page itself",
@@ -47,6 +52,7 @@ ON_PAGE = {
     "Builder.build": "#build",
     "Builder.build(accuracy)": "#accuracy",
     "Builder.build(gap)": "#gap",
+    "Builder.build(mirror)": "#mirror",
     "Builder.build(optimize_orientation)": "#optimize",
     "Builder.build(permutations)": "#turn",
     "Builder.build_by_type": "#build",
@@ -97,8 +103,12 @@ ON_PAGE = {
     "find_bonds": "#bond-kinds",
     "find_doubts": "#warnings",
     "identify": "#net-identity",
+    "interpenetrate": "#pack-nets",
+    "interpenetrate(copies)": "#nets",
+    "interpenetrate(inverted)": "#inverted",
     "load_periodic_block": "#blocks",
     "lower_symmetry": "#subgroups",
+    "max_interpenetration": "#room",
     "maximal_subgroups": "#subgroups",
     "parse_cgd": "#net-text",
     "periodic_block_names": "#blocks",
@@ -108,6 +118,10 @@ ON_PAGE = {
     "remove_nodes": "#take-out",
     "remove_nodes(cap)": "#cap",
     "stack": "#net",
+    "stack_layers": "#stackings",
+    "stack_layers(direction)": "#direction",
+    "stack_layers(slip)": "#slip",
+    "stack_layers(spacing)": "#spacing",
     "stack(n_sheets)": "#sheets",
     "to_p1": "#subgroups",
 }
@@ -118,8 +132,8 @@ _ANOTHER_NAME = "an older name for the same thing"
 _CHECK = "a check that loading or building runs by itself"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
-_OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
 _OPEN = "open: the page does not offer it yet and should"
+_OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
 
 #: What the page leaves out, with the reason.
 NOT_NEEDED = {
@@ -158,6 +172,7 @@ NOT_NEEDED = {
     "Locator.locate_with_permutation": _PART_OF_BUILD,
     "find_best_orientation": _PART_OF_BUILD,
     "find_best_permutation": _PART_OF_BUILD,
+    "find_stereocenters": _PART_OF_BUILD,
     "Junction": "a part of the result of a build",
     "PeriodicBlock.coincides_with": _FOR_PROGRAMS,
     "PeriodicBlock.copy": _FOR_PROGRAMS,
@@ -173,6 +188,7 @@ NOT_NEEDED = {
         "the page stops a build that takes too long by itself"
     ),
     "PeriodicBuilder.build_all(wrap)": _WRAPPED,
+    "nearest": _PART_OF_BUILD,
     "rotation": _PART_OF_BUILD,
     "sheet_symmetries": _PART_OF_BUILD,
     "RcsrClient": "Database has one",
@@ -223,16 +239,8 @@ NOT_NEEDED = {
     "Topology.update_properties": "done while a net is read",
     "Topology.view(show_edge_centers)": "a click on an edge names its slot",
     "parse_cgd(source)": "only changes the messages",
-    "interpenetrate": _OPEN,
-    "interpenetrate(copies)": _OPEN,
-    "interpenetrate(inverted)": _OPEN,
-    "interpenetrate(shift)": _OPEN,
-    "max_interpenetration": _OPEN,
-    "max_interpenetration(limit)": _OPEN,
-    "stack_layers": _OPEN,
-    "stack_layers(direction)": _OPEN,
-    "stack_layers(slip)": _OPEN,
-    "stack_layers(spacing)": _OPEN,
+    "interpenetrate(shift)": "places nets by hand; the page finds the most room",
+    "max_interpenetration(limit)": "no net on the page has room for more",
     "Decomposition": _OPEN,
     "Decomposition.as_dict": _FOR_PROGRAMS,
     "Decomposition.build": _OPEN,

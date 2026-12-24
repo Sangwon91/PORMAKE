@@ -139,6 +139,52 @@ def _make_parser() -> argparse.ArgumentParser:
         help="what closes the open ends: an element, or a BLOCK with one "
         "connection point (default: %(default)s)",
     )
+    packing = build.add_argument_group(
+        "packing",
+        "How the layers of the structure, or several nets of it, lie next to "
+        "each other. Which of them a material adopts is not predicted.",
+    )
+    packing.add_argument(
+        "--stacking",
+        choices=["eclipsed", "inclined", "serrated", "staggered", "abc"],
+        help="stack the layers in another way: inclined moves each a little "
+        "further, serrated a little back and forth, staggered and abc put "
+        "nodes above pores",
+    )
+    packing.add_argument(
+        "--slip",
+        metavar="A",
+        type=_length,
+        help="how far inclined and serrated move a layer in angstrom "
+        "(default: 1.7)",
+    )
+    packing.add_argument(
+        "--direction",
+        metavar="DEG",
+        type=float,
+        help="direction of the slip in degrees from the first cell vector "
+        "(default: where atoms avoid each other the most)",
+    )
+    packing.add_argument(
+        "--spacing",
+        metavar="A",
+        type=_amount,
+        help="distance from one layer to the next in angstrom (default: as "
+        "built)",
+    )
+    packing.add_argument(
+        "--interpenetrate",
+        metavar="N",
+        type=_position,
+        default=1,
+        help="put N nets like this one into each other; if there is no room, "
+        "the message says how many have it",
+    )
+    packing.add_argument(
+        "--inverted",
+        action="store_true",
+        help="invert every second one of these nets",
+    )
     build.add_argument(
         "--mirror",
         choices=["auto", "allow", "forbid"],
@@ -303,6 +349,17 @@ def _amount(text: str) -> float:
     return value
 
 
+def _length(text: str) -> float:
+    """Parse a length, which may be 0."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not 0 <= value < math.inf:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a length")
+    return value
+
+
 def _directory(text: str) -> Path:
     """Parse a directory that has to be there."""
     if not Path(text).is_dir():
@@ -365,6 +422,48 @@ def _read_defects(args: argparse.Namespace):
     )
 
 
+def _read_packing(args: argparse.Namespace):
+    """Read how the structure is to be packed."""
+    from .web.packings import SLIP, Packing
+
+    return Packing(
+        stacking=args.stacking or "",
+        slip=SLIP if args.slip is None else args.slip,
+        direction=args.direction,
+        spacing=args.spacing,
+        nets=args.interpenetrate,
+        inverted=args.inverted,
+    )
+
+
+def _pack(framework, packing):
+    """Pack the structure that the builder returned."""
+    from .web.messages import SelectionError
+
+    try:
+        # Whoever types a command may use all of the computer.
+        return packing.apply(framework, max_atoms=math.inf)
+    except SelectionError as error:
+        raise _explain(error) from error
+
+
+def _report_packing(framework) -> None:
+    """Print how the structure was packed."""
+    packing = framework.info["packing"]
+    print(f"  packing: {packing['summary']}")
+    if packing.get("slip"):
+        print(
+            f"  each layer slips by {packing['slip']:.2f} Å, "
+            f"{packing['direction']:.0f}° from a"
+        )
+    if packing["room"] < math.inf:
+        pieces = "layers" if packing["kind"] == "layers" else "nets"
+        print(
+            f"  closest atoms of different {pieces}: "
+            f"{100 * packing['room']:.0f}% of the van der Waals distance"
+        )
+
+
 def _report_missing(missing) -> None:
     """Print what was left out."""
     from .web.nets import format_edge_type
@@ -414,6 +513,7 @@ def _build(args: argparse.Namespace) -> None:
             edges=_split_pairs(args.edge, s.parse_edge_type),
             mirror=args.mirror,
             defects=_read_defects(args),
+            packing=_read_packing(args),
         )
         topology = nets.load_base(database, selection.net)
         topology = nets.take_steps(topology, selection.net).topology
@@ -446,6 +546,10 @@ def _build(args: argparse.Namespace) -> None:
         framework = Builder().build(
             topology, bbs, **selection.builder_options()
         )
+    larger = s.larger_cell(
+        selection.net, framework.info.get("better_supercell")
+    )
+    framework = _pack(framework, selection.packing)
     try:
         framework.write_cif(args.output)
     except OSError as error:
@@ -462,6 +566,8 @@ def _build(args: argparse.Namespace) -> None:
     )
     if blocks.missing:
         _report_missing(blocks.missing)
+    if selection.packing:
+        _report_packing(framework)
     if periodic:
         _report_arrangement(framework, args.arrangement, len(frameworks))
         return
@@ -472,9 +578,7 @@ def _build(args: argparse.Namespace) -> None:
     if "min_contact" in framework.info:
         print(f"  {_describe_contact(framework)}")
     _report_mirrored(framework)
-    if larger := s.larger_cell(
-        selection.net, framework.info["better_supercell"]
-    ):
+    if larger:
         print(
             "  Neighboring blocks may arrange better in a larger cell. To "
             f"compare, add\n  --supercell {larger}"

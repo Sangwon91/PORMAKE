@@ -26,7 +26,7 @@ import numpy as np
 from ase.data import chemical_symbols, covalent_radii
 from scipy.optimize import linear_sum_assignment
 
-from ..contacts import touching_pairs
+from ..contacts import _touching_pairs
 from .elements import BORON, CARBON, HYDROGEN, is_metal
 from .graph import add
 from .selection import Problem, select
@@ -186,7 +186,7 @@ class _Arrangement:
         radii = covalent_radii[self.numbers]
         # Wide enough for two atoms that are apart without being bonded.
         reach = np.maximum(MAX_BOND * radii, _APART / 2)
-        first, second, distances, images = touching_pairs(
+        first, second, distances, images = _touching_pairs(
             self.fractional @ self.cell, self.cell, reach
         )
         self.near = defaultdict(list)
@@ -949,7 +949,7 @@ def count_impossible(numbers, positions, cell):
         their element can have.
     """
     radii = covalent_radii[numbers]
-    first, second, distances, _ = touching_pairs(
+    first, second, distances, _ = _touching_pairs(
         positions, cell, MAX_BOND * radii
     )
     metal = np.array([is_metal(n) for n in numbers.tolist()], dtype=bool)

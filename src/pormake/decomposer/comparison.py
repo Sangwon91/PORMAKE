@@ -17,7 +17,7 @@ from scipy.optimize import linear_sum_assignment
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from ..contacts import touching_pairs
+from ..contacts import _touching_pairs
 from .bonding import BOND_SCALE
 from .graph import lattice_basis, reduce_cell
 
@@ -490,7 +490,7 @@ def _nearest_pairs(crystal, numbers, moved, cell, reach):
     """
     n = len(crystal.numbers)
     all_numbers = np.append(crystal.numbers, numbers)
-    first, second, distances, images = touching_pairs(
+    first, second, distances, images = _touching_pairs(
         np.vstack([crystal.positions, moved]),
         cell,
         np.full(2 * n, reach / 2),
@@ -636,7 +636,7 @@ def _kinds(structure, shells):
     kinds = [(n, 0) for n in numbers]
     if not shells:
         return kinds
-    first, second, *_ = touching_pairs(
+    first, second, *_ = _touching_pairs(
         structure.positions,
         structure.cell,
         BOND_SCALE * covalent_radii[structure.numbers],

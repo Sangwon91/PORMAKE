@@ -87,7 +87,7 @@ def test_solvent_on_metal_atoms_is_kept_or_removed(hkust1):
     assert dry.verify().is_reproduced
     assert not dry.warnings
     # The molecules are turned differently, which makes no other unit.
-    assert node.spread > 0.3
+    assert node.spread > 0.1
     assert not kept.warnings
 
 

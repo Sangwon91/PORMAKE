@@ -1,12 +1,14 @@
 """Parts of the builder that can be checked without building anything."""
 
-import dataclasses
 import logging
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from pormake.builder import _Draft
+from pormake.builder import _find_best, _share_equal_blocks
+from pormake.net import NetDescription, NetNode
+from pormake.topology import Topology
 
 
 @pytest.fixture(scope="module")
@@ -183,27 +185,61 @@ def test_given_permutation_must_be_one(builder, database, permutation):
         builder.build(topology, bbs, permutations={0: permutation})
 
 
-def draft(**changes):
-    """Return a draft with only the numbers that acceptance looks at."""
-    fields = dict.fromkeys(field.name for field in dataclasses.fields(_Draft))
-    fields |= {"rmsds": np.array([0.10, 0.02]), "relax_obj": 0.05, **changes}
-    return _Draft(**fields)
-
-
 @pytest.mark.parametrize(
-    ("changes", "accepted"),
+    ("strains", "rmsds", "best"),
     [
-        ({}, True),
-        ({"rmsds": np.array([0.05, 0.02]), "relax_obj": 0.01}, True),
-        # Differences that nobody would notice do not count.
-        ({"rmsds": np.array([0.105, 0.025]), "relax_obj": 0.06}, True),
-        # One node fits worse although the average improves.
-        ({"rmsds": np.array([0.12, 0.00])}, False),
-        # Only the worst node counts. The strain rates the joints of all.
-        ({"rmsds": np.array([0.10, 0.06])}, True),
-        # The nodes fit, but the cell had to give way.
-        ({"relax_obj": 0.08}, False),
+        ((3, 1, 2), (0.0, 0.2, 0.0), 1),
+        # Equal strains, so the nodes decide, and among equal nodes the order.
+        ((1.01, 1.0, 1.0), (0.1, 0.2, 0.1), 0),
+        ((1.0, 1.01, 2.0), (0.1, 0.05, 0.0), 1),
+        ((1.0, 1.0), (0.1, 0.1 - 1e-6), 0),
+        # The worst node counts and not the average.
+        ((1.0, 1.0), ((0.2, 0.0), (0.12, 0.12)), 1),
+        # Collapsed cells lose, unless there is nothing else.
+        ((np.inf, 5.0), (0.0, 0.3), 1),
+        ((np.inf, np.inf), (0.2, 0.1), 0),
     ],
 )
-def test_draft_must_not_fit_worse(changes, accepted):
-    assert draft(**changes).fits_like(draft()) == accepted
+def test_best_of_several_structures(strains, rmsds, best):
+    drafts = {
+        n: SimpleNamespace(strain=strain, rmsds=np.array(rmsd), relax_obj=0.1)
+        for n, (strain, rmsd) in enumerate(zip(strains, rmsds, strict=True))
+    }
+    assert _find_best(drafts) == best
+
+
+def test_misfit_of_the_net_counts_like_that_of_the_nodes():
+    drafts = {
+        n: SimpleNamespace(strain=1.0, rmsds=np.array([rmsd]), relax_obj=misfit)
+        for n, (rmsd, misfit) in enumerate([(0.10, 0.09), (0.12, 0.05)])
+    }
+    assert _find_best(drafts) == 1
+
+
+def test_equal_blocks_are_shared(database):
+    """Copies have to be recognized, names alone do not make blocks equal."""
+    one, other = database.get_bb("N16"), database.get_bb("N105")
+    other.name = one.name
+    bbs = [one, other, None, one.copy(), other.copy()]
+    assert _share_equal_blocks(bbs) == [one, other, None, one, other]
+
+
+def test_a_linker_may_be_a_node_as_well(builder, database):
+    """It is one where a net has nodes with two neighbors."""
+    topology = Topology.from_net(
+        NetDescription(
+            name="pcu with nodes on its edges",
+            space_group="Pm-3m",
+            cell=(2.0, 2.0, 2.0, 90.0, 90.0, 90.0),
+            nodes=(
+                NetNode("V1", 6, (0.0, 0.0, 0.0)),
+                NetNode("V2", 2, (0.5, 0.0, 0.0)),
+            ),
+            edges=(),
+        )
+    )
+    node, linker = database.get_bb("N16"), database.get_bb("E1")
+    framework = builder.build_by_type(
+        topology, {0: node, 1: linker}, {(0, 1): linker}
+    )
+    assert framework.info["max_joint_length"] < 2

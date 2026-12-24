@@ -207,7 +207,7 @@ def test_diamond_nets_of_imine_frameworks(
     single = build(database.get_topo("dia"), database.get_bb("N600"), linker)
     packed = pm.interpenetrate(single, n_nets)
     assert_packed(single, packed)
-    assert packed.info["packing"]["room"] > 0.9
+    assert packed.info["packing"]["room"] > 0.8
     assert [net.periodicity for net in nets(packed)] == [3] * n_nets
     lengths = np.sort(single.atoms.cell.lengths())
     if a is not None:

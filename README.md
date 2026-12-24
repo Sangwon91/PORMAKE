@@ -8,8 +8,9 @@
 PORMAKE builds crystal structures of porous materials such as MOFs and COFs. You choose a topology (a net such as `tbo`) and a building block for each kind of node and edge. PORMAKE scales the net to the size of the blocks, places the blocks, joins them, and writes a CIF file.
 
 - **Topologies**: 2404 nets come with the package. Nearly all others that [RCSR](http://rcsr.net) lists, including layers for 2D COFs, are downloaded when you ask for them.
-- **Building blocks**: 648 nodes and 219 linkers come with the package. You can add your own as XYZ files.
+- **Building blocks**: 656 nodes and 227 linkers come with the package. You can add your own as XYZ files.
 - **Orientation**: linkers and nodes are turned to suit their neighbors. A carboxylate lies in the plane of the benzene ring next to it, and two rings are twisted against each other. MOF-5 comes out as in the crystal.
+- **Defects**: linkers and nodes can be left out, and caps such as hydrogen atoms close what they leave open.
 - **Rods and sheets**: infinite building units, as in MOF-74 and MIL-53.
 - **Three ways to use it**: Python, the `pormake` command, and a web page on your own computer.
 
@@ -22,7 +23,8 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Command line and web page](#command-line-and-web-page)
-- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [taking a crystal apart](#12-taking-a-crystal-apart) · [partial charges](#13-partial-charges)
+- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [taking a crystal apart](#13-taking-a-crystal-apart) · [partial charges](#14-partial-charges)
+- [How to cite](#how-to-cite)
 - [Contributions](#contributions)
 
 ## Installation
@@ -60,6 +62,12 @@ If another package in your environment needs an older NumPy, name the version in
 pip install "numpy<2" pormake
 ```
 
+On Linux and Windows, NumPy spreads even small matrices over all processor cores, which slows a build down when other programs run as well. On a busy computer with ten cores, builds were 2.5 to 4 times faster with one thread, and the structures were the same.
+
+```bash
+export OPENBLAS_NUM_THREADS=1  # Before Python starts.
+```
+
 ## Quick start
 
 This script builds HKUST-1 and writes it to a file.
@@ -86,8 +94,8 @@ print("largest RMSD: %.3f" % HKUST1.info["max_rmsd"])
 
 ```text
 624 C288H96Cu48O192
-[26.4 26.4 26.4 89.7 90.8 90.2]
-largest RMSD: 0.009
+[26.4 26.4 26.4 91.2 90.3 90.3]
+largest RMSD: 0.008
 ```
 
 The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/10.1126/science.283.5405.1148)).
@@ -98,8 +106,11 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | --- | --- |
 | `max_rmsd` | Largest deviation of a node from the shape its place in the net asks for (Å) |
 | `max_joint_length` | Longest bond between two blocks (Å). Far more than about 1.6 for a C–C bond means that the blocks do not suit the net. A good filter when you build many structures |
+| `min_contact` | Closest contact between atoms of different blocks, as a fraction of their van der Waals distance. Below about 0.75 they overlap |
 | `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
 | `better_supercell` | A larger cell that may allow a better arrangement, or `None`. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
+| `loose_cell` | `"volume"` or `"shape"` if the blocks leave this property of the cell open, else `None`. The real material may then have another cell |
+| `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this |
 
 PORMAKE reports each build on the screen. After `pm.log.disable_print()`, only warnings and errors appear, and `pm.log.start_file_log("build.log")` writes it to a file.
 
@@ -118,18 +129,18 @@ The end of the output names the best blocks for each node type:
 Best fitting building blocks (RMSD, good below 0.3)
 -------------------------------------------------------------------------------
 Node type: 0, CN: 3, 78 building blocks
-  N495     0.000
   N639     0.000
   N682     0.000
+  N495     0.000
   N440     0.000
   N20      0.000
-Node type: 1, CN: 4, 179 building blocks
+Node type: 1, CN: 4, 187 building blocks
   N710     0.017
   N259     0.018
   N376     0.019
   N90      0.022
   N665     0.023
-Edge types: any of 219 linkers, or none
+Edge types: any of 227 linkers, or none
 ```
 
 Then build. `-n` gives the block of a node type, `-e` the linker of an edge type, and `-s` repeats the cell of the net:
@@ -154,11 +165,20 @@ Real crystals have defects. `--remove-linkers` leaves out some linkers at random
 pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 --remove-linkers 0-0=10% --seed 1 -o defects.cif
 ```
 
+A structure of layers can be stacked in other ways than right above each other, and large pores can hold further nets of the same kind. If you ask for more nets than have room, the message names the largest number that has:
+
+```bash
+pormake build hcb -n 0=N10 -e 0-0=E14 --stacking staggered -o layers.cif
+pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 --interpenetrate 2 -o two-nets.cif
+```
+
 Rods and sheets often fit together in several ways. The command writes the best one and tells how many it found; `--arrangement 2` writes the second one, and `--mirror forbid` keeps every rod as it is instead of using mirror images.
 
 `pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. You can add your own building blocks, rods and sheets as `.xyz` files. If rods or sheets fit together in several ways, the page lists all that were found, and you can look at each and download it.
 
 Click a node or an edge in the 3D view to give it a block of its own, to turn its block, or to take it out. **Take out linkers or clusters** does this at random for a number or a share of the linkers. You can also open a net of your own from a `.cgd` file, and the page says which known net it is. You can lower the symmetry, stack different sheets, use the mirror image of a block, and change the options of the builder. The nets and blocks can be downloaded as files too.
+
+**Stack the layers** and **Put nets into each other** pack a structure in another way, before or after you build it. The 3D view then gives each layer or net a color of its own, and **How many have room?** finds the largest number of nets.
 
 **Many structures** builds every combination of the blocks that you tick. A table shows the numbers of each structure and why one failed. You can sort and filter it, look at each structure, and download the table (CSV) and the CIF files (ZIP).
 
@@ -166,13 +186,19 @@ Click a node or an edge in the 3D view to give it a block of its own, to turn it
 
 **Save work** writes all your choices and files to one file, which **Open work** reads again.
 
+The 3D view can measure distances, show the pores, and save pictures, films and models for Blender.
+
 The page runs on your own computer and works without internet for the nets that come with the package.
 
 ```bash
 pormake web
 ```
 
-<img src="docs/assets/web-page.png" width=700>
+<img src="docs/assets/web-page.png" width=700 alt="The page with HKUST-1 in the 3D view">
+
+These two pictures were saved from the 3D view: HKUST-1 with its pore surface and the largest sphere that fits in, and Zn-MOF-74 as space-filling atoms.
+
+<img src="docs/assets/web-pores.webp" width=345 alt="HKUST-1 with its pore surface and largest free sphere"> <img src="docs/assets/web-MOF-74.webp" width=345 alt="Zn-MOF-74, space filling, seen along its channels">
 
 The page has no login. Do not make it reachable from other computers unless you trust everyone there. A build that needs more than 2 GB of memory or five minutes is stopped. Options change these limits, and let you use your own directories of nets (`.cgd`) and building blocks (`.xyz`) instead of the bundled ones:
 
@@ -904,7 +930,37 @@ print(MOF74.info["mirrored"])
 
 All rods in a structure are parallel, and rods cannot be mixed with ordinary nodes. The [example script](./example/script/6_make_rod_and_sheet_MOFs.py) shows more: longer linkers, several arrangements of the same blocks, and how to cut your own rod from a crystal structure. The [command line and the web page](#command-line-and-web-page) build with rods and sheets, too.
 
-### 12. Taking a crystal apart
+### 12. Missing linkers and clusters
+
+`remove_linkers` and `remove_nodes` take the numbers of slots and leave their blocks out. A removed node takes its linkers along. Hydrogen atoms close the ends of the neighbors, so a carboxylate becomes a formate; `cap="F"`, or a building block with one connection point, puts something else there.
+
+```python
+fcu = database.get_topo("fcu")
+bbs = builder.make_bbs_by_type(
+    topology=fcu,
+    node_bbs={0: database.get_bb("N419")},  # Zr6 cluster
+    edge_bbs={(0, 0): database.get_bb("E14")},  # benzene ring
+)
+UiO66 = builder.build(fcu, bbs)
+no_linker = builder.build(fcu, pm.remove_linkers(fcu, bbs, [4, 9]))
+no_cluster = builder.build(fcu, pm.remove_nodes(fcu, bbs, 0))
+
+for framework in (UiO66, no_linker, no_cluster):
+    print(
+        framework.atoms.get_chemical_formula(),
+        framework.atoms.cell.lengths().round(2),
+    )
+```
+
+```text
+C192H96O128Zr24 [20.72 20.72 20.72]
+C180H92O128Zr24 [20.72 20.72 20.72]
+C108H60O96Zr18 [20.72 20.72 20.72]
+```
+
+Everything that is not next to a defect stays where it is in the whole structure. The last framework has the missing clusters that [Cliffe et al.](https://doi.org/10.1038/ncomms5176) found in UiO-66(Hf). For defects that are farther apart, start from a larger cell such as `fcu * 2`.
+
+### 13. Taking a crystal apart
 
 `pm.decompose` does the reverse of a build. It reads the CIF file of a crystal, finds the building blocks and the net, and accounts for every other atom in the file.
 
@@ -1002,9 +1058,17 @@ Nets: 2 pcu
 
 The [older decomposer](./src/pormake/experimental/decomposer/README.md) in `pormake.experimental` still works. If you have blocks that version 0.2 extracted from a cell with other angles than 90°, extract them again: their connection points are in the wrong place.
 
-### 13. Partial charges
+### 14. Partial charges
 
 Building block files can hold partial charges, which are written to the CIF file: [example](./example/notebook/test_charged.py).
+
+## How to cite
+
+If you use PORMAKE in your work, please cite
+
+> S. Lee, B. Kim, H. Cho, H. Lee, S. Y. Lee, E. S. Cho, J. Kim, Computational Screening of Trillions of Metal–Organic Frameworks for High-Performance Methane Storage, *ACS Applied Materials & Interfaces* **2021**, 13 (20), 23647–23654. [doi:10.1021/acsami.1c02471](https://doi.org/10.1021/acsami.1c02471)
+
+"Cite this repository" on the page of the repository gives the same reference for BibTeX.
 
 ## Contributions
 

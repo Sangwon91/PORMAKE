@@ -166,7 +166,7 @@ def test_page_and_every_file_it_names_are_served(client):
     assert page.status == 200
     assert page.headers["Content-Type"] == "text/html; charset=utf-8"
     names = re.findall(r'(?:src|href)="([^"]+)"', page.data.decode())
-    assert len(names) == 3
+    assert len(names) == 4
     for name in names:
         assert client.get(name).status == 200, name
 
@@ -414,7 +414,7 @@ def test_host_name_is_accepted_when_it_was_asked_for(database):
 def test_requests_of_other_sites_are_refused_everywhere(client, marks):
     """No other site can use the interface through a visitor's browser."""
     routes = [r for r in concrete_paths(client.app) if "/api/" in r[1]]
-    assert len(routes) == 25
+    assert len(routes) == 26
     for method, path in routes:
         answer = client.request(method, path, **marks)
         assert_refused(answer, 403, "other web sites")
@@ -915,17 +915,38 @@ def test_upload_may_have_open_ends(client, text, facts):
 def test_hydrogen_bonded_linkers_can_be_told(client):
     """Their formulas do not show that they are pairs of molecules."""
     blocks = client.get("/api/building-blocks").json["blocks"]
-    noted = {
-        block["name"]: block["note"] for block in blocks if "note" in block
+    pairs = {b["name"] for b in blocks if "hydrogen" in b.get("note", "")}
+    assert pairs == {
+        "E_carboxylic_acid_pair",
+        "E_diaminotriazine_pair",
+        "E_primary_amide_pair",
     }
-    assert noted == dict.fromkeys(
-        (
-            "E-carboxylic-acid-pair",
-            "E-diaminotriazine-pair",
-            "E-primary-amide-pair",
-        ),
-        "hydrogen-bonded pair",
-    )
+
+
+@pytest.mark.parametrize(
+    ("words", "nodes", "n_linkers"),
+    [
+        ("ZIF", {"Zn", "Co", "Cd"}, 4),
+        ("imidazole", set(), 4),
+        ("zeolite", {"Si", "Al", "P", "Ge", "B"}, 1),
+        ("silica", {"Si"}, 1),
+        ("SiO2", {"Si"}, 1),
+    ],
+)
+def test_blocks_are_found_by_what_they_are_for(client, words, nodes, n_linkers):
+    """People look for a material, and not for one tetrahedral atom."""
+    blocks = client.get("/api/building-blocks").json["blocks"]
+    found = {b["name"] for b in blocks if words in b.get("note", "")}
+    atoms = {f"N_tetrahedral_{symbol}" for symbol in nodes}
+    assert atoms <= found
+    linkers = found - atoms
+    assert len(linkers) == n_linkers
+    assert all(name.startswith("E_") for name in linkers)
+
+
+def test_all_blocks_with_a_use_are_there(database):
+    """A block that gets another name keeps its label only if it moves, too."""
+    assert set(catalog.USES) <= set(database.building_block_list)
 
 
 def test_upload_leaves_nothing_behind(client, tmp_path, monkeypatch):
@@ -1136,7 +1157,7 @@ def crashing_build(*args):
 
 def test_failed_build_is_reported_in_the_stream(client, monkeypatch):
     """The status is long sent when a build fails, so the body says it."""
-    monkeypatch.setattr(builds, "build", failing_build)
+    monkeypatch.setattr(builds, "build_or_pack", failing_build)
     answer = client.post("/api/builds", HKUST1)
     assert answer.status == 200
     assert answer.lines == [{"error": "The build failed: no such luck"}]
@@ -1158,7 +1179,7 @@ def test_build_that_goes_wrong_is_stopped_and_explained(
     database, monkeypatch, task, limit, expected
 ):
     """A build can take down neither the computer nor the page."""
-    monkeypatch.setattr(builds, "build", task)
+    monkeypatch.setattr(builds, "build_or_pack", task)
     client = Client(Application(database, limits=Limits(**limit)))
     for _ in range(3):  # more often than builds may run at once
         [outcome] = client.post("/api/builds", HKUST1).lines
@@ -1176,7 +1197,7 @@ def test_limits_hold_while_a_library_keeps_the_interpreter(
     database, monkeypatch, task, limit, expected
 ):
     """The build cannot stop itself then, so the page has to."""
-    monkeypatch.setattr(builds, "build", task)
+    monkeypatch.setattr(builds, "build_or_pack", task)
     client = Client(Application(database, limits=Limits(**limit)))
     deadline = time.monotonic() + 12
     with contextlib.closing(client.post("/api/builds", HKUST1).body) as body:
@@ -1189,7 +1210,7 @@ def test_limits_hold_while_a_library_keeps_the_interpreter(
 
 def test_running_build_shows_signs_of_life(client, monkeypatch):
     """Browsers give up on a connection that stays silent for minutes."""
-    monkeypatch.setattr(builds, "build", endless_build)
+    monkeypatch.setattr(builds, "build_or_pack", endless_build)
     monkeypatch.setattr(processes, "_HEARTBEAT_SECONDS", 0.02)
     body = client.post("/api/builds", HKUST1).body
     chunks = iter(body)
@@ -1199,7 +1220,7 @@ def test_running_build_shows_signs_of_life(client, monkeypatch):
 
 def test_builds_are_limited_and_can_be_cancelled(client, monkeypatch):
     """Closing the connection ends the build and frees its place at once."""
-    monkeypatch.setattr(builds, "build", endless_build)
+    monkeypatch.setattr(builds, "build_or_pack", endless_build)
     monkeypatch.setattr(client.app._builds, "_patience", 0.01)
     for _ in range(2):
         running = [client.post("/api/builds", HKUST1).body for _ in range(2)]
@@ -1469,7 +1490,7 @@ def test_mirror_images_need_a_builder_that_offers_them(
 ):
     """The choice for ordinary blocks appears as soon as Builder has it."""
     monkeypatch.setattr(selection, "BUILDER_MIRRORS", offered)
-    monkeypatch.setattr(builds, "build", echo_options)
+    monkeypatch.setattr(builds, "build_or_pack", echo_options)
     answer = client.post("/api/builds", HKUST1 | {"mirror": "forbid"})
     if offered:
         assert answer.lines == [{"mirror": False}]

@@ -22,32 +22,45 @@
                                              │                         │
                                              └──────> Builder.build <──┘
                                                           │
-             1. match nodes   Locator: best rotation and permutation per node slot
-             2. assemble      Scaler: fit cell and nodes to the block sizes
+             1. list fits     fits: all good rotations and permutations per node slot
+             2. choose        orientation, choice: the most promising combinations
+             3. assemble      Scaler: fit cell and nodes to the block sizes
                               shift the nodes to close the gaps between blocks
                               twist: lay linkers and turn them about their axes
                               layers: set the distance of layers and rods
                               fuse: drop X atoms, bond the atoms behind them
-             3. turn nodes    orientation: choose among equally good fits,
-                              assemble again, keep the structure with least strain
+             2. and 3. again on the net of the structure with the least strain,
+                              until nothing better comes out
+             4. exchange      blocks that only take the place of others: caps, vacancies
                                                           │
                                                           v
                                                       Framework ──> cif.py
 ```
 
 Rods and sheets take a separate path. `PeriodicBuilder.build` in
-`src/pormake/periodic_builder.py` replaces the three stages of `Builder` with a
+`src/pormake/periodic_builder.py` replaces the stages of `Builder` with a
 search over block orientations and joints, followed by a least-squares
 refinement. It starts from the same `Topology` and ends in the same `Framework`.
 
-Stage 3 exists because the connection points of a node do not decide between
+Stage 2 exists because the connection points of a node do not decide between
 orientations that fit equally well. It has two estimates of what a choice does to the
 net: one looks at the net as a whole, the other at every edge alone. Neither is always
-right, so the best choice of each is built, and the finished structures are compared.
-`optimize_orientation=False` leaves out this stage, the shift of the nodes and the
-choice of the twist. A custom locator has the same effect, because it has the last word
-on how blocks are oriented. See
+right, so up to three choices of each are built, and the finished structures are compared.
+If chiral blocks take part, the search is repeated without their mirror images, or with
+both hands when atoms overlap; no structure is built twice.
+With `optimize_orientation=False`, the `Locator` finds one fit per node, and the net is
+assembled once, without the shift of the nodes and the choice of the twist. A custom
+locator has the same effect, because it has the last word on how blocks are oriented. See
 [ADR 0003](../adr/0003-orientation-as-discrete-choice.md#decision).
+
+Stage 4 is last so that a defect changes nothing else. If the caps of a missing linker took
+part in stage 2, its neighbours could turn. Caps lie as the linker did, unless another
+twist lowers the strain. Open ends of blocks that replace no other one, for example from a
+file, take part in all stages: atoms without a partner count as strain.
+
+About two thirds of the time of a build go into stage 3, and nearly half of this into the
+scaler. How long it takes depends most on the number of structures: 8 on average and up
+to 25 in 240 random builds.
 
 `pormake.decompose` goes the other way, from a CIF file to blocks and a net:
 
@@ -73,13 +86,13 @@ A module may import modules from its own group and from the groups above it.
 
 | Group | Modules in `src/pormake/` | Responsibility |
 | --- | --- | --- |
-| 1. Base | `log.py`, `bounded.py`, `net.py`, `periodic_graph.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py` | Logging; work in a process with limits on time and memory; the description of a net; graphs that repeat; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot |
+| 1. Base | `log.py`, `bounded.py`, `net.py`, `periodic_graph.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py`, `chirality.py` | Logging; work in a process with limits on time and memory; the description of a net; graphs that repeat; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot; stereocentres |
 | 2. Readers | `cgd.py`, `rcsr_format.py` | Text to `NetDescription`. No symmetry, no slots |
 | 3. Net | `connectivity.py`, `topology.py`, `subgroups.py` | Description to a full cell with checked edges; slots and types; lower symmetry |
 | 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `database.py` | Download and cache; blocks; names to objects |
 | 5. Names of nets | `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py` | Which known net a graph is, with proof, and a `Topology` for any graph. No chemistry |
-| 6. Placement | `locator.py`, `scaler.py`, `layers.py`, `twist.py`, `orientation.py`, `periodic_joints.py` | One geometric question each |
-| 7. Assembly | `framework.py`, `builder.py`, `periodic_builder.py`, `capping.py`, `packing.py` | Run the stages and return a `Framework`; leave blocks out; stack layers and interpenetrate finished frameworks |
+| 6. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `capping.py`, `choice.py`, `orientation.py`, `periodic_joints.py` | One geometric question each |
+| 7. Assembly | `framework.py`, `builder.py`, `periodic_builder.py`, `packing.py` | Run the stages and return a `Framework`; stack layers and interpenetrate finished frameworks |
 | 8. Taking apart | `decomposer/` | From a crystal to blocks and net, the proof, and the exchange of blocks |
 | 9. Clients | `cli.py`, `web/` | Pass the choices of a user to the Python API and show the result |
 
@@ -128,6 +141,8 @@ Three details of the dependencies matter in practice:
 | **Edges are computed from symmetry and checked.** The expanded net must reproduce every coordination number and, where the source has them, multiplicities, coordination sequences and the number of interpenetrating nets. Otherwise it is refused. If the source leaves room for two answers, the user is asked. See [what this does not show](#what-the-check-of-a-net-does-not-show). | A wrong edge gives a structure that looks fine and is another material. | `tests/unit/test_connectivity.py::test_a_wrong_sequence_is_never_accepted`, `tests/unit/test_connectivity.py::test_contradictory_records_are_refused`, `tests/unit/test_connectivity.py::test_nets_that_sequences_cannot_tell_apart`, `tests/unit/test_connectivity.py::test_a_choice_between_numbers_of_copies_is_not_made_silently` |
 | **An edge is two nodes and a lattice image**, never a position or a distance. | Two edges can share a midpoint, and two nodes can be joined several times. | `tests/unit/test_topology.py::test_supercell_keeps_edges_that_cross_at_their_midpoints`, `tests/unit/test_edge_ends.py` |
 | **Bonds come from the slots, never from the orientation of the blocks.** Turning blocks changes neither the atoms nor the number of bonds of any atom, and makes the fit at most a little worse, by the limits in [numerics.md](numerics.md#placing-nodes-and-scaling). | Orientation is an improvement of the geometry. It must not change the material. | `tests/integration/test_build_orientation.py::test_everything_but_the_twist_stays_as_good` |
+| **A defect moves nothing else.** Blocks in slots that are neither removed nor next to a removed node have the same atoms, positions and bonds as in the whole structure. | Differences between the two structures are then due to the defect. | `tests/integration/test_build_defects.py` |
+| **An open end has no bond.** `BuildingBlock.anchors` holds -1 there, which must be tested for before it is used as an index. | -1 would mean the last atom, and a wrong bond would follow without an error. | `tests/integration/test_build_open_ends.py`, `tests/unit/test_building_block.py` |
 | **A bond carries the lattice image it leads to**, from the slot to the CIF file. Folding atoms into the cell moves them by whole lattice vectors only. | The nearest copy of an atom is the wrong one when a bond is stretched, and a shifted atom changes bond lengths. | `tests/integration/test_build_orientation.py::TestJoints::test_bonds_lead_to_the_copies_that_the_net_joins`, `tests/unit/test_framework.py::test_wrap_changes_no_distance` |
 | **Input that cannot be right is an error; a poor fit is a warning.** A block needs one connection point per neighbour of its slot. Blocks that fit badly are built, and the log and `info` say how badly. | Users screen many combinations and sort them by the numbers in `info`. | `tests/unit/test_builder.py::test_node_block_must_have_one_connection_point_per_neighbor`, `tests/integration/test_build_orientation.py::TestJoints::test_long_joints_are_reported` |
 | **A decomposition accounts for every atom.** Each atom of the unit cell is in exactly one entry of `Decomposition.contents`, and what was left out of the file is in `set_aside` with the reason. | An atom that disappears silently makes a wrong answer look right. | `tests/unit/decomposer/test_contents.py::test_every_atom_belongs_to_one_entry` |
@@ -153,6 +168,33 @@ stay unproved when a source leaves out the ends of its edges:
 In both cases PORMAKE takes the shorter edges. Rods are checked least, because RCSR
 publishes no sequences for them: only coordination numbers and, where the name tells
 it, the number of strands.
+
+## The 3D view
+
+`src/pormake/web/static/viewer.js` is all that the page knows of the view. The files in
+`render/` behind it know neither the page nor the server:
+
+| Question | Files |
+| --- | --- |
+| What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `hydrogen.js` (hydrogen bonds, which no file lists), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
+| How does it look in motion? | `raster.js` with `glsl-raster.js`: visible surfaces, shadows, occlusion, light, smooth edges, depth of field |
+| How does it look at rest? | `path.js` with `glsl-path.js`: path tracing and its denoiser; `bvh.js` finds what a ray meets |
+| What do both share? | `glsl-common.js` (shapes, materials, camera), `studio.js` (lamps, table, backdrop), `albedo.js`, `finish.js` (glare and film) |
+| Where does the user look? | `camera.js`, and `flight.js` for the way through the pores |
+| What can the user find out? | `pores.js`, `ruler.js` |
+| What can the user choose and keep? | `tools.js`, `picture.js`, `film.js` (MP4), `model.js` (GLB) |
+
+Four rules hold it together:
+
+- **Nothing is drawn when nothing changes.** `Viewer.#go` starts the frames, and they end
+  when the picture is finished.
+- **The computer stays usable.** The view measures how long its work takes and does less at
+  once if needed: fewer pixels in motion, smaller steps at rest. Long calculations on the
+  processor run in `worker.js`.
+- **Both pictures have the same light.** A material or lamp that changes in one of them
+  changes in the other, or the picture jumps when it comes to rest.
+- **The model turns, the studio does not.** The camera, the lamps and the table stay where
+  they are, as on a turntable, so the light falls well on every side.
 
 ## Trust boundaries
 

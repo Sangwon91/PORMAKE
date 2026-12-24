@@ -63,13 +63,13 @@ def build(database, net, node, linker=None, **kwargs):
     )
 
 
-def check_whole(framework, axes):
+def check_whole(framework, axes, longest_joint=2):
     """Assert that the cell does not cut the atoms along some axes."""
     scaled = framework.atoms.get_scaled_positions(wrap=False)[:, axes]
     assert scaled.min() > 0
     assert scaled.max() < 1
     assert not framework.bond_images[:, axes].any()
-    assert framework.info["max_joint_length"] < 2
+    assert framework.info["max_joint_length"] < longest_joint
 
 
 def test_a_flat_layer_gets_the_spacing_of_eclipsed_layers(hcb, database):
@@ -80,6 +80,18 @@ def test_a_flat_layer_gets_the_spacing_of_eclipsed_layers(hcb, database):
         framework.atoms.cell.cellpar()[2:], [3.4, 90, 90, 120], atol=0.1
     )
     assert np.ptp(framework.atoms.positions[:, 2]) < 0.1
+
+
+def test_blocks_that_fit_perfectly_have_no_strain(hcb, database):
+    """Rounding errors must not push it below zero, which nothing can beat."""
+    info = build(database, hcb, "N10", "E14").info
+    assert info["max_rmsd"] < 1e-3
+    assert info["max_twist"] < 0.1
+    np.testing.assert_allclose(
+        info["topology"].atoms.cell.cellpar()[:3],
+        [14.89, 14.89, 6.18],
+        atol=0.05,
+    )
 
 
 @pytest.mark.parametrize("gap", [3.4, 8.0])
@@ -103,7 +115,9 @@ def test_the_gap_separates_the_atoms_of_layers(bilayer, database, gap):
 )
 def test_the_gap_separates_the_atoms_of_rods(net, database):
     framework = build(database, net, "N388", "E14", gap=5.0)
-    check_whole(framework, [0, 1])
+    # This block does not suit the triangle at all, with an RMSD of 0.95. Its
+    # atoms would overlap much more if the joints were shorter.
+    check_whole(framework, [0, 1], longest_joint=3)
     cell = framework.atoms.cell
     np.testing.assert_allclose(cell.angles(), net.atoms.cell.angles(), atol=1.5)
     normals = cell.reciprocal()[:2]

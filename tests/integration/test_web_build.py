@@ -230,7 +230,7 @@ def test_server_answers_while_a_build_runs(address, monkeypatch, tmp_path):
     """A long build does not freeze the page."""
     release = tmp_path / "release"
     monkeypatch.setattr(
-        builds, "build", functools.partial(waiting_build, str(release))
+        builds, "build_or_pack", functools.partial(waiting_build, str(release))
     )
     selection = {"topology": "srs", "nodes": {"0": "N10"}}
     answers = []
@@ -260,7 +260,9 @@ def test_cancelled_builds_do_not_stand_in_the_way(
 ):
     """Whoever cancels a build can start the next one at once."""
     monkeypatch.setattr(
-        builds, "build", functools.partial(waiting_build, str(tmp_path / "no"))
+        builds,
+        "build_or_pack",
+        functools.partial(waiting_build, str(tmp_path / "no")),
     )
     body = json.dumps({"topology": "srs", "nodes": {"0": "N10"}})
     for _ in range(MAX_CONCURRENT_BUILDS * 2):
@@ -290,14 +292,20 @@ def test_lost_connections_are_no_errors(address, monkeypatch, capsys):
         with socket.create_connection(address, timeout=10) as idle:
             idle.sendall(data)
             assert idle.recv(1) == b""
-    # A visitor who asks for much and reads nothing.
+    # A visitor who asks for more than fits on the way, and reads nothing.
+    setup = server._RequestHandler.setup
+
+    def set_up_with_little_room(handler):
+        handler.request.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024)
+        setup(handler)
+
+    monkeypatch.setattr(
+        server._RequestHandler, "setup", set_up_with_little_room
+    )
     with socket.socket() as deaf:
         deaf.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
         deaf.connect(address)
-        deaf.sendall(
-            b"GET /static/vendor/3Dmol.es6-min.js HTTP/1.1\r\n"
-            b"Host: localhost\r\n\r\n"
-        )
+        deaf.sendall(b"GET /static/app.js HTTP/1.1\r\nHost: localhost\r\n\r\n")
         time.sleep(0.5)
     assert capsys.readouterr().err == ""
 

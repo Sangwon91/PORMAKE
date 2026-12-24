@@ -6,6 +6,7 @@ the crystal by what these copies and the net do not say. It is built by
 :class:`~pormake.periodic_builder.PeriodicBuilder` as any other framework.
 """
 
+import inspect
 from collections import defaultdict
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
@@ -446,24 +447,30 @@ def ideal_net(network, topology, correspondence, name):
 
 
 class _Rebuilder(Builder):
-    """Builds with blocks whose place in the net is known.
+    """Builds with blocks whose hand is known.
 
-    Usually every node is compared with the best fit of its block, and gets the
-    mirror image where that is better. The crystal has answered both.
+    Usually a block that nearly equals its mirror image is placed as the one of
+    the two that suits its neighbors better. The crystal has answered that.
     """
 
-    def _match_nodes(self, topology, bbs, given, accuracy):
-        """Turn the block of every node by its permutation."""
-        if any(i not in given for i in topology.node_indices):
-            return super()._match_nodes(topology, bbs, given, accuracy)
-        blocks = [None] * topology.n_slots
-        permutations = [None] * topology.n_slots
-        for i in topology.node_indices:
-            permutations[i] = given[i]
-            blocks[i], _ = self.locator.locate_with_permutation(
-                topology.local_structure(i), bbs[i], given[i]
-            )
-        return blocks, permutations
+    def _arrange_nodes(
+        self, topology, edges, bbs, permutations, given, gains, *others
+    ):
+        """Forbid the mirror images of blocks whose permutation is given."""
+        kept = {id(bbs[i]): np.inf for i in topology.node_indices if i in given}
+        return super()._arrange_nodes(
+            topology, edges, bbs, permutations, given, gains | kept, *others
+        )
+
+
+def _without_settling(build):
+    """Return the options with which a builder leaves blocks at their nodes.
+
+    Settling brings blocks to where the bonds between them are best. A crystal
+    is what it is, so it is compared with what its net says.
+    """
+    has_option = "settle" in inspect.signature(build).parameters
+    return {"settle": False} if has_option else {}
 
 
 def build_from_slots(topology, slots, originals=None):
@@ -508,6 +515,7 @@ def build_from_slots(topology, slots, originals=None):
                     if slot.permutation is not None
                 },
                 wrap=False,
+                **_without_settling(Builder.build),
             )
     except ValueError as error:
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error

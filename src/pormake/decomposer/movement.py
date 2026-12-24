@@ -21,6 +21,9 @@ SMALL_TURN = 3.0
 # it was moved as a whole has not kept its atoms in place.
 _RIGID = 0.5
 
+# Atoms spread less than this (angstrom) across a line count as lying on it.
+_ON_A_LINE = 0.1
+
 
 @dataclass(frozen=True)
 class Movement:
@@ -92,7 +95,7 @@ def find_movements(crystal, framework, order, result, known=None):
     for joint in network.part.joints:
         for side, fragment in enumerate(joint.fragments):
             joints[fragment].append([pair[side] for pair in joint.bonds])
-    found, without_twist = {}, 0.0
+    found, offsets = {}, []
     for number, (fragment, (unit, _)) in enumerate(
         zip(network.part.fragments, framework.units, strict=True)
     ):
@@ -106,27 +109,42 @@ def find_movements(crystal, framework, order, result, known=None):
         before, ends = np.split(shape.positions, [len(atoms)])
         after = before + result.offsets_at(numbers, steps)
         moved = _movement(before, after)
-        rest = np.linalg.norm(after - before, axis=1)
+        rest = after - before
+        own = after if moved[2] <= _RIGID else None
         if known is not None:
             # The nearest atoms can be others than those of the same block.
             own = result.positions[known[numbers]]
             if moved[2] > _RIGID:
                 moved = (moved[0], *_movement(before, own)[1:])
-            if unit.kind == "linker" and len(joints[number]) == 2:
-                lattice = (network.basis @ cell)[: network.rank]
-                own = own + _nearest_period(before - own, lattice)
-                axis = [ends[joint].mean(axis=0) for joint in joints[number]]
-                rest = np.minimum(
-                    rest, _without_twist(before, own, np.array(axis))
-                )
-        heavy = crystal.atoms.numbers[atoms] != 1
-        without_twist = max(without_twist, float(rest[heavy].max(initial=0.0)))
+            lattice = (network.basis @ cell)[: network.rank]
+            own = own + _nearest_period(before - own, lattice)
+        if (
+            own is not None
+            and unit.kind == "linker"
+            and len(joints[number]) == 2
+        ):
+            axis = [ends[joint].mean(axis=0) for joint in joints[number]]
+            rest = _shorter(rest, _without_twist(before, own, np.array(axis)))
+        offsets.append(rest[crystal.atoms.numbers[atoms] != 1])
         largest = found.get(unit.name, (0.0, 0.0, 0.0))
         found[unit.name] = tuple(
             max(a, b) for a, b in zip(largest, moved, strict=True)
         )
     movements = tuple(Movement(name, *values) for name, values in found.items())
-    return movements, without_twist
+    offsets = np.vstack(offsets)
+    # The turned linkers had a part in how the whole was shifted.
+    shifted = offsets - offsets.mean(axis=0)
+    without_twist = min(
+        np.linalg.norm(rest, axis=1).max(initial=0.0)
+        for rest in (offsets, shifted)
+    )
+    return movements, float(without_twist)
+
+
+def _shorter(first, second):
+    """Return the shorter one of every pair of vectors."""
+    lengths = (np.linalg.norm(x, axis=1) for x in (first, second))
+    return np.where(np.less(*lengths)[:, np.newaxis], first, second)
 
 
 def _movement(before, after):
@@ -157,11 +175,15 @@ def _without_twist(before, after, ends):
 
     Returns
     -------
-    numpy.ndarray of shape (n,)
-        Distances after the best turn about the axis in the structure.
+    numpy.ndarray of shape (n, 3)
+        Offsets after the best turn about the axis in the structure.
     """
-    matrix, shift = fit(before, after)
-    first, last = ends @ matrix + shift
+    spread = before - before.mean(axis=0)
+    if np.linalg.matrix_rank(spread, tol=_ON_A_LINE) > 1:
+        matrix, shift = fit(before, after)
+        ends = ends @ matrix + shift
+    # Atoms on a line do not tell where the ends are now. It is not far away.
+    first, last = ends
     axis = (last - first) / np.linalg.norm(last - first)
     one, other = before - first, after - first
     across = other - np.outer(other @ axis, axis)
@@ -173,4 +195,4 @@ def _without_twist(before, after, ends):
         + np.cos(angle) * across
         + np.sin(angle) * beside
     )
-    return np.linalg.norm(turned - one, axis=1)
+    return turned - one

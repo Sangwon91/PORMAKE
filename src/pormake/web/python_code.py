@@ -96,6 +96,8 @@ def python_code(
         lines += _build_periodic(blocks, by_slot, selection.mirror, arrangement)
     else:
         lines += _build(blocks, by_slot, selection)
+    if selection.packing:
+        lines.append(f"framework = {selection.packing.call()}")
     file_name = selection.title(arrangement) + ".cif"
     lines.append(f"framework.write_cif({quote(file_name)})")
     return _script(imports, lines, database)
@@ -210,6 +212,8 @@ def python_code_of_all(
         lines.append("        )")
     else:
         lines.append(f"        {call}topology, bbs)")
+    if selection.packing:
+        lines.append(f"        framework = {selection.packing.call()}")
     lines += [
         "    except Exception as error:",
         '        print(f"{title} failed: {error}")',

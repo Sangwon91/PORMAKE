@@ -61,7 +61,7 @@ def has_room(n_atoms, cell):
     )
 
 
-def total_overlap(atoms, bonds, bond_images):
+def total_overlap(atoms, bonds, bond_images, blocks=None):
     """Return how much the atoms of a framework overlap in total.
 
     Atoms at most two bonds apart are left out, as they are close anyway.
@@ -76,6 +76,12 @@ def total_overlap(atoms, bonds, bond_images):
     bond_images : array_like of int, shape (n_bonds, 3)
         Lattice translation of the copy of the second atom that is bonded to
         the first one.
+    blocks : array_like of int, shape (n_atoms,), optional
+        The building block each atom belongs to. Atoms of the same block are
+        left out as well, since whoever made it wanted them there: a block may
+        be a pair of molecules held by hydrogen bonds. The atoms of a block
+        must lie together and not be wrapped into the cell. Its periodic
+        images count.
 
     Returns
     -------
@@ -85,25 +91,59 @@ def total_overlap(atoms, bonds, bond_images):
     """
     if not has_room(len(atoms), atoms.cell[:]):
         return np.inf
+    fractions = _contacts(atoms, bonds, bond_images, blocks, CLASH_FRACTION)
+    # Every pair is listed in both directions.
+    return 0.5 * float(np.sum((1.0 - fractions / CLASH_FRACTION) ** 2))
 
-    radii = clash_radii(atoms.numbers)
-    first, second, distances, images = touching_pairs(
+
+def closest_contact(atoms, bonds, bond_images, blocks=None):
+    """Return the shortest distance between atoms that are not bonded.
+
+    The parameters, and which pairs count, are those of
+    :func:`total_overlap`.
+
+    Returns
+    -------
+    float
+        A fraction of the sum of the van der Waals radii, 1 at most. Values
+        below ``CLASH_FRACTION`` mean that atoms overlap. 0 if the cell has no
+        room for the atoms.
+    """
+    if not has_room(len(atoms), atoms.cell[:]):
+        return 0.0
+    fractions = _contacts(atoms, bonds, bond_images, blocks, 1.0)
+    return float(np.min(fractions, initial=1.0))
+
+
+def _contacts(atoms, bonds, bond_images, blocks, limit):
+    """Return the distances of all close pairs that are not bonded.
+
+    They are fractions of the sum of the van der Waals radii, and those below
+    ``limit`` are listed, every pair in both directions.
+    """
+    radii = clash_radii(atoms.numbers) * (limit / CLASH_FRACTION)
+    first, second, distances, images = _touching_pairs(
         atoms.positions, atoms.cell[:], radii
     )
+    if not distances.size:
+        return distances
     near = _pairs_within_two_bonds(
         np.reshape(bonds, (-1, 2)), np.reshape(bond_images, (-1, 3))
     )
     pairs = np.column_stack([first, second, images])
-    _, labels = np.unique(np.vstack([near, pairs]), axis=0, return_inverse=True)
-    labels = labels.ravel()
-    apart = ~np.isin(labels[len(near) :], labels[: len(near)])
+    # One number per row is much faster to look up than the rows themselves.
+    rows = np.vstack([near, pairs])
+    rows -= rows.min(axis=0)
+    keys = np.ravel_multi_index(rows.T, rows.max(axis=0) + 1)
+    apart = ~np.isin(keys[len(near) :], keys[: len(near)])
+    if blocks is not None:
+        blocks = np.asarray(blocks)
+        apart &= (blocks[first] != blocks[second]) | images.any(axis=1)
+    sums = radii[first[apart]] + radii[second[apart]]
+    return limit * distances[apart] / sums
 
-    limits = radii[first[apart]] + radii[second[apart]]
-    # Every pair is listed in both directions.
-    return 0.5 * float(np.sum((1.0 - distances[apart] / limits) ** 2))
 
-
-def touching_pairs(positions, cell, radii):
+def _touching_pairs(positions, cell, radii):
     """Return all pairs of overlapping spheres in a crystal.
 
     It does the same as ``ase.neighborlist.neighbor_list``, whose memory grows

@@ -5,9 +5,9 @@ repos:
       - id: check-yaml
       - id: check-toml
       - id: end-of-file-fixer
-        exclude: ^src/pormake/(database|web/static/vendor)/
+        exclude: ^src/pormake/database/
       - id: trailing-whitespace
-        exclude: ^src/pormake/(database|web/static/vendor)/
+        exclude: ^src/pormake/database/
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.8
     hooks:

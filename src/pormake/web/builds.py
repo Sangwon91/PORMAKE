@@ -1,8 +1,11 @@
 """Build structures for the web page and put into words what came out."""
 
 import math
+import pickle
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -20,6 +23,7 @@ from ..topology import Topology
 from .blocks import GOOD_FIT, Block
 from .messages import SelectionError, allow_more, collect_warnings
 from .nets import node_coordination
+from .packings import count_nets, describe_packing
 from .selection import (
     MIRROR,
     Blocks,
@@ -29,8 +33,21 @@ from .selection import (
 )
 
 
-def check_size(topology: Topology, blocks: Blocks, max_atoms: int) -> None:
+def check_size(
+    topology: Topology, blocks: Blocks, max_atoms: int, copies: int = 1
+) -> None:
     """Refuse structures that would keep the server busy for too long.
+
+    Parameters
+    ----------
+    topology : Topology
+        The net.
+    blocks : Blocks
+        What goes on it.
+    max_atoms : int
+        Number of atoms that a structure may have.
+    copies : int, optional
+        How often the packing repeats what is built.
 
     Raises
     ------
@@ -48,13 +65,14 @@ def check_size(topology: Topology, blocks: Blocks, max_atoms: int) -> None:
             n_cap = cap.n_atoms - 1 if isinstance(cap, BuildingBlock) else 1
             n_atoms += block.n_connection_points * n_cap
             continue
-        copies = 1
+        n_linkers = 1
         if topology.node_types[i] < 0:
             node_type = ends[i][0]
-            copies = _count_linkers(
+            n_linkers = _count_linkers(
                 blocks.nodes[node_type], coordination[node_type], block
             )
-        n_atoms += block.n_atoms * copies
+        n_atoms += block.n_atoms * n_linkers
+    n_atoms *= copies
     if n_atoms > max_atoms:
         raise SelectionError(
             f"This structure would have about {n_atoms} atoms. The web page "
@@ -68,6 +86,24 @@ def _count_linkers(node: Block, neighbors: int, linker: Block) -> int:
     return max(1, round(points / (linker.n_connection_points / 2)))
 
 
+class Built(NamedTuple):
+    """What a builder returned, before it is packed.
+
+    Attributes
+    ----------
+    frameworks : list of Framework
+        The structure, or the best ways to join rods or sheets.
+    n_found : int
+        How many ways the builder found.
+    warnings : list of str
+        What it warned about.
+    """
+
+    frameworks: list[Framework]
+    n_found: int
+    warnings: list[str]
+
+
 def build(
     selection: Selection,
     topology: Topology,
@@ -75,72 +111,204 @@ def build(
     max_atoms: int,
     max_arrangements: int | None = None,
 ) -> dict:
-    """Build a structure and describe it for the page."""
-    with collect_warnings() as warnings:
-        try:
-            bbs = blocks.by_slot(topology)
-        except SelectionError as error:
-            return {"error": str(error)}
-        if blocks.are_periodic:
-            result = _build_periodic(
-                selection, topology, bbs, max_atoms, max_arrangements
-            )
+    """Build a structure, pack it and describe it for the page."""
+    try:
+        built = _run_builder(selection, topology, blocks, max_atoms)
+        return _describe(selection, built, blocks, max_atoms, max_arrangements)
+    except SelectionError as error:
+        return {"error": str(error), "choices": error.choices}
+
+
+def build_or_pack(
+    selection: Selection,
+    topology: Topology,
+    blocks: Blocks,
+    max_atoms: int,
+    kept: bytes | None,
+) -> dict:
+    """Do what :func:`build` does, but build only if nothing was kept.
+
+    What was built is the entry ``kept`` of the result, to be passed in next
+    time.
+    """
+
+    def describe(built):
+        return _describe(selection, built, blocks, max_atoms)
+
+    return _with_built(describe, selection, topology, blocks, max_atoms, kept)
+
+
+def count_room(
+    selection: Selection,
+    topology: Topology,
+    blocks: Blocks,
+    max_atoms: int,
+    kept: bytes | None,
+    arrangement: int,
+) -> dict:
+    """Tell as ``room_for`` how many nets like the structure have room.
+
+    ``arrangement`` is the way to join rods or sheets, counted from 1. For the
+    others see :func:`build_or_pack`.
+    """
+
+    def count(built):
+        last = len(built.frameworks)
+        framework = built.frameworks[min(arrangement, last) - 1]
+        return {"room_for": count_nets(framework)}
+
+    return _with_built(count, selection, topology, blocks, max_atoms, kept)
+
+
+def _with_built(
+    task: Callable[[Built], dict],
+    selection: Selection,
+    topology: Topology,
+    blocks: Blocks,
+    max_atoms: int,
+    kept: bytes | None,
+) -> dict:
+    """Run a task with what was built before, or is built now."""
+    new = {}
+    try:
+        if kept is None:
+            built = _run_builder(selection, topology, blocks, max_atoms)
+            new = {"kept": pickle.dumps(built)}
         else:
-            framework = Builder().build(
-                topology,
-                bbs,
-                permutations=selection.turns_without(
-                    blocks.missing.slots if blocks.missing else ()
-                ),
-                **selection.builder_options(),
-            )
-            result = describe_framework(framework, selection.title())
-            result["larger_cell"] = larger_cell(
-                selection.net, framework.info["better_supercell"]
-            )
-    if "error" not in result:
-        # What the builder says of the best arrangement stands there already.
-        arrangements = result.get("arrangements", [])
-        told = {w for each in arrangements for w in each["warnings"]}
-        result["warnings"] += [
-            w for w in dict.fromkeys(warnings) if w not in told
-        ]
+            built = pickle.loads(kept)
+        return task(built) | new
+    except SelectionError as error:
+        return {"error": str(error), "choices": error.choices} | new
+
+
+def _run_builder(
+    selection: Selection, topology: Topology, blocks: Blocks, max_atoms: int
+) -> Built:
+    """Place the blocks on the net.
+
+    Raises
+    ------
+    pormake.web.messages.SelectionError
+        If something cannot be taken out, or rods and sheets do not fit.
+    """
+    with collect_warnings() as warnings:
+        bbs = blocks.by_slot(topology)
+        if blocks.are_periodic:
+            try:
+                frameworks = PeriodicBuilder().build_all(
+                    topology, bbs, mirror=MIRROR[selection.mirror]
+                )
+            except PeriodicBuildError as error:
+                raise SelectionError(
+                    f"The build found no structure: {error}."
+                ) from error
+        else:
+            frameworks = [
+                Builder().build(
+                    topology,
+                    bbs,
+                    permutations=selection.turns_without(
+                        blocks.missing.slots if blocks.missing else ()
+                    ),
+                    **selection.builder_options(),
+                )
+            ]
+    # Together they are no larger than the largest single structure.
+    n_shown = max(1, max_atoms // len(frameworks[0].atoms))
+    return Built(
+        frameworks[:n_shown], len(frameworks), list(dict.fromkeys(warnings))
+    )
+
+
+def _describe(
+    selection: Selection,
+    built: Built,
+    blocks: Blocks,
+    max_atoms: int,
+    max_arrangements: int | None = None,
+) -> dict:
+    """Pack what was built and put it into words."""
+    if blocks.are_periodic:
+        return _describe_arrangements(
+            selection, built, max_atoms, max_arrangements
+        )
+    [framework] = built.frameworks
+    with collect_warnings() as warnings:
+        packed = selection.packing.apply(framework, max_atoms)
+    result = describe_framework(packed, selection.title(), framework)
+    result["larger_cell"] = larger_cell(
+        selection.net, framework.info["better_supercell"]
+    )
+    result["warnings"] += [*built.warnings, *warnings]
     return result
 
 
-def _build_periodic(
+def _describe_arrangements(
     selection: Selection,
-    topology: Topology,
-    bbs: list,
+    built: Built,
     max_atoms: int,
     max_arrangements: int | None,
 ) -> dict:
-    """Join rods or sheets in every way that fits."""
-    try:
-        frameworks = PeriodicBuilder().build_all(
-            topology, bbs, mirror=MIRROR[selection.mirror]
-        )
-    except PeriodicBuildError as error:
-        return {"error": f"The build found no structure: {error}."}
-    # Together they are no larger than the largest single structure.
-    n_atoms = len(frameworks[0].atoms)
-    shown = frameworks[: max(1, max_atoms // n_atoms)][:max_arrangements]
+    """Pack and describe every way to join rods or sheets.
+
+    Those without room for the packing are left out, unless all are.
+    """
+    shown, arrangements, refusals = [], [], []
+    n_atoms = len(built.frameworks[0].atoms) * selection.packing.most_copies
+    n_shown = max(1, max_atoms // n_atoms)
+    for number, framework in enumerate(built.frameworks, 1):
+        if len(arrangements) == min(n_shown, max_arrangements or n_shown):
+            break
+        try:
+            with collect_warnings() as warnings:
+                packed = selection.packing.apply(framework, max_atoms)
+        except SelectionError as error:
+            refusals.append(error)
+            continue
+        title = selection.title(number)
+        described = describe_arrangement(packed, title) | {"number": number}
+        described["warnings"] += warnings
+        arrangements.append(described)
+        shown.append((packed, framework))
+    if not shown:
+        raise refusals[0]
+    # What the builder says of the best arrangement stands there already.
+    told = {w for each in arrangements for w in each["warnings"]}
     return {
         "title": selection.title(),
-        "n_atoms": n_atoms,
-        "mass": _total_mass(frameworks[0]),
-        "formula": frameworks[0].atoms.get_chemical_formula(),
-        "charge": _total_charge(frameworks[0]),
-        "owners": list_owners(frameworks[0]),
-        "slots": _describe_slots(frameworks[0]),
-        "warnings": [],
-        "n_arrangements": len(frameworks),
+        **_describe_atoms(*shown[0]),
+        "warnings": [w for w in built.warnings if w not in told],
+        "n_arrangements": built.n_found,
         # The builder follows up no more than this many.
-        "may_have_more": len(frameworks) >= N_REFINED,
-        "arrangements": [
-            describe_arrangement(framework, selection.title(i))
-            for i, framework in enumerate(shown, 1)
-        ],
+        "may_have_more": built.n_found >= N_REFINED,
+        "n_without_room": len(refusals),
+        "arrangements": arrangements,
+    }
+
+
+def _describe_atoms(packed: Framework, framework: Framework) -> dict:
+    """Return what is in a cell, and on which slots of the chosen net.
+
+    ``owners`` holds the slot of every atom, or nothing if the packing has
+    taken the cell apart.
+    """
+    n_slots = framework.info["topology"].n_slots
+    owners = []
+    if packed is framework:
+        owners = list_owners(framework)
+    elif (
+        packed.info["topology"].n_slots
+        == packed.info["packing"]["copies"] * n_slots
+    ):
+        # One copy after the other has all slots of the net.
+        owners = [slot % n_slots for slot in list_owners(packed)]
+    return {
+        "n_atoms": len(packed.atoms),
+        "mass": _total_mass(packed),
+        "formula": packed.atoms.get_chemical_formula(),
+        "charge": _total_charge(packed),
+        "owners": owners,
+        "slots": _describe_slots(framework),
     }
 
 
@@ -188,6 +356,7 @@ def describe_arrangement(framework: Framework, title: str) -> dict:
     return {
         "title": title,
         "cif": _cif_text(framework, title),
+        "packing": describe_packing(framework),
         "cell": framework.atoms.cell.cellpar().round(3).tolist(),
         "max_gap": round(float(info["max_gap"]), 4),
         "max_bend": round(float(info["max_bend"]), 2),
@@ -219,8 +388,13 @@ def _describe_contacts(info: dict) -> dict:
     return described
 
 
-def describe_framework(framework: Framework, title: str) -> dict:
-    """Return the CIF text of a structure and the facts to judge it by."""
+def describe_framework(
+    framework: Framework, title: str, unpacked: Framework | None = None
+) -> dict:
+    """Return the CIF text of a structure and the facts to judge it by.
+
+    ``unpacked`` is what the builder returned, if that was packed afterwards.
+    """
     worst = float(framework.info["max_rmsd"])
     warnings = []
     if worst > GOOD_FIT:
@@ -232,9 +406,8 @@ def describe_framework(framework: Framework, title: str) -> dict:
     return {
         "title": title,
         "cif": _cif_text(framework, title),
-        "n_atoms": len(framework.atoms),
-        "mass": _total_mass(framework),
-        "formula": framework.atoms.get_chemical_formula(),
+        "packing": describe_packing(framework),
+        **_describe_atoms(framework, unpacked or framework),
         "cell": framework.atoms.cell.cellpar().round(3).tolist(),
         "max_rmsd": round(worst, 4),
         "mean_rmsd": round(float(framework.info["mean_rmsd"]), 4),
@@ -243,9 +416,6 @@ def describe_framework(framework: Framework, title: str) -> dict:
         "max_twist": _finite(framework.info["max_twist"]),
         "mean_twist": _finite(framework.info["mean_twist"]),
         **_describe_contacts(framework.info),
-        "charge": _total_charge(framework),
-        "owners": list_owners(framework),
-        "slots": _describe_slots(framework),
         "warnings": warnings,
     }
 

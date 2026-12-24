@@ -7,6 +7,10 @@ import { plural } from "./common.js";
 
 // The defaults of the builder, which nobody has to hear about.
 export const OPTIONS = { accuracy: 6, optimize_orientation: true, gap: 3.4 };
+// The same for the packing: layers as built, and a single net.
+export const PACKING = { stacking: "", slip: 1.7, direction: null, spacing: null, nets: 1, inverted: false };
+export const SLIPPED = ["inclined", "serrated"]; // stackings with a slip of a certain length
+export const MAX_NETS = 20;
 export const MIRRORED = " (mirror image)";
 
 export const state = {
@@ -30,6 +34,7 @@ export const state = {
   elements: [], // those that can be a cap
   missing: null, // what the server says about all that is out, see updateCode()
   options: { ...OPTIONS },
+  packing: { ...PACKING }, // what happens to the finished structure
   mirror: "auto", // whether blocks may be placed as their mirror images
   canMirror: false, // whether that is a choice for ordinary blocks, too
   arrangement: 1, // which way to join the chosen rods or sheets
@@ -210,6 +215,37 @@ function defects() {
   const order = { removed: [...state.removed].sort((a, b) => a - b), cap };
   return Object.keys(drawn).length ? { ...order, drawn, seed } : order;
 }
+
+// ---------------------------------------------------------------- packing
+
+// What can be packed: "layers", or "nets" that repeat in all directions. Rods
+// and sheets repeat by themselves where the net does not.
+export function packable() {
+  const own = { rod: 1, sheet: 2 }[repeatingKind()] ?? 0;
+  return { 2: "layers", 3: "nets" }[state.net.periodicity + own];
+}
+
+// Only what applies and differs from the usual.
+function packing() {
+  const { stacking, slip, direction, spacing, nets, inverted } = state.packing;
+  if (packable() === "nets") return nets > 1 ? { nets, ...(inverted && { inverted }) } : {};
+  if (packable() !== "layers" || (!stacking && spacing === null)) return {};
+  const order = { stacking: stacking || "eclipsed" };
+  if (SLIPPED.includes(stacking) && slip !== PACKING.slip) order.slip = slip;
+  if (SLIPPED.includes(stacking) && direction !== null) order.direction = direction;
+  return spacing === null ? order : { ...order, spacing };
+}
+
+const packingIn = (order) => Object.fromEntries(Object.keys(PACKING).filter((name) => name in order)
+  .map((name) => [name, order[name]]));
+
+export function setPacking(wanted = {}) {
+  state.packing = { ...PACKING, ...wanted };
+  // Layers are built like that.
+  if (state.packing.stacking === "eclipsed") state.packing.stacking = "";
+}
+
+export const withoutPacking = (order) => Object.fromEntries(Object.entries(order).filter(([name]) => !(name in PACKING)));
 
 // ------------------------------------------- several blocks at a place
 //
@@ -439,7 +475,7 @@ export const changedOptions = () => Object.fromEntries(
 
 export function selection() {
   const { nodes, edges, slots, turns, mirror } = state;
-  return { ...netOrder(), nodes, edges, slots, turns, mirror, ...defects(), ...changedOptions() };
+  return { ...netOrder(), nodes, edges, slots, turns, mirror, ...defects(), ...packing(), ...changedOptions() };
 }
 
 // The files that a request about some blocks needs.
@@ -494,7 +530,7 @@ export function readOrder(order) {
     entry: order.entry ?? null,
   };
   const options = Object.fromEntries(Object.keys(OPTIONS).filter((name) => name in order).map((name) => [name, order[name]]));
-  return { spec, wanted: { nodes, edges, slots, turns, mirror, removed, drawn, seed, cap, options }, uploads };
+  return { spec, wanted: { nodes, edges, slots, turns, mirror, removed, drawn, seed, cap, options, packing: packingIn(order) }, uploads };
 }
 
 // Text that is equal for equal orders, in whichever sequence they were chosen.
@@ -541,6 +577,7 @@ export function writeAddress({ push = false } = {}) {
   for (const [type, amount] of Object.entries(drawn)) query.set(`drawn.${type}`, amount);
   if (seed !== 1) query.set("seed", seed);
   if (cap !== "H") query.set("cap", cap);
+  for (const [name, value] of Object.entries(packing())) query.set(name, value);
   for (const name of Object.keys(changedOptions())) query.set(name, options[name]);
   if (state.mirror !== "auto") query.set("mirror", state.mirror);
   if (state.arrangement !== 1) query.set("arrangement", state.arrangement);
@@ -580,10 +617,24 @@ export function readAddress(address = location.search) {
   wanted.removed = matching("removed", /^\d{1,6}(\.\d{1,6})*$/)?.split(".").map(Number) ?? [];
   wanted.seed = number("seed", /^\d{1,6}$/) ?? 1;
   wanted.cap = query.get("cap");
+  wanted.packing = readPacking(matching, number);
   wanted.mirror = matching("mirror", /^(allow|forbid)$/);
   wanted.arrangement = number("arrangement", /^[1-9]\d?$/);
   const area = matching("area", /^(many|crystal)$/) ?? "one";
   return { spec: spec.name ? spec : null, wanted, area };
+}
+
+function readPacking(matching, number) {
+  const length = /^\d{1,3}(\.\d{1,6})?$/;
+  const found = {
+    stacking: matching("stacking", /^(eclipsed|inclined|serrated|staggered|abc)$/),
+    slip: number("slip", length),
+    direction: number("direction", /^-?\d{1,3}(\.\d{1,6})?$/),
+    spacing: number("spacing", length) || null,
+    nets: number("nets", /^([1-9]|1\d|20)$/),
+    inverted: matching("inverted", /^true$/) && true,
+  };
+  return Object.fromEntries(Object.entries(found).filter(([, value]) => value !== null));
 }
 
 // Own files stay in this browser tab, so that reloading the page keeps them.

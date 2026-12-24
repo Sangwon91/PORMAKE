@@ -59,29 +59,51 @@ not built.
    that makes the planes at its ends coplanar without bending the bonds there: a
    plane at angle `t` counts as `exp(2it)`, a bond as `exp(it)`. Linkers between
    two blocks belong together if they ask for the same displacement modulo the
-   period.
+   period. While the blocks may still move apart, only the two bond directions
+   count. If these lie in one line, a linker may turn about it, and all turns
+   that are equally good are tried: both that make planes coplanar, or two along
+   the period if there are none.
 4. **Search.** Orientations and joints (up to 4 per pair of orientations) are
    combined node by node, keeping the 300 best partial choices. Loops of the net
    fix the integer shifts along the rods and the cell, by linear least squares.
-5. **Refinement.** The 16 best are refined by nonlinear least squares over the
-   free cell vectors, the positions, and the rotation of the rods. Blocks and
-   linkers stay rigid. A small weight on the twist decides between equal fits;
-   for straight linkers it is part of the least squares problem.
+   If a linker has an offset between its bonds, as a zigzag has, one block moves
+   around the other when it turns. For these the search runs a second time with
+   the linkers at right angles to the coplanar position, where there is often
+   more room.
+5. **Refinement.** The 48 best are refined by nonlinear least squares over the
+   free cell vectors, the positions, the rotation of the rods and that of every
+   linker, with exact derivatives. Blocks and linkers stay rigid. A small weight
+   on the twist decides between equal fits; for straight linkers it is part of the
+   least squares problem. A weak pull towards the start (`3e-4` angstrom per
+   angstrom) picks the nearest point where a whole range fits equally well.
    Symmetry makes many copies of each arrangement. If misfit and volume of two
    agree, their atoms are compared: they are copies if a rotation or reflection
    that maps one lattice onto the other also maps all atoms, those of the
    linkers included, to within 0.05 angstrom.
 6. **Room.** If atoms overlap, all straight linkers are turned about their
-   axes by the smallest common angle (steps of 15 degrees) that prevents it.
+   axes by the smallest common angle (steps of 15 degrees) that prevents it, in
+   the sense that fits better. Atoms within one rod, sheet or linker do not
+   count, because blocks are rigid: a linker may be a pair of acids with hydrogen
+   bonds. Those of its periodic images do.
    Where this is not enough, bent linkers are turned, too, about the line between
    their two connection points. This bends their joints, so of all angles that
    make enough room while every joint still holds, the one with the smallest
-   misfit is taken (steps of 5 degrees, then of 1). It must cost less than the
-   overlap of the best arrangement without it, with the weights of the finite
-   builder; otherwise the linkers stay as they are.
-   Arrangements that need no bent joints come first, then those that do, by their
-   misfit after the turn, and those that still overlap last. So joints are never
-   bent if any arrangement fits without.
+   misfit is taken (steps of 5 degrees, then of 1). If all arrangements overlap
+   without it, it must cost less than the overlap of the best one, with the weights
+   of the finite builder; otherwise the linkers stay as they are.
+7. **Order.** Arrangements without overlap come before those with it. Among them,
+   those without gaps and bends (misfit up to `1e-4`) come first, whatever their
+   twist, and the others follow by gaps, bends and twists together. One whose
+   joints were bent on purpose comes after every other that is as good by gaps and
+   bends alone or together with the twists. Of equal ones, the one with more room
+   comes first, then the denser one.
+
+**Ties.** Blocks are symmetric, so many choices are equally good, and rounding
+errors, which differ between OpenBLAS and Accelerate, would pick one. Every
+decision treats numbers as equal that differ by less than a tolerance, then goes
+by the next criterion, and at last by the order of the atoms in the files.
+Numbers are not rounded before they are compared, as this only moves the problem to
+the edges between rounded values.
 
 The result is a `Framework`. `info` holds the gap, bend and twist of every
 junction, their maxima, the closest contact, the strain of every block, and
@@ -156,21 +178,32 @@ and the experiment is another crystal. The last three have longer linkers.
   is set by the ideal angles of the blocks (c is 3.7 % off above).
 - Several arrangements may fit equally well: Zn2(dobpdc) crystallizes in the one
   ranked second. `build` says so and `build_all` returns all that were found, at
-  most 16. The search is not exhaustive. A linker with two different ends is tried
+  most 48. The search is not exhaustive. A linker with two different ends is tried
   in one direction only.
 - Handedness without a stereocenter, as in binaphthyl, is not recognized. Such
   blocks need `mirror=False`. An acid proton counts as a difference between
   substituents, so a protonated phosphinate may need `mirror=True`.
 - Bent linkers often fit in a continuum of ways, of which one is returned, and
   bulky ones overlap at the short period of a rod. Of 55 database linkers (every
-  fourth) in 3 hosts, 130 of 165 builds are free of overlap, 19 overlap and 16 are
-  refused. Of the 149 that are built, 32 have a bend above 10 degrees and 67 have
+  fourth) in 3 hosts, 140 of 165 builds are free of overlap, 9 overlap and 16 are
+  refused. Of the 149 that are built, 27 have a bend above 10 degrees and 84 have
   another arrangement that fits as well.
-- Making room bends joints by up to 29 degrees, for instance by 21 for the linker
-  E58 between rods of Zn-IRMOF-74. All linkers turn by the same angle, and neither
-  the rods nor the cell give way.
+- Making room bends joints up to the limit of 30 degrees, for instance by 18 for the linker
+  E212 between sheets. All linkers turn by the same angle, and neither the rods nor
+  the cell give way.
+- An arrangement without bends comes first even if its planes are far from
+  coplanar. With E81 between rods of Zn-IRMOF-74, `build` returns a twist of 82
+  degrees and no bend; a later one has 20 degrees and bends of 10.
+- All 149 lists of arrangements are the same with OpenBLAS and Accelerate, and with
+  inputs that are off by 1e-12 angstrom. Listing the atoms
+  in another order, or turning a rod in its file, may pick another arrangement
+  that fits equally well, has the same closest contact to 1 % and the same density.
+  Bent linkers that fit over a wide range may end up elsewhere in it.
 
 ## Tried and dropped
+
+Numbers of builds free of overlap in this list still count contacts inside linkers,
+which hide 6 more of the 165.
 
 - *Only the best joint per pair of orientations.* It can be incompatible with the
   rest of the net: with 4, 16 of 66 builds on `kgm` and `sql` got better and 4
@@ -183,11 +216,23 @@ and the experiment is another crystal. The last three have longer linkers.
 - *Coplanar linkers in every case.* Only 78 of the 165 builds above are free of
   overlap then.
 - *Turning only straight linkers.* 119 of these builds are free of overlap then.
-- *Ranking all arrangements by their fit after the turn.* 20 of the 119 changed,
-  and in two of them joints were bent although another arrangement had room.
+- *Joints bent on purpose always last.* With E54 between rods of Zn-IRMOF-74, `build`
+  returned bends of 11 degrees, although 3 degrees make room in another
+  arrangement. This and the next two were compared with all 219 linkers in the 3
+  hosts; the order above changes 10 of these 657 builds.
+- *One order by gaps, bends and twists together.* It changes 45, all to joints bent on
+  purpose, and trades bends for twists: with E85 in MIL-53, 11 degrees of bend
+  replace none, because the twist falls from 90 to 19 degrees.
+- *One order by gaps and bends alone.* It changes 25, and some gain next to nothing:
+  with E68, the bend falls from 5.8 to 5.6 degrees and the twist rises from 11 to
+  57.
 - *Turning bent linkers whenever that makes enough room.* E119 between rods of
   Zn-IRMOF-74 was bent by 23 degrees to raise its closest contact from 0.746 to
   0.76 of the van der Waals distance.
+- *Finding the rotation of each linker anew in every step of the refinement.* It
+  saves variables, but the misfit has a kink where the connection points lie in one
+  line, and rounding errors choose the way down from there.
+- *Refining the 16 best only.* Too few once the turns of the linkers are listed.
 - *Turning linkers without regard to the direction of their edge.* The frameworks
   lost the threefold axis of the rods.
 - *An analytic best angle for every rod orientation.* No gain over the grid once

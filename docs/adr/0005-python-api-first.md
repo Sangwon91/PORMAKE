@@ -20,9 +20,9 @@ structures.
 The Python API is the primary interface; the `pormake` command and a web page on the
 computer of the user are thin clients of it and contain no chemistry.
 
-The page is served by the Python standard library. It uses one JavaScript library,
-3Dmol.js, of which a copy is in the package. The page shows the Python code of every
-selection, so that a user can move on to a script.
+The page is served by the Python standard library. It uses no JavaScript library; the
+3D view is our own ([ADR 0007](0007-own-3d-view.md#decision)). The page shows the Python
+code of every selection, so that a user can move on to a script.
 
 ## Trade-off
 

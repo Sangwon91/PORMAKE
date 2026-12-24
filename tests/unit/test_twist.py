@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 import pormake
 from pormake.contacts import total_overlap
@@ -10,15 +11,17 @@ from pormake.twist import (
     TWISTS,
     _clash_function,
     _coplanar_twist,
-    _find_neighbors,
+    _find_surroundings,
     _gather,
     _mount,
+    axis_frame,
     connection_groups,
     connection_normals,
     joint_energy,
     lay_linkers,
     measure_joints,
     preferred_twist,
+    stand_up,
 )
 
 
@@ -121,7 +124,9 @@ def facing(first, second):
     for bb, side in ((first, 1), (second, -1)):
         atom = bb.atoms.positions[bb.attached_atoms[0]]
         outward = bb.connection_points[0] - atom
-        tips.append(connection_groups(bb).tips(0, side * outward, side))
+        tips.append(
+            connection_groups(bb).tips(0, axis_frame(side * outward), side)
+        )
     here, there = tips
     start = _coplanar_twist(here, there) or 0.0
     return here, there.turned([start]), there.turned(start + TWISTS)
@@ -295,42 +300,26 @@ def test_linkers_turn_the_same_way_whichever_end_is_listed_first(tmp_path):
     assert first == pytest.approx(second, abs=0.1)
 
 
-@pytest.mark.parametrize("angle", [0, 50, 200])
-def test_bent_linker_turns_so_that_its_bonds_are_straight(tmp_path, angle):
-    """Only one of all twists continues the bonds of both neighbors."""
-    c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
-    turn = np.array([[1, 0, 0], [0, c, s], [0, -s, c]])
-    # The bonds meet at the connection points, 20 degrees off the axis.
-    x, y = np.cos(np.radians(20)), np.sin(np.radians(20))
-    linker = make_block(
-        tmp_path,
-        "bent",
-        [
-            ("X", -3, 0, 0),
-            ("N", -3 + x, y, 0),
-            ("C", 0, 1.2, 0),
-            ("N", 3 - x, y, 0),
-            ("X", 3, 0, 0),
-        ],
-        [(0, 1), (1, 2), (2, 3), (3, 4)],
+@pytest.mark.parametrize("name", ["E1", "E14", "E34", "E185", "E203"])
+def test_linkers_stand_up_the_same_way_however_they_were_drawn(database, name):
+    linker = database.get_bb(name)
+    expected = stand_up(linker)
+    start, stop = expected.connection_points
+    np.testing.assert_allclose((stop - start)[1:], 0, atol=1e-9)
+    np.testing.assert_allclose(
+        expected.atoms.get_all_distances(),
+        linker.atoms.get_all_distances(),
+        atol=1e-9,
     )
-    nodes = []
-    for side in (-1, 1):
-        atoms = [("Zn", side * x, -y, 0), ("X", 0, 0, 0)]
-        node = make_block(tmp_path, f"metal{side}", atoms, [(0, 1)])
-        node.atoms.positions = node.atoms.positions @ turn + [side * 3, 0, 0]
-        nodes.append(node)
-    (laid,) = lay_linkers(
-        [EdgeEnds(2, (0, 1), (0, 0), (0, 0, 0))],
-        40 * np.eye(3),
-        [*nodes, linker],
-        [[0], [0], [0, 1]],
-    ).values()
-    for node, nitrogen, point in ((nodes[0], 1, 0), (nodes[1], 3, 4)):
-        across = laid.atoms.positions[nitrogen] - node.atoms.positions[0]
-        assert np.linalg.norm(across) == pytest.approx(2, abs=1e-3)
+    for seed in range(4):
+        turned = linker.copy()
+        turned.atoms.positions = Rotation.random(None, seed).apply(
+            linker.atoms.positions
+        )
         np.testing.assert_allclose(
-            laid.atoms.positions[point], node.atoms.positions[1], atol=1e-6
+            stand_up(turned).atoms.positions,
+            expected.atoms.positions,
+            atol=1e-6,
         )
 
 
@@ -415,6 +404,26 @@ def crowded(database):
     return rods, bbs, cell, framework
 
 
+@pytest.mark.parametrize("name", ["N16", "N10", "N337", "E14", "E1", "E185"])
+def test_groups_can_be_moved_with_their_block(database, name):
+    """The shortcut gives what a new search on the moved block finds."""
+    bb = database.get_bb(name)
+    moved = bb.copy()
+    rotation = Rotation.from_rotvec([0.4, -1.9, 0.7]).as_matrix()
+    moved.atoms.positions = bb.atoms.positions @ rotation + [3.0, 1.0, -2.0]
+    groups, expected = (
+        connection_groups(bb).moved(moved),
+        connection_groups(moved),
+    )
+    np.testing.assert_allclose(groups.vectors, expected.vectors, atol=1e-9)
+    # The sign of a normal is arbitrary.
+    np.testing.assert_allclose(
+        np.einsum("ni,nj->nij", groups.normals, groups.normals),
+        np.einsum("ni,nj->nij", expected.normals, expected.normals),
+        atol=1e-9,
+    )
+
+
 @pytest.mark.parametrize("squeeze", [1.0, 0.25])
 def test_clash_function_counts_every_pair_except_bonds_and_angles(
     crowded, squeeze
@@ -427,11 +436,10 @@ def test_clash_function_counts_every_pair_except_bonds_and_angles(
     rods, bbs, cell, framework = crowded
     cell = cell * [[1.0], [1.0], [squeeze]]
     crowd = _gather(rods, [0.0] * len(rods), bbs)
-    neighbors = _find_neighbors(rods, crowd, cell)
+    surroundings = _find_surroundings(rods, crowd, cell)
     atoms = framework.atoms.copy()
     atoms.set_cell(cell)
-    first = np.cumsum([0] + [len(crowd.atoms[slot]) for slot in crowd.atoms])
-    atoms.positions = np.concatenate(list(crowd.positions.values()))
+    atoms.positions = crowd.positions
 
     def overlap(own):
         """Return the overlap of some atoms with others, not among them."""
@@ -450,10 +458,9 @@ def test_clash_function_counts_every_pair_except_bonds_and_angles(
         return parts[0] - parts[1] - parts[2]
 
     twists = np.radians(np.arange(0, 360, 20))
-    for rod, near in zip(rods, neighbors, strict=True):
-        slot = list(crowd.atoms).index(rod.slot)
+    for rod, around in zip(rods, surroundings, strict=True):
         own = np.zeros(len(atoms), dtype=bool)
-        own[first[slot] : first[slot + 1]] = True
+        own[crowd.rows[rod.slot]] = True
         home = atoms.positions[own]
         expected = []
         for twist in twists:
@@ -463,5 +470,31 @@ def test_clash_function_counts_every_pair_except_bonds_and_angles(
 
         assert max(expected) > 0
         np.testing.assert_allclose(
-            _clash_function(rod, crowd, near, cell)(twists), expected, atol=1e-9
+            _clash_function(rod, crowd, around)(twists), expected, atol=1e-9
         )
+
+
+def test_only_a_linker_in_one_piece_joins_its_nodes(database, tmp_path):
+    """Two caps on the same axis pass on no plane."""
+    ethyne = database.get_bb("E44")
+    assert connection_groups(ethyne).joins_nodes
+    caps = pormake.cap_ends(ethyne, ends=[0])
+    groups = connection_groups(caps)
+    assert groups.is_straight and not groups.joins_nodes
+    assert groups.attached == [0, -1]
+    atoms = [("H", 0.33, 0, 0), ("X", 0, 0, 0)]
+    atoms += [("H", 4.67, 0, 0), ("X", 5, 0, 0)]
+    two = make_block(tmp_path, "two", atoms, [(0, 1), (2, 3)])
+    assert connection_groups(two).is_straight
+    assert not connection_groups(two).joins_nodes
+
+
+def test_open_ends_have_no_plane(database):
+    """The ring is still there, but it is not bonded to the neighbor."""
+    linker = database.get_bb("E14")
+    point = linker.connection_point_indices[1]
+    bonds = linker.bonds[(linker.bonds != point).all(axis=1)]
+    block = pormake.BuildingBlock.from_atoms(linker.atoms, "open", bonds)
+    first, second = connection_normals(block)
+    np.testing.assert_allclose(np.linalg.norm(first), 1)
+    np.testing.assert_array_equal(second, 0)

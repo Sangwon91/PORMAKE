@@ -1,0 +1,66 @@
+"""Building with blocks whose place and hand are known."""
+
+import numpy as np
+import pytest
+
+import pormake as pm
+from pormake.decomposer.matching import fit
+from pormake.decomposer.rebuild import (
+    Slot,
+    _without_settling,
+    build_from_slots,
+)
+from pormake.fits import good_fits
+
+
+@pytest.fixture(scope="module")
+def nearly_achiral():
+    """Return a net and its slots, with a node close to its mirror image."""
+    database = pm.Database()
+    topology = database.get_topo("srs")
+    node, linker = database.get_bb("N110"), database.get_bb("E1")
+    points = node.local_structure().positions
+    slots = [Slot(linker, None, np.arange(0))] * topology.n_slots
+    for i in topology.node_indices:
+        target = topology.local_structure(i).positions
+        order = good_fits(target, points)[0].permutation
+        slots[i] = Slot(node, order, np.arange(0))
+    return topology, slots
+
+
+def farthest_atom(framework, slots):
+    """Return how far atoms of nodes are from those of the given blocks."""
+    distances = []
+    for i in framework.info["topology"].node_indices:
+        points = slots[i].block.atoms.positions
+        there = framework.info["located_bbs"][i].atoms.positions
+        matrix, shift = fit(points, there)
+        distances.append(
+            np.linalg.norm(points @ matrix + shift - there, axis=1)
+        )
+    return np.max(distances)
+
+
+def test_nodes_of_a_crystal_keep_their_hand(nearly_achiral):
+    """The builder may take mirror images, which would exchange the atoms."""
+    topology, slots = nearly_achiral
+    blocks = [slot.block for slot in slots]
+    orders = {i: slots[i].permutation for i in topology.node_indices}
+    # Without this there would be nothing to prevent.
+    usual = pm.Builder().build(topology, blocks, orders)
+    assert farthest_atom(usual, slots) > 0.1
+
+    rebuilt = build_from_slots(topology, slots)
+    assert farthest_atom(rebuilt, slots) < 1e-6
+    for i, order in orders.items():
+        np.testing.assert_array_equal(rebuilt.info["permutations"][i], order)
+
+
+def test_blocks_do_not_settle():
+    """Once the builder lets them, a proof has to forbid it."""
+
+    def build(topology, bbs, *, settle=True):
+        """Stand in for a builder that settles."""
+
+    assert _without_settling(build) == {"settle": False}
+    assert _without_settling(lambda topology, bbs: None) == {}

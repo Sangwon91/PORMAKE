@@ -51,10 +51,12 @@ from scipy.optimize import linprog
 from scipy.spatial import Voronoi, cKDTree
 
 from .contacts import CLASH_FRACTION, clash_radii
+from .fits import is_achiral
 from .framework import Framework
 from .log import logger
 from .neighbor_list import NeighborList
 from .net_identity import graph_from_topology
+from .periodic_block import PeriodicBlock
 from .periodic_graph import (
     PeriodicGraph,
     components,
@@ -1848,6 +1850,13 @@ def _carry_info(framework, unit, placements, cell, room):
     return carried
 
 
+def _is_chiral(block):
+    """Return whether a block of any kind differs from its mirror image."""
+    if isinstance(block, PeriodicBlock):
+        return block.is_chiral
+    return not is_achiral(block)
+
+
 def _count_mirrored(info, placements, number, n):
     """Return the slots with mirror images of chiral blocks."""
     straight = {int(slot) for slot in info["mirrored"]}
@@ -1857,7 +1866,7 @@ def _count_mirrored(info, placements, number, n):
         inverted = {
             int(slot)
             for slot in info["topology"].node_indices
-            if info["located_bbs"][slot].is_chiral
+            if _is_chiral(info["located_bbs"][slot])
         } - straight
     return tuple(
         int(number[slot]) + k * n

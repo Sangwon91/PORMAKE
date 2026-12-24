@@ -47,9 +47,11 @@ class CrystalScaler(Scaler):
             np.linalg.norm(x, axis=1, keepdims=True)
             for x in (vectors, new.wanted, old.wanted)
         )
-        directions = np.where(
-            self.is_kept[new.start][:, np.newaxis],
-            vectors / length,
-            new.wanted / wanted,
+        vectors *= wanted / before
+        length *= wanted / before
+        is_kept = self.is_kept[new.start][:, np.newaxis]
+        return replace(
+            new,
+            wanted=np.where(is_kept, vectors, new.wanted / wanted * length),
+            regular=vectors,
         )
-        return replace(new, wanted=directions * length * wanted / before)
