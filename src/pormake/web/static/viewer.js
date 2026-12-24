@@ -55,7 +55,7 @@ export class Viewer {
   }
 
   // Runs `draw` now, and again without moving the camera when colors change.
-  #show(draw) {
+  #show(draw, { alongC = false } = {}) {
     this.redraw = () => {
       this.viewer.removeAllModels();
       this.viewer.removeAllShapes();
@@ -63,11 +63,16 @@ export class Viewer {
       this.viewer.render();
     };
     this.redraw();
-    // Look along b with c upright, then a little from the side and above.
     this.viewer.setView([0, 0, 0, 0, 0, 0, 0, 1]);
-    this.viewer.rotate(-90, "vx");
-    this.viewer.rotate(18, "vy");
-    this.viewer.rotate(12, "vx");
+    if (alongC) {
+      this.viewer.rotate(6, "vy");
+      this.viewer.rotate(-6, "vx");
+    } else {
+      // Look along b with c upright, then a little from the side and above.
+      this.viewer.rotate(-90, "vx");
+      this.viewer.rotate(18, "vy");
+      this.viewer.rotate(12, "vx");
+    }
     this.viewer.zoomTo();
     this.viewer.render();
   }
@@ -92,7 +97,7 @@ export class Viewer {
     });
   }
 
-  showBlock({ atoms, bonds }) {
+  showBlock({ atoms, bonds, open_bonds: openBonds }) {
     this.#show(() => {
       const model = this.#addModel(atoms, bonds);
       model.setStyle({}, { stick: { radius: 0.12, ...COLORS }, sphere: { scale: 0.25, ...COLORS } });
@@ -100,18 +105,33 @@ export class Viewer {
         stick: { radius: 0.06, color: CONNECTION_COLOR },
         sphere: { radius: 0.3, color: CONNECTION_COLOR },
       });
+      // The bonds with which a rod or a sheet goes on.
+      const open = this.viewer.addShape({ color: this.lineColor });
+      for (const [start, end] of openBonds) {
+        open.addDashedCylinder({
+          start: point(start), end: point(end), radius: 0.08, dashLength: 0.2, gapLength: 0.15, color: this.lineColor,
+        });
+      }
     });
   }
 
-  showFramework(cif) {
-    const { cell, atoms, bonds } = readCif(cif);
+  // Structures of rods are seen along the rods, which run along c. What a net
+  // of rods or sheets looks like takes more than one cell to see. Returns how
+  // many are drawn along each axis.
+  showFramework(cif, kind) {
+    let { cell, atoms, bonds } = readCif(cif);
+    if (kind === "rod") ({ cell, atoms } = turnUpright(cell, atoms));
+    let repeats = { rod: [2, 2, 1], sheet: [1, 1, 2] }[kind] ?? [1, 1, 1];
+    if (4 * atoms.length > MANY_ATOMS) repeats = [1, 1, 1];
+    ({ atoms, bonds } = repeat(atoms, bonds, cell, repeats));
     this.#show(() => {
       const model = this.#addModel(atoms, bonds);
       const style = { stick: { radius: 0.14, ...COLORS } };
       if (atoms.length <= MANY_ATOMS) style.sphere = { scale: 0.22, ...COLORS };
       model.setStyle({}, style);
       this.#drawCell(cell);
-    });
+    }, { alongC: kind === "rod" });
+    return repeats;
   }
 
   #addModel(atoms, bonds) {
@@ -141,6 +161,28 @@ export class Viewer {
       }
     }
   }
+}
+
+// Turns a cell and its atoms so that c points along z.
+function turnUpright(cell, atoms) {
+  const cross = ([a, b, c], [d, e, f]) => [b * f - c * e, c * d - a * f, a * e - b * d];
+  const unit = (v) => v.map((x) => x / Math.hypot(...v));
+  const z = unit(cell[2]);
+  const y = unit(cross(z, cell[0]));
+  const axes = [cross(y, z), y, z];
+  const turn = (v) => axes.map((axis) => axis.reduce((sum, x, k) => sum + x * v[k], 0));
+  return { cell: cell.map(turn), atoms: atoms.map(([symbol, ...position]) => [symbol, ...turn(position)]) };
+}
+
+function repeat(atoms, bonds, cell, [na, nb, nc]) {
+  const all = { atoms: [], bonds: [] };
+  for (let i = 0; i < na * nb * nc; i += 1) {
+    const shift = toCartesian([i % na, Math.floor(i / na) % nb, Math.floor(i / (na * nb))], cell);
+    const first = all.atoms.length;
+    for (const [symbol, ...position] of atoms) all.atoms.push([symbol, ...add(position, shift)]);
+    for (const [j, k] of bonds) all.bonds.push([first + j, first + k]);
+  }
+  return all;
 }
 
 // Reads the CIF files that PORMAKE writes, so that the view shows exactly what

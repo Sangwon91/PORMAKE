@@ -28,6 +28,7 @@ from ..contacts import CLASH_FRACTION
 from ..framework import Framework
 from ..log import console_log_handler, logger
 from ..periodic_builder import (
+    N_REFINED,
     PeriodicBuilder,
     PeriodicBuildError,
     find_doubts,
@@ -323,6 +324,8 @@ def _build_periodic(
         "formula": frameworks[0].atoms.get_chemical_formula(),
         "warnings": [],
         "n_arrangements": len(frameworks),
+        # The builder follows up no more than this many.
+        "may_have_more": len(frameworks) >= N_REFINED,
         "arrangements": [
             describe_arrangement(framework, selection.title(i))
             for i, framework in enumerate(shown, 1)
