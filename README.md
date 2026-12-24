@@ -859,7 +859,7 @@ C22H20N2O8Zn2 [10.94 10.94  9.62] largest gap: 0.00
 
 Rods can fit together in several ways that are equally good. `build` returns one of them and says so on the screen; `build_all` returns all that were found.
 
-A rod can also be a helix. The crystal of MOF-74 contains helices of both hands, so `PeriodicBuilder` may use the mirror image of a rod. `info["mirrored"]` lists the nodes where it did, and `mirror=False` prevents it. Rods and sheets with a stereocenter are not mirrored unless you pass `mirror=True`. A message names the atoms that are stereocenters:
+A rod can also be a helix. The crystal of MOF-74 contains helices of both hands, so `PeriodicBuilder` may use the mirror image of a rod. `mirror=False` prevents that. Rods and sheets with a stereocenter are mirrored only if you pass `mirror=True`; otherwise, a message names the stereocenters. `info["mirrored"]` lists the nodes where the mirror image was used:
 
 ```python
 print(MOF74.info["mirrored"])
