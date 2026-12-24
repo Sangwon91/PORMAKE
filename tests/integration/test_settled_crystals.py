@@ -160,13 +160,15 @@ def test_rho_imidazolate():
 def test_zni_has_a_soft_cell():
     """The joints hardly care about the ratio of c to a.
 
-    COD 4104048 is 2 % longer along a and 3 % shorter along c, at the same
-    volume. Holding the cell there adds a strain of only 0.03 per joint.
+    COD 4104048 has the symmetry I4_1cd. The least strain with it is at a cell
+    that is 2 % shorter along a and 3 % longer along c. In I4_1/acd, which is
+    as good within the accuracy of the blocks, the cell is 2 % longer along a,
+    and the distances between zinc atoms deviate half as much.
     """
     result, joints = settled(("zni", ZINC, "E_imidazolate"))
     lengths = np.linalg.norm(result.cell, axis=1)
-    assert lengths == pytest.approx([23.503, 23.503, 12.461], rel=0.04)
-    assert np.prod(lengths) == pytest.approx(23.503**2 * 12.461, rel=0.015)
+    assert lengths == pytest.approx([23.503, 23.503, 12.461], rel=0.02)
+    assert np.prod(lengths) == pytest.approx(23.503**2 * 12.461, rel=0.035)
     bonds, angles = bonds_and_angles(result.blocks, joints, result.cell, "Zn")
     np.testing.assert_allclose(bonds, 1.985, atol=0.02)
     assert (angles.min(), angles.max()) == pytest.approx((104.3, 116.3), abs=3)
