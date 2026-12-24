@@ -9,6 +9,7 @@ the placed blocks into a periodic framework.
 """
 
 import copy
+from pathlib import Path
 
 import ase
 import ase.visualize
@@ -79,6 +80,54 @@ class BuildingBlock:
         self.local_structure_func = local_structure_func
 
         self.check_bonds()
+
+    @classmethod
+    def from_atoms(cls, name, atoms, bonds=None, bond_types=None):
+        """Make a building block from atoms instead of a file.
+
+        Parameters
+        ----------
+        name : str
+            Name of the block.
+        atoms : ase.Atoms
+            The fragment. Its ``"X"`` atoms are the connection points.
+        bonds : array_like of int, shape (n_bonds, 2), optional
+            Bonded pairs. Found from the distances if omitted.
+        bond_types : list of str, optional
+            Type of each bond, single bonds if omitted.
+
+        Returns
+        -------
+        BuildingBlock
+            The block. It holds copies of everything that was given.
+        """
+        block = cls.__new__(cls)
+        if bonds is not None:
+            bonds = np.array(bonds, dtype=int).reshape(-1, 2)
+            bond_types = list(bond_types or ["S"] * len(bonds))
+            if len(bonds) != len(bond_types):
+                raise ValueError(
+                    f"{len(bond_types)} types were given for {len(bonds)} bonds"
+                )
+        block.atoms = atoms.copy()
+        block.atoms.set_cell(None)
+        block.atoms.set_pbc(False)
+        points = np.flatnonzero(atoms.numbers == 0)
+        block.atoms.info = {
+            **atoms.info,
+            "cpi": points.tolist(),
+            "name": name,
+            "bonds": bonds,
+            "bond_types": bond_types,
+        }
+        block.name = name
+        block.connection_point_indices = points
+        block._bonds = bonds
+        block._bond_types = bond_types
+        block._has_metal = None
+        block.local_structure_func = None
+        block.check_bonds()
+        return block
 
     def copy(self):
         """Return an independent deep copy of this building block.
@@ -471,3 +520,26 @@ class BuildingBlock:
             Destination path for the CIF file.
         """
         write_molecule_cif(filename, self.atoms, self.bonds, self.bond_types)
+
+    def write(self, filename):
+        """Write the block to a file that :class:`BuildingBlock` reads.
+
+        The name of the block becomes that of the file when it is read again.
+
+        Parameters
+        ----------
+        filename : str or pathlib.Path
+            Output path, by convention ending in ``.xyz``.
+        """
+        charges = self.atoms.get_initial_charges()
+        lines = [str(self.n_atoms), self.name]
+        for symbol, (x, y, z), charge in zip(
+            self.atoms.symbols, self.atoms.positions, charges, strict=True
+        ):
+            line = f"{symbol:<2} {x:12.6f} {y:12.6f} {z:12.6f}"
+            lines.append(line + (f" {charge:9.6f}" if charges.any() else ""))
+        lines += [
+            f"{i:4d} {j:4d} {t}"
+            for (i, j), t in zip(self.bonds, self.bond_types, strict=True)
+        ]
+        Path(filename).write_text("\n".join(lines) + "\n", encoding="utf-8")

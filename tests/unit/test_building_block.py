@@ -131,3 +131,42 @@ def test_connection_point_without_a_bond_is_an_error(tmp_path):
     bb = pormake.BuildingBlock(xyz)
     with pytest.raises(ValueError, match="X atom 2 of loose has no bond"):
         _ = bb.attached_atoms
+
+
+def test_block_from_atoms_equals_the_one_from_a_file(database, tmp_path):
+    original = database.get_bb("N409")
+    block = pormake.BuildingBlock.from_atoms(
+        "copy", original.atoms, original.bonds, original.bond_types
+    )
+    block.write(tmp_path / "copy.xyz")
+    again = pormake.BuildingBlock(tmp_path / "copy.xyz")
+
+    for bb in (block, again):
+        assert bb.name == "copy"
+        assert (bb.atoms.symbols == original.atoms.symbols).all()
+        np.testing.assert_allclose(
+            bb.atoms.positions, original.atoms.positions, atol=1e-6
+        )
+        np.testing.assert_array_equal(bb.bonds, original.bonds)
+        assert bb.bond_types == list(original.bond_types)
+        np.testing.assert_array_equal(
+            bb.connection_point_indices, original.connection_point_indices
+        )
+        np.testing.assert_array_equal(
+            bb.attached_atoms, original.attached_atoms
+        )
+
+
+def test_block_from_atoms_is_independent_and_finds_bonds(database):
+    original = database.get_bb("E1")
+    block = pormake.BuildingBlock.from_atoms("copy", original.atoms)
+    block.atoms.positions += 1.0
+
+    assert len(block.bonds) >= len(original.atoms) - 1
+    assert block.atoms.positions[0, 0] == pytest.approx(
+        original.atoms.positions[0, 0] + 1.0
+    )
+    with pytest.raises(ValueError, match="1 types were given for 2 bonds"):
+        pormake.BuildingBlock.from_atoms(
+            "x", original.atoms, [(0, 1), (1, 2)], ["S"]
+        )
