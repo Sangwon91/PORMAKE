@@ -9,6 +9,10 @@ on:
   # release.yml runs these checks before it publishes, and publishes the
   # distributions that the build job below checked and uploaded.
   workflow_call:
+    outputs:
+      dist-artifact-id:
+        description: The artifact with the distributions that the build job checked.
+        value: ${{ jobs.build.outputs.dist-artifact-id }}
 
 permissions:
   contents: read
@@ -42,6 +46,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Every job of a run can replace an artifact, and the other jobs run code of
+    # dependencies. The ID is only valid for what this job uploads.
+    outputs:
+      dist-artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,7 +66,8 @@ jobs:
           mkdir "$RUNNER_TEMP/empty"
           cd "$RUNNER_TEMP/empty"
           "$RUNNER_TEMP/wheel/bin/python" "$GITHUB_WORKSPACE/.github/scripts/check_wheel.py"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/*
