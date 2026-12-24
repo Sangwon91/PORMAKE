@@ -46,8 +46,27 @@ _NUMBERS = (
     "_space_group.it_number",
 )
 
-# Labels of water and hydroxyl atoms that begin like another element.
-_NOT_ELEMENTS = {"Ow": "O", "Hw": "H", "Oh": "O", "Ho": "H", "Wa": "O"}
+# Elements that a crystal can consist of. The names of those with a half-life of
+# seconds occur in files, but mean something else ("CN1" is a carbon atom).
+_ELEMENTS = {s: z for s, z in atomic_numbers.items() if 0 < z <= 103}
+# Names of water and hydroxyl atoms and of groups that begin like an element or
+# another one.
+_NOT_ELEMENTS = {
+    "Ow": "O",
+    "Hw": "H",
+    "Oh": "O",
+    "Ho": "H",
+    "Ch": "C",
+    "Nh": "N",
+}
+# Names of points that are no atoms: dummies and centers of rings.
+_NOT_ATOMS = {"Du", "Dum", "Cg", "X", "Xx"}
+
+# No space group has more operations in its usual cell than F m -3 m.
+_MAX_OPERATIONS = 192
+# More positions than this in a unit cell are refused. The largest crystals of
+# frameworks have some ten thousand atoms.
+_MAX_POSITIONS = 200_000
 
 
 @dataclass(frozen=True)
@@ -151,10 +170,19 @@ def read_cif(path, block=None):
     chosen = _choose_block(blocks, block, path.name, notes)
     name = chosen.name or path.stem
     cell = _cell(chosen, path.name)
-    sites, skipped = _sites(chosen)
+    sites, skipped = _sites(chosen, path.name, notes)
     if not sites:
         raise DecompositionError(f"{path.name} lists no atoms with coordinates")
     operations = _operations(chosen, cell, notes)
+    n_positions = len(sites) * max(
+        len(rotations) for rotations, _ in operations
+    )
+    if n_positions > _MAX_POSITIONS:
+        raise DecompositionError(
+            f"the {len(sites)} atoms and the symmetry of {path.name} make "
+            f"{n_positions} positions in the unit cell. At most "
+            f"{_MAX_POSITIONS} are possible"
+        )
     bonds = []
     if len(operations) == 1 and len(operations[0][0]) == 1:
         bonds = _typed_bonds(chosen)
@@ -236,7 +264,7 @@ def _number(value):
 # Atoms.
 
 
-def _sites(block):
+def _sites(block, filename, notes):
     """Return the atoms of the file and the entries that are none."""
     xyz = [_column(block, f"_atom_site_fract_{x}") for x in "xyz"]
     n = len(xyz[0])
@@ -244,6 +272,17 @@ def _sites(block):
     labels = _column(block, "_atom_site_label") or [
         f"{symbol}{k + 1}" for k, symbol in enumerate(symbols)
     ]
+    for what, column in (
+        ("y coordinates", xyz[1]),
+        ("z coordinates", xyz[2]),
+        ("type symbols", symbols),
+        ("labels", labels),
+    ):
+        if len(column) != n:
+            raise DecompositionError(
+                f"{filename} lists {n} x coordinates of atoms but "
+                f"{len(column)} {what}"
+            )
     formula = _elements_of_formula(
         _first(block, ("_chemical_formula_sum", "_chemical_formula_moiety"))
     )
@@ -252,7 +291,7 @@ def _sites(block):
         values = _column(block, tag)
         return values if len(values) == n else [None] * n
 
-    sites, skipped = [], []
+    sites, skipped, unknown = [], [], []
     for (
         label,
         symbol,
@@ -287,7 +326,9 @@ def _sites(block):
             continue
         number = _element(symbol, label, formula)
         if number is None:
-            skipped.append((label, "it does not name an element"))
+            name = label if _is_missing(symbol) else str(symbol).strip()
+            skipped.append((label, f"{name} is no element"))
+            unknown.append(label)
             continue
         sites.append(
             Site(
@@ -299,7 +340,19 @@ def _sites(block):
                 int(_number(times) or 0),
             )
         )
+    if unknown:
+        names = list(dict.fromkeys(unknown))
+        more = f" and {len(names) - 8} more" if len(names) > 8 else ""
+        notes.append(
+            "These entries of the file name no element and were left out: "
+            f"{', '.join(names[:8])}{more}."
+        )
     return sites, skipped
+
+
+def _is_missing(value):
+    """Return whether a file gives no value."""
+    return value is None or str(value).strip() in _UNKNOWN
 
 
 def _group(assembly, group):
@@ -314,37 +367,45 @@ def _group(assembly, group):
 def _elements_of_formula(formula):
     """Return the symbols in a chemical formula."""
     symbols = re.findall(r"[A-Z][a-z]?", formula or "")
-    return {s for s in symbols if s in atomic_numbers}
+    return {s for s in symbols if s in _ELEMENTS}
 
 
 def _element(symbol, label, formula):
-    """Return the atomic number that a type symbol or a label stands for."""
-    symbol = _letters(symbol)
-    if symbol in ("D", "T"):
-        return atomic_numbers["H"]
-    # Type symbols may carry a charge, but are symbols otherwise.
-    for candidate in (symbol, _NOT_ELEMENTS.get(symbol), symbol[:1]):
-        if atomic_numbers.get(candidate):
-            return atomic_numbers[candidate]
+    """Return the atomic number that a type symbol or a label stands for.
 
-    label = _letters(label)
-    if label[:1] == "D" and label[:2] not in formula:
-        return atomic_numbers["H"]
-    two, one = label[:2], label[:1]
+    ``None`` if it stands for none. A type symbol may carry a charge or a number,
+    but its letters have to be a symbol. The letters of a label can go on after it.
+    """
+    letters = _letters(symbol)
+    if letters:
+        name = letters.capitalize()
+        if name in ("D", "T"):
+            return _ELEMENTS["H"]
+        return _ELEMENTS.get(name) or _ELEMENTS.get(_NOT_ELEMENTS.get(name))
+
+    letters = _letters(label)
+    two, one = letters[:2].capitalize(), letters[:1].upper()
+    if letters.capitalize() in _NOT_ATOMS:
+        return None
+    if one == "D" and two not in formula and two not in _ELEMENTS:
+        return _ELEMENTS["H"]
     if two in _NOT_ELEMENTS and two not in formula:
-        two = one = _NOT_ELEMENTS[two]
+        return _ELEMENTS[_NOT_ELEMENTS[two]]
     # "CA1" is a carbon atom unless the crystal contains calcium.
-    known = [s for s in (two, one) if atomic_numbers.get(s)]
+    known = [s for s in (two, one) if s in _ELEMENTS]
     for candidate in known:
         if candidate in formula:
-            return atomic_numbers[candidate]
-    return atomic_numbers[known[0]] if known else None
+            return _ELEMENTS[candidate]
+    # A small letter belongs to the symbol, so "Wat1" is not tungsten.
+    if two not in _ELEMENTS and letters[1:2].islower():
+        return None
+    return _ELEMENTS[known[0]] if known else None
 
 
 def _letters(text):
-    """Return the letters at the start of a text, the first one capital."""
+    """Return the letters at the start of a text."""
     match = re.match(r"\s*([A-Za-z]+)", str(text or ""))
-    return match.group(1).capitalize() if match else ""
+    return match.group(1) if match else ""
 
 
 # Symmetry.
@@ -361,6 +422,12 @@ def _operations(block, cell, notes):
         ]
         if not lines:
             continue
+        lines = list(dict.fromkeys(lines))
+        if len(lines) > _MAX_OPERATIONS:
+            raise DecompositionError(
+                f"the file lists {len(lines)} symmetry operations, more than "
+                f"the {_MAX_OPERATIONS} of any space group"
+            )
         try:
             rotations, translations = parse_sitesym(lines)
         except Exception as error:
