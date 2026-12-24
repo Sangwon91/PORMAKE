@@ -87,7 +87,7 @@ def total_overlap(atoms, bonds, bond_images):
         return np.inf
 
     radii = clash_radii(atoms.numbers)
-    first, second, distances, images = _touching_pairs(
+    first, second, distances, images = touching_pairs(
         atoms.positions, atoms.cell[:], radii
     )
     near = _pairs_within_two_bonds(
@@ -103,7 +103,7 @@ def total_overlap(atoms, bonds, bond_images):
     return 0.5 * float(np.sum((1.0 - distances[apart] / limits) ** 2))
 
 
-def _touching_pairs(positions, cell, radii):
+def touching_pairs(positions, cell, radii):
     """Return all pairs of overlapping spheres in a crystal.
 
     It does the same as ``ase.neighborlist.neighbor_list``, whose memory grows

@@ -1,0 +1,184 @@
+"""Find the bonds of a crystal from the distances between its atoms.
+
+Two atoms are bonded if they are closer than 1.2 times the sum of their covalent
+radii, as everywhere in the package. For large metal atoms this limit is so wide
+that it includes the atoms behind the ones they are bonded to, and hydrogen atoms
+may come close to more than one atom. Such pairs are taken out again.
+"""
+
+from collections import defaultdict
+from dataclasses import dataclass
+
+import numpy as np
+from ase.data import covalent_radii
+
+from ..contacts import touching_pairs
+from .elements import CARBON, HYDROGEN, is_metal
+from .graph import add, subtract
+
+# Atoms closer than this multiple of the sum of their radii are bonded.
+BOND_SCALE = 1.2
+
+# Bonds between metal atoms are shorter: the wide limit would join the metal
+# atoms of an oxide cluster across the oxygen atoms between them.
+METAL_BOND_SCALE = 1.1
+MAX_METAL_BOND = 3.4
+
+# Contacts up to this multiple between a metal atom and a donor are reported.
+CONTACT_SCALE = 1.35
+
+# In a triangle of a metal atom and two bonded atoms, the farther one is only
+# behind the nearer one if its relative distance is larger by this factor. The
+# atoms of a ring that is bonded with its face are all equally far.
+_BEHIND = 1.05
+
+# Elements that donate electrons to metal atoms.
+_DONORS = frozenset({7, 8, 9, 15, 16, 17, 34, 35, 53})
+
+
+@dataclass(frozen=True)
+class Bonds:
+    """Bonded pairs of atoms with the image of the second one.
+
+    Attributes
+    ----------
+    ends : numpy.ndarray of int, shape (m, 2)
+        The two atoms.
+    images : numpy.ndarray of int, shape (m, 3)
+        Cell of the second atom relative to the first.
+    contacts : list of (int, int, tuple, float)
+        Pairs of a metal atom and a donor that are a little too far apart for
+        a bond, with the image of the second atom and the distance.
+    """
+
+    ends: np.ndarray
+    images: np.ndarray
+    contacts: list
+
+
+def find_bonds(numbers, positions, cell):
+    """Return the bonds of a periodic structure.
+
+    Parameters
+    ----------
+    numbers : numpy.ndarray of int
+        Atomic numbers.
+    positions : numpy.ndarray of shape (n, 3)
+        Cartesian coordinates in angstrom, in any unit cell.
+    cell : numpy.ndarray of shape (3, 3)
+        Lattice vectors as rows.
+
+    Returns
+    -------
+    Bonds
+        Every bond once, in the order of the atoms.
+    """
+    numbers = np.asarray(numbers)
+    radii = covalent_radii[numbers]
+    first, second, distances, images = touching_pairs(
+        np.asarray(positions, dtype=float), cell, CONTACT_SCALE * radii
+    )
+    ratios = distances / (radii[first] + radii[second])
+    near = defaultdict(dict)
+    contacts = []
+    metal = [is_metal(n) for n in numbers.tolist()]
+    for i, j, image, distance, ratio in zip(
+        first.tolist(),
+        second.tolist(),
+        images.tolist(),
+        distances.tolist(),
+        ratios.tolist(),
+        strict=True,
+    ):
+        image = tuple(image)
+        both = metal[i] and metal[j]
+        limit = METAL_BOND_SCALE if both else BOND_SCALE
+        if ratio <= limit and not (both and distance > MAX_METAL_BOND):
+            near[i][j, image] = ratio
+        elif metal[i] and numbers[j] in _DONORS:
+            contacts.append((i, j, image, distance))
+
+    _keep_one_bond_per_hydrogen(numbers, near, metal)
+    _drop_atoms_behind_others(numbers, near, metal)
+    bonds = sorted(
+        (i, j, image)
+        for i, around in near.items()
+        for j, image in around
+        if i < j or (i == j and image > (0, 0, 0))
+    )
+    contacts = [
+        contact
+        for contact in contacts
+        if not _shares_neighbor(near, *contact[:3])
+    ]
+    return Bonds(
+        np.array([bond[:2] for bond in bonds], dtype=int).reshape(-1, 2),
+        np.array([bond[2] for bond in bonds], dtype=int).reshape(-1, 3),
+        contacts,
+    )
+
+
+def _remove(near, i, j, image):
+    """Take out a bond in both directions."""
+    near[i].pop((j, image), None)
+    near[j].pop((i, subtract((0, 0, 0), image)), None)
+
+
+def _keep_one_bond_per_hydrogen(numbers, near, metal):
+    """Leave every hydrogen atom the bond that is shortest for its partner.
+
+    Metal atoms and other hydrogen atoms count only without anything else. A
+    hydrogen atom that has only metal atoms around it may bridge them.
+    """
+    for i in np.flatnonzero(numbers == HYDROGEN).tolist():
+        heavy = {
+            key: ratio
+            for key, ratio in near[i].items()
+            if not metal[key[0]] and numbers[key[0]] != HYDROGEN
+        }
+        metals = {key: r for key, r in near[i].items() if metal[key[0]]}
+        if heavy:
+            kept = {min(heavy, key=lambda key: (round(heavy[key], 4), key))}
+        elif metals:
+            kept = set(metals)
+        else:
+            continue
+        for j, image in list(near[i]):
+            if (j, image) not in kept:
+                _remove(near, i, j, image)
+
+
+def _drop_atoms_behind_others(numbers, near, metal):
+    """Take out bonds from metal atoms to atoms behind the bonded ones."""
+    for i in [i for i in near if metal[i]]:
+        behind = []
+        for (b, cell_b), far in near[i].items():
+            if metal[b]:
+                continue
+            for a, step in near[b]:
+                if metal[a]:
+                    continue
+                close = near[i].get((a, add(cell_b, step)))
+                if close is None:
+                    continue
+                # A carbon atom holds no metal atom beside its own donor.
+                has_donor = numbers[b] == CARBON and numbers[a] in _DONORS
+                if far > close * (1.0 if has_donor else _BEHIND):
+                    behind.append((b, cell_b))
+                    break
+        for b, cell_b in behind:
+            _remove(near, i, b, cell_b)
+
+
+def _shares_neighbor(near, i, j, image):
+    """Return whether two atoms are already joined through a third one.
+
+    This is so for the second oxygen atom of a carboxylate that holds a metal
+    atom with the first, whose distance has no meaning of its own.
+    """
+    around = {(k, add(image, step)) for k, step in near[j]}
+    return any(
+        (b, add(cell, step)) in around
+        for (a, cell) in near[i]
+        for (b, step) in near[a]
+    ) or bool(around & set(near[i]))
