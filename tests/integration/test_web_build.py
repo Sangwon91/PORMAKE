@@ -2,6 +2,7 @@
 
 import functools
 import http.client
+import io
 import json
 import multiprocessing
 import re
@@ -16,7 +17,10 @@ from pathlib import Path
 
 import ase.io
 import pytest
+import spglib
+from ase.geometry import cell_to_cellpar
 
+import pormake
 from pormake.web import builds, server
 
 HKUST1 = {
@@ -76,6 +80,134 @@ def test_python_code_builds_what_the_page_builds(
     atoms = ase.io.read(path)
     assert atoms.get_chemical_formula() == result["formula"]
     assert atoms.cell.cellpar() == pytest.approx(result["cell"], abs=0.1)
+
+
+def build(address, body):
+    """Build over HTTP and return the result."""
+    status, answer = ask(address, "POST", "/api/builds", body)
+    assert status == 200, answer
+    return json.loads(answer.splitlines()[-1])
+
+
+def symmetry(cif):
+    """Return the space group and the conventional cell of a CIF text."""
+    atoms = ase.io.read(io.StringIO(cif), format="cif")
+    data = spglib.get_symmetry_dataset(
+        (atoms.cell.array, atoms.get_scaled_positions(), atoms.numbers),
+        symprec=0.05,
+    )
+    return data.international, cell_to_cellpar(data.std_lattice)
+
+
+RODS_AND_SHEETS = {
+    # Zn2(dobdc), COD 1517474: R-3, 25.929 and 6.796.
+    "MOF-74": (
+        ("hcb", "Zn-MOF-74", "dobdc-ring"),
+        "R-3",
+        [25.929, 25.929, 6.796, 90, 90, 120],
+    ),
+    # Al(OH)(bdc), COD 4002106: Imma, 6.629, 16.740 and 12.817.
+    "MIL-53": (
+        ("sql", "Al-MIL-53", "phenylene"),
+        "Imma",
+        [6.629, 16.705, 13.291, 90, 90, 90],
+    ),
+    # Zn2(bdc)2(dabco), COD 7038645: 10.940 and 9.614.
+    "pillared layers": (
+        ("stack", "Zn2-bdc2", "dabco"),
+        None,  # dabco lowers the symmetry
+        [10.940, 10.940, 9.615, 90, 90, 90],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", RODS_AND_SHEETS)
+def test_rods_and_sheets_give_the_published_crystals(layers, address, name):
+    """Selecting the parts of a known material gives that material."""
+    (net, node, edge), group, cell = RODS_AND_SHEETS[name]
+    selection = {
+        "topology": net,
+        "nodes": {"0": node},
+        "edges": {"0-0": edge},
+    }
+    result = build(address, selection)
+    best = result["arrangements"][0]
+    found, found_cell = symmetry(best["cif"])
+    if group:
+        assert found == group
+        assert found_cell == pytest.approx(cell, abs=2e-3)
+    else:
+        assert best["cell"] == pytest.approx(cell, abs=2e-3)
+    assert best["max_gap"] < 0.01
+    assert best["max_bend"] < 0.5
+    assert not best["overlaps"]
+
+
+def test_other_rods_and_linkers_can_be_combined(layers, address):
+    """An ordinary linker of the database lengthens IRMOF-74."""
+    result = build(
+        address,
+        {
+            "topology": "hcb",
+            "nodes": {"0": "Zn-IRMOF-74"},
+            "edges": {"0-0": "E14"},
+        },
+    )
+    assert result["n_atoms"] == 114
+    assert result["arrangements"][0]["max_bend"] < 1
+
+
+def test_every_arrangement_can_be_judged_and_reproduced(
+    layers, address, tmp_path, monkeypatch
+):
+    """The code gives the arrangement on the screen, not always the best."""
+    selection = {"topology": "hcb", "nodes": {"0": "Zn-dobpdc"}}
+    result = build(address, selection)
+    both, one_hand = result["arrangements"]
+    assert both["mirrored"] == ["Zn-dobpdc"]
+    assert one_hand["mirrored"] == []
+    [forbidden] = build(address, selection | {"mirror": "forbid"})[
+        "arrangements"
+    ]
+    assert forbidden["mirrored"] == []
+    assert forbidden["cell"] == pytest.approx(one_hand["cell"], abs=1e-3)
+
+    monkeypatch.chdir(tmp_path)
+    for number, shown in [(1, both), (2, one_hand), (1, forbidden)]:
+        mirror = "forbid" if shown is forbidden else "auto"
+        body = selection | {"arrangement": number, "mirror": mirror}
+        code = json.loads(ask(address, "POST", "/api/code", body)[1])["code"]
+        exec(compile(code, "code", "exec"), {})
+        path = tmp_path / f"{shown['title']}.cif"
+        assert path.read_text() == shown["cif"]
+        path.unlink()
+
+
+def test_own_rod_gives_what_the_bundled_one_gives(layers, address, tmp_path):
+    """A rod can leave PORMAKE and come back without a change."""
+    path = tmp_path / "mine.xyz"
+    pormake.load_periodic_block("Zn-MOF-74").write(path)
+    selection = {
+        "topology": "hcb",
+        "nodes": {"0": "Zn-MOF-74"},
+        "edges": {"0-0": "dobdc-ring"},
+    }
+    bundled = build(address, selection)
+    own = build(
+        address,
+        selection
+        | {
+            "nodes": {"0": path.name},
+            "uploads": {path.name: path.read_text()},
+        },
+    )
+    assert own["title"] == "hcb-mine-dobdc-ring"
+    assert own["formula"] == bundled["formula"]
+    assert symmetry(own["arrangements"][0]["cif"])[0] == "R-3"
+    for one, other in zip(
+        own["arrangements"], bundled["arrangements"], strict=True
+    ):
+        assert one["cell"] == pytest.approx(other["cell"], abs=1e-2)
 
 
 def waiting_build(release, *args):
