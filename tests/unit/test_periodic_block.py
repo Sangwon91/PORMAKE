@@ -288,3 +288,34 @@ def test_only_centers_with_four_different_groups_are_stereocenters():
             "rod", atoms, bonds=[(1, 0), (1, 2), (1, 3), (1, 4)]
         )
         assert rod.stereocenters.tolist() == expected
+
+
+@pytest.mark.parametrize(
+    ("symbols", "bonds", "expected"),
+    [
+        # Phosphonate, sulfonate and silicate, whose oxygen atoms hold no, one
+        # and two metal atoms.
+        ("PCO3Zn2", [(3, 5), (4, 5), (4, 6)], []),
+        ("SCO3Zn2", [(3, 5), (4, 5), (4, 6)], []),
+        ("SiO4Zn2C", [(2, 5), (3, 5), (3, 6), (4, 7)], []),
+        # Methylmalonate with only one of its carboxylates on a metal atom.
+        (
+            "CHC3O4Zn",
+            [(3, 5), (3, 6), (4, 7), (4, 8), (5, 9), (6, 9)],
+            [],
+        ),
+        # Alaninate on metal atoms, and a phosphorus atom on S, O, C and F.
+        ("CHC2NO2Zn", [(3, 5), (3, 6), (4, 7), (5, 7)], [0]),
+        ("PSOCFZn2", [(1, 5), (2, 5), (2, 6)], [0]),
+    ],
+)
+def test_bonds_to_metal_atoms_make_no_stereocenter(symbols, bonds, expected):
+    """They rearrange, so an oxygen atom may take the place of another.
+
+    The first atom is bonded to the next four, which differ in ``bonds``.
+    """
+    atoms = ase.Atoms(symbols, cell=[0, 0, 40], pbc=[False, False, True])
+    atoms.positions[:, 2] = np.arange(len(atoms))
+    bonds = [(0, 1), (0, 2), (0, 3), (0, 4), *bonds]
+    rod = PeriodicBlock.from_atoms("rod", atoms, bonds)
+    assert rod.stereocenters.tolist() == expected

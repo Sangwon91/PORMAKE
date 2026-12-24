@@ -90,6 +90,9 @@ have to be mirrored to build it, although the block differs from its mirror
 image. An enantiopure ligand on the rod must keep its hand. So by default
 (`mirror=None`) blocks with a stereocenter are never mirrored and all others may
 be. Stereocenters are C, Si, P and S atoms with four different substituents.
+Substituents that differ only in their bonds to metal atoms count as equal, because
+these bonds rearrange: phosphonate MOFs with the rods of MOF-74 (STA-12) contain both
+hands, too. If a stereocenter excludes a mirror image, a log message names it.
 `mirror=True` and `mirror=False` override this. `info["mirrored"]` lists the nodes
 that hold the mirror image of a block that differs from it. Linkers are never
 mirrored.
@@ -148,7 +151,8 @@ and the experiment is another crystal. The last three have longer linkers.
   most 16. The search is not exhaustive. A linker with two different ends is tried
   in one direction only.
 - Handedness without a stereocenter, as in binaphthyl, is not recognized. Such
-  blocks need `mirror=False`.
+  blocks need `mirror=False`. An acid proton counts as a difference between
+  substituents, so a protonated phosphinate may need `mirror=True`.
 - Bent linkers often fit in a continuum of ways, of which one is returned, and
   bulky ones overlap at the short period of a rod. Of 55 database linkers (every
   fourth) in 3 hosts, 107 of 165 builds are free of overlap, 44 overlap and 14 are

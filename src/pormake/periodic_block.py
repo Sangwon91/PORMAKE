@@ -38,7 +38,7 @@ from ase.data import atomic_numbers, covalent_radii
 from ase.io.extxyz import key_val_dict_to_str, key_val_str_to_dict
 
 from .building_block import BuildingBlock
-from .utils import read_building_block_xyz
+from .utils import METAL_LIKE, read_building_block_xyz
 
 # Bundled rods and sheets, and the linkers that belong to them.
 BLOCK_DIR = Path(__file__).parent / "database" / "periodic_bbs"
@@ -53,6 +53,13 @@ SAME_PLACE = 0.05
 # Elements whose bonds do not rearrange under the conditions of a synthesis.
 # Metal centers and amines do, and therefore adopt either hand.
 _STABLE_CENTERS = [atomic_numbers[symbol] for symbol in ("C", "Si", "P", "S")]
+# Bonds to these do rearrange: an oxygen atom of a phosphonate can let go of
+# one metal atom and take another, and then changes places with its neighbors.
+_METALS = [
+    atomic_numbers[symbol]
+    for symbol in METAL_LIKE
+    if atomic_numbers[symbol] not in _STABLE_CENTERS
+]
 
 _ROD = (False, False, True)
 _SHEET = (True, True, False)
@@ -203,13 +210,20 @@ class PeriodicBlock:
         """numpy.ndarray of int: Atoms that fix the hand of the block.
 
         These are C, Si, P and S atoms with four different substituents.
-        Substituents count as different if their atoms or bonds are. Other
+        Substituents count as different if their atoms or the way they are
+        joined differ, but not if only their bonds to metal atoms do: the
+        oxygen atoms of a phosphonate or a silicate are all alike. Other
         origins of a stable handedness, such as hindered axes, are not found.
         """
+        is_metal = np.isin(self.atoms.numbers, _METALS)
+        neighbors = [[] for _ in range(self.n_atoms)]
         bonded = [[] for _ in range(self.n_atoms)]
         for i, j in self.bonds.tolist():
-            bonded[i].append(j)
-            bonded[j].append(i)
+            neighbors[i].append(j)
+            neighbors[j].append(i)
+            if not is_metal[[i, j]].any():
+                bonded[i].append(j)
+                bonded[j].append(i)
         # Atoms that differ in their surroundings, looking further each time.
         kinds = self.atoms.numbers.tolist()
         while True:
@@ -224,7 +238,7 @@ class PeriodicBlock:
         return np.array(
             [
                 i
-                for i, near in enumerate(bonded)
+                for i, near in enumerate(neighbors)
                 if self.atoms.numbers[i] in _STABLE_CENTERS
                 and len(near) == len({kinds[j] for j in near}) == 4
             ],
