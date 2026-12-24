@@ -34,6 +34,8 @@ _KEPT_BATCHES = 3
 _PER_PROCESS = 100
 #: Room on the disk for the structures of one batch.
 _MAX_BATCH_BYTES = 4 * 2**30
+#: How long to wait at the end for a build that is being stopped.
+_LAST_SECONDS = 5.0
 #: How often somebody who watches gets a sign of life.
 _HEARTBEAT_SECONDS = 1.0
 
@@ -336,6 +338,7 @@ class Batches:
         self._max_atoms = max_atoms
         self._batches: OrderedDict[str, Batch] = OrderedDict()
         self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
 
     def start(
         self,
@@ -358,10 +361,22 @@ class Batches:
                 self._batches.popitem(last=False)[1].discard()
             batch = Batch(combinations, order)
             self._batches[batch.id] = batch
-        threading.Thread(
-            target=self._work, args=(batch, topology, blocks), daemon=True
-        ).start()
+            self._thread = threading.Thread(
+                target=self._work, args=(batch, topology, blocks), daemon=True
+            )
+            self._thread.start()
         return batch
+
+    def close(self) -> None:
+        """Stop what is running and remove all structures from the disk."""
+        with self._lock:
+            for batch in self._batches.values():
+                batch.is_stopping = True
+            if self._thread:
+                # Whoever still writes to a directory would keep it.
+                self._thread.join(_LAST_SECONDS)
+            while self._batches:
+                self._batches.popitem()[1].discard()
 
     def get(self, batch_id: str) -> Batch | None:
         """Return a batch by its identifier."""

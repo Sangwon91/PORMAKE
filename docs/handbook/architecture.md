@@ -235,5 +235,7 @@ Four inputs come from outside:
   (`tests/unit/test_web.py::test_requests_without_the_mark_of_the_page_are_refused`).
   Uploaded blocks are limited in size, and their temporary file is removed as soon as
   it is read. Each build runs in a process of its own. It is stopped when it needs too
-  much memory or time, and when the visitor leaves. Messages to the page name no
-  directories.
+  much memory or time, and when the visitor leaves. The structures of a batch are kept
+  in files, which are removed when the page ends, also by `SIGTERM` or `SIGHUP`
+  (`tests/integration/test_web_server.py::test_nothing_is_left_on_the_disk`). Messages
+  to the page name no directories.

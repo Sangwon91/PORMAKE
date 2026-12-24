@@ -13,6 +13,7 @@ import re
 import signal
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from wsgiref.util import setup_testing_defaults
 from wsgiref.validate import validator
@@ -241,6 +242,55 @@ def test_start_opens_the_page_and_warns_about_the_network(
     out, err = capsys.readouterr()
     assert url in out
     assert ("There is no login" in err) == warns
+
+
+class EndedServer(StubServer):
+    """A server that gets a signal while it runs."""
+
+    ending = None
+
+    def serve_forever(self):
+        """Take the signal, as the system would deliver it."""
+        if self.ending:
+            signal.raise_signal(self.ending)
+
+
+@pytest.fixture
+def ended_server(monkeypatch):
+    """Let the page run on a server that ends at once."""
+    monkeypatch.setattr(server, "make_server", EndedServer)
+    return EndedServer
+
+
+def test_a_signal_ends_the_page_like_ctrl_c(monkeypatch, ended_server):
+    """Everything is cleaned up, and later signals work as before."""
+    monkeypatch.setattr(ended_server, "ending", signal.SIGTERM)
+    server.serve("127.0.0.1", 0, open_browser=False)
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="not on Windows")
+def test_a_signal_that_is_ignored_stays_ignored(monkeypatch, ended_server):
+    """The program ``nohup`` starts others like that."""
+    old = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        monkeypatch.setattr(ended_server, "ending", signal.SIGHUP)
+        server.serve("127.0.0.1", 0, open_browser=False)
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, old)
+
+
+def test_the_page_starts_where_there_are_no_such_signals(
+    monkeypatch, ended_server
+):
+    """Windows does not have all of them, and only the main thread any."""
+    with monkeypatch.context() as patch:
+        patch.delattr(signal, "SIGHUP", raising=False)
+        server.serve("127.0.0.1", 0, open_browser=False)
+    with ThreadPoolExecutor(1) as pool:
+        start = pool.submit(server.serve, "127.0.0.1", 0, open_browser=False)
+        assert start.result(timeout=60) is None
 
 
 def test_server_uses_the_given_database_and_limits(tmp_path):

@@ -285,6 +285,10 @@ class Application:
             ("POST", r"/api/batches/([\w-]+)/files", self._batch_files),
         ]
 
+    def close(self) -> None:
+        """Stop the batches and remove their files. The rest needs no end."""
+        self._batches.close()
+
     def __call__(self, environ: dict, start_response: Callable):
         """Answer one request, as :pep:`3333` describes."""
         try:
