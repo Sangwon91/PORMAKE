@@ -2,13 +2,18 @@
 
 import logging
 
+import ase.cell
 import numpy as np
 import pytest
-from net_checks import DATA, disguised, rcsr_nets
+from net_checks import DATA, disguised, rcsr_nets, skewed
 
 import pormake
 from pormake import net_identity
-from pormake.graph_isomorphism import SearchLimitError
+from pormake.graph_isomorphism import (
+    SearchLimitError,
+    isomorphisms,
+    match_edges,
+)
 from pormake.net_identity import (
     Certainty,
     PeriodicGraph,
@@ -17,10 +22,13 @@ from pormake.net_identity import (
     fingerprint,
     graph_from_topology,
     identify,
+    topology_from_graph,
 )
+from pormake.periodic_graph import count_cosets, lattice_basis, walk
 
 SUPERCELL = np.array([[1, 1, 0], [-1, 1, 0], [0, 0, 2]])
 UNIT_CELL = np.eye(3, dtype=int)
+EYE = UNIT_CELL.tolist()
 
 
 @pytest.fixture(scope="module")
@@ -412,3 +420,181 @@ def test_the_kept_rcsr_nets_have_the_names_they_should(with_rcsr):
         assert name in identify(piece.graph, with_rcsr).names
         checked += 1
     assert checked > 10
+
+
+def edge_vectors(topology):
+    """Return the vector along every edge of a topology."""
+    ends = [topology.neighbor_list[e] for e in topology.edge_indices]
+    return np.array([b.distance_vector - a.distance_vector for a, b in ends])
+
+
+def check_slots(topology, graph):
+    """Check that vertex k is node slot k, and edge k the k-th edge slot."""
+    found = graph_from_topology(topology)
+    n = graph.n_vertices
+    assert topology.node_indices.tolist() == [*range(n)]
+    assert topology.edge_indices.tolist() == [*range(n, n + graph.n_edges)]
+    np.testing.assert_array_equal(found.ends, graph.ends)
+    # As the ends are equal, the same walk leads through both graphs. Its
+    # cycles do not depend on the cells in which the vertices are. Those of
+    # one graph must be those of the other in another cell.
+    cycles, others = (walk(g)[2] for g in (graph, found))
+    change = np.linalg.lstsq(cycles, others, rcond=None)[0]
+    np.testing.assert_allclose(cycles @ change, others, atol=1e-6)
+    copies = [count_cosets(lattice_basis(c)) for c in (cycles, others)]
+    assert copies[0] == copies[1]
+    assert len(lattice_basis(cycles)) == topology.periodicity
+    assert len(lattice_basis(others)) == topology.periodicity
+
+
+@pytest.mark.parametrize("name", ["tbo", "srs", "sra", "llw-z"])
+def test_a_topology_has_the_shape_of_the_crystal(bundled, name):
+    graph, cell, positions = crystal(
+        bundled.get_topology(name), np.random.default_rng(3), (1, 2, 1)
+    )
+    rng = np.random.default_rng(4)
+    positions = positions + 0.003 * rng.normal(size=positions.shape)
+    topology = topology_from_graph(graph, cell, positions, "new")
+    assert topology.name == "new"
+    check_slots(topology, graph)
+    np.testing.assert_allclose(
+        topology.atoms.cell.cellpar(), ase.cell.Cell(cell).cellpar()
+    )
+    # Equal products of all vectors: the same shape, turned in space.
+    starts, stops = graph.ends.T
+    given = (positions[stops] - positions[starts] + graph.images) @ cell
+    found = edge_vectors(topology)
+    np.testing.assert_allclose(found @ found.T, given @ given.T, atol=1e-6)
+    turn = np.linalg.lstsq(given, found, rcond=None)[0]
+    assert np.linalg.det(turn) == pytest.approx(1)
+
+
+def test_a_left_handed_cell_does_not_give_the_mirror_image(bundled):
+    topology = bundled.get_topology("qtz")
+    graph, cell, positions = crystal(topology, np.random.default_rng(1))
+    # The same crystal, described with the first cell vector reversed.
+    graph = PeriodicGraph(
+        graph.n_vertices, graph.ends, graph.images * [-1, 1, 1]
+    )
+    cell, positions = cell * [[-1], [1], [1]], positions * [-1, 1, 1]
+    found = topology_from_graph(graph, cell, positions, "again")
+    net = identify(
+        graph_from_topology(found),
+        bundled,
+        cell=found.atoms.cell.array,
+        positions=found.atoms.get_scaled_positions(wrap=False)[
+            found.node_indices
+        ],
+    )
+    assert net.correspondences["qtz"].misfit == pytest.approx(0, abs=1e-5)
+    assert not net.correspondences["qtz"].mirrored
+
+
+@pytest.mark.parametrize("basis", [UNIT_CELL, SUPERCELL])
+@pytest.mark.parametrize(
+    "name", ["pcu", "tbo", "llw-z", "dia-c5", "hcb", "sdy", "qbb"]
+)
+def test_a_topology_needs_no_positions(with_rcsr, tmp_path, name, basis):
+    """Writing and reading it gives the same net, too."""
+    known = with_rcsr.get_topology(name)
+    graph = disguised(
+        graph_from_topology(known), np.random.default_rng(7), basis
+    )
+    topology = topology_from_graph(graph, name="drawn")
+    topology.write_cgd(tmp_path / "drawn.cgd")
+    again = pormake.Topology(tmp_path / "drawn.cgd")
+    pieces = components(graph)
+    for found in (topology, again):
+        assert found.periodicity == known.periodicity
+        check_slots(found, graph)
+        others = components(graph_from_topology(found))
+        assert len(others) == len(pieces)
+        for piece, other in zip(pieces, others, strict=True):
+            assert other.copies == piece.copies
+            iso = next(isomorphisms(piece, other))
+            match_edges(piece.graph, other.graph, iso)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_layers_of_a_crystal_are_turned_into_the_plane(with_rcsr, seed):
+    known = with_rcsr.get_topology("hcb")
+    rng = np.random.default_rng(seed)
+    graph, cell, positions = crystal(known, rng)
+    # In the new cell, the layers are normal to none of the vectors.
+    change = skewed(rng)
+    back = np.rint(np.linalg.inv(change)).astype(int)
+    images = graph.images @ back
+    assert images.any(axis=0).all()
+    topology = topology_from_graph(
+        PeriodicGraph(graph.n_vertices, graph.ends, images),
+        change @ cell,
+        positions @ back,
+        "layers",
+    )
+    assert topology.periodicity == 2
+    repeats = walk(graph_from_topology(topology))[2].any(axis=0)
+    assert repeats.tolist() == [True, True, False]
+    lengths = np.linalg.norm(edge_vectors(topology), axis=1)
+    expected = 7 * np.linalg.norm(edge_vectors(known), axis=1)
+    np.testing.assert_allclose(lengths, expected)
+    assert topology.atoms.cell.lengths()[2] == pytest.approx(
+        7 * known.atoms.cell.lengths()[2]
+    )
+
+
+def test_rounding_errors_do_not_matter():
+    graph = PeriodicGraph(
+        2,
+        [[0, 1], [1, 0], [0, 0], [1, 1], [0, 0]],
+        [[0, 0, 0], *EYE, [0, 1, 1]],
+    )
+    positions = [[-1e-17, 1 - 1e-16, 1e-17], [0.5, 0, 0]]
+    topology = topology_from_graph(graph, UNIT_CELL, positions)
+    check_slots(topology, graph)
+    assert np.linalg.norm(edge_vectors(topology), axis=1).max() < 1.5
+
+
+def test_blocks_can_be_put_on_a_topology_from_a_graph(bundled):
+    graph = disguised(
+        graph_from_topology(bundled.get_topology("pcu")),
+        np.random.default_rng(2),
+    )
+    topology = topology_from_graph(graph)
+    node, edge = (bundled.get_building_block(n) for n in ("N16", "E14"))
+    framework = pormake.Builder().build(topology, [node, edge, edge, edge])
+    expected = pormake.Builder().build_by_type(
+        bundled.get_topology("pcu"), {0: node}, {(0, 0): edge}
+    )
+    assert len(framework.atoms) == len(expected.atoms)
+    assert framework.atoms.get_volume() == pytest.approx(
+        expected.atoms.get_volume(), rel=1e-3
+    )
+
+
+@pytest.mark.parametrize(
+    "graph, cell, positions, message",
+    [
+        (([[0, 0]] * 4, [[1, 0, 0], *EYE]), None, None, "several edges"),
+        (([[0, 0]] * 3, EYE), None, [[0, 0, 0]], "together"),
+        (([[0, 0]] * 3, EYE), EYE, [[0, 0]], "shape"),
+        (([[0, 0]] * 3, EYE), np.zeros((3, 3)), [[0, 0, 0]], "volume"),
+        (([[0, 0]] * 3, EYE), EYE, [[0, 0, np.nan]], "finite"),
+        (([[0, 1]], [[1, 2, 3]]), None, None, "finite"),
+        (
+            ([[0, 0], [0, 0], [0, 1], [1, 0]], [*EYE[:2], EYE[0], EYE[2]]),
+            EYE,
+            [[0.25, 0.5, 0], [-0.75, 0.5, 1]],
+            "vertices 0 and 1 are at the same place",
+        ),
+        (
+            ([[0, 0]] * 3 + [[1, 2], [2, 1]], [*EYE, [0, 0, 0], EYE[0]]),
+            None,
+            None,
+            "vertex 3 has no edges",
+        ),
+    ],
+)
+def test_graphs_without_a_topology(graph, cell, positions, message):
+    size = 1 + np.max(graph[0]) + ("no edges" in message)
+    with pytest.raises(ValueError, match=message):
+        topology_from_graph(PeriodicGraph(size, *graph), cell, positions)

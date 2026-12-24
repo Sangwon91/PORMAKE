@@ -11,6 +11,9 @@ puts it on the topology of that name:
 >>> net.correspondences["pcu"].by_node_slot.elements  # vertex of each slot
 array([0])
 
+:func:`topology_from_graph` makes a topology of a graph that has no name, or
+whose shape in the crystal matters.
+
 A crystal may hold several nets, which :func:`components` separates. Each is
 compared with the bundled nets and with those of RCSR. A name is only given to
 a net that is the same as the named one, vertex by vertex and edge by edge. The
@@ -34,7 +37,9 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import ase.cell
 import numpy as np
+from scipy.spatial import cKDTree
 
 from .database import Database
 from .graph_isomorphism import (
@@ -44,8 +49,14 @@ from .graph_isomorphism import (
     isomorphisms,
     match_edges,
 )
+from .graph_placement import in_cell, place, standard_cell
 from .log import logger
-from .net import AmbiguousNetError, NetConnectivityError, NetDescription
+from .net import (
+    AmbiguousNetError,
+    NetConnectivityError,
+    NetDescription,
+    plain_net,
+)
 from .periodic_graph import (
     Component,
     PeriodicGraph,
@@ -53,6 +64,7 @@ from .periodic_graph import (
     coordinates,
     lattice_basis,
     reduce_modulo,
+    walk,
 )
 from .rcsr import RcsrError
 from .topology import Topology
@@ -67,6 +79,7 @@ __all__ = [
     "components",
     "graph_from_topology",
     "identify",
+    "topology_from_graph",
 ]
 
 # Length of the coordination sequences that are compared. RCSR publishes ten
@@ -88,6 +101,10 @@ _NOT_IN_RCSR = frozenset({
 # How many ways to put a graph on a topology are compared at most. A net whose
 # embedding is as symmetric as the net itself has at most 192.
 _MAX_FITS = 400
+
+# Vertices are at the same place if no fractional coordinate differs by more.
+# This is the tolerance with which Topology finds the ends of edges.
+_SAME_PLACE = 2e-3
 
 
 class Certainty(enum.StrEnum):
@@ -257,7 +274,8 @@ def identify(
             f"the graph has {len(pieces)} separate pieces; identify the graph "
             "of each one that components() returns"
         )
-    vectors = _edge_vectors(graph, cell, positions)
+    geometry = _geometry(graph, cell, positions)
+    vectors = None if geometry is None else _edge_vectors(graph, *geometry)
     (piece,) = pieces
     sequences = piece.shell_sizes(_SHELLS)
     if piece.periodicity == 0:
@@ -339,6 +357,85 @@ def graph_from_topology(topology: Topology) -> PeriodicGraph:
     )
 
 
+def topology_from_graph(
+    graph: PeriodicGraph,
+    cell: np.ndarray | None = None,
+    positions: np.ndarray | None = None,
+    name: str = "unnamed",
+) -> Topology:
+    """Make a topology of any graph that repeats.
+
+    Vertex ``k`` becomes slot ``k``, a node type of its own, and edge ``k``
+    becomes slot ``graph.n_vertices + k``, which ``Topology.get_edge_ends``
+    reads in the same direction.
+
+    Parameters
+    ----------
+    graph : PeriodicGraph
+        The graph. It may have several pieces.
+    cell : array_like of shape (3, 3), optional
+        Cell vectors of the crystal the graph comes from, one per row.
+    positions : array_like of shape (n_vertices, 3), optional
+        Fractional coordinates of the vertices to which the images of the
+        edges refer; they need not lie in ``[0, 1)``. Without ``cell`` and
+        ``positions``, the net is drawn as evenly as possible, with edges
+        about as long as 1.
+    name : str, optional
+        Name of the topology.
+
+    Returns
+    -------
+    Topology
+        The net. It has the cell of the crystal, turned to the standard
+        orientation, if this is right-handed and layers repeat along ``a`` and
+        ``b`` and rods along ``c``. Otherwise the cell vectors are others of
+        the same lattice.
+
+    Raises
+    ------
+    ValueError
+        If there is no topology: the graph is finite, has a vertex without
+        edges or several edges between the same two vertices, or two vertices
+        are at the same place. Also if the cell and the positions do not
+        belong to the graph.
+    """
+    if graph.without_parallel_edges().n_edges < graph.n_edges:
+        raise ValueError(
+            "some vertices are joined by several edges, for which a topology "
+            "has only one slot; make the linkers vertices of their own, or "
+            "use without_parallel_edges()"
+        )
+    alone = np.setdiff1d(np.arange(graph.n_vertices), graph.ends)
+    if len(alone):
+        raise ValueError(f"vertex {alone[0]} has no edges")
+    if (geometry := _geometry(graph, cell, positions)) is None:
+        basis, cell, positions = place(graph)
+    else:
+        cell, positions = geometry
+        basis = standard_cell(graph, cell)
+        cell = basis @ cell
+        positions = positions @ np.linalg.inv(basis)
+    graph = in_cell(graph, basis)
+    # Coordinates are rounded so that -1e-17 stays in the cell.
+    wrapped = np.mod(np.round(positions, 10), 1.0)
+    moves = np.rint(positions - wrapped).astype(int)
+    pairs = cKDTree(wrapped, boxsize=1).query_pairs(_SAME_PLACE, p=np.inf)
+    if pairs:
+        i, j = min(pairs)
+        raise ValueError(f"vertices {i} and {j} are at the same place")
+    starts, stops = graph.ends.T
+    return Topology.from_net(
+        plain_net(
+            name,
+            ase.cell.Cell(cell).cellpar(),
+            wrapped,
+            graph.ends,
+            graph.images + moves[stops] - moves[starts],
+            periodicity=len(lattice_basis(walk(graph)[2])),
+        )
+    )
+
+
 def _load(database: Database, name: str) -> tuple[Topology | None, bool]:
     """Load a known net.
 
@@ -378,12 +475,12 @@ def _quiet() -> Iterator[None]:
         logger.removeFilter(matters)
 
 
-def _edge_vectors(
+def _geometry(
     graph: PeriodicGraph,
     cell: np.ndarray | None,
     positions: np.ndarray | None,
-) -> np.ndarray | None:
-    """Return the vector along each edge of a crystal, if it is given."""
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Return the cell and the positions of a crystal, if they are given."""
     if cell is None and positions is None:
         return None
     if cell is None or positions is None:
@@ -394,6 +491,17 @@ def _edge_vectors(
             f"expected a cell of shape (3, 3) and positions of shape "
             f"({graph.n_vertices}, 3), got {cell.shape} and {positions.shape}"
         )
+    if not (np.isfinite(cell).all() and np.isfinite(positions).all()):
+        raise ValueError("the cell and the positions must be finite numbers")
+    if abs(np.linalg.det(cell)) <= 1e-9 * np.linalg.norm(cell) ** 3:
+        raise ValueError("the cell has no volume")
+    return cell, positions
+
+
+def _edge_vectors(
+    graph: PeriodicGraph, cell: np.ndarray, positions: np.ndarray
+) -> np.ndarray:
+    """Return the vector along each edge of a crystal."""
     starts, stops = graph.ends.T
     return (positions[stops] + graph.images - positions[starts]) @ cell
 
@@ -437,7 +545,7 @@ def _correspondence(
         return None
     # This is the proof: it raises an error if anything does not match.
     edges = match_edges(piece.graph, target, best)
-    rows = [
+    table = [
         (best.first, best.first_cells, best.first_periods),
         (
             topology.node_indices[best.second],
@@ -445,7 +553,7 @@ def _correspondence(
             best.second_periods,
         ),
     ]
-    edge_rows_ = [
+    edge_table = [
         (edges.first, edges.first_cells, best.first_periods),
         (
             topology.edge_indices[edges.second],
@@ -454,10 +562,10 @@ def _correspondence(
         ),
     ]
     return Correspondence(
-        by_vertex=_by_element(*rows),
-        by_edge=_by_element(*edge_rows_, edges.flipped),
-        by_node_slot=_by_slot(*rows),
-        by_edge_slot=_by_slot(*edge_rows_, edges.flipped),
+        by_vertex=_by_element(*table),
+        by_edge=_by_element(*edge_table, edges.flipped),
+        by_node_slot=_by_slot(*table),
+        by_edge_slot=_by_slot(*edge_table, edges.flipped),
         periods=best.first_periods,
         slot_periods=best.second_periods,
         misfit=misfit,
