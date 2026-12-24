@@ -239,7 +239,8 @@ def _describe(
     result["larger_cell"] = larger_cell(
         selection.net, framework.info["better_supercell"]
     )
-    result["warnings"] += [*built.warnings, *warnings]
+    notes = blocks.missing.notes if blocks.missing else []
+    result["warnings"] += [*notes, *built.warnings, *warnings]
     return result
 
 

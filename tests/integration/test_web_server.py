@@ -1,0 +1,52 @@
+"""The page as a program of its own: what is left when it ends."""
+
+import http.client
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
+#: Enough combinations to be still at work when the signal comes.
+ORDER = {
+    "topology": "pcu",
+    "nodes": {"0": ["N16"]},
+    "edges": {"0-0": [f"E{i}" for i in range(1, 30)]},
+}
+SIGNALS = [
+    name for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name)
+]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="signals end it at once")
+@pytest.mark.parametrize("name", SIGNALS)
+def test_nothing_is_left_on_the_disk(tmp_path, name):
+    """Whoever stops the page or closes its terminal gets the room back."""
+    process = subprocess.Popen(
+        [sys.executable, "-m", "pormake", "web", "--no-browser", "--port", "0"],
+        stdout=subprocess.PIPE,
+        text=True,
+        env=os.environ | {"TMPDIR": str(tmp_path), "PORMAKE_OFFLINE": "1"},
+    )
+    try:
+        # A signal that comes before is that of a program that has no files.
+        port = process.stdout.readline().split(":")[-1].strip(" /\n")
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        headers = {"Content-Type": "application/json", "X-Pormake": "1"}
+        connection.request("POST", "/api/batches", json.dumps(ORDER), headers)
+        assert connection.getresponse().status == 200
+        connection.close()
+        deadline = time.monotonic() + 60
+        while not list(tmp_path.glob("pormake-*/*.json")):
+            assert time.monotonic() < deadline, "no structure was built"
+            time.sleep(0.05)
+
+        process.send_signal(getattr(signal, name))
+        assert process.wait(timeout=60) == 0
+        assert not list(tmp_path.glob("pormake-*"))
+    finally:
+        process.kill()
+        process.communicate()

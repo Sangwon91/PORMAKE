@@ -1,11 +1,14 @@
 """Run the web page on this computer with the standard library."""
 
+import contextlib
 import ipaddress
+import signal
 import socket
 import socketserver
 import sys
 import threading
 import webbrowser
+from collections.abc import Iterator
 from wsgiref.simple_server import (
     ServerHandler,
     WSGIRequestHandler,
@@ -20,6 +23,9 @@ _IDLE_SECONDS = 60
 MAX_CONNECTIONS = 64
 #: What happens when a visitor leaves or the network fails.
 _LOST_CONNECTION = (ConnectionError, TimeoutError)
+#: Signals that ask a program to end: from the system or its user, and from a
+#: terminal that is closed. Windows does not have the second one.
+_ENDING = ("SIGTERM", "SIGHUP")
 
 
 class _Server(socketserver.ThreadingMixIn, WSGIServer):
@@ -28,6 +34,7 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
     daemon_threads = True
 
     def __init__(self, host: str, port: int, app: Application):
+        self._page = app
         self._places = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.address_family, _, _, _, address = socket.getaddrinfo(
             host, port, type=socket.SOCK_STREAM
@@ -44,6 +51,11 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
         self.setup_environ()
+
+    def server_close(self):
+        """Stop listening and remove what the page keeps on the disk."""
+        super().server_close()
+        self._page.close()
 
     def process_request(self, request, client_address):
         """Serve a connection in a thread, or drop it if there are too many."""
@@ -122,17 +134,18 @@ def make_server(host: str, port: int, **options) -> _Server:
 def serve(
     host: str, port: int, *, open_browser: bool = True, **options
 ) -> None:
-    """Serve the page until the process is interrupted.
+    """Serve the page until the process is interrupted or asked to end.
 
-    Takes the arguments of :func:`make_server`, and whether to open the page
-    in the browser.
+    Structures that the page keeps in files are removed then. Takes the
+    arguments of :func:`make_server`, and whether to open the page in the
+    browser.
 
     Raises
     ------
     OSError
         If the address is not available.
     """
-    with make_server(host, port, **options) as server:
+    with _ends_on_signals(), make_server(host, port, **options) as server:
         url = f"http://{_url_host(host)}:{server.server_port}/"
         if not _is_loopback(server.server_address[0]):
             print(
@@ -148,6 +161,47 @@ def serve(
             server.serve_forever()
         except KeyboardInterrupt:
             print("\nStopped.")
+
+
+class _AskedToEnd(BaseException):
+    """A signal asked the program to end.
+
+    Like ``KeyboardInterrupt`` it is no ``Exception``, or the server would
+    take it for the failure of a request.
+    """
+
+
+@contextlib.contextmanager
+def _ends_on_signals() -> Iterator[None]:
+    """End the block, with all that it cleans up, when a signal asks for it.
+
+    By default these signals end a program on the spot. Only the main thread
+    can change that, so in others everything stays as it is. The same holds
+    for signals that somebody else handles or ignores, as ``nohup`` does.
+    """
+    signals = []
+    if threading.current_thread() is threading.main_thread():
+        found = [getattr(signal, name, None) for name in _ENDING]
+        signals = [
+            s for s in found if s and signal.getsignal(s) is signal.SIG_DFL
+        ]
+
+    def end(number, frame):
+        # A closed terminal is often followed by the other signal, which must
+        # not stop the cleaning.
+        for each in signals:
+            signal.signal(each, signal.SIG_IGN)
+        raise _AskedToEnd
+
+    try:
+        for each in signals:
+            signal.signal(each, end)
+        yield
+    except _AskedToEnd:
+        pass
+    finally:
+        for each in signals:
+            signal.signal(each, signal.SIG_DFL)
 
 
 def _is_loopback(address: str) -> bool:

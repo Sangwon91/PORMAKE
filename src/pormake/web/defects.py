@@ -5,7 +5,6 @@ share of the linkers of one type, drawn at random. The functions that do it
 are those of :mod:`pormake.capping`.
 """
 
-import random
 import re
 from collections import defaultdict
 from collections.abc import Collection, Mapping
@@ -17,10 +16,11 @@ from ase.data import chemical_symbols
 
 from ..building_block import BuildingBlock
 from ..capping import remove_linkers, remove_nodes
+from ..draws import draw_linkers, linkers_by_type
 from ..topology import Topology
 from .blocks import Block, short_name
 from .messages import SelectionError
-from .nets import EdgeType
+from .nets import EdgeType, format_edge_type
 
 #: The elements that can be a cap. For the others no radius is known.
 ELEMENTS = chemical_symbols[1:97]
@@ -37,18 +37,23 @@ class Defects:
         Slots that lose their block. A node takes its linkers along.
     drawn : dict of tuple or int to str
         How many linkers to draw at random, such as ``"3"`` or ``"10%"``, by
-        the type or the class of their edges.
+        the type or the class of their edges, as
+        :func:`pormake.draws.draw_linkers` takes them.
     seed : int
         Another one draws other linkers. The same one draws the same.
     cap : str
         What the neighbors get instead: the symbol of an element, or the
         reference of a block with one connection point.
+    idle : collection of str
+        Amounts too small to draw anything, which the name leaves out. They
+        are known only with the net, see :attr:`Missing.idle`.
     """
 
     slots: tuple[int, ...] = ()
     drawn: Mapping[EdgeType | int, str] = field(default_factory=dict)
     seed: int = 1
     cap: str = "H"
+    idle: Collection[str] = ()
 
     def __bool__(self) -> bool:
         """Tell whether anything is left out."""
@@ -60,14 +65,26 @@ class Defects:
         return "" if not self or self.cap in ELEMENTS else self.cap
 
     def describe(self) -> str:
-        """Return a few words for the name of the structure."""
-        amounts = [str(len(self.slots))] if self.slots else []
-        amounts += [
-            self.drawn[t].replace("%", "pct")
+        """Return a few words for the name of the structure.
+
+        They are empty if nothing is left out. A share that several types
+        have in common stands there once.
+        """
+        drawn = [
+            self.drawn[t]
             for t in sorted(self.drawn, key=str)
+            if self.drawn[t] not in self.idle
         ]
+        shares = dict.fromkeys(a for a in drawn if a.endswith("%"))
+        amounts = [
+            *([str(len(self.slots))] if self.slots else []),
+            *(a for a in drawn if a not in shares),
+            *(a.replace("%", "pct") for a in shares),
+        ]
+        if not amounts:
+            return ""
         words = f"{'-'.join(amounts)}-missing"
-        if self.drawn and self.seed != 1:
+        if drawn and self.seed != 1:
             words += f"-seed-{self.seed}"
         if self.cap != "H":
             words += f"-{short_name(self.cap)}-caps"
@@ -84,9 +101,11 @@ class Missing(NamedTuple):
     drawn : dict of tuple or int to list of int
         Those that chance chose, by type or class.
     pools : dict of tuple or int to int
-        How many linkers there were to draw from.
+        How many linkers there were to draw from. None counts twice.
     beside : list of int
         Edges that lose their linker together with a node.
+    idle : dict of str to list of tuple or int
+        Amounts that draw nothing, with the types they were asked of.
     """
 
     nodes: list[int]
@@ -94,6 +113,7 @@ class Missing(NamedTuple):
     drawn: dict[EdgeType | int, list[int]]
     pools: dict[EdgeType | int, int]
     beside: list[int]
+    idle: dict[str, list[EdgeType | int]]
 
     @property
     def slots(self) -> set[int]:
@@ -102,6 +122,26 @@ class Missing(NamedTuple):
             *self.drawn.values()
         )
 
+    @property
+    def notes(self) -> list[str]:
+        """list of str: What was asked for and takes nothing out."""
+        notes = []
+        for amount, types in self.idle.items():
+            n = sum(self.pools[t] for t in types)
+            if n:
+                linkers = f"{n} linker{'s' if n > 1 else ''}"
+                notes.append(
+                    f"{amount} of {linkers} is less than one, so chance takes "
+                    "none out. Ask for more, or use a larger cell."
+                )
+            else:
+                names = ", ".join(map(format_edge_type, types))
+                notes.append(
+                    f"Edge type {names} has no linker left that chance could "
+                    "take out."
+                )
+        return notes
+
 
 def parse_amount(text: str) -> str:
     """Read a number such as ``"3"`` or a share such as ``"12.5%"``."""
@@ -109,18 +149,12 @@ def parse_amount(text: str) -> str:
         re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3})?%", text)
         and 0 < float(text[:-1]) <= 100
     ):
-        return text
+        # The same share is always the same text.
+        return f"{float(text[:-1]):g}%" if text.endswith("%") else text
     raise SelectionError(
         f"{text!r} is no number of linkers, such as 3, and no share of them, "
         "such as 10%."
     )
-
-
-def count_drawn(amount: str, n: int) -> int:
-    """Return how many of ``n`` linkers an amount stands for."""
-    if amount.endswith("%"):
-        return round(n * float(amount[:-1]) / 100)
-    return min(int(amount), n)
 
 
 def find_missing(
@@ -152,35 +186,39 @@ def find_missing(
     slots = sorted(set(defects.slots))
     nodes = [i for i in slots if is_node[i]]
     beside = {n.index for i in nodes for n in topology.neighbor_list[i]}
-    drawn, pools = {}, {}
     taken = {*slots, *beside, *empty}
-    edges = edges_by_type(topology)
-    for edge_type, amount in defects.drawn.items():
-        pool = [i for i in edges.get(edge_type, []) if i not in taken]
-        chance = random.Random(defects.seed)
-        # Python promises the same sequence for random() alone, not for
-        # sample(). A larger share contains the smaller ones.
-        pool.sort(key=lambda i: chance.random())
-        drawn[edge_type] = sorted(pool[: count_drawn(amount, len(pool))])
-        pools[edge_type] = len(pool)
+    pools = linkers_by_type(topology, defects.drawn, taken)
+    lost = set(
+        draw_linkers(topology, defects.drawn, seed=defects.seed, without=taken)
+    )
+    drawn = {t: [i for i in pool if i in lost] for t, pool in pools.items()}
     return Missing(
         nodes,
         [i for i in slots if not is_node[i]],
         drawn,
-        pools,
+        {t: len(pool) for t, pool in pools.items()},
         sorted(beside),
+        _find_idle(defects.drawn, drawn),
     )
 
 
-def edges_by_type(topology: Topology) -> dict[EdgeType | int, list[int]]:
-    """Return the slots of the edges of every type and of every class."""
-    pairs = topology.edge_types.tolist()
-    classes = topology.node_types.tolist()
-    edges = defaultdict(list)
-    for i in topology.edge_indices.tolist():
-        edges[tuple(pairs[i])].append(i)
-        edges[classes[i]].append(i)
-    return edges
+def _find_idle(
+    amounts: Mapping[EdgeType | int, str],
+    drawn: Mapping[EdgeType | int, list[int]],
+) -> dict[str, list[EdgeType | int]]:
+    """Return the amounts that draw nothing from any type, with the types.
+
+    A share of several small types may come from some of them only, which is
+    as it should be.
+    """
+    asked = defaultdict(list)
+    for edge_type, amount in amounts.items():
+        asked[amount].append(edge_type)
+    return {
+        amount: types
+        for amount, types in asked.items()
+        if not any(drawn[t] for t in types)
+    }
 
 
 def check_missing(
