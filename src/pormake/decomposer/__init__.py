@@ -7,10 +7,19 @@ their net, and accounts for every other atom in the file::
     print(parts.summary())
     parts.verify()                                  # builds it again
     parts.replace({"N10": other}).build()           # a new material
+
+:class:`Library` does this for a folder of files and collects their blocks.
 """
 
 from .decomposition import Decomposition, decompose
 from .errors import DecompositionError
+from .library import Library
 from .redesign import Design
 
-__all__ = ["Decomposition", "DecompositionError", "Design", "decompose"]
+__all__ = [
+    "Decomposition",
+    "DecompositionError",
+    "Design",
+    "Library",
+    "decompose",
+]

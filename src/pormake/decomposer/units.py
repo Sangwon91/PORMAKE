@@ -565,19 +565,35 @@ def _lay_on(chosen, copies):
     for copy in copies:
         if copy is chosen:
             continue
-        good = [
-            placement
-            for placement in superpose(reference, copy[2], tolerance=SAME_SHAPE)
-            if placement is not None
-            and _keeps_bonds(reference, copy[2], placement.order.tolist())
-        ]
-        if good:
-            # Prefer a rotation unless the mirror image fits clearly better.
-            best = min(good, key=lambda p: p.rmsd + 0.02 * p.is_mirrored)
-            placed.append((copy, best))
+        placement = lay_on(reference, copy[2])
+        if placement is not None:
+            placed.append((copy, placement))
         else:
             rest.append(copy)
     return placed, rest
+
+
+def lay_on(shape, other):
+    """Lay a unit on another one of the same shape.
+
+    Parameters
+    ----------
+    shape, other : Shape
+        Units painted by the same :class:`Colors`.
+
+    Returns
+    -------
+    Placement or None
+        ``None`` if they have other atoms, bonds or shapes.
+    """
+    good = [
+        placement
+        for placement in superpose(shape, other, tolerance=SAME_SHAPE)
+        if placement is not None
+        and _keeps_bonds(shape, other, placement.order.tolist())
+    ]
+    # Prefer a rotation unless the mirror image fits clearly better.
+    return min(good, key=lambda p: p.rmsd + 0.02 * p.is_mirrored, default=None)
 
 
 def _keeps_bonds(a, b, order):
