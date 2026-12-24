@@ -198,7 +198,7 @@ def test_layers_repeat_along_a_and_b(name):
     assert reachable_nodes(layer * (2, 2, 1)) == 4 * layer.n_nodes
 
 
-@pytest.mark.parametrize("name", ["qaa", "qbb"])
+@pytest.mark.parametrize("name", ["qaf", "qbb"])
 def test_rods_repeat_along_c(name):
     """Rods stay apart along a and b."""
     rod = Topology.from_net(rcsr_nets()[name])

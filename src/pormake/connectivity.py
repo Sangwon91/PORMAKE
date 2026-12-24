@@ -14,14 +14,20 @@ vertex an end point in the source stands for.
 Sources that list edge midpoints only, or no edges at all, leave a choice.
 It is resolved by searching for the shortest edges that reproduce the
 coordination number of every vertex and, where the source publishes them, the
-coordination sequences. Without sequences to prove it, a result only counts if
-no different net comes close to it.
+coordination sequences and the number of interpenetrating nets. Sequences are
+blind to interpenetration, so neither alone is enough: without both, a result
+only counts if no different net comes close to it.
+
+Even both together do not see how nets or threads are entangled, or which of
+several equivalent embeddings of the same net the source shows. There, the
+result rests on the shorter edges.
 """
 
 import dataclasses
 import functools
 import heapq
 import itertools
+import operator
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
@@ -57,6 +63,9 @@ _RIVAL_MARGIN = 1.2
 
 # Allowance for rounding when lengths are compared.
 _LENGTH_TOLERANCE = 1.02
+
+# Largest deviation from 1 of the length of an edge that has unit length.
+_UNIT_TOLERANCE = 2e-3
 
 # A pair of vertices: its length, their indices and their unit cells.
 _Pair = tuple[float, np.ndarray, np.ndarray]
@@ -197,6 +206,18 @@ class _Option:
     orbit: _EdgeOrbit
     degrees: np.ndarray
 
+    @property
+    def cost(self) -> float:
+        """Measure how unlikely the edge is: the longer, the less likely.
+
+        RCSR scales nets to unit edges where their symmetry allows it. An
+        edge of length 1 is therefore meant even if a shorter one has the
+        same center.
+        """
+        if abs(self.length - 1.0) < _UNIT_TOLERANCE:
+            return 0.0
+        return self.length**2
+
 
 def expand(net: NetDescription) -> ExpandedNet:
     """Generate the unit cell of a net and join its vertices.
@@ -292,6 +313,70 @@ def coordination_sequences(net: ExpandedNet, shells: int) -> np.ndarray:
         previous, shell = shell, reached
         sizes.append(np.bincount(shell // block, minlength=len(origins)))
     return np.stack(sizes, axis=1)
+
+
+def count_copies(net: ExpandedNet) -> int:
+    """Count the separate nets that interpenetrate in a unit cell.
+
+    Coordination sequences are the same however many copies there are, and
+    whether they lie in one cell or are related by a lattice vector.
+
+    Parameters
+    ----------
+    net : ExpandedNet
+        Net to analyze.
+
+    Returns
+    -------
+    int
+        1 for an ordinary, connected net. Pieces that repeat along fewer
+        axes than the cell, such as threads, are counted per unit cell.
+    """
+    components, cycles = _cycles(net)
+    of_edges = components[net.ends[:, 0]]
+    return sum(
+        _count_cosets(cycles[of_edges == component])
+        for component in range(components.max() + 1)
+    )
+
+
+def _count_cosets(vectors: np.ndarray) -> int:
+    """Count the lattice points per point of a sublattice.
+
+    Only points in the span of the sublattice count. Their number is the
+    greatest common divisor of all minors of its basis.
+    """
+    basis = _basis(vectors)
+    if len(basis) == 0:
+        return 1
+    if len(basis) == 1:
+        minors = basis[0]
+    elif len(basis) == 2:
+        minors = np.cross(*basis)
+    else:
+        minors = basis.diagonal()  # the basis is triangular
+        return abs(int(minors.prod()))
+    return int(np.gcd.reduce(minors))
+
+
+def _basis(vectors: np.ndarray) -> np.ndarray:
+    """Reduce lattice vectors to a triangular basis of what they span."""
+    left = np.unique(vectors, axis=0)
+    basis = []
+    for axis in range(3):
+        # Euclid's algorithm on one coordinate of all vectors at once.
+        while len(left := left[left.any(axis=1)]):
+            size = np.abs(left[:, axis])
+            size[size == 0] = np.iinfo(size.dtype).max
+            pivot = left[size.argmin()].copy()
+            if pivot[axis] == 0:
+                break
+            left = left - left[:, axis, np.newaxis] // pivot[axis] * pivot
+            if not left[:, axis].any():
+                basis.append(pivot)
+                break
+            left = np.vstack([left, pivot])
+    return np.array(basis, dtype=int).reshape(-1, 3)
 
 
 def _error(net: NetDescription, reason: str) -> NetConnectivityError:
@@ -589,6 +674,21 @@ def _with_standard_axes(
 
 def _repeating_axes(net: ExpandedNet) -> np.ndarray:
     """Tell along which axes a walk over the edges leads to the next cell."""
+    return _cycles(net)[1].any(axis=0)
+
+
+def _cycles(net: ExpandedNet) -> tuple[np.ndarray, np.ndarray]:
+    """Find what is connected and how it repeats.
+
+    Returns
+    -------
+    components : numpy.ndarray of shape (n,)
+        Number of the connected piece each vertex of the cell belongs to.
+    vectors : numpy.ndarray of shape (m, 3)
+        Lattice vector between the ends of the cycle that each edge closes
+        with a spanning tree. Those of one piece generate all lattice
+        vectors along which it repeats.
+    """
     neighbors: list[list[tuple[int, np.ndarray]]] = [[] for _ in net.positions]
     for (i, j), image in zip(net.ends.tolist(), net.images, strict=True):
         neighbors[i].append((j, image))
@@ -597,6 +697,8 @@ def _repeating_axes(net: ExpandedNet) -> np.ndarray:
     # walks did not use close cycles, which end where they began or in
     # another cell.
     cells: dict[int, np.ndarray] = {}
+    components = np.empty(len(neighbors), dtype=int)
+    n_components = 0
     for origin in range(len(neighbors)):
         if origin in cells:
             continue
@@ -607,9 +709,11 @@ def _repeating_axes(net: ExpandedNet) -> np.ndarray:
                 if j not in cells:
                     cells[j] = cells[i] + image
                     reached.append(j)
+        components[reached] = n_components
+        n_components += 1
     placed = np.stack([cells[i] for i in range(len(neighbors))])
     starts, stops = net.ends.T
-    return (placed[starts] + net.images - placed[stops]).any(axis=0)
+    return components, placed[starts] + net.images - placed[stops]
 
 
 def _infer_edges(
@@ -620,46 +724,46 @@ def _infer_edges(
     A listed edge center is trusted first. Where it bisects no pair of
     vertices, or where the centers lead to no consistent net, the source has
     a misprint. The edge is then replaced by the shortest one that completes
-    the net, but only if coordination sequences prove the result.
+    the net, but only if coordination sequences agree with the result.
 
     A misprinted center may also bisect two distant vertices by accident and
-    still give the right sequences. Edges more than twice as long as others
-    are therefore replaced if shorter ones prove just as right.
+    still give a consistent net. If it bisects no pair at half the distance
+    or less, whereas other centers do, it is replaced as well, provided that
+    shorter edges give a consistent net.
     """
     options = [
         _options_of_edge(net, edge, symmetry, vertices) for edge in net.edges
     ]
     misprinted = [k for k, row in enumerate(options) if not row]
-    provable = all(node.coordination_sequence for node in net.nodes)
-    if misprinted and not provable:
-        center = net.edges[misprinted[0]].center
-        raise _error(net, f"no two nodes lie opposite each other at {center}")
-
+    every = list(range(len(options)))
     result = None
     limit = np.inf
     # Doubt each of the other centers in turn before giving up on all.
-    doubts = [[], *([k] for k in range(len(options)) if options[k])]
-    if len(doubts) > 2:
-        doubts.append(list(range(len(options))))
+    doubts = [[], *([k] for k in every if options[k]), every]
+
+    if misprinted and not _has_sequences(net):
+        center = net.edges[misprinted[0]].center
+        raise _error(net, f"no two nodes lie opposite each other at {center}")
     if options and not misprinted:
         result, reason = _first_consistent(
             net, symmetry, vertices, _choices_through_centers(net, options)
         )
-        if not provable and result is None:
+        if result is not None and not _is_settled(net):
+            return result
+        if result is None and not _has_sequences(net):
             raise _error(net, reason)
         if result is not None:
-            lengths = result.edge_lengths
-            limit = _LENGTH_TOLERANCE * lengths.max() / 2
-            long = np.unique(result.edge_types[lengths > limit])
-            if not provable or len(long) == len(options):
+            limit = _LENGTH_TOLERANCE * result.edge_lengths.max() / 2
+            far = [
+                k
+                for k in every
+                if min(option.length for option in options[k]) > limit
+            ]
+            if not far or far == every:
                 return result
-            doubts = [long.tolist()]
+            doubts = [far]
 
-    by_distance = [
-        option
-        for option in _options_by_distance(net, symmetry, vertices)
-        if option.length <= limit
-    ]
+    by_distance = _options_by_distance(net, symmetry, vertices, limit)
     for doubt in doubts:
         suspects = sorted({*misprinted, *doubt})
         expanded, reason = _first_consistent(
@@ -683,6 +787,20 @@ def _infer_edges(
     return result
 
 
+def _has_sequences(net: NetDescription) -> bool:
+    """Tell whether every node comes with its coordination sequence."""
+    return all(node.coordination_sequence for node in net.nodes)
+
+
+def _is_settled(net: NetDescription) -> bool:
+    """Tell whether the source says enough to recognize the net.
+
+    Sequences alone do not: they are the same for one net and for several
+    copies of it that interpenetrate.
+    """
+    return _has_sequences(net) and net.copies is not None
+
+
 def _first_consistent(
     net: NetDescription,
     symmetry: _Symmetry,
@@ -691,38 +809,51 @@ def _first_consistent(
 ) -> tuple[ExpandedNet | None, str]:
     """Return the first choice of edges that passes verification.
 
-    A net without coordination sequences must also have no rival: another
-    choice that passes, has edges of similar length and gives another net.
-    If there is no result, the second value tells why.
+    Unless the source tells both the coordination sequences and the number
+    of copies, all choices with edges of similar length must give the same
+    net, and the one whose longest edge is shortest is returned. If there is
+    no result, the second value tells what is wrong with the first choice.
+
+    Raises
+    ------
+    NetConnectivityError
+        If the choices give different nets.
     """
-    provable = all(node.coordination_sequence for node in net.nodes)
-    reason = "no set of edges gives every node its coordination number"
+    reason = ""
     result = None
-    limit = np.inf
+    shortest = np.inf
     for options in itertools.islice(choices, _MAX_CHOICES):
         longest = max(option.length for option in options)
-        if longest > limit:
+        if longest > _RIVAL_MARGIN * shortest:
             continue
         orbits = [option.orbit for option in options]
         expanded = _assemble(net, symmetry, vertices, orbits)
         if mismatch := _mismatch(net, expanded):
-            reason = mismatch
+            reason = reason or mismatch
             continue
-        if provable:
+        if _is_settled(net):
             return expanded, ""
-        if result is None:
-            result = expanded
-            limit = _RIVAL_MARGIN * longest
-        elif not _look_alike(result, expanded):
-            return None, "its edge centers fit more than one net"
-    return result, reason
-
-
-def _look_alike(first: ExpandedNet, second: ExpandedNet) -> bool:
-    """Compare the first coordination shells of two nets."""
-    return sorted(coordination_sequences(first, 6).tolist()) == sorted(
-        coordination_sequences(second, 6).tolist()
+        if result and (difference := _difference(result, expanded)):
+            raise _error(net, f"its edges are ambiguous: {difference}")
+        if longest * _LENGTH_TOLERANCE < shortest:
+            result, shortest = expanded, longest
+    return result, reason or (
+        "no set of edges gives every node its coordination number"
     )
+
+
+def _difference(first: ExpandedNet, second: ExpandedNet) -> str | None:
+    """Tell how two nets that fit the same description differ."""
+    fewer, more = sorted([count_copies(first), count_copies(second)])
+    if fewer != more:
+        return f"they fit {fewer} or {more} interpenetrating nets"
+    shells = (
+        sorted(coordination_sequences(net, 6).tolist())
+        for net in (first, second)
+    )
+    if operator.ne(*shells):
+        return "they fit nets with different coordination sequences"
+    return None
 
 
 def _options_of_edge(
@@ -731,7 +862,7 @@ def _options_of_edge(
     symmetry: _Symmetry,
     vertices: _Vertices,
 ) -> list[_Option]:
-    """Return what a listed edge may join, shortest first.
+    """Return what a listed edge may join, most likely first.
 
     An edge center on a special position is the midpoint of several vertex
     pairs, and equivalent edges may cross there, so the shortest pair is
@@ -743,21 +874,24 @@ def _options_of_edge(
     center = _snap(np.array(edge.center), symmetry)
     pairs = _pairs_through(center, vertices, _lattice(net.cell))
     options = _options(net, symmetry, vertices, pairs)
-    return list(itertools.islice(options, _MAX_OPTIONS))
+    options = list(itertools.islice(options, _MAX_OPTIONS))
+    return sorted(options, key=lambda option: option.cost)
 
 
 def _options_by_distance(
-    net: NetDescription, symmetry: _Symmetry, vertices: _Vertices
+    net: NetDescription,
+    symmetry: _Symmetry,
+    vertices: _Vertices,
+    longest: float,
 ) -> list[_Option]:
-    """Return the shortest edges that are possible at all."""
+    """Return the shortest possible edges up to a length."""
     cell = _lattice(net.cell)
     first_of_type = np.unique(vertices.types, return_index=True)[1]
-    pairs = sorted(
-        itertools.chain.from_iterable(
-            _pairs_from(vertex, vertices, cell) for vertex in first_of_type
-        ),
+    pairs = heapq.merge(
+        *(_pairs_from(vertex, vertices, cell) for vertex in first_of_type),
         key=lambda pair: pair[0],
     )
+    pairs = itertools.takewhile(lambda pair: pair[0] <= longest, pairs)
     options = _options(net, symmetry, vertices, pairs)
     return list(itertools.islice(options, _MAX_OPTIONS_BY_DISTANCE))
 
@@ -780,7 +914,9 @@ def _choices_by_distance(
 ) -> Iterator[list[_Option]]:
     """Yield ways to replace the suspect edges that complete every vertex.
 
-    If the source lists no edges, any number of them is tried.
+    If the source lists no edges, any number of them is tried. A misprinted
+    center does not tell which edge it stands for, so if several are
+    replaced, the order among them is by length, not that of the source.
     """
     target = np.array([node.coordination_number for node in net.nodes])
     degrees = np.array([option.degrees for option in by_distance]).reshape(
@@ -845,9 +981,9 @@ def _degrees(vertices: _Vertices, orbit: _EdgeOrbit) -> np.ndarray:
 def _cheapest_picks(
     options: list[list[_Option]],
 ) -> Iterator[tuple[_Option, ...]]:
-    """Pick one option from every row, by increasing excess length.
+    """Pick one option from every row, by increasing total cost.
 
-    The excess counts from the first option of a row, which is its shortest.
+    The options of a row must be sorted by cost.
     """
     queue = [(0.0, (0,) * len(options))]
     for _ in range(_MAX_PICKS):
@@ -862,7 +998,7 @@ def _cheapest_picks(
             row, c = options[k], choice[k]
             if c + 1 < len(row):
                 raised = (*choice[:k], c + 1, *choice[k + 1 :])
-                step = row[c + 1].length - row[c].length
+                step = row[c + 1].cost - row[c].cost
                 heapq.heappush(queue, (cost + step, raised))
 
 
@@ -967,6 +1103,10 @@ def _mismatch(net: NetDescription, expanded: ExpandedNet) -> str | None:
         _repeating_axes(expanded).sum() > net.periodicity
     ):
         return f"the net repeats along more than {net.periodicity} axes"
+    if net.copies is not None and (copies := count_copies(expanded)) != (
+        net.copies
+    ):
+        return f"the edges form {copies} separate net(s), not {net.copies}"
     declared = [node.coordination_sequence for node in net.nodes]
     if all(declared):
         # Most wrong nets differ within the first shells, which are cheap.

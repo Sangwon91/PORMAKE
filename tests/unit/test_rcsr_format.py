@@ -73,11 +73,31 @@ def test_layer_record():
 def test_rod_record():
     """Rods have edge centers but no sequences."""
     (net,) = parse_rods(raw("1dall.txt", "qbb"))
-    assert (net.name, net.space_group) == ("qbb", "P-6m2")
+    # The group is printed as P-6m2, whose mirrors miss both centers.
+    assert (net.name, net.space_group) == ("qbb", "P-62m")
     assert net.periodicity == 1
     assert net.nodes == (NetNode("V1", 4, (0.4, 0.0, 0.0)),)
     # The second center is printed as "0..2 0.2 0.0".
     assert net.edges == (NetEdge((0.4, 0.0, 0.5)), NetEdge((0.2, 0.2, 0.0)))
+
+
+@pytest.mark.parametrize(
+    "name, copies",
+    [
+        ("pcu", 1),
+        ("ced", 1),
+        ("hcb", 1),
+        ("qbb", 1),
+        ("dia-c5", 5),
+        ("pcu-c21*", 21),
+        ("qaf", 5),  # 5-strand braid
+        ("qca", 4),  # 4 thread weave
+        ("qaa", None),  # just a braid
+    ],
+)
+def test_the_number_of_interpenetrating_nets(name, copies):
+    """Weavings tell it in their symbol or name; all others are one net."""
+    assert rcsr_nets()[name].copies == copies
 
 
 @pytest.mark.parametrize(

@@ -102,6 +102,11 @@ class NetDescription:
         ``Topology`` turns them so that layers repeat along ``a`` and ``b``
         and rods along ``c``. The length of the other cell vectors is
         spacing without meaning.
+    copies : int or None
+        Number of separate, interpenetrating nets in one unit cell: 1 for an
+        ordinary net, ``None`` when the source does not tell. Used to verify
+        the connectivity, because coordination sequences are the same for
+        any number of copies.
     source : str
         Where the description came from, for error messages.
     """
@@ -112,6 +117,7 @@ class NetDescription:
     nodes: tuple[NetNode, ...]
     edges: tuple[NetEdge, ...]
     periodicity: int = 3
+    copies: int | None = None
     source: str = field(default="", compare=False)
 
 
