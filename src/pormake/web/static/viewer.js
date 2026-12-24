@@ -121,8 +121,8 @@ export class Viewer {
   showFramework(cif, kind) {
     let { cell, atoms, bonds } = readCif(cif);
     if (kind === "rod") ({ cell, atoms } = turnUpright(cell, atoms));
-    let repeats = { rod: [2, 2, 1], sheet: [1, 1, 2] }[kind] ?? [1, 1, 1];
-    if (4 * atoms.length > MANY_ATOMS) repeats = [1, 1, 1];
+    let repeats = { rod: [2, 2, 1], sheet: [2, 2, 2] }[kind] ?? [1, 1, 1];
+    if (8 * atoms.length > MANY_ATOMS) repeats = [1, 1, 1];
     ({ atoms, bonds } = repeat(atoms, bonds, cell, repeats));
     this.#show(() => {
       const model = this.#addModel(atoms, bonds);

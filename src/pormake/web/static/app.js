@@ -830,13 +830,13 @@ function drawArrangements() {
     const radio = make("input", { type: "radio", name: "arrangement", value: i + 1, checked: i + 1 === shown });
     radio.addEventListener("change", () => chooseArrangement(i + 1));
     const cell = each.cell.map((x, k) => x.toFixed(k < 3 ? 2 : 1));
-    const contact = make("td", { textContent: percent(each.min_contact) + (each.overlaps ? ", atoms overlap" : "") });
+    const contact = make("td", { textContent: percent(each.min_contact) + (each.overlaps ? ", overlap" : "") });
     contact.classList.toggle("poor", each.overlaps);
     const row = make(
       "tr",
       {},
       make("td", {}, make("label", {}, radio, String(i + 1))),
-      ...[cell.slice(0, 3).join(", "), cell.slice(3).join(", "), each.max_gap.toFixed(2), each.max_bend.toFixed(1)]
+      ...[cell.slice(0, 3).join(" "), cell.slice(3).join(" "), each.max_gap.toFixed(2), each.max_bend.toFixed(1)]
         .map((textContent) => make("td", { textContent })),
       contact,
       make("td", { textContent: each.mirrored.length ? "yes" : "no" }),

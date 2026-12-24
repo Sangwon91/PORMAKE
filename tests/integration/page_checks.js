@@ -358,7 +358,7 @@ const CHECKS = {
     equal($("warnings").textContent, "", "warnings about the best");
 
     const second = document.querySelector('#arrangement-rows input[value="2"]');
-    equal(second.closest("tr").textContent.includes("50%, atoms overlap"), true, "mark of the overlap");
+    equal(second.closest("tr").textContent.includes("50%, overlap"), true, "mark of the overlap");
     second.click();
     equal($("facts").textContent.includes("a 22.00"), true, "cell of the second");
     equal($("warnings").textContent, "Atoms overlap.", "warnings about the second");

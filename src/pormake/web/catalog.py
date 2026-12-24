@@ -28,7 +28,7 @@ MAX_UPLOAD_ATOMS = 1000
 MAX_UPLOAD_CONNECTION_POINTS = 24
 #: Finding the bonds of a rod or sheet compares every atom with the images of
 #: all others that the longest bonds, of about this length (angstrom), reach.
-MAX_COMPARED_PAIRS = 5_000_000
+MAX_COMPARED_PAIRS = 2_000_000
 _LONGEST_BOND = 6.0
 #: Atoms to show at most in a rod or sheet that is drawn several times.
 _MAX_SHOWN_ATOMS = 3000

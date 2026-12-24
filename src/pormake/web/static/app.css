@@ -69,7 +69,7 @@ input, select, button, .button {
 }
 button, .button { cursor: pointer; white-space: nowrap; }
 .button { display: inline-flex; align-items: center; text-decoration: none; }
-button:disabled { opacity: 0.5; cursor: default; }
+button:disabled, input:disabled { opacity: 0.5; cursor: default; }
 button:hover:not(:disabled) { border-color: var(--text); }
 .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -166,7 +166,7 @@ select { width: 100%; }
 #arrangements { margin-bottom: 0.6rem; }
 .scroll { max-height: 11rem; margin-top: 0.3rem; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
 table { width: 100%; border-collapse: collapse; white-space: nowrap; }
-th, td { padding: 0.2rem 0.6rem; border-bottom: 1px solid var(--line); text-align: right; }
+th, td { padding: 0.2rem 0.3rem; border-bottom: 1px solid var(--line); text-align: right; }
 th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-size: 0.86rem; font-weight: 400; }
 tbody tr { cursor: pointer; }
 tbody tr:last-child td { border-bottom: 0; }
