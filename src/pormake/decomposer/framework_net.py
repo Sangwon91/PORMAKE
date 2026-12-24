@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 
 from ..net_identity import identify
+from .blocks_by_type import choose_by_type, units_on_net
 from .errors import DecompositionError
 from .rebuild import (
     ideal_net,
@@ -202,6 +203,68 @@ class FrameworkNet(NamedNet):
             )
         except (KeyError, ValueError) as error:
             raise DecompositionError(str(error.args[0])) from error
+
+    @cached_property
+    def _placed_units(self):
+        """The units on the vertices and on the edges, in order."""
+        if self.has_rods:
+            bundles, ends = self._shrunk.bundles, self._shrunk.ends
+        else:
+            bundles = [[edge] for edge in self.network.edges]
+            ends = [edge.ends for edge in self.network.edges]
+        return units_on_net(
+            self.network,
+            self.units,
+            bundles,
+            ends,
+            with_rods=self.has_rods,
+            has_parallel_edges=self.has_parallel_edges,
+        )
+
+    @property
+    def units_by_slot(self):
+        """list of Unit or None: What is on each slot of :attr:`topology`.
+
+        ``None`` where two nodes are joined without a linker. The blocks of these
+        units are a list that :meth:`Builder.build` takes.
+
+        Raises
+        ------
+        DecompositionError
+            If an edge holds more than one linker, with the reason.
+        """
+        vertices, edges = self._placed_units
+        return [*vertices, *edges]
+
+    @cached_property
+    def blocks_by_type(self):
+        """BlocksByType: The net called :attr:`name` and the units for its types.
+
+        With them, :meth:`Builder.build_by_type` builds a framework of the same
+        kind. Its blocks may be turned otherwise than in the crystal, because the
+        types do not tell which connection point belongs to which neighbor;
+        :meth:`Decomposition.build` keeps that.
+
+        Raises
+        ------
+        DecompositionError
+            If the net has no known name, an edge holds more than one linker, or
+            slots of one type hold different units, with the reason.
+        """
+        vertices, edges = self._placed_units
+        if self.name is None:
+            raise DecompositionError("The net has no known name.")
+        correspondence = self.identity.correspondences.get(self.name)
+        if correspondence is None:
+            raise DecompositionError(
+                "It is not known which unit belongs into which slot."
+            )
+        return choose_by_type(
+            self.database.get_topology(self.name),
+            correspondence,
+            vertices,
+            edges,
+        )
 
     @property
     def has_parallel_edges(self):

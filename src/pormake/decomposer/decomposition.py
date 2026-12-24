@@ -93,7 +93,8 @@ def decompose(
     Raises
     ------
     DecompositionError
-        If there is no answer, with the reason.
+        If there is no answer, with the reason. If there is one with other options,
+        they are in its attribute ``options``.
 
     Examples
     --------
@@ -150,8 +151,9 @@ def _judge_conflicts(crystal, stock, ambiguous):
         elif ambiguous == "raise":
             raise DecompositionError(
                 f"The file does not tell which atoms the framework of "
-                f"{crystal.name} consists of. {text} Pass ambiguous='accept' "
-                "to take the most likely arrangement."
+                f"{crystal.name} consists of. {text}",
+                options={"ambiguous": "accept"},
+                purpose="to take the most likely arrangement",
             )
         else:
             warnings.append(text)

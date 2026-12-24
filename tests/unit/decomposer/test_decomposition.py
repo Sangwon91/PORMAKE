@@ -1,6 +1,7 @@
 """Frameworks that PORMAKE builds must come apart into the same blocks."""
 
 import json
+import pickle
 import time
 from collections import Counter
 from dataclasses import replace
@@ -267,9 +268,15 @@ def test_doubts_about_the_atoms_come_first(tmp_path):
     # Oxygen and carbon at almost the same place.
     path = write_cyanide(tmp_path / "a.cif", 1, ("O1", "O", 0.42, 1))
 
-    with pytest.raises(pm.decomposer.DecompositionError, match="C0, O1"):
+    with pytest.raises(
+        pm.decomposer.DecompositionError,
+        match=r"C0, O1.*Pass ambiguous='accept'",
+    ) as error:
         pm.decompose(path)
-    parts = pm.decompose(path, ambiguous="accept")
+    assert "Pass" not in error.value.reason
+    copy = pickle.loads(pickle.dumps(error.value))
+    assert (str(copy), copy.options) == (str(error.value), error.value.options)
+    parts = pm.decompose(path, **error.value.options)
 
     assert parts.net.names == ("pcu",)
     (doubt,) = parts.doubts

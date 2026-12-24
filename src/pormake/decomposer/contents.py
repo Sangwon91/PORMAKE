@@ -205,9 +205,14 @@ def take_stock(crystal, *, certain=True):
                 f"{crystal.labels[i]}-{crystal.labels[j]} with "
                 f"{distance:.2f} Å."
             )
-        raise DecompositionError(
-            text + _hint_at_disorder(crystal) + _hint_at_hydrogen_bonds(crystal)
-        )
+        text += _hint_at_disorder(crystal)
+        if hint := _hint_at_hydrogen_bonds(crystal):
+            raise DecompositionError(
+                text + hint,
+                options={"hydrogen_bonds": True},
+                purpose="to take them as connections",
+            )
+        raise DecompositionError(text)
 
     ligands, solvent, charges = [], [], []
     contents = []
@@ -291,8 +296,7 @@ def _hint_at_hydrogen_bonds(crystal):
     return (
         f" The molecules are linked in {rank} direction{'s' * (rank > 1)} by "
         f"hydrogen bonds, the shortest one is {labels[d]}-{labels[h]}...{labels[a]} "
-        f"with {length:.2f} Å. Pass hydrogen_bonds=True to take them as "
-        "connections."
+        f"with {length:.2f} Å."
     )
 
 

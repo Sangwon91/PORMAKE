@@ -85,6 +85,10 @@ new = parts.replace({"E14": db.get_bb("E34")}).build()
 new = parts.replace({"E14": e34}).build(net="ideal")   # default: net="crystal"
 parts.nets()                                  # the net under every convention
 
+choice = parts.net.blocks_by_type             # a known net and units for its types
+pm.Builder().build_by_type(choice.topology, choice.node_bbs, choice.edge_bbs)
+parts.net.units_by_slot                       # one unit for each slot of parts.net.topology
+
 library = pm.decomposer.Library("folder")     # blocks of many files
 library.add("folder-with-cif-files", seconds=120, gigabytes=2)
 ```
@@ -102,7 +106,15 @@ Options of `decompose`, all by keyword:
 | `ambiguous` | `"raise"`, `"accept"` | What happens when a file leaves the arrangement open |
 | `database`, `name` | | Known nets; name of the crystal |
 
-Errors are `DecompositionError` (a `ValueError`) with a sentence that names the cause.
+Errors are `DecompositionError` (a `ValueError`) with a sentence that names the cause in
+`reason`. If another option gives an answer, it is in `options`, and `str(error)` ends with
+the advice to pass it. Notes and warnings hold no advice for Python, because the web page
+shows them, too; the docstrings do.
+
+`blocks_by_type` refuses what the types of a net cannot say: several linkers between the
+same two nodes, or different units on one type. It tells no more than the types do, so the
+builder may turn a block otherwise than in the crystal. `Decomposition.build` knows which
+connection point belongs to which neighbor and keeps that.
 
 ## Pipeline and modules
 

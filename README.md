@@ -1065,6 +1065,25 @@ parts.write("MOF-5")
 
 `write` puts the blocks, the net and the summary into a folder. PORMAKE can read the blocks and the net again.
 
+To go on with `Builder.build_by_type`, ask for the net and the units that belong on its types of nodes and edges:
+
+```python
+choice = parts.net.blocks_by_type
+print(choice.topology.name, choice.nodes, choice.edges)
+
+framework = pm.Builder().build_by_type(
+    topology=choice.topology,
+    node_bbs=choice.node_bbs,
+    edge_bbs=choice.edge_bbs,
+)
+```
+
+```text
+pcu {0: Unit: node1 = N16, C6O13Zn4, 6 connection points, 1 per cell} {(0, 0): Unit: linker1 = E14, C6H4, 2 connection points, 3 per cell}
+```
+
+If a crystal cannot be described that way, for example because two linkers join the same two nodes, this raises a `DecompositionError` with the reason. `parts.net.units_by_slot` gives the unit for each slot of `parts.net.topology` when units of one type differ.
+
 Some options for real crystals:
 
 - `convention` says where to cut. The same crystal has another net under another convention: MIL-53 is `sql` with rods, `bpq` with `"single-node"` and `rna` with `"all-node"`. `parts.nets()` lists them all, together with the net of the points of extension, by which frameworks with rods are usually named (`sra` for MIL-53).
@@ -1093,6 +1112,8 @@ Nets: 2 pcu
   E14: 1 files
   E34: 1 files
 ```
+
+If another option would give an answer, the error has it in `options`, for example `{"ambiguous": "accept"}`, so that a script can pass it on.
 
 The [web page](#command-line-and-web-page) takes one crystal at a time apart under **Crystal to blocks**. It offers the options for convention, solvent, hydrogen, hydrogen bonds and ambiguous files; `block` and `bonds` need Python.
 
