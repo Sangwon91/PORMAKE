@@ -22,7 +22,7 @@ def test_hkust1_composition(hkust1):
 def test_hkust1_cell_lengths_are_sane(hkust1):
     a, b, c = hkust1.atoms.cell.cellpar()[:3]
     # Cubic HKUST-1; lengths captured at ~27.14 on the baseline platform.
-    # Loose rel tolerance absorbs cross-platform jax/BLAS differences.
+    # Loose rel tolerance absorbs cross-platform BLAS differences.
     assert a == pytest.approx(27.14, rel=5e-2)
     assert b == pytest.approx(27.14, rel=5e-2)
     assert c == pytest.approx(27.14, rel=5e-2)
