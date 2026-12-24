@@ -40,9 +40,11 @@ from .twist import CLASH_WEIGHT, lay_linkers, measure_twists
 # mismatch of the planes at its ends, see `choose_node_fits`.
 BEND_WEIGHTS = (10.0, 100.0)
 
-# Orientations are never improved at the expense of the fit of the nodes. A
-# change of the RMSD below this is not a change.
+# Orientations are never improved at the expense of the fit of the nodes or
+# of the cell. Changes of the RMSD and of the misfit of the scaled net below
+# these values do not count.
 MAX_RMSD_INCREASE = 1e-3
+MAX_MISFIT_INCREASE = 5e-3
 
 # A cell that fills less than this fraction of the box spanned by its edge
 # lengths has collapsed to a plane. All bundled nets fill more than 0.8.
@@ -96,10 +98,11 @@ class _Draft:
         return _is_flat(self.atoms.cell)
 
     def fits_like(self, other):
-        """Return whether the nodes fit at least as well as in another draft."""
+        """Return whether nodes and cell fit as well as in another draft."""
         return (
             self.rmsds.max() <= other.rmsds.max() + MAX_RMSD_INCREASE
             and self.rmsds.mean() <= other.rmsds.mean() + MAX_RMSD_INCREASE
+            and self.relax_obj <= other.relax_obj + MAX_MISFIT_INCREASE
         )
 
     def strain(self):

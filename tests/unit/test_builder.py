@@ -1,9 +1,12 @@
-"""Assignment of building blocks to slots, without building anything."""
+"""Parts of the builder that can be checked without building anything."""
 
+import dataclasses
 import logging
 
 import numpy as np
 import pytest
+
+from pormake.builder import _Draft
 
 
 @pytest.fixture(scope="module")
@@ -78,3 +81,27 @@ def test_every_slot_gets_its_own_copy(builder, database, two_edge_classes):
     used = [bb for bb in bbs if bb is not None]
     assert len({id(bb) for bb in used}) == len(used)
     assert all(bb is not e14 for bb in used)
+
+
+def draft(**changes):
+    """Return a draft with only the numbers that acceptance looks at."""
+    fields = dict.fromkeys(field.name for field in dataclasses.fields(_Draft))
+    fields |= {"rmsds": np.array([0.10, 0.02]), "relax_obj": 0.05, **changes}
+    return _Draft(**fields)
+
+
+@pytest.mark.parametrize(
+    ("changes", "accepted"),
+    [
+        ({}, True),
+        ({"rmsds": np.array([0.05, 0.02]), "relax_obj": 0.01}, True),
+        # One node fits worse although the average improves.
+        ({"rmsds": np.array([0.11, 0.00])}, False),
+        # The worst node is as before but the average is higher.
+        ({"rmsds": np.array([0.10, 0.06])}, False),
+        # The nodes fit, but the cell had to give way.
+        ({"relax_obj": 0.06}, False),
+    ],
+)
+def test_draft_must_not_fit_worse_in_any_respect(changes, accepted):
+    assert draft(**changes).fits_like(draft()) == accepted

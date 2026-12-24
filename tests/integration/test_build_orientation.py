@@ -243,9 +243,19 @@ def test_everything_but_the_twist_stays_as_good(
 
 
 def test_nodes_are_chosen_for_their_fit_as_well(builder, database):
-    """Twists alone would leave the skewed N93 at an RMSD of 0.095."""
-    framework = build(builder, database, "dia", ("N93",), "E9")
-    assert framework.info["max_rmsd"] < 0.08
+    """Arms of the skewed N330 that bend opposite ways fit together."""
+    new, old = (
+        build(
+            builder,
+            database,
+            "lvt",
+            ["N330"],
+            "E206",
+            optimize_orientation=optimize,
+        )
+        for optimize in (True, False)
+    )
+    assert new.info["max_rmsd"] < 0.7 * old.info["max_rmsd"]
 
 
 def test_mirror_images_of_an_achiral_block_are_used(builder, database):

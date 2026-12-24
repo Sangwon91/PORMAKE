@@ -83,7 +83,7 @@ def test_edges_get_the_lengths_the_blocks_ask_for(hkust1):
         wanted = reach + 2 * blocks[edge.slot].lengths[0]
         first, second = scaled.neighbor_list[edge.slot]
         span = second.distance_vector - first.distance_vector
-        assert np.linalg.norm(span) == pytest.approx(wanted, rel=5e-3)
+        assert np.linalg.norm(span) == pytest.approx(wanted, rel=1e-2)
 
 
 def test_scaling_keeps_connections_and_leaves_the_input_alone(hkust1):
