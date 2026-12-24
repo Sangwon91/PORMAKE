@@ -2,6 +2,7 @@
 
 import ase.neighborlist
 import numpy as np
+from ase.geometry import find_mic
 
 import pormake
 from pormake.contacts import CLASH_FRACTION, clash_radii
@@ -33,6 +34,9 @@ def bond_vectors(framework):
     """Return the Cartesian vector of every bond."""
     i, j = framework.bonds.T
     positions = framework.atoms.positions
+    if framework.bond_images is None:
+        cell = framework.atoms.cell
+        return find_mic(positions[j] - positions[i], cell)[0]
     images = framework.bond_images @ framework.atoms.cell.array
     return positions[j] + images - positions[i]
 
