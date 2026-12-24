@@ -47,12 +47,14 @@ HKUST1 = {"topology": "tbo", "nodes": {"0": "N10", "1": "N409"}}
 
 
 class Answer:
-    """A response, with its body read on demand."""
+    """A response. Streamed bodies are read on demand, others at once."""
 
     def __init__(self, status, headers, body):
         self.status = int(status.split()[0])
         self.headers = dict(headers)
         self.body = body
+        if "Content-Length" in self.headers:
+            assert len(self.data) == int(self.headers["Content-Length"])
 
     @functools.cached_property
     def data(self):
@@ -437,7 +439,7 @@ def test_too_many_comparisons_are_refused(client):
     assert_refused(client.get(path), 503, "Try again")
     for body in running:
         body.close()
-    assert client.get(path).status == 200
+    assert len(client.get(path).lines) == 78
 
 
 def test_unknown_node_type_is_refused(client):
