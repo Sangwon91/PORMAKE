@@ -1185,13 +1185,14 @@ def _common_multiple(lengths, names):
             return repeats
         if best is None or strain < best[0]:
             best = (strain, repeats)
-    periods = dict(zip(names, lengths, strict=True))
-    message = "no common period for " + ", ".join(
-        f"{name} ({length:.3f} angstrom)" for name, length in periods.items()
+    periods = dict.fromkeys(
+        f"{name} ({length:.3f} angstrom)"
+        for name, length in zip(names, lengths, strict=True)
     )
+    message = "no common period for " + ", ".join(periods)
     if best is not None:
         message += (
-            f": the best multiples {best[1].tolist()} need a strain of "
+            f": {best[1].tolist()} periods come closest, but need a strain of "
             f"{100 * best[0]:.1f}%, the limit is {100 * MAX_STRAIN:.0f}%"
         )
     raise PeriodicBuildError(message)

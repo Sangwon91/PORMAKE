@@ -36,7 +36,11 @@ import numpy as np
 from ase.data import atomic_numbers, covalent_radii
 from ase.io.extxyz import key_val_dict_to_str, key_val_str_to_dict
 
+from .building_block import BuildingBlock
 from .utils import read_building_block_xyz
+
+# Bundled rods and sheets, and the linkers that belong to them.
+BLOCK_DIR = Path(__file__).parent / "database" / "periodic_bbs"
 
 # Atoms closer than this multiple of their covalent radii are bonded, unless
 # the bonds are given.
@@ -319,6 +323,47 @@ class PeriodicBlock:
             f"PeriodicBlock: {self.name} ({kind}), "
             f"# of connection points: {self.n_connection_points}"
         )
+
+
+def periodic_block_names():
+    """Return the names of the bundled rods, sheets and their linkers.
+
+    Returns
+    -------
+    list of str
+        Names to use with :func:`load_periodic_block`.
+    """
+    return sorted(path.stem for path in BLOCK_DIR.glob("*.xyz"))
+
+
+def load_periodic_block(name):
+    """Load a bundled rod or sheet, or a linker that belongs to one.
+
+    Parameters
+    ----------
+    name : str
+        One of :func:`periodic_block_names`.
+
+    Returns
+    -------
+    PeriodicBlock or BuildingBlock
+        The block; a finite linker is an ordinary ``BuildingBlock``.
+
+    Raises
+    ------
+    KeyError
+        If there is no such block.
+    """
+    if name not in periodic_block_names():
+        raise KeyError(
+            f"no periodic block {name!r}, there are "
+            + ", ".join(periodic_block_names())
+        )
+    path = BLOCK_DIR / f"{name}.xyz"
+    with path.open(encoding="utf-8") as file:
+        next(file)
+        is_periodic = "Lattice=" in next(file)
+    return PeriodicBlock(path) if is_periodic else BuildingBlock(path)
 
 
 def _find_bonds(atoms):
