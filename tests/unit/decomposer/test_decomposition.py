@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter
+from dataclasses import replace
 
 import ase
 import ase.build
@@ -10,6 +11,7 @@ import pytest
 
 import pormake as pm
 from pormake.decomposer import DecompositionError
+from pormake.decomposer.proof import Proof
 from pormake.decomposer.units import shape_of
 
 MOFS = {
@@ -112,6 +114,28 @@ def test_twist_of_linkers_is_told_apart(disguise, case):
     assert not check.is_reproduced
     assert check.without_twist < 0.2
     assert "If they were turned as in the crystal" in check.explain()
+
+
+def test_the_conclusion_comes_first(mof5):
+    """It tells a turned linker from a wrong decomposition."""
+    parts = pm.decompose(mof5)
+    proof = parts.verify()
+    first = str(proof).splitlines()[0]
+    assert first == proof.conclusion
+    assert first.startswith("The blocks and the net are right")
+    assert "PORMAKE builds the crystal from them" in first
+
+    parts_check, own, ideal = proof.checks[0]
+    turned = replace(own, max_heavy_displacement=1.5, without_twist=0.1)
+    text = Proof([[parts_check, turned, ideal]], 60.0).conclusion
+    assert "are right" in text
+    assert "turned about their axes" in text
+    moved = replace(own, max_heavy_displacement=1.5, without_twist=1.5)
+    text = Proof([[parts_check, moved, ideal]], 60.0).conclusion
+    assert "differs from the crystal by up to 1.5 Å" in text
+    wrong = replace(parts_check, reason="atoms are missing or occur twice")
+    text = Proof([[wrong, own, ideal]], 60.0).conclusion
+    assert text.startswith("The blocks and the net do not describe")
 
 
 def test_interpenetrating_frameworks_are_told_apart(mof5):

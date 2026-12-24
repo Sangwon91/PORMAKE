@@ -21,12 +21,13 @@ Atoms are compared one by one. Where a unit ends up in another place, the report
 how far it moved and turned.
 """
 
+import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from .comparison import compare, composition_difference
+from .comparison import Effort, compare, composition_difference
 from .errors import DecompositionError
 from .matching import Colors, Shape
 from .movement import SMALL_SHIFT, find_movements
@@ -79,6 +80,9 @@ class Check:
         chosen. Rods and sheets often fit together in several ways.
     is_mirrored : bool
         Whether the structure is the mirror image of the crystal.
+    is_cut : bool
+        Whether a search was given up before everything was tried, so that a
+        result could be missing or the displacements could be smaller.
     """
 
     kind: str
@@ -94,6 +98,7 @@ class Check:
     framework: object = field(default=None, repr=False)
     n_arrangements: int = 1
     is_mirrored: bool = False
+    is_cut: bool = False
 
     @property
     def is_reproduced(self):
@@ -132,6 +137,11 @@ class Check:
                     "in the crystal, atoms except hydrogen would be at most "
                     f"{self.without_twist:.2f} Å from their places."
                 )
+        if self.is_cut and not self.is_reproduced:
+            text += (
+                " Not all ways to lay the two structures on each other were "
+                "tried, so there may be a better one."
+            )
         return text
 
 
@@ -143,9 +153,17 @@ class Proof:
     ----------
     checks : list of list of Check
         The three checks of every framework.
+    seconds : float
+        The time that was given.
     """
 
     checks: list
+    seconds: float
+
+    @property
+    def is_cut(self):
+        """bool: Whether a search was given up, so more time could help."""
+        return any(check.is_cut for checks in self.checks for check in checks)
 
     def worst(self, kind):
         """Return the worst check of one kind among all frameworks.
@@ -197,9 +215,42 @@ class Proof:
         """float: Largest relative change of a length on that net."""
         return self.worst("own net").cell_change
 
+    @property
+    def conclusion(self):
+        """str: Whether the blocks and the net are right, in a sentence or two.
+
+        Turned linkers are told apart from a wrong decomposition.
+        """
+        if not self.is_complete:
+            return (
+                "The blocks and the net do not describe the crystal: "
+                f"{self.worst('parts').reason}."
+            )
+        text = (
+            "The blocks and the net are right: they hold every atom and every "
+            "bond of the crystal exactly once"
+        )
+        own = self.worst("own net")
+        if own.reason:
+            return f"{text}. PORMAKE did not build the crystal from them again."
+        if own.is_reproduced:
+            return (
+                f"{text}, and PORMAKE builds the crystal from them, with all "
+                f"atoms except hydrogen within {REPRODUCED} Å."
+            )
+        if own.without_twist <= REPRODUCED:
+            return (
+                f"{text}. What PORMAKE builds from them differs from the "
+                "crystal only by linkers that are turned about their axes."
+            )
+        return (
+            f"{text}. What PORMAKE builds from them differs from the crystal "
+            f"by up to {own.max_heavy_displacement:.1f} Å."
+        )
+
     def __str__(self):
-        """Return the checks in sentences, for all different frameworks."""
-        lines = []
+        """Return the outcome, and then the checks of every framework."""
+        lines = [self.conclusion]
         for k, checks in enumerate(self.checks):
             texts = [check.explain() for check in checks]
             if len(self.checks) > 1:
@@ -219,29 +270,35 @@ class Proof:
         )
 
 
-def prove(frameworks):
+def prove(frameworks, seconds=60.0):
     """Check all frameworks of a crystal.
 
     Parameters
     ----------
     frameworks : list of FrameworkNet
         The frameworks with their nets and units.
+    seconds : float, optional
+        Time after which no further search begins and those that run are given
+        up. The parts are checked in any case.
 
     Returns
     -------
     Proof
         The result, which may be that something could not be checked.
     """
-    return Proof(
-        [
-            [
-                _check_parts(framework.crystal, framework),
-                _check_own_net(framework.crystal, framework),
-                _check_ideal_net(framework.crystal, framework),
-            ]
-            for framework in frameworks
-        ]
-    )
+    deadline = time.monotonic() + seconds
+    checks = [[_check_parts(f.crystal, f)] for f in frameworks]
+    for kind, check in (
+        ("own net", _check_own_net),
+        ("ideal net", _check_ideal_net),
+    ):
+        for framework, found in zip(frameworks, checks, strict=True):
+            if time.monotonic() > deadline:
+                text = f"the time of {seconds:.0f} s was over before"
+                found.append(Check(kind, reason=text, is_cut=True))
+            else:
+                found.append(check(framework.crystal, framework, deadline))
+    return Proof(checks, seconds)
 
 
 def _check_parts(crystal, framework):
@@ -308,27 +365,32 @@ def _check_parts(crystal, framework):
     )
 
 
-def _check_own_net(crystal, framework):
+def _check_own_net(crystal, framework, deadline):
     """Build the framework on its net as it is in the crystal."""
     if framework.has_rods:
         try:
             net = shrink(framework.network)
-            built = build_rods(crystal, net, framework.units)
+            built = build_rods(
+                crystal, net, framework.units, deadline - time.monotonic()
+            )
         except DecompositionError as error:
-            return Check("own net", reason=str(error))
-        return _judge("own net", "", crystal, framework, built)
+            is_late = time.monotonic() > deadline
+            return Check("own net", reason=str(error), is_cut=is_late)
+        return _judge("own net", "", crystal, framework, built, deadline)
     if framework.network.rank < 2:
         text = "it is a chain, and PORMAKE builds layers and frameworks only"
         return Check("own net", reason=text)
-    return _check_net("own net", "", crystal, framework)
+    return _check_net("own net", "", crystal, framework, deadline)
 
 
-def _check_ideal_net(crystal, framework):
+def _check_ideal_net(crystal, framework, deadline):
     """Build the framework on the net that its own is named after."""
-    return _check_net("ideal net", framework.name or "", crystal, framework)
+    return _check_net(
+        "ideal net", framework.name or "", crystal, framework, deadline
+    )
 
 
-def _check_net(kind, name, crystal, framework):
+def _check_net(kind, name, crystal, framework, deadline):
     """Build the framework on a net that has a slot for each of its units."""
     network = framework.network
     try:
@@ -355,7 +417,9 @@ def _check_net(kind, name, crystal, framework):
         # A net that can fold may have got another cell, and where blocks may
         # turn either way the result may be the mirror image. The comparison
         # does not know which atom is which, so hydrogen has to fit as well.
-        other = _judge(kind, name, crystal, framework, [whole], REPRODUCED)
+        other = _judge(
+            kind, name, crystal, framework, [whole], deadline, REPRODUCED
+        )
         if other.max_displacement <= REPRODUCED:
             return other
     return check
@@ -389,13 +453,14 @@ def _interchangeable(crystal, network, order):
     return [np.array(group) for group in groups.values() if len(group) > 1]
 
 
-def _judge(kind, net, crystal, framework, built, within=None):
+def _judge(kind, net, crystal, framework, built, deadline, within=None):
     """Return the check for the structure that is closest to the crystal."""
     target, _ = crystal_of(crystal, framework.network)
+    effort = Effort(deadline, len(built) > _MAX_ARRANGEMENTS)
     best = None
     for whole in built[:_MAX_ARRANGEMENTS]:
         ours = as_periodic(whole.atoms, framework.network.rank)
-        result = compare(ours, target, within=within)
+        result = compare(ours, target, within=within, effort=effort)
         if result is not None and (
             best is None or result.rms_displacement < best[1].rms_displacement
         ):
@@ -410,9 +475,15 @@ def _judge(kind, net, crystal, framework, built, within=None):
             else "the result is so different that its atoms have no "
             "counterparts within 3 Å"
         )
-        return Check(kind, net, text, framework=built[0])
+        if effort.is_cut and not difference:
+            text = (
+                "the search for a way to lay it on the crystal was given up "
+                "before everything was tried"
+            )
+        return Check(kind, net, text, framework=built[0], is_cut=effort.is_cut)
     n = len(built) if framework.has_rods else 1
-    return _describe(kind, net, crystal, framework, *best, n)
+    check = _describe(kind, net, crystal, framework, *best, n)
+    return replace(check, is_cut=effort.is_cut)
 
 
 def _describe(

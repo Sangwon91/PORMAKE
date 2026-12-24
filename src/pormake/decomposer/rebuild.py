@@ -419,6 +419,27 @@ def ideal_net(network, topology, correspondence, name):
     return topology_from_graph(network.graph, cell, fractional, name)
 
 
+class _Rebuilder(Builder):
+    """Builds with blocks whose place in the net is known.
+
+    Usually every node is compared with the best fit of its block, and gets the
+    mirror image where that is better. The crystal has answered both.
+    """
+
+    def _match_nodes(self, topology, bbs, given, accuracy):
+        """Turn the block of every node by its permutation."""
+        if any(i not in given for i in topology.node_indices):
+            return super()._match_nodes(topology, bbs, given, accuracy)
+        blocks = [None] * topology.n_slots
+        permutations = [None] * topology.n_slots
+        for i in topology.node_indices:
+            permutations[i] = given[i]
+            blocks[i], _ = self.locator.locate_with_permutation(
+                topology.local_structure(i), bbs[i], given[i]
+            )
+        return blocks, permutations
+
+
 def build_from_slots(topology, slots, originals=None):
     """Build with given blocks on a net made from the framework.
 
@@ -449,7 +470,7 @@ def build_from_slots(topology, slots, originals=None):
         is_kept = [slot.permutation is not None for slot in slots]
         scaler = CrystalScaler(originals, is_kept)
     try:
-        return Builder(scaler=scaler).build(
+        return _Rebuilder(scaler=scaler).build(
             topology,
             [slot.block for slot in slots],
             permutations={

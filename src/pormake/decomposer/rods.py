@@ -183,7 +183,7 @@ def blocks_of_rods(net, units, replacements=None):
     return blocks
 
 
-def build_rods(crystal, net, units):
+def build_rods(crystal, net, units, seconds=None):
     """Build a framework of rods or sheets again.
 
     Parameters
@@ -194,6 +194,8 @@ def build_rods(crystal, net, units):
         The net between the blocks.
     units : list of (Unit, Member)
         The unit of every fragment.
+    seconds : float, optional
+        Longest time for the search, unlimited by default.
 
     Returns
     -------
@@ -209,7 +211,9 @@ def build_rods(crystal, net, units):
     topology = net_between_rods(crystal, net, crystal.name)
     blocks = blocks_of_rods(net, units)
     try:
-        return PeriodicBuilder().build_all(topology, blocks, wrap=False)
+        return PeriodicBuilder().build_all(
+            topology, blocks, wrap=False, seconds=seconds
+        )
     except PeriodicBuildError as error:
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
 

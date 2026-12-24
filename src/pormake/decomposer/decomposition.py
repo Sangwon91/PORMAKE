@@ -346,8 +346,15 @@ class Decomposition:
         )
         raise KeyError(f"{name!r} is no unit of {self.name}: {names}")
 
-    def verify(self):
+    def verify(self, seconds=60.0):
         """Build the crystal again and compare every atom.
+
+        Parameters
+        ----------
+        seconds : float, optional
+            About the longest time. Whether the blocks account for all atoms
+            and bonds is checked in any case. A search that is not finished by
+            then is given up, and the result says so.
 
         Returns
         -------
@@ -356,8 +363,10 @@ class Decomposition:
             bonds, and how close PORMAKE comes to the crystal on its own net
             and on the ideal one.
         """
-        if self.proof is None:
-            self.proof = prove(self.frameworks)
+        if self.proof is None or (
+            self.proof.is_cut and self.proof.seconds < seconds
+        ):
+            self.proof = prove(self.frameworks, seconds)
         return self.proof
 
     def nets(self):

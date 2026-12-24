@@ -7,6 +7,7 @@ how much the cell had to be stretched.
 """
 
 import itertools
+import time
 from collections import Counter
 from dataclasses import dataclass
 
@@ -193,6 +194,27 @@ class Comparison:
         return self.offsets[wanted, atoms]
 
 
+@dataclass
+class Effort:
+    """How long to search, and whether that was enough.
+
+    Attributes
+    ----------
+    deadline : float
+        Time at which to stop, on the clock of :func:`time.monotonic`.
+    is_cut : bool
+        Whether a search ended before everything was tried.
+    """
+
+    deadline: float = np.inf
+    is_cut: bool = False
+
+    @property
+    def is_over(self):
+        """bool: Whether the time is over."""
+        return time.monotonic() > self.deadline
+
+
 def _padded(vectors):
     """Return integer vectors with three components as tuples."""
     vectors = np.asarray(vectors, dtype=int)
@@ -229,7 +251,9 @@ def composition_difference(rebuilt, crystal):
     )
 
 
-def compare(rebuilt, crystal, partners=None, groups=None, within=None):
+def compare(
+    rebuilt, crystal, partners=None, groups=None, within=None, effort=None
+):
     """Lay a rebuilt framework on the crystal and measure the difference.
 
     Parameters
@@ -248,6 +272,9 @@ def compare(rebuilt, crystal, partners=None, groups=None, within=None):
     within : float, optional
         Give up early on relations by which atoms are farther than this
         (angstrom) from their partners.
+    effort : Effort, optional
+        When to stop the search. It is told if not everything was tried, which
+        can also be because of the limits in this module.
 
     Returns
     -------
@@ -272,10 +299,13 @@ def compare(rebuilt, crystal, partners=None, groups=None, within=None):
         return _pair(rebuilt, crystal, matrix, shift, whole, whole, known)
 
     best = None
+    effort = effort or Effort()
     # The shift of a trial comes from a single atom, which can be off as well.
-    coarse = _COARSE if within is None else min(_COARSE, 2 * within)
-    for trial in _relations(rebuilt, crystal, coarse):
-        result = _pair(rebuilt, crystal, *trial)
+    coarse, reaches = _COARSE, _REACHES
+    if within is not None:
+        coarse, reaches = min(_COARSE, 2 * within), (2 * within,)
+    for trial in _relations(rebuilt, crystal, coarse, effort):
+        result = _pair(rebuilt, crystal, *trial, reaches=reaches)
         if result is not None and (
             best is None or result.rms_displacement < best.rms_displacement
         ):
@@ -285,7 +315,9 @@ def compare(rebuilt, crystal, partners=None, groups=None, within=None):
     return best
 
 
-def _pair(rebuilt, crystal, matrix, shift, ours, theirs, known=None):
+def _pair(
+    rebuilt, crystal, matrix, shift, ours, theirs, known=None, reaches=()
+):
     """Find the partners of all atoms for a relation of the cells.
 
     Parameters
@@ -300,6 +332,9 @@ def _pair(rebuilt, crystal, matrix, shift, ours, theirs, known=None):
     known : tuple, optional
         The partner of every atom of the crystal, and the groups of atoms that
         may exchange them.
+    reaches : sequence of float
+        Without ``known``, the distances (angstrom) within which partners are
+        looked for, one after the other.
     """
     rebuilt, _ = rebuilt.repeated(ours)
     n_atoms = len(crystal.numbers)
@@ -314,7 +349,7 @@ def _pair(rebuilt, crystal, matrix, shift, ours, theirs, known=None):
             lattice = _short_basis(crystal.lattice)
             found = _match_groups(crystal.positions, moved, lattice, *known)
         else:
-            found = _match(crystal, rebuilt.numbers, moved, cell)
+            found = _match(crystal, rebuilt.numbers, moved, cell, reaches)
         if found is None:
             return None
         partners, offsets = found
@@ -358,7 +393,7 @@ def _match_groups(positions, moved, lattice, partners, groups):
     return partners, offsets - np.rint(offsets @ inverse) @ lattice
 
 
-def _match(crystal, numbers, moved, cell, reaches=_REACHES):
+def _match(crystal, numbers, moved, cell, reaches):
     """Give each atom of the crystal its own partner of the same element.
 
     Returns
@@ -484,7 +519,7 @@ def _frame(lattice):
     return np.vstack([lattice, normal / np.linalg.norm(normal)])
 
 
-def _relations(rebuilt, crystal, coarse):
+def _relations(rebuilt, crystal, coarse, effort):
     """Yield likely relations between two structures, the best ones first.
 
     The rarest atoms must lie closer than ``coarse`` to others of their kind.
@@ -504,7 +539,9 @@ def _relations(rebuilt, crystal, coarse):
     inverse = np.linalg.pinv(crystal.lattice)
 
     trials, n_shifts = [], 0
-    for vectors in _similar_bases(short, theirs, crystal.lattice, coarse):
+    for vectors in _similar_bases(
+        short, theirs, crystal.lattice, coarse, effort
+    ):
         common = _common_cell(crystal.lattice @ np.linalg.pinv(vectors))
         if common is None:
             continue
@@ -534,15 +571,21 @@ def _relations(rebuilt, crystal, coarse):
                 else:
                     trials.append((misfit, matrix, shift, common))
             n_shifts += len(theirs)
-        if len(trials) > _MAX_TRIALS or n_shifts > _MAX_SHIFTS:
+        if (
+            len(trials) > _MAX_TRIALS
+            or n_shifts > _MAX_SHIFTS
+            or effort.is_over
+        ):
+            effort.is_cut = True
             break
     trials.sort(key=lambda trial: round(trial[0], 6))
     n_left = _MAX_PAIRED_ATOMS
-    for _, matrix, shift, (in_ours, in_theirs) in trials[:_MAX_FULL_TRIALS]:
+    for k, (_, matrix, shift, (in_ours, in_theirs)) in enumerate(trials):
+        if k == _MAX_FULL_TRIALS or n_left < 0 or effort.is_over:
+            effort.is_cut = True
+            return
         yield matrix, shift, in_ours @ change, in_theirs
         n_left -= len(crystal.numbers) * round(abs(np.linalg.det(in_theirs)))
-        if n_left < 0:
-            return
 
 
 def _landmarks(rebuilt, crystal):
@@ -646,7 +689,7 @@ def _short_basis(lattice):
             return basis
 
 
-def _similar_bases(basis, points, lattice, coarse):
+def _similar_bases(basis, points, lattice, coarse, effort):
     """Yield translations of the crystal that are similar to some vectors.
 
     The crystal may deviate a little from a structure with a smaller cell, so
@@ -676,6 +719,7 @@ def _similar_bases(basis, points, lattice, coarse):
     )
     vectors = vectors[fits]
     vectors = vectors[np.argsort(norms[fits].round(3), kind="stable")]
+    effort.is_cut |= len(vectors) > _MAX_VECTORS
     good = []
     for vector in vectors[:_MAX_VECTORS]:
         for some in (points[:4], points[4:]):
@@ -694,8 +738,10 @@ def _similar_bases(basis, points, lattice, coarse):
     pools = []
     for length in lengths:
         strain = np.abs(norms / length - 1)
-        closest = np.argsort(strain.round(4), kind="stable")[:_MAX_POOL]
-        pools.append(good[closest[strain[closest] < MAX_STRAIN]])
+        closest = np.argsort(strain.round(4), kind="stable")
+        closest = closest[strain[closest] < MAX_STRAIN]
+        effort.is_cut |= len(closest) > _MAX_POOL
+        pools.append(good[closest[:_MAX_POOL]])
     metric = basis @ basis.T
     cosines = metric / np.outer(lengths, lengths)
     volume = np.sqrt(np.linalg.det(metric))
@@ -720,6 +766,7 @@ def _similar_bases(basis, points, lattice, coarse):
             misfit = float(np.abs(ours - metric).max())
             ranked.append((round(misfit, 3), len(ranked), vectors))
     ranked.sort(key=lambda entry: entry[:2])
+    effort.is_cut |= len(ranked) > _MAX_RELATIONS
     for *_, vectors in ranked[:_MAX_RELATIONS]:
         yield vectors
 

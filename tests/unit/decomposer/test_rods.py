@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 
 import pormake as pm
+from pormake.decomposer import DecompositionError
+from pormake.decomposer.rods import build_rods, shrink
 
 FRAMEWORKS = {
     "mof74": ("hcb", "Zn-MOF-74", "dobdc-ring"),
@@ -137,3 +139,27 @@ def test_sheets_come_out_whole(disguise, whole):
     proof = parts.verify()
     assert proof.is_complete
     assert proof.max_displacement < 0.05
+
+
+def test_the_search_for_an_arrangement_can_be_given_up(framework):
+    _, built = framework
+    parts = pm.decompose(built.atoms)
+    late = parts.verify(seconds=0.0)
+    assert late.is_complete
+    assert late.is_cut
+    assert not late.is_reproduced
+    assert "the time of 0 s was over" in late.worst("own net").reason
+    assert "did not build the crystal" in late.conclusion
+    # What was given up is tried again if there is more time.
+    proof = parts.verify()
+    assert not proof.is_cut
+    assert proof.is_reproduced
+    assert parts.verify(seconds=0.0) is proof
+
+
+def test_the_builder_says_that_it_gave_up(build):
+    parts = pm.decompose(build("mil53").atoms)
+    (framework,) = parts.frameworks
+    net = shrink(framework.network)
+    with pytest.raises(DecompositionError, match="given up after 0 s"):
+        build_rods(framework.crystal, net, framework.units, seconds=0.0)

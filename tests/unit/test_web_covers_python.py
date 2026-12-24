@@ -169,6 +169,9 @@ NOT_NEEDED = {
     "PeriodicBlock.transformed(shift)": _PART_OF_BUILD,
     "PeriodicBuilder": "the page has one",
     "PeriodicBuilder.build(wrap)": _WRAPPED,
+    "PeriodicBuilder.build_all(seconds)": (
+        "the page stops a build that takes too long by itself"
+    ),
     "PeriodicBuilder.build_all(wrap)": _WRAPPED,
     "rotation": _PART_OF_BUILD,
     "sheet_symmetries": _PART_OF_BUILD,
@@ -238,6 +241,7 @@ NOT_NEEDED = {
     "Decomposition.replace": _OPEN,
     "Decomposition.summary": _OPEN,
     "Decomposition.verify": _OPEN,
+    "Decomposition.verify(seconds)": _OPEN,
     "Decomposition.write": _OPEN,
     "Design": _OPEN,
     "Design.build": _OPEN,
