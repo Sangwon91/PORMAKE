@@ -355,7 +355,7 @@ def _check_net(kind, name, crystal, framework):
         # A net that can fold may have got another cell, and where blocks may
         # turn either way the result may be the mirror image. The comparison
         # does not know which atom is which, so hydrogen has to fit as well.
-        other = _judge(kind, name, crystal, framework, [whole])
+        other = _judge(kind, name, crystal, framework, [whole], REPRODUCED)
         if other.max_displacement <= REPRODUCED:
             return other
     return check
@@ -389,13 +389,13 @@ def _interchangeable(crystal, network, order):
     return [np.array(group) for group in groups.values() if len(group) > 1]
 
 
-def _judge(kind, net, crystal, framework, built):
+def _judge(kind, net, crystal, framework, built, within=None):
     """Return the check for the structure that is closest to the crystal."""
     target, _ = crystal_of(crystal, framework.network)
     best = None
     for whole in built[:_MAX_ARRANGEMENTS]:
         ours = as_periodic(whole.atoms, framework.network.rank)
-        result = compare(ours, target)
+        result = compare(ours, target, within=within)
         if result is not None and (
             best is None or result.rms_displacement < best[1].rms_displacement
         ):

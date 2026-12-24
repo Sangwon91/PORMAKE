@@ -223,7 +223,7 @@ def composition_difference(rebuilt, crystal):
     )
 
 
-def compare(rebuilt, crystal, partners=None, groups=None):
+def compare(rebuilt, crystal, partners=None, groups=None, within=None):
     """Lay a rebuilt framework on the crystal and measure the difference.
 
     Parameters
@@ -239,6 +239,9 @@ def compare(rebuilt, crystal, partners=None, groups=None):
         Atoms of the crystal that can stand for each other, together with
         ``partners``. A symmetric unit may lie on itself in several ways, and
         the closest partner within the group counts.
+    within : float, optional
+        Give up early on relations by which atoms are farther than this
+        (angstrom) from their partners.
 
     Returns
     -------
@@ -263,7 +266,9 @@ def compare(rebuilt, crystal, partners=None, groups=None):
         return _pair(rebuilt, crystal, matrix, shift, whole, whole, known)
 
     best = None
-    for trial in _relations(rebuilt, crystal):
+    # The shift of a trial comes from a single atom, which can be off as well.
+    coarse = _COARSE if within is None else min(_COARSE, 2 * within)
+    for trial in _relations(rebuilt, crystal, coarse):
         result = _pair(rebuilt, crystal, *trial)
         if result is not None and (
             best is None or result.rms_displacement < best.rms_displacement
@@ -429,8 +434,10 @@ def _frame(lattice):
     return np.vstack([lattice, normal / np.linalg.norm(normal)])
 
 
-def _relations(rebuilt, crystal):
+def _relations(rebuilt, crystal, coarse):
     """Yield likely relations between two structures, the best ones first.
+
+    The rarest atoms must lie closer than ``coarse`` to others of their kind.
 
     Yields
     ------
@@ -447,7 +454,7 @@ def _relations(rebuilt, crystal):
     inverse = np.linalg.pinv(crystal.lattice)
 
     trials, n_shifts = [], 0
-    for vectors in _similar_bases(short, theirs, crystal.lattice):
+    for vectors in _similar_bases(short, theirs, crystal.lattice, coarse):
         common = _common_cell(crystal.lattice @ np.linalg.pinv(vectors))
         if common is None:
             continue
@@ -471,7 +478,7 @@ def _relations(rebuilt, crystal):
                     gaps = (some + shift)[:, np.newaxis] - theirs
                     gaps -= np.rint(gaps @ inverse) @ crystal.lattice
                     nearest = np.sum(gaps**2, axis=-1).min(axis=1)
-                    if nearest.max() > _COARSE**2:
+                    if nearest.max() > coarse**2:
                         break
                     misfit += float(nearest.sum())
                 else:
@@ -589,7 +596,7 @@ def _short_basis(lattice):
             return basis
 
 
-def _similar_bases(basis, points, lattice):
+def _similar_bases(basis, points, lattice, coarse):
     """Yield translations of the crystal that are similar to some vectors.
 
     The crystal may deviate a little from a structure with a smaller cell, so
@@ -626,7 +633,7 @@ def _similar_bases(basis, points, lattice):
                 continue
             gaps = (some + vector)[:, np.newaxis] - points
             gaps -= np.rint(gaps @ inverse) @ lattice
-            if np.sum(gaps**2, axis=-1).min(axis=1).max() > _COARSE**2:
+            if np.sum(gaps**2, axis=-1).min(axis=1).max() > coarse**2:
                 break
         else:
             good.append(vector)
