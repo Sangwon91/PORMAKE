@@ -2,6 +2,7 @@
 
 import ase
 import numpy as np
+import pytest
 
 from pormake.decomposer.bonding import find_bonds
 from pormake.decomposer.crystal import read_crystal
@@ -56,7 +57,7 @@ def test_metal_atoms_of_an_oxide_cluster_are_not_bonded():
 
 
 def test_long_contact_is_reported_but_not_that_of_a_chelate():
-    _, found = bonded("CuO", [(0, 0, 0), (2.5, 0, 0)])
+    _, found = bonded("CuO", [(0, 0, 0), (2.6, 0, 0)])
     assert [(i, j) for i, j, *_ in found.contacts] == [(0, 1)]
     assert len(found.ends) == 0
 
@@ -87,3 +88,13 @@ def test_bond_vectors_follow_the_images():
     crystal = read_crystal(atoms)
 
     np.testing.assert_allclose(crystal.bond_vectors, [[-1.1, 0, 0]])
+
+
+@pytest.mark.parametrize(
+    "metal, distance, is_bond",
+    [("Cd", 2.65, True), ("Cd", 2.75, False), ("La", 3.4, False)],
+)
+def test_long_bonds_to_donors(metal, distance, is_bond):
+    pairs, found = bonded([metal, "O"], [(0, 0, 0), (distance, 0, 0)])
+    assert bool(pairs) == is_bond
+    assert bool(found.contacts) != is_bond

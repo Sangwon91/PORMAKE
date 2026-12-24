@@ -90,9 +90,29 @@ def _bundled():
 @lru_cache(maxsize=256)
 def _load(name):
     """Return the shape of a bundled block."""
+    return shape_of_block(_block(name))
+
+
+@lru_cache(maxsize=256)
+def _load_as_listed(name):
+    """Return the shape of a bundled block with the bonds of its file.
+
+    Frameworks built by PORMAKE have these bonds.
+    """
+    block, shape = _block(name), _load(name)
+    return Shape(
+        shape.numbers.copy(),
+        shape.positions.copy(),
+        [tuple(pair) for pair in block.bonds.tolist()],
+        shape.lattice,
+    )
+
+
+def _block(name):
+    """Return a bundled block."""
     if name in periodic_block_names():
-        return shape_of_block(load_periodic_block(name))
-    return shape_of_block(Database(download=False).get_bb(name))
+        return load_periodic_block(name)
+    return Database(download=False).get_bb(name)
 
 
 def recognize(shape, colors):
@@ -113,8 +133,11 @@ def recognize(shape, colors):
     key = _composition(shape.numbers, len(shape.lattice))
     found = []
     for name in _bundled().get(key, ()):
-        other = colors.paint(_load(name))
-        if isomorphism(shape, other) is None:
+        for load in (_load, _load_as_listed):
+            other = colors.paint(load(name))
+            if isomorphism(shape, other) is not None:
+                break
+        else:
             continue
         placements = [
             p.rmsd for p in superpose(shape, other, tolerance=3.0) if p

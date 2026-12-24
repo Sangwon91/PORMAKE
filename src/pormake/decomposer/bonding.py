@@ -1,7 +1,8 @@
 """Find the bonds of a crystal from the distances between its atoms.
 
 Two atoms are bonded if they are closer than 1.2 times the sum of their covalent
-radii, as everywhere in the package. For large metal atoms this limit is so wide
+radii, as everywhere in the package. The bonds of metal atoms to donors such as
+oxygen are softer and may be a little longer. For large metal atoms this limit is so wide
 that it includes the atoms behind the ones they are bonded to, and hydrogen atoms
 may come close to more than one atom. Such pairs are taken out again.
 """
@@ -23,6 +24,13 @@ BOND_SCALE = 1.2
 # atoms of an oxide cluster across the oxygen atoms between them.
 METAL_BOND_SCALE = 1.1
 MAX_METAL_BOND = 3.4
+
+# The distances between metal atoms and N or O in the bundled building blocks have
+# a gap from 1.28 to 1.36 times the radii. The second oxygen atom of a carboxylate
+# on Cd is just below it. For the largest metal atoms the radii are so generous
+# that the wider limit holds only up to a distance (angstrom).
+DONOR_BOND_SCALE = 1.28
+MAX_LONG_BOND = 2.8
 
 # Contacts up to this multiple between a metal atom and a donor are reported.
 CONTACT_SCALE = 1.35
@@ -92,8 +100,18 @@ def find_bonds(numbers, positions, cell):
     ):
         image = tuple(image)
         both = metal[i] and metal[j]
-        limit = METAL_BOND_SCALE if both else BOND_SCALE
-        if ratio <= limit and not (both and distance > MAX_METAL_BOND):
+        to_donor = (metal[i] and numbers[j] in _DONORS) or (
+            metal[j] and numbers[i] in _DONORS
+        )
+        if both:
+            is_bond = ratio <= METAL_BOND_SCALE and distance <= MAX_METAL_BOND
+        else:
+            is_bond = ratio <= BOND_SCALE or (
+                to_donor
+                and ratio <= DONOR_BOND_SCALE
+                and distance <= MAX_LONG_BOND
+            )
+        if is_bond:
             near[i][j, image] = ratio
         elif metal[i] and numbers[j] in _DONORS:
             contacts.append((i, j, image, distance))
