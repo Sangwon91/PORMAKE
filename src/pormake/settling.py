@@ -57,6 +57,7 @@ from .joint_symmetry import (
     Shapes,
     Symmetry,
     best_rotations,
+    cell_operations,
     kept_directions,
     kept_strains,
     put_in_order,
@@ -146,8 +147,9 @@ class _Candidate(NamedTuple):
         What the cell may do without losing the symmetry.
     order : int
         Number of operations.
-    skew : float
-        How far the given cell is from having the symmetry.
+    skew, turn : float
+        How far the given cell is from having the symmetry, and how far
+        (degrees) a given block has to turn for it.
     space_group : str
     """
 
@@ -156,10 +158,35 @@ class _Candidate(NamedTuple):
     strains: np.ndarray
     order: int
     skew: float
+    turn: float
     space_group: str
 
 
-def settle(blocks, joints, cell):
+def unsettled(blocks, joints, cell):
+    """Measure the strain of blocks that stay where they are.
+
+    Parameters
+    ----------
+    blocks, joints, cell
+        As for :func:`settle`.
+
+    Returns
+    -------
+    Settled
+        With the given blocks and cell.
+    """
+    order, joints = put_in_order(blocks, joints)
+    model = RigidBlocks([blocks[i] for i in order], joints, cell)
+    return _unchanged(blocks, model)
+
+
+def _unchanged(blocks, model):
+    """Return the given blocks and cell as the result."""
+    strain = model.strain(model.placed)
+    return Settled(blocks, model.placed.cell, False, strain, strain, "", False)
+
+
+def settle(blocks, joints, cell, *, keep_volume=False):
     """Move rigid blocks and the cell until the joints fit best.
 
     Parameters
@@ -172,6 +199,10 @@ def settle(blocks, joints, cell):
         other block.
     cell : numpy.ndarray of shape (3, 3)
         Lattice vectors as rows.
+    keep_volume : bool, optional
+        Whether the cell must not shrink. This is for a net whose volume is
+        known to be arbitrary, so that the given one was a choice. By default
+        it may lose up to half of the largest volume that the joints allow.
 
     Returns
     -------
@@ -180,20 +211,23 @@ def settle(blocks, joints, cell):
     """
     order, joints = put_in_order(blocks, joints)
     model = RigidBlocks([blocks[i] for i in order], joints, cell)
-    before = model.strain(model.placed)
+    unchanged = _unchanged(blocks, model)
+    before = unchanged.strain
     same = SAME_STRAIN * len(model.first)
-    unchanged = Settled(
-        blocks, model.placed.cell, False, before, before, "", False
-    )
     if before <= same:
         return unchanged
 
     given = _Given(model)
-    model.min_volume = given.symmetry.min_volume(model.placed.cell)
-    candidates = _settle_bends(given, same) if model.bent.any() else []
+    model.min_volume = (
+        abs(np.linalg.det(model.placed.cell))
+        if keep_volume
+        else given.symmetry.min_volume(model.placed.cell)
+    )
+    leaning = (model.bent | model.stepped).any()
+    candidates = _settle_bends(given, same) if leaning else []
     if not any(c.strain <= same for c in candidates):
         candidates += _settle_as_placed(given, freely=not candidates)
-    chosen = _choose_improvement(model, candidates, before, same)
+    chosen = _choose_improvement(given, candidates, before, same)
     if chosen is None:
         return unchanged
     best, arrangement, strain = chosen
@@ -210,7 +244,7 @@ def settle(blocks, joints, cell):
     )
 
 
-def _choose_improvement(model, candidates, before, same):
+def _choose_improvement(given, candidates, before, same):
     """Return the best candidate that improves the given arrangement.
 
     Candidates are compared with symmetric blocks, and the best one is judged
@@ -219,8 +253,8 @@ def _choose_improvement(model, candidates, before, same):
 
     Parameters
     ----------
-    model : RigidBlocks
-        The joined blocks.
+    given : _Given
+        The given arrangement.
     candidates : list of _Candidate
         What was found.
     before : float
@@ -233,24 +267,27 @@ def _choose_improvement(model, candidates, before, same):
     tuple of (_Candidate, Arrangement, float) or None
         The candidate, and arrangement and strain with the blocks at hand.
     """
-    # A symmetric cell is worth a little strain if there would be none to pay
-    # with symmetric blocks. Strain is a sum of squares, so the unknown part of
-    # the shapes, which alone would strain the joints by ``same``, adds to the
-    # root.
-    limit = (before**0.5 + same**0.5) ** 2
+    # Order is worth a little strain if there would be none to pay with
+    # symmetric blocks.
+    model = given.model
+    limit = _tolerated(before, same)
     closest = min(1.0, model.closest(model.placed))
     while candidates:
         best = _choose(candidates, same)
         motions = scipy.sparse.block_diag(
             [scipy.sparse.identity(6 * model.n), best.strains.T], "csr"
         )
-        arrangement, strain = _with_own_shapes(model, best, motions, same)
+        found = *_with_own_shapes(model, best, motions, same), motions
+        if best.skew <= SAME_CELL:
+            found = _in_given_lattice(given, found, same)
+        arrangement, strain, motions = found
         accepted = before - same
-        if best.strain < before and best.skew > SAME_CELL:
-            accepted = limit
-        elif best.strain < before and accepted <= strain < limit:
-            # The given arrangement is as good and as symmetric.
-            return None
+        if best.strain < before + same:
+            if best.skew > SAME_CELL or best.turn > TURN_LIMITS[0]:
+                accepted = limit
+            elif accepted <= strain < limit:
+                # The given arrangement is as good and as symmetric.
+                return None
         if strain < accepted:
             arrangement, strain = _clear(
                 model, arrangement, strain, motions, (closest, accepted, same)
@@ -261,6 +298,59 @@ def _choose_improvement(model, candidates, before, same):
             c for c in candidates if c is not best and c.strain < before - same
         ]
     return None
+
+
+def _tolerated(strain, same):
+    """Return how much strain is as good as another one.
+
+    Strain is a sum of squares, so the unknown part of the shapes, which alone
+    would strain the joints by ``same``, adds to the root.
+    """
+    return (strain**0.5 + same**0.5) ** 2
+
+
+def _in_given_lattice(given, found, same):
+    """Keep the symmetry of the given cell if that costs little strain.
+
+    Linkers without symmetry, like a ring with one substituent, are turned at
+    random, and every such arrangement pulls the cell a little askew. In a
+    crystal this averages out.
+
+    Parameters
+    ----------
+    given : _Given
+        The given arrangement.
+    found : tuple of (Arrangement, float, scipy.sparse.csr_matrix)
+        A better arrangement, its strain and how it may move.
+    same : float
+        Strain that is not noticeable.
+
+    Returns
+    -------
+    tuple of (Arrangement, float, scipy.sparse.csr_matrix)
+    """
+    model, symmetry = given.model, given.symmetry
+    arrangement, strain, _ = found
+    rotations = given.action.rotations
+    members = cell_operations(model.placed.cell, rotations, SAME_CELL)
+    if skew(arrangement.cell, rotations[members]) <= SAME_CELL or not [
+        *symmetry.closed_groups([members])
+    ]:
+        return found
+    action = symmetry.action(members, arrangement.cell)
+    motions = scipy.sparse.block_diag(
+        [
+            scipy.sparse.identity(6 * model.n),
+            kept_strains(action, symmetry.layers).T,
+        ],
+        "csr",
+    )
+    fractional = arrangement.centers @ np.linalg.inv(arrangement.cell)
+    start = arrangement._replace(
+        centers=fractional @ action.cell, cell=action.cell
+    )
+    held, cost = model.relax(start, motions)
+    return (held, cost, motions) if cost < _tolerated(strain, same) else found
 
 
 def _is_worse(model, arrangement, closest):
@@ -453,14 +543,16 @@ def _candidate(given, members, action, relaxed):
         kept_strains(action, given.symmetry.layers),
         len(members),
         skew(given.model.placed.cell, action.rotations),
+        given.comparison.turns[members].max(),
         given.symmetry.symbol(members),
     )
 
 
 def _settle_bends(given, same):
-    """Lay the bent linkers anew in every way that is worth trying.
+    """Lay bent and stepped linkers anew in every way that is worth trying.
 
-    The groups are visited from the full one downwards. An arrangement
+    The groups are visited downwards from that of all operations that the
+    shapes of the blocks allow. An arrangement
     without noticeable strain ends the search after the groups of the same
     size, as no smaller one can do better. Otherwise it goes on below the
     best group of a step, as long as that is noticeably better than those
@@ -483,7 +575,7 @@ def _settle_bends(given, same):
     budget = MAX_RELAXED_BLOCKS
     fitting = 0  # Size of the groups that leave no noticeable strain.
     seen = set()
-    level = [symmetry.full]
+    level = [symmetry.common(given.comparison)]
     n_groups = 1
     for _ in range(MAX_DEPTH + 1):
         impossible, possible = [], []
@@ -539,7 +631,11 @@ class _Attempt(NamedTuple):
 
 
 class _Bends:
-    """Starts of the search for the sides that bent linkers point to.
+    """Starts of the search for the sides that linkers lean to.
+
+    The bend of a bent linker lies on one side of the line between its
+    neighbors. A stepped linker leaves this line to one side at its start and
+    to the opposite one at its end. The start is where its axis begins.
 
     Parameters
     ----------
@@ -548,19 +644,20 @@ class _Bends:
     """
 
     def __init__(self, given):
-        """Find the line and the sides of every bent linker."""
+        """Find the line and the sides of every bent or stepped linker."""
         self.given = given
         self.model = model = given.model
         self.action = given.action
-        self.linkers = np.flatnonzero(model.bent)
+        self.linkers = np.flatnonzero(model.bent | model.stepped)
         self.tried = []
         self.back = np.swapaxes(self.action.turns, 1, 2)
         cell = self.action.cell
         self.reference = unit(REFERENCE @ cell)
         self.axes, self.leans = self._sides(given.symmetry.net.vectors() @ cell)
+        self.senses = self._find_senses()
 
     def _sides(self, vectors):
-        """Return the line of every bent linker and where its bend may go.
+        """Return the line of every linker and to which side it may lean.
 
         Parameters
         ----------
@@ -570,11 +667,12 @@ class _Bends:
 
         Returns
         -------
-        axes : dict of int to numpy.ndarray
-            Direction of the line between the neighbors, per linker.
+        axes : numpy.ndarray of shape (n, 3)
+            Direction of the line between the neighbors, zero for nodes.
         leans : dict of int to numpy.ndarray
-            Direction across it towards the other joints of the neighbors.
-            It is zero if they cancel each other.
+            Direction across it towards the other joints of the neighbors,
+            for a stepped linker those of the neighbor at its start. It is
+            zero if they cancel each other.
         """
         model = self.model
         arms = unit(vectors)
@@ -591,26 +689,41 @@ class _Bends:
             ):
                 if body in outward:
                     outward[body][point] = arm, total[other] + arm
-        axes, leans = {}, {}
+        axes, leans = np.zeros((model.n, 3)), {}
         for body, ends in outward.items():
             (start, near), (stop, far) = ends[0], ends[1]
             axis = unit(stop - start)
-            axes[body] = axis * (1 if axis @ self.reference > 0 else -1)
-            lean = near + far
+            sense = 1 if axis @ self.reference > 0 else -1
+            axes[body] = sense * axis
+            lean = sense * (near - far) if model.stepped[body] else near + far
             leans[body] = lean - (lean @ axis) * axis
         return axes, leans
 
-    def _choices(self, action, body):
-        """Return the directions for the bend of a linker, best guess first.
+    def _find_senses(self):
+        """Return the sign that each operation gives to the side of a block.
+
+        It is -1 for a stepped linker whose image has its start where the
+        linker has its end.
+
+        Returns
+        -------
+        numpy.ndarray of shape (g, n)
+        """
+        turned = np.einsum("bi,gij->gbj", self.axes, self.action.turns)
+        along = np.einsum("gbj,gbj->gb", turned, self.axes[self.action.bodies])
+        return np.where(self.model.stepped & (along < 0), -1, 1)
+
+    def _choices(self, members, action, body):
+        """Return the sides that a linker may lean to, best guess first.
 
         Only a direction that all operations keep that leave the linker in
         place is possible.
         """
         axis, lean = self.axes[body], self.leans[body]
         across = np.eye(3) - np.outer(axis, axis)
-        kept = kept_directions(
-            across @ action.turns[action.bodies[:, body] == body] @ across
-        )
+        fixed = action.bodies[:, body] == body
+        senses = self.senses[members[fixed], body, None, None]
+        kept = kept_directions(across @ (senses * action.turns[fixed]) @ across)
         if not len(kept):
             return []
         clear = np.linalg.norm(lean) > 1e-3
@@ -647,7 +760,7 @@ class _Bends:
         action = self.action.subset(members)
         first, element = action.orbits()
         bodies = [int(k) for k in self.linkers if first[k] == k]
-        choices = [self._choices(action, body) for body in bodies]
+        choices = [self._choices(members, action, body) for body in bodies]
         if not all(choices):
             return _Attempt(None, None, 0)
 
@@ -691,13 +804,14 @@ class _Bends:
         """
         bends = np.zeros((self.model.n, 3))
         for body in self.linkers:
-            directions = self.model.directions[body]
-            bends[body] = unit(directions.sum(axis=0) @ start.rotations[body])
+            rotation = start.rotations[body]
+            bends[body] = self._own_axes(body, rotation)[1] @ rotation
         for known, strain in self.tried:
             # Operation g maps block b onto bodies[g, b].
             images = np.einsum(
                 "gbi,gij->gbj", known[self.action.bodies], self.back
             )
+            images *= self.senses[:, :, None]
             if (np.abs(images - bends).max(axis=(1, 2)) < SAME_BEND).any():
                 return strain, None
         relaxed, strain = self._relax(action, start, FIRST_STEPS)
@@ -717,7 +831,7 @@ class _Bends:
         return bool(turns.max() < TURN_LIMITS[-1])
 
     def _laid(self, action, element, arrangement, sides):
-        """Turn bent linkers so that they bend to the given sides.
+        """Turn linkers so that they lean to the given sides.
 
         Parameters
         ----------
@@ -735,23 +849,42 @@ class _Bends:
         rotations = arrangement.rotations.copy()
         first = action.bodies.min(axis=0)
         for body, side in sides.items():
-            own = model.points[body]
-            axis = self.axes[body]
-            span = (own[1] - own[0]) @ rotations[body]
-            axis = axis if span @ axis > 0 else -axis
-            directions = model.directions[body]
-            # The atoms are on the side that the connections point away from.
-            local = np.array([unit(own[1] - own[0]), -directions.sum(axis=0)])
-            local = _axes_of(*local)
-            rotation = local.T @ _axes_of(axis, side)
+            local = self._own_axes(body, rotations[body])
+            rotation = local.T @ _axes_of(self.axes[body], side)
             # The center of the connection points stays on the line. That of
             # a hinge is its atom.
-            shift = -own.mean(axis=0) @ rotation
+            shift = -model.points[body].mean(axis=0) @ rotation
             for image in np.flatnonzero(first == body):
                 g = element[image]
                 rotations[image] = self._image(action, g, body, image, rotation)
                 centers[image] += shift @ action.turns[g]
         return Arrangement(centers, rotations, arrangement.cell)
+
+    def _own_axes(self, body, rotation):
+        """Return the line of a linker and its side in the axes of the block.
+
+        Parameters
+        ----------
+        body : int
+            Number of the linker.
+        rotation : numpy.ndarray of shape (3, 3)
+            How it is turned, which tells the end that is at its start.
+
+        Returns
+        -------
+        numpy.ndarray of shape (3, 3)
+            The direction from start to end, the side, and the normal of both.
+        """
+        points = self.model.points[body]
+        directions = self.model.directions[body]
+        span = points[1] - points[0]
+        sense = 1 if span @ rotation @ self.axes[body] > 0 else -1
+        if self.model.stepped[body]:
+            side = sense * (directions[0] - directions[1])
+        else:
+            # The atoms are on the side that the connections point away from.
+            side = -directions.sum(axis=0)
+        return _axes_of(sense * unit(span), side)
 
     def _image(self, action, g, body, image, rotation):
         """Return the rotation of a block that is the image of another."""

@@ -322,7 +322,9 @@ class Symmetry:
             # A joint may be mapped to another one with its sides exchanged.
             moved = vectors @ rotation.T @ self.lattice
             along = vectors[target] @ self.lattice
-            same = np.einsum("mi,mi->m", moved, along) > 0
+            # Blocks at the same place are joined by a vector of length zero.
+            # Then there is no operation but the identity.
+            same = np.einsum("mi,mi->m", moved, along) >= 0
             image[first] = np.where(same, first[target], second[target])
             image[second] = np.where(same, second[target], first[target])
         return images
@@ -339,6 +341,31 @@ class Symmetry:
         for members in chosen:
             if self.full.group is None or _is_closed(self.full.group, members):
                 yield members
+
+    def common(self, comparison):
+        """Return the group of the operations that all blocks can have.
+
+        Blocks are bound to their joints, so an operation is ruled out if it
+        maps one of them onto a block of another shape or hand.
+
+        Parameters
+        ----------
+        comparison : Comparison
+            An arrangement compared with its images under all operations.
+
+        Returns
+        -------
+        Subgroup
+            The full group if there is no such group.
+        """
+        elements = np.flatnonzero(np.isfinite(comparison.turns).all(axis=1))
+        group = self.full.group
+        if len(elements) == len(comparison.turns) or not _is_closed(
+            group, elements
+        ):
+            return self.full
+        members = _subset_elements(group, elements)
+        return Subgroup(_Group(group.subset(elements), self.net), members)
 
     def subgroups(self, parent, seen):
         """Return the maximal subgroups of a group, one of each kind.
@@ -425,6 +452,30 @@ def _symmetric_cell(cell, rotations):
     symmetric = np.linalg.cholesky(metrics.mean(axis=0))
     left, _, right = np.linalg.svd(symmetric.T @ cell)
     return symmetric @ (left @ right)
+
+
+def cell_operations(cell, rotations, tolerance):
+    """Return which operations a cell has, whatever is in it.
+
+    Parameters
+    ----------
+    cell : numpy.ndarray of shape (3, 3)
+        Lattice vectors as rows.
+    rotations : numpy.ndarray of int, shape (g, 3, 3)
+        The operations, acting on fractional coordinates as columns.
+    tolerance : float
+        How much they may change a length, relative to it.
+
+    Returns
+    -------
+    numpy.ndarray of int
+        Their numbers.
+    """
+    turns = cell.T @ rotations @ np.linalg.inv(cell).T
+    changes = np.swapaxes(turns, 1, 2) @ turns - np.eye(3)
+    return np.flatnonzero(
+        np.linalg.norm(changes, 2, axis=(1, 2)) <= 2 * tolerance
+    )
 
 
 def skew(cell, rotations):

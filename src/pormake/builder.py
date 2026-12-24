@@ -110,7 +110,7 @@ class _Draft:
     located_bbs : list
         Placed building blocks by slot.
     rmsds : numpy.ndarray
-        Deviation of every node from its slot.
+        Deviation of every node from its slot before anything settled.
     atoms, bonds, bond_types, bond_images
         The structure without connection points.
     owners : numpy.ndarray of int
@@ -120,7 +120,7 @@ class _Draft:
     joints : JointReport
         How well the blocks meet.
     settled : Settled or None
-        What moved the blocks and the cell afterwards, if anything did.
+        How the blocks and the cell moved in the end.
     """
 
     blocks: list
@@ -434,14 +434,18 @@ class Builder:
                 ``None`` for most. The result has the shape closest to the
                 regular net, real materials may differ and change it easily.
             ``max_rmsd``, ``mean_rmsd``
-                Deviation of the node connection points from their slots.
+                Deviation of the node connection points from their slots in
+                the scaled net, before anything settled. It tells how well the
+                blocks suit the net. Once they have settled, even a perfect
+                framework with bent linkers deviates from straight edges.
             ``settled``
                 Whether the blocks and the cell were moved in the end.
             ``strain``, ``strain_before``
                 What is wrong with an average bond between two blocks, in the
                 end and before anything settled. A gap of 0.1 angstrom or a
-                bend of 15 degrees counts 1, and twists and atoms that overlap
-                count as well.
+                bend of 15 degrees counts 1. Twists and atoms that are too
+                close count as well, so that a bond between two rings that
+                have no room to be coplanar is never without strain.
             ``settled_symmetry``
                 Symbol of the space group that the blocks kept while they
                 settled, or ``None`` if nothing settled. Whether the atoms
@@ -530,16 +534,23 @@ class Builder:
                 own.rmsds.max() < draft.rmsds.max() + MIN_MIRROR_GAIN
             ):
                 draft, supercell = own, own_supercell
-        strain_before = draft.strain
-        if (
+        loose_cell = draft.loose_cell
+        draft = _settle(
+            draft,
+            edges,
+            gap,
+            topology.atoms.cell[:],
+            # Objects with ideas of their own have the last word.
             settle
             and optimize_orientation
             and type(self.locator) is Locator
-            and type(self.scaler) is Scaler
+            and type(self.scaler) is Scaler,
+        )
+        settled = draft.settled
+        if settled.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
+            edges
         ):
-            draft = _settle(draft, edges, gap, topology.atoms.cell[:])
-            if draft.strain < MIN_GAIN_OF_SUPERCELL * len(edges):
-                supercell = None
+            supercell = None
         chiral = tuple(i for i in draft.mirrored if not is_achiral(bbs[i]))
         if chiral:
             logger.info(
@@ -557,7 +568,7 @@ class Builder:
                 )
         else:
             self._warn_no_room(topology, draft)
-        if draft.settled is not None and draft.settled.folded:
+        if draft.loose_cell == "volume" != loose_cell:
             logger.warning(
                 "%s folds up with these building blocks, so they do not "
                 "determine its volume. It was held at half the volume that "
@@ -590,11 +601,11 @@ class Builder:
             "mirrored": chiral,
             "relax_obj": draft.relax_obj,
             "loose_cell": draft.loose_cell,
-            "settled": draft.settled is not None,
-            "strain": draft.strain / len(draft.joint_lengths),
-            "strain_before": strain_before / len(draft.joint_lengths),
-            "settled_symmetry": draft.settled and draft.settled.space_group,
-            "folded": draft.settled is not None and draft.settled.folded,
+            "settled": settled.changed,
+            "strain": settled.strain / len(draft.joint_lengths),
+            "strain_before": settled.strain_before / len(draft.joint_lengths),
+            "settled_symmetry": settled.space_group or None,
+            "folded": settled.folded,
             "max_rmsd": np.max(draft.rmsds),
             "mean_rmsd": np.mean(draft.rmsds),
             "max_joint_length": np.max(draft.joint_lengths),
@@ -1304,7 +1315,7 @@ def _finish(net, edges, located_bbs, permutations, gap, regular_cell):
     }
 
 
-def _settle(draft, edges, gap, regular_cell):
+def _settle(draft, edges, gap, regular_cell, may_move):
     """Let the blocks of a structure settle together with its cell.
 
     Parameters
@@ -1317,21 +1328,29 @@ def _settle(draft, edges, gap, regular_cell):
         Distance between layers or rods.
     regular_cell : numpy.ndarray of shape (3, 3)
         Cell of the net before scaling.
+    may_move : bool
+        Otherwise only the strain is measured.
 
     Returns
     -------
     _Draft
-        The given one if it cannot be improved, or if atoms would overlap
-        more than they did.
+        The given one, with its strain, if it cannot be improved, or if atoms
+        would overlap more than they did.
     """
     slots = [i for i, bb in enumerate(draft.located_bbs) if bb is not None]
-    settled = settling.settle(
+    structure = (
         [draft.located_bbs[slot] for slot in slots],
         _list_joints(edges, draft.located_bbs, draft.permutations, slots),
         draft.net.atoms.cell[:],
     )
+    if may_move:
+        # A net that can fold up freely got its volume from the scaler.
+        keep_volume = draft.loose_cell == "volume"
+        settled = settling.settle(*structure, keep_volume=keep_volume)
+    else:
+        settled = settling.unsettled(*structure)
     if not settled.changed:
-        return draft
+        return replace(draft, settled=settled)
 
     located_bbs = list(draft.located_bbs)
     for slot, bb in zip(slots, settled.blocks, strict=True):
@@ -1346,12 +1365,6 @@ def _settle(draft, edges, gap, regular_cell):
         draft,
         settled=settled,
         loose_cell="volume" if settled.folded else draft.loose_cell,
-        rmsds=np.array(
-            [
-                _deviation(net, slot, located_bbs, draft.permutations)
-                for slot in nodes
-            ]
-        ),
         **_finish(
             net, edges, located_bbs, draft.permutations, gap, regular_cell
         ),
@@ -1364,7 +1377,7 @@ def _settle(draft, edges, gap, regular_cell):
             result.contact,
             draft.contact,
         )
-        return draft
+        return replace(draft, settled=settling.unsettled(*structure))
     return result
 
 
@@ -1401,13 +1414,6 @@ def _list_joints(edges, bbs, permutations, slots):
         joints.append((*first, *start, 0, 0, 0))
         joints.append((*second, *stop, *edge.image))
     return np.array(joints, dtype=int)
-
-
-def _deviation(net, slot, bbs, permutations):
-    """Return the RMSD of a placed node block from its slot."""
-    points = bbs[slot].local_structure().positions[permutations[slot]]
-    apart = points - net.local_structure(slot).positions
-    return np.sqrt(np.mean(np.sum(apart**2, axis=1)))
 
 
 def _join_blocks(bbs, edges, permutations):

@@ -188,6 +188,15 @@ class TestLinkers:
         assert (model.hinges[model.linkers] == hinge).all()
         assert not (model.bent | model.hinges)[~model.linkers].any()
 
+    @pytest.mark.parametrize(
+        ("linker", "stepped"), [("E14", False), ("E6", True), ("E1", False)]
+    )
+    def test_parallel_connections_side_by_side(self, linker, stepped):
+        model = model_of(("pcu", "N16", linker))
+        assert not model.bent.any()
+        assert (model.stepped[model.linkers] == stepped).all()
+        assert not model.stepped[~model.linkers].any()
+
     def test_a_soft_angle_takes_up_the_strain(self):
         """Bonds and tetrahedra hardly change, the angles at oxygen do."""
         model = model_of(SODALITE)

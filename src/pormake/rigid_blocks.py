@@ -51,6 +51,11 @@ from .twist import (
 # from pointing in opposite directions.
 MIN_BEND = 15.0
 
+# A linker is stepped if it is not bent, but its connections run side by side at
+# more than this distance (angstrom), like those of an azobenzene. Straight
+# linkers from crystals stay below half of it.
+MIN_STEP = 0.5
+
 # Weight of the squared change (radians) of the angle at a hinge. It has to be
 # small against that of a bend: in silica as faujasite, LTA, quartz,
 # cristobalite and sodalite (COD 7224240, 4003210, 9013321, 9001578, 1541168)
@@ -274,9 +279,10 @@ class RigidBlocks:
     points, directions : list of numpy.ndarray of shape (k, 3)
         Per block its connection points, relative to its center, and the
         unit vectors to them from the atoms they are attached to.
-    linkers, hinges, bent : numpy.ndarray of bool, shape (n,)
+    linkers, hinges, bent, stepped : numpy.ndarray of bool, shape (n,)
         Which blocks have two connection points, which of them are a single
-        atom with a soft angle, and which are bent.
+        atom with a soft angle, which are bent, and which have parallel
+        connections side by side.
     min_volume : float
         Cells smaller than this are strained. A cell that is too small by a
         few percent counts like atoms that overlap by the same fraction at
@@ -330,7 +336,7 @@ class RigidBlocks:
         return block.atoms.positions[block.atoms.numbers != 0]
 
     def _find_linkers(self):
-        """Tell straight, bent and one-atomic linkers apart."""
+        """Tell straight, bent, stepped and one-atomic linkers apart."""
         self.linkers = np.array(
             [b.n_connection_points == 2 for b in self.blocks]
         )
@@ -339,6 +345,18 @@ class RigidBlocks:
             [
                 linker and bool(d[0] @ d[1] > cosine)
                 for linker, d in zip(self.linkers, self.directions, strict=True)
+            ]
+        )
+        self.stepped = np.array(
+            [
+                linker and not bent and _step(b, d) > MIN_STEP
+                for linker, bent, b, d in zip(
+                    self.linkers,
+                    self.bent,
+                    self.blocks,
+                    self.directions,
+                    strict=True,
+                )
             ]
         )
         single = np.array(
@@ -908,6 +926,14 @@ class RigidBlocks:
             )
             placed.append(copy)
         return placed
+
+
+def _step(linker, directions):
+    """Return how far the two connections of a linker run side by side."""
+    first, second = linker.connection_points
+    along = unit(directions[1] - directions[0])
+    span = second - first
+    return np.linalg.norm(span - (span @ along) * along)
 
 
 def _add_bends(rows, sums):

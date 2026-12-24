@@ -213,6 +213,7 @@ def test_diamond_nets_of_imine_frameworks(
     if a is not None:
         # This cell holds two of those in the paper, along the diagonals.
         assert lengths[:2] / 2**0.5 == pytest.approx([a, a], rel=0.01)
+        assert single.info["settled_symmetry"] == "I41/a"
 
 
 def one_net(path):

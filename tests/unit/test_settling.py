@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import scipy.sparse
 from ase.geometry import cell_to_cellpar
+from packing_checks import layer_net
 from settling_tools import bonds_and_angles, build, joined_blocks
 
 import pormake
@@ -315,6 +316,53 @@ def test_settling_twice_changes_nothing():
     assert again.blocks is first.blocks
 
 
+def flipped_linkers(structure, seed):
+    """Turn linkers at random by half a turn about their line."""
+    random = np.random.default_rng(seed)
+    blocks = [block.copy() for block in structure[0]]
+    for block in blocks:
+        if block.n_connection_points == 2 and random.random() < 0.5:
+            first, second = block.connection_points
+            axis = (second - first) / np.linalg.norm(second - first)
+            arms = block.atoms.positions - first
+            block.atoms.positions = (
+                first + 2 * np.outer(arms @ axis, axis) - arms
+            )
+    return blocks, *structure[1:]
+
+
+@pytest.mark.parametrize(
+    "case, symbol",
+    [
+        # The group of COF-300, 10.1021/ja8096256.
+        (("dia", "N600", "E6"), "I41/a"),
+        (("pcu", "N16", "E6"), "R3m"),
+        (("nbo", "N409", "E6"), "R-3m"),
+    ],
+    ids=["dia", "pcu", "nbo"],
+)
+def test_stepped_linkers_find_their_order(case, symbol):
+    """Half a turn about the line suits such a linker equally well.
+
+    The builder therefore leaves its turns to chance. A crystal has an order.
+    """
+    structure = joined_blocks(build(*case))
+    results = [
+        settle(*start)
+        for start in (
+            structure,
+            flipped_linkers(structure, 1),
+            flipped_linkers(structure, 2),
+        )
+    ]
+    assert {settled.space_group for settled in results} == {symbol}
+    for settled in results:
+        assert settled.strain < 0.5 * settled.strain_before
+        assert cell_parameters(settled) == pytest.approx(
+            cell_parameters(results[0]), rel=1e-4
+        )
+
+
 class TestOverlap:
     @pytest.mark.parametrize(
         "case",
@@ -433,6 +481,23 @@ class TestUnusualNets:
         )
         assert settled.changed
         assert settled.strain < settled.strain_before
+
+    def test_double_layer(self):
+        """The mean of the neighbors is the same for both of its nodes."""
+        database = pormake.Database()
+        framework = pormake.Builder().build_by_type(
+            layer_net("bilayer", (90.0, "P4/mmm"), 1.0, 5, (0.0, 0.0, 0.05)),
+            {0: database.get_bb("N482")},
+            {(0, 0): database.get_bb("E14")},
+            settle=False,
+        )
+        blocks, joints, cell = joined_blocks(framework)
+        symmetry = Symmetry(RigidBlocks(blocks, joints, cell))
+        (points,) = symmetry.action(symmetry.full.members, cell).points
+        np.testing.assert_array_equal(points, np.arange(len(points)))
+        settled = settle(blocks, joints, cell)
+        assert settled.changed
+        assert settled.strain < 0.9 * settled.strain_before
 
     @pytest.mark.parametrize("case", [ZIF8, HKUST1])
     def test_a_cell_without_room(self, case):

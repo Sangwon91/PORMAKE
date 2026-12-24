@@ -98,6 +98,16 @@ class TestCells:
         assert not settled.info["settled"]
         assert_identical(settled, draft)
 
+    def test_substituents_do_not_pull_a_cubic_cell_askew(self, build, database):
+        """Each bromine ring turns to one of two sides at random."""
+        net = database.get_topo("pcu") * (2, 2, 2)
+        framework = build(net, "N16", "E185")
+        cell = framework.atoms.cell.cellpar()
+        assert framework.info["settled"]
+        assert framework.info["strain"] < framework.info["strain_before"] - 0.1
+        assert cell[:3] == pytest.approx([cell[0]] * 3, abs=1e-6)
+        assert cell[3:] == pytest.approx([90.0] * 3, abs=1e-6)
+
 
 class TestInfo:
     def test_entries(self, zif8):
@@ -113,6 +123,15 @@ class TestInfo:
         assert info["strain"] == info["strain_before"]
         assert info["settled_symmetry"] is None
         assert info["folded"] is False
+
+    def test_strain_before_is_that_without_settling(self, build):
+        """Rings that have no room to be coplanar are strained in both."""
+        settled, draft = (
+            build("dia", "N600", "E6", settle=choice).info
+            for choice in (True, False)
+        )
+        assert settled["strain_before"] == pytest.approx(draft["strain"])
+        assert 0.1 < settled["strain"] < draft["strain"]
 
     def test_strain_is_that_of_a_bond_between_blocks(self, build, database):
         """It does not depend on the size of the cell."""
@@ -141,15 +160,15 @@ class TestInfo:
         lengths = bond_lengths(framework, framework.bond_images)[-n_joints:]
         assert lengths.max() == pytest.approx(info["max_joint_length"])
 
-        deviations = []
         for slot in net.node_indices:
-            block = blocks[slot]
-            assert np.allclose(block.centroid, net.atoms.positions[slot])
-            wanted = net.local_structure(slot).positions
-            points = block.local_structure().positions
-            points = points[info["permutations"][slot]]
-            deviations.append(((points - wanted) ** 2).sum(axis=1).mean())
-        assert info["max_rmsd"] == pytest.approx(max(deviations) ** 0.5)
+            assert np.allclose(blocks[slot].centroid, net.atoms.positions[slot])
+
+    def test_the_fit_to_the_net_is_that_before_settling(self, build, zif8):
+        """Bonds do not follow the straight edges of a net any more."""
+        case = ("sod", "N_tetrahedral_Zn", "E_2-methylimidazolate")
+        draft = build(*case, settle=False)
+        for key in ("max_rmsd", "mean_rmsd", "relax_obj"):
+            assert zif8.info[key] == draft.info[key]
 
     def test_edges_of_the_net_still_join_its_nodes(self, zif8):
         net = zif8.info["topology"]
@@ -237,8 +256,8 @@ class TestSafety:
         """Make settling push all blocks together."""
         settle = settling.settle
 
-        def crush(blocks, joints, cell):
-            settled = settle(blocks, joints, cell)
+        def crush(blocks, joints, cell, **options):
+            settled = settle(blocks, joints, cell, **options)
             for block in settled.blocks:
                 block.atoms.positions *= 0.7
             return dataclasses.replace(settled, cell=settled.cell * 0.7)
@@ -262,6 +281,17 @@ class TestSafety:
         assert framework.info["loose_cell"] == "volume"
         messages = [r.getMessage() for r in caplog.records]
         assert sum("fold" in message for message in messages) == 1
+
+    def test_a_volume_that_was_a_choice_is_kept(self, build):
+        """This net folds up freely, and the scaler chose an open form."""
+        settled, draft = (
+            build("pcu-h", "N610", settle=choice) for choice in (True, False)
+        )
+        assert draft.info["loose_cell"] == "volume"
+        assert settled.info["loose_cell"] == "volume"
+        assert settled.info["strain"] < 0.7 * draft.info["strain"]
+        volume = draft.atoms.get_volume()
+        assert settled.atoms.get_volume() > 0.98 * volume
 
     def test_the_input_stays_unchanged(self, database):
         net = database.get_topo("tbo")
