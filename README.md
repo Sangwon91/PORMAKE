@@ -941,17 +941,20 @@ Proof
   This result was not verified, call verify().
 ```
 
-`verify` builds the framework again from these parts and compares it with the crystal atom by atom. It does so in three steps, so that you can see where a difference comes from:
+`verify` builds the framework again from these parts and compares it with the crystal atom by atom. The first sentence is the conclusion. Then follow three steps, so that you can see where a difference comes from:
 
 ```python
 print(parts.verify())
 ```
 
 ```text
+The blocks and the net are right: they hold every atom and every bond of the crystal exactly once, and PORMAKE builds the crystal from them, with all atoms except hydrogen within 0.5 Å.
 Blocks laid back into the crystal: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square).
 Built on the net of the crystal: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %.
 Built on the ideal net pcu: atoms are at most 0.00 Å from their places (0.00 Å without hydrogen, 0.00 Å root mean square), lengths change by up to 0.0 %.
 ```
+
+In a real crystal, linkers are often turned about their axes or bent, which PORMAKE cannot build yet. The blocks and the net are right all the same, and `verify` says how close the atoms are without this rotation. It takes a minute at most, `parts.verify(seconds=10)` gives up earlier and says what it did not finish.
 
 Exchange a block to get a new material. The names are those of the summary, either `linker1` or `E14`:
 
@@ -974,7 +977,7 @@ Some options for real crystals:
 - `convention` says where to cut. The same crystal has another net under another convention: MIL-53 is `sql` with rods, `bpq` with `"single-node"` and `rna` with `"all-node"`. `parts.nets()` lists them all, together with the net of the points of extension, by which frameworks with rods are usually named (`sra` for MIL-53).
 - `solvent="remove"` takes away neutral molecules that end on a metal atom.
 - `hydrogen="add"` adds missing hydrogen atoms where the shape of a carbon atom defines their place. Without it, they are only reported.
-- `ambiguous="accept"` takes the most likely arrangement of a disordered crystal. Without it, `decompose` stops with a `DecompositionError` if the file leaves the arrangement open.
+- `ambiguous="accept"` takes the most likely arrangement of a disordered crystal. Without it, `decompose` stops with a `DecompositionError` if the file leaves the arrangement open, or if its composition does not follow from the occupancies. With it, the summary begins with what is uncertain, and `parts.doubts` lists it.
 - `hydrogen_bonds=True` joins molecules through their hydrogen bonds if they make up no framework otherwise.
 
 Read `parts.warnings` before you use a result. `decompose` refuses a crystal with a reason when it finds no answer, for example a crystal of separate molecules.

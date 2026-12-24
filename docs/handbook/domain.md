@@ -169,6 +169,10 @@ A **unit** is a part of a crystal between cuts, for example one of its clusters.
 units become one building block, made from the copy that is closest to all the others.
 Units with three or more connection points are nodes, those with two are linkers.
 
+A metal atom that holds nothing but one ligand is a part of this ligand, for example the
+one in the middle of a porphyrin. It joins nothing, so the net is the same with and
+without it.
+
 A **convention** says where to cut. All answers are right, but they are different nets,
 so a result always names its convention:
 
@@ -179,6 +183,10 @@ so a result always names its convention:
 | `all-node` | Also every branch point inside an organic unit. A system of fused rings is one branch point, so pyrene with four arms has four neighbors |
 | `ligand` | Metal atoms or clusters without organic atoms, and whole ligands |
 | `points-of-extension` | The places where ligands leave the clusters and rods, and the branch points of the ligands |
+
+Covalent frameworks are cut at bonds between branch points and linkers. If the two are
+fused by a ring, as in COFs with dioxin or pyrazine rings, the ring is opened at the side
+of the branch point, and a warning says so.
 
 A **point of extension** is the carbon atom of a carboxylate, the phosphorus atom of a
 phosphonate, or an azolate ring. The points of one cluster or rod are neighbors unless a

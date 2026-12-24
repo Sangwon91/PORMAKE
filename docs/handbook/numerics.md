@@ -134,8 +134,8 @@ All weights below are relative to the first term.
 
 ## Taking crystals apart
 
-Values that are not listed only limit the time of a search. They are at the top of
-`src/pormake/decomposer/comparison.py`, `matching.py`, `disorder.py` and `valence.py`.
+Values that are not listed either limit the time of a search or decide details of one
+module. They are at the top of the modules, each with its reason.
 
 | Constant | Value | Place in `src/pormake/decomposer/` | Meaning and reason |
 | --- | --- | --- | --- |
@@ -160,6 +160,7 @@ Values that are not listed only limit the time of a search. They are at the top 
 | `_SAME_FORM` | 0.25 | `recognition.py` | Bundled blocks that fit a unit this equally well have the same form; then the one of the main collection is named |
 | `_SAME_BLOCK` | 1.0 | `library.py` | The same between units of different crystals. A library is more useful if a linker that is bent a little in one of them is one entry |
 | `_WORTH_MENTIONING` | 0.1 | `decomposition.py` | Copies that differ by more are mentioned in the summary |
+| `_SHARE_OF_TIME` | 0.7 | `library.py` | After this part of the time for one file, `verify` begins no further check. The rest is for writing the blocks, so that a slow proof does not lose them |
 | `REPRODUCED` | 0.5 | `proof.py` | A framework is reproduced if no atom except hydrogen is farther from its place. It is a third of a bond length |
 | `MAX_DISPLACEMENT` | 3.0 | `comparison.py` | Atoms farther apart are not partners |
 | `MAX_STRAIN` | 0.12 | `comparison.py` | Largest difference of lengths between two cells that are compared |
