@@ -2,7 +2,7 @@
 
 A ``.cgd`` file holds any number of ``CRYSTAL ... END`` records. Within a
 record, a line that starts with a letter starts with a keyword (in any case);
-any other line continues the previous list of ``NODE`` or ``EDGE`` entries.
+any other line continues the previous list, such as that of the nodes.
 Numbers may be fractions. ``#`` starts a comment.
 
 ::
@@ -16,6 +16,8 @@ Numbers may be fractions. ``#`` starts a comment.
     END
 
 The label of a node may stand for its coordinates at either end of an edge.
+``COORDINATION_SEQUENCE`` lines, one per node and in the order of the nodes,
+are used to verify the edges.
 
 Layers use one of the 17 plane groups with two coordinates per point, and
 rods one of the two line groups ``op1`` and ``opm`` with one coordinate. Both
@@ -27,6 +29,7 @@ This module knows syntax only. Connectivity is worked out by
 """
 
 import contextlib
+import dataclasses
 import io
 import math
 import re
@@ -78,13 +81,17 @@ _SYNONYMS = {
     "EDGE": "EDGE EDGES BOND BONDS",
     "EDGE_CENTER": "EDGE_CENTER EDGE_CENTERS EDGE_CENTRE EDGE_CENTRES "
     "EDGECENTER EDGECENTERS EDGECENTRE EDGECENTRES",
+    "COORDINATION_SEQUENCE": "COORDINATION_SEQUENCE COORDINATION_SEQUENCES "
+    "COORDINATIONSEQUENCE COORDINATIONSEQUENCES CS",
+    # Systre skips these. They often follow the sequences.
+    "VERTEX_SYMBOL": "VERTEX_SYMBOL VERTEX_SYMBOLS",
 }
 _KEYWORDS = {
     word: keyword
     for keyword, words in _SYNONYMS.items()
     for word in words.split()
 }
-_LIST_KEYWORDS = frozenset({"NODE", "EDGE", "EDGE_CENTER"})
+_LIST_KEYWORDS = frozenset(_SYNONYMS) - {"NAME", "GROUP", "CELL"}
 _END_KEYWORDS = frozenset({"END", "ENDCRYSTAL"})
 
 
@@ -280,6 +287,7 @@ def _net(record: _Record) -> NetDescription:
         if node.label in positions:
             raise line.error(f"node {node.label!r} is given twice")
         positions[node.label] = node.position
+    nodes = _with_sequences(nodes, record.all("COORDINATION_SEQUENCE"))
     edges = [_edge(line, periodicity, positions) for line in record.all("EDGE")]
     edges += [
         _edge_center(line, periodicity) for line in record.all("EDGE_CENTER")
@@ -344,6 +352,26 @@ def _node(line: _Line, periodicity: int) -> NetNode:
         coordination_number=int(line.values[1]),
         position=_embed(line, line.floats(2), periodicity),
     )
+
+
+def _with_sequences(nodes: list[NetNode], lines: list[_Line]) -> list[NetNode]:
+    """Give the nodes their coordination sequences, if there are any."""
+    if not lines:
+        return nodes
+    if len(lines) != len(nodes):
+        raise lines[-1].error(
+            "expected one coordination sequence per node, got "
+            f"{len(lines)} for {len(nodes)}"
+        )
+    for line in lines:
+        if not all(value.isdecimal() for value in line.values):
+            raise line.error("expected numbers of neighbors")
+    return [
+        dataclasses.replace(
+            node, coordination_sequence=tuple(map(int, line.values))
+        )
+        for node, line in zip(nodes, lines, strict=True)
+    ]
 
 
 def _edge(line: _Line, periodicity: int, nodes: dict[str, Vector]) -> NetEdge:

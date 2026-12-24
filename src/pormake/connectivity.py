@@ -74,6 +74,10 @@ _LENGTH_TOLERANCE = 1.02
 # Largest deviation from 1 of the length of an edge that has unit length.
 _UNIT_TOLERANCE = 2e-3
 
+# Shells of a coordination sequence that are verified. RCSR publishes ten, and
+# Systre compares as many.
+_MAX_SHELLS = 10
+
 # A pair of vertices: its length, their indices and their unit cells.
 _Pair = tuple[float, np.ndarray, np.ndarray]
 
@@ -1177,7 +1181,8 @@ def _mismatch(net: NetDescription, expanded: ExpandedNet) -> str | None:
     declared = [node.coordination_sequence for node in net.nodes]
     if all(declared):
         # Most wrong nets differ within the first shells, which are cheap.
-        for shells in (3, min(map(len, declared))):
+        last = min(_MAX_SHELLS, *map(len, declared))
+        for shells in (min(3, last), last):
             found = coordination_sequences(expanded, shells).tolist()
             if sorted(found) != sorted([*s[:shells]] for s in declared):
                 return "the coordination sequences do not match"
