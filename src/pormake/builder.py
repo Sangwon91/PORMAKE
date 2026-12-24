@@ -87,14 +87,14 @@ MIN_GAIN_OF_SUPERCELL = 0.1
 MAX_EXCESS_RMSD = 0.1
 MAX_EXCESS_RATIO = 2.0
 
+# Blocks that fit worse than this do not suit their slot at all, and advice
+# on how to arrange them would be misleading.
+MAX_RMSD_FOR_ADVICE = 0.3
+
 # Blocks do not suit a net if the bonds between them stay more strained than
 # this after they settled. It corresponds to a bend of 30 degrees at each of
 # them. Those of the crystals in the tests stay below 1.
 MAX_SOUND_STRAIN = 4.0
-
-# Blocks that fit worse than this do not suit their slot at all, and advice
-# on how to arrange them would be misleading.
-MAX_RMSD_FOR_ADVICE = 0.3
 
 
 @dataclass(frozen=True)
@@ -563,10 +563,6 @@ class Builder:
             )
         if draft.has_room:
             _warn_long_joints(topology, draft.joint_lengths)
-            if may_settle:
-                _warn_strain(
-                    topology, settled.strain / len(draft.joint_lengths)
-                )
             if draft.contact < CLASH_FRACTION:
                 logger.warning(
                     "Atoms overlap: the closest are at %.0f%% of their van "
@@ -575,6 +571,8 @@ class Builder:
                 )
         else:
             self._warn_no_room(topology, draft)
+        if may_settle and draft.has_room:
+            _warn_strain(topology, settled.strain / len(draft.joint_lengths))
         if draft.loose_cell == "volume" != loose_cell:
             logger.warning(
                 "%s folds up with these building blocks, so they do not "
@@ -1226,18 +1224,6 @@ def _warn_long_joints(topology, lengths):
         )
 
 
-def _warn_strain(topology, strain):
-    """Tell the user about blocks that settled and still do not fit."""
-    if strain > MAX_SOUND_STRAIN:
-        logger.warning(
-            "The building blocks do not suit %s: after they settled, the bonds "
-            "between them are still strained as if each was bent by %.0f "
-            "degrees.",
-            topology.name,
-            np.degrees((strain / BEND_WEIGHT) ** 0.5),
-        )
-
-
 def _close_gaps(net, edges, bbs, permutations):
     """Shift the node blocks so that the gaps between blocks are smallest.
 
@@ -1398,6 +1384,18 @@ def _settle(draft, edges, gap, regular_cell, may_settle):
         )
         return replace(draft, settled=settling.unsettled(*structure))
     return result
+
+
+def _warn_strain(topology, strain):
+    """Tell the user about blocks that settled and still do not fit."""
+    if strain > MAX_SOUND_STRAIN:
+        logger.warning(
+            "The building blocks do not suit %s: after they settled, the bonds "
+            "between them are still strained as if each was bent by %.0f "
+            "degrees.",
+            topology.name,
+            np.degrees((strain / BEND_WEIGHT) ** 0.5),
+        )
 
 
 def _list_joints(edges, bbs, permutations, slots):
