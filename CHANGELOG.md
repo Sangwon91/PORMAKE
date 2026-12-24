@@ -94,7 +94,8 @@ methods are the same as well. Please check these points:
 - Orientation of linkers and nodes. MOF-5 on `pcu * 2`, built from blocks that were cut
   from its crystal, agrees with this crystal within 0.03 Å for every atom. `info` of a
   framework has the new entries `twist_residuals`, `max_twist` and `mean_twist`. A warning names a supercell when
-  the cell is too small for the best arrangement.
+  the cell is too small for the best arrangement. Bent linkers such as imidazolate turn
+  so that their bonds continue those of the nodes.
 - `pormake.subgroups`: `maximal_subgroups`, `lower_symmetry` and `to_p1` split node
   and edge types by removing symmetry.
 - Symmetry classes of edges (negative numbers) as keys of `edge_bbs`, so that

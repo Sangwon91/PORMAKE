@@ -3,15 +3,17 @@
 A linker has two connection points. They fix its axis; the rotation about
 that axis, its *twist*, does not move them at all, so no fit of connection
 points can decide it. What decides it are the joints between the blocks, and
-two effects compete there:
+these effects compete there:
 
 - The atoms next to a connection point usually lie in a plane (a carboxylate,
   the edge of an aromatic ring). Two such groups joined by a single bond
   prefer to be coplanar, because that keeps them conjugated.
 - The atoms on either side of the bond keep their distance. In biphenyl the
   hydrogens next to the bond touch if the rings are coplanar.
+- The bond continues straight from one block into the other. This matters for
+  bent linkers such as imidazolate, whose bonds leave at an angle to the axis.
 
-:func:`joint_energy` adds up both. A carboxylate on a benzene ring comes out
+:func:`joint_energy` adds up the first two. A carboxylate on a benzene ring comes out
 coplanar with it, two benzene rings at an angle of about 40 degrees, and a
 ring between two chlorine atoms at a right angle to its neighbor, as in real
 molecules.
@@ -395,6 +397,9 @@ class _Rod:
     joints : tuple
         For both ends the :class:`Tips` of the node and of the untwisted
         linker.
+    bonds : numpy.ndarray of shape (2, 2, 3)
+        For both ends the directions, in ``frame``, in which the bond leaves
+        the node and the untwisted linker.
     adjacent : list of tuple
         A linker atom, a node slot, the lattice translation of the node and
         one of its atoms, for all pairs of atoms at most two bonds apart.
@@ -406,6 +411,7 @@ class _Rod:
     frame: np.ndarray
     body: np.ndarray
     joints: tuple
+    bonds: np.ndarray
     adjacent: list
 
     def positions(self, twist):
@@ -415,11 +421,26 @@ class _Rod:
         return self.center + self.body @ turn @ self.frame
 
     def energy(self, twists):
-        """Return the energy of both joints for an array of angles."""
-        return sum(
+        """Return the energy of both joints for an array of angles.
+
+        The bonds of a bent linker leave it at an angle to the axis, and only
+        one twist continues those of the nodes.
+        """
+        energy = sum(
             joint_energy(node, linker.turned(twists))
             for node, linker in self.joints
         )
+        turns = np.exp(1j * np.asarray(twists))
+        for node, linker in self.bonds:
+            across = (linker[1] + 1j * linker[2]) * turns
+            straightness = -(
+                node[0] * linker[0]
+                + node[1] * across.real
+                + node[2] * across.imag
+            )
+            bends = np.arccos(np.clip(straightness, -1.0, 1.0))
+            energy = energy + BEND_WEIGHT * bends**2
+        return energy
 
     def best_twist(self):
         """Return the twist of lowest energy.
@@ -488,7 +509,8 @@ def _mount(edge, cell, bbs, groups, permutations):
     )
     stop = stop + np.array(edge.image) @ cell
 
-    joints, adjacent = [], []
+    joints, bonds, adjacent = [], [], []
+    frame, own_frame = _axis_frame(stop - start), _axis_frame(second - first)
     own = groups[edge.slot]
     for node, image, point, own_point, side in zip(
         edge.nodes,
@@ -504,6 +526,12 @@ def _mount(edge, cell, bbs, groups, permutations):
                 own.tips(own_point, second - first, -side),
             )
         )
+        bonds.append(
+            (
+                frame @ _hook(bbs[node], groups[node], point)[1],
+                own_frame @ _hook(linker, own, own_point)[1],
+            )
+        )
         atom = groups[node].attached[point]
         own_atom = own.attached[own_point]
         near = (atom, *groups[node].bonded[atom])
@@ -513,10 +541,10 @@ def _mount(edge, cell, bbs, groups, permutations):
     return _Rod(
         slot=edge.slot,
         center=(start + stop) / 2,
-        frame=_axis_frame(stop - start),
-        body=(linker.atoms.positions - linker.centroid)
-        @ _axis_frame(second - first).T,
+        frame=frame,
+        body=(linker.atoms.positions - linker.centroid) @ own_frame.T,
         joints=tuple(joints),
+        bonds=np.array(bonds),
         adjacent=adjacent,
     )
 

@@ -295,6 +295,45 @@ def test_linkers_turn_the_same_way_whichever_end_is_listed_first(tmp_path):
     assert first == pytest.approx(second, abs=0.1)
 
 
+@pytest.mark.parametrize("angle", [0, 50, 200])
+def test_bent_linker_turns_so_that_its_bonds_are_straight(tmp_path, angle):
+    """Only one of all twists continues the bonds of both neighbors."""
+    c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+    turn = np.array([[1, 0, 0], [0, c, s], [0, -s, c]])
+    # The bonds meet at the connection points, 20 degrees off the axis.
+    x, y = np.cos(np.radians(20)), np.sin(np.radians(20))
+    linker = make_block(
+        tmp_path,
+        "bent",
+        [
+            ("X", -3, 0, 0),
+            ("N", -3 + x, y, 0),
+            ("C", 0, 1.2, 0),
+            ("N", 3 - x, y, 0),
+            ("X", 3, 0, 0),
+        ],
+        [(0, 1), (1, 2), (2, 3), (3, 4)],
+    )
+    nodes = []
+    for side in (-1, 1):
+        atoms = [("Zn", side * x, -y, 0), ("X", 0, 0, 0)]
+        node = make_block(tmp_path, f"metal{side}", atoms, [(0, 1)])
+        node.atoms.positions = node.atoms.positions @ turn + [side * 3, 0, 0]
+        nodes.append(node)
+    (laid,) = lay_linkers(
+        [EdgeEnds(2, (0, 1), (0, 0), (0, 0, 0))],
+        40 * np.eye(3),
+        [*nodes, linker],
+        [[0], [0], [0, 1]],
+    ).values()
+    for node, nitrogen, point in ((nodes[0], 1, 0), (nodes[1], 3, 4)):
+        across = laid.atoms.positions[nitrogen] - node.atoms.positions[0]
+        assert np.linalg.norm(across) == pytest.approx(2, abs=1e-3)
+        np.testing.assert_allclose(
+            laid.atoms.positions[point], node.atoms.positions[1], atol=1e-6
+        )
+
+
 class TestMeasureJoints:
     """The numbers that decide which of two structures is better."""
 

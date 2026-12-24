@@ -116,7 +116,9 @@ a slot lists its neighbours, see [architecture.md](architecture.md#invariants).
 The two connection points of a linker fix its axis. They say nothing about its
 rotation around this axis, the **twist**. PORMAKE chooses it such that flat
 groups that meet at a joint, for example a carboxylate and a benzene ring, lie in
-one plane. `info["max_twist"]` gives the largest angle in degrees that remains
+one plane. The bonds of a bent linker, for example an imidazolate, leave it at an
+angle to the axis, and then the twist also has to continue the bonds of the nodes.
+`info["max_twist"]` gives the largest angle in degrees that remains
 between two such planes: 0 is flat, 90 is perpendicular.
 
 A node block can have a similar freedom. A Zn₄O cluster fits an octahedral node

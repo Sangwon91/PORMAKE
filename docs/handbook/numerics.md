@@ -72,6 +72,7 @@ them.
 | `MAX_OUT_OF_PLANE_SPREAD` | 0.25 | `src/pormake/twist.py` | A group is planar below this ratio. It separates sp2 atoms from sp3 atoms and metal centres in the bundled blocks |
 | `MAX_CHAIN_BEND` | 15.0 | `src/pormake/twist.py` | Bonds bent by less continue a straight chain, for example an alkyne |
 | `STRAIGHT_LINKER_RADIUS` | 0.5 | `src/pormake/twist.py` | A linker without an atom farther from its axis has no twist |
+| `BEND_WEIGHT` | 15.0 | `src/pormake/twist.py` | Weight of the squared bend (radians) of a bond between two blocks against the loss of conjugation. Force fields have about this ratio |
 | `CLASH_WEIGHT` | 1000.0 | `src/pormake/twist.py` | Overlap of atoms always counts more than flat joints |
 | `CLASH_SCAN_STEP` | 5 | `src/pormake/twist.py` | Step of the angle when a linker has to turn away from other atoms |
 | `CLASH_FRACTION` | 0.75 | `src/pormake/contacts.py` | Atoms overlap when they are closer than this fraction of the sum of their van der Waals radii. Hydrogens of neighbouring flat rings, which do occur in crystals, stay just above it |
