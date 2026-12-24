@@ -51,14 +51,17 @@ h1, h2, h3, p, ul, dl, pre { margin: 0; }
 h1 { font-size: 1.15rem; }
 h2 { font-size: 1rem; }
 h3 { margin: 0.9rem 0 0.3rem; font-size: 0.9rem; }
-header p, .hint { color: var(--muted); }
+#tagline, .hint { color: var(--muted); }
+#work { margin-left: auto; }
+#work-message { flex-basis: 100%; }
+#work-message:empty { display: none; }
 
 section { padding: 0.9rem 1rem; min-width: 0; }
 section > h2 { margin-bottom: 0.6rem; }
 
 /* Controls */
 
-input, button, .button {
+input, select, textarea, button, .button {
   min-height: 2rem;
   padding: 0.25rem 0.6rem;
   border: 1px solid var(--control);
@@ -69,7 +72,7 @@ input, button, .button {
 }
 button, .button { cursor: pointer; white-space: nowrap; }
 .button { display: inline-flex; align-items: center; text-decoration: none; }
-button:disabled { opacity: 0.5; cursor: default; }
+button:disabled, input:disabled { opacity: 0.5; cursor: default; }
 button:hover:not(:disabled) { border-color: var(--text); }
 .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -78,16 +81,43 @@ label, legend { display: block; margin-bottom: 0.25rem; padding: 0; font-weight:
 fieldset { margin: 1rem 0; padding: 0; border: 0; }
 .row { display: flex; gap: 0.5rem; }
 .row > input { flex: 1; min-width: 0; }
+select { width: 100%; }
+.link { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
+textarea { width: 100%; font: 12.5px/1.5 ui-monospace, monospace; }
+#net-text-form { margin: 0.5rem 0; }
+.choice-row { display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; margin: 0.5rem 0; }
+.choice-row label { flex: none; max-width: 60%; margin: 0; font-weight: 400; }
+.choice-row input { width: 5.5rem; }
+.choice-row select { flex: 1; width: auto; min-width: 0; }
+.check { display: flex; gap: 0.4rem; align-items: center; margin: 0; font-weight: 400; }
+.inline { margin: 0; font-weight: 400; }
+.check input { min-height: 0; margin: 0; accent-color: var(--accent); }
+details { margin: 0.8rem 0; }
+summary { color: var(--accent); cursor: pointer; }
+details > * + * { margin-top: 0.4rem; }
+#steps { padding-left: 1.3rem; }
+#subgroups button { display: block; }
+#symmetry .slots { max-height: 14rem; overflow-y: auto; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; margin-top: 0.5rem; }
+.actions details { flex-basis: 100%; margin: 0; }
+.actions input[type="number"] { width: 5rem; }
+#draw-row > input { flex: 0 0 4.5rem; }
+#draw-row > select { flex: 1; min-width: 0; }
+#seed-choice .buttons { display: flex; gap: 0.25rem; }
+#taken-out { max-height: 11rem; padding: 0; overflow-y: auto; list-style: none; }
+#taken-out li { display: flex; gap: 0.5rem; justify-content: space-between; padding: 0.2rem 0; border-bottom: 1px solid var(--line); }
+#defects-cells { margin-bottom: 0.5rem; }
+#cells-hint:not(:empty) { margin-top: 0.25rem; }
 .message { color: var(--bad); overflow-wrap: anywhere; }
 .message:not(:empty) { margin: 0.5rem 0; }
-#net-count { margin-top: 0.25rem; }
+.hint:has(#net-count) { margin-top: 0.25rem; }
 #net-facts { margin-top: 0.6rem; }
 
 /* Node and edge types */
 
 .slots { padding: 0; list-style: none; }
 .slots li + li { margin-top: 0.3rem; }
-.slots button {
+.slots button:not(.link) {
   display: grid;
   grid-template-columns: auto 1fr auto;
   gap: 0 0.5rem;
@@ -103,7 +133,21 @@ fieldset { margin: 1rem 0; padding: 0; border: 0; }
 .slots .choice { overflow-wrap: anywhere; text-align: right; font-weight: 600; }
 .slots .choice.missing { color: var(--muted); font-weight: 400; }
 .slots .detail { color: var(--muted); font-size: 0.86rem; }
+#examples strong { display: block; }
+.slots .link { width: auto; margin: 0.15rem 0 0 1.9rem; }
 .slots .fit { font-size: 0.86rem; text-align: right; }
+
+/* Bonds of a crystal and what is left without them */
+
+.kinds { margin-top: 0.5rem; padding: 0; list-style: none; }
+.kinds li { padding: 0.4rem 0; border-top: 1px solid var(--line); }
+.kinds label { display: flex; gap: 0.5rem; align-items: center; margin: 0; font-weight: 400; cursor: pointer; }
+.kinds label input { min-height: 0; margin: 0; accent-color: var(--accent); }
+.kinds .detail { display: block; color: var(--muted); font-size: 0.86rem; }
+.kinds .row { margin-top: 0.4rem; }
+.kinds sub { line-height: 0; }
+#crystal-facts { margin: 0.6rem 0; }
+#crystal .hint { margin-bottom: 0.4rem; }
 
 /* List of building blocks */
 
@@ -125,20 +169,23 @@ fieldset { margin: 1rem 0; padding: 0; border: 0; }
 #blocks input { min-height: 0; margin: 0; accent-color: var(--accent); outline: 0; }
 #blocks .name { overflow-wrap: anywhere; }
 #blocks .name { font-weight: 600; }
+#blocks .note { display: block; color: var(--muted); font-size: 0.86rem; }
 #blocks .none { grid-column: 2 / -1; }
-.measure, .fit, #facts dd { font-variant-numeric: tabular-nums; }
+#blocks .group { padding: 0.6rem 0.5rem 0.2rem; border-bottom: 1px solid var(--line); }
+#blocks .group h3 { display: flex; justify-content: space-between; gap: 0.5rem; margin: 0; }
+#blocks .group h3 span { color: var(--muted); font-size: 0.86rem; font-weight: 400; }
+.measure, .fit, .facts dd, td { font-variant-numeric: tabular-nums; }
 .poor { color: var(--bad); }
 
 /* 3D view and result */
 
 .view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 1rem; margin-bottom: 0.5rem; }
 .view-head h2 { min-width: 0; overflow-wrap: anywhere; }
-#tabs { display: flex; }
-#tabs button { border-radius: 0; }
-#tabs button + button { border-left: 0; }
-#tabs button:first-child { border-radius: 4px 0 0 4px; }
-#tabs button:last-child { border-radius: 0 4px 4px 0; }
-#tabs button[aria-pressed="true"]:not(:disabled) { background: var(--selected); font-weight: 600; }
+.switch { display: flex; }
+.switch button { border-left-width: 0; border-radius: 0; }
+.switch button:nth-child(1 of :not([hidden])) { border-left-width: 1px; border-radius: 4px 0 0 4px; }
+.switch button:nth-last-child(1 of :not([hidden])) { border-radius: 0 4px 4px 0; }
+.switch button[aria-pressed="true"]:not(:disabled) { background: var(--selected); font-weight: 600; }
 
 #viewer {
   position: relative;
@@ -149,12 +196,41 @@ fieldset { margin: 1rem 0; padding: 0; border: 0; }
   background: var(--panel);
 }
 #caption { min-height: 1.45em; margin-top: 0.3rem; }
-#result, #code-panel { margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid var(--line); }
-#warnings { padding-left: 1.1rem; color: var(--bad); }
-#warnings:not(:empty) { margin-bottom: 0.5rem; }
-#facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.1rem 1rem; }
-#facts dt { color: var(--muted); }
-#facts dd { margin: 0; overflow-wrap: anywhere; }
+#batch, #result, #code-panel { margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid var(--line); }
+.warnings { padding-left: 1.1rem; color: var(--bad); }
+.warnings:not(:empty) { margin-bottom: 0.5rem; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.1rem 1rem; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+
+#arrangements { margin-bottom: 0.6rem; }
+.scroll { max-height: 11rem; margin-top: 0.3rem; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+th, td { padding: 0.2rem 0.3rem; border-bottom: 1px solid var(--line); text-align: right; }
+th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-size: 0.86rem; font-weight: 400; }
+#arrangements tbody tr { cursor: pointer; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: var(--panel); }
+tbody tr:has(:checked) { background: var(--selected); }
+tbody tr:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+td label { display: flex; gap: 0.4rem; align-items: center; margin: 0; font-weight: 400; }
+td input { min-height: 0; margin: 0; accent-color: var(--accent); outline: 0; }
+#advice { margin-top: 0.6rem; }
+
+/* Table of many structures */
+
+body:not([data-area="many"]) #batch { display: none; }
+#batch .scroll { max-height: 20rem; }
+#batch-titles button { min-height: 0; padding: 0; border: 0; background: none; color: inherit; font-weight: 600; }
+#batch-titles th:last-child, #batch-titles th:first-child, #batch .problem { text-align: left; }
+#batch-titles [aria-sort="ascending"] button::after { content: " ↑"; }
+#batch-titles [aria-sort="descending"] button::after { content: " ↓"; }
+#batch-limits td { position: sticky; top: 1.6rem; background: var(--panel); }
+#batch-limits input { width: 4.2rem; min-height: 0; padding: 0 0.3rem; font-size: 0.86rem; text-align: right; }
+#batch-rows tr { cursor: pointer; }
+#batch td:first-child { min-width: 9rem; white-space: normal; text-align: left; }
+#batch .problem { min-width: 9rem; white-space: normal; color: var(--bad); }
+#batch-status, #batch-hidden { margin: 0.3rem 0; }
 
 pre {
   overflow-x: auto;
@@ -171,8 +247,12 @@ pre {
   section + section { border-top: 1px solid var(--line); }
   #blocks { max-height: 22rem; overflow-y: auto; }
   #viewer { height: 20rem; }
-  input, button, .button { min-height: 2.5rem; }
-  input { font-size: 16px; }
+  input, select, textarea, button, .button { min-height: 2.5rem; }
+  #tagline { display: none; }
+  #areas { order: 1; width: 100%; margin-top: 0.5rem; }
+  #work-message { order: 2; }
+  #areas button { flex: auto; padding: 0.2rem 0.4rem; }
+  input, select { font-size: 16px; }
 }
 
 @media (min-width: 1024px) {
@@ -183,10 +263,14 @@ pre {
     grid-template-columns: 20.5rem 23rem minmax(0, 1fr);
     min-height: 0;
   }
-  section { overflow-y: auto; }
+  section { overflow-y: auto; scroll-padding: 0.6rem 0; }
+  /* Build stays in reach below a long list of types. */
+  #setup, #crystal { padding-bottom: 0; }
+  .bar { position: sticky; bottom: 0; padding: 0.6rem 0; border-top: 1px solid var(--line); background: var(--page); }
   section + section { border-left: 1px solid var(--line); }
   #picker { display: flex; flex-direction: column; overflow: hidden; }
   #picker-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
   #blocks { flex: 1; overflow-y: auto; }
   #viewer { height: max(20rem, 52vh); }
+  [data-area="many"] #viewer { height: max(14rem, 34vh); }
 }

@@ -73,6 +73,17 @@ def test_build_uses_the_supercell(tmp_path, capsys):
         (["tbo", "-e", "0-0=E41"], "no edge type 0-0. Its edge types are 0-1"),
         (["tbo", "-e", "01=E41"], "not an edge type"),
         (["tbo", "-s", "0"], "not a supercell"),
+        (["tbo", "--remove", "3;4"], "not a slot"),
+        (["tbo", "--remove-linkers", "0-1"], "TYPE=AMOUNT"),
+        (["tbo", "--remove-linkers", "0-1=x"], "'x' is no number of linkers"),
+        (
+            ["tbo", "-n", "0=N10", "-n", "1=N409", "--remove-linkers", "0-1=9"],
+            "an edge type without linkers",
+        ),
+        (
+            ["pcu", "-n", "0=N16", "--remove", "0"],
+            "Use a larger cell, such as 2x1x1",
+        ),
         (
             ["tbo", "-n", "0=N10", "-n", "1=N409", "-e", "1-0=N10"],
             "edge type 0-1 needs 2",
@@ -149,6 +160,61 @@ def test_web_explains_a_port_that_is_taken(capsys):
     assert "--port" in message
 
 
+@pytest.fixture
+def served(monkeypatch):
+    """Record how the page is started instead of starting it."""
+    calls = []
+    monkeypatch.setattr(
+        "pormake.web.server.serve",
+        lambda *args, **options: calls.append((args, options)),
+    )
+    # To be restored, as the command sets it.
+    monkeypatch.setenv("PORMAKE_OFFLINE", "0")
+    return calls
+
+
+def test_web_starts_with_the_usual_settings(served):
+    """Without options the page shows the package with its limits."""
+    from pormake.web.app import Limits
+
+    assert cli.main(["web"]) == 0
+    [((host, port), options)] = served
+    usual = pormake.Database()
+    assert (host, port) == ("127.0.0.1", cli.DEFAULT_PORT)
+    assert options["open_browser"]
+    assert options["limits"] == Limits()
+    assert options["database"].topo_dir == usual.topo_dir
+    assert options["database"].bb_dir == usual.bb_dir
+    assert os.environ["PORMAKE_OFFLINE"] == "0"
+
+
+def test_web_takes_directories_and_limits(served, tmp_path):
+    """Every option reaches the page."""
+    directory = str(tmp_path)
+    args = ["--nets", directory, "--building-blocks", directory, "--offline"]
+    args += ["--max-atoms", "7", "--max-memory", "0.5", "--max-seconds", "9"]
+    assert cli.main(["web", *args]) == 0
+    [(_, options)] = served
+    assert options["database"].topo_dir == tmp_path
+    assert options["database"].bb_dir == tmp_path
+    limits = options["limits"]
+    assert (limits.atoms, limits.bytes, limits.seconds) == (7, 2**29, 9)
+    assert os.environ["PORMAKE_OFFLINE"] == "1"
+
+
+def test_web_help_tells_the_limits_that_hold(capsys):
+    """The numbers are written twice, as the help must not load the page."""
+    from pormake.web.app import Limits
+
+    with pytest.raises(SystemExit):
+        cli.main(["web", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    limits = Limits()
+    gigabytes = limits.bytes / 2**30
+    for value in (limits.atoms, f"{gigabytes:g}", limits.seconds):
+        assert f"(default: {value})" in text
+
+
 @pytest.mark.parametrize(
     "args",
     [
@@ -173,6 +239,10 @@ def test_wrong_usage_exits_with_2(args, capsys):
         (["topology", "tbo", "--fits", "-1"], "'-1' is not a number of blocks"),
         (["web", "--port", "abc"], "'abc' is not a port from 0 to 65535"),
         (["web", "--port", "99999"], "'99999' is not a port from 0 to 65535"),
+        (["web", "--max-memory", "nan"], "'nan' is not a number above 0"),
+        (["web", "--max-seconds", "0"], "'0' is not a number above 0"),
+        (["web", "--max-atoms", "0"], "'0' is not a number from 1"),
+        (["web", "--nets", "no/where"], "there is no directory 'no/where'"),
     ],
 )
 def test_wrong_numbers_are_explained(args, expected, capsys):
@@ -199,3 +269,96 @@ def test_ctrl_c_ends_quietly(monkeypatch, capsys):
     monkeypatch.setattr("pormake.database.Database.get_topology", interrupt)
     assert cli.main(["topology", "tbo"]) == 130
     assert "interrupted" in capsys.readouterr().err
+
+
+def test_larger_cell_is_recommended_with_the_option_to_use(tmp_path, capsys):
+    """Neighboring blocks can only alternate where there are two of them."""
+    args = ["build", "pcu", "-n", "0=N16", "-o", str(tmp_path / "x.cif")]
+    cli.main(args)
+    out = capsys.readouterr().out
+    assert "--supercell 2x2x2" in out
+    assert "bonds between blocks: at most 1.50 Å" in out
+    cli.main([*args, "--supercell", "2"])
+    assert "--supercell" not in capsys.readouterr().out
+
+
+# Rods and sheets
+
+
+def test_rods_are_built_like_other_blocks(layers, tmp_path, capsys):
+    """Their fit is told by gaps, bends and contacts instead of an RMSD."""
+    output = tmp_path / "rods.cif"
+    args = ["build", "hcb", "-n", "0=Zn-MOF-74", "-e", "0-0=dobdc-ring"]
+    assert cli.main([*args, "-o", str(output)]) == 0
+    out = capsys.readouterr().out
+    assert len(ase.io.read(output)) == 54
+    assert "atoms: 54 " in out
+    assert "gap 0.00 Å, bend 0.0°" in out
+    assert "contains mirror images of Zn-MOF-74" in out
+    assert "arrangement 1 of " in out
+    assert "RMSD" not in out
+
+
+def test_every_arrangement_can_be_written(layers, tmp_path, capsys):
+    """The last one of all hands is the only one of a single hand."""
+    cells = []
+    for options in (["--arrangement", "2"], ["--mirror", "forbid"]):
+        output = tmp_path / "rods.cif"
+        args = ["build", "hcb", "-n", "0=Zn-dobpdc", "-o", str(output)]
+        assert cli.main([*args, *options]) == 0
+        assert "mirror images" not in capsys.readouterr().out
+        cells.append(ase.io.read(output).cell.cellpar())
+    assert cells[0] == pytest.approx(cells[1])
+
+
+def test_doubts_about_a_later_arrangement_are_told(layers, tmp_path, capsys):
+    """The builder itself warns only about the first."""
+    args = ["build", "hcb", "-n", "0=Zn-IRMOF-74", "-e", "0-0=E19"]
+    args += ["-o", str(tmp_path / "rods.cif"), "--arrangement"]
+    cli.main([*args, "1"])
+    n_found = int(capsys.readouterr().out.split(" of ")[-1].split(",")[0])
+    cli.main([*args, str(n_found)])
+    assert "Atoms overlap" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["hcb", "-n", "0=Zn-dobpdc", "--arrangement", "9"], "found only 2"),
+        (["srs", "-n", "0=N10", "--arrangement", "2"], "only rods and sheets"),
+        (["srs", "-n", "0=Zn-MOF-74"], "needs a layer net"),
+        (["hcb", "-n", "0=Al-MIL-53"], "do not fit together on hcb"),
+        (["hcb", "-n", "0=Zn-MOF74"], "Did you mean: Zn-MOF-74"),
+    ],
+)
+def test_impossible_rods_are_explained(
+    layers, args, expected, tmp_path, capsys
+):
+    """Each mistake is answered in one line and writes nothing."""
+    output = tmp_path / "x.cif"
+    assert expected in fail(capsys, "build", *args, "-o", str(output))
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("net", "listed", "missing"),
+    [
+        ("hcb", "Zn-MOF-74      6 connection points per 6.80 Å", "Zn2-bdc2"),
+        ("sql", "Al-MIL-53      4 connection points per 6.63 Å", "Zn-dobpdc"),
+        ("stack", "Zn2-bdc2       2 connection points per 10.94", "Zn-MOF-74"),
+    ],
+)
+def test_topology_lists_the_rods_and_sheets_that_fit(
+    layers, net, listed, missing, capsys
+):
+    """They are listed for the nets whose nodes can hold them."""
+    assert cli.main(["topology", net, "--fits", "0"]) == 0
+    out = capsys.readouterr().out
+    assert listed in out
+    assert missing not in out
+
+
+def test_other_nets_do_not_mention_rods(capsys):
+    """Nothing changes for nets in three dimensions."""
+    cli.main(["topology", "srs", "--fits", "0"])
+    assert "Bundled" not in capsys.readouterr().out

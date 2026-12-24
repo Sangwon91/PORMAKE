@@ -38,3 +38,37 @@ def isolated_rcsr(tmp_path_factory):
         patch.setenv("PORMAKE_CACHE_DIR", str(tmp_path_factory.mktemp("rcsr")))
         patch.setenv("PORMAKE_OFFLINE", "1")
         yield
+
+
+def _layer(name, groups, cell, nodes):
+    """Write a layer net in the format of RCSR."""
+    lines = ["start", "1", name, "0", "0", "0", "0", *groups, cell]
+    lines.append(str(len(nodes)))
+    for k, (n, position) in enumerate(nodes, 1):
+        # Then the numbers of first, second and third neighbors, and the sum.
+        sequence = f"{n} {2 * n} {3 * n} {6 * n + 1}"
+        lines += [f"V{k} {n}", position, "x, y, z", sequence, "symbol"]
+    return "\n".join([*lines, ""])
+
+
+@pytest.fixture(scope="session")
+def layer_cache(tmp_path_factory):
+    """Make an RCSR cache with hcb, sql, and hcb with nodes of two types."""
+    hexagonal = "1.732051 1.732051 10 90 90 120"
+    one, other = "0.333333 0.666667 0", "0.666667 0.333333 0"
+    layers = [
+        _layer("hcb", ["p6mm", "P6/mmm"], hexagonal, [(3, one)]),
+        _layer("sql", ["p4mm", "P4/mmm"], "1 1 10 90 90 90", [(4, "0 0 0")]),
+        _layer("two", ["p3m1", "P-6m2"], hexagonal, [(3, one), (3, other)]),
+    ]
+    cache = tmp_path_factory.mktemp("layers")
+    for name in ("3dall.txt", "1dall.txt"):
+        (cache / name).write_text("start\n-1\n")
+    (cache / "2dall.txt").write_text("".join(layers) + "start\n-1\n")
+    return cache
+
+
+@pytest.fixture
+def layers(layer_cache, monkeypatch):
+    """Let RCSR consist of the layers in :func:`layer_cache`."""
+    monkeypatch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))

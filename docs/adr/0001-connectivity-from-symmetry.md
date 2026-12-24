@@ -6,7 +6,7 @@
 | Status | Proposed. The owner accepts it by merging the pull request |
 | Decision date | 2026-12-24 |
 | Decider | The owner of the project |
-| Source | [Design of 0.3](../superpowers/specs/2026-12-24-v0.3-design.md), decision 2; commits `447ee2f`, `89485a1`, `c8d144c`, `eacc617`, `e9f6eb9` |
+| Source | [Design of 0.3](../superpowers/specs/2026-12-24-v0.3-design.md), decision 2 |
 
 ## Context
 

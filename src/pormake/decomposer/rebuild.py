@@ -188,7 +188,7 @@ def _with_joined_points(block, joints):
     bonds = [(i, j) for i, j, _ in kept]
     bonds += [(atom[0], len(real) + k) for k, atom in enumerate(holders)]
     types = [kind for *_, kind in kept] + ["S"] * len(joints)
-    return BuildingBlock.from_atoms(block.name, merged, bonds, types), holders
+    return BuildingBlock.from_atoms(merged, block.name, bonds, types), holders
 
 
 def _chains(crystal, network):

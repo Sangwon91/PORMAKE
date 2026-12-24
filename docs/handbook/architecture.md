@@ -24,10 +24,12 @@
                                                           │
              1. match nodes   Locator: best rotation and permutation per node slot
              2. assemble      Scaler: fit cell and nodes to the block sizes
+                              shift the nodes to close the gaps between blocks
                               twist: lay linkers and turn them about their axes
+                              layers: set the distance of layers and rods
                               fuse: drop X atoms, bond the atoms behind them
              3. turn nodes    orientation: choose among equally good fits,
-                              assemble again, keep the result only if better
+                              assemble again, keep the structure with least strain
                                                           │
                                                           v
                                                       Framework ──> cif.py
@@ -39,8 +41,12 @@ search over block orientations and joints, followed by a least-squares
 refinement. It starts from the same `Topology` and ends in the same `Framework`.
 
 Stage 3 exists because the connection points of a node do not decide between
-orientations that fit equally well. It works on the scaled net, not on the ideal
-one, because the scaler does not keep the symmetry of the net. See
+orientations that fit equally well. It has two estimates of what a choice does to the
+net: one looks at the net as a whole, the other at every edge alone. Neither is always
+right, so the best choice of each is built, and the finished structures are compared.
+`optimize_orientation=False` leaves out this stage, the shift of the nodes and the
+choice of the twist. A custom locator has the same effect, because it has the last word
+on how blocks are oriented. See
 [ADR 0003](../adr/0003-orientation-as-discrete-choice.md#decision).
 
 `pormake.decompose` goes the other way, from a CIF file to blocks and a net:
@@ -67,13 +73,13 @@ A module may import modules from its own group and from the groups above it.
 
 | Group | Modules in `src/pormake/` | Responsibility |
 | --- | --- | --- |
-| 1. Base | `log.py`, `bounded.py`, `net.py`, `periodic_graph.py`, `layers.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py` | Logging; work in a process with limits on time and memory; the description of a net; graphs that repeat; stacking layers; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot |
+| 1. Base | `log.py`, `bounded.py`, `net.py`, `periodic_graph.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py` | Logging; work in a process with limits on time and memory; the description of a net; graphs that repeat; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot |
 | 2. Readers | `cgd.py`, `rcsr_format.py` | Text to `NetDescription`. No symmetry, no slots |
 | 3. Net | `connectivity.py`, `topology.py`, `subgroups.py` | Description to a full cell with checked edges; slots and types; lower symmetry |
 | 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `database.py` | Download and cache; blocks; names to objects |
 | 5. Names of nets | `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py` | Which known net a graph is, with proof, and a `Topology` for any graph. No chemistry |
-| 6. Placement | `locator.py`, `scaler.py`, `twist.py`, `orientation.py`, `periodic_joints.py` | One geometric question each |
-| 7. Assembly | `framework.py`, `builder.py`, `periodic_builder.py` | Run the stages and return a `Framework` |
+| 6. Placement | `locator.py`, `scaler.py`, `layers.py`, `twist.py`, `orientation.py`, `periodic_joints.py` | One geometric question each |
+| 7. Assembly | `framework.py`, `builder.py`, `periodic_builder.py`, `capping.py`, `packing.py` | Run the stages and return a `Framework`; leave blocks out; stack layers and interpenetrate finished frameworks |
 | 8. Taking apart | `decomposer/` | From a crystal to blocks and net, the proof, and the exchange of blocks |
 | 9. Clients | `cli.py`, `web/` | Pass the choices of a user to the Python API and show the result |
 
@@ -121,11 +127,13 @@ Three details of the dependencies matter in practice:
 | **The same input gives the same result.** Nothing is random; ties are broken by order. | Results in publications must be repeatable. | `tests/integration/test_build_orientation.py::TestInterface::test_builds_are_reproducible`, `tests/integration/test_build_periodic.py::test_two_builds_are_identical` |
 | **Edges are computed from symmetry and checked.** The expanded net must reproduce every coordination number and, where the source has them, multiplicities, coordination sequences and the number of interpenetrating nets. Otherwise it is refused. If the source leaves room for two answers, the user is asked. See [what this does not show](#what-the-check-of-a-net-does-not-show). | A wrong edge gives a structure that looks fine and is another material. | `tests/unit/test_connectivity.py::test_a_wrong_sequence_is_never_accepted`, `tests/unit/test_connectivity.py::test_contradictory_records_are_refused`, `tests/unit/test_connectivity.py::test_nets_that_sequences_cannot_tell_apart`, `tests/unit/test_connectivity.py::test_a_choice_between_numbers_of_copies_is_not_made_silently` |
 | **An edge is two nodes and a lattice image**, never a position or a distance. | Two edges can share a midpoint, and two nodes can be joined several times. | `tests/unit/test_topology.py::test_supercell_keeps_edges_that_cross_at_their_midpoints`, `tests/unit/test_edge_ends.py` |
-| **Bonds come from the slots, never from the orientation of the blocks.** Turning blocks changes neither the atoms nor the number of bonds of any atom, and does not make the fit worse. | Orientation is an improvement of the geometry. It must not change the material. | `tests/integration/test_build_orientation.py::test_everything_but_the_twist_stays_as_good` |
+| **Bonds come from the slots, never from the orientation of the blocks.** Turning blocks changes neither the atoms nor the number of bonds of any atom, and makes the fit at most a little worse, by the limits in [numerics.md](numerics.md#placing-nodes-and-scaling). | Orientation is an improvement of the geometry. It must not change the material. | `tests/integration/test_build_orientation.py::test_everything_but_the_twist_stays_as_good` |
+| **A bond carries the lattice image it leads to**, from the slot to the CIF file. Folding atoms into the cell moves them by whole lattice vectors only. | The nearest copy of an atom is the wrong one when a bond is stretched, and a shifted atom changes bond lengths. | `tests/integration/test_build_orientation.py::TestJoints::test_bonds_lead_to_the_copies_that_the_net_joins`, `tests/unit/test_framework.py::test_wrap_changes_no_distance` |
+| **Input that cannot be right is an error; a poor fit is a warning.** A block needs one connection point per neighbour of its slot. Blocks that fit badly are built, and the log and `info` say how badly. | Users screen many combinations and sort them by the numbers in `info`. | `tests/unit/test_builder.py::test_node_block_must_have_one_connection_point_per_neighbor`, `tests/integration/test_build_orientation.py::TestJoints::test_long_joints_are_reported` |
 | **A decomposition accounts for every atom.** Each atom of the unit cell is in exactly one entry of `Decomposition.contents`, and what was left out of the file is in `set_aside` with the reason. | An atom that disappears silently makes a wrong answer look right. | `tests/unit/decomposer/test_contents.py::test_every_atom_belongs_to_one_entry` |
 | **A decomposition does not depend on how the crystal is written down**: cell, origin, order of the atoms. | They are choices of the author of the file, not properties of the crystal. | `tests/unit/decomposer/test_roundtrip.py::test_random_frameworks_come_back` |
 | **Cutting sees elements and bonds, never coordinates or names of materials.** | A rule for one material breaks another one. | Review |
-| **Permutations given by the user are never changed.** | They are the way to repeat or to control a build. | `tests/integration/test_build_orientation.py::TestInterface::test_given_permutations_are_respected` |
+| **Permutations given by the user are never changed.** | They are the way to repeat or to control a build. | `tests/integration/test_build_orientation.py::TestInterface::test_given_permutations_are_respected`, `tests/integration/test_build_orientation.py::TestGivenPermutations::test_those_of_a_framework_reproduce_it` |
 | **Inputs stay unchanged.** Scaling, lowering the symmetry and building return new objects. | Users build many frameworks from one `Topology` and one block. | `tests/unit/test_scaler.py::test_scaling_keeps_connections_and_leaves_the_input_alone`, `tests/unit/test_subgroups.py::test_lowering_leaves_the_original_alone` |
 | **Importing the package writes no file.** Loading a net does not write into the package either. | Packages are often installed in read-only places and used by several processes at once. | `tests/unit/test_log.py::test_import_creates_no_file`, `tests/unit/test_database.py::test_loading_writes_nothing_into_topo_dir` |
 | **Only `rcsr.py` uses the network**, only when a net is neither bundled nor cached, and never when `PORMAKE_OFFLINE` is set. The request names only the library and its version. | Clusters have no network, and a library must not report on its users. | `tests/unit/test_rcsr.py::test_offline_client_never_opens_a_connection`, `tests/unit/test_rcsr.py::test_request_identifies_only_the_library_and_its_version`, `tests/unit/test_database.py::test_download_disabled_never_consults_rcsr` |

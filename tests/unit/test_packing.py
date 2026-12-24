@@ -1,0 +1,519 @@
+"""Stacked layers and interpenetrated nets, made of small blocks."""
+
+import copy
+import itertools
+import pickle
+
+import ase.neighborlist
+import numpy as np
+import pytest
+from packing_checks import (
+    HEXAGONAL,
+    TETRAGONAL,
+    assert_packed,
+    bond_vectors,
+    layer_net,
+    nets,
+    pieces,
+    room,
+    same_places,
+)
+
+import pormake as pm
+from pormake.contacts import CLASH_FRACTION, clash_radii
+from pormake.framework import Framework
+
+STACKINGS = ["eclipsed", "inclined", "serrated", "staggered", "abc"]
+
+
+def build(net, node, linker=None):
+    """Build a framework from one kind of node and linker."""
+    edges = linker and {(0, 0): linker}
+    return pm.Builder().build_by_type(net, {0: node}, edges)
+
+
+@pytest.fixture(scope="module")
+def hcb(database):
+    """Return a flat honeycomb layer of triazine and phenylene rings."""
+    net = layer_net("hcb", HEXAGONAL, 3**0.5, 3, (1 / 3, 2 / 3, 0.0))
+    return build(net, database.get_bb("N19"), database.get_bb("E14"))
+
+
+@pytest.fixture(scope="module")
+def two_layers(database):
+    """Return the same layer twice in one cell."""
+    net = layer_net("hcb", HEXAGONAL, 3**0.5, 3, (1 / 3, 2 / 3, 0.0))
+    return build(
+        net * (1, 1, 2), database.get_bb("N19"), database.get_bb("E14")
+    )
+
+
+@pytest.fixture(scope="module")
+def make_block(tmp_path_factory):
+    """Return a function that makes a block from symbols and positions."""
+    folder = tmp_path_factory.mktemp("blocks")
+
+    def make(name, rows):
+        lines = [f"{s} {x:.5f} {y:.5f} {z:.5f}" for s, x, y, z in rows]
+        path = folder / f"{name}.xyz"
+        path.write_text("\n".join([str(len(rows)), name, *lines, ""]))
+        return pm.BuildingBlock(path)
+
+    return make
+
+
+@pytest.fixture(scope="module")
+def chain(make_block):
+    """Return a function that makes a straight linker of n carbon atoms."""
+
+    def make(n):
+        places = 1.3 * (np.arange(n) - (n - 1) / 2)
+        end = places[-1] + 0.75
+        rows = [("C", x, 0, 0) for x in places]
+        rows += [("X", end, 0, 0), ("X", -end, 0, 0)]
+        return make_block(f"chain{n}", rows)
+
+    return make
+
+
+@pytest.fixture(scope="module")
+def cross(make_block):
+    """Return an atom with six neighbors."""
+    ends = [("X", *(0.8 * s * axis)) for axis in np.eye(3) for s in (1.0, -1.0)]
+    return make_block("cross", [("Fe", 0, 0, 0), *ends])
+
+
+@pytest.fixture(scope="module")
+def pcu(database, cross, chain):
+    """Return a cubic net with one node per cell and a lot of room."""
+    return build(database.get_topo("pcu"), cross, chain(8))
+
+
+# --- Layers ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stacking", STACKINGS)
+def test_a_layer_is_stacked(hcb, stacking):
+    stacked = pm.stack_layers(hcb, stacking)
+    assert_packed(hcb, stacked)
+    n = 2 if stacking in ("serrated", "staggered") else 1
+    packing = stacked.info["packing"]
+    assert packing["copies"] == n
+    assert packing["stacking"] == stacking
+    assert packing["room"] > 0.9
+    # The layers are as large and as far apart as before.
+    old, new = hcb.atoms.cell.array, stacked.atoms.cell.array
+    np.testing.assert_allclose(new[:2], old[:2], atol=1e-6)
+    assert new[2, 2] == pytest.approx(n * old[2, 2])
+    found = pieces(stacked)
+    assert [piece.periodicity for piece in found] == [2] * n
+    assert [net.periodicity for net in nets(stacked)] == [2] * n
+    # The offsets that were used give the same structure again.
+    again = pm.stack_layers(hcb, packing["offsets"])
+    assert same_places(again, stacked)
+
+
+@pytest.mark.parametrize("stacking", ["inclined", "abc"])
+def test_no_bond_turns_in_a_slanted_cell(hcb, stacking):
+    stacked = pm.stack_layers(hcb, stacking)
+    np.testing.assert_allclose(
+        bond_vectors(stacked), bond_vectors(hcb), atol=1e-6
+    )
+    a, b, c = stacked.atoms.cell.array
+    assert abs(c @ np.cross(a, b)) < 0.99 * np.linalg.norm(c) * np.linalg.norm(
+        np.cross(a, b)
+    )
+
+
+@pytest.mark.parametrize(
+    ("lattice", "a", "coordination", "position", "node", "offset"),
+    [
+        (HEXAGONAL, 3**0.5, 3, (1 / 3, 2 / 3, 0.0), "N19", (1 / 3, 2 / 3)),
+        (TETRAGONAL, 1.0, 4, (0.0, 0.0, 0.0), "N13", (1 / 2, 1 / 2)),
+        (HEXAGONAL, 2.0, 4, (0.5, 0.0, 0.0), "N1", (1 / 2, 0)),
+    ],
+    ids=["hcb", "sql", "kgm"],
+)
+def test_a_node_of_a_staggered_layer_lies_above_the_pore(
+    database, lattice, a, coordination, position, node, offset
+):
+    net = layer_net("net", lattice, a, coordination, position)
+    layer = build(net, database.get_bb(node), database.get_bb("E14"))
+    stacked = pm.stack_layers(layer, "staggered")
+    assert_packed(layer, stacked)
+    offsets = stacked.info["packing"]["offsets"]
+    np.testing.assert_allclose(
+        offsets, [offset, np.negative(offset)], atol=0.02
+    )
+
+
+def test_the_slip_has_the_length_and_direction_that_were_asked_for(hcb):
+    stacked = pm.stack_layers(hcb, "inclined", slip=2.5, direction=90)
+    a, _, c = stacked.atoms.cell.array
+    assert np.hypot(*c[:2]) == pytest.approx(2.5)
+    assert a @ c == pytest.approx(0, abs=1e-6)
+    back_and_forth = pm.stack_layers(hcb, "serrated", slip=2.5, direction=90)
+    offsets = back_and_forth.info["packing"]["offsets"]
+    np.testing.assert_allclose(offsets[0], -offsets[1])
+    np.testing.assert_allclose(
+        offsets[0] @ stacked.atoms.cell[:2], c * [1, 1, 0], atol=1e-6
+    )
+
+
+def test_the_default_direction_keeps_atoms_from_lying_on_each_other(hcb):
+    """No other direction has clearly less contact between the layers."""
+
+    def contact(framework):
+        radii = clash_radii(framework.atoms.numbers) / CLASH_FRACTION
+        i, j, images, distances = ase.neighborlist.neighbor_list(
+            "ijSd", framework.atoms, 6.0
+        )
+        above = images[:, 2] != 0
+        ratios = ((radii[i] + radii[j]) / distances)[above]
+        return np.sum(ratios**12)
+
+    best = contact(pm.stack_layers(hcb, "inclined"))
+    others = [
+        contact(pm.stack_layers(hcb, "inclined", direction=angle))
+        for angle in range(0, 360, 20)
+    ]
+    assert best < 1.02 * min(others)
+
+
+def test_the_spacing_can_be_set(hcb):
+    stacked = pm.stack_layers(hcb, "staggered", spacing=3.6)
+    assert_packed(hcb, stacked)
+    assert stacked.atoms.cell[2, 2] == pytest.approx(7.2)
+    assert stacked.info["packing"]["summary"] == (
+        "staggered, 2 layers per cell, 3.60 angstrom apart"
+    )
+
+
+def test_a_sequence_of_offsets_gives_as_many_layers(hcb):
+    steps = [(0.1, 0.0), (0.0, 0.2), (0.3, 0.1)]
+    stacked = pm.stack_layers(hcb, steps)
+    assert_packed(hcb, stacked)
+    assert len(stacked.atoms) == 3 * len(hcb.atoms)
+    centers = [
+        stacked.info["topology"].atoms.positions[k * 5 : k * 5 + 2].mean(axis=0)
+        for k in range(3)
+    ]
+    moved = np.diff(centers, axis=0) @ np.linalg.inv(hcb.atoms.cell.array)
+    np.testing.assert_allclose(moved, [(0.1, 0, 1), (0, 0.2, 1)], atol=1e-6)
+    # The last offset leads to the first layer of the next cell.
+    expected = (0.4, 0.3) @ hcb.atoms.cell.array[:2]
+    np.testing.assert_allclose(stacked.atoms.cell[2, :2], expected[:2])
+
+
+@pytest.mark.parametrize("stacking", STACKINGS)
+def test_equal_layers_are_taken_apart_first(hcb, two_layers, stacking):
+    """What was stacked before, by a builder or here, makes no difference."""
+    for given in (pm.stack_layers(hcb, stacking), two_layers):
+        flat = pm.stack_layers(given, "eclipsed")
+        assert len(flat.atoms) == len(hcb.atoms)
+        np.testing.assert_allclose(
+            flat.atoms.cell.array, hcb.atoms.cell.array, atol=1e-3
+        )
+    stacked = pm.stack_layers(two_layers, stacking)
+    assert_packed(flat, stacked)
+    assert stacked.info["packing"]["copies"] in (1, 2)
+    assert len(stacked.atoms) == stacked.info["packing"]["copies"] * len(
+        hcb.atoms
+    )
+
+
+def test_unevenly_spaced_layers_are_stacked_together(two_layers):
+    given = pickle.loads(pickle.dumps(two_layers))
+    upper = max(
+        pieces(given), key=lambda p: given.atoms.positions[p.vertices, 2].mean()
+    )
+    given.atoms.positions[upper.vertices] += [0.5, 0.0, 0.8]
+    stacked = pm.stack_layers(given, "abc")
+    assert stacked.info["packing"]["copies"] == 1
+    assert len(stacked.atoms) == len(given.atoms)
+    assert stacked.info["packing"]["spacing"] == pytest.approx(6.8, abs=0.1)
+    assert abs(stacked.info["packing"]["room"] - room(stacked)) < 1e-6
+
+
+def test_the_layers_may_lie_in_any_plane_of_the_cell(hcb):
+    """Cells from other programs put the layers along b and c, or slant a."""
+    turned = [[0, 1, 0], [0, 0, 1], [1, 0, 0]]
+    slanted = [[1, 0, 1], [0, 1, 0], [0, 0, 1]]
+    for basis in (turned, slanted):
+        atoms = hcb.atoms.copy()
+        atoms.set_cell(basis @ hcb.atoms.cell.array)
+        given = Framework(atoms, hcb.bonds, hcb.bond_types, {}, wrap=True)
+        stacked = pm.stack_layers(given, "eclipsed")
+        np.testing.assert_allclose(
+            stacked.atoms.cell.cellpar(), hcb.atoms.cell.cellpar(), atol=1e-3
+        )
+        assert room(stacked) == pytest.approx(
+            stacked.info["packing"]["room"], abs=1e-6
+        )
+
+
+@pytest.mark.parametrize("shuffled", [False, True])
+def test_atoms_may_be_relaxed_folded_and_listed_in_another_order(hcb, shuffled):
+    """Neither has an effect on where a node goes."""
+    rng = np.random.default_rng(3)
+    atoms = hcb.atoms.copy()
+    atoms.positions += rng.normal([3, 5, 1], 0.03, atoms.positions.shape)
+    atoms.wrap()
+    order = np.arange(len(atoms))
+    if shuffled:
+        order = rng.permutation(order)
+    relaxed = Framework(
+        atoms[order],
+        np.argsort(order)[hcb.bonds],
+        hcb.bond_types,
+        hcb.info,
+        wrap=True,
+    )
+    relaxed = pickle.loads(pickle.dumps(relaxed))
+    stacked = pm.stack_layers(relaxed, "staggered")
+    first = np.mod(stacked.info["packing"]["offsets"][0], 1)
+    assert sorted(first) == pytest.approx([1 / 3, 2 / 3], abs=0.01)
+    lengths = np.linalg.norm(bond_vectors(stacked), axis=1)
+    assert lengths.max() < 1.8
+    assert room(stacked) == pytest.approx(
+        stacked.info["packing"]["room"], abs=1e-6
+    )
+
+
+def test_an_edited_framework_needs_offsets_where_nobody_knows_the_nodes(
+    hcb, tmp_path
+):
+    gone = np.flatnonzero(hcb.atoms.numbers == 1)[0]
+    kept = np.delete(np.arange(len(hcb.atoms)), gone)
+    inside = (hcb.bonds != gone).all(axis=1)
+    edited = Framework(
+        hcb.atoms[kept],
+        np.searchsorted(kept, hcb.bonds[inside]),
+        [t for t, keep in zip(hcb.bond_types, inside, strict=True) if keep],
+        hcb.info,
+        wrap=True,
+        bond_images=hcb.bond_images[inside],
+    )
+    with pytest.raises(ValueError, match="Pass the offsets of the layers"):
+        pm.stack_layers(edited, "staggered")
+    stacked = pm.stack_layers(edited, [(1 / 3, 2 / 3), (-1 / 3, -2 / 3)])
+    assert len(stacked.atoms) == 2 * len(kept)
+    stacked.write_cif(tmp_path / "edited.cif")
+    assert "Packing: custom, 2 layers" in (tmp_path / "edited.cif").read_text()
+
+
+def test_overlapping_layers_are_reported_with_a_spacing_that_has_room(
+    hcb, caplog
+):
+    stacked = pm.stack_layers(hcb, "eclipsed", spacing=1.5)
+    assert stacked.info["packing"]["room"] < CLASH_FRACTION
+    text = caplog.records[-1].getMessage()
+    assert "The layers overlap" in text
+    enough = float(text.split("spacing=")[1].rstrip("."))
+    better = pm.stack_layers(hcb, "eclipsed", spacing=enough)
+    assert better.info["packing"]["room"] >= CLASH_FRACTION
+    assert enough < 3.0
+
+
+@pytest.mark.parametrize(
+    ("stacking", "options", "message"),
+    [
+        ("zigzag", {}, "choose one of eclipsed"),
+        ([0.5, 0.5], {}, "one pair of numbers for each layer"),
+        ([], {}, "one pair of numbers for each layer"),
+        ([(np.nan, 0)], {}, "finite"),
+        ("abc", {"direction": 30}, "applies to 'inclined' and 'serrated'"),
+        ("inclined", {"direction": np.inf}, "finite angle"),
+        ("inclined", {"slip": -1}, "slip"),
+        ("eclipsed", {"spacing": 0}, "spacing must be positive"),
+    ],
+)
+def test_arguments_without_sense_are_refused(hcb, stacking, options, message):
+    with pytest.raises(ValueError, match=message):
+        pm.stack_layers(hcb, stacking, **options)
+
+
+def test_only_layers_can_be_stacked(pcu):
+    with pytest.raises(ValueError, match=r"three directions.*interpenetrate"):
+        pm.stack_layers(pcu, "eclipsed")
+
+
+# --- Interpenetration --------------------------------------------------------
+
+
+def translations(copies):
+    """Return all vectors with multiples of 1 / copies as components."""
+    return np.array(list(itertools.product(range(copies), repeat=3))) / copies
+
+
+@pytest.mark.parametrize("copies", [2, 3])
+def test_the_translation_with_the_most_room_is_chosen(pcu, copies):
+    """Compared with all others, one by one."""
+    packed = pm.interpenetrate(pcu, copies)
+    assert_packed(pcu, packed)
+    assert [net.periodicity for net in nets(packed)] == [3] * copies
+    vectors = translations(copies)[1:]
+    if copies == 3:
+        # Room is the same in all directions that a cube regards as equal.
+        vectors = vectors[(np.diff(vectors, axis=1) >= 0).all(axis=1)]
+    rooms = [
+        min(room(pm.interpenetrate(pcu, copies, shift=v)), 1.6) for v in vectors
+    ]
+    assert min(room(packed), 1.6) >= max(rooms) - 0.002
+
+
+def test_copies_are_related_by_fractions_of_the_net_not_of_the_cell(
+    pcu, database, cross, chain
+):
+    """A cell of eight nodes gives the same structure as one of a single node."""
+    large = build(database.get_topo("pcu") * 2, cross, chain(8))
+    packed = pm.interpenetrate(large, 2)
+    assert_packed(large, packed)
+    np.testing.assert_allclose(packed.info["packing"]["shifts"], [[0.25] * 3])
+    small = pm.interpenetrate(pcu, 2)
+    np.testing.assert_allclose(small.info["packing"]["shifts"], [[0.5] * 3])
+    assert packed.info["packing"]["room"] == pytest.approx(
+        small.info["packing"]["room"], abs=1e-3
+    )
+    assert pm.max_interpenetration(large) == pm.max_interpenetration(pcu)
+
+
+def test_as_many_copies_as_have_room(pcu):
+    most = pm.max_interpenetration(pcu)
+    assert most > 2
+    packed = pm.interpenetrate(pcu, most)
+    assert room(packed) >= CLASH_FRACTION
+    with pytest.raises(ValueError, match=f"largest number with room is {most}"):
+        pm.interpenetrate(pcu, most + 1)
+    assert pm.max_interpenetration(pcu, limit=2) == 2
+    assert pm.max_interpenetration(pcu, limit=1) == 1
+
+
+def test_a_net_without_room_says_so(database, cross):
+    dense = build(database.get_topo("pcu"), cross)
+    assert pm.max_interpenetration(dense) == 1
+    with pytest.raises(ValueError, match="nor for any other number"):
+        pm.interpenetrate(dense)
+
+
+def test_one_copy_is_the_framework_itself(pcu):
+    packed = pm.interpenetrate(pcu, 1)
+    assert_packed(pcu, packed)
+    assert same_places(packed, pcu)
+    assert packed.info["packing"]["room"] == np.inf
+
+
+def test_copies_go_where_the_user_wants_them(pcu, caplog):
+    step = np.array([0.6, 0.6, 0.6])
+    one_vector = pm.interpenetrate(pcu, 3, shift=step / 2)
+    each = pm.interpenetrate(pcu, 3, shift=[step / 2, step])
+    assert same_places(one_vector, each)
+    n = len(pcu.atoms)
+    moves = one_vector.atoms.get_scaled_positions(wrap=False)[2 * n :]
+    moves = moves - pcu.atoms.get_scaled_positions(wrap=False) - step
+    np.testing.assert_allclose(moves, np.rint(moves), atol=1e-6)
+    assert not caplog.records
+
+    overlapping = pm.interpenetrate(pcu, 2, shift=(0.02, 0, 0))
+    assert_packed(pcu, overlapping)
+    assert "The copies overlap" in caplog.records[-1].getMessage()
+
+
+def test_every_second_copy_can_be_inverted(pcu):
+    packed = pm.interpenetrate(pcu, 2, inverted=True)
+    assert_packed(pcu, packed)
+    n = len(pcu.atoms)
+    half = len(packed.bonds) // 2
+    np.testing.assert_allclose(
+        bond_vectors(packed)[half:], -bond_vectors(packed)[:half], atol=1e-6
+    )
+    # At least as good as a translation, for the framework has a center.
+    straight = pm.interpenetrate(pcu, 2).info["packing"]["room"]
+    assert packed.info["packing"]["room"] > straight - 0.005
+    assert packed.info["packing"]["copy_of_atom"].tolist() == [0] * n + [1] * n
+
+    again = pm.interpenetrate(
+        pcu, 2, shift=packed.info["packing"]["shifts"], inverted=True
+    )
+    assert same_places(again, packed)
+
+
+@pytest.mark.parametrize("inverted", [False, True])
+def test_the_room_is_right_for_any_positions(pcu, inverted):
+    rng = np.random.default_rng(5)
+    for _ in range(4):
+        shifts = rng.random((3, 3))
+        packed = pm.interpenetrate(pcu, 4, shift=shifts, inverted=inverted)
+        assert_packed(pcu, packed)
+
+
+@pytest.mark.parametrize(
+    ("copies", "shift", "message"),
+    [
+        (0, None, "positive integer"),
+        (2.5, None, "positive integer"),
+        (True, None, "positive integer"),
+        (2, (1, 2), "one vector of three numbers"),
+        (3, [(1, 2, 3)], "a list of 2 such vectors"),
+        (2, (np.nan, 0, 0), "finite"),
+    ],
+)
+def test_copies_without_sense_are_refused(pcu, copies, shift, message):
+    with pytest.raises(ValueError, match=message):
+        pm.interpenetrate(pcu, copies, shift=shift)
+
+
+def test_only_nets_in_three_directions_interpenetrate(hcb):
+    for function in (pm.interpenetrate, pm.max_interpenetration):
+        with pytest.raises(ValueError, match=r"layers.*stack_layers"):
+            function(hcb)
+
+
+# --- Both --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["hcb", "pcu"])
+def test_the_given_framework_is_not_changed(name, request):
+    given = request.getfixturevalue(name)
+    before = copy.deepcopy(given)
+    if name == "hcb":
+        packed = pm.stack_layers(given, "staggered")
+    else:
+        packed = pm.interpenetrate(given, 2, inverted=True)
+    packed.atoms.positions += 1.0
+    packed.info["topology"].atoms.positions += 1.0
+    packed.info["located_bbs"][0].atoms.positions += 1.0
+    np.testing.assert_array_equal(given.atoms.positions, before.atoms.positions)
+    np.testing.assert_array_equal(given.bonds, before.bonds)
+    np.testing.assert_array_equal(given.bond_images, before.bond_images)
+    assert given.info.keys() == before.info.keys()
+    np.testing.assert_array_equal(
+        given.info["topology"].atoms.positions,
+        before.info["topology"].atoms.positions,
+    )
+    np.testing.assert_array_equal(
+        given.info["located_bbs"][0].atoms.positions,
+        before.info["located_bbs"][0].atoms.positions,
+    )
+
+
+def test_atoms_without_a_net_can_be_packed(hcb, pcu, tmp_path):
+    """Only the atoms, the bonds and the cell are needed."""
+    for given in (hcb, pcu):
+        plain = Framework(
+            given.atoms,
+            given.bonds,
+            given.bond_types,
+            {},
+            wrap=True,
+            bond_images=given.bond_images,
+        )
+        if given is hcb:
+            packed = pm.stack_layers(plain, "serrated")
+        else:
+            packed = pm.interpenetrate(plain, 2)
+        assert packed.info.keys() == {"packing"}
+        assert room(packed) >= CLASH_FRACTION
+        packed.write_cif(tmp_path / "plain.cif")
+        summary = packed.info["packing"]["summary"]
+        assert f"Packing: {summary}" in (tmp_path / "plain.cif").read_text()

@@ -5,6 +5,7 @@ import { createViewer } from "./vendor/3Dmol.es6-min.js";
 // Colors that stay apart for color-blind readers (Okabe and Ito).
 const TYPE_COLORS = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#b5a800", "#7a7a7a"];
 const CONNECTION_COLOR = "#ff3fa4";
+const SELECTED_COLOR = "#ff3fa4";
 // The default colors make copper look like oxygen.
 const COLORS = { colorscheme: "Jmol" };
 // Above this number, atoms are drawn without spheres to keep turning smooth.
@@ -27,6 +28,9 @@ export class Viewer {
     dark.addEventListener("change", () => this.#paintBackground());
     this.#paintBackground();
     element.addEventListener("keydown", (event) => this.#onKey(event));
+    // The library keeps the events of its canvas to itself.
+    element.addEventListener("pointerdown", (event) => { this.pressedAt = [event.pageX, event.pageY]; }, true);
+    element.addEventListener("pointerup", (event) => this.#pick(event), true);
   }
 
   #paintBackground() {
@@ -55,7 +59,7 @@ export class Viewer {
   }
 
   // Runs `draw` now, and again without moving the camera when colors change.
-  #show(draw) {
+  #show(draw, { alongC = false } = {}) {
     this.redraw = () => {
       this.viewer.removeAllModels();
       this.viewer.removeAllShapes();
@@ -63,36 +67,101 @@ export class Viewer {
       this.viewer.render();
     };
     this.redraw();
-    // Look along b with c upright, then a little from the side and above.
     this.viewer.setView([0, 0, 0, 0, 0, 0, 0, 1]);
-    this.viewer.rotate(-90, "vx");
-    this.viewer.rotate(18, "vy");
-    this.viewer.rotate(12, "vx");
+    if (alongC) {
+      this.viewer.rotate(6, "vy");
+      this.viewer.rotate(-6, "vx");
+    } else {
+      // Look along b with c upright, then a little from the side and above.
+      this.viewer.rotate(-90, "vx");
+      this.viewer.rotate(18, "vy");
+      this.viewer.rotate(12, "vx");
+    }
     this.viewer.zoomTo();
     this.viewer.render();
   }
 
   showNet(net) {
-    this.#show(() => {
-      const ends = net.edges.map((edge) => edge.map(([, ...position]) => position));
-      const lengths = ends.map(([a, b]) => Math.hypot(...a.map((v, i) => v - b[i])));
-      const size = Math.min(...lengths);
-      const edges = this.viewer.addShape({ color: this.lineColor });
-      for (const [a, b] of ends) {
-        edges.addCylinder({ start: point(a), end: point(b), radius: 0.035 * size, fromCap: 1, toCap: 1 });
-      }
-      const shapes = new Map();
-      const nodes = new Map(net.edges.flat().map((node) => [node.join(), node]));
-      for (const [type, ...position] of nodes.values()) {
-        const color = typeColor(type);
-        if (!shapes.has(color)) shapes.set(color, this.viewer.addShape({ color }));
-        shapes.get(color).addSphere({ center: point(position), radius: 0.14 * size });
-      }
-      this.#drawCell(net.cell);
-    });
+    this.net = net;
+    this.marks = { selected: [], used: new Map(), missing: new Set() };
+    this.#show(() => this.#drawNet());
   }
 
-  showBlock({ atoms, bonds }) {
+  // Marks slots of the net: the selected ones, others in a color each, and
+  // those that are missing, which are only hinted at.
+  markSlots(marks) {
+    this.marks = marks;
+    if (this.net) this.redraw();
+  }
+
+  #drawNet() {
+    const { net, marks } = this;
+    const types = new Map(net.nodes.map(({ slot, type }) => [slot, type]));
+    const ends = net.edges.map((edge) => edge.ends.map(({ position }) => position));
+    const lengths = ends.map(([a, b]) => Math.hypot(...a.map((v, i) => v - b[i])));
+    const size = Math.min(...lengths);
+    const shapes = new Map();
+    const shapeIn = (color) => {
+      if (!shapes.has(color)) shapes.set(color, this.viewer.addShape({ color }));
+      return shapes.get(color);
+    };
+    const selected = new Set(marks.selected);
+    const missing = marks.missing ?? new Set();
+    const colorOf = (slot) => {
+      if (selected.has(slot)) return SELECTED_COLOR;
+      return missing.has(slot) ? undefined : marks.used.get(slot);
+    };
+    net.edges.forEach(({ slot }, i) => {
+      const [start, end] = ends[i].map(point);
+      const mark = colorOf(slot);
+      if (missing.has(slot)) {
+        shapeIn(mark ?? this.lineColor).addDashedCylinder({
+          start, end, radius: 0.02 * size, dashLength: 0.06 * size, gapLength: 0.06 * size, color: mark ?? this.lineColor,
+        });
+        return;
+      }
+      const radius = (mark ? 0.07 : 0.035) * size;
+      shapeIn(mark ?? this.lineColor).addCylinder({ start, end, radius, fromCap: 1, toCap: 1 });
+    });
+    this.targets = net.edges.map(({ slot }, i) => ({
+      kind: "edge", slot, position: ends[i][0].map((v, k) => (v + ends[i][1][k]) / 2),
+    }));
+    const nodes = new Map([...net.nodes, ...net.edges.flatMap((edge) => edge.ends)]
+      .map(({ slot, position }) => [`${slot} ${position}`, { slot, position }]));
+    for (const { slot, position } of nodes.values()) {
+      const mark = colorOf(slot);
+      const isOut = missing.has(slot);
+      const color = (isOut && mark) || typeColor(types.get(slot));
+      shapeIn(color).addSphere({ center: point(position), radius: (isOut ? 0.05 : 0.14) * size });
+      if (mark && !isOut) this.viewer.addSphere({ center: point(position), radius: 0.2 * size, color: mark, opacity: 0.5 });
+      this.targets.push({ kind: "node", slot, position });
+    }
+    this.#drawCell(net.cell);
+  }
+
+  // Tells `onPick` what is under the pointer when it was not dragged.
+  #pick(event) {
+    const [x, y] = this.pressedAt ?? [];
+    const targets = this.net ? this.targets : this.bondTargets;
+    if (Math.hypot(event.pageX - x, event.pageY - y) > 4 || !targets?.length) return;
+    const places = this.viewer.modelToScreen(targets.map(({ position }) => point(position)));
+    const distances = places.map((place) => Math.hypot(place.x - event.pageX, place.y - event.pageY));
+    const nearest = Math.min(...distances);
+    const target = targets[distances.indexOf(nearest)];
+    if (nearest >= 16) this.onPick?.(null);
+    else if (this.net) this.onPick?.({ kind: target.kind, slot: target.slot });
+    else this.onPick?.({ kind: "bond", atoms: target.atoms });
+  }
+
+  clear() {
+    this.net = null;
+    this.bondTargets = [];
+    this.#show(() => {});
+  }
+
+  showBlock({ atoms, bonds, open_bonds: openBonds }) {
+    this.net = null;
+    this.bondTargets = [];
     this.#show(() => {
       const model = this.#addModel(atoms, bonds);
       model.setStyle({}, { stick: { radius: 0.12, ...COLORS }, sphere: { scale: 0.25, ...COLORS } });
@@ -100,18 +169,58 @@ export class Viewer {
         stick: { radius: 0.06, color: CONNECTION_COLOR },
         sphere: { radius: 0.3, color: CONNECTION_COLOR },
       });
+      if (!openBonds.length) return; // an empty shape would count for the zoom
+      // The bonds with which a rod or a sheet goes on.
+      const open = this.viewer.addShape({ color: this.lineColor });
+      for (const [start, end] of openBonds) {
+        open.addDashedCylinder({
+          start: point(start), end: point(end), radius: 0.08, dashLength: 0.2, gapLength: 0.15, color: this.lineColor,
+        });
+      }
     });
   }
 
-  showFramework(cif) {
-    const { cell, atoms, bonds } = readCif(cif);
+  // Structures of rods are seen along the rods, which run along c. What a net
+  // of rods or sheets looks like takes more than one cell to see. Returns how
+  // many are drawn along each axis.
+  showStructure({ cif, kind }) {
+    this.net = null;
+    let { cell, atoms, bonds, origins } = readCif(cif);
+    // A bond is picked at its middle, in all places where it is drawn.
+    this.bondTargets = bonds.map(([i, j]) => ({
+      atoms: [origins[i], origins[j]], ends: [atoms[i].slice(1), atoms[j].slice(1)],
+      position: [1, 2, 3].map((k) => (atoms[i][k] + atoms[j][k]) / 2),
+    }));
+    this.markedBonds = [];
+    if (kind === "rod") ({ cell, atoms } = turnUpright(cell, atoms));
+    let repeats = { rod: [2, 2, 1], sheet: [2, 2, 2] }[kind] ?? [1, 1, 1];
+    if (8 * atoms.length > MANY_ATOMS) repeats = [1, 1, 1];
+    ({ atoms, bonds } = repeat(atoms, bonds, cell, repeats));
     this.#show(() => {
       const model = this.#addModel(atoms, bonds);
       const style = { stick: { radius: 0.14, ...COLORS } };
       if (atoms.length <= MANY_ATOMS) style.sphere = { scale: 0.22, ...COLORS };
       model.setStyle({}, style);
       this.#drawCell(cell);
-    });
+      this.#drawMarkedBonds();
+    }, { alongC: kind === "rod" });
+    return repeats;
+  }
+
+  // Marks bonds of the structure, each given by the numbers of its atoms.
+  markBonds(pairs) {
+    const keyOf = (pair) => [...pair].sort((a, b) => a - b).join();
+    const marked = new Set(pairs.map(keyOf));
+    this.markedBonds = this.bondTargets.filter(({ atoms }) => marked.has(keyOf(atoms)));
+    this.redraw();
+  }
+
+  #drawMarkedBonds() {
+    if (!this.markedBonds.length) return;
+    const shape = this.viewer.addShape({ color: SELECTED_COLOR });
+    for (const { ends: [start, end] } of this.markedBonds) {
+      shape.addCylinder({ start: point(start), end: point(end), radius: 0.22, fromCap: 1, toCap: 1 });
+    }
   }
 
   #addModel(atoms, bonds) {
@@ -141,6 +250,28 @@ export class Viewer {
       }
     }
   }
+}
+
+// Turns a cell and its atoms so that c points along z.
+function turnUpright(cell, atoms) {
+  const cross = ([a, b, c], [d, e, f]) => [b * f - c * e, c * d - a * f, a * e - b * d];
+  const unit = (v) => v.map((x) => x / Math.hypot(...v));
+  const z = unit(cell[2]);
+  const y = unit(cross(z, cell[0]));
+  const axes = [cross(y, z), y, z];
+  const turn = (v) => axes.map((axis) => axis.reduce((sum, x, k) => sum + x * v[k], 0));
+  return { cell: cell.map(turn), atoms: atoms.map(([symbol, ...position]) => [symbol, ...turn(position)]) };
+}
+
+function repeat(atoms, bonds, cell, [na, nb, nc]) {
+  const all = { atoms: [], bonds: [] };
+  for (let i = 0; i < na * nb * nc; i += 1) {
+    const shift = toCartesian([i % na, Math.floor(i / na) % nb, Math.floor(i / (na * nb))], cell);
+    const first = all.atoms.length;
+    for (const [symbol, ...position] of atoms) all.atoms.push([symbol, ...add(position, shift)]);
+    for (const [j, k] of bonds) all.bonds.push([first + j, first + k]);
+  }
+  return all;
 }
 
 // Reads the CIF files that PORMAKE writes, so that the view shows exactly what
@@ -176,11 +307,13 @@ export function readCif(text) {
     return [symbol, ...toCartesian(fractions[i], cell)];
   });
 
+  const origins = atoms.map((_, i) => i); // of the copies outside, too
   const outside = new Map();
   const copyOutside = (i, image) => {
     const key = `${i} ${image}`;
     if (!outside.has(key)) {
       outside.set(key, atoms.length);
+      origins.push(i);
       atoms.push([atoms[i][0], ...toCartesian(add(fractions[i], image), cell)]);
     }
     return outside.get(key);
@@ -196,5 +329,5 @@ export function readCif(text) {
       bonds.push([copyOutside(i, image.map((n) => -n)), j]);
     }
   }
-  return { cell, atoms, bonds };
+  return { cell, atoms, bonds, origins };
 }

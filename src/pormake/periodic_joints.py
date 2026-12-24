@@ -328,7 +328,10 @@ class Linker:
         return frame.T @ _turn(angle) @ new_frame
 
     def turned(self, order, matrix, shift, angle):
-        """Return a placement turned about the axis of a straight linker.
+        """Return a placement turned about the line between two ends.
+
+        This moves the ends of the bonds of a linker with two connection
+        points, but not the points.
 
         Parameters
         ----------

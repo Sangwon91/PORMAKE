@@ -114,16 +114,26 @@ a slot lists its neighbours, see [architecture.md](architecture.md#invariants).
 ## Twist
 
 The two connection points of a linker fix its axis. They say nothing about its
-rotation around this axis, the **twist**. PORMAKE chooses it such that flat
-groups that meet at a joint, for example a carboxylate and a benzene ring, lie in
-one plane. The bonds of a bent linker, for example an imidazolate, leave it at an
-angle to the axis, and then the twist also has to continue the bonds of the nodes.
-`info["max_twist"]` gives the largest angle in degrees that remains
-between two such planes: 0 is flat, 90 is perpendicular.
+rotation around this axis, the **twist**. Two effects decide it where two blocks meet,
+at a **joint**. Flat groups prefer to lie in one plane, because this keeps them
+conjugated. Atoms on both sides of the joint need room. PORMAKE weighs one against the
+other and finds a **preferred angle** between the two planes: 0 degrees for a
+carboxylate on a benzene ring, about 40 for two benzene rings, as in biphenyl, and up
+to 90 for a carboxylate between two bulky groups. The bonds of a bent linker, for example
+an imidazolate, leave it at an angle to the axis, and then the twist also has to continue
+the bonds of the nodes.
+
+`info["twist_residuals"]` says how far each joint is from its preferred angle, in
+degrees, and `info["max_twist"]` is the largest of these values. 0 means that every
+joint has the angle it prefers, not that everything is flat.
 
 A node block can have a similar freedom. A Zn₄O cluster fits an octahedral node
 in two ways, which are mirror images. The connection points cannot tell them
 apart, but the linkers can.
+
+The **strain** of a structure is the sum of what is wrong with it: twisted, stretched
+and bent joints, and overlapping atoms. `Builder` compares structures by it. It has no
+physical unit and is not an energy of the material.
 
 ## Rod and sheet blocks
 
@@ -183,3 +193,7 @@ net alone predicts.
 A `Framework` (`src/pormake/framework.py`) is the result: atoms with a cell,
 bonds, bond types and `info`, a dictionary that says how the build went. Bond
 types follow the block files: `S` single, `D` double, `T` triple, `A` aromatic.
+
+A bond is two atom numbers and a lattice image, which `Framework.bond_images` holds.
+Without the image, a bond that leaves the cell would be ambiguous: the nearest copy of
+an atom is not always the one it is bonded to.

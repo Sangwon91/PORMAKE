@@ -285,7 +285,9 @@ def read_building_block_xyz(bb_file):
             t = tokens[2]
             bonds.append((i, j))
             bond_types.append(t)
-        bonds = np.array(bonds)
+        # Without any, as after an empty last line, they are worked out later.
+        bonds = np.array(bonds) if bonds else None
+        bond_types = bond_types or None
 
     info = {}
     info["cpi"] = connection_point_indices
@@ -302,6 +304,39 @@ def read_building_block_xyz(bb_file):
 
 #: Former, misspelled name, kept for existing callers.
 read_budiling_block_xyz = read_building_block_xyz
+
+
+def write_building_block_xyz(filename, atoms, bonds, bond_types, comment):
+    """Write what :func:`read_building_block_xyz` reads.
+
+    Parameters
+    ----------
+    filename : str or pathlib.Path
+        Output path.
+    atoms : ase.Atoms
+        Atoms of the block. Their initial charges are written unless all of
+        them are zero.
+    bonds : array_like of int, shape (n_bonds, 2)
+        Indices of bonded atoms.
+    bond_types : sequence of str
+        One type per bond.
+    comment : str
+        The second line of the file.
+    """
+    charges = atoms.get_initial_charges()
+    suffixes = [f" {q:9.6f}" if charges.any() else "" for q in charges]
+    lines = [str(len(atoms)), comment]
+    lines += [
+        f"{symbol:<2} {x:12.6f} {y:12.6f} {z:12.6f}{suffix}"
+        for symbol, (x, y, z), suffix in zip(
+            atoms.symbols, atoms.positions, suffixes, strict=True
+        )
+    ]
+    lines += [
+        f"{i:4d} {j:4d} {t}"
+        for (i, j), t in zip(bonds, bond_types, strict=True)
+    ]
+    Path(filename).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def write_molecule_cif(filename, atoms, bond_pairs, bond_types):

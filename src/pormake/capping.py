@@ -1,0 +1,373 @@
+"""Take linkers and nodes out of a framework and close what they leave open.
+
+Real frameworks have defects: a linker or a whole cluster is missing, and a small
+group sits where it was bonded. In PORMAKE every slot of a net needs a block, so
+the missing one is replaced by a block with the same connection points and
+hardly anything else:
+
+- where the neighbor is still there, a *cap* takes the place of the bond: one
+  atom, or a small molecule with one connection point;
+- where the neighbor is gone too, the end is left open. See ``open_ends`` of
+  :class:`~pormake.building_block.BuildingBlock`.
+
+The cell stays the same, because the net sees the same connection points. All
+functions return new objects and leave their arguments alone.
+"""
+
+from numbers import Integral
+
+import ase
+import numpy as np
+from ase.data import atomic_numbers, covalent_radii
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+
+from .building_block import BuildingBlock
+from .twist import connection_normals, unit
+
+# Distances (angstrom) between a connection point and its atom in the blocks of
+# the database. Two of them add up to the usual length of a single bond: 1.50
+# for C-C, 1.08 for C-H, 0.99 for O-H. Others have their covalent radius.
+RADII = {"H": 0.33, "C": 0.75}
+
+# Atoms closer than this many times the sum of their covalent radii are bonded.
+BOND_SCALE = 1.2
+
+
+def cap_ends(linker, cap="H", ends=None):
+    """Replace a block by caps on its ends.
+
+    The new block has the connection points of the old one, in the same order,
+    so it fits the same slot. The caps point where the atoms of the old block
+    were bonded.
+
+    Parameters
+    ----------
+    linker : BuildingBlock
+        The block to be replaced, usually a linker. A node works as well.
+    cap : str or BuildingBlock, optional
+        Symbol of an atom, or a building block with one connection point, such
+        as a methyl group or a water molecule. If it is planar, it takes the
+        plane of the group that it replaces.
+    ends : iterable of int, optional
+        Which connection points get a cap, counted from 0. The others become
+        open ends, where nothing is bonded. By default all get one.
+
+    Returns
+    -------
+    BuildingBlock
+
+    Raises
+    ------
+    ValueError
+        If the cap or an end does not exist, or if there is no room for the
+        caps.
+    """
+    n = linker.n_connection_points
+    ends = range(n) if ends is None else sorted(set(ends))
+    if any(end not in range(n) for end in ends):
+        raise ValueError(
+            f"{linker.name} has the ends 0 to {n - 1}, but no {[*ends]}"
+        )
+    cap = _as_block(cap)
+    points = linker.connection_points
+
+    atoms, bonds, bond_types = ase.Atoms(), [], []
+    is_real = cap.atoms.numbers > 0
+    size = np.count_nonzero(is_real)
+    for k, end in enumerate(ends):
+        piece = cap.atoms.copy()
+        piece.positions = _place(cap, linker, end)
+        atoms += piece[is_real]
+        # The connection points follow after the atoms of all caps.
+        index = np.where(
+            is_real, k * size + np.cumsum(is_real) - 1, len(ends) * size + end
+        )
+        bonds += index[cap.bonds].tolist()
+        bond_types += cap.bond_types
+    _check_room(linker, cap, atoms, len(ends))
+    atoms += ase.Atoms(["X"] * n, points)
+
+    what = f"{linker.name} without atoms"
+    if len(ends):
+        what = f"{linker.name} replaced by {len(ends)} {cap.name}"
+    return BuildingBlock.from_atoms(atoms, what, bonds, bond_types)
+
+
+def vacancy(node):
+    """Return a block with the connection points of another one and no atom.
+
+    All its ends are open, so it is bonded to nothing. Its neighbors keep the
+    distances they would have with the block.
+
+    Parameters
+    ----------
+    node : BuildingBlock
+        The block that is missing.
+
+    Returns
+    -------
+    BuildingBlock
+    """
+    return cap_ends(node, ends=())
+
+
+def remove_linkers(topology, bbs, slots, cap="H"):
+    """Take linkers out of a framework and cap the nodes they joined.
+
+    Parameters
+    ----------
+    topology : Topology
+        Net of the framework.
+    bbs : list
+        Building blocks by slot, as :meth:`~pormake.builder.Builder.build`
+        takes them and
+        :meth:`~pormake.builder.Builder.make_bbs_by_type` makes them.
+    slots : int or iterable of int
+        Edge slots whose linkers are removed. It does not matter if one is
+        given twice.
+    cap : str or BuildingBlock, optional
+        What the nodes get in place of the linker, see :func:`cap_ends`. An
+        end towards a removed node stays open.
+
+    Returns
+    -------
+    list
+        Building blocks by slot.
+
+    Raises
+    ------
+    ValueError
+        If a slot is no edge or has no linker.
+    """
+    slots = _check_slots(topology, bbs, slots, "edge")
+    bbs = list(bbs)
+    for slot in slots:
+        if bbs[slot] is None:
+            raise ValueError(
+                f"Edge slot {slot} of {topology.name} is empty: its nodes are "
+                "bonded to each other, and there is no linker to remove"
+            )
+        _cap_towards_neighbors(topology, bbs, slot, cap)
+    return bbs
+
+
+def remove_nodes(topology, bbs, slots, cap="H"):
+    """Take nodes and all their linkers out of a framework.
+
+    The nodes at the other ends of the linkers are capped. Linkers between two
+    removed nodes, or between a node and its own copy in the next cell, leave
+    nothing behind.
+
+    Parameters
+    ----------
+    topology : Topology
+        Net of the framework.
+    bbs : list
+        Building blocks by slot, as :meth:`~pormake.builder.Builder.build`
+        takes them and
+        :meth:`~pormake.builder.Builder.make_bbs_by_type` makes them.
+    slots : int or iterable of int
+        Node slots that are emptied. It does not matter if one is given twice.
+    cap : str or BuildingBlock, optional
+        What the neighbors get in place of the linker, see :func:`cap_ends`.
+
+    Returns
+    -------
+    list
+        Building blocks by slot.
+
+    Raises
+    ------
+    ValueError
+        If a slot is no node, if no node would be left, or if a removed node is
+        bonded without a linker to some of its neighbors but not to all, or to
+        another removed node.
+    """
+    slots = _check_slots(topology, bbs, slots, "node")
+    bbs = list(bbs)
+    direct = {i: _is_bonded_directly(topology, bbs, i, slots) for i in slots}
+    for slot in slots:
+        # Without linkers, the caps stand where the node itself was.
+        bbs[slot] = (
+            cap_ends(bbs[slot], cap) if direct[slot] else vacancy(bbs[slot])
+        )
+    if all(_is_left_over(bbs[i]) for i in topology.node_indices):
+        raise ValueError(
+            f"This would remove every node of {topology.name}. Repeat the net, "
+            "for example `topology * (2, 1, 1)`, to have others left"
+        )
+    for slot in slots:
+        for edge in {n.index for n in topology.neighbor_list[slot]}:
+            if bbs[edge] is not None:
+                _cap_towards_neighbors(topology, bbs, edge, cap)
+    return bbs
+
+
+def _check_slots(topology, bbs, slots, kind):
+    """Return slot numbers without repetition, all of the given kind."""
+    if len(bbs) != topology.n_slots:
+        raise ValueError(
+            f"{len(bbs)} building blocks were given for the "
+            f"{topology.n_slots} slots of {topology.name}"
+        )
+    slots = [slots] if np.ndim(slots) == 0 else list(slots)
+    if not all(isinstance(slot, Integral) for slot in slots):
+        raise ValueError(f"Slots must be whole numbers, not {slots}")
+    nodes = set(topology.node_indices.tolist())
+    if missing := [i for i in nodes if bbs[i] is None]:
+        raise ValueError(f"No building block for node slot {missing[0]}")
+    for slot in slots:
+        if not 0 <= slot < topology.n_slots:
+            raise ValueError(
+                f"{topology.name} has the slots 0 to {topology.n_slots - 1}, "
+                f"but no {slot}"
+            )
+        if (slot in nodes) != (kind == "node"):
+            found = (
+                "a node, not an edge"
+                if slot in nodes
+                else "an edge, not a node"
+            )
+            raise ValueError(f"Slot {slot} of {topology.name} is {found}")
+    return sorted(set(map(int, slots)))
+
+
+def _is_bonded_directly(topology, bbs, node, removed):
+    """Return whether a node to be removed is bonded without linkers.
+
+    Which of its connection points meets which neighbor is only known once the
+    framework is built. So all of them must get the same.
+    """
+    edges = {n.index for n in topology.neighbor_list[node]}
+    empty = {edge for edge in edges if bbs[edge] is None}
+    if not empty:
+        return False
+    for edge in empty:
+        first, second, _ = topology.get_edge_ends(edge)
+        other = second if first == node else first
+        if other in removed or _is_left_over(bbs[other]):
+            raise ValueError(
+                f"Node slot {node} of {topology.name} is bonded without a "
+                "linker to a node that is removed as well, or to its own copy. "
+                "It would need caps on the other sides only, and which ends "
+                "of the block that are is not known before the build. Give "
+                "these edges linkers"
+            )
+    if empty != edges:
+        raise ValueError(
+            f"Node slot {node} of {topology.name} is bonded to some nodes "
+            "with a linker and to others without. Give all its edges linkers"
+        )
+    return True
+
+
+def _is_empty(block):
+    """Return whether a block has open ends only."""
+    return len(block.open_ends) == block.n_connection_points
+
+
+def _is_left_over(block):
+    """Return whether a block consists of open ends and separate caps only."""
+    bonds = block.bonds.reshape(-1, 2)
+    links = coo_matrix(
+        (np.ones(len(bonds)), bonds.T), shape=(block.n_atoms,) * 2
+    )
+    _, pieces = connected_components(links, directed=False)
+    own = pieces[block.connection_point_indices]
+    return len(set(own)) == len(own) > 1
+
+
+def _cap_towards_neighbors(topology, bbs, slot, cap):
+    """Replace a linker by caps on the nodes that are there."""
+    first, second, _ = topology.get_edge_ends(slot)
+    # The builder lays the first connection point to the node of lower type.
+    if topology.node_types[first] > topology.node_types[second]:
+        first, second = second, first
+    bbs[slot] = cap_ends(
+        bbs[slot],
+        cap,
+        [
+            end
+            for end, node in enumerate((first, second))
+            if not _is_empty(bbs[node])
+        ],
+    )
+
+
+def _as_block(cap):
+    """Return a cap as a building block with one connection point."""
+    if isinstance(cap, BuildingBlock):
+        if cap.n_connection_points != 1:
+            raise ValueError(
+                f"{cap.name} has {cap.n_connection_points} connection points, "
+                "but a cap needs exactly 1"
+            )
+        return cap
+    if not atomic_numbers.get(cap):
+        raise ValueError(
+            f"{cap!r} is no chemical element. Give a building block with one "
+            "connection point for a cap of several atoms"
+        )
+    radius = RADII.get(cap, covalent_radii[atomic_numbers[cap]])
+    atoms = ase.Atoms([cap, "X"], [[radius, 0, 0], [0, 0, 0]])
+    return BuildingBlock.from_atoms(atoms, cap, [(0, 1)])
+
+
+def _place(cap, block, end):
+    """Return the positions of a cap on one end of a block."""
+    [start], [normal] = _directions(cap), _normals(cap)
+    turn = _frame(start, normal).T @ _frame(
+        _directions(block)[end], _normals(block)[end]
+    )
+    return (
+        block.connection_points[end]
+        + (cap.atoms.positions - cap.connection_points[0]) @ turn
+    )
+
+
+def _directions(block):
+    """Return the direction from every connection point into the block."""
+    anchors = block.anchors[:, np.newaxis]
+    points = block.connection_points
+    inner = np.where(
+        anchors >= 0, block.atoms.positions[anchors[:, 0]], block.centroid
+    )
+    return unit(inner - points)
+
+
+def _normals(block):
+    """Return the normal of the group at every connection point, if any."""
+    if block.open_ends.size:
+        return np.zeros((block.n_connection_points, 3))
+    return connection_normals(block)
+
+
+def _frame(direction, normal):
+    """Return a right-handed frame, as rows, that starts with a direction.
+
+    The second row is as close to ``normal`` as possible. If that is parallel
+    to the direction, or zero, any other one serves.
+    """
+    normal = normal - (normal @ direction) * direction
+    if np.linalg.norm(normal) < 0.5:
+        normal = np.eye(3)[np.argmin(np.abs(direction))]
+        normal = normal - (normal @ direction) * direction
+    normal = unit(normal)
+    return np.array([direction, normal, np.cross(direction, normal)])
+
+
+def _check_room(block, cap, atoms, n_caps):
+    """Raise an error if atoms of two caps are as close as bonded ones."""
+    if n_caps < 2:
+        return
+    radii = covalent_radii[atoms.numbers]
+    owner = np.repeat(np.arange(n_caps), len(atoms) // n_caps)
+    too_close = atoms.get_all_distances() < BOND_SCALE * (
+        radii + radii[:, np.newaxis]
+    )
+    if (too_close & (owner != owner[:, np.newaxis])).any():
+        raise ValueError(
+            f"{block.name} is too short to be replaced by {n_caps} caps "
+            f"{cap.name}: they would touch"
+        )

@@ -13,26 +13,26 @@ full design spec when work on it begins. Shipped work is recorded in
 
 ---
 
-## 1. Distance between layers in the scaler
+## 1. Shifted stacking of layers
 
 **Status:** Planned · **Difficulty:** low–medium
 
 **Motivation / Problem.**
-A layer net such as `hcb` says nothing about the distance to the next layer. The length
-of the cell along `c` is therefore arbitrary, and the user has to set it after the build.
+Layers of covalent organic frameworks are often shifted against each other instead of
+lying right above each other. The shift changes the shape of the pores.
 
 **Current state.**
-The scaler fits lengths and angles of edges only. No edge crosses from one layer to the
-next, so nothing fixes `c`. The README shows how to set it by hand. The same is true for
-the two free directions of nets that repeat along one direction only.
+The option `gap` of `Builder.build` sets the distance between the atoms of neighboring
+layers. The next layer always lies right above. To shift it, the user has to change the
+cell after the build.
 
 **Proposed approach.**
-Let the user give the distance and the shift between layers when building, and keep the
-cell vector out of the optimization.
+Let the user give the shift between layers next to the gap. A shift that alternates needs
+two layers in the cell.
 
 **Open questions.**
-- Which default is useful: 3.4 Å for flat layers, or a value from the thickness of the
-  blocks?
+- The gap is measured between the outermost atoms. Layers with twisted rings can
+  interlock and come closer. Should the distance follow from the contacts instead?
 - Should common ways of stacking (AA, AB, shifted) have names?
 
 ---
@@ -68,16 +68,17 @@ Then compare the shape of the blocks with the nodes of the nets that remain, as
 
 **Motivation / Problem.**
 A node block often fits its slot in several ways that are equally good. PORMAKE
-chooses one per node so that the flat groups along every linker lie in one plane.
-The number of combinations grows quickly with the number of nodes, so the choice is
-made by a heuristic, which can miss the best combination.
+chooses one per node so that neighboring groups have the angle they prefer and the net
+is strained least. How good a combination is, is only known after the structure has been
+built, so the choice relies on two simple estimates.
 
 **Current state.**
-The search in `src/pormake/orientation.py` starts from every option of one node, adds
-the neighbors one by one, and then improves single nodes. It finds the arrangement of
-MOF-5 on `pcu * 2`. When the cell is too small for the best arrangement, a warning
-names a larger one, but only cells that are doubled along one or more directions are
-tried, and the user has to build again.
+The search in `src/pormake/orientation.py` tries all combinations up to 5000. Above, it
+grows a choice node by node and improves it, which can miss the best one. The best
+choice of each estimate is built, and the structure with the least strain is kept. When a
+larger cell may help, `info["better_supercell"]` names it. In a comparison, 72 of 95 such
+hints led to a clearly better structure and 8 to a worse one. Only cells that are doubled
+along one or more directions are tried, and the user has to build again.
 
 **Proposed approach.**
 - Compare the heuristic with an exact search on nets of medium size, to learn how
@@ -85,8 +86,6 @@ tried, and the user has to build again.
 - Turn groups of nodes at once where single turns do not help.
 
 **Open questions.**
-- Is a flat arrangement the right goal for linkers that are twisted in reality, such
-  as biphenyl? A preferred angle per linker would need data for each block.
 - Should the larger cell be used automatically? It changes the slot numbers.
 - Which nets need a cell that is tripled instead of doubled?
 

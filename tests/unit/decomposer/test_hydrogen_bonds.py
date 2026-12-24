@@ -36,7 +36,7 @@ def acid_dimer():
     # Two parts would not be a building block.
     bonds += [(3, 6), (7, 2)]
     return pm.BuildingBlock.from_atoms(
-        "acid-dimer", ase.Atoms(symbols, positions), bonds, ["S"] * len(bonds)
+        ase.Atoms(symbols, positions), "acid-dimer", bonds, ["S"] * len(bonds)
     )
 
 

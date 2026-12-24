@@ -8,7 +8,7 @@
 
 ## Set up
 
-PORMAKE needs Python 3.11.5 or newer. The project is managed with
+PORMAKE needs Python 3.12 or newer. The project is managed with
 [uv](https://docs.astral.sh/uv/):
 
 ```bash
@@ -44,9 +44,10 @@ tools. The last command lets ruff check every commit. Add `--group notebook` to
 | Read nets from another file or database | A new reader, see [data-sources.md](data-sources.md#how-to-add-a-net-source) |
 | Correct a net of RCSR | `_ERRATA` in `src/pormake/rcsr_format.py` |
 | Add a net or building block | `src/pormake/database/`, see [data-sources.md](data-sources.md#how-to-add-or-correct-a-bundled-net) |
-| Change how a block is fitted to a slot | `src/pormake/locator.py`, or pass your own object to `Builder(locator=...)` |
+| Change how a block is fitted to a slot | `src/pormake/locator.py`, or pass your own object to `Builder(locator=...)`. The builder then keeps the orientations it returns |
 | Change how the net is resized | `src/pormake/scaler.py`, or pass your own object to `Builder(scaler=...)` |
 | Change how linkers turn | `src/pormake/twist.py` |
+| Change how layers and rods of a net are spaced | `src/pormake/layers.py` |
 | Change how nodes are chosen | `src/pormake/orientation.py` |
 | Report another number about a build | `info` in `Builder.build` and its docstring |
 | Add an option to the command or web page | The Python API first, then `src/pormake/web/selection.py`, which both share |
@@ -76,7 +77,7 @@ and `dev`:
 | --- | --- |
 | `lint` | `ruff check` and `ruff format --check` pass |
 | `build` | The wheel works in a clean environment, away from the sources |
-| `test` | The tests pass on Python 3.11, 3.12 and 3.13, on Ubuntu and macOS |
+| `test` | The tests pass on Python 3.12, 3.13 and 3.14, on Ubuntu and macOS |
 | `lowest-dependencies` | The tests pass with the oldest allowed versions |
 | `all-checks` | All jobs above succeeded. Require this one in the branch rules, so that the list there never has to change |
 

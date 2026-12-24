@@ -379,7 +379,7 @@ def block_of(name, shape, info=None):
         info=info or {},
     )
     if not len(shape.lattice):
-        return BuildingBlock.from_atoms(name, atoms, shape.bonds)
+        return BuildingBlock.from_atoms(atoms, name, shape.bonds)
     cell = np.zeros((3, 3))
     pbc = np.array(
         [False, False, True] if len(shape.lattice) == 1 else [True, True, False]

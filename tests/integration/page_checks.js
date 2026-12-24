@@ -8,36 +8,107 @@ const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 const FACTS = { N1: 3, N2: 3, N3: 3, L1: 2, L2: 2 };
 const describe = (name, n) => ({ name, connection_points: n, formula: "C", length: 1 });
-const describeNet = (name) => ({
-  name, spacegroup: "P1", periodicity: 3, n_nodes: 1, n_edges: 1, edges: [], warnings: [],
-  cell: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
-  node_types: [{ type: 0, connections: 3, count: 1 }],
-  edge_types: [{ type: "0-0", count: 1 }],
+const PAIR = { ...describe("P2", 2), note: "hydrogen-bonded pair" };
+const describeRod = (name, n) => ({ name, connection_points: n, formula: "Zn", kind: "rod", periods: [6.8] });
+const SPECIAL = [
+  PAIR,
+  describeRod("R3", 3), describeRod("R4", 4), describeRod("R6", 6),
+  { name: "S2", connection_points: 2, formula: "Zn", kind: "sheet", periods: [9, 9] },
+  { name: "K2", connection_points: 2, formula: "C", kind: "linker", length: 4 },
+  { name: "K4", connection_points: 4, formula: "C", kind: "linker" },
+];
+// Every net has two nodes and three edges per cell; the last edge is in a class
+// of its own. Nets called "layer" are layers. One called "layers" has two types
+// of nodes, as has every net after a step of symmetry.
+function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
+  const cells = supercell.split("x").reduce((product, n) => product * n, 1);
+  const types = name === "layers" || symmetry ? [0, 1] : [0, 0];
+  const pair = `${types[0]}-${types[1]}`;
+  const slots = (first, n) => Array.from({ length: cells * n }, (_, i) => 5 * Math.floor(i / n) + first + (i % n));
+  const position = [0, 0, 0];
+  return {
+    name, spacegroup: "P1", periodicity: name.startsWith("layer") ? 2 : 3, warnings: [],
+    n_nodes: 2 * cells, n_edges: 3 * cells, cell: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    entries: name.endsWith(".cgd") ? ["first", "second"] : [], steps: symmetry ? symmetry.split(".") : [],
+    node_types: [...new Set(types)].map((type) => ({ type, connections: 3, count: 2 * cells / new Set(types).size })),
+    edge_types: [{ type: pair, count: 3 * cells, classes: [{ type: "-1", count: 2 * cells }, { type: "-2", count: cells }] }],
+    nodes: slots(0, 2).map((slot) => ({ slot, type: types[slot % 5], position })),
+    edges: slots(2, 3).map((slot) => ({
+      slot, type: pair, symmetry_type: slot % 5 === 4 ? -2 : -1,
+      ends: [0, 1].map((end) => ({ slot: slot - (slot % 5) + end, position })),
+    })),
+  };
+}
+const describeResult = (title) => ({
+  title, cif: "", formula: "C", n_atoms: 1, cell: [1, 1, 1, 90, 90, 90],
+  warnings: [], mean_rmsd: 0, max_rmsd: 0, max_joint_length: 1.5, larger_cell: null,
+  charge: null, relax_obj: 0, max_twist: null, mean_twist: null, owners: [], slots: [],
+});
+const describeArrangement = (title, a, more = {}) => ({
+  title, cif: "", cell: [a, 1, 1, 90, 90, 90], max_gap: 0, max_bend: 0, min_contact: 0.8,
+  strain: 0, relax_obj: 0, max_twist: null, max_rmsd: 0, mean_rmsd: 0, overlaps: false, mirrored: [], warnings: [], ...more,
+});
+
+// Chance takes one edge, another one for every seed.
+const describeMissing = ({ removed = [], drawn = {}, seed }) => ({
+  slots: [...removed, ...Object.keys(drawn).map(() => 1 + seed)],
+  drawn: Object.fromEntries(Object.keys(drawn).map((type) => [type, [1, 3]])),
+  ...(removed.includes(0) && removed.includes(1) && removed.length === 2
+    ? { problem: "Nothing is left.", choices: { cells: [2, 1, 1] } } : {}),
+});
+
+// A crystal with four atoms in a ring. Two of its bonds look the same.
+const describeCrystal = ({ filename }) => ({
+  name: filename.replace(".cif", ""), formula: "C4", n_atoms: 4, cell: [9, 9, 9, 90, 90, 90], cif: "", warnings: [],
+  kinds: [
+    { ends: ["C(CO)", "O(C2)"], pairs: [[0, 1], [2, 3]], n: 2, length: 1.4 },
+    { ends: ["C(CO)", "C(CO)"], pairs: [[1, 2]], n: 1, length: 1.5 },
+  ],
+});
+const describeUnit = (number, formula, n) => ({
+  number, count: 2, formula, connection_points: n, text: `text of ${formula}`, atoms: [], bonds: [], open_bonds: [],
 });
 
 function normalAnswer({ path, body }) {
-  if (path === "/api/topologies") return { names: ["one", "two"] };
+  if (path === "/api/topologies" && !body) return { names: ["one", "two"] };
   if (path === "/api/building-blocks" && !body) {
-    return { blocks: Object.entries(FACTS).map(([name, n]) => describe(name, n)) };
+    return { blocks: [...Object.entries(FACTS).map(([name, n]) => describe(name, n)), ...SPECIAL], elements: ["H", "Li", "F"] };
+  }
+  if (path === "/api/building-blocks" && body.filename.startsWith("rod")) {
+    return { ...describeRod(body.filename, 6), atoms: [], bonds: [], repeats: 3, open_bonds: [], fits: {} };
+  }
+  if (path === "/api/building-blocks" && body.filename.startsWith("cap")) {
+    return { ...describe(body.filename, 1), atoms: [], bonds: [], fits: {} };
   }
   if (path === "/api/building-blocks") return { ...describe(body.filename, 3), atoms: [], bonds: [], fits: { 0: 0.1 } };
+  if (path === "/api/crystals") return describeCrystal(body);
+  if (path === "/api/crystals/blocks") return { units: [describeUnit(0, "C6", 3), describeUnit(3, "H2O", 0)], n_units: 4, warnings: [] };
+  if (path === "/api/crystals/code") return { code: `code for ${body.filename}` };
+  if (path.startsWith("/api/topologies/identity")) return [{ pieces: [{ count: 1, names: [], undecided: [] }], rcsr: true }];
+  if (path === "/api/batches/code") return { code: "code for many" };
+  if (path === "/api/code" && (body.removed || body.drawn)) return { code: "", missing: describeMissing(body) };
   if (path === "/api/code") return { code: `code for ${body.topology}` };
   if (path.startsWith("/api/building-blocks/")) return { atoms: [], bonds: [] };
-  if (path.includes("/fits/")) return ["N1", "N2", "N3"].map((name) => ({ name, rmsd: 0.1 }));
-  return describeNet(path.split("/").at(-1));
+  if (path === "/api/turns") return { turns: [[0, 1, 2], [1, 2, 0], [2, 0, 1]] };
+  if (path.startsWith("/api/topologies/subgroups")) return { subgroups: [{ step: "0", label: "P1", splits: true }] };
+  if (path.startsWith("/api/topologies/fits")) return ["N1", "N2", "N3"].map((name) => ({ name, rmsd: 0.1 }));
+  return describeNet(body);
 }
 
-// Every request so far, with functions to answer it.
+// Every request so far, with functions to answer it. The net is part of the
+// path here, to tell the requests for different nets apart.
 const requests = [];
 let held = /rcsr/; // paths whose answers a check gives by hand
 
-window.fetch = (path, { body, signal } = {}) => new Promise((resolve, reject) => {
+window.fetch = (url, { body: json, signal } = {}) => new Promise((resolve, reject) => {
+  const body = json && JSON.parse(json);
+  const path = url.startsWith("/api/topologies") && body ? `${url}/${body.topology}` : url;
   let stream;
   const text = new TextEncoder();
   const lines = new ReadableStream({ start(controller) { stream = controller; } });
   const request = {
     path,
-    body: body && JSON.parse(body),
+    body,
     signal,
     answer: (value, status = 200) => resolve(Response.json(value, { status })),
     begin: () => resolve(new Response(lines)),
@@ -67,6 +138,8 @@ function equal(actual, expected, what) {
 }
 const isShown = (view) => document.querySelector(`#tabs [data-view=${view}]`).ariaPressed === "true";
 const chosenFor = (slot) => $(`slot-${slot}`).querySelector(".choice").textContent;
+const rows = () => [...document.querySelectorAll("#blocks label:not([hidden]) input")].map((input) => input.value);
+const lastCode = () => requests.findLast((r) => r.path === "/api/code").body;
 const row = (name) => document.querySelector(`#blocks input[value="${name}"]`);
 
 async function open(name) {
@@ -75,12 +148,23 @@ async function open(name) {
   await until(() => $("net-facts").textContent.startsWith(`${name}:`), `net ${name}`);
 }
 
-function upload(name) {
+const upload = (name, input = "upload-file") => uploadText(name, `text of ${name}`, input);
+
+function uploadText(name, content, input) {
   const files = new DataTransfer();
-  files.items.add(new File([`text of ${name}`], name));
-  $("upload-file").files = files.files;
-  $("upload-file").dispatchEvent(new Event("change"));
+  files.items.add(new File([content], name));
+  $(input).files = files.files;
+  $(input).dispatchEvent(new Event("change"));
 }
+
+function enter(input, value) {
+  input.value = value;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+const lastNet = () => requests.findLast((r) => /topologies\/[^/]+$/.test(r.path) && r.body).body;
+const divisionLink = () => document.querySelector("#edge-types .link");
+const area = (name) => document.querySelector(`#areas [data-area=${name}]`);
+const text = (value) => JSON.stringify(value);
 
 const CHECKS = {
   async comparison_ends_when_a_linker_is_chosen() {
@@ -111,7 +195,7 @@ const CHECKS = {
   },
 
   async comparison_ends_when_another_net_opens() {
-    held = /one\/fits/;
+    held = /fits\/one/;
     await open("one");
     const fits = await requested(/fits/);
     fits.begin();
@@ -139,11 +223,11 @@ const CHECKS = {
     held = /topologies\/one$/;
     $("net").value = "one";
     $("net-form").requestSubmit();
-    const net = await requested(/one$/);
+    const net = await requested(/topologies\/one$/);
     list.answer({ names: ["three"], warnings: [] });
     await sleep(50);
     equal($("net-count").textContent, "Opening the net…", "the hint");
-    net.answer(describeNet("one"));
+    net.answer(describeNet({ topology: "one" }));
     await until(() => $("net-count").textContent.startsWith("3 nets"), "the count");
   },
 
@@ -191,15 +275,15 @@ const CHECKS = {
   },
 
   async upload_is_compared_with_the_net_that_is_open() {
-    held = /two$/;
+    held = /topologies\/two$/;
     await open("one");
     $("net").value = "two";
     $("net-form").requestSubmit();
-    const net = await requested(/two$/);
+    const net = await requested(/topologies\/two$/);
     held = /^$/;
     upload("mine.xyz");
     await sleep(50);
-    net.answer(describeNet("two"));
+    net.answer(describeNet({ topology: "two" }));
     await until(() => row("mine.xyz"), "the file in the list");
     equal($("net-facts").textContent.startsWith("two:"), true, "opening of the net");
     const last = requests.findLast((r) => r.body?.filename);
@@ -225,10 +309,7 @@ const CHECKS = {
     const build = await requested(/builds/);
     build.begin();
     await open("two");
-    build.line({
-      title: "one-N1", cif: "", formula: "C", n_atoms: 1, cell: [1, 1, 1, 90, 90, 90],
-      warnings: [], mean_rmsd: 0, max_rmsd: 0,
-    });
+    build.line(describeResult("one-N1"));
     build.end();
     await until(() => !$("result").hidden, "the result");
     equal($("outdated").hidden, false, "note about the change");
@@ -248,6 +329,720 @@ const CHECKS = {
     await until(() => $("build-message").textContent, "the message");
     equal($("build-message").textContent, "Your earlier selection for the net one: It failed.", "the message");
   },
+
+  async larger_cell_is_built_when_asked_for() {
+    await open("one");
+    row("N1").click();
+    held = /builds/;
+    $("build").click();
+    const build = await requested(/builds/);
+    build.begin();
+    build.line({ ...describeResult("one-N1"), larger_cell: "2x1x2" });
+    build.end();
+    await until(() => !$("advice").hidden, "the advice");
+    await until(() => !$("build").disabled, "the end of the build");
+    requests.length = 0;
+    $("larger").click();
+    const second = await requested(/builds/);
+    equal(second.body.supercell, "2x1x2", "the cell that is built");
+    equal(location.search.includes("cells=2x1x2"), true, "the cell in the address");
+    equal($("advice").hidden, true, "end of the advice");
+  },
+
+  async rods_are_offered_on_layers_only() {
+    await open("one");
+    equal(rows().join(), "N1,N2,N3", "blocks for a net");
+    equal($("blocks").querySelector(".group"), null, "headings for a net");
+    await open("layer");
+    // The one with an unequal share comes last, but before ordinary blocks.
+    equal(rows().join(), "R3,R6,R4,N1,N2,N3", "blocks for a layer");
+    equal(row("R4").closest("label").textContent.includes("uneven, 4 per 6.80"), true, "mark of the uneven rod");
+    await until(() => $("picker-hint").textContent.startsWith("3 rods, and 3 blocks with"), "the number of each");
+    $("filter").value = "R6";
+    $("filter").dispatchEvent(new Event("input"));
+    equal([...document.querySelectorAll(".group")].map((group) => group.hidden).join(), "false,true", "empty group");
+  },
+
+  async rods_and_ordinary_blocks_never_mix() {
+    await open("layers");
+    row("N1").click();
+    $("slot-node-1").click();
+    const [rods] = document.querySelectorAll("#blocks .group");
+    equal(rods.textContent.includes("Choosing one removes N1"), true, "warning before the choice");
+    row("R6").click();
+    equal(chosenFor("node-0"), "choose", "the other node");
+    equal($("slots-note").textContent.includes("N1 was removed from node type 0"), true, "note about it");
+    $("slot-node-0").click();
+    row("R3").click();
+    equal([chosenFor("node-0"), chosenFor("node-1")].join(), "R3,R6", "two rods");
+    equal($("slots-note").textContent, "", "note about nothing");
+    row("N2").click();
+    equal([chosenFor("node-0"), chosenFor("node-1")].join(), "N2,choose", "an ordinary block again");
+  },
+
+  async linkers_have_to_suit_the_rods() {
+    await open("layer");
+    $("slot-edge-0-0").click();
+    equal(rows().join(), ",L1,L2,P2", "linkers for ordinary blocks");
+    $("slot-node-0").click();
+    row("R6").click();
+    $("slot-edge-0-0").click();
+    equal(rows().join(), ",K2,K4,L1,L2,P2", "linkers for two points per neighbor");
+    row("K4").click();
+    $("slot-node-0").click();
+    row("R3").click();
+    equal(chosenFor("edge-0-0"), "no linker", "linker with too many points");
+    equal($("slots-note").textContent.includes("K4 was removed"), true, "note about it");
+    $("slot-edge-0-0").click();
+    equal(rows().join(), ",K2,L1,L2,P2", "linkers for one point per neighbor");
+  },
+
+  async every_arrangement_can_be_viewed() {
+    await open("layer");
+    row("R3").click();
+    held = /builds/;
+    $("build").click();
+    const build = await requested(/builds/);
+    equal(build.body.mirror, "auto", "the choice for mirror images");
+    build.begin();
+    build.line({
+      title: "best", formula: "C", n_atoms: 1, charge: null, owners: [], slots: [], warnings: [], n_arrangements: 5, may_have_more: false,
+      arrangements: [
+        describeArrangement("best", 11, { mirrored: ["R3"] }),
+        describeArrangement("second", 22, { overlaps: true, min_contact: 0.5, warnings: ["Atoms overlap."] }),
+      ],
+    });
+    build.end();
+    await until(() => !$("arrangements").hidden, "the arrangements");
+    equal($("arrangements-hint").textContent.includes("5 ways"), true, "number of all");
+    equal($("arrangements-hint").textContent.includes("Only the best 2"), true, "number of those shown");
+    equal($("facts").textContent.includes("a 11.00"), true, "cell of the best");
+    equal($("facts").textContent.includes("of R3"), true, "mirror images in the best");
+    equal($("warnings").textContent, "", "warnings about the best");
+
+    const second = document.querySelector('#arrangement-rows input[value="2"]');
+    equal(second.closest("tr").textContent.includes("50%, overlap"), true, "mark of the overlap");
+    second.click();
+    equal($("facts").textContent.includes("a 22.00"), true, "cell of the second");
+    equal($("warnings").textContent, "Atoms overlap.", "warnings about the second");
+    equal($("download").download, "second.cif", "name of the file");
+    equal(lastCode().arrangement, 2, "arrangement of the code");
+    equal(location.search.includes("arrangement=2"), true, "arrangement in the address");
+    equal($("outdated").hidden, true, "note about a change");
+
+    const choose = (mirror) => { $("mirror").value = mirror; $("mirror").dispatchEvent(new Event("change")); };
+    choose("forbid");
+    equal($("outdated").hidden, false, "note about the change");
+    equal(lastCode().mirror, "forbid", "choice in the code");
+    equal(lastCode().arrangement, 1, "arrangement of what is not built yet");
+    choose("auto");
+    equal($("outdated").hidden, true, "note after going back");
+    equal(lastCode().arrangement, 2, "arrangement after going back");
+  },
+
+  async address_keeps_the_choices_for_rods() {
+    history.pushState(null, "", "?net=layer&node.0=R6&edge.0-0=K4&cells=2x1x3&mirror=forbid&arrangement=2");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-facts").textContent.startsWith("layer:"), "the net");
+    equal([chosenFor("node-0"), chosenFor("edge-0-0")].join(), "R6,K4", "the blocks");
+    equal($("mirror").value, "forbid", "the choice for mirror images");
+    // Rods repeat along c anyway.
+    const cells = [...document.querySelectorAll("#cells input")];
+    equal(cells.map((input) => input.value + input.disabled).join(), "2false,1false,1true", "the cells");
+    equal(lastCode().arrangement, 2, "the arrangement");
+    equal(lastCode().periodic, true, "the kind of the nodes");
+  },
+
+  async address_cannot_mix_rods_and_ordinary_blocks() {
+    history.pushState(null, "", "?net=layers&node.0=R6&node.1=N1");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-message").textContent, "the message");
+    equal($("net-message").textContent.includes("N1 (node type 1)"), true, "the block that is left out");
+    equal(chosenFor("node-0"), "R6", "the rod");
+  },
+
+  async uploaded_rod_waits_for_a_layer() {
+    await open("one");
+    upload("rod.xyz");
+    await until(() => $("upload-message").textContent, "the message");
+    equal($("upload-message").textContent.includes("rod.xyz is a rod, which needs a layer net"), true, "the reason");
+    equal(chosenFor("node-0"), "choose", "the node");
+    await open("layer");
+    equal(rows()[0], "rod.xyz", "first of the list");
+    row("rod.xyz").click();
+    held = /builds/;
+    $("build").click();
+    const build = await requested(/builds/);
+    equal(build.body.uploads["rod.xyz"], "text of rod.xyz", "the file");
+  },
+
+  async one_slot_can_have_a_block_of_its_own() {
+    await open("one");
+    row("N1").click();
+    enter($("scope"), "1");
+    equal(row("").closest("label").textContent.includes("N1"), true, "the block of the type in the list");
+    row("N2").click();
+    equal(chosenFor("node-0"), "N1", "the block of the type");
+    equal($("slot-node-0").textContent.includes("1 set apart"), true, "note at the type");
+    equal(text(lastCode().slots), '{"1":"N2"}', "the single slot");
+    equal(location.search.includes("slot.1=N2"), true, "the slot in the address");
+    row("").click();
+    equal(text(lastCode().slots), "{}", "the slots after going back");
+  },
+
+  async one_edge_can_be_without_a_linker() {
+    await open("one");
+    $("slot-edge-0-0").click();
+    row("L1").click();
+    enter($("scope"), "3");
+    document.querySelectorAll('#blocks input[value=""]')[1].click();
+    equal(text([lastCode().edges, lastCode().slots]), '[{"0-0":"L1"},{"3":""}]', "the edges");
+  },
+
+  async classes_of_edges_can_have_different_linkers() {
+    await open("one");
+    $("slot-edge-0-0").click();
+    row("L1").click();
+    divisionLink().click();
+    equal([chosenFor("edge--1"), chosenFor("edge--2")].join(), "L1,L1", "the linkers at first");
+    $("slot-edge--2").click();
+    row("L2").click();
+    equal(text(lastCode().edges), '{"-1":"L1","-2":"L2"}', "the linkers");
+    divisionLink().click();
+    equal(text(lastCode().edges), '{"0-0":"L1"}', "the linker of all");
+  },
+
+  async blocks_stay_when_cells_or_symmetry_change() {
+    await open("one");
+    row("N1").click();
+    enter($("scope"), "1");
+    row("N2").click();
+    const [a, b] = document.querySelectorAll("#cells input");
+    enter(a, "2"); // the second number comes before the net with the first
+    enter(b, "3");
+    await until(() => $("net-facts").textContent.includes("12 nodes"), "the larger net");
+    equal(lastNet().supercell, "2x3x1", "the cells");
+    equal(text([lastCode().nodes, Object.keys(lastCode().slots)]), '[{"0":"N1"},["1","6","11","16","21","26"]]', "the blocks");
+    $("symmetry").open = true;
+    const step = await until(() => $("subgroups").querySelector("button"), "a subgroup");
+    step.click();
+    await until(() => $("slot-node-1"), "the second type");
+    equal(lastNet().symmetry, "0", "the step");
+    equal(text([lastCode().nodes, lastCode().slots]), '[{"0":"N1","1":"N2"},{}]', "the blocks by type");
+    $("undo-step").click();
+    await until(() => !$("slot-node-1"), "the net before");
+    equal(Object.keys(lastCode().slots).length, 6, "single slots again");
+  },
+
+  async net_of_a_file_is_opened_with_its_text() {
+    upload("mine.cgd", "net-file-input");
+    await until(() => $("net-facts").textContent.startsWith("mine.cgd:"), "the net");
+    equal(lastNet().uploads["mine.cgd"], "text of mine.cgd", "the text");
+    equal($("entry-choice").hidden, false, "the choice of the net");
+    enter($("entry"), "1");
+    await until(() => location.search.includes("entry=1"), "the second net");
+    equal(lastNet().entry, 1, "the net in the file");
+  },
+
+  async pasted_net_goes_away_when_it_is_open() {
+    $("net-paste").click();
+    $("net-text").value = "CRYSTAL";
+    $("net-text-form").requestSubmit();
+    await until(() => $("net-facts").textContent.startsWith("pasted.cgd:"), "the net");
+    equal(lastNet().uploads["pasted.cgd"], "CRYSTAL", "the text");
+    equal($("net-text-form").hidden, true, "end of the form");
+  },
+
+  async number_of_copies_is_asked_for() {
+    held = /mine\.cgd$/;
+    upload("mine.cgd", "net-file-input");
+    const first = await requested(/mine\.cgd$/);
+    held = /^$/;
+    first.answer({ error: "Choose how many are meant.", choices: { copies: [3, 5] } }, 400);
+    await until(() => !$("copies-choice").hidden, "the question");
+    equal($("net-message").textContent, "Choose how many are meant.", "the message");
+    enter($("copies"), "5");
+    await until(() => !$("net-details").hidden, "the net");
+    equal(lastNet().copies, 5, "the number");
+    enter($("copies"), "3");
+    await until(() => location.search.includes("copies=3"), "the other number");
+  },
+
+  async mirror_image_of_a_block_is_used() {
+    await open("one");
+    row("N1").click();
+    await until(() => isShown("block"), "the block");
+    $("mirror-image").click();
+    equal(chosenFor("node-0"), "N1 (mirror image)", "the block");
+    equal(row("N1").checked, true, "its row in the list");
+    equal(lastCode().nodes[0], "N1 (mirror image)", "the block in the code");
+    await until(() => $("caption").textContent.startsWith("N1 (mirror image)"), "the mirror image in the view");
+    $("mirror-image").click();
+    equal(chosenFor("node-0"), "N1", "the block after going back");
+  },
+
+  async block_of_one_slot_can_be_turned() {
+    await open("one");
+    row("N1").click();
+    equal($("turn-choice").hidden, true, "absence of turns for a type");
+    enter($("scope"), "0");
+    await until(() => !$("turn-on").disabled, "the turns");
+    $("turn-on").click();
+    $("turn-on").click();
+    equal($("turn").textContent, "Turn: 2 of 3", "the turn");
+    equal(text(lastCode().turns), '{"0":[1,2,0]}', "the turn in the code");
+    equal(location.search.includes("turn.0=1.2.0"), true, "the turn in the address");
+    row("N2").click();
+    equal(text(lastCode().turns), "{}", "the turn of another block");
+  },
+
+  async options_are_sent_only_when_changed() {
+    await open("one");
+    equal($("gap-choice").hidden, true, "absence of a gap in a net");
+    equal("accuracy" in lastCode(), false, "a default in the code");
+    enter($("accuracy"), "8");
+    $("optimize").click();
+    equal([lastCode().accuracy, lastCode().optimize_orientation].join(), "8,false", "the options");
+    await open("layer");
+    equal($("gap-choice").hidden, false, "the gap of a layer");
+    equal($("accuracy").value, "6", "the accuracy for another net");
+    enter($("gap"), "4.5");
+    equal(lastCode().gap, 4.5, "the gap");
+    row("R3").click();
+    equal($("fit-options").hidden, true, "absence of these options for rods");
+    equal("gap" in lastCode(), false, "the gap for rods");
+  },
+
+  async address_keeps_slots_turns_and_options() {
+    const address = "?net=one&cells=1x1x2&node.0=N1&edge.-1=L1&edge.-2=L2&slot.1=N2+%28mirror+image%29&slot.4=&turn.0=2.0.1&accuracy=9";
+    history.pushState(null, "", address);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-facts").textContent.startsWith("one:"), "the net");
+    equal($("net-message").textContent, "", "the message");
+    equal(location.search, address, "the address");
+    const { nodes, edges, slots, turns, accuracy } = lastCode();
+    equal(
+      text([nodes, edges, slots, turns, accuracy]),
+      '[{"0":"N1"},{"-1":"L1","-2":"L2"},{"1":"N2 (mirror image)","4":""},{"0":[2,0,1]},9]',
+      "the selection",
+    );
+  },
+
+  async examples_need_their_blocks() {
+    await until(() => $("net-count").textContent, "the start");
+    equal($("examples").hidden, true, "absence of examples whose blocks are not there");
+  },
+
+  async results_of_other_selections_keep_their_names() {
+    await open("one");
+    row("N1").click();
+    held = /builds/;
+    $("build").click();
+    const build = await requested(/builds/);
+    equal(build.body.taken.join(), "", "names at first");
+    build.begin();
+    build.line(describeResult("one-N1"));
+    build.end();
+    await until(() => !$("build").disabled, "the end of the build");
+    equal(lastCode().taken.join(), "", "the own name");
+    enter($("accuracy"), "8");
+    equal(lastCode().taken.join(), "one-N1", "the name of the other");
+  },
+
+  async contacts_of_ordinary_blocks_are_shown_when_known() {
+    await open("one");
+    row("N1").click();
+    held = /builds/;
+    $("build").click();
+    const build = await requested(/builds/);
+    build.begin();
+    build.line({ ...describeResult("one-N1"), min_contact: 0.5, overlaps: true, mirrored: ["N1"] });
+    build.end();
+    await until(() => !$("result").hidden, "the result");
+    equal($("facts").textContent.includes("50% of the van der Waals distance, so atoms overlap"), true, "the contact");
+    equal($("facts").textContent.includes("of N1"), true, "the mirror image");
+  },
+
+  async several_blocks_make_many_structures() {
+    await open("one");
+    row("N1").click();
+    area("many").click();
+    equal(row("N1").checked, true, "the block of the single structure");
+    $("filter").value = "N";
+    $("tick-good").click();
+    equal(chosenFor("node-0"), "N1 and 2 more", "the nodes");
+    $("slot-edge-0-0").click();
+    row("L1").click();
+    equal(chosenFor("edge-0-0"), "no linker and 1 more", "the edges");
+    equal($("build").textContent, "Build 6 structures", "the number");
+    equal(location.search.includes("node.0=N1&node.0=N2&node.0=N3&edge.0-0=&edge.0-0=L1"), true, "the address");
+    const code = requests.findLast((r) => r.path === "/api/batches/code").body;
+    equal(text([code.nodes, code.edges]), '[{"0":["N1","N2","N3"]},{"0-0":["","L1"]}]', "the selection");
+    area("one").click();
+    equal([chosenFor("node-0"), chosenFor("edge-0-0")].join(), "N1,no linker", "the single structure");
+    equal(text([lastCode().nodes, lastCode().edges]), '[{"0":"N1"},{}]', "its selection");
+    area("many").click();
+    $("slot-node-0").click();
+    $("tick-none").click();
+    equal(chosenFor("node-0"), "choose", "the nodes without a block");
+  },
+
+  async address_keeps_several_blocks() {
+    const address = "?net=one&area=many&node.0=N2&edge.-1=&edge.-2=L2&node.0=N1&edge.-1=L1";
+    history.pushState(null, "", address);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-facts").textContent.startsWith("one:"), "the net");
+    equal([chosenFor("node-0"), chosenFor("edge--1"), chosenFor("edge--2")].join(), "N2 and 1 more,no linker and 1 more,L2", "the blocks");
+    enter(document.querySelector("#cells input"), "2");
+    await until(() => $("net-facts").textContent.includes("4 nodes"), "the larger net");
+    equal($("build").textContent, "Build 4 structures", "the number for more cells");
+  },
+
+  async table_of_many_structures_can_be_sorted_and_filtered() {
+    await open("one");
+    row("N1").click();
+    area("many").click();
+    row("N2").click();
+    row("N3").click();
+    held = /batches/;
+    $("build").click();
+    const start = await requested(/batches$/);
+    equal(text(start.body.nodes), '{"0":["N1","N2","N3"]}', "the order");
+    start.answer({ id: "x" });
+    const batch = await requested(/batches\/x$/);
+    batch.begin();
+    batch.line({
+      id: "x", order: start.body, places: [["nodes", "0"]], labels: { N1: "N1", N2: "N2", N3: "N3" },
+      combinations: [["one_N1", "N1"], ["one_N2", "N2"], ["one_N3", "N3"]],
+    });
+    const usual = { formula: "C", n_atoms: 1, max_joint_length: 1.5, min_contact: 0.9, density: 1, warnings: [] };
+    batch.line({ number: 2, error: "It does not fit." });
+    await until(() => $("batch-rows").childElementCount, "a row without numbers");
+    batch.line({ number: 1, ...usual, max_rmsd: 0.2 });
+    const names = () => [...document.querySelectorAll("#batch-rows tr")].map((each) => each.title).join();
+    await until(() => names() === "one_N1,one_N2", "the first rows");
+    equal($("build").disabled, true, "rest of the button");
+    equal($("batch-status").textContent.startsWith("2 of 3 done, 1 failed"), true, "the state");
+    const [failed] = document.querySelectorAll('[title="one_N2"]');
+    equal(failed.childElementCount, $("batch-titles").childElementCount, "cells of a row that came first");
+    batch.line({ number: 3, ...usual, max_rmsd: 0.1, min_contact: 0.5, overlaps: true });
+    batch.line({ end: "" });
+    batch.end();
+    await until(() => !$("build").disabled, "the end");
+    equal(document.querySelector("#batch-rows .problem").textContent, "", "no problem of the first");
+    equal($("batch-rows").textContent.includes("It does not fit."), true, "the reason");
+    await until(() => $("batch-rows").textContent.includes("Atoms overlap."), "the overlap");
+    document.querySelector('[data-key="max_rmsd"] button').click();
+    equal(names(), "one_N3,one_N1,one_N2", "the rows by RMSD");
+    document.querySelector('[data-key="max_rmsd"] button').click();
+    equal(names(), "one_N1,one_N3,one_N2", "the rows the other way round");
+    const contact = document.querySelector('[aria-label="Contact at least"]');
+    contact.value = "75";
+    contact.dispatchEvent(new Event("input"));
+    await until(() => names() === "one_N1", "the rows without contacts");
+    equal($("batch-hidden").textContent, "2 rows not shown.", "note about the others");
+
+    document.querySelector("#batch-rows input").click();
+    (await requested(/batches\/x\/1$/)).answer(describeResult("one_N1"));
+    await until(() => isShown("framework"), "the structure");
+    equal($("outdated").hidden, true, "absence of a note about changes");
+    $("adopt").click();
+    await until(() => area("one").ariaPressed === "true" && isShown("framework"), "the single structure");
+    equal(chosenFor("node-0"), "N1", "its block");
+    equal($("outdated").hidden, true, "that nothing is to be built again");
+    area("many").click();
+    equal(chosenFor("node-0"), "N1 and 2 more", "the ticked blocks");
+  },
+
+  async bonds_of_a_crystal_are_cut_by_kind() {
+    area("crystal").click();
+    equal([$("setup").hidden, $("crystal").hidden, location.search].join(), "true,false,?area=crystal", "the area");
+    upload("ring.cif", "crystal-file");
+    await until(() => $("bond-kinds").childElementCount === 2, "the bonds");
+    equal($("cut").disabled, true, "rest of the button without bonds");
+    const [box] = document.querySelectorAll("#bond-kinds input");
+    box.click();
+    equal($("cut").textContent, "Cut 2 bonds", "the button");
+    held = /blocks$/;
+    $("cut").click();
+    const old = await requested(/crystals.blocks$/);
+    equal(text(old.body.cuts), "[[0,1],[2,3]]", "the bonds");
+    box.click();
+    equal(old.signal.aborted, true, "end of the request for other bonds");
+    document.querySelectorAll("#bond-kinds input")[1].click();
+    held = /^$/;
+    $("cut").click();
+    await until(() => $("unit-list").childElementCount === 2, "the units");
+    equal($("cut").disabled, false, "readiness for other bonds");
+    equal(document.querySelector("#unit-list label").textContent, "C6Block with 3 connection points, 2 per cell", "a unit");
+    await until(() => $("code").textContent === "code for ring.cif", "the code");
+    box.click();
+    equal($("unit-list").childElementCount, 0, "number of units after a change");
+    await until(() => $("code-panel").hidden, "the end of the code");
+  },
+
+  async blocks_from_a_crystal_are_used() {
+    await open("one");
+    area("crystal").click();
+    upload("ring.cif", "crystal-file");
+    await until(() => $("bond-kinds").childElementCount, "the bonds");
+    document.querySelector("#bond-kinds input").click();
+    $("cut").click();
+    await until(() => $("unit-list").childElementCount, "the units");
+    const [name] = document.querySelectorAll("#unit-list .row input");
+    equal(name.value, "ring-C6", "the usual name");
+    enter(name, "a/b");
+    equal(name.value, "a_b", "a name for a file");
+    const [use, water] = document.querySelectorAll("#unit-list .row button:last-child");
+    equal(water.disabled, true, "rest of the button for a molecule");
+    use.click();
+    await until(() => $("units-done").textContent.startsWith("a_b.xyz is now"), "the end");
+    equal(requests.findLast((r) => r.path === "/api/building-blocks").body.text, "text of C6", "the file");
+    area("one").click();
+    row("a_b.xyz").click();
+    equal(chosenFor("node-0"), "a_b.xyz", "the block");
+    equal(lastCode().nodes[0], "a_b.xyz", "the block in the code");
+  },
+
+  async latest_crystal_wins_and_returns() {
+    area("crystal").click();
+    held = /crystals$/;
+    upload("slow.cif", "crystal-file");
+    const slow = await requested(/crystals$/);
+    // It is no reason to open an older one again.
+    area("one").click();
+    area("crystal").click();
+    equal(slow.signal.aborted, false, "end of the reading");
+    held = /^$/;
+    upload("quick.cif", "crystal-file");
+    await until(() => $("crystal-facts").textContent.startsWith("quick:"), "the second file");
+    equal(slow.signal.aborted, true, "end of the first request");
+    document.querySelector("#bond-kinds input").click();
+    const { filename, cuts } = JSON.parse(sessionStorage.getItem("crystal"));
+    equal(text([filename, cuts]), '["quick.cif",[[0,1],[2,3]]]', "what a reload finds");
+  },
+
+  async own_net_is_told_which_one_it_is() {
+    const said = () => $("net-identity").textContent;
+    await open("one");
+    equal($("net-identity").hidden, true, "silence about a known net");
+    held = /identity/;
+    upload("own.cgd", "net-file-input");
+    await until(() => said() === "Comparing it with the known nets…", "the start");
+    equal($("net-facts").textContent.startsWith("own.cgd:"), true, "the net that is open already");
+    row("N1").click();
+    const first = await requested(/identity/);
+    const answer = (request, pieces, rcsr = true) => { request.begin(); request.line({ pieces, rcsr }); request.end(); };
+    enter(document.querySelector("#cells input"), "2");
+    await until(() => first.signal.aborted, "the larger cell");
+    const second = await until(() => requests.findLast((r) => /identity/.test(r.path) && r !== first), "the next request");
+    equal(second.body.supercell, "1x1x1", "the cell that is compared");
+    answer(second, [{ count: 2, names: ["one", "one-b"], undecided: [] }, { count: 1, names: [], undecided: [] }], false);
+    await until(() => said().startsWith("It consists of 3 separate nets. 2 of them are the net one. 1 of them is none"), "the answer");
+    equal(said().endsWith("The nets of RCSR are not available, so they were not compared."), true, "what is missing");
+    const n = requests.filter((r) => /identity/.test(r.path)).length;
+    enter(document.querySelector("#cells input"), "1");
+    await until(() => $("net-facts").textContent.includes(" 2 nodes"), "the smaller cell");
+    equal(said().startsWith("It consists of 3"), true, "the answer that is kept");
+    equal(requests.filter((r) => /identity/.test(r.path)).length, n, "number of comparisons");
+    $("net-identity").querySelector("button").click();
+    await until(() => $("net-facts").textContent.startsWith("one:"), "the known net");
+    equal($("net-identity").hidden, true, "silence about it");
+  },
+
+  async a_linker_is_taken_out_and_put_back() {
+    await open("one");
+    $("slot-edge-0-0").click();
+    enter($("scope"), "3");
+    equal($("take-out").hidden, true, "absence of the button without a linker");
+    enter($("scope"), "");
+    row("L1").click();
+    equal($("take-out").hidden, true, "absence of the button for a type");
+    enter($("scope"), "3");
+    $("take-out").click();
+    equal(text([lastCode().removed, lastCode().cap]), '[[3],"H"]', "what is out");
+    equal(location.search.endsWith("edge.0-0=L1&removed=3"), true, "the slot in the address");
+    equal($("slot-edge-0-0").textContent.includes("1 taken out"), true, "note at the type");
+    equal(isShown("net"), true, "view of the net");
+    equal($("take-out").textContent, "Put it back", "the button");
+    equal($("scope").selectedOptions[0].textContent, "only slot 3: taken out", "the slot in the list");
+    $("take-out").click();
+    equal(text([lastCode().removed, lastCode().cap]), "[null,null]", "what is out in the end");
+    enter($("cap"), "F");
+    $("take-out").click();
+    equal(lastCode().cap, "F", "the cap");
+    row("L2").click();
+    equal(text([lastCode().removed, lastCode().slots]), '[null,{"3":"L2"}]', "a slot that gets another block");
+  },
+
+  async chance_takes_linkers_out() {
+    await open("one");
+    equal($("draw-row").hidden, true, "absence of the choice without linkers");
+    $("slot-edge-0-0").click();
+    row("L1").click();
+    enter($("draw-amount"), "0");
+    $("draw").click();
+    equal($("cap-message").textContent.startsWith("Take out more than 0"), true, "the message");
+    enter($("draw-amount"), "12.5");
+    $("draw").click();
+    equal(text([lastCode().drawn, lastCode().seed]), '[{"0-0":"12.5%"},1]', "the order");
+    await until(() => $("taken-out").textContent.includes("1 of 3 linkers of edge 0-0, 12.5%"), "the number");
+    await until(() => $("slot-edge-0-0").textContent.includes("1 taken out"), "the note at the type");
+    enter($("scope"), "2");
+    equal([$("take-out").disabled, $("take-out").textContent].join(), "true,Is out", "the button for its slot");
+    $("seed-next").click();
+    equal(lastCode().seed, 2, "the next seed");
+    enter($("seed"), "77");
+    equal(location.search.endsWith("drawn.0-0=12.5%25&seed=77"), true, "the seed in the address");
+    enter($("draw-unit"), "");
+    $("draw").click();
+    equal($("cap-message").textContent.startsWith("Take out a whole number"), true, "the message for numbers");
+    enter($("draw-amount"), "2");
+    $("draw").click();
+    equal(text(lastCode().drawn), '{"0-0":"2"}', "the number that is sent");
+    enter($("scope"), "");
+    document.querySelector('#blocks input[value=""]').click();
+    equal(lastCode().drawn, undefined, "what is out without linkers");
+  },
+
+  async taking_out_every_node_offers_more_cells() {
+    await open("one");
+    row("N1").click();
+    enter($("scope"), "0");
+    $("take-out").click();
+    enter($("scope"), "1");
+    $("take-out").click();
+    await until(() => $("defects-problem").textContent === "Nothing is left.", "the problem");
+    $("build").click();
+    equal(requests.some(({ path }) => path === "/api/builds"), false, "a build");
+    $("defects-cells").click();
+    await until(() => $("net-facts").textContent.includes("4 nodes"), "the larger net");
+    equal(lastNet().supercell, "2x1x1", "the cells");
+    equal(text(lastCode().removed), "[0,1]", "what is out in one of the cells");
+  },
+
+  async defects_stay_when_cells_or_symmetry_change() {
+    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=0.3&drawn.0-0=20%25&drawn.-2=1&seed=5&cap=Li");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-facts").textContent.startsWith("one:"), "the net");
+    equal($("net-message").textContent, "", "the message");
+    equal(text(lastCode().drawn), '{"0-0":"20%","-2":"1"}', "what chance takes");
+    enter(document.querySelector("#cells input"), "2");
+    await until(() => $("net-facts").textContent.includes("4 nodes"), "the larger net");
+    equal(text([lastCode().removed, lastCode().seed, lastCode().cap]), '[[0,3,5,8],5,"Li"]', "what is out");
+    $("symmetry").open = true;
+    (await until(() => $("subgroups").querySelector("button"), "a subgroup")).click();
+    await until(() => $("slot-node-1"), "the second type");
+    equal(text(lastCode().drawn), '{"0-1":"20%","-2":"1"}', "what chance takes by the new types");
+  },
+
+  async a_file_can_be_the_cap() {
+    await open("one");
+    row("N1").click();
+    enter($("scope"), "0");
+    $("take-out").click();
+    upload("own.xyz", "cap-file");
+    await until(() => $("cap-message").textContent, "the message");
+    equal($("cap-message").textContent, "own.xyz has 3 connection points, but a cap needs exactly 1 (an atom called X).", "it");
+    upload("cap.xyz", "cap-file");
+    await until(() => $("cap").value === "cap.xyz", "the cap");
+    equal(lastCode().cap, "cap.xyz", "the cap in the code");
+    held = /builds/;
+    $("build").click();
+    equal(text((await requested(/builds/)).body.uploads), '{"cap.xyz":"text of cap.xyz"}', "the files of the build");
+    upload("cap2.xyz");
+    await until(() => $("upload-message").textContent.startsWith("cap2.xyz can be a cap"), "its use elsewhere");
+  },
+
+  async defects_that_the_net_cannot_have_are_told() {
+    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=2.99&drawn.0-7=20%25&cap=gone.xyz");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-message").textContent, "the message");
+    for (const part of ["slot 99", "edge type 0-7", "gone.xyz (cap)"]) {
+      equal($("net-message").textContent.includes(part), true, part);
+    }
+    equal(text([lastCode().removed, lastCode().cap]), '[[2],"H"]', "what is out");
+    await open("layer");
+    row("R3").click();
+    equal($("defects").hidden, true, "absence of the choice for rods");
+  },
+
+  async hydrogen_bonded_linkers_are_found() {
+    await open("one");
+    $("slot-edge-0-0").click();
+    equal(row("P2").closest("label").textContent.includes("hydrogen-bonded pair"), true, "the label");
+    for (const words of ["hydrogen bond", "Hydrogen-bond", "hydrogen bonded"]) {
+      $("filter").value = words;
+      $("filter").dispatchEvent(new Event("input"));
+      equal(rows().filter(Boolean).join(), "P2", `the list for ${words}`);
+    }
+  },
+
+  async work_returns_from_a_file() {
+    const wrong = { format: "pormake-web-1", address: "//elsewhere", files: {}, crystal: null };
+    if (!sessionStorage.getItem("saved")) {
+      await open("one");
+      upload("own.xyz");
+      await until(() => chosenFor("node-0") === "own.xyz", "the block");
+      area("crystal").click();
+      upload("ring.cif", "crystal-file");
+      await until(() => $("bond-kinds").childElementCount, "the bonds");
+      document.querySelector("#bond-kinds input").click();
+      const blobs = [];
+      URL.createObjectURL = (blob) => { blobs.push(blob); return "#"; };
+      $("work-save").click();
+      const saved = await blobs[0].text();
+      uploadText("wrong.json", text(wrong), "work-file");
+      await until(() => $("work-message").textContent.startsWith("wrong.json was not saved"), "the refusal");
+      equal($("bond-kinds").childElementCount, 2, "number of bonds that stay");
+      sessionStorage.clear();
+      sessionStorage.setItem("done", Object.keys(CHECKS).indexOf("work_returns_from_a_file"));
+      sessionStorage.setItem("saved", saved);
+      history.replaceState(null, "", "/");
+      uploadText("work.json", saved, "work-file");
+      await new Promise(() => {}); // the page is loaded again, see below
+    }
+    equal(location.search, "?net=one&area=crystal&node.0=own.xyz", "the address");
+    await until(() => $("cut").textContent === "Cut 2 bonds", "the crystal");
+    area("one").click();
+    await until(() => chosenFor("node-0") === "own.xyz", "the block after the start");
+    equal(lastCode().nodes[0], "own.xyz", "the block in the code");
+  },
+
+  async list_of_nets_can_be_updated() {
+    const count = () => $("net-count").textContent;
+    await until(() => count().startsWith("2 nets"), "the start");
+    held = /rcsr/;
+    $("update").click();
+    equal($("update").disabled, true, "rest of the link");
+    (await requested(/rcsr/)).answer({ error: "No network." }, 503);
+    await until(() => $("net-message").textContent === "No network.", "the reason");
+    $("update").click();
+    await until(() => requests.at(-1).body, "a new request");
+    requests.at(-1).answer({ names: ["three"], warnings: [] });
+    await until(() => count() === "3 nets to choose from. Up to date, 1 new net.", "the new number");
+    equal($("update").disabled, false, "readiness of the link");
+  },
+
+  async all_numbers_of_a_result_are_listed() {
+    await open("one");
+    row("N1").click();
+    held = /builds/;
+    $("build").click();
+    const build = await requested(/builds/);
+    build.begin();
+    build.line({
+      ...describeResult("one-N1"), charge: 0.25, relax_obj: 0.125, mean_twist: 3, max_twist: 7,
+      slots: [{ slot: 0, type: "0", block: "N1", turn: [1, 2, 0], rmsd: 0.1, twists: [7, null, 3] }],
+    });
+    build.end();
+    await until(() => !$("result").hidden, "the result");
+    equal($("facts").textContent.includes("0.250 e"), true, "the charge");
+    $("numbers").open = true;
+    await until(() => $("slot-rows").childElementCount, "the slots");
+    equal($("more-facts").textContent.includes("0.125"), true, "the misfit of the net");
+    equal($("slot-rows").textContent, "00N11 2 07.0, -, 3.0", "the slot");
+  },
 };
 
 // One check for each load of the page.
@@ -266,6 +1061,7 @@ window.addEventListener("load", async () => {
     result = error.message;
   }
   sessionStorage.clear(); // uploads
+  localStorage.clear(); // the last batch
   sessionStorage.setItem("done", done + 1);
   await send("/results", { method: "POST", body: JSON.stringify([names[done], result]) });
   location.assign("/");

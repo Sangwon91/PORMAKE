@@ -5,6 +5,7 @@ import functools
 import io
 import itertools
 import json
+import math
 import multiprocessing
 import os
 import random
@@ -21,12 +22,30 @@ import pytest
 
 import pormake
 from pormake.log import logger
-from pormake.web import builds, catalog, server
-from pormake.web.app import MAX_BODY_BYTES, STATIC_FILES, Application
-from pormake.web.selection import SelectionError
+from pormake.net import AmbiguousNetError
+from pormake.rcsr import RcsrDownloadError, RcsrOfflineError
+from pormake.web import (
+    builds,
+    catalog,
+    nets,
+    processes,
+    selection,
+    server,
+)
+from pormake.web.app import (
+    MAX_BODY_BYTES,
+    STATIC_FILES,
+    Application,
+    Limits,
+)
+from pormake.web.messages import SelectionError
+from pormake.web.nets import Net
+from pormake.web.selection import Blocks, Selection, resolve_blocks
 
 BBS = Path(pormake.__file__).parent / "database" / "bbs"
+RODS = BBS.with_name("periodic_bbs")
 N10 = (BBS / "N10.xyz").read_text()
+MOF_74_ROD = (RODS / "Zn-MOF-74.xyz").read_text()
 # One layer in the format of RCSR.
 HCB = """start
 1
@@ -47,6 +66,7 @@ V1 3
 start
 -1
 """
+FITS = ("/api/topologies/fits", {"topology": "tbo", "node_type": "0"})
 HKUST1 = {"topology": "tbo", "nodes": {"0": "N10", "1": "N409"}}
 
 
@@ -75,6 +95,13 @@ class Answer:
     def lines(self):
         """list: The JSON documents of a streamed answer."""
         return [json.loads(x) for x in self.data.splitlines() if x.strip()]
+
+
+def ask(client, path):
+    """Send the request that a test names in one word."""
+    if path == "rcsr-topologies":
+        return client.get("/api/rcsr-topologies")
+    return client.post("/api/topologies", {"topology": path})
 
 
 class Client:
@@ -178,8 +205,9 @@ class StubServer(contextlib.nullcontext):
 
     server_port = 8357
 
-    def __init__(self, host, port):
+    def __init__(self, host, port, **options):
         super().__init__(self)
+        self.options = options
         self.server_address = (host, port)
 
     def serve_forever(self):
@@ -212,6 +240,132 @@ def test_start_opens_the_page_and_warns_about_the_network(
     out, err = capsys.readouterr()
     assert url in out
     assert ("There is no login" in err) == warns
+
+
+def test_server_uses_the_given_database_and_limits(tmp_path):
+    """What the command line is told reaches the page."""
+    database = pormake.Database(bb_dir=tmp_path)
+    limits = Limits(atoms=5)
+    with server.make_server(
+        "127.0.0.1", 0, database=database, limits=limits
+    ) as httpd:
+        client = Client(httpd.get_app())
+    assert client.get("/api/building-blocks").json["blocks"] != []  # rods
+    assert "N10" not in client.get("/api/building-blocks").data.decode()
+
+
+# Directories of the user
+
+
+@pytest.fixture
+def own(tmp_path):
+    """Return a page with nets and blocks of its own."""
+    (tmp_path / "nets").mkdir()
+    (tmp_path / "blocks").mkdir()
+    for name in ("N10", "N409"):
+        text = (BBS / f"{name}.xyz").read_text()
+        (tmp_path / "blocks" / f"my-{name}.xyz").write_text(text)
+    source = Path(pormake.__file__).parent / "database" / "topologies"
+    text = (source / "tbo.cgd").read_text()
+    (tmp_path / "nets" / "mine.cgd").write_text(text)
+    database = pormake.Database(tmp_path / "nets", tmp_path / "blocks")
+    client = Client(Application(database))
+    client.directory = tmp_path
+    return client
+
+
+def test_page_offers_the_directories_of_the_user(own):
+    """Nets and blocks are those of the given directories."""
+    assert own.get("/api/topologies").json["names"] == ["mine", "stack"]
+    blocks = own.get("/api/building-blocks").json
+    ordinary = [b["name"] for b in blocks["blocks"] if "kind" not in b]
+    assert ordinary == ["my-N10", "my-N409"]
+    assert blocks["warnings"] == []
+
+
+def test_files_of_no_use_are_named_and_left_out(own):
+    """One bad file must not take the others away."""
+    blocks = own.directory / "blocks"
+    (blocks / "broken.xyz").write_text("no block")
+    (blocks / "rod.xyz").write_text(MOF_74_ROD)
+    (blocks / "Zn-MOF-74.xyz").write_text(N10)
+
+    answer = own.get("/api/building-blocks")
+
+    listed = {b["name"] for b in answer.json["blocks"]}
+    assert {"my-N10", "my-N409"} <= listed
+    assert listed.isdisjoint({"broken", "rod"})
+    broken, rod, taken = sorted(answer.json["warnings"], key=str.lower)
+    assert broken.startswith("broken.xyz is not a readable building block")
+    assert rod.startswith("rod.xyz is a rod or sheet")
+    assert taken.startswith("Zn-MOF-74.xyz has the name of a block")
+    assert str(own.directory) not in answer.data.decode()
+
+
+@pytest.mark.parametrize("path", ["/api/code", "/api/batches/code"])
+def test_code_uses_the_directories_of_the_user(own, path, monkeypatch):
+    """The script finds the same nets and blocks as the page."""
+    many = "batches" in path
+    nodes = {"0": "my-N10", "1": "my-N409"}
+    if many:
+        nodes = {t: [name] for t, name in nodes.items()}
+    code = own.post(path, {"topology": "mine", "nodes": nodes}).json["code"]
+    nets, blocks = (str(own.directory / d) for d in ("nets", "blocks"))
+    assert f'pm.Database(topo_dir="{nets}", bb_dir="{blocks}")' in code
+
+    monkeypatch.chdir(own.directory)
+    exec(compile(code, "script", "exec"), {})
+    [written] = own.directory.glob("*.cif")
+    assert len(ase.io.read(written)) == 624
+
+
+# RCSR
+
+
+def test_nets_of_rcsr_can_be_updated(monkeypatch):
+    """The page forgets what it knew and lists the new nets."""
+    app = Application()
+    client = Client(app)
+    database = app._catalog.database
+    names = ["old"]
+    monkeypatch.setattr(
+        type(database), "rcsr_topology_list", property(lambda _: names)
+    )
+    monkeypatch.setattr(
+        database, "update_topologies", lambda: names.append("new")
+    )
+    before = client.post("/api/topologies", {"topology": "pcu"}).json
+    opened = app._catalog.open_net(Net("pcu"))
+
+    answer = client.post("/api/rcsr-topologies", {})
+
+    assert answer.json == {"names": ["old", "new"], "warnings": []}
+    assert app._catalog.open_net(Net("pcu")) is not opened
+    after = client.post("/api/topologies", {"topology": "pcu"}).json
+    assert after == before
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "words"),
+    [
+        (RcsrOfflineError("in /private/place"), 400, "--offline"),
+        (RcsrDownloadError("in /private/place"), 503, "stay"),
+    ],
+)
+def test_failed_update_is_explained(monkeypatch, error, status, words):
+    """The visitor learns what to do, but no directory."""
+    app = Application()
+
+    def fail():
+        raise error
+
+    monkeypatch.setattr(app._catalog.database, "update_topologies", fail)
+    client = Client(app)
+    for _ in range(2):  # the next one may try again
+        answer = client.post("/api/rcsr-topologies", {})
+        assert answer.status == status
+        assert words in answer.json["error"]
+        assert "/private" not in answer.json["error"]
 
 
 # Who may ask
@@ -260,7 +414,7 @@ def test_host_name_is_accepted_when_it_was_asked_for(database):
 def test_requests_of_other_sites_are_refused_everywhere(client, marks):
     """No other site can use the interface through a visitor's browser."""
     routes = [r for r in concrete_paths(client.app) if "/api/" in r[1]]
-    assert len(routes) == 9
+    assert len(routes) == 25
     for method, path in routes:
         answer = client.request(method, path, **marks)
         assert_refused(answer, 403, "other web sites")
@@ -371,17 +525,19 @@ def test_unknown_addresses_and_methods_are_refused(client):
     """Wrong addresses and wrong methods are told apart."""
     assert_refused(client.get("/nope"), 404)
     assert_refused(client.get("/api/builds"), 405, "POST")
-    assert_refused(client.request("DELETE", "/api/topologies/tbo"), 405, "GET")
+    assert_refused(
+        client.request("DELETE", "/api/topologies"), 405, "GET and POST"
+    )
 
 
 def test_unexpected_errors_reveal_nothing(client, monkeypatch, caplog):
     """Details go to the terminal, not to the visitor."""
 
-    def crash(name):
+    def crash(*args):
         raise RuntimeError("secret detail")
 
-    monkeypatch.setattr(client.app._catalog, "topology", crash)
-    answer = client.get("/api/topologies/tbo")
+    monkeypatch.setattr(client.app._catalog, "open_net", crash)
+    answer = client.post("/api/topologies", {"topology": "tbo"})
     assert_refused(answer, 500, "terminal")
     assert "secret detail" not in answer.data.decode()
     assert "secret detail" in caplog.text
@@ -391,9 +547,9 @@ def test_unexpected_errors_reveal_nothing(client, monkeypatch, caplog):
 
 
 def test_nets_are_listed(client, database):
-    """The list is that of the database."""
+    """The list is that of the database, and the net for sheets."""
     names = client.get("/api/topologies").json["names"]
-    assert names == database.topology_list
+    assert names == [*database.topology_list, "stack"]
 
 
 def test_rcsr_nets_are_listed_from_the_cache(monkeypatch, tmp_path):
@@ -410,15 +566,15 @@ def test_rcsr_nets_are_listed_from_the_cache(monkeypatch, tmp_path):
 def test_missing_rcsr_data_is_explained(client, caplog):
     """The visitor learns what matters, the terminal shows the directory."""
     cache = os.environ["PORMAKE_CACHE_DIR"]
-    for path in ("rcsr-topologies", "topologies/hcb"):
+    for path in ("rcsr-topologies", "hcb"):
         caplog.clear()
-        answer = client.get(f"/api/{path}")
+        answer = ask(client, path)
         assert_refused(answer, 503, "RCSR", "terminal")
         assert cache not in answer.json["error"]
         assert cache in caplog.text
 
 
-@pytest.mark.parametrize("path", ["rcsr-topologies", "topologies/hcb"])
+@pytest.mark.parametrize("path", ["rcsr-topologies", "hcb"])
 def test_warnings_about_the_data_reach_the_page(monkeypatch, database, path):
     """The visitor should know that a net came over an insecure line."""
 
@@ -432,7 +588,7 @@ def test_warnings_about_the_data_reach_the_page(monkeypatch, database, path):
             logger.warning("3dall.txt came over insecure HTTP.")
             return database.get_topology("pcu")
 
-    answer = Client(Application(WarningDatabase())).get(f"/api/{path}")
+    answer = ask(Client(Application(WarningDatabase())), path)
     assert answer.json["warnings"] == ["3dall.txt came over insecure HTTP."]
 
 
@@ -442,7 +598,7 @@ def test_unknown_net_is_answered_with_names_of_rcsr(monkeypatch, tmp_path):
         (tmp_path / name).write_text("start\n-1\n")
     (tmp_path / "2dall.txt").write_text(HCB)
     monkeypatch.setenv("PORMAKE_CACHE_DIR", str(tmp_path))
-    answer = Client(Application()).get("/api/topologies/hcbb")
+    answer = ask(Client(Application()), "hcbb")
     assert_refused(answer, 404, "'hcbb'", "Did you mean: hcb")
 
 
@@ -450,14 +606,14 @@ def test_damaged_net_is_explained_without_its_directory(tmp_path):
     """The place of the database is none of the visitor's business."""
     (tmp_path / "bad.cgd").write_text("CRYSTAL\nEND\n")
     client = Client(Application(pormake.Database(topo_dir=tmp_path)))
-    answer = client.get("/api/topologies/bad")
+    answer = client.post("/api/topologies", {"topology": "bad"})
     assert_refused(answer, 400, "bad.cgd:1")
     assert str(tmp_path) not in answer.json["error"]
 
 
 def test_net_is_described_by_its_types(client):
     """The page shows what a user needs to choose building blocks."""
-    net = client.get("/api/topologies/tbo").json
+    net = client.post("/api/topologies", {"topology": "tbo"}).json
     assert net["name"] == "tbo"
     assert net["spacegroup"] == "Fm-3m"
     assert net["periodicity"] == 3
@@ -466,23 +622,48 @@ def test_net_is_described_by_its_types(client):
         {"type": 0, "connections": 3, "count": 32},
         {"type": 1, "connections": 4, "count": 24},
     ]
-    assert net["edge_types"] == [{"type": "0-1", "count": 96}]
-    assert len(net["edges"]) == 96
-    for ends in net["edges"]:
-        assert sorted(end[0] for end in ends) == [0, 1]
+    assert net["edge_types"] == [
+        {"type": "0-1", "count": 96, "classes": [{"type": "-1", "count": 96}]}
+    ]
+
+
+def test_every_slot_of_a_net_has_its_number_and_place(client, database):
+    """A click in the 3D view has to name the slot that Python means."""
+    net = client.post("/api/topologies", {"topology": "tbo"}).json
+    topology = database.get_topology("tbo")
+    slots = [each["slot"] for each in [*net["nodes"], *net["edges"]]]
+    assert sorted(slots) == list(range(topology.n_slots))
+    for node in net["nodes"]:
+        i = node["slot"]
+        assert node["type"] == topology.node_types[i]
+        assert node["position"] == pytest.approx(
+            topology.atoms.positions[i], abs=1e-3
+        )
+    for edge in net["edges"]:
+        i = edge["slot"]
+        assert (edge["type"], edge["symmetry_type"]) == ("0-1", -1)
+        neighbors = topology.neighbor_list[i]
+        assert [end["slot"] for end in edge["ends"]] == [
+            n.index for n in neighbors
+        ]
+        middle = [
+            (a + b) / 2
+            for a, b in zip(*(e["position"] for e in edge["ends"]), strict=True)
+        ]
+        assert middle == pytest.approx(topology.atoms.positions[i], abs=2e-3)
 
 
 def test_every_edge_type_is_listed(client):
     """Nets may have any number of types."""
-    net = client.get("/api/topologies/asc").json
+    net = client.post("/api/topologies", {"topology": "asc"}).json
     assert [t["connections"] for t in net["node_types"]] == [3, 6, 4]
     assert [t["type"] for t in net["edge_types"]] == ["0-2", "1-2"]
 
 
-@pytest.mark.parametrize("name", ["tboo", "%2e%2e", "..%5ctbo", "TB%C3%96"])
+@pytest.mark.parametrize("name", ["tboo", "..", "..\\tbo", "../tbo", "TBÖ"])
 def test_unknown_nets_are_explained(client, name):
     """An unknown name is no error of the server and names no directory."""
-    answer = client.get(f"/api/topologies/{name}")
+    answer = ask(client, name)
     # 503: the tests are offline, so RCSR might have it.
     assert answer.status in (400, 503)
     assert "database" not in answer.json["error"]
@@ -490,7 +671,7 @@ def test_unknown_nets_are_explained(client, name):
 
 def test_blocks_are_compared_with_a_node_type(client, database, locator):
     """Each block of the right size gets the RMSD of the locator."""
-    fits = client.get("/api/topologies/tbo/fits/0").lines
+    fits = client.post(*FITS).lines
     names = {fit["name"] for fit in fits}
     assert len(fits) == len(names) == 78
     assert "N409" not in names
@@ -504,38 +685,148 @@ def test_comparison_goes_on_where_it_was_left(database, monkeypatch):
     """Leaving the page halfway neither loses results nor blocks a place."""
     client = Client(Application(database))
     compared = []
-    original = catalog.s.iter_fits
+    original = catalog.iter_fits
 
     def counting(*args):
         for fit in original(*args):
             compared.append(fit[0])
             yield fit
 
-    monkeypatch.setattr(catalog.s, "iter_fits", counting)
+    monkeypatch.setattr(catalog, "iter_fits", counting)
     for _ in range(6):  # more often than comparisons may run at once
-        body = client.get("/api/topologies/tbo/fits/0").body
+        body = client.post(*FITS).body
         chunks = iter(body)
         for _ in range(4):
             next(chunks)
         body.close()
-    assert len(client.get("/api/topologies/tbo/fits/0").lines) == 78
+    assert len(client.post(*FITS).lines) == 78
     assert len(compared) == 78
 
 
 def test_too_many_comparisons_are_refused(client):
     """The page cannot be made to use every processor."""
-    path = "/api/topologies/tbo/fits/0"
-    running = [client.get(path).body for _ in range(4)]
-    assert_refused(client.get(path), 503, "Try again")
+    running = [client.post(*FITS).body for _ in range(4)]
+    assert_refused(client.post(*FITS), 503, "Try again")
     for body in running:
         body.close()
-    assert len(client.get(path).lines) == 78
+    assert len(client.post(*FITS).lines) == 78
 
 
 def test_unknown_node_type_is_refused(client):
     """Node types that do not exist are not compared."""
-    assert_refused(client.get("/api/topologies/tbo/fits/2"), 404, "no node")
-    assert_refused(client.get("/api/topologies/tbo/fits/x"), 400)
+    path, body = FITS
+    for node_type, status in (("2", 404), ("x", 400), (0, 400)):
+        answer = client.post(path, body | {"node_type": node_type})
+        assert_refused(answer, status, "node")
+
+
+CUBES = """CRYSTAL
+  NAME cubes
+  GROUP Pm-3m
+  CELL 1 1 1 90 90 90
+  NODE 1 6 0 0 0
+  EDGE 0 0 0 1 0 0
+END
+"""
+
+
+def open_file(client, text, **options):
+    """Open a net from the text of a file."""
+    body = {"topology": "mine.cgd", "uploads": {"mine.cgd": text}}
+    return client.post("/api/topologies", body | options)
+
+
+def test_net_from_a_file_is_described_like_any_other(client):
+    """A file with several nets says what there is to choose from."""
+    net = open_file(client, CUBES).json
+    assert (net["name"], net["n_nodes"], net["n_edges"]) == ("cubes", 1, 3)
+    assert net["entries"] == ["cubes"]
+    two = CUBES + CUBES.replace("cubes", "others")
+    net = open_file(client, two, entry=1).json
+    assert net["name"] == "others"
+    assert net["entries"] == ["cubes", "others"]
+
+
+def test_numbers_of_copies_come_with_the_error(monkeypatch):
+    """The wording of a message in Python is not what the page relies on."""
+
+    def refuse(net, copies=None):
+        raise AmbiguousNetError("This net is unclear.", (2, 3, 7))
+
+    monkeypatch.setattr(nets.Topology, "from_net", refuse)
+    error = nets.read_net(nets.Net("mine.cgd"), CUBES, 100)
+    assert error.choices == {"copies": [2, 3, 7]}
+    assert "2 or 3 or 7 interpenetrating nets" in str(error)
+
+
+def test_choices_are_offered_when_a_net_leaves_something_open(client):
+    """The page can ask instead of failing."""
+    unclear = """CRYSTAL
+      NAME diamonds
+      GROUP I41/amd:2
+      CELL 1.633 1.633 0.4619 90 90 90
+      NODE V1 4 0 0.75 0.125
+      EDGE_CENTER 0.5 0 0
+    END
+    """
+    answer = open_file(client, unclear)
+    assert_refused(answer, 400, "3 or 5 interpenetrating nets", "Choose")
+    assert answer.json["choices"] == {"copies": [3, 5]}
+    assert open_file(client, unclear, copies=5).json["n_nodes"] == 4
+    # A net that cannot be used does not hide the others in its file.
+    answer = open_file(client, unclear + CUBES)
+    assert answer.json["choices"] == {
+        "copies": [3, 5],
+        "entries": ["diamonds", "cubes"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", "no CRYSTAL record"),
+        ("<html>", "expected CRYSTAL"),
+        (CUBES.replace("6 0 0 0", "5 0 0 0"), "mine.cgd"),
+        (CUBES.replace("Pm-3m", "Pm-4m"), "Pm-4m"),
+        (CUBES.replace("1 1 1 90", "1 1 1 0"), "mine.cgd"),
+    ],
+)
+def test_unusable_net_files_are_explained(client, text, expected):
+    """The message names the file, and the line if there is one."""
+    assert_refused(open_file(client, text), 400, expected)
+
+
+def test_large_nets_cannot_use_up_the_computer(database):
+    """How much a net takes is not to be seen in its text."""
+    nodes = "".join(
+        f"  NODE {i} 1 0.{i:03d} 0.1{i:03d} 0.2{i:03d}\n" for i in range(400)
+    )
+    text = CUBES.replace("Pm-3m", "Fm-3m").replace(
+        "  NODE 1 6 0 0 0\n  EDGE 0 0 0 1 0 0\n", nodes
+    )
+    limits = Limits(bytes=400 * 2**20, seconds=5)
+    client = Client(Application(database, limits=limits))
+    answer = open_file(client, text)
+    assert answer.status == 400
+    assert multiprocessing.active_children() == []
+
+
+def test_symmetry_is_lowered_step_by_step(client):
+    """Every step offers the next ones, and the last one is P1."""
+    body = {"topology": "pcu", "supercell": "2"}
+    path = "/api/topologies/subgroups"
+    subgroups = client.post(path, body).json["subgroups"]
+    assert [each["step"] for each in subgroups[-2:]][1] == "P1"
+    first = subgroups[0]
+    assert first["label"] == ("Fm-3m (k, index 2): 2 node types, 1 edge type")
+    lowered = client.post("/api/topologies", body | {"symmetry": "0"}).json
+    assert lowered["spacegroup"] == "Fm-3m"
+    assert lowered["steps"] == [first["label"]]
+    assert [t["count"] for t in lowered["node_types"]] == [4, 4]
+    none = client.post("/api/topologies", body | {"symmetry": "0.P1"}).json
+    assert len(none["node_types"]) == 8
+    body["symmetry"] = "0.P1"
+    assert client.post(path, body).json["subgroups"] == []
 
 
 # Building blocks
@@ -545,7 +836,8 @@ def test_blocks_are_listed_without_connection_points(client, database):
     """X atoms are no atoms of the block; linkers come with their length."""
     blocks = client.get("/api/building-blocks").json["blocks"]
     by_name = {block["name"]: block for block in blocks}
-    assert sorted(by_name) == database.building_block_list
+    ordinary = [name for name, facts in by_name.items() if "kind" not in facts]
+    assert sorted(ordinary) == database.building_block_list
     assert by_name["N10"] == {
         "name": "N10",
         "connection_points": 3,
@@ -584,6 +876,58 @@ def test_upload_is_described_and_compared(client):
     assert block["fits"]["0"] < 0.01
 
 
+@pytest.mark.parametrize(("charge", "expected"), [(0.25, 0.75), (0.0, None)])
+def test_upload_with_charges_names_their_sum(client, charge, expected):
+    """A file without charges says nothing instead of zero."""
+    text = f"4\n\nX 0 0 0\nC 1 0 0 {charge}\nC 2 0 0 {2 * charge}\nX 3 0 0\n"
+    body = {"filename": "charged.xyz", "text": text}
+    block = client.post("/api/building-blocks", body).json
+    assert block.get("charge") == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "facts"),
+    [
+        # Bonds in the file make clear that nothing is bonded there.
+        (
+            "3\n\nC 0 0 0\nX 0.7 0 0\nX -9 0 0\n0 1 S\n",
+            {"formula": "C", "open_ends": 1, "length": 9.7},
+        ),
+        # A distance, for nodes that touch without a bond.
+        (
+            "2\n\nX 0 0 0\nX 3.4 0 0\n",
+            {"formula": "", "open_ends": 2, "length": 3.4},
+        ),
+        # A cap for the places of missing linkers.
+        ("2\n\nF 0.6 0 0\nX 0 0 0\n", {"formula": "F"}),
+    ],
+    ids=["one open end", "only connection points", "cap"],
+)
+def test_upload_may_have_open_ends(client, text, facts):
+    """Whoever adds one learns what the file means."""
+    body = {"filename": "open.xyz", "text": text}
+    block = client.post("/api/building-blocks", body).json
+    names = {"formula", "open_ends", "length"}
+    assert {k: v for k, v in block.items() if k in names} == facts
+    assert block["connection_points"] == text.count("X")
+
+
+def test_hydrogen_bonded_linkers_can_be_told(client):
+    """Their formulas do not show that they are pairs of molecules."""
+    blocks = client.get("/api/building-blocks").json["blocks"]
+    noted = {
+        block["name"]: block["note"] for block in blocks if "note" in block
+    }
+    assert noted == dict.fromkeys(
+        (
+            "E-carboxylic-acid-pair",
+            "E-diaminotriazine-pair",
+            "E-primary-amide-pair",
+        ),
+        "hydrogen-bonded pair",
+    )
+
+
 def test_upload_leaves_nothing_behind(client, tmp_path, monkeypatch):
     """The temporary file is removed, also when it cannot be read."""
     monkeypatch.setattr(catalog.tempfile, "tempdir", str(tmp_path))
@@ -607,12 +951,14 @@ def test_unsuitable_file_names_are_refused(client, filename):
         ("", "not a readable"),
         ("<html>", "not a readable"),
         ("2\n\nX 0 0 0\n", "announces 2 atoms but lists 1"),
-        ("1\n\nC 0 0 0\n", "has 0 connection points"),
+        ("1\n\nC 0 0 0\n", "has no connection points"),
         ("3\n\nX 0 0 0\nC nan 0 0\nX 2 0 0\n", "not a finite number"),
         ("3\n\nX 0 0 0\nQq 1 0 0\nX 2 0 0\n", "Qq"),
-        ("3\n\nX 0 0 0\nC 1 0 0\nX 9 0 0\n", "connection point 2 has no bond"),
+        (
+            "3\n\nX 0 0 0\nC 1 0 0\nX 9 0 0\n",
+            "connection point 2 is too far from all atoms for a bond. Move",
+        ),
         ("3\n\nX 0 0 0\nC 1 0 0\nX 2 0 0\n0 1 S\n1 7 S\n", "outside 0 to 2"),
-        ("2\n\nX 0 0 0\nX 1 0 0\n0 1 S\n", "connection point 0 has no bond"),
         ("3\n\nX 1 0 0\nC 1 1 0\nX 1 0 0\n0 1 S\n1 2 S\n", "at the center"),
         ("1001\n" + N10, "more than 1000 atoms"),
         ("99999999999\n", "more than 1000 atoms"),
@@ -649,7 +995,7 @@ def test_damaged_files_never_crash_the_reader():
         except SelectionError:
             refused += 1
         else:
-            assert block.n_connection_points >= 2
+            assert block.n_connection_points >= 1
     assert 0 < refused < 300
 
 
@@ -701,6 +1047,22 @@ def test_code_quotes_names(client, name):
         ({"nodes": {"0": "N10", "1": "a.xyz"}}, 404, "Upload it again"),
         ({"edges": {"0-1": "N10"}}, 400, "edge type 0-1 needs 2"),
         ({"edges": {"0-0": "E41"}}, 400, "no edge type 0-0"),
+        ({"edges": {"-2": "E41"}}, 400, "no edge type -2"),
+        ({"slots": {"152": "E41"}}, 400, "Its slots are 0 to 151"),
+        ({"slots": {"0": "E41"}}, 400, "but slot 0 needs 3"),
+        ({"slots": {"0": ""}}, 400, "is a node and needs a block"),
+        ({"slots": {"60": "N10"}}, 400, "but slot 60 needs 2"),
+        ({"turns": {"0": [0, 1, 1]}}, 400, "connection points 0 to 2 once"),
+        ({"turns": {"152": [0, 1]}}, 400, "no slot 152"),
+        ({"turns": {"0": "0.1"}}, 400, "lists of numbers"),
+        ({"accuracy": 0}, 400, "accuracy must be a whole number, 1 to 12"),
+        ({"gap": -1}, 400, "gap must be a number"),
+        ({"gap": True}, 400, "gap must be a number"),
+        ({"optimize_orientation": "no"}, 400, "true or false"),
+        ({"symmetry": "99"}, 400, "so there is no number 99"),
+        ({"symmetry": "0,1"}, 400, "no steps down in symmetry"),
+        ({"copies": 2}, 400, "1 separate net(s), not 2"),
+        ({"topology": "a.cgd"}, 404, "Add it again"),
         ({"supercell": "9x9x9"}, 400, "nodes and edges per cell"),
         ({"supercell": "3", "edges": {"0-1": "E1"}}, 400, "atoms"),
     ],
@@ -727,6 +1089,11 @@ def test_uploads_are_checked_again_when_building(client):
 def endless_build(*args):
     """Stand in for a build that hangs."""
     time.sleep(20)
+
+
+def echo_options(selection, *args):
+    """Return what the builder would be told instead of building."""
+    return selection.builder_options()
 
 
 def failing_build(*args):
@@ -778,40 +1145,39 @@ def test_failed_build_is_reported_in_the_stream(client, monkeypatch):
 @pytest.mark.parametrize(
     ("task", "limit", "expected"),
     [
-        (growing_build, {"MAX_BUILD_BYTES": 200 * 2**20}, "GB of memory"),
+        (growing_build, {"bytes": 200 * 2**20}, "GB of memory"),
         (
             endless_build,
-            {"MAX_BUILD_SECONDS": 0.2},
+            {"seconds": 0.2},
             "stopped after 0.2 seconds",
         ),
         (crashing_build, {}, "exit code -9"),
     ],
 )
 def test_build_that_goes_wrong_is_stopped_and_explained(
-    client, monkeypatch, task, limit, expected
+    database, monkeypatch, task, limit, expected
 ):
     """A build can take down neither the computer nor the page."""
     monkeypatch.setattr(builds, "build", task)
-    for name, value in limit.items():
-        monkeypatch.setattr(builds, name, value)
+    client = Client(Application(database, limits=Limits(**limit)))
     for _ in range(3):  # more often than builds may run at once
         [outcome] = client.post("/api/builds", HKUST1).lines
         assert expected in outcome["error"]
 
 
 @pytest.mark.parametrize(
-    ("task", "limit", "value", "expected"),
+    ("task", "limit", "expected"),
     [
-        (stuck_build, "MAX_BUILD_SECONDS", 1, "stopped after 1 seconds"),
-        (swollen_build, "MAX_BUILD_BYTES", 200 * 2**20, "GB of memory"),
+        (stuck_build, {"seconds": 1}, "stopped after 1 seconds"),
+        (swollen_build, {"bytes": 200 * 2**20}, "GB of memory"),
     ],
 )
 def test_limits_hold_while_a_library_keeps_the_interpreter(
-    client, monkeypatch, task, limit, value, expected
+    database, monkeypatch, task, limit, expected
 ):
     """The build cannot stop itself then, so the page has to."""
     monkeypatch.setattr(builds, "build", task)
-    monkeypatch.setattr(builds, limit, value)
+    client = Client(Application(database, limits=Limits(**limit)))
     deadline = time.monotonic() + 12
     with contextlib.closing(client.post("/api/builds", HKUST1).body) as body:
         for line in body:
@@ -824,7 +1190,7 @@ def test_limits_hold_while_a_library_keeps_the_interpreter(
 def test_running_build_shows_signs_of_life(client, monkeypatch):
     """Browsers give up on a connection that stays silent for minutes."""
     monkeypatch.setattr(builds, "build", endless_build)
-    monkeypatch.setattr(builds, "_HEARTBEAT_SECONDS", 0.02)
+    monkeypatch.setattr(processes, "_HEARTBEAT_SECONDS", 0.02)
     body = client.post("/api/builds", HKUST1).body
     chunks = iter(body)
     assert [next(chunks) for _ in range(5)] == [b"\n"] * 5
@@ -834,7 +1200,7 @@ def test_running_build_shows_signs_of_life(client, monkeypatch):
 def test_builds_are_limited_and_can_be_cancelled(client, monkeypatch):
     """Closing the connection ends the build and frees its place at once."""
     monkeypatch.setattr(builds, "build", endless_build)
-    monkeypatch.setattr(builds, "_PATIENCE_SECONDS", 0.01)
+    monkeypatch.setattr(client.app._builds, "_patience", 0.01)
     for _ in range(2):
         running = [client.post("/api/builds", HKUST1).body for _ in range(2)]
         assert_refused(client.post("/api/builds", HKUST1), 503, "Other builds")
@@ -868,6 +1234,17 @@ def test_warnings_of_the_builder_are_passed_on(client):
     assert any("can fold up" in warning for warning in result["warnings"])
 
 
+@pytest.mark.parametrize(
+    ("cells", "larger"), [("1", "2x2x2"), ("3x1x1", "6x2x2"), ("2", None)]
+)
+def test_larger_cell_is_recommended(client, cells, larger):
+    """The advice counts the cells of the net, as the page does."""
+    body = {"topology": "pcu", "nodes": {"0": "N16"}, "supercell": cells}
+    [result] = client.post("/api/builds", body).lines
+    assert result["larger_cell"] == larger
+    assert result["max_joint_length"] == pytest.approx(1.5, abs=0.2)
+
+
 def test_poor_fit_is_put_into_words(client):
     """A number alone does not tell that the structure is distorted."""
     # A triangular prism on an octahedral node, the example of the README.
@@ -877,3 +1254,318 @@ def test_poor_fit_is_put_into_words(client):
     assert any(
         "fits its building block poorly" in w for w in result["warnings"]
     )
+
+
+# Rods and sheets
+
+
+@pytest.fixture(scope="module")
+def layer_client(layer_cache):
+    """Share an application that finds hcb, sql and a net of two types."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
+        yield Client(Application())
+
+
+def test_rods_and_sheets_are_listed_with_their_periods(client):
+    """Nobody can judge the fit of a rod by an RMSD."""
+    blocks = client.get("/api/building-blocks").json["blocks"]
+    by_kind = {}
+    for block in blocks:
+        by_kind.setdefault(block.get("kind"), {})[block["name"]] = block
+    assert by_kind["rod"]["Zn-MOF-74"] == {
+        "name": "Zn-MOF-74",
+        "kind": "rod",
+        "connection_points": 6,
+        "formula": "C3O9Zn3",
+        "periods": [6.7962],
+    }
+    assert by_kind["sheet"]["Zn2-bdc2"]["periods"] == [10.9399, 10.9399]
+    assert list(by_kind["linker"]) == ["dabco", "dobdc-ring", "phenylene"]
+
+
+@pytest.mark.parametrize(
+    ("name", "copies", "along"),
+    [("Zn-MOF-74", 3, [2]), ("Zn2-bdc2", 9, [0, 1])],
+)
+def test_view_of_a_rod_or_sheet_shows_that_it_goes_on(
+    client, name, copies, along
+):
+    """It is repeated, and bonds stick out where it was cut off."""
+    block = pormake.load_periodic_block(name)
+    shown = client.get(f"/api/building-blocks/{name}").json
+    assert shown["repeats"] == 3
+    assert len(shown["atoms"]) == copies * block.n_atoms
+    bonds = 2 * len(shown["bonds"]) + len(shown["open_bonds"])
+    assert bonds == 2 * copies * len(block.bonds)
+    # Bonds inside are short, and those that stick out leave along a period.
+    positions = [position for _, *position in shown["atoms"]]
+    for i, j in shown["bonds"]:
+        assert math.dist(positions[i], positions[j]) < 3
+    ends = [end for _, end in shown["open_bonds"]]
+    outside = [
+        any(
+            end[k] < min(p[k] for p in positions)
+            or end[k] > max(p[k] for p in positions)
+            for k in along
+        )
+        for end in ends
+    ]
+    assert sum(outside) > len(outside) / 2
+
+
+def test_uploaded_rod_is_described_like_the_bundled_one(layer_client, tmp_path):
+    """``PeriodicBlock.write`` makes a file that the page takes."""
+    path = tmp_path / "mine.xyz"
+    pormake.load_periodic_block("Zn-MOF-74").write(path)
+    upload = {"filename": path.name, "text": path.read_text()}
+    for net in ("hcb", "sql"):
+        answer = layer_client.post(
+            "/api/building-blocks", upload | {"topology": net}
+        ).json
+        assert answer["kind"] == "rod"
+        assert answer["connection_points"] == 6
+        assert answer["periods"] == [6.7962]
+        assert answer["open_bonds"]
+        assert answer["fits"] == {}
+
+
+def many_atoms(n, lattice, pbc):
+    """Return a file with ``n`` atoms in one place and no bonds."""
+    header = f'{n}\nLattice="{lattice}" pbc="{pbc}"\n'
+    return header + "X 0 0 0\nX 1 0 0\n" + "C 0 0 0\n" * (n - 2)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (MOF_74_ROD.replace("F F T", "T T T"), "neither 'F F T' nor"),
+        (MOF_74_ROD.replace("F F T", "F T T"), "neither 'F F T' nor"),
+        (MOF_74_ROD.replace("0 6.7962", "6.7962"), "9 numbers"),
+        (MOF_74_ROD.replace("6.7962", "nan"), "not finite"),
+        (MOF_74_ROD.replace("6.7962", "abc"), "9 numbers"),
+        (MOF_74_ROD.replace("6.7962", "0"), "at least 1 angstrom"),
+        (MOF_74_ROD.replace("6.7962", "0.01"), "at least 1 angstrom"),
+        (MOF_74_ROD[: MOF_74_ROD.index("X ")], "announces 21 atoms"),
+        (MOF_74_ROD.replace("14   20 S", "14   99 S"), "outside 0 to 20"),
+        (MOF_74_ROD.replace("  14   20 S\n", ""), "point 20 has 0 bonds"),
+        (MOF_74_ROD.replace("14   20 S", "19   20 S"), "point 19 has 2 bonds"),
+        # Vectors that nearly coincide leave as little room as short ones.
+        (many_atoms(3, "9 9 0 0 .01 0 0 0 0", "T T F"), "at least 1 angstrom"),
+        # Every atom would be bonded to all others and their images.
+        (many_atoms(1000, "0 0 0 0 0 0 0 0 1", "F F T"), "List the bonds"),
+        (many_atoms(1001, "0 0 0 0 0 0 0 0 9", "F F T"), "1000 atoms"),
+    ],
+)
+def test_unusable_rods_and_sheets_are_explained(client, text, expected):
+    """The limits for uploads hold for them, too."""
+    body = {"filename": "mine.xyz", "text": text}
+    answer = client.post("/api/building-blocks", body)
+    assert_refused(answer, 400, expected, "mine.xyz")
+    assert "block:" not in answer.json["error"]
+
+
+def test_finite_block_in_a_box_stays_an_ordinary_block(client):
+    """Programs write a lattice for molecules as well."""
+    lines = N10.split("\n")
+    lines[1] = 'Lattice="9 0 0 0 9 0 0 0 9" pbc="F F F"'
+    body = {"filename": "mine.xyz", "text": "\n".join(lines)}
+    answer = client.post("/api/building-blocks", body).json
+    assert "kind" not in answer
+    assert answer["connection_points"] == 3
+
+
+def test_damaged_rods_never_crash_the_reader():
+    """Any text is either a usable rod or refused with an explanation."""
+    rng = random.Random(1)
+    refused = 0
+    for _ in range(200):
+        text = list(MOF_74_ROD)
+        # Mostly in the header, whose format is richer than that of the atoms.
+        end = rng.choice([90, len(text)])
+        for _ in range(rng.randint(1, 4)):
+            at = rng.randrange(end)
+            text[at : at + rng.randint(0, 3)] = rng.choices('X-19. \nTF"=', k=2)
+        try:
+            catalog.read_upload("a.xyz", "".join(text))
+        except SelectionError:
+            refused += 1
+    assert 0 < refused < 200
+
+
+MOF_74 = {
+    "topology": "hcb",
+    "nodes": {"0": "Zn-MOF-74"},
+    "edges": {"0-0": "dobdc-ring"},
+}
+MIXED = {"topology": "two", "edges": {}}
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            {"topology": "pcu", "edges": {}},
+            "Zn-MOF-74 is a rod and needs a layer net, such as hcb or sql, "
+            "but pcu is a net in three dimensions.",
+        ),
+        (
+            {"topology": "stack", "edges": {}},
+            "Zn-MOF-74 is a rod and needs a layer net, such as hcb or sql, "
+            "but stack is a chain.",
+        ),
+        (
+            {"nodes": {"0": "Zn2-bdc2"}},
+            "Zn2-bdc2 is a sheet and needs a chain of sheets, which is the "
+            "net stack, but hcb is a layer.",
+        ),
+        (
+            MIXED | {"nodes": {"0": "Zn-MOF-74", "1": "N10"}},
+            "Zn-MOF-74 on node type 0 is a rod and N10 on node type 1 is not.",
+        ),
+        (
+            MIXED | {"nodes": {"0": "N10", "1": "Zn-MOF-74"}},
+            "Zn-MOF-74 on node type 1 is a rod and N10 on node type 0 is not.",
+        ),
+        (
+            {"edges": {"0-0": "N10"}},
+            "N10 has 3 connection points, but a linker between rods needs an "
+            "even number",
+        ),
+        (
+            {"edges": {"0-0": "Al-MIL-53"}},
+            "Al-MIL-53 is a rod, which goes on the nodes of a net and cannot "
+            "be a linker.",
+        ),
+        (
+            {"topology": "sql", "nodes": {"0": "Zn-dobpdc"}, "edges": {}},
+            "Zn-dobpdc has 3 connection points per period, but node type 0 "
+            "has 4 neighbors",
+        ),
+        ({"supercell": "1x1x2"}, "Rods already repeat along c"),
+        (
+            {
+                "topology": "stack",
+                "nodes": {"0": "Zn2-bdc2"},
+                "edges": {"0-0": "dabco"},
+                "supercell": "2x1x1",
+            },
+            "Sheets already repeat along a and b",
+        ),
+        ({"mirror": "maybe"}, "one of auto, allow, forbid"),
+    ],
+)
+def test_impossible_rods_and_sheets_are_explained(
+    layer_client, change, expected
+):
+    """A sentence says what does not go together before the build starts."""
+    answer = layer_client.post("/api/builds", MOF_74 | change)
+    assert_refused(answer, 400, expected)
+
+
+@pytest.mark.parametrize("offered", [False, True])
+def test_mirror_images_need_a_builder_that_offers_them(
+    client, monkeypatch, offered
+):
+    """The choice for ordinary blocks appears as soon as Builder has it."""
+    monkeypatch.setattr(selection, "BUILDER_MIRRORS", offered)
+    monkeypatch.setattr(builds, "build", echo_options)
+    answer = client.post("/api/builds", HKUST1 | {"mirror": "forbid"})
+    if offered:
+        assert answer.lines == [{"mirror": False}]
+        code = client.post("/api/code", HKUST1 | {"mirror": "forbid"}).json
+        assert "    mirror=False,\n" in code["code"]
+    else:
+        assert_refused(answer, 400, "Only rods and sheets")
+
+
+def test_contacts_are_told_when_the_builder_measures_them(
+    database,
+):
+    """Ordinary blocks may overlap or be mirrored as rods and sheets may."""
+    blocks = {
+        t: database.get_building_block(name)
+        for t, name in enumerate(["N10", "N409"])
+    }
+    framework = pormake.Builder().build_by_type(
+        database.get_topology("tbo"), blocks
+    )
+    framework.info |= {"min_contact": 0.5, "mirrored": [0]}
+    result = builds.describe_framework(framework, "title")
+    assert (result["min_contact"], result["overlaps"]) == (0.5, True)
+    assert result["mirrored"] == ["N10"]
+
+
+def test_rods_that_do_not_fit_are_explained(layer_client):
+    """What only the build can tell is no crash of the build either."""
+    body = MOF_74 | {"nodes": {"0": "Al-MIL-53"}, "edges": {}}
+    [result] = layer_client.post("/api/builds", body).lines
+    assert "found no structure" in result["error"]
+    assert "on hcb" in result["error"]
+
+
+def make_selection(layer_client):
+    """Return the arguments of a build of rods."""
+    selection = Selection(Net("hcb"), {0: "Zn-dobpdc"})
+    net = layer_client.app._catalog.open_net(selection.net).topology
+    load = pormake.load_periodic_block
+    return selection, net, resolve_blocks(selection, net, load)
+
+
+def test_answer_with_many_arrangements_is_limited(layer_client):
+    """The best are sent, and the visitor learns how many there are."""
+    arguments = make_selection(layer_client)
+    result = builds.build(*arguments, max_atoms=30000)
+    assert result["n_arrangements"] == len(result["arrangements"]) == 2
+    limited = builds.build(*arguments, max_atoms=100)  # one has 84
+    assert limited["n_arrangements"] == 2
+    assert limited["arrangements"] == result["arrangements"][:1]
+
+
+def test_atoms_of_all_linkers_on_an_edge_are_counted(layer_client):
+    """An edge between rods stands for several linkers."""
+    net = layer_client.app._catalog.open_net(Net("hcb")).topology
+    rod = pormake.load_periodic_block("Zn-MOF-74")
+    linker = pormake.load_periodic_block("phenylene")
+    # Two rods, and two linkers on each of three edges.
+    n_atoms = 2 * rod.n_atoms + 6 * linker.n_atoms
+    blocks = Blocks({0: rod}, {(0, 0): linker}, {})
+    with pytest.raises(SelectionError, match=f"about {n_atoms} atoms"):
+        builds.check_size(net, blocks, max_atoms=10)
+
+
+def test_doubts_stand_with_the_arrangement_they_are_about(layer_client):
+    """A warning about one arrangement says nothing about the others."""
+    # A bent linker that may fold back onto its rod.
+    body = MOF_74 | {
+        "nodes": {"0": "Zn-IRMOF-74"},
+        "edges": {"0-0": "E19"},
+    }
+    [result] = layer_client.post("/api/builds", body).lines
+    for arrangement in result["arrangements"]:
+        assert arrangement["overlaps"] == (arrangement["min_contact"] < 0.75)
+        assert arrangement["overlaps"] == any(
+            "Atoms overlap" in w for w in arrangement["warnings"]
+        )
+    assert result["arrangements"][-1]["overlaps"]
+    assert not any("overlap" in w for w in result["warnings"])
+
+
+def test_code_for_rods_names_only_what_is_needed(layer_client):
+    """The script loads each block from where it is."""
+    body = MOF_74 | {"supercell": "2x1x1", "mirror": "forbid"}
+    code = layer_client.post("/api/code", body).json["code"]
+    assert 'load_periodic_block("Zn-MOF-74")' in code
+    assert "    topology, node_bbs, edge_bbs, mirror=False\n" in code
+    body = {"topology": "stack", "nodes": {"0": "a.xyz"}, "periodic": True}
+    code = layer_client.post("/api/code", body).json["code"]
+    assert "topology = pm.stack()" in code
+    assert 'pm.PeriodicBlock("a.xyz")' in code
+    assert "Database" not in code
+
+
+@pytest.mark.parametrize("arrangement", [0, -1, "2", 1.5, True, None, 10**9])
+def test_malformed_arrangements_are_refused(layer_client, arrangement):
+    """The number ends up in the code, so it has to be one."""
+    body = MOF_74 | {"arrangement": arrangement}
+    assert layer_client.post("/api/code", body).status == 400

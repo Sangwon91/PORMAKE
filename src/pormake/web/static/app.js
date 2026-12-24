@@ -1,171 +1,45 @@
-// The page. State lives in one object and in the address; everything that
-// needs chemistry is asked of the server.
-//
-// Text from the server or from files is only ever set as textContent.
+// The page: draws what is chosen and asks the server for everything that
+// needs chemistry.
 
+import {
+  cifOfCrystal, connectCrystal, crystalCode, markedBonds, pickBond, restoreCrystal,
+} from "./crystal.js";
+import { connectDefects, countMissing, drawDefects, missingSlots } from "./defects.js";
+import { connectBatch, isRunning, progress, resumeBatch, startBatch } from "./many.js";
+import {
+  MIRRORED, REPEATING, allChosen, batchOrder, blockOfType, chooseAll, countCombinations, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
+  fitOf, hasDefects, isCap, isFile, isMirrored, isNetFile, isOffered, isSamePlace, isUsefulCell, join, kindOf, mayMirror, misfit, nameOf, netOrder,
+  othersThan, pruneDefects, pruneExtra, readOrder,
+  newSpec, placeName, placeOfSlot, places, put, readAddress, removeMisfits, repeatingKind, repeats, selection, setDefects, setNet,
+  sharesEqually, slotsOf, state, storeFiles, storedFiles, suits, takenTitles, typeOfSlot, writeAddress,
+  OPTIONS,
+} from "./choices.js";
+import {
+  $, capitalize, make, plural, readLines, reportTo, request, requestJson, revealIfNarrow, saveFile,
+} from "./common.js";
 import { Viewer, typeColor } from "./viewer.js";
+import { openWork, saveWork } from "./work.js";
 
 const GOOD_FIT = 0.3;
 const MAX_UPLOAD_BYTES = 256 * 1024;
+// A change of a turn is built at once if the last build was quicker (s).
+const QUICK_BUILD = 5;
 
-const state = {
-  net: null, // description of the open net
-  blocks: new Map(), // name -> facts about a bundled building block
-  uploads: new Map(), // file name -> facts, atoms and text of an own block
-  nodes: {}, // node type -> block
-  edges: {}, // edge type -> block
-  cells: [1, 1, 1],
-  slot: null, // the node or edge type being filled: {kind, type, connections}
-  fits: new Map(), // node type -> Map of block -> RMSD
-  block: null, // block shown in the 3D view
-  result: null,
-  view: "net",
-  actions: 0, // counts what the user did, see build()
-};
-
-const $ = (id) => document.getElementById(id);
 let viewer = null;
 let netRequest = new AbortController();
-let fitRequest = new AbortController(); // ends with the slot it is for
+let fitRequest = new AbortController(); // ends with the place it is for
 let blockRequest = new AbortController();
 let buildRequest = null;
+let isBuilding = false; // one structure; many are up to many.js
 
-// ---------------------------------------------------------------- helpers
-
-function make(tag, properties = {}, ...children) {
-  const element = Object.assign(document.createElement(tag), properties);
-  element.append(...children);
-  return element;
-}
-
-async function request(path, { body, signal } = {}) {
-  let response;
-  try {
-    // The server refuses requests without our mark, see _check_origin().
-    const headers = { "X-Pormake": "1" };
-    response = await fetch(path, body === undefined ? { headers, signal } : {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (error) {
-    if (error.name === "AbortError") throw error;
-    throw new Error("PORMAKE does not answer. Is it still running in the terminal?");
-  }
-  if (!response.ok) {
-    const answer = await response.json().catch(() => ({}));
-    throw new Error(answer.error ?? `The server answered ${response.status}.`);
-  }
-  return response;
-}
-
-const requestJson = async (path, options) => (await request(path, options)).json();
-
-// Yields the JSON lines of an answer as they arrive.
-async function* readLines(response) {
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let rest = "";
-  for (;;) {
-    const { value, done } = await reader.read().catch((error) => {
-      if (error.name === "AbortError") throw error;
-      throw new Error("The connection to PORMAKE was lost.");
-    });
-    rest += value ?? "";
-    const lines = rest.split("\n");
-    rest = done ? "" : lines.pop();
-    for (const line of lines) if (line) yield JSON.parse(line);
-    if (done) return;
-  }
-}
-
-// Runs a task and shows what goes wrong in the given element.
-async function reportTo(id, task) {
-  $(id).textContent = "";
-  try {
-    return await task();
-  } catch (error) {
-    if (error.name !== "AbortError") $(id).textContent = error.message;
-    return undefined;
-  }
-}
-
-const isFile = (reference) => reference.endsWith(".xyz");
-const factsOf = (reference) => (isFile(reference) ? state.uploads : state.blocks).get(reference);
-const chosen = (slot) => (slot.kind === "node" ? state.nodes : state.edges)[slot.type];
-const isSameSlot = (a, b) => a?.kind === b?.kind && a?.type === b?.type;
-const slotName = (slot) => `${slot.kind} type ${slot.type}`;
-const plural = (n, word) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
-const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
-
-// In the narrow layout the next step may be below the fold.
-function revealIfNarrow(id) {
-  if (window.matchMedia("(max-width: 1023px)").matches) $(id).scrollIntoView();
-}
-
-function slots() {
-  if (!state.net) return [];
-  return [
-    ...state.net.node_types.map((t) => ({ kind: "node", ...t, type: String(t.type) })),
-    ...state.net.edge_types.map((t) => ({ kind: "edge", ...t, connections: 2 })),
-  ];
-}
-
-const fitOf = (slot, reference) => (isFile(reference)
-  ? state.uploads.get(reference)?.fits[slot.type]
-  : state.fits.get(slot.type)?.get(reference));
-
-// ----------------------------------------------- address and stored files
-
-function selection() {
-  const cells = state.cells.join("x");
-  return { topology: state.net.name, nodes: state.nodes, edges: state.edges, supercell: cells };
-}
-
-function writeAddress({ push = false } = {}) {
-  const query = new URLSearchParams({ net: state.net.name });
-  for (const [type, block] of Object.entries(state.nodes)) query.set(`node.${type}`, block);
-  for (const [type, block] of Object.entries(state.edges)) query.set(`edge.${type}`, block);
-  if (state.cells.some((n) => n !== 1)) query.set("cells", state.cells.join("x"));
-  const address = `?${query}`;
-  if (address === location.search) return;
-  history[push ? "pushState" : "replaceState"](null, "", address);
-}
-
-function readAddress() {
-  const query = new URLSearchParams(location.search);
-  const wanted = { net: query.get("net"), nodes: {}, edges: {}, cells: [1, 1, 1] };
-  for (const [key, block] of query) {
-    if (key.startsWith("node.")) wanted.nodes[key.slice(5)] = block;
-    if (key.startsWith("edge.")) wanted.edges[key.slice(5)] = block;
-  }
-  if (/^[1-9]x[1-9]x[1-9]$/.test(query.get("cells") ?? "")) {
-    wanted.cells = query.get("cells").split("x").map(Number);
-  }
-  return wanted;
-}
-
-// Own blocks stay in this browser tab, so that reloading the page keeps them.
-function storeUploads() {
-  const files = [...state.uploads].map(([name, { text }]) => [name, text]);
-  try {
-    sessionStorage.setItem("uploads", JSON.stringify(files));
-  } catch {
-    // Without storage they last until the page is reloaded.
-  }
-}
-
-function storedUploads() {
-  try {
-    return JSON.parse(sessionStorage.getItem("uploads")) ?? [];
-  } catch {
-    return [];
-  }
-}
+const periodsOf = ({ periods }) => `${periods.map((length) => length.toFixed(2)).join(" × ")} Å`;
+const range = (n) => Array.from({ length: n }, (_, i) => i);
+const makeOption = (value, textContent, selected = false) => make("option", { value, textContent, selected });
+const makeRowOf = (cells) => make("tr", {}, ...cells.map((textContent) => make("td", { textContent })));
 
 // -------------------------------------------------------------------- net
 
-let openedName = null; // the net that is open or being opened
+let opened = null; // how the net was asked for that is open or being opened
 let isOpening = false;
 let opening = Promise.resolve(); // settles when the last net is open or refused
 
@@ -173,30 +47,37 @@ function openNet(...args) {
   opening = replaceNet(...args);
 }
 
-async function replaceNet(name, wanted = {}, { push = true } = {}) {
-  openedName = name;
+// Opens a net. `wanted` holds what to put on it, or makes that from the net.
+async function replaceNet(spec, wanted = {}, { push = true } = {}) {
+  opened = spec;
   isOpening = true;
   netRequest.abort();
   netRequest = new AbortController();
   const { signal } = netRequest;
-  $("net").value = name;
+  $("net").value = spec.name;
   showNetCount();
   await reportTo("net-message", async () => {
     try {
-      const net = await requestJson(`/api/topologies/${encodeURIComponent(name)}`, { signal });
+      const net = await requestJson("/api/topologies", { body: netOrder(spec), signal });
       noteWarnings(net);
-      const files = [...new Map([...storedUploads(), ...[...state.uploads].map(([n, f]) => [n, f.text])])];
-      const uploads = await Promise.all(files.map(([filename, text]) => checkFile(filename, text, name, signal)));
+      const files = new Map([...storedFiles("uploads"), ...[...state.uploads].map(([n, f]) => [n, f.text])]);
+      const uploads = await Promise.all([...files].map(([name, text]) => checkFile(name, text, spec, signal)));
       signal.throwIfAborted();
+      const choices = typeof wanted === "function" ? wanted(net) : wanted;
       state.uploads = new Map(uploads.filter(Boolean).map((file) => [file.filename, file]));
-      const removed = applyNet(net, wanted);
+      const removed = applyNet(spec, net, choices);
+      drawChoices(spec, { entries: net.entries, copies: spec.copies ? [spec.copies] : [] });
+      showTextForm(false);
       writeAddress({ push });
       refresh();
       if (removed.length) {
         throw new Error(`Not used, because this net or this tab has no place for it: ${removed.join(", ")}.`);
       }
     } catch (error) {
-      if (!signal.aborted) openedName = state.net?.name;
+      if (!signal.aborted) {
+        if (Object.keys(error.choices ?? {}).length) drawChoices(spec, error.choices);
+        else opened = state.spec;
+      }
       throw error;
     } finally {
       if (!signal.aborted) {
@@ -207,33 +88,65 @@ async function replaceNet(name, wanted = {}, { push = true } = {}) {
   });
 }
 
-const checkFile = (filename, text, topology, signal) => requestJson("/api/building-blocks", {
-  body: { filename, text, topology }, signal,
+// Opens the same net with other cells or less symmetry; the blocks stay.
+function changeNet(change) {
+  state.actions += 1;
+  // Several numbers may be changed before the first answer is there.
+  const spec = { ...(opened.name === state.spec.name ? opened : state.spec), ...change };
+  const [a, b, c] = state.spec.cells;
+  const at = slotsOf(state.place)[0] % (state.slotInfo.size / (a * b * c));
+  openNet(spec, (net) => ({ ...carryOver(net, spec.cells), ...keptOptions(), at }));
+}
+
+const keptOptions = () => ({ options: state.options, mirror: state.mirror });
+
+const checkFile = (filename, text, spec, signal) => requestJson("/api/building-blocks", {
+  body: { ...netOrder(spec), filename, text }, signal,
 }).then((facts) => ({ ...facts, filename, text }), (error) => {
   if (error.name === "AbortError") throw error;
   return null;
 });
 
 // Takes over a net and the blocks that fit it. Returns what does not.
-function applyNet(net, wanted) {
+function applyNet(spec, net, wanted) {
   blockRequest.abort();
-  Object.assign(state, { net, nodes: {}, edges: {}, fits: new Map(), block: null, slot: null });
-  state.cells = wanted.cells ?? [1, 1, 1];
+  setNet(net);
+  Object.assign(state, {
+    spec, nodes: {}, edges: {}, slots: {}, turns: {}, divided: new Set(), fits: wanted.fits ?? new Map(),
+    options: { ...OPTIONS, ...wanted.options }, block: null, place: null, extra: new Map(wanted.extra), missing: null,
+  });
+  for (const { type, classes } of net.edge_types) {
+    if (classes.some((each) => each.type in (wanted.edges ?? {}))) state.divided.add(type);
+  }
   const removed = [];
-  for (const kind of ["node", "edge"]) {
-    for (const [type, block] of Object.entries(wanted[`${kind}s`] ?? {})) {
-      const slot = slots().find((s) => s.kind === kind && s.type === type);
-      if (slot && factsOf(block)?.connection_points === slot.connections) {
-        state[`${kind}s`][type] = block;
+  const groups = { node: "nodes", edge: "edges", slot: "slots" };
+  for (const [kind, group] of Object.entries(groups)) {
+    for (const [type, block] of Object.entries(wanted[group] ?? {})) {
+      const place = kind === "slot" ? typeOfSlot(Number(type)) : places().find((p) => p.kind === kind && p.type === type);
+      const mixes = place?.kind === "node" && Object.values(state.nodes).some((other) => repeats(other) !== repeats(block));
+      const isEmpty = block === "" && place?.kind === "edge";
+      if (isEmpty || (place && suits(place, block) && !mixes)) {
+        if (!isEmpty || kind === "slot") state[group][type] = block;
       } else {
-        removed.push(`${block} (${kind} type ${type})`);
+        removed.push(`${block || "no linker"} (${kind === "slot" ? "slot" : `${kind} type`} ${type})`);
       }
     }
   }
+  for (const [slot, turn] of Object.entries(wanted.turns ?? {})) {
+    const place = typeOfSlot(Number(slot));
+    const isOrder = turn.length === place?.connections && [...turn].sort((a, b) => a - b).every((n, i) => n === i);
+    if (isOrder && !repeatingKind()) state.turns[slot] = turn;
+  }
+  pruneExtra();
+  removed.push(...setDefects(wanted));
+  const kind = repeatingKind();
+  state.mirror = (mayMirror() && wanted.mirror) || "auto";
+  state.arrangement = (kind && wanted.arrangement) || 1;
+  if (kind) state.options = { ...OPTIONS };
   clearStatus();
-  drawSlots();
-  document.querySelectorAll("#cells input").forEach((input, i) => { input.value = state.cells[i]; });
-  selectSlot(slots()[0]);
+  $("slots-note").textContent = "";
+  drawNet();
+  selectPlace(typeOfSlot(wanted.at) ?? places()[0]);
   show("net");
   return removed;
 }
@@ -248,7 +161,7 @@ function noteWarnings({ warnings }) {
 function showNetCount() {
   let text = `${plural(netNames.size, "net")} to choose from. ${netNote}`;
   if (isOpening) {
-    text = netNames.has(openedName) ? "Opening the net…"
+    text = netNames.has(opened.name) || isNetFile(opened.name) ? "Opening the net…"
       : "Opening the net… It does not come with PORMAKE, so data may have to be downloaded from RCSR first.";
   }
   $("net-count").textContent = text;
@@ -257,47 +170,262 @@ function showNetCount() {
 function addNetNames(names) {
   netNames = new Set([...netNames, ...names]);
   const sorted = [...netNames].sort((a, b) => a.localeCompare(b, "en"));
-  $("net-names").replaceChildren(...sorted.map((value) => make("option", { value })));
+  $("net-names").replaceChildren(...sorted.map((value) => make("option", {
+    value, label: value === "stack" ? "stack: sheets on top of each other, such as pillared layers" : "",
+  })));
   showNetCount();
+}
+
+// Downloads what changed since the nets of RCSR were first needed.
+async function updateNets() {
+  const known = netNames.size;
+  $("update").disabled = true;
+  $("update").textContent = "Updating…";
+  await reportTo("net-message", async () => {
+    const answer = await requestJson("/api/rcsr-topologies", { body: {} });
+    netNote = "";
+    addNetNames(answer.names);
+    netNote = [`Up to date, ${plural(netNames.size - known, "new net")}.`, ...answer.warnings].join(" ");
+    showNetCount();
+  });
+  $("update").textContent = "Update list";
+  $("update").disabled = false;
+}
+
+let offered = { net: "", copies: [] }; // numbers of copies that a net allows
+
+// Asks what the source of a net leaves open.
+function drawChoices(spec, { entries = [], copies = [] }) {
+  const net = `${spec.name}/${spec.entry ?? 0}`;
+  // An open net names only the number in use; the others stay on offer.
+  if (offered.net === net && spec.copies) copies = offered.copies;
+  offered = { net, copies };
+  $("entry-choice").hidden = entries.length < 2;
+  $("entry").replaceChildren(...entries.map((name, i) => makeOption(i, name, i === (spec.entry ?? 0))));
+  $("copies-choice").hidden = !copies.length;
+  $("copies").replaceChildren(
+    ...(spec.copies ? [] : [makeOption("", "Choose", true)]),
+    ...copies.map((n) => makeOption(n, n, n === spec.copies)),
+  );
+}
+
+function showTextForm(visible) {
+  $("net-text-form").hidden = !visible;
+  $("net-paste").ariaExpanded = String(visible);
+}
+
+function openText(name, text) {
+  state.actions += 1;
+  offered = { net: "", copies: [] };
+  state.netFiles.set(name, text);
+  storeFiles();
+  openNet(newSpec(name));
+}
+
+async function addNetFile(file) {
+  await reportTo("net-message", async () => {
+    checkSize(file);
+    openText(file.name, await file.text());
+  });
+}
+
+function checkSize(file) {
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than ${MAX_UPLOAD_BYTES / 1024} KB.`);
+}
+
+// Known structures, to see what a complete choice looks like.
+const EXAMPLES = [
+  ["HKUST-1", "copper paddle wheels and benzene rings", "net=tbo&node.0=N10&node.1=N409"],
+  ["MOF-5", "Zn4O clusters and benzene linkers", "net=pcu&cells=2x2x2&node.0=N16&edge.0-0=E14"],
+  ["UiO-66", "zirconium clusters with 12 neighbors", "net=fcu&node.0=N419&edge.0-0=E14"],
+  ["MOF-74", "endless zinc rods", "net=hcb&node.0=Zn-MOF-74&edge.0-0=dobdc-ring"],
+];
+
+function drawExamples() {
+  const examples = EXAMPLES.map(([name, what, address]) => ({ name, what, ...readAddress(`?${address}`) }))
+    // The page may be started with other blocks than those of the package.
+    .filter(({ wanted }) => [wanted.nodes, wanted.edges].flatMap(Object.values).every(factsOf));
+  $("examples").hidden = !examples.length || Boolean(state.net);
+  $("examples").querySelector("ul").replaceChildren(...examples.map(({ name, what, spec, wanted }) => {
+    const button = make("button", { type: "button" }, make("span", {},
+      make("strong", { textContent: name }), make("span", { className: "detail", textContent: what })));
+    button.addEventListener("click", () => {
+      state.actions += 1;
+      openNet(spec, wanted);
+    });
+    return make("li", {}, button);
+  }));
+}
+
+// ---------------------------------------------------------------- symmetry
+
+let symmetryRequest = new AbortController();
+
+function drawSymmetry() {
+  const { steps } = state.net;
+  symmetryRequest.abort();
+  $("symmetry").open = $("symmetry").open || steps.length > 0;
+  $("steps").replaceChildren(...steps.map((textContent) => make("li", { textContent })));
+  $("undo-step").hidden = !steps.length;
+  $("subgroups").replaceChildren();
+  $("subgroups-status").textContent = "";
+  if ($("symmetry").open) listSubgroups();
+}
+
+async function listSubgroups() {
+  symmetryRequest.abort();
+  symmetryRequest = new AbortController();
+  const { signal } = symmetryRequest;
+  $("subgroups-status").textContent = "Looking for subgroups…";
+  await reportTo("subgroups-status", async () => {
+    const { subgroups } = await requestJson("/api/topologies/subgroups", { body: netOrder(), signal });
+    signal.throwIfAborted();
+    // Those that change no type only matter as a way to further ones.
+    const makeStep = ({ step, label, splits }) => {
+      const button = make("button", { type: "button", textContent: splits ? label : `${label}, no new types` });
+      button.addEventListener("click", () => changeNet({ symmetry: [...state.spec.symmetry, step] }));
+      return make("li", {}, button);
+    };
+    $("subgroups").replaceChildren(...subgroups.map(makeStep));
+    if (!subgroups.length) $("subgroups-status").textContent = "Every node and edge has a type of its own.";
+    revealSection($("symmetry"));
+  });
 }
 
 // ------------------------------------------------------- node, edge types
 
-const PERIODICITY = { 1: "rod", 2: "layer", 3: "net" };
+const PERIODICITY = { 1: "chain", 2: "layer", 3: "net" };
 
-function drawSlots() {
-  const { net } = state;
+function drawNet() {
+  const { net, spec } = state;
   $("net-details").hidden = false;
+  $("examples").hidden = true;
   $("net-facts").textContent = `${net.name}: ${PERIODICITY[net.periodicity]} in ${net.spacegroup}, `
     + `${plural(net.n_nodes, "node")} and ${plural(net.n_edges, "edge")} per cell`;
+  $("sheets-choice").hidden = spec.name !== "stack";
+  $("sheets").value = spec.sheets;
+  $("gap-choice").hidden = net.periodicity === 3;
+  $("net-slots").open = false;
+  $("defects").open = false;
+  drawPlaces();
+  drawSymmetry();
+  identifyNet();
+}
+
+const identities = new Map(); // how to open a net of the user -> what it is
+let identityRequest = new AbortController();
+
+// Says which known net a net from a file is. That takes a few seconds, for
+// which nothing else waits.
+async function identifyNet() {
+  identityRequest.abort();
+  identityRequest = new AbortController();
+  const { signal } = identityRequest;
+  const { spec } = state;
+  $("net-identity").hidden = !isNetFile(spec.name);
+  if (!isNetFile(spec.name)) return;
+  // Neither more cells nor less symmetry make another net of it.
+  const body = netOrder({ ...spec, cells: [1, 1, 1], symmetry: [] });
+  const key = fingerprint(body);
+  let answer = identities.get(key);
+  if (!answer) {
+    $("net-identity").textContent = "Comparing it with the known nets…";
+    try {
+      for await (const line of readLines(await request("/api/topologies/identity", { body, signal }))) answer = line;
+    } catch (error) {
+      answer = { error: error.message };
+    }
+    if (signal.aborted) return;
+    if (answer?.pieces) identities.set(key, answer);
+  }
+  $("net-identity").replaceChildren(...describeIdentity(answer));
+}
+
+function describeIdentity({ pieces, rcsr, error = "The server gave no answer." } = {}) {
+  if (!pieces) return [`It is not known which net this is. ${error}`];
+  const total = pieces.reduce((sum, { count }) => sum + count, 0);
+  const parts = total > 1 ? [`It consists of ${total} separate nets. `] : [];
+  for (const { count, names, undecided } of pieces) {
+    const several = count > 1 && count < total;
+    const verb = several ? "are" : "is";
+    let subject = "This";
+    if (total > 1) subject = count === total ? "Each" : `${count} of them`;
+    if (names.length) {
+      parts.push(`${subject} ${verb} the net `, linkToNet(names[0], names.slice(1)), ". ");
+    } else if (undecided.length) {
+      parts.push(`${subject} may be the net `, ...undecided.flatMap((name) => [linkToNet(name), " or "]).slice(0, -1),
+        ", but that could not be decided. ");
+    } else {
+      parts.push(total > 1 ? `${subject} ${verb} none of the known nets. ` : "None of the known nets is the same. ");
+    }
+  }
+  if (!rcsr && pieces.some(({ names }) => !names.length)) {
+    parts.push("The nets of RCSR are not available, so they were not compared.");
+  }
+  return parts;
+}
+
+// The blocks and their fits are known for a known net.
+function linkToNet(name, others = []) {
+  const title = others.length ? `Also called ${others.join(", ")}` : "Open the known net";
+  const link = make("button", { type: "button", className: "link", textContent: name, title });
+  link.addEventListener("click", () => {
+    state.actions += 1;
+    openNet(newSpec(name));
+  });
+  return link;
+}
+
+const buttonOf = (place) => $(`slot-${place.kind}-${place.type}`);
+
+function drawPlaces() {
   for (const kind of ["node", "edge"]) {
-    $(`${kind}-types`).replaceChildren(...slots().filter((s) => s.kind === kind).map((slot) => {
-      const swatch = make("span", { className: "swatch", ariaHidden: "true" });
-      if (kind === "node") swatch.style.background = typeColor(Number(slot.type));
-      else swatch.style.visibility = "hidden";
-      const detail = kind === "node"
-        ? `${plural(slot.connections, "connection")}, ${slot.count} per cell`
-        : `${slot.count} per cell`;
-      const button = make(
-        "button",
-        { type: "button", id: `slot-${kind}-${slot.type}` },
-        swatch,
-        make("span", { textContent: `${capitalize(kind)} ${slot.type}` }),
-        make("span", { className: "choice" }),
-        make("span", { className: "detail", textContent: detail }),
-        make("span", { className: "fit measure" }),
-      );
-      button.addEventListener("click", () => {
-        state.actions += 1;
-        selectSlot(slot);
-        const block = chosen(slot);
-        if (block) showBlock(block);
-        revealIfNarrow("picker");
-      });
-      return make("li", {}, button);
-    }));
+    $(`${kind}-types`).replaceChildren(...places().filter((p) => p.kind === kind).map(makePlace));
   }
 }
+
+function makePlace(place) {
+  const swatch = make("span", { className: "swatch", ariaHidden: "true" });
+  if (place.kind === "node") swatch.style.background = typeColor(Number(place.type));
+  else swatch.style.visibility = "hidden";
+  const isClass = place.kind === "edge" && place.type !== place.pair;
+  const name = isClass ? `Edge ${place.pair}, class ${place.type}` : `${capitalize(place.kind)} ${place.type}`;
+  const button = make(
+    "button",
+    { type: "button", id: `slot-${place.kind}-${place.type}` },
+    swatch,
+    make("span", { textContent: name }),
+    make("span", { className: "choice" }),
+    make("span", { className: "detail" }),
+    make("span", { className: "fit measure" }),
+  );
+  button.addEventListener("click", () => {
+    state.actions += 1;
+    selectPlace(place);
+    const block = chosen(place);
+    if (block) showBlock(block);
+    revealIfNarrow("picker");
+  });
+  const item = make("li", {}, button);
+  if (place.kind === "edge" && place.classes > 1 && (!isClass || isFirstClass(place))) {
+    const link = make("button", {
+      type: "button", className: "link",
+      textContent: isClass ? `Join the classes of ${place.pair} again` : `Choose for each of ${place.classes} classes`,
+      title: "Edges of one class are equal by symmetry",
+    });
+    link.addEventListener("click", () => {
+      (isClass ? join : divide)(place.pair);
+      drawPlaces();
+      selectPlace(places().find((p) => p.pair === place.pair));
+      selectionChanged();
+    });
+    if (isClass) item.prepend(link);
+    else item.append(link);
+  }
+  return item;
+}
+
+const isFirstClass = (place) => places().find((p) => p.pair === place.pair).type === place.type;
 
 function setFit(element, rmsd, unit = "") {
   const known = rmsd !== undefined;
@@ -308,62 +436,201 @@ function setFit(element, rmsd, unit = "") {
 
 // Forgets the outcome of a build that no longer matches the selection.
 function clearStatus() {
-  if (!$("build").disabled) $("build-status").textContent = "";
+  if (!isBuilding) $("build-status").textContent = "";
   $("build-message").textContent = "";
+}
+
+function drawChosen() {
+  const allMissing = missingSlots();
+  for (const place of places()) {
+    const button = buttonOf(place);
+    const block = chosen(place);
+    const choice = button.querySelector(".choice");
+    const further = state.area === "many" ? allChosen(place).length - 1 : 0;
+    choice.textContent = (block ?? (place.kind === "node" ? "choose" : "no linker")) + (further > 0 ? ` and ${further} more` : "");
+    choice.classList.toggle("missing", !block && !further);
+    button.ariaPressed = String(isSamePlace(place, { ...state.place, index: undefined }));
+    const others = exceptions(place).length;
+    const missing = countMissing(place, allMissing);
+    button.querySelector(".detail").textContent = (place.kind === "node" ? `${plural(place.connections, "connection")}, ` : "")
+      + `${place.count} per cell${others ? `, ${others} set apart` : ""}`
+      + (missing ? `, ${missing} taken out` : "");
+    const fit = button.querySelector(".fit");
+    if (further > 0) {
+      setFit(fit); // each has one of its own in the list
+    } else if (place.kind === "node" && !(block && repeats(block))) {
+      setFit(fit, block && fitOf(place, block), "RMSD ");
+    } else {
+      fit.classList.remove("poor");
+      fit.textContent = block ? measureOf(place, block) + (factsOf(block).length ? " Å" : "") : "";
+    }
+  }
 }
 
 // Updates everything that depends on the chosen blocks.
 function refresh() {
-  for (const slot of slots()) {
-    const button = $(`slot-${slot.kind}-${slot.type}`);
-    const block = chosen(slot);
-    const choice = button.querySelector(".choice");
-    choice.textContent = block ?? (slot.kind === "node" ? "choose" : "no linker");
-    choice.classList.toggle("missing", !block);
-    button.ariaPressed = String(isSameSlot(slot, state.slot));
-    const fit = button.querySelector(".fit");
-    if (slot.kind === "node") {
-      setFit(fit, block && fitOf(slot, block), "RMSD ");
-    } else {
-      fit.textContent = block ? `${factsOf(block).length.toFixed(1)} Å` : "";
-    }
-  }
+  drawChosen();
+  drawBuildButton();
+  drawOptions();
+  drawTurn();
+  drawDefects();
+  noteMixing();
+  markSlots();
   markOutdated();
   updateCode();
 }
 
-function selectSlot(slot) {
-  // Its answers belong to the list that is replaced here, as do its errors.
+function drawBuildButton() {
+  const many = state.area === "many";
+  $("build").textContent = many ? `Build ${plural(countCombinations(), "structure")}` : "Build";
+  $("build").disabled = many ? isRunning() : isBuilding;
+  $("cancel").hidden = many || !isBuilding;
+  $("build-status").hidden = many;
+}
+
+function markSlots() {
+  const { place } = state;
+  const selected = place.index === undefined ? slotsOf(place) : [place.index];
+  const blocks = [...new Set(Object.values(state.slots))];
+  // Colors that no type of nodes has, as far as there are enough.
+  const first = state.net.node_types.length;
+  const used = Object.entries(state.slots).map(([slot, block]) => [Number(slot), typeColor(first + blocks.indexOf(block))]);
+  const missing = missingSlots();
+  viewer?.markSlots?.({ selected, used: new Map([...used, ...paleColors(missing)]), missing });
+}
+
+// What is taken out is pale. A viewer that knows `missing` can do better.
+const paleColors = (slots) => (state.view === "net" ? [...slots].map((slot) => [slot, "#d5d9de"]) : []);
+
+function drawOptions() {
+  const kind = repeatingKind();
+  document.querySelectorAll("#cells input").forEach((input, axis) => {
+    if (input !== document.activeElement) input.value = opened.cells[axis];
+    input.disabled = !isUsefulCell(axis);
+  });
+  $("cells-hint").textContent = {
+    rod: "Rods repeat along c by themselves. More cells along a and b allow neighbors to differ.",
+    sheet: "Sheets repeat along a and b by themselves. More cells along c allow neighbors to differ.",
+  }[kind] ?? "";
+  $("mirror-choice").hidden = !mayMirror();
+  $("mirror-label").textContent = `Mirror images of the ${kind ?? "block"}s`;
+  $("mirror").value = state.mirror;
+  $("fit-options").hidden = Boolean(kind);
+  $("optimize").checked = state.options.optimize_orientation;
+  $("accuracy").value = state.options.accuracy;
+  $("gap").value = state.options.gap;
+}
+
+// To be called after every change of what is to be built.
+function selectionChanged() {
+  if (repeatingKind()) Object.assign(state, { options: { ...OPTIONS }, turns: {} });
+  if (!mayMirror()) state.mirror = "auto";
+  pruneExtra();
+  pruneDefects();
+  if (!hasDefects()) state.missing = null;
+  state.arrangement = 1;
+  clearStatus();
+  refresh();
+  writeAddress();
+  const { cells } = state.spec;
+  if (cells.some((n, axis) => n !== 1 && !isUsefulCell(axis))) {
+    changeNet({ cells: cells.map((n, axis) => (isUsefulCell(axis) ? n : 1)), symmetry: [] });
+  }
+}
+
+function selectPlace(place) {
+  // The answers belong to the list that is replaced here, as do its errors.
   fitRequest.abort();
   $("upload-message").textContent = "";
-  if (!isSameSlot(slot, state.slot)) $("filter").value = "";
-  state.slot = slot;
+  if (!isSamePlace(place, state.place)) $("filter").value = "";
+  state.place = place;
   drawPicker();
   refresh();
-  if (slot.kind === "node") compareBlocks(slot);
+  if (place.kind === "node") compareBlocks(place);
 }
 
 // -------------------------------------------------------- building blocks
 
 const rowOf = new Map(); // block -> its row in the list
+let headings = []; // of rods, sheets or their linkers, and of ordinary blocks
+
+const groupOf = (reference) => (kindOf(reference) ? 0 : 1);
 
 function drawPicker() {
-  const { slot } = state;
-  const isNode = slot.kind === "node";
+  const { place } = state;
+  const isNode = place.kind === "node";
   $("picker-body").hidden = false;
-  $("picker-title").textContent = `Building blocks for ${slotName(slot)}`;
-  $("measure").textContent = isNode ? "RMSD of fit" : "Length (Å)";
+  $("filter").placeholder = isNode ? "Name or element, such as Zn" : "Name, element or hydrogen bond";
+  $("tick").hidden = !takesSeveral(place);
+  $("tick-good").hidden = !isNode;
+  const type = place.index === undefined ? "" : ` (${placeName({ ...place, index: undefined })})`;
+  $("picker-title").textContent = `Building blocks for ${placeName(place)}${type}`;
+  drawScope();
   rowOf.clear();
   for (const [name, facts] of [...state.uploads, ...state.blocks]) {
-    if (facts.connection_points === slot.connections) rowOf.set(name, makeRow(name, facts, slot));
+    if (isOffered(place, name)) rowOf.set(name, makeRow(name, facts, place));
   }
-  const rows = [...rowOf.values()];
-  if (!isNode) rows.unshift(makeRow("", null, slot));
+  const measure = isNode ? "RMSD of fit" : "Length (Å)";
+  const special = [...rowOf.keys()].map(kindOf).find(Boolean);
+  headings = special ? [
+    isNode ? makeHeading(`${capitalize(special)}s`, "points per period")
+      : makeHeading("For rods and sheets", measure),
+    makeHeading("Ordinary building blocks", measure),
+  ] : [];
+  $("measure").textContent = special ? "" : measure;
+  const rows = [...headings, ...rowOf.values()];
+  if (!isNode) rows.unshift(makePlainRow("No linker", "", place));
+  if (place.index !== undefined) {
+    const others = blockOfType(place) ?? (isNode ? "not chosen yet" : "no linker");
+    rows.unshift(makePlainRow(`As the rest of its type: ${others}`, undefined, place));
+  }
   $("blocks").replaceChildren(...rows);
   sortRows();
   filterRows();
-  describePicker(isNode ? "" : "A linker is optional. Without one, the nodes are joined directly.");
+  describePicker(isNode ? "" : describeLinkers());
   $("blocks").querySelector(":checked")?.closest("label").scrollIntoView({ block: "nearest" });
+}
+
+// Offers the slots of the type one by one. A click in the 3D view does the same.
+function drawScope() {
+  const { place } = state;
+  const missing = missingSlots();
+  const all = place.count === 1 ? `the only ${place.kind} of this type` : `all ${place.count} ${place.kind}s of this type`;
+  $("scope").replaceChildren(
+    makeOption("", all),
+    ...slotsOf(place).map((slot) => {
+      const own = state.slots[slot];
+      const note = missing.has(slot) ? ": taken out" : own === undefined ? "" : `: ${own || "no linker"}`;
+      return makeOption(slot, `only slot ${slot}${note}`, slot === place.index);
+    }),
+  );
+}
+
+function describeLinkers() {
+  const kind = repeatingKind();
+  if (!kind) return "A linker is optional. Without one, the nodes are joined directly.";
+  return `A linker has half of its connection points on each side. Without one, the ${kind}s are joined directly.`;
+}
+
+function makeHeading(text, measure) {
+  return make("div", { className: "group" },
+    make("h3", {}, text, make("span", { textContent: measure })), make("p", { className: "hint" }));
+}
+
+// Says before the choice what it does to the other nodes.
+function noteMixing() {
+  if (!headings.length || state.place.kind !== "node") return;
+  const others = places().filter((p) => p.kind === "node" && p.type !== state.place.type);
+  const kind = REPEATING[state.net.periodicity];
+  const notes = [true, false].map((repeating) => {
+    const removed = others.map(chosen).filter((block) => block && repeats(block) !== repeating);
+    if (removed.length) {
+      return `Choosing one removes ${removed.join(", ")} from the other nodes, as ${kind}s and ordinary blocks cannot `
+        + "be mixed.";
+    }
+    return repeating && others.length ? `All nodes have to be ${kind}s then.` : "";
+  });
+  headings.forEach((heading, i) => { heading.querySelector("p").textContent = notes[i]; });
 }
 
 function describePicker(text) {
@@ -373,59 +640,110 @@ function describePicker(text) {
 // Lets a long formula break between elements, not inside "O13".
 const breakable = (formula) => formula.split(/(?=[A-Z])/).flatMap((part) => [make("wbr"), part]);
 
-function makeRow(name, facts, slot) {
-  const radio = make("input", { type: "radio", name: "block", value: name });
-  radio.checked = (chosen(slot) ?? "") === name && (name !== "" || slot.kind === "edge");
-  radio.addEventListener("change", () => chooseBlock(slot, name));
-  if (!facts) return make("label", {}, radio, make("span", { className: "none", textContent: "No linker" }));
+// The block in the list that a choice stands for; undefined follows the type.
+function choiceIn(place) {
+  const block = place.index === undefined ? chosen(place) ?? (place.kind === "edge" ? "" : undefined) : state.slots[place.index];
+  return block === undefined ? undefined : nameOf(block);
+}
+
+const takesSeveral = (place) => state.area === "many" && place.index === undefined;
+
+function makeRadio(name, place) {
+  if (takesSeveral(place)) {
+    const box = make("input", { type: "checkbox", name: "block", value: name });
+    box.checked = allChosen(place).map(nameOf).includes(name);
+    box.addEventListener("change", () => tick(place, [name], box.checked));
+    return box;
+  }
+  const radio = make("input", { type: "radio", name: "block", value: name ?? "" });
+  radio.checked = choiceIn(place) === name && (name !== undefined || place.index !== undefined);
+  radio.addEventListener("change", () => chooseBlock(place, name));
+  return radio;
+}
+
+const makePlainRow = (textContent, name, place) => make(
+  "label", {}, makeRadio(name, place), make("span", { className: "none", textContent }),
+);
+
+function makeRow(name, facts, place) {
   const measure = make("span", { className: "measure" });
-  if (slot.kind === "edge") measure.textContent = facts.length.toFixed(1);
-  else setFit(measure, fitOf(slot, name));
+  if (place.kind === "edge") {
+    measure.textContent = measureOf(place, name);
+  } else if (repeats(name)) {
+    measure.textContent = (sharesEqually(place, name) ? "" : "uneven, ") + measureOf(place, name);
+    measure.classList.toggle("poor", !sharesEqually(place, name));
+  } else {
+    setFit(measure, fitOf(place, name));
+  }
   return make(
     "label",
     {},
-    radio,
+    makeRadio(name, place),
     make("span", { className: "name", textContent: name }),
-    make("span", { className: "formula" }, ...breakable(facts.formula)),
+    make("span", { className: "formula" }, ...breakable(facts.formula || "no atoms"),
+      ...(noteOf(facts) ? [make("span", { className: "note", textContent: noteOf(facts) })] : [])),
     measure,
   );
 }
 
+// What the formula does not tell.
+const noteOf = ({ note, open_ends: open }) => [note, open && plural(open, "open end")].filter(Boolean).join(", ");
+
+// What to go by when choosing, apart from the fit of an ordinary block.
+function measureOf(place, reference) {
+  const facts = factsOf(reference);
+  if (repeats(reference)) return `${facts.connection_points} per ${periodsOf(facts)}`;
+  return facts.length ? facts.length.toFixed(1) : `${facts.connection_points} points`;
+}
+
 function sortRows() {
-  const { slot } = state;
-  const measure = slot.kind === "edge"
-    ? (name) => factsOf(name).length
-    : (name) => fitOf(slot, name) ?? Infinity;
-  const order = [...rowOf.keys()].sort((a, b) => (isFile(b) - isFile(a))
+  const { place } = state;
+  const measure = (name) => {
+    if (place.kind === "edge") return factsOf(name).length ?? 1000 + factsOf(name).connection_points;
+    if (repeats(name)) return sharesEqually(place, name) ? 0 : 1;
+    return fitOf(place, name) ?? Infinity;
+  };
+  const order = [...rowOf.keys()].sort((a, b) => (groupOf(a) - groupOf(b))
+    || (isFile(b) - isFile(a))
     // Differences below what is shown would look like no order at all.
     || (Math.round(measure(a) * 1000) - Math.round(measure(b) * 1000) || 0)
     || a.localeCompare(b, "en", { numeric: true }));
   const focused = document.activeElement;
-  $("blocks").append(...order.map((name) => rowOf.get(name)));
+  for (const group of [0, 1]) {
+    if (headings.length) $("blocks").append(headings[group]);
+    $("blocks").append(...order.filter((name) => groupOf(name) === group).map((name) => rowOf.get(name)));
+  }
   if ($("blocks").contains(focused)) focused.focus();
 }
 
 function filterRows() {
   const text = $("filter").value.trim();
-  let shown = 0;
+  const words = (each) => each.toLowerCase().replaceAll("-", " ");
+  const shown = [0, 0];
   for (const [name, row] of rowOf) {
     // Case matters in formulas only: Co is not CO.
-    const visible = name.toLowerCase().includes(text.toLowerCase()) || factsOf(name).formula.includes(text);
+    const facts = factsOf(name);
+    const visible = name.toLowerCase().includes(text.toLowerCase()) || facts.formula.includes(text)
+      || words(noteOf(facts)).includes(words(text));
     row.hidden = !visible;
-    shown += visible;
+    shown[groupOf(name)] += visible;
   }
-  $("no-blocks").hidden = shown > 0;
+  headings.forEach((heading, group) => { heading.hidden = !shown[group]; });
+  $("no-blocks").hidden = shown[0] + shown[1] > 0;
 }
 
-async function compareBlocks(slot) {
+async function compareBlocks(place) {
   fitRequest = new AbortController();
   const { signal } = fitRequest;
-  if (!state.fits.has(slot.type)) state.fits.set(slot.type, new Map());
-  const fits = state.fits.get(slot.type);
-  const total = [...rowOf.keys()].filter((name) => !isFile(name)).length;
+  if (!state.fits.has(place.type)) state.fits.set(place.type, new Map());
+  const fits = state.fits.get(place.type);
+  const bundled = [...rowOf.keys()].filter((name) => !isFile(name));
+  const total = bundled.filter((name) => !repeats(name)).length;
   const finish = () => {
     sortRows();
-    describePicker(`${plural(total, "block")} with ${plural(slot.connections, "connection point")}, `
+    const others = bundled.length - total;
+    describePicker((others ? `${plural(others, REPEATING[state.net.periodicity])}, and ` : "")
+      + `${plural(total, "block")} with ${plural(place.connections, "connection point")}, `
       + `best fit first. An RMSD below ${GOOD_FIT} is usually good.`);
   };
   if (fits.size === total) {
@@ -434,9 +752,10 @@ async function compareBlocks(slot) {
   }
   await reportTo("upload-message", async () => {
     describePicker("Comparing the shapes…");
-    const net = encodeURIComponent(state.net.name);
     try {
-      const response = await request(`/api/topologies/${net}/fits/${slot.type}`, { signal });
+      const response = await request("/api/topologies/fits", {
+        body: { ...netOrder(), node_type: place.type }, signal,
+      });
       for await (const { name, rmsd } of readLines(response)) {
         signal.throwIfAborted();
         fits.set(name, rmsd);
@@ -449,7 +768,7 @@ async function compareBlocks(slot) {
       if (!signal.aborted) {
         sortRows();
         describePicker(`Only ${fits.size} of ${total} blocks were compared. `
-          + `Choose ${slotName(slot)} again to go on.`);
+          + `Choose ${placeName(place)} again to go on.`);
       }
       throw error;
     }
@@ -458,27 +777,50 @@ async function compareBlocks(slot) {
   });
 }
 
-function chooseBlock(slot, name) {
+function chooseBlock(place, name) {
   state.actions += 1;
-  const group = slot.kind === "node" ? state.nodes : state.edges;
-  if (name) group[slot.type] = name;
-  else delete group[slot.type];
-  clearStatus();
-  writeAddress();
-  refresh();
-  if (name) showBlock(name);
+  state.removed.delete(place.index); // what gets a block is there again
+  put(place, name);
+  $("slots-note").textContent = place.kind === "node" && chosen(place) ? removeMisfits(place) : "";
+  selectionChanged();
+  if (place.index !== undefined) drawScope();
+  if (chosen(place)) showBlock(chosen(place));
+}
+
+// Adds blocks to those that a place is tried with, or takes them away.
+function tick(place, names, checked) {
+  state.actions += 1;
+  const before = allChosen(place);
+  const others = before.filter((block) => !names.includes(nameOf(block)));
+  let blocks = checked ? [...before, ...names.filter((name) => !before.map(nameOf).includes(name))] : others;
+  // Rods and ordinary blocks never mix, so the last one ticked counts.
+  if (place.kind === "node") blocks = blocks.filter((block) => repeats(block) === repeats(names.at(-1)));
+  chooseAll(place, blocks);
+  $("slots-note").textContent = place.kind === "node" && chosen(place) ? removeMisfits(place) : "";
+  selectionChanged();
+  const now = allChosen(place).map(nameOf);
+  for (const box of $("blocks").querySelectorAll("input")) box.checked = now.includes(box.value);
+  if (checked && names.length === 1 && names[0]) showBlock(names[0]);
+}
+
+function tickShown(isWanted) {
+  const { place } = state;
+  const shown = [...rowOf].filter(([, row]) => !row.hidden).map(([name]) => name).filter(isWanted);
+  // Of blocks that do not mix, those of the first kind in the list.
+  const names = place.kind === "node" ? shown.filter((name) => repeats(name) === repeats(shown[0])) : shown;
+  if (names.length) tick(place, names, true);
 }
 
 let lastUpload = Promise.resolve();
 
 // One file after the other, so that the last one chosen counts.
 function addFile(file) {
-  const { net, slot } = state;
-  lastUpload = lastUpload.then(() => reportTo("upload-message", () => checkAndAdd(file, net, slot)));
+  const { net, place } = state;
+  lastUpload = lastUpload.then(() => reportTo("upload-message", () => checkAndAdd(file, net, place)));
 }
 
-async function checkAndAdd(file, net, slot) {
-  if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than ${MAX_UPLOAD_BYTES / 1024} KB.`);
+async function checkAndAdd(file, net, place) {
+  checkSize(file);
   const text = await file.text();
   let facts;
   let current;
@@ -486,31 +828,83 @@ async function checkAndAdd(file, net, slot) {
     current = opening;
     await current;
     facts = await requestJson("/api/building-blocks", {
-      body: { filename: file.name, text, topology: state.net.name },
+      body: { ...netOrder(), filename: file.name, text },
     });
   } while (opening !== current);
   state.uploads.set(file.name, { ...facts, filename: file.name, text });
-  storeUploads();
+  storeFiles();
 
-  const points = plural(facts.connection_points, "connection point");
-  if (net !== state.net || !isSameSlot(slot, state.slot)) {
-    selectSlot(state.slot);
+  if (net !== state.net || !isSamePlace(place, state.place)) {
+    selectPlace(state.place);
+    const points = plural(facts.connection_points, "connection point");
     throw new Error(`${file.name} has ${points} and is listed for the types it fits.`);
   }
   $("filter").value = "";
-  const fits = facts.connection_points === slot.connections;
-  if (fits) chooseBlock(slot, file.name);
-  else showBlock(file.name);
-  selectSlot(slot);
-  if (!fits) {
-    throw new Error(`${file.name} has ${points}, but ${slotName(slot)} needs ${slot.connections}. `
-      + "It is listed for the types it fits.");
+  if (isCap(file.name)) throw new Error(`${file.name} can be a cap where linkers or clusters are taken out.`);
+  const problem = misfit(place, file.name);
+  if (problem) showBlock(file.name);
+  else chooseBlock(place, file.name);
+  selectPlace(place);
+  if (problem) throw new Error(`${problem}. It is listed for the types it fits.`);
+}
+
+// ------------------------------------------------------ turn of one block
+
+let turnChoices = { key: "", turns: [] };
+
+const canTurn = ({ index }) => index !== undefined && chosen(state.place) && !repeatingKind()
+  && !missingSlots().has(index);
+
+async function drawTurn() {
+  const { place } = state;
+  $("turn-choice").hidden = !canTurn(place);
+  if (!canTurn(place)) return;
+  const block = chosen(place);
+  const key = JSON.stringify([state.spec, place.index, block]);
+  if (turnChoices.key !== key) {
+    turnChoices = { key, turns: [] };
+    $("turn").textContent = "Turn";
+    for (const id of ["turn-back", "turn-on", "turn-free"]) $(id).disabled = true;
+    const body = { ...netOrder(), slot: String(place.index), block };
+    body.uploads = { ...body.uploads, ...filesOf([block]) };
+    const answer = await requestJson("/api/turns", { body }).catch(() => ({ turns: [] }));
+    if (turnChoices.key !== key) return;
+    turnChoices.turns = answer.turns;
   }
+  const { turns } = turnChoices;
+  const at = currentTurn();
+  const fixed = place.index in state.turns;
+  $("turn").textContent = `Turn: ${fixed ? "" : "automatic"}${at >= 0 ? `${fixed ? "" : ", "}${at + 1} of ${turns.length}` : ""}`;
+  $("turn-back").disabled = $("turn-on").disabled = turns.length < 2;
+  $("turn-free").disabled = !fixed;
+}
+
+// The position of the fixed turn, or of the one that the builder chose.
+function currentTurn() {
+  const { index } = state.place;
+  const turn = state.turns[index] ?? (isCurrent() ? state.result.slots?.[index]?.turn : undefined);
+  return turnChoices.turns.findIndex((each) => String(each) === String(turn));
+}
+
+function setTurn(turn) {
+  const { index } = state.place;
+  const goOn = isCurrent() && state.result.seconds < QUICK_BUILD && !isBuilding;
+  if (turn) state.turns[index] = turn;
+  else delete state.turns[index];
+  selectionChanged();
+  if (goOn) build();
+}
+
+function step(by) {
+  const { turns } = turnChoices;
+  const at = currentTurn();
+  setTurn(turns[at < 0 ? 0 : (at + by + turns.length) % turns.length]);
 }
 
 // ---------------------------------------------------------------- 3D view
 
-async function showBlock(name) {
+async function showBlock(reference) {
+  const name = nameOf(reference);
   blockRequest.abort();
   blockRequest = new AbortController();
   const { signal } = blockRequest;
@@ -524,65 +918,166 @@ async function showBlock(name) {
       return;
     }
   }
+  if (isMirrored(reference)) {
+    const atoms = structure.atoms.map(([symbol, ...position]) => [symbol, ...position.map((x) => -x)]);
+    structure = { ...structure, atoms };
+  }
   // Together, so that no view shows the atoms of one under the name of another.
-  Object.assign(state, { block: name, structure });
+  Object.assign(state, { block: reference, structure });
   // Do not take the view away from someone who went on to something else.
   if (state.actions === actions || state.view === "block") show("block");
   else drawTabs();
 }
 
 function drawTabs() {
-  const available = { net: state.net, block: state.block, framework: state.result };
+  const available = {
+    net: state.net, block: state.block, framework: state.result, crystal: cifOfCrystal(), unit: state.unit,
+  };
   for (const button of document.querySelectorAll("#tabs button")) {
+    button.hidden = ["crystal", "unit"].includes(button.dataset.view) !== (state.area === "crystal");
     button.disabled = !available[button.dataset.view];
     button.ariaPressed = String(button.dataset.view === state.view);
   }
+  $("net-actions").hidden = state.view !== "net";
+  $("block-actions").hidden = state.view !== "block";
 }
 
 function show(view) {
   state.view = view;
   drawTabs();
+  $("view-message").textContent = "";
   if (view === "net") {
-    $("caption").textContent = `Net ${state.net.name}. The colors are those of the node types.`;
+    $("caption").textContent = `Net ${state.net.name}. The colors are those of the node types. `
+      + "Click a node or an edge to choose a block for it alone, or to take it out.";
     viewer?.showNet(state.net);
+    if (state.place) markSlots();
   } else if (view === "block") {
-    const { formula, connection_points: n } = factsOf(state.block);
-    $("caption").textContent = `${state.block}, ${formula}. Pink: the ${n} connection points.`;
+    $("caption").textContent = describeShownBlock();
+    drawBlockActions();
     viewer?.showBlock(state.structure);
+  } else if (view === "crystal") {
+    $("caption").textContent = cifOfCrystal() ? "Click a bond to cut it. Pink: the bonds to cut." : "";
+    if (cifOfCrystal()) viewer?.showStructure({ cif: cifOfCrystal() });
+    else viewer?.clear?.();
+    viewer?.markBonds?.(markedBonds());
+  } else if (view === "unit") {
+    $("caption").textContent = state.unit.caption;
+    viewer?.showBlock(state.unit.structure);
   } else {
-    $("caption").textContent = `${state.result.title}. Atoms bonded across a cell face are repeated outside the cell.`;
-    viewer?.showFramework(state.result.cif);
+    const { title, cif } = shownStructure();
+    const { kind, owners } = state.result;
+    const cells = viewer?.showStructure({ cif, kind, owners }) ?? [1, 1, 1];
+    const along = kind === "rod" ? " Seen along the rods." : "";
+    const several = cells.some((n) => n > 1) ? ` ${cells.join(" × ")} cells are drawn.` : "";
+    $("caption").textContent = `${title}.${along}${several} `
+      + "Atoms bonded across a cell face are repeated outside the cell.";
+    if (isCurrent()) markSlots();
   }
 }
 
-// ------------------------------------------------------------------ build
-
-// Everything a build depends on.
-function buildOrder() {
-  const used = new Set([...Object.values(state.nodes), ...Object.values(state.edges)].filter(isFile));
-  return { ...selection(), uploads: Object.fromEntries([...used].map((name) => [name, state.uploads.get(name).text])) };
+// A click on a node, an edge or an atom selects its slot alone.
+function pick(hit) {
+  if (state.area === "crystal") {
+    if (hit?.kind === "bond" && state.view === "crystal") pickBond(hit.atoms);
+    return;
+  }
+  const slot = hit?.slot;
+  if (!state.slotInfo.has(slot) || (hit.kind === "atom" && !isCurrent())) return;
+  state.actions += 1;
+  selectPlace(placeOfSlot(slot));
 }
 
-// Text that is equal for equal orders, in whichever sequence they were chosen.
-const fingerprint = ({ topology, supercell, ...groups }) => JSON.stringify(
-  [topology, supercell, ...Object.values(groups).map((group) => Object.entries(group).sort())],
-);
+function describeShownBlock() {
+  const facts = factsOf(state.block);
+  const { formula, connection_points: n } = facts;
+  const charge = facts.charge === undefined ? "" : ` Partial charges add up to ${facts.charge.toFixed(3)} e.`;
+  const open = facts.open_ends ? ` Nothing is bonded at ${facts.open_ends} of them.` : "";
+  if (!repeats(state.block)) {
+    const note = facts.note ? `, ${facts.note}` : "";
+    return `${state.block}, ${formula || "no atoms"}${note}. Pink: the ${n} connection points.${open}${charge}`;
+  }
+  const copies = Array(facts.periods.length).fill(state.structure.repeats).join(" × ");
+  return `${state.block}, ${formula} per ${periodsOf(facts)}. A ${facts.kind} that goes on along the dashed bonds; `
+    + `${copies} periods are drawn. Pink: the ${n} connection points of each.${charge}`;
+}
+
+function drawBlockActions() {
+  const { block, place } = state;
+  $("block-cif").hidden = repeats(block);
+  // Only where the block on the screen is the one that is chosen.
+  $("mirror-image-choice").hidden = repeats(block) || nameOf(chosen(place) ?? "") !== nameOf(block);
+  $("mirror-image").checked = isMirrored(block);
+}
+
+function drawNetSlots() {
+  const { slotInfo, net } = state;
+  if (!$("net-slots").open) return;
+  const next = new Map([...slotInfo.keys()].map((slot) => [slot, []]));
+  for (const { slot, ends } of net.edges) {
+    for (const end of ends) {
+      next.get(slot).push(end.slot);
+      next.get(end.slot).push(slot);
+    }
+  }
+  const rows = [...slotInfo].sort(([a], [b]) => a - b).map(([slot, { type, symmetryType }]) => makeRowOf(
+    [slot, type, symmetryType ?? "", next.get(slot).sort((a, b) => a - b).join(", ")],
+  ));
+  $("net-slot-rows").replaceChildren(...rows);
+}
+
+const saveNet = () => reportTo("view-message", async () => {
+  const body = { ...netOrder(), edge_atoms: $("net-edge-atoms").checked, scale: Number($("net-scale").value) };
+  const { cif } = await requestJson("/api/topologies/file", { body });
+  saveFile(`${state.net.name}.cif`, cif, "chemical/x-cif");
+});
+
+const saveNetAsCgd = () => reportTo("view-message", async () => {
+  const { cgd } = await requestJson("/api/topologies/file", { body: { ...netOrder(), format: "cgd" } });
+  saveFile(`${state.net.name}.cgd`, cgd);
+});
+
+const saveBlock = (format) => reportTo("view-message", async () => {
+  const { block } = state;
+  const files = await requestJson("/api/building-blocks/files", { body: { block, uploads: filesOf([block]) } });
+  const stem = nameOf(block).replace(/\.xyz$/, "") + (isMirrored(block) ? "-mirrored" : "");
+  saveFile(`${stem}.${format}`, files[format], format === "cif" ? "chemical/x-cif" : "chemical/x-xyz");
+});
+
+// ------------------------------------------------------------------ build
+
+async function buildAll() {
+  $("build").disabled = true;
+  $("batch-message").textContent = "";
+  await reportTo("build-message", () => startBatch({ ...batchOrder(), periodic: Boolean(repeatingKind()) }));
+  drawBuildButton();
+  revealIfNarrow("batch");
+}
 
 async function build() {
-  const missing = slots().find((slot) => slot.kind === "node" && !chosen(slot));
+  const missing = places().find((place) => place.kind === "node" && !chosen(place));
   if (missing) {
-    selectSlot(missing);
-    $("build-message").textContent = `Choose a building block for ${slotName(missing)} first.`;
+    selectPlace(missing);
+    $("build-message").textContent = `Choose a building block for ${placeName(missing)} first.`;
+    return;
+  }
+  if (state.missing?.problem) {
+    $("defects-cells").focus(); // the problem and its solution stand there
+    return;
+  }
+  if (state.area === "many") {
+    await buildAll();
     return;
   }
   const order = buildOrder();
   const started = performance.now();
   const seconds = () => Math.round((performance.now() - started) / 1000);
   const { actions } = state;
+  const kind = repeatingKind();
 
   buildRequest = new AbortController();
-  $("build").disabled = true;
-  $("cancel").hidden = false;
+  isBuilding = true;
+  $("larger").disabled = true;
+  drawBuildButton();
   $("build-status").textContent = "Building… You can go on browsing.";
   // Silent for screen readers, which would read out every second.
   const clock = make("span", { ariaHidden: "true" });
@@ -591,7 +1086,7 @@ async function build() {
   let status = "";
   await reportTo("build-message", async () => {
     const response = await request("/api/builds", {
-      body: order, signal: buildRequest.signal,
+      body: { ...order, taken: takenTitles() }, signal: buildRequest.signal,
     });
     let result;
     for await (const line of readLines(response)) result = line;
@@ -601,10 +1096,21 @@ async function build() {
         : `Your earlier selection for the net ${order.topology}: `;
       throw new Error(earlier + result.error);
     }
-    state.result = { ...result, order: fingerprint(order) };
+    const built = { ...result, kind, order: fingerprint(order), shown: 1, seconds: seconds() };
+    state.titles.set(result.title, built.order);
+    status = `${result.title} is ready.`;
+    if (state.area !== "one") {
+      kept.one = { ...kept.one, result: built };
+      return;
+    }
+    state.result = built;
+    // The address may ask for another than the best arrangement.
+    if (isCurrent()) state.result.shown = Math.min(state.arrangement, result.arrangements?.length ?? 1);
     drawResult();
     markOutdated();
-    status = `${result.title} is ready.`;
+    writeAddress();
+    updateCode();
+    drawTurn();
     // Do not take the view away from someone who went on to something else.
     if (state.actions === actions) {
       show("framework");
@@ -615,34 +1121,212 @@ async function build() {
   });
   clearInterval(timer);
   $("build-status").textContent = buildRequest.signal.aborted ? "Canceled." : status;
-  $("build").disabled = false;
-  $("cancel").hidden = true;
+  isBuilding = false;
+  $("larger").disabled = false;
+  drawBuildButton();
 }
+
+// Rods and sheets come in several arrangements, everything else in one.
+const shownStructure = () => state.result.arrangements?.[state.result.shown - 1] ?? state.result;
+const percent = (fraction) => (fraction === null ? "none" : `${(100 * fraction).toFixed(0)}%`);
 
 function drawResult() {
   const { result } = state;
-  const [a, b, c, alpha, beta, gamma] = result.cell;
   $("result").hidden = false;
   $("result-title").textContent = `Built: ${result.title}`;
-  $("warnings").replaceChildren(...result.warnings.map((textContent) => make("li", { textContent })));
+  drawArrangements();
+  drawShown();
+}
+
+function drawArrangements() {
+  const { arrangements = [], n_arrangements: n, may_have_more: mayHaveMore, shown } = state.result;
+  $("arrangements").hidden = arrangements.length < 2 && !(n > 1);
+  $("arrangements-hint").textContent = `The ${state.result.kind}s fit together in ${n} ways, best first.`
+    + (mayHaveMore ? " There may be more." : "")
+    + (n > arrangements.length ? ` Only the best ${arrangements.length} are shown, as the structures are large.` : "")
+    + " Contact: the closest atoms that are not bonded, relative to their van der Waals distance.";
+  $("arrangement-rows").replaceChildren(...arrangements.map((each, i) => {
+    const radio = make("input", { type: "radio", name: "arrangement", value: i + 1, checked: i + 1 === shown });
+    radio.addEventListener("change", () => chooseArrangement(i + 1));
+    const cell = each.cell.map((x, k) => x.toFixed(k < 3 ? 2 : 1));
+    const contact = make("td", { textContent: percent(each.min_contact) + (each.overlaps ? ", overlap" : "") });
+    contact.classList.toggle("poor", each.overlaps);
+    const row = make(
+      "tr",
+      {},
+      make("td", {}, make("label", {}, radio, String(i + 1))),
+      ...[cell.slice(0, 3).join(" "), cell.slice(3).join(" "), each.max_gap.toFixed(2), each.max_bend.toFixed(1)]
+        .map((textContent) => make("td", { textContent })),
+      contact,
+      make("td", { textContent: each.mirrored.length ? "yes" : "no" }),
+    );
+    row.addEventListener("click", (event) => { if (!event.target.closest("label")) radio.click(); });
+    return row;
+  }));
+}
+
+function chooseArrangement(number) {
+  state.actions += 1;
+  state.result.shown = number;
+  drawShown();
+  show("framework");
+  refresh();
+  writeAddress();
+}
+
+// Shows the facts of the structure in the 3D view and offers its file.
+function drawShown() {
+  const { result } = state;
+  const shown = shownStructure();
+  const [a, b, c, alpha, beta, gamma] = shown.cell;
+  const warnings = shown === result ? result.warnings : [...shown.warnings, ...result.warnings];
+  $("warnings").replaceChildren(...warnings.map((textContent) => make("li", { textContent })));
   const facts = {
     Atoms: `${result.n_atoms.toLocaleString("en")} (${result.formula})`,
     Cell: `a ${a.toFixed(2)}, b ${b.toFixed(2)}, c ${c.toFixed(2)} Å; `
       + `α ${alpha.toFixed(1)}, β ${beta.toFixed(1)}, γ ${gamma.toFixed(1)}°`,
-    "RMSD of nodes": `${result.mean_rmsd.toFixed(3)} mean, ${result.max_rmsd.toFixed(3)} worst`,
+    ...(shown === result ? {
+      "RMSD of nodes": `${result.mean_rmsd.toFixed(3)} mean, ${result.max_rmsd.toFixed(3)} worst`,
+      "Bonds between blocks": `at most ${result.max_joint_length.toFixed(2)} Å`,
+    } : {
+      "Largest gap, bend": `${shown.max_gap.toFixed(2)} Å, ${shown.max_bend.toFixed(1)}°`,
+    }),
   };
-  $("facts").replaceChildren(...Object.entries(facts).flatMap(([name, value]) => [
+  if (shown.min_contact !== undefined) {
+    facts["Closest contact"] = `${percent(shown.min_contact)} of the van der Waals distance`
+      + (shown.overlaps ? ", so atoms overlap" : "");
+  }
+  if (shown.mirrored) facts["Mirror images"] = shown.mirrored.length ? `of ${shown.mirrored.join(", ")}` : "none";
+  if (result.charge !== null) facts["Partial charges"] = `add up to ${result.charge.toFixed(3)} e per cell`;
+  drawFacts("facts", facts);
+  drawNumbers();
+  URL.revokeObjectURL($("download").href);
+  $("download").href = URL.createObjectURL(new Blob([shown.cif], { type: "chemical/x-cif" }));
+  $("download").download = `${shown.title}.cif`;
+}
+
+function drawFacts(id, facts) {
+  $(id).replaceChildren(...Object.entries(facts).flatMap(([name, value]) => [
     make("dt", { textContent: name }), make("dd", { textContent: value }),
   ]));
-  URL.revokeObjectURL($("download").href);
-  $("download").href = URL.createObjectURL(new Blob([result.cif], { type: "chemical/x-cif" }));
-  $("download").download = `${result.title}.cif`;
 }
+
+const inDegrees = (angle) => (angle === null ? "none" : `${angle.toFixed(1)}°`);
+
+// Everything that the builder tells about the structure.
+function drawNumbers() {
+  if (!$("numbers").open) return;
+  const { result } = state;
+  const shown = shownStructure();
+  drawFacts("more-facts", shown === result ? {
+    "Misfit of the net": result.relax_obj.toFixed(3),
+    "Off the best twist": `${inDegrees(result.mean_twist)} mean, ${inDegrees(result.max_twist)} worst`,
+  } : {
+    "Misfit of all gaps and bends": shown.relax_obj.toFixed(4),
+    "Gap of a linker": `${shown.mean_rmsd.toFixed(3)} Å mean, ${shown.max_rmsd.toFixed(3)} Å worst`,
+    "Off the best twist": inDegrees(shown.max_twist),
+    "Change of the periods": `at most ${(100 * shown.strain).toFixed(2)}%`,
+  });
+  $("slot-rows").replaceChildren(...result.slots.map(({ slot, type, block, turn, twists }) => makeRowOf([
+    slot, type, block ?? "none", turn?.join(" ") ?? "", (twists ?? []).map((x) => (x === null ? "-" : x.toFixed(1))).join(", "),
+  ])));
+}
+
+const isCurrent = () => state.result?.order === fingerprint(buildOrder());
 
 // The result stays when the user goes on, but nobody should take it for the
 // current selection, whose Python code is shown below it.
 function markOutdated() {
-  $("outdated").hidden = !state.result || state.result.order === fingerprint(buildOrder());
+  const current = isCurrent();
+  $("outdated").hidden = !state.result || current || state.area !== "one";
+  if (current) state.arrangement = state.result.shown;
+  const larger = largerCell();
+  $("advice").hidden = !(current && larger);
+  if (larger) $("larger").textContent = `Build ${larger.join(" × ")} cells`;
+}
+
+// The recommended numbers of cells, if the page can ask for them.
+function largerCell() {
+  const cells = state.result?.larger_cell?.split("x").map(Number);
+  return cells?.every((n) => n <= 9) ? cells : null;
+}
+
+// ------------------------------------------------------------------ areas
+
+// What each area showed last, as all of them share one 3D view.
+const kept = {};
+
+function drawAreas() {
+  const names = { one: "One structure", many: `Many structures${progress()}`, crystal: "Crystal to blocks" };
+  for (const button of document.querySelectorAll("#areas button")) {
+    button.ariaPressed = String(button.dataset.area === state.area);
+    button.textContent = names[button.dataset.area];
+  }
+  document.body.dataset.area = state.area;
+  for (const id of ["setup", "picker"]) $(id).hidden = state.area === "crystal";
+  for (const id of ["crystal", "units"]) $(id).hidden = state.area !== "crystal";
+  $("adopt").hidden = state.area !== "many";
+}
+
+function openArea(area) {
+  if (area === state.area) return;
+  state.actions += 1;
+  kept[state.area] = { result: state.result, view: state.view };
+  const { result = null, view = "net" } = kept[area] ?? {};
+  Object.assign(state, { area, result });
+  clearStatus();
+  drawAreas();
+  $("result").hidden = !result;
+  if (area === "crystal" || !state.net) {
+    writeAddress();
+    updateCode();
+    drawTabs();
+    $("caption").textContent = "";
+    if (area === "crystal") {
+      restoreCrystal();
+      show(view === "unit" ? view : "crystal");
+    } else {
+      viewer?.clear?.();
+    }
+    return;
+  }
+  if (result) drawResult();
+  selectPlace(area === "many" ? { ...state.place, index: undefined } : state.place);
+  writeAddress();
+  show(result || view === "net" ? view : "net");
+}
+
+// Shows one of many structures.
+function viewOne(result, order) {
+  const kind = Object.values(order.nodes).map(kindOf).find(Boolean);
+  state.actions += 1;
+  state.result = { ...result, kind, from: order, order: fingerprint(order), shown: 1, seconds: Infinity };
+  drawResult();
+  show("framework");
+}
+
+// Goes on with one of many structures alone.
+async function adopt() {
+  const { result } = state;
+  const { spec, wanted, uploads } = readOrder(result.from);
+  for (const [name, text] of Object.entries(uploads)) {
+    if (isNetFile(name)) state.netFiles.set(name, text);
+    else state.uploads.set(name, { ...state.uploads.get(name), text });
+  }
+  storeFiles();
+  // Whoever comes back to the many finds the same blocks ticked.
+  const isSameNet = fingerprint(netOrder(spec)) === fingerprint(netOrder());
+  if (isSameNet) wanted.extra = othersThan(wanted);
+  openArea("one");
+  openNet(spec, wanted);
+  await opening;
+  if (fingerprint(result.from) !== fingerprint(buildOrder())) return;
+  state.result = result;
+  state.titles.set(result.title, result.order);
+  drawResult();
+  markOutdated();
+  updateCode();
+  show("framework");
 }
 
 // ------------------------------------------------------------ Python code
@@ -651,10 +1335,36 @@ let codeRequest = 0;
 
 async function updateCode() {
   const number = ++codeRequest;
-  const answer = await requestJson("/api/code", { body: selection() }).catch(() => null);
+  if (state.area === "crystal" || !state.net) {
+    const code = state.area === "crystal" ? await crystalCode().catch(() => "") : "";
+    if (number !== codeRequest) return;
+    $("code-panel").hidden = !code;
+    $("code").textContent = code;
+    return;
+  }
+  const periodic = Boolean(repeatingKind());
+  const many = state.area === "many";
+  const body = many ? { ...batchOrder(), periodic }
+    : { ...selection(), arrangement: state.arrangement, periodic, taken: takenTitles() };
+  const answer = await requestJson(many ? "/api/batches/code" : "/api/code", { body }).catch(() => null);
   if (number !== codeRequest) return;
   $("code-panel").hidden = !answer;
   $("code").textContent = answer?.code ?? "";
+  if (!answer) return;
+  const before = JSON.stringify(state.missing);
+  state.missing = answer.missing ?? null;
+  if (JSON.stringify(state.missing) === before) return;
+  showMissing();
+  if (state.missing?.problem) revealIfNarrow("build-bar");
+}
+
+// Shows what the server says of the slots that are out.
+function showMissing() {
+  drawChosen();
+  drawDefects();
+  drawTurn();
+  markSlots();
+  if (state.place.index !== undefined) drawScope();
 }
 
 async function copyCode() {
@@ -671,14 +1381,154 @@ async function copyCode() {
 
 // ------------------------------------------------------------------ start
 
+// Shows as much of a section as there is room for, if the user opened it.
+function revealSection(details) {
+  if (details.open && details.contains(document.activeElement)) details.scrollIntoView({ block: "start" });
+}
+
+const within = (low, high, value) => Math.min(high, Math.max(low, value));
+
+function setOption(name, value) {
+  state.actions += 1;
+  state.options[name] = value;
+  selectionChanged();
+}
+
+function connectNetControls() {
+  $("net-file").addEventListener("click", () => $("net-file-input").click());
+  $("net-file-input").addEventListener("change", (event) => {
+    const [file] = event.target.files;
+    event.target.value = "";
+    if (file) addNetFile(file);
+  });
+  $("update").addEventListener("click", updateNets);
+  $("net-paste").addEventListener("click", () => {
+    showTextForm($("net-text-form").hidden);
+    if (!$("net-text-form").hidden) $("net-text").focus();
+  });
+  $("net-text-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    openText("pasted.cgd", $("net-text").value);
+  });
+  $("entry").addEventListener("change", () => openNet({ ...newSpec(opened.name), entry: Number($("entry").value) }));
+  $("copies").addEventListener("change", () => openNet({ ...opened, copies: Number($("copies").value) }));
+  $("sheets").addEventListener("change", () => {
+    const sheets = within(1, 9, Math.round(Number($("sheets").value)) || 1);
+    state.actions += 1;
+    openNet({ ...newSpec("stack"), sheets }, (net) => ({ ...spreadSheets(net), ...keptOptions() }));
+  });
+  $("symmetry").addEventListener("toggle", () => {
+    if ($("symmetry").open && state.net && !$("subgroups").childElementCount) listSubgroups();
+  });
+  for (const id of ["symmetry", "options"]) {
+    $(id).addEventListener("toggle", () => revealSection($(id)));
+  }
+  $("undo-step").addEventListener("click", () => changeNet({ symmetry: state.spec.symmetry.slice(0, -1) }));
+  $("net-slots").addEventListener("toggle", drawNetSlots);
+  $("net-cif").addEventListener("click", saveNet);
+  $("net-cgd").addEventListener("click", saveNetAsCgd);
+}
+
+// New sheets are like the first one until they are changed.
+function spreadSheets(net) {
+  const linker = Object.values(state.edges)[0];
+  return {
+    nodes: Object.fromEntries(net.node_types.map(({ type }) => [type, state.nodes[type] ?? state.nodes[0]])
+      .filter(([, block]) => block)),
+    edges: linker ? Object.fromEntries(net.edge_types.map(({ type }) => [type, linker])) : {},
+  };
+}
+
+function connectBlockControls() {
+  $("scope").addEventListener("change", () => {
+    state.actions += 1;
+    const slot = $("scope").value;
+    selectPlace({ ...state.place, index: slot === "" ? undefined : Number(slot) });
+  });
+  $("turn-back").addEventListener("click", () => step(-1));
+  $("turn-on").addEventListener("click", () => step(1));
+  $("turn-free").addEventListener("click", () => setTurn(null));
+  $("block-xyz").addEventListener("click", () => saveBlock("xyz"));
+  $("block-cif").addEventListener("click", () => saveBlock("cif"));
+  $("mirror-image").addEventListener("change", () => {
+    chooseBlock(state.place, nameOf(state.block) + ($("mirror-image").checked ? MIRRORED : ""));
+  });
+}
+
+function connectManyControls() {
+  for (const button of document.querySelectorAll("#areas button")) {
+    button.addEventListener("click", () => openArea(button.dataset.area));
+  }
+  $("tick-shown").addEventListener("click", () => tickShown(() => true));
+  $("tick-good").addEventListener("click", () => tickShown(
+    (name) => repeats(name) ? sharesEqually(state.place, name) : fitOf(state.place, name) <= GOOD_FIT,
+  ));
+  $("tick-none").addEventListener("click", () => tick(state.place, allChosen(state.place).map(nameOf), false));
+  $("adopt").addEventListener("click", adopt);
+  connectBatch({
+    changed: () => {
+      drawAreas();
+      if (state.net) drawBuildButton();
+    },
+    view: viewOne,
+  });
+}
+
+// Takes a block from elsewhere into the list of own files.
+async function useBlock(filename, text) {
+  const facts = await requestJson("/api/building-blocks", {
+    body: { ...(state.spec ? netOrder() : {}), filename, text },
+  });
+  state.uploads.set(filename, { ...facts, filename, text });
+  storeFiles();
+}
+
+function connectWork() {
+  $("work-save").addEventListener("click", saveWork);
+  $("work-open").addEventListener("click", () => $("work-file").click());
+  $("work-file").addEventListener("change", (event) => {
+    const [file] = event.target.files;
+    event.target.value = "";
+    if (file) reportTo("work-message", () => openWork(file));
+  });
+}
+
 function connectControls() {
+  connectWork();
+  connectManyControls();
+  connectDefects({
+    changed: () => {
+      state.actions += 1;
+      selectionChanged();
+      if (state.place.index !== undefined) drawScope();
+    },
+    show: () => { if (state.view !== "net") show("net"); },
+    addBlock: async (file) => {
+      checkSize(file);
+      await useBlock(file.name, await file.text());
+    },
+    useCells: (cells) => changeNet({ cells, symmetry: [] }),
+  });
+  connectCrystal({
+    showCrystal: () => { if (state.area === "crystal") show("crystal"); },
+    markBonds: () => {
+      if (state.view === "crystal") viewer?.markBonds?.(markedBonds());
+      else show("crystal");
+    },
+    showUnit: (structure, caption) => {
+      state.unit = { structure, caption };
+      if (state.area === "crystal") show("unit");
+    },
+    codeChanged: () => { if (state.area === "crystal") updateCode(); },
+    use: useBlock,
+  });
   $("net-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const name = $("net").value.trim();
     // Opening the same net again would discard the chosen blocks.
-    if (name === openedName) return;
+    if (name === opened?.name) return;
     state.actions += 1;
-    openNet(name);
+    openNet(newSpec(name));
   });
   // Choosing a suggestion opens it without a further click.
   $("net").addEventListener("input", (event) => {
@@ -693,12 +1543,32 @@ function connectControls() {
   });
   $("cells").addEventListener("change", () => {
     const inputs = [...document.querySelectorAll("#cells input")];
-    state.cells = inputs.map((input) => Math.min(9, Math.max(1, Math.round(Number(input.value)) || 1)));
-    inputs.forEach((input, i) => { input.value = state.cells[i]; });
-    clearStatus();
-    writeAddress();
-    refresh();
+    const cells = inputs.map((input) => within(1, 9, Math.round(Number(input.value)) || 1));
+    changeNet({ cells, symmetry: [] });
   });
+  $("mirror").addEventListener("change", () => {
+    state.mirror = $("mirror").value;
+    selectionChanged();
+  });
+  $("larger").addEventListener("click", async () => {
+    changeNet({ cells: largerCell() });
+    await opening;
+    build();
+  });
+  connectNetControls();
+  connectBlockControls();
+  $("optimize").addEventListener("change", () => setOption("optimize_orientation", $("optimize").checked));
+  $("accuracy").addEventListener("change", () => {
+    setOption("accuracy", within(1, 12, Math.round(Number($("accuracy").value)) || OPTIONS.accuracy));
+  });
+  $("gap").addEventListener("change", () => setOption("gap", within(0.1, 100, Number($("gap").value) || OPTIONS.gap)));
+  $("numbers").addEventListener("toggle", () => { if (state.result) drawNumbers(); });
+  for (const link of document.querySelectorAll("[data-net]")) {
+    link.addEventListener("click", () => {
+      $("net").value = link.dataset.net;
+      $("net-form").requestSubmit();
+    });
+  }
   $("build").addEventListener("click", build);
   $("cancel").addEventListener("click", () => buildRequest.abort());
   $("copy").addEventListener("click", copyCode);
@@ -709,30 +1579,42 @@ function connectControls() {
     });
   }
   window.addEventListener("popstate", () => {
-    if (readAddress().net) openFromAddress();
+    if (readAddress().spec) openFromAddress();
     else location.reload(); // back to the empty page
   });
 }
 
 function openFromAddress() {
-  const wanted = readAddress();
-  if (wanted.net) openNet(wanted.net, wanted, { push: false });
+  const { spec, wanted, area } = readAddress();
+  openArea(area);
+  const kind = Object.values(wanted.nodes).filter(repeats).map(kindOf)[0];
+  if (spec) spec.cells = spec.cells.map((n, axis) => (isUsefulCell(axis, kind) ? n : 1));
+  if (spec) openNet(spec, wanted, { push: false });
 }
 
 async function start() {
   try {
     viewer = new Viewer($("viewer"));
+    viewer.onPick = pick;
   } catch (error) {
     $("caption").textContent = error.message;
   }
   connectControls();
+  drawAreas();
+  state.netFiles = new Map(storedFiles("nets"));
   await reportTo("net-message", async () => {
-    const [{ names }, { blocks }] = await Promise.all([
+    const [{ names }, { blocks, mirrors, elements = [], warnings = [] }] = await Promise.all([
       requestJson("/api/topologies"), requestJson("/api/building-blocks"),
     ]);
     state.blocks = new Map(blocks.map((block) => [block.name, block]));
+    state.canMirror = Boolean(mirrors);
+    state.elements = elements;
+    // Such as files in a directory of the user that hold no block.
+    $("blocks-note").textContent = warnings.slice(0, 5).join(" ") + (warnings.length > 5 ? ` And ${warnings.length - 5} more.` : "");
+    if (!readAddress().spec) drawExamples();
     addNetNames(names);
     openFromAddress();
+    resumeBatch();
     // May download data, so nothing waits for it.
     try {
       const answer = await requestJson("/api/rcsr-topologies");

@@ -1,96 +1,239 @@
 """Turn what a user chose into the objects that the Python API works with.
 
 The command line and the web page share this module. It holds no chemistry:
-it loads nets and building blocks, checks that they belong together, and says
-in plain words what is wrong when they do not.
+it checks that a net and building blocks belong together, and says in plain
+words what is wrong when they do not.
 """
 
-import json
-import os
+import functools
+import inspect
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
-from pathlib import Path
+from collections.abc import Collection, Iterator, Mapping
+from dataclasses import dataclass, field, fields, replace
+from typing import NamedTuple
 
-import numpy as np
-
+from ..builder import Builder
 from ..building_block import BuildingBlock
-from ..database import Database
-from ..locator import Locator
-from ..rcsr import RcsrError, TopologyNotFoundError, did_you_mean
+from ..periodic_block import PeriodicBlock
 from ..topology import Topology
-
-#: Above this RMSD a block rarely gives a reasonable structure (see README).
-GOOD_FIT = 0.3
-
-EdgeType = tuple[int, int]
-#: Loads the block that a reference stands for.
-BlockLoader = Callable[[str], BuildingBlock]
-
-_XYZ_FORMAT = (
-    "Expected the number of atoms, a comment line, one 'symbol x y z' line "
-    "per atom with X for the connection points, and optionally one "
-    "'index index type' line per bond."
+from .blocks import (
+    Block,
+    BlockLoader,
+    is_file,
+    is_periodic,
+    kind_of,
+    resolve_reference,
+    short_name,
+)
+from .defects import (
+    ELEMENTS,
+    Defects,
+    Missing,
+    check_cap,
+    check_missing,
+    find_missing,
+    take_out,
+)
+from .messages import SelectionError, UnknownNameError
+from .nets import (
+    STACK,
+    EdgeType,
+    Net,
+    format_edge_type,
+    list_edge_types,
+    node_coordination,
 )
 
-
-class SelectionError(ValueError):
-    """The chosen net and building blocks cannot be used as asked."""
-
-
-class UnknownNameError(SelectionError):
-    """No net or building block has the given name."""
+#: Whether rods and sheets may be mirrored, as the builder takes it.
+MIRROR = {"auto": None, "allow": True, "forbid": False}
+#: Whether Builder leaves the same choice for ordinary blocks.
+BUILDER_MIRRORS = "mirror" in inspect.signature(Builder.build).parameters
 
 
-class NetUnavailableError(SelectionError):
-    """The net is not in the package and RCSR's data cannot be reached.
+@dataclass(frozen=True)
+class Options:
+    """Options of :meth:`pormake.Builder.build` with their defaults."""
 
-    ``__cause__`` says why. It names directories of this computer.
-    """
+    accuracy: int = 6
+    optimize_orientation: bool = True
+    gap: float = 3.4
+
+    def changed(self) -> dict:
+        """Return the options that differ from the defaults."""
+        return {
+            option.name: getattr(self, option.name)
+            for option in fields(self)
+            if getattr(self, option.name) != option.default
+        }
 
 
 @dataclass(frozen=True)
 class Selection:
     """A net and the building blocks to put on it.
 
-    Blocks are given by reference: the name of a building block in the
-    database, or the name of a file, which ends in ``.xyz``.
+    Blocks are given by reference, see :mod:`pormake.web.blocks`. An empty
+    reference leaves an edge without a linker.
 
     Attributes
     ----------
-    topology : str
-        Name of the net.
+    net : Net
+        The net.
     nodes : dict of int to str
         Block reference by node type.
-    edges : dict of tuple to str
-        Block reference by edge type, which is a sorted pair of node types.
-        Edges without a block join their nodes directly.
-    supercell : tuple of int
-        Repetition of the unit cell along its three axes.
+    edges : dict of tuple or int to str
+        Block reference by edge type, which is a sorted pair of node types, or
+        by the class of symmetry of the edges, a negative number. The class
+        counts more.
+    slots : dict of int to str
+        Block reference of single slots, which count more than their types.
+    turns : dict of int to tuple of int
+        Fixed order of the connection points of single slots, as the builder
+        takes them in ``permutations``.
+    options : Options
+        Options of the builder for ordinary blocks.
+    mirror : str
+        One of :data:`MIRROR`.
+    defects : Defects
+        What is left out in the end.
+    number : int
+        Tells apart selections whose titles would be the same, from 1.
+    name : str
+        Title to use instead of one that is made from the choice.
     """
 
-    topology: str
+    net: Net
     nodes: Mapping[int, str] = field(default_factory=dict)
-    edges: Mapping[EdgeType, str] = field(default_factory=dict)
-    supercell: tuple[int, int, int] = (1, 1, 1)
+    edges: Mapping[EdgeType | int, str] = field(default_factory=dict)
+    slots: Mapping[int, str] = field(default_factory=dict)
+    turns: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
+    options: Options = field(default_factory=Options)
+    mirror: str = "auto"
+    defects: Defects = field(default_factory=Defects)
+    number: int = 1
+    name: str = ""
+
+    def title(self, arrangement: int = 1) -> str:
+        """Return a short name for the structure, usable as a file name.
+
+        Rods and sheets may fit together in several arrangements, which are
+        counted from 1. Not every choice shows in the name, so it is up to
+        the caller to give different selections different numbers.
+        """
+        title = self.name or self._describe()
+        if self.number != 1:
+            title += f"-{self.number}"
+        if arrangement != 1:
+            title += f"-arrangement-{arrangement}"
+        return title
+
+    def _describe(self) -> str:
+        """Join the names of the net and the blocks."""
+        references = [
+            *(self.nodes[t] for t in sorted(self.nodes)),
+            *(self.edges[t] for t in sorted(self.edges, key=edge_order)),
+            *(self.slots[i] for i in sorted(self.slots)),
+        ]
+        name = self.net.name.removesuffix(".cgd")
+        blocks = [short_name(r) for r in references if r]
+        parts = [name, *dict.fromkeys(blocks)]
+        if self.net.supercell != (1, 1, 1):
+            parts.append("x".join(map(str, self.net.supercell)))
+        if self.mirror != "auto":
+            parts.append(f"{self.mirror}-mirror")
+        if self.defects:
+            parts.append(self.defects.describe())
+        return plain_text("-".join(parts))[:100]
+
+    def builder_options(self) -> dict:
+        """Return the arguments of Builder.build that differ from its own."""
+        options = self.options.changed()
+        if self.mirror != "auto":
+            options["mirror"] = MIRROR[self.mirror]
+        return options
+
+    def find_missing(self, topology: Topology) -> Missing:
+        """Find the slots that lose their block, and check them.
+
+        Raises
+        ------
+        SelectionError
+            If there is nothing to take out, or if nothing would stay.
+        """
+        empty = self.empty_edges(topology)
+        missing = find_missing(self.defects, topology, empty)
+        check_missing(missing, topology, empty, self.net.supercell)
+        return missing
+
+    def empty_edges(self, topology: Topology) -> set[int]:
+        """Return the edges without a linker."""
+        pairs = topology.edge_types.tolist()
+        classes = topology.node_types.tolist()
+        return {
+            i
+            for i in topology.edge_indices.tolist()
+            if not self.slots.get(
+                i, self.edges.get(classes[i], self.edges.get(tuple(pairs[i])))
+            )
+        }
+
+    def turns_without(self, missing: Collection[int]) -> dict:
+        """Return the turns of the slots that keep their block."""
+        return {i: t for i, t in self.turns.items() if i not in missing}
+
+    def numbered(self, taken: Collection[str]) -> "Selection":
+        """Return the same selection with a title that is not taken yet."""
+        numbered = replace(self, number=1)
+        while numbered.title() in taken:
+            numbered = replace(numbered, number=numbered.number + 1)
+        return numbered
+
+
+class Blocks(NamedTuple):
+    """The blocks of a selection.
+
+    Attributes
+    ----------
+    nodes, edges : dict
+        Arguments of :meth:`pormake.Builder.make_bbs_by_type`.
+    slots : dict of int to block or None
+        What to put on single slots instead.
+    missing : Missing or None
+        What is taken out again.
+    cap : str or BuildingBlock
+        What closes the ends that this leaves.
+    """
+
+    nodes: dict[int, Block]
+    edges: dict[EdgeType | int, BuildingBlock | None]
+    slots: dict[int, Block | None]
+    missing: Missing | None = None
+    cap: str | BuildingBlock = "H"
 
     @property
-    def title(self) -> str:
-        """str: Short name for the structure, usable as a file name."""
-        blocks = [
-            Path(reference).stem if is_file(reference) else reference
-            for group in (self.nodes, self.edges)
-            for _, reference in sorted(group.items())
-        ]
-        parts = [self.topology, *dict.fromkeys(blocks)]
-        if self.supercell != (1, 1, 1):
-            parts.append("x".join(map(str, self.supercell)))
-        return re.sub(r"[^A-Za-z0-9_.+-]+", "_", "-".join(parts))[:100]
+    def are_periodic(self) -> bool:
+        """bool: Whether the nodes are rods or sheets."""
+        return is_periodic(self.nodes)
+
+    def by_slot(self, topology: Topology) -> list[Block | None]:
+        """Return the block of every slot, as the builders take them."""
+        bbs = Builder().make_bbs_by_type(topology, self.nodes, self.edges)
+        for i, block in self.slots.items():
+            bbs[i] = None if block is None else block.copy()
+        if self.missing:
+            bbs = take_out(bbs, topology, self.missing, self.cap)
+        return bbs
 
 
-def is_file(reference: str) -> bool:
-    """Tell whether a block reference names a file, not a database entry."""
-    return reference.endswith(".xyz")
+def plain_text(text: str) -> str:
+    """Return a text in characters that suit the names of all files."""
+    return re.sub(r"[^A-Za-z0-9_.+-]+", "_", text)
+
+
+def edge_order(edge_type: EdgeType | int) -> tuple:
+    """Sort types of edges before classes, and those from -1 downwards."""
+    if isinstance(edge_type, int):
+        return (1, -edge_type)
+    return (0, *edge_type)
 
 
 def parse_node_type(text: str) -> int:
@@ -101,8 +244,10 @@ def parse_node_type(text: str) -> int:
     return int(text)
 
 
-def parse_edge_type(text: str) -> EdgeType:
-    """Read an edge type such as ``"0-1"``; the order does not matter."""
+def parse_edge_type(text: str) -> EdgeType | int:
+    """Read an edge type such as ``"0-1"``, in any order, or class ``"-2"``."""
+    if re.fullmatch(r"-[1-9][0-9]{0,3}", text):
+        return int(text)
     if not re.fullmatch(r"[0-9]{1,4}-[0-9]{1,4}", text):
         raise SelectionError(
             f"{text!r} is not an edge type. Join its two node types with a "
@@ -112,137 +257,57 @@ def parse_edge_type(text: str) -> EdgeType:
     return first, second
 
 
-def parse_supercell(text: str) -> tuple[int, int, int]:
-    """Read a supercell such as ``"2"`` or ``"2x2x1"``."""
-    numbers = re.fullmatch(r"([1-9]\d?)(?:x([1-9]\d?)x([1-9]\d?))?", text)
-    if not numbers:
-        raise SelectionError(f"{text!r} is not a supercell, such as 2 or 2x2x1")
-    a, b, c = numbers.groups()
-    return int(a), int(b or a), int(c or a)
+def parse_slot(text: str) -> int:
+    """Read the number of a slot such as ``"33"``."""
+    if not re.fullmatch(r"[0-9]{1,6}", text):
+        raise SelectionError(f"{text!r} is not a slot, such as 33")
+    return int(text)
 
 
-def load_topology(database: Database, name: str) -> Topology:
-    """Load a net, or explain in one sentence why that is impossible.
-
-    Raises
-    ------
-    UnknownNameError
-        If no net has that name.
-    NetUnavailableError
-        If the net may be in RCSR, whose data cannot be provided.
-    SelectionError
-        If the net exists but cannot be used.
-    """
-    try:
-        return database.get_topology(name)
-    # The messages of the database name directories of this computer, which
-    # visitors of the web page should not see.
-    except TopologyNotFoundError as error:
-        raise UnknownNameError(
-            f"There is no net called {name!r}." + error.suggestion
-        ) from None
-    except RcsrError as error:
-        # The database notes what the name may have been meant to be.
-        notes = getattr(error, "__notes__", ())
-        raise NetUnavailableError(
-            " ".join(
-                [
-                    f"The net {name!r} does not come with PORMAKE, and the "
-                    "data of RCSR, which may have it, is not available.",
-                    *notes,
-                ]
-            )
-        ) from error
-    except ValueError as error:
-        reason = str(error).replace(f"{database.topo_dir}{os.sep}", "")
+def parse_mirror(text: str) -> str:
+    """Read the choice for mirror images."""
+    if text not in MIRROR:
         raise SelectionError(
-            f"The net {name!r} cannot be loaded: {reason}"
-        ) from error
-
-
-def load_block(database: Database, reference: str) -> BuildingBlock:
-    """Load a building block from the database, or from an ``.xyz`` file.
-
-    Raises
-    ------
-    UnknownNameError
-        If the database has no such block or the file does not exist.
-    SelectionError
-        If the file is not a usable building block.
-    """
-    if is_file(reference):
-        return read_block_file(Path(reference))
-    # The database looks up the last part of a path, whatever comes before.
-    if reference not in database.building_block_list:
-        raise UnknownNameError(
-            f"There is no building block called {reference!r}."
-            + did_you_mean(reference, database.building_block_list)
+            f"{text!r} is not a choice for mirror images. It must be one of "
+            f"{', '.join(MIRROR)}."
         )
-    return database.get_building_block(reference)
+    return text
 
 
-def read_block_file(path: Path) -> BuildingBlock:
-    """Read a building block and check what the builder relies on.
+def larger_cell(net: Net, repeats: tuple[int, int, int] | None) -> str | None:
+    """Write the supercell that a builder recommends.
 
-    Raises
-    ------
-    UnknownNameError
-        If the file does not exist.
-    SelectionError
-        If the file cannot be read or describes no usable building block.
+    Parameters
+    ----------
+    net : Net
+        What was built on.
+    repeats : tuple of int or None
+        ``info["better_supercell"]`` of the framework, which counts the cells
+        that were built.
     """
-    if not path.is_file():
-        raise UnknownNameError(f"There is no file {str(path)!r}.")
-    try:
-        n_declared = int(path.read_text(encoding="utf-8").split("\n", 1)[0])
-        if n_declared < 1:
-            raise ValueError("the number of atoms must be positive")
-        block = BuildingBlock(path)
-    except Exception as error:
-        detail = str(error) if isinstance(error, ValueError) else repr(error)
-        raise SelectionError(
-            f"{path.name} is not a readable building block ({detail}). "
-            + _XYZ_FORMAT
-        ) from error
-
-    if problem := _find_problem(block, n_declared):
-        raise SelectionError(f"{path.name} cannot be used: {problem}")
-    return block
+    # Repeating a net with lowered symmetry changes its later steps.
+    if repeats is None or net.symmetry:
+        return None
+    return "x".join(
+        str(n * m) for n, m in zip(net.supercell, repeats, strict=True)
+    )
 
 
-def _find_problem(block: BuildingBlock, n_declared: int) -> str:
-    """Return what makes a block unusable, or an empty string."""
-    n_atoms = block.n_atoms
-    if n_atoms != n_declared:
-        return f"it announces {n_declared} atoms but lists {n_atoms}."
-    if not np.isfinite(block.atoms.positions).all():
-        return "a coordinate is not a finite number."
-    if block.n_connection_points < 2:
-        return (
-            f"it has {block.n_connection_points} connection points (atoms "
-            "called X) and needs at least 2."
-        )
-    if (block.lengths < 1e-3).any():
-        return "a connection point lies at the center of all of them."
+class _Place(NamedTuple):
+    """Where a block was chosen: its words, its block and what it has to hold.
 
-    bonds = np.asarray(block.bonds, dtype=int).reshape(-1, 2)
-    if ((bonds < 0) | (bonds >= n_atoms)).any():
-        return f"a bond names an atom outside 0 to {n_atoms - 1}."
-    # The builder replaces every X by a bond to the atom behind it.
-    is_x = np.array(block.atoms.get_chemical_symbols()) == "X"
-    for index in block.connection_point_indices:
-        partners = set(bonds[(bonds == index).any(axis=1)].flat) - {index}
-        if all(is_x[partner] for partner in partners):
-            return (
-                f"connection point {index} has no bond to an atom that is "
-                "not a connection point."
-            )
-    return ""
+    ``needed`` is the number of neighbors.
+    """
+
+    name: str
+    reference: str
+    block: Block
+    needed: int
 
 
 def resolve_blocks(
     selection: Selection, topology: Topology, load: BlockLoader
-) -> tuple[dict[int, BuildingBlock], dict[EdgeType, BuildingBlock]]:
+) -> Blocks:
     """Load the chosen blocks and check them against the net.
 
     Parameters
@@ -250,156 +315,227 @@ def resolve_blocks(
     selection : Selection
         The choice to check.
     topology : Topology
-        The net called ``selection.topology``.
+        The net that ``selection.net`` stands for.
     load : callable
-        Returns the building block that a reference stands for.
-
-    Returns
-    -------
-    node_bbs, edge_bbs : dict
-        Arguments for :meth:`pormake.Builder.build_by_type`.
+        Returns the building block with a name.
 
     Raises
     ------
     SelectionError
-        If a type does not exist in the net, a node type has no block, or a
-        block has the wrong number of connection points.
+        If a type or slot does not exist in the net, a node type has no block,
+        a block has the wrong number of connection points, or rods and sheets
+        are used where they cannot be.
     """
     coordination = node_coordination(topology)
-    edge_types = list_edge_types(topology)
+    check_places(selection, topology)
 
+    @functools.cache
+    def resolve(reference):
+        return resolve_reference(reference, load) if reference else None
+
+    blocks = Blocks(
+        {t: resolve(selection.nodes[t]) for t in coordination},
+        {t: resolve(reference) for t, reference in selection.edges.items()},
+        {i: resolve(reference) for i, reference in selection.slots.items()},
+    )
+    nodes, edges = [], []
+    for t, cn in coordination.items():
+        reference = selection.nodes[t]
+        nodes.append(_Place(f"node type {t}", reference, blocks.nodes[t], cn))
+    for t, reference in selection.edges.items():
+        name = f"edge type {format_edge_type(t)}"
+        edges.append(_Place(name, reference, blocks.edges[t], 2))
+    for i, reference in selection.slots.items():
+        t = int(topology.node_types[i])
+        places = edges if t < 0 else nodes
+        needed = 2 if t < 0 else coordination[t]
+        places.append(_Place(f"slot {i}", reference, blocks.slots[i], needed))
+    edges = [place for place in edges if place.block is not None]
+
+    if selection.defects:
+        if blocks.are_periodic:
+            raise SelectionError(
+                "Only ordinary blocks can be taken out, but no rods or "
+                "sheets, nor linkers between them."
+            )
+        blocks = blocks._replace(
+            missing=selection.find_missing(topology),
+            cap=resolve_cap(selection.defects.cap, load),
+        )
+
+    for place in edges:
+        if isinstance(place.block, PeriodicBlock):
+            raise SelectionError(
+                f"{place.reference} is a {kind_of(place.block)}, which goes "
+                "on the nodes of a net and cannot be a linker."
+            )
+    if any(isinstance(place.block, PeriodicBlock) for place in nodes):
+        _check_periodic(selection, topology, nodes, edges)
+        return blocks
+
+    if selection.mirror != "auto" and not BUILDER_MIRRORS:
+        raise SelectionError(
+            "Only rods and sheets come with a choice for mirror images."
+        )
+    for place in [*nodes, *edges]:
+        if place.block.n_connection_points != place.needed:
+            raise SelectionError(
+                f"{place.reference} has {place.block.n_connection_points} "
+                f"connection points, but {place.name} needs {place.needed}."
+            )
+        if place.needed == 1:
+            raise SelectionError(
+                f"{place.name.capitalize()} has only one neighbor, which "
+                "does not tell how to turn a block. Use a net without loose "
+                "ends."
+            )
+    for i in selection.turns:
+        _check_turn(selection, topology, i)
+    return blocks
+
+
+def resolve_cap(cap: str, load: BlockLoader) -> str | BuildingBlock:
+    """Return the symbol of an element, or the block of a reference."""
+    if cap in ELEMENTS:
+        return cap
+    try:
+        block = resolve_reference(cap, load)
+    except UnknownNameError as error:
+        if is_file(cap):
+            raise
+        raise UnknownNameError(
+            f"{cap!r} is neither the symbol of an element, such as H, nor a "
+            "building block."
+        ) from error
+    check_cap(cap, block)
+    return block
+
+
+def check_places(selection: Selection, topology: Topology) -> None:
+    """Check that the net has what blocks were chosen for.
+
+    Raises
+    ------
+    SelectionError
+        If a type or slot does not exist, or a node has no block.
+    """
+    coordination = node_coordination(topology)
     for t in selection.nodes:
         if t not in coordination:
             raise SelectionError(
                 f"{topology.name} has no node type {t}. Its node types are "
                 f"{', '.join(map(str, coordination))}."
             )
-    for pair in selection.edges:
-        if pair not in edge_types:
+    edge_types = list_edge_types(topology)
+    known = {*edge_types, *topology.node_types[topology.edge_indices].tolist()}
+    for t in [*selection.edges, *selection.defects.drawn]:
+        if t not in known:
             raise SelectionError(
-                f"{topology.name} has no edge type {format_edge_type(pair)}. "
+                f"{topology.name} has no edge type {format_edge_type(t)}. "
                 "Its edge types are "
                 f"{', '.join(map(format_edge_type, edge_types))}."
             )
+    for i in [*selection.slots, *selection.turns]:
+        if i >= topology.n_slots:
+            raise SelectionError(
+                f"{topology.name} has no slot {i}. Its slots are 0 to "
+                f"{topology.n_slots - 1}."
+            )
     for t, cn in coordination.items():
-        if t not in selection.nodes:
+        if not selection.nodes.get(t):
             raise SelectionError(
                 f"Node type {t} of {topology.name} needs a building block "
                 f"with {cn} connection points."
             )
-
-    node_bbs = {
-        t: _load_matching(load, selection.nodes[t], cn, f"node type {t}")
-        for t, cn in coordination.items()
-    }
-    edge_bbs = {
-        pair: _load_matching(
-            load, reference, 2, f"edge type {format_edge_type(pair)}"
-        )
-        for pair, reference in selection.edges.items()
-    }
-    return node_bbs, edge_bbs
+    for i, reference in selection.slots.items():
+        if not reference and topology.node_types[i] >= 0:
+            raise SelectionError(
+                f"Slot {i} of {topology.name} is a node and needs a block."
+            )
 
 
-def _load_matching(
-    load: BlockLoader, reference: str, needed: int, place: str
-) -> BuildingBlock:
-    """Load a block and check its number of connection points."""
-    block = load(reference)
-    if block.n_connection_points != needed:
+def _check_turn(selection: Selection, topology: Topology, i: int) -> None:
+    """Check the order of the connection points that is set for a slot."""
+    n = len(topology.neighbor_list[i])
+    if sorted(selection.turns[i]) != list(range(n)):
         raise SelectionError(
-            f"{reference} has {block.n_connection_points} connection points, "
-            f"but {place} needs {needed}."
+            f"The turn of slot {i} has to name each of its connection points "
+            f"0 to {n - 1} once."
         )
-    return block
 
 
-def node_coordination(topology: Topology) -> dict[int, int]:
-    """Return the coordination number of every node type."""
-    return {
-        int(t): int(cn)
-        for t, cn in zip(
-            topology.unique_node_types, topology.unique_cn, strict=True
+def _check_periodic(
+    selection: Selection,
+    topology: Topology,
+    nodes: list[_Place],
+    edges: list[_Place],
+) -> None:
+    """Check a selection with rods or sheets on some nodes."""
+    first = next(p for p in nodes if isinstance(p.block, PeriodicBlock))
+    block = first.block
+    kind = kind_of(block)
+    if topology.periodicity != 3 - block.periodicity:
+        needed = {
+            "rod": "a layer net, such as hcb or sql",
+            "sheet": f"a chain of sheets, which is the net {STACK}",
+        }[kind]
+        found = {
+            1: "a chain",
+            2: "a layer",
+            3: "a net in three dimensions",
+        }[topology.periodicity]
+        raise SelectionError(
+            f"{first.reference} is a {kind} and needs {needed}, but "
+            f"{topology.name} is {found}."
         )
-    }
+    for place in nodes:
+        if getattr(place.block, "periodicity", 0) != block.periodicity:
+            raise SelectionError(
+                f"{first.reference} on {first.name} is a {kind} and "
+                f"{place.reference} on {place.name} is not. The nodes of a "
+                f"structure are all {kind}s or none of them is."
+            )
+        if place.block.n_connection_points < place.needed:
+            raise SelectionError(
+                f"{place.reference} has {place.block.n_connection_points} "
+                f"connection points per period, but {place.name} has "
+                f"{place.needed} neighbors to reach."
+            )
+    for place in edges:
+        if place.block.n_connection_points % 2:
+            raise SelectionError(
+                f"{place.reference} has {place.block.n_connection_points} "
+                f"connection points, but a linker between {kind}s needs an "
+                "even number, half of them for each side."
+            )
+    if selection.turns or selection.options.changed():
+        raise SelectionError(
+            "Turns of single blocks, the accuracy, the orientation and the "
+            f"gap can only be set for ordinary blocks, not for {kind}s."
+        )
+    along = [n > 1 for n in selection.net.supercell]
+    if kind == "rod" and along[2]:
+        raise SelectionError(
+            "Rods already repeat along c, so only a and b can have more than "
+            "one cell, such as 2x2x1."
+        )
+    if kind == "sheet" and (along[0] or along[1]):
+        raise SelectionError(
+            "Sheets already repeat along a and b, so only c can have more "
+            "than one cell, such as 1x1x2."
+        )
 
 
-def list_edge_types(topology: Topology) -> list[EdgeType]:
-    """Return every edge type as a sorted pair of node types."""
-    return [(int(a), int(b)) for a, b in topology.unique_edge_types]
-
-
-def format_edge_type(pair: EdgeType) -> str:
-    """Write an edge type the way :func:`parse_edge_type` reads it."""
-    return f"{pair[0]}-{pair[1]}"
-
-
-def iter_fits(
-    topology: Topology, node_type: int, blocks: Iterable[BuildingBlock]
-) -> Iterator[tuple[str, float]]:
-    """Yield the name and RMSD of every block that has the right size.
-
-    Blocks with another number of connection points are left out.
-    """
-    index = list(node_coordination(topology)).index(node_type)
-    target = topology.unique_local_structures[index]
-    needed = topology.unique_cn[index]
-    locator = Locator()
-    for block in blocks:
-        if block.n_connection_points == needed:
-            yield block.name, float(locator.calculate_rmsd(target, block))
-
-
-def python_code(selection: Selection, node_types: Iterable[int]) -> str:
-    """Write a script that builds the selection with the Python API.
-
-    Node types that have no block yet are marked for the reader to fill in.
-    """
-
-    def load_call(reference):
-        if is_file(reference):
-            return f"pm.BuildingBlock({_quote(reference)})"
-        return f"database.get_building_block({_quote(reference)})"
-
-    topology = f"database.get_topology({_quote(selection.topology)})"
-    if selection.supercell != (1, 1, 1):
-        topology += f" * {selection.supercell}"
-
-    lines = [
-        "import pormake as pm",
-        "",
-        "database = pm.Database()",
-        f"topology = {topology}",
-        "",
-        "node_bbs = {",
-    ]
-    for t in node_types:
-        if t in selection.nodes:
-            lines.append(f"    {t}: {load_call(selection.nodes[t])},")
+def iter_blocks(
+    topology: Topology, blocks: Blocks
+) -> Iterator[tuple[int, Block | None]]:
+    """Yield the number and the block of every slot without copying blocks."""
+    pairs = topology.edge_types.tolist()
+    for i, t in enumerate(topology.node_types.tolist()):
+        if i in blocks.slots:
+            yield i, blocks.slots[i]
+        elif t >= 0:
+            yield i, blocks.nodes[t]
         else:
-            lines.append(f"    {t}: None,  # choose a building block")
-    lines.append("}")
-    call = "topology, node_bbs"
-    if selection.edges:
-        lines.append("edge_bbs = {")
-        lines += [
-            f"    {pair}: {load_call(reference)},"
-            for pair, reference in sorted(selection.edges.items())
-        ]
-        lines.append("}")
-        call += ", edge_bbs"
-    lines += [
-        "",
-        f"framework = pm.Builder().build_by_type({call})",
-        f"framework.write_cif({_quote(selection.title + '.cif')})",
-    ]
-    return "\n".join(lines) + "\n"
-
-
-def _quote(text: str) -> str:
-    """Write a string literal that Python reads back unchanged."""
-    # Printable text reads the same as JSON and as Python, with the double
-    # quotes that the documentation uses.
-    if text.isprintable():
-        return json.dumps(text, ensure_ascii=False)
-    return repr(text)
+            pair = tuple(pairs[i])
+            yield i, blocks.edges.get(t, blocks.edges.get(pair))

@@ -24,7 +24,7 @@ your change.
 | role | file | responsibility | read or update when |
 | --- | --- | --- | --- |
 | purpose | [purpose.md](purpose.md) | What PORMAKE is for, what it leaves out, where each kind of fact is defined, and the known limits | The scope, a source of truth or a known limit changes |
-|  | [domain.md](domain.md) | The words of the project: net, slot, types, building block, permutation, twist, rod, sheet, and those of the decomposer | A term is unclear, or a new concept gets a name |
+|  | [domain.md](domain.md) | The words of the project: net, slot, types, building block, permutation, twist, strain, rod, sheet, and those of the decomposer | A term is unclear, or a new concept gets a name |
 | architecture | [architecture.md](architecture.md) | The build pipeline, the modules and their dependency direction, and the invariants with the tests that protect them | A module is added or gets a new dependency, or an invariant is touched |
 |  | [data-sources.md](data-sources.md) | Bundled files, RCSR and its corrections, the cache, the block formats, and how to add a net source, a net or a block | A reader, a data file, a download or a correction changes |
 |  | [numerics.md](numerics.md) | Numerical tolerances, search limits and weights: value, place and reason | A threshold changes, or a result differs in the last digits |
