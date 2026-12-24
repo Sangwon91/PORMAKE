@@ -8,13 +8,18 @@ touches: the topologies and building blocks it returns are the inputs the
 are not on disk come from RCSR through :mod:`pormake.rcsr`.
 """
 
-import difflib
+import functools
 import warnings
 from pathlib import Path
 
 from .building_block import BuildingBlock
 from .log import logger
-from .rcsr import RcsrClient, RcsrError, TopologyNotFoundError
+from .rcsr import (
+    RcsrClient,
+    RcsrError,
+    TopologyNotFoundError,
+    did_you_mean,
+)
 from .topology import Topology
 
 
@@ -22,7 +27,7 @@ class BuildingBlockNotFoundError(KeyError):
     """No building block has the requested name."""
 
     def __str__(self) -> str:
-        # KeyError would print the message as a quoted literal.
+        """Return the message; ``KeyError`` would return its ``repr``."""
         return str(self.args[0])
 
 
@@ -34,28 +39,18 @@ def _check_topology_name(name: str) -> None:
     ValueError
         If ``name`` is empty or contains a path.
     """
-    if (
-        not name
-        or name != Path(name).name
-        or "\\" in name
-        or ".." in name
-        or "\0" in name
-    ):
+    # The colon would select a drive on Windows.
+    if not name or ".." in name or not set(name).isdisjoint("/\\:\0"):
         raise ValueError(f"invalid topology name: {name!r}")
-
-
-def _close_names(name: str, known: list[str]) -> str:
-    matches = difflib.get_close_matches(name, known, n=5)
-    return ", ".join(matches)
 
 
 class Database:
     """Load the bundled topology and building-block libraries by name.
 
     PORMAKE ships a ``database/`` directory containing abstract nets as
-    ``.cgd`` files and molecular building blocks as ``.xyz`` files. ``Database`` is the
-    central registry that resolves names to fully constructed
-    :class:`~pormake.topology.Topology` and
+    ``.cgd`` files and molecular building blocks as ``.xyz`` files.
+    ``Database`` is the central registry that resolves names to fully
+    constructed :class:`~pormake.topology.Topology` and
     :class:`~pormake.building_block.BuildingBlock` objects, so the rest
     of the assembly pipeline can request components by short name
     instead of file path.
@@ -114,7 +109,11 @@ class Database:
                 raise FileNotFoundError(f"{directory} does not exist.")
 
         self.download = download
-        self._rcsr = RcsrClient()
+
+    @functools.cached_property
+    def _rcsr(self):
+        """RcsrClient: Created on first use, as most sessions need none."""
+        return RcsrClient()
 
     def _get_topology_list(self):
         """Return the names of all topologies in ``topo_dir``.
@@ -207,7 +206,8 @@ class Database:
         Raises
         ------
         ValueError
-            If ``name`` contains a path, or the net is malformed.
+            If ``name`` contains a path, or the net is malformed or does
+            not reproduce its declared connectivity.
         pormake.rcsr.TopologyNotFoundError
             If no net has that name. This is a ``KeyError``.
         pormake.rcsr.RcsrError
@@ -222,34 +222,31 @@ class Database:
                 error.add_note(f"While loading the topology file {path}")
                 raise
 
-        if not self.download:
-            raise TopologyNotFoundError(
-                name,
-                self.topology_list,
-                f"there is no {path} and download=False",
-            )
+        known = self.topology_list
+        place = f"in {self.topo_dir}"
+        if self.download:
+            try:
+                return self._get_rcsr_topology(name)
+            except TopologyNotFoundError:
+                known += self._rcsr.names()
+                place += " or in RCSR"
+            except RcsrError as error:
+                # Without the RCSR names, a typo is the likelier cause.
+                if hint := did_you_mean(name, known):
+                    error.add_note(hint.strip())
+                raise
+        raise TopologyNotFoundError(
+            f"there is no topology {name!r} {place}."
+            + did_you_mean(name, known)
+        )
 
-        net = self._get_rcsr_net(name)
+    def _get_rcsr_topology(self, name):
+        """Build the RCSR net called ``name``."""
+        net = self._rcsr.get(name)
         try:
             return Topology.from_net(net)
         except Exception as error:
             error.add_note(f"While building the RCSR net {name!r}")
-            raise
-
-    def _get_rcsr_net(self, name):
-        """Look ``name`` up in RCSR, adding local names to the errors."""
-        try:
-            return self._rcsr.get(name)
-        except TopologyNotFoundError:
-            # A failed lookup has loaded every RCSR file, so this is local.
-            raise TopologyNotFoundError(
-                name,
-                self.topology_list + self._rcsr.names(),
-                f"it is neither in {self.topo_dir} nor in RCSR",
-            ) from None
-        except RcsrError as error:
-            if close := _close_names(name, self.topology_list):
-                error.add_note(f"Close names in {self.topo_dir}: {close}")
             raise
 
     def get_topo(self, name):
@@ -281,10 +278,10 @@ class Database:
         path = self.bb_dir / (stem + ".xyz")
 
         if not path.is_file():
-            message = f"unknown building block {stem!r}: there is no {path}."
-            if close := _close_names(stem, self.bb_list):
-                message += f" Did you mean: {close}?"
-            raise BuildingBlockNotFoundError(message)
+            raise BuildingBlockNotFoundError(
+                f"there is no building block {stem!r} in {self.bb_dir}."
+                + did_you_mean(stem, self.bb_list)
+            )
 
         try:
             return BuildingBlock(path)

@@ -5,10 +5,7 @@ import warnings
 import pytest
 
 import pormake
-from pormake.rcsr import (
-    RcsrOfflineError,
-    TopologyNotFoundError,
-)
+from pormake.rcsr import RcsrOfflineError, TopologyNotFoundError
 
 # A minimal layer record: enough for the lookup, which never builds it here.
 HCB = """start
@@ -44,7 +41,7 @@ def offline_cache(monkeypatch, tmp_path):
 
 @pytest.fixture
 def database():
-    """Shadow the session fixture, whose client ignores the isolation above."""
+    """Shadow the session fixture, which would keep this test's cache."""
     return pormake.Database()
 
 
@@ -73,6 +70,7 @@ def built_from(monkeypatch):
 
 @pytest.fixture
 def topo_dir(tmp_path, database):
+    """Return a private topology directory holding only ``pcu``."""
     directory = tmp_path / "topologies"
     directory.mkdir()
     shutil.copy(database.topo_dir / "pcu.cgd", directory)
@@ -122,7 +120,7 @@ def test_offline_error_still_suggests_bundled_names():
 
 
 def test_download_disabled_never_consults_rcsr(cached_rcsr, built_from):
-    with pytest.raises(TopologyNotFoundError, match="download"):
+    with pytest.raises(TopologyNotFoundError, match="no topology 'hcb'"):
         pormake.Database(download=False).get_topology("hcb")
     assert built_from == []
 
@@ -178,7 +176,7 @@ def test_get_topology_does_not_warn(database):
 
 @pytest.mark.parametrize(
     "name",
-    ["../outside", "..", "sub/pcu", "sub\\pcu", "/etc/passwd", "", "a\0b"],
+    ["../outside", "..", "sub/pcu", "sub\\pcu", "/pcu", "C:pcu", "", "a\0b"],
 )
 def test_topology_name_cannot_leave_topo_dir(topo_dir, built_from, name):
     shutil.copy(topo_dir / "pcu.cgd", topo_dir.parent / "outside.cgd")

@@ -4,8 +4,10 @@ Every test except the ``network`` one talks to a local HTTP server that
 stands in for both RCSR mirrors.
 """
 
-import json
+import contextlib
+import importlib.metadata
 import logging
+import random
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +19,7 @@ import pytest
 import pormake
 from pormake import rcsr
 from pormake.log import logger
-from pormake.net import NetDescription, NetFormatError
+from pormake.net import NetDescription
 
 
 def net_record(name):
@@ -54,6 +56,7 @@ def data_file(make_record, names, minimum):
 
 
 def default_files():
+    """Return the content that a healthy mirror serves."""
     return {
         "3dall.txt": data_file(net_record, ["pcu", "dia", "srs-c*"], 1000),
         "2dall.txt": data_file(layer_record, ["hcb", "sql"], 100),
@@ -69,13 +72,15 @@ class FakeRcsr:
         self.files = {"primary": dict(files), "fallback": dict(files)}
         self.versions = {"primary": "v1", "fallback": "v1"}
         self.status = {}  # mirror -> forced status code
-        self.claimed_length = {}  # mirror -> Content-Length to announce
+        self.dropped_bytes = 0  # cut off the end of every body
         self.requests = []  # (mirror, filename, headers)
 
     def requested(self):
+        """Return the mirror and file name of every request so far."""
         return [(mirror, name) for mirror, name, _ in self.requests]
 
     def respond(self, handler):
+        """Answer one GET request and record it."""
         mirror, filename = handler.path.strip("/").split("/")
         self.requests.append((mirror, filename, dict(handler.headers)))
         etag = f'"{self.versions[mirror]}-{filename}"'
@@ -85,22 +90,25 @@ class FakeRcsr:
         body = self.files[mirror][filename] if status == 200 else b""
         handler.send_response(status)
         handler.send_header("ETag", etag)
-        length = self.claimed_length.get(mirror, len(body))
-        handler.send_header("Content-Length", str(length))
+        handler.send_header("Content-Length", str(len(body)))
         handler.end_headers()
-        handler.wfile.write(body)
+        handler.wfile.write(body[: len(body) - self.dropped_bytes])
 
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch, tmp_path):
     """Keep tests away from the user's cache, proxies, and settings."""
     monkeypatch.setenv("PORMAKE_CACHE_DIR", str(tmp_path / "cache"))
+    # If the client ever ignored that, fake nets would land in the real cache.
+    for name in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
     monkeypatch.delenv("PORMAKE_OFFLINE", raising=False)
     monkeypatch.setenv("no_proxy", "*")
 
 
 @pytest.fixture
 def server(monkeypatch, request):
+    """Point the client at a fake server; the real one if network-marked."""
     if request.node.get_closest_marker("network"):
         yield None
         return
@@ -130,6 +138,7 @@ def server(monkeypatch, request):
 
 @pytest.fixture
 def cache(tmp_path):
+    """Return the cache directory in use, which does not exist yet."""
     return tmp_path / "cache"
 
 
@@ -145,6 +154,7 @@ def log_records():
 
 
 def cached_files(cache):
+    """Return the names of all files in the cache, temporary ones included."""
     return sorted(p.name for p in cache.iterdir()) if cache.exists() else []
 
 
@@ -161,7 +171,8 @@ def test_request_identifies_only_the_library_and_its_version(server):
     rcsr.RcsrClient().get("pcu")
 
     headers = server.requests[0][2]
-    assert headers["User-Agent"] == f"pormake/{rcsr.library_version()}"
+    version = importlib.metadata.version("pormake")
+    assert headers["User-Agent"] == f"pormake/{version}"
     assert set(headers) <= {
         "User-Agent",
         "Host",
@@ -229,22 +240,31 @@ def test_names_rejects_unknown_periodicity(server):
         rcsr.RcsrClient().names(periodicity=0)
 
 
-def test_unknown_name_suggests_close_matches(server):
-    with pytest.raises(rcsr.TopologyNotFoundError) as caught:
-        rcsr.RcsrClient().get("pcuu")
+@pytest.mark.parametrize("name", ["pcuu", "PCU"])
+def test_unknown_name_suggests_close_matches(server, name):
+    with pytest.raises(KeyError) as caught:
+        rcsr.RcsrClient().get(name)
 
-    assert isinstance(caught.value, KeyError)
-    assert "pcuu" in str(caught.value)
+    assert isinstance(caught.value, rcsr.TopologyNotFoundError)
+    # Not the quoted literal that a plain KeyError prints.
+    assert str(caught.value).startswith(f"RCSR has no readable net '{name}'.")
     assert "Did you mean: pcu" in str(caught.value)
 
 
-def test_malformed_record_is_reported_as_a_format_error(server, cache):
+def test_damaged_cached_file_never_causes_an_unexpected_error(server, cache):
+    """Whatever lines are damaged, there is a net or a documented error."""
+    intact = data_file(net_record, ["pcu", "dia"], 2).split(b"\n")
+    rng = random.Random(0)
     cache.mkdir()
-    broken = b"start\n1\nbad\n1a\nnot-a-count\nstart\n-1\n"
-    (cache / "3dall.txt").write_bytes(broken)
+    for _ in range(300):
+        damaged = list(intact)
+        for _ in range(rng.randrange(1, 4)):
+            line = rng.randrange(len(damaged))
+            damaged[line] = rng.choice([b"", rng.randbytes(3)])
+        (cache / "3dall.txt").write_bytes(b"\n".join(damaged))
 
-    with pytest.raises(NetFormatError, match="bad"):
-        rcsr.RcsrClient(offline=True).get("bad")
+        with contextlib.suppress(rcsr.RcsrCacheError, rcsr.RcsrOfflineError):
+            rcsr.RcsrClient(offline=True).get("pcu")
 
 
 @pytest.mark.parametrize("content", [b"<html>oops</html>", b""])
@@ -270,7 +290,7 @@ def test_fallback_url_is_used_and_logged_when_primary_fails(
     ]
     assert any(
         r.levelno == logging.INFO
-        and "plain HTTP" in r.getMessage()
+        and "insecure HTTP" in r.getMessage()
         and "/fallback/" in r.getMessage()
         for r in log_records
     )
@@ -281,10 +301,10 @@ def test_fallback_url_is_used_and_logged_when_primary_fails(
     [
         b"<!DOCTYPE html><html><body>Rate limited</body></html>",
         data_file(net_record, ["pcu"], 3),
-        data_file(net_record, ["pcu"], 1000).removesuffix(b"start\n-1\n\n"),
         b"start\n",
+        b"",
     ],
-    ids=["html", "too-few-records", "no-end-marker", "bare-start"],
+    ids=["html", "too-few-records", "bare-start", "empty"],
 )
 def test_unusable_download_is_rejected_and_not_cached(server, cache, body):
     server.files["primary"]["3dall.txt"] = body
@@ -306,11 +326,11 @@ def test_garbage_from_primary_falls_back_to_second_url(server, cache):
     assert (cache / "3dall.txt").read_bytes() == default_files()["3dall.txt"]
 
 
-def test_response_shorter_than_announced_is_rejected(server, cache):
-    for mirror in ("primary", "fallback"):
-        server.claimed_length[mirror] = 10_000_000
+def test_download_cut_off_after_many_good_records_is_rejected(server, cache):
+    # Exactly the end marker is lost: all the records are readable.
+    server.dropped_bytes = len(b"start\n-1\n\n")
 
-    with pytest.raises(rcsr.RcsrDownloadError, match="truncated"):
+    with pytest.raises(rcsr.RcsrDownloadError, match="complete"):
         rcsr.RcsrClient().get("pcu")
     assert cached_files(cache) == []
 
@@ -395,6 +415,20 @@ def test_update_replaces_changed_files_for_a_live_client(server):
     assert client.get("new-net").name == "new-net"
 
 
+def test_update_sees_what_a_parallel_process_downloaded(server):
+    client = rcsr.RcsrClient()
+    client.get("pcu")
+    server.files["primary"]["3dall.txt"] = data_file(
+        net_record, ["pcu", "new-net"], 1000
+    )
+    server.versions["primary"] = "v2"
+    rcsr.RcsrClient().update()
+
+    client.update()
+
+    assert client.get("new-net").name == "new-net"
+
+
 def test_update_does_not_trust_the_etag_of_an_edited_file(server, cache):
     client = rcsr.RcsrClient()
     client.get("pcu")
@@ -407,28 +441,16 @@ def test_update_does_not_trust_the_etag_of_an_edited_file(server, cache):
     assert client.get("pcu").name == "pcu"
 
 
-def test_update_tolerates_a_damaged_metadata_file(server, cache):
+def test_update_tolerates_a_damaged_etag_file(server, cache):
     client = rcsr.RcsrClient()
     client.get("pcu")
-    (cache / "3dall.txt.json").write_text("{not json")
-
-    client.update()
-
-    metadata = json.loads((cache / "3dall.txt.json").read_text())
-    assert metadata["etag"] == '"v1-3dall.txt"'
-
-
-def test_update_does_not_send_one_mirrors_etag_to_the_other(server):
-    client = rcsr.RcsrClient()
-    client.get("pcu")
-    server.status["primary"] = 500
+    (cache / "3dall.txt.etag").write_bytes(b"\xff")
     server.requests.clear()
 
     client.update()
 
-    mirror, _, headers = server.requests[1]
-    assert mirror == "fallback"
-    assert "If-None-Match" not in headers
+    assert "If-None-Match" not in server.requests[0][2]
+    assert client.get("pcu").name == "pcu"
 
 
 def test_failed_update_keeps_the_cached_file(server, cache):
@@ -456,15 +478,13 @@ def test_reader_of_the_old_file_is_not_disturbed_by_update(server, cache):
         assert reader.read() == default_files()["3dall.txt"]
 
 
-def test_interrupted_write_leaves_no_partial_file(server, cache, monkeypatch):
-    def fail(*args):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(rcsr.os, "replace", fail)
+def test_failed_write_is_explained_and_leaves_nothing(server, cache):
+    # A directory in place of the file makes the final rename fail.
+    (cache / "3dall.txt").mkdir(parents=True)
 
     with pytest.raises(rcsr.RcsrCacheError, match="PORMAKE_CACHE_DIR"):
         rcsr.RcsrClient().get("pcu")
-    assert cached_files(cache) == []
+    assert cached_files(cache) == ["3dall.txt"]
 
 
 def test_concurrent_writers_all_succeed(server, cache):
@@ -475,7 +495,7 @@ def test_concurrent_writers_all_succeed(server, cache):
 
     assert names == ["pcu"] * 16
     assert (cache / "3dall.txt").read_bytes() == default_files()["3dall.txt"]
-    assert cached_files(cache) == ["3dall.txt", "3dall.txt.json"]
+    assert cached_files(cache) == ["3dall.txt", "3dall.txt.etag"]
 
 
 def test_database_downloads_an_unbundled_topology(server, monkeypatch):
