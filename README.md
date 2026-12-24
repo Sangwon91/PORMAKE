@@ -24,6 +24,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 - [Quick start](#quick-start)
 - [Command line and web page](#command-line-and-web-page)
 - [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [partial charges and decomposer](#13-partial-charges-and-mof-decomposer)
+- [How to cite](#how-to-cite)
 - [Contributions](#contributions)
 
 ## Installation
@@ -966,6 +967,14 @@ Building block files can hold partial charges, which are written to the CIF file
 An experimental module extracts building blocks from MOFs: [MOF Decomposer README](./src/pormake/experimental/decomposer/README.md). If you have blocks that version 0.2 extracted from a cell with other angles than 90°, extract them again: their connection points are in the wrong place.
 
 <img src="docs/assets/decomposer.png" width="500px">
+
+## How to cite
+
+If you use PORMAKE in your work, please cite
+
+> S. Lee, B. Kim, H. Cho, H. Lee, S. Y. Lee, E. S. Cho, J. Kim, Computational Screening of Trillions of Metal–Organic Frameworks for High-Performance Methane Storage, *ACS Applied Materials & Interfaces* **2021**, 13 (20), 23647–23654. [doi:10.1021/acsami.1c02471](https://doi.org/10.1021/acsami.1c02471)
+
+"Cite this repository" on the page of the repository gives the same reference for BibTeX.
 
 ## Contributions
 
