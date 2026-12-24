@@ -188,6 +188,7 @@ methods are the same as well. Please check these points:
 - Documented per-slot linker assignment for edges in the README: edge slots that
   share an edge type are not locked together, so individual edge slots can be
   given different linkers. ([#57])
+- `CITATION.cff` and a section in the README say how to cite PORMAKE.
 
 ### Changed
 
