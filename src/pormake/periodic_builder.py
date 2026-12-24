@@ -50,6 +50,7 @@ from .periodic_joints import (
     Linker,
     Sites,
     block_sites,
+    distinct_bonds,
     find_joints,
     joined,
     superpose,
@@ -74,8 +75,10 @@ DEFAULT_RADIUS = 2.0
 TURN_STEP = 15
 
 # Combinations of orientations kept during the search, and refined after it.
-BEAM_WIDTH = 100
-N_REFINED = 8
+# In 60 builds with database linkers, 58 found the best fit of a search that
+# was several times wider.
+BEAM_WIDTH = 300
+N_REFINED = 16
 # Pairings of connection points tried per edge and pair of orientations.
 MAX_JOINTS = 4
 
@@ -258,7 +261,8 @@ class PeriodicBuilder:
         Returns
         -------
         list of Framework
-            The frameworks that were found, best first. The first is the
+            The frameworks that were found, those without overlapping atoms
+            first, and then by how well the blocks fit. The first is the
             result of :meth:`build`. Mirror images are left out.
 
         Raises
@@ -275,17 +279,32 @@ class PeriodicBuilder:
             (assembly.refine(state) for state in assembly.search()),
             key=lambda solution: round(solution.score, 6),
         )
-        # Reports the misfit if not even the best arrangement is acceptable.
-        frameworks = [assembly.framework(solutions[0], wrap)]
-        distinct = solutions[:1]
-        for solution in [] if only_best else solutions[1:]:
-            if any(solution.is_like(other) for other in distinct):
-                continue
-            distinct.append(solution)
+        distinct = []
+        for solution in solutions:
+            if not any(solution.is_like(other) for other in distinct):
+                distinct.append(solution)
+
+        frameworks, refusal = [], None
+        for solution in distinct:
             try:
-                frameworks.append(assembly.framework(solution, wrap))
+                framework = assembly.framework(solution, wrap)
             except PeriodicBuildError as error:
-                logger.info("Arrangement left out: %s", error)
+                # The first one has the smallest misfit.
+                refusal = refusal or error
+                continue
+            frameworks.append(framework)
+            if only_best and framework.info["min_contact"] >= MIN_CONTACT:
+                break
+        if not frameworks:
+            raise refusal
+        # No fit makes up for atoms on top of each other.
+        frameworks.sort(key=lambda f: f.info["min_contact"] < MIN_CONTACT)
+        if (contact := frameworks[0].info["min_contact"]) < MIN_CONTACT:
+            logger.warning(
+                "Atoms overlap: the closest are at %.0f%% of their van der "
+                "Waals distance.",
+                100 * contact,
+            )
         return frameworks
 
 
@@ -328,6 +347,21 @@ class _State:
 
 
 @dataclass(frozen=True)
+class _Closed:
+    """A state with positions, a cell and links that close the net.
+
+    ``positions`` has one row per node, and ``links`` holds the links of
+    every edge slot.
+    """
+
+    cost: float
+    poses: dict
+    links: dict
+    positions: np.ndarray
+    cell: np.ndarray
+
+
+@dataclass(frozen=True)
 class _Solution:
     """A refined arrangement.
 
@@ -345,13 +379,20 @@ class _Solution:
 
     def is_like(self, other):
         """Return whether two solutions are most likely mirror images."""
-        volume, other_volume = (
-            abs(np.linalg.det(solution.cell)) for solution in (self, other)
-        )
-        return (
-            abs(self.score - other.score) < SCORE_TOLERANCE
-            and abs(volume / other_volume - 1.0) < VOLUME_TOLERANCE
-        )
+        return _is_alike(self.score, self.cell, other.score, other.cell)
+
+
+def _is_alike(cost, cell, other_cost, other_cell):
+    """Return whether two arrangements are most likely copies.
+
+    Copies under a symmetry of the net or the blocks, mirror images included,
+    fit equally well and have the same volume.
+    """
+    ratio = abs(np.linalg.det(cell) / np.linalg.det(other_cell))
+    return (
+        abs(cost - other_cost) < SCORE_TOLERANCE
+        and abs(ratio - 1.0) < VOLUME_TOLERANCE
+    )
 
 
 class _Assembly:
@@ -415,8 +456,6 @@ class _Assembly:
             ends = np.argmax(cosines.round(6), axis=1)
             if len(set(ends.tolist())) < len(directions):
                 continue
-            if self.block_axes == [2]:
-                matrix = matrix @ _best_turn(flat @ matrix, directions[ends])
             misfit = np.sum((flat @ matrix - directions[ends]) ** 2)
             key = (variant // self.n_rotations, tuple(ends.tolist()))
             if key not in found or misfit < found[key][0] - 1e-6:
@@ -552,8 +591,19 @@ class _Assembly:
             states = grown[:BEAM_WIDTH]
 
         closed = [self._close(state) for state in states]
-        closed.sort(key=lambda item: round(item[0], 6))
-        return [item[1:] for item in closed[:N_REFINED]]
+        closed.sort(key=lambda item: round(item.cost, 6))
+        # The net and the blocks have symmetries, so most combinations are
+        # copies of others, which must not take the place of different ones.
+        distinct = []
+        for item in closed:
+            if not any(
+                _is_alike(item.cost, item.cell, other.cost, other.cell)
+                for other in distinct
+            ):
+                distinct.append(item)
+            if len(distinct) == N_REFINED:
+                break
+        return distinct
 
     def _growth(self):
         """Yield the nodes in an order in which the net grows connected.
@@ -626,9 +676,8 @@ class _Assembly:
 
         Returns
         -------
-        tuple
-            Total cost, poses, links by edge slot, positions of the nodes,
-            and free cell vectors.
+        _Closed
+            The start of a refinement.
         """
         inverse = np.linalg.pinv(self.lattice)
         # Follow the net from node to node, without wrapping into the cell.
@@ -696,19 +745,27 @@ class _Assembly:
         rows, displacements = np.array(rows), np.array(displacements)
         solution = np.linalg.lstsq(rows, displacements, rcond=None)[0]
         cost = state.cost + np.sum((rows @ solution - displacements) ** 2)
-        return (
-            cost,
-            state.poses,
-            links,
-            np.vstack([np.zeros(3), solution[:n_free]]),
-            solution[n_free:],
+        return _Closed(
+            cost=cost,
+            poses=state.poses,
+            links=links,
+            positions=np.vstack([np.zeros(3), solution[:n_free]]),
+            cell=self._cell(solution[n_free:]),
         )
+
+    def _cell(self, free):
+        """Return the unit cell with the given free vectors."""
+        cell = np.zeros((3, 3))
+        cell[self.net_axes] = free
+        cell[self.block_axes] = self.lattice
+        return cell
 
     # Stage 4: refinement.
 
-    def refine(self, state):
+    def refine(self, closed):
         """Move the blocks and change the cell until the joints fit best."""
-        poses, links, positions, vectors = state
+        poses, links, positions = closed.poses, closed.links, closed.positions
+        vectors = closed.cell[self.net_axes]
         sites = [self.poses[i][poses[i]].sites for i in self.nodes]
         groups = self._link_arrays(links, sites)
         n_vectors, n_free = len(vectors), len(self.nodes) - 1
@@ -763,9 +820,7 @@ class _Assembly:
         # A cell vector may be exchanged for one that is a period further.
         periods = np.rint(free @ np.linalg.pinv(self.lattice)).astype(int)
         free = free - periods @ self.lattice
-        cell = np.zeros((3, 3))
-        cell[self.net_axes] = free
-        cell[self.block_axes] = self.lattice
+        cell = self._cell(free)
 
         matrices = {
             i: self.poses[i][poses[i]].matrix @ _rotation(angle)
@@ -858,12 +913,6 @@ class _Assembly:
             "max_rmsd": max(rmsds),
             "mean_rmsd": float(np.mean(rmsds)),
         }
-        if info["min_contact"] < MIN_CONTACT:
-            logger.warning(
-                "Atoms overlap: the closest are at %.0f%% of their van der "
-                "Waals distance.",
-                100 * info["min_contact"],
-            )
         return Framework(atoms, bonds, bond_types, info, wrap=wrap)
 
     def _without_overlap(self, solution):
@@ -1025,8 +1074,11 @@ class _Assembly:
         atoms = ase.Atoms(cell=solution.cell, pbc=True)
         bonds, bond_types = [], []
         for piece in pieces:
-            bonds.append(np.asarray(piece.bonds) + len(atoms))
-            bond_types += list(piece.bond_types)
+            own, types = piece.bonds, piece.bond_types
+            if not isinstance(piece, PeriodicBlock):
+                own, types = distinct_bonds(piece)
+            bonds.append(own + len(atoms))
+            bond_types += types
             part = piece.atoms.copy()
             part.info = {}
             atoms += part
@@ -1084,13 +1136,6 @@ def _rotation(angle):
     """Return the matrix that turns row vectors about z by an angle."""
     cos, sin = np.cos(angle), np.sin(angle)
     return np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]])
-
-
-def _best_turn(vectors, targets):
-    """Return the rotation about z that brings vectors closest to others."""
-    sine = np.sum(vectors[:, 0] * targets[:, 1] - vectors[:, 1] * targets[:, 0])
-    cosine = np.sum(vectors[:, :2] * targets[:, :2])
-    return _rotation(np.arctan2(sine, cosine))
 
 
 def _volume(vectors):

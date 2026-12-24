@@ -330,19 +330,62 @@ def test_a_longer_pillar_moves_sheets_apart(database):
     assert symmetry(long.atoms)[0] == 65
 
 
-@pytest.mark.parametrize("linker", ["E17", "E213"])
+@pytest.mark.parametrize(("linker", "twist"), [("E17", 15.0), ("E5", 30.0)])
 def test_bulky_linkers_turn_about_their_axis_to_make_room(
-    sql, database, linker
+    sql, database, linker, twist
 ):
     """Coplanar with the carboxylates, they would run into each other."""
     framework = build(sql, load("Al-MIL-53"), database.get_bb(linker))
 
     assert framework.info["min_contact"] > 0.75
-    assert 10.0 < framework.info["max_twist"] <= 90.0
+    # No further than necessary.
+    assert framework.info["max_twist"] == pytest.approx(twist, abs=2.0)
     # Turning costs neither gaps nor bends.
     assert framework.info["max_gap"] < 0.05
     assert framework.info["max_bend"] < 2.0
     assert_sound(framework)
+
+
+def test_linkers_with_parallel_but_offset_ends_keep_their_fit(sql, database):
+    """They cannot turn about the line between their ends without bending."""
+    # HC=CH, which gives aluminum fumarate.
+    framework = build(sql, load("Al-MIL-53"), database.get_bb("E19"))
+    assert_sound(framework)
+    assert framework.info["max_gap"] < 0.01
+    assert framework.info["max_bend"] < 1.0
+
+
+@pytest.mark.parametrize("linker", ["E90", "E106"])
+def test_bonds_that_a_linker_file_lists_twice_count_once(linker, database):
+    framework = build(stack(), load("Zn2-bdc2-py2"), database.get_bb(linker))
+    pairs = [tuple(sorted(pair)) for pair in framework.bonds.tolist()]
+    assert len(pairs) == len(set(pairs)) == len(framework.bond_types)
+
+
+def test_the_best_joint_of_one_edge_may_not_suit_the_others(kgm, database):
+    """With the second best on some edges, everything fits."""
+    framework = build(kgm, load("Al-MIL-53"), database.get_bb("E65"))
+    assert_sound(framework)
+    assert framework.info["max_bend"] < 5.0
+
+
+def test_copies_of_one_arrangement_do_not_hide_a_better_one(hcb, database):
+    """The symmetry of net and rod repeats every poor fit many times."""
+    framework = build(hcb, load("Zn-IRMOF-74"), database.get_bb("E58"))
+    assert framework.info["max_bend"] < 1.0
+
+
+@pytest.mark.parametrize("linker", ["E19", "E58", "E127"])
+def test_arrangements_without_overlap_come_first(hcb, database, linker):
+    """A bent linker may fit best where it folds back onto its rod."""
+    bbs = blocks(hcb, load("Zn-IRMOF-74"), database.get_bb(linker))
+    frameworks = PeriodicBuilder().build_all(hcb, bbs)
+    overlaps = [f.info["min_contact"] < 0.75 for f in frameworks]
+    assert overlaps == sorted(overlaps)
+    assert not overlaps[0]
+    assert overlaps[-1]
+    first = PeriodicBuilder().build(hcb, bbs)
+    np.testing.assert_allclose(first.atoms.cell, frameworks[0].atoms.cell)
 
 
 def test_an_overlap_that_no_turn_removes_is_reported(sql, database, caplog):
@@ -543,6 +586,24 @@ def test_a_linker_with_an_odd_number_of_points_is_refused(hcb, database):
     """Half of the points have to go to each side."""
     with pytest.raises(PeriodicBuildError, match="has 3 connection points"):
         build(hcb, load("Zn-IRMOF-74"), database.get_bb("N10"))
+
+
+def test_connection_points_that_stay_apart_are_refused():
+    """The feet of this sheet are 3 angstrom apart, its heads 5."""
+    x = [0.0, 3.0, 0.0, 3.0, 0.0, 5.0, 0.0, 5.0]
+    z = [0.0, 0.0, -0.7, -0.7, 1.4, 1.4, 2.1, 2.1]
+    sheet = PeriodicBlock.from_atoms(
+        "crooked",
+        ase.Atoms(
+            "C2X2C2X2",
+            positions=np.column_stack([x, np.zeros(8), z]),
+            cell=[12.0, 9.0, 0.0],
+            pbc=[True, True, False],
+        ),
+        bonds=[(0, 2), (1, 3), (4, 6), (5, 7)],
+    )
+    with pytest.raises(PeriodicBuildError, match=r"is 1\.00 angstrom away"):
+        build(stack(), sheet)
 
 
 def test_linkers_that_would_have_to_bend_are_refused(database):

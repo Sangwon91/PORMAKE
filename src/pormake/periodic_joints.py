@@ -23,6 +23,8 @@ from functools import cached_property
 
 import numpy as np
 
+from .periodic_block import PeriodicBlock
+
 # Angstrom. Bending a bond by 0.1 rad costs roughly as much energy as
 # stretching it by 0.05 angstrom.
 BEND_LENGTH = 0.5
@@ -114,9 +116,10 @@ def block_sites(block):
         If a connection point is not bonded to exactly one atom.
     """
     positions = block.atoms.positions
-    bonds = np.asarray(block.bonds)
-    vectors = getattr(block, "bond_vectors", None)
-    if vectors is None:
+    if isinstance(block, PeriodicBlock):
+        bonds, vectors = block.bonds, block.bond_vectors
+    else:
+        bonds, _ = distinct_bonds(block)
         vectors = positions[bonds[:, 1]] - positions[bonds[:, 0]]
 
     bonded = defaultdict(list)
@@ -141,6 +144,16 @@ def block_sites(block):
         np.array(normals).reshape(-1, 3),
         np.array(anchors, dtype=int),
     )
+
+
+def distinct_bonds(bb):
+    """Return bonds and bond types of a finite block, each bond once.
+
+    Some files of the database list a bond in both directions.
+    """
+    bonds = np.sort(np.asarray(bb.bonds), axis=1)
+    bonds, first = np.unique(bonds, axis=0, return_index=True)
+    return bonds, [bb.bond_types[k] for k in first]
 
 
 def _unit(vector):
@@ -197,11 +210,20 @@ class Linker:
 
     @cached_property
     def is_straight(self):
-        """bool: Whether it can turn about its axis without moving its ends."""
+        """bool: Whether it can turn about its axis without moving its ends.
+
+        The bonds at both ends have to lie on the line between them. That they
+        are antiparallel is not enough: the two bonds of 2,6-naphthalene are
+        parallel, but next to each other.
+        """
+        if self.sites is NO_LINKER:
+            return True
         if self.size != 1:
             return False
-        first, second = self.sites.directions
-        return first @ second < -np.cos(np.radians(MAX_STRAIGHT_BEND))
+        axis = self.sites.points[1] - self.sites.points[0]
+        along = self.sites.directions @ _unit(axis)
+        limit = np.cos(np.radians(MAX_STRAIGHT_BEND))
+        return bool(along[0] < -limit and along[1] > limit)
 
     @cached_property
     def has_planes(self):
