@@ -450,9 +450,6 @@ def _check_own_net(crystal, framework, deadline):
             is_late = time.monotonic() > deadline
             return Check("own net", reason=str(error), is_cut=is_late)
         return _judge("own net", "", crystal, framework, built, deadline)
-    if framework.network.rank < 2:
-        text = "it is a chain, and PORMAKE builds layers and frameworks only"
-        return Check("own net", reason=text)
     return _check_net("own net", "", crystal, framework, deadline)
 
 
@@ -474,6 +471,11 @@ def _check_settled(crystal, framework, deadline):
 def _check_net(kind, name, crystal, framework, deadline):
     """Build the framework on a net that has a slot for each of its units."""
     if not framework.has_rods:
+        if framework.network.rank < 2:
+            text = (
+                "it is a chain, and PORMAKE builds layers and frameworks only"
+            )
+            return Check(kind, name, text)
         # Rods have no ideal net. To say so takes no time.
         check_time()
     network = framework.network

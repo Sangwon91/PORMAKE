@@ -124,7 +124,8 @@ def test_chains_have_no_net_to_build_on():
     }
     proof = parts.verify()
     assert proof.is_complete
-    assert "it is a chain" in proof.worst("own net").reason
+    for kind in ("own net", "ideal net", "ideal net, blocks settled"):
+        assert "it is a chain" in proof.worst(kind).reason
     with pytest.raises(DecompositionError, match="this is a chain"):
         parts.build()
 
