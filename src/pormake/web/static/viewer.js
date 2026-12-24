@@ -5,6 +5,7 @@ import { createViewer } from "./vendor/3Dmol.es6-min.js";
 // Colors that stay apart for color-blind readers (Okabe and Ito).
 const TYPE_COLORS = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#b5a800", "#7a7a7a"];
 const CONNECTION_COLOR = "#ff3fa4";
+const SELECTED_COLOR = "#ff3fa4";
 // The default colors make copper look like oxygen.
 const COLORS = { colorscheme: "Jmol" };
 // Above this number, atoms are drawn without spheres to keep turning smooth.
@@ -27,6 +28,9 @@ export class Viewer {
     dark.addEventListener("change", () => this.#paintBackground());
     this.#paintBackground();
     element.addEventListener("keydown", (event) => this.#onKey(event));
+    // The library keeps the events of its canvas to itself.
+    element.addEventListener("pointerdown", (event) => { this.pressedAt = [event.pageX, event.pageY]; }, true);
+    element.addEventListener("pointerup", (event) => this.#pick(event), true);
   }
 
   #paintBackground() {
@@ -78,26 +82,63 @@ export class Viewer {
   }
 
   showNet(net) {
-    this.#show(() => {
-      const ends = net.edges.map((edge) => edge.map(([, ...position]) => position));
-      const lengths = ends.map(([a, b]) => Math.hypot(...a.map((v, i) => v - b[i])));
-      const size = Math.min(...lengths);
-      const edges = this.viewer.addShape({ color: this.lineColor });
-      for (const [a, b] of ends) {
-        edges.addCylinder({ start: point(a), end: point(b), radius: 0.035 * size, fromCap: 1, toCap: 1 });
-      }
-      const shapes = new Map();
-      const nodes = new Map(net.edges.flat().map((node) => [node.join(), node]));
-      for (const [type, ...position] of nodes.values()) {
-        const color = typeColor(type);
-        if (!shapes.has(color)) shapes.set(color, this.viewer.addShape({ color }));
-        shapes.get(color).addSphere({ center: point(position), radius: 0.14 * size });
-      }
-      this.#drawCell(net.cell);
+    this.net = net;
+    this.marks = { selected: [], used: new Map() };
+    this.#show(() => this.#drawNet());
+  }
+
+  // Marks slots of the net: the selected ones, and others in a color each.
+  markSlots(marks) {
+    this.marks = marks;
+    if (this.net) this.redraw();
+  }
+
+  #drawNet() {
+    const { net, marks } = this;
+    const types = new Map(net.nodes.map(({ slot, type }) => [slot, type]));
+    const ends = net.edges.map((edge) => edge.ends.map(({ position }) => position));
+    const lengths = ends.map(([a, b]) => Math.hypot(...a.map((v, i) => v - b[i])));
+    const size = Math.min(...lengths);
+    const shapes = new Map();
+    const shapeIn = (color) => {
+      if (!shapes.has(color)) shapes.set(color, this.viewer.addShape({ color }));
+      return shapes.get(color);
+    };
+    const selected = new Set(marks.selected);
+    const colorOf = (slot) => (selected.has(slot) ? SELECTED_COLOR : marks.used.get(slot));
+    net.edges.forEach(({ slot }, i) => {
+      const [start, end] = ends[i].map(point);
+      const mark = colorOf(slot);
+      const radius = (mark ? 0.07 : 0.035) * size;
+      shapeIn(mark ?? this.lineColor).addCylinder({ start, end, radius, fromCap: 1, toCap: 1 });
     });
+    this.targets = net.edges.map(({ slot }, i) => ({
+      kind: "edge", slot, position: ends[i][0].map((v, k) => (v + ends[i][1][k]) / 2),
+    }));
+    const nodes = new Map([...net.nodes, ...net.edges.flatMap((edge) => edge.ends)]
+      .map(({ slot, position }) => [`${slot} ${position}`, { slot, position }]));
+    for (const { slot, position } of nodes.values()) {
+      shapeIn(typeColor(types.get(slot))).addSphere({ center: point(position), radius: 0.14 * size });
+      const mark = colorOf(slot);
+      if (mark) this.viewer.addSphere({ center: point(position), radius: 0.2 * size, color: mark, opacity: 0.5 });
+      this.targets.push({ kind: "node", slot, position });
+    }
+    this.#drawCell(net.cell);
+  }
+
+  // Tells `onPick` what is under the pointer when it was not dragged.
+  #pick(event) {
+    const [x, y] = this.pressedAt ?? [];
+    if (Math.hypot(event.pageX - x, event.pageY - y) > 4 || !this.net) return;
+    const places = this.viewer.modelToScreen(this.targets.map(({ position }) => point(position)));
+    const distances = places.map((place) => Math.hypot(place.x - event.pageX, place.y - event.pageY));
+    const nearest = Math.min(...distances);
+    const target = this.targets[distances.indexOf(nearest)];
+    this.onPick?.(nearest < 16 ? { kind: target.kind, slot: target.slot } : null);
   }
 
   showBlock({ atoms, bonds, open_bonds: openBonds }) {
+    this.net = null;
     this.#show(() => {
       const model = this.#addModel(atoms, bonds);
       model.setStyle({}, { stick: { radius: 0.12, ...COLORS }, sphere: { scale: 0.25, ...COLORS } });
@@ -118,7 +159,8 @@ export class Viewer {
   // Structures of rods are seen along the rods, which run along c. What a net
   // of rods or sheets looks like takes more than one cell to see. Returns how
   // many are drawn along each axis.
-  showFramework(cif, kind) {
+  showStructure({ cif, kind }) {
+    this.net = null;
     let { cell, atoms, bonds } = readCif(cif);
     if (kind === "rod") ({ cell, atoms } = turnUpright(cell, atoms));
     let repeats = { rod: [2, 2, 1], sheet: [2, 2, 2] }[kind] ?? [1, 1, 1];

@@ -1,0 +1,378 @@
+// What the user has chosen and what goes together. Nothing here draws.
+//
+// A place is where a block goes: a type of nodes or edges, a class of edges
+// that are equal by symmetry, or, with an `index`, a single slot of these.
+
+import { plural } from "./common.js";
+
+// The defaults of the builder, which nobody has to hear about.
+export const OPTIONS = { accuracy: 6, optimize_orientation: true, gap: 3.4 };
+export const MIRRORED = " (mirror image)";
+
+export const state = {
+  spec: null, // how the open net was asked for, see netSpec()
+  net: null, // description of the open net
+  slotInfo: new Map(), // slot -> the types it has
+  netFiles: new Map(), // file name -> text of an own net
+  blocks: new Map(), // name -> facts about a bundled building block, rod or sheet
+  uploads: new Map(), // file name -> facts, atoms and text of an own block
+  nodes: {}, // node type -> block
+  edges: {}, // edge type, or class if the type is divided -> block
+  divided: new Set(), // edge types shown by their classes
+  slots: {}, // slot -> block, where it is another than that of the type
+  turns: {}, // slot -> fixed order of the connection points
+  options: { ...OPTIONS },
+  mirror: "auto", // whether rods and sheets may be mirrored
+  arrangement: 1, // which way to join the chosen rods or sheets
+  place: null, // the place being filled
+  fits: new Map(), // node type -> Map of block -> RMSD
+  block: null, // block shown in the 3D view
+  result: null,
+  view: "net",
+  actions: 0, // counts what the user did, see build()
+};
+
+// ------------------------------------------------------------- references
+
+export const isNetFile = (name) => name.endsWith(".cgd");
+export const nameOf = (reference) => (reference.endsWith(MIRRORED) ? reference.slice(0, -MIRRORED.length) : reference);
+export const isMirrored = (reference) => reference.endsWith(MIRRORED);
+export const isFile = (reference) => nameOf(reference).endsWith(".xyz");
+export const factsOf = (reference) => (isFile(reference) ? state.uploads : state.blocks).get(nameOf(reference));
+// Rods and sheets repeat by themselves, ordinary building blocks do not.
+export const kindOf = (reference) => factsOf(reference)?.kind;
+export const repeats = (reference) => ["rod", "sheet"].includes(kindOf(reference));
+// The kind on the nodes now: "rod", "sheet" or undefined. They never mix.
+export const repeatingKind = () => Object.values(state.nodes).filter(repeats).map(kindOf)[0];
+
+// ----------------------------------------------------------------- places
+
+export function setNet(net) {
+  state.net = net;
+  state.slotInfo = new Map([
+    ...net.nodes.map((node) => [node.slot, { kind: "node", type: String(node.type) }]),
+    ...net.edges.map((edge) => [edge.slot, { kind: "edge", type: edge.type, symmetryType: String(edge.symmetry_type) }]),
+  ]);
+}
+
+// Every type, or class where a type of edges is divided, with its slots. Kept
+// until the net or the division changes, as nets can have thousands of types.
+let known = {};
+
+function knownPlaces() {
+  const { net, divided } = state;
+  const division = [...divided].sort().join();
+  if (known.net === net && known.division === division) return known;
+  const list = !net ? [] : [
+    ...net.node_types.map((t) => ({ kind: "node", ...t, type: String(t.type) })),
+    ...net.edge_types.flatMap(({ type, count, classes }) => {
+      const edge = { kind: "edge", type, pair: type, count, connections: 2, classes: classes.length };
+      return divided.has(type) ? classes.map((each) => ({ ...edge, ...each })) : [edge];
+    }),
+  ];
+  const byKey = new Map(list.map((place) => [`${place.kind} ${place.type}`, { place, slots: [] }]));
+  const bySlot = new Map([...state.slotInfo].map(([slot, info]) => [
+    slot, byKey.get(`${info.kind} ${info.type}`) ?? byKey.get(`${info.kind} ${info.symmetryType}`),
+  ]));
+  for (const [slot, { slots }] of bySlot) slots.push(slot);
+  known = { net, division, list, byKey, bySlot };
+  return known;
+}
+
+export const places = () => knownPlaces().list;
+export const slotsOf = (place) => knownPlaces().byKey.get(`${place.kind} ${place.type}`).slots;
+export const typeOfSlot = (index) => knownPlaces().bySlot.get(index)?.place;
+export const placeOfSlot = (index) => ({ ...typeOfSlot(index), index });
+
+export const isSamePlace = (a, b) => a?.kind === b?.kind && a?.type === b?.type && a?.index === b?.index;
+export const placeName = ({ kind, type, pair, index }) => {
+  if (index !== undefined) return `slot ${index}`;
+  return kind === "edge" && type !== pair ? `edge type ${pair}, class ${type}` : `${kind} type ${type}`;
+};
+
+const groupOf = ({ kind }) => (kind === "node" ? state.nodes : state.edges);
+export const blockOfType = (place) => groupOf(place)[place.type];
+// The block at a place. An empty text means that a slot has no linker,
+// although its type has one.
+export const chosen = (place) => state.slots[place.index] ?? blockOfType(place);
+
+// Slots of a type that have another block than it, or a fixed turn.
+export const exceptions = (place) => slotsOf(place).filter((slot) => slot in state.slots || slot in state.turns);
+
+export function put(place, block) {
+  if (place.index === undefined) {
+    if (block) groupOf(place)[place.type] = block;
+    else delete groupOf(place)[place.type];
+    // An order of connection points means nothing for another block.
+    for (const slot of slotsOf(place)) if (!(slot in state.slots)) delete state.turns[slot];
+  } else {
+    delete state.turns[place.index];
+    if (block === undefined || block === (blockOfType(place) ?? "")) delete state.slots[place.index];
+    else state.slots[place.index] = block;
+  }
+}
+
+export function divide(pair) {
+  const { classes } = state.net.edge_types.find(({ type }) => type === pair);
+  const block = state.edges[pair];
+  delete state.edges[pair];
+  state.divided.add(pair);
+  if (block) for (const { type } of classes) state.edges[type] = block;
+}
+
+export function join(pair) {
+  const { classes } = state.net.edge_types.find(({ type }) => type === pair);
+  const block = classes.map(({ type }) => state.edges[type]).find(Boolean);
+  for (const { type } of classes) delete state.edges[type];
+  state.divided.delete(pair);
+  if (block) state.edges[pair] = block;
+}
+
+// --------------------------------------------------- what fits where
+
+// The kind of block that repeats where a net does not, by its periodicity.
+export const REPEATING = { 1: "sheet", 2: "rod" };
+const HOME = { rod: "a layer net, such as hcb or sql", sheet: "the net stack" };
+
+// How many connection points the blocks at both ends of an edge have for each
+// neighbor, as far as they are chosen.
+function sharesAt(edge) {
+  return places().filter((p) => p.kind === "node" && edge.pair.split("-").includes(p.type) && chosen(p))
+    .map((p) => factsOf(chosen(p)).connection_points / p.connections);
+}
+
+// Says why a block cannot go somewhere; an empty text if it can.
+export function misfit(place, reference) {
+  const { kind, connection_points: n } = factsOf(reference);
+  const points = plural(n, "connection point");
+  if (repeats(reference)) {
+    if (kind !== REPEATING[state.net.periodicity]) return `${reference} is a ${kind}, which needs ${HOME[kind]}`;
+    if (place.kind === "edge") return `${reference} is a ${kind}, which goes on nodes and not on edges`;
+    if (n >= place.connections) return "";
+    return `${reference} has ${points} per period, too few for the ${place.connections} neighbors of ${placeName(place)}`;
+  }
+  if (place.kind === "edge" && repeatingKind()) {
+    // Half of the points go to each side, and every point needs a partner.
+    const size = n / 2;
+    const serves = (share) => (Number.isInteger(share) ? share % size === 0 : size < share);
+    if (Number.isInteger(size) && sharesAt(place).every(serves)) return "";
+    return `${reference} has ${points}, which do not match those of the ${repeatingKind()}s in pairs`;
+  }
+  return n === place.connections ? "" : `${reference} has ${points}, but ${placeName(place)} needs ${place.connections}`;
+}
+
+export const suits = (place, reference) => Boolean(factsOf(reference)) && !misfit(place, reference);
+
+// Bundled linkers for rods and sheets would only repeat what the others offer.
+export const isOffered = (place, reference) => suits(place, reference)
+  && (kindOf(reference) !== "linker"
+    || (place.kind === "edge" && (repeatingKind() || nameOf(chosen(place) ?? "") === reference)));
+
+export const fitOf = (place, reference) => {
+  if (isMirrored(reference)) return undefined;
+  return isFile(reference) ? state.uploads.get(reference)?.fits[place.type] : state.fits.get(place.type)?.get(reference);
+};
+
+export const sharesEqually = (place, reference) => factsOf(reference).connection_points % place.connections === 0;
+
+// Takes away what cannot stay after a block was put on a node. Returns a
+// sentence for each.
+export function removeMisfits(place) {
+  const notes = [];
+  const name = chosen(place);
+  for (const other of [...places(), ...Object.keys(state.slots).map(Number).map(placeOfSlot)]) {
+    const block = chosen(other);
+    if (!block || isSamePlace(other, place)) continue;
+    if (other.kind === "node" && repeats(block) !== repeats(name)) {
+      const kind = kindOf(repeats(name) ? name : block);
+      put(other, undefined);
+      notes.push(`${block} was removed from ${placeName(other)}, as ${kind}s and ordinary blocks cannot be mixed.`);
+    } else if (other.kind === "edge" && !suits(other, block)) {
+      put(other, undefined);
+      notes.push(`${block} was removed from ${placeName(other)}, as its connection points do not match those of the `
+        + "nodes.");
+    }
+  }
+  return notes.join(" ");
+}
+
+// Rods and sheets come already repeated along their own directions.
+export const isUsefulCell = (axis, kind = repeatingKind()) => ({ rod: axis !== 2, sheet: axis === 2 }[kind] ?? true);
+
+// ------------------------------------------- the same blocks on a new net
+
+// The block of every slot, with the slot it has in a single cell.
+function blockAt(slot) {
+  const block = chosen(placeOfSlot(slot));
+  return { block: block ?? "", turn: state.turns[slot] };
+}
+
+// Finds for the slots of a net, which differs from the open one in its cells
+// or its symmetry, the slot of the open one that they repeat.
+function originOf(newCells) {
+  const [a, b, c] = state.spec.cells;
+  const [, newB, newC] = newCells;
+  const n = state.slotInfo.size / (a * b * c);
+  return (slot) => {
+    const cell = Math.floor(slot / n);
+    const [x, y, z] = [Math.floor(cell / (newB * newC)), Math.floor(cell / newC) % newB, cell % newC];
+    return (((x % a) * b + (y % b)) * c + (z % c)) * n + (slot % n);
+  };
+}
+
+const mostFrequent = (values) => {
+  const counts = new Map();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].reduce((best, each) => (each[1] > best[1] ? each : best))[0];
+};
+
+// Describes the chosen blocks in terms of the types of such a net.
+export function carryOver(net, cells) {
+  const origin = originOf(cells);
+  const memory = new Map();
+  const at = (slot) => {
+    const old = origin(slot);
+    if (!memory.has(old)) memory.set(old, blockAt(old));
+    return memory.get(old);
+  };
+  const wanted = { nodes: {}, edges: {}, slots: {}, turns: {} };
+  const settle = (group, type, slots) => {
+    const block = mostFrequent(slots.map((slot) => at(slot).block));
+    if (block) group[type] = block;
+    for (const slot of slots) if (at(slot).block !== block) wanted.slots[slot] = at(slot).block;
+  };
+  const isUniform = (slots) => new Set(slots.map((slot) => at(slot).block)).size < 2;
+  const collect = (items, key) => {
+    const groups = new Map();
+    for (const item of items) groups.set(item[key], [...(groups.get(item[key]) ?? []), item.slot]);
+    return groups;
+  };
+  for (const [type, slots] of collect(net.nodes, "type")) settle(wanted.nodes, type, slots);
+  for (const [type, slots] of collect(net.edges, "type")) {
+    const classes = collect(net.edges.filter((edge) => edge.type === type), "symmetry_type");
+    if (!isUniform(slots) && [...classes.values()].every(isUniform)) {
+      for (const [each, own] of classes) settle(wanted.edges, each, own);
+    } else {
+      settle(wanted.edges, type, slots);
+    }
+  }
+  for (const { slot } of [...net.nodes, ...net.edges]) if (at(slot).turn) wanted.turns[slot] = at(slot).turn;
+  // What was compared holds for the slots, whatever their types are called.
+  wanted.fits = new Map(net.nodes.map(({ slot, type }) => [
+    String(type), state.fits.get(state.slotInfo.get(origin(slot)).type),
+  ]).filter(([, fits]) => fits));
+  return wanted;
+}
+
+// ------------------------------------------------- what the server is sent
+
+export const newSpec = (name) => ({ name, cells: [1, 1, 1], symmetry: [], copies: null, sheets: 1, entry: null });
+
+// How to open a net, with the text of the file it comes from.
+export function netOrder(spec = state.spec) {
+  const order = { topology: spec.name, supercell: spec.cells.join("x") };
+  if (spec.symmetry.length) order.symmetry = spec.symmetry.join(".");
+  if (spec.copies) order.copies = spec.copies;
+  if (spec.sheets !== 1) order.sheets = spec.sheets;
+  if (spec.entry !== null) order.entry = spec.entry;
+  if (state.netFiles.has(spec.name)) order.uploads = { [spec.name]: state.netFiles.get(spec.name) };
+  return order;
+}
+
+export const changedOptions = () => Object.fromEntries(
+  Object.entries(state.options).filter(([name, value]) => value !== OPTIONS[name]),
+);
+
+export function selection() {
+  const { nodes, edges, slots, turns, mirror } = state;
+  return { ...netOrder(), nodes, edges, slots, turns, mirror, ...changedOptions() };
+}
+
+// The files that a request about some blocks needs.
+export function filesOf(references) {
+  const names = new Set(references.filter(Boolean).filter(isFile).map(nameOf));
+  return Object.fromEntries([...names].map((name) => [name, state.uploads.get(name).text]));
+}
+
+// Everything a build depends on.
+export function buildOrder() {
+  const order = selection();
+  const used = [order.nodes, order.edges, order.slots].flatMap(Object.values);
+  return { ...order, uploads: { ...order.uploads, ...filesOf(used) } };
+}
+
+// Text that is equal for equal orders, in whichever sequence they were chosen.
+export function fingerprint(order) {
+  const sorted = (value) => (value && typeof value === "object" && !Array.isArray(value)
+    ? Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, each]) => [key, sorted(each)]) : value);
+  return JSON.stringify(sorted(order));
+}
+
+// ----------------------------------------------- address and stored files
+
+const LISTS = { node: "nodes", edge: "edges", slot: "slots" };
+
+export function writeAddress({ push = false } = {}) {
+  const { spec, options } = state;
+  const query = new URLSearchParams({ net: spec.name });
+  for (const name of ["copies", "entry"]) if (spec[name] !== null) query.set(name, spec[name]);
+  if (spec.sheets !== 1) query.set("sheets", spec.sheets);
+  if (spec.cells.some((n) => n !== 1)) query.set("cells", spec.cells.join("x"));
+  if (spec.symmetry.length) query.set("symmetry", spec.symmetry.join("."));
+  for (const [prefix, group] of Object.entries(LISTS)) {
+    for (const [type, block] of Object.entries(state[group])) query.set(`${prefix}.${type}`, block);
+  }
+  for (const [slot, turn] of Object.entries(state.turns)) query.set(`turn.${slot}`, turn.join("."));
+  for (const name of Object.keys(changedOptions())) query.set(name, options[name]);
+  if (state.mirror !== "auto") query.set("mirror", state.mirror);
+  if (state.arrangement !== 1) query.set("arrangement", state.arrangement);
+  const address = `?${query}`;
+  if (address === location.search) return;
+  history[push ? "pushState" : "replaceState"](null, "", address);
+}
+
+export function readAddress() {
+  const query = new URLSearchParams(location.search);
+  const matching = (name, pattern) => (pattern.test(query.get(name) ?? "") ? query.get(name) : null);
+  const number = (name, pattern) => (matching(name, pattern) === null ? null : Number(query.get(name)));
+  const spec = {
+    ...newSpec(query.get("net")),
+    copies: number("copies", /^[1-9]\d{0,2}$/),
+    entry: number("entry", /^\d{1,5}$/),
+    sheets: number("sheets", /^[1-9]$/) ?? 1,
+    symmetry: matching("symmetry", /^(\d{1,3}|P1)(\.(\d{1,3}|P1))*$/)?.split(".") ?? [],
+    cells: matching("cells", /^[1-9]x[1-9]x[1-9]$/)?.split("x").map(Number) ?? [1, 1, 1],
+  };
+  const wanted = { nodes: {}, edges: {}, slots: {}, turns: {}, options: {} };
+  for (const [key, value] of query) {
+    const [, prefix, type] = /^(node|edge|slot|turn)\.(.+)$/.exec(key) ?? [];
+    if (prefix === "turn" && /^\d+(\.\d+)*$/.test(value)) wanted.turns[type] = value.split(".").map(Number);
+    else if (LISTS[prefix]) wanted[LISTS[prefix]][type] = value;
+  }
+  const accuracy = number("accuracy", /^([1-9]|1[0-2])$/);
+  const gap = number("gap", /^\d{1,2}(\.\d{1,4})?$/);
+  if (accuracy) wanted.options.accuracy = accuracy;
+  if (gap >= 0.1) wanted.options.gap = gap;
+  if (query.get("optimize_orientation") === "false") wanted.options.optimize_orientation = false;
+  wanted.mirror = matching("mirror", /^(allow|forbid)$/);
+  wanted.arrangement = number("arrangement", /^[1-9]\d?$/);
+  return { spec: spec.name ? spec : null, wanted };
+}
+
+// Own files stay in this browser tab, so that reloading the page keeps them.
+export function storeFiles() {
+  try {
+    sessionStorage.setItem("uploads", JSON.stringify([...state.uploads].map(([name, { text }]) => [name, text])));
+    sessionStorage.setItem("nets", JSON.stringify([...state.netFiles]));
+  } catch {
+    // Without storage they last until the page is reloaded.
+  }
+}
+
+export function storedFiles(key) {
+  try {
+    return JSON.parse(sessionStorage.getItem(key)) ?? [];
+  } catch {
+    return [];
+  }
+}

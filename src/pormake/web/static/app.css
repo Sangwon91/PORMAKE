@@ -58,7 +58,7 @@ section > h2 { margin-bottom: 0.6rem; }
 
 /* Controls */
 
-input, select, button, .button {
+input, select, textarea, button, .button {
   min-height: 2rem;
   padding: 0.25rem 0.6rem;
   border: 1px solid var(--control);
@@ -80,7 +80,24 @@ fieldset { margin: 1rem 0; padding: 0; border: 0; }
 .row > input { flex: 1; min-width: 0; }
 select { width: 100%; }
 .link { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
-#mirror-choice { margin-bottom: 1rem; }
+textarea { width: 100%; font: 12.5px/1.5 ui-monospace, monospace; }
+#net-text-form { margin: 0.5rem 0; }
+.choice-row { display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; margin: 0.5rem 0; }
+.choice-row label { flex: none; max-width: 60%; margin: 0; font-weight: 400; }
+.choice-row input { width: 5.5rem; }
+.choice-row select { flex: 1; width: auto; min-width: 0; }
+.check { display: flex; gap: 0.4rem; align-items: center; margin: 0; font-weight: 400; }
+.inline { margin: 0; font-weight: 400; }
+.check input { min-height: 0; margin: 0; accent-color: var(--accent); }
+details { margin: 0.8rem 0; }
+summary { color: var(--accent); cursor: pointer; }
+details > * + * { margin-top: 0.4rem; }
+#steps { padding-left: 1.3rem; }
+#subgroups button { display: block; }
+#symmetry .slots { max-height: 14rem; overflow-y: auto; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; margin-top: 0.5rem; }
+.actions details { flex-basis: 100%; margin: 0; }
+.actions input[type="number"] { width: 5rem; }
 #cells-hint:not(:empty) { margin-top: 0.25rem; }
 .message { color: var(--bad); overflow-wrap: anywhere; }
 .message:not(:empty) { margin: 0.5rem 0; }
@@ -91,7 +108,7 @@ select { width: 100%; }
 
 .slots { padding: 0; list-style: none; }
 .slots li + li { margin-top: 0.3rem; }
-.slots button {
+.slots button:not(.link) {
   display: grid;
   grid-template-columns: auto 1fr auto;
   gap: 0 0.5rem;
@@ -107,6 +124,7 @@ select { width: 100%; }
 .slots .choice { overflow-wrap: anywhere; text-align: right; font-weight: 600; }
 .slots .choice.missing { color: var(--muted); font-weight: 400; }
 .slots .detail { color: var(--muted); font-size: 0.86rem; }
+.slots .link { width: auto; margin: 0.15rem 0 0 1.9rem; }
 .slots .fit { font-size: 0.86rem; text-align: right; }
 
 /* List of building blocks */
@@ -133,7 +151,7 @@ select { width: 100%; }
 #blocks .group { padding: 0.6rem 0.5rem 0.2rem; border-bottom: 1px solid var(--line); }
 #blocks .group h3 { display: flex; justify-content: space-between; gap: 0.5rem; margin: 0; }
 #blocks .group h3 span { color: var(--muted); font-size: 0.86rem; font-weight: 400; }
-.measure, .fit, #facts dd, #arrangements td { font-variant-numeric: tabular-nums; }
+.measure, .fit, .facts dd, td { font-variant-numeric: tabular-nums; }
 .poor { color: var(--bad); }
 
 /* 3D view and result */
@@ -159,16 +177,16 @@ select { width: 100%; }
 #result, #code-panel { margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid var(--line); }
 #warnings { padding-left: 1.1rem; color: var(--bad); }
 #warnings:not(:empty) { margin-bottom: 0.5rem; }
-#facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.1rem 1rem; }
-#facts dt { color: var(--muted); }
-#facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.1rem 1rem; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
 
 #arrangements { margin-bottom: 0.6rem; }
 .scroll { max-height: 11rem; margin-top: 0.3rem; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
 table { width: 100%; border-collapse: collapse; white-space: nowrap; }
 th, td { padding: 0.2rem 0.3rem; border-bottom: 1px solid var(--line); text-align: right; }
 th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-size: 0.86rem; font-weight: 400; }
-tbody tr { cursor: pointer; }
+#arrangements tbody tr { cursor: pointer; }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: var(--panel); }
 tbody tr:has(:checked) { background: var(--selected); }
@@ -192,7 +210,7 @@ pre {
   section + section { border-top: 1px solid var(--line); }
   #blocks { max-height: 22rem; overflow-y: auto; }
   #viewer { height: 20rem; }
-  input, select, button, .button { min-height: 2.5rem; }
+  input, select, textarea, button, .button { min-height: 2.5rem; }
   input, select { font-size: 16px; }
 }
 
@@ -205,6 +223,9 @@ pre {
     min-height: 0;
   }
   section { overflow-y: auto; }
+  /* Build stays in reach below a long list of types. */
+  #setup { padding-bottom: 0; }
+  #build-bar { position: sticky; bottom: 0; padding: 0.6rem 0; border-top: 1px solid var(--line); background: var(--page); }
   section + section { border-left: 1px solid var(--line); }
   #picker { display: flex; flex-direction: column; overflow: hidden; }
   #picker-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
