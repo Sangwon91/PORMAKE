@@ -143,6 +143,7 @@ def choose_arrangement(
     )
     work.merge_same_atoms()
     work.choose_groups()
+    work.choose_among_ends()
     work.choose_by_geometry()
     work.thin_out_crowds()
     work.drop_lone_hydrogen()
@@ -313,6 +314,37 @@ class _Arrangement:
         return regions
 
     # Geometry.
+
+    def choose_among_ends(self):
+        """Keep one of the single atoms that share the places at another one.
+
+        The chloride at the iron atom of a porphyrin lies on either side of it.
+        Both positions are far apart, so only their occupancies say that they
+        are the same atom: together they make up one.
+        """
+        for center in np.flatnonzero(self.kept).tolist():
+            if self._is_partial(center):
+                continue
+            ends = defaultdict(list)
+            for i, _, _, ratio in self.near[center]:
+                if (
+                    self._is_partial(i)
+                    and MIN_BOND <= ratio <= MAX_BOND
+                    and self.numbers[i] != HYDROGEN
+                    and self._partners(i, ()) == [center]
+                ):
+                    ends[int(self.numbers[i])].append(i)
+            for atoms in ends.values():
+                if (
+                    len(set(atoms)) < 2
+                    or abs(sum(self.shares[atoms]) - 1.0) > _ALL_SHARES
+                ):
+                    continue
+                best = min(atoms, key=lambda i: (-round(self.shares[i], 3), i))
+                self.shares[best] = 1.0
+                for i in atoms:
+                    if i != best:
+                        self._drop(i, "second position of a disordered part")
 
     def relation(self, i, j, distance, ratio):
         """Return how two positions get along.

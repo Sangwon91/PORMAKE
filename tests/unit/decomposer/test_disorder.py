@@ -294,6 +294,25 @@ def test_too_many_neighbors_are_a_conflict_and_stay(tmp_path):
     assert text.startswith("C1 has 5 neighbors, more than C can have.")
 
 
+def test_an_atom_on_either_side_of_another_one_is_there_once(tmp_path):
+    rows = [("Fe1", "Fe", (0, 0, 0), 1)]
+    rows += [
+        (f"N{k}", "N", p, 1)
+        for k, p in enumerate([(2, 0, 0), (-2, 0, 0), (0, 2, 0), (0, -2, 0)])
+    ]
+    ends = [("Cl1", "Cl", (0, 0, 2.2)), ("Cl2", "Cl", (0, 0, -2.2))]
+    path = tmp_path / "a.cif"
+    half = [(*end, 0.5) for end in ends]
+    crystal = read_crystal(write(path, rows + half, ["occupancy"]))
+    assert crystal.atoms.symbols.count("Cl") == 1
+    assert not crystal.conflicts
+
+    # Two that are missing now and then are both there in the others.
+    most = [(*end, 0.8) for end in ends]
+    crystal = read_crystal(write(path, rows + most, ["occupancy"]))
+    assert crystal.atoms.symbols.count("Cl") == 2
+
+
 def test_two_elements_at_one_place_are_a_conflict(tmp_path):
     rows = [
         ("C1", "C", (0, 0, 0)),
