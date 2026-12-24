@@ -148,11 +148,17 @@ pormake build hcb -n 0=Zn-MOF-74 -e 0-0=dobdc-ring -o MOF-74.cif
 pormake build stack -n 0=Zn2-bdc2 -e 0-0=dabco -o pillared.cif
 ```
 
-They often fit together in several ways. The command writes the best one and tells how many it found; `--arrangement 2` writes the second one, and `--mirror forbid` keeps every rod as it is instead of using mirror images.
+Real crystals have defects. `--remove-linkers` leaves out some linkers at random, and `--remove` single linkers or nodes by the number of their slot. Hydrogen, or what you give with `--cap`, closes the ends that this leaves. The same `--seed` always leaves out the same linkers:
+
+```bash
+pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 --remove-linkers 0-0=10% --seed 1 -o defects.cif
+```
+
+Rods and sheets often fit together in several ways. The command writes the best one and tells how many it found; `--arrangement 2` writes the second one, and `--mirror forbid` keeps every rod as it is instead of using mirror images.
 
 `pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. You can add your own building blocks, rods and sheets as `.xyz` files. If rods or sheets fit together in several ways, the page lists all that were found, and you can look at each and download it.
 
-Click a node or an edge in the 3D view to give it a block of its own, or to turn its block. You can also open a net of your own from a `.cgd` file, and the page says which known net it is. You can lower the symmetry, stack different sheets, use the mirror image of a block, and change the options of the builder. The nets and blocks can be downloaded as files too.
+Click a node or an edge in the 3D view to give it a block of its own, to turn its block, or to take it out. **Take out linkers or clusters** does this at random for a number or a share of the linkers. You can also open a net of your own from a `.cgd` file, and the page says which known net it is. You can lower the symmetry, stack different sheets, use the mirror image of a block, and change the options of the builder. The nets and blocks can be downloaded as files too.
 
 **Many structures** builds every combination of the blocks that you tick. A table shows the numbers of each structure and why one failed. You can sort and filter it, look at each structure, and download the table (CSV) and the CIF files (ZIP).
 
