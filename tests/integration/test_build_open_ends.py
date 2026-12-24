@@ -58,6 +58,31 @@ def test_atoms_without_a_partner_are_reported(
     assert np.isfinite(framework.info["max_rmsd"])
 
 
+def test_uio66_with_an_open_linker_slot(uio66, builder, warnings_of):
+    """Two carboxylates have no partner, and nothing else has changed."""
+    fcu, bbs = uio66
+    whole = builder.build(fcu, bbs, wrap=False)
+    bbs[4] = pm.vacancy(bbs[4])
+    framework = builder.build(fcu, bbs, wrap=False)
+    [message] = warnings_of()
+    assert message.startswith("2 atoms")
+    removed = whole.atoms.symbols.formula.count()
+    removed.update({"C": removed["C"] - 6, "H": removed["H"] - 4})
+    assert framework.atoms.symbols.formula.count() == removed
+    # Six bonds of the ring, four to hydrogen and two to the carboxylates.
+    assert len(framework.bonds) == len(whole.bonds) - 12
+    placed = (f.info["located_bbs"] for f in (framework, whole))
+    for slot, (own, other) in enumerate(zip(*placed, strict=True)):
+        if slot != 4:
+            np.testing.assert_allclose(
+                own.atoms.positions, other.atoms.positions, atol=1e-6
+            )
+    np.testing.assert_allclose(
+        framework.atoms.cell[:], whole.atoms.cell[:], atol=1e-6
+    )
+    assert framework.info["min_contact"] == whole.info["min_contact"]
+
+
 @pytest.mark.parametrize("made", [lambda block: block, by_hand])
 @pytest.mark.parametrize("ends", [(0,), (1,)])
 def test_open_ends_turn_towards_each_other(
