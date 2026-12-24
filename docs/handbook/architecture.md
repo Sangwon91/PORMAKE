@@ -31,7 +31,9 @@
                               fuse: drop X atoms, bond the atoms behind them
              2. and 3. again on the net of the structure with the least strain,
                               until nothing better comes out
-             4. exchange      blocks that only take the place of others: caps, vacancies
+             4. settle        settling: move and turn all blocks together with the cell
+                              until the bonds between them are least strained
+             5. exchange      blocks that only take the place of others: caps, vacancies
                                                           │
                                                           v
                                                       Framework ──> cif.py
@@ -53,14 +55,27 @@ assembled once, without the shift of the nodes and the choice of the twist. A cu
 locator has the same effect, because it has the last word on how blocks are oriented. See
 [ADR 0003](../adr/0003-orientation-as-discrete-choice.md#decision).
 
-Stage 4 is last so that a defect changes nothing else. If the caps of a missing linker took
+Stage 4 exists because the other stages put every linker on the straight line between two
+nodes, which is wrong for bent linkers, and because the scaler loses the symmetry of the net.
+`settling.settle` gets the placed blocks, the pairs of connection points that meet, and the
+cell. It knows nothing of nets and slots. `joint_symmetry.py` finds the operations that these
+joints allow, and `rigid_blocks.py` moves the blocks along the slope of the strain while a
+group of these operations is kept. The arrangement with the least strain is taken, or the more
+symmetric one of two that are as good. If nothing is gained, or if atoms would overlap more
+than before, the structure stays as it is to the last digit. Afterwards the net gets the new
+cell and node positions, layers are packed again, and everything in `info` is measured anew,
+except for the fit of the nodes to the net. A custom scaler or locator, or
+`optimize_orientation=False`, switches this stage off, for the same reason as above.
+`settle=False` does so on request.
+
+Stage 5 is last so that a defect changes nothing else. If the caps of a missing linker took
 part in stage 2, its neighbours could turn. Caps lie as the linker did, unless another
 twist lowers the strain. Open ends of blocks that replace no other one, for example from a
 file, take part in all stages: atoms without a partner count as strain.
 
-About two thirds of the time of a build go into stage 3, and nearly half of this into the
-scaler. How long it takes depends most on the number of structures: 8 on average and up
-to 25 in 240 random builds.
+Without stage 4, about two thirds of the time of a build go into stage 3, and nearly half of
+this into the scaler. How long it takes depends most on the number of structures: 8 on
+average and up to 25 in 240 random builds.
 
 ## Modules
 
@@ -72,7 +87,7 @@ A module may import modules from its own group and from the groups above it.
 | 2. Readers | `cgd.py`, `rcsr_format.py` | Text to `NetDescription`. No symmetry, no slots |
 | 3. Net | `connectivity.py`, `topology.py`, `subgroups.py` | Description to a full cell with checked edges; slots and types; lower symmetry |
 | 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `database.py` | Download and cache; blocks; names to objects |
-| 5. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `capping.py`, `choice.py`, `orientation.py`, `periodic_joints.py` | One geometric question each |
+| 5. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `capping.py`, `choice.py`, `orientation.py`, `rigid_blocks.py`, `joint_symmetry.py`, `settling.py`, `periodic_joints.py` | One geometric question each |
 | 6. Assembly | `framework.py`, `builder.py`, `periodic_builder.py` | Run the stages and return a `Framework` |
 | 7. Clients | `cli.py`, `web/` | Pass the choices of a user to the Python API and show the result |
 
@@ -109,6 +124,7 @@ Three details of the dependencies matter in practice:
 | **Edges are computed from symmetry and checked.** The expanded net must reproduce every coordination number and, where the source has them, multiplicities, coordination sequences and the number of interpenetrating nets. Otherwise it is refused. If the source leaves room for two answers, the user is asked. See [what this does not show](#what-the-check-of-a-net-does-not-show). | A wrong edge gives a structure that looks fine and is another material. | `tests/unit/test_connectivity.py::test_a_wrong_sequence_is_never_accepted`, `tests/unit/test_connectivity.py::test_contradictory_records_are_refused`, `tests/unit/test_connectivity.py::test_nets_that_sequences_cannot_tell_apart`, `tests/unit/test_connectivity.py::test_a_choice_between_numbers_of_copies_is_not_made_silently` |
 | **An edge is two nodes and a lattice image**, never a position or a distance. | Two edges can share a midpoint, and two nodes can be joined several times. | `tests/unit/test_topology.py::test_supercell_keeps_edges_that_cross_at_their_midpoints`, `tests/unit/test_edge_ends.py` |
 | **Bonds come from the slots, never from the orientation of the blocks.** Turning blocks changes neither the atoms nor the number of bonds of any atom, and makes the fit at most a little worse, by the limits in [numerics.md](numerics.md#placing-nodes-and-scaling). | Orientation is an improvement of the geometry. It must not change the material. | `tests/integration/test_build_orientation.py::test_everything_but_the_twist_stays_as_good` |
+| **Settling moves whole blocks and nothing else.** Every block keeps its shape and its hand, and permutations and bonds stay the same. No structure gets more overlap, and none gets more strain than the accuracy of its blocks explains. | A better geometry must not be another material, and blocks are known better than anything that could be changed in them. | `tests/unit/test_settling.py::TestResult`, `tests/integration/test_build_settled.py::TestChoices`, `tests/integration/test_build_settled.py::TestSafety`, `tests/integration/test_build_settled.py::TestCells::test_nothing_changes_where_nothing_is_gained` |
 | **A defect moves nothing else.** Blocks in slots that are neither removed nor next to a removed node have the same atoms, positions and bonds as in the whole structure. | Differences between the two structures are then due to the defect. | `tests/integration/test_build_defects.py` |
 | **An open end has no bond.** `BuildingBlock.anchors` holds -1 there, which must be tested for before it is used as an index. | -1 would mean the last atom, and a wrong bond would follow without an error. | `tests/integration/test_build_open_ends.py`, `tests/unit/test_building_block.py` |
 | **A bond carries the lattice image it leads to**, from the slot to the CIF file. Folding atoms into the cell moves them by whole lattice vectors only. | The nearest copy of an atom is the wrong one when a bond is stretched, and a shifted atom changes bond lengths. | `tests/integration/test_build_orientation.py::TestJoints::test_bonds_lead_to_the_copies_that_the_net_joins`, `tests/unit/test_framework.py::test_wrap_changes_no_distance` |
