@@ -265,6 +265,14 @@ class TestUnusualNets:
         assert settled.changed
         assert settled.strain < settled.strain_before
 
+    @pytest.mark.parametrize("case", [ZIF8, HKUST1])
+    def test_a_cell_without_room(self, case):
+        """All atoms on top of each other count as infinite strain."""
+        blocks, joints, cell = joined_blocks(build(*case))
+        settled = settle(blocks, joints, 0.3 * cell)
+        assert settled.strain_before == np.inf
+        assert settled.changed == np.isfinite(settled.strain)
+
     def test_nothing_is_joined(self):
         blocks, _, cell = joined_blocks(build(*QUARTZ))
         settled = settle(blocks[:1], [], cell)
