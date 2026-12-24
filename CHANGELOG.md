@@ -205,7 +205,8 @@ methods are the same as well. Please check these points:
   The web page does the same under "Crystal to blocks", where a crystal can also be cut by
   hand.
 - `pormake.decomposer.Library` does this for many files, with limits on time and memory for
-  each, and collects their distinct blocks.
+  each, and collects their distinct blocks. Files that were read by another version of
+  PORMAKE are read again when they are added.
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
   that runs on your own computer and needs no other package. Both build with rods and
   sheets, too: the page shows every arrangement that was found, and the command chooses one

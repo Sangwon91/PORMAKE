@@ -22,6 +22,7 @@ from .disorder import FULL, choose_arrangement, count_impossible
 from .errors import DecompositionError
 from .graph import BondGraph
 from .listed_bonds import choose_bonds
+from .options import check_options
 
 # Copies of an atom this close (angstrom) are one atom on a symmetry element.
 _SAME_COPY = 0.1
@@ -161,10 +162,7 @@ def read_crystal(source, *, block=None, bonds="auto", name=None):
         If the source does not describe a crystal, or gives no bonds although
         they were asked for.
     """
-    if bonds not in ("auto", "file", "distances"):
-        raise ValueError(
-            f"bonds must be 'auto', 'file' or 'distances', not {bonds!r}"
-        )
+    check_options({"bonds": bonds})
     if isinstance(source, Crystal):
         return source
     if isinstance(source, Framework):

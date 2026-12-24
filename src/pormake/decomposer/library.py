@@ -11,7 +11,7 @@ import os
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 from ..bounded import BoundedWorker, TaskError
@@ -25,7 +25,9 @@ from ..periodic_block import (
 )
 from .decomposition import decompose
 from .elements import formula
+from .library_index import read_index
 from .matching import Colors
+from .options import check_names, check_options
 from .recognition import shape_of_block
 from .units import lay_on
 
@@ -152,18 +154,27 @@ class Library:
         self._by_signature = defaultdict(list)
         path = self.folder / _INDEX
         if path.exists():
-            for line in path.read_text(encoding="utf-8").splitlines():
-                try:
-                    entry = json.loads(line)
-                except json.JSONDecodeError:
-                    # The program was stopped while it wrote this line.
-                    continue
-                self.entries[entry["file"]] = entry
+            self.entries, n_damaged = read_index(path)
+            if n_damaged:
+                logger.warning(
+                    "%d lines of %s are damaged and left out. The files that "
+                    "have no other line are read again when they are added.",
+                    n_damaged,
+                    path,
+                )
         for name in _FOLDERS.values():
             for path in sorted((self.folder / name).glob("*.xyz")):
                 self._remember(LibraryBlock(path.stem, path))
-        for entry in self.entries.values():
-            self._note_sources(entry)
+        for name, entry in list(self.entries.items()):
+            if self._has_blocks_of(entry):
+                self._note_sources(entry)
+                continue
+            del self.entries[name]
+            logger.warning(
+                "%s is left out until it is added again, because a file of its "
+                "blocks is gone.",
+                name,
+            )
 
     @property
     def blocks(self):
@@ -192,10 +203,11 @@ class Library:
         """Take crystals apart and keep their blocks.
 
         One file is read after the other, in a separate process that is stopped
-        if it takes too long. A file that is in the index with the same content
-        and options is skipped, so an interrupted run continues. Files that
-        failed, or that could not be built again in time, are read again if they
-        get more time or memory than before.
+        if it takes too long. A file that is in the index with the same content,
+        options and version of PORMAKE is skipped, so an interrupted run
+        continues. Files that failed, or that could not be built again in time,
+        are read again if they get more time or memory than before. A file that
+        cannot be opened is entered as failed.
 
         Parameters
         ----------
@@ -219,47 +231,68 @@ class Library:
         -------
         dict
             The new entries by file name.
+
+        Raises
+        ------
+        TypeError, ValueError
+            If an option does not exist or has a wrong value.
         """
         settings = {"verify": verify, **options}
+        check_names(options, decompose)
+        check_options(options)
         try:
             json.dumps(settings)
         except TypeError as error:
             raise TypeError(
                 f"only options that the index can hold are possible: {error}"
             ) from error
-        new = {}
+        new, version = {}, _version()
+        paths = list(_all_files(files))
+        given = {path.as_posix() for path in paths}
+        if outdated := given.intersection(self._outdated):
+            logger.info(
+                "%d files are read again, because another version of PORMAKE "
+                "was used for them.",
+                len(outdated),
+            )
         with BoundedWorker(
             _analyze, seconds=seconds, gigabytes=gigabytes
         ) as worker:
-            for path in _all_files(files):
+            for path in paths:
                 name = path.as_posix()
-                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                digest, problem = _fingerprint(path)
                 known = self.entries.get(name)
                 if (
                     known is not None
                     and not again
-                    and (known["sha256"], known["options"])
-                    == (digest, settings)
+                    and (
+                        known["sha256"],
+                        known["options"],
+                        known.get("version"),
+                    )
+                    == (digest, settings, version)
                     and not _deserves_more(known, seconds, gigabytes)
                 ):
                     continue
                 start = time.monotonic()
-                try:
-                    entry, blocks = worker.run(
-                        str(path), verify, options, seconds
-                    )
-                except TaskError as error:
-                    entry, blocks = (
-                        {
+                blocks = []
+                if problem:
+                    entry = {"status": "failed", "reason": problem}
+                else:
+                    try:
+                        entry, blocks = worker.run(
+                            str(path), verify, options, seconds
+                        )
+                    except TaskError as error:
+                        entry = {
                             "status": "failed",
                             "reason": str(error),
                             "limits": [seconds, gigabytes],
-                        },
-                        [],
-                    )
+                        }
                 entry = {
                     "file": name,
                     "sha256": digest,
+                    "version": version,
                     "options": settings,
                     "seconds": round(time.monotonic() - start, 2),
                     **entry,
@@ -312,6 +345,12 @@ class Library:
             "Nets: " + ", ".join(f"{n} {net}" for net, n in nets.most_common()),
             f"{len(self)} distinct blocks",
         ]
+        if n_outdated := len(self._outdated):
+            lines.insert(
+                1,
+                f"{n_outdated} files were read by another version of PORMAKE, "
+                "add them again to have one version for all",
+            )
         lines += [
             f"  {block.name}: {len(block.files)} files" for block in self.blocks
         ]
@@ -321,6 +360,23 @@ class Library:
             if entry["status"] != "done"
         ]
         return "\n".join(lines)
+
+    @property
+    def _outdated(self):
+        """list of str: Files that another version of PORMAKE has read."""
+        version = _version()
+        return [
+            name
+            for name, entry in self.entries.items()
+            if entry.get("version") != version
+        ]
+
+    def _has_blocks_of(self, entry):
+        """Return whether all blocks that an entry names can be loaded."""
+        return all(
+            unit["block"] in self._blocks or unit["block"] in _bundled_names()
+            for unit in entry.get("units", ())
+        )
 
     def _remember(self, block):
         """Make a block known, so that equal ones are found."""
@@ -349,11 +405,18 @@ class Library:
         while f"{text}-{number}" in self._blocks:
             number += 1
         name = f"{text}-{number}"
-        folder = self.folder / _FOLDERS[type(block)]
-        folder.mkdir(parents=True, exist_ok=True)
-        block.write(folder / f"{name}.xyz")
-        self._remember(LibraryBlock(name, folder / f"{name}.xyz"))
+        path = self.folder / _FOLDERS[type(block)] / f"{name}.xyz"
+        self._write_block(block, path)
+        self._remember(LibraryBlock(name, path))
         return name, 0.0
+
+    @staticmethod
+    def _write_block(block, path):
+        """Write a block so that an interruption leaves no half of it."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        unfinished = path.with_suffix(".part")
+        block.write(unfinished)
+        unfinished.replace(path)
 
     def _write(self, entry):
         """Add a line to the index."""
@@ -392,6 +455,27 @@ class Library:
         return (
             f"Library: {len(self.entries)} files, {len(self)} distinct blocks"
         )
+
+
+def _version():
+    """Return the version of PORMAKE."""
+    from .. import __version__
+
+    return __version__
+
+
+@lru_cache(maxsize=1)
+def _bundled_names():
+    """Return the names of the blocks that come with PORMAKE."""
+    return {*periodic_block_names(), *Database(download=False).bb_list}
+
+
+def _fingerprint(path):
+    """Return a hash of the content of a file, or why it cannot be read."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest(), None
+    except OSError as error:
+        return None, f"the file cannot be read: {error.strerror or error}"
 
 
 def _deserves_more(entry, seconds, gigabytes):

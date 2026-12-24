@@ -119,7 +119,8 @@ Errors are `DecompositionError` (a `ValueError`) with a sentence that names the 
 | `decomposer/laying_back.py` | Measure the blocks and follow the edges of the net in the crystal, without trust in the modules above. |
 | `decomposer/comparison.py`, `movement.py`, `proof.py` | Compare two crystals atom by atom, say which units moved, and draw up the five checks. |
 | `decomposer/redesign.py` | Exchange blocks. |
-| `decomposer/library.py` | Many files. Each runs in a process of its own (`bounded.py`, shared with the web page). |
+| `decomposer/library.py` | Many files. Each runs in a process of its own (`bounded.py`, shared with the web page). The index (`library_index.py`) notes content, options and version of PORMAKE for each file, so that one library does not mix results of two versions. |
+| `decomposer/options.py` | The options and their values, checked once before anything is read. |
 
 `net_identity` knows no chemistry. `cutting` sees elements and bonds, never coordinates.
 `rebuild` uses `Builder` and `PeriodicBuilder`. The scaler has a hook,

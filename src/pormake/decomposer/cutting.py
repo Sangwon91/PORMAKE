@@ -31,8 +31,7 @@ from .elements import CARBON, HYDROGEN, is_metal
 from .errors import DecompositionError
 from .graph import HOME, Clusters, add, subtract
 from .ligands import Fragment, Framework
-
-CONVENTIONS = ("blocks", "single-node", "all-node", "ligand")
+from .options import check_options
 
 
 @dataclass(frozen=True)
@@ -68,7 +67,7 @@ def find_cuts(graph, numbers, convention="blocks"):
     numbers : sequence of int
         Atomic numbers.
     convention : str, optional
-        One of :data:`CONVENTIONS`.
+        Where linkers and nodes are separated, see :func:`decompose`.
 
     Returns
     -------
@@ -81,11 +80,7 @@ def find_cuts(graph, numbers, convention="blocks"):
         If a framework cannot be separated into units that repeat in fewer
         directions than itself.
     """
-    if convention not in CONVENTIONS:
-        raise ValueError(
-            f"unknown convention {convention!r}, there are "
-            + ", ".join(CONVENTIONS)
-        )
+    check_options({"convention": convention})
     numbers = [int(n) for n in numbers]
     bonds, ties, warnings = set(), set(), []
     for piece in graph.whole:

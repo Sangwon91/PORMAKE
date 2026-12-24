@@ -15,15 +15,16 @@ import numpy as np
 from ..net_identity import _default_database
 from .contents import Inventory, take_stock, without
 from .crystal import read_crystal
-from .cutting import CONVENTIONS, find_cuts
+from .cutting import find_cuts
 from .errors import DecompositionError
-from .extension import POINTS_OF_EXTENSION, find_extension_net
+from .extension import find_extension_net
 from .framework_net import FrameworkNet
 from .graph import add, copies_per_cell, reduce_cell, subtract
 from .hydrogen import with_hydrogen
 from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
 from .matching import Colors
 from .network import find_network
+from .options import CONVENTIONS, POINTS_OF_EXTENSION, check_options
 from .periods import with_shortest_periods
 from .proof import prove
 from .recognition import recognize, recognize_without_hydrogen
@@ -64,7 +65,8 @@ def decompose(
         Data block of the CIF file, by default the first one with atoms.
     bonds : {"auto", "file", "distances"}, optional
         Whether bonds are taken from the file. By default they are if it lists
-        them with their types, as files written by PORMAKE do.
+        them with their types, as files written by PORMAKE do. Those that the
+        distances show in addition are bonds, too, see :func:`read_crystal`.
     solvent : {"keep", "remove"}, optional
         What happens to neutral molecules that end on a metal atom. They are
         part of the cluster unless they are removed.
@@ -100,22 +102,16 @@ def decompose(
     >>> print(parts.summary())
     >>> parts.verify().max_displacement
     """
-    for value, choices, what in (
-        (convention, CONVENTIONS, "convention"),
-        (solvent, ("keep", "remove"), "solvent"),
-        (hydrogen, ("report", "add"), "hydrogen"),
-        (ambiguous, ("raise", "accept"), "ambiguous"),
-    ):
-        if value == POINTS_OF_EXTENSION:
-            raise ValueError(
-                f"{POINTS_OF_EXTENSION!r} names a net only, its vertices are no "
-                "building blocks: decompose with another convention and "
-                f"look at nets()[{POINTS_OF_EXTENSION!r}]"
-            )
-        if value not in choices:
-            raise ValueError(
-                f"{what} must be one of {', '.join(choices)}, not {value!r}"
-            )
+    check_options(
+        {
+            "convention": convention,
+            "bonds": bonds,
+            "solvent": solvent,
+            "hydrogen": hydrogen,
+            "hydrogen_bonds": hydrogen_bonds,
+            "ambiguous": ambiguous,
+        }
+    )
     crystal = read_crystal(source, block=block, bonds=bonds, name=name)
     if (
         hydrogen_bonds

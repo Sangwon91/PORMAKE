@@ -1076,7 +1076,7 @@ Some options for real crystals:
 
 Read `parts.warnings` before you use a result. `decompose` refuses a crystal with a reason when it finds no answer, for example a crystal of separate molecules.
 
-A `Library` takes many files apart and collects their distinct blocks. It works in a folder, remembers which file each block came from, and goes on where it stopped:
+A `Library` takes many files apart and collects their distinct blocks. It works in a folder, remembers which file each block came from, and goes on where it stopped. A file is read again if its content, the options or the version of PORMAKE changed, and one that cannot be read is entered with the reason:
 
 ```python
 library = pm.decomposer.Library("my_blocks")
