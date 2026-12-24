@@ -47,7 +47,11 @@ def bond_lengths(framework, images):
 
 
 def assert_identical(first, second):
-    """Check that two frameworks are the same to the last digit."""
+    """Check that two frameworks are the same to the last digit.
+
+    What is measured on them may differ by rounding, because some versions of
+    NumPy do not add up in the same order every time.
+    """
     assert np.array_equal(first.atoms.positions, second.atoms.positions)
     assert np.array_equal(first.atoms.cell[:], second.atoms.cell[:])
     assert np.array_equal(first.bonds, second.bonds)
@@ -55,7 +59,11 @@ def assert_identical(first, second):
     for key, value in first.info.items():
         if key in ("topology", "located_bbs", "permutations"):
             continue
-        np.testing.assert_equal(value, second.info[key], err_msg=key)
+        other = second.info[key]
+        if isinstance(value, (float, np.ndarray)):
+            np.testing.assert_allclose(value, other, atol=1e-9, err_msg=key)
+        else:
+            assert value == other, key
 
 
 class TestCells:
