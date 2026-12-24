@@ -113,6 +113,21 @@ def assert_packed(before, after):
         np.sort(new), np.sort(np.resize(old, len(new))), atol=1e-6
     )
 
+    if "junctions" not in after.info:
+        # Every copy has the same bonds in the same places, so its periodic
+        # graph is the same, too. (PeriodicBuilder lists atoms by slot.)
+        n_atoms, n_bonds = len(before.atoms), len(before.bonds)
+        vectors = bond_vectors(before)
+        for k in range(packing["copies"]):
+            own = slice(k * n_bonds, (k + 1) * n_bonds)
+            sign = -1 if packing.get("inverted") and k % 2 else 1
+            np.testing.assert_array_equal(
+                after.bonds[own] - k * n_atoms, before.bonds
+            )
+            np.testing.assert_allclose(
+                sign * bond_vectors(after)[own], vectors, atol=1e-6
+            )
+
     # Pairs with more room than this are not listed.
     if packing["room"] < 1.5:
         assert abs(packing["room"] - room(after)) < 1e-6
