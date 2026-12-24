@@ -317,6 +317,13 @@ def _build(args: argparse.Namespace) -> None:
         return
     worst = framework.info["max_rmsd"]
     print(f"  RMSD:  {framework.info['mean_rmsd']:.3f} mean, {worst:.3f} max")
+    longest = framework.info["max_joint_length"]
+    print(f"  bonds between blocks: at most {longest:.2f} Å")
+    if larger := s.larger_cell(selection, framework.info["better_supercell"]):
+        print(
+            "  Neighboring blocks may arrange better in a larger cell. To "
+            f"compare, add\n  --supercell {larger}"
+        )
     if worst > s.GOOD_FIT:
         print(
             f"pormake: warning: a node fits its block poorly (RMSD "

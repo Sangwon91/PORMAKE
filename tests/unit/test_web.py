@@ -889,6 +889,17 @@ def test_warnings_of_the_builder_are_passed_on(client):
     assert any("can fold up" in warning for warning in result["warnings"])
 
 
+@pytest.mark.parametrize(
+    ("cells", "larger"), [("1", "2x2x2"), ("3x1x1", "6x2x2"), ("2", None)]
+)
+def test_larger_cell_is_recommended(client, cells, larger):
+    """The advice counts the cells of the net, as the page does."""
+    body = {"topology": "pcu", "nodes": {"0": "N16"}, "supercell": cells}
+    [result] = client.post("/api/builds", body).lines
+    assert result["larger_cell"] == larger
+    assert result["max_joint_length"] == pytest.approx(1.5, abs=0.2)
+
+
 def test_poor_fit_is_put_into_words(client):
     """A number alone does not tell that the structure is distorted."""
     # A triangular prism on an octahedral node, the example of the README.

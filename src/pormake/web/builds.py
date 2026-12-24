@@ -287,6 +287,9 @@ def build(
         else:
             framework = Builder().build_by_type(topology, node_bbs, edge_bbs)
             result = describe_framework(framework, selection.title())
+            result["larger_cell"] = s.larger_cell(
+                selection, framework.info["better_supercell"]
+            )
     if "error" not in result:
         # What the builder says of the best arrangement stands there already.
         arrangements = result.get("arrangements", [])
@@ -364,6 +367,7 @@ def describe_framework(framework: Framework, title: str) -> dict:
         "cell": framework.atoms.cell.cellpar().round(3).tolist(),
         "max_rmsd": round(worst, 4),
         "mean_rmsd": round(float(framework.info["mean_rmsd"]), 4),
+        "max_joint_length": round(float(framework.info["max_joint_length"]), 3),
         "warnings": warnings,
     }
 

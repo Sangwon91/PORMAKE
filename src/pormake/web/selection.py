@@ -162,6 +162,26 @@ def parse_mirror(text: str) -> str:
     return text
 
 
+def larger_cell(
+    selection: Selection, repeats: tuple[int, int, int] | None
+) -> str | None:
+    """Write the supercell that a builder recommends for a selection.
+
+    Parameters
+    ----------
+    selection : Selection
+        What was built.
+    repeats : tuple of int or None
+        ``info["better_supercell"]`` of the framework, which counts the cells
+        that were built.
+    """
+    if repeats is None:
+        return None
+    return "x".join(
+        str(n * m) for n, m in zip(selection.supercell, repeats, strict=True)
+    )
+
+
 def is_periodic(node_bbs: Mapping[int, Block]) -> bool:
     """Tell whether the nodes are rods or sheets; they are never mixed."""
     return any(isinstance(b, PeriodicBlock) for b in node_bbs.values())

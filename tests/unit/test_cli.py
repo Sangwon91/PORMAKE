@@ -201,6 +201,17 @@ def test_ctrl_c_ends_quietly(monkeypatch, capsys):
     assert "interrupted" in capsys.readouterr().err
 
 
+def test_larger_cell_is_recommended_with_the_option_to_use(tmp_path, capsys):
+    """Neighboring blocks can only alternate where there are two of them."""
+    args = ["build", "pcu", "-n", "0=N16", "-o", str(tmp_path / "x.cif")]
+    cli.main(args)
+    out = capsys.readouterr().out
+    assert "--supercell 2x2x2" in out
+    assert "bonds between blocks: at most 1.50 Å" in out
+    cli.main([*args, "--supercell", "2"])
+    assert "--supercell" not in capsys.readouterr().out
+
+
 # Rods and sheets
 
 
