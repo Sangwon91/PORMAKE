@@ -217,6 +217,7 @@ details > * + * { margin-top: 0.4rem; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.1rem 1rem; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts + .hint { margin-top: 0.4rem; }
 
 #arrangements { margin-bottom: 0.6rem; }
 .scroll { max-height: 11rem; margin-top: 0.3rem; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }

@@ -10,6 +10,7 @@ const COLUMNS = [
   { key: "n_atoms", title: "Atoms", digits: 0, limit: "max" },
   { key: "max_rmsd", title: "RMSD", digits: 3, limit: "max", note: "Worst fit of a node, good below 0.3" },
   { key: "max_joint_length", title: "Bond", digits: 2, limit: "max", note: "Longest bond between two blocks (Å)" },
+  { key: "joint_strain", title: "Strain", digits: 2, limit: "max", note: "Of an average bond between two blocks; a gap of 0.1 Å or a bend of 15° counts 1" },
   { key: "max_gap", title: "Gap", digits: 2, limit: "max", note: "Largest gap at a joint (Å)" },
   { key: "max_bend", title: "Bend", digits: 1, limit: "max", note: "Largest bend at a joint (°)" },
   {

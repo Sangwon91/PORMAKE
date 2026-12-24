@@ -180,6 +180,10 @@
           <div id="fit-options">
             <label class="check"><input id="optimize" type="checkbox" checked>
               Turn blocks so that they suit each other</label>
+            <label class="check"><input id="settle" type="checkbox" checked aria-describedby="settle-hint">
+              Let the blocks settle</label>
+            <p id="settle-hint" class="hint">Moves and turns whole blocks, together with the cell, until the bonds
+              between them are as good as they can be. Bent linkers need it.</p>
             <div id="gap-choice" class="choice-row">
               <label for="gap">Gap between layers or chains (Å)</label>
               <input id="gap" type="number" min="0.1" max="100" step="0.1" value="3.4">
@@ -369,6 +373,8 @@
           </div>
         </div>
         <dl id="facts" class="facts"></dl>
+        <p id="strain-hint" class="hint">The strain tells what is wrong with an average bond between two blocks. A gap
+          of 0.1&nbsp;Å or a bend of 15° counts 1. Above 4, the blocks do not suit the net.</p>
         <p id="advice" hidden>Neighboring blocks may arrange better in a larger cell. This is an estimate, so
           compare the structures. <button id="larger" type="button"></button></p>
         <details id="numbers">

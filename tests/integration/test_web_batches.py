@@ -72,6 +72,7 @@ def test_what_fails_does_not_stop_the_rest(client):
     assert sorted(rows) == [1, 2, 3, 4]
     assert rows[1]["n_atoms"] == 624
     assert rows[1]["max_rmsd"] < 0.1
+    assert 0 <= rows[1]["joint_strain"] < 1
     assert rows[1]["density"] == pytest.approx(0.88, abs=0.02)  # as HKUST-1
     assert rows[1]["warnings"] == []
     for number in (3, 4):

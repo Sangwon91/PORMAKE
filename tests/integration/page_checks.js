@@ -72,6 +72,7 @@ const describeResult = (title) => ({
   title, cif: CIF, formula: "C", n_atoms: 1, cell: [1, 1, 1, 90, 90, 90],
   warnings: [], mean_rmsd: 0, max_rmsd: 0, max_joint_length: 1.5, larger_cell: null,
   charge: null, relax_obj: 0, max_twist: null, mean_twist: null, owners: [], slots: [], packing: null,
+  settled: false, settled_symmetry: null, joint_strain: 0, joint_strain_before: 0, folded: false,
 });
 const describePacked = (kind, copies) => ({
   kind, copies, summary: `${copies} ${kind}`, room: 0.9, overlaps: false, copy_of_atom: Array(copies).fill(0),
@@ -634,8 +635,14 @@ const CHECKS = {
     equal($("gap-choice").hidden, true, "absence of a gap in a net");
     equal("accuracy" in lastCode(), false, "a default in the code");
     enter($("accuracy"), "8");
+    equal([$("settle").checked, "settle" in lastCode()].join(), "true,false", "blocks that settle");
+    $("settle").click();
+    equal([lastCode().settle, location.search.endsWith("&settle=false")].join(), "false,true", "blocks that stay");
+    $("settle").click();
+    equal("settle" in lastCode(), false, "blocks that settle again");
     $("optimize").click();
     equal([lastCode().accuracy, lastCode().optimize_orientation].join(), "8,false", "the options");
+    equal([$("settle").disabled, $("settle").checked].join(), "true,false", "blocks that cannot settle");
     await open("layer");
     equal($("gap-choice").hidden, false, "the gap of a layer");
     equal($("accuracy").value, "6", "the accuracy for another net");
@@ -646,17 +653,39 @@ const CHECKS = {
     equal("gap" in lastCode(), false, "the gap for rods");
   },
 
+  async strain_of_the_bonds_is_told() {
+    await open("one");
+    row("N1").click();
+    held = /builds$/;
+    const tell = async (more) => {
+      const { length } = requests;
+      $("build").click();
+      const build = await until(() => requests.slice(length).find((r) => r.path === "/api/builds"), "a build");
+      build.begin();
+      build.line({ ...describeResult("a"), ...more });
+      build.end();
+      await until(() => !$("build").disabled, "the end of the build");
+      return $("facts").textContent.split("Strain per bond")[1];
+    };
+    equal(await tell({ settled: true, settled_symmetry: "Im-3m", joint_strain: 0.004, joint_strain_before: 2.561 }),
+      "0.00, and 2.56 before the blocks settled", "blocks that settled");
+    equal($("strain-hint").hidden, false, "the explanation");
+    equal(await tell({ joint_strain: 0.012, joint_strain_before: 0.012 }), "0.01, the blocks stayed in their places", "blocks that stayed");
+    equal(await tell({ joint_strain: null, joint_strain_before: null }), "not known with open ends, the blocks stayed in their places", "open ends");
+    equal($("strain-hint").hidden, true, "absence of the explanation");
+  },
+
   async address_keeps_slots_turns_and_options() {
-    const address = "?net=one&cells=1x1x2&node.0=N1&edge.-1=L1&edge.-2=L2&slot.1=N2+%28mirror+image%29&slot.4=&turn.0=2.0.1&accuracy=9";
+    const address = "?net=one&cells=1x1x2&node.0=N1&edge.-1=L1&edge.-2=L2&slot.1=N2+%28mirror+image%29&slot.4=&turn.0=2.0.1&accuracy=9&settle=false";
     history.pushState(null, "", address);
     window.dispatchEvent(new PopStateEvent("popstate"));
     await until(() => $("net-facts").textContent.startsWith("one:"), "the net");
     equal($("net-message").textContent, "", "the message");
     equal(location.search, address, "the address");
-    const { nodes, edges, slots, turns, accuracy } = lastCode();
+    const { nodes, edges, slots, turns, accuracy, settle } = lastCode();
     equal(
-      text([nodes, edges, slots, turns, accuracy]),
-      '[{"0":"N1"},{"-1":"L1","-2":"L2"},{"1":"N2 (mirror image)","4":""},{"0":[2,0,1]},9]',
+      text([nodes, edges, slots, turns, accuracy, settle]),
+      '[{"0":"N1"},{"-1":"L1","-2":"L2"},{"1":"N2 (mirror image)","4":""},{"0":[2,0,1]},9,false]',
       "the selection",
     );
   },
