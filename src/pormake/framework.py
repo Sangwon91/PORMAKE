@@ -12,17 +12,73 @@ crystallography and simulation tools can read.
 """
 
 import copy
-import os
-import traceback
+import itertools
 from collections import defaultdict
-from pathlib import Path
 
-import ase
-import ase.neighborlist
 import ase.visualize
 import numpy as np
 
-from .log import logger
+from . import cif
+
+# Above this length (angstrom) a second image of a pair is no bond of its own.
+MAX_BOND_LENGTH = 3.5
+# Cell translations searched around the minimum image of a bonded pair.
+_IMAGE_OFFSETS = list(itertools.product(range(-2, 3), repeat=3))
+
+
+def _periodic_bonds(cell, fractional, pairs, types):
+    """Assign a lattice image to each bonded atom pair.
+
+    The builder records bonds as atom indices only. A pair listed several
+    times can be joined through different images (a net with one node per
+    cell is bonded to its own copies), so the entries of a pair take the
+    nearest images in turn. An image out of bonding range is not used:
+    some building blocks simply list a bond twice, and such an entry
+    repeats the nearest image.
+
+    Parameters
+    ----------
+    cell : numpy.ndarray
+        Cell vectors, shape ``(3, 3)``.
+    fractional : numpy.ndarray
+        Fractional coordinates that the images refer to.
+    pairs : sequence of tuple of int
+        Bonded atom indices.
+    types : sequence of str
+        Bond type of each pair.
+
+    Returns
+    -------
+    list of pormake.cif.Bond
+        One bond per pair, in the order of ``pairs``.
+    """
+    entries = defaultdict(list)
+    for n, (i, j) in enumerate(pairs):
+        entries[min(i, j), max(i, j)].append(n)
+
+    bonds = [None] * len(pairs)
+    for (i, j), members in entries.items():
+        delta = fractional[j] - fractional[i]
+        if i == j:
+            # An atom's own images s and -s describe the same bond.
+            images = np.array([s for s in _IMAGE_OFFSETS if s > (0, 0, 0)])
+        else:
+            images = np.array(_IMAGE_OFFSETS) - np.rint(delta).astype(int)
+        lengths = np.linalg.norm((delta + images) @ cell, axis=1)
+        # Rounding keeps the choice between equal images independent of noise.
+        order = np.argsort(lengths.round(6), kind="stable")
+        limit = max(MAX_BOND_LENGTH, 1.2 * lengths[order[0]])
+
+        for rank, n in enumerate(members):
+            k = order[rank] if rank < len(order) else order[0]
+            if lengths[k] > limit:
+                k = order[0]
+            a, b = (int(v) for v in pairs[n])
+            image = images[k] if a == i else -images[k]
+            bonds[n] = cif.Bond(
+                a, b, float(lengths[k]), tuple(image.tolist()), types[n]
+            )
+    return bonds
 
 
 class Framework:
@@ -86,25 +142,14 @@ class Framework:
         boundary (0 or 1). Building blocks placed by the builder can land
         slightly outside the cell or precisely on a face; many CIF
         parsers and visualizers either reject or double-count atoms whose
-        fractional coordinates equal 0 or 1. This routine repeatedly
+        fractional coordinates equal 0 or 1. This routine first
         shifts coordinates back into the ``[0, 1)`` range and then nudges
         any value within ``1e-3`` of a boundary inward (to ``0.0001`` or
         ``0.9999``) so the emitted structure is numerically safe
         downstream. Modifies ``self.atoms`` in place.
         """
-        # Cleanup errors.
-        s = self.atoms.get_scaled_positions()
-        while (s >= 1.0).any() and (s < 0.0).any():
-            s = np.where(
-                s < 0.0,
-                s + np.ones_like(s),
-                s,
-            )
-            s = np.where(
-                s >= 1.0,
-                s - np.ones_like(s),
-                s,
-            )
+        # Atoms built without periodic boundaries are folded here too.
+        s = self.atoms.get_scaled_positions() % 1.0
 
         s[np.abs(s - 1) < 1e-3] = 0.9999
         s[np.abs(s) < 1e-3] = 0.0001
@@ -112,176 +157,58 @@ class Framework:
         self.atoms.set_scaled_positions(s)
 
     def write_cif(self, filename):
-        """Write the framework to a CIF file.
+        """Write the framework to a P1 CIF file.
 
-        Public, fault-tolerant entry point for serialization. It
-        normalizes the path, appends a ``.cif`` suffix when missing, and
-        delegates the actual formatting to :meth:`_write_cif`. If writing
-        raises, the error is logged and the partially written, invalid
-        file is removed so no corrupt CIF is left behind.
+        The file records how the structure was built (topology, building
+        blocks, relaxation objective and RMSD statistics) in comments,
+        and every bond with the periodic image it reaches.
 
         Parameters
         ----------
         filename : str or pathlib.Path
             Destination path. A ``.cif`` suffix is added if absent.
+
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
+        ValueError
+            If the bonds are inconsistent with the atoms. An existing file
+            is left untouched.
         """
-        path = Path(filename).resolve()
-        if not path.parent.exists():
-            logger.error(f"Path {path} does not exist.")
+        path = cif.cif_path(filename)
+        fractional = self.atoms.get_scaled_positions()
+        cif.write_cif(
+            path,
+            name=path.stem,
+            cell=self.atoms.cell,
+            symbols=self.atoms.get_chemical_symbols(),
+            fractional=fractional,
+            charges=self.atoms.get_initial_charges(),
+            bonds=_periodic_bonds(
+                self.atoms.cell.array, fractional, self.bonds, self.bond_types
+            ),
+            comments=self._cif_comments(),
+        )
 
-        # Add suffix if not exists.
-        if path.suffix != ".cif":
-            path = path.with_suffix(".cif")
+    def _cif_comments(self):
+        """Describe the build for the comment block of the CIF file."""
+        topology = self.info["topology"]
+        located_bbs = self.info["located_bbs"]
 
-        try:
-            self._write_cif(path)
-        except Exception as e:
-            logger.error(e)
-            logger.error(
-                "CIF writing fails with error: %s",
-                traceback.format_exc(),
-            )
-            # Remove invalid cif file.
-            logger.error("Remove invalid CIF: %s", path)
-            os.remove(str(path))
-
-    def _write_cif(self, path):
-        """Emit the framework as a P1 CIF at ``path``.
-
-        Writes the full CIF document: provenance comments (topology,
-        building blocks, relaxation objective, RMSD statistics), the P1
-        symmetry block, cell lengths and angles, the atom-site loop with
-        fractional coordinates and partial charges, and a bond loop. For
-        bonds, a neighbor-list search recovers each pair's minimum-image
-        distance and the periodic image of the second atom; bonds that
-        cross a cell boundary are tagged with a ``1_pqr`` symmetry code
-        encoding that image so the periodic connectivity is preserved.
-
-        Parameters
-        ----------
-        path : pathlib.Path
-            Destination file path (already resolved and suffixed by
-            :meth:`write_cif`).
-        """
-        stem = path.stem.replace(" ", "_")
-
-        with path.open("w") as f:
-            # Write information comments.
-            _topology = self.info["topology"]
-            info_str = "# Generated by pormake.\n"
-            info_str += f"# {_topology}\n"
-            info_str += "# Building blocks:\n"
-            for i in _topology.node_indices:
-                t = _topology.node_types[i]
-                bb = self.info["located_bbs"][i]
-                info_str += f"#     Node {i}, Type {t}, {bb}\n"
-            for i in _topology.edge_indices:
-                t = tuple(_topology.edge_types[i])
-                bb = self.info["located_bbs"][i]
-                info_str += f"#     Edge {i}, Type {t}, {bb}\n"
-            f.write(info_str)
-            f.write(
-                "# Relax obj value: {:.3f}\n".format(self.info["relax_obj"])
-            )
-            f.write("# Max RMSD: {:.3f}\n".format(self.info["max_rmsd"]))
-            f.write("# Mean RMSD: {:.3f}\n".format(self.info["mean_rmsd"]))
-
-            f.write(f"data_{stem}\n")
-
-            f.write("_symmetry_space_group_name_H-M    P1\n")
-            f.write("_symmetry_Int_Tables_number       1\n")
-            f.write("_symmetry_cell_setting            triclinic\n")
-
-            f.write("loop_\n")
-            f.write("_symmetry_equiv_pos_as_xyz\n")
-            f.write("'x, y, z'\n")
-
-            (
-                a,
-                b,
-                c,
-                alpha,
-                beta,
-                gamma,
-            ) = self.atoms.get_cell_lengths_and_angles()
-
-            f.write(f"_cell_length_a     {a:.3f}\n")
-            f.write(f"_cell_length_b     {b:.3f}\n")
-            f.write(f"_cell_length_c     {c:.3f}\n")
-            f.write(f"_cell_angle_alpha  {alpha:.3f}\n")
-            f.write(f"_cell_angle_beta   {beta:.3f}\n")
-            f.write(f"_cell_angle_gamma  {gamma:.3f}\n")
-
-            f.write("loop_\n")
-            f.write("_atom_site_label\n")
-            f.write("_atom_site_type_symbol\n")
-            f.write("_atom_site_fract_x\n")
-            f.write("_atom_site_fract_y\n")
-            f.write("_atom_site_fract_z\n")
-            f.write("_atom_type_partial_charge\n")
-
-            symbols = self.atoms.symbols
-            charges = self.atoms.get_initial_charges()
-            frac_coords = self.atoms.get_scaled_positions()
-            for i, (sym, pos, charge) in enumerate(
-                zip(symbols, frac_coords, charges)
-            ):
-                label = f"{sym}{i}"
-                f.write(
-                    "{} {} {:.5f} {:.5f} {:.5f} {:.5f}\n".format(
-                        label, sym, *pos, charge
-                    )
-                )
-
-            f.write("loop_\n")
-            f.write("_geom_bond_atom_site_label_1\n")
-            f.write("_geom_bond_atom_site_label_2\n")
-            f.write("_geom_bond_distance\n")
-            f.write("_geom_bond_site_symmetry_2\n")
-            f.write("_ccdc_geom_bond_type\n")  # ?????????
-
-            # Make bond type dict.
-            bond_type_dict = {}
-            for (i, j), t in zip(self.bonds, self.bond_types):
-                bond_type_dict[(i, j)] = t
-
-            # Get images and distances.
-            I, J, S, D = ase.neighborlist.neighbor_list(
-                "ijSd", self.atoms, cutoff=6.0
-            )
-            image_dict = {}
-            distance_dict = defaultdict(lambda: 1e30)
-            origin = np.array([5, 5, 5])
-            for i, j, s, d in zip(I, J, S, D):
-                # Take minimum image only.
-                if d < distance_dict[(i, j)]:
-                    image_dict[(i, j)] = origin + s
-                    distance_dict[(i, j)] = d
-
-            for bond in self.bonds:
-                i, j = bond
-
-                sym = self.atoms.symbols[i]
-                label_i = f"{sym}{i}"
-
-                sym = self.atoms.symbols[j]
-                label_j = f"{sym}{j}"
-
-                distance = distance_dict[(i, j)]
-                bond_type = bond_type_dict[(i, j)]
-
-                image = image_dict[(i, j)]
-
-                if (image == origin).all():
-                    f.write(
-                        f"{label_i} {label_j} {distance:.3f} . {bond_type}\n"
-                    )
-                else:
-                    f.write(
-                        "{} {} {:.3f} 1_{}{}{} {}\n".format(
-                            label_i, label_j, distance, *image, bond_type
-                        )
-                    )
+        comments = ["Generated by pormake.", f"{topology}", "Building blocks:"]
+        for i in topology.node_indices:
+            t = topology.node_types[i]
+            comments.append(f"    Node {i}, Type {t}, {located_bbs[i]}")
+        for i in topology.edge_indices:
+            t = tuple(topology.edge_types[i])
+            comments.append(f"    Edge {i}, Type {t}, {located_bbs[i]}")
+        comments += [
+            f"Relax obj value: {self.info['relax_obj']:.3f}",
+            f"Max RMSD: {self.info['max_rmsd']:.3f}",
+            f"Mean RMSD: {self.info['mean_rmsd']:.3f}",
+        ]
+        return comments
 
     def view(self, *args, **kwargs):
         """Open the framework atoms in an ASE viewer.
