@@ -20,6 +20,8 @@ export const state = {
   edges: {}, // edge type, or class if the type is divided -> block
   divided: new Set(), // edge types shown by their classes
   slots: {}, // slot -> block, where it is another than that of the type
+  area: "one", // "one" structure, "many" of them, or taking a "crystal" apart
+  extra: new Map(), // "node 0" or "edge 0-1" -> further blocks, for "many"
   turns: {}, // slot -> fixed order of the connection points
   options: { ...OPTIONS },
   mirror: "auto", // whether blocks may be placed as their mirror images
@@ -120,15 +122,62 @@ export function divide(pair) {
   delete state.edges[pair];
   state.divided.add(pair);
   if (block) for (const { type } of classes) state.edges[type] = block;
+  for (const { type } of classes) state.extra.set(`edge ${type}`, state.extra.get(`edge ${pair}`) ?? []);
+  state.extra.delete(`edge ${pair}`);
 }
 
 export function join(pair) {
   const { classes } = state.net.edge_types.find(({ type }) => type === pair);
   const block = classes.map(({ type }) => state.edges[type]).find(Boolean);
-  for (const { type } of classes) delete state.edges[type];
+  for (const { type } of classes) {
+    delete state.edges[type];
+    state.extra.delete(`edge ${type}`);
+  }
   state.divided.delete(pair);
   if (block) state.edges[pair] = block;
 }
+
+// ------------------------------------------- several blocks at a place
+//
+// The first one is the block of the single structure, so that nothing gets
+// lost between both. An empty text stands for an edge without a linker.
+
+const keyOf = ({ kind, type }) => `${kind} ${type}`;
+
+export function allChosen(place) {
+  const first = blockOfType(place) ?? (place.kind === "edge" ? "" : undefined);
+  return [first, ...(state.extra.get(keyOf(place)) ?? [])].filter((block) => block !== undefined);
+}
+
+export function chooseAll(place, blocks) {
+  const [first, ...rest] = new Set(blocks);
+  put(place, first);
+  if (rest.length) state.extra.set(keyOf(place), rest);
+  else state.extra.delete(keyOf(place));
+}
+
+// Takes away what does not go with the first blocks any more.
+export function pruneExtra() {
+  const all = new Map(places().map((place) => [keyOf(place), place]));
+  for (const [key, blocks] of state.extra) {
+    const place = all.get(key);
+    const first = place && allChosen(place)[0];
+    const kept = !place ? [] : blocks.filter((block) => block !== first && (block === "" ? place.kind === "edge"
+      : suits(place, block) && (place.kind === "edge" || repeats(block) === repeats(first))));
+    if (kept.length) state.extra.set(key, kept);
+    else state.extra.delete(key);
+  }
+}
+
+// What remains ticked besides the blocks of a single structure.
+export function othersThan({ nodes, edges }) {
+  return new Map(places().map((place) => {
+    const single = (place.kind === "node" ? nodes : edges)[place.type] ?? "";
+    return [keyOf(place), allChosen(place).filter((block) => block !== single)];
+  }));
+}
+
+export const countCombinations = () => places().reduce((product, place) => product * allChosen(place).length, 1);
 
 // --------------------------------------------------- what fits where
 
@@ -237,8 +286,10 @@ export function carryOver(net, cells) {
     if (!memory.has(old)) memory.set(old, blockAt(old));
     return memory.get(old);
   };
-  const wanted = { nodes: {}, edges: {}, slots: {}, turns: {} };
+  const wanted = { nodes: {}, edges: {}, slots: {}, turns: {}, extra: new Map() };
   const settle = (group, type, slots) => {
+    const old = typeOfSlot(origin(slots[0]));
+    wanted.extra.set(`${old.kind} ${type}`, state.extra.get(keyOf(old)) ?? []);
     const block = mostFrequent(slots.map((slot) => at(slot).block));
     if (block) group[type] = block;
     for (const slot of slots) if (at(slot).block !== block) wanted.slots[slot] = at(slot).block;
@@ -305,6 +356,48 @@ export function buildOrder() {
   return { ...order, uploads: { ...order.uploads, ...filesOf(used) } };
 }
 
+// The same for all combinations of the chosen blocks.
+export function batchOrder() {
+  const order = buildOrder();
+  const groups = { nodes: {}, edges: {} };
+  for (const place of places()) {
+    const blocks = allChosen(place);
+    if (blocks.join() !== "") groups[`${place.kind}s`][place.type] = blocks;
+  }
+  const used = Object.values(groups).flatMap(Object.values).flat();
+  const slots = Object.fromEntries(Object.entries(order.slots).map(([slot, block]) => [slot, [block]]));
+  return { ...order, ...groups, slots, uploads: { ...order.uploads, ...filesOf(used) } };
+}
+
+// The order for one combination, equal to that of the single structure.
+export function orderOf(order, places, references) {
+  const { periodic, ...single } = { ...order, nodes: {}, edges: {}, slots: {} };
+  places.forEach(([group, key], i) => {
+    // An edge without a linker is one that nobody has chosen anything for.
+    if (references[i] || group === "slots") single[group][key] = references[i];
+  });
+  const used = new Set([single.topology, ...["nodes", "edges", "slots"].flatMap(
+    (group) => Object.values(single[group]).map(nameOf),
+  )]);
+  single.uploads = Object.fromEntries(Object.entries(order.uploads ?? {}).filter(([name]) => used.has(name)));
+  return single;
+}
+
+// The net and the choices that an order came from.
+export function readOrder(order) {
+  const { nodes = {}, edges = {}, slots = {}, turns = {}, mirror, uploads = {} } = order;
+  const spec = {
+    ...newSpec(order.topology),
+    cells: order.supercell.split("x").map(Number),
+    symmetry: order.symmetry?.split(".") ?? [],
+    copies: order.copies ?? null,
+    sheets: order.sheets ?? 1,
+    entry: order.entry ?? null,
+  };
+  const options = Object.fromEntries(Object.keys(OPTIONS).filter((name) => name in order).map((name) => [name, order[name]]));
+  return { spec, wanted: { nodes, edges, slots, turns, mirror, options }, uploads };
+}
+
 // Text that is equal for equal orders, in whichever sequence they were chosen.
 export function fingerprint(order) {
   const sorted = (value) => (value && typeof value === "object" && !Array.isArray(value)
@@ -329,8 +422,14 @@ export function writeAddress({ push = false } = {}) {
   if (spec.sheets !== 1) query.set("sheets", spec.sheets);
   if (spec.cells.some((n) => n !== 1)) query.set("cells", spec.cells.join("x"));
   if (spec.symmetry.length) query.set("symmetry", spec.symmetry.join("."));
+  if (state.area !== "one") query.set("area", state.area);
   for (const [prefix, group] of Object.entries(LISTS)) {
     for (const [type, block] of Object.entries(state[group])) query.set(`${prefix}.${type}`, block);
+  }
+  for (const [key, blocks] of state.extra) {
+    const name = key.replace(" ", ".");
+    if (!query.has(name)) query.set(name, ""); // the first one is no linker
+    for (const block of blocks) query.append(name, block);
   }
   for (const [slot, turn] of Object.entries(state.turns)) query.set(`turn.${slot}`, turn.join("."));
   for (const name of Object.keys(changedOptions())) query.set(name, options[name]);
@@ -353,11 +452,12 @@ export function readAddress(address = location.search) {
     symmetry: matching("symmetry", /^(\d{1,3}|P1)(\.(\d{1,3}|P1))*$/)?.split(".") ?? [],
     cells: matching("cells", /^[1-9]x[1-9]x[1-9]$/)?.split("x").map(Number) ?? [1, 1, 1],
   };
-  const wanted = { nodes: {}, edges: {}, slots: {}, turns: {}, options: {} };
+  const wanted = { nodes: {}, edges: {}, slots: {}, turns: {}, options: {}, extra: new Map() };
   for (const [key, value] of query) {
     const [, prefix, type] = /^(node|edge|slot|turn)\.(.+)$/.exec(key) ?? [];
     if (prefix === "turn" && /^\d+(\.\d+)*$/.test(value)) wanted.turns[type] = value.split(".").map(Number);
-    else if (LISTS[prefix]) wanted[LISTS[prefix]][type] = value;
+    else if (LISTS[prefix] && !(type in wanted[LISTS[prefix]])) wanted[LISTS[prefix]][type] = value;
+    else if (LISTS[prefix]) wanted.extra.set(`${prefix} ${type}`, [...(wanted.extra.get(`${prefix} ${type}`) ?? []), value]);
   }
   const accuracy = number("accuracy", /^([1-9]|1[0-2])$/);
   const gap = number("gap", /^\d{1,2}(\.\d{1,4})?$/);
@@ -366,7 +466,8 @@ export function readAddress(address = location.search) {
   if (query.get("optimize_orientation") === "false") wanted.options.optimize_orientation = false;
   wanted.mirror = matching("mirror", /^(allow|forbid)$/);
   wanted.arrangement = number("arrangement", /^[1-9]\d?$/);
-  return { spec: spec.name ? spec : null, wanted };
+  const area = matching("area", /^(many|crystal)$/) ?? "one";
+  return { spec: spec.name ? spec : null, wanted, area };
 }
 
 // Own files stay in this browser tab, so that reloading the page keeps them.

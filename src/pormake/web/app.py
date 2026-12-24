@@ -85,6 +85,7 @@ _NET_PATIENCE = 20
 STATIC_FILES = {
     "app.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "many.js": "text/javascript; charset=utf-8",
     "choices.js": "text/javascript; charset=utf-8",
     "common.js": "text/javascript; charset=utf-8",
     "viewer.js": "text/javascript; charset=utf-8",

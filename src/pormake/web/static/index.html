@@ -12,6 +12,10 @@
 <body>
   <header>
     <h1>PORMAKE</h1>
+    <div id="areas" class="switch" role="group" aria-label="What to do">
+      <button type="button" data-area="one">One structure</button>
+      <button type="button" data-area="many">Many structures</button>
+    </div>
     <p>Put building blocks on a net, look at the structure, save it as CIF.</p>
   </header>
 
@@ -143,6 +147,10 @@
           <button id="upload" type="button">Add .xyz file</button>
           <input id="upload-file" type="file" accept=".xyz" hidden>
         </div>
+        <p id="tick" class="hint" hidden>Tick
+          <button id="tick-shown" type="button" class="link">all shown</button>
+          <button id="tick-good" type="button" class="link">good fits</button>
+          <button id="tick-none" type="button" class="link">none</button></p>
         <p id="upload-message" class="message" role="alert"></p>
         <div class="columns" aria-hidden="true">
           <span>Name</span><span>Formula</span><span id="measure"></span>
@@ -155,7 +163,7 @@
     <section id="view" aria-labelledby="view-title">
       <div class="view-head">
         <h2 id="view-title">3D view</h2>
-        <div id="tabs" role="group" aria-label="Show">
+        <div id="tabs" class="switch" role="group" aria-label="Show">
           <button type="button" data-view="net" aria-pressed="true" disabled>Net</button>
           <button type="button" data-view="block" aria-pressed="false" disabled>Block</button>
           <button type="button" data-view="framework" aria-pressed="false" disabled>Structure</button>
@@ -186,10 +194,38 @@
       </div>
       <p id="view-message" class="message" role="alert"></p>
 
+      <div id="batch" hidden>
+        <div class="view-head">
+          <h2 id="batch-title"></h2>
+          <div class="row">
+            <button id="batch-stop" type="button">Stop</button>
+            <button id="batch-csv" type="button">Download table (CSV)</button>
+            <button id="batch-files" type="button"></button>
+          </div>
+        </div>
+        <p id="batch-status" role="status"></p>
+        <p id="batch-message" class="message" role="alert"></p>
+        <div class="row">
+          <input id="batch-filter" type="search" autocomplete="off" spellcheck="false"
+                 aria-label="Filter by block, formula or problem" placeholder="Block, formula or problem">
+          <label class="check"><input id="batch-usable" type="checkbox"> Without problems</label>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead><tr id="batch-titles"></tr><tr id="batch-limits"></tr></thead>
+            <tbody id="batch-rows"></tbody>
+          </table>
+        </div>
+        <p id="batch-hidden" class="hint"></p>
+      </div>
+
       <div id="result" hidden>
         <div class="view-head">
           <h2 id="result-title"></h2>
-          <a id="download" class="button primary">Download CIF</a>
+          <div class="row">
+            <button id="adopt" type="button" hidden>Go on with this one</button>
+            <a id="download" class="button primary">Download CIF</a>
+          </div>
         </div>
         <p id="outdated" class="message" role="status" hidden>You have changed the selection since. Build again to
           see the new structure. The Python code below is already that of the new selection.</p>

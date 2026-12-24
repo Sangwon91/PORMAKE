@@ -56,6 +56,7 @@ function normalAnswer({ path, body }) {
     return { ...describeRod(body.filename, 6), atoms: [], bonds: [], repeats: 3, open_bonds: [], fits: {} };
   }
   if (path === "/api/building-blocks") return { ...describe(body.filename, 3), atoms: [], bonds: [], fits: { 0: 0.1 } };
+  if (path === "/api/batches/code") return { code: "code for many" };
   if (path === "/api/code") return { code: `code for ${body.topology}` };
   if (path.startsWith("/api/building-blocks/")) return { atoms: [], bonds: [] };
   if (path === "/api/turns") return { turns: [[0, 1, 2], [1, 2, 0], [2, 0, 1]] };
@@ -130,6 +131,7 @@ function enter(input, value) {
 }
 const lastNet = () => requests.findLast((r) => /topologies\/[^/]+$/.test(r.path) && r.body).body;
 const divisionLink = () => document.querySelector("#edge-types .link");
+const area = (name) => document.querySelector(`#areas [data-area=${name}]`);
 const text = (value) => JSON.stringify(value);
 
 const CHECKS = {
@@ -629,6 +631,97 @@ const CHECKS = {
     equal($("facts").textContent.includes("of N1"), true, "the mirror image");
   },
 
+  async several_blocks_make_many_structures() {
+    await open("one");
+    row("N1").click();
+    area("many").click();
+    equal(row("N1").checked, true, "the block of the single structure");
+    $("filter").value = "N";
+    $("tick-good").click();
+    equal(chosenFor("node-0"), "N1 and 2 more", "the nodes");
+    $("slot-edge-0-0").click();
+    row("L1").click();
+    equal(chosenFor("edge-0-0"), "no linker and 1 more", "the edges");
+    equal($("build").textContent, "Build 6 structures", "the number");
+    equal(location.search.includes("node.0=N1&node.0=N2&node.0=N3&edge.0-0=&edge.0-0=L1"), true, "the address");
+    const code = requests.findLast((r) => r.path === "/api/batches/code").body;
+    equal(text([code.nodes, code.edges]), '[{"0":["N1","N2","N3"]},{"0-0":["","L1"]}]', "the selection");
+    area("one").click();
+    equal([chosenFor("node-0"), chosenFor("edge-0-0")].join(), "N1,no linker", "the single structure");
+    equal(text([lastCode().nodes, lastCode().edges]), '[{"0":"N1"},{}]', "its selection");
+    area("many").click();
+    $("slot-node-0").click();
+    $("tick-none").click();
+    equal(chosenFor("node-0"), "choose", "the nodes without a block");
+  },
+
+  async address_keeps_several_blocks() {
+    const address = "?net=one&area=many&node.0=N2&edge.-1=&edge.-2=L2&node.0=N1&edge.-1=L1";
+    history.pushState(null, "", address);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-facts").textContent.startsWith("one:"), "the net");
+    equal([chosenFor("node-0"), chosenFor("edge--1"), chosenFor("edge--2")].join(), "N2 and 1 more,no linker and 1 more,L2", "the blocks");
+    enter(document.querySelector("#cells input"), "2");
+    await until(() => $("net-facts").textContent.includes("4 nodes"), "the larger net");
+    equal($("build").textContent, "Build 4 structures", "the number for more cells");
+  },
+
+  async table_of_many_structures_can_be_sorted_and_filtered() {
+    await open("one");
+    row("N1").click();
+    area("many").click();
+    row("N2").click();
+    row("N3").click();
+    held = /batches/;
+    $("build").click();
+    const start = await requested(/batches$/);
+    equal(text(start.body.nodes), '{"0":["N1","N2","N3"]}', "the order");
+    start.answer({ id: "x" });
+    const batch = await requested(/batches\/x$/);
+    batch.begin();
+    batch.line({
+      id: "x", order: start.body, places: [["nodes", "0"]], labels: { N1: "N1", N2: "N2", N3: "N3" },
+      combinations: [["one_N1", "N1"], ["one_N2", "N2"], ["one_N3", "N3"]],
+    });
+    const usual = { formula: "C", n_atoms: 1, max_joint_length: 1.5, min_contact: 0.9, density: 1, warnings: [] };
+    batch.line({ number: 2, error: "It does not fit." });
+    await until(() => $("batch-rows").childElementCount, "a row without numbers");
+    batch.line({ number: 1, ...usual, max_rmsd: 0.2 });
+    const names = () => [...document.querySelectorAll("#batch-rows tr")].map((each) => each.title).join();
+    await until(() => names() === "one_N1,one_N2", "the first rows");
+    equal($("build").disabled, true, "rest of the button");
+    equal($("batch-status").textContent.startsWith("2 of 3 done, 1 failed"), true, "the state");
+    const [failed] = document.querySelectorAll('[title="one_N2"]');
+    equal(failed.childElementCount, $("batch-titles").childElementCount, "cells of a row that came first");
+    batch.line({ number: 3, ...usual, max_rmsd: 0.1, min_contact: 0.5, overlaps: true });
+    batch.line({ end: "" });
+    batch.end();
+    await until(() => !$("build").disabled, "the end");
+    equal(document.querySelector("#batch-rows .problem").textContent, "", "no problem of the first");
+    equal($("batch-rows").textContent.includes("It does not fit."), true, "the reason");
+    await until(() => $("batch-rows").textContent.includes("Atoms overlap."), "the overlap");
+    document.querySelector('[data-key="max_rmsd"] button').click();
+    equal(names(), "one_N3,one_N1,one_N2", "the rows by RMSD");
+    document.querySelector('[data-key="max_rmsd"] button').click();
+    equal(names(), "one_N1,one_N3,one_N2", "the rows the other way round");
+    const contact = document.querySelector('[aria-label="Contact at least"]');
+    contact.value = "75";
+    contact.dispatchEvent(new Event("input"));
+    await until(() => names() === "one_N1", "the rows without contacts");
+    equal($("batch-hidden").textContent, "2 rows not shown.", "note about the others");
+
+    document.querySelector("#batch-rows input").click();
+    (await requested(/batches\/x\/1$/)).answer(describeResult("one_N1"));
+    await until(() => isShown("framework"), "the structure");
+    equal($("outdated").hidden, true, "absence of a note about changes");
+    $("adopt").click();
+    await until(() => area("one").ariaPressed === "true" && isShown("framework"), "the single structure");
+    equal(chosenFor("node-0"), "N1", "its block");
+    equal($("outdated").hidden, true, "that nothing is to be built again");
+    area("many").click();
+    equal(chosenFor("node-0"), "N1 and 2 more", "the ticked blocks");
+  },
+
   async all_numbers_of_a_result_are_listed() {
     await open("one");
     row("N1").click();
@@ -666,6 +759,7 @@ window.addEventListener("load", async () => {
     result = error.message;
   }
   sessionStorage.clear(); // uploads
+  localStorage.clear(); // the last batch
   sessionStorage.setItem("done", done + 1);
   await send("/results", { method: "POST", body: JSON.stringify([names[done], result]) });
   location.assign("/");

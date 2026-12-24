@@ -1,9 +1,11 @@
 // The page: draws what is chosen and asks the server for everything that
 // needs chemistry.
 
+import { connectBatch, isRunning, progress, resumeBatch, startBatch } from "./many.js";
 import {
-  MIRRORED, REPEATING, blockOfType, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
+  MIRRORED, REPEATING, allChosen, batchOrder, blockOfType, chooseAll, countCombinations, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
   fitOf, isFile, isMirrored, isNetFile, isOffered, isSamePlace, isUsefulCell, join, kindOf, mayMirror, misfit, nameOf, netOrder,
+  othersThan, pruneExtra, readOrder,
   newSpec, placeName, placeOfSlot, places, put, readAddress, removeMisfits, repeatingKind, repeats, selection, setNet,
   sharesEqually, slotsOf, state, storeFiles, storedFiles, suits, takenTitles, typeOfSlot, writeAddress,
   OPTIONS,
@@ -23,6 +25,7 @@ let netRequest = new AbortController();
 let fitRequest = new AbortController(); // ends with the place it is for
 let blockRequest = new AbortController();
 let buildRequest = null;
+let isBuilding = false; // one structure; many are up to many.js
 
 const periodsOf = ({ periods }) => `${periods.map((length) => length.toFixed(2)).join(" × ")} Å`;
 const range = (n) => Array.from({ length: n }, (_, i) => i);
@@ -105,7 +108,7 @@ function applyNet(spec, net, wanted) {
   setNet(net);
   Object.assign(state, {
     spec, nodes: {}, edges: {}, slots: {}, turns: {}, divided: new Set(), fits: wanted.fits ?? new Map(),
-    options: { ...OPTIONS, ...wanted.options }, block: null, place: null,
+    options: { ...OPTIONS, ...wanted.options }, block: null, place: null, extra: new Map(wanted.extra),
   });
   for (const { type, classes } of net.edge_types) {
     if (classes.some((each) => each.type in (wanted.edges ?? {}))) state.divided.add(type);
@@ -129,6 +132,7 @@ function applyNet(spec, net, wanted) {
     const isOrder = turn.length === place?.connections && [...turn].sort((a, b) => a - b).every((n, i) => n === i);
     if (isOrder && !repeatingKind()) state.turns[slot] = turn;
   }
+  pruneExtra();
   const kind = repeatingKind();
   state.mirror = (mayMirror() && wanted.mirror) || "auto";
   state.arrangement = (kind && wanted.arrangement) || 1;
@@ -344,7 +348,7 @@ function setFit(element, rmsd, unit = "") {
 
 // Forgets the outcome of a build that no longer matches the selection.
 function clearStatus() {
-  if (!$("build").disabled) $("build-status").textContent = "";
+  if (!isBuilding) $("build-status").textContent = "";
   $("build-message").textContent = "";
 }
 
@@ -354,26 +358,38 @@ function refresh() {
     const button = buttonOf(place);
     const block = chosen(place);
     const choice = button.querySelector(".choice");
-    choice.textContent = block ?? (place.kind === "node" ? "choose" : "no linker");
-    choice.classList.toggle("missing", !block);
+    const further = state.area === "many" ? allChosen(place).length - 1 : 0;
+    choice.textContent = (block ?? (place.kind === "node" ? "choose" : "no linker")) + (further > 0 ? ` and ${further} more` : "");
+    choice.classList.toggle("missing", !block && !further);
     button.ariaPressed = String(isSamePlace(place, { ...state.place, index: undefined }));
     const others = exceptions(place).length;
     button.querySelector(".detail").textContent = (place.kind === "node" ? `${plural(place.connections, "connection")}, ` : "")
       + `${place.count} per cell${others ? `, ${others} set apart` : ""}`;
     const fit = button.querySelector(".fit");
-    if (place.kind === "node" && !(block && repeats(block))) {
+    if (further > 0) {
+      setFit(fit); // each has one of its own in the list
+    } else if (place.kind === "node" && !(block && repeats(block))) {
       setFit(fit, block && fitOf(place, block), "RMSD ");
     } else {
       fit.classList.remove("poor");
       fit.textContent = block ? measureOf(place, block) + (factsOf(block).length ? " Å" : "") : "";
     }
   }
+  drawBuildButton();
   drawOptions();
   drawTurn();
   noteMixing();
   markSlots();
   markOutdated();
   updateCode();
+}
+
+function drawBuildButton() {
+  const many = state.area === "many";
+  $("build").textContent = many ? `Build ${plural(countCombinations(), "structure")}` : "Build";
+  $("build").disabled = many ? isRunning() : isBuilding;
+  $("cancel").hidden = many || !isBuilding;
+  $("build-status").hidden = many;
 }
 
 function markSlots() {
@@ -409,6 +425,7 @@ function drawOptions() {
 function selectionChanged() {
   if (repeatingKind()) Object.assign(state, { options: { ...OPTIONS }, turns: {} });
   if (!mayMirror()) state.mirror = "auto";
+  pruneExtra();
   state.arrangement = 1;
   clearStatus();
   refresh();
@@ -441,6 +458,8 @@ function drawPicker() {
   const { place } = state;
   const isNode = place.kind === "node";
   $("picker-body").hidden = false;
+  $("tick").hidden = !takesSeveral(place);
+  $("tick-good").hidden = !isNode;
   const type = place.index === undefined ? "" : ` (${placeName({ ...place, index: undefined })})`;
   $("picker-title").textContent = `Building blocks for ${placeName(place)}${type}`;
   drawScope();
@@ -523,7 +542,15 @@ function choiceIn(place) {
   return block === undefined ? undefined : nameOf(block);
 }
 
+const takesSeveral = (place) => state.area === "many" && place.index === undefined;
+
 function makeRadio(name, place) {
+  if (takesSeveral(place)) {
+    const box = make("input", { type: "checkbox", name: "block", value: name });
+    box.checked = allChosen(place).map(nameOf).includes(name);
+    box.addEventListener("change", () => tick(place, [name], box.checked));
+    return box;
+  }
   const radio = make("input", { type: "radio", name: "block", value: name ?? "" });
   radio.checked = choiceIn(place) === name && (name !== undefined || place.index !== undefined);
   radio.addEventListener("change", () => chooseBlock(place, name));
@@ -648,6 +675,30 @@ function chooseBlock(place, name) {
   if (chosen(place)) showBlock(chosen(place));
 }
 
+// Adds blocks to those that a place is tried with, or takes them away.
+function tick(place, names, checked) {
+  state.actions += 1;
+  const before = allChosen(place);
+  const others = before.filter((block) => !names.includes(nameOf(block)));
+  let blocks = checked ? [...before, ...names.filter((name) => !before.map(nameOf).includes(name))] : others;
+  // Rods and ordinary blocks never mix, so the last one ticked counts.
+  if (place.kind === "node") blocks = blocks.filter((block) => repeats(block) === repeats(names.at(-1)));
+  chooseAll(place, blocks);
+  $("slots-note").textContent = place.kind === "node" && chosen(place) ? removeMisfits(place) : "";
+  selectionChanged();
+  const now = allChosen(place).map(nameOf);
+  for (const box of $("blocks").querySelectorAll("input")) box.checked = now.includes(box.value);
+  if (checked && names.length === 1 && names[0]) showBlock(names[0]);
+}
+
+function tickShown(isWanted) {
+  const { place } = state;
+  const shown = [...rowOf].filter(([, row]) => !row.hidden).map(([name]) => name).filter(isWanted);
+  // Of blocks that do not mix, those of the first kind in the list.
+  const names = place.kind === "node" ? shown.filter((name) => repeats(name) === repeats(shown[0])) : shown;
+  if (names.length) tick(place, names, true);
+}
+
 let lastUpload = Promise.resolve();
 
 // One file after the other, so that the last one chosen counts.
@@ -723,7 +774,7 @@ function currentTurn() {
 
 function setTurn(turn) {
   const { index } = state.place;
-  const goOn = isCurrent() && state.result.seconds < QUICK_BUILD && !$("build").disabled;
+  const goOn = isCurrent() && state.result.seconds < QUICK_BUILD && !isBuilding;
   if (turn) state.turns[index] = turn;
   else delete state.turns[index];
   selectionChanged();
@@ -856,11 +907,23 @@ const saveBlock = (format) => reportTo("view-message", async () => {
 
 // ------------------------------------------------------------------ build
 
+async function buildAll() {
+  $("build").disabled = true;
+  $("batch-message").textContent = "";
+  await reportTo("build-message", () => startBatch({ ...batchOrder(), periodic: Boolean(repeatingKind()) }));
+  drawBuildButton();
+  revealIfNarrow("batch");
+}
+
 async function build() {
   const missing = places().find((place) => place.kind === "node" && !chosen(place));
   if (missing) {
     selectPlace(missing);
     $("build-message").textContent = `Choose a building block for ${placeName(missing)} first.`;
+    return;
+  }
+  if (state.area === "many") {
+    await buildAll();
     return;
   }
   const order = buildOrder();
@@ -870,9 +933,9 @@ async function build() {
   const kind = repeatingKind();
 
   buildRequest = new AbortController();
-  $("build").disabled = true;
+  isBuilding = true;
   $("larger").disabled = true;
-  $("cancel").hidden = false;
+  drawBuildButton();
   $("build-status").textContent = "Building… You can go on browsing.";
   // Silent for screen readers, which would read out every second.
   const clock = make("span", { ariaHidden: "true" });
@@ -891,8 +954,14 @@ async function build() {
         : `Your earlier selection for the net ${order.topology}: `;
       throw new Error(earlier + result.error);
     }
-    state.result = { ...result, kind, order: fingerprint(order), shown: 1, seconds: seconds() };
-    state.titles.set(result.title, state.result.order);
+    const built = { ...result, kind, order: fingerprint(order), shown: 1, seconds: seconds() };
+    state.titles.set(result.title, built.order);
+    status = `${result.title} is ready.`;
+    if (state.area !== "one") {
+      kept.one = { ...kept.one, result: built };
+      return;
+    }
+    state.result = built;
     // The address may ask for another than the best arrangement.
     if (isCurrent()) state.result.shown = Math.min(state.arrangement, result.arrangements?.length ?? 1);
     drawResult();
@@ -900,7 +969,6 @@ async function build() {
     writeAddress();
     updateCode();
     drawTurn();
-    status = `${result.title} is ready.`;
     // Do not take the view away from someone who went on to something else.
     if (state.actions === actions) {
       show("framework");
@@ -911,9 +979,9 @@ async function build() {
   });
   clearInterval(timer);
   $("build-status").textContent = buildRequest.signal.aborted ? "Canceled." : status;
-  $("build").disabled = false;
+  isBuilding = false;
   $("larger").disabled = false;
-  $("cancel").hidden = true;
+  drawBuildButton();
 }
 
 // Rods and sheets come in several arrangements, everything else in one.
@@ -1028,7 +1096,7 @@ const isCurrent = () => state.result?.order === fingerprint(buildOrder());
 // current selection, whose Python code is shown below it.
 function markOutdated() {
   const current = isCurrent();
-  $("outdated").hidden = !state.result || current;
+  $("outdated").hidden = !state.result || current || state.area !== "one";
   if (current) state.arrangement = state.result.shown;
   const larger = largerCell();
   $("advice").hidden = !(current && larger);
@@ -1041,16 +1109,81 @@ function largerCell() {
   return cells?.every((n) => n <= 9) ? cells : null;
 }
 
+// ------------------------------------------------------------------ areas
+
+// What each area showed last, as all of them share one 3D view.
+const kept = {};
+
+function drawAreas() {
+  const names = { one: "One structure", many: `Many structures${progress()}` };
+  for (const button of document.querySelectorAll("#areas button")) {
+    button.ariaPressed = String(button.dataset.area === state.area);
+    button.textContent = names[button.dataset.area];
+  }
+  document.body.dataset.area = state.area;
+  $("adopt").hidden = state.area !== "many";
+}
+
+function openArea(area) {
+  if (area === state.area) return;
+  state.actions += 1;
+  kept[state.area] = { result: state.result, view: state.view };
+  const { result = null, view = "net" } = kept[area] ?? {};
+  Object.assign(state, { area, result });
+  clearStatus();
+  drawAreas();
+  $("result").hidden = !result;
+  if (!state.net) return;
+  if (result) drawResult();
+  selectPlace(area === "many" ? { ...state.place, index: undefined } : state.place);
+  writeAddress();
+  show(result || view === "net" ? view : "net");
+}
+
+// Shows one of many structures.
+function viewOne(result, order) {
+  const kind = Object.values(order.nodes).map(kindOf).find(Boolean);
+  state.actions += 1;
+  state.result = { ...result, kind, from: order, order: fingerprint(order), shown: 1, seconds: Infinity };
+  drawResult();
+  show("framework");
+}
+
+// Goes on with one of many structures alone.
+async function adopt() {
+  const { result } = state;
+  const { spec, wanted, uploads } = readOrder(result.from);
+  for (const [name, text] of Object.entries(uploads)) {
+    if (isNetFile(name)) state.netFiles.set(name, text);
+    else state.uploads.set(name, { ...state.uploads.get(name), text });
+  }
+  storeFiles();
+  // Whoever comes back to the many finds the same blocks ticked.
+  const isSameNet = fingerprint(netOrder(spec)) === fingerprint(netOrder());
+  if (isSameNet) wanted.extra = othersThan(wanted);
+  openArea("one");
+  openNet(spec, wanted);
+  await opening;
+  if (fingerprint(result.from) !== fingerprint(buildOrder())) return;
+  state.result = result;
+  state.titles.set(result.title, result.order);
+  drawResult();
+  markOutdated();
+  updateCode();
+  show("framework");
+}
+
 // ------------------------------------------------------------ Python code
 
 let codeRequest = 0;
 
 async function updateCode() {
   const number = ++codeRequest;
-  const body = {
-    ...selection(), arrangement: state.arrangement, periodic: Boolean(repeatingKind()), taken: takenTitles(),
-  };
-  const answer = await requestJson("/api/code", { body }).catch(() => null);
+  const periodic = Boolean(repeatingKind());
+  const many = state.area === "many";
+  const body = many ? { ...batchOrder(), periodic }
+    : { ...selection(), arrangement: state.arrangement, periodic, taken: takenTitles() };
+  const answer = await requestJson(many ? "/api/batches/code" : "/api/code", { body }).catch(() => null);
   if (number !== codeRequest) return;
   $("code-panel").hidden = !answer;
   $("code").textContent = answer?.code ?? "";
@@ -1142,7 +1275,27 @@ function connectBlockControls() {
   });
 }
 
+function connectManyControls() {
+  for (const button of document.querySelectorAll("#areas button")) {
+    button.addEventListener("click", () => openArea(button.dataset.area));
+  }
+  $("tick-shown").addEventListener("click", () => tickShown(() => true));
+  $("tick-good").addEventListener("click", () => tickShown(
+    (name) => repeats(name) ? sharesEqually(state.place, name) : fitOf(state.place, name) <= GOOD_FIT,
+  ));
+  $("tick-none").addEventListener("click", () => tick(state.place, allChosen(state.place).map(nameOf), false));
+  $("adopt").addEventListener("click", adopt);
+  connectBatch({
+    changed: () => {
+      drawAreas();
+      if (state.net) drawBuildButton();
+    },
+    view: viewOne,
+  });
+}
+
 function connectControls() {
+  connectManyControls();
   $("net-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const name = $("net").value.trim();
@@ -1206,7 +1359,8 @@ function connectControls() {
 }
 
 function openFromAddress() {
-  const { spec, wanted } = readAddress();
+  const { spec, wanted, area } = readAddress();
+  openArea(area);
   const kind = Object.values(wanted.nodes).filter(repeats).map(kindOf)[0];
   if (spec) spec.cells = spec.cells.map((n, axis) => (isUsefulCell(axis, kind) ? n : 1));
   if (spec) openNet(spec, wanted, { push: false });
@@ -1220,6 +1374,7 @@ async function start() {
     $("caption").textContent = error.message;
   }
   connectControls();
+  drawAreas();
   state.netFiles = new Map(storedFiles("nets"));
   await reportTo("net-message", async () => {
     const [{ names }, { blocks, mirrors }] = await Promise.all([
@@ -1230,6 +1385,7 @@ async function start() {
     if (!readAddress().spec) drawExamples();
     addNetNames(names);
     openFromAddress();
+    resumeBatch();
     // May download data, so nothing waits for it.
     try {
       const answer = await requestJson("/api/rcsr-topologies");
