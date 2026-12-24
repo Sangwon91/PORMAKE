@@ -69,6 +69,7 @@ from typing import NamedTuple
 import numpy as np
 import scipy.sparse
 
+from .joint_net import standard_frame
 from .joint_symmetry import (
     Shapes,
     Symmetry,
@@ -77,7 +78,6 @@ from .joint_symmetry import (
     cell_operations,
     kept_directions,
     kept_strains,
-    put_in_order,
     skew,
     symmetric_motions,
     symmetrized,
@@ -208,15 +208,26 @@ def unsettled(blocks, joints, cell):
     Settled
         With the given blocks and cell.
     """
-    order, joints = put_in_order(blocks, joints)
-    model = RigidBlocks([blocks[i] for i in order], joints, cell)
-    return _unchanged(blocks, model)
+    _, model = _in_standard_frame(blocks, joints, cell)
+    return _unchanged(blocks, model, cell)
 
 
-def _unchanged(blocks, model):
+def _in_standard_frame(blocks, joints, cell):
+    """Return the standard frame of joined blocks and a model in it."""
+    frame = standard_frame(blocks, joints, cell)
+    turned = []
+    for i in frame.order:
+        block = blocks[i].copy()
+        block.atoms.positions = block.atoms.positions @ frame.turn
+        turned.append(block)
+    cell = frame.basis @ cell @ frame.turn
+    return frame, RigidBlocks(turned, frame.joints, cell)
+
+
+def _unchanged(blocks, model, cell):
     """Return the given blocks and cell as the result."""
     strain = model.strain(model.placed)
-    return Settled(blocks, model.placed.cell, False, strain, strain, "", False)
+    return Settled(blocks, cell, False, strain, strain, "", False)
 
 
 def settle(blocks, joints, cell, *, keep_volume=False):
@@ -242,9 +253,9 @@ def settle(blocks, joints, cell, *, keep_volume=False):
     Settled
         Has the given blocks and cell if they cannot be improved noticeably.
     """
-    order, joints = put_in_order(blocks, joints)
-    model = RigidBlocks([blocks[i] for i in order], joints, cell)
-    unchanged = _unchanged(blocks, model)
+    cell = np.array(cell, dtype=float)
+    frame, model = _in_standard_frame(blocks, joints, cell)
+    unchanged = _unchanged(blocks, model, cell)
     before = unchanged.strain
     same = SAME_STRAIN * len(model.first)
     if before <= same:
@@ -268,9 +279,11 @@ def settle(blocks, joints, cell, *, keep_volume=False):
     best, arrangement, strain = chosen
     arrangement = model.lay_hinges(arrangement)
     placed = model.placed_blocks(arrangement)
+    for block in placed:
+        block.atoms.positions = block.atoms.positions @ frame.turn.T
     return Settled(
-        [placed[i] for i in np.argsort(order)],
-        arrangement.cell,
+        [placed[i] for i in np.argsort(frame.order)],
+        np.linalg.solve(frame.basis, arrangement.cell @ frame.turn.T),
         True,
         before,
         strain,

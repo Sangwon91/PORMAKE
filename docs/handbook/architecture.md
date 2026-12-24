@@ -58,8 +58,9 @@ locator has the same effect, because it has the last word on how blocks are orie
 Stage 4 exists because the other stages put every linker on the straight line between two
 nodes, which is wrong for bent linkers, and because the scaler loses the symmetry of the net.
 `settling.settle` gets the placed blocks, the pairs of connection points that meet, and the
-cell. It knows nothing of nets and slots. `joint_symmetry.py` finds the operations that these
-joints allow, and `rigid_blocks.py` moves the blocks along the slope of the strain while a
+cell. It knows nothing of nets and slots. `joint_net.py` numbers the blocks, names the lattice
+vectors and turns the structure by the net that the joints form, so that it does not matter how
+a source describes it. `joint_symmetry.py` finds the operations that these joints allow, and `rigid_blocks.py` moves the blocks along the slope of the strain while a
 group of these operations is kept. Where that leads to a ridge between two better arrangements,
 the symmetry is lowered. The arrangement with the least strain is taken, or the more
 symmetric one of two that are [as good](numerics.md#which-of-two-arrangements-is-taken). If nothing is gained, or if atoms would overlap more
@@ -107,7 +108,7 @@ A module may import modules from its own group and from the groups above it.
 | 3. Net | `connectivity.py`, `topology.py`, `subgroups.py` | Description to a full cell with checked edges; slots and types; lower symmetry |
 | 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `database.py` | Download and cache; blocks; names to objects |
 | 5. Names of nets | `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py` | Which known net a graph is, with proof, and a `Topology` for any graph. No chemistry |
-| 6. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `capping.py`, `choice.py`, `orientation.py`, `rigid_blocks.py`, `joint_symmetry.py`, `settling.py`, `periodic_joints.py` | One geometric question each |
+| 6. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `capping.py`, `choice.py`, `orientation.py`, `rigid_blocks.py`, `joint_net.py`, `joint_symmetry.py`, `settling.py`, `periodic_joints.py` | One geometric question each |
 | 7. Assembly | `framework.py`, `builder.py`, `periodic_builder.py`, `packing.py` | Run the stages and return a `Framework`; stack layers and interpenetrate finished frameworks |
 | 8. Taking apart | `decomposer/` | From a crystal to blocks and net, the proof, and the exchange of blocks |
 | 9. Clients | `cli.py`, `web/` | Pass the choices of a user to the Python API and show the result |

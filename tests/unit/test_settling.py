@@ -10,7 +10,8 @@ from settling_tools import bonds_and_angles, build, joined_blocks
 import pormake
 from pormake import settling, subgroups
 from pormake.fits import good_fits
-from pormake.joint_symmetry import STEPS, Symmetry, _place_codes
+from pormake.joint_symmetry import Symmetry
+from pormake.net import NetDescription, NetEdge, NetNode
 from pormake.rigid_blocks import RigidBlocks
 from pormake.settling import SAME_STRAIN, settle
 
@@ -31,6 +32,33 @@ CASES = {
     "chabazite": CHABAZITE,
     "carboxylate": CARBOXYLATE,
 }
+
+
+def two_cubic_nets():
+    """Return primitive cubic nets with the nodes of one in the other."""
+    return pormake.Topology.from_net(
+        NetDescription(
+            name="pcu-c",
+            space_group="Im-3m",
+            cell=(1.0, 1.0, 1.0, 90.0, 90.0, 90.0),
+            nodes=(NetNode("V1", 6, (0.0, 0.0, 0.0)),),
+            edges=(
+                NetEdge((0.5, 0.0, 0.0), ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0))),
+            ),
+        )
+    )
+
+
+def on_all_edges(net, linker):
+    """Build a draft with nodes that fit a net with one type of node."""
+    database = pormake.Database()
+    node = {4: "N_tetrahedral_Zn", 6: "N16"}[len(net.neighbor_list[0])]
+    return pormake.Builder().build_by_type(
+        net,
+        {0: database.get_bb(node)},
+        {(0, 0): database.get_bb(linker)},
+        settle=False,
+    )
 
 
 def cell_parameters(settled):
@@ -135,12 +163,27 @@ def rounded(blocks, joints, cell, rng):
     return copies, joints, cell + 1e-10 * rng.normal(size=(3, 3))
 
 
-@pytest.mark.parametrize("change", [renumbered, turned, rounded])
+def relabelled(blocks, joints, cell, rng):
+    """Give the lattice vectors other names, as another source of a net may."""
+    while True:
+        basis = rng.integers(-1, 2, size=(3, 3))
+        if np.linalg.det(basis) == pytest.approx(1):
+            break
+    joints = joints.copy()
+    joints[:, 4:] = np.rint(joints[:, 4:] @ np.linalg.inv(basis))
+    return blocks, joints, basis @ cell
+
+
+@pytest.mark.parametrize("change", [renumbered, turned, rounded, relabelled])
 def test_result_does_not_depend_on_the_description(structure, settled, change):
     rng = np.random.default_rng(4)
     again = settle(*change(*structure, rng))
     assert again.space_group == settled.space_group
     assert again.strain == pytest.approx(settled.strain, abs=1e-4)
+    if change is relabelled:
+        volumes = [abs(np.linalg.det(s.cell)) for s in (again, settled)]
+        assert volumes[0] == pytest.approx(volumes[1], rel=1e-6)
+        return
     np.testing.assert_allclose(
         cell_parameters(again), cell_parameters(settled), atol=2e-3
     )
@@ -221,16 +264,6 @@ def test_equally_good_sides_do_not_depend_on_the_numbers():
     np.testing.assert_allclose(
         cell_parameters(again), cell_parameters(first), atol=2e-3
     )
-
-
-def test_places_have_distinct_codes_with_short_integers():
-    kinds, steps = np.arange(5), np.full((5, 3), STEPS - 1)
-    codes = _place_codes(kinds, steps)
-    # The default integers of a web browser have 32 bits.
-    short = _place_codes(kinds.astype(np.int32), steps.astype(np.int32))
-
-    assert (np.diff(codes) > 0).all()
-    np.testing.assert_array_equal(short, codes)
 
 
 def test_result_is_reproducible(structure, settled):
@@ -510,6 +543,28 @@ class TestSymmetry:
         blocks = [*blocks[:first], germanium, *blocks[first + 1 :]]
         symmetry = Symmetry(RigidBlocks(blocks, joints, cell))
         assert len(symmetry.full.members) == 4
+
+    def test_layers_are_equivalent(self):
+        """Operations that exchange them come on top of those of one layer."""
+        square = layer_net("sql", (90.0, "P4/mmm"), 1.0, 4, (0.0, 0.0, 0.0))
+        orders, cells, strains = [], [], []
+        for n_layers in (1, 2):
+            net = square * (1, 1, n_layers)
+            structure = joined_blocks(on_all_edges(net, "E_imidazolate"))
+            symmetry = Symmetry(RigidBlocks(*structure))
+            orders.append(len(symmetry.full.members))
+            settled = settle(*structure)
+            strains.append(settled.strain / len(structure[1]))
+            cells.append(cell_parameters(settled) / [1, 1, n_layers, 1, 1, 1])
+        assert orders == [16, 32]
+        assert strains[0] == pytest.approx(strains[1], abs=1e-4)
+        np.testing.assert_allclose(*cells, atol=2e-3)
+
+    def test_nets_that_interpenetrate_are_equivalent(self):
+        """The net pcu-c of RCSR has the symmetry of a centered cube."""
+        structure = joined_blocks(on_all_edges(two_cubic_nets(), "E14"))
+        symmetry = Symmetry(RigidBlocks(*structure))
+        assert symmetry.symbol(symmetry.full.members) == "Im-3m"
 
 
 class TestVolume:

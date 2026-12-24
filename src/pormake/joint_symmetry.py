@@ -3,7 +3,8 @@
 The joints alone tell which operations could map a structure onto itself.
 Every block is put at the mean of its neighbors, which has one solution, and
 the operations are those that map these positions and the joints onto each
-other [1]_. No measured position enters, so there is no tolerance to choose.
+other [1]_. Measured positions enter only where a structure has parts that are
+not joined, to put them where they are (:mod:`pormake.joint_net`).
 Each group of these operations says how a symmetric arrangement may move
 without losing its symmetry.
 
@@ -21,19 +22,16 @@ from typing import NamedTuple
 
 import numpy as np
 import scipy.sparse
-import scipy.sparse.linalg
-from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from .joint_net import JointNet, kinds_of, rms_length
 from .rigid_blocks import STRAINS, Arrangement
 from .scaler import FOLDING_VOLUME_FRACTION
 from .subgroups import (
     _IDENTITY,
     _Group,
     _maximal_subgroups,
-    _Net,
     _space_group,
-    _wrap,
 )
 from .twist import unit
 
@@ -45,105 +43,9 @@ MAX_ASYMMETRY = 0.2
 # which is half the length of a triple bond between two carbon atoms.
 MAX_ATOM_SHIFT = 0.6
 
-# Positions in a net are compared in steps of this many to a lattice vector,
-# and the borders between the steps are shifted by this fraction of it.
-STEPS = 1000
-BORDER = 2.71828e-4
-
 # A structure with more operations times blocks than this, like a supercell of
 # thousands of blocks, is relaxed without symmetry, to save memory.
 MAX_IMAGES = 1_000_000
-
-
-def put_in_order(blocks, joints):
-    """Number blocks and joints by their place in the net.
-
-    Where several choices are equally good the first one is taken, and the
-    numbers that the blocks happen to have must not decide which one that is.
-    Blocks are sorted by their kind and by their position from one of them.
-    That one is chosen so that the list of these keys comes first. If this
-    leaves a choice, a symmetry of the net connects the possible ones.
-
-    Parameters
-    ----------
-    blocks : list of BuildingBlock
-    joints : array_like of int, shape (m, 7)
-
-    Returns
-    -------
-    order : numpy.ndarray of int, shape (n,)
-        The old number of each block.
-    joints : numpy.ndarray of int, shape (m, 7)
-        With the new numbers.
-    """
-    joints = np.array(joints, dtype=int).reshape(-1, 7)
-    x = _barycenters(len(blocks), joints[:, 0], joints[:, 2], joints[:, 4:])
-    kinds = _kinds(blocks)
-    origins = np.flatnonzero(kinds == np.argmin(np.bincount(kinds)))
-
-    def keys(origin):
-        # No simple fraction is on the border between two steps.
-        steps = np.floor(((x - x[origin]) % 1.0 + BORDER) * STEPS) % STEPS
-        return _place_codes(kinds, steps)
-
-    best = min(origins, key=lambda origin: np.sort(keys(origin)).tolist())
-    order = np.argsort(keys(best), kind="stable")
-
-    number = np.argsort(order)
-    joints[:, [0, 2]] = number[joints[:, [0, 2]]]
-    turned = np.array([-1, -1, -1])
-    back = np.hstack([joints[:, [2, 3, 0, 1]], joints[:, 4:] * turned])
-    swapped = [
-        a > b for a, b in zip(joints.tolist(), back.tolist(), strict=True)
-    ]
-    joints[swapped] = back[swapped]
-    return order, joints[np.lexsort(joints.T[::-1])]
-
-
-def _place_codes(kinds, steps):
-    """Return an integer for each block that sorts by kind and position.
-
-    Parameters
-    ----------
-    kinds : numpy.ndarray of int, shape (n,)
-    steps : numpy.ndarray of shape (n, 3)
-        Whole numbers from 0 to ``STEPS - 1``.
-    """
-    strides = np.array([STEPS**2, STEPS, 1], dtype=np.int64)
-    return kinds.astype(np.int64) * STEPS**3 + steps.astype(np.int64) @ strides
-
-
-class JointNet(_Net):
-    """Blocks as nodes and joints as edges, to find their symmetry."""
-
-    def __init__(self, x, cell, ends, images, node_types):
-        """Take the fractional positions of the blocks and their joints."""
-        n, m = len(x), len(images)
-        self.cell = cell
-        self.n_slots = n + m
-        self.nodes, self.edges = np.arange(n), np.arange(n, n + m)
-        self.node_types = node_types
-        self.x = x
-        self.tree = cKDTree(_wrap(x), boxsize=1.0)
-        self.edge_ends = ends
-        self.edge_cells = images
-        self.edge_tags = np.zeros(m, dtype=int)
-        rows = self._edge_rows(*ends, images)
-        self.edge_order = np.lexsort(rows)
-        self.sorted_edges = rows[:, self.edge_order]
-        # The positions solve linear equations, so only rounding errors have
-        # to be tolerated.
-        lengths = np.linalg.norm(self.vectors() @ cell, axis=1)
-        self.tolerance = 1e-3 * lengths.mean()
-        self.fractional_tolerance = self.tolerance * np.linalg.norm(
-            np.linalg.inv(cell), 2
-        )
-        self.is_simple = bool(lengths.min() > 10 * self.tolerance)
-
-    def vectors(self):
-        """Return the fractional vector of every joint."""
-        first, second = self.edge_ends
-        return self.x[second] + self.edge_cells - self.x[first]
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,26 +132,15 @@ class Symmetry:
     def __init__(self, model):
         """Find the group."""
         self.model = model
-        first, second = model.first[:, 0], model.second[:, 0]
-        self.x = _barycenters(model.n, first, second, model.images)
-        vectors = self.x[second] + model.images - self.x[first]
-        # Of all cells with the same sum of squared distances between joined
-        # blocks, the one with this metric is the largest. Moving the blocks
-        # away from the mean of their neighbors makes that sum larger.
-        spread, axes = np.linalg.eigh(vectors.T @ vectors)
-        flat = spread < 1e-9 * spread[-1]
-        self.layers, self._connected = axes[:, flat].T, axes[:, ~flat].T
-        spread[flat] = spread[-1]
-        self.lattice = np.linalg.cholesky((axes / spread) @ axes.T)
-        self.lattice /= _rms_length(vectors @ self.lattice)
-
+        joints = np.hstack([model.first, model.second, model.images])
+        centers = np.array([block.centroid for block in model.blocks])
         self.net = JointNet(
-            self.x,
-            self.lattice,
-            (first, second),
-            model.images,
-            _kinds(model.blocks),
+            kinds_of(model.blocks),
+            joints,
+            centers @ np.linalg.inv(model.placed.cell),
         )
+        self.x, self.lattice = self.net.x, self.net.cell
+        self.layers = self.net.layers
         unique = self.net.permutation(np.eye(3, dtype=int), np.zeros(3))
         operations = _IDENTITY
         if self.net.is_simple and unique is not None:
@@ -272,13 +163,13 @@ class Symmetry:
             np.linalg.norm([model.points[b][p] for b, p in side], axis=1)
             for side in (model.first, model.second)
         )
-        size = _rms_length(reach[:, None])
+        size = rms_length(reach[:, None])
         # Along directions without joints the cell keeps its size.
         given, widest = (
             np.linalg.det(edges @ edges.T) ** 0.5
             for edges in (
-                self._connected @ cell,
-                self._connected @ self.lattice * size,
+                self.net.connected @ cell,
+                self.net.connected @ self.lattice * size,
             )
         )
         share = min(1.0, FOLDING_VOLUME_FRACTION * widest / given)
@@ -430,55 +321,6 @@ class Symmetry:
             return _space_group(self.lattice, operations)[0]
         except ModuleNotFoundError:
             return ""
-
-
-def _rms_length(vectors):
-    """Return the root mean square of the lengths of vectors."""
-    return np.mean(np.sum(np.square(vectors), axis=1)) ** 0.5
-
-
-def _barycenters(n, first, second, images):
-    """Return fractional positions with each node at its neighbors' mean.
-
-    Parameters
-    ----------
-    n : int
-        Number of nodes.
-    first, second : numpy.ndarray of int, shape (m,)
-        Ends of the edges.
-    images : numpy.ndarray of int, shape (m, 3)
-        Lattice translations of the second ends.
-    """
-    joined = scipy.sparse.csr_matrix(
-        (np.ones(len(first)), (first, second)), shape=(n, n)
-    )
-    joined = joined + joined.T
-    degrees = np.asarray(joined.sum(axis=1)).ravel()
-    laplacian = scipy.sparse.diags(degrees) - joined
-    pull = np.zeros((n, 3))
-    np.add.at(pull, first, images)
-    np.add.at(pull, second, -images)
-    # Each connected part can be shifted. One of its nodes is held at first,
-    # and then the mean position becomes zero.
-    n_parts, parts = connected_components(joined, directed=False)
-    held = np.zeros(n)
-    held[np.unique(parts, return_index=True)[1]] = 1.0
-    x = scipy.sparse.linalg.spsolve(
-        (laplacian + scipy.sparse.diags(held)).tocsc(), pull
-    ).reshape(n, 3)
-    means = np.zeros((n_parts, 3))
-    np.add.at(means, parts, x)
-    return x - (means / np.bincount(parts)[:, None])[parts]
-
-
-def _kinds(blocks):
-    """Return a number for each block that only its composition decides."""
-    keys = [
-        (b.n_connection_points, *np.sort(b.atoms.numbers).tolist())
-        for b in blocks
-    ]
-    numbers = {key: i for i, key in enumerate(sorted(set(keys)))}
-    return np.array([numbers[key] for key in keys])
 
 
 def _symmetric_cell(cell, rotations):
