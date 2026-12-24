@@ -10,6 +10,7 @@ import pytest
 
 import pormake as pm
 from pormake.decomposer import DecompositionError
+from pormake.decomposer.units import shape_of
 
 MOFS = {
     "mof5": ("pcu", {0: "N16"}, {(0, 0): "E14"}),
@@ -95,14 +96,35 @@ def test_cell_order_and_origin_do_not_matter(name, whole):
     assert proof.max_displacement < 0.05
 
 
-def test_what_a_net_does_not_say_is_named(mof5):
-    """Between perpendicular carboxylates a ring may turn either way."""
-    proof = pm.decompose(disguise(mof5, DOUBLED)).verify()
-    assert proof.is_complete
-    check = proof.worst("own net")
-    assert not check.reason
-    if not check.is_reproduced:
-        assert "linker1 is turned by up to 90°" in check.explain()
+@pytest.mark.parametrize(
+    "case", [MOFS["mof5"], ("reo", {0: "N212"}, {(0, 0): "E15"})]
+)
+def test_twist_of_linkers_is_told_apart(case):
+    """A straight linker turns on its axis, a bent one swings around it."""
+    framework = build(*case)
+    parts = pm.decompose(disguise(framework, np.eye(3, dtype=int)))
+    atoms = parts.crystal.atoms.copy()
+    # Turn one linker about the line between its connection points.
+    fragment = next(
+        fragment
+        for fragment, (unit, _) in zip(
+            parts.net.network.part.fragments, parts.net.units, strict=True
+        )
+        if unit.kind == "linker"
+    )
+    shape = shape_of(parts.crystal, fragment)
+    n = len(fragment.atoms)
+    first, last = shape.positions[n:]
+    axis = (last - first) / np.linalg.norm(last - first)
+    turned = ase.Atoms(positions=shape.positions[:n])
+    turned.rotate(50, axis, center=first)
+    atoms.positions[list(fragment.atoms)] += (
+        turned.positions - shape.positions[:n]
+    )
+    check = pm.decompose(atoms).verify().worst("own net")
+    assert not check.is_reproduced
+    assert check.without_twist < 0.2
+    assert "If they were turned as in the crystal" in check.explain()
 
 
 def test_interpenetrating_frameworks_are_told_apart(mof5):

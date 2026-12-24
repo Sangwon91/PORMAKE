@@ -8,12 +8,14 @@ There are three checks for every framework, each of which says something else:
     copies of a unit differ, because one block stands for all of them. If this fails,
     the decomposition is wrong.
 ``"own net"``
-    PORMAKE builds the framework from nothing but the blocks and the net, with the
-    geometry of the net in the crystal as a start. A net has straight edges, so what a
-    block does by turning out of the direction of its neighbors is lost.
+    PORMAKE builds the framework from nothing but the blocks and the net, which has the
+    cell and the places of the vertices from the crystal. How the blocks are turned is
+    left to PORMAKE. Neither blocks nor net say how a linker is turned about its axis,
+    so this part of the displacements is told apart from the others.
 ``"ideal net"``
-    The same on the net that this one is named after, in its regular geometry. This is
-    what someone gets who builds the material from its description.
+    The same on the net that this one is named after, in its regular geometry. All
+    lengths and angles follow from the blocks. This is what someone gets who builds the
+    material from its description.
 
 Atoms are compared one by one. Where a unit ends up in another place, the report says
 how far it moved and turned.
@@ -26,7 +28,8 @@ import numpy as np
 
 from .comparison import compare, composition_difference
 from .errors import DecompositionError
-from .matching import Colors, Shape, fit
+from .matching import Colors, Shape
+from .movement import SMALL_SHIFT, find_movements
 from .rebuild import (
     as_periodic,
     build_again,
@@ -40,62 +43,8 @@ from .rods import build_rods, shrink
 # (angstrom) from its place in the crystal.
 REPRODUCED = 0.5
 
-# Smaller movements (angstrom, degrees) of a unit are not worth mentioning.
-_SMALL_SHIFT = 0.1
-_SMALL_TURN = 3.0
-
-# A unit whose atoms are farther (angstrom) from those they were paired with after
-# it was moved as a whole has not kept its atoms in place.
-_RIGID = 0.5
-
 # Arrangements of rods and sheets that are compared with the crystal.
 _MAX_ARRANGEMENTS = 24
-
-
-@dataclass(frozen=True)
-class Movement:
-    """How far the copies of a unit are from their places in the crystal.
-
-    Attributes
-    ----------
-    unit : str
-        Name of the unit.
-    shift : float
-        Largest displacement of the center of a copy (angstrom).
-    turn : float
-        Largest angle by which a copy is turned (degrees).
-    change : float
-        Largest displacement of an atom that remains after moving and turning
-        the copy as a whole (angstrom). Blocks are rigid, so a large value
-        means that a copy turned so far that its atoms came to the places of
-        others.
-    """
-
-    unit: str
-    shift: float
-    turn: float
-    change: float
-
-    @property
-    def is_twist(self):
-        """bool: Whether a linker turned without moving."""
-        return (
-            self.unit.startswith("linker")
-            and self.turn > _SMALL_TURN
-            and self.shift <= _SMALL_SHIFT
-            and self.change <= _RIGID
-        )
-
-    def explain(self):
-        """Return a sentence, or nothing if the unit stayed in its place."""
-        found = []
-        if self.shift > _SMALL_SHIFT:
-            found.append(f"moved by up to {self.shift:.1f} Å")
-        if self.change > _RIGID:
-            found.append("turned so far that its atoms are in other places")
-        elif self.turn > _SMALL_TURN:
-            found.append(f"turned by up to {self.turn:.0f}°")
-        return f"{self.unit} is {' and '.join(found)}." if found else ""
 
 
 @dataclass(frozen=True, eq=False)
@@ -114,11 +63,15 @@ class Check:
         Distances between corresponding atoms (angstrom), of all atoms and of
         all but hydrogen. NaN without a result.
     cell_change : float
-        Largest relative change of a length in the crystal.
+        Largest relative change of a length in the crystal. Only rods and
+        sheets change the lengths of the net of the crystal.
     worst : tuple of (str, float)
         The atoms with the largest displacements, by their names in the file.
     movements : tuple of Movement
         What happened to each unit.
+    without_twist : float
+        ``max_heavy_displacement`` if every linker were turned about its axis
+        as in the crystal.
     framework : Framework or None
         The structure that was built.
     n_arrangements : int
@@ -137,6 +90,7 @@ class Check:
     cell_change: float = np.nan
     worst: tuple = ()
     movements: tuple = ()
+    without_twist: float = np.nan
     framework: object = field(default=None, repr=False)
     n_arrangements: int = 1
     is_mirrored: bool = False
@@ -168,13 +122,15 @@ class Check:
                 f" This is the best of {self.n_arrangements} arrangements that "
                 "the blocks allow."
             )
-        if self.max_displacement > _SMALL_SHIFT:
+        if self.max_displacement > SMALL_SHIFT:
             moved = [m.explain() for m in self.movements]
             text += "".join(f" {sentence}" for sentence in moved if sentence)
-            if any(m.is_twist for m in self.movements):
+            if self.without_twist < self.max_heavy_displacement / 2:
                 text += (
-                    " How a linker is turned about its axis follows from "
-                    "neither the blocks nor the net."
+                    " How linkers are turned about their axes follows from "
+                    "neither the blocks nor the net. If they were turned as "
+                    "in the crystal, atoms except hydrogen would be at most "
+                    f"{self.without_twist:.2f} Å from their places."
                 )
         return text
 
@@ -226,6 +182,15 @@ class Proof:
     def max_displacement(self):
         """float: Largest displacement on the net of the crystal (angstrom)."""
         return self.worst("own net").max_displacement
+
+    @property
+    def without_twist(self):
+        """float: Largest displacement if linkers were not turned (angstrom).
+
+        On the net of the crystal, without hydrogen and with every linker
+        turned about its axis as in the crystal.
+        """
+        return self.worst("own net").without_twist
 
     @property
     def cell_change(self):
@@ -373,7 +338,7 @@ def _check_net(kind, name, crystal, framework):
             else framework.ideal_topology
         )
         slots = fill_slots(crystal, with_single_edges(network), framework.units)
-        whole, atoms = build_again(topology, slots)
+        whole, atoms = build_again(topology, slots, keep_cell=kind == "own net")
     except DecompositionError as error:
         return Check(kind, name, str(error))
     target, order = crystal_of(crystal, network)
@@ -465,6 +430,9 @@ def _describe(
     the structure stands for it, if that follows from the way it was built.
     """
     _, order = crystal_of(crystal, framework.network)
+    movements, without_twist = find_movements(
+        crystal, framework, order, result, known
+    )
     displacements = result.displacements
     largest = np.argsort(-displacements.round(3), kind="stable")[:5]
     return Check(
@@ -478,50 +446,9 @@ def _describe(
         tuple(
             (crystal.labels[order[k]], float(displacements[k])) for k in largest
         ),
-        _movements(crystal, framework, order, result, known),
+        movements,
+        without_twist,
         built,
         n_arrangements,
         result.is_mirrored,
     )
-
-
-def _movements(crystal, framework, order, result, known):
-    """Split the displacements of the atoms into movements of the units."""
-    network = framework.network
-    piece = network.part.piece
-    cell = crystal.atoms.cell.array
-    inverse = np.linalg.inv(network.basis)
-    index = {int(i): k for k, i in enumerate(order)}
-    found = {}
-    for fragment, (unit, _) in zip(
-        network.part.fragments, framework.units, strict=True
-    ):
-        atoms = list(fragment.atoms)
-        cells = np.array(fragment.cells)
-        home = np.array([piece.cells[i] for i in atoms])
-        steps = np.rint((cells - home) @ inverse).astype(int)
-        steps = steps[:, : network.rank]
-        numbers = [index[i] for i in atoms]
-        before = crystal.atoms.positions[atoms] + cells @ cell
-        after = before + result.offsets_at(numbers, steps)
-        moved = _movement(before, after)
-        if moved[2] > _RIGID and known is not None:
-            # The nearest atoms are others than those of the same block.
-            after = result.positions[known[numbers]]
-            _, *rest = _movement(before, after)
-            moved = (moved[0], *rest)
-        largest = found.get(unit.name, (0.0, 0.0, 0.0))
-        found[unit.name] = tuple(
-            max(a, b) for a, b in zip(largest, moved, strict=True)
-        )
-    return tuple(Movement(name, *values) for name, values in found.items())
-
-
-def _movement(before, after):
-    """Return by how much a unit moved, turned (degrees) and changed."""
-    matrix, shift = fit(before, after)
-    rest = np.linalg.norm(before @ matrix + shift - after, axis=1).max()
-    cosine = np.clip((np.trace(matrix) - 1) / 2, -1.0, 1.0)
-    angle = np.degrees(np.arccos(cosine)) if len(before) > 1 else 0.0
-    moved = np.linalg.norm((after - before).mean(axis=0))
-    return float(moved), float(angle), float(rest)

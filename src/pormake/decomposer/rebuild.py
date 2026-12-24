@@ -16,7 +16,9 @@ from ..builder import Builder
 from ..building_block import BuildingBlock
 from ..edge_ends import resolve_edge_ends
 from ..net_identity import topology_from_graph
+from ..scaler import Scaler
 from .comparison import Periodic
+from .crystal_scaler import CrystalScaler
 from .errors import DecompositionError
 from .graph import HOME, add, subtract
 from .matching import Colors
@@ -417,7 +419,7 @@ def ideal_net(network, topology, correspondence, name):
     return topology_from_graph(network.graph, cell, fractional, name)
 
 
-def build_from_slots(topology, slots):
+def build_from_slots(topology, slots, originals=None):
     """Build with given blocks on a net made from the framework.
 
     Parameters
@@ -426,6 +428,10 @@ def build_from_slots(topology, slots):
         From :func:`net_of_crystal` or :func:`ideal_net`.
     slots : list of Slot
         The block for each of its slots.
+    originals : list of Slot, optional
+        The blocks of the crystal. If they are given, the lengths and angles
+        of the net are those of the crystal, but for what other blocks change.
+        If not, they follow from the blocks alone.
 
     Returns
     -------
@@ -437,8 +443,13 @@ def build_from_slots(topology, slots):
     DecompositionError
         If the blocks do not suit the net, with the reason.
     """
+    scaler = Scaler()
+    if originals:
+        # The builder chooses the permutations of new blocks.
+        is_kept = [slot.permutation is not None for slot in slots]
+        scaler = CrystalScaler(originals, is_kept)
     try:
-        return Builder().build(
+        return Builder(scaler=scaler).build(
             topology,
             [slot.block for slot in slots],
             permutations={
@@ -452,13 +463,15 @@ def build_from_slots(topology, slots):
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
 
 
-def build_again(topology, slots):
+def build_again(topology, slots, *, keep_cell):
     """Build with the blocks of the crystal, including all bonds.
 
     Parameters
     ----------
     topology, slots
         See :func:`build_from_slots`. No block is exchanged.
+    keep_cell : bool
+        Whether the net keeps the lengths and angles that it has.
 
     Returns
     -------
@@ -467,7 +480,7 @@ def build_again(topology, slots):
     atoms : numpy.ndarray of int
         For every atom the one of the crystal that it stands for.
     """
-    framework = build_from_slots(topology, slots)
+    framework = build_from_slots(topology, slots, slots if keep_cell else None)
     _add_further_bonds(framework, slots)
     return framework, np.concatenate([slot.atoms for slot in slots])
 

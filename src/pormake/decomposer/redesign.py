@@ -113,10 +113,10 @@ class Design:
             )
         ideal = net == "ideal"
         topology = chosen.ideal_topology if ideal else chosen.topology
-        slots = fill_slots(
-            crystal, with_single_edges(network), units, self.blocks
-        )
-        return build_from_slots(topology, slots)
+        network = with_single_edges(network)
+        slots = fill_slots(crystal, network, units, self.blocks)
+        originals = None if ideal else fill_slots(crystal, network, units)
+        return build_from_slots(topology, slots, originals)
 
     def __repr__(self):
         """Return what is exchanged."""
