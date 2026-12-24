@@ -46,6 +46,20 @@ class Combinations:
         """Selection: The first combination, which has all places."""
         return next(self.iter_selections())
 
+    @property
+    def with_most_linkers(self) -> Selection:
+        """Selection: Has a linker wherever one of the combinations has."""
+        return replace(
+            self.selection,
+            **{
+                group: {
+                    key: next(filter(None, references), "")
+                    for key, references in getattr(self, group).items()
+                }
+                for group in _GROUPS
+            },
+        )
+
     @functools.cached_property
     def places(self) -> list[tuple[str, object]]:
         """list: Group and key of every place, in the order of the names."""

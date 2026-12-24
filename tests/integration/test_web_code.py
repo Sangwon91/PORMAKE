@@ -43,6 +43,19 @@ DIAMONDS = """CRYSTAL
   EDGE_CENTER 0.5 0 0
 END
 """
+#: A cap: its connection point is where the bond to the neighbor is cut.
+METHYL = """5
+methyl
+C 0 0 0
+H 0.363 1.028 0
+H 0.363 -0.514 0.890
+H 0.363 -0.514 -0.890
+X -0.75 0 0
+0 1 S
+0 2 S
+0 3 S
+0 4 S
+"""
 
 
 def ask(app, path, body):
@@ -153,6 +166,25 @@ SELECTIONS = {
         "copies": 3,
         "nodes": {"0": "N17"},
         "uploads": {"d.cgd": DIAMONDS},
+    },
+    "linkers left out": TBO
+    | {
+        "slots": {"60": "E1", "70": ""},
+        "removed": [60, 81, 59],
+        "drawn": {"0-1": "12.5%"},
+        "seed": 5,
+        "turns": {"59": [1, 0], "62": [1, 0]},
+        "cap": "F",
+    },
+    "linkers of a class left out, with a molecule instead": {
+        "topology": "pcu",
+        "supercell": "2",
+        "symmetry": "1",
+        "nodes": {"0": "N16"},
+        "edges": {"-1": "E14", "-2": "E41"},
+        "drawn": {"-1": "3", "-2": "50%"},
+        "cap": "methyl.xyz (mirror image)",
+        "uploads": {"methyl.xyz": METHYL},
     },
     "partial charges": PCU
     | {

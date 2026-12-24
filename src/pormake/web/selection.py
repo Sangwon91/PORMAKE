@@ -19,12 +19,22 @@ from ..topology import Topology
 from .blocks import (
     Block,
     BlockLoader,
+    is_file,
     is_periodic,
     kind_of,
     resolve_reference,
     short_name,
 )
-from .messages import SelectionError
+from .defects import (
+    ELEMENTS,
+    Defects,
+    Missing,
+    check_cap,
+    check_missing,
+    find_missing,
+    take_out,
+)
+from .messages import SelectionError, UnknownNameError
 from .nets import (
     STACK,
     EdgeType,
@@ -83,6 +93,8 @@ class Selection:
         Options of the builder for ordinary blocks.
     mirror : str
         One of :data:`MIRROR`.
+    defects : Defects
+        What is left out in the end.
     number : int
         Tells apart selections whose titles would be the same, from 1.
     name : str
@@ -96,6 +108,7 @@ class Selection:
     turns: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
     options: Options = field(default_factory=Options)
     mirror: str = "auto"
+    defects: Defects = field(default_factory=Defects)
     number: int = 1
     name: str = ""
 
@@ -127,6 +140,8 @@ class Selection:
             parts.append("x".join(map(str, self.net.supercell)))
         if self.mirror != "auto":
             parts.append(f"{self.mirror}-mirror")
+        if self.defects:
+            parts.append(self.defects.describe())
         return plain_text("-".join(parts))[:100]
 
     def builder_options(self) -> dict:
@@ -135,6 +150,35 @@ class Selection:
         if self.mirror != "auto":
             options["mirror"] = MIRROR[self.mirror]
         return options
+
+    def find_missing(self, topology: Topology) -> Missing:
+        """Find the slots that lose their block, and check them.
+
+        Raises
+        ------
+        SelectionError
+            If there is nothing to take out, or if nothing would stay.
+        """
+        empty = self.empty_edges(topology)
+        missing = find_missing(self.defects, topology, empty)
+        check_missing(missing, topology, empty, self.net.supercell)
+        return missing
+
+    def empty_edges(self, topology: Topology) -> set[int]:
+        """Return the edges without a linker."""
+        pairs = topology.edge_types.tolist()
+        classes = topology.node_types.tolist()
+        return {
+            i
+            for i in topology.edge_indices.tolist()
+            if not self.slots.get(
+                i, self.edges.get(classes[i], self.edges.get(tuple(pairs[i])))
+            )
+        }
+
+    def turns_without(self, missing: Collection[int]) -> dict:
+        """Return the turns of the slots that keep their block."""
+        return {i: t for i, t in self.turns.items() if i not in missing}
 
     def numbered(self, taken: Collection[str]) -> "Selection":
         """Return the same selection with a title that is not taken yet."""
@@ -153,11 +197,17 @@ class Blocks(NamedTuple):
         Arguments of :meth:`pormake.Builder.make_bbs_by_type`.
     slots : dict of int to block or None
         What to put on single slots instead.
+    missing : Missing or None
+        What is taken out again.
+    cap : str or BuildingBlock
+        What closes the ends that this leaves.
     """
 
     nodes: dict[int, Block]
     edges: dict[EdgeType | int, BuildingBlock | None]
     slots: dict[int, Block | None]
+    missing: Missing | None = None
+    cap: str | BuildingBlock = "H"
 
     @property
     def are_periodic(self) -> bool:
@@ -169,6 +219,8 @@ class Blocks(NamedTuple):
         bbs = Builder().make_bbs_by_type(topology, self.nodes, self.edges)
         for i, block in self.slots.items():
             bbs[i] = None if block is None else block.copy()
+        if self.missing:
+            bbs = take_out(bbs, topology, self.missing, self.cap)
         return bbs
 
 
@@ -300,6 +352,17 @@ def resolve_blocks(
         places.append(_Place(f"slot {i}", reference, blocks.slots[i], needed))
     edges = [place for place in edges if place.block is not None]
 
+    if selection.defects:
+        if blocks.are_periodic:
+            raise SelectionError(
+                "Only ordinary blocks can be taken out, but no rods or "
+                "sheets, nor linkers between them."
+            )
+        blocks = blocks._replace(
+            missing=selection.find_missing(topology),
+            cap=resolve_cap(selection.defects.cap, load),
+        )
+
     for place in edges:
         if isinstance(place.block, PeriodicBlock):
             raise SelectionError(
@@ -325,6 +388,23 @@ def resolve_blocks(
     return blocks
 
 
+def resolve_cap(cap: str, load: BlockLoader) -> str | BuildingBlock:
+    """Return the symbol of an element, or the block of a reference."""
+    if cap in ELEMENTS:
+        return cap
+    try:
+        block = resolve_reference(cap, load)
+    except UnknownNameError as error:
+        if is_file(cap):
+            raise
+        raise UnknownNameError(
+            f"{cap!r} is neither the symbol of an element, such as H, nor a "
+            "building block."
+        ) from error
+    check_cap(cap, block)
+    return block
+
+
 def check_places(selection: Selection, topology: Topology) -> None:
     """Check that the net has what blocks were chosen for.
 
@@ -342,7 +422,7 @@ def check_places(selection: Selection, topology: Topology) -> None:
             )
     edge_types = list_edge_types(topology)
     known = {*edge_types, *topology.node_types[topology.edge_indices].tolist()}
-    for t in selection.edges:
+    for t in [*selection.edges, *selection.defects.drawn]:
         if t not in known:
             raise SelectionError(
                 f"{topology.name} has no edge type {format_edge_type(t)}. "

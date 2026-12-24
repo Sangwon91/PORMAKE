@@ -21,6 +21,8 @@ examples:
   pormake topology tbo
   pormake build tbo --node 0=N10 --node 1=N409 -o HKUST-1.cif
   pormake build tbo --node 0=N10 --node 1=N409 --edge 0-1=E41 -o MOF.cif
+  pormake build pcu --node 0=N16 --edge 0-0=E14 -s 3 \\
+      --remove-linkers 0-0=10% -o MOF-5-defects.cif
   pormake build hcb --node 0=Zn-MOF-74 --edge 0-0=dobdc-ring -o MOF-74.cif
   pormake web
 """
@@ -104,6 +106,38 @@ def _make_parser() -> argparse.ArgumentParser:
         metavar="N",
         default="1",
         help="repeat the cell of the net first, such as 2 or 2x2x1",
+    )
+    build.add_argument(
+        "--remove",
+        metavar="SLOT,...",
+        action="append",
+        default=[],
+        help="leave out the linkers or nodes with these numbers, such as "
+        "5,12, and close what they leave open; a node takes its linkers "
+        "along. 'pormake topology NET' lists the slots of one cell",
+    )
+    build.add_argument(
+        "--remove-linkers",
+        metavar="TYPE=AMOUNT",
+        action="append",
+        default=[],
+        help="leave out linkers of an edge type at random, such as 0-1=10%% "
+        "or 0-1=5",
+    )
+    build.add_argument(
+        "--seed",
+        metavar="N",
+        type=_seed,
+        default=1,
+        help="another number draws other linkers, the same one draws the "
+        "same (default: %(default)s)",
+    )
+    build.add_argument(
+        "--cap",
+        metavar="CAP",
+        default="H",
+        help="what closes the open ends: an element, or a BLOCK with one "
+        "connection point (default: %(default)s)",
     )
     build.add_argument(
         "--mirror",
@@ -251,6 +285,13 @@ def _position(text: str) -> int:
     return int(text)
 
 
+def _seed(text: str) -> int:
+    """Parse a number that chance starts from."""
+    if not text.isdecimal():
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number")
+    return int(text)
+
+
 def _amount(text: str) -> float:
     """Parse a limit, which has to leave room for something."""
     try:
@@ -287,20 +328,55 @@ def _explain(error: Exception) -> _UsageError:
     return _UsageError(error)
 
 
-def _split_pairs(items: list[str], parse_type: Callable) -> dict:
-    """Read ``TYPE=BLOCK`` options into a dictionary."""
+def _split_pairs(
+    items: list[str], parse_type: Callable, what: str = "BLOCK"
+) -> dict:
+    """Read options such as ``TYPE=BLOCK`` into a dictionary."""
     from .web.messages import SelectionError
 
     pairs = {}
     for item in items:
         key, equals, block = item.partition("=")
         if not (equals and block):
-            raise SelectionError(f"{item!r} does not have the form TYPE=BLOCK")
+            raise SelectionError(f"{item!r} does not have the form TYPE={what}")
         node_or_edge_type = parse_type(key)
         if node_or_edge_type in pairs:
             raise SelectionError(f"type {key} is given more than once")
         pairs[node_or_edge_type] = block
     return pairs
+
+
+def _read_defects(args: argparse.Namespace):
+    """Read what is to be left out."""
+    from .web.defects import Defects, parse_amount
+    from .web.selection import parse_edge_type, parse_slot
+
+    slots = [
+        parse_slot(text.strip())
+        for item in args.remove
+        for text in item.split(",")
+    ]
+    amounts = _split_pairs(args.remove_linkers, parse_edge_type, "AMOUNT")
+    return Defects(
+        slots=tuple(slots),
+        drawn={t: parse_amount(text) for t, text in amounts.items()},
+        seed=args.seed,
+        cap=args.cap,
+    )
+
+
+def _report_missing(missing) -> None:
+    """Print what was left out."""
+    from .web.nets import format_edge_type
+
+    if chosen := [*missing.nodes, *missing.linkers]:
+        print(f"  left out: slots {', '.join(map(str, chosen))}")
+    for edge_type, slots in missing.drawn.items():
+        print(
+            f"  left out: {len(slots)} of {missing.pools[edge_type]} linkers "
+            f"of edge type {format_edge_type(edge_type)}"
+            + (f", slots {', '.join(map(str, slots))}" if slots else "")
+        )
 
 
 def _show_only_warnings() -> None:
@@ -337,8 +413,10 @@ def _build(args: argparse.Namespace) -> None:
             nodes=_split_pairs(args.node, s.parse_node_type),
             edges=_split_pairs(args.edge, s.parse_edge_type),
             mirror=args.mirror,
+            defects=_read_defects(args),
         )
         topology = nets.load_base(database, selection.net)
+        topology = nets.take_steps(topology, selection.net).topology
         blocks = s.resolve_blocks(
             selection, topology, lambda name: load_block(database, name)
         )
@@ -347,12 +425,17 @@ def _build(args: argparse.Namespace) -> None:
             raise SelectionError(
                 "only rods and sheets can be joined in several arrangements"
             )
+        if blocks.missing and 0 in blocks.missing.pools.values():
+            raise SelectionError(
+                "--remove-linkers is about an edge type without linkers. "
+                "Choose one with --edge"
+            )
+        bbs = blocks.by_slot(topology)
     except SelectionError as error:
         raise _explain(error) from error
 
-    topology = nets.take_steps(topology, selection.net).topology
     if periodic:
-        frameworks = _arrange(topology, blocks, selection.mirror)
+        frameworks = _arrange(topology, bbs, selection.mirror)
         if args.arrangement > len(frameworks):
             raise _UsageError(
                 f"arrangement {args.arrangement} does not exist, as the "
@@ -361,7 +444,7 @@ def _build(args: argparse.Namespace) -> None:
         framework = frameworks[args.arrangement - 1]
     else:
         framework = Builder().build(
-            topology, blocks.by_slot(topology), **selection.builder_options()
+            topology, bbs, **selection.builder_options()
         )
     try:
         framework.write_cif(args.output)
@@ -377,6 +460,8 @@ def _build(args: argparse.Namespace) -> None:
     print(
         "  cell:  {:.2f} {:.2f} {:.2f} Å, {:.1f} {:.1f} {:.1f}°".format(*cell)
     )
+    if blocks.missing:
+        _report_missing(blocks.missing)
     if periodic:
         _report_arrangement(framework, args.arrangement, len(frameworks))
         return
@@ -402,15 +487,13 @@ def _build(args: argparse.Namespace) -> None:
         )
 
 
-def _arrange(topology, blocks, mirror: str) -> list:
+def _arrange(topology, bbs, mirror: str) -> list:
     """Join rods or sheets in every way that fits."""
     from .periodic_builder import PeriodicBuilder, PeriodicBuildError
     from .web.selection import MIRROR
 
     try:
-        return PeriodicBuilder().build_all(
-            topology, blocks.by_slot(topology), mirror=MIRROR[mirror]
-        )
+        return PeriodicBuilder().build_all(topology, bbs, mirror=MIRROR[mirror])
     except PeriodicBuildError as error:
         raise _UsageError(error) from error
 

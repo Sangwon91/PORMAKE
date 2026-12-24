@@ -4,12 +4,14 @@ import json
 import pprint
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 
 from ..database import Database
 from ..periodic_block import periodic_block_names
 from ..topology import Topology
 from .blocks import is_file, split_reference
 from .combinations import Combinations
+from .defects import Missing, edges_of
 from .nets import P1, STACK, Net, node_coordination
 from .selection import MIRROR, Selection, edge_order
 
@@ -18,6 +20,7 @@ def python_code(
     selection: Selection,
     topology: Topology,
     *,
+    missing: Missing | None = None,
     periodic: bool = False,
     arrangement: int = 1,
     steps: Sequence[str] = (),
@@ -33,6 +36,8 @@ def python_code(
         What to build, finished or not.
     topology : Topology
         The net that ``selection.net`` stands for.
+    missing : Missing, optional
+        The slots that lose their block, if any do.
     periodic : bool, optional
         Whether node blocks from files are rods or sheets. For bundled ones
         this is known.
@@ -79,6 +84,13 @@ def python_code(
                 f"    bbs[i] = {call}",
             ]
 
+    if missing:
+        imports = _imports_for(missing) + imports
+        by_slot += _write_cap(selection)
+        by_slot += _write_missing(selection, topology, missing)
+        turns = selection.turns_without(missing.slots)
+        selection = replace(selection, turns=turns)
+
     lines.append("")
     if periodic:
         lines += _build_periodic(blocks, by_slot, selection.mirror, arrangement)
@@ -86,13 +98,14 @@ def python_code(
         lines += _build(blocks, by_slot, selection)
     file_name = selection.title(arrangement) + ".cif"
     lines.append(f"framework.write_cif({quote(file_name)})")
-    return _script(["import pormake as pm", *imports], lines, database)
+    return _script(imports, lines, database)
 
 
 def python_code_of_all(
     combinations: Combinations,
     topology: Topology,
     *,
+    missing: Missing | None = None,
     periodic: bool = False,
     steps: Sequence[str] = (),
     database: str = "pm.Database()",
@@ -103,7 +116,7 @@ def python_code_of_all(
     ----------
     combinations : Combinations
         What to build.
-    topology, periodic, steps, database
+    topology, missing, periodic, steps, database
         As for :func:`python_code`.
     """
     selection = combinations.selection
@@ -145,6 +158,11 @@ def python_code_of_all(
     lines += ["", "builder = pm.Builder()"]
     if periodic:
         lines.append("periodic_builder = pm.PeriodicBuilder()")
+    if missing:
+        imports = _imports_for(missing) + imports
+        lines += _write_cap(selection)
+        turns = selection.turns_without(missing.slots)
+        selection = replace(selection, turns=turns)
     if selection.turns:
         lines += _write_turns(selection)
     choices = "*nodes.values(), *edges.values()" + (
@@ -174,6 +192,9 @@ def python_code_of_all(
             "        for i, block in zip(slots, rest):",
             "            bbs[i] = block and block.copy()",
         ]
+    if missing:
+        taking_out = _write_missing(selection, topology, missing)
+        lines += [f"        {line}" for line in taking_out]
     options = selection.builder_options()
     if periodic:
         options = {k: v for k, v in options.items() if k == "mirror"}
@@ -196,8 +217,7 @@ def python_code_of_all(
         '    framework.write_cif(f"{title}.cif")',
         '    print(title, framework.info["max_rmsd"])',
     ]
-    imports = ["import itertools", "", "import pormake as pm", *imports]
-    return _script(imports, lines, database)
+    return _script(["import itertools", *imports], lines, database)
 
 
 def write_database(database: Database) -> str:
@@ -212,10 +232,13 @@ def write_database(database: Database) -> str:
 
 
 def _script(imports: list[str], lines: list[str], database: str) -> str:
-    """Join the parts of a script; add the database if it is used."""
+    """Join the parts of a script; add what nearly all of them need."""
     if any("database." in line for line in lines):
         lines = [f"database = {database}", *lines]
-    return "\n".join([*imports, "", *lines]) + "\n"
+    of_python = [line for line in imports if line.startswith("import ")]
+    head = [*of_python, "", "import pormake as pm"]
+    head += [line for line in imports if line not in of_python]
+    return "\n".join([*head, "", *lines]).lstrip() + "\n"
 
 
 def _is_periodic(references: Iterable[str]) -> bool:
@@ -245,6 +268,67 @@ def _write_turns(selection: Selection) -> list[str]:
         ),
         "}",
     ]
+
+
+def _imports_for(missing: Missing) -> list[str]:
+    """Return the imports that taking something out needs."""
+    functions = []
+    if missing.linkers or missing.drawn:
+        functions.append("remove_linkers")
+    if missing.nodes:
+        functions.append("remove_nodes")
+    return [
+        *(["import random"] if missing.drawn else []),
+        f"from pormake.capping import {', '.join(functions)}",
+    ]
+
+
+def _write_cap(selection: Selection) -> list[str]:
+    """Return the line that loads the cap, if that is a block."""
+    reference = selection.defects.cap_block
+    return [f"cap = {_load(reference)}"] if reference else []
+
+
+def _write_missing(
+    selection: Selection, topology: Topology, missing: Missing
+) -> list[str]:
+    """Return the lines that take linkers and nodes out of ``bbs``."""
+    defects = selection.defects
+    cap = "" if defects.cap == "H" else f", {quote(defects.cap)}"
+    if defects.cap_block:
+        cap = ", cap"
+
+    def remove(function, slots):
+        call = f"bbs = {function}(topology, bbs, "
+        return f"{call}{wrap(slots, len(call) + len(cap))}{cap})"
+
+    lines = []
+    if missing.linkers:
+        lines.append(remove("remove_linkers", missing.linkers))
+    for edge_type in missing.drawn:
+        kind = f"tuple(topology.edge_types[i]) == {edge_type}"
+        if isinstance(edge_type, int):
+            kind = f"topology.node_types[i] == {edge_type}"
+        known = {*missing.linkers, *missing.beside}
+        gone = [i for i in edges_of(topology, edge_type) if i in known]
+        amount = defects.drawn[edge_type]
+        if amount.endswith("%"):
+            share = f"{float(amount[:-1]):g}"
+            amount = f" round(len(linkers) * {share} / 100)"
+        lines += [
+            "linkers = [",
+            "    i",
+            "    for i in topology.edge_indices",
+            f"    if {kind} and bbs[i] is not None",
+            *([f"    and i not in {wrap(gone, 17)}"] if gone else []),
+            "]",
+            f"chance = random.Random({defects.seed})",
+            "linkers.sort(key=lambda i: chance.random())",
+            f"bbs = remove_linkers(topology, bbs, linkers[:{amount}]{cap})",
+        ]
+    if missing.nodes:
+        lines.append(remove("remove_nodes", missing.nodes))
+    return "\n".join(lines).split("\n")
 
 
 def _write_net(net: Net, steps: Sequence[str]) -> tuple[list, list]:

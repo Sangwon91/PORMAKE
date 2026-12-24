@@ -73,6 +73,17 @@ def test_build_uses_the_supercell(tmp_path, capsys):
         (["tbo", "-e", "0-0=E41"], "no edge type 0-0. Its edge types are 0-1"),
         (["tbo", "-e", "01=E41"], "not an edge type"),
         (["tbo", "-s", "0"], "not a supercell"),
+        (["tbo", "--remove", "3;4"], "not a slot"),
+        (["tbo", "--remove-linkers", "0-1"], "TYPE=AMOUNT"),
+        (["tbo", "--remove-linkers", "0-1=x"], "'x' is no number of linkers"),
+        (
+            ["tbo", "-n", "0=N10", "-n", "1=N409", "--remove-linkers", "0-1=9"],
+            "an edge type without linkers",
+        ),
+        (
+            ["pcu", "-n", "0=N16", "--remove", "0"],
+            "Use a larger cell, such as 2x1x1",
+        ),
         (
             ["tbo", "-n", "0=N10", "-n", "1=N409", "-e", "1-0=N10"],
             "edge type 0-1 needs 2",

@@ -129,13 +129,28 @@ def test_results_can_be_saved_in_any_choice_and_order(client):
             "accuracy": 5,
         },
         {
+            "topology": "pcu",
+            "nodes": {"0": ["N16"]},
+            "edges": {"0-0": ["", "E14", "E41"]},  # nothing is drawn first
+            "slots": {"1": ["E1"]},
+            "supercell": "2x2x1",
+            "removed": [1],
+            "drawn": {"0-0": "30%"},
+            "turns": {"5": [1, 0]},
+            "cap": "methyl.xyz",
+            "uploads": {
+                "methyl.xyz": "5\n\nC 0 0 0\nH 0.363 1.028 0\n"
+                "H 0.363 -0.514 0.89\nH 0.363 -0.514 -0.89\nX -0.75 0 0\n"
+            },
+        },
+        {
             "topology": "hcb",
             "nodes": {"0": ["Zn-dobpdc", "Al-MIL-53"]},  # the latter fails
             "edges": {"0-0": ["", "phenylene"]},
             "mirror": "forbid",
         },
     ],
-    ids=["ordinary blocks and slots", "rods"],
+    ids=["ordinary blocks and slots", "missing linkers", "rods"],
 )
 def test_code_builds_the_same_files(
     client, tmp_path, monkeypatch, capsys, order
@@ -143,6 +158,8 @@ def test_code_builds_the_same_files(
     """Whoever goes on in Python gets the structures of the page."""
     code = json.loads(client("/api/batches/code", order))["code"]
     monkeypatch.chdir(tmp_path)
+    for file, text in order.get("uploads", {}).items():
+        (tmp_path / file).write_text(text)
     exec(compile(code, "code", "exec"), {})
     head, rows, _ = finish(client, order)
     built = {n for n, row in rows.items() if "error" not in row}

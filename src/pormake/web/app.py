@@ -44,6 +44,15 @@ from .catalog import (
     read_upload,
 )
 from .combinations import Combinations
+from .defects import (
+    ELEMENTS,
+    MAX_SEED,
+    Defects,
+    Missing,
+    check_missing,
+    find_missing,
+    parse_amount,
+)
 from .identity import describe_identity, known_nets
 from .messages import (
     NetUnavailableError,
@@ -56,6 +65,7 @@ from .nets import (
     Net,
     OpenNet,
     describe_topology,
+    format_edge_type,
     node_coordination,
     parse_supercell,
     parse_symmetry,
@@ -513,6 +523,7 @@ class Application:
             {
                 "blocks": self._catalog.describe_blocks(),
                 "mirrors": BUILDER_MIRRORS,
+                "elements": ELEMENTS,
                 "warnings": self._catalog.problems,
             }
         )
@@ -610,16 +621,18 @@ class Application:
         """Write the Python code for a selection, finished or not."""
         selection = _read_selection(body)
         _, opened, _ = self._open_net(body)
+        missing, facts = _find_missing(selection, opened.topology)
         code = python_code(
             selection,
             opened.topology,
+            missing=missing,
             # The files are not sent, so only the page knows what is in them.
             periodic=_flag(body, "periodic", False),
             arrangement=_integer(body, "arrangement", 1, 1, 1000),
             steps=opened.steps,
             database=self._database_code,
         )
-        return _json_response({"code": code})
+        return _json_response({"code": code} | facts)
 
     def _build(self, body: dict) -> _Response:
         """Build a structure and stream the result.
@@ -655,7 +668,10 @@ class Application:
         check_places(first, opened.topology)
         names = {
             split_reference(reference)[0]
-            for references in combinations.references
+            for references in (
+                *combinations.references,
+                [first.defects.cap_block],
+            )
             for reference in references
             if reference
         }
@@ -677,14 +693,18 @@ class Application:
         combinations = _read_combinations(body)
         _, opened, _ = self._open_net(body)
         check_places(combinations.first, opened.topology)
+        missing, facts = _find_missing(
+            combinations.with_most_linkers, opened.topology
+        )
         code = python_code_of_all(
             combinations,
             opened.topology,
+            missing=missing,
             periodic=_flag(body, "periodic", False),
             steps=opened.steps,
             database=self._database_code,
         )
-        return _json_response({"code": code})
+        return _json_response({"code": code} | facts)
 
     def _batch(self, batch_id: str) -> Batch:
         """Return a batch that is still there."""
@@ -731,6 +751,30 @@ class Application:
         """Stream a ZIP file with structures and their numbers."""
         parts = self._batch(batch_id).archive(_numbers(body))
         return _Response(parts, "application/zip")
+
+
+def _find_missing(
+    selection: Selection, topology: Topology
+) -> tuple[Missing | None, dict]:
+    """Find the slots that lose their block, and describe them for the page.
+
+    What is wrong with them is said right away, not only by a build.
+    """
+    if not selection.defects:
+        return None, {}
+    problem = {}
+    empty = selection.empty_edges(topology)
+    missing = find_missing(selection.defects, topology, empty)
+    try:
+        check_missing(missing, topology, empty, selection.net.supercell)
+    except SelectionError as error:
+        problem = {"problem": str(error), "choices": error.choices}
+    drawn = {
+        format_edge_type(t): [len(slots), missing.pools[t]]
+        for t, slots in missing.drawn.items()
+    }
+    facts = {"slots": sorted(missing.slots), "drawn": drawn} | problem
+    return missing, {"missing": facts}
 
 
 def _explain_failure(failure: Failure) -> dict:
@@ -967,6 +1011,26 @@ def _read_combinations(body: dict) -> Combinations:
     return combinations
 
 
+def _read_defects(body: dict) -> Defects:
+    """Read what is to be left out of a structure."""
+    slots = body.get("removed", [])
+    if not isinstance(slots, list) or not all(
+        type(i) is int and 0 <= i < 1_000_000 for i in slots
+    ):
+        raise _bad_request("removed must be a list of slots.")
+    drawn = body.get("drawn", {})
+    if not isinstance(drawn, dict):
+        raise _bad_request("drawn must be an object.")
+    return Defects(
+        slots=tuple(sorted(set(slots))),
+        drawn={
+            parse_edge_type(t): parse_amount(_text(drawn, t)) for t in drawn
+        },
+        seed=_integer(body, "seed", 1, 0, MAX_SEED),
+        cap=_text(body, "cap") if "cap" in body else "H",
+    )
+
+
 def _read_selection(body: dict) -> Selection:
     """Read a selection the way the page writes it."""
 
@@ -999,5 +1063,6 @@ def _read_selection(body: dict) -> Selection:
             gap=_number(body, "gap", 3.4, 0.1, 100),
         ),
         mirror=parse_mirror(str(body.get("mirror", "auto"))),
+        defects=_read_defects(body),
     )
     return selection.numbered(set(taken))

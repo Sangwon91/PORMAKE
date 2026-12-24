@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from ..builder import Builder
+from ..building_block import BuildingBlock
 from ..contacts import CLASH_FRACTION
 from ..framework import Framework
 from ..periodic_builder import (
@@ -42,6 +43,11 @@ def check_size(topology: Topology, blocks: Blocks, max_atoms: int) -> None:
     for i, block in iter_blocks(topology, blocks):
         if block is None:
             continue
+        if blocks.missing and i in blocks.missing.slots:
+            cap = blocks.cap
+            n_cap = cap.n_atoms - 1 if isinstance(cap, BuildingBlock) else 1
+            n_atoms += block.n_connection_points * n_cap
+            continue
         copies = 1
         if topology.node_types[i] < 0:
             node_type = ends[i][0]
@@ -71,7 +77,10 @@ def build(
 ) -> dict:
     """Build a structure and describe it for the page."""
     with collect_warnings() as warnings:
-        bbs = blocks.by_slot(topology)
+        try:
+            bbs = blocks.by_slot(topology)
+        except SelectionError as error:
+            return {"error": str(error)}
         if blocks.are_periodic:
             result = _build_periodic(
                 selection, topology, bbs, max_atoms, max_arrangements
@@ -80,7 +89,9 @@ def build(
             framework = Builder().build(
                 topology,
                 bbs,
-                permutations=dict(selection.turns),
+                permutations=selection.turns_without(
+                    blocks.missing.slots if blocks.missing else ()
+                ),
                 **selection.builder_options(),
             )
             result = describe_framework(framework, selection.title())
