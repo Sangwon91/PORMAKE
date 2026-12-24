@@ -298,7 +298,9 @@ def _build(args: argparse.Namespace) -> None:
             )
         framework = frameworks[args.arrangement - 1]
     else:
-        framework = Builder().build(topology, blocks.by_slot(topology))
+        framework = Builder().build(
+            topology, blocks.by_slot(topology), **selection.builder_options()
+        )
     try:
         framework.write_cif(args.output)
     except OSError as error:
@@ -320,6 +322,9 @@ def _build(args: argparse.Namespace) -> None:
     print(f"  RMSD:  {framework.info['mean_rmsd']:.3f} mean, {worst:.3f} max")
     longest = framework.info["max_joint_length"]
     print(f"  bonds between blocks: at most {longest:.2f} Å")
+    if "min_contact" in framework.info:
+        print(f"  {_describe_contact(framework)}")
+    _report_mirrored(framework)
     if larger := s.larger_cell(
         selection.net, framework.info["better_supercell"]
     ):
@@ -348,6 +353,20 @@ def _arrange(topology, blocks, mirror: str) -> list:
         raise _UsageError(error) from error
 
 
+def _describe_contact(framework) -> str:
+    """Say how close atoms come that are not bonded."""
+    contact = framework.info["min_contact"]
+    return f"closest contact {100 * contact:.0f}% of the van der Waals distance"
+
+
+def _report_mirrored(framework) -> None:
+    """Print which blocks were placed as their mirror images, if any."""
+    info = framework.info
+    mirrored = {info["located_bbs"][i].name for i in info.get("mirrored", ())}
+    if mirrored:
+        print(f"  contains mirror images of {', '.join(sorted(mirrored))}")
+
+
 def _report_arrangement(framework, number: int, n_found: int) -> None:
     """Print how well rods or sheets fit together."""
     from .periodic_builder import find_doubts
@@ -355,12 +374,9 @@ def _report_arrangement(framework, number: int, n_found: int) -> None:
     info = framework.info
     print(
         f"  fit:   gap {info['max_gap']:.2f} Å, bend {info['max_bend']:.1f}°, "
-        f"closest contact {100 * info['min_contact']:.0f}% of the van der "
-        "Waals distance"
+        f"{_describe_contact(framework)}"
     )
-    mirrored = {info["located_bbs"][i].name for i in info["mirrored"]}
-    if mirrored:
-        print(f"  contains mirror images of {', '.join(sorted(mirrored))}")
+    _report_mirrored(framework)
     if n_found > 1:
         print(
             f"  arrangement {number} of {n_found}, best first; choose with "

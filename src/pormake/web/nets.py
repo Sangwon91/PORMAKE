@@ -174,13 +174,17 @@ def _unusable(name: str, error: ValueError, directory: str = ""):
     reason = str(error)
     if directory:
         reason = reason.replace(directory, "")
-    # The only place where Python says which numbers fit is the message.
-    if numbers := re.search(r"copies=(\d+) or copies=(\d+)", reason):
-        few, many = map(int, numbers.groups())
+    copies = getattr(error, "copies", None) or [
+        # The message is where older versions of the error say it.
+        int(number)
+        for number in re.findall(r"copies=(\d+)", reason)
+    ]
+    if len(copies) > 1:
+        numbers = " or ".join(map(str, copies))
         return SelectionError(
-            f"The data of {name} describes {few} or {many} interpenetrating "
-            "nets equally well. Choose how many are meant.",
-            {"copies": [few, many]},
+            f"The data of {name} describes {numbers} interpenetrating nets "
+            "equally well. Choose how many are meant.",
+            {"copies": [int(number) for number in copies]},
         )
     return SelectionError(f"The net {name!r} cannot be loaded: {reason}")
 

@@ -58,6 +58,7 @@ from .nets import (
 from .processes import BusyError, Failure, Runner
 from .python_code import python_code
 from .selection import (
+    BUILDER_MIRRORS,
     Options,
     Selection,
     parse_edge_type,
@@ -419,8 +420,13 @@ class Application:
         return _Response(_started(lines()), "application/x-ndjson")
 
     def _blocks(self) -> _Response:
-        """List the bundled building blocks."""
-        return _json_response({"blocks": self._catalog.describe_blocks()})
+        """List the building blocks, and whether they may be mirrored."""
+        return _json_response(
+            {
+                "blocks": self._catalog.describe_blocks(),
+                "mirrors": BUILDER_MIRRORS,
+            }
+        )
 
     def _block(self, name: str) -> _Response:
         """Return the atoms and bonds of a building block."""
@@ -678,13 +684,18 @@ def _read_selection(body: dict) -> Selection:
             raise _bad_request(f"{key} must be an object.")
         return {parse_type(t): _text(group, t) for t in group}
 
+    taken = body.get("taken", [])
+    if not isinstance(taken, list) or not all(
+        isinstance(title, str) for title in taken
+    ):
+        raise _bad_request("taken must be a list of names.")
     turns = body.get("turns", {})
     if not isinstance(turns, dict) or not all(
         isinstance(turn, list) and all(type(n) is int for n in turn)
         for turn in turns.values()
     ):
         raise _bad_request("turns must be an object of lists of numbers.")
-    return Selection(
+    selection = Selection(
         net=_read_net(body),
         nodes=blocks("nodes", parse_node_type),
         edges=blocks("edges", parse_edge_type),
@@ -697,3 +708,4 @@ def _read_selection(body: dict) -> Selection:
         ),
         mirror=parse_mirror(str(body.get("mirror", "auto"))),
     )
+    return selection.numbered(set(taken))

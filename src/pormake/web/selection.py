@@ -6,10 +6,10 @@ words what is wrong when they do not.
 """
 
 import functools
-import hashlib
+import inspect
 import re
-from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field, fields
+from collections.abc import Collection, Iterator, Mapping
+from dataclasses import dataclass, field, fields, replace
 from typing import NamedTuple
 
 from ..builder import Builder
@@ -36,6 +36,8 @@ from .nets import (
 
 #: Whether rods and sheets may be mirrored, as the builder takes it.
 MIRROR = {"auto": None, "allow": True, "forbid": False}
+#: Whether Builder leaves the same choice for ordinary blocks.
+BUILDER_MIRRORS = "mirror" in inspect.signature(Builder.build).parameters
 
 
 @dataclass(frozen=True)
@@ -80,7 +82,9 @@ class Selection:
     options : Options
         Options of the builder for ordinary blocks.
     mirror : str
-        One of :data:`MIRROR`; only rods and sheets know a choice.
+        One of :data:`MIRROR`.
+    number : int
+        Tells apart selections whose titles would be the same, from 1.
     """
 
     net: Net
@@ -90,13 +94,14 @@ class Selection:
     turns: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
     options: Options = field(default_factory=Options)
     mirror: str = "auto"
+    number: int = 1
 
     def title(self, arrangement: int = 1) -> str:
         """Return a short name for the structure, usable as a file name.
 
         Rods and sheets may fit together in several arrangements, which are
-        counted from 1. Choices that have no short name add a code, so that
-        different structures do not overwrite each other's files.
+        counted from 1. Not every choice shows in the name, so it is up to
+        the caller to give different selections different numbers.
         """
         references = [
             *(self.nodes[t] for t in sorted(self.nodes)),
@@ -111,29 +116,25 @@ class Selection:
         if self.mirror != "auto":
             parts.append(f"{self.mirror}-mirror")
         title = re.sub(r"[^A-Za-z0-9_.+-]+", "_", "-".join(parts))[:100]
-        if code := self._code():
-            title += f"-{code}"
+        if self.number != 1:
+            title += f"-{self.number}"
         if arrangement != 1:
             title += f"-arrangement-{arrangement}"
         return title
 
-    def _code(self) -> str:
-        """Return a code for what the title does not show in words."""
-        net = self.net
-        by_class = {t: r for t, r in self.edges.items() if isinstance(t, int)}
-        details = [
-            net.symmetry,
-            net.copies,
-            net.sheets,
-            net.entry,
-            sorted(by_class.items()),
-            sorted(self.slots.items()),
-            sorted(self.turns.items()),
-            sorted(self.options.changed().items()),
-        ]
-        if details == [(), None, 1, None, [], [], [], []]:
-            return ""
-        return hashlib.sha256(repr(details).encode()).hexdigest()[:6]
+    def builder_options(self) -> dict:
+        """Return the arguments of Builder.build that differ from its own."""
+        options = self.options.changed()
+        if self.mirror != "auto":
+            options["mirror"] = MIRROR[self.mirror]
+        return options
+
+    def numbered(self, taken: Collection[str]) -> "Selection":
+        """Return the same selection with a title that is not taken yet."""
+        numbered = replace(self, number=1)
+        while numbered.title() in taken:
+            numbered = replace(numbered, number=numbered.number + 1)
+        return numbered
 
 
 class Blocks(NamedTuple):
@@ -297,7 +298,7 @@ def resolve_blocks(
         _check_periodic(selection, topology, nodes, edges)
         return blocks
 
-    if selection.mirror != "auto":
+    if selection.mirror != "auto" and not BUILDER_MIRRORS:
         raise SelectionError(
             "Only rods and sheets come with a choice for mirror images."
         )

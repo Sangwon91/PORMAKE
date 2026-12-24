@@ -594,6 +594,41 @@ const CHECKS = {
     );
   },
 
+  async examples_need_their_blocks() {
+    await until(() => $("net-count").textContent, "the start");
+    equal($("examples").hidden, true, "absence of examples whose blocks are not there");
+  },
+
+  async results_of_other_selections_keep_their_names() {
+    await open("one");
+    row("N1").click();
+    held = /builds/;
+    $("build").click();
+    const build = await requested(/builds/);
+    equal(build.body.taken.join(), "", "names at first");
+    build.begin();
+    build.line(describeResult("one-N1"));
+    build.end();
+    await until(() => !$("build").disabled, "the end of the build");
+    equal(lastCode().taken.join(), "", "the own name");
+    enter($("accuracy"), "8");
+    equal(lastCode().taken.join(), "one-N1", "the name of the other");
+  },
+
+  async contacts_of_ordinary_blocks_are_shown_when_known() {
+    await open("one");
+    row("N1").click();
+    held = /builds/;
+    $("build").click();
+    const build = await requested(/builds/);
+    build.begin();
+    build.line({ ...describeResult("one-N1"), min_contact: 0.5, overlaps: true, mirrored: ["N1"] });
+    build.end();
+    await until(() => !$("result").hidden, "the result");
+    equal($("facts").textContent.includes("50% of the van der Waals distance, so atoms overlap"), true, "the contact");
+    equal($("facts").textContent.includes("of N1"), true, "the mirror image");
+  },
+
   async all_numbers_of_a_result_are_listed() {
     await open("one");
     row("N1").click();

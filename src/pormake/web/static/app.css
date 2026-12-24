@@ -124,6 +124,7 @@ details > * + * { margin-top: 0.4rem; }
 .slots .choice { overflow-wrap: anywhere; text-align: right; font-weight: 600; }
 .slots .choice.missing { color: var(--muted); font-weight: 400; }
 .slots .detail { color: var(--muted); font-size: 0.86rem; }
+#examples strong { display: block; }
 .slots .link { width: auto; margin: 0.15rem 0 0 1.9rem; }
 .slots .fit { font-size: 0.86rem; text-align: right; }
 
@@ -222,7 +223,7 @@ pre {
     grid-template-columns: 20.5rem 23rem minmax(0, 1fr);
     min-height: 0;
   }
-  section { overflow-y: auto; }
+  section { overflow-y: auto; scroll-padding: 0.6rem 0; }
   /* Build stays in reach below a long list of types. */
   #setup { padding-bottom: 0; }
   #build-bar { position: sticky; bottom: 0; padding: 0.6rem 0; border-top: 1px solid var(--line); background: var(--page); }

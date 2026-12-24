@@ -2,6 +2,9 @@
 
 import io
 import json
+import re
+from importlib.resources import files
+from urllib.parse import parse_qsl
 from wsgiref.util import setup_testing_defaults
 
 import numpy as np
@@ -172,6 +175,41 @@ def test_code_gives_the_file_of_the_page(app, tmp_path, monkeypatch, name):
     assert path.read_text() == shown["cif"]
 
 
+def test_examples_of_the_start_page_can_be_built(app):
+    """A newcomer sees a sound structure first."""
+    script = files("pormake.web").joinpath("static", "app.js").read_text()
+    addresses = re.findall(r'"(net=[^"]+)"\]', script)
+    assert len(addresses) == 4
+    for address in addresses:
+        query = dict(parse_qsl(address))
+        body = {
+            "topology": query["net"],
+            "supercell": query.get("cells", "1"),
+            "nodes": {"0": query["node.0"]},
+            "edges": {},
+        }
+        for key, name in query.items():
+            kind, _, place = key.partition(".")
+            if place:
+                body[f"{kind}s"][place] = name
+        result = ask(app, "/api/builds", body)
+        assert "error" not in result, address
+        assert result["warnings"] == []
+        assert result.get("max_rmsd", 0) < 0.3
+
+
+def test_a_name_that_is_taken_gets_a_number(app):
+    """Different structures of the same blocks do not share a file name."""
+    names = ["tbo-N10-N409-E41", "tbo-N10-N409-E41-2"]
+    selection = TBO | {"slots": {"60": ""}}
+    for taken, expected in ([], ""), (names[:1], "-2"), (names, "-3"):
+        body = selection | {"taken": taken}
+        title = names[0] + expected
+        assert ask(app, "/api/builds", body)["title"] == title
+        code = ask(app, "/api/code", body)["code"]
+        assert f'write_cif("{title}.cif")' in code
+
+
 def test_choices_change_the_structure(app):
     """A choice that did nothing would pass the test above."""
     plain = {
@@ -182,10 +220,8 @@ def test_choices_change_the_structure(app):
         name: ask(app, "/api/builds", SELECTIONS[name])
         for name in ("single slots", "fixed turns", "options", "mirror image")
     }
-    titles = {
-        result["title"] for result in [*plain.values(), *changed.values()]
-    }
-    assert len(titles) == 6
+    files = {result["cif"] for result in [*plain.values(), *changed.values()]}
+    assert len(files) == 6
     slots = changed["single slots"]["slots"]
     assert [slots[i]["block"] for i in (59, 60, 61, 70)] == [
         "E41",

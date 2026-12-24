@@ -139,7 +139,7 @@ def _write_net(net: Net, steps: Sequence[str]) -> tuple[list, list]:
 def _build(blocks: str, by_slot: list[str], selection: Selection) -> list[str]:
     """Return the lines that build a structure of ordinary blocks."""
     options = [
-        f"{name}={value}" for name, value in selection.options.changed().items()
+        f"{name}={value}" for name, value in selection.builder_options().items()
     ]
     lines = []
     if by_slot:

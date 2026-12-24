@@ -22,12 +22,14 @@ export const state = {
   slots: {}, // slot -> block, where it is another than that of the type
   turns: {}, // slot -> fixed order of the connection points
   options: { ...OPTIONS },
-  mirror: "auto", // whether rods and sheets may be mirrored
+  mirror: "auto", // whether blocks may be placed as their mirror images
+  canMirror: false, // whether that is a choice for ordinary blocks, too
   arrangement: 1, // which way to join the chosen rods or sheets
   place: null, // the place being filled
   fits: new Map(), // node type -> Map of block -> RMSD
   block: null, // block shown in the 3D view
   result: null,
+  titles: new Map(), // title of a result -> what it was built from
   view: "net",
   actions: 0, // counts what the user did, see build()
 };
@@ -264,6 +266,8 @@ export function carryOver(net, cells) {
   return wanted;
 }
 
+export const mayMirror = () => Boolean(repeatingKind()) || state.canMirror;
+
 // ------------------------------------------------- what the server is sent
 
 export const newSpec = (name) => ({ name, cells: [1, 1, 1], symmetry: [], copies: null, sheets: 1, entry: null });
@@ -308,6 +312,12 @@ export function fingerprint(order) {
   return JSON.stringify(sorted(order));
 }
 
+// Names of results that a selection must not have, as they are of others.
+export function takenTitles() {
+  const own = fingerprint(buildOrder());
+  return [...state.titles].filter(([, order]) => order !== own).map(([title]) => title);
+}
+
 // ----------------------------------------------- address and stored files
 
 const LISTS = { node: "nodes", edge: "edges", slot: "slots" };
@@ -331,8 +341,8 @@ export function writeAddress({ push = false } = {}) {
   history[push ? "pushState" : "replaceState"](null, "", address);
 }
 
-export function readAddress() {
-  const query = new URLSearchParams(location.search);
+export function readAddress(address = location.search) {
+  const query = new URLSearchParams(address);
   const matching = (name, pattern) => (pattern.test(query.get(name) ?? "") ? query.get(name) : null);
   const number = (name, pattern) => (matching(name, pattern) === null ? null : Number(query.get(name)));
   const spec = {

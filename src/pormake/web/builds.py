@@ -75,7 +75,7 @@ def build(
                 topology,
                 bbs,
                 permutations=dict(selection.turns),
-                **selection.options.changed(),
+                **selection.builder_options(),
             )
             result = describe_framework(framework, selection.title())
             result["larger_cell"] = larger_cell(
@@ -158,18 +158,13 @@ def _total_charge(framework: Framework) -> float | None:
 def describe_arrangement(framework: Framework, title: str) -> dict:
     """Return the CIF text and the fit of one way to join rods or sheets."""
     info = framework.info
-    contact = float(info["min_contact"])
     return {
         "title": title,
         "cif": _cif_text(framework, title),
         "cell": framework.atoms.cell.cellpar().round(3).tolist(),
         "max_gap": round(float(info["max_gap"]), 4),
         "max_bend": round(float(info["max_bend"]), 2),
-        "min_contact": round(contact, 4),
-        "overlaps": contact < CLASH_FRACTION,
-        "mirrored": sorted(
-            {info["located_bbs"][i].name for i in info["mirrored"]}
-        ),
+        **_describe_contacts(info),
         "max_twist": _finite(info["max_twist"]),
         "strain": round(max(map(abs, info["strains"].values())), 5),
         "relax_obj": round(float(info["relax_obj"]), 4),
@@ -177,6 +172,24 @@ def describe_arrangement(framework: Framework, title: str) -> dict:
         "mean_rmsd": round(float(info["mean_rmsd"]), 4),
         "warnings": find_doubts(framework),
     }
+
+
+def _describe_contacts(info: dict) -> dict:
+    """Return how close atoms come and which blocks are mirrored.
+
+    Builder does not tell this in every version.
+    """
+    described = {}
+    if "min_contact" in info:
+        contact = float(info["min_contact"])
+        # Atoms that are far apart from all others have no contact.
+        described["min_contact"] = _finite(contact, 4)
+        described["overlaps"] = contact < CLASH_FRACTION
+    if "mirrored" in info:
+        described["mirrored"] = sorted(
+            {info["located_bbs"][i].name for i in info["mirrored"]}
+        )
+    return described
 
 
 def describe_framework(framework: Framework, title: str) -> dict:
@@ -201,6 +214,7 @@ def describe_framework(framework: Framework, title: str) -> dict:
         "relax_obj": round(float(framework.info["relax_obj"]), 4),
         "max_twist": _finite(framework.info["max_twist"]),
         "mean_twist": _finite(framework.info["mean_twist"]),
+        **_describe_contacts(framework.info),
         "charge": _total_charge(framework),
         "owners": list_owners(framework),
         "slots": _describe_slots(framework),
@@ -230,9 +244,9 @@ def _describe_slots(framework: Framework) -> list[dict]:
     return described
 
 
-def _finite(value: float) -> float | None:
+def _finite(value: float, digits: int = 2) -> float | None:
     """Return a rounded number, or ``None`` for what JSON cannot express."""
-    return round(float(value), 2) if math.isfinite(value) else None
+    return round(float(value), digits) if math.isfinite(value) else None
 
 
 def _cif_text(framework: Framework, title: str) -> str:

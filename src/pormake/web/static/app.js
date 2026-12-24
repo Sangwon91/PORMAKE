@@ -3,9 +3,10 @@
 
 import {
   MIRRORED, REPEATING, blockOfType, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
-  fitOf, isFile, isMirrored, isNetFile, isOffered, isSamePlace, isUsefulCell, join, kindOf, misfit, nameOf, netOrder,
+  fitOf, isFile, isMirrored, isNetFile, isOffered, isSamePlace, isUsefulCell, join, kindOf, mayMirror, misfit, nameOf, netOrder,
   newSpec, placeName, placeOfSlot, places, put, readAddress, removeMisfits, repeatingKind, repeats, selection, setNet,
-  sharesEqually, slotsOf, state, storeFiles, storedFiles, suits, typeOfSlot, writeAddress, OPTIONS,
+  sharesEqually, slotsOf, state, storeFiles, storedFiles, suits, takenTitles, typeOfSlot, writeAddress,
+  OPTIONS,
 } from "./choices.js";
 import {
   $, capitalize, make, plural, readLines, reportTo, request, requestJson, revealIfNarrow, saveFile,
@@ -129,7 +130,7 @@ function applyNet(spec, net, wanted) {
     if (isOrder && !repeatingKind()) state.turns[slot] = turn;
   }
   const kind = repeatingKind();
-  state.mirror = (kind && wanted.mirror) || "auto";
+  state.mirror = (mayMirror() && wanted.mirror) || "auto";
   state.arrangement = (kind && wanted.arrangement) || 1;
   if (kind) state.options = { ...OPTIONS };
   clearStatus();
@@ -206,6 +207,30 @@ function checkSize(file) {
   if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than ${MAX_UPLOAD_BYTES / 1024} KB.`);
 }
 
+// Known structures, to see what a complete choice looks like.
+const EXAMPLES = [
+  ["HKUST-1", "copper paddle wheels and benzene rings", "net=tbo&node.0=N10&node.1=N409"],
+  ["MOF-5", "Zn4O clusters and benzene linkers", "net=pcu&cells=2x2x2&node.0=N16&edge.0-0=E14"],
+  ["UiO-66", "zirconium clusters with 12 neighbors", "net=fcu&node.0=N419&edge.0-0=E14"],
+  ["MOF-74", "endless zinc rods", "net=hcb&node.0=Zn-MOF-74&edge.0-0=dobdc-ring"],
+];
+
+function drawExamples() {
+  const examples = EXAMPLES.map(([name, what, address]) => ({ name, what, ...readAddress(`?${address}`) }))
+    // The page may be started with other blocks than those of the package.
+    .filter(({ wanted }) => [wanted.nodes, wanted.edges].flatMap(Object.values).every(factsOf));
+  $("examples").hidden = !examples.length || Boolean(state.net);
+  $("examples").querySelector("ul").replaceChildren(...examples.map(({ name, what, spec, wanted }) => {
+    const button = make("button", { type: "button" }, make("span", {},
+      make("strong", { textContent: name }), make("span", { className: "detail", textContent: what })));
+    button.addEventListener("click", () => {
+      state.actions += 1;
+      openNet(spec, wanted);
+    });
+    return make("li", {}, button);
+  }));
+}
+
 // ---------------------------------------------------------------- symmetry
 
 let symmetryRequest = new AbortController();
@@ -237,6 +262,7 @@ async function listSubgroups() {
     };
     $("subgroups").replaceChildren(...subgroups.map(makeStep));
     if (!subgroups.length) $("subgroups-status").textContent = "Every node and edge has a type of its own.";
+    revealSection($("symmetry"));
   });
 }
 
@@ -247,6 +273,7 @@ const PERIODICITY = { 1: "chain", 2: "layer", 3: "net" };
 function drawNet() {
   const { net, spec } = state;
   $("net-details").hidden = false;
+  $("examples").hidden = true;
   $("net-facts").textContent = `${net.name}: ${PERIODICITY[net.periodicity]} in ${net.spacegroup}, `
     + `${plural(net.n_nodes, "node")} and ${plural(net.n_edges, "edge")} per cell`;
   $("sheets-choice").hidden = spec.name !== "stack";
@@ -369,8 +396,8 @@ function drawOptions() {
     rod: "Rods repeat along c by themselves. More cells along a and b allow neighbors to differ.",
     sheet: "Sheets repeat along a and b by themselves. More cells along c allow neighbors to differ.",
   }[kind] ?? "";
-  $("mirror-choice").hidden = !kind;
-  $("mirror-label").textContent = `Mirror images of the ${kind}s`;
+  $("mirror-choice").hidden = !mayMirror();
+  $("mirror-label").textContent = `Mirror images of the ${kind ?? "block"}s`;
   $("mirror").value = state.mirror;
   $("fit-options").hidden = Boolean(kind);
   $("optimize").checked = state.options.optimize_orientation;
@@ -381,7 +408,7 @@ function drawOptions() {
 // To be called after every change of what is to be built.
 function selectionChanged() {
   if (repeatingKind()) Object.assign(state, { options: { ...OPTIONS }, turns: {} });
-  else state.mirror = "auto";
+  if (!mayMirror()) state.mirror = "auto";
   state.arrangement = 1;
   clearStatus();
   refresh();
@@ -854,7 +881,7 @@ async function build() {
   let status = "";
   await reportTo("build-message", async () => {
     const response = await request("/api/builds", {
-      body: order, signal: buildRequest.signal,
+      body: { ...order, taken: takenTitles() }, signal: buildRequest.signal,
     });
     let result;
     for await (const line of readLines(response)) result = line;
@@ -865,6 +892,7 @@ async function build() {
       throw new Error(earlier + result.error);
     }
     state.result = { ...result, kind, order: fingerprint(order), shown: 1, seconds: seconds() };
+    state.titles.set(result.title, state.result.order);
     // The address may ask for another than the best arrangement.
     if (isCurrent()) state.result.shown = Math.min(state.arrangement, result.arrangements?.length ?? 1);
     drawResult();
@@ -890,7 +918,7 @@ async function build() {
 
 // Rods and sheets come in several arrangements, everything else in one.
 const shownStructure = () => state.result.arrangements?.[state.result.shown - 1] ?? state.result;
-const percent = (fraction) => `${(100 * fraction).toFixed(0)}%`;
+const percent = (fraction) => (fraction === null ? "none" : `${(100 * fraction).toFixed(0)}%`);
 
 function drawResult() {
   const { result } = state;
@@ -952,10 +980,13 @@ function drawShown() {
       "Bonds between blocks": `at most ${result.max_joint_length.toFixed(2)} Å`,
     } : {
       "Largest gap, bend": `${shown.max_gap.toFixed(2)} Å, ${shown.max_bend.toFixed(1)}°`,
-      "Closest contact": `${percent(shown.min_contact)} of the van der Waals distance`,
-      "Mirror images": shown.mirrored.length ? `of ${shown.mirrored.join(", ")}` : "none",
     }),
   };
+  if (shown.min_contact !== undefined) {
+    facts["Closest contact"] = `${percent(shown.min_contact)} of the van der Waals distance`
+      + (shown.overlaps ? ", so atoms overlap" : "");
+  }
+  if (shown.mirrored) facts["Mirror images"] = shown.mirrored.length ? `of ${shown.mirrored.join(", ")}` : "none";
   if (result.charge !== null) facts["Partial charges"] = `add up to ${result.charge.toFixed(3)} e per cell`;
   drawFacts("facts", facts);
   drawNumbers();
@@ -1016,7 +1047,9 @@ let codeRequest = 0;
 
 async function updateCode() {
   const number = ++codeRequest;
-  const body = { ...selection(), arrangement: state.arrangement, periodic: Boolean(repeatingKind()) };
+  const body = {
+    ...selection(), arrangement: state.arrangement, periodic: Boolean(repeatingKind()), taken: takenTitles(),
+  };
   const answer = await requestJson("/api/code", { body }).catch(() => null);
   if (number !== codeRequest) return;
   $("code-panel").hidden = !answer;
@@ -1036,6 +1069,11 @@ async function copyCode() {
 }
 
 // ------------------------------------------------------------------ start
+
+// Shows as much of a section as there is room for, if the user opened it.
+function revealSection(details) {
+  if (details.open && details.contains(document.activeElement)) details.scrollIntoView({ block: "start" });
+}
 
 const within = (low, high, value) => Math.min(high, Math.max(low, value));
 
@@ -1070,6 +1108,9 @@ function connectNetControls() {
   $("symmetry").addEventListener("toggle", () => {
     if ($("symmetry").open && state.net && !$("subgroups").childElementCount) listSubgroups();
   });
+  for (const id of ["symmetry", "options"]) {
+    $(id).addEventListener("toggle", () => revealSection($(id)));
+  }
   $("undo-step").addEventListener("click", () => changeNet({ symmetry: state.spec.symmetry.slice(0, -1) }));
   $("net-slots").addEventListener("toggle", drawNetSlots);
   $("net-cif").addEventListener("click", saveNet);
@@ -1181,10 +1222,12 @@ async function start() {
   connectControls();
   state.netFiles = new Map(storedFiles("nets"));
   await reportTo("net-message", async () => {
-    const [{ names }, { blocks }] = await Promise.all([
+    const [{ names }, { blocks, mirrors }] = await Promise.all([
       requestJson("/api/topologies"), requestJson("/api/building-blocks"),
     ]);
     state.blocks = new Map(blocks.map((block) => [block.name, block]));
+    state.canMirror = Boolean(mirrors);
+    if (!readAddress().spec) drawExamples();
     addNetNames(names);
     openFromAddress();
     // May download data, so nothing waits for it.

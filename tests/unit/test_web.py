@@ -24,7 +24,14 @@ import pytest
 
 import pormake
 from pormake.log import logger
-from pormake.web import builds, catalog, processes, server
+from pormake.web import (
+    builds,
+    catalog,
+    nets,
+    processes,
+    selection,
+    server,
+)
 from pormake.web.app import (
     MAX_BODY_BYTES,
     STATIC_FILES,
@@ -613,6 +620,20 @@ def test_net_from_a_file_is_described_like_any_other(client):
     assert net["entries"] == ["cubes", "others"]
 
 
+def test_numbers_of_copies_come_with_the_error(monkeypatch):
+    """The wording of a message in Python is not what the page relies on."""
+
+    def refuse(net, copies=None):
+        error = ValueError("This net is unclear.")
+        error.copies = (2, 3, 7)
+        raise error
+
+    monkeypatch.setattr(nets.Topology, "from_net", refuse)
+    error = nets.read_net(nets.Net("mine.cgd"), CUBES, 100)
+    assert error.choices == {"copies": [2, 3, 7]}
+    assert "2 or 3 or 7 interpenetrating nets" in str(error)
+
+
 def test_choices_are_offered_when_a_net_leaves_something_open(client):
     """The page can ask instead of failing."""
     unclear = """CRYSTAL
@@ -898,6 +919,11 @@ def test_uploads_are_checked_again_when_building(client):
 def endless_build(*args):
     """Stand in for a build that hangs."""
     time.sleep(20)
+
+
+def echo_options(selection, *args):
+    """Return what the builder would be told instead of building."""
+    return selection.builder_options()
 
 
 def failing_build(*args):
@@ -1272,10 +1298,6 @@ MIXED = {"topology": "two", "edges": {}}
             "Sheets already repeat along a and b",
         ),
         ({"mirror": "maybe"}, "one of auto, allow, forbid"),
-        (
-            {"nodes": {"0": "N10"}, "edges": {}, "mirror": "forbid"},
-            "Only rods and sheets",
-        ),
     ],
 )
 def test_impossible_rods_and_sheets_are_explained(
@@ -1284,6 +1306,39 @@ def test_impossible_rods_and_sheets_are_explained(
     """A sentence says what does not go together before the build starts."""
     answer = layer_client.post("/api/builds", MOF_74 | change)
     assert_refused(answer, 400, expected)
+
+
+@pytest.mark.parametrize("offered", [False, True])
+def test_mirror_images_need_a_builder_that_offers_them(
+    client, monkeypatch, offered
+):
+    """The choice for ordinary blocks appears as soon as Builder has it."""
+    monkeypatch.setattr(selection, "BUILDER_MIRRORS", offered)
+    monkeypatch.setattr(builds, "build", echo_options)
+    answer = client.post("/api/builds", HKUST1 | {"mirror": "forbid"})
+    if offered:
+        assert answer.lines == [{"mirror": False}]
+        code = client.post("/api/code", HKUST1 | {"mirror": "forbid"}).json
+        assert "    mirror=False,\n" in code["code"]
+    else:
+        assert_refused(answer, 400, "Only rods and sheets")
+
+
+def test_contacts_are_told_when_the_builder_measures_them(
+    database,
+):
+    """Ordinary blocks may overlap or be mirrored as rods and sheets may."""
+    blocks = {
+        t: database.get_building_block(name)
+        for t, name in enumerate(["N10", "N409"])
+    }
+    framework = pormake.Builder().build_by_type(
+        database.get_topology("tbo"), blocks
+    )
+    framework.info |= {"min_contact": 0.5, "mirrored": [0]}
+    result = builds.describe_framework(framework, "title")
+    assert (result["min_contact"], result["overlaps"]) == (0.5, True)
+    assert result["mirrored"] == ["N10"]
 
 
 def test_rods_that_do_not_fit_are_explained(layer_client):
