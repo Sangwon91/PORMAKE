@@ -580,7 +580,8 @@ class Builder:
         permutations : list
             Connection-point permutations by slot.
         align : bool
-            Whether to turn the linkers to match their neighbors.
+            Whether to shift the blocks and turn the linkers to match their
+            neighbors.
 
         Returns
         -------
@@ -599,6 +600,7 @@ class Builder:
             located_bbs[edge.slot] = blocks[edge.slot]
 
         if align:
+            _close_gaps(net, edges, located_bbs, permutations)
             linkers = lay_linkers(
                 edges, net.atoms.cell[:], located_bbs, permutations
             )
@@ -862,6 +864,54 @@ def _warn_long_joints(topology, lengths):
             MAX_BOND_LENGTH,
             lengths.max(),
         )
+
+
+def _close_gaps(net, edges, bbs, permutations):
+    """Shift the node blocks so that the gaps between blocks are smallest.
+
+    The scaler hardly feels it when a node leaves the plane of its neighbors,
+    since angles only change to second order. A flat block that followed the
+    node would miss the ends of its edges by some tenths of an angstrom.
+
+    Parameters
+    ----------
+    net : Topology
+        The scaled net.
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    bbs : list of BuildingBlock or None
+        Placed blocks in the node slots, linkers in the edge slots. The node
+        blocks are moved.
+    permutations : list
+        Connection-point permutations by slot.
+    """
+    cell = net.atoms.cell[:]
+    number = {int(slot): n for n, slot in enumerate(net.node_indices)}
+    # The sum of all squared gaps is smallest where its gradient vanishes.
+    # Moving all blocks together changes nothing, so a weak pull holds them.
+    matrix = 1e-6 * np.eye(len(number))
+    pulls = np.zeros((len(number), 3))
+    for edge in edges:
+        start, stop = (
+            bbs[node].connection_points[permutations[node][connection]]
+            for node, connection in zip(
+                edge.nodes, edge.connections, strict=True
+            )
+        )
+        gap = stop + np.array(edge.image) @ cell - start
+        linker = bbs[edge.slot]
+        if linker is not None:
+            first, second = linker.connection_points
+            length = np.linalg.norm(second - first)
+            gap *= 1 - length / max(np.linalg.norm(gap), 1e-6)
+
+        ends = [number[node] for node in edge.nodes]
+        np.add.at(matrix, np.ix_(ends, ends), [[1, -1], [-1, 1]])
+        np.add.at(pulls, ends, [gap, -gap])
+
+    shifts = np.linalg.solve(matrix, pulls)
+    for slot, n in number.items():
+        bbs[slot].set_centroid(bbs[slot].centroid + shifts[n])
 
 
 def _join_blocks(bbs, edges, permutations):

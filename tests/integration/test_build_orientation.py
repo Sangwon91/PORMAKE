@@ -788,6 +788,38 @@ class TestJoints:
         del expected[0, 0, 0], found[0, 0, 0]
         assert found == expected
 
+    def test_flat_block_does_not_follow_a_node_out_of_its_plane(
+        self, builder, database
+    ):
+        """The scaler moves the 3-connected nodes of tbo by 0.3 angstrom.
+
+        Their three neighbors stay in place, so the block must as well.
+        """
+        info = build(builder, database, *HKUST1, None).info
+        assert 1.49 < info["max_joint_length"] < 1.53
+        net = info["topology"]
+        shifts = [
+            np.linalg.norm(
+                info["located_bbs"][i].centroid - net.atoms.positions[i]
+            )
+            for i in net.node_indices
+            if len(net.neighbor_list[i]) == 3
+        ]
+        np.testing.assert_allclose(shifts, 0.3, atol=0.1)
+
+    def test_blocks_stay_at_the_nodes_without_optimization(
+        self, builder, database
+    ):
+        info = build(
+            builder, database, *HKUST1, None, optimize_orientation=False
+        ).info
+        for i in info["topology"].node_indices:
+            np.testing.assert_allclose(
+                info["located_bbs"][i].centroid,
+                info["topology"].atoms.positions[i],
+                atol=1e-6,
+            )
+
     def test_long_joints_are_reported(self, builder, database, caplog):
         with caplog.at_level(logging.WARNING):
             framework = self.misfit(builder, database)
