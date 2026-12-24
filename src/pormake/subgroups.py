@@ -225,6 +225,16 @@ def lower_symmetry(topology, reduction):
             f"different types in {topology.name}. Use a reduction computed "
             "for this very topology."
         )
+    # The same types can belong to several groups, so they do not tell all.
+    if not _is_subgroup(
+        _Operations(**reduction.operations),
+        _current_group(topology, _Net(topology)).operations,
+    ):
+        raise ValueError(
+            f"{reduction.space_group} is not a subgroup of "
+            f"{topology.spacegroup}, the current symmetry of {topology.name}. "
+            "Use a reduction computed for this very topology."
+        )
     return _with_types(
         topology, tags, reduction.space_group, reduction.operations
     )
@@ -363,6 +373,21 @@ class _Operations(NamedTuple):
     def n_t(self):
         """Return the number of translations."""
         return len(self.translations)
+
+
+def _is_subgroup(operations, group):
+    """Return whether a group contains all operations of another."""
+    index = {r.tobytes(): i for i, r in enumerate(group.rotations)}
+    found = [index.get(r.tobytes()) for r in operations.rotations]
+    if None in found:
+        return False
+    shifts = np.vstack(
+        [operations.offsets - group.offsets[found], operations.translations]
+    )
+    differences = shifts[:, None] - group.translations
+    differences -= np.rint(differences)
+    # Both come from the same positions, so only rounding errors differ.
+    return bool((np.abs(differences).max(axis=2).min(axis=1) < 1e-6).all())
 
 
 _IDENTITY = _Operations(
