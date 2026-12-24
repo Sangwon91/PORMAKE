@@ -3,8 +3,9 @@
 // notes which primitive a pixel shows; everything else follows from that.
 
 import {
-  CAMERA, HEAD, MATERIALS, OCTAHEDRON, PRIMITIVES, RANDOM, STUDIO, SURFACES,
+  CAMERA, FACES, GLASSES, HEAD, MATERIALS, OCTAHEDRON, PRIMITIVES, RANDOM, STUDIO, SURFACES,
 } from "./glsl-common.js";
+import { TRACE } from "./glsl-path.js";
 
 export const PRIMITIVE_VERTEX = `${HEAD}${PRIMITIVES}
 uniform sampler2D uPalette;
@@ -12,7 +13,7 @@ uniform mat4 uProjection;
 uniform vec3 uEye, uBack;
 uniform bool uParallel;
 uniform int uFirst;    // of the primitives that are drawn
-uniform bool uIsGlass; // draws only what is of glass, or only what is not
+uniform int uKept;     // 1 for what is not of glass, 2 for glass, 3 for both
 flat out int vId;
 void main() {
   int id = uFirst + gl_InstanceID;
@@ -21,7 +22,7 @@ void main() {
   vec4 b = fetchRow(uPrimitives, 3 * id + 1);
   bool isGlass = fetchRow(uPalette, 2 * (int(b.w) & 1023)).w > 1.5;
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  if (isGlass != uIsGlass) return;
+  if ((uKept & (isGlass ? 2 : 1)) == 0) return;
   if (id < uSpheres) {
     // A square around the cone of rays that touch the sphere.
     vec3 toward = uParallel ? -uBack : a.xyz - uEye;
@@ -78,6 +79,78 @@ void main() {
 #elif !defined(OUTPUT_NOTHING)
   result = uint(vId + 1);
 #endif
+}`;
+
+// Panes of thin glass. The light that they add and the logarithms of what they
+// let through are summed up, so their order does not matter.
+export const PANE_VERTEX = `${HEAD}${PRIMITIVES}${FACES}
+uniform mat4 uProjection;
+flat out int vLook;
+out vec3 vPoint, vNormal;
+void main() {
+  int face = gl_VertexID / 3;
+  vec4 corner = fetchRow(uFaces, 4 * face + gl_VertexID % 3);
+  vLook = int(fetchRow(uFaces, 4 * face + 3).x);
+  vPoint = corner.xyz;
+  vNormal = cornerNormal(corner.w);
+  gl_Position = uProjection * vec4(corner.xyz, 1.0);
+}`;
+const PANE = `
+uniform sampler2D uPalette;
+uniform vec3 uEye, uBack;
+uniform bool uParallel;
+flat in int vLook;
+in vec3 vPoint, vNormal;
+layout(location = 0) out vec4 hidden;
+vec3 paneAt(out vec3 d, out vec3 n, out float share) {
+  d = uParallel ? -uBack : normalize(vPoint - uEye);
+  n = normalize(vNormal);
+  if (dot(n, d) > 0.0) n = -n;
+  share = thinGlass(-dot(n, d), texelFetch(uPalette, ivec2((2 * vLook + 1) & 2047, (2 * vLook + 1) >> 11), 0).w);
+  return -log(max(vec3(1e-3), (1.0 - share) * texelFetch(uPalette, ivec2((2 * vLook) & 2047, (2 * vLook) >> 11), 0).rgb));
+}
+`;
+export const PANE_FRAGMENT = `${HEAD}${STUDIO}${GLASSES}${PANE}
+layout(location = 1) out vec4 added;
+void main() {
+  vec3 d, n;
+  float share;
+  hidden = vec4(paneAt(d, n, share), 0.0);
+  added = vec4(share * studioLight(uStudio * reflect(d, n)), 0.0);
+}`;
+// The same as seen from a light, and spheres of glass, which gather the light
+// in some places and leave the others darker.
+export const PANE_SHADE = `${HEAD}${STUDIO}${GLASSES}${PANE}
+void main() {
+  vec3 d, n;
+  float share;
+  hidden = vec4(paneAt(d, n, share), 0.0);
+}`;
+export const GLASS_SHADE = `${HEAD}${CAMERA}${PRIMITIVES}
+uniform vec2 uSize;
+uniform sampler2D uPalette;
+flat in int vId;
+out vec4 hidden;
+void main() {
+  vec3 o, d, normal;
+  float t;
+  cameraRay(gl_FragCoord.xy / uSize, o, d);
+  if (!meetPrimitive(vId, o, d, t, normal)) discard;
+  hidden = vec4(-log(0.45 * fetchRow(uPalette, 2 * (int(fetchRow(uPrimitives, 3 * vId + 1).w) & 1023)).rgb), 0.0);
+}`;
+// Lays the panes over the picture. If they are spread evenly along the way,
+// this is how much of their own light passes those in front of them.
+export const PANES_OVER = `${HEAD}
+uniform sampler2D uColor, uHidden, uAdded;
+out vec4 result;
+void main() {
+  ivec2 pixel = ivec2(gl_FragCoord.xy);
+  result = texelFetch(uColor, pixel, 0);
+  vec3 depth = texelFetch(uHidden, pixel, 0).rgb;
+  if (depth.g <= 0.0) return;
+  vec3 through = exp(-depth);
+  result.rgb = result.rgb * through + texelFetch(uAdded, pixel, 0).rgb * (1.0 - through) / max(depth, vec3(1e-4));
+  result.a = 1.0 - (1.0 - result.a) * brightness(through);
 }`;
 
 const NORMALS = `
@@ -371,6 +444,22 @@ float litShare(int i, vec3 p, vec3 normal, float turn) {
   return lit / float(TAPS);
 }
 
+#ifdef TINT
+uniform sampler2DArray uTints; // what glass keeps from the light of each box
+vec3 tintAt(int i, vec3 p, float turn) {
+  vec3 f = p - uCenter;
+  vec2 at = vec2(dot(f, uShadowRight[i]), dot(f, uShadowUp[i]));
+  // It is not known how high the glass is; half of what is above is likely.
+  vec2 wide = 0.85 * uBoxSize[i] * max(0.02 * uRadius, 0.5 * (uRadius - dot(f, uShadowToward[i])));
+  vec3 sum = vec3(0.0);
+  for (int k = 0; k < 8; k += 1) {
+    vec2 q = (at + spiral(k, 8, turn) * wide) / uRadius;
+    sum += all(lessThan(abs(q), vec2(1.0))) ? exp(-texture(uTints, vec3(0.5 + 0.5 * q, i)).rgb) : vec3(1.0);
+  }
+  return sum / 8.0;
+}
+#endif
+
 struct Probe { vec4 open; vec3 color; };
 Probe probeAt(int id, vec3 p) {
   Probe probe;
@@ -391,6 +480,19 @@ Probe probeAt(int id, vec3 p) {
   return probe;
 }
 
+// The light of each box that gets to a point, in the columns. Points inside of
+// the model have only some of the glass above them.
+mat3 litAt(vec3 p, vec3 normal, vec3 isNeeded, float turn, float shareOfGlass) {
+  mat3 lit;
+  for (int i = 0; i < 3; i += 1) {
+    lit[i] = isNeeded[i] > 0.0 ? litShare(i, p, normal, turn) * uBoxColor[i] : vec3(0.0);
+#ifdef TINT
+    if (isNeeded[i] > 0.0) lit[i] *= pow(tintAt(i, p, turn), vec3(shareOfGlass));
+#endif
+  }
+  return lit;
+}
+
 // The light from a surface toward v.
 vec3 shade(Surface s, Probe probe, vec3 p, vec3 v, vec3 flatNormal, float ao, float turn) {
   vec3 n = s.normal;
@@ -399,8 +501,7 @@ vec3 shade(Surface s, Probe probe, vec3 p, vec3 v, vec3 flatNormal, float ao, fl
   vec3 wn = uStudio * n;
   vec3 wr = uStudio * r;
   vec4 matte = texture(uStudioMap, vec3(toSquare(wn), ${STUDIO_LAYERS - 1}.0));
-  vec3 lit;
-  for (int i = 0; i < 3; i += 1) lit[i] = matte[i + 1] > 1e-4 ? litShare(i, p, flatNormal, turn) : 0.0;
+  mat3 lit = litAt(p, flatNormal, vec3(greaterThan(matte.gba, vec3(1e-4))), turn, 0.5);
 
   // The room, as far as it is visible, and light from the parts in its way.
   float open = clamp(0.282095 * probe.open.x + 0.325735 * dot(probe.open.yzw, n), 0.0, 1.0);
@@ -409,7 +510,7 @@ vec3 shade(Surface s, Probe probe, vec3 p, vec3 v, vec3 flatNormal, float ao, fl
   float around = clamp(0.282095 * probe.open.x, 0.05, 1.0);
   vec3 bounce = probe.color * uMeanLight * around / (1.0 - probe.color * (1.0 - around));
   vec3 fromRoom = mix(bounce, uRoomTint * matte.r, open) * corner;
-  vec3 diffuse = fromRoom + lit.x * matte.g * uBoxColor[0] + lit.y * matte.b * uBoxColor[1] + lit.z * matte.a * uBoxColor[2];
+  vec3 diffuse = fromRoom + lit * matte.gba;
 
   vec3 shares[2];
   vec3 mirrored[2];
@@ -421,15 +522,79 @@ vec3 shade(Surface s, Probe probe, vec3 p, vec3 v, vec3 flatNormal, float ao, fl
     vec4 there = studioAt(normalize(mix(wr, wn, square(square(roughness)) * 0.6)), roughness);
     float hidden = mix(corner, sqrt(corner), roughness);
     mirrored[k] = mix(bounce, uRoomTint * there.r, openThere) * hidden
-      + lit.x * there.g * uBoxColor[0] + lit.y * there.b * uBoxColor[1] + lit.z * there.a * uBoxColor[2];
+      + lit * there.gba;
     if (s.coat == 0.0) break;
     roughness = s.coatRoughness;
     f0 = vec3(0.04);
   }
   vec3 result = shares[0] * mirrored[0];
-  if (s.kind == PLASTIC) result += (1.0 - shares[0]) * s.color * diffuse;
+  if (s.kind != METAL) result += (1.0 - shares[0]) * s.color * diffuse;
   if (s.coat > 0.0) result = mix(result, mirrored[1], s.coat * shares[1]);
   return result;
+}
+`;
+
+// What is seen through solid glass: one ray that is bent at every surface, with
+// the reflection of the studio where it enters.
+const GLANCE = `
+uniform bool uHasTable;
+int glance(inout vec3 o, inout vec3 d, inout vec3 normal, inout vec3 weight, inout vec3 light) {
+  int own = -1;
+  bool isInside = false;
+  int depth = 0;
+  vec3 tint = vec3(1.0);
+  for (int event = 0; event < 12; event += 1) {
+    Hit hit;
+    bool isMet = trace(o, d, own, isInside, hit);
+    float slope = dot(uTable.xyz, d);
+    float down = uHasTable && depth == 0 && slope < -1e-5 ? (uTable.w - dot(uTable.xyz, o)) / slope : -1.0;
+    if (down > 0.0 && (!isMet || down < hit.t)) {
+      o += down * d;
+      normal = uTable.xyz;
+      return -2;
+    }
+    if (!isMet) return -1;
+    vec3 p = o + hit.t * d;
+    if (depth > 0) weight *= pow(tint, vec3(hit.t));
+    o = p;
+    own = hit.id;
+    if (hit.id < uFirstFace && int(fetchRow(uPalette, 2 * (int(fetchRow(uPrimitives, 3 * hit.id + 1).w) & 1023)).w) != GLASS) {
+      normal = hit.normal;
+      return hit.id;
+    }
+    Surface s = traceSurface(hit, p);
+    if (s.kind == THIN) {
+      float share = thinGlass(-dot(d, hit.normal), s.index);
+      light += weight * share * studioLight(uStudio * reflect(d, hit.normal));
+      weight *= (1.0 - share) * s.color;
+      isInside = false;
+    } else if (!hit.isExit) {
+      isInside = true;
+      if (depth == 0) {
+        float share = fresnelGlass(-dot(d, hit.normal), s.index);
+        light += weight * share * studioLight(uStudio * reflect(d, hit.normal));
+        weight *= 1.0 - share;
+        d = refract(d, hit.normal, 1.0 / s.index);
+      }
+      depth += 1;
+      tint = pow(s.color, vec3(0.5 / fetchRow(uPrimitives, 3 * hit.id).w));
+    } else {
+      isInside = false;
+      depth -= 1;
+      if (depth == 0) {
+        float share = fresnelGlass(dot(d, hit.normal), 1.0 / s.index);
+        if (share >= 1.0) {
+          d = reflect(d, hit.normal);
+          depth = 1;
+          isInside = true;
+        } else {
+          // What is reflected here leaves elsewhere, about as bright.
+          d = refract(d, -hit.normal, s.index);
+        }
+      }
+    }
+  }
+  return -1;
 }
 `;
 
@@ -447,6 +612,9 @@ uniform bool uIsTransparent;
 #ifdef MIRROR
 uniform sampler2D uMirror; // the model as the table reflects it
 uniform usampler2D uMirrorGeometry;
+#endif
+#ifdef GLASS_SEEN
+${FACES}${GLASSES}${TRACE}${GLANCE}
 #endif
 out vec4 result;
 
@@ -467,46 +635,24 @@ float occlusionAt(vec2 place, float t) {
   return sum.y > 0.0 ? sum.x / sum.y : 1.0;
 }
 
-void main() {
-  vec2 place = gl_FragCoord.xy / uSize;
-  uvec4 here = texelFetch(uGeometry, ivec2(gl_FragCoord.xy), 0);
-  vec3 o, d;
-  cameraRay(place, o, d);
-  vec3 behind = uIsTransparent ? vec3(0.0) : backdrop(uStudio * d, place);
-  result = vec4(behind, uIsTransparent ? 0.0 : 1.0);
-  if (here.z == 0u) return;
-  float t = uintBitsToFloat(here.y);
-  vec3 p = o + t * d;
-  float turn = spread(gl_FragCoord.xy, uFrame);
-  float ao = occlusionAt(place, t);
-  if (here.z != TABLE) {
-    int id = int(here.z) - 1;
-    vec3 flatNormal = unpackNormal(here.x);
-    Surface s = surfaceOf(id, p, flatNormal);
-    result = vec4(shade(s, probeAt(id, p), p, -d, flatNormal, ao, turn), 1.0);
-    return;
-  }
-  // The table.
+// The light from a point of the table, which passes over into the backdrop far
+// away from the model.
+vec3 tableLight(vec3 p, vec3 d, vec2 place, float t, float ao, float turn, vec3 behind) {
   vec3 n = uTable.xyz;
   vec3 f = p - uTablePlace;
-  float away = length(f);
-  float fade = smoothstep(5.0 * uRadius, 14.0 * uRadius, away);
-  if (fade >= 1.0) return;
+  float fade = smoothstep(5.0 * uRadius, 14.0 * uRadius, length(f));
+  if (fade >= 1.0) return behind;
   vec4 matte = texture(uStudioMap, vec3(toSquare(vec3(0, 1, 0)), ${STUDIO_LAYERS - 1}.0));
-  vec3 lit;
-  for (int i = 0; i < 3; i += 1) lit[i] = litShare(i, p, n, turn);
   vec3 inStudio = uStudio * f;
   float shaded = texture(uTableShade, 0.5 + 0.5 * inStudio.xz / uTableReach).r
     * (1.0 - smoothstep(0.7, 1.0, max(abs(inStudio.x), abs(inStudio.z)) / uTableReach));
   float open = (1.0 - shaded) * ao;
-  vec3 light = mix(0.6 * uModelColor * uMeanLight, uRoomTint * matte.r, open) + lit.x * matte.g * uBoxColor[0] + lit.y * matte.b * uBoxColor[1]
-    + lit.z * matte.a * uBoxColor[2];
-  vec3 color = uPaint * light;
+  vec3 color = uPaint * (mix(0.6 * uModelColor * uMeanLight, uRoomTint * matte.r, open)
+    + litAt(p, n, vec3(1.0), turn, 1.0) * matte.gba);
   if (uTableIndex > 1.0) {
     vec3 gain;
     vec3 share = layerAlbedo(vec3(normalReflectance(uTableIndex)), clamp(dot(n, -d), 0.02, 1.0), uTableRoughness, gain);
-    vec3 r = reflect(d, n);
-    vec4 there = studioAt(uStudio * r, uTableRoughness);
+    vec4 there = studioAt(uStudio * reflect(d, n), uTableRoughness);
     vec3 mirrored = uRoomTint * there.r + there.g * uBoxColor[0] + there.b * uBoxColor[1] + there.a * uBoxColor[2];
 #ifdef MIRROR
     // The mirrored model, less sharp the further it is from the table.
@@ -525,5 +671,36 @@ void main() {
 #endif
     color = color * (1.0 - share) + share * mirrored;
   }
-  result.rgb = mix(color, behind, fade);
+  return mix(color, behind, fade);
+}
+
+void main() {
+  vec2 place = gl_FragCoord.xy / uSize;
+  uvec4 here = texelFetch(uGeometry, ivec2(gl_FragCoord.xy), 0);
+  vec3 o, d;
+  cameraRay(place, o, d);
+  vec3 behind = uIsTransparent ? vec3(0.0) : backdrop(uStudio * d, place);
+  result = vec4(behind, uIsTransparent ? 0.0 : 1.0);
+  if (here.z == 0u) return;
+  float t = uintBitsToFloat(here.y);
+  vec3 p = o + t * d;
+  float turn = spread(gl_FragCoord.xy, uFrame);
+  float ao = occlusionAt(place, t);
+  result.a = 1.0;
+  int id = here.z == TABLE ? -2 : int(here.z) - 1;
+  vec3 normal = unpackNormal(here.x);
+  vec3 weight = vec3(1.0);
+  vec3 light = vec3(0.0);
+#ifdef GLASS_SEEN
+  if (id >= 0 && int(fetchRow(uPalette, 2 * (int(fetchRow(uPrimitives, 3 * id + 1).w) & 1023)).w) == GLASS) {
+    id = glance(o, d, normal, weight, light);
+    p = o;
+    ao = 1.0;
+    behind = studioLight(uStudio * d);
+  }
+#endif
+  if (id == -1) light += weight * behind;
+  else if (id == -2) light += weight * tableLight(p, d, place, t, ao, turn, behind);
+  else light += weight * shade(surfaceOf(id, p, normal), probeAt(id, p), p, -d, normal, ao, turn);
+  result.rgb = light;
 }`;

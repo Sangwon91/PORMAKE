@@ -20,15 +20,7 @@ export class PathTracer {
   }
 
   get isReady() {
-    return Object.values(this.programs).every((program) => program.isReady) && Boolean(this.nodes);
-  }
-
-  setTree(tree) {
-    const { gpu } = this;
-    gpu.release(this.nodes, this.solids);
-    this.nodes = tree && gpu.table(tree.nodes);
-    this.solids = tree && gpu.table(tree.solids);
-    this.isRunning = false;
+    return Object.values(this.programs).every((program) => program.isReady);
   }
 
   // Starts a new picture. `uniforms` holds camera, studio and scene.
@@ -124,7 +116,7 @@ export class PathTracer {
       timer.measure(() => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratch.framebuffer);
         this.programs.path.use({
-          ...this.uniforms, uNodes: this.nodes, uSolids: this.solids, uSum0: this.sums[0], uSum1: this.sums[1],
+          ...this.uniforms, uSum0: this.sums[0], uSum1: this.sums[1],
           uSum2: this.sums[2], uSize: [this.width, this.height],
         });
         for (const tile of chosen) this.#trace(tile);

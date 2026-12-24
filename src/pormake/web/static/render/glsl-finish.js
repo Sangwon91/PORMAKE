@@ -108,7 +108,14 @@ float blurAt(uint bits, bool isFar, vec2 place, out float z) {
 }
 void main() {
   ivec2 pixel = ivec2(gl_FragCoord.xy);
-  uvec4 here = texelFetch(uGeometry, pixel, 0);
+  // Lines thinner than a pixel are not in the geometry of every frame, so the
+  // nearest part around counts.
+  uvec4 here = uvec4(0u);
+  for (int i = 0; i < 9; i += 1) {
+    ivec2 other = clamp(pixel + ivec2(i % 3, i / 3) - 1, ivec2(0), ivec2(uSize) - 1);
+    uvec4 there = texelFetch(uGeometry, other, 0);
+    if (there.z != 0u && (here.z == 0u || uintBitsToFloat(there.y) < uintBitsToFloat(here.y))) here = there;
+  }
   float z;
   float blur = max(0.5, blurAt(here.y, here.z == 0u, gl_FragCoord.xy / uSize, z));
   vec4 sum = texelFetch(uColor, pixel, 0) / (blur * blur);

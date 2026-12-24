@@ -3,7 +3,7 @@
 import { packPrimitives } from "./bvh.js";
 
 const TASKS = {
-  tree: ({ primitives, nSpheres, isClear }) => packPrimitives(primitives, nSpheres, isClear),
+  tree: packPrimitives,
 };
 
 self.addEventListener("message", ({ data: { id, task, input } }) => {

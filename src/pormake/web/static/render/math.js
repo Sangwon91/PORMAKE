@@ -111,9 +111,10 @@ export function viewMatrix(origin, right, up, back) {
   ]);
 }
 
+// `shift` moves the picture to the right and up, in halves of its size.
 export function perspective(tanX, tanY, near, far, [shiftX, shiftY] = [0, 0]) {
   return new Float32Array([
-    1 / tanX, 0, 0, 0, 0, 1 / tanY, 0, 0, shiftX, shiftY, (near + far) / (near - far), -1, 0, 0,
+    1 / tanX, 0, 0, 0, 0, 1 / tanY, 0, 0, -shiftX, -shiftY, (near + far) / (near - far), -1, 0, 0,
     (2 * near * far) / (near - far), 0,
   ]);
 }

@@ -3,6 +3,7 @@
 
 import { elementOf } from "./elements.js";
 import { drawNet } from "./pieces.js";
+import { findPolyhedra, meshPolyhedron } from "./polyhedra.js";
 import {
   add, distance, hexToRgb, luminance, mix, norm, scale, subtract, toCartesian, toLinear, unit,
 } from "./math.js";
@@ -10,7 +11,10 @@ import {
 const PLASTIC = 0;
 const METAL = 1;
 const GLASS = 2;
-export const THIN = 3;
+const THIN = 3;
+// Panes reflect less than bare glass does, as if they were coated like lenses.
+// Otherwise the lamps in them would hide the color.
+const PANE_INDEX = 1.28;
 
 // Colors that stay apart for color-blind readers (Okabe and Ito).
 const TYPE_COLORS = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#b5a800", "#7a7a7a"];
@@ -27,10 +31,11 @@ const STICK_RADIUS = 0.17;
 const EDGE_LENGTH = 4;
 
 // Collects primitives. `Scene` is what they are packed into.
-class Parts {
+export class Parts {
   constructor() {
     this.spheres = [];
     this.cylinders = [];
+    this.meshes = [];
     this.looks = [];
     this.lookOf = new Map();
   }
@@ -70,6 +75,12 @@ class Parts {
     this.cylinders.push({ start, end, radius, looks, probes, seams, source });
   }
 
+  // Triangles of thin glass. `points` and `normals` hold three numbers for each
+  // corner, `triangles` three corners each.
+  mesh(points, normals, triangles, look) {
+    this.meshes.push({ points, normals, triangles, look });
+  }
+
   // The edges of the unit cell as thin steel rods, or of its base alone.
   cell(cell, radius, { base = [0, 0, 0], isFlat = false } = {}) {
     const look = this.look([0.6, 0.61, 0.62], { kind: METAL, roughness: 0.38 });
@@ -95,6 +106,32 @@ class Parts {
 // How deep a cylinder has to go into a sphere for its rim to disappear.
 const inset = (sphere, cylinder) => (sphere > cylinder ? 0.985 * Math.sqrt(sphere ** 2 - cylinder ** 2) : 0);
 
+function packFaces(meshes) {
+  const faces = new Float32Array(16 * meshes.reduce((sum, { triangles }) => sum + triangles.length / 3, 0));
+  let at = 0;
+  for (const { points, normals, triangles, look } of meshes) {
+    for (let i = 0; i < triangles.length; i += 3, at += 16) {
+      for (let k = 0; k < 3; k += 1) {
+        const corner = 3 * triangles[i + k];
+        for (let j = 0; j < 3; j += 1) faces[at + 4 * k + j] = points[corner + j];
+        faces[at + 4 * k + 3] = packNormal(normals[corner], normals[corner + 1], normals[corner + 2]);
+      }
+      faces[at + 12] = look;
+    }
+  }
+  return faces;
+}
+
+// A direction as one whole number that a float can hold, see `cornerNormal` in
+// glsl-common.js (Meyer et al., "On floating-point normal vectors", 2010).
+function packNormal(x, y, z) {
+  const sum = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1;
+  let [p, q] = [x / sum, y / sum];
+  if (z < 0) [p, q] = [(1 - Math.abs(q)) * (p < 0 ? -1 : 1), (1 - Math.abs(p)) * (q < 0 ? -1 : 1)];
+  const step = (v) => Math.round((0.5 * v + 0.5) * 4095);
+  return step(p) + 4096 * step(q);
+}
+
 export class Scene {
   constructor(parts, { cell = null, unitLength = 1, ...rest } = {}) {
     const { spheres, cylinders } = parts;
@@ -111,18 +148,22 @@ export class Scene {
       this.primitives.set([...a, part.radius, ...b, looks, ...probes, part.seams ?? 0, 0], 12 * i);
       this.sources.push(part.source);
     });
+    // Four rows of four numbers for each face: three corners with their
+    // normals, and the look.
+    this.faces = packFaces(parts.meshes);
+    this.nFaces = this.faces.length / 16;
     this.palette = new Float32Array(parts.looks.flat());
     this.looks = parts.looks;
-    this.hasGlass = parts.looks.some((look) => look[3] >= GLASS);
+    this.hasGlass = parts.looks.some((look) => look[3] === GLASS);
     this.color = this.#meanColor([...spheres, ...cylinders]);
     this.#measure();
   }
 
   // What `packPrimitives` in bvh.js needs.
   solids() {
-    const { primitives, nSpheres } = this;
-    const isClear = this.sources.map((_, i) => this.looks[primitives[12 * i + 7] % 1024][3] >= GLASS);
-    return { primitives, nSpheres, isClear };
+    const { primitives, nSpheres, faces } = this;
+    const isClear = this.sources.map((_, i) => this.looks[primitives[12 * i + 7] % 1024][3] === GLASS);
+    return { primitives, nSpheres, faces, isClear };
   }
 
   // A sentence for those who do not see the picture.
@@ -237,7 +278,8 @@ function makeLook(parts, element, material) {
   if (material === "glass") {
     // Deeper than the usual colors, as light passes and gets paler.
     const strongest = Math.max(...color);
-    const tint = color.map((v) => 0.18 + 0.8 * (v / strongest) ** 1.3);
+    const smoke = 0.3 + 0.7 * Math.sqrt(strongest);
+    const tint = color.map((v) => smoke * (0.18 + 0.8 * (v / strongest) ** 1.3));
     return parts.look(tint, { kind: GLASS, roughness: 0, index: 1.5 });
   }
   if (material === "matte") return parts.look(paint(color), { roughness: 0.85, index: 1.4 });
@@ -259,7 +301,7 @@ function shine({ reflectance }, color) {
 
 function atomRadius(element, style) {
   if (style === "space") return element.vanDerWaals;
-  if (style === "stick") return element.isMetal ? 0.36 : STICK_RADIUS;
+  if (style === "stick") return element.isMetal ? 0.34 : STICK_RADIUS;
   return 0.13 + 0.33 * element.covalent;
 }
 
@@ -295,6 +337,20 @@ function addMolecule(parts, atoms, bonds, { style, material, sourceOf = () => nu
     parts.bond(spheres[i], spheres[j], isLoose ? 0.6 * radius : radius, { looks: pair, seams, source: bondSourceOf(k) });
   });
   return spheres;
+}
+
+// Panes between the atoms around each metal, in its color.
+function addPolyhedra(parts, atoms, bonds) {
+  const elements = atoms.map(([symbol]) => elementOf(symbol));
+  for (const polyhedron of findPolyhedra(atoms, bonds, (i) => elements[i].isMetal)) {
+    const color = toLinear(hexToRgb(elements[polyhedron.center].color));
+    const strongest = Math.max(...color);
+    const pane = parts.look(color.map((v) => 0.3 + 0.62 * (v / strongest) ** 0.8), { kind: THIN, index: PANE_INDEX });
+    const frame = parts.look(paint(color), { roughness: 0.35, coat: 0.5 });
+    const { points, normals, triangles, edges } = meshPolyhedron(polyhedron);
+    parts.mesh(points, normals, triangles, pane);
+    for (const [start, end] of edges) parts.cylinder(start, end, 0.035, [frame, frame]);
+  }
 }
 
 // ------------------------------------------------------------------- scenes
@@ -339,9 +395,9 @@ export function netScene(net, { used = new Map() } = {}) {
 
 export function blockScene({ atoms, bonds, open_bonds: openBonds = [] }, { style = "ball", material = "model" } = {}) {
   const parts = new Parts();
-  const drawn = style === "polyhedra" ? "ball" : style;
+  if (style === "polyhedra") addPolyhedra(parts, atoms, bonds);
   addMolecule(parts, atoms, bonds, {
-    style: drawn,
+    style: style === "polyhedra" ? "stick" : style,
     material,
     sourceOf: (index) => ({ kind: "atom", index, element: atoms[index][0], position: atoms[index].slice(1) }),
     bondSourceOf: (k) => ({ kind: "bond", atoms: bonds[k], image: [0, 0, 0] }),
@@ -362,6 +418,7 @@ export function blockScene({ atoms, bonds, open_bonds: openBonds = [] }, { style
 export function structureScene(crystal, { style = "ball", material = "model", cell = true } = {}) {
   const parts = new Parts();
   const { atoms, bonds, origins, bondOrigins } = crystal;
+  if (style === "polyhedra") addPolyhedra(parts, atoms, bonds);
   addMolecule(parts, atoms, bonds, {
     style: style === "polyhedra" ? "stick" : style,
     material,

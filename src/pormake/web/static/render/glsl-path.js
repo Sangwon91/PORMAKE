@@ -2,7 +2,7 @@
 // with every reflection and refraction on its way (Kajiya, "The rendering
 // equation", 1986). One run adds one sample to every pixel of a tile.
 
-import { CAMERA, HEAD, MATERIALS, PRIMITIVES, STUDIO, SURFACES } from "./glsl-common.js";
+import { CAMERA, FACES, GLASSES, HEAD, MATERIALS, PRIMITIVES, STUDIO, SURFACES } from "./glsl-common.js";
 
 // Numbers that are even in all of their digits and differ from pixel to pixel
 // (Burley, "Practical hash-based Owen scrambling", JCGT 2020).
@@ -36,6 +36,7 @@ vec2 next2() {
 // Finding what a ray meets, in the tree of bvh.js.
 export const TRACE = `
 uniform sampler2D uNodes, uSolids;
+uniform int uFirstFace; // number of the first triangle, after all primitives
 struct Hit { float t; int id; vec3 normal; bool isExit; };
 
 // The parts of a node that a ray meets before \`far\`, by their distance.
@@ -61,6 +62,35 @@ vec3 invert(vec3 d) {
   return 1.0 / vec3(abs(d.x) < 1e-9 ? 1e-9 : d.x, abs(d.y) < 1e-9 ? 1e-9 : d.y, abs(d.z) < 1e-9 ? 1e-9 : d.z);
 }
 
+// A triangle (Moeller and Trumbore, "Fast, minimum storage ray/triangle
+// intersection", 1997).
+bool meetFace(int face, vec3 o, vec3 d, out vec2 t) {
+  vec3 a = fetchRow(uFaces, 4 * face).xyz;
+  vec3 e = fetchRow(uFaces, 4 * face + 1).xyz - a;
+  vec3 f = fetchRow(uFaces, 4 * face + 2).xyz - a;
+  vec3 h = cross(d, f);
+  float volume = dot(e, h);
+  if (abs(volume) < 1e-12) return false;
+  vec3 s = (o - a) / volume;
+  float u = dot(s, h);
+  vec3 q = cross(s, e);
+  float v = dot(d, q);
+  t = vec2(dot(f, q));
+  return u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t.x > 1e-4;
+}
+// Its normal at a point, against the direction d.
+vec3 faceNormal(int face, vec3 p, vec3 d) {
+  vec4 a = fetchRow(uFaces, 4 * face);
+  vec4 b = fetchRow(uFaces, 4 * face + 1);
+  vec4 c = fetchRow(uFaces, 4 * face + 2);
+  vec3 flat_ = cross(b.xyz - a.xyz, c.xyz - a.xyz);
+  float whole = dot(flat_, flat_);
+  float v = dot(cross(b.xyz - a.xyz, p - a.xyz), flat_) / whole;
+  float u = dot(cross(p - a.xyz, c.xyz - a.xyz), flat_) / whole;
+  vec3 n = normalize(cornerNormal(a.w) * (1.0 - u - v) + cornerNormal(b.w) * u + cornerNormal(c.w) * v);
+  return dot(n, d) > 0.0 ? -n : n;
+}
+
 // The solid with the given place in the tree. \`own\` is the one that the ray
 // starts on; it can only be left, and only if the ray starts into it.
 bool meetSolid(int place, vec3 o, vec3 d, int own, bool isInside, out vec2 t, out bvec2 ends, out vec4 a, out vec4 b,
@@ -69,9 +99,10 @@ bool meetSolid(int place, vec3 o, vec3 d, int own, bool isInside, out vec2 t, ou
   b = fetchRow(uSolids, 2 * place + 1);
   int code = int(b.w);
   isClear = (code & 2) != 0;
-  bool isOwn = code >> 2 == own;
+  bool isOwn = code >> 3 == own;
   if (isOwn && !isInside) return false;
   ends = bvec2(false);
+  if ((code & 4) != 0) return meetFace((code >> 3) - uFirstFace, o, d, t);
   if (!((code & 1) == 0 ? meetSphere(o, d, a.xyz, a.w, t) : meetCylinder(o, d, a.xyz, b.xyz, a.w, t, ends))) return false;
   if (isOwn) t.x = -1.0;
   return t.x > 0.0 || (isClear && t.y > 1e-4);
@@ -124,8 +155,13 @@ bool trace(vec3 o, vec3 d, int own, bool isInside, out Hit hit) {
   if (best < 0) return false;
   a = fetchRow(uSolids, 2 * best);
   b = fetchRow(uSolids, 2 * best + 1);
-  hit.id = int(b.w) >> 2;
+  hit.id = int(b.w) >> 3;
   vec3 p = o + hit.t * d;
+  if (hit.id >= uFirstFace) {
+    hit.isExit = false;
+    hit.normal = faceNormal(hit.id - uFirstFace, p, d);
+    return true;
+  }
   hit.normal = (int(b.w) & 1) == 0 ? (p - a.xyz) / a.w
     : cylinderNormal(p, d, a.xyz, b.xyz, hit.isExit ? bestEnds.y : bestEnds.x, hit.isExit);
   return true;
@@ -149,10 +185,14 @@ vec3 passing(vec3 o, vec3 d, int own) {
         vec4 a, b;
         bool isClear;
         if (!meetSolid(i, o, d, own, false, t, ends, a, b, isClear)) continue;
-        if (!isClear) return vec3(0.0);
-        vec4 look = fetchRow(uPalette, 2 * (int(fetchRow(uPrimitives, 3 * (int(b.w) >> 2) + 1).w) & 1023));
-        if (int(look.w) == GLASS) return vec3(0.0);
-        share *= t.x > 0.0 ? look.rgb * look.rgb : look.rgb;
+        int id = int(b.w) >> 3;
+        if (id < uFirstFace) {
+          if (t.x <= 0.0) continue; // starts in the bore for a bond
+          return vec3(0.0);
+        }
+        int look = 2 * int(fetchRow(uFaces, 4 * (id - uFirstFace) + 3).x);
+        float cosine = abs(dot(faceNormal(id - uFirstFace, o + t.x * d, d), d));
+        share *= fetchRow(uPalette, look).rgb * (1.0 - thinGlass(cosine, fetchRow(uPalette, look + 1).w));
       }
       if (top == 0) break;
       top -= 1;
@@ -176,13 +216,12 @@ vec3 passing(vec3 o, vec3 d, int own) {
   return share;
 }
 
-float fresnelGlass(float cosine, float index) {
-  float s2 = (1.0 - cosine * cosine) / (index * index);
-  if (s2 >= 1.0) return 1.0;
-  float other = sqrt(1.0 - s2);
-  float p = (index * cosine - other) / (index * cosine + other);
-  float s = (cosine - index * other) / (cosine + index * other);
-  return 0.5 * (p * p + s * s);
+Surface traceSurface(Hit hit, vec3 p) {
+  if (hit.id < uFirstFace) return surfaceOf(hit.id, p, hit.normal);
+  Surface s;
+  s.normal = hit.normal;
+  readLook(int(fetchRow(uFaces, 4 * (hit.id - uFirstFace) + 3).x), s);
+  return s;
 }
 `;
 
@@ -196,9 +235,6 @@ uniform float uRadius;
 uniform float uAperture, uFocus;
 uniform float uBoxChance[3];
 
-vec3 studioLight(vec3 w) {
-  return room(w) + boxAt(0, w) * uBoxColor[0] + boxAt(1, w) * uBoxColor[1] + boxAt(2, w) * uBoxColor[2];
-}
 // The density with which \`sampleBoxes\` finds a direction.
 float boxDensity(vec3 w) {
   float sum = 0.0;
@@ -318,7 +354,7 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
       vec3 light;
       if (bounces == 0 && isFirst) {
         light = uIsTransparent ? vec3(0.0) : backdrop(w, place);
-        seen.cover = uIsTransparent ? 0.0 : 1.0;
+        seen.cover = uIsTransparent ? 1.0 - brightness(weight) : 1.0;
       } else if (density < 0.0) {
         light = studioLight(w);
       } else {
@@ -342,7 +378,7 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
       s = Surface(normal, uPaint, PLASTIC, uTableRoughness, 0.0, 0.1, uTableIndex);
     } else {
       normal = hit.normal;
-      s = surfaceOf(hit.id, o + hit.t * d, normal);
+      s = traceSurface(hit, o + hit.t * d);
     }
     vec3 p = o + hit.t * d;
     if (isFirst && isTable) {
@@ -357,18 +393,12 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
     own = hit.id;
 
     if (s.kind == THIN) {
-      float cosine = abs(dot(d, normal));
-      float f = fresnelGlass(cosine, s.index);
-      f = 2.0 * f / (1.0 + f);
-      if (next2().x < f) {
-        d = reflect(d, normal);
-        density = -1.0;
-        isInside = hit.isExit;
-        isFirst = false;
-      } else {
-        weight *= s.color;
-        isInside = !hit.isExit;
-      }
+      // Panes reflect the studio alone. What they would show of the model is
+      // too faint to be worth its noise.
+      float share = thinGlass(-dot(d, normal), s.index);
+      seen.light += weight * share * studioLight(uStudio * reflect(d, normal));
+      weight *= (1.0 - share) * s.color;
+      isInside = false;
       continue;
     }
     if (s.kind == GLASS) {
@@ -389,7 +419,7 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
         density = -1.0;
         depth += 1;
         tint = pow(s.color, vec3(0.5 / r));
-      } else {
+      } else if (depth > 0) {
         depth -= 1;
         if (depth == 0) {
           float cosine = dot(d, normal);
@@ -407,6 +437,8 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
     }
 
     isInside = false;
+    // Bonds are plugged into bores, so there is air and no glass around them.
+    depth = 0;
     Layers y = layersOf(s, v);
     // How much light comes back in total: what is left without it is smooth.
     if (isFirst) seen.color = mix(s.kind == METAL ? y.share : y.share + (1.0 - y.share) * s.color, vec3(1.0), y.coat);
@@ -444,7 +476,7 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
 }
 `;
 
-export const PATH = `${HEAD}${CAMERA}${PRIMITIVES}${SURFACES}${STUDIO}${MATERIALS}${SAMPLES}${TRACE}${PATHS}
+export const PATH = `${HEAD}${CAMERA}${PRIMITIVES}${SURFACES}${STUDIO}${MATERIALS}${FACES}${GLASSES}${SAMPLES}${TRACE}${PATHS}
 uniform sampler2D uSum0, uSum1, uSum2;
 uniform ivec2 uCorner;
 uniform vec2 uSize;

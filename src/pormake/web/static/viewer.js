@@ -154,6 +154,7 @@ export class Viewer {
     const isChanged = (...keys) => keys.some((key) => before[key] !== this.choices[key]);
     this.#setStudio();
     if (isChanged("style", "material") && this.scene) this.#rebuild();
+    else if (this.scene) this.#plantTree();
     this.#wake();
   }
 
@@ -172,18 +173,26 @@ export class Viewer {
     this.scene = scene;
     this.#mark();
     this.raster.setScene(scene);
-    this.path?.setTree(null);
-    if (this.path && QUALITIES[this.choices.quality].isTraced) this.#plantTree(scene);
+    this.path?.stop();
+    this.#plantTree();
     this.controls.limits = [0.5, 12 * scene.radius];
     this.canvas.setAttribute("aria-label", scene.describe());
     this.#wake();
   }
 
-  async #plantTree(scene) {
+  // Path tracing and glass need to find what a ray meets.
+  async #plantTree() {
+    const { scene, raster } = this;
+    if (raster.tree || !(scene.hasGlass || this.#isTraced)) return;
     const tree = await compute("tree", scene.solids());
-    if (scene !== this.scene || this.isLost) return;
-    this.path.setTree(tree);
-    this.#go();
+    if (scene !== this.scene || raster !== this.raster || raster.tree || this.isLost) return;
+    raster.setTree(tree);
+    if (scene.hasGlass) this.#wake();
+    else this.#go();
+  }
+
+  get #isTraced() {
+    return Boolean(this.path) && QUALITIES[this.choices.quality].isTraced;
   }
 
   #mark() {
@@ -269,7 +278,7 @@ export class Viewer {
     }
     if (this.isStale && !this.traced) this.#develop(this.moving);
     const quality = QUALITIES[this.choices.quality];
-    if (!this.path || !quality.isTraced || !this.path.nodes) return this.#rest(); // until the tree is there
+    if (!this.#isTraced || !this.raster.tree) return this.#rest(); // until the tree is there
     if (!this.path.isReady) return true;
     if (this.path.isDone && this.share >= 1 && this.traced) {
       if (this.isStale) this.#develop(this.traced);

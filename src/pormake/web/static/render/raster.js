@@ -3,8 +3,8 @@
 import { ALBEDO_SIZE, albedoTable } from "./albedo.js";
 import { COPY, LENS, TEMPORAL } from "./glsl-finish.js";
 import {
-  GEOMETRY, LIGHT, OCCLUSION, PRIMITIVE_FRAGMENT, PRIMITIVE_VERTEX, PROBES, SMOOTH_OCCLUSION, STUDIO_LAYERS, STUDIO_MAP,
-  TABLE_SHADE, UNDERSIDE,
+  GEOMETRY, GLASS_SHADE, LIGHT, OCCLUSION, PANE_FRAGMENT, PANE_SHADE, PANE_VERTEX, PANES_OVER, PRIMITIVE_FRAGMENT,
+  PRIMITIVE_VERTEX, PROBES, SMOOTH_OCCLUSION, STUDIO_LAYERS, STUDIO_MAP, TABLE_SHADE, UNDERSIDE,
 } from "./glsl-raster.js";
 import { Program } from "./gl.js";
 import {
@@ -19,6 +19,7 @@ export class Raster {
   constructor(gpu, { isSmall = false } = {}) {
     this.gpu = gpu;
     const make = (name, fragment, options = {}) => new Program(gpu, { name, fragment, ...options });
+    this.make = make;
     const drawn = { vertex: PRIMITIVE_VERTEX };
     this.programs = {
       ids: make("ids", PRIMITIVE_FRAGMENT, drawn),
@@ -31,8 +32,10 @@ export class Raster {
       probes: make("probes", PROBES),
       underside: make("underside", UNDERSIDE),
       tableShade: make("table shade", TABLE_SHADE),
-      light: make("light", LIGHT),
-      lightWithMirror: make("light with mirror", LIGHT, { defines: { MIRROR: 1 } }),
+      panes: make("panes", PANE_FRAGMENT, { vertex: PANE_VERTEX }),
+      paneShade: make("shade of panes", PANE_SHADE, { vertex: PANE_VERTEX }),
+      glassShade: make("shade of glass", GLASS_SHADE, drawn),
+      panesOver: make("panes over", PANES_OVER),
       temporal: make("temporal", TEMPORAL),
       lens: make("lens", LENS),
       copy: make("copy", COPY),
@@ -49,6 +52,7 @@ export class Raster {
       width: studioSize, height: studioSize, layers: STUDIO_LAYERS, format: "RGBA16F", linear: true,
     });
     this.studioLayers = gpu.layerTargets(this.studioMap);
+    this.lightPrograms = new Map();
     this.underDepth = gpu.target({ width: 4 * this.cells, height: 4 * this.cells, depth: true });
     this.underside = gpu.target({ width: this.cells, height: this.cells, formats: ["RG16F"] });
     this.tableShade = gpu.target({ width: this.shadeSize, height: this.shadeSize, formats: ["R16F"], linear: true });
@@ -65,14 +69,34 @@ export class Raster {
     this.shadowLayers = this.gpu.layerTargets(this.shadows, { isDepth: true });
   }
 
-  get isReady() {
-    return Object.values(this.programs).every((program) => program.isReady);
+  // The program for the light, with no more than a scene needs.
+  #lightProgram(defines) {
+    const key = Object.keys(defines).filter((name) => defines[name]).join();
+    if (!this.lightPrograms.has(key)) {
+      const chosen = Object.fromEntries(Object.entries(defines).filter(([, isOn]) => isOn).map(([name]) => [name, 1]));
+      this.lightPrograms.set(key, this.make(`light ${key}`, LIGHT, { defines: chosen }));
+    }
+    return this.lightPrograms.get(key);
+  }
+
+  // The tree of bvh.js, with which rays go through glass.
+  setTree(tree) {
+    this.#dropTree();
+    this.tree = { nodes: this.gpu.table(tree.nodes), solids: this.gpu.table(tree.solids) };
+  }
+
+  #dropTree() {
+    this.gpu.release(this.tree?.nodes, this.tree?.solids);
+    this.tree = null;
   }
 
   setScene(scene) {
     const { gpu } = this;
-    gpu.release(this.primitives, this.palette, this.probes);
+    gpu.release(this.primitives, this.palette, this.probes, this.faces);
     this.scene = scene;
+    this.#dropTree();
+    this.faces = gpu.table(scene.faces);
+    if (scene.hasGlass || scene.nFaces) this.#makeTints();
     this.primitives = gpu.table(scene.primitives);
     this.palette = gpu.table(scene.palette);
     // One pixel for each sphere: what it sees of the sky, and what else.
@@ -110,6 +134,15 @@ export class Raster {
     this.studioLayers.forEach((layer, i) => {
       gpu.fill(layer, this.programs.studio, { ...studio.uniforms(), uLayer: i, uSize: [layer.width, layer.height] });
     });
+    this.#lightProgram({ MIRROR: this.hasMirror }); // the compiler can start with it
+  }
+
+  // What glass keeps from the light of each box.
+  #makeTints() {
+    if (this.tints) return;
+    const size = this.shadowSize < 1024 ? 128 : 512;
+    this.tints = this.gpu.texture({ width: size, height: size, layers: 3, format: "RGBA16F", linear: true });
+    this.tintLayers = this.gpu.layerTargets(this.tints);
   }
 
   resize(width, height) {
@@ -125,6 +158,8 @@ export class Raster {
       geometry: gpu.target({ width, height, formats: ["RGBA32UI"] }),
       occlusion: [0, 1].map(() => gpu.target({ width: half[0], height: half[1], formats: ["R8"] })),
       light: gpu.target(light),
+      panes: null, // made when there are some
+      panesOver: null,
       history: [0, 1].map(() => gpu.target(light)),
       lens: gpu.target(light),
       mirrorIds: gpu.target({ width: half[0], height: half[1], formats: ["R32UI"], depth: true }),
@@ -144,12 +179,15 @@ export class Raster {
     this.gpu.release(...targets);
   }
 
-  #draw(program, values, { isMirrored = false } = {}) {
+  // `kept` is 1 to draw what is not of glass, 2 for glass, and 3 for both.
+  #draw(program, values, { isMirrored = false, kept = 1, isLayered = false } = {}) {
     const { gl } = this.gpu;
     const { nSpheres, nCylinders } = this.scene;
-    gl.enable(gl.DEPTH_TEST);
-    gl.disable(gl.BLEND);
-    program.use({ uPrimitives: this.primitives, uPalette: this.palette, uSpheres: nSpheres, uIsGlass: false, ...values });
+    if (!isLayered) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+    }
+    program.use({ uPrimitives: this.primitives, uPalette: this.palette, uSpheres: nSpheres, uKept: kept, ...values });
     program.set({ uFirst: 0 });
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nSpheres);
     if (!nCylinders) return;
@@ -210,6 +248,16 @@ export class Raster {
     return this.nProbed >= PROBE_DIRECTIONS;
   }
 
+  // Panes add up in both textures of the current target.
+  #drawPanes(program, values) {
+    const { gl } = this.gpu;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    program.use({ uFaces: this.faces, uPalette: this.palette, ...values });
+    gl.drawArrays(gl.TRIANGLES, 0, 3 * this.scene.nFaces);
+    gl.disable(gl.BLEND);
+  }
+
   // Shadow maps of the three boxes, and the shade below the model.
   #castShadows(view) {
     const { gpu, studio, scene } = this;
@@ -220,6 +268,7 @@ export class Raster {
       gpu.bind(this.shadowLayers[i]);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       this.#draw(this.programs.depths, from.uniforms(this.shadowSize));
+      if (this.hasTint) this.#castTint(this.tintLayers[i], from);
       return from;
     });
     this.tableReach = 3 * scene.radius;
@@ -239,6 +288,30 @@ export class Raster {
     });
   }
 
+  #castTint(target, from) {
+    const { gpu, programs, studio } = this;
+    const { gl } = gpu;
+    gpu.bind(target);
+    gl.disable(gl.DEPTH_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const values = from.uniforms(target.width);
+    if (this.scene.nFaces) this.#drawPanes(programs.paneShade, values);
+    if (!this.scene.hasGlass) return;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    this.#draw(programs.glassShade, { ...studio.uniforms(), ...values }, { kept: 2, isLayered: true });
+    gl.disable(gl.BLEND);
+  }
+
+  get hasMirror() {
+    return this.studio.hasTable && this.studio.floor.index > 1;
+  }
+
+  get hasTint() {
+    return this.scene.hasGlass || this.scene.nFaces > 0;
+  }
+
   #cameraUniforms(view, { width, height }) {
     return {
       uEye: view.eye, uRight: view.right, uUp: view.up, uBack: view.back, uTan: view.tan, uShift: view.shift,
@@ -253,7 +326,7 @@ export class Raster {
     gpu.bind(ids);
     gl.clearBufferuiv(gl.COLOR, 0, [0, 0, 0, 0]);
     gl.clear(gl.DEPTH_BUFFER_BIT);
-    this.#draw(this.programs.ids, this.#cameraUniforms(view, ids), options);
+    this.#draw(this.programs.ids, this.#cameraUniforms(view, ids), { ...options, kept: 3 });
     gpu.fill(geometry, this.programs.geometry, {
       ...this.#cameraUniforms(view, geometry), uPrimitives: this.primitives, uSpheres: this.scene.nSpheres,
       uIds: ids.texture, uTable: [...view.skyward, view.height], uHasTable: studio.hasTable && !options.isMirrored,
@@ -282,6 +355,10 @@ export class Raster {
       uRoomTint: this.roomTint,
       uMeanLight: this.meanLight,
       uModelColor: scene.color,
+      uFaces: this.faces,
+      uFirstFace: scene.count,
+      ...(this.tints ? { uTints: this.tints } : {}),
+      ...(this.tree ? { uNodes: this.tree.nodes, uSolids: this.tree.solids } : {}),
       uTable: [...view.skyward, view.height],
       uTableShade: this.tableShade.texture,
       uTableReach: this.tableReach,
@@ -297,11 +374,11 @@ export class Raster {
     this.nFrames += 1;
     if (!isStill || !this.shadowAxes) this.#castShadows(view);
     const light = this.lightUniforms(view);
-    const hasMirror = studio.hasTable && studio.floor.index > 1;
+    const { hasMirror } = this;
     if (hasMirror) {
       const mirrored = mirrorView(view);
       this.#see(mirrored, screens.mirrorIds, screens.mirrorGeometry, { isMirrored: true });
-      gpu.fill(screens.mirror, programs.light, {
+      gpu.fill(screens.mirror, this.#lightProgram({ TINT: this.hasTint }), {
         ...light, ...this.#cameraUniforms(mirrored, screens.mirror), uGeometry: screens.mirrorGeometry.texture,
         uOcclusion: this.#white(), uFrame: frame, uIsTransparent: true,
       });
@@ -314,13 +391,17 @@ export class Raster {
     gpu.fill(screens.occlusion[1], programs.smoothOcclusion, {
       uGeometry: screens.geometry.texture, uOcclusion: screens.occlusion[0].texture, uFrame: frame,
     });
-    gpu.fill(screens.light, hasMirror ? programs.lightWithMirror : programs.light, {
+    const lightProgram = this.#lightProgram({
+      TINT: this.hasTint, MIRROR: hasMirror, GLASS_SEEN: this.scene.hasGlass && Boolean(this.tree),
+    });
+    gpu.fill(screens.light, lightProgram, {
       ...light, ...camera, uGeometry: screens.geometry.texture, uOcclusion: screens.occlusion[1].texture, uFrame: frame,
       ...(hasMirror ? { uMirror: screens.mirror.texture, uMirrorGeometry: screens.mirrorGeometry.texture } : {}),
     });
+    const color = this.scene.nFaces ? this.#layPanes(view, camera) : screens.light.texture;
     const before = this.lastView ?? view;
     gpu.fill(screens.history[1], programs.temporal, {
-      ...camera, uColor: screens.light.texture, uHistory: screens.history[0].texture,
+      ...camera, uColor: color, uHistory: screens.history[0].texture,
       uGeometry: screens.geometry.texture, uBefore: before.steady, uTableBefore: tableMotion(before, view),
       uShare: this.lastView ? share : 1, uIsStill: isStill || !this.lastView, uTrust: trust,
     });
@@ -331,6 +412,25 @@ export class Raster {
     }
     screens.history.reverse();
     this.lastView = view;
+  }
+
+  #layPanes(view, camera) {
+    const { gpu, screens, programs, studio } = this;
+    const { gl } = gpu;
+    const { width, height, ids } = screens;
+    screens.panes ??= gpu.target({ width, height, formats: ["RGBA16F", "RGBA16F"], depth: ids.depth });
+    screens.panesOver ??= gpu.target({ width, height, formats: ["RGBA16F"], linear: true });
+    gpu.bind(screens.panes);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    this.#drawPanes(programs.panes, { ...studio.uniforms(), ...camera, uStudio: view.studio });
+    gl.depthMask(true);
+    gpu.fill(screens.panesOver, programs.panesOver, {
+      uColor: screens.light.texture, uHidden: screens.panes.textures[0], uAdded: screens.panes.textures[1],
+    });
+    return screens.panesOver.texture;
   }
 
   // The average of all frames through the lens.

@@ -7,11 +7,11 @@ const BINS = 16;
 const LEAF = 2; // primitives in a box that is not divided any more
 const VISIT = 1.2; // cost of opening a box, relative to meeting a primitive
 
-// Boxes of `count` primitives as six numbers each: the lowest corner and the
-// highest one.
-export function boundPrimitives(primitives, nSpheres) {
+// Boxes of all primitives and faces as six numbers each: the lowest corner and
+// the highest one. See `Scene` for how both are stored.
+export function boundPrimitives(primitives, nSpheres, faces = new Float32Array()) {
   const count = primitives.length / 12;
-  const bounds = new Float32Array(6 * count);
+  const bounds = new Float32Array(6 * (count + faces.length / 16));
   for (let i = 0; i < count; i += 1) {
     const at = 12 * i;
     const r = primitives[at + 3];
@@ -22,6 +22,13 @@ export function boundPrimitives(primitives, nSpheres) {
       const [a, b] = [primitives[at + k], primitives[at + 4 + k]];
       bounds[6 * i + k] = Math.min(a, b) - wide;
       bounds[6 * i + 3 + k] = Math.max(a, b) + wide;
+    }
+  }
+  for (let i = 0; i < faces.length / 16; i += 1) {
+    for (let k = 0; k < 3; k += 1) {
+      const corners = [faces[16 * i + k], faces[16 * i + 4 + k], faces[16 * i + 8 + k]];
+      bounds[6 * (count + i) + k] = Math.min(...corners) - 1e-4;
+      bounds[6 * (count + i) + 3 + k] = Math.max(...corners) + 1e-4;
     }
   }
   return bounds;
@@ -145,14 +152,15 @@ function divide(bounds, order, first, last, box) {
 }
 
 // Tree and primitives as the shaders read them: for each primitive, in the
-// order of the tree, both ends, the radius, and four times its number, plus one
-// for cylinders and two for what light passes through.
-export function packPrimitives(primitives, nSpheres, isClear = []) {
-  const { nodes, order } = buildTree(boundPrimitives(primitives, nSpheres));
+// order of the tree, both ends, the radius, and eight times its number, plus one
+// for cylinders, two for what light passes through and four for faces.
+export function packPrimitives({ primitives, nSpheres, faces, isClear = [] }) {
+  const { nodes, order } = buildTree(boundPrimitives(primitives, nSpheres, faces));
   const solids = new Float32Array(8 * order.length);
+  const count = primitives.length / 12;
   order.forEach((i, k) => {
-    solids.set(primitives.subarray(12 * i, 12 * i + 7), 8 * k);
-    solids[8 * k + 7] = 4 * i + (i < nSpheres ? 0 : 1) + (isClear[i] ? 2 : 0);
+    if (i < count) solids.set(primitives.subarray(12 * i, 12 * i + 7), 8 * k);
+    solids[8 * k + 7] = 8 * i + (i < count ? (i < nSpheres ? 0 : 1) + (isClear[i] ? 2 : 0) : 6);
   });
   return { nodes, solids };
 }

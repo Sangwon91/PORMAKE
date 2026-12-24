@@ -20,10 +20,6 @@ export class Finish {
     this.noPrimitives = gpu.texture({ width: 1, height: 1, format: "RGBA32F" });
   }
 
-  get isReady() {
-    return Object.values(this.programs).every((program) => program.isReady);
-  }
-
   #resize(width, height) {
     if (this.width === width && this.height === height) return;
     const { gpu } = this;

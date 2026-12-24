@@ -187,7 +187,7 @@ Surface surfaceOf(int id, vec3 p, vec3 normal) {
       s.coat *= 1.0 - depth;
     }
   }
-  if (s.kind <= METAL) {
+  if (s.kind == PLASTIC || s.kind == METAL) {
     // Fingers, dust and the mold: no surface is equally smooth everywhere,
     // and no two parts are the same.
     float own = float(scramble(uint(id) + 77u) >> 8) / 16777216.0;
@@ -195,7 +195,7 @@ Surface surfaceOf(int id, vec3 p, vec3 normal) {
     float uneven = 0.6 * noise(3.1 * q) + 0.4 * noise(9.7 * q) - 0.5;
     s.roughness = clamp(s.roughness * (1.0 + 0.5 * uneven + 0.16 * (own - 0.5)), 0.03, 1.0);
     s.coatRoughness = clamp(s.coatRoughness * (1.0 + 0.9 * uneven), 0.02, 1.0);
-    s.color *= 1.0 + 0.05 * (own - 0.5);
+    s.color = pow(max(s.color, vec3(1e-4)), vec3(1.0 + 0.09 * (own - 0.5)));
   }
   return s;
 }
@@ -271,6 +271,39 @@ float visibility(float alpha, float nl, float nv) {
 vec3 fresnel(vec3 f0, float cosine) {
   float grazing = min(1.0, 50.0 * f0.g);
   return f0 + (grazing - f0) * pow(1.0 - cosine, 5.0);
+}
+`;
+
+// Glass. `thinGlass` is a pane whose thickness does not matter: the share of
+// light that it reflects, with all reflections between its two sides.
+export const GLASSES = `
+float fresnelGlass(float cosine, float index) {
+  float s2 = (1.0 - cosine * cosine) / (index * index);
+  if (s2 >= 1.0) return 1.0;
+  float other = sqrt(1.0 - s2);
+  float p = (index * cosine - other) / (index * cosine + other);
+  float s = (cosine - index * other) / (cosine + index * other);
+  return 0.5 * (p * p + s * s);
+}
+float thinGlass(float cosine, float index) {
+  float f = fresnelGlass(min(cosine, 1.0), index);
+  return 2.0 * f / (1.0 + f);
+}
+vec3 studioLight(vec3 w) {
+  return room(w) + boxAt(0, w) * uBoxColor[0] + boxAt(1, w) * uBoxColor[1] + boxAt(2, w) * uBoxColor[2];
+}
+`;
+
+// Triangles, four texels for each: three corners with a normal in the fourth
+// number, and the look.
+export const FACES = `
+uniform sampler2D uFaces;
+vec3 cornerNormal(float code) {
+  int bits = int(code);
+  vec2 p = vec2(bits & 4095, bits >> 12) / 4095.0 * 2.0 - 1.0;
+  vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y));
+  if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x < 0.0 ? -1.0 : 1.0, n.y < 0.0 ? -1.0 : 1.0);
+  return normalize(n);
 }
 `;
 
