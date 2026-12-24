@@ -1,6 +1,9 @@
+import tracemalloc
+
 import ase
 import numpy as np
 import pytest
+from ase.neighborlist import neighbor_list
 
 from pormake.contacts import (
     CLASH_FRACTION,
@@ -82,6 +85,10 @@ def test_total_overlap_knows_the_image_at_the_end_of_a_bond():
     assert total_overlap(atoms, bonds, [[0, 0, 0], [1, 0, 0]]) == 0
     assert total_overlap(atoms, bonds, [[0, 0, 0], [0, 0, 0]]) > 0
 
+    # The same molecule in one piece, partly outside the cell.
+    atoms.positions[2, 0] -= 10
+    assert total_overlap(atoms, bonds, [[0, 0, 0], [0, 0, 0]]) == 0
+
 
 @pytest.mark.parametrize(
     ("cell", "n_atoms", "enough"),
@@ -106,6 +113,40 @@ def test_collapsed_cell_is_not_searched(monkeypatch):
     def search(*args, **kwargs):
         pytest.fail("searched for contacts")
 
-    monkeypatch.setattr("ase.neighborlist.neighbor_list", search)
+    monkeypatch.setattr("pormake.contacts.cKDTree", search)
     atoms = ase.Atoms("C2", np.zeros((2, 3)), cell=[9, 9, 0.24], pbc=True)
     assert total_overlap(atoms, [[0, 1]], [[0, 0, 0]]) == np.inf
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_all_contacts_are_found_in_skewed_cells(seed):
+    """Atoms may lie outside the cell and touch several images of others."""
+    rng = np.random.default_rng(seed)
+    cell = 4 * np.eye(3) + rng.uniform(-1.5, 1.5, (3, 3))
+    atoms = ase.Atoms(
+        "CCuHOZn", rng.uniform(-9, 9, (5, 3)), cell=cell, pbc=True
+    )
+    assert has_room(5, cell)
+    radii = clash_radii(atoms.numbers)
+    first, second, distances = neighbor_list("ijd", atoms, radii)
+    expected = (1 - distances / (radii[first] + radii[second])) ** 2
+    overlap = total_overlap(
+        atoms, np.zeros((0, 2), dtype=int), np.zeros((0, 3), dtype=int)
+    )
+    assert len(first) > 5
+    assert overlap == pytest.approx(expected.sum() / 2)
+
+
+def test_empty_space_costs_no_memory():
+    """Large frameworks have few atoms in much space."""
+    pair = ase.Atoms("C2", [[0, 0, 0], [0, 0, 2]], cell=[300] * 3, pbc=True)
+    tracemalloc.start()
+    try:
+        overlap = total_overlap(
+            pair, np.zeros((0, 2), dtype=int), np.zeros((0, 3), dtype=int)
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert overlap > 0
+    assert peak < 10e6
