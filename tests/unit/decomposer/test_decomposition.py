@@ -261,7 +261,7 @@ def test_refusal_names_the_atoms_that_do_not_fit_together(tmp_path):
 
     assert "no framework" in str(error.value)
     assert "probably due to disorder" in str(error.value)
-    assert "N0, O1, F1" in str(error.value)
+    assert "F1, N0, O1" in str(error.value)
 
 
 def test_doubts_about_the_atoms_come_first(tmp_path):

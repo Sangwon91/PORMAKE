@@ -152,7 +152,7 @@ def test_what_is_no_atom_is_listed_with_the_reason(tmp_path):
     content = read_cif(path)
 
     assert [site.label for site in content.sites] == ["C1"]
-    assert [label for label, _ in content.skipped] == ["Q1", "C2", "C3", "C4"]
+    assert [label for label, _ in content.skipped] == ["C2", "C3", "C4", "Q1"]
 
 
 @pytest.mark.parametrize("value", [".", "?"])

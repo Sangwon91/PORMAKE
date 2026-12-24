@@ -109,7 +109,7 @@ class CifStructure:
     cell : numpy.ndarray of shape (3, 3)
         Lattice vectors as rows.
     sites : list of Site
-        Atoms of the asymmetric unit.
+        Atoms of the asymmetric unit, sorted by their labels.
     operations : list of (rotations, translations)
         Symmetry operations. There are several candidates if the file only
         names a space group that has several settings.
@@ -173,6 +173,10 @@ def read_cif(path, block=None):
     sites, skipped = _sites(chosen, path.name, notes)
     if not sites:
         raise DecompositionError(f"{path.name} lists no atoms with coordinates")
+    # Where nothing else decides between positions, the first one is taken.
+    # That must not depend on the order of the lines.
+    sites.sort(key=_place_in_order)
+    skipped.sort()
     operations = _operations(chosen, cell, notes)
     n_positions = len(sites) * max(
         len(rotations) for rotations, _ in operations
@@ -187,6 +191,13 @@ def read_cif(path, block=None):
     if len(operations) == 1 and len(operations[0][0]) == 1:
         bonds = _typed_bonds(chosen)
     return CifStructure(name, cell, sites, operations, bonds, skipped, notes)
+
+
+def _place_in_order(site):
+    """Return a key that sorts sites by label, with C2 before C10."""
+    parts = re.split(r"(\d{1,9})", site.label)
+    parts[1::2] = map(int, parts[1::2])
+    return parts, site.number, -site.occupancy, site.position
 
 
 def _choose_block(blocks, wanted, filename, notes):

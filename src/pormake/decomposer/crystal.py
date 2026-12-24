@@ -137,7 +137,10 @@ def read_crystal(source, *, block=None, bonds="auto", name=None):
     Parameters
     ----------
     source : str, pathlib.Path, ase.Atoms, Framework or Crystal
-        A CIF file or a structure. A crystal is returned as it is.
+        A CIF file or a structure. A crystal is returned as it is. If two
+        parts of a structure are in one place, as in a disordered crystal, that
+        with the first atoms stays, because no labels tell which atoms belong
+        together. The order of the lines in a file does not matter.
     block : str or int, optional
         Data block of the CIF file, by default the first one with atoms.
     bonds : {"auto", "file", "distances"}, optional
