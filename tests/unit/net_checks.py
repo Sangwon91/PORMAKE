@@ -4,6 +4,8 @@ import functools
 from pathlib import Path
 
 import numpy as np
+from scipy.sparse import coo_array
+from scipy.sparse.csgraph import connected_components
 
 from pormake.rcsr_format import parse_layers, parse_nets, parse_rods
 
@@ -63,6 +65,30 @@ def shell_sizes(topology, start, n_shells):
         seen |= shell
         sizes.append(len(shell))
     return sizes
+
+
+def count_pieces(net, n):
+    """Count the connected pieces of a block of cells with periodic faces.
+
+    Pieces that repeat every ``n`` cells or more often keep their number, so
+    this counts interpenetrating nets if ``n`` is a multiple of theirs. A
+    layer or rod counts again for every cell across which it does not repeat.
+    """
+    cells = np.indices((n, n, n)).reshape(3, -1).T
+    size = len(net.positions)
+
+    def number(vertex, cell):
+        return np.ravel_multi_index((cell % n).T, (n, n, n)) * size + vertex
+
+    starts = [number(i, cells) for i in net.ends[:, 0]]
+    stops = [
+        number(j, cells + image)
+        for j, image in zip(net.ends[:, 1], net.images, strict=True)
+    ]
+    pairs = np.concatenate(starts), np.concatenate(stops)
+    shape = (size * n**3,) * 2
+    graph = coo_array((np.ones(len(pairs[0])), pairs), shape)
+    return connected_components(graph, directed=False)[0]
 
 
 def edge_lengths(topology):

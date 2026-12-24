@@ -1,8 +1,15 @@
-"""The .cgd reader: syntax in, NetDescription or a located error out."""
+"""The .cgd reader: syntax in, NetDescription or a located error out.
+
+What Systre accepts was taken from its parser and its table of space groups
+(https://github.com/odf/gavrog, ``NetParser.java`` and ``sgtable.data``).
+"""
+
+import logging
 
 import pytest
 
 from pormake.cgd import parse_cgd, read_cgd_nets
+from pormake.connectivity import expand
 from pormake.net import SPACING, NetEdge, NetFormatError
 
 PCU = """\
@@ -14,6 +21,12 @@ CRYSTAL
   EDGE  0.00000 0.00000 0.00000   0.00000 0.00000 1.00000
 # EDGE_CENTER  0.00000 0.00000 0.50000
 END
+"""
+
+TWO_ORIGINS = """
+Pnnn Pban Pncb Pcna Pmmn Pnmm Pmnm Ccca Cccb Abaa Acaa Bbcb Bbab Fddd P4/n
+P42/n I41/a P4/nbm P4/nnc P4/nmm P4/ncc P42/nbc P42/nnm P42/nmc P42/ncm
+I41/amd I41/acd Pn-3 Fd-3 Pn-3n Pn-3m Fd-3m Fd-3c
 """
 
 
@@ -50,14 +63,55 @@ def test_reads_the_hand_written_dialect():
         "name x",
         "group P1",
         "atom",
-        "a 2 0.1 0.2 0.3",
-        "b 2 0.5 0.5 0.5",
+        "1 2 0.1 0.2 0.3",
+        '"b" 2 0.5 0.5 0.5',
         "edge b 1.1 0.2 0.3",
     )
     (net,) = parse_cgd(text)
-    assert [node.label for node in net.nodes] == ["a", "b"]
+    assert [node.label for node in net.nodes] == ["1", "b"]
     assert net.edges[0].endpoints == ((0.5, 0.5, 0.5), (1.1, 0.2, 0.3))
     assert net.cell is None
+
+
+def test_reads_the_syntax_that_systre_documents():
+    """Synonyms, names of several words, fractions and pairs of labels."""
+    text = record(
+        "ID real CdSO4",
+        "SPACEGROUP P1",
+        "VERTICES",
+        "1 2 1/8 -5/8 +0.5",
+        "2 2 0 0 1/2",
+        "BONDS",
+        "1 2",
+        "2 1.125 -5/8 1/2",
+    )
+    (net,) = parse_cgd(text)
+    assert net.name == "real CdSO4"
+    first, second = (0.125, -0.625, 0.5), (0.0, 0.0, 0.5)
+    assert [node.position for node in net.nodes] == [first, second]
+    assert [edge.endpoints for edge in net.edges] == [
+        (first, second),
+        (second, (1.125, -0.625, 0.5)),
+    ]
+
+
+def test_edge_centers_may_be_given_like_nodes():
+    """Systre wants a label and the number of neighbors, which is two."""
+    lines = ["NAME x", "GROUP P1", "NODE 1 2 0 0 0"]
+    bare = parse_cgd(record(*lines, "EDGE_CENTER 0.5 0 0"))
+    labeled = parse_cgd(record(*lines, "EDGE_CENTER 2 2 0.5 0 0"))
+    assert bare == labeled
+
+
+def test_two_numbers_are_the_ends_of_an_edge_in_a_rod():
+    """There, a coordinate can look like the label of a node."""
+    text = record(
+        "NAME rod", "GROUP op1", "NODE 1 2 0.5", "NODE V 2 0", "EDGE 1 1.5"
+    )
+    (net,) = parse_cgd(text)
+    assert net.edges[0].endpoints == ((0.0, 0.0, 1.0), (0.0, 0.0, 1.5))
+    (net,) = parse_cgd(text.replace("EDGE 1 1.5", "EDGE V 1"))
+    assert net.edges[0].endpoints == ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
 
 
 def test_edge_centers_follow_edges_and_have_no_end_points():
@@ -110,6 +164,12 @@ def test_rod_is_embedded_along_c():
         ("Fd-3m:1", "Fd-3m:1"),
         ("R-3m", "R-3m"),
         ("Cmca", "Cmce"),
+        ("P21/c", "P121/c1"),
+        ("P21", "P1211"),
+        ("I2/a", "I12/a1"),
+        ("P112/m", "P112/m"),
+        ("Fm3m", "Fm-3m"),
+        ("P432", "P432"),
     ],
 )
 def test_space_group_settings(symbol, expected):
@@ -119,17 +179,54 @@ def test_space_group_settings(symbol, expected):
 
 
 @pytest.mark.parametrize(
+    "symbol",
+    TWO_ORIGINS.split(),
+)
+def test_groups_with_two_origins_have_an_inversion_center_at_zero(symbol):
+    """Systre lists this choice first; the other has no node at -x."""
+    text = record(
+        "NAME x",
+        f"GROUP {symbol}",
+        "CELL 9 9 9 90 90 90",
+        "NODE 1 1 0.03 0.05 0.08",
+        "EDGE 1 -0.03 -0.05 -0.08",
+    )
+    net = expand(parse_cgd(text)[0])
+    assert 2 * len(net.ends) == len(net.positions)
+
+
+@pytest.mark.parametrize(
     "lines, line, message",
     [
         (["NAME x", "GROUP P1", "NODE 1 q 0 0 0"], 4, "coordination number"),
         (["NAME x", "GROUP P1", "NODE 1 2 0 0"], 4, "3 coordinates"),
         (["NAME x", "GROUP P1", "NODE 1 2 0 0 z"], 4, "numbers"),
         (["NAME x", "GROUP p7", "NODE 1 2 0 0"], 3, "group 'p7'"),
+        (["NAME x", 'GROUP ""', "NODE 1 2 0 0"], 3, "group ''"),
         (["NAME x", "GROUP P1", "CELL 1 1 1", "NODE 1 2 0 0 0"], 4, "cell"),
         (["NAME x", "GROUP P1"], 1, "no NODE"),
         (["NAME x", "NODE 1 2 0 0 0"], 1, "no GROUP"),
         (["NAME x", "NAME y", "GROUP P1"], 3, "twice"),
         (["NAME x", "COLOR red"], 3, "'COLOR'"),
+        (["NAME x", "12 3"], 3, "expected a keyword, got '12'"),
+        (["12 3"], 2, "expected a keyword, got '12'"),
+        (["NAME", "GROUP P1", "NODE 1 2 0 0 0"], 1, "no NAME"),
+        # A keyword that is unknown must not be taken for a label.
+        (["NAME x", "NODE 1 2 0 0 0", "RADIUS 4"], 4, "keyword 'RADIUS'"),
+        (["NAME x", "EDGE 1 2", "CS 4 12 24 42"], 4, "keyword 'CS'"),
+        (["NAME x", "GROUP P1", "NODE 1 \u00b2 0 0 0"], 4, "coordination"),
+        (["NAME x", "GROUP P1", "NODE 1 2 0 0 1/0"], 4, "numbers"),
+        (["NAME x", "GROUP P1", "NODE 1 2 0 0 nan"], 4, "numbers"),
+        (
+            ["NAME x", "GROUP P1", "NODE 1 2 0 0 0", "EDGE 1 2"],
+            5,
+            "labeled '2'",
+        ),
+        (
+            ["NAME x", "GROUP P1", "NODE 1 2 0 0 0", "EDGE_CENTER 1 3 0 0 0"],
+            5,
+            "two neighbors",
+        ),
         (
             ["NAME x", "GROUP P1", "NODE 1 2 0 0 0", "NODE 1 2 0 0 1"],
             5,
@@ -160,6 +257,36 @@ def test_text_without_a_record_is_rejected(text):
     """An empty result would look like an empty database."""
     with pytest.raises(NetFormatError):
         parse_cgd(text)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\xef\xbb\xbf" + PCU.encode(),
+        PCU.replace("\n", "\r\n").encode(),
+        PCU.replace("# EDGE", "# 1 \u00c5 \u0085 EDGE").encode("latin-1"),
+    ],
+    ids=["byte-order mark", "Windows newlines", "Latin-1"],
+)
+def test_text_files_of_any_origin(data, tmp_path):
+    """Editors on other systems save the same text in other bytes."""
+    path = tmp_path / "pcu.cgd"
+    path.write_bytes(data)
+    assert read_cgd_nets(path) == parse_cgd(PCU)
+
+
+def test_text_after_the_last_record_is_ignored(caplog, monkeypatch):
+    """Published files end with stray numbers."""
+    monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
+    assert parse_cgd(PCU + "12399\n\n1 2 3\n", "acs.cgd") == parse_cgd(PCU)
+    (message,) = caplog.messages
+    assert "acs.cgd:9: expected CRYSTAL, got '12399'; ignored" in message
+
+
+def test_text_between_records_is_rejected():
+    """It may be a net whose first line has a typing error."""
+    with pytest.raises(NetFormatError, match=r":9: expected CRYSTAL, got 'x'"):
+        parse_cgd(PCU + "x\n" + PCU)
 
 
 def test_unterminated_record_is_rejected():

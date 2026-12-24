@@ -1,18 +1,36 @@
 """Which nodes the edges of a net join.
 
-RCSR's coordination sequences are the oracle: a wrong edge changes them, and
-nothing in the code that places edges can make up the right ones. They are
-counted here by a walk that shares no code with the package.
+RCSR's coordination sequences are the first oracle: nothing in the code that
+places edges can make up the right ones. They are counted here by a walk that
+shares no code with the package.
+
+Sequences are blind to interpenetration: one net and five copies of it have
+the same. The second oracle is therefore the number of copies, counted here
+by brute force. The third is the length of the edges, since RCSR scales nets
+to unit edges where their symmetry allows it. What none of the three sees is
+how the pieces of a weaving are entangled.
 """
 
 import dataclasses
+import time
+import warnings
 
 import numpy as np
 import pytest
-from net_checks import edge_lengths, rcsr_nets, shell_sizes
+from net_checks import (
+    count_pieces,
+    edge_lengths,
+    rcsr_nets,
+    shell_sizes,
+)
 
 from pormake import Topology
-from pormake.connectivity import coordination_sequences, expand
+from pormake.connectivity import (
+    ExpandedNet,
+    coordination_sequences,
+    count_copies,
+    expand,
+)
 from pormake.net import (
     NetConnectivityError,
     NetDescription,
@@ -66,10 +84,48 @@ def pcu(**changes):
     ],
 )
 def test_records_with_only_midpoints_give_the_published_net(name, longest):
-    """Sequences prove the graph, and lengths that no edge takes a detour."""
-    topology = Topology.from_net(rcsr_nets()[name])
+    """Every vertex has the right neighbors, and no edge takes a detour."""
+    net = rcsr_nets()[name]
+    topology = Topology.from_net(net)
     assert_published_sequences(topology)
     assert edge_lengths(topology).max() == pytest.approx(longest, abs=0.01)
+    assert count_pieces(expand(net), 6) == 6 ** (3 - net.periodicity)
+
+
+@pytest.mark.parametrize(
+    "name, copies, length",
+    [
+        ("dia-c5", 5, 1.0),  # three copies have shorter edges
+        ("pcu-c21*", 21, 32.404),  # orthogonal edges, as pcu should have
+        ("pcu-z", 1, 1.0),  # a shorter edge has the same center
+        ("ced", 1, 1.0),  # misprinted vertex position
+        ("qbj", 1, 1.5),  # misprinted group of a rod
+        ("qbb", 1, 2.77),
+    ],
+)
+def test_nets_that_sequences_cannot_tell_apart(name, copies, length):
+    """One net, several interpenetrating ones and distorted ones."""
+    net = rcsr_nets()[name]
+    expanded = expand(net)
+    n = copies if copies > 1 else 6
+    assert count_pieces(expanded, n) == copies * n ** (3 - net.periodicity)
+    assert expanded.edge_lengths.max() == pytest.approx(length, abs=2e-3)
+    assert expanded.edge_lengths.min() > 0.9 * length
+
+
+@pytest.mark.parametrize("sequence", [(), (4, 12, 24, 42, 64, 92)])
+def test_a_choice_between_numbers_of_copies_is_not_made_silently(sequence):
+    """A hand-written file need not tell how many nets it describes."""
+    net = rcsr_nets()["dia-c5"]
+    nodes = [
+        dataclasses.replace(node, coordination_sequence=sequence)
+        for node in net.nodes
+    ]
+    unclear = dataclasses.replace(net, nodes=tuple(nodes), copies=None)
+    with pytest.raises(
+        NetConnectivityError, match="ambiguous: they fit 3 or 5 interpen"
+    ):
+        expand(unclear)
 
 
 @pytest.mark.parametrize(
@@ -81,14 +137,16 @@ def test_records_with_only_midpoints_give_the_published_net(name, longest):
         ("qyc", "generates 8 nodes from V4 .* should give 16"),
         # A sequence that belongs to another layer.
         ("cmt", "coordination sequences do not match"),
-        # Rods come without sequences. Two nets fit these centers equally
-        # well, and one center lies between no two vertices.
-        ("qca", "fit more than one net"),
+        # Rods come without sequences. One center lies between no two
+        # vertices, and no edges give a "4-thread weave" four threads.
         ("qqs", "no two nodes lie opposite each other"),
+        ("qca", "separate net.* not 4"),
+        # A "braid" of one strand or of three.
+        ("qaa", "ambiguous: they fit 1 or 3 interpenetrating nets"),
     ],
 )
 def test_contradictory_records_are_refused(name, reason):
-    """A net that cannot be proven right must not load."""
+    """A net that contradicts its own record must not load."""
     with pytest.raises(NetConnectivityError, match=reason) as error:
         Topology.from_net(rcsr_nets()[name])
     assert f"net {name} (" in str(error.value)
@@ -108,7 +166,7 @@ def test_a_wrong_sequence_is_never_accepted(name):
 
 
 def test_midpoints_without_sequences_give_the_shortest_edges():
-    """Without proof the net with near-equal, short edges is taken."""
+    """Where no other net has edges of similar length, they are taken."""
     net = rcsr_nets()["cdh"]
     bare = dataclasses.replace(
         net,
@@ -119,6 +177,26 @@ def test_midpoints_without_sequences_give_the_shortest_edges():
     )
     np.testing.assert_array_equal(expand(bare).ends, expand(net).ends)
     np.testing.assert_array_equal(expand(bare).images, expand(net).images)
+
+
+def test_the_search_for_edges_ends():
+    """The number of sets of edges grows exponentially with the nodes."""
+    umt = pcu(
+        space_group="P63/m",
+        cell=(3.56422, 3.56422, 4.26416, 90.0, 90.0, 120.0),
+        nodes=(
+            NetNode("V1", 6, (0.36731, 0.40471, 0.06275)),
+            NetNode("V2", 6, (0.17315, 0.32371, 0.25)),
+            NetNode("V3", 3, (0.33333, 0.66667, 0.06796)),
+            NetNode("V4", 3, (0.28077, 0.10199, 0.12634)),
+            NetNode("V5", 3, (0.47065, 0.03021, 0.25)),
+        ),
+        edges=(),
+    )
+    start = time.perf_counter()
+    with pytest.raises(NetConnectivityError, match="too many ways"):
+        expand(umt)
+    assert time.perf_counter() - start < 20
 
 
 def test_equivalent_edges_in_the_source_count_once():
@@ -157,16 +235,62 @@ def test_equivalent_edges_in_the_source_count_once():
             {"edges": (NetEdge((0, 0, 0.3), ((0, 0, 0), (0, 0, 0.6))),)},
             r"no node lies at the end point \(0, 0, 0.6\)",
         ),
-        ({"cell": (1.0, 1.0, 1.2, 90.0, 90.0, 90.0)}, "contradicts Pm-3m"),
+        (
+            {"edges": (NetEdge((0, 0, 5e307), ((0, 0, 0), (0, 0, 1e308))),)},
+            "no node lies at the end point",
+        ),
+        (
+            {"edges": (NetEdge((0, 0, 0), ((0, 0, 0), (0, 0, 0))),)},
+            "an edge joins node V1 to itself",
+        ),
+        ({"edges": (NetEdge((0, 0, 0)),)}, "no two nodes lie opposite"),
+        (
+            {
+                "nodes": (
+                    NetNode("V1", 6, (0.0, 0.0, 0.0)),
+                    NetNode("V2", 6, (1.0, 0.0, 0.0)),
+                )
+            },
+            "nodes V1 and V2 are equivalent in Pm-3m; list only one",
+        ),
+        ({"cell": (1.0, 1.0, 1.2, 90.0, 90.0, 90.0)}, "is no cell of Pm-3m"),
+        ({"cell": (0.0, 0.0, 0.0, 90.0, 90.0, 90.0)}, "is no cell"),
+        ({"cell": (1.0, 1.0, 1.0, 90.0, 0.0, 90.0)}, "is no cell"),
+        ({"cell": (1.0, 1.0, float("nan"), 90, 90, 90)}, "is no cell"),
         ({"cell": None, "edges": ()}, "without a cell"),
         ({"edges": (NetEdge((0.1, 0.2, 0.3)),)}, "no two nodes lie opposite"),
         ({"periodicity": 2}, "repeats along more than 2 axes"),
+        ({"copies": 2}, r"the edges form 1 separate net\(s\), not 2"),
     ],
 )
 def test_inconsistent_descriptions_are_refused(changes, reason):
     """The reason names what is wrong in terms of the source."""
     with pytest.raises(NetConnectivityError, match=reason):
         expand(pcu(**changes))
+
+
+@pytest.mark.parametrize("angles", [(90.0, 90.0, 200.0), (60.0, 60.0, 130.0)])
+def test_impossible_angles_are_refused_unless_the_group_fixes_them(angles):
+    """RCSR prints 1200.0 for 120.0 in some records."""
+    cell = (1.0, 1.0, 1.0, *angles)
+    np.testing.assert_allclose(
+        expand(pcu(cell=cell)).cell, np.eye(3), atol=1e-9
+    )
+    with pytest.raises(NetConnectivityError, match="is no cell of P1"):
+        expand(pcu(cell=cell, space_group="P1"))
+
+
+def test_nets_in_unusual_settings_load_without_warnings():
+    """``pymatgen`` lacks the full symbol of some monoclinic settings."""
+    x = np.array([0.03, 0.05, 0.08])
+    pair = pcu(
+        space_group="C12/n1",
+        nodes=(NetNode("V1", 1, tuple(x)),),
+        edges=(NetEdge((0, 0, 0), (tuple(x), tuple(-x))),),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert len(expand(pair).ends) == 4
 
 
 def test_rounded_coordinates_are_moved_to_their_special_position():
@@ -231,3 +355,52 @@ def test_coordination_sequences_of_textbook_nets(name, sequence):
     """The counter that judges all nets is itself right."""
     net = expand(rcsr_nets()[name])
     assert coordination_sequences(net, 6).tolist() == [sequence]
+
+
+def one_node_net(vectors):
+    """Return the net of one node and edges to its images."""
+    n = len(vectors)
+    return ExpandedNet(
+        cell=np.eye(3),
+        positions=np.zeros((1, 3)),
+        node_types=np.zeros(1, dtype=int),
+        coordination_numbers=np.array([2 * n]),
+        ends=np.zeros((n, 2), dtype=int),
+        images=np.array(vectors),
+        edge_types=np.zeros(n, dtype=int),
+    )
+
+
+def test_copies_of_one_node_nets_are_the_determinant():
+    """Lattice points off a sublattice belong to other copies."""
+    rng = np.random.default_rng(0)
+    lattices = rng.integers(-4, 5, (200, 3, 3))
+    volumes = np.rint(np.abs(np.linalg.det(lattices))).astype(int)
+    found = [count_copies(one_node_net(vectors)) for vectors in lattices]
+    full = volumes > 0
+    assert full.sum() > 150
+    np.testing.assert_array_equal(np.array(found)[full], volumes[full])
+
+
+@pytest.mark.parametrize(
+    "vectors, copies",
+    [
+        ([[1, 0, 0]], 1),
+        ([[0, 0, 3]], 3),  # three threads, one behind the other
+        ([[2, 2, 0]], 2),
+        ([[1, 1, 0], [1, -1, 0]], 2),  # two layers through each other
+        ([[1, 1, 0], [0, 1, 1], [1, 2, 1]], 1),  # a layer that is not flat
+        ([[2, 0, 0], [3, 0, 0]], 1),
+        (np.zeros((0, 3), dtype=int), 1),  # a finite piece
+    ],
+)
+def test_copies_of_nets_that_repeat_along_fewer_axes(vectors, copies):
+    """Layers and threads count per unit cell, not per layer or thread."""
+    assert count_copies(one_node_net(vectors)) == copies
+
+
+def test_copies_within_one_cell_are_counted():
+    """Pieces may also lie side by side instead of a lattice vector apart."""
+    double = pcu(space_group="Im-3m")
+    assert len(expand(double).positions) == 2
+    assert count_copies(expand(double)) == 2
