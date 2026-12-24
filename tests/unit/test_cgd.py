@@ -7,15 +7,17 @@ What Systre accepts was taken from its parser and its table of space groups
 import logging
 import time
 
+import numpy as np
 import pytest
 
-from pormake.cgd import parse_cgd, read_cgd_nets
+from pormake.cgd import format_cgd, parse_cgd, read_cgd_nets
 from pormake.connectivity import expand
 from pormake.net import (
     SPACING,
     NetConnectivityError,
     NetEdge,
     NetFormatError,
+    plain_net,
 )
 
 PCU = """\
@@ -277,6 +279,54 @@ def test_groups_with_two_origins_have_an_inversion_center_at_zero(symbol):
     assert 2 * len(net.ends) == len(net.positions)
 
 
+def test_layers_and_rods_may_have_three_coordinates():
+    """PERIODICITY tells how many of the directions of a 3D cell repeat."""
+    lines = [
+        "NAME x",
+        "GROUP P1",
+        "CELL 1 1 10 90 90 90",
+        "NODE 1 4 0 0 0.25",
+        "EDGE 0 0 0.25 1 0 0.25",
+        "EDGE 0 0 0.25 0 1 0.25",
+    ]
+    (net,) = parse_cgd(record(*lines, "PERIODICITY 2"))
+    assert net.periodicity == 2
+    assert net.cell[2] == 10
+    assert net.nodes[0].position == (0, 0, 0.25)
+    (net,) = parse_cgd(record(*lines))
+    assert net.periodicity == 3
+
+
+def test_written_nets_can_be_read():
+    """A net without symmetry has the same nodes and edges afterwards."""
+    net = plain_net(
+        'a "new" #net',
+        (5.0, 6.0, 7.0, 90.0, 100.0, 90.0),
+        np.array([[0.1, 0.2, 0.3], [0.5, 0.5, 2 / 3]]),
+        [(0, 1), (1, 1)],
+        [(0, 0, 0), (-1, 0, 1)],
+        periodicity=2,
+    )
+    text = format_cgd(net)
+    (again,) = parse_cgd(text)
+    assert again.name == "a 'new' #net"
+    assert again.space_group == "P1"
+    assert again.cell == net.cell
+    assert again.periodicity == 2
+    assert [node.coordination_number for node in again.nodes] == [1, 3]
+    for node, expected in zip(again.nodes, net.nodes, strict=True):
+        assert node.position == pytest.approx(expected.position, abs=1e-6)
+    for edge, expected in zip(again.edges, net.edges, strict=True):
+        np.testing.assert_allclose(
+            edge.endpoints, expected.endpoints, atol=1e-6
+        )
+    np.testing.assert_allclose(
+        again.edges[1].endpoints,
+        [(0.5, 0.5, 2 / 3), (-0.5, 0.5, 5 / 3)],
+        atol=1e-6,
+    )
+
+
 @pytest.mark.parametrize(
     "lines, line, message",
     [
@@ -290,6 +340,16 @@ def test_groups_with_two_origins_have_an_inversion_center_at_zero(symbol):
         (["NAME x", "NODE 1 2 0 0 0"], 1, "no GROUP"),
         (["NAME x", "NAME y", "GROUP P1"], 3, "twice"),
         (["NAME x", "COLOR red"], 3, "'COLOR'"),
+        (
+            ["NAME x", "GROUP P1", "NODE 1 2 0 0 0", "PERIODICITY 4"],
+            5,
+            "1, 2 or 3",
+        ),
+        (
+            ["NAME x", "GROUP p1", "NODE 1 2 0 0", "PERIODICITY 1"],
+            5,
+            "repeats in 2",
+        ),
         (["NAME x", "12 3"], 3, "expected a keyword, got '12'"),
         (["12 3"], 2, "expected a keyword, got '12'"),
         (["NAME", "GROUP P1", "NODE 1 2 0 0 0"], 1, "no NAME"),
