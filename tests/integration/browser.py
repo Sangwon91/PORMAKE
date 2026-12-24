@@ -31,6 +31,9 @@ BROWSER = next(
 needs_browser = pytest.mark.skipif(
     not BROWSER, reason="needs Chrome or Chromium"
 )
+# What takes longer than this many seconds hangs. Slow computers that run other
+# tests at the same time need more than 20 s for some of the pictures.
+PATIENCE = 120
 # The 3D view draws nothing, or it draws without a graphics processor, so that
 # the pictures are the same on every computer.
 NO_DRAWING = ["--disable-gpu"]
@@ -40,7 +43,8 @@ DRAWING = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
 class CheckedPage:
     """Serve the page with a script of checks added, and collect results.
 
-    Without ``page``, the script is added to the page of PORMAKE.
+    Without ``page``, the script is added to the page of PORMAKE. It finds the
+    longest time to wait for something, in milliseconds, in ``PATIENCE``.
     """
 
     def __init__(self, script, *, page=None):
@@ -61,7 +65,8 @@ class CheckedPage:
             return []
         if path == "/checks.js":
             start_response("200 OK", [("Content-Type", "text/javascript")])
-            return [self.script.encode()]
+            patience = f"const PATIENCE = {1000 * PATIENCE}; "
+            return [(patience + self.script).encode()]
         if path != "/":
             return self.app(environ, start_response)
         if self.page:
@@ -77,10 +82,11 @@ class CheckedPage:
         script = b'<script type="module" src="/checks.js"></script><script'
         return [page.replace(b"<script", script)]
 
-    def run(self, folder, flags, *, address="/", patience=20):
+    def run(self, folder, flags, *, address="/"):
         """Run all checks in one browser; return the result of each.
 
-        A check without a result for ``patience`` seconds ends the run.
+        A check gives up what it waits for by itself. If no result comes even
+        so, the run ends.
         """
         self.app = Application()
         results = {}
@@ -103,7 +109,7 @@ class CheckedPage:
             )
             try:
                 while len(results) < len(self.names):
-                    name, result = self.results.get(timeout=patience)
+                    name, result = self.results.get(timeout=2 * PATIENCE)
                     results[name] = result
             except queue.Empty:
                 pass  # the checks without a result fail

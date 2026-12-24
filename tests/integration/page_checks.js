@@ -186,7 +186,8 @@ window.fetch = (url, { body: json, signal } = {}) => new Promise((resolve, rejec
 });
 
 async function until(condition, what) {
-  for (let i = 0; i < 300; i += 1) {
+  const end = performance.now() + PATIENCE;
+  while (performance.now() < end) {
     const value = condition();
     if (value) return value;
     await sleep(10);

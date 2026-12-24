@@ -222,7 +222,7 @@ function addViewer() {
   const rest = async (what) => {
     await new Promise((resolve, reject) => {
       viewer.onRest = resolve;
-      setTimeout(() => reject(new Error(`${what}: the view does not come to rest`)), 20000);
+      setTimeout(() => reject(new Error(`${what}: the view does not come to rest`)), PATIENCE);
     });
     equal(viewer.request, null, `${what}: a frame is waiting`);
   };
@@ -874,7 +874,7 @@ const CHECKS = {
     const wait = (type) => new Promise((resolve, reject) => {
       video.addEventListener(type, resolve, { once: true });
       video.addEventListener("error", () => reject(new Error(video.error.message)), { once: true });
-      setTimeout(() => reject(new Error(`the film does not come to "${type}"`)), 10000);
+      setTimeout(() => reject(new Error(`the film does not come to "${type}"`)), PATIENCE);
     });
     await wait("loadeddata");
     equal(`${video.videoWidth} ${video.videoHeight}`, `${width} ${height}`, "size");

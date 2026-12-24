@@ -23,14 +23,14 @@ STRUCTURE = "/?net=pcu&node.0=N16&edge.0-0=E14&nets=2"
 def results_of_view(tmp_path_factory):
     """Run the checks of the view in one browser."""
     folder = tmp_path_factory.mktemp("browser")
-    return VIEW.run(folder, DRAWING, patience=60)
+    return VIEW.run(folder, DRAWING)
 
 
 @pytest.fixture(scope="module")
 def results_of_page(tmp_path_factory):
     """Run the checks of the page and its view in one browser."""
     folder = tmp_path_factory.mktemp("browser")
-    return PAGE.run(folder, DRAWING, address=STRUCTURE, patience=60)
+    return PAGE.run(folder, DRAWING, address=STRUCTURE)
 
 
 @needs_browser

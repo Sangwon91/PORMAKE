@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 async function until(test, what) {
-  const end = performance.now() + 20000;
+  const end = performance.now() + PATIENCE;
   while (!test()) {
     if (performance.now() > end) throw new Error(`${what} did not come`);
     await sleep(20);
