@@ -522,6 +522,9 @@ function drawOptions() {
   $("mirror").value = state.mirror;
   $("fit-options").hidden = Boolean(kind);
   $("optimize").checked = state.options.optimize_orientation;
+  // Blocks that keep their orientation do not settle either.
+  $("settle").checked = state.options.settle && state.options.optimize_orientation;
+  $("settle").disabled = !state.options.optimize_orientation;
   $("accuracy").value = state.options.accuracy;
   $("gap").value = state.options.gap;
 }
@@ -1274,6 +1277,7 @@ function drawShown() {
     ...(shown === result ? {
       "RMSD of nodes": `${result.mean_rmsd.toFixed(3)} mean, ${result.max_rmsd.toFixed(3)} worst`,
       "Bonds between blocks": `at most ${result.max_joint_length.toFixed(2)} Å`,
+      "Strain per bond": describeStrain(result),
     } : {
       "Largest gap, bend": `${shown.max_gap.toFixed(2)} Å, ${shown.max_bend.toFixed(1)}°`,
     }),
@@ -1286,10 +1290,16 @@ function drawShown() {
   if (shown.mirrored) facts["Mirror images"] = shown.mirrored.length ? `of ${shown.mirrored.join(", ")}` : "none";
   if (result.charge !== null) facts["Partial charges"] = `add up to ${result.charge.toFixed(3)} e per cell`;
   drawFacts("facts", facts);
+  $("strain-hint").hidden = shown !== result || result.joint_strain === null;
   drawNumbers();
   URL.revokeObjectURL($("download").href);
   $("download").href = URL.createObjectURL(new Blob([shown.cif], { type: "chemical/x-cif" }));
   $("download").download = `${shown.title}.cif`;
+}
+
+function describeStrain({ settled, joint_strain: strain, joint_strain_before: before }) {
+  if (settled) return `${strain.toFixed(2)}, and ${before.toFixed(2)} before the blocks settled`;
+  return `${strain === null ? "not known with open ends" : strain.toFixed(2)}, the blocks stayed in their places`;
 }
 
 function describePacking({ kind, summary, room, overlaps, slip, direction }) {
@@ -1315,6 +1325,7 @@ function drawNumbers() {
   const shown = shownStructure();
   drawFacts("more-facts", shown === result ? {
     "Misfit of the net": result.relax_obj.toFixed(3),
+    ...(result.settled ? { "Symmetry kept while settling": result.settled_symmetry ?? "none" } : {}),
     "Off the best twist": `${inDegrees(result.mean_twist)} mean, ${inDegrees(result.max_twist)} worst`,
   } : {
     "Misfit of all gaps and bends": shown.relax_obj.toFixed(4),
@@ -1656,6 +1667,7 @@ function connectControls() {
   connectNetControls();
   connectBlockControls();
   $("optimize").addEventListener("change", () => setOption("optimize_orientation", $("optimize").checked));
+  $("settle").addEventListener("change", () => setOption("settle", $("settle").checked));
   $("accuracy").addEventListener("change", () => {
     setOption("accuracy", within(1, 12, Math.round(Number($("accuracy").value)) || OPTIONS.accuracy));
   });

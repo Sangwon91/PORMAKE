@@ -45,6 +45,7 @@ NUMBERS = [
     "max_rmsd",
     "mean_rmsd",
     "max_joint_length",
+    "joint_strain",
     "max_gap",
     "max_bend",
     "min_contact",
