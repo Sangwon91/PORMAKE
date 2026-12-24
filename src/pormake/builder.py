@@ -54,6 +54,7 @@ from .topology import Topology
 from .twist import (
     CLASH_WEIGHT,
     JointReport,
+    groups_by_slot,
     lay_linkers,
     measure_joints,
     stand_up,
@@ -719,11 +720,20 @@ class Builder:
         if align:
             if close_gaps:
                 _close_gaps(net, edges, located_bbs, permutations)
+            groups = [
+                None if group is None else group.moved(bb)
+                for group, bb in zip(
+                    groups_by_slot(blocks), located_bbs, strict=True
+                )
+            ]
             linkers = lay_linkers(
-                edges, net.atoms.cell[:], located_bbs, permutations
+                edges, net.atoms.cell[:], located_bbs, permutations, groups
             )
+            for slot, linker in linkers.items():
+                groups[slot] = groups[slot].moved(linker)
         else:
             linkers = self._place_linkers(net, edges, located_bbs, permutations)
+            groups = None
         for slot, linker in linkers.items():
             located_bbs[slot] = linker
         pack(net, located_bbs, gap, topology.atoms.cell[:])
@@ -756,7 +766,9 @@ class Builder:
             bond_images=bond_images,
             owners=owners,
             joint_lengths=np.linalg.norm(joints, axis=1),
-            joints=measure_joints(net, edges, located_bbs, permutations),
+            joints=measure_joints(
+                net, edges, located_bbs, permutations, groups
+            ),
         )
 
     def _arrange_nodes(

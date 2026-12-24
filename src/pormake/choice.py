@@ -137,10 +137,19 @@ class Problem:
         self._solver = np.linalg.pinv(
             design.T @ design, rcond=1e-9, hermitian=True
         )
-        self._blocks = [
-            np.eye(len(edges)) - design[edges] @ self._solver @ design[edges].T
-            for edges in self.edges
-        ]
+        # What it costs a node to change from one orientation to another
+        # depends on the residuals and on these products of its shares.
+        self._products = []
+        for share, edges in zip(self.shares, self.edges, strict=True):
+            projection = (
+                np.eye(len(edges))
+                - design[edges] @ self._solver @ design[edges].T
+            )
+            size = len(share)
+            self._products.append(
+                share.reshape(size, -1)
+                @ (projection @ share).reshape(size, -1).T
+            )
 
     def _residuals(self, wanted, edges=slice(None)):
         """Return the part of the wanted vectors that no net can have.
@@ -160,21 +169,33 @@ class Problem:
             wanted[:, self.edges[n]] += self.shares[n][states]
         return wanted
 
-    def _strain_changes(self, node, shares, residuals):
-        """Return how the strain changes when a node contributes shares.
+    def _node_costs(self, node, states, residuals):
+        """Return the cost of every orientation of a node.
+
+        The other nodes stay as they are, and what does not depend on this
+        node is left out.
 
         Parameters
         ----------
         node : int
             The node.
-        shares : numpy.ndarray of shape (m, n_edges_of_node, 3)
-            Changes of its contribution to the wanted vectors.
+        states : list of int
+            Orientations of all nodes.
         residuals : numpy.ndarray of shape (n_edges, 3)
-            Residuals before the change.
+            Residuals of the wanted vectors for these orientations.
         """
-        slopes = 2 * residuals[self.edges[node]]
-        slopes = slopes + self._blocks[node] @ shares
-        return np.sum(shares * slopes, axis=(1, 2))
+        costs = self.own[node].copy()
+        for other, table in self.tables[node].items():
+            costs += table[:, states[other]]
+        if self.shape_weight == 0:
+            return costs
+        shares, products = self.shares[node], self._products[node]
+        slopes = shares.reshape(len(shares), -1) @ (
+            residuals[self.edges[node]].ravel()
+        )
+        return costs + self.shape_weight * (
+            2 * slopes + np.diagonal(products) - 2 * products[:, states[node]]
+        )
 
     def costs(self, choices):
         """Return the total cost of each of some choices.
@@ -244,7 +265,8 @@ class Problem:
                 continue
             states = [*best[:node], state, *best[node + 1 :]]
             around = self._improve(states, fixed=node)
-            states = self._improve(around)
+            # The others have settled already.
+            states = self._improve(around, first=node)
             found[around], cost = self.costs([around, states])
             found[states] = cost
             if cost < lowest - MIN_GAIN:
@@ -313,31 +335,33 @@ class Problem:
             states[n] = first_lowest(costs)
         return [states[n] for n in range(len(states))]
 
-    def _improve(self, states, fixed=None):
+    def _improve(self, states, fixed=None, first=0):
         """Change single nodes for the better until none is left to change.
 
-        The node ``fixed`` keeps its orientation.
+        The node ``fixed`` keeps its orientation. The search begins with the
+        node ``first``.
         """
         states = list(states)
         (residuals,) = self._residuals(self._wanted([states]))
-        changed = True
-        while changed:
-            changed = False
-            for n, now in enumerate(states):
-                if self.sizes[n] == 1 or n == fixed:
-                    continue
-                costs = self.own[n].copy()
-                for other, table in self.tables[n].items():
-                    costs += table[:, states[other]]
-                shares = self.shares[n] - self.shares[n][now]
-                costs += self.shape_weight * self._strain_changes(
-                    n, shares, residuals
+        nodes = deque(
+            n for n, size in enumerate(self.sizes) if size > 1 and n != fixed
+        )
+        nodes.rotate(-sum(n < first for n in nodes))
+        unchanged = 0
+        while unchanged < len(nodes):
+            node = nodes[0]
+            nodes.rotate(-1)
+            unchanged += 1
+            now = states[node]
+            costs = self._node_costs(node, states, residuals)
+            best = first_lowest(costs)
+            if costs[best] < costs[now] - SAME_COST:
+                states[node] = best
+                shares = self.shares[node]
+                residuals += self._residuals(
+                    shares[best] - shares[now], self.edges[node]
                 )
-                best = first_lowest(costs)
-                if costs[best] < costs[now] - SAME_COST:
-                    states[n] = best
-                    residuals += self._residuals(shares[best], self.edges[n])
-                    changed = True
+                unchanged = 0
         return tuple(states)
 
     def repeated(self, repeats):

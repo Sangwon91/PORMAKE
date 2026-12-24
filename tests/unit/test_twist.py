@@ -401,6 +401,26 @@ def crowded(database):
     return rods, bbs, cell, framework
 
 
+@pytest.mark.parametrize("name", ["N16", "N10", "N337", "E14", "E1", "E185"])
+def test_groups_can_be_moved_with_their_block(database, name):
+    """The shortcut gives what a new search on the moved block finds."""
+    bb = database.get_bb(name)
+    moved = bb.copy()
+    rotation = Rotation.from_rotvec([0.4, -1.9, 0.7]).as_matrix()
+    moved.atoms.positions = bb.atoms.positions @ rotation + [3.0, 1.0, -2.0]
+    groups, expected = (
+        connection_groups(bb).moved(moved),
+        connection_groups(moved),
+    )
+    np.testing.assert_allclose(groups.vectors, expected.vectors, atol=1e-9)
+    # The sign of a normal is arbitrary.
+    np.testing.assert_allclose(
+        np.einsum("ni,nj->nij", groups.normals, groups.normals),
+        np.einsum("ni,nj->nij", expected.normals, expected.normals),
+        atol=1e-9,
+    )
+
+
 @pytest.mark.parametrize("squeeze", [1.0, 0.25])
 def test_clash_function_counts_every_pair_except_bonds_and_angles(
     crowded, squeeze

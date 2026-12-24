@@ -24,7 +24,7 @@ number ``exp(2j * t)`` captures exactly that. It is 0 for a group without a
 plane.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from ase.data import vdw_radii
@@ -151,6 +151,10 @@ class Groups:
         The atom each connection point is attached to.
     bonded : list of list of int
         The atoms every atom of the block is bonded to.
+    corners : tuple of int
+        Three atoms that tell how the block is oriented.
+    frame : numpy.ndarray of shape (3, 3)
+        Axes defined by them, as rows.
     """
 
     normals: np.ndarray
@@ -159,6 +163,22 @@ class Groups:
     numbers: np.ndarray
     attached: list
     bonded: list
+    corners: tuple
+    frame: np.ndarray
+
+    def moved(self, bb):
+        """Return the groups of a copy of the block that was turned or shifted.
+
+        This is much faster than :func:`connection_groups`.
+        """
+        frame = _frame_of(bb.atoms.positions, self.corners)
+        rotation = self.frame.T @ frame
+        return replace(
+            self,
+            normals=self.normals @ rotation,
+            vectors=self.vectors @ rotation,
+            frame=frame,
+        )
 
     def tips(self, points, axis, side, rotations=None):
         """Return what a neighbor sees of some connection points.
@@ -215,6 +235,7 @@ def connection_groups(bb):
         dtype=int,  # Not implied when a block consists of a single atom.
     ).reshape(len(members), size, 2)
     atoms, bonds = filled[..., 0], filled[..., 1]
+    corners = _find_corners(bb.atoms.positions)
     return Groups(
         connection_normals(bb),
         bb.atoms.positions[atoms] - bb.connection_points[:, np.newaxis],
@@ -222,13 +243,38 @@ def connection_groups(bb):
         bb.atoms.numbers[atoms],
         attached,
         bonded,
+        corners,
+        _frame_of(bb.atoms.positions, corners),
     )
 
 
-def _groups_by_slot(bbs):
+def _find_corners(positions):
+    """Return three atoms that span a large triangle, if there are any."""
+    first = 0
+    arms = positions - positions[first]
+    second = int(np.argmax(np.sum(arms**2, axis=1)))
+    heights = np.cross(arms, arms[second])
+    return first, second, int(np.argmax(np.sum(heights**2, axis=1)))
+
+
+def _frame_of(positions, corners):
+    """Return a frame, as rows, that turns with the atoms of a block.
+
+    If all atoms lie on a line, the frame only follows the line.
+    """
+    first, second, third = positions[list(corners)]
+    across = cross(second - first, third - first)
+    if across @ across < 1e-12:
+        return _axis_frame(second - first)
+    axis, up = unit(second - first), unit(across)
+    return np.array([axis, cross(up, axis), up])
+
+
+def groups_by_slot(bbs):
     """Return the groups of all blocks. Slots often share a block."""
-    known = {id(bb): connection_groups(bb) for bb in bbs if bb is not None}
-    return [None if bb is None else known[id(bb)] for bb in bbs]
+    blocks = {id(bb): bb for bb in bbs if bb is not None}
+    groups = {key: connection_groups(bb) for key, bb in blocks.items()}
+    return [None if bb is None else groups[id(bb)] for bb in bbs]
 
 
 def connection_normals(bb):
@@ -501,7 +547,7 @@ class _Rod:
         return start + sense * preferred_twist(energy)
 
 
-def lay_linkers(edges, cell, bbs, permutations):
+def lay_linkers(edges, cell, bbs, permutations, groups=None):
     """Lay linkers between placed nodes and turn them to fit in.
 
     Every linker gets the twist that suits the groups it is bonded to best,
@@ -518,13 +564,16 @@ def lay_linkers(edges, cell, bbs, permutations):
         Placed blocks in the node slots, linkers in the edge slots.
     permutations : list
         Connection-point permutations by slot.
+    groups : list of Groups or None, optional
+        The groups of ``bbs`` if they are known.
 
     Returns
     -------
     dict
         Maps every edge slot with a linker to its placed copy.
     """
-    groups = _groups_by_slot(bbs)
+    if groups is None:
+        groups = groups_by_slot(bbs)
     rods = [
         _mount(edge, cell, bbs, groups, permutations)
         for edge in edges
@@ -627,10 +676,15 @@ def _avoid_clashes(rods, cell, bbs):
     steps = np.radians(np.arange(0, 360, CLASH_SCAN_STEP))
     fine_steps = np.radians(np.arange(1 - CLASH_SCAN_STEP, CLASH_SCAN_STEP))
 
+    # A linker only needs another look after one beside it was turned.
+    can_turn = {rods[n].slot for n in turnable}
+    unsettled = set(can_turn)
     for _ in range(MAX_CLASH_SWEEPS):
-        turned = False
         for n in turnable:
             rod = rods[n]
+            if rod.slot not in unsettled:
+                continue
+            unsettled.remove(rod.slot)
             clash = _clash_function(rod, crowd, neighbors[n], cell)
             now = clash(twists[n])
             if now == 0:
@@ -648,8 +702,8 @@ def _avoid_clashes(rods, cell, bbs):
                 crowd.positions[rod.slot] = rod.positions(start)[
                     crowd.atoms[rod.slot]
                 ]
-                turned = True
-        if not turned:
+                unsettled |= can_turn & {slot for slot, _ in neighbors[n]}
+        if not unsettled:
             break
     return twists
 
@@ -765,7 +819,7 @@ class JointReport:
     strain: float
 
 
-def measure_joints(topology, edges, bbs, permutations):
+def measure_joints(topology, edges, bbs, permutations, groups=None):
     """Measure how far all joints are from what the blocks prefer.
 
     Parameters
@@ -778,13 +832,16 @@ def measure_joints(topology, edges, bbs, permutations):
         Placed building blocks by slot.
     permutations : list
         Connection-point permutations by slot.
+    groups : list of Groups or None, optional
+        The groups of ``bbs`` if they are known.
 
     Returns
     -------
     JointReport
     """
     cell = topology.atoms.cell[:]
-    groups = _groups_by_slot(bbs)
+    if groups is None:
+        groups = groups_by_slot(bbs)
     residuals = np.full((topology.n_slots, 2), np.nan)
     strain = 0.0
 
@@ -857,9 +914,11 @@ def _compare_with_preferred(first, second, gap):
         What the joint would gain by turning to the preferred twist.
     """
     start = _coplanar_twist(first, second)
-    scan = joint_energy(first, second.turned((start or 0.0) + TWISTS), gap)
+    twists = np.append((start or 0.0) + TWISTS, 0.0)
+    *scan, now = joint_energy(first, second.turned(twists), gap)
+    scan = np.array(scan)
     # The scan may just miss the lowest energy, and nothing is better than that.
-    energy = max(float(joint_energy(first, second, gap) - scan.min()), 0.0)
+    energy = max(float(now - scan.min()), 0.0)
     if start is None:
         return np.nan, energy
     # Planes are the same after half a turn, and after a reflection.

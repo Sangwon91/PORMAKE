@@ -42,6 +42,7 @@ from .twist import (
     CLASH_WEIGHT,
     TWISTS,
     connection_groups,
+    groups_by_slot,
     is_straight,
     joint_energy,
     unit,
@@ -111,6 +112,10 @@ class NodeOrientations:
         self._edges = edges
         self._bbs = bbs
         self._permutations = permutations
+        linkers = [None] * len(bbs)
+        for edge in edges:
+            linkers[edge.slot] = bbs[edge.slot]
+        self._linker_groups = groups_by_slot(linkers)
         views = {}
         for slot in self.slots:
             key = id(fits[slot])
@@ -255,7 +260,8 @@ class NodeOrientations:
                 None if order is None else tuple(order),
             )
             if key not in rated:
-                rated[key] = _rate_edge(ends, edge, axis, linker, order)
+                groups = self._linker_groups[edge.slot]
+                rated[key] = _rate_edge(ends, edge, axis, linker, groups, order)
             joints.append(Joint(*nodes, edge.image, *rated[key]))
         return joints
 
@@ -401,11 +407,11 @@ def _describe_atoms(bb, rotations):
     return turned.reshape(len(rotations), -1)
 
 
-def _rate_edge(ends, edge, axis, linker, permutation):
+def _rate_edge(ends, edge, axis, linker, groups, permutation):
     """Return all but the place of the joint that an edge makes.
 
     ``ends`` holds a number, the :class:`_View` and the rotations of the nodes
-    at both ends.
+    at both ends, and ``groups`` are those of the linker.
     """
     first, second = (
         view.tips(connection, axis, side, rotations)
@@ -430,7 +436,6 @@ def _rate_edge(ends, edge, axis, linker, permutation):
     else:
         # The linker is free to turn, so every angle between the nodes and
         # the linker is possible, but not independently of each other.
-        groups = connection_groups(linker)
         energies = []
         for tips, point, side in zip(
             (first, second), order, (-1, 1), strict=True
