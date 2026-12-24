@@ -383,20 +383,10 @@ def test_every_bundled_net_is_in_the_index(bundled):
         assert index[key] == entry
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("part", range(8))
-def test_the_index_is_right(bundled, part):
-    index = net_identity._index()
-    for path in sorted(bundled.topo_dir.glob("*.cgd"))[part::8]:
-        key, entry = index_entry(path)
-        assert index[key] == entry
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("part", range(16))
-def test_every_bundled_net_is_recognized(bundled, part):
-    rng = np.random.default_rng(part)
-    for name in bundled.topology_list[part::16]:
+def test_bundled_nets_are_recognized(bundled):
+    """The script that writes the index checks all; these are a sample."""
+    rng = np.random.default_rng(0)
+    for name in bundled.topology_list[::40]:
         graph = graph_from_topology(bundled.get_topology(name))
         pieces = components(disguised(graph, rng))
         for piece in pieces:
