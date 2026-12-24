@@ -199,11 +199,11 @@ def draft(**changes):
         ({"rmsds": np.array([0.105, 0.025]), "relax_obj": 0.06}, True),
         # One node fits worse although the average improves.
         ({"rmsds": np.array([0.12, 0.00])}, False),
-        # The worst node is as before but the average is higher.
-        ({"rmsds": np.array([0.10, 0.06])}, False),
+        # Only the worst node counts. The strain rates the joints of all.
+        ({"rmsds": np.array([0.10, 0.06])}, True),
         # The nodes fit, but the cell had to give way.
         ({"relax_obj": 0.08}, False),
     ],
 )
-def test_draft_must_not_fit_worse_in_any_respect(changes, accepted):
+def test_draft_must_not_fit_worse(changes, accepted):
     assert draft(**changes).fits_like(draft()) == accepted

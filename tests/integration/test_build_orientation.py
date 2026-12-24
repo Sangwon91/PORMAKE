@@ -358,6 +358,18 @@ def test_second_estimate_helps_where_the_first_one_fails(builder, database):
     assert framework.info["max_rmsd"] < 0.4
 
 
+def test_the_worst_node_decides_whether_a_fit_is_acceptable(builder, database):
+    """Shorter joints are worth it if some nodes fit worse, but none is bad."""
+    first, best = (
+        build(
+            builder, database, "dia", ["N305"], "E14", optimize_orientation=o
+        ).info
+        for o in (False, True)
+    )
+    assert best["max_rmsd"] < first["max_rmsd"]
+    assert best["max_joint_length"] < 1.6 < first["max_joint_length"]
+
+
 def test_no_structure_is_built_in_vain(database, monkeypatch):
     """Both estimates often lead to the same choice, or to no better one."""
     builder = pormake.Builder()

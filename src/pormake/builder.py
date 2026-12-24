@@ -13,7 +13,8 @@ The build proceeds in stages:
 2. assemble the structure: rescale the net to the real building-block sizes
    with the :class:`~pormake.scaler.Scaler`, place the nodes on it, lay the
    linkers between them, turned to match their neighbors
-   (:mod:`~pormake.twist`), drop the "X" connection points and fuse the bonds
+   (:mod:`~pormake.twist`), fit the cell of layers and rods to their atoms
+   (:mod:`~pormake.layers`), drop the "X" connection points and fuse the bonds
    they stood for;
 3. where nodes fit equally well in several orientations, pick the ones that
    suit their neighbors and the shape of the net
@@ -114,7 +115,6 @@ class _Draft:
         """Return whether nodes and cell fit as well as in another draft."""
         return (
             self.rmsds.max() <= other.rmsds.max() + MAX_RMSD_INCREASE
-            and self.rmsds.mean() <= other.rmsds.mean() + MAX_RMSD_INCREASE
             and self.relax_obj <= other.relax_obj + MAX_MISFIT_INCREASE
         )
 
