@@ -550,14 +550,14 @@ def test_blocks_are_listed_without_connection_points(client, database):
         "connection_points": 3,
         "formula": "C6H3",
     }
-    assert by_name["E41"]["length"] == pytest.approx(9.2, abs=0.05)
+    assert by_name["E41"]["length"] == pytest.approx(7.9, abs=0.05)
 
 
 def test_block_structure_is_complete(client):
     """The 3D view gets the atoms and bonds of the file."""
     block = client.get("/api/building-blocks/N10").json
     assert len(block["atoms"]) == 12
-    assert block["atoms"][9] == ["X", -0.75, 0.0, 0.0]
+    assert block["atoms"][9] == ["X", -0.6088, 0.0, 0.0]
     assert len(block["bonds"]) == 12
     assert [9, 0] in block["bonds"]
 
@@ -813,7 +813,7 @@ def test_build_returns_the_structure(client, tmp_path):
     assert result["title"] == "tbo-N10-N409"
     assert result["cif"].count("data_tbo-N10-N409\n") == 1
     assert result["formula"] == "C288H96Cu48O192"
-    assert result["cell"][0] == pytest.approx(27.14, rel=5e-2)
+    assert result["cell"][0] == pytest.approx(26.34, rel=1e-2)
     assert 0 <= result["mean_rmsd"] <= result["max_rmsd"] < 0.1
     assert result["warnings"] == []
 

@@ -1,0 +1,188 @@
+"""Check the geometry and the bonds of every bundled building block.
+
+Until 0.2.3 the hand-drawn blocks had 1.54 A for every bond, benzene rings and
+triple bonds included, which made cells up to 5 % too large. The ranges here
+are wide enough for blocks cut from crystal structures, with their noise and
+disorder, and narrow enough to catch such a drawing.
+
+The exceptions are blocks from disordered or poorly refined crystals, or with
+a bond type that does not fit the distance. A test also fails when a listed
+block no longer needs its exception.
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from ase.data import atomic_numbers, covalent_radii
+
+import pormake
+from pormake.utils import METAL_LIKE
+
+BBS = Path(pormake.__file__).parent / "database" / "bbs"
+
+# Mean length of all bonds of one kind in a block, in angstrom.
+MEAN_LENGTHS = {
+    ("C", "C", "A"): (1.27, 1.45),
+    ("C", "N", "A"): (1.24, 1.45),
+    ("N", "N", "A"): (1.26, 1.42),
+    ("C", "O", "A"): (1.13, 1.45),
+    ("C", "C", "D"): (1.28, 1.45),
+    ("N", "N", "D"): (1.20, 1.30),
+    ("C", "C", "T"): (1.15, 1.25),
+}
+MEAN_EXCEPTIONS = {
+    ("C", "C", "A"): {"N471"},
+    ("C", "C", "D"): {"E111", "E119", "E213", "E225", "N367", "N471"},
+    ("C", "C", "T"): {"E170"},
+    ("N", "N", "D"): {"E119", "N498"},
+}
+
+# Length of each single bond, whatever its type.
+LENGTHS = {
+    ("C", "C"): (1.15, 1.63),
+    ("C", "N"): (1.10, 1.56),
+    ("C", "O"): (1.10, 1.57),
+    ("C", "H"): (0.80, 1.25),
+}
+LENGTH_EXCEPTIONS = {
+    ("C", "C"): {"N207", "N367", "N404", "N468"},
+    ("C", "N"): {"N207", "N595"},
+    ("C", "O"): {"N52", "N662", "N696"},
+}
+
+
+@pytest.fixture(scope="module")
+def blocks():
+    return [pormake.BuildingBlock(path) for path in sorted(BBS.glob("*.xyz"))]
+
+
+def bond_lengths(block):
+    """Return (symbols in alphabetical order, bond type, length) per bond."""
+    symbols = block.atoms.get_chemical_symbols()
+    ends = block.atoms.positions[block.bonds]
+    lengths = np.linalg.norm(ends[:, 0] - ends[:, 1], axis=1)
+    return [
+        (tuple(sorted((symbols[i], symbols[j]))), bond_type, length)
+        for (i, j), bond_type, length in zip(
+            block.bonds, block.bond_types, lengths, strict=True
+        )
+    ]
+
+
+def test_all_blocks_are_checked(blocks):
+    assert len(blocks) == 867
+
+
+def test_every_bond_is_listed_once(blocks):
+    def is_wrong(block):
+        pairs = {frozenset(bond) for bond in block.bonds.tolist()}
+        return len(pairs) != len(block.bonds) or min(map(len, pairs)) < 2
+
+    assert [b.name for b in blocks if is_wrong(b)] == []
+
+
+def test_connection_points_and_hydrogens_have_one_bond(blocks):
+    def is_wrong(block):
+        n_bonds = np.bincount(block.bonds.ravel(), minlength=block.n_atoms)
+        symbols = np.array(block.atoms.get_chemical_symbols())
+        return (n_bonds[np.isin(symbols, ["X", "H"])] != 1).any()
+
+    assert [b.name for b in blocks if is_wrong(b)] == []
+
+
+@pytest.mark.parametrize("kind", MEAN_LENGTHS, ids="-".join)
+def test_mean_length_fits_the_bond_type(blocks, kind):
+    low, high = MEAN_LENGTHS[kind]
+    wrong = set()
+    for block in blocks:
+        lengths = [
+            d for pair, t, d in bond_lengths(block) if (*pair, t) == kind
+        ]
+        if lengths and not low <= np.mean(lengths) <= high:
+            wrong.add(block.name)
+    assert wrong == MEAN_EXCEPTIONS.get(kind, set())
+
+
+@pytest.mark.parametrize("kind", LENGTHS, ids="-".join)
+def test_each_bond_length_is_possible(blocks, kind):
+    low, high = LENGTHS[kind]
+    wrong = {
+        block.name
+        for block in blocks
+        for pair, _, length in bond_lengths(block)
+        if pair == kind and not low <= length <= high
+    }
+    assert wrong == LENGTH_EXCEPTIONS.get(kind, set())
+
+
+def test_connection_points_are_half_a_bond_away(blocks):
+    """0.75 A for carbon; crystals with a tilted junction vary around it."""
+    wrong = {
+        block.name
+        for block in blocks
+        for pair, _, length in bond_lengths(block)
+        if "X" in pair and not 0.5 <= length <= 1.07
+    }
+    assert wrong == {"E143", "N608", "N617"}
+
+
+def test_bonds_and_distances_fit_the_covalent_radii(blocks):
+    """Bonded atoms touch, others do not overlap."""
+    overlong, too_short, overlapping = set(), set(), set()
+    for block in blocks:
+        symbols = np.array(block.atoms.get_chemical_symbols())
+        real = np.flatnonzero(symbols != "X")
+        radii = covalent_radii[[atomic_numbers[s] for s in symbols[real]]]
+        ratio = np.linalg.norm(
+            block.atoms.positions[real, None] - block.atoms.positions[real],
+            axis=-1,
+        ) / (radii[:, None] + radii)
+        bonded = np.zeros((block.n_atoms, block.n_atoms), dtype=bool)
+        bonded[tuple(block.bonds.T)] = True
+        bonded = (bonded | bonded.T)[np.ix_(real, real)]
+        if (ratio[bonded] > 1.33).any():
+            overlong.add(block.name)
+        if (ratio[bonded] < 0.67).any():
+            too_short.add(block.name)
+
+        # Metals of a cluster are close to each other without a bond.
+        metal = np.isin(symbols[real], METAL_LIKE)
+        limit = np.where(metal[:, None] | metal, 0.8, 1.2)
+        np.fill_diagonal(limit, 0)
+        if (~bonded & (ratio < limit)).any():
+            overlapping.add(block.name)
+    assert overlong == set()
+    assert too_short == {"N191", "N349", "N498", "N655"}
+    assert overlapping == {"N15"}
+
+
+def test_no_atom_is_on_a_foreign_connection_point(blocks):
+    wrong = set()
+    for block in blocks:
+        distances = np.linalg.norm(
+            block.connection_points[:, None] - block.atoms.positions, axis=-1
+        )
+        for x, row in zip(
+            block.connection_point_indices, distances, strict=True
+        ):
+            bonded = block.bonds[(block.bonds == x).any(axis=1)].ravel()
+            if np.delete(row, bonded).min() < 0.8:
+                wrong.add(block.name)
+    assert wrong == {"N484"}
+
+
+@pytest.mark.parametrize(
+    ("name", "size"),
+    [("E14", 4.30), ("E34", 8.65), ("E44", 2.70), ("N10", 3.72)],
+)
+def test_size_of_common_blocks(blocks, name, size):
+    """Largest distance between connection points, from measured molecules.
+
+    Benzene has 1.397 A, the bond between the rings of biphenyl 1.49 A,
+    acetylene 1.203 A; each connection point adds 0.75 A.
+    """
+    [block] = [b for b in blocks if b.name == name]
+    points = block.connection_points
+    distances = np.linalg.norm(points[:, None] - points, axis=-1)
+    assert distances.max() == pytest.approx(size, abs=0.03)
