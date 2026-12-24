@@ -4,29 +4,6 @@ import pytest
 
 import pormake
 
-# The tests of these files share the results of one browser.
-IN_BROWSER = ("test_web_page.py", "test_web_render.py")
-
-
-@pytest.hookimpl(optionalhook=True)
-def pytest_xdist_make_scheduler(config, log):
-    """With ``-n``, let one worker run all tests in a browser.
-
-    Every other worker with one of them would start the same browser again, and
-    several at the same time are too slow for small computers. The groups of
-    pytest-xdist 3.8 (``--dist=loadgroup``) do not work with pytest 9.2.
-    """
-    if config.option.dist != "load":
-        return None
-    from xdist.scheduler import LoadScopeScheduling
-
-    class OneBrowser(LoadScopeScheduling):
-        def _split_scope(self, nodeid):
-            file = nodeid.split("::")[0]
-            return "browser" if file.endswith(IN_BROWSER) else nodeid
-
-    return OneBrowser(config, log)
-
 
 @pytest.fixture(scope="session")
 def database():
