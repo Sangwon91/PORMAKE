@@ -37,16 +37,19 @@ def uio66(database):
     )
 
 
-def half(linker, name):
+def half(linker, name, close=True):
     """Return a cap: the piece of a linker at its first connection point.
 
-    If the linker is in one piece, a hydrogen atom closes the other end.
+    If the linker is in one piece, a hydrogen atom closes the other end, or
+    nothing does.
     """
     first, second = linker.connection_point_indices
     atoms, bonds = linker.atoms.copy(), linker.bonds
     anchor = linker.attached_atoms[1]
     graph = nx.Graph(bonds.tolist())
-    if nx.has_path(graph, first, second):
+    if not close:
+        graph.remove_node(second)
+    elif nx.has_path(graph, first, second):
         out = atoms.positions[second] - atoms.positions[anchor]
         atoms.symbols[second] = "H"
         atoms.positions[second] = atoms.positions[anchor] + 1.08 * (
@@ -57,7 +60,11 @@ def half(linker, name):
     return pm.BuildingBlock.from_atoms(
         atoms[kept],
         name,
-        [(number[i], number[j]) for i, j in bonds.tolist() if i in number],
+        [
+            (number[i], number[j])
+            for i, j in bonds.tolist()
+            if i in number and j in number
+        ],
     )
 
 
@@ -386,9 +393,13 @@ def test_the_node_that_is_bonded_directly(database, builder):
     )
 
 
-@pytest.mark.parametrize("missing", ["linker", "node"])
+@pytest.mark.parametrize("missing", ["linker", "node", "zinc only"])
 def test_zif8_settles_as_if_it_were_whole(database, builder, missing):
-    """The linkers are bent, so clusters and linkers leave their slots."""
+    """The linkers are bent, so clusters and linkers leave their slots.
+
+    Without a zinc atom, its four linkers hang on one end. Methyl groups are in
+    each other's way if a linker is turned over.
+    """
     net = database.get_topo("sod")
     bbs = builder.make_bbs_by_type(
         net,
@@ -403,8 +414,16 @@ def test_zif8_settles_as_if_it_were_whole(database, builder, missing):
     else:
         gone = int(net.node_indices[0])
         touched = {gone} | beside(net, gone)
-        bbs = pm.remove_nodes(net, bbs, gone)
+        cap = "H"
+        if missing == "zinc only":
+            linker = database.get_bb("E_2-methylimidazolate")
+            cap = half(linker, "imidazolate", close=False)
+        bbs = pm.remove_nodes(net, bbs, gone, cap)
     framework = build(builder, net, bbs)
+    if missing == "zinc only":
+        assert framework.info["min_contact"] == pytest.approx(
+            whole.info["min_contact"], abs=1e-3
+        )
     for key in ("settled", "strain", "strain_before", "settled_symmetry"):
         assert framework.info[key] == whole.info[key]
     assert framework.info["min_contact"] >= CLASH_FRACTION

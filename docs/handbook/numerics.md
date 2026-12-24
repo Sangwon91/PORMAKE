@@ -174,6 +174,8 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 | --- | --- | --- | --- |
 | `RADII` | H 0.33, C 0.75 | `src/pormake/capping.py` | Distance of a cap from its connection point. Two of them add up to 1.08 for C–H, 0.99 for O–H and 1.50 for C–C. Other elements have their covalent radius |
 | `BOND_SCALE` | 1.2 | `src/pormake/capping.py` | Two caps on one linker must not come closer than this many times the sum of their covalent radii |
+| `TURN_STEP` | 10 | `src/pormake/capping.py` | Step in which a cap that is not flat is turned about its bond, to find where its atoms are closest to those of the old block. A flat cap in the plane of a flat group has two positions only |
+| `SAME_MISFIT` | 1e-3 | `src/pormake/capping.py` | Turns whose distances to the atoms of the old block differ by less are equally good, and the first one is taken. Otherwise rounding would decide for symmetric caps |
 | `SAME_PLACE` | 1e-6 | `src/pormake/building_block.py` | If the connection points of a block and of the one it replaces are farther apart, it was moved, and it is treated like any other block |
 
 ## Rods and sheets
