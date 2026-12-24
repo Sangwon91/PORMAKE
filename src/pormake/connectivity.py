@@ -336,12 +336,6 @@ def _error(net: NetDescription, reason: str) -> NetConnectivityError:
     return NetConnectivityError(f"net {net.name}{where}: {reason}")
 
 
-def _ambiguous(net: NetDescription, difference: str) -> AmbiguousNetError:
-    """Return an error that tells how the possible nets differ."""
-    message = str(_error(net, f"its edges are ambiguous: {difference}"))
-    return AmbiguousNetError(message)
-
-
 @functools.cache
 def _operations(space_group: str) -> _Symmetry:
     """Look up a space group, keeping the order ``pymatgen`` gives it."""
@@ -832,8 +826,8 @@ def _with_doubts(
         if settled:
             _log_replaced(net, suspects)
             return rival
-        if difference := _difference(result, rival):
-            raise _ambiguous(net, difference)
+        if error := _difference(net, result, rival):
+            raise error
         logger.warning(
             "Net %s: the edge center %s may be misprinted. It gives edges of "
             "length %.4g, while none is longer than %.4g in another net with "
@@ -907,8 +901,8 @@ def _first_consistent(
             continue
         if _is_settled(net):
             return expanded, ""
-        if result and (difference := _difference(result, expanded)):
-            raise _ambiguous(net, difference)
+        if result and (error := _difference(net, result, expanded)):
+            raise error
         if longest * _LENGTH_TOLERANCE < shortest:
             result, shortest = expanded, longest
     return result, reason or (
@@ -916,21 +910,28 @@ def _first_consistent(
     )
 
 
-def _difference(first: ExpandedNet, second: ExpandedNet) -> str | None:
-    """Tell how two nets that fit the same description differ."""
-    fewer, more = sorted([count_copies(first), count_copies(second)])
-    if fewer != more:
-        return (
+def _difference(
+    net: NetDescription, first: ExpandedNet, second: ExpandedNet
+) -> AmbiguousNetError | None:
+    """Return an error if two nets that fit a description differ."""
+    copies = tuple(sorted([count_copies(first), count_copies(second)]))
+    shells = (
+        sorted(coordination_sequences(expanded, 6).tolist())
+        for expanded in (first, second)
+    )
+    if copies[0] != copies[1]:
+        fewer, more = copies
+        reason = (
             f"they fit {fewer} or {more} interpenetrating nets; "
             f"choose with copies={fewer} or copies={more}"
         )
-    shells = (
-        sorted(coordination_sequences(net, 6).tolist())
-        for net in (first, second)
-    )
-    if operator.ne(*shells):
-        return "they fit nets with different coordination sequences"
-    return None
+    elif operator.ne(*shells):
+        copies = ()
+        reason = "they fit nets with different coordination sequences"
+    else:
+        return None
+    message = _error(net, f"its edges are ambiguous: {reason}")
+    return AmbiguousNetError(str(message), copies)
 
 
 def _options_of_edge(

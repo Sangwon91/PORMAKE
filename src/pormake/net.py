@@ -171,8 +171,21 @@ class NetFormatError(ValueError):
 
 
 class NetConnectivityError(ValueError):
-    """The edges of a net do not reproduce its declared coordination."""
+    """The edges of a net do not reproduce its declared coordination.
+
+    Attributes
+    ----------
+    copies : tuple of int
+        The numbers of interpenetrating nets to choose from, if passing one of
+        them as ``copies`` settles the matter, and otherwise empty.
+    """
+
+    copies: tuple[int, ...] = ()
 
 
 class AmbiguousNetError(NetConnectivityError):
     """The description fits several nets, e.g. two or four copies of one."""
+
+    def __init__(self, message: str, copies: tuple[int, ...] = ()):
+        super().__init__(message)
+        self.copies = copies

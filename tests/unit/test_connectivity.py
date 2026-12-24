@@ -12,6 +12,7 @@ how the pieces of a weaving are entangled.
 """
 
 import dataclasses
+import pickle
 import time
 import warnings
 
@@ -192,6 +193,17 @@ def test_contradictory_records_are_refused(name, reason):
     with pytest.raises(NetConnectivityError, match=reason) as error:
         Topology.from_net(rcsr_nets()[name])
     assert f"net {name} (" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "name, copies", [("qaa", (1, 3)), ("qyc", ()), ("qca", ())]
+)
+def test_an_error_lists_the_numbers_of_copies_to_choose_from(name, copies):
+    """A program that offers the choice need not parse the message."""
+    with pytest.raises(NetConnectivityError) as error:
+        Topology.from_net(rcsr_nets()[name])
+    assert error.value.copies == copies
+    assert pickle.loads(pickle.dumps(error.value)).copies == copies
 
 
 @pytest.mark.parametrize("copies", [1, 3])
