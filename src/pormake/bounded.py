@@ -12,7 +12,9 @@ import signal
 import sys
 import threading
 import time
+import types
 import warnings
+from contextlib import contextmanager
 from pathlib import Path
 
 from .log import console_log_handler
@@ -37,7 +39,8 @@ class BoundedWorker:
     Parameters
     ----------
     task : callable
-        A function on the top level of a module.
+        A function on the top level of a module, but not of the script that is
+        being run, because the process does not load that.
     seconds : float
         Longest time for one task.
     gigabytes : float
@@ -117,9 +120,25 @@ class BoundedWorker:
         self._process = _PROCESSES.Process(
             target=_serve, args=(theirs, self.task), daemon=True
         )
-        self._process.start()
+        with _script_hidden():
+            self._process.start()
         # The process now holds the only one, so its end is noticed.
         theirs.close()
+
+
+@contextmanager
+def _script_hidden():
+    """Keep a new process from running the script of the user again.
+
+    Python loads it in the new process in case the task is defined there. Without
+    ``if __name__ == "__main__":`` in it, everything in it would be done twice.
+    """
+    script = sys.modules["__main__"]
+    sys.modules["__main__"] = types.ModuleType("__main__")
+    try:
+        yield
+    finally:
+        sys.modules["__main__"] = script
 
 
 def _serve(connection, task):

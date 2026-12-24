@@ -71,3 +71,22 @@ def test_memory_of_another_process_is_known():
         process.communicate(b"\n")
     assert 200_000_000 < used < 300_000_000
     assert memory_of(process.pid) == 0
+
+
+def test_a_plain_script_can_use_it(tmp_path):
+    """A script needs no ``if __name__ == "__main__":`` and runs only once."""
+    script = tmp_path / "script.py"
+    script.write_text(
+        "import math\n"
+        "from pormake.bounded import BoundedWorker\n"
+        "print('started')\n"
+        "with BoundedWorker(math.sqrt, seconds=60, gigabytes=1) as worker:\n"
+        "    print(worker.run(4.0))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.stdout.split() == ["started", "2.0"], done.stderr
