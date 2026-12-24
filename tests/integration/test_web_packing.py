@@ -6,6 +6,7 @@ from wsgiref.util import setup_testing_defaults
 
 import numpy as np
 import pytest
+from cif_tools import assert_same_file
 
 from pormake import cli
 from pormake.web import builds
@@ -163,7 +164,9 @@ def test_the_command_line_packs_like_the_page(app, tmp_path, capsys):
     assert "closest atoms of different nets: 14" in out
     result = ask(app, "/api/builds", MOF_5 | {"nets": 2, "removed": [1]})
     name = f"data_{result['title']}\n"
-    assert output.read_text() == result["cif"].replace(name, "data_out\n")
+    assert_same_file(
+        output.read_text(), result["cif"].replace(name, "data_out\n")
+    )
 
 
 @pytest.mark.parametrize(

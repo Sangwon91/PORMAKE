@@ -19,6 +19,7 @@ import ase.io
 import pytest
 import spglib
 from ase.geometry import cell_to_cellpar
+from cif_tools import assert_same_file
 
 import pormake
 from pormake.web import builds, server
@@ -83,7 +84,7 @@ def test_python_code_builds_what_the_page_builds(
 
     [path] = tmp_path.glob("*.cif")
     assert path.stem == result["title"] == "tbo-N10-mine-E41"
-    assert path.read_text() == result["cif"]
+    assert_same_file(path.read_text(), result["cif"])
     atoms = names["framework"].atoms
     assert atoms.get_chemical_formula() == result["formula"]
     assert atoms.cell.cellpar() == pytest.approx(result["cell"], abs=1e-3)
@@ -186,7 +187,7 @@ def test_every_arrangement_can_be_judged_and_reproduced(
         code = json.loads(ask(address, "POST", "/api/code", body)[1])["code"]
         exec(compile(code, "code", "exec"), {})
         path = tmp_path / f"{shown['title']}.cif"
-        assert path.read_text() == shown["cif"]
+        assert_same_file(path.read_text(), shown["cif"])
         path.unlink()
 
 

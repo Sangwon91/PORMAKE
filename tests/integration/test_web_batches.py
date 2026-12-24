@@ -9,6 +9,7 @@ import zipfile
 from wsgiref.util import setup_testing_defaults
 
 import pytest
+from cif_tools import assert_same_file
 
 from pormake.web import batches
 from pormake.web.app import Application, Limits
@@ -92,7 +93,9 @@ def test_what_fails_does_not_stop_the_rest(client):
         if x.strip()
     ][-1]
     assert one["title"] == "tbo_N10_N409_E41"
-    assert one["cif"].replace(one["title"], alone["title"]) == alone["cif"]
+    assert_same_file(
+        one["cif"].replace(one["title"], alone["title"]), alone["cif"]
+    )
 
 
 def test_results_can_be_saved_in_any_choice_and_order(client):
@@ -191,7 +194,7 @@ def test_code_builds_the_same_files(
     for title, number in expected.items():
         result = json.loads(client(f"/api/batches/{head['id']}/{number}"))
         [best] = result.get("arrangements", [result])
-        assert (tmp_path / f"{title}.cif").read_text() == best["cif"]
+        assert_same_file((tmp_path / f"{title}.cif").read_text(), best["cif"])
     n_failed = len(rows) - len(built)
     assert capsys.readouterr().out.count(" failed: ") == n_failed
 

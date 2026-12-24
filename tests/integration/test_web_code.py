@@ -9,6 +9,7 @@ from wsgiref.util import setup_testing_defaults
 
 import numpy as np
 import pytest
+from cif_tools import assert_same_file
 
 import pormake
 
@@ -249,7 +250,7 @@ def test_code_gives_the_file_of_the_page(
     [path] = tmp_path.glob("*.cif")
     shown = result.get("arrangements", [result])[0]
     assert path.stem == shown["title"]
-    assert path.read_text() == shown["cif"]
+    assert_same_file(path.read_text(), shown["cif"])
 
 
 def test_examples_of_the_start_page_can_be_built(app):
@@ -376,7 +377,7 @@ def test_files_of_blocks_and_nets_can_be_used_again(app, tmp_path):
     )
     assert block.atoms.get_initial_charges()[0] == pytest.approx(0.02)
     block.write_cif(path.with_suffix(".cif"))
-    assert files["cif"] == path.with_suffix(".cif").read_text()
+    assert_same_file(path.with_suffix(".cif").read_text(), files["cif"])
     rod = ask(app, "/api/building-blocks/files", {"block": "Zn-MOF-74"})
     assert set(rod) == {"xyz"}
 

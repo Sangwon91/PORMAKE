@@ -6,6 +6,7 @@ from wsgiref.util import setup_testing_defaults
 
 import ase.io
 import pytest
+from cif_tools import assert_same_file
 
 from pormake import cli
 
@@ -161,7 +162,7 @@ def check_code_and_page(app, tmp_path, monkeypatch, body):
     exec(compile(ask(app, "/api/code", body)["code"], "code", "exec"), {})
     [path] = tmp_path.glob("*.cif")
     assert path.stem == result["title"]
-    assert path.read_text() == result["cif"]
+    assert_same_file(path.read_text(), result["cif"])
     return result
 
 
@@ -195,4 +196,6 @@ def test_the_command_line_leaves_out_the_linkers_of_the_page(
     body = PCU | {"removed": [1, 2], "drawn": {"0-0": "50%"}, "seed": 3}
     result = ask(app, "/api/builds", body | {"cap": "F"})
     name = f"data_{result['title']}\n"
-    assert output.read_text() == result["cif"].replace(name, "data_out\n")
+    assert_same_file(
+        output.read_text(), result["cif"].replace(name, "data_out\n")
+    )
