@@ -15,12 +15,23 @@ import numpy as np
 
 from ..building_block import BuildingBlock
 from ..database import Database
+from ..periodic_block import (
+    PeriodicBlock,
+    load_periodic_block,
+    periodic_block_names,
+)
 from ..topology import Topology
 from . import selection as s
 
 MAX_UPLOAD_BYTES = 256 * 1024
 MAX_UPLOAD_ATOMS = 1000
 MAX_UPLOAD_CONNECTION_POINTS = 24
+#: Finding the bonds of a rod or sheet compares every atom with the images of
+#: all others that the longest bonds, of about this length (angstrom), reach.
+MAX_COMPARED_PAIRS = 2_000_000
+_LONGEST_BOND = 6.0
+#: Atoms to show at most in a rod or sheet that is drawn several times.
+_MAX_SHOWN_ATOMS = 3000
 #: Nets kept in memory, each with its comparisons.
 _KEPT_NETS = 32
 
@@ -49,25 +60,43 @@ class Catalog:
         """Start the store of the RMSDs known for a node type."""
         return {}
 
+    @property
+    def net_names(self) -> list[str]:
+        """list of str: The nets that need no download."""
+        return [*self.database.topology_list, s.STACK]
+
     @functools.cached_property
     def blocks(self) -> dict[str, BuildingBlock]:
         """dict: Every building block of the database by name."""
         names = self.database.building_block_list
         return {name: self.database.get_building_block(name) for name in names}
 
-    def block(self, name: str) -> BuildingBlock:
-        """Return a building block of the database.
+    @functools.cached_property
+    def periodic_blocks(self) -> dict[str, s.Block]:
+        """dict: The bundled rods and sheets and their linkers by name."""
+        return {
+            name: load_periodic_block(name) for name in periodic_block_names()
+        }
+
+    def block(self, name: str) -> s.Block:
+        """Return a bundled building block, rod or sheet.
 
         Raises
         ------
         pormake.web.selection.UnknownNameError
             If there is no such block.
         """
-        if name not in self.blocks:
-            raise s.UnknownNameError(
-                f"There is no building block called {name!r}."
-            )
-        return self.blocks[name]
+        for blocks in (self.blocks, self.periodic_blocks):
+            if name in blocks:
+                return blocks[name]
+        raise s.UnknownNameError(f"There is no building block called {name!r}.")
+
+    def describe_blocks(self) -> list[dict]:
+        """Describe every bundled block; linkers for rods have a ``kind``."""
+        described = [describe_block(block) for block in self.blocks.values()]
+        for block in self.periodic_blocks.values():
+            described.append({"kind": "linker"} | describe_block(block))
+        return described
 
     def iter_fits(self, name: str, node_type: int) -> Iterator[dict]:
         """Yield the RMSD of each block that has the right size.
@@ -97,7 +126,7 @@ class Catalog:
         return generate()
 
 
-def read_upload(filename: str, text: str) -> BuildingBlock:
+def read_upload(filename: str, text: str) -> s.Block:
     """Read a building block that a user uploaded.
 
     ``filename`` only becomes the name of the block. It never becomes a path.
@@ -129,6 +158,8 @@ def read_upload(filename: str, text: str) -> BuildingBlock:
         raise s.SelectionError(
             f"{filename} has more than {MAX_UPLOAD_ATOMS} atoms."
         )
+    if problem := _find_dense_lattice(text):
+        raise s.SelectionError(f"{filename} cannot be used: {problem}")
     with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
         path = Path(directory) / "block.xyz"
         path.write_text(text, encoding="utf-8")
@@ -146,8 +177,42 @@ def read_upload(filename: str, text: str) -> BuildingBlock:
     return block
 
 
-def describe_block(block: BuildingBlock) -> dict:
-    """Return the facts that help to choose a block."""
+def _find_dense_lattice(text: str) -> str:
+    """Say why the lattice of a file cannot be handled, if that is so.
+
+    A tiny period makes every atom a neighbor of thousands of images.
+    """
+    try:
+        lattice = s.read_lattice(text)
+    except Exception:
+        return ""  # the reader explains what is wrong
+    if lattice is None:
+        return ""
+    with np.errstate(all="ignore"):
+        # Distances between the lattice points, or the lines of them.
+        lengths = np.linalg.norm(lattice, axis=1)
+        volume = np.sqrt(np.linalg.det(lattice @ lattice.T))
+        spacings = volume / (np.prod(lengths) / lengths)
+    if not (spacings >= 1.0).all():
+        return "its periods must be at least 1 angstrom long."
+    images = np.prod(2 * np.ceil(_LONGEST_BOND / spacings) + 1)
+    n_atoms = _count_atoms(text)
+    has_bonds = len(text.rstrip().split("\n")) > n_atoms + 2
+    if not has_bonds and n_atoms**2 * images > MAX_COMPARED_PAIRS:
+        return (
+            f"{n_atoms} atoms in so short a period are too many to find the "
+            "bonds between them. List the bonds after the atoms, as "
+            "PeriodicBlock.write does."
+        )
+    return ""
+
+
+def describe_block(block: s.Block) -> dict:
+    """Return the facts that help to choose a block.
+
+    Rods and sheets have a ``kind`` and their periods, and all numbers are
+    for one period.
+    """
     # Connection points, called X, have the atomic number 0.
     real_atoms = block.atoms[block.atoms.numbers != 0]
     description = {
@@ -155,15 +220,52 @@ def describe_block(block: BuildingBlock) -> dict:
         "connection_points": block.n_connection_points,
         "formula": real_atoms.get_chemical_formula(),
     }
-    if block.is_edge:
+    if isinstance(block, PeriodicBlock):
+        lengths = np.linalg.norm(block.lattice, axis=1)
+        description |= {
+            "kind": s.kind_of(block),
+            "periods": lengths.round(4).tolist(),
+        }
+    elif block.is_edge:
         # Distance between the two connection points.
         description["length"] = float(block.lengths.sum())
     return description
 
 
-def block_structure(block: BuildingBlock) -> dict:
-    """Return the atoms and bonds of a block for the 3D view."""
-    return {
+def block_structure(block: s.Block) -> dict:
+    """Return the atoms and bonds of a block for the 3D view.
+
+    A rod or sheet is repeated a few times. ``open_bonds`` holds both ends of
+    the bonds with which it goes on.
+    """
+    structure = {"repeats": 1, "open_bonds": []}
+    bonds = np.asarray(block.bonds, dtype=int).reshape(-1, 2)
+    if isinstance(block, PeriodicBlock):
+        repeats = 3
+        if block.n_atoms * repeats**block.periodicity > _MAX_SHOWN_ATOMS:
+            repeats = 1
+        block = block.fitted(
+            [repeats] * block.periodicity, block.lattice * repeats
+        )
+        bonds = block.bonds
+        starts, ends = np.moveaxis(block.atoms.positions[bonds], 1, 0)
+        leaves = (
+            np.linalg.norm(starts + block.bond_vectors - ends, axis=1) > 1e-3
+        )
+        vectors = block.bond_vectors[leaves]
+        structure = {
+            "repeats": repeats,
+            "open_bonds": np.concatenate(
+                [
+                    np.stack([starts[leaves], starts[leaves] + vectors], 1),
+                    np.stack([ends[leaves], ends[leaves] - vectors], 1),
+                ]
+            )
+            .round(4)
+            .tolist(),
+        }
+        bonds = bonds[~leaves]
+    return structure | {
         "atoms": [
             [symbol, *position]
             for symbol, position in zip(
@@ -172,7 +274,7 @@ def block_structure(block: BuildingBlock) -> dict:
                 strict=True,
             )
         ],
-        "bonds": np.asarray(block.bonds, dtype=int).reshape(-1, 2).tolist(),
+        "bonds": bonds.tolist(),
     }
 
 
@@ -185,7 +287,7 @@ def describe_topology(topology: Topology) -> dict:
     return {
         "name": topology.name,
         "spacegroup": topology.spacegroup,
-        "periodicity": getattr(topology, "periodicity", 3),
+        "periodicity": topology.periodicity,
         "n_nodes": int(topology.n_nodes),
         "n_edges": int(topology.n_edges),
         "node_types": [

@@ -27,6 +27,9 @@
         </div>
         <datalist id="net-names"></datalist>
         <p id="net-count" class="hint"></p>
+        <p class="hint">Rods go on layers, such as <button type="button" class="link" data-net="hcb">hcb</button>
+          or <button type="button" class="link" data-net="sql">sql</button>, and sheets on the net
+          <button type="button" class="link" data-net="stack">stack</button>.</p>
       </form>
       <p id="net-message" class="message" role="alert"></p>
 
@@ -36,6 +39,7 @@
         <ul id="node-types" class="slots"></ul>
         <h3>Edges, by the nodes they join</h3>
         <ul id="edge-types" class="slots"></ul>
+        <p id="slots-note" class="message" role="status"></p>
 
         <fieldset id="cells">
           <legend>Unit cells along a, b, c</legend>
@@ -44,7 +48,17 @@
             <input type="number" min="1" max="9" value="1" aria-label="Cells along b">
             <input type="number" min="1" max="9" value="1" aria-label="Cells along c">
           </div>
+          <p id="cells-hint" class="hint"></p>
         </fieldset>
+
+        <div id="mirror-choice" hidden>
+          <label for="mirror" id="mirror-label"></label>
+          <select id="mirror">
+            <option value="auto">Allowed, except with stereocenters</option>
+            <option value="allow">Always allowed</option>
+            <option value="forbid">Never</option>
+          </select>
+        </div>
 
         <div class="row">
           <button id="build" class="primary" type="button">Build</button>
@@ -95,7 +109,22 @@
         <p id="outdated" class="message" role="status" hidden>You have changed the selection since. Build again to
           see the new structure. The Python code below is already that of the new selection.</p>
         <ul id="warnings"></ul>
+        <div id="arrangements" hidden>
+          <p id="arrangements-hint" class="hint"></p>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr><th scope="col"><span aria-hidden="true">#</span></th><th scope="col">a, b, c (Å)</th>
+                  <th scope="col">α, β, γ (°)</th><th scope="col">Gap (Å)</th><th scope="col">Bend (°)</th>
+                  <th scope="col">Contact</th><th scope="col">Mirrored</th></tr>
+              </thead>
+              <tbody id="arrangement-rows"></tbody>
+            </table>
+          </div>
+        </div>
         <dl id="facts"></dl>
+        <p id="advice" hidden>Neighboring blocks may arrange better in a larger cell. This is an estimate, so
+          compare the structures. <button id="larger" type="button"></button></p>
       </div>
 
       <div id="code-panel" hidden>

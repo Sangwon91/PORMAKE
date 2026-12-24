@@ -275,7 +275,7 @@ class Application:
 
     def _topologies(self) -> _Response:
         """List the nets that come with PORMAKE."""
-        return _json_response({"names": self._catalog.database.topology_list})
+        return _json_response({"names": self._catalog.net_names})
 
     def _rcsr_topologies(self) -> _Response:
         """List the nets of RCSR, downloading the list on first use."""
@@ -311,15 +311,8 @@ class Application:
         return _Response(_started(lines()), "application/x-ndjson")
 
     def _blocks(self) -> _Response:
-        """List the building blocks of the database."""
-        return _json_response(
-            {
-                "blocks": [
-                    describe_block(block)
-                    for block in self._catalog.blocks.values()
-                ]
-            }
-        )
+        """List the bundled building blocks."""
+        return _json_response({"blocks": self._catalog.describe_blocks()})
 
     def _block(self, name: str) -> _Response:
         """Return the atoms and bonds of a building block."""
@@ -345,9 +338,17 @@ class Application:
         """Write the Python code for a selection, finished or not."""
         selection = _read_selection(body)
         topology = self._catalog.topology(selection.topology)
-        return _json_response(
-            {"code": s.python_code(selection, s.node_coordination(topology))}
+        arrangement = body.get("arrangement", 1)
+        if type(arrangement) is not int or not 1 <= arrangement <= 1000:
+            raise _bad_request("arrangement must be a number from 1.")
+        code = s.python_code(
+            selection,
+            s.node_coordination(topology),
+            # The files are not sent, so only the page knows what is in them.
+            periodic=body.get("periodic") is True,
+            arrangement=arrangement,
         )
+        return _json_response({"code": code})
 
     def _build(self, body: dict) -> _Response:
         """Build a structure and stream the result.
@@ -373,13 +374,7 @@ class Application:
         node_bbs, edge_bbs = s.resolve_blocks(selection, topology, load)
         check_size(topology, selection.supercell, node_bbs, edge_bbs)
         try:
-            events = self._builds.start(
-                selection.title,
-                topology,
-                selection.supercell,
-                node_bbs,
-                edge_bbs,
-            )
+            events = self._builds.start(selection, topology, node_bbs, edge_bbs)
         except TooManyBuildsError:
             raise _RequestError(
                 HTTPStatus.SERVICE_UNAVAILABLE,
@@ -476,4 +471,5 @@ def _read_selection(body: dict) -> s.Selection:
         nodes=blocks("nodes", s.parse_node_type),
         edges=blocks("edges", s.parse_edge_type),
         supercell=s.parse_supercell(str(body.get("supercell", "1"))),
+        mirror=s.parse_mirror(str(body.get("mirror", "auto"))),
     )

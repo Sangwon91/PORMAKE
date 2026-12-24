@@ -199,3 +199,97 @@ def test_ctrl_c_ends_quietly(monkeypatch, capsys):
     monkeypatch.setattr("pormake.database.Database.get_topology", interrupt)
     assert cli.main(["topology", "tbo"]) == 130
     assert "interrupted" in capsys.readouterr().err
+
+
+def test_larger_cell_is_recommended_with_the_option_to_use(tmp_path, capsys):
+    """Neighboring blocks can only alternate where there are two of them."""
+    args = ["build", "pcu", "-n", "0=N16", "-o", str(tmp_path / "x.cif")]
+    cli.main(args)
+    out = capsys.readouterr().out
+    assert "--supercell 2x2x2" in out
+    assert "bonds between blocks: at most 1.50 Å" in out
+    cli.main([*args, "--supercell", "2"])
+    assert "--supercell" not in capsys.readouterr().out
+
+
+# Rods and sheets
+
+
+def test_rods_are_built_like_other_blocks(layers, tmp_path, capsys):
+    """Their fit is told by gaps, bends and contacts instead of an RMSD."""
+    output = tmp_path / "rods.cif"
+    args = ["build", "hcb", "-n", "0=Zn-MOF-74", "-e", "0-0=dobdc-ring"]
+    assert cli.main([*args, "-o", str(output)]) == 0
+    out = capsys.readouterr().out
+    assert len(ase.io.read(output)) == 54
+    assert "atoms: 54 " in out
+    assert "gap 0.00 Å, bend 0.0°" in out
+    assert "contains mirror images of Zn-MOF-74" in out
+    assert "arrangement 1 of " in out
+    assert "RMSD" not in out
+
+
+def test_every_arrangement_can_be_written(layers, tmp_path, capsys):
+    """The last one of all hands is the only one of a single hand."""
+    cells = []
+    for options in (["--arrangement", "2"], ["--mirror", "forbid"]):
+        output = tmp_path / "rods.cif"
+        args = ["build", "hcb", "-n", "0=Zn-dobpdc", "-o", str(output)]
+        assert cli.main([*args, *options]) == 0
+        assert "mirror images" not in capsys.readouterr().out
+        cells.append(ase.io.read(output).cell.cellpar())
+    assert cells[0] == pytest.approx(cells[1])
+
+
+def test_doubts_about_a_later_arrangement_are_told(layers, tmp_path, capsys):
+    """The builder itself warns only about the first."""
+    args = ["build", "hcb", "-n", "0=Zn-IRMOF-74", "-e", "0-0=E19"]
+    args += ["-o", str(tmp_path / "rods.cif"), "--arrangement"]
+    cli.main([*args, "1"])
+    n_found = int(capsys.readouterr().out.split(" of ")[-1].split(",")[0])
+    cli.main([*args, str(n_found)])
+    assert "Atoms overlap" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["hcb", "-n", "0=Zn-dobpdc", "--arrangement", "9"], "found only 2"),
+        (["srs", "-n", "0=N10", "--arrangement", "2"], "only rods and sheets"),
+        (["srs", "-n", "0=N10", "--mirror", "allow"], "Only rods and sheets"),
+        (["srs", "-n", "0=Zn-MOF-74"], "needs a layer net"),
+        (["hcb", "-n", "0=Al-MIL-53"], "do not fit together on hcb"),
+        (["hcb", "-n", "0=Zn-MOF74"], "Did you mean: Zn-MOF-74"),
+    ],
+)
+def test_impossible_rods_are_explained(
+    layers, args, expected, tmp_path, capsys
+):
+    """Each mistake is answered in one line and writes nothing."""
+    output = tmp_path / "x.cif"
+    assert expected in fail(capsys, "build", *args, "-o", str(output))
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("net", "listed", "missing"),
+    [
+        ("hcb", "Zn-MOF-74      6 connection points per 6.80 Å", "Zn2-bdc2"),
+        ("sql", "Al-MIL-53      4 connection points per 6.63 Å", "Zn-dobpdc"),
+        ("stack", "Zn2-bdc2       2 connection points per 10.94", "Zn-MOF-74"),
+    ],
+)
+def test_topology_lists_the_rods_and_sheets_that_fit(
+    layers, net, listed, missing, capsys
+):
+    """They are listed for the nets whose nodes can hold them."""
+    assert cli.main(["topology", net, "--fits", "0"]) == 0
+    out = capsys.readouterr().out
+    assert listed in out
+    assert missing not in out
+
+
+def test_other_nets_do_not_mention_rods(capsys):
+    """Nothing changes for nets in three dimensions."""
+    cli.main(["topology", "srs", "--fits", "0"])
+    assert "Bundled" not in capsys.readouterr().out

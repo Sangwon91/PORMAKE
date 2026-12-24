@@ -19,6 +19,7 @@ from pormake.periodic_block import load_periodic_block as load
 from pormake.periodic_builder import (
     PeriodicBuilder,
     PeriodicBuildError,
+    find_doubts,
     stack,
 )
 
@@ -470,6 +471,9 @@ def test_arrangements_without_overlap_come_first(hcb, database, linker):
     assert overlaps == sorted(overlaps)
     assert not overlaps[0]
     assert overlaps[-1]
+    # The builder logs only what is wrong with the first.
+    assert "Atoms overlap" in "".join(find_doubts(frameworks[-1]))
+    assert "Atoms overlap" not in "".join(find_doubts(frameworks[0]))
     first = PeriodicBuilder().build(hcb, bbs)
     np.testing.assert_allclose(first.atoms.cell, frameworks[0].atoms.cell)
 

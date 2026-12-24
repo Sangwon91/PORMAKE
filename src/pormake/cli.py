@@ -19,6 +19,7 @@ examples:
   pormake topology tbo
   pormake build tbo --node 0=N10 --node 1=N409 -o HKUST-1.cif
   pormake build tbo --node 0=N10 --node 1=N409 --edge 0-1=E41 -o MOF.cif
+  pormake build hcb --node 0=Zn-MOF-74 --edge 0-0=dobdc-ring -o MOF-74.cif
   pormake web
 """
 
@@ -69,9 +70,14 @@ def _make_parser() -> argparse.ArgumentParser:
         "build",
         help="build a structure and write it as CIF",
         description="Build a structure and write it as CIF. A BLOCK is the "
-        "name of a building block in the database, or a file ending in .xyz.",
+        "name of a building block in the database, of a bundled rod or sheet, "
+        "or a file ending in .xyz.",
     )
-    build.add_argument("topology", metavar="NET", help="name of the net")
+    build.add_argument(
+        "topology",
+        metavar="NET",
+        help="name of the net: a layer such as hcb for rods, stack for sheets",
+    )
     build.add_argument(
         "-n",
         "--node",
@@ -96,6 +102,22 @@ def _make_parser() -> argparse.ArgumentParser:
         metavar="N",
         default="1",
         help="repeat the cell of the net first, such as 2 or 2x2x1",
+    )
+    build.add_argument(
+        "--mirror",
+        choices=["auto", "allow", "forbid"],
+        default="auto",
+        help="whether rods and sheets may be placed as their mirror images; "
+        "auto leaves those with stereocenters as they are (default: "
+        "%(default)s)",
+    )
+    build.add_argument(
+        "--arrangement",
+        metavar="N",
+        type=_position,
+        default=1,
+        help="which of the ways to join rods or sheets to write, counted "
+        "from the best (default: %(default)s)",
     )
     build.add_argument(
         "-o",
@@ -178,6 +200,13 @@ def _count(text: str) -> int:
     return int(text)
 
 
+def _position(text: str) -> int:
+    """Parse the place of an arrangement in the list."""
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number from 1")
+    return int(text)
+
+
 def _port(text: str) -> int:
     """Parse a TCP port."""
     if not text.isdecimal() or int(text) > 65535:
@@ -243,17 +272,32 @@ def _build(args: argparse.Namespace) -> None:
             nodes=_split_pairs(args.node, s.parse_node_type),
             edges=_split_pairs(args.edge, s.parse_edge_type),
             supercell=s.parse_supercell(args.supercell),
+            mirror=args.mirror,
         )
         topology = s.load_topology(database, selection.topology)
         node_bbs, edge_bbs = s.resolve_blocks(
             selection, topology, lambda name: s.load_block(database, name)
         )
+        periodic = s.is_periodic(node_bbs)
+        if args.arrangement > 1 and not periodic:
+            raise s.SelectionError(
+                "only rods and sheets can be joined in several arrangements"
+            )
     except s.SelectionError as error:
         raise _explain(error) from error
 
     if selection.supercell != (1, 1, 1):
         topology = topology * selection.supercell
-    framework = Builder().build_by_type(topology, node_bbs, edge_bbs)
+    if periodic:
+        frameworks = _arrange(topology, node_bbs, edge_bbs, selection.mirror)
+        if args.arrangement > len(frameworks):
+            raise _UsageError(
+                f"arrangement {args.arrangement} does not exist, as the "
+                f"builder found only {len(frameworks)}"
+            )
+        framework = frameworks[args.arrangement - 1]
+    else:
+        framework = Builder().build_by_type(topology, node_bbs, edge_bbs)
     try:
         framework.write_cif(args.output)
     except OSError as error:
@@ -268,14 +312,60 @@ def _build(args: argparse.Namespace) -> None:
     print(
         "  cell:  {:.2f} {:.2f} {:.2f} Å, {:.1f} {:.1f} {:.1f}°".format(*cell)
     )
+    if periodic:
+        _report_arrangement(framework, args.arrangement, len(frameworks))
+        return
     worst = framework.info["max_rmsd"]
     print(f"  RMSD:  {framework.info['mean_rmsd']:.3f} mean, {worst:.3f} max")
+    longest = framework.info["max_joint_length"]
+    print(f"  bonds between blocks: at most {longest:.2f} Å")
+    if larger := s.larger_cell(selection, framework.info["better_supercell"]):
+        print(
+            "  Neighboring blocks may arrange better in a larger cell. To "
+            f"compare, add\n  --supercell {larger}"
+        )
     if worst > s.GOOD_FIT:
         print(
             f"pormake: warning: a node fits its block poorly (RMSD "
             f"{worst:.2f}); above {s.GOOD_FIT} structures are often distorted",
             file=sys.stderr,
         )
+
+
+def _arrange(topology, node_bbs: dict, edge_bbs: dict, mirror: str) -> list:
+    """Join rods or sheets in every way that fits."""
+    from .builder import Builder
+    from .periodic_builder import PeriodicBuilder, PeriodicBuildError
+    from .web.selection import MIRROR
+
+    bbs = Builder().make_bbs_by_type(topology, node_bbs, edge_bbs)
+    try:
+        return PeriodicBuilder().build_all(topology, bbs, mirror=MIRROR[mirror])
+    except PeriodicBuildError as error:
+        raise _UsageError(error) from error
+
+
+def _report_arrangement(framework, number: int, n_found: int) -> None:
+    """Print how well rods or sheets fit together."""
+    from .periodic_builder import find_doubts
+
+    info = framework.info
+    print(
+        f"  fit:   gap {info['max_gap']:.2f} Å, bend {info['max_bend']:.1f}°, "
+        f"closest contact {100 * info['min_contact']:.0f}% of the van der "
+        "Waals distance"
+    )
+    mirrored = {info["located_bbs"][i].name for i in info["mirrored"]}
+    if mirrored:
+        print(f"  contains mirror images of {', '.join(sorted(mirrored))}")
+    if n_found > 1:
+        print(
+            f"  arrangement {number} of {n_found}, best first; choose with "
+            "--arrangement"
+        )
+    # The builder has already said what is wrong with the first one.
+    for doubt in find_doubts(framework) if number > 1 else []:
+        print(f"pormake: warning: {doubt}", file=sys.stderr)
 
 
 def _describe(args: argparse.Namespace) -> None:
@@ -290,8 +380,15 @@ def _describe(args: argparse.Namespace) -> None:
     except s.SelectionError as error:
         raise _explain(error) from error
     topology.describe(file=sys.stdout)
-    if not args.fits:
-        return
+    if args.fits:
+        _print_fits(database, topology, args.fits)
+    if topology.periodicity < 3:
+        _print_periodic_blocks(topology)
+
+
+def _print_fits(database, topology, n_shown: int) -> None:
+    """List the ordinary building blocks that fit best."""
+    from .web import selection as s
 
     print(f"\nBest fitting building blocks (RMSD, good below {s.GOOD_FIT})")
     print("-" * 79, flush=True)
@@ -302,11 +399,41 @@ def _describe(args: argparse.Namespace) -> None:
     for t, cn in s.node_coordination(topology).items():
         fits = sorted(s.iter_fits(topology, t, blocks), key=lambda f: f[1])
         print(f"Node type: {t}, CN: {cn}, {len(fits)} building blocks")
-        for name, rmsd in fits[: args.fits]:
+        for name, rmsd in fits[:n_shown]:
             print(f"  {name:<8} {rmsd:.3f}")
         sys.stdout.flush()
     n_linkers = sum(block.is_edge for block in blocks)
     print(f"Edge types: any of {n_linkers} linkers, or none")
+
+
+def _print_periodic_blocks(topology) -> None:
+    """List the bundled rods or sheets that can go on the nodes."""
+    from .periodic_block import load_periodic_block, periodic_block_names
+    from .web import selection as s
+
+    kind = "rods" if topology.periodicity == 2 else "sheets"
+    print(f"\nBundled {kind}, for all nodes instead of building blocks")
+    print("-" * 79)
+    blocks = [load_periodic_block(name) for name in periodic_block_names()]
+    for t, cn in s.node_coordination(topology).items():
+        fitting = list(s.iter_periodic_fits(topology, t, blocks))
+        print(f"Node type: {t}, CN: {cn}, {len(fitting)} {kind}")
+        for block in fitting:
+            n = block.n_connection_points
+            periods = " x ".join(
+                f"{sum(x * x for x in vector) ** 0.5:.2f}"
+                for vector in block.lattice
+            )
+            share = "" if n % cn == 0 else ", an unequal share per edge"
+            print(
+                f"  {block.name:<14} {n} connection points per "
+                f"{periods} Å{share}"
+            )
+    linkers = [b.name for b in blocks if not s.is_periodic({0: b})]
+    print(
+        f"Edge types: {', '.join(linkers)}, none, or any building block\nwith "
+        "an even number of connection points"
+    )
 
 
 def _serve(args: argparse.Namespace) -> None:

@@ -323,7 +323,8 @@ class PeriodicBuilder:
             raise refusal
         # No fit makes up for atoms on top of each other.
         frameworks.sort(key=lambda f: f.info["min_contact"] < CLASH_FRACTION)
-        _report_doubts(frameworks[0])
+        for doubt in find_doubts(frameworks[0]):
+            logger.warning("%s", doubt)
         if only_best:
             if n_fitting > 1:
                 logger.info(
@@ -342,20 +343,33 @@ class PeriodicBuilder:
         return frameworks
 
 
-def _report_doubts(framework):
-    """Warn if atoms overlap or bonds are bent."""
+def find_doubts(framework):
+    """Say in words what speaks against a framework of rods or sheets.
+
+    Parameters
+    ----------
+    framework : Framework
+        A framework made by :class:`PeriodicBuilder`.
+
+    Returns
+    -------
+    list of str
+        One sentence for each problem: overlapping atoms, and bonds that are
+        strongly bent. These are the warnings that the builder logs for the
+        best framework; :meth:`PeriodicBuilder.build_all` returns others.
+    """
+    doubts = []
     if (contact := framework.info["min_contact"]) < CLASH_FRACTION:
-        logger.warning(
-            "Atoms overlap: the closest are at %.0f%% of their van der "
-            "Waals distance.",
-            100 * contact,
+        doubts.append(
+            f"Atoms overlap: the closest are at {100 * contact:.0f}% of "
+            "their van der Waals distance."
         )
     if (bend := framework.info["max_bend"]) > LARGE_BEND:
-        logger.warning(
+        doubts.append(
             "The linker does not suit the blocks: bonds between them are "
-            "bent by up to %.0f degrees.",
-            bend,
+            f"bent by up to {bend:.0f} degrees."
         )
+    return doubts
 
 
 @dataclass(frozen=True)

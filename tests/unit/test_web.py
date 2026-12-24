@@ -5,6 +5,7 @@ import functools
 import io
 import itertools
 import json
+import math
 import multiprocessing
 import os
 import random
@@ -25,10 +26,12 @@ import pormake
 from pormake.log import logger
 from pormake.web import builds, catalog, server
 from pormake.web.app import MAX_BODY_BYTES, STATIC_FILES, Application
-from pormake.web.selection import SelectionError
+from pormake.web.selection import Selection, SelectionError, resolve_blocks
 
 BBS = Path(pormake.__file__).parent / "database" / "bbs"
+RODS = BBS.with_name("periodic_bbs")
 N10 = (BBS / "N10.xyz").read_text()
+MOF_74_ROD = (RODS / "Zn-MOF-74.xyz").read_text()
 # One layer in the format of RCSR.
 HCB = """start
 1
@@ -393,9 +396,9 @@ def test_unexpected_errors_reveal_nothing(client, monkeypatch, caplog):
 
 
 def test_nets_are_listed(client, database):
-    """The list is that of the database."""
+    """The list is that of the database, and the net for sheets."""
     names = client.get("/api/topologies").json["names"]
-    assert names == database.topology_list
+    assert names == [*database.topology_list, "stack"]
 
 
 def test_rcsr_nets_are_listed_from_the_cache(monkeypatch, tmp_path):
@@ -547,7 +550,8 @@ def test_blocks_are_listed_without_connection_points(client, database):
     """X atoms are no atoms of the block; linkers come with their length."""
     blocks = client.get("/api/building-blocks").json["blocks"]
     by_name = {block["name"]: block for block in blocks}
-    assert sorted(by_name) == database.building_block_list
+    ordinary = [name for name, facts in by_name.items() if "kind" not in facts]
+    assert sorted(ordinary) == database.building_block_list
     assert by_name["N10"] == {
         "name": "N10",
         "connection_points": 3,
@@ -885,6 +889,17 @@ def test_warnings_of_the_builder_are_passed_on(client):
     assert any("can fold up" in warning for warning in result["warnings"])
 
 
+@pytest.mark.parametrize(
+    ("cells", "larger"), [("1", "2x2x2"), ("3x1x1", "6x2x2"), ("2", None)]
+)
+def test_larger_cell_is_recommended(client, cells, larger):
+    """The advice counts the cells of the net, as the page does."""
+    body = {"topology": "pcu", "nodes": {"0": "N16"}, "supercell": cells}
+    [result] = client.post("/api/builds", body).lines
+    assert result["larger_cell"] == larger
+    assert result["max_joint_length"] == pytest.approx(1.5, abs=0.2)
+
+
 def test_poor_fit_is_put_into_words(client):
     """A number alone does not tell that the structure is distorted."""
     # A triangular prism on an octahedral node, the example of the README.
@@ -894,3 +909,290 @@ def test_poor_fit_is_put_into_words(client):
     assert any(
         "fits its building block poorly" in w for w in result["warnings"]
     )
+
+
+# Rods and sheets
+
+
+@pytest.fixture(scope="module")
+def layer_client(layer_cache):
+    """Share an application that finds hcb, sql and a net of two types."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
+        yield Client(Application())
+
+
+def test_rods_and_sheets_are_listed_with_their_periods(client):
+    """Nobody can judge the fit of a rod by an RMSD."""
+    blocks = client.get("/api/building-blocks").json["blocks"]
+    by_kind = {}
+    for block in blocks:
+        by_kind.setdefault(block.get("kind"), {})[block["name"]] = block
+    assert by_kind["rod"]["Zn-MOF-74"] == {
+        "name": "Zn-MOF-74",
+        "kind": "rod",
+        "connection_points": 6,
+        "formula": "C3O9Zn3",
+        "periods": [6.7962],
+    }
+    assert by_kind["sheet"]["Zn2-bdc2"]["periods"] == [10.9399, 10.9399]
+    assert list(by_kind["linker"]) == ["dabco", "dobdc-ring", "phenylene"]
+
+
+@pytest.mark.parametrize(
+    ("name", "copies", "along"),
+    [("Zn-MOF-74", 3, [2]), ("Zn2-bdc2", 9, [0, 1])],
+)
+def test_view_of_a_rod_or_sheet_shows_that_it_goes_on(
+    client, name, copies, along
+):
+    """It is repeated, and bonds stick out where it was cut off."""
+    block = pormake.load_periodic_block(name)
+    shown = client.get(f"/api/building-blocks/{name}").json
+    assert shown["repeats"] == 3
+    assert len(shown["atoms"]) == copies * block.n_atoms
+    bonds = 2 * len(shown["bonds"]) + len(shown["open_bonds"])
+    assert bonds == 2 * copies * len(block.bonds)
+    # Bonds inside are short, and those that stick out leave along a period.
+    positions = [position for _, *position in shown["atoms"]]
+    for i, j in shown["bonds"]:
+        assert math.dist(positions[i], positions[j]) < 3
+    ends = [end for _, end in shown["open_bonds"]]
+    outside = [
+        any(
+            end[k] < min(p[k] for p in positions)
+            or end[k] > max(p[k] for p in positions)
+            for k in along
+        )
+        for end in ends
+    ]
+    assert sum(outside) > len(outside) / 2
+
+
+def test_uploaded_rod_is_described_like_the_bundled_one(layer_client, tmp_path):
+    """``PeriodicBlock.write`` makes a file that the page takes."""
+    path = tmp_path / "mine.xyz"
+    pormake.load_periodic_block("Zn-MOF-74").write(path)
+    upload = {"filename": path.name, "text": path.read_text()}
+    for net in ("hcb", "sql"):
+        answer = layer_client.post(
+            "/api/building-blocks", upload | {"topology": net}
+        ).json
+        assert answer["kind"] == "rod"
+        assert answer["connection_points"] == 6
+        assert answer["periods"] == [6.7962]
+        assert answer["open_bonds"]
+        assert answer["fits"] == {}
+
+
+def many_atoms(n, lattice, pbc):
+    """Return a file with ``n`` atoms in one place and no bonds."""
+    header = f'{n}\nLattice="{lattice}" pbc="{pbc}"\n'
+    return header + "X 0 0 0\nX 1 0 0\n" + "C 0 0 0\n" * (n - 2)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (MOF_74_ROD.replace("F F T", "T T T"), "neither 'F F T' nor"),
+        (MOF_74_ROD.replace("F F T", "F T T"), "neither 'F F T' nor"),
+        (MOF_74_ROD.replace("0 6.7962", "6.7962"), "9 numbers"),
+        (MOF_74_ROD.replace("6.7962", "nan"), "not finite"),
+        (MOF_74_ROD.replace("6.7962", "abc"), "9 numbers"),
+        (MOF_74_ROD.replace("6.7962", "0"), "at least 1 angstrom"),
+        (MOF_74_ROD.replace("6.7962", "0.01"), "at least 1 angstrom"),
+        (MOF_74_ROD[: MOF_74_ROD.index("X ")], "announces 21 atoms"),
+        (MOF_74_ROD.replace("14   20 S", "14   99 S"), "outside 0 to 20"),
+        (MOF_74_ROD.replace("  14   20 S\n", ""), "point 20 has 0 bonds"),
+        (MOF_74_ROD.replace("14   20 S", "19   20 S"), "point 19 has 2 bonds"),
+        # Vectors that nearly coincide leave as little room as short ones.
+        (many_atoms(3, "9 9 0 0 .01 0 0 0 0", "T T F"), "at least 1 angstrom"),
+        # Every atom would be bonded to all others and their images.
+        (many_atoms(1000, "0 0 0 0 0 0 0 0 1", "F F T"), "List the bonds"),
+        (many_atoms(1001, "0 0 0 0 0 0 0 0 9", "F F T"), "1000 atoms"),
+    ],
+)
+def test_unusable_rods_and_sheets_are_explained(client, text, expected):
+    """The limits for uploads hold for them, too."""
+    body = {"filename": "mine.xyz", "text": text}
+    answer = client.post("/api/building-blocks", body)
+    assert_refused(answer, 400, expected, "mine.xyz")
+    assert "block:" not in answer.json["error"]
+
+
+def test_finite_block_in_a_box_stays_an_ordinary_block(client):
+    """Programs write a lattice for molecules as well."""
+    lines = N10.split("\n")
+    lines[1] = 'Lattice="9 0 0 0 9 0 0 0 9" pbc="F F F"'
+    body = {"filename": "mine.xyz", "text": "\n".join(lines)}
+    answer = client.post("/api/building-blocks", body).json
+    assert "kind" not in answer
+    assert answer["connection_points"] == 3
+
+
+def test_damaged_rods_never_crash_the_reader():
+    """Any text is either a usable rod or refused with an explanation."""
+    rng = random.Random(1)
+    refused = 0
+    for _ in range(200):
+        text = list(MOF_74_ROD)
+        # Mostly in the header, whose format is richer than that of the atoms.
+        end = rng.choice([90, len(text)])
+        for _ in range(rng.randint(1, 4)):
+            at = rng.randrange(end)
+            text[at : at + rng.randint(0, 3)] = rng.choices('X-19. \nTF"=', k=2)
+        try:
+            catalog.read_upload("a.xyz", "".join(text))
+        except SelectionError:
+            refused += 1
+    assert 0 < refused < 200
+
+
+MOF_74 = {
+    "topology": "hcb",
+    "nodes": {"0": "Zn-MOF-74"},
+    "edges": {"0-0": "dobdc-ring"},
+}
+MIXED = {"topology": "two", "edges": {}}
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            {"topology": "pcu", "edges": {}},
+            "Zn-MOF-74 is a rod and needs a layer net, such as hcb or sql, "
+            "but pcu is a net in three dimensions.",
+        ),
+        (
+            {"topology": "stack", "edges": {}},
+            "Zn-MOF-74 is a rod and needs a layer net, such as hcb or sql, "
+            "but stack is a chain.",
+        ),
+        (
+            {"nodes": {"0": "Zn2-bdc2"}},
+            "Zn2-bdc2 is a sheet and needs a chain of sheets, which is the "
+            "net stack, but hcb is a layer.",
+        ),
+        (
+            MIXED | {"nodes": {"0": "Zn-MOF-74", "1": "N10"}},
+            "Zn-MOF-74 on node type 0 is a rod and N10 on node type 1 is not.",
+        ),
+        (
+            MIXED | {"nodes": {"0": "N10", "1": "Zn-MOF-74"}},
+            "Zn-MOF-74 on node type 1 is a rod and N10 on node type 0 is not.",
+        ),
+        (
+            {"edges": {"0-0": "N10"}},
+            "N10 has 3 connection points, but a linker between rods needs an "
+            "even number",
+        ),
+        (
+            {"edges": {"0-0": "Al-MIL-53"}},
+            "Al-MIL-53 is a rod, which goes on the nodes of a net and cannot "
+            "be a linker.",
+        ),
+        (
+            {"topology": "sql", "nodes": {"0": "Zn-dobpdc"}, "edges": {}},
+            "Zn-dobpdc has 3 connection points per period, but node type 0 "
+            "has 4 neighbors",
+        ),
+        ({"supercell": "1x1x2"}, "Rods already repeat along c"),
+        (
+            {
+                "topology": "stack",
+                "nodes": {"0": "Zn2-bdc2"},
+                "edges": {"0-0": "dabco"},
+                "supercell": "2x1x1",
+            },
+            "Sheets already repeat along a and b",
+        ),
+        ({"mirror": "maybe"}, "one of auto, allow, forbid"),
+        (
+            {"nodes": {"0": "N10"}, "edges": {}, "mirror": "forbid"},
+            "Only rods and sheets",
+        ),
+    ],
+)
+def test_impossible_rods_and_sheets_are_explained(
+    layer_client, change, expected
+):
+    """A sentence says what does not go together before the build starts."""
+    answer = layer_client.post("/api/builds", MOF_74 | change)
+    assert_refused(answer, 400, expected)
+
+
+def test_rods_that_do_not_fit_are_explained(layer_client):
+    """What only the build can tell is no crash of the build either."""
+    body = MOF_74 | {"nodes": {"0": "Al-MIL-53"}, "edges": {}}
+    [result] = layer_client.post("/api/builds", body).lines
+    assert "found no structure" in result["error"]
+    assert "on hcb" in result["error"]
+
+
+def make_selection(layer_client, **change):
+    """Return the arguments of a build of rods."""
+    selection = Selection("hcb", {0: "Zn-dobpdc"}, **change)
+    net = layer_client.app._catalog.topology("hcb")
+    load = pormake.load_periodic_block
+    return selection, net, *resolve_blocks(selection, net, lambda n: load(n))
+
+
+def test_answer_with_many_arrangements_is_limited(layer_client, monkeypatch):
+    """The best are sent, and the visitor learns how many there are."""
+    arguments = make_selection(layer_client)
+    result = builds.build(*arguments)
+    assert result["n_arrangements"] == len(result["arrangements"]) == 2
+    monkeypatch.setattr(builds, "MAX_ATOMS", 100)  # one has 84
+    limited = builds.build(*arguments)
+    assert limited["n_arrangements"] == 2
+    assert limited["arrangements"] == result["arrangements"][:1]
+
+
+def test_atoms_of_all_linkers_on_an_edge_are_counted(layer_client, monkeypatch):
+    """An edge between rods stands for several linkers."""
+    net = layer_client.app._catalog.topology("hcb")
+    rod = pormake.load_periodic_block("Zn-MOF-74")
+    linker = pormake.load_periodic_block("phenylene")
+    monkeypatch.setattr(builds, "MAX_ATOMS", 10)
+    # Two rods, and two linkers on each of three edges.
+    n_atoms = 2 * rod.n_atoms + 6 * linker.n_atoms
+    with pytest.raises(SelectionError, match=f"about {n_atoms} atoms"):
+        builds.check_size(net, (1, 1, 1), {0: rod}, {(0, 0): linker})
+
+
+def test_doubts_stand_with_the_arrangement_they_are_about(layer_client):
+    """A warning about one arrangement says nothing about the others."""
+    # A bent linker that may fold back onto its rod.
+    body = MOF_74 | {
+        "nodes": {"0": "Zn-IRMOF-74"},
+        "edges": {"0-0": "E19"},
+    }
+    [result] = layer_client.post("/api/builds", body).lines
+    for arrangement in result["arrangements"]:
+        assert arrangement["overlaps"] == (arrangement["min_contact"] < 0.75)
+        assert arrangement["overlaps"] == any(
+            "Atoms overlap" in w for w in arrangement["warnings"]
+        )
+    assert result["arrangements"][-1]["overlaps"]
+    assert not any("overlap" in w for w in result["warnings"])
+
+
+def test_code_for_rods_names_only_what_is_needed(layer_client):
+    """The script loads each block from where it is."""
+    body = MOF_74 | {"supercell": "2x1x1", "mirror": "forbid"}
+    code = layer_client.post("/api/code", body).json["code"]
+    assert 'load_periodic_block("Zn-MOF-74")' in code
+    assert "    topology, node_bbs, edge_bbs, mirror=False\n" in code
+    body = {"topology": "stack", "nodes": {"0": "a.xyz"}, "periodic": True}
+    code = layer_client.post("/api/code", body).json["code"]
+    assert "topology = pm.stack()" in code
+    assert 'pm.PeriodicBlock("a.xyz")' in code
+    assert "Database" not in code
+
+
+@pytest.mark.parametrize("arrangement", [0, -1, "2", 1.5, True, None, 10**9])
+def test_malformed_arrangements_are_refused(layer_client, arrangement):
+    """The number ends up in the code, so it has to be one."""
+    body = MOF_74 | {"arrangement": arrangement}
+    assert layer_client.post("/api/code", body).status == 400

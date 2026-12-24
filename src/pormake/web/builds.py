@@ -24,8 +24,15 @@ import numpy as np
 
 from ..builder import Builder
 from ..building_block import BuildingBlock
+from ..contacts import CLASH_FRACTION
 from ..framework import Framework
 from ..log import console_log_handler, logger
+from ..periodic_builder import (
+    N_REFINED,
+    PeriodicBuilder,
+    PeriodicBuildError,
+    find_doubts,
+)
 from ..topology import Topology
 from . import selection as s
 
@@ -78,7 +85,7 @@ def collect_warnings() -> Iterator[list[str]]:
 def check_size(
     topology: Topology,
     supercell: tuple[int, int, int],
-    node_bbs: dict[int, BuildingBlock],
+    node_bbs: dict[int, s.Block],
     edge_bbs: dict[s.EdgeType, BuildingBlock],
 ) -> None:
     """Refuse structures that would keep the server busy for too long.
@@ -95,20 +102,29 @@ def check_size(
             f"This net has {n_slots} nodes and edges per cell. The web page "
             f"builds at most {MAX_SLOTS}; use the Python code instead."
         )
+    coordination = s.node_coordination(topology)
     n_atoms = sum(
         node_bbs[int(topology.node_types[i])].n_atoms
         for i in topology.node_indices
     )
     for i in topology.edge_indices:
-        a, b = topology.edge_types[i]
-        if block := edge_bbs.get((int(a), int(b))):
-            n_atoms += block.n_atoms
+        a, b = topology.edge_types[i].tolist()
+        if block := edge_bbs.get((a, b)):
+            n_atoms += block.n_atoms * _count_linkers(
+                node_bbs[a], coordination[a], block
+            )
     if n_atoms * repeats > MAX_ATOMS:
         raise s.SelectionError(
             f"This structure would have about {n_atoms * repeats} atoms. The "
             f"web page builds at most {MAX_ATOMS}; use the Python code "
             "instead."
         )
+
+
+def _count_linkers(node: s.Block, neighbors: int, linker: s.Block) -> int:
+    """Return how many linkers one edge takes, one if the node is finite."""
+    points = node.n_connection_points / neighbors
+    return max(1, round(points / (linker.n_connection_points / 2)))
 
 
 class BuildRunner:
@@ -120,10 +136,9 @@ class BuildRunner:
 
     def start(
         self,
-        title: str,
+        selection: s.Selection,
         topology: Topology,
-        supercell: tuple[int, int, int],
-        node_bbs: dict[int, BuildingBlock],
+        node_bbs: dict[int, s.Block],
         edge_bbs: dict[s.EdgeType, BuildingBlock],
     ) -> Iterator[dict | None]:
         """Start a build and return its events.
@@ -149,7 +164,7 @@ class BuildRunner:
                 args=(
                     sender,
                     build,
-                    (title, topology, supercell, node_bbs, edge_bbs),
+                    (selection, topology, node_bbs, edge_bbs),
                 ),
                 daemon=True,
             )
@@ -259,28 +274,86 @@ def _end_with_page() -> None:
 
 
 def build(
-    title: str,
+    selection: s.Selection,
     topology: Topology,
-    supercell: tuple[int, int, int],
-    node_bbs: dict[int, BuildingBlock],
+    node_bbs: dict[int, s.Block],
     edge_bbs: dict[s.EdgeType, BuildingBlock],
 ) -> dict:
     """Build a structure and describe it for the page."""
     with collect_warnings() as warnings:
-        if supercell != (1, 1, 1):
-            topology = topology * supercell
-        framework = Builder().build_by_type(topology, node_bbs, edge_bbs)
-        result = describe_framework(framework, title)
-    result["warnings"] += dict.fromkeys(warnings)
+        if selection.supercell != (1, 1, 1):
+            topology = topology * selection.supercell
+        if s.is_periodic(node_bbs):
+            result = _build_periodic(selection, topology, node_bbs, edge_bbs)
+        else:
+            framework = Builder().build_by_type(topology, node_bbs, edge_bbs)
+            result = describe_framework(framework, selection.title())
+            result["larger_cell"] = s.larger_cell(
+                selection, framework.info["better_supercell"]
+            )
+    if "error" not in result:
+        # What the builder says of the best arrangement stands there already.
+        arrangements = result.get("arrangements", [])
+        told = {w for each in arrangements for w in each["warnings"]}
+        result["warnings"] += [
+            w for w in dict.fromkeys(warnings) if w not in told
+        ]
     return result
+
+
+def _build_periodic(
+    selection: s.Selection,
+    topology: Topology,
+    node_bbs: dict[int, s.Block],
+    edge_bbs: dict[s.EdgeType, BuildingBlock],
+) -> dict:
+    """Join rods or sheets in every way that fits."""
+    bbs = Builder().make_bbs_by_type(topology, node_bbs, edge_bbs)
+    try:
+        frameworks = PeriodicBuilder().build_all(
+            topology, bbs, mirror=s.MIRROR[selection.mirror]
+        )
+    except PeriodicBuildError as error:
+        return {"error": f"The build found no structure: {error}."}
+    # Together they are no larger than the largest single structure.
+    n_atoms = len(frameworks[0].atoms)
+    shown = frameworks[: max(1, MAX_ATOMS // n_atoms)]
+    return {
+        "title": selection.title(),
+        "n_atoms": n_atoms,
+        "formula": frameworks[0].atoms.get_chemical_formula(),
+        "warnings": [],
+        "n_arrangements": len(frameworks),
+        # The builder follows up no more than this many.
+        "may_have_more": len(frameworks) >= N_REFINED,
+        "arrangements": [
+            describe_arrangement(framework, selection.title(i))
+            for i, framework in enumerate(shown, 1)
+        ],
+    }
+
+
+def describe_arrangement(framework: Framework, title: str) -> dict:
+    """Return the CIF text and the fit of one way to join rods or sheets."""
+    info = framework.info
+    contact = float(info["min_contact"])
+    return {
+        "title": title,
+        "cif": _cif_text(framework, title),
+        "cell": framework.atoms.cell.cellpar().round(3).tolist(),
+        "max_gap": round(float(info["max_gap"]), 4),
+        "max_bend": round(float(info["max_bend"]), 2),
+        "min_contact": round(contact, 4),
+        "overlaps": contact < CLASH_FRACTION,
+        "mirrored": sorted(
+            {info["located_bbs"][i].name for i in info["mirrored"]}
+        ),
+        "warnings": find_doubts(framework),
+    }
 
 
 def describe_framework(framework: Framework, title: str) -> dict:
     """Return the CIF text of a structure and the facts to judge it by."""
-    with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
-        path = Path(directory) / f"{title}.cif"
-        framework.write_cif(path)
-        cif = path.read_text(encoding="utf-8")
     worst = float(framework.info["max_rmsd"])
     warnings = []
     if worst > s.GOOD_FIT:
@@ -291,11 +364,20 @@ def describe_framework(framework: Framework, title: str) -> dict:
         )
     return {
         "title": title,
-        "cif": cif,
+        "cif": _cif_text(framework, title),
         "n_atoms": len(framework.atoms),
         "formula": framework.atoms.get_chemical_formula(),
         "cell": framework.atoms.cell.cellpar().round(3).tolist(),
         "max_rmsd": round(worst, 4),
         "mean_rmsd": round(float(framework.info["mean_rmsd"]), 4),
+        "max_joint_length": round(float(framework.info["max_joint_length"]), 3),
         "warnings": warnings,
     }
+
+
+def _cif_text(framework: Framework, title: str) -> str:
+    """Return what the CIF file of a structure contains."""
+    with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
+        path = Path(directory) / f"{title}.cif"
+        framework.write_cif(path)
+        return path.read_text(encoding="utf-8")
