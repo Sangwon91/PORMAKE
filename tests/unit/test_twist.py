@@ -468,7 +468,7 @@ def test_groups_can_be_moved_with_their_block(database, name):
     )
 
 
-def test_overlap_is_not_traded_for_slightly_straighter_bonds(database):
+def test_overlap_is_not_traded_for_straighter_bonds(database):
     """The methyl groups in ZIF-8 touch where its bonds are straightest."""
     net = database.get_topo("sod")
     framework = pormake.Builder().build_by_type(

@@ -73,6 +73,10 @@ BEND_WEIGHT = 15.0
 # Weight of the overlap between atoms of the whole structure against the
 # energy of the joints. It is so large that overlaps are always avoided first.
 CLASH_WEIGHT = 1000.0
+# If only the bonds of a bent linker have to bend to avoid the last bit of overlap,
+# they may cost this much more. It is what one bond costs that is bent by 25
+# degrees. Without a limit, a linker would turn to its wrong side for it.
+MAX_BEND_FOR_ROOM = 3.0
 # Steps (degrees) of the scan for the best twist. It is refined in steps of 1.
 CLASH_SCAN_STEP = 5
 MAX_CLASH_SWEEPS = 5
@@ -755,8 +759,9 @@ def _avoid_clashes(rods, cell, bbs):
 
     Linkers start with the best twist for their joints. Those that overlap
     with a node or another linker are turned one by one, until nothing
-    improves any more. In a cell without room they stay as they are, since
-    everything overlaps there.
+    improves any more. Twists without any overlap are preferred as long as
+    only bonds have to bend for them, and not too much. In a cell without room
+    all linkers stay as they are, since everything overlaps there.
     """
     twists = [0.0 if rod.is_straight else rod.best_twist() for rod in rods]
     turnable = [n for n, rod in enumerate(rods) if not rod.is_straight]
@@ -794,10 +799,13 @@ def _avoid_clashes(rods, cell, bbs):
                 tried = (turn + steps) % 360
                 costs = energies[n][tried]
                 clashes = CLASH_WEIGHT * clash(trials[n][tried])
-                # Bonds bend as far as it takes to make room.
                 others = costs - bends[n][tried] + clashes
-                is_clear = (clashes < 1e-9) & (others <= others.min() + 1e-3)
                 costs = costs + clashes
+                is_clear = (
+                    (clashes < 1e-9)
+                    & (others <= others.min() + 1e-3)
+                    & (costs <= min(lowest, costs.min()) + MAX_BEND_FOR_ROOM)
+                )
                 if is_clear.any():
                     costs = np.where(is_clear, costs, np.inf)
                 # The first of equal ones, whatever the rounding errors.
