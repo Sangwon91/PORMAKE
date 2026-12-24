@@ -6,9 +6,9 @@ from packing_checks import layer_net
 from settling_tools import bonds_and_angles, build, joined_blocks
 
 import pormake
-from pormake import settling
+from pormake import settling, subgroups
 from pormake.fits import good_fits
-from pormake.joint_symmetry import Symmetry
+from pormake.joint_symmetry import STEPS, Symmetry, _place_codes
 from pormake.rigid_blocks import RigidBlocks
 from pormake.settling import SAME_STRAIN, settle
 
@@ -18,6 +18,9 @@ QUARTZ = ("qtz", "N_tetrahedral_Si", "E_oxide")
 CHABAZITE = ("cha", "N_tetrahedral_Si", "E_oxide")
 # Its node has no symmetry, and neither does the result.
 CARBOXYLATE = ("dia", "N305", "E14")
+
+# With the symmetry of the net its linkers are held on a ridge.
+RHO = ("rho", "N_tetrahedral_Zn", "E_imidazolate")
 
 CASES = {
     "HKUST-1": HKUST1,
@@ -141,6 +144,69 @@ def test_result_does_not_depend_on_the_description(structure, settled, change):
     )
 
 
+class TestRidge:
+    @pytest.fixture(scope="class")
+    def structure(self):
+        return joined_blocks(build(*RHO))
+
+    @pytest.fixture(scope="class")
+    def settled(self, structure):
+        return settle(*structure)
+
+    def test_result_is_a_minimum(self, structure, settled):
+        """No small push leads down from it, whatever symmetry that breaks."""
+        joints = structure[1]
+        model = RigidBlocks(settled.blocks, joints, settled.cell)
+        push = np.random.default_rng(1).normal(size=model.n_motions)
+        push[-6:] /= 10
+        _, strain = model.relax(model.moved(model.placed, 0.05 * push))
+        assert strain > settled.strain - SAME_STRAIN * len(joints)
+
+    @pytest.mark.parametrize("seed", [1, 2])
+    def test_rounding_does_not_decide(self, structure, settled, seed):
+        blocks, joints, cell = structure
+        rng = np.random.default_rng(seed)
+        blocks = [block.copy() for block in blocks]
+        for block in blocks:
+            block.atoms.translate(1e-9 * rng.normal(size=3))
+        cell = cell + 1e-9 * rng.normal(size=(3, 3))
+        again = settle(blocks, joints, cell)
+        assert again.space_group == settled.space_group
+        assert again.strain == pytest.approx(settled.strain, abs=1e-3)
+        np.testing.assert_allclose(
+            cell_parameters(again), cell_parameters(settled), atol=2e-3
+        )
+
+
+def test_atoms_in_the_way_do_not_hold_linkers_back():
+    """The methyl groups have to pass each other to reach good places."""
+    case = ("gme", "N_tetrahedral_Zn", "E_2-methylimidazolate")
+    blocks, joints, cell = joined_blocks(build(*case))
+    settled = settle(blocks, joints, cell)
+    assert settled.strain / len(joints) < 0.1
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_order_of_the_operations_does_not_matter(monkeypatch, seed):
+    """It decides which one of several equivalent subgroups is tried."""
+    structure = joined_blocks(build("lon", "N_tetrahedral_Zn", "E_imidazolate"))
+    settled = settle(*structure)
+    find = subgroups._lattice_rotations
+
+    def shuffled(cell, tolerance):
+        rotations = find(cell, tolerance)
+        order = np.random.default_rng(seed).permutation(len(rotations))
+        return rotations[order]
+
+    monkeypatch.setattr(subgroups, "_lattice_rotations", shuffled)
+    again = settle(*structure)
+    assert again.space_group == settled.space_group
+    assert again.strain == pytest.approx(settled.strain, abs=1e-3)
+    # The cell may be turned by an operation of the net.
+    volumes = [abs(np.linalg.det(s.cell)) for s in (again, settled)]
+    assert volumes[0] == pytest.approx(volumes[1], rel=1e-4)
+
+
 @pytest.mark.slow
 def test_equally_good_sides_do_not_depend_on_the_numbers():
     """This net has several orbits of linkers that can bend to four sides."""
@@ -153,6 +219,16 @@ def test_equally_good_sides_do_not_depend_on_the_numbers():
     np.testing.assert_allclose(
         cell_parameters(again), cell_parameters(first), atol=2e-3
     )
+
+
+def test_places_have_distinct_codes_with_short_integers():
+    kinds, steps = np.arange(5), np.full((5, 3), STEPS - 1)
+    codes = _place_codes(kinds, steps)
+    # The default integers of a web browser have 32 bits.
+    short = _place_codes(kinds.astype(np.int32), steps.astype(np.int32))
+
+    assert (np.diff(codes) > 0).all()
+    np.testing.assert_array_equal(short, codes)
 
 
 def test_result_is_reproducible(structure, settled):

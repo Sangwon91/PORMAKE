@@ -12,6 +12,9 @@
   frameworks are Cartesian.
 - `Topology` lengths have no physical unit until the scaler has run.
 - All calculations use double precision.
+- Integers that number pairs or places are made with 64 bits, `np.int64`. The default integer
+  of NumPy has 32 bits in web browsers (Pyodide), where the number of a pair of atoms
+  overflowed without an error. Overlaps went unnoticed, and blocks settled elsewhere.
 - An RMSD of a node compares *directions* before scaling (no unit) and positions
   of connection points in ångström after it. `info["max_rmsd"]` is the second one.
 
@@ -143,7 +146,7 @@ the cell, until the strain of all joints is least. The strain has the weights of
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
-| `SAME_STRAIN` | 0.01 | `src/pormake/settling.py` | Strains per joint that differ by less are equal, and the more symmetric arrangement is taken. It is the strain of a gap of 0.01 ångström or a bend of 1.5 degrees, about the accuracy of the blocks. The given arrangement is kept if less than this is gained, so MOF-5 stays as it is |
+| `SAME_STRAIN` | 0.01 | `src/pormake/settling.py` | What errors in the shapes of the blocks can add to the strain of a joint without any: that of a gap of 0.01 ångström or a bend of 1.5 degrees. [Below](#which-of-two-arrangements-is-taken) is what follows from it. The given arrangement is kept if less than this is gained, so MOF-5 stays as it is |
 | `SAME_CELL` | 1e-3 | `src/pormake/settling.py` | A cell whose vectors are within this fraction of a symmetric one has the symmetry already |
 | `TURN_LIMITS` | 20, 5, 1 | `src/pormake/settling.py` | Largest turn (degrees) of a block when an arrangement is made symmetric. The first value that gives a symmetry is used, and the others as alternatives |
 | `MAX_ASYMMETRY` | 0.2 | `src/pormake/joint_symmetry.py` | A block has a symmetry if its connection points deviate by less than this (ångström). Paddle wheel `N409` is no exact square, and the cell of HKUST-1 is cubic nevertheless |
@@ -153,15 +156,37 @@ the cell, until the strain of all joints is least. The strain has the weights of
 | `MIN_BEND` | 15 | `src/pormake/rigid_blocks.py` | A linker is bent if its two bonds deviate from a straight line by more than this (degrees). Then the side to which it points is searched |
 | `MIN_STEP` | 0.5 | `src/pormake/rigid_blocks.py` | A linker is stepped if its two bonds are parallel but this far (ångström) beside each other. 46 of the bundled linkers are, all others have less than 0.25. Such a linker has a side, too, and COF-300 gets its space group only if it is searched |
 | `CLEARANCES` | 1.01, 1.02, 1.04, 1.08 | `src/pormake/settling.py` | If atoms overlap in the end, they are kept apart by these factors more than needed, one after the other. An arrangement with more overlap than before is never taken |
-| `FIRST_STEPS`, `MAX_STEPS`, `LAST_STEPS` | 10, 60, 500 | `src/pormake/settling.py`, `src/pormake/rigid_blocks.py` | Steps of the search for a minimum: to compare starts, to relax the best ones, and to finish the one that is taken. If it is not finished, the result depends on rounding errors |
+| `FIRST_STEPS`, `MAX_STEPS`, `LAST_STEPS` | 10, 60, 500 | `src/pormake/settling.py`, `src/pormake/rigid_blocks.py` | Steps of the search for a minimum: to compare the two ways to begin with a start, with and without contacts, to go on with the better one, and to finish the arrangement that is taken. If it is not finished, the result depends on rounding errors. All starts of a group are followed: with only the one that led after the first steps, two of 60 structures ended with more strain |
 | `MAX_ATTEMPTS` | 20 | `src/pormake/rigid_blocks.py` | How often a step is shortened before the search ends. With 12, three of 43 structures ended before the minimum |
-| `MAX_GROUPS`, `MAX_DEPTH`, `MAX_RELAXED_BLOCKS` | 40, 3, 6000 | `src/pormake/settling.py` | Bounds of the search over symmetries; they limit time |
+| `PUSHES` | 0.05, 0.1, 0.2, 0.4, 0.8 | `src/pormake/settling.py` | How far (ångström or radians) the block that moves most is pushed off a ridge. The start with the least strain is relaxed, so the values only have to be spaced closely enough |
+| `CURVATURE_STEP` | 1e-3 | `src/pormake/rigid_blocks.py` | Step for the second derivative of the strain, from differences of its gradient |
+| `MAX_BREAKING_MOTIONS` | 200 | `src/pormake/settling.py` | Up to this many motions that break a symmetry are examined for a way down; limits time |
+| `MAX_GROUPS`, `MAX_DEPTH`, `MAX_RELAXED_BLOCKS` | 40, 3, 3000 | `src/pormake/settling.py` | Bounds of the search over symmetries; they limit time |
+
+### Which of two arrangements is taken
+
+The square root of the strain is linear in the errors of the shapes. So two arrangements are
+equally good if these roots differ by no more than the root of `SAME_STRAIN`. Of several that
+are as good as the best one,
+
+1. the most symmetric one is taken, and
+2. of those the one with the largest cell, since pores are not empty when a crystal grows.
+
+Neither depends on the last digits. For zinc imidazolate on 13 nets, the result is the same if
+the blocks are numbered in another order, if the operations of the net are listed in another
+order, or if the first arrangement is disturbed by 10⁻⁹ ångström.
+
+For this, the search must not stop on a ridge, where the strain falls to either side but
+all forces are in balance because of a symmetry. Zinc imidazolate on `rho` has such an
+arrangement in Im-3m with a strain of 0.039. In I-43m, one of its subgroups, the cell shrinks
+from 29.15 to 28.48 ångström and the strain falls to 0.0015.
 
 Blocks that were cut from crystals are never quite symmetric, and a lopsided cell can absorb
 this. The first cell of HKUST-1 therefore looks better than the cubic one by 0.003 per joint.
-So a symmetric arrangement may have a little more strain than the given one: the square root of
-the strain, which is linear in the error of the shapes, may rise by that of `SAME_STRAIN`. This
-holds only if the symmetric one is as good with blocks that are made exactly symmetric.
+So the rule also holds for a symmetric arrangement against the given one, but only if the
+symmetric one is as good with blocks that are made exactly symmetric.
+
+### Volume and strain
 
 A net that can fold up keeps the volume that the scaler gave it. For all others the limit is half
 of the largest volume that the lengths of the joints allow: sound frameworks with bent linkers

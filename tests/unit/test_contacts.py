@@ -7,6 +7,7 @@ from ase.neighborlist import neighbor_list
 
 from pormake.contacts import (
     CLASH_FRACTION,
+    _row_codes,
     clash_radii,
     closest_contact,
     has_room,
@@ -209,3 +210,16 @@ def test_single_atom_has_no_contact():
     atoms = ase.Atoms("Ar", cell=[20.0] * 3, pbc=True)
     assert total_overlap(atoms, [], []) == 0.0
     assert closest_contact(atoms, [], []) == 1.0
+
+
+def test_rows_have_distinct_codes_with_short_integers():
+    # Two atoms out of 100,000 and a lattice translation.
+    rows = np.array(
+        [[0, 0, 0, 0, 0], [99_999, 99_999, 2, 2, 2], [99_999, 99_998, 2, 2, 2]]
+    )
+
+    codes = _row_codes(rows)
+
+    assert len(set(codes.tolist())) == len(rows)
+    # The default integers of a web browser have 32 bits.
+    np.testing.assert_array_equal(_row_codes(rows.astype(np.int32)), codes)

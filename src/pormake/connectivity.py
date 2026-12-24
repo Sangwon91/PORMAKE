@@ -545,7 +545,7 @@ def _first_occurrences(ends: np.ndarray, images: np.ndarray) -> np.ndarray:
     forward = np.column_stack([ends, images])
     backward = np.column_stack([ends[:, ::-1], -images])
     base = 2 * max(int(np.abs(forward).max(initial=0)), 1) + 1
-    weights = base ** np.arange(5)
+    weights = base ** np.arange(5, dtype=np.int64)
     codes = np.minimum(forward @ weights, backward @ weights)
     return np.sort(np.unique(codes, return_index=True)[1])
 

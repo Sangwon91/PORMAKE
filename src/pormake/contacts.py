@@ -131,16 +131,26 @@ def _contacts(atoms, bonds, bond_images, blocks, limit):
         np.reshape(bonds, (-1, 2)), np.reshape(bond_images, (-1, 3))
     )
     pairs = np.column_stack([first, second, images])
-    # One number per row is much faster to look up than the rows themselves.
-    rows = np.vstack([near, pairs])
-    rows -= rows.min(axis=0)
-    keys = np.ravel_multi_index(rows.T, rows.max(axis=0) + 1)
+    keys = _row_codes(np.vstack([near, pairs]))
     apart = ~np.isin(keys[len(near) :], keys[: len(near)])
     if blocks is not None:
         blocks = np.asarray(blocks)
         apart &= (blocks[first] != blocks[second]) | images.any(axis=1)
     sums = radii[first[apart]] + radii[second[apart]]
     return limit * distances[apart] / sums
+
+
+def _row_codes(rows):
+    """Return one integer for each row, the same one only for equal rows.
+
+    They are much faster to look up than the rows themselves.
+    """
+    # The default integers of some platforms are too short.
+    rows = rows.astype(np.int64)
+    rows -= rows.min(axis=0)
+    sizes = rows.max(axis=0) + 1
+    strides = np.append(np.cumprod(sizes[:0:-1])[::-1], 1)
+    return rows @ strides
 
 
 def _touching_pairs(positions, cell, radii):
