@@ -4,12 +4,13 @@
 import {
   cifOfCrystal, connectCrystal, crystalCode, markedBonds, pickBond, restoreCrystal,
 } from "./crystal.js";
+import { connectDefects, countMissing, drawDefects, missingSlots } from "./defects.js";
 import { connectBatch, isRunning, progress, resumeBatch, startBatch } from "./many.js";
 import {
   MIRRORED, REPEATING, allChosen, batchOrder, blockOfType, chooseAll, countCombinations, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
-  fitOf, isFile, isMirrored, isNetFile, isOffered, isSamePlace, isUsefulCell, join, kindOf, mayMirror, misfit, nameOf, netOrder,
-  othersThan, pruneExtra, readOrder,
-  newSpec, placeName, placeOfSlot, places, put, readAddress, removeMisfits, repeatingKind, repeats, selection, setNet,
+  fitOf, hasDefects, isCap, isFile, isMirrored, isNetFile, isOffered, isSamePlace, isUsefulCell, join, kindOf, mayMirror, misfit, nameOf, netOrder,
+  othersThan, pruneDefects, pruneExtra, readOrder,
+  newSpec, placeName, placeOfSlot, places, put, readAddress, removeMisfits, repeatingKind, repeats, selection, setDefects, setNet,
   sharesEqually, slotsOf, state, storeFiles, storedFiles, suits, takenTitles, typeOfSlot, writeAddress,
   OPTIONS,
 } from "./choices.js";
@@ -112,7 +113,7 @@ function applyNet(spec, net, wanted) {
   setNet(net);
   Object.assign(state, {
     spec, nodes: {}, edges: {}, slots: {}, turns: {}, divided: new Set(), fits: wanted.fits ?? new Map(),
-    options: { ...OPTIONS, ...wanted.options }, block: null, place: null, extra: new Map(wanted.extra),
+    options: { ...OPTIONS, ...wanted.options }, block: null, place: null, extra: new Map(wanted.extra), missing: null,
   });
   for (const { type, classes } of net.edge_types) {
     if (classes.some((each) => each.type in (wanted.edges ?? {}))) state.divided.add(type);
@@ -137,6 +138,7 @@ function applyNet(spec, net, wanted) {
     if (isOrder && !repeatingKind()) state.turns[slot] = turn;
   }
   pruneExtra();
+  removed.push(...setDefects(wanted));
   const kind = repeatingKind();
   state.mirror = (mayMirror() && wanted.mirror) || "auto";
   state.arrangement = (kind && wanted.arrangement) || 1;
@@ -304,6 +306,7 @@ function drawNet() {
   $("sheets").value = spec.sheets;
   $("gap-choice").hidden = net.periodicity === 3;
   $("net-slots").open = false;
+  $("defects").open = false;
   drawPlaces();
   drawSymmetry();
   identifyNet();
@@ -437,8 +440,8 @@ function clearStatus() {
   $("build-message").textContent = "";
 }
 
-// Updates everything that depends on the chosen blocks.
-function refresh() {
+function drawChosen() {
+  const allMissing = missingSlots();
   for (const place of places()) {
     const button = buttonOf(place);
     const block = chosen(place);
@@ -448,8 +451,10 @@ function refresh() {
     choice.classList.toggle("missing", !block && !further);
     button.ariaPressed = String(isSamePlace(place, { ...state.place, index: undefined }));
     const others = exceptions(place).length;
+    const missing = countMissing(place, allMissing);
     button.querySelector(".detail").textContent = (place.kind === "node" ? `${plural(place.connections, "connection")}, ` : "")
-      + `${place.count} per cell${others ? `, ${others} set apart` : ""}`;
+      + `${place.count} per cell${others ? `, ${others} set apart` : ""}`
+      + (missing ? `, ${missing} taken out` : "");
     const fit = button.querySelector(".fit");
     if (further > 0) {
       setFit(fit); // each has one of its own in the list
@@ -460,9 +465,15 @@ function refresh() {
       fit.textContent = block ? measureOf(place, block) + (factsOf(block).length ? " Å" : "") : "";
     }
   }
+}
+
+// Updates everything that depends on the chosen blocks.
+function refresh() {
+  drawChosen();
   drawBuildButton();
   drawOptions();
   drawTurn();
+  drawDefects();
   noteMixing();
   markSlots();
   markOutdated();
@@ -484,8 +495,12 @@ function markSlots() {
   // Colors that no type of nodes has, as far as there are enough.
   const first = state.net.node_types.length;
   const used = Object.entries(state.slots).map(([slot, block]) => [Number(slot), typeColor(first + blocks.indexOf(block))]);
-  viewer?.markSlots?.({ selected, used: new Map(used) });
+  const missing = missingSlots();
+  viewer?.markSlots?.({ selected, used: new Map([...used, ...paleColors(missing)]), missing });
 }
+
+// What is taken out is pale. A viewer that knows `missing` can do better.
+const paleColors = (slots) => (state.view === "net" ? [...slots].map((slot) => [slot, "#d5d9de"]) : []);
 
 function drawOptions() {
   const kind = repeatingKind();
@@ -511,6 +526,8 @@ function selectionChanged() {
   if (repeatingKind()) Object.assign(state, { options: { ...OPTIONS }, turns: {} });
   if (!mayMirror()) state.mirror = "auto";
   pruneExtra();
+  pruneDefects();
+  if (!hasDefects()) state.missing = null;
   state.arrangement = 1;
   clearStatus();
   refresh();
@@ -543,6 +560,7 @@ function drawPicker() {
   const { place } = state;
   const isNode = place.kind === "node";
   $("picker-body").hidden = false;
+  $("filter").placeholder = isNode ? "Name or element, such as Zn" : "Name, element or hydrogen bond";
   $("tick").hidden = !takesSeveral(place);
   $("tick-good").hidden = !isNode;
   const type = place.index === undefined ? "" : ` (${placeName({ ...place, index: undefined })})`;
@@ -576,12 +594,13 @@ function drawPicker() {
 // Offers the slots of the type one by one. A click in the 3D view does the same.
 function drawScope() {
   const { place } = state;
+  const missing = missingSlots();
   const all = place.count === 1 ? `the only ${place.kind} of this type` : `all ${place.count} ${place.kind}s of this type`;
   $("scope").replaceChildren(
     makeOption("", all),
     ...slotsOf(place).map((slot) => {
       const own = state.slots[slot];
-      const note = own === undefined ? "" : `: ${own || "no linker"}`;
+      const note = missing.has(slot) ? ": taken out" : own === undefined ? "" : `: ${own || "no linker"}`;
       return makeOption(slot, `only slot ${slot}${note}`, slot === place.index);
     }),
   );
@@ -661,10 +680,14 @@ function makeRow(name, facts, place) {
     {},
     makeRadio(name, place),
     make("span", { className: "name", textContent: name }),
-    make("span", { className: "formula" }, ...breakable(facts.formula)),
+    make("span", { className: "formula" }, ...breakable(facts.formula || "no atoms"),
+      ...(noteOf(facts) ? [make("span", { className: "note", textContent: noteOf(facts) })] : [])),
     measure,
   );
 }
+
+// What the formula does not tell.
+const noteOf = ({ note, open_ends: open }) => [note, open && plural(open, "open end")].filter(Boolean).join(", ");
 
 // What to go by when choosing, apart from the fit of an ordinary block.
 function measureOf(place, reference) {
@@ -695,10 +718,13 @@ function sortRows() {
 
 function filterRows() {
   const text = $("filter").value.trim();
+  const words = (each) => each.toLowerCase().replaceAll("-", " ");
   const shown = [0, 0];
   for (const [name, row] of rowOf) {
     // Case matters in formulas only: Co is not CO.
-    const visible = name.toLowerCase().includes(text.toLowerCase()) || factsOf(name).formula.includes(text);
+    const facts = factsOf(name);
+    const visible = name.toLowerCase().includes(text.toLowerCase()) || facts.formula.includes(text)
+      || words(noteOf(facts)).includes(words(text));
     row.hidden = !visible;
     shown[groupOf(name)] += visible;
   }
@@ -753,6 +779,7 @@ async function compareBlocks(place) {
 
 function chooseBlock(place, name) {
   state.actions += 1;
+  state.removed.delete(place.index); // what gets a block is there again
   put(place, name);
   $("slots-note").textContent = place.kind === "node" && chosen(place) ? removeMisfits(place) : "";
   selectionChanged();
@@ -813,6 +840,7 @@ async function checkAndAdd(file, net, place) {
     throw new Error(`${file.name} has ${points} and is listed for the types it fits.`);
   }
   $("filter").value = "";
+  if (isCap(file.name)) throw new Error(`${file.name} can be a cap where linkers or clusters are taken out.`);
   const problem = misfit(place, file.name);
   if (problem) showBlock(file.name);
   else chooseBlock(place, file.name);
@@ -824,7 +852,8 @@ async function checkAndAdd(file, net, place) {
 
 let turnChoices = { key: "", turns: [] };
 
-const canTurn = ({ index }) => index !== undefined && chosen(state.place) && !repeatingKind();
+const canTurn = ({ index }) => index !== undefined && chosen(state.place) && !repeatingKind()
+  && !missingSlots().has(index);
 
 async function drawTurn() {
   const { place } = state;
@@ -919,7 +948,7 @@ function show(view) {
   $("view-message").textContent = "";
   if (view === "net") {
     $("caption").textContent = `Net ${state.net.name}. The colors are those of the node types. `
-      + "Click a node or an edge to choose a block for it alone.";
+      + "Click a node or an edge to choose a block for it alone, or to take it out.";
     viewer?.showNet(state.net);
     if (state.place) markSlots();
   } else if (view === "block") {
@@ -962,7 +991,11 @@ function describeShownBlock() {
   const facts = factsOf(state.block);
   const { formula, connection_points: n } = facts;
   const charge = facts.charge === undefined ? "" : ` Partial charges add up to ${facts.charge.toFixed(3)} e.`;
-  if (!repeats(state.block)) return `${state.block}, ${formula}. Pink: the ${n} connection points.${charge}`;
+  const open = facts.open_ends ? ` Nothing is bonded at ${facts.open_ends} of them.` : "";
+  if (!repeats(state.block)) {
+    const note = facts.note ? `, ${facts.note}` : "";
+    return `${state.block}, ${formula || "no atoms"}${note}. Pink: the ${n} connection points.${open}${charge}`;
+  }
   const copies = Array(facts.periods.length).fill(state.structure.repeats).join(" × ");
   return `${state.block}, ${formula} per ${periodsOf(facts)}. A ${facts.kind} that goes on along the dashed bonds; `
     + `${copies} periods are drawn. Pink: the ${n} connection points of each.${charge}`;
@@ -1025,6 +1058,10 @@ async function build() {
   if (missing) {
     selectPlace(missing);
     $("build-message").textContent = `Choose a building block for ${placeName(missing)} first.`;
+    return;
+  }
+  if (state.missing?.problem) {
+    $("defects-cells").focus(); // the problem and its solution stand there
     return;
   }
   if (state.area === "many") {
@@ -1313,6 +1350,21 @@ async function updateCode() {
   if (number !== codeRequest) return;
   $("code-panel").hidden = !answer;
   $("code").textContent = answer?.code ?? "";
+  if (!answer) return;
+  const before = JSON.stringify(state.missing);
+  state.missing = answer.missing ?? null;
+  if (JSON.stringify(state.missing) === before) return;
+  showMissing();
+  if (state.missing?.problem) revealIfNarrow("build-bar");
+}
+
+// Shows what the server says of the slots that are out.
+function showMissing() {
+  drawChosen();
+  drawDefects();
+  drawTurn();
+  markSlots();
+  if (state.place.index !== undefined) drawScope();
 }
 
 async function copyCode() {
@@ -1444,6 +1496,19 @@ function connectWork() {
 function connectControls() {
   connectWork();
   connectManyControls();
+  connectDefects({
+    changed: () => {
+      state.actions += 1;
+      selectionChanged();
+      if (state.place.index !== undefined) drawScope();
+    },
+    show: () => { if (state.view !== "net") show("net"); },
+    addBlock: async (file) => {
+      checkSize(file);
+      await useBlock(file.name, await file.text());
+    },
+    useCells: (cells) => changeNet({ cells, symmetry: [] }),
+  });
   connectCrystal({
     showCrystal: () => { if (state.area === "crystal") show("crystal"); },
     markBonds: () => {
@@ -1538,11 +1603,12 @@ async function start() {
   drawAreas();
   state.netFiles = new Map(storedFiles("nets"));
   await reportTo("net-message", async () => {
-    const [{ names }, { blocks, mirrors, warnings = [] }] = await Promise.all([
+    const [{ names }, { blocks, mirrors, elements = [], warnings = [] }] = await Promise.all([
       requestJson("/api/topologies"), requestJson("/api/building-blocks"),
     ]);
     state.blocks = new Map(blocks.map((block) => [block.name, block]));
     state.canMirror = Boolean(mirrors);
+    state.elements = elements;
     // Such as files in a directory of the user that hold no block.
     $("blocks-note").textContent = warnings.slice(0, 5).join(" ") + (warnings.length > 5 ? ` And ${warnings.length - 5} more.` : "");
     if (!readAddress().spec) drawExamples();

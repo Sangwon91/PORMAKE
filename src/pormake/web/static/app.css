@@ -101,6 +101,12 @@ details > * + * { margin-top: 0.4rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; margin-top: 0.5rem; }
 .actions details { flex-basis: 100%; margin: 0; }
 .actions input[type="number"] { width: 5rem; }
+#draw-row > input { flex: 0 0 4.5rem; }
+#draw-row > select { flex: 1; min-width: 0; }
+#seed-choice .buttons { display: flex; gap: 0.25rem; }
+#taken-out { max-height: 11rem; padding: 0; overflow-y: auto; list-style: none; }
+#taken-out li { display: flex; gap: 0.5rem; justify-content: space-between; padding: 0.2rem 0; border-bottom: 1px solid var(--line); }
+#defects-cells { margin-bottom: 0.5rem; }
 #cells-hint:not(:empty) { margin-top: 0.25rem; }
 .message { color: var(--bad); overflow-wrap: anywhere; }
 .message:not(:empty) { margin: 0.5rem 0; }
@@ -163,6 +169,7 @@ details > * + * { margin-top: 0.4rem; }
 #blocks input { min-height: 0; margin: 0; accent-color: var(--accent); outline: 0; }
 #blocks .name { overflow-wrap: anywhere; }
 #blocks .name { font-weight: 600; }
+#blocks .note { display: block; color: var(--muted); font-size: 0.86rem; }
 #blocks .none { grid-column: 2 / -1; }
 #blocks .group { padding: 0.6rem 0.5rem 0.2rem; border-bottom: 1px solid var(--line); }
 #blocks .group h3 { display: flex; justify-content: space-between; gap: 0.5rem; margin: 0; }

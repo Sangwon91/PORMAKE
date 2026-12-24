@@ -8,8 +8,10 @@ const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 const FACTS = { N1: 3, N2: 3, N3: 3, L1: 2, L2: 2 };
 const describe = (name, n) => ({ name, connection_points: n, formula: "C", length: 1 });
+const PAIR = { ...describe("P2", 2), note: "hydrogen-bonded pair" };
 const describeRod = (name, n) => ({ name, connection_points: n, formula: "Zn", kind: "rod", periods: [6.8] });
 const SPECIAL = [
+  PAIR,
   describeRod("R3", 3), describeRod("R4", 4), describeRod("R6", 6),
   { name: "S2", connection_points: 2, formula: "Zn", kind: "sheet", periods: [9, 9] },
   { name: "K2", connection_points: 2, formula: "C", kind: "linker", length: 4 },
@@ -47,6 +49,14 @@ const describeArrangement = (title, a, more = {}) => ({
   strain: 0, relax_obj: 0, max_twist: null, max_rmsd: 0, mean_rmsd: 0, overlaps: false, mirrored: [], warnings: [], ...more,
 });
 
+// Chance takes one edge, another one for every seed.
+const describeMissing = ({ removed = [], drawn = {}, seed }) => ({
+  slots: [...removed, ...Object.keys(drawn).map(() => 1 + seed)],
+  drawn: Object.fromEntries(Object.keys(drawn).map((type) => [type, [1, 3]])),
+  ...(removed.includes(0) && removed.includes(1) && removed.length === 2
+    ? { problem: "Nothing is left.", choices: { cells: [2, 1, 1] } } : {}),
+});
+
 // A crystal with four atoms in a ring. Two of its bonds look the same.
 const describeCrystal = ({ filename }) => ({
   name: filename.replace(".cif", ""), formula: "C4", n_atoms: 4, cell: [9, 9, 9, 90, 90, 90], cif: "", warnings: [],
@@ -62,10 +72,13 @@ const describeUnit = (number, formula, n) => ({
 function normalAnswer({ path, body }) {
   if (path === "/api/topologies" && !body) return { names: ["one", "two"] };
   if (path === "/api/building-blocks" && !body) {
-    return { blocks: [...Object.entries(FACTS).map(([name, n]) => describe(name, n)), ...SPECIAL] };
+    return { blocks: [...Object.entries(FACTS).map(([name, n]) => describe(name, n)), ...SPECIAL], elements: ["H", "Li", "F"] };
   }
   if (path === "/api/building-blocks" && body.filename.startsWith("rod")) {
     return { ...describeRod(body.filename, 6), atoms: [], bonds: [], repeats: 3, open_bonds: [], fits: {} };
+  }
+  if (path === "/api/building-blocks" && body.filename.startsWith("cap")) {
+    return { ...describe(body.filename, 1), atoms: [], bonds: [], fits: {} };
   }
   if (path === "/api/building-blocks") return { ...describe(body.filename, 3), atoms: [], bonds: [], fits: { 0: 0.1 } };
   if (path === "/api/crystals") return describeCrystal(body);
@@ -73,6 +86,7 @@ function normalAnswer({ path, body }) {
   if (path === "/api/crystals/code") return { code: `code for ${body.filename}` };
   if (path.startsWith("/api/topologies/identity")) return [{ pieces: [{ count: 1, names: [], undecided: [] }], rcsr: true }];
   if (path === "/api/batches/code") return { code: "code for many" };
+  if (path === "/api/code" && (body.removed || body.drawn)) return { code: "", missing: describeMissing(body) };
   if (path === "/api/code") return { code: `code for ${body.topology}` };
   if (path.startsWith("/api/building-blocks/")) return { atoms: [], bonds: [] };
   if (path === "/api/turns") return { turns: [[0, 1, 2], [1, 2, 0], [2, 0, 1]] };
@@ -369,18 +383,18 @@ const CHECKS = {
   async linkers_have_to_suit_the_rods() {
     await open("layer");
     $("slot-edge-0-0").click();
-    equal(rows().join(), ",L1,L2", "linkers for ordinary blocks");
+    equal(rows().join(), ",L1,L2,P2", "linkers for ordinary blocks");
     $("slot-node-0").click();
     row("R6").click();
     $("slot-edge-0-0").click();
-    equal(rows().join(), ",K2,K4,L1,L2", "linkers for two points per neighbor");
+    equal(rows().join(), ",K2,K4,L1,L2,P2", "linkers for two points per neighbor");
     row("K4").click();
     $("slot-node-0").click();
     row("R3").click();
     equal(chosenFor("edge-0-0"), "no linker", "linker with too many points");
     equal($("slots-note").textContent.includes("K4 was removed"), true, "note about it");
     $("slot-edge-0-0").click();
-    equal(rows().join(), ",K2,L1,L2", "linkers for one point per neighbor");
+    equal(rows().join(), ",K2,L1,L2,P2", "linkers for one point per neighbor");
   },
 
   async every_arrangement_can_be_viewed() {
@@ -834,6 +848,134 @@ const CHECKS = {
     $("net-identity").querySelector("button").click();
     await until(() => $("net-facts").textContent.startsWith("one:"), "the known net");
     equal($("net-identity").hidden, true, "silence about it");
+  },
+
+  async a_linker_is_taken_out_and_put_back() {
+    await open("one");
+    $("slot-edge-0-0").click();
+    enter($("scope"), "3");
+    equal($("take-out").hidden, true, "absence of the button without a linker");
+    enter($("scope"), "");
+    row("L1").click();
+    equal($("take-out").hidden, true, "absence of the button for a type");
+    enter($("scope"), "3");
+    $("take-out").click();
+    equal(text([lastCode().removed, lastCode().cap]), '[[3],"H"]', "what is out");
+    equal(location.search.endsWith("edge.0-0=L1&removed=3"), true, "the slot in the address");
+    equal($("slot-edge-0-0").textContent.includes("1 taken out"), true, "note at the type");
+    equal(isShown("net"), true, "view of the net");
+    equal($("take-out").textContent, "Put it back", "the button");
+    equal($("scope").selectedOptions[0].textContent, "only slot 3: taken out", "the slot in the list");
+    $("take-out").click();
+    equal(text([lastCode().removed, lastCode().cap]), "[null,null]", "what is out in the end");
+    enter($("cap"), "F");
+    $("take-out").click();
+    equal(lastCode().cap, "F", "the cap");
+    row("L2").click();
+    equal(text([lastCode().removed, lastCode().slots]), '[null,{"3":"L2"}]', "a slot that gets another block");
+  },
+
+  async chance_takes_linkers_out() {
+    await open("one");
+    equal($("draw-row").hidden, true, "absence of the choice without linkers");
+    $("slot-edge-0-0").click();
+    row("L1").click();
+    enter($("draw-amount"), "0");
+    $("draw").click();
+    equal($("cap-message").textContent.startsWith("Take out more than 0"), true, "the message");
+    enter($("draw-amount"), "12.5");
+    $("draw").click();
+    equal(text([lastCode().drawn, lastCode().seed]), '[{"0-0":"12.5%"},1]', "the order");
+    await until(() => $("taken-out").textContent.includes("1 of 3 linkers of edge 0-0, 12.5%"), "the number");
+    await until(() => $("slot-edge-0-0").textContent.includes("1 taken out"), "the note at the type");
+    enter($("scope"), "2");
+    equal([$("take-out").disabled, $("take-out").textContent].join(), "true,Is out", "the button for its slot");
+    $("seed-next").click();
+    equal(lastCode().seed, 2, "the next seed");
+    enter($("seed"), "77");
+    equal(location.search.endsWith("drawn.0-0=12.5%25&seed=77"), true, "the seed in the address");
+    enter($("draw-unit"), "");
+    $("draw").click();
+    equal($("cap-message").textContent.startsWith("Take out a whole number"), true, "the message for numbers");
+    enter($("draw-amount"), "2");
+    $("draw").click();
+    equal(text(lastCode().drawn), '{"0-0":"2"}', "the number that is sent");
+    enter($("scope"), "");
+    document.querySelector('#blocks input[value=""]').click();
+    equal(lastCode().drawn, undefined, "what is out without linkers");
+  },
+
+  async taking_out_every_node_offers_more_cells() {
+    await open("one");
+    row("N1").click();
+    enter($("scope"), "0");
+    $("take-out").click();
+    enter($("scope"), "1");
+    $("take-out").click();
+    await until(() => $("defects-problem").textContent === "Nothing is left.", "the problem");
+    $("build").click();
+    equal(requests.some(({ path }) => path === "/api/builds"), false, "a build");
+    $("defects-cells").click();
+    await until(() => $("net-facts").textContent.includes("4 nodes"), "the larger net");
+    equal(lastNet().supercell, "2x1x1", "the cells");
+    equal(text(lastCode().removed), "[0,1]", "what is out in one of the cells");
+  },
+
+  async defects_stay_when_cells_or_symmetry_change() {
+    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=0.3&drawn.0-0=20%25&drawn.-2=1&seed=5&cap=Li");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-facts").textContent.startsWith("one:"), "the net");
+    equal($("net-message").textContent, "", "the message");
+    equal(text(lastCode().drawn), '{"0-0":"20%","-2":"1"}', "what chance takes");
+    enter(document.querySelector("#cells input"), "2");
+    await until(() => $("net-facts").textContent.includes("4 nodes"), "the larger net");
+    equal(text([lastCode().removed, lastCode().seed, lastCode().cap]), '[[0,3,5,8],5,"Li"]', "what is out");
+    $("symmetry").open = true;
+    (await until(() => $("subgroups").querySelector("button"), "a subgroup")).click();
+    await until(() => $("slot-node-1"), "the second type");
+    equal(text(lastCode().drawn), '{"0-1":"20%","-2":"1"}', "what chance takes by the new types");
+  },
+
+  async a_file_can_be_the_cap() {
+    await open("one");
+    row("N1").click();
+    enter($("scope"), "0");
+    $("take-out").click();
+    upload("own.xyz", "cap-file");
+    await until(() => $("cap-message").textContent, "the message");
+    equal($("cap-message").textContent, "own.xyz has 3 connection points, but a cap needs exactly 1 (an atom called X).", "it");
+    upload("cap.xyz", "cap-file");
+    await until(() => $("cap").value === "cap.xyz", "the cap");
+    equal(lastCode().cap, "cap.xyz", "the cap in the code");
+    held = /builds/;
+    $("build").click();
+    equal(text((await requested(/builds/)).body.uploads), '{"cap.xyz":"text of cap.xyz"}', "the files of the build");
+    upload("cap2.xyz");
+    await until(() => $("upload-message").textContent.startsWith("cap2.xyz can be a cap"), "its use elsewhere");
+  },
+
+  async defects_that_the_net_cannot_have_are_told() {
+    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=2.99&drawn.0-7=20%25&cap=gone.xyz");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-message").textContent, "the message");
+    for (const part of ["slot 99", "edge type 0-7", "gone.xyz (cap)"]) {
+      equal($("net-message").textContent.includes(part), true, part);
+    }
+    equal(text([lastCode().removed, lastCode().cap]), '[[2],"H"]', "what is out");
+    await open("layer");
+    row("R3").click();
+    equal($("defects").hidden, true, "absence of the choice for rods");
+  },
+
+  async hydrogen_bonded_linkers_are_found() {
+    await open("one");
+    $("slot-edge-0-0").click();
+    equal(row("P2").closest("label").textContent.includes("hydrogen-bonded pair"), true, "the label");
+    for (const words of ["hydrogen bond", "Hydrogen-bond", "hydrogen bonded"]) {
+      $("filter").value = words;
+      $("filter").dispatchEvent(new Event("input"));
+      equal(rows().filter(Boolean).join(), "P2", `the list for ${words}`);
+    }
   },
 
   async work_returns_from_a_file() {

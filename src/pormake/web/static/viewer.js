@@ -83,11 +83,12 @@ export class Viewer {
 
   showNet(net) {
     this.net = net;
-    this.marks = { selected: [], used: new Map() };
+    this.marks = { selected: [], used: new Map(), missing: new Set() };
     this.#show(() => this.#drawNet());
   }
 
-  // Marks slots of the net: the selected ones, and others in a color each.
+  // Marks slots of the net: the selected ones, others in a color each, and
+  // those that are missing, which are only hinted at.
   markSlots(marks) {
     this.marks = marks;
     if (this.net) this.redraw();
@@ -105,10 +106,20 @@ export class Viewer {
       return shapes.get(color);
     };
     const selected = new Set(marks.selected);
-    const colorOf = (slot) => (selected.has(slot) ? SELECTED_COLOR : marks.used.get(slot));
+    const missing = marks.missing ?? new Set();
+    const colorOf = (slot) => {
+      if (selected.has(slot)) return SELECTED_COLOR;
+      return missing.has(slot) ? undefined : marks.used.get(slot);
+    };
     net.edges.forEach(({ slot }, i) => {
       const [start, end] = ends[i].map(point);
       const mark = colorOf(slot);
+      if (missing.has(slot)) {
+        shapeIn(mark ?? this.lineColor).addDashedCylinder({
+          start, end, radius: 0.02 * size, dashLength: 0.06 * size, gapLength: 0.06 * size, color: mark ?? this.lineColor,
+        });
+        return;
+      }
       const radius = (mark ? 0.07 : 0.035) * size;
       shapeIn(mark ?? this.lineColor).addCylinder({ start, end, radius, fromCap: 1, toCap: 1 });
     });
@@ -118,9 +129,11 @@ export class Viewer {
     const nodes = new Map([...net.nodes, ...net.edges.flatMap((edge) => edge.ends)]
       .map(({ slot, position }) => [`${slot} ${position}`, { slot, position }]));
     for (const { slot, position } of nodes.values()) {
-      shapeIn(typeColor(types.get(slot))).addSphere({ center: point(position), radius: 0.14 * size });
       const mark = colorOf(slot);
-      if (mark) this.viewer.addSphere({ center: point(position), radius: 0.2 * size, color: mark, opacity: 0.5 });
+      const isOut = missing.has(slot);
+      const color = (isOut && mark) || typeColor(types.get(slot));
+      shapeIn(color).addSphere({ center: point(position), radius: (isOut ? 0.05 : 0.14) * size });
+      if (mark && !isOut) this.viewer.addSphere({ center: point(position), radius: 0.2 * size, color: mark, opacity: 0.5 });
       this.targets.push({ kind: "node", slot, position });
     }
     this.#drawCell(net.cell);

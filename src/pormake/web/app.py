@@ -101,6 +101,7 @@ STATIC_FILES = {
     "many.js": "text/javascript; charset=utf-8",
     "choices.js": "text/javascript; charset=utf-8",
     "work.js": "text/javascript; charset=utf-8",
+    "defects.js": "text/javascript; charset=utf-8",
     "common.js": "text/javascript; charset=utf-8",
     "viewer.js": "text/javascript; charset=utf-8",
     "icon.svg": "image/svg+xml",

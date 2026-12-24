@@ -23,6 +23,12 @@ export const state = {
   area: "one", // "one" structure, "many" of them, or taking a "crystal" apart
   extra: new Map(), // "node 0" or "edge 0-1" -> further blocks, for "many"
   turns: {}, // slot -> fixed order of the connection points
+  removed: new Set(), // slots that somebody has taken out
+  drawn: {}, // edge type or class -> how many linkers chance takes out, "3" or "10%"
+  seed: 1, // another one draws other linkers
+  cap: "H", // element or block that closes the open ends
+  elements: [], // those that can be a cap
+  missing: null, // what the server says about all that is out, see updateCode()
   options: { ...OPTIONS },
   mirror: "auto", // whether blocks may be placed as their mirror images
   canMirror: false, // whether that is a choice for ordinary blocks, too
@@ -137,6 +143,74 @@ export function join(pair) {
   if (block) state.edges[pair] = block;
 }
 
+// ------------------------------------------------------- what is taken out
+
+export const hasDefects = () => state.removed.size > 0 || Object.keys(state.drawn).length > 0;
+
+const isEdgeType = (net, type) => net.edge_types.some((each) => each.type === type
+  || each.classes.some((one) => one.type === type));
+
+const edgesOf = (net, type) => net.edges.filter((edge) => edge.type === type || String(edge.symmetry_type) === type)
+  .map(({ slot }) => slot);
+
+function hasLinker(slot) {
+  if (slot in state.slots) return Boolean(state.slots[slot]);
+  const place = typeOfSlot(slot);
+  return state.area === "many" ? allChosen(place).some(Boolean) : Boolean(blockOfType(place));
+}
+
+// Edge places of which linkers can be drawn.
+export const placesWithLinkers = () => places().filter((place) => place.kind === "edge" && slotsOf(place).some(hasLinker));
+
+// A block with one connection point, or an element.
+export function isCap(reference) {
+  if (state.elements.includes(reference)) return true;
+  const facts = factsOf(reference);
+  return facts?.connection_points === 1 && !facts.open_ends && !facts.kind;
+}
+
+export function takeOut(slot) {
+  state.removed.add(slot);
+  delete state.turns[slot];
+}
+
+// Forgets what is out where nothing is to take out any more.
+export function pruneDefects() {
+  if (repeatingKind()) {
+    Object.assign(state, { removed: new Set(), drawn: {} });
+    return;
+  }
+  for (const slot of state.removed) {
+    if (state.slotInfo.get(slot).kind === "edge" && !hasLinker(slot)) state.removed.delete(slot);
+  }
+  for (const type of Object.keys(state.drawn)) {
+    if (!edgesOf(state.net, type).some(hasLinker)) delete state.drawn[type];
+  }
+}
+
+// Takes over what is to be out. Returns what the net has no place for.
+export function setDefects({ removed = [], drawn = {}, seed, cap }) {
+  const { net, slotInfo } = state;
+  const refused = [
+    ...removed.filter((slot) => !slotInfo.has(slot)).map((slot) => `slot ${slot} (to be taken out)`),
+    ...Object.keys(drawn).filter((type) => !isEdgeType(net, type)).map((type) => `edge type ${type} (to be taken out)`),
+  ];
+  state.removed = new Set(removed.filter((slot) => slotInfo.has(slot)));
+  state.drawn = Object.fromEntries(Object.entries(drawn).filter(([type]) => isEdgeType(net, type)));
+  state.seed = seed ?? 1;
+  state.cap = cap && isCap(cap) ? cap : "H";
+  if (cap && !isCap(cap)) refused.push(`${cap} (cap)`);
+  pruneDefects();
+  return refused;
+}
+
+function defects() {
+  if (!hasDefects()) return {};
+  const { drawn, seed, cap } = state;
+  const order = { removed: [...state.removed].sort((a, b) => a - b), cap };
+  return Object.keys(drawn).length ? { ...order, drawn, seed } : order;
+}
+
 // ------------------------------------------- several blocks at a place
 //
 // The first one is the block of the single structure, so that nothing gets
@@ -209,6 +283,7 @@ export function misfit(place, reference) {
     if (Number.isInteger(size) && sharesAt(place).every(serves)) return "";
     return `${reference} has ${points}, which do not match those of the ${repeatingKind()}s in pairs`;
   }
+  if (n === 1) return `${reference} has only 1 connection point, so it can only be a cap`;
   return n === place.connections ? "" : `${reference} has ${points}, but ${placeName(place)} needs ${place.connections}`;
 }
 
@@ -277,6 +352,29 @@ const mostFrequent = (values) => {
   return [...counts].reduce((best, each) => (each[1] > best[1] ? each : best))[0];
 };
 
+// What is out repeats with the cells, like the blocks. But if that is every
+// node, somebody asks for more cells to have others left.
+function carryDefects(net, origin) {
+  const slots = [...net.nodes, ...net.edges].map(({ slot }) => slot);
+  const isAll = state.net.nodes.every(({ slot }) => state.removed.has(slot));
+  const seen = new Set();
+  const removed = slots.filter((slot) => {
+    const old = origin(slot);
+    if (!state.removed.has(old) || (isAll && seen.has(old))) return false;
+    seen.add(old);
+    return true;
+  });
+  const drawn = {};
+  for (const [type, amount] of Object.entries(state.drawn)) {
+    const old = new Set(edgesOf(state.net, type));
+    const key = type.startsWith("-") ? "symmetry_type" : "type";
+    const types = [...new Set(net.edges.filter(({ slot }) => old.has(origin(slot))).map((edge) => String(edge[key])))];
+    // A share is the same of every part, a number is not.
+    for (const each of amount.endsWith("%") ? types : types.slice(0, 1)) drawn[each] = amount;
+  }
+  return { removed, drawn };
+}
+
 // Describes the chosen blocks in terms of the types of such a net.
 export function carryOver(net, cells) {
   const origin = originOf(cells);
@@ -310,6 +408,7 @@ export function carryOver(net, cells) {
     }
   }
   for (const { slot } of [...net.nodes, ...net.edges]) if (at(slot).turn) wanted.turns[slot] = at(slot).turn;
+  Object.assign(wanted, carryDefects(net, origin), { seed: state.seed, cap: state.cap });
   // What was compared holds for the slots, whatever their types are called.
   wanted.fits = new Map(net.nodes.map(({ slot, type }) => [
     String(type), state.fits.get(state.slotInfo.get(origin(slot)).type),
@@ -340,7 +439,7 @@ export const changedOptions = () => Object.fromEntries(
 
 export function selection() {
   const { nodes, edges, slots, turns, mirror } = state;
-  return { ...netOrder(), nodes, edges, slots, turns, mirror, ...changedOptions() };
+  return { ...netOrder(), nodes, edges, slots, turns, mirror, ...defects(), ...changedOptions() };
 }
 
 // The files that a request about some blocks needs.
@@ -352,7 +451,7 @@ export function filesOf(references) {
 // Everything a build depends on.
 export function buildOrder() {
   const order = selection();
-  const used = [order.nodes, order.edges, order.slots].flatMap(Object.values);
+  const used = [...[order.nodes, order.edges, order.slots].flatMap(Object.values), order.cap];
   return { ...order, uploads: { ...order.uploads, ...filesOf(used) } };
 }
 
@@ -376,7 +475,7 @@ export function orderOf(order, places, references) {
     // An edge without a linker is one that nobody has chosen anything for.
     if (references[i] || group === "slots") single[group][key] = references[i];
   });
-  const used = new Set([single.topology, ...["nodes", "edges", "slots"].flatMap(
+  const used = new Set([single.topology, nameOf(single.cap ?? ""), ...["nodes", "edges", "slots"].flatMap(
     (group) => Object.values(single[group]).map(nameOf),
   )]);
   single.uploads = Object.fromEntries(Object.entries(order.uploads ?? {}).filter(([name]) => used.has(name)));
@@ -385,7 +484,7 @@ export function orderOf(order, places, references) {
 
 // The net and the choices that an order came from.
 export function readOrder(order) {
-  const { nodes = {}, edges = {}, slots = {}, turns = {}, mirror, uploads = {} } = order;
+  const { nodes = {}, edges = {}, slots = {}, turns = {}, mirror, removed, drawn, seed, cap, uploads = {} } = order;
   const spec = {
     ...newSpec(order.topology),
     cells: order.supercell.split("x").map(Number),
@@ -395,7 +494,7 @@ export function readOrder(order) {
     entry: order.entry ?? null,
   };
   const options = Object.fromEntries(Object.keys(OPTIONS).filter((name) => name in order).map((name) => [name, order[name]]));
-  return { spec, wanted: { nodes, edges, slots, turns, mirror, options }, uploads };
+  return { spec, wanted: { nodes, edges, slots, turns, mirror, removed, drawn, seed, cap, options }, uploads };
 }
 
 // Text that is equal for equal orders, in whichever sequence they were chosen.
@@ -437,6 +536,11 @@ export function writeAddress({ push = false } = {}) {
     for (const block of blocks) query.append(name, block);
   }
   for (const [slot, turn] of Object.entries(state.turns)) query.set(`turn.${slot}`, turn.join("."));
+  const { removed = [], drawn = {}, seed = 1, cap = "H" } = defects();
+  if (removed.length) query.set("removed", removed.join("."));
+  for (const [type, amount] of Object.entries(drawn)) query.set(`drawn.${type}`, amount);
+  if (seed !== 1) query.set("seed", seed);
+  if (cap !== "H") query.set("cap", cap);
   for (const name of Object.keys(changedOptions())) query.set(name, options[name]);
   if (state.mirror !== "auto") query.set("mirror", state.mirror);
   if (state.arrangement !== 1) query.set("arrangement", state.arrangement);
@@ -444,6 +548,9 @@ export function writeAddress({ push = false } = {}) {
   if (address === location.search) return;
   history[push ? "pushState" : "replaceState"](null, "", address);
 }
+
+// A number of linkers or a share of them, as the server takes it.
+export const isAmount = (text) => /^([1-9]\d{0,4}|(\d{1,2}(\.\d{1,3})?|100)%)$/.test(text) && parseFloat(text) > 0;
 
 export function readAddress(address = location.search) {
   const query = new URLSearchParams(address);
@@ -457,10 +564,11 @@ export function readAddress(address = location.search) {
     symmetry: matching("symmetry", /^(\d{1,3}|P1)(\.(\d{1,3}|P1))*$/)?.split(".") ?? [],
     cells: matching("cells", /^[1-9]x[1-9]x[1-9]$/)?.split("x").map(Number) ?? [1, 1, 1],
   };
-  const wanted = { nodes: {}, edges: {}, slots: {}, turns: {}, options: {}, extra: new Map() };
+  const wanted = { nodes: {}, edges: {}, slots: {}, turns: {}, drawn: {}, options: {}, extra: new Map() };
   for (const [key, value] of query) {
-    const [, prefix, type] = /^(node|edge|slot|turn)\.(.+)$/.exec(key) ?? [];
+    const [, prefix, type] = /^(node|edge|slot|turn|drawn)\.(.+)$/.exec(key) ?? [];
     if (prefix === "turn" && /^\d+(\.\d+)*$/.test(value)) wanted.turns[type] = value.split(".").map(Number);
+    else if (prefix === "drawn" && isAmount(value)) wanted.drawn[type] = value;
     else if (LISTS[prefix] && !(type in wanted[LISTS[prefix]])) wanted[LISTS[prefix]][type] = value;
     else if (LISTS[prefix]) wanted.extra.set(`${prefix} ${type}`, [...(wanted.extra.get(`${prefix} ${type}`) ?? []), value]);
   }
@@ -469,6 +577,9 @@ export function readAddress(address = location.search) {
   if (accuracy) wanted.options.accuracy = accuracy;
   if (gap >= 0.1) wanted.options.gap = gap;
   if (query.get("optimize_orientation") === "false") wanted.options.optimize_orientation = false;
+  wanted.removed = matching("removed", /^\d{1,6}(\.\d{1,6})*$/)?.split(".").map(Number) ?? [];
+  wanted.seed = number("seed", /^\d{1,6}$/) ?? 1;
+  wanted.cap = query.get("cap");
   wanted.mirror = matching("mirror", /^(allow|forbid)$/);
   wanted.arrangement = number("arrangement", /^[1-9]\d?$/);
   const area = matching("area", /^(many|crystal)$/) ?? "one";
