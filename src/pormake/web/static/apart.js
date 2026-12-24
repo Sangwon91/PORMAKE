@@ -105,12 +105,17 @@ async function run(seconds) {
   });
   clearInterval(clock);
   if (running.signal !== signal) return; // another crystal has taken over
+  const hadFocus = document.activeElement === $("apart-cancel");
   $("apart-cancel").hidden = true;
   $("apart-status").textContent = "";
-  if (!signal.aborted) return;
-  if (parts && !proof) offerTime("Stopped before the crystal was compared.", "Compare it");
-  else if (!parts) offerTime("Canceled.", "Take it apart");
-  $("more-time").focus(); // in the place of the button that was clicked
+  if (signal.aborted && !proof) {
+    if (parts) offerTime("Stopped before the crystal was compared.", "Compare it");
+    else offerTime("Canceled.", "Take it apart");
+  }
+  // Whoever uses the keyboard goes on from the place of the button. Without
+  // scrolling, because doubts stand above.
+  if (hadFocus) [$("ways-out").firstElementChild, $("more-time"), $("conclusion")]
+    .find((each) => each?.offsetParent)?.focus({ preventScroll: true });
 }
 
 // The seconds are silent for screen readers, which would read out all of them.
@@ -365,8 +370,10 @@ const exchangeOrder = () => ({
 async function rebuild() {
   building = new AbortController();
   const { signal } = building;
+  const hadFocus = document.activeElement === $("rebuild-start");
   $("rebuild-start").disabled = true;
   $("rebuild-cancel").hidden = false;
+  if (hadFocus) $("rebuild-cancel").focus();
   $("found-status").textContent = "Building…";
   let status = "";
   await reportTo("found-message", async () => {
@@ -381,9 +388,10 @@ async function rebuild() {
     status = `${result.title} is ready.`;
   });
   if (building.signal !== signal) return;
+  $("rebuild-start").disabled = false;
+  if (document.activeElement === $("rebuild-cancel")) $("rebuild-start").focus();
   $("rebuild-cancel").hidden = true;
   $("found-status").textContent = signal.aborted ? "Canceled." : status;
-  $("rebuild-start").disabled = false;
 }
 
 // Chooses net and blocks as somebody would do it by hand.
