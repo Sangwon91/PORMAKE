@@ -1,0 +1,145 @@
+# Verification
+
+> **At a glance**
+>
+> Compare with something that this code did not produce: a crystal structure, a
+> number published by RCSR, or a value counted by hand. A test that only records
+> the current output proves nothing.
+
+## The three checks for every change
+
+Run them in the root directory of the repository after `uv sync`:
+
+```bash
+uv run ruff check
+uv run ruff format --check
+uv run pytest -n auto
+```
+
+All three must succeed. The test suite takes 30 to 90 seconds with two processes.
+It needs no network: `tests/conftest.py` gives the tests an empty cache and sets
+`PORMAKE_OFFLINE`, so that they neither use nor change the files of the developer.
+
+Tests that need the network are not selected by default. Run them after a change
+of `src/pormake/rcsr.py`:
+
+```bash
+uv run pytest -m network
+```
+
+## Which check proves which change
+
+| You changed | Look at | It is right when |
+| --- | --- | --- |
+| How nets are read or expanded | `tests/smoke/test_topology_samples.py`, `tests/unit/test_connectivity.py`, `tests/unit/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
+| The RCSR reader or a correction | `tests/unit/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
+| Download or cache | `tests/unit/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
+| The scaler | `tests/unit/test_scaler.py`, `tests/integration/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow |
+| Fitting or orientation of blocks | `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | Every atom of MOF-5 is within 0.03 ångström of the crystal, in space group Fm-3m; atoms, bonds and fit of the other builds do not get worse |
+| Rods and sheets | `tests/integration/test_build_periodic.py`, `tests/unit/test_periodic_block.py` | MOF-74, MIL-53 and the pillared layer equal the experiment |
+| Lowering the symmetry | `tests/unit/test_subgroups.py` | The subgroups equal those in International Tables A1 |
+| Bonds or CIF files | `tests/unit/test_cif.py`, `tests/unit/test_framework.py`, `tests/integration/test_cif_roundtrip.py` | Another program reads back the same atoms and cell |
+| The command or web page | `tests/unit/test_cli.py`, `tests/unit/test_web.py`, `tests/integration/test_web_build.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework |
+| Packaging or the lazy import | `uv build`, then `.github/scripts/check_wheel.py` in a clean environment | The script prints the number of nets and blocks and the 624 atoms of HKUST-1 |
+| Only documentation | The code blocks, by running them | The printed text is the real output |
+
+## Check a build by hand
+
+These numbers are quick to compare when you work on the builder. HKUST-1 has
+624 atoms per cell and a cell length of 27.1 ångström with the blocks of the
+database, against 26.3 in the crystal. MOF-5 has 424 atoms and no twist:
+
+```python
+import pormake as pm
+
+pm.log.disable_print()
+database = pm.Database()
+builder = pm.Builder()
+
+framework = builder.build_by_type(
+    topology=database.get_topo("pcu") * 2,
+    node_bbs={0: database.get_bb("N16")},
+    edge_bbs={(0, 0): database.get_bb("E14")},
+)
+print(len(framework.atoms), framework.atoms.get_chemical_formula())
+print(framework.atoms.cell.cellpar().round(2))
+print(f"{framework.info['max_rmsd']:.3f} {abs(framework.info['max_twist']):.1f}")
+```
+
+```text
+424 C192H96O104Zn32
+[26.49 26.49 26.49 90.   90.   90.  ]
+0.000 0.0
+```
+
+Then compare with `optimize_orientation=False`, which skips the third stage of the
+build. The number of atoms and bonds must be equal and `max_rmsd` must not be
+better there by more than 0.001.
+
+## Check all nets of RCSR
+
+No test loads all nets of RCSR, because the data is not part of the repository. Do
+it by hand after a change of the reader or of `src/pormake/connectivity.py`. It
+downloads 5 MB on first use and takes about a minute:
+
+```python
+import pormake as pm
+
+pm.log.disable_print()
+database = pm.Database()
+refused = {}
+for name in database.rcsr_topology_list:
+    if name in database.topology_list:
+        continue
+    try:
+        database.get_topology(name)
+    except ValueError as error:
+        refused[name] = str(error)
+for name, reason in refused.items():
+    print(name, "|", reason)
+print(len(refused), "refused")
+```
+
+With the data of 2026-12-24, exactly the nine nets listed in
+[purpose.md](purpose.md#known-limits) are refused. A new name in the list is
+either a new misprint in RCSR or a mistake in your change.
+
+## Reference data
+
+| File | Content | Origin |
+| --- | --- | --- |
+| `tests/data/td10.txt` | TD10 of every bundled net | Published by RCSR; the exceptions are named in the file |
+| `tests/data/slots.json` | Slots of 14 nets | Written by PORMAKE 0.2.3, which users' scripts are based on |
+| `tests/data/rcsr/` | Records that are hard to read | Copied from RCSR |
+| Coordinates in `tests/integration/test_build_mof5.py` and `tests/integration/test_build_periodic.py` | Crystal structures | Published crystals, cited in the files |
+
+> **Caution**
+>
+> If a test fails against this data, do not write the new output into the file. The
+> data is the reason why the test means something. Change it only when the source
+> itself was wrong, and say so in the commit message.
+
+## How to write a test here
+
+- Test through the public interface and check a result that a user can see.
+- For a bug, write the failing test first. It must fail for the reason you expect.
+- Mark a test that needs internet with `@pytest.mark.network`.
+- Shared fixtures, such as `database`, `builder` and `locator`, are in
+  `tests/conftest.py`. Do not change the objects they return.
+
+## What the tests do not show
+
+- **Whether a framework is chemically sensible** beyond the materials that are
+  compared with crystals: MOF-5, MOF-74, MIL-53, and a pillared layer.
+- **All combinations of nets and blocks.** 2404 nets are loaded, but only a few
+  dozen are built on.
+- **Slot numbers of all nets.** Only the 14 nets in `tests/data/slots.json` are
+  pinned.
+- **That a node search finds the best choice.** The tests show that it is good on
+  small nets, where the best choice can be counted out.
+- **That `Builder.build` leaves the blocks it is given unchanged.** It does, but
+  only the topology is checked by a test.
+- **The look and the buttons of the web page.** The tests cover its server, not the
+  JavaScript in `src/pormake/web/static/`.
+- **Speed.** No test fails when a build becomes slower.
+- **Windows.**

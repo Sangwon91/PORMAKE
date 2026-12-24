@@ -1,0 +1,146 @@
+# Domain model
+
+> **At a glance**
+>
+> A net has slots. A building block goes on each slot. Connection points of
+> neighbouring blocks meet, and the atoms behind them are bonded.
+
+## Net
+
+A **net** is a periodic graph: points (nodes) joined by lines (edges) that repeat
+in space. It says what is connected to what. Its size has no meaning, because
+the scaler replaces it. RCSR names nets with short symbols such as `pcu`, `tbo`
+or `dia`.
+
+Two classes hold a net, at two stages:
+
+| Class | File | Holds |
+| --- | --- | --- |
+| `NetDescription` | `src/pormake/net.py` | What a source says: space group, cell, one entry per kind of node and edge |
+| `Topology` | `src/pormake/topology.py` | One full unit cell: every node, every edge, and who is joined to whom |
+
+`NetDescription.cell` may be `None`. A few Systre files give no cell; the cell is
+then derived such that the edges come as close to unit length as possible.
+
+**Periodicity** is the number of directions in which a net repeats. Most nets
+have 3. A **layer** such as `hcb` has 2 and repeats along the cell vectors `a`
+and `b`. A net that repeats only along `c` has 1; RCSR calls these rods, but they
+are nets, not building blocks.
+
+The **coordination number** of a node is the number of edges that meet there. The
+**coordination sequence** counts the nodes that are exactly 1, 2, 3, … edges
+away. For `pcu` it is 6, 18, 38, 66, 102, …. Different nets rarely
+agree in the sequences of all their nodes, which makes them a good fingerprint. The
+sum of the first ten shells plus one is called **TD10**.
+
+## Slot and type
+
+A **slot** is one place in the unit cell of a net that takes one building block.
+Every node and every edge is a slot. Slots are numbered from 0, nodes first, and
+these numbers are public: users write `bbs[33] = porphyrin`.
+
+A **node type** is a set of node slots that the space group maps onto each other.
+Node types are 0, 1, 2, … in the order of the source.
+
+Edges have two kinds of type:
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| **Edge type** | A pair such as `(0, 1)` | The types of the two nodes at its ends |
+| **Symmetry edge class** | A negative number such as `-1` | Edges that the space group maps onto each other |
+
+One edge type can contain several symmetry edge classes. `edge_bbs` in
+`Builder.build_by_type` accepts both as keys, and the class wins when both match
+an edge. `topology.describe(symmetry_edge_type=True)` lists the classes.
+
+`Topology` stores all types in the ASE tags of its atoms: node types as numbers
+from 0, symmetry edge classes as negative numbers.
+
+**Lowering the symmetry** of a net (`src/pormake/subgroups.py`) removes symmetry
+operations but no slots. Slots that were equivalent become independent, so one
+type splits into several. In P1 every slot has its own type.
+
+## Lattice image
+
+A unit cell has neighbours. An edge that leaves the cell ends at a node in the
+next one. The **lattice image** is the integer vector `(a, b, c)` that says which
+cell the second node is in. An edge is identified by its two nodes *and* this
+vector. In `pcu`, all three edges join node 0 to itself, and only the vector
+tells them apart:
+
+```python
+import pormake as pm
+
+pcu = pm.Database().get_topo("pcu")
+for i in pcu.edge_indices:
+    first, second, image = pcu.get_edge_ends(i)
+    print(int(i), int(first), int(second), image.tolist())
+```
+
+```text
+1 0 0 [0, 1, 0]
+2 0 0 [-1, 0, 0]
+3 0 0 [0, 0, 1]
+```
+
+## Building block and connection point
+
+A **building block** is a rigid group of atoms with **connection points**. A
+connection point is a dummy atom `X` that marks where the next block is attached.
+It is bonded to one real atom of the block. When two blocks are joined, both `X`
+atoms disappear and the two atoms behind them are bonded.
+
+| Kind | Connection points | Goes on | Bundled names |
+| --- | --- | --- | --- |
+| Node block | 3 or more | A node slot with the same coordination number | `N1`, `N2`, … |
+| Edge block, or **linker** | 2 | An edge slot; `None` leaves the slot empty and joins the nodes directly | `E1`, `E2`, … |
+
+The **local structure** of a slot or block is the set of unit vectors from its
+centre to its connection points. The **RMSD** compares the two sets after the
+best rotation. Values below 0.3 usually give a reasonable structure.
+
+A **permutation** says which connection point of a block belongs to which
+neighbour of a slot: `permutation[k]` is the connection point used for the
+`k`-th neighbour of the slot. Its meaning therefore depends on the order in which
+a slot lists its neighbours, see [architecture.md](architecture.md#invariants).
+
+## Twist
+
+The two connection points of a linker fix its axis. They say nothing about its
+rotation around this axis, the **twist**. PORMAKE chooses it such that flat
+groups that meet at a joint, for example a carboxylate and a benzene ring, lie in
+one plane. `info["max_twist"]` gives the largest angle in degrees that remains
+between two such planes: 0 is flat, 90 is perpendicular.
+
+A node block can have a similar freedom. A Zn₄O cluster fits an octahedral node
+in two ways, which are mirror images. The connection points cannot tell them
+apart, but the linkers can.
+
+## Rod and sheet blocks
+
+A **periodic block** repeats without end. A **rod** repeats in one direction, like
+the metal oxide chain of MOF-74. A **sheet** repeats in two, like the layers of a
+pillared-layer MOF. One period of it is stored, with its lattice vectors.
+
+A periodic block fills the directions in which it repeats. Seen along these
+directions it shrinks to a point, and this point is a node of a net that repeats
+in the *other* directions only:
+
+| Material | Block | Net |
+| --- | --- | --- |
+| MOF-74 | Rod | `hcb`, a layer |
+| MIL-53 | Rod | `sql`, a layer |
+| Pillared layers | Sheet | `stack()`, a chain |
+
+One edge of such a net stands for all linkers between two blocks. The reasons for
+this model are in [ADR 0004](../adr/0004-periodic-blocks-as-nodes.md#decision).
+
+A place where a linker meets a rod or sheet is a **junction**. Its **gap** is the
+distance between the two connection points in ångström, and its **bend** is the
+angle by which the bond is kinked.
+
+## Framework
+
+A `Framework` (`src/pormake/framework.py`) is the result: atoms with a cell,
+bonds, bond types and `info`, a dictionary that says how the build went. Bond
+types follow the block files: `S` single, `D` double, `T` triple, `A` aromatic.

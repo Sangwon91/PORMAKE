@@ -2,7 +2,7 @@
 
 A module for extracting building blocks from MOFs. It's refactored from the
 legacy code used in the PORMAKE paper. It is an experimental feature and may not
- be stable.
+be stable.
 
 ## Minimal usage
 For the demonstration, create a MOF CIF file using PORMAKE. We use HKUST-1 here.
@@ -56,21 +56,22 @@ property. For the first access, it can take a few seconds.
 
 Input:
 ```python
-decomposer.building_blocks
+building_blocks = decomposer.building_blocks
+
+print(len(building_blocks))
+for atoms in building_blocks[:3]:
+    print(atoms.symbols)
 ```
 
 Output:
-```python
-[
-    Atoms(symbols='C6H3X3', ...),
-    Atoms(symbols='CCuO2CuCO2C2O4X4', ...),
-    Atoms(symbols='CCuO2CuCO2C2O4X4', ...),
-    ...
-]
+```text
+56
+C6H3X3
+CCuO2CuCO2C2O4X4
+CCuO2CuCO2C2O4X4
 ```
 
-The output of building_blocks is a list of `ase.Atoms`. You can check the
-extracted building blocks using the `ase.visualize.view` method.
+`building_blocks` is a list of `ase.Atoms`. You can check the extracted building blocks using the `ase.visualize.view` method.
 
 ```python
 from ase.visualize import view
@@ -83,7 +84,7 @@ view(decomposer.building_blocks[1])
 
 Furthermore, you can group duplicated building blocks by using the `hash_atoms`
 function. `hash_atoms` is a simple hash function that converts atoms object into
-an unique integer.
+a unique integer.
 
 Input:
 ```python
@@ -100,7 +101,7 @@ print(bb_dict.keys())
 ```
 
 Output:
-```
+```text
 dict_keys([154263, 865992])
 ```
 
@@ -108,17 +109,17 @@ As expected, there are only two types of building blocks in HKUST-1
 (Copper paddle-wheel and BTC-linker).
 
 Finally, you can check the dimension of building block using
-the `estimate_atoms_dimension` function. For the current version of PORMAKE, building
-blocks with zero dimension are allowed only.
+the `estimate_atoms_dimension` function: 0 is a molecule, 1 a rod and 2 a sheet.
+`Builder` accepts building blocks of dimension 0 only.
 
 Input:
 ```python
 from pormake.experimental.decomposer import estimate_atoms_dimension
 
-estimate_atoms_dimension(decomposer.building_blocks[0])
+print(estimate_atoms_dimension(decomposer.building_blocks[0]))
 ```
 
 Output:
-```
+```text
 0
 ```

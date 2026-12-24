@@ -1,0 +1,58 @@
+---
+handbook_format: markdown
+catalog_schema: 1
+---
+
+# PORMAKE Handbook
+
+This Handbook describes how PORMAKE works now: what each part is for, what must
+stay true when the code changes, and how to prove that a change is right. It is
+written for people who change the code. To use the library, start with the
+[README](../../README.md).
+
+If the Handbook and the code disagree, the code shows what happens and the
+Handbook shows what was intended. One of them is wrong; fix it in the same pull
+request.
+
+## Topics
+
+Read the first three topics once. Open the others when the last column matches
+your change.
+
+<!-- handbook-catalog:start -->
+
+| role | file | responsibility | read or update when |
+| --- | --- | --- | --- |
+| purpose | [purpose.md](purpose.md) | What PORMAKE is for, what it leaves out, where each kind of fact is defined, and the known limits | The scope, a source of truth or a known limit changes |
+|  | [domain.md](domain.md) | The words of the project: net, slot, types, building block, permutation, twist, rod, sheet | A term is unclear, or a new concept gets a name |
+| architecture | [architecture.md](architecture.md) | The build pipeline, the modules and their dependency direction, and the invariants with the tests that protect them | A module is added or gets a new dependency, or an invariant is touched |
+|  | [data-sources.md](data-sources.md) | Bundled files, RCSR and its corrections, the cache, the block formats, and how to add a net source, a net or a block | A reader, a data file, a download or a correction changes |
+|  | [numerics.md](numerics.md) | Numerical tolerances, search limits and weights: value, place and reason | A threshold changes, or a result differs in the last digits |
+| verification | [verification.md](verification.md) | Which check proves which kind of change, and what the tests do not show | A test, a reference file or a check changes, and before every pull request |
+|  | [operations.md](operations.md) | Development setup, change recipes, continuous integration and release | A workflow, a dependency, the packaging or the release process changes |
+
+<!-- handbook-catalog:end -->
+
+## Where things are
+
+<!-- handbook-filemap:start -->
+
+| path pattern | responsibility | update trigger | who updates |
+| --- | --- | --- | --- |
+| `src/pormake/*.py` | The library | A change of behaviour | The author of the change |
+| `src/pormake/web/` | The local web page: server, catalogue, page files | A change of the page or its limits | The author of the change |
+| `src/pormake/database/` | Bundled nets and building blocks | A net or block is added or corrected | The author of the change |
+| `src/pormake/experimental/` | The MOF decomposer, without a promise of stability | A change of the decomposer | The author of the change |
+| `tests/unit/`, `tests/integration/`, `tests/smoke/` | Tests of single modules, of whole builds, and of the bundled data | Any change of behaviour | The author of the change |
+| `tests/data/` | Reference data that did not come from this code | The reference itself is shown to be wrong | The author, with the source in the commit message |
+| `.github/` | Checks, weekly jobs, release | The checks or the release process change | The maintainer |
+| `docs/adr/` | Why large decisions were made | A decision is made or replaced | The maintainer accepts by merging |
+| `docs/superpowers/specs/` | Design notes of finished and running work | The design they describe changes | The author of the design |
+| `docs/handbook/` | This Handbook | The code no longer matches a statement here | The author of the change |
+
+<!-- handbook-filemap:end -->
+
+Decisions with real alternatives are recorded in the
+[decision records](../adr/index.md). Plans are in the
+[roadmap](../../ROADMAP.md) and finished changes in the
+[changelog](../../CHANGELOG.md).
