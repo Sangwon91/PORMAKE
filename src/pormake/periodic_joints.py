@@ -60,12 +60,20 @@ class Sites:
         The sign is arbitrary.
     anchors : numpy.ndarray of int, shape (n,)
         Index of the atom each ``X`` atom is bonded to.
+    lengths : numpy.ndarray of shape (n,)
+        Length of that bond.
     """
 
     points: np.ndarray
     directions: np.ndarray
     normals: np.ndarray
     anchors: np.ndarray
+    lengths: np.ndarray
+
+    @property
+    def anchor_points(self):
+        """numpy.ndarray of shape (n, 3): Positions of the anchors."""
+        return self.points - self.lengths[:, np.newaxis] * self.directions
 
     def moved(self, matrix, shift=0.0):
         """Return the sites after a rotation or reflection and a shift."""
@@ -74,6 +82,7 @@ class Sites:
             self.directions @ matrix,
             self.normals @ matrix,
             self.anchors,
+            self.lengths,
         )
 
     def ordered(self, order):
@@ -84,6 +93,7 @@ class Sites:
             self.directions[order],
             self.normals[order],
             self.anchors[order],
+            self.lengths[order],
         )
 
 
@@ -94,6 +104,7 @@ NO_LINKER = Sites(
     directions=np.array([[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]]),
     normals=np.zeros((2, 3)),
     anchors=np.zeros(2, dtype=int),
+    lengths=np.zeros(2),
 )
 
 
@@ -127,7 +138,7 @@ def block_sites(block):
         bonded[i].append((j, vector))
         bonded[j].append((i, -vector))
 
-    directions, normals, anchors = [], [], []
+    directions, normals, anchors, lengths = [], [], [], []
     for point in block.connection_point_indices:
         if len(bonded[point]) != 1:
             raise ValueError(
@@ -136,6 +147,7 @@ def block_sites(block):
             )
         anchor, inward = bonded[point][0]
         anchors.append(anchor)
+        lengths.append(np.linalg.norm(inward))
         directions.append(-_unit(inward))
         normals.append(_group_normal(bonded, point))
     return Sites(
@@ -143,6 +155,7 @@ def block_sites(block):
         np.array(directions).reshape(-1, 3),
         np.array(normals).reshape(-1, 3),
         np.array(anchors, dtype=int),
+        np.array(lengths),
     )
 
 
@@ -576,6 +589,7 @@ def joined(link, first, second, lattice):
         np.vstack([one.directions, two.directions]),
         np.vstack([one.normals, two.normals]),
         np.concatenate([one.anchors, two.anchors]),
+        np.concatenate([one.lengths, two.lengths]),
     )
 
 

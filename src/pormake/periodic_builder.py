@@ -36,10 +36,9 @@ import ase
 import ase.neighborlist
 import numpy as np
 import scipy.optimize
-import scipy.sparse
-from ase.data import vdw_radii
 
 from .builder import Builder
+from .contacts import CLASH_FRACTION, clash_radii
 from .framework import Framework
 from .log import logger
 from .net import NetDescription, NetEdge, NetNode
@@ -67,10 +66,6 @@ MAX_REPEATS = 4
 MAX_GAP = 0.5
 MAX_BEND = 30.0
 
-# Atoms that are not bonded overlap below this fraction of the sum of their
-# van der Waals radii. Metals without a tabulated radius get the default.
-MIN_CONTACT = 0.75
-DEFAULT_RADIUS = 2.0
 # Where coplanar linkers would overlap, they are turned in steps of this
 # (degrees).
 TURN_STEP = 15
@@ -294,13 +289,13 @@ class PeriodicBuilder:
                 refusal = refusal or error
                 continue
             frameworks.append(framework)
-            if only_best and framework.info["min_contact"] >= MIN_CONTACT:
+            if only_best and framework.info["min_contact"] >= CLASH_FRACTION:
                 break
         if not frameworks:
             raise refusal
         # No fit makes up for atoms on top of each other.
-        frameworks.sort(key=lambda f: f.info["min_contact"] < MIN_CONTACT)
-        if (contact := frameworks[0].info["min_contact"]) < MIN_CONTACT:
+        frameworks.sort(key=lambda f: f.info["min_contact"] < CLASH_FRACTION)
+        if (contact := frameworks[0].info["min_contact"]) < CLASH_FRACTION:
             logger.warning(
                 "Atoms overlap: the closest are at %.0f%% of their van der "
                 "Waals distance.",
@@ -895,7 +890,7 @@ class _Assembly:
         junctions = self._measure(solution)
 
         located = self._locate(solution)
-        atoms, bonds, bond_types = self._fuse(solution, located)
+        atoms, bonds, vectors, bond_types = self._fuse(solution, located)
         twists = [j.twist for j in junctions if not np.isnan(j.twist)]
         gaps = defaultdict(list)
         for junction in junctions:
@@ -908,7 +903,7 @@ class _Assembly:
             "max_gap": max(j.gap for j in junctions),
             "max_bend": max(j.bend for j in junctions),
             "max_twist": max(twists) if twists else np.nan,
-            "min_contact": _min_contact(atoms, bonds),
+            "min_contact": _min_contact(atoms, bonds, vectors),
             "strains": self.strains,
             "relax_obj": solution.misfit,
             "max_rmsd": max(rmsds),
@@ -925,8 +920,8 @@ class _Assembly:
         """
 
         def contact(solution):
-            atoms, bonds, _ = self._fuse(solution, self._locate(solution))
-            return _min_contact(atoms, bonds)
+            atoms, *fused, _ = self._fuse(solution, self._locate(solution))
+            return _min_contact(atoms, *fused)
 
         best, most_room = solution, contact(solution)
         if not any(
@@ -937,7 +932,7 @@ class _Assembly:
         # Angles in the order 15, -15, 30, ... 90.
         for step in range(TURN_STEP, 90 + TURN_STEP, TURN_STEP):
             for angle in (step, -step):
-                if most_room >= MIN_CONTACT:
+                if most_room >= CLASH_FRACTION:
                     return best
                 turned = self._turned(solution, np.radians(angle))
                 room = contact(turned)
@@ -1057,44 +1052,63 @@ class _Assembly:
             )
 
     def _fuse(self, solution, located):
-        """Merge all blocks, replacing connection points by bonds."""
+        """Merge all blocks, replacing connection points by bonds.
+
+        Returns
+        -------
+        atoms : ase.Atoms
+        bonds : numpy.ndarray of int, shape (n_bonds, 2)
+        vectors : numpy.ndarray of shape (n_bonds, 3)
+            From the first to the second atom of every bond. They tell which
+            of its periodic images an atom is bonded to.
+        bond_types : list of str
+        """
         pieces = [located[i] for i in self.nodes]
         offsets, total = {}, 0
         for i, piece in zip(self.nodes, pieces, strict=True):
             offsets[i] = total
             total += piece.n_atoms
 
-        fused = []
+        fused, reaches = [], []
         for edge in self.edges:
             placed = located[edge.slot]
-            q = self.linkers[edge.slot].size
-            for n, (link, targets, _, _) in enumerate(
+            linker = self.linkers[edge.slot]
+            q = linker.size
+            for n, (link, targets, matrix, shift) in enumerate(
                 solution.links[edge.slot]
             ):
+                start = targets.anchor_points
                 ends = [
                     offsets[edge.nodes[k // q]] + targets.anchors[k]
                     for k in range(2 * q)
                 ]
                 if placed is None:
                     fused.append(tuple(ends))
+                    reaches.append(start[1:] - start[:1])
                     continue
-                own = self.linkers[edge.slot].sites.anchors[list(link.order)]
-                fused += zip(ends, (own + total).tolist(), strict=True)
+                own = linker.sites.ordered(link.order).moved(matrix, shift)
+                fused += zip(ends, (own.anchors + total).tolist(), strict=True)
+                reaches.append(own.anchor_points - start)
                 pieces.append(placed[n])
                 total += placed[n].n_atoms
 
         atoms = ase.Atoms(cell=solution.cell, pbc=True)
-        bonds, bond_types = [], []
+        bonds, vectors, bond_types = [], [], []
         for piece in pieces:
-            own, types = piece.bonds, piece.bond_types
-            if not isinstance(piece, PeriodicBlock):
+            if isinstance(piece, PeriodicBlock):
+                own, types = piece.bonds, piece.bond_types
+                vectors.append(piece.bond_vectors)
+            else:
                 own, types = distinct_bonds(piece)
+                first, second = piece.atoms.positions[own.T]
+                vectors.append(second - first)
             bonds.append(own + len(atoms))
             bond_types += types
             part = piece.atoms.copy()
             part.info = {}
             atoms += part
         bonds = np.vstack([*bonds, np.array(fused)])
+        vectors = np.vstack([*vectors, *reaches])
         bond_types += ["S"] * len(fused)
 
         # Every connection point has one bond, which the fused bonds replace.
@@ -1104,7 +1118,7 @@ class _Assembly:
         bonds = renumbered[bonds]
         kept = (bonds >= 0).all(axis=1)
         bond_types = [t for t, k in zip(bond_types, kept, strict=True) if k]
-        return atoms[real], bonds[kept], bond_types
+        return atoms[real], bonds[kept], vectors[kept], bond_types
 
     def _final_net(self, solution):
         """Return a copy of the net with its nodes on the blocks."""
@@ -1160,26 +1174,37 @@ def _is_joined(junctions):
     return all(j.gap <= MAX_GAP and j.bend <= MAX_BEND for j in junctions)
 
 
-def _min_contact(atoms, bonds):
+def _min_contact(atoms, bonds, vectors):
     """Return the shortest contact between atoms that are not bonded.
 
-    Atoms at most two bonds apart are left out, as they are close anyway. The
-    result is relative to the van der Waals radii and 1 at most.
+    Atoms at most two bonds apart are left out, as they are close anyway, but
+    not the other periodic images of such atoms. The result is relative to
+    the van der Waals radii and 1 at most.
     """
-    radii = vdw_radii[atoms.numbers]
-    radii = np.where(np.isnan(radii), DEFAULT_RADIUS, radii)
-    first, second, distances = ase.neighborlist.neighbor_list(
-        "ijd", atoms, radii
+    # Two atoms of a framework may be joined through several images, so an
+    # atom is its index and its cell.
+    inverse = np.linalg.inv(atoms.cell.array)
+    spans = atoms.positions[bonds[:, 1]] - atoms.positions[bonds[:, 0]]
+    cells = np.rint((vectors - spans) @ inverse).astype(int).tolist()
+    bonded = defaultdict(list)
+    for (i, j), cell in zip(bonds.tolist(), cells, strict=True):
+        bonded[i].append((j, cell))
+        bonded[j].append((i, [-n for n in cell]))
+
+    radii = clash_radii(atoms.numbers)
+    first, second, distances, cells = ase.neighborlist.neighbor_list(
+        "ijdS", atoms, radii / CLASH_FRACTION
     )
-    n = len(atoms)
-    links = scipy.sparse.coo_array(
-        (np.ones(len(bonds), dtype=int), bonds.T), (n, n)
-    ).tocsr()
-    links = links + links.T
-    near = scipy.sparse.coo_array(links + links @ links)
-    apart = ~np.isin(first * n + second, near.row * n + near.col)
-    ratios = distances / (radii[first] + radii[second])
-    return float(ratios[apart].min(initial=1.0))
+    ratios = CLASH_FRACTION * distances / (radii[first] + radii[second])
+    for k in np.argsort(ratios):
+        target = (int(second[k]), cells[k].tolist())
+        near = bonded[int(first[k])]
+        if target not in near and not any(
+            (target[0], np.subtract(target[1], cell).tolist()) in bonded[j]
+            for j, cell in near
+        ):
+            return float(ratios[k])
+    return 1.0
 
 
 def _twist_angles(linker, own, targets):

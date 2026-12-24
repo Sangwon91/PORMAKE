@@ -12,7 +12,7 @@ from ase.data import covalent_radii
 from ase.geometry import cell_to_cellpar
 from ase.spacegroup import crystal
 
-from pormake import Topology
+from pormake import BuildingBlock, Topology
 from pormake.net import NetDescription, NetNode
 from pormake.periodic_block import PeriodicBlock, cut_blocks
 from pormake.periodic_block import load_periodic_block as load
@@ -394,6 +394,52 @@ def test_arrangements_without_overlap_come_first(hcb, database, linker):
     assert overlaps[-1]
     first = PeriodicBuilder().build(hcb, bbs)
     np.testing.assert_allclose(first.atoms.cell, frameworks[0].atoms.cell)
+
+
+def write_linker(path, rows, bonds):
+    """Write a finite block file and load it."""
+    lines = [str(len(rows)), path.stem]
+    lines += ["{} {} {} {}".format(*row) for row in rows]
+    lines += [f"{i} {j} S" for i, j in bonds]
+    path.write_text("\n".join(lines) + "\n")
+    return BuildingBlock(path)
+
+
+def test_an_atom_overlaps_with_the_image_of_its_neighbor(sql, tmp_path):
+    """Two F atoms on one Si are close anyway, but not those one period on."""
+    arms = [[4, 0, 0], [-4, 0, 0], [0, 4, 0], [0, -4, 0]]
+    rod = PeriodicBlock.from_atoms(
+        "short",
+        ase.Atoms(
+            "ZnX4",
+            positions=[[0, 0, 0], *arms],
+            cell=[0, 0, 4.0],
+            pbc=[False, False, True],
+        ),
+        bonds=[(0, k) for k in range(1, 5)],
+    )
+    linker = write_linker(
+        tmp_path / "SiF4.xyz",
+        [
+            ("Si", 0, 0, 0),
+            ("F", 0, 1.68, 0),
+            ("F", 0, -1.68, 0),
+            ("F", 0, 0, 1.68),
+            ("F", 0, 0, -1.68),
+            ("X", 1, 0, 0),
+            ("X", -1, 0, 0),
+        ],
+        [(0, k) for k in range(1, 7)],
+    )
+    framework = build(sql, rod, linker)
+    first, second, distances = ase.neighborlist.neighbor_list(
+        "ijd", framework.atoms, 2.3
+    )
+    fluorine = framework.atoms.numbers == 9
+    # Within a linker they are 2.38 angstrom apart.
+    shortest = distances[fluorine[first] & fluorine[second]].min()
+    # The van der Waals radius of fluorine is 1.47 angstrom.
+    assert framework.info["min_contact"] == pytest.approx(shortest / 2.94)
 
 
 def test_an_overlap_that_no_turn_removes_is_reported(sql, database, caplog):
