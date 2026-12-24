@@ -8,6 +8,7 @@ node-edge connectivity used everywhere downstream: the
 types from it, and the :class:`~pormake.scaler.Scaler` rewrites it with
 rescaled edge geometry after cell optimization.
 """
+
 import ase
 import ase.neighborlist
 import numpy as np
@@ -44,9 +45,7 @@ class Neighbor:
 
     def __repr__(self):
         """Return a one-line ``index``/``distance vector`` summary."""
-        return "index: {}, distance vector: {}".format(
-            self.index, self.distance_vector
-        )
+        return f"index: {self.index}, distance vector: {self.distance_vector}"
 
 
 class NeighborList:
@@ -247,8 +246,8 @@ class NeighborList:
         """
         output = ""
         for i, neighbor in enumerate(self):
-            line = "{}: {}\n".format(i, len(neighbor))
+            line = f"{i}: {len(neighbor)}\n"
             for n in neighbor:
-                line += "{}\n".format(n)
+                line += f"{n}\n"
             output += line
         return output

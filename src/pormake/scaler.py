@@ -8,6 +8,7 @@ must be resized to match the actual sizes of the chosen building blocks.
 angles and lengths and solves it with JAX-computed gradients driving a
 SciPy L-BFGS-B optimizer.
 """
+
 from collections import defaultdict
 from itertools import product
 

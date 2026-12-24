@@ -6,6 +6,7 @@ with raw ``.cgd``/``.xyz`` files. It is usually the first object a caller
 touches: the topologies and building blocks it returns are the inputs the
 :class:`~pormake.builder.Builder` assembles into a framework.
 """
+
 import pickle
 from pathlib import Path
 
@@ -61,22 +62,22 @@ class Database:
             logger.debug("Default topology DB is loaded.")
         else:
             self.topo_dir = Path(topo_dir)
-            logger.debug('topo_dir type is changed to %s' % type(self.topo_dir))
+            logger.debug(f"topo_dir type is changed to {type(self.topo_dir)}")
 
         if bb_dir is None:
             self.bb_dir = db_path / "bbs"
             logger.debug("Default building block DB is loaded.")
         else:
             self.bb_dir = Path(bb_dir)
-            logger.debug('bb_dir type is changed to %s' % type(self.bb_dir))
+            logger.debug(f"bb_dir type is changed to {type(self.bb_dir)}")
 
         if not self.topo_dir.exists():
-            message = "%s does not exist." % self.topo_dir
+            message = f"{self.topo_dir} does not exist."
             logger.error(message)
             raise Exception(message)
 
         if not self.bb_dir.exists():
-            message = "%s does not exist." % self.bb_dir
+            message = f"{self.bb_dir} does not exist."
             logger.error(message)
             raise Exception(message)
 
@@ -138,14 +139,14 @@ class Database:
             try:
                 topo = Topology(cgd_path)
             except Exception as e:
-                logger.debug(f'Invalid topology {e}')
+                logger.debug(f"Invalid topology {e}")
                 continue
 
             # Save pickle
             pickle_path = self.topo_dir / (name + ".pickle")
             with pickle_path.open("wb") as f:
                 pickle.dump(topo, f)
-            logger.debug("Pickle %s saved" % pickle_path)
+            logger.debug(f"Pickle {pickle_path} saved")
 
             percent = i / n_topos * 100
             print("\rProgress: %.1f %% (%d/%d)" % (percent, i, n_topos), end="")
@@ -180,7 +181,7 @@ class Database:
                 topo = pickle.load(f)
             logger.debug("Topology is loaded from pickle.")
             return topo
-        except Exception as e:
+        except Exception:
             # logger.exception(e)
             logger.debug("No %s.pickle in DB. Try cgd format.", name)
 
@@ -188,14 +189,14 @@ class Database:
         try:
             topo = Topology(cgd_path)
         except Exception as e:
-            message = "Topology loading is failed: %s." % e
+            message = f"Topology loading is failed: {e}."
             logger.error(message)
             raise Exception(message)
 
         # Save pickle
         with pickle_path.open("wb") as f:
             pickle.dump(topo, f)
-        logger.debug("Pickle %s saved" % pickle_path)
+        logger.debug(f"Pickle {pickle_path} saved")
 
         return topo
 
@@ -230,7 +231,7 @@ class Database:
         try:
             bb = BuildingBlock(path)
         except Exception as e:
-            message = "BuildingBlock loading is failed: %s." % e
+            message = f"BuildingBlock loading is failed: {e}."
             logger.error(message)
             raise Exception(message)
 

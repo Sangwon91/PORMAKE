@@ -8,6 +8,7 @@ edge types, exposes each slot's local structure for the
 :class:`~pormake.scaler.Scaler` before the :class:`~pormake.builder.Builder`
 populates it with real building blocks.
 """
+
 import copy
 import functools
 import os
@@ -109,18 +110,16 @@ class Topology:
         self.neighbor_list = NeighborList(self.atoms, method="distance")
         if not self.check_validity():
             logger.debug(
-                "{}: Distance based parsing fails.. "
-                "Try nearest two method.".format(self.name)
+                f"{self.name}: Distance based parsing fails.. "
+                "Try nearest two method."
             )
             self.neighbor_list = NeighborList(self.atoms, method="nearest")
 
         if not self.check_validity():
-            logger.error("Topology parsing fails: {}".format(self.name))
-            raise Exception("Invalid cgd file: {}".format(self.name))
+            logger.error(f"Topology parsing fails: {self.name}")
+            raise Exception(f"Invalid cgd file: {self.name}")
         else:
-            logger.debug(
-                "All coordination numbers are proper: {}".format(self.name)
-            )
+            logger.debug(f"All coordination numbers are proper: {self.name}")
 
         # Calculate properties.
         self.calculate_properties()
@@ -187,9 +186,7 @@ class Topology:
         """
         if not self.check_coordination_numbers():
             return False
-        if not self.check_edge_zerosum():
-            return False
-        return True
+        return self.check_edge_zerosum()
 
     def copy(self):
         """Return a deep, independent copy of this topology.
@@ -572,10 +569,10 @@ class Topology:
             types: <n>`` summarizing the coordination numbers of the
             unique node types and the number of edge types.
         """
-        msg = "Topology {}, (".format(self.name)
+        msg = f"Topology {self.name}, ("
         for cn in self.unique_cn:
             msg += f"{cn},"
-        msg = msg[:-1] + ")-cn, num edge types: {}".format(self.n_edge_types)
+        msg = msg[:-1] + f")-cn, num edge types: {self.n_edge_types}"
 
         return msg
 
@@ -643,10 +640,10 @@ class Topology:
 
         with path.open("w") as f:
             # Write information comments.
-            f.write("# Topology {}\n".format(self.name))
+            f.write(f"# Topology {self.name}\n")
 
             # Real CIF information starts.
-            f.write("data_{}\n".format(self.name))
+            f.write(f"data_{self.name}\n")
 
             f.write("_symmetry_space_group_name_H-M    P1\n")
             f.write("_symmetry_Int_Tables_number       1\n")
@@ -665,12 +662,12 @@ class Topology:
                 gamma,
             ) = self.atoms.get_cell_lengths_and_angles()
 
-            f.write("_cell_length_a     {:.3f}\n".format(a * scale))
-            f.write("_cell_length_b     {:.3f}\n".format(b * scale))
-            f.write("_cell_length_c     {:.3f}\n".format(c * scale))
-            f.write("_cell_angle_alpha  {:.3f}\n".format(alpha))
-            f.write("_cell_angle_beta   {:.3f}\n".format(beta))
-            f.write("_cell_angle_gamma  {:.3f}\n".format(gamma))
+            f.write(f"_cell_length_a     {a * scale:.3f}\n")
+            f.write(f"_cell_length_b     {b * scale:.3f}\n")
+            f.write(f"_cell_length_c     {c * scale:.3f}\n")
+            f.write(f"_cell_angle_alpha  {alpha:.3f}\n")
+            f.write(f"_cell_angle_beta   {beta:.3f}\n")
+            f.write(f"_cell_angle_gamma  {gamma:.3f}\n")
 
             f.write("loop_\n")
             f.write("_atom_site_label\n")
@@ -694,7 +691,7 @@ class Topology:
             symbols = tags2symbols(tags)
             frac_coords = self.atoms.get_scaled_positions()
             for i, (sym, pos) in enumerate(zip(symbols, frac_coords)):
-                label = "{}{}".format(sym, i)
+                label = f"{sym}{i}"
                 f.write(
                     "{} {} {:.5f} {:.5f} {:.5f} 0.0\n".format(label, sym, *pos)
                 )
@@ -729,10 +726,10 @@ class Topology:
 
             for i, j, image, distance in bond_info:
                 sym = symbols[i]
-                label_i = "{}{}".format(sym, i)
+                label_i = f"{sym}{i}"
 
                 sym = symbols[j]
-                label_j = "{}{}".format(sym, j)
+                label_j = f"{sym}{j}"
 
                 bond_type = "S"
 
@@ -741,9 +738,7 @@ class Topology:
 
                 if (image == origin).all():
                     f.write(
-                        "{} {} {:.3f} . {}\n".format(
-                            label_i, label_j, distance, bond_type
-                        )
+                        f"{label_i} {label_j} {distance:.3f} . {bond_type}\n"
                     )
                 else:
                     f.write(
@@ -779,10 +774,10 @@ class Topology:
 
         with path.open("w") as f:
             # Write information comments.
-            f.write("# Topology {}\n".format(self.name))
+            f.write(f"# Topology {self.name}\n")
 
             # Real CIF information starts.
-            f.write("data_{}\n".format(self.name))
+            f.write(f"data_{self.name}\n")
 
             f.write("_symmetry_space_group_name_H-M    P1\n")
             f.write("_symmetry_Int_Tables_number       1\n")
@@ -801,12 +796,12 @@ class Topology:
                 gamma,
             ) = self.atoms.get_cell_lengths_and_angles()
 
-            f.write("_cell_length_a     {:.3f}\n".format(a * scale))
-            f.write("_cell_length_b     {:.3f}\n".format(b * scale))
-            f.write("_cell_length_c     {:.3f}\n".format(c * scale))
-            f.write("_cell_angle_alpha  {:.3f}\n".format(alpha))
-            f.write("_cell_angle_beta   {:.3f}\n".format(beta))
-            f.write("_cell_angle_gamma  {:.3f}\n".format(gamma))
+            f.write(f"_cell_length_a     {a * scale:.3f}\n")
+            f.write(f"_cell_length_b     {b * scale:.3f}\n")
+            f.write(f"_cell_length_c     {c * scale:.3f}\n")
+            f.write(f"_cell_angle_alpha  {alpha:.3f}\n")
+            f.write(f"_cell_angle_beta   {beta:.3f}\n")
+            f.write(f"_cell_angle_gamma  {gamma:.3f}\n")
 
             f.write("loop_\n")
             f.write("_atom_site_label\n")
@@ -831,7 +826,7 @@ class Topology:
             symbols = tags2symbols(tags)
             frac_coords = self.atoms.get_scaled_positions()[node_indices]
             for i, (sym, pos) in enumerate(zip(symbols, frac_coords)):
-                label = "{}{}".format(sym, i)
+                label = f"{sym}{i}"
                 f.write(
                     "{} {} {:.5f} {:.5f} {:.5f} 0.0\n".format(label, sym, *pos)
                 )
@@ -880,10 +875,10 @@ class Topology:
 
             for i, j, image, distance in bond_info:
                 sym = symbols[i]
-                label_i = "{}{}".format(sym, i)
+                label_i = f"{sym}{i}"
 
                 sym = symbols[j]
-                label_j = "{}{}".format(sym, j)
+                label_j = f"{sym}{j}"
 
                 bond_type = "S"
 
@@ -892,9 +887,7 @@ class Topology:
 
                 if (image == origin).all():
                     f.write(
-                        "{} {} {:.3f} . {}\n".format(
-                            label_i, label_j, distance, bond_type
-                        )
+                        f"{label_i} {label_j} {distance:.3f} . {bond_type}\n"
                     )
                 else:
                     f.write(
@@ -928,7 +921,7 @@ class Topology:
         old_cn = atoms.info["cn"]
         old_tags = atoms.get_tags()
 
-        tag2cn = {tag: cn for tag, cn in zip(old_tags, old_cn)}
+        tag2cn = dict(zip(old_tags, old_cn))
 
         # n = len(atoms)
 
@@ -980,6 +973,7 @@ class Topology:
         file : file-like, optional
             Destination stream for the report (default ``sys.stdout``).
         """
+
         def comma_numbers(nums):
             """Join numbers into a comma-separated string."""
             return ", ".join([str(n) for n in nums])
@@ -1001,8 +995,8 @@ class Topology:
         p = functools.partial(print, file=file)
 
         p("=" * 79)
-        p("Topology %s" % self.name)
-        p("Spacegroup: %s" % self.spacegroup)
+        p(f"Topology {self.name}")
+        p(f"Spacegroup: {self.spacegroup}")
         p("-" * 79)
 
         p(
@@ -1020,9 +1014,9 @@ class Topology:
             p("Node type: %d, CN: %d" % (t, cn))
             indices = np.argwhere(self.node_types == t).reshape(-1).tolist()
             split_indices = split_list(indices, 10)
-            p("  slot indices: %s" % comma_numbers(split_indices[0]))
+            p(f"  slot indices: {comma_numbers(split_indices[0])}")
             for indices in split_indices[1:]:
-                p("                %s" % comma_numbers(indices))
+                p(f"                {comma_numbers(indices)}")
         p("")
 
         p("-" * 79)
@@ -1034,9 +1028,9 @@ class Topology:
             condition = np.all(condition, axis=1)
             indices = np.argwhere(condition).reshape(-1).tolist()
             split_indices = split_list(indices, 10)
-            p("  slot indices: %s" % comma_numbers(split_indices[0]))
+            p(f"  slot indices: {comma_numbers(split_indices[0])}")
             for indices in split_indices[1:]:
-                p("                %s" % comma_numbers(indices))
+                p(f"                {comma_numbers(indices)}")
 
         if symmetry_edge_type:
             p("")
@@ -1049,9 +1043,9 @@ class Topology:
                 condition = self.node_types == t
                 indices = np.argwhere(condition).reshape(-1).tolist()
                 split_indices = split_list(indices, 10)
-                p("  slot indices: %s" % comma_numbers(split_indices[0]))
+                p(f"  slot indices: {comma_numbers(split_indices[0])}")
                 for indices in split_indices[1:]:
-                    p("                %s" % comma_numbers(indices))
+                    p(f"                {comma_numbers(indices)}")
 
         if slot_info:
             p("")

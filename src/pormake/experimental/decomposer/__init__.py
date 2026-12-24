@@ -6,6 +6,7 @@ cuts the bonds between them, and emits capped fragments that can be reused
 as PORMAKE building blocks. It is refactored from the legacy code used in
 the PORMAKE paper and may not be stable.
 """
+
 import collections
 import copy
 from pathlib import Path
@@ -190,7 +191,7 @@ class MOFDecomposer:
         * Custom bond information (connectivity and bond types).
     """
 
-    def __init__(self, cif, X_type='X'):
+    def __init__(self, cif, X_type="X"):
         """Read the MOF from a CIF file."""
         self.atoms = ase.io.read(cif)
         self.name = Path(cif).stem
@@ -325,7 +326,7 @@ class MOFDecomposer:
         list[ase.Atoms]
             One capped fragment per building block.
         """
-        if not hasattr(self, '_building_blocks'):
+        if not hasattr(self, "_building_blocks"):
             self.extract_building_blocks()
         return self._building_blocks
 
@@ -374,9 +375,9 @@ class MOFDecomposer:
             connected_part_index = indices[ci]
 
             bonded_index = None
-            bond = [
+            bond = next(
                 t for t in self.connecting_bonds if connected_part_index in t
-            ][0]
+            )
 
             if bond[0] == connected_part_index:
                 bonded_index = bond[1]
@@ -468,15 +469,12 @@ class MOFDecomposer:
                 c1, c2 = list(nx.connected_components(test_graph))
 
                 # Neglect no metal components.
-                if not set(liking_atom_indices) & c1:
-                    continue
-                elif not set(liking_atom_indices) & c2:
-                    continue
-
-                # metal 연결된거 아니면 지운다 (continue)
-                elif len(c1) == 1 and (c1 not in liking_atom_indices):
-                    continue
-                elif len(c2) == 1 and (c2 not in liking_atom_indices):
+                if (
+                    not set(liking_atom_indices) & c1
+                    or not set(liking_atom_indices) & c2
+                    or (len(c1) == 1 and (c1 not in liking_atom_indices))
+                    or (len(c2) == 1 and (c2 not in liking_atom_indices))
+                ):
                     continue
 
                 filtered_bridges.append(b)
@@ -521,7 +519,7 @@ class MOFDecomposer:
             # Get connection point.
             connection_indices = []
             for j in bb:
-                for k in graph.adj[j].keys():
+                for k in graph.adj[j]:
                     if index_to_bb[k] == i:
                         continue
                     connection_indices.append(k)

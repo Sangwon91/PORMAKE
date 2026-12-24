@@ -220,7 +220,7 @@ def read_cgd(filename, node_symbol="C", edge_center_symbol="O"):
         holding the space group, name, and per-site coordination
         numbers.
     """
-    with open(filename, "r") as f:
+    with open(filename) as f:
         # Neglect "CRYSTAL" and "END"
         lines = f.readlines()[1:-1]
     lines = [line for line in lines if not line.startswith("#")]
@@ -379,7 +379,7 @@ def read_budiling_block_xyz(bb_file):
     """
     name = Path(bb_file).stem
 
-    with open(bb_file, "r") as f:
+    with open(bb_file) as f:
         lines = f.readlines()
 
     n_atoms = int(lines[0])
@@ -392,10 +392,7 @@ def read_budiling_block_xyz(bb_file):
         tokens = line.split()
         symbol = tokens[0]
         position = [float(v) for v in tokens[1:4]]
-        if len(tokens) == 5:
-            charge = float(tokens[4])
-        else:
-            charge = 0.0
+        charge = float(tokens[4]) if len(tokens) == 5 else 0.0
 
         symbols.append(symbol)
         positions.append(position)
@@ -429,7 +426,9 @@ def read_budiling_block_xyz(bb_file):
     info["bonds"] = bonds
     info["bond_types"] = bond_types
 
-    atoms = ase.Atoms(symbols=symbols, positions=positions, charges=charges, info=info)
+    atoms = ase.Atoms(
+        symbols=symbols, positions=positions, charges=charges, info=info
+    )
 
     return atoms
 
@@ -466,7 +465,7 @@ def write_molecule_cif(filename, atoms, bond_pairs, bond_types):
 
     stem = path.stem.replace(" ", "_")
     with path.open("w") as f:
-        f.write("data_{}\n".format(stem))
+        f.write(f"data_{stem}\n")
 
         f.write("_symmetry_space_group_name_H-M    P1\n")
         f.write("_symmetry_Int_Tables_number       1\n")
@@ -485,9 +484,9 @@ def write_molecule_cif(filename, atoms, bond_pairs, bond_types):
 
         box_length = 2 * max_distances + 4
 
-        f.write("_cell_length_a     {:.3f}\n".format(box_length))
-        f.write("_cell_length_b     {:.3f}\n".format(box_length))
-        f.write("_cell_length_c     {:.3f}\n".format(box_length))
+        f.write(f"_cell_length_a     {box_length:.3f}\n")
+        f.write(f"_cell_length_b     {box_length:.3f}\n")
+        f.write(f"_cell_length_c     {box_length:.3f}\n")
         f.write("_cell_angle_alpha  90.0\n")
         f.write("_cell_angle_beta   90.0\n")
         f.write("_cell_angle_gamma  90.0\n")
@@ -508,9 +507,11 @@ def write_molecule_cif(filename, atoms, bond_pairs, bond_types):
 
         # Write label and pos information.
         for i, (sym, fract, charge) in enumerate(zip(symbols, fracts, charges)):
-            label = "{}{}".format(sym, i)
+            label = f"{sym}{i}"
             f.write(
-                "{} {} {:.5f} {:.5f} {:.5f} {:.5f}\n".format(label, sym, *fract, charge)
+                "{} {} {:.5f} {:.5f} {:.5f} {:.5f}\n".format(
+                    label, sym, *fract, charge
+                )
             )
 
         # Write bonds information.
@@ -522,9 +523,9 @@ def write_molecule_cif(filename, atoms, bond_pairs, bond_types):
         f.write("_ccdc_geom_bond_type\n")
 
         for (i, j), t in zip(bond_pairs, bond_types):
-            label_i = "{}{}".format(symbols[i], i)
-            label_j = "{}{}".format(symbols[j], j)
+            label_i = f"{symbols[i]}{i}"
+            label_j = f"{symbols[j]}{j}"
 
             distance = np.linalg.norm(positions[i] - positions[j])
 
-            f.write("{} {} {:.3f} . {}\n".format(label_i, label_j, distance, t))
+            f.write(f"{label_i} {label_j} {distance:.3f} . {t}\n")

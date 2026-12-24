@@ -2,7 +2,6 @@ import pytest
 
 import pormake
 
-
 # (name, n_slots, n_nodes, n_edges, n_node_types, n_edge_types, spacegroup)
 TOPOLOGY_FACTS = [
     ("tbo", 152, 56, 96, 2, 1, "Fm-3m"),

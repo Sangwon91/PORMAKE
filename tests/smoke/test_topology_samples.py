@@ -2,7 +2,6 @@ import pytest
 
 import pormake
 
-
 SAMPLE_TOPOLOGIES = [
     "tbo",
     "pcu",

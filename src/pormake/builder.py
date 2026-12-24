@@ -211,10 +211,7 @@ class Builder:
         """
 
         # Parse keyword arguments.
-        if "accuracy" in kwargs:
-            max_n_slices = kwargs["accuracy"]
-        else:
-            max_n_slices = 6
+        max_n_slices = kwargs.get("accuracy", 6)
 
         # Empty dictionary.
         if permutations is None:
@@ -327,10 +324,10 @@ class Builder:
             if (ratio < 0.99) and (slot_min_rmsd[key] > 1e-3):
                 message = (
                     "MIN_RMSD is not correct. "
-                    "Topology: %s; "
-                    "Slot: %s; "
-                    "Building block: %s; "
-                    "rmsd: %.3E." % (topology, key, node_bb, rmsd)
+                    f"Topology: {topology}; "
+                    f"Slot: {key}; "
+                    f"Building block: {node_bb}; "
+                    f"rmsd: {rmsd:.3E}."
                 )
                 logger.error(message)
                 raise Exception(message)
@@ -352,8 +349,7 @@ class Builder:
 
             if permutations[e] is not None:
                 logger.info(
-                    "Use given permutation for edge slot %d"
-                    ", permutation: %s",
+                    "Use given permutation for edge slot %d, permutation: %s",
                     e,
                     permutations[e],
                 )
@@ -672,10 +668,7 @@ class Builder:
             "mean_rmsd": np.mean(rmsd_values),
         }
 
-        if "wrap" not in kwargs:
-            wrap = True
-        else:
-            wrap = kwargs["wrap"]
+        wrap = kwargs.get("wrap", True)
 
         framework = Framework(
             framework_atoms, all_bonds, all_bond_types, info=info, wrap=wrap

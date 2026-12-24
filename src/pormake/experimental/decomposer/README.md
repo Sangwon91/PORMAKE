@@ -22,7 +22,7 @@ N10 = database.get_bb("N10")
 # Make HKUST-1.
 builder = pm.Builder()
 HKUST1 = builder.build_by_type(topology=tbo, node_bbs={0: N10, 1: N409})
-HKUST1.write_cif('HKUST-1.cif')
+HKUST1.write_cif("HKUST-1.cif")
 ```
 
 In order to deconstruct the MOF into building blocks, import `MOFDecomposer`.
@@ -34,7 +34,7 @@ Then load CIF of HKUST-1 using the following code. Bond information in the CIF c
 be loaded in the current version. Therefore all bond connectivities are computed by
 distance based method.
 ```python
-decomposer = MOFDecomposer(cif='HKUST-1.cif')
+decomposer = MOFDecomposer(cif="HKUST-1.cif")
 ```
 
 You can check the loaded MOF using `view()` method.

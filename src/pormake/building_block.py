@@ -7,6 +7,7 @@ neighbours; the :class:`~pormake.locator.Locator` aligns those points to
 a slot's local structure and the :class:`~pormake.builder.Builder` fuses
 the placed blocks into a periodic framework.
 """
+
 import copy
 
 import ase
@@ -369,7 +370,7 @@ class BuildingBlock:
         # Check whether all atoms has bond or not.
         indices = set(np.array(self._bonds).reshape(-1))
         # X_indices = set([a.index for a in self.atoms if a.symbol == "X"])
-        atom_indices = set([a.index for a in self.atoms])
+        atom_indices = {a.index for a in self.atoms}
 
         sub = list(atom_indices - indices)
 
@@ -436,9 +437,7 @@ class BuildingBlock:
             The building block name and its number of connection
             points.
         """
-        msg = "BuildingBlock: {}, # of connection points: {}".format(
-            self.name, self.n_connection_points
-        )
+        msg = f"BuildingBlock: {self.name}, # of connection points: {self.n_connection_points}"
         return msg
 
     def write_cif(self, filename):

@@ -17,8 +17,10 @@ dependencies = [
     "ase>=3.23.0",
     "jax[cpu]>=0.4.13",
     "networkx>=3.1",
+    "numpy>=2.4.6",
     "pillow>=13.0.0",
     "pymatgen>=2023.8.10",
+    "scipy>=1.17.1",
     "soupsieve>=4.0.0",
 ]
 
@@ -45,7 +47,26 @@ dev = [
     "notebook>=7.3.2",
     "pytest>=8.0",
     "pytest-xdist>=3.5",
+    "ruff>=0.17.8",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 80
+target-version = "py311"
+extend-exclude = ["example"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF", "NPY", "PTH"]
+ignore = [
+    "E501",   # the formatter owns line length; long strings stay readable
+    "RUF001", # ambiguous unicode in strings is intentional (angstrom, dashes)
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B017"]
+
