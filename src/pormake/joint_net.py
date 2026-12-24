@@ -353,13 +353,20 @@ def _different_origins(net, operations):
     rarest = np.flatnonzero(kinds == np.argmin(np.bincount(kinds)))
     if operations is None:
         return rarest
-    first = np.arange(len(kinds))
-    for rotation, offset in zip(
-        operations.rotations, operations.offsets, strict=True
-    ):
-        for shift in operations.translations:
-            moved = net.permutation(rotation, offset + shift)
-            first = np.minimum(first, moved[: len(kinds)])
+    n = len(kinds)
+    identity = operations.rotations[0]
+    # Every operation is one of the rotations followed by a translation.
+    shifted = [
+        net.permutation(identity, t)[:n] for t in operations.translations
+    ]
+    first = np.min(shifted, axis=0)
+    turned = [
+        first[net.permutation(rotation, offset)[:n]]
+        for rotation, offset in zip(
+            operations.rotations, operations.offsets, strict=True
+        )
+    ]
+    first = np.min(turned, axis=0)
     return np.unique(first[rarest])
 
 
