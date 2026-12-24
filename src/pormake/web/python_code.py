@@ -1,0 +1,352 @@
+"""Write a selection as a script for the Python API."""
+
+import json
+import pprint
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+
+from ..database import Database
+from ..periodic_block import periodic_block_names
+from ..topology import Topology
+from .blocks import is_file, split_reference
+from .combinations import Combinations
+from .nets import P1, STACK, Net, node_coordination
+from .selection import MIRROR, Selection, edge_order
+
+
+def python_code(
+    selection: Selection,
+    topology: Topology,
+    *,
+    periodic: bool = False,
+    arrangement: int = 1,
+    steps: Sequence[str] = (),
+    database: str = "pm.Database()",
+) -> str:
+    """Write a script that builds the selection with the Python API.
+
+    Node types that have no block yet are marked for the reader to fill in.
+
+    Parameters
+    ----------
+    selection : Selection
+        What to build, finished or not.
+    topology : Topology
+        The net that ``selection.net`` stands for.
+    periodic : bool, optional
+        Whether node blocks from files are rods or sheets. For bundled ones
+        this is known.
+    arrangement : int, optional
+        Which arrangement of rods or sheets to write, counted from 1.
+    steps : sequence of str, optional
+        What each step down in symmetry leads to, for comments.
+    database : str, optional
+        The call that makes the database, see :func:`write_database`.
+    """
+    periodic = periodic or _is_periodic(selection.nodes.values())
+    node_class = "PeriodicBlock" if periodic else "BuildingBlock"
+    imports, lines = _write_net(selection.net, steps)
+    lines += ["", "node_bbs = {"]
+    for t in node_coordination(topology):
+        if t in selection.nodes:
+            lines.append(f"    {t}: {_load(selection.nodes[t], node_class)},")
+        else:
+            lines.append(f"    {t}: None,  # choose a building block")
+    lines.append("}")
+    blocks = "topology, node_bbs"
+    if selection.edges:
+        lines.append("edge_bbs = {")
+        for t in sorted(selection.edges, key=edge_order):
+            reference = selection.edges[t]
+            lines.append(f"    {t}: {_load(reference) if reference else None},")
+        lines.append("}")
+        blocks += ", edge_bbs"
+
+    # Every slot needs a block of its own, so the loops load them anew.
+    slots_of = defaultdict(list)
+    for i in sorted(selection.slots):
+        slots_of[selection.slots[i]].append(i)
+    by_slot = []
+    for reference, slots in slots_of.items():
+        is_node = topology.node_types[slots[0]] >= 0
+        file_class = node_class if is_node else "BuildingBlock"
+        call = _load(reference, file_class) if reference else "None"
+        if len(slots) == 1:
+            by_slot.append(f"bbs[{slots[0]}] = {call}")
+        else:
+            by_slot += [
+                f"for i in {wrap(slots, indent=len('for i in '))}:",
+                f"    bbs[i] = {call}",
+            ]
+
+    lines.append("")
+    if periodic:
+        lines += _build_periodic(blocks, by_slot, selection.mirror, arrangement)
+    else:
+        lines += _build(blocks, by_slot, selection)
+    file_name = selection.title(arrangement) + ".cif"
+    lines.append(f"framework.write_cif({quote(file_name)})")
+    return _script(["import pormake as pm", *imports], lines, database)
+
+
+def python_code_of_all(
+    combinations: Combinations,
+    topology: Topology,
+    *,
+    periodic: bool = False,
+    steps: Sequence[str] = (),
+    database: str = "pm.Database()",
+) -> str:
+    """Write a script that builds every combination.
+
+    Parameters
+    ----------
+    combinations : Combinations
+        What to build.
+    topology, periodic, steps, database
+        As for :func:`python_code`.
+    """
+    selection = combinations.selection
+    names = {r for refs in combinations.nodes.values() for r in refs}
+    periodic = periodic or _is_periodic(names)
+    # Files on edges are ordinary blocks also between rods and sheets.
+    on_nodes = names | {
+        reference
+        for i, references in combinations.slots.items()
+        for reference in references
+        if topology.node_types[i] >= 0
+    }
+    imports, lines = _write_net(selection.net, steps)
+    labels = combinations.labels
+    lines += ["", "blocks = {"]
+    for reference, label in labels.items():
+        file_class = (
+            "PeriodicBlock"
+            if periodic and reference in on_nodes
+            else "BuildingBlock"
+        )
+        call = _load(reference, file_class) if reference else "None"
+        lines.append(f"    {quote(label)}: {call},")
+    lines.append("}")
+    for group in ("nodes", "edges", "slots"):
+        choices = getattr(combinations, group)
+        if group == "slots" and not choices:
+            continue
+        lines.append(f"{group} = {{")
+        for place, key in combinations.places:
+            if place == group:
+                found = [labels[reference] for reference in choices[key]]
+                start = f"    {key}: "
+                # Labels are plain, so no quotes can be inside of them.
+                text = wrap(found, len(start)).replace("'", '"')
+                lines.append(f"{start}{text},")
+        lines.append("}")
+
+    lines += ["", "builder = pm.Builder()"]
+    if periodic:
+        lines.append("periodic_builder = pm.PeriodicBuilder()")
+    if selection.turns:
+        lines += _write_turns(selection)
+    choices = "*nodes.values(), *edges.values()" + (
+        ", *slots.values()" if combinations.slots else ""
+    )
+    if combinations.is_numbered:
+        lines += [
+            f"combinations = itertools.product({choices})",
+            "for number, names in enumerate(combinations, 1):",
+            f'    title = f"{combinations.prefix}_{{number}}"',
+        ]
+    else:
+        lines += [
+            f"for names in itertools.product({choices}):",
+            f'    title = "_".join(["{combinations.prefix}", *names])',
+        ]
+    lines += [
+        "    chosen = [blocks[name] for name in names]",
+        "    node_bbs = dict(zip(nodes, chosen))",
+        "    edge_bbs = dict(zip(edges, chosen[len(nodes) :]))",
+        "    try:",
+        "        bbs = builder.make_bbs_by_type(topology, node_bbs, edge_bbs)",
+    ]
+    if combinations.slots:
+        lines += [
+            "        rest = chosen[len(nodes) + len(edges) :]",
+            "        for i, block in zip(slots, rest):",
+            "            bbs[i] = block and block.copy()",
+        ]
+    options = selection.builder_options()
+    if periodic:
+        options = {k: v for k, v in options.items() if k == "mirror"}
+    arguments = [f"{name}={value}" for name, value in options.items()]
+    if selection.turns:
+        arguments.insert(0, "permutations=permutations")
+    builder = "periodic_builder" if periodic else "builder"
+    call = f"framework = {builder}.build("
+    if arguments:
+        lines.append(f"        {call}")
+        lines += [f"            {each}," for each in ["topology", "bbs"]]
+        lines += [f"            {each}," for each in arguments]
+        lines.append("        )")
+    else:
+        lines.append(f"        {call}topology, bbs)")
+    lines += [
+        "    except Exception as error:",
+        '        print(f"{title} failed: {error}")',
+        "        continue",
+        '    framework.write_cif(f"{title}.cif")',
+        '    print(title, framework.info["max_rmsd"])',
+    ]
+    imports = ["import itertools", "", "import pormake as pm", *imports]
+    return _script(imports, lines, database)
+
+
+def write_database(database: Database) -> str:
+    """Write the call that makes a database with the same directories."""
+    usual = Database()
+    arguments = [
+        f"{name}={quote(str(getattr(database, name)))}"
+        for name in ("topo_dir", "bb_dir")
+        if getattr(database, name) != getattr(usual, name)
+    ]
+    return f"pm.Database({', '.join(arguments)})"
+
+
+def _script(imports: list[str], lines: list[str], database: str) -> str:
+    """Join the parts of a script; add the database if it is used."""
+    if any("database." in line for line in lines):
+        lines = [f"database = {database}", *lines]
+    return "\n".join([*imports, "", *lines]) + "\n"
+
+
+def _is_periodic(references: Iterable[str]) -> bool:
+    """Tell whether there are bundled rods or sheets among some blocks."""
+    return not set(periodic_block_names()).isdisjoint(references)
+
+
+def _load(reference: str, file_class: str = "BuildingBlock") -> str:
+    """Write the call that loads a block; ``file_class`` is for files."""
+    name, mirrored = split_reference(reference)
+    if is_file(name):
+        call = f"pm.{file_class}({quote(name)})"
+    elif name in periodic_block_names():
+        call = f"pm.load_periodic_block({quote(name)})"
+    else:
+        call = f"database.get_building_block({quote(name)})"
+    return call + ".make_chiral_building_block()" * mirrored
+
+
+def _write_turns(selection: Selection) -> list[str]:
+    """Return the lines that define the fixed turns."""
+    return [
+        "permutations = {",
+        *(
+            f"    {i}: {list(selection.turns[i])},"
+            for i in sorted(selection.turns)
+        ),
+        "}",
+    ]
+
+
+def _write_net(net: Net, steps: Sequence[str]) -> tuple[list, list]:
+    """Return the imports and the lines that make the net."""
+    imports = []
+    copies = "" if net.copies is None else f", copies={net.copies}"
+    if net.name == STACK:
+        call = "pm.stack()" if net.sheets == 1 else f"pm.stack({net.sheets})"
+    elif not net.is_file:
+        call = f"database.get_topology({quote(net.name)}{copies})"
+    elif net.entry is None:
+        call = f"pm.Topology({quote(net.name)}{copies})"
+    else:
+        imports.append("from pormake.cgd import read_cgd_nets")
+        call = (
+            f"pm.Topology.from_net(\n    "
+            f"read_cgd_nets({quote(net.name)})[{net.entry}]{copies}\n)"
+        )
+    if net.supercell != (1, 1, 1):
+        call += f" * {net.supercell}"
+    lines = [f"topology = {call}"]
+    functions = set()
+    for number, step in enumerate(net.symmetry):
+        if step == P1:
+            functions.add("to_p1")
+            lines.append("topology = to_p1(topology)")
+            continue
+        functions |= {"lower_symmetry", "maximal_subgroups"}
+        if number < len(steps):
+            lines.append(f"# {steps[number]}")
+        lines += [
+            f"step = maximal_subgroups(topology)[{step}]",
+            "topology = lower_symmetry(topology, step)",
+        ]
+    if functions:
+        names = ", ".join(sorted(functions))
+        imports.append(f"from pormake.subgroups import {names}")
+    return imports, lines
+
+
+def _build(blocks: str, by_slot: list[str], selection: Selection) -> list[str]:
+    """Return the lines that build a structure of ordinary blocks."""
+    options = [
+        f"{name}={value}" for name, value in selection.builder_options().items()
+    ]
+    lines = []
+    if by_slot:
+        lines += [
+            "builder = pm.Builder()",
+            f"bbs = builder.make_bbs_by_type({blocks})",
+            *by_slot,
+        ]
+        call, blocks = "builder.build(", "topology, bbs"
+    else:
+        call = "pm.Builder().build_by_type("
+    if selection.turns:
+        lines += _write_turns(selection)
+        options.insert(0, "permutations=permutations")
+    if not options:
+        return [*lines, f"framework = {call}{blocks})"]
+    return [
+        *lines,
+        f"framework = {call}",
+        *(f"    {argument}," for argument in [*blocks.split(", "), *options]),
+        ")",
+    ]
+
+
+def _build_periodic(
+    blocks: str, by_slot: list[str], mirror: str, arrangement: int
+) -> list[str]:
+    """Return the lines that build a structure of rods or sheets."""
+    choice = MIRROR[mirror]
+    option = "" if choice is None else f", mirror={choice}"
+    if not by_slot and arrangement == 1:
+        return [
+            "framework = pm.PeriodicBuilder().build_by_type(",
+            f"    {blocks}{option}",
+            ")",
+        ]
+    lines = [f"bbs = pm.Builder().make_bbs_by_type({blocks})", *by_slot]
+    call = f"(topology, bbs{option})"
+    if arrangement == 1:
+        return [*lines, f"framework = pm.PeriodicBuilder().build{call}"]
+    return [
+        *lines,
+        f"frameworks = pm.PeriodicBuilder().build_all{call}",
+        f"framework = frameworks[{arrangement - 1}]  "
+        f"# arrangement {arrangement} of those that fit",
+    ]
+
+
+def wrap(items: list, indent: int) -> str:
+    """Write a list over as many lines as it takes."""
+    text = pprint.pformat(items, width=78 - indent, compact=True)
+    return text.replace("\n", "\n" + " " * indent)
+
+
+def quote(text: str) -> str:
+    """Write a string literal that Python reads back unchanged."""
+    # Printable text reads the same as JSON and as Python, with the double
+    # quotes that the documentation uses.
+    if text.isprintable():
+        return json.dumps(text, ensure_ascii=False)
+    return repr(text)

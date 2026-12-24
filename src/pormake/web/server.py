@@ -98,7 +98,7 @@ class _RequestHandler(WSGIRequestHandler):
         handler.run(self.server.get_app())
 
 
-def make_server(host: str, port: int) -> _Server:
+def make_server(host: str, port: int, **options) -> _Server:
     """Create a server for the page that listens but does not answer yet.
 
     Parameters
@@ -108,24 +108,31 @@ def make_server(host: str, port: int) -> _Server:
         opened under that name.
     port : int
         Port to listen on; 0 picks a free one.
+    **options
+        ``database`` and ``limits`` of the :class:`~pormake.web.app.Application`.
 
     Raises
     ------
     OSError
         If the address is not available.
     """
-    return _Server(host, port, Application(hosts=[host]))
+    return _Server(host, port, Application(hosts=[host], **options))
 
 
-def serve(host: str, port: int, *, open_browser: bool = True) -> None:
+def serve(
+    host: str, port: int, *, open_browser: bool = True, **options
+) -> None:
     """Serve the page until the process is interrupted.
 
+    Takes the arguments of :func:`make_server`, and whether to open the page
+    in the browser.
+
     Raises
     ------
     OSError
         If the address is not available.
     """
-    with make_server(host, port) as server:
+    with make_server(host, port, **options) as server:
         url = f"http://{_url_host(host)}:{server.server_port}/"
         if not _is_loopback(server.server_address[0]):
             print(

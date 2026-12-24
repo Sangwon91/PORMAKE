@@ -14,36 +14,82 @@ import json
 import re
 import threading
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from http import HTTPStatus
 from importlib.resources import files
 
+from ..building_block import BuildingBlock
 from ..database import Database
 from ..log import logger
-from ..rcsr import RcsrError
-from . import selection as s
-from .builds import (
-    BuildRunner,
-    TooManyBuildsError,
-    check_size,
-    collect_warnings,
+from ..rcsr import RcsrDownloadError, RcsrError, RcsrOfflineError
+from ..topology import Topology
+from . import builds, crystals
+from .batches import MAX_COMBINATIONS, Batch, Batches
+from .blocks import (
+    Block,
+    find_turns,
+    is_file,
+    iter_fits,
+    resolve_reference,
+    split_reference,
 )
 from .catalog import (
     MAX_UPLOAD_BYTES,
     Catalog,
+    block_files,
     block_structure,
     describe_block,
-    describe_topology,
+    net_file,
     read_upload,
+)
+from .combinations import Combinations
+from .messages import (
+    NetUnavailableError,
+    SelectionError,
+    UnknownNameError,
+    collect_warnings,
+)
+from .nets import (
+    MAX_SHEETS,
+    Net,
+    OpenNet,
+    describe_topology,
+    node_coordination,
+    parse_supercell,
+    parse_symmetry,
+)
+from .processes import BusyError, Failure, Runner
+from .python_code import python_code, python_code_of_all, write_database
+from .selection import (
+    BUILDER_MIRRORS,
+    Options,
+    Selection,
+    check_places,
+    parse_edge_type,
+    parse_mirror,
+    parse_node_type,
+    parse_slot,
+    resolve_blocks,
 )
 
 #: Room for a few uploaded blocks in one selection.
 MAX_BODY_BYTES = 8 * MAX_UPLOAD_BYTES
 MAX_CONCURRENT_COMPARISONS = 4
+MAX_CONCURRENT_BUILDS = 2
+#: Nets that are read or lowered in symmetry at the same time, and how many
+#: seconds the next one waits for its turn.
+MAX_CONCURRENT_NETS = 3
+_NET_PATIENCE = 20
 
 #: The only files served, with their content types.
 STATIC_FILES = {
     "app.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "crystal.js": "text/javascript; charset=utf-8",
+    "many.js": "text/javascript; charset=utf-8",
+    "choices.js": "text/javascript; charset=utf-8",
+    "work.js": "text/javascript; charset=utf-8",
+    "common.js": "text/javascript; charset=utf-8",
     "viewer.js": "text/javascript; charset=utf-8",
     "icon.svg": "image/svg+xml",
     "vendor/3Dmol.es6-min.js": "text/javascript; charset=utf-8",
@@ -64,6 +110,25 @@ _SECURITY_HEADERS = [
     # The page changes with the installed version, at the same address.
     ("Cache-Control", "no-cache"),
 ]
+
+
+@dataclass(frozen=True)
+class Limits:
+    """What one visitor may ask of this computer.
+
+    Attributes
+    ----------
+    slots, atoms : int
+        Size of the largest net and structure.
+    bytes, seconds : float
+        For a build that goes wrong. The largest structures that the other
+        limits allow take about 0.5 GB and 10 seconds.
+    """
+
+    slots: int = 5000
+    atoms: int = 30000
+    bytes: float = 2 * 2**30
+    seconds: float = 300
 
 
 class _RequestError(Exception):
@@ -111,15 +176,39 @@ class Application:
         Names under which the page may be opened, in addition to
         ``localhost`` and plain IP addresses. A site that is hosted under a
         name of its own must give it here.
+    limits : Limits, optional
+        What a visitor may ask for.
     """
 
     def __init__(
-        self, database: Database | None = None, hosts: Iterable[str] = ()
+        self,
+        database: Database | None = None,
+        hosts: Iterable[str] = (),
+        limits: Limits | None = None,
     ):
         """Prepare the routes; nets are loaded on demand."""
-        self._catalog = Catalog(database or Database())
+        self._limits = limits = limits or Limits()
+        database = database or Database()
+        self._database_code = write_database(database)
+        self._updating = threading.Lock()
+        self._catalog = Catalog(
+            database,
+            Runner(
+                MAX_CONCURRENT_NETS,
+                limits.bytes,
+                limits.seconds,
+                patience=_NET_PATIENCE,
+            ),
+            limits.slots,
+        )
         self._hosts = {"localhost", *(host.lower() for host in hosts)}
-        self._builds = BuildRunner()
+        self._crystals = Runner(
+            MAX_CONCURRENT_NETS, limits.bytes, limits.seconds
+        )
+        self._builds = Runner(
+            MAX_CONCURRENT_BUILDS, limits.bytes, limits.seconds
+        )
+        self._batches = Batches(limits.bytes, limits.seconds, limits.atoms)
         self._comparisons = threading.BoundedSemaphore(
             MAX_CONCURRENT_COMPARISONS
         )
@@ -129,13 +218,28 @@ class Application:
             ("GET", r"/static/(.+)", self._static),
             ("GET", r"/api/topologies", self._topologies),
             ("GET", r"/api/rcsr-topologies", self._rcsr_topologies),
-            ("GET", r"/api/topologies/([^/]+)", self._topology),
-            ("GET", r"/api/topologies/([^/]+)/fits/([^/]+)", self._fits),
+            ("POST", r"/api/rcsr-topologies", self._update_topologies),
+            ("POST", r"/api/topologies", self._topology),
+            ("POST", r"/api/topologies/fits", self._fits),
+            ("POST", r"/api/topologies/subgroups", self._subgroups),
+            ("POST", r"/api/topologies/file", self._net_file),
             ("GET", r"/api/building-blocks", self._blocks),
             ("GET", r"/api/building-blocks/([^/]+)", self._block),
             ("POST", r"/api/building-blocks", self._check_upload),
+            ("POST", r"/api/building-blocks/files", self._block_files),
+            ("POST", r"/api/turns", self._turns),
+            ("POST", r"/api/crystals", self._crystal),
+            ("POST", r"/api/crystals/blocks", self._cut_crystal),
+            ("POST", r"/api/crystals/code", self._crystal_code),
             ("POST", r"/api/code", self._code),
             ("POST", r"/api/builds", self._build),
+            ("POST", r"/api/batches", self._start_batch),
+            ("POST", r"/api/batches/code", self._batch_code),
+            ("GET", r"/api/batches/([\w-]+)", self._watch_batch),
+            ("POST", r"/api/batches/([\w-]+)/stop", self._stop_batch),
+            ("GET", r"/api/batches/([\w-]+)/([0-9]{1,6})", self._batch_result),
+            ("POST", r"/api/batches/([\w-]+)/table", self._batch_table),
+            ("POST", r"/api/batches/([\w-]+)/files", self._batch_files),
         ]
 
     def __call__(self, environ: dict, start_response: Callable):
@@ -144,11 +248,11 @@ class Application:
             response = self._respond(environ)
         except _RequestError as error:
             response = _json_response({"error": str(error)}, error.status)
-        except s.UnknownNameError as error:
+        except UnknownNameError as error:
             response = _json_response(
                 {"error": str(error)}, HTTPStatus.NOT_FOUND
             )
-        except (s.NetUnavailableError, RcsrError) as error:
+        except (NetUnavailableError, RcsrError) as error:
             # The reason names directories of this computer.
             logger.warning("%s", error.__cause__ or error)
             if isinstance(error, RcsrError):
@@ -160,9 +264,18 @@ class Application:
                 },
                 HTTPStatus.SERVICE_UNAVAILABLE,
             )
-        except s.SelectionError as error:
+        except SelectionError as error:
             response = _json_response(
-                {"error": str(error)}, HTTPStatus.BAD_REQUEST
+                {"error": str(error), "choices": error.choices},
+                HTTPStatus.BAD_REQUEST,
+            )
+        except BusyError:
+            response = _json_response(
+                {
+                    "error": "PORMAKE is busy with other requests. Try again "
+                    "in a moment."
+                },
+                HTTPStatus.SERVICE_UNAVAILABLE,
             )
         except Exception:
             logger.exception("Cannot answer a request of the web page")
@@ -283,17 +396,67 @@ class Application:
             names = self._catalog.database.rcsr_topology_list
         return _json_response({"names": names, "warnings": warnings})
 
-    def _topology(self, name: str) -> _Response:
+    def _update_topologies(self, body: dict) -> _Response:
+        """Download what changed at RCSR and list its nets."""
+        if not self._updating.acquire(blocking=False):
+            raise _RequestError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "The nets of RCSR are already being updated.",
+            )
+        try:
+            with collect_warnings() as warnings:
+                names = self._catalog.update()
+        except RcsrOfflineError:
+            raise SelectionError(
+                "PORMAKE was told to stay offline, so it cannot update the "
+                "nets of RCSR. Start it without --offline and without "
+                "PORMAKE_OFFLINE for that."
+            ) from None
+        except RcsrDownloadError as error:
+            # The reason names directories of this computer.
+            logger.warning("%s", error)
+            raise _RequestError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "The nets of RCSR could not be downloaded, so those that were "
+                "there stay. Check the network connection. The terminal "
+                "PORMAKE runs in shows the reason.",
+            ) from None
+        finally:
+            self._updating.release()
+        return _json_response({"names": names, "warnings": warnings})
+
+    def _open_net(self, body: dict) -> tuple[Net, OpenNet, str | None]:
+        """Open the net that a request is about."""
+        net = _read_net(body)
+        text = _uploads(body).get(net.name) if net.is_file else None
+        return net, self._catalog.open_net(net, text), text
+
+    def _topology(self, body: dict) -> _Response:
         """Describe a net."""
-        with collect_warnings() as warnings:
-            topology = self._catalog.topology(name)
+        _, opened, _ = self._open_net(body)
+        return _json_response(describe_topology(opened))
+
+    def _subgroups(self, body: dict) -> _Response:
+        """List the ways to lower the symmetry of a net by one step."""
+        net, _, text = self._open_net(body)
         return _json_response(
-            describe_topology(topology) | {"warnings": warnings}
+            {"subgroups": self._catalog.describe_subgroups(net, text)}
         )
 
-    def _fits(self, name: str, node_type: str) -> _Response:
+    def _net_file(self, body: dict) -> _Response:
+        """Write a net as CIF."""
+        scale = _number(body, "scale", 1.0, 0.001, 1000)
+        with_edges = _flag(body, "edge_atoms", False)
+        _, opened, _ = self._open_net(body)
+        return _json_response(
+            {"cif": net_file(opened.topology, with_edges, scale)}
+        )
+
+    def _fits(self, body: dict) -> _Response:
         """Stream one line of JSON per building block, as they are compared."""
-        fits = self._catalog.iter_fits(name, s.parse_node_type(node_type))
+        node_type = parse_node_type(_text(body, "node_type"))
+        net, _, text = self._open_net(body)
+        fits = self._catalog.iter_fits(net, text, node_type)
         if not self._comparisons.acquire(blocking=False):
             raise _RequestError(
                 HTTPStatus.SERVICE_UNAVAILABLE,
@@ -311,8 +474,14 @@ class Application:
         return _Response(_started(lines()), "application/x-ndjson")
 
     def _blocks(self) -> _Response:
-        """List the bundled building blocks."""
-        return _json_response({"blocks": self._catalog.describe_blocks()})
+        """List the building blocks, and whether they may be mirrored."""
+        return _json_response(
+            {
+                "blocks": self._catalog.describe_blocks(),
+                "mirrors": BUILDER_MIRRORS,
+                "warnings": self._catalog.problems,
+            }
+        )
 
     def _block(self, name: str) -> _Response:
         """Return the atoms and bonds of a building block."""
@@ -326,27 +495,95 @@ class Application:
         block = read_upload(_text(body, "filename"), _text(body, "text"))
         fits = {}
         if "topology" in body:
-            topology = self._catalog.topology(_text(body, "topology"))
-            for t in s.node_coordination(topology):
-                for _, rmsd in s.iter_fits(topology, t, [block]):
-                    fits[t] = round(rmsd, 6)
+            _, opened, _ = self._open_net(body)
+            fits = _compare(opened.topology, block)
         return _json_response(
             describe_block(block) | block_structure(block) | {"fits": fits}
         )
 
+    def _load_block(self, uploads: dict[str, str]) -> Callable[[str], Block]:
+        """Return the function that loads a block by its name."""
+
+        def load(name):
+            if not is_file(name):
+                return self._catalog.block(name)
+            if name not in uploads:
+                raise UnknownNameError(
+                    f"The file {name} was not sent. Upload it again."
+                )
+            return read_upload(name, uploads[name])
+
+        return load
+
+    def _block_files(self, body: dict) -> _Response:
+        """Write a block, or its mirror image, in the formats there are."""
+        load = self._load_block(_uploads(body))
+        block = resolve_reference(_text(body, "block"), load)
+        return _json_response(block_files(block))
+
+    def _turns(self, body: dict) -> _Response:
+        """List the ways to put a block on a slot, and compare the fit."""
+        slot = parse_slot(_text(body, "slot"))
+        load = self._load_block(_uploads(body))
+        block = resolve_reference(_text(body, "block"), load)
+        _, opened, _ = self._open_net(body)
+        topology = opened.topology
+        if not (
+            slot < topology.n_slots
+            and isinstance(block, BuildingBlock)
+            and block.n_connection_points == len(topology.neighbor_list[slot])
+        ):
+            raise SelectionError(f"The block does not go on slot {slot}.")
+        return _json_response({"turns": find_turns(topology, slot, block)})
+
+    def _run_crystal(self, task: Callable, body: dict, *arguments) -> dict:
+        """Run a task about an uploaded crystal in a process of its own."""
+        name, text = _read_crystal_name(body), _text(body, "text")
+        outcome = self._crystals.run(task, name, text, *arguments)
+        if isinstance(outcome, Failure):
+            raise SelectionError(
+                f"Reading {name} {outcome.what}. Use a smaller crystal."
+                + outcome.advice
+            )
+        if isinstance(outcome, SelectionError):
+            raise outcome
+        return outcome
+
+    def _crystal(self, body: dict) -> _Response:
+        """Describe a crystal and its bonds."""
+        return _json_response(self._run_crystal(crystals.read_crystal, body))
+
+    def _cut_crystal(self, body: dict) -> _Response:
+        """Cut bonds of a crystal and return the blocks."""
+        cuts = _read_cuts(body)
+        return _json_response(
+            self._run_crystal(crystals.cut_crystal, body, cuts)
+        )
+
+    def _crystal_code(self, body: dict) -> _Response:
+        """Write the Python code that cuts a crystal and saves blocks."""
+        names = body.get("names", {})
+        if not isinstance(names, dict):
+            raise _bad_request("names must be an object.")
+        code = crystals.crystal_code(
+            _read_crystal_name(body),
+            _read_cuts(body),
+            {parse_slot(number): _text(names, number) for number in names},
+        )
+        return _json_response({"code": code})
+
     def _code(self, body: dict) -> _Response:
         """Write the Python code for a selection, finished or not."""
         selection = _read_selection(body)
-        topology = self._catalog.topology(selection.topology)
-        arrangement = body.get("arrangement", 1)
-        if type(arrangement) is not int or not 1 <= arrangement <= 1000:
-            raise _bad_request("arrangement must be a number from 1.")
-        code = s.python_code(
+        _, opened, _ = self._open_net(body)
+        code = python_code(
             selection,
-            s.node_coordination(topology),
+            opened.topology,
             # The files are not sent, so only the page knows what is in them.
-            periodic=body.get("periodic") is True,
-            arrangement=arrangement,
+            periodic=_flag(body, "periodic", False),
+            arrangement=_integer(body, "arrangement", 1, 1, 1000),
+            steps=opened.steps,
+            database=self._database_code,
         )
         return _json_response({"code": code})
 
@@ -357,25 +594,16 @@ class Application:
         result, or an object with an ``error``.
         """
         selection = _read_selection(body)
-        uploads = body.get("uploads", {})
-        if not isinstance(uploads, dict):
-            raise _bad_request("uploads must be an object.")
-
-        def load(reference):
-            if not s.is_file(reference):
-                return self._catalog.block(reference)
-            if reference not in uploads:
-                raise s.UnknownNameError(
-                    f"The file {reference} was not sent. Upload it again."
-                )
-            return read_upload(reference, _text(uploads, reference))
-
-        topology = self._catalog.topology(selection.topology)
-        node_bbs, edge_bbs = s.resolve_blocks(selection, topology, load)
-        check_size(topology, selection.supercell, node_bbs, edge_bbs)
+        load = self._load_block(_uploads(body))
+        _, opened, _ = self._open_net(body)
+        topology = opened.topology
+        blocks = resolve_blocks(selection, topology, load)
+        builds.check_size(topology, blocks, self._limits.atoms)
         try:
-            events = self._builds.start(selection, topology, node_bbs, edge_bbs)
-        except TooManyBuildsError:
+            events = self._builds.start(
+                builds.build, selection, topology, blocks, self._limits.atoms
+            )
+        except BusyError:
             raise _RequestError(
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 "Other builds are running. Try again when they are done.",
@@ -385,11 +613,120 @@ class Application:
             try:
                 yield b"\n"
                 for event in events:
+                    if isinstance(event, Failure):
+                        event = _explain_failure(event)
                     yield b"\n" if event is None else _to_json(event) + b"\n"
             finally:
                 events.close()
 
         return _Response(_started(lines()), "application/x-ndjson")
+
+    def _start_batch(self, body: dict) -> _Response:
+        """Build every combination of some blocks, whoever is looking."""
+        combinations = _read_combinations(body)
+        load = self._load_block(_uploads(body))
+        _, opened, _ = self._open_net(body)
+        # The first one shows whether the net has all places; what does not
+        # fit in the others is said in the table.
+        first = combinations.first
+        check_places(first, opened.topology)
+        names = {
+            split_reference(reference)[0]
+            for references in combinations.references
+            for reference in references
+            if reference
+        }
+        blocks = {name: load(name) for name in sorted(names)}
+        try:
+            batch = self._batches.start(
+                combinations, body, opened.topology, blocks
+            )
+        except BusyError:
+            raise _RequestError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "Other structures are being built. Stop that, or wait until "
+                "it is done.",
+            ) from None
+        return _json_response({"id": batch.id})
+
+    def _batch_code(self, body: dict) -> _Response:
+        """Write the Python code for many combinations."""
+        combinations = _read_combinations(body)
+        _, opened, _ = self._open_net(body)
+        check_places(combinations.first, opened.topology)
+        code = python_code_of_all(
+            combinations,
+            opened.topology,
+            periodic=_flag(body, "periodic", False),
+            steps=opened.steps,
+            database=self._database_code,
+        )
+        return _json_response({"code": code})
+
+    def _batch(self, batch_id: str) -> Batch:
+        """Return a batch that is still there."""
+        batch = self._batches.get(batch_id)
+        if batch is None:
+            raise _RequestError(
+                HTTPStatus.NOT_FOUND,
+                "These structures are gone. PORMAKE keeps the last ones until "
+                "it is stopped. Build them again.",
+            )
+        return batch
+
+    def _watch_batch(self, batch_id: str) -> _Response:
+        """Stream what comes out of a batch, from its start."""
+        batch = self._batch(batch_id)
+
+        def lines():
+            yield b"\n"
+            for event in batch.watch():
+                yield b"\n" if event is None else _to_json(event) + b"\n"
+
+        return _Response(_started(lines()), "application/x-ndjson")
+
+    def _stop_batch(self, body: dict, batch_id: str) -> _Response:
+        """End a batch; what is finished stays."""
+        self._batch(batch_id).is_stopping = True
+        return _json_response({})
+
+    def _batch_result(self, batch_id: str, number: str) -> _Response:
+        """Return one structure of a batch."""
+        result = self._batch(batch_id).result(int(number))
+        if result is None:
+            raise _RequestError(
+                HTTPStatus.NOT_FOUND, "There is no such structure."
+            )
+        return _json_response(result)
+
+    def _batch_table(self, body: dict, batch_id: str) -> _Response:
+        """Write the numbers of structures as comma-separated values."""
+        table = self._batch(batch_id).table(_numbers(body))
+        return _json_response({"csv": table})
+
+    def _batch_files(self, body: dict, batch_id: str) -> _Response:
+        """Stream a ZIP file with structures and their numbers."""
+        parts = self._batch(batch_id).archive(_numbers(body))
+        return _Response(parts, "application/zip")
+
+
+def _explain_failure(failure: Failure) -> dict:
+    """Make the last line of a build that brought no result."""
+    if failure.what.startswith("failed"):
+        return {"error": f"The build {failure.what}"}
+    return {
+        "error": f"The build {failure.what}. Check the fit of the blocks, or "
+        f"use the Python code instead.{failure.advice}"
+    }
+
+
+def _compare(topology: Topology, block: Block) -> dict[int, float]:
+    """Return the RMSD of a block by the node types that it can go on."""
+    return {
+        t: round(rmsd, 6)
+        for t in node_coordination(topology)
+        for _, rmsd in iter_fits(topology, t, [block])
+    }
 
 
 def _started(lines: Iterator[bytes]) -> Iterator[bytes]:
@@ -457,7 +794,137 @@ def _text(body: dict, key: str) -> str:
     return value
 
 
-def _read_selection(body: dict) -> s.Selection:
+def _uploads(body: dict) -> dict[str, str]:
+    """Return the files that came with a request by their names."""
+    uploads = body.get("uploads", {})
+    if not isinstance(uploads, dict):
+        raise _bad_request("uploads must be an object.")
+    return {name: _text(uploads, name) for name in uploads}
+
+
+def _integer(body: dict, key: str, default, low: int, high: int):
+    """Return a whole number within bounds, or the default without one."""
+    value = body.get(key, default)
+    if value is default:
+        return value
+    if type(value) is not int or not low <= value <= high:
+        raise _bad_request(f"{key} must be a whole number, {low} to {high}.")
+    return value
+
+
+def _number(body: dict, key: str, default: float, low: float, high: float):
+    """Return a number within bounds, or the default without one."""
+    value = body.get(key, default)
+    if type(value) not in (int, float) or not low <= value <= high:
+        raise _bad_request(f"{key} must be a number from {low} to {high}.")
+    return float(value)
+
+
+def _flag(body: dict, key: str, default: bool) -> bool:
+    """Return a yes or no of the body."""
+    value = body.get(key, default)
+    if not isinstance(value, bool):
+        raise _bad_request(f"{key} must be true or false.")
+    return value
+
+
+def _read_net(body: dict) -> Net:
+    """Read which net a request is about."""
+    net = Net(
+        name=_text(body, "topology"),
+        supercell=parse_supercell(str(body.get("supercell", "1"))),
+        symmetry=parse_symmetry(str(body.get("symmetry", ""))),
+        copies=_integer(body, "copies", None, 1, 1000),
+        sheets=_integer(body, "sheets", 1, 1, MAX_SHEETS),
+        entry=_integer(body, "entry", None, 0, 100_000),
+    )
+    if net.is_file and not _is_file_name(net.name):
+        raise SelectionError(
+            "The file name must have at most 100 characters and contain no "
+            "slashes."
+        )
+    return net
+
+
+def _is_file_name(name: str) -> bool:
+    """Tell whether a name is one that a file on any system can have."""
+    return (
+        4 < len(name) <= 100
+        and name.isprintable()
+        and set(name).isdisjoint("/\\")
+    )
+
+
+def _read_crystal_name(body: dict) -> str:
+    """Return the name of the file that a crystal comes from."""
+    name = _text(body, "filename")
+    if not (_is_file_name(name) and name.lower().endswith(".cif")):
+        raise SelectionError(
+            "The file name must end in .cif, have at most 100 characters and "
+            "contain no slashes."
+        )
+    return name
+
+
+def _read_cuts(body: dict) -> list[tuple[int, int]]:
+    """Return the pairs of atoms to separate, each once and in order."""
+    cuts = body.get("cuts", [])
+    if not isinstance(cuts, list) or not all(
+        isinstance(pair, list)
+        and len(pair) == 2
+        and all(type(i) is int and i >= 0 for i in pair)
+        for pair in cuts
+    ):
+        raise _bad_request("cuts must be a list of pairs of atoms.")
+    return sorted({(min(pair), max(pair)) for pair in cuts})
+
+
+def _numbers(body: dict) -> list[int] | None:
+    """Return the structures that a request is about, ``None`` for all."""
+    numbers = body.get("numbers")
+    if numbers is None:
+        return None
+    if not isinstance(numbers, list) or not all(
+        type(number) is int for number in numbers
+    ):
+        raise _bad_request("numbers must be a list of whole numbers.")
+    return list(dict.fromkeys(numbers))
+
+
+def _read_combinations(body: dict) -> Combinations:
+    """Read a selection that has a list of blocks for every place."""
+    groups = {}
+    for name, parse in (
+        ("nodes", parse_node_type),
+        ("edges", parse_edge_type),
+        ("slots", parse_slot),
+    ):
+        group = body.get(name, {})
+        if not isinstance(group, dict) or not all(
+            isinstance(blocks, list)
+            and blocks
+            and all(isinstance(block, str) for block in blocks)
+            for blocks in group.values()
+        ):
+            raise _bad_request(f"{name} must be an object of lists of names.")
+        groups[name] = {
+            parse(key): tuple(dict.fromkeys(blocks))
+            for key, blocks in group.items()
+        }
+    combinations = Combinations(
+        _read_selection({k: v for k, v in body.items() if k not in groups}),
+        **groups,
+    )
+    n = len(combinations)
+    if n > MAX_COMBINATIONS:
+        raise SelectionError(
+            f"These are {n} combinations. At most {MAX_COMBINATIONS} are "
+            "built at once, so choose fewer blocks, or use the Python code."
+        )
+    return combinations
+
+
+def _read_selection(body: dict) -> Selection:
     """Read a selection the way the page writes it."""
 
     def blocks(key, parse_type):
@@ -466,10 +933,28 @@ def _read_selection(body: dict) -> s.Selection:
             raise _bad_request(f"{key} must be an object.")
         return {parse_type(t): _text(group, t) for t in group}
 
-    return s.Selection(
-        topology=_text(body, "topology"),
-        nodes=blocks("nodes", s.parse_node_type),
-        edges=blocks("edges", s.parse_edge_type),
-        supercell=s.parse_supercell(str(body.get("supercell", "1"))),
-        mirror=s.parse_mirror(str(body.get("mirror", "auto"))),
+    taken = body.get("taken", [])
+    if not isinstance(taken, list) or not all(
+        isinstance(title, str) for title in taken
+    ):
+        raise _bad_request("taken must be a list of names.")
+    turns = body.get("turns", {})
+    if not isinstance(turns, dict) or not all(
+        isinstance(turn, list) and all(type(n) is int for n in turn)
+        for turn in turns.values()
+    ):
+        raise _bad_request("turns must be an object of lists of numbers.")
+    selection = Selection(
+        net=_read_net(body),
+        nodes=blocks("nodes", parse_node_type),
+        edges=blocks("edges", parse_edge_type),
+        slots=blocks("slots", parse_slot),
+        turns={parse_slot(i): tuple(turn) for i, turn in turns.items()},
+        options=Options(
+            accuracy=_integer(body, "accuracy", 6, 1, 12),
+            optimize_orientation=_flag(body, "optimize_orientation", True),
+            gap=_number(body, "gap", 3.4, 0.1, 100),
+        ),
+        mirror=parse_mirror(str(body.get("mirror", "auto"))),
     )
+    return selection.numbered(set(taken))

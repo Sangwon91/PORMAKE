@@ -22,6 +22,7 @@ from ase.geometry import cell_to_cellpar
 
 import pormake
 from pormake.web import builds, server
+from pormake.web.app import MAX_CONCURRENT_BUILDS
 
 HKUST1 = {
     "topology": "tbo",
@@ -237,7 +238,10 @@ def test_server_answers_while_a_build_runs(address, monkeypatch, tmp_path):
         while not multiprocessing.active_children():
             assert thread.is_alive()
             time.sleep(0.01)
-        assert ask(address, "GET", "/api/topologies/srs")[0] == 200
+        assert (
+            ask(address, "POST", "/api/topologies", {"topology": "srs"})[0]
+            == 200
+        )
         assert answers == []
     finally:
         release.touch()
@@ -253,7 +257,7 @@ def test_cancelled_builds_do_not_stand_in_the_way(
         builds, "build", functools.partial(waiting_build, str(tmp_path / "no"))
     )
     body = json.dumps({"topology": "srs", "nodes": {"0": "N10"}})
-    for _ in range(builds.MAX_CONCURRENT_BUILDS * 2):
+    for _ in range(MAX_CONCURRENT_BUILDS * 2):
         connection = http.client.HTTPConnection(*address, timeout=60)
         connection.request("POST", "/api/builds", body, HEADERS)
         response = connection.getresponse()
