@@ -1,25 +1,31 @@
 // Chooses which part of an endless structure is drawn, so that it could stand
 // on a table: only whole building blocks, and none that is joined to nothing.
 
-import { add, inverseCell, scale, subtract, toCartesian, toFractional } from "./math.js";
+import { findHydrogenBonds } from "./hydrogen.js";
+import { add, distance, inverseCell, norm, scale, subtract, toCartesian, toFractional } from "./math.js";
 
 // Blocks this close to a face of the cell, in cell lengths, belong to both sides.
 const ON_FACE = 0.01;
 const NONE = [0, 0, 0];
+// A net is drawn over this many lengths of its shortest edge along each axis, as
+// far as that takes no more than so many nodes.
+const NET_LENGTHS = 2;
+const NET_NODES = 100;
 
 // Finds the copies of pieces to draw. `centers` holds a point in each piece, in
 // cell lengths. A link [u, v, shift] joins piece u to the copy of piece v that
 // is `shift` cells away. `isClosed` tells along which axes the pieces on the
 // first face of the drawn cells are repeated on the last one.
 //
-// Returns [piece, image] for each copy.
+// Returns [piece, image, part] for each copy, where `part` counts what is not
+// joined to each other.
 function choosePieces(centers, links, repeats, isClosed = [true, true, true]) {
   const neighbors = centers.map(() => []);
   for (const [u, v, shift] of links) {
     neighbors[u].push([v, shift]);
     neighbors[v].push([u, subtract(NONE, shift)]);
   }
-  const chosen = new Map(); // of all strands, by their keys
+  const chosen = [];
   const strandOf = findStrands(neighbors);
   const strands = new Map();
   const keyOf = (u, image) => `${u} ${image}`;
@@ -40,10 +46,10 @@ function choosePieces(centers, links, repeats, isClosed = [true, true, true]) {
       }
     }
   });
-  for (const copies of strands.values()) {
-    for (const [key, copy] of joinPieces(copies, neighbors, keyOf)) chosen.set(key, copy);
-  }
-  return [...chosen.values()];
+  [...strands.values()].forEach((copies, part) => {
+    for (const [u, image] of joinPieces(copies, neighbors, keyOf).values()) chosen.push([u, image, part]);
+  });
+  return chosen;
 }
 
 // Structures may consist of parts that are separate by nature: layers, rods,
@@ -201,15 +207,18 @@ function growToward(main, drawn, wanted, around, keyOf) {
 //
 // Atoms are [symbol, x, y, z] and bonds [i, j]. `origins` tells for each atom
 // its index in the crystal, its slot and its cell, and `bondOrigins` the bond
-// of the crystal.
-export function drawCrystal({ cell, atoms: all, bonds: links }, { owners = null, repeats = [1, 1, 1] } = {}) {
-  const { pieceOf, shifts, pieces } = findBlocks(all.length, links, owners);
+// of the crystal. `hydrogenBonds` are pairs of atoms like `bonds`.
+export function drawCrystal(crystal, { owners = null, repeats = [1, 1, 1] } = {}) {
+  const { cell, atoms: all, bonds: links } = crystal;
+  const contacts = findHydrogenBonds(crystal);
+  // A linker may consist of two molecules that hydrogen bonds hold together.
+  const { pieceOf, shifts, pieces } = findBlocks(all.length, links, contacts, owners);
   const middle = (fractions) => scale(fractions.reduce(add), 1 / fractions.length);
   const centers = pieces.map((members) => middle(members.map((i) => add(all[i].fraction, shifts[i]))));
   const joints = links.map(([i, j, image]) => [pieceOf[i], pieceOf[j], subtract(add(shifts[i], image), shifts[j])])
     .filter(([u, v, shift]) => u !== v || shift.some((n) => n !== 0));
 
-  const drawn = { cell, repeats, atoms: [], bonds: [], origins: [], bondOrigins: [] };
+  const drawn = { cell, repeats, atoms: [], bonds: [], hydrogenBonds: [], origins: [], bondOrigins: [] };
   const places = new Map();
   const addAtom = (i, place) => {
     if (places.has(`${i} ${place}`)) return;
@@ -221,16 +230,21 @@ export function drawCrystal({ cell, atoms: all, bonds: links }, { owners = null,
     for (const i of pieces[u]) addAtom(i, add(image, shifts[i]));
   }
   if (!owners) showEveryBond(links, drawn.origins.slice(), places, addAtom);
-  const bondsOf = all.map(() => []);
-  for (const bond of links) bondsOf[bond[0]].push(bond);
-  drawn.origins.forEach(({ index, image: place }, from) => {
-    for (const [i, j, image] of bondsOf[index]) {
-      const to = places.get(`${j} ${add(place, image)}`);
-      if (to === undefined) continue;
-      drawn.bonds.push([from, to]);
-      drawn.bondOrigins.push({ atoms: [i, j], image });
-    }
+  const forEachDrawn = (pairs, act) => {
+    const from = all.map(() => []);
+    for (const pair of pairs) from[pair[0]].push(pair);
+    drawn.origins.forEach(({ index, image: place }, here) => {
+      for (const [i, j, image] of from[index]) {
+        const there = places.get(`${j} ${add(place, image)}`);
+        if (there !== undefined) act(here, there, { atoms: [i, j], image });
+      }
+    });
+  };
+  forEachDrawn(links, (i, j, origin) => {
+    drawn.bonds.push([i, j]);
+    drawn.bondOrigins.push(origin);
   });
+  forEachDrawn(contacts, (h, acceptor) => drawn.hydrogenBonds.push([h, acceptor]));
   return drawn;
 }
 
@@ -245,30 +259,44 @@ function showEveryBond(links, origins, places, addAtom) {
   }
 }
 
-// Connected atoms of the same slot belong together. `shifts` moves the atoms
-// of a block to the cells in which it is in one piece.
-function findBlocks(count, links, owners) {
+// Connected atoms of the same slot belong together, and what `contacts` hold
+// together. `shifts` moves the atoms of a block to the cells in which it is in
+// one piece.
+function findBlocks(count, links, contacts, owners) {
   const pieceOf = new Array(count).fill(-1);
   const shifts = new Array(count).fill(NONE);
   const pieces = [];
-  const inside = Array.from({ length: count }, () => []);
-  for (const [i, j, image] of links) {
-    if (!owners || owners[i] !== owners[j]) continue;
-    inside[i].push([j, image]);
-    inside[j].push([i, subtract(NONE, image)]);
-  }
+  const neighborsBy = (pairs) => {
+    const neighbors = Array.from({ length: count }, () => []);
+    for (const [i, j, image] of pairs) {
+      if (!owners || owners[i] !== owners[j]) continue;
+      neighbors[i].push([j, image]);
+      neighbors[j].push([i, subtract(NONE, image)]);
+    }
+    return neighbors;
+  };
+  const [bonded, held] = [links, contacts].map(neighborsBy);
   for (let first = 0; first < count; first += 1) {
     if (pieceOf[first] >= 0) continue;
     const members = [first];
     pieceOf[first] = pieces.length;
-    // In the order of the distance, so that long blocks do not become longer.
-    for (let k = 0; k < members.length; k += 1) {
-      const i = members[k];
-      for (const [j, image] of inside[i]) {
+    const addNext = (i, neighbors) => {
+      for (const [j, image] of neighbors[i]) {
         if (pieceOf[j] >= 0) continue;
         pieceOf[j] = pieces.length;
         shifts[j] = add(shifts[i], image);
         members.push(j);
+      }
+    };
+    // In the order of the distance, so that long blocks do not become longer.
+    // Contacts count only when no bond leads any further.
+    for (let [k, m] = [0, 0]; m < members.length;) {
+      if (k < members.length) {
+        addNext(members[k], bonded);
+        k += 1;
+      } else {
+        addNext(members[m], held);
+        m += 1;
       }
     }
     pieces.push(members);
@@ -277,7 +305,8 @@ function findBlocks(count, links, owners) {
 }
 
 // The nodes and edges to draw of a net: one position for a node, and two for an
-// edge with the slots of its nodes.
+// edge with the slots of its nodes. `part` counts the nets that go through each
+// other.
 export function drawNet({ cell, periodicity, nodes, edges }) {
   const inverse = inverseCell(cell);
   const fractionOf = (position) => toFractional(position, inverse);
@@ -290,14 +319,31 @@ export function drawNet({ cell, periodicity, nodes, edges }) {
     const node = numbers.get(slot);
     return [nodes.length + k, node, subtract(fractionOf(position), centers[node]).map(Math.round)];
   }));
-  // It takes some nodes to see what a net looks like. One layer is enough.
+  // One layer is enough.
   const isFlat = periodicity === 2;
-  const n = nodes.length > 8 ? 1 : isFlat ? 3 : nodes.length < 3 ? 2 : 1;
-  const chosen = nodes.length ? choosePieces(centers, links, [n, n, isFlat ? 1 : n], [true, true, !isFlat]) : [];
-  return chosen.map(([k, image]) => {
+  const repeats = isFlat ? [0, 1].map(() => (nodes.length > 8 ? 1 : 3)).concat(1) : repeatsOf(cell, nodes.length, edges);
+  const chosen = nodes.length ? choosePieces(centers, links, repeats, [true, true, !isFlat]) : [];
+  return chosen.map(([k, image, part]) => {
     const shift = toCartesian(image, cell);
-    if (k < nodes.length) return { slot: nodes[k].slot, positions: [add(nodes[k].position, shift)] };
+    if (k < nodes.length) return { slot: nodes[k].slot, part, positions: [add(nodes[k].position, shift)] };
     const { slot, ends } = edges[k - nodes.length];
-    return { slot, positions: ends.map(({ position }) => add(position, shift)), nodes: ends.map((end) => end.slot) };
+    return { slot, part, positions: ends.map(({ position }) => add(position, shift)), nodes: ends.map((end) => end.slot) };
   });
+}
+
+// It takes some nodes to see what a net looks like, and nets that go through
+// each other may have a cell that is much shorter than their edges.
+function repeatsOf(cell, nNodes, edges) {
+  const lengths = edges.map(({ ends: [a, b] }) => distance(a.position, b.position)).filter((length) => length > 1e-6);
+  if (!lengths.length) return [1, 1, 1];
+  const wanted = NET_LENGTHS * lengths.reduce((a, b) => Math.min(a, b));
+  const heights = inverseCell(cell).map((row) => 1 / norm(row));
+  const repeats = [1, 1, 1];
+  for (;;) {
+    const count = repeats.reduce((product, n) => product * n, nNodes);
+    const reach = heights.map((height, k) => height * repeats[k]);
+    const k = reach.indexOf(Math.min(...reach));
+    if (reach[k] > 0.99 * wanted || (count / repeats[k]) * (repeats[k] + 1) > NET_NODES) return repeats;
+    repeats[k] += 1;
+  }
 }

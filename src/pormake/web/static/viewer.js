@@ -8,7 +8,7 @@ import { RATE, takeFilm } from "./render/film.js";
 import { Finish } from "./render/finish.js";
 import { FlightCamera, cellsAround } from "./render/flight.js";
 import { Gpu } from "./render/gl.js";
-import { hexToRgb, multiply, quasiRandom, turnAbout } from "./render/math.js";
+import { cross, fromAxes, hexToRgb, multiply, principalAxes, quasiRandom, turnAbout } from "./render/math.js";
 import { makeGlb } from "./render/model.js";
 import { PathTracer } from "./render/path.js";
 import { drawCrystal } from "./render/pieces.js";
@@ -55,11 +55,28 @@ const NEAR = 5;
 // Radius in angstrom that a way through the pores needs for the camera.
 const LEAST_PASSAGE = 0.8;
 
+const NO_MARKS = { selected: [], used: new Map(), missing: new Set() };
+
 const DEGREE = Math.PI / 180;
 // Look along b with c upright, or along c, and a little from the side. The model
 // stands flat on the table, and the camera is above it.
-const ALONG_B = multiply(turnAbout([0, 1, 0], 18 * DEGREE), turnAbout([1, 0, 0], -90 * DEGREE));
+const ASIDE = turnAbout([0, 1, 0], 18 * DEGREE);
+const ALONG_B = multiply(ASIDE, turnAbout([1, 0, 0], -90 * DEGREE));
 const ALONG_C = turnAbout([0, 1, 0], 6 * DEGREE);
+
+// Blocks this much thinner than long show their broad side.
+const FLAT = 0.35;
+
+// How a building block stands before anybody turns it. Rods and sheets go on
+// along the axes of their cell.
+function standingOf({ atoms, open_bonds: openBonds }) {
+  if (openBonds?.length || !atoms.length) return ALONG_B;
+  const { axes: [long, broad], spreads } = principalAxes(atoms.map(([, ...position]) => position));
+  if (spreads[2] > FLAT * spreads[0]) return ALONG_B;
+  // The same end is up and on the right, whatever the calculation gives.
+  const [right, up] = [long, broad].map((axis) => (axis.reduce((a, b) => a + b) < -1e-6 ? axis.map((v) => -v) : axis));
+  return multiply(ASIDE, fromAxes(right, up, cross(right, up)));
+}
 
 export class Viewer {
   constructor(element, { tools = null } = {}) {
@@ -69,7 +86,7 @@ export class Viewer {
     this.canvas.className = "view-canvas";
     this.canvas.setAttribute("role", "img");
     this.choices = { style: "ball", material: "model", scene: "auto", depthOfField: true, quality: "auto", poreSurface: false, largestSphere: false };
-    this.marks = { selected: [], used: new Map() };
+    this.marks = NO_MARKS;
     this.dark = window.matchMedia("(prefers-color-scheme: dark)");
     this.camera = new Camera();
     this.still = 0; // frames since the last change
@@ -161,12 +178,14 @@ export class Viewer {
   // -------------------------------------------------------------- contents
 
   showNet(net) {
-    this.marks = { selected: [], used: new Map() };
-    this.#show({ home: ALONG_B, make: () => netScene(net, this.marks) });
+    this.marks = NO_MARKS;
+    const content = { home: ALONG_B };
+    content.make = () => netScene(net, { ...this.marks, copies: content.copies });
+    this.#show(content);
   }
 
   showBlock(block) {
-    this.#show({ home: ALONG_B, make: () => blockScene(block, this.choices) });
+    this.#show({ home: standingOf(block), make: () => blockScene(block, this.choices) });
   }
 
   // Structures of rods are seen along the rods, which run along c. What a net
@@ -178,11 +197,13 @@ export class Viewer {
     let repeats = REPEATS[kind] ?? [1, 1, 1];
     if (repeats.reduce((n, count) => n * count, crystal.atoms.length) > MANY_ATOMS) repeats = [1, 1, 1];
     const drawn = drawCrystal(crystal, { owners, repeats });
-    this.marks = { selected: [], used: new Map() };
+    this.marks = NO_MARKS;
     const content = { crystal, owners, home: kind === "rod" ? ALONG_C : ALONG_B };
     content.make = () => {
       const { poreSurface, largestSphere } = this.choices;
-      return structureScene(drawn, { ...this.choices, pores: content.pores, hasSurface: poreSurface, hasSphere: largestSphere });
+      return structureScene(drawn, {
+        ...this.choices, copies: content.copies, pores: content.pores, hasSurface: poreSurface, hasSphere: largestSphere,
+      });
     };
     this.#show(content);
     return repeats;
@@ -200,26 +221,49 @@ export class Viewer {
     this.#wake();
   }
 
+  // Gives everything with the same number the same color, for example the nets
+  // or layers of a structure that consists of several. A structure takes a whole
+  // number for every atom of its CIF, a net one for every slot, or "part" for a
+  // color of each net of several that go through each other. `null` brings the
+  // usual colors back, and so does everything that is shown next.
+  colorBy(numbers) {
+    if (!this.content || this.kind === "block" || (!numbers && !this.content.copies)) return;
+    this.content.copies = numbers;
+    this.#rebuild();
+  }
+
+  // How many separate nets the net on the screen consists of.
+  get nParts() {
+    return this.scene?.nParts ?? 1;
+  }
+
+  // How many hydrogen bonds are drawn, as dashed lines.
+  get nHydrogenBonds() {
+    return this.scene?.nHydrogenBonds ?? 0;
+  }
+
   // Leaves nothing to see.
   clear() {
     this.#land();
     this.measure(false);
     this.exposure?.abort();
     this.path?.stop();
-    this.marks = { selected: [], used: new Map() };
+    this.marks = NO_MARKS;
     Object.assign(this, { content: null, scene: null, traced: null });
     this.canvas.setAttribute("aria-label", "Nothing is shown.");
     if (!this.isLost) this.gpu.clear();
     this.toolbar?.update();
   }
 
-  // Marks slots: the selected ones by a line around them, and in a net those
-  // with a block of their own by its color.
-  markSlots({ selected = [], used = new Map() }) {
-    const isRecolored = this.scene?.kind === "net" && String([...this.marks.used]) !== String([...used]);
-    this.marks = { selected, used };
+  // Marks slots: the selected ones by a line around them, and in a net also
+  // those with a block of their own by its color, and those that are taken out
+  // by leaving only a trace of them.
+  markSlots({ selected = [], used = new Map(), missing = new Set() }) {
+    const isOther = (key, value) => String([...this.marks[key]]) !== String([...value]);
+    const isChanged = this.scene?.kind === "net" && (isOther("used", used) || isOther("missing", missing));
+    this.marks = { selected, used, missing };
     if (!this.scene) return;
-    if (isRecolored) this.#rebuild();
+    if (isChanged) this.#rebuild();
     else this.#drawMarks();
   }
 
@@ -264,6 +308,7 @@ export class Viewer {
     const drawn = drawCrystal(content.crystal, { owners: content.owners, repeats });
     const make = () => structureScene(drawn, {
       ...this.choices, material: this.choices.material === "glass" ? "model" : this.choices.material, hasCell: false,
+      copies: content.copies,
     });
     this.landing = { camera: this.camera, view: reach, make };
     this.#useCamera(new FlightCamera(content.passage, { cell, repeats, isReduced: this.controls.isReduced }));

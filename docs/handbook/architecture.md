@@ -126,7 +126,7 @@ it, the number of strands.
 
 | Question | Files |
 | --- | --- |
-| What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
+| What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `hydrogen.js` (hydrogen bonds, which no file lists), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
 | How does it look in motion? | `raster.js` with `glsl-raster.js`: visible surfaces, shadows, occlusion, light, smooth edges, depth of field |
 | How does it look at rest? | `path.js` with `glsl-path.js`: path tracing and its denoiser; `bvh.js` finds what a ray meets |
 | What do both share? | `glsl-common.js` (shapes, materials, camera), `studio.js` (lamps, table, backdrop), `albedo.js`, `finish.js` (glare and film) |

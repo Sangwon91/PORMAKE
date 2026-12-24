@@ -81,6 +81,31 @@ export function fromAxes(x, y, z) {
   return normalize([(x[2] + z[0]) / s, (y[2] + z[1]) / s, s / 4, (y[0] - x[1]) / s]);
 }
 
+// Three unit vectors at right angles, from that along which the points are spread
+// the most to that of the least, and how far they are spread along each: the
+// eigenvectors of their covariance, by the method of Jacobi.
+export function principalAxes(points) {
+  const center = scale(points.reduce(add, [0, 0, 0]), 1 / points.length);
+  const m = [0, 1, 2].map((i) => [0, 1, 2].map((j) => (
+    points.reduce((sum, p) => sum + (p[i] - center[i]) * (p[j] - center[j]), 0) / points.length
+  )));
+  const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let round = 0; round < 12; round += 1) {
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+      if (Math.abs(m[p][q]) < 1e-12) continue;
+      const angle = 0.5 * Math.atan2(2 * m[p][q], m[q][q] - m[p][p]);
+      const [c, s] = [Math.cos(angle), Math.sin(angle)];
+      for (let k = 0; k < 3; k += 1) [m[k][p], m[k][q]] = [c * m[k][p] - s * m[k][q], s * m[k][p] + c * m[k][q]];
+      for (let k = 0; k < 3; k += 1) [m[p][k], m[q][k]] = [c * m[p][k] - s * m[q][k], s * m[p][k] + c * m[q][k]];
+      const [u, v] = [axes[p], axes[q]];
+      axes[p] = subtract(scale(u, c), scale(v, s));
+      axes[q] = add(scale(u, s), scale(v, c));
+    }
+  }
+  const order = [0, 1, 2].sort((i, j) => m[j][j] - m[i][i]);
+  return { axes: order.map((i) => axes[i]), spreads: order.map((i) => Math.sqrt(Math.max(0, m[i][i]))) };
+}
+
 // Two unit vectors that make a right-handed system with n (Duff et al., "Building
 // an orthonormal basis, revisited", JCGT 2017).
 export function basis([x, y, z]) {

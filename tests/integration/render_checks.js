@@ -8,7 +8,8 @@ import { Finish } from "/static/render/finish.js";
 import { takeFilm } from "/static/render/film.js";
 import { FlightCamera } from "/static/render/flight.js";
 import { Gpu } from "/static/render/gl.js";
-import { cross, distance, dot, norm, quasiRandom, turnAbout } from "/static/render/math.js";
+import { findHydrogenBonds } from "/static/render/hydrogen.js";
+import { cross, distance, dot, hexToRgb, norm, principalAxes, quasiRandom, rotate, toCartesian, toLinear, turnAbout } from "/static/render/math.js";
 import { makeGlb } from "/static/render/model.js";
 import { PathTracer } from "/static/render/path.js";
 import { takePicture } from "/static/render/picture.js";
@@ -16,7 +17,7 @@ import { drawCrystal, drawNet } from "/static/render/pieces.js";
 import { findPassage, findPores, spaceOf } from "/static/render/pores.js";
 import { Raster } from "/static/render/raster.js";
 import { angleAt, torsion } from "/static/render/ruler.js";
-import { Parts, Scene, blockScene, netScene } from "/static/render/scene.js";
+import { Parts, Scene, blockScene, netScene, typeColor } from "/static/render/scene.js";
 import { makeFurnace, makeStudio } from "/static/render/studio.js";
 import { Viewer } from "/static/viewer.js";
 
@@ -151,6 +152,44 @@ function sizesOfParts({ atoms, bonds }) {
   const sizes = new Map();
   atoms.forEach((_, i) => sizes.set(find(i), (sizes.get(find(i)) ?? 0) + 1));
   return [...sizes.values()].sort((a, b) => b - a);
+}
+
+// Two carboxylic acids that hold each other, E_carboxylic_acid_pair without its
+// connection points.
+const PAIR = {
+  atoms: [
+    ["C", -1.905, -0.0103, 0], ["O", -1.3127, 1.0677, 0], ["O", -1.3105, -1.1664, 0], ["H", -0.3184, -1.0409, 0],
+    ["C", 1.905, 0.0103, 0], ["O", 1.3127, -1.0677, 0], ["O", 1.3105, 1.1664, 0], ["H", 0.3184, 1.0409, 0],
+  ],
+  bonds: [[0, 1], [0, 2], [2, 3], [4, 5], [4, 6], [6, 7]],
+};
+
+// A layer of squares with one node in its tall cell.
+const SQUARES = {
+  cell: [[1, 0, 0], [0, 1, 0], [0, 0, 10]],
+  periodicity: 2,
+  nodes: [{ slot: 0, type: 0, position: [0, 0, 5] }],
+  edges: [
+    { slot: 1, ends: [{ slot: 0, position: [0, 0, 5] }, { slot: 0, position: [1, 0, 5] }] },
+    { slot: 2, ends: [{ slot: 0, position: [0, 0, 5] }, { slot: 0, position: [0, 1, 5] }] },
+  ],
+};
+
+// How different two colors look, 2.3 being just visible (CIELAB, 1976), to
+// readers without one of the three kinds of cones (Machado et al., "A
+// physiologically-based model for simulation of color vision deficiency", IEEE
+// Trans. Vis. Comput. Graph. 2009, 15, 1291).
+const EYES = {
+  usual: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+  protanopic: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+  deuteranopic: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
+  tritanopic: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.3039]],
+};
+function lab(hex, eye) {
+  const seen = EYES[eye].map((row) => Math.min(1, Math.max(0, dot(row, toLinear(hexToRgb(hex))))));
+  const [x, y, z] = [[0.4339, 0.3762, 0.1899], [0.2126, 0.7152, 0.0722], [0.0178, 0.1095, 0.8727]]
+    .map((row) => dot(row, seen)).map((v) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116));
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 }
 
 // One atom of carbon in a cubic cell.
@@ -415,20 +454,190 @@ const CHECKS = {
   },
 
   async layers_are_framed_without_their_tall_cell() {
-    const net = {
-      cell: [[1, 0, 0], [0, 1, 0], [0, 0, 10]],
-      periodicity: 2,
-      nodes: [{ slot: 0, type: 0, position: [0, 0, 5] }],
-      edges: [
-        { slot: 1, ends: [{ slot: 0, position: [0, 0, 5] }, { slot: 0, position: [1, 0, 5] }] },
-        { slot: 2, ends: [{ slot: 0, position: [0, 0, 5] }, { slot: 0, position: [0, 1, 5] }] },
-      ],
-    };
-    const drawn = drawNet(net);
+    const drawn = drawNet(SQUARES);
     equal(drawn.filter(({ nodes }) => !nodes).length, 16, "nodes");
     equal(drawn.filter(({ nodes }) => nodes).length, 24, "edges");
-    const { radius, factor } = netScene(net);
+    const { radius, factor } = netScene(SQUARES);
     equal(radius < 3 * factor, true, "size without the cell");
+  },
+
+  async what_is_taken_out_of_a_net_leaves_a_trace() {
+    const { viewer, rest, click } = theViewer();
+    viewer.showNet(SQUARES);
+    viewer.camera.jump(viewer.camera.fit(viewer.scene, { turn: [0, 0, 0, 1] }));
+    const partsOf = (slot) => viewer.scene.sources.flatMap((source, i) => (
+      source?.slot === slot ? [{ radius: viewer.scene.primitives[12 * i + 3], look: viewer.scene.primitives[12 * i + 7] }] : []
+    ));
+    const whole = [0, 1, 2].map(partsOf);
+    viewer.markSlots({ missing: new Set([0, 1]), used: new Map([[1, "#ff0000"], [2, "#ff0000"]]) });
+    const [nodes, gone, kept] = [0, 1, 2].map(partsOf);
+    equal(nodes.length, whole[0].length, "nodes that are missing");
+    equal(nodes[0].radius < 0.5 * whole[0][0].radius, true, "they are small");
+    equal(gone.length > 4 * whole[1].length, true, "a missing edge is dashed");
+    equal(gone[0].radius < whole[1][0].radius, true, "and thinner");
+    equal(kept.length, whole[2].length, "an edge that stays");
+    equal(gone[0].look === kept[0].look, false, "what is missing has no block and so no color of one");
+    await rest("net with gaps");
+    // In the middle of an edge there may be a gap, so the click is beside one.
+    const { scene } = viewer;
+    const at = scene.sources.findIndex((source) => source?.kind === "edge" && source.slot === 1);
+    const middle = [0, 1, 2].map((k) => (scene.primitives[12 * at + k] + scene.primitives[12 * at + 4 + k]) / 2);
+    equal(click(middle)?.slot, 1, "a missing edge can be clicked");
+    viewer.markSlots({});
+    equal(partsOf(1).length, whole[1].length, "everything is there again");
+  },
+
+  async small_nets_fill_the_view() {
+    // Five nets of squares, one above the other, in a cell as wide as one square.
+    const heights = [0, 1, 2, 3, 4].map((k) => 5 * k);
+    const net = {
+      cell: [[1, 0, 0], [0, 1, 0], [0, 0, 25]],
+      periodicity: 3,
+      nodes: heights.map((z, slot) => ({ slot, type: 0, position: [0, 0, z] })),
+      edges: heights.flatMap((z, k) => [[1, 0, z], [0, 1, z]].map((end, i) => (
+        { slot: 5 + 2 * k + i, ends: [{ slot: k, position: [0, 0, z] }, { slot: k, position: end }] }
+      ))),
+    };
+    for (const [what, scene] of Object.entries({ layer: netScene(SQUARES), nets: netScene(net), block: blockScene(MOLECULE) })) {
+      for (const aspect of [0.7, 2.2]) {
+        const camera = Object.assign(new Camera(), { aspect });
+        camera.jump(camera.fit(scene));
+        const reach = [0, 0];
+        for (let i = 0; i < scene.count; i += 1) {
+          for (const at of [12 * i, 12 * i + 4]) {
+            camera.project(scene.primitives.subarray(at, at + 3)).slice(0, 2).forEach((v, k) => { reach[k] = Math.max(reach[k], Math.abs(v)); });
+          }
+        }
+        near(Math.max(...reach), 0.86, 0.1, `share of the picture that is used, ${what} at ${aspect}`);
+      }
+    }
+  },
+
+  async nets_that_go_through_each_other_can_be_told_apart() {
+    // Five diamond nets, of which the cell holds four nodes.
+    const [a, c] = [Math.SQRT1_2, 0.2];
+    const nodes = [[0, 0, 0], [a / 2, a / 2, 0.1]].flatMap((p) => [p, [p[0] + a / 2, p[1], p[2] + 0.05]])
+      .map((position, slot) => ({ slot, type: 0, position }));
+    const edges = [0, 2].flatMap((slot) => [[1, 0, 1], [-1, 0, 1], [0, 1, -1], [0, -1, -1]].map(([x, y, z]) => {
+      const { position } = nodes[slot];
+      const end = [position[0] + (x * a) / 2, position[1] + (y * a) / 2, position[2] + z / 4];
+      const node = nodes.find((other) => [a, a, c].every((side, k) => {
+        const f = (end[k] - other.position[k]) / side;
+        return Math.abs(f - Math.round(f)) < 1e-6;
+      }));
+      return { ends: [{ slot, position }, { slot: node.slot, position: end }] };
+    })).map((edge, i) => ({ slot: 4 + i, ...edge }));
+    const net = { cell: [[a, 0, 0], [0, a, 0], [0, 0, c]], periodicity: 3, nodes, edges };
+    const drawn = drawNet(net);
+    const counts = [0, 1, 2, 3, 4].map((part) => drawn.filter((one) => !one.nodes && one.part === part).length);
+    equal(new Set(drawn.map(({ part }) => part)).size, 5, "nets");
+    equal(Math.min(...counts) >= 8 && counts.reduce((x, y) => x + y) < 250, true, `nodes of each net: ${counts}`);
+    const scene = netScene(net, { copies: "part" });
+    equal(scene.nParts, 5, "nets of the scene");
+    const looks = new Set(scene.sources.flatMap((source, i) => (source?.kind === "node" ? [scene.primitives[12 * i + 7]] : [])));
+    equal(looks.size, 5, "colors");
+    equal(netScene(SQUARES).nParts, 1, "nets of one layer");
+  },
+
+  async hydrogen_bonds_are_found() {
+    const cell = [[20, 0, 0], [0, 20, 0], [0, 0, 20]];
+    const place = ({ atoms }, [x, y, z] = [0, 0, 0]) => atoms.map(([symbol, ...p]) => (
+      { symbol, fraction: [p[0] + x, p[1] + y, p[2] + z].map((v) => v / 20 - Math.floor(v / 20)) }
+    ));
+    const withImages = PAIR.bonds.map(([i, j]) => [i, j, [0, 0, 0]]);
+    const find = (atoms, bonds = withImages) => findHydrogenBonds({ cell, atoms, bonds });
+    equal(find(place(PAIR, [10, 10, 10])).join("; "), "3,5,0,0,0; 7,1,0,0,0", "bonds of the pair");
+    // The same pair on the face of the cell: the bonds go to the next cell.
+    const folded = place(PAIR, [0, 10, 10]);
+    const images = PAIR.bonds.map(([i, j]) => [i, j, [0, 1, 2].map((k) => Math.round(
+      folded[i].fraction[k] + (PAIR.atoms[j][1 + k] - PAIR.atoms[i][1 + k]) / 20 - folded[j].fraction[k],
+    ))]);
+    equal(find(folded, images).join("; "), "3,5,1,0,0; 7,1,-1,0,0", "across a face of the cell");
+    // Hydrogen of carbon makes none, nor does one that is far away or at an angle.
+    const change = (index, atom) => ({ atoms: PAIR.atoms.map((old, i) => (i === index ? atom : old)) });
+    equal(find(place(change(2, ["C", -1.3105, -1.1664, 0]), [10, 10, 10])).length, 1, "with hydrogen of carbon");
+    equal(find(place(change(5, ["O", 2.1, -1.0677, 0]), [10, 10, 10])).length, 1, "with a distance of 2.4 Å");
+    equal(find(place(change(5, ["O", 0.2, -2.5, 0]), [10, 10, 10])).length, 1, "with an angle of 110°");
+    // Many at once, against a search without any tricks.
+    const random = (() => { let x = 7; return () => { x = (x * 48271) % 2147483647; return x / 2147483647; }; })();
+    const small = [[9, 0, 0], [2, 7, 0], [-1, 3, 8]];
+    const atoms = Array.from({ length: 60 }, (_, i) => ({ symbol: i % 3 ? "O" : "H", fraction: [random(), random(), random()] }));
+    const bonds = atoms.flatMap((_, i) => (i % 3 ? [] : [[i + 1, i, [0, 0, 0]]]));
+    const slow = [];
+    const steps = [-2, -1, 0, 1, 2];
+    const at = (f, image) => toCartesian(f.map((v, k) => v + image[k]), small);
+    for (const [donor, h] of bonds) {
+      const [p, d] = [h, donor].map((i) => at(atoms[i].fraction, [0, 0, 0]));
+      for (let j = 0; j < 60; j += 1) {
+        if (atoms[j].symbol !== "O") continue;
+        for (const x of steps) for (const y of steps) for (const z of steps) {
+          const q = at(atoms[j].fraction, [x, y, z]);
+          const angle = angleAt(d, p, q);
+          if (distance(p, q) > 1.2 && distance(p, q) < 2.2 && angle > 140) slow.push([h, j, x, y, z].join());
+        }
+      }
+    }
+    equal(slow.length > 5, true, "enough of them");
+    equal(findHydrogenBonds({ cell: small, atoms, bonds }).map(String).sort().join("; "), slow.sort().join("; "), "random atoms");
+  },
+
+  async hydrogen_bonds_hold_blocks_together() {
+    const scene = blockScene(PAIR);
+    equal(scene.nHydrogenBonds, 2, "in a block");
+    equal(scene.nCylinders > PAIR.bonds.length + 4, true, "they are dashed");
+    equal(blockScene(MOLECULE).nHydrogenBonds, 0, "in a block without any");
+    // Both halves are one linker, which the cell cuts between them.
+    const atoms = PAIR.atoms.map(([symbol, x, y]) => ({ symbol, fraction: [(x / 10 + 1) % 1, (y / 10 + 1) % 1, 0.5] }));
+    const bonds = PAIR.bonds.map(([i, j]) => {
+      const shift = [0, 1].map((k) => Math.round(atoms[i].fraction[k] + (PAIR.atoms[j][1 + k] - PAIR.atoms[i][1 + k]) / 10 - atoms[j].fraction[k]));
+      return [i, j, [...shift, 0]];
+    });
+    const crystal = { cell: [[10, 0, 0], [0, 10, 0], [0, 0, 10]], atoms, bonds };
+    const drawn = drawCrystal(crystal, { owners: PAIR.atoms.map(() => 0) });
+    equal(drawn.hydrogenBonds.length, drawn.atoms.length / 4, "every pair is whole");
+    for (const [h, o] of drawn.hydrogenBonds) near(distance(drawn.atoms[h].slice(1), drawn.atoms[o].slice(1)), 1.631, 0.002, "length");
+    // A molecule that holds its own copy in the next cell stays in one piece.
+    const chain = {
+      cell: [[4.6, 0, 0], [0, 10, 0], [0, 0, 10]],
+      atoms: [["C", 0, 0], ["O", 0, 1.2], ["O", 1.3, -0.6], ["H", 2.9, 0.9]].map(([symbol, x, y]) => ({ symbol, fraction: [x / 4.6, y / 10, 0] })),
+      bonds: [[0, 1], [0, 2], [2, 3]].map(([i, j]) => [i, j, [0, 0, 0]]),
+    };
+    equal(findHydrogenBonds(chain).join(), "3,1,1,0,0", "bond to the next cell");
+    const row = drawCrystal(chain, { owners: [0, 0, 0, 0], repeats: [2, 1, 1] });
+    equal(sizesOfParts(row).every((size) => size === 4), true, `whole molecules: ${sizesOfParts(row)}`);
+  },
+
+  async copies_have_colors_that_stay_apart() {
+    const { viewer } = theViewer();
+    viewer.showStructure({ cif: CIF, owners: [0, 1, 1, 2, 2] });
+    const looks = () => new Map(viewer.scene.sources.flatMap((source, i) => (
+      source?.kind === "atom" ? [[source.index, viewer.scene.looks[viewer.scene.primitives[12 * i + 7]].slice(0, 3).join()]] : []
+    )));
+    const before = looks();
+    viewer.colorBy([0, 1, 1, 0, 1]);
+    const colors = looks();
+    equal(colors.get(1), colors.get(2), "atoms of one copy");
+    equal(new Set([0, 1].map((i) => colors.get(i))).size, 2, "atoms of two copies");
+    viewer.choose({ style: "stick" });
+    equal(looks().get(1), colors.get(1), "in another style");
+    viewer.choose({ style: "ball" });
+    viewer.colorBy(null);
+    equal([...looks()].join(";"), [...before].join(";"), "the usual colors again");
+    viewer.showNet(SQUARES);
+    viewer.colorBy([0, 0, 1]);
+    const lookOf = (slot) => viewer.scene.primitives[12 * viewer.scene.sources.findIndex((source) => source?.slot === slot) + 7] % 1024;
+    equal([1, 2].map((slot) => lookOf(slot) === lookOf(0)).join(), "true,false", "slots of a net with the color of the node");
+    let nColors = 1;
+    while (typeColor(nColors) !== typeColor(0)) nColors += 1;
+    equal(nColors >= 8, true, "enough colors for the usual nets");
+    for (const eye of Object.keys(EYES)) {
+      for (let i = 0; i < nColors; i += 1) {
+        for (let j = 0; j < i; j += 1) {
+          const apart = distance(lab(typeColor(i), eye), lab(typeColor(j), eye));
+          if (apart < 15) throw new Error(`Colors ${j} and ${i} are only ${apart.toFixed(1)} apart to ${eye} eyes`);
+        }
+      }
+    }
   },
 
   async view_rests_when_it_is_finished_and_survives_a_lost_context() {
@@ -482,6 +691,20 @@ const CHECKS = {
     const [a, b] = [MOLECULE, moved].map((block) => blockScene(block));
     near(b.radius, a.radius, 1e-4, "size");
     near(distance(b.center, a.center.map((v, k) => v + away[k])), 0, 1e-4, "place");
+  },
+
+  async flat_blocks_show_their_broad_side() {
+    const { viewer } = theViewer();
+    for (const turn of [turnAbout([1, 0, 0], 0), turnAbout([1, 2, 3], 1), turnAbout([1, 0, 0], Math.PI / 2)]) {
+      const atoms = PAIR.atoms.map(([symbol, ...p]) => [symbol, ...rotate(turn, p)]);
+      const { axes, spreads } = principalAxes(atoms.map(([, ...p]) => p));
+      near(spreads[2], 0, 1e-6, "thickness of a flat block");
+      near(Math.abs(dot(axes[2], rotate(turn, [0, 0, 1]))), 1, 1e-9, "direction across it");
+      viewer.showBlock({ ...PAIR, atoms });
+      const [long, across] = [axes[0], axes[2]].map((axis) => rotate(viewer.camera.turn, axis));
+      near(Math.abs(across[2]), Math.cos(Math.PI / 10), 1e-3, "it faces the camera");
+      near(long[1], 0, 1e-3, "its long side lies level");
+    }
   },
 
   // Between the atoms of a simple cubic lattice the largest sphere sits in the

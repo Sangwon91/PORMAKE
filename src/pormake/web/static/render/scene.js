@@ -2,6 +2,7 @@
 // they look like. The result does not depend on the camera or the light.
 
 import { elementOf } from "./elements.js";
+import { findHydrogenBondsOf } from "./hydrogen.js";
 import { drawNet } from "./pieces.js";
 import { findPolyhedra, meshPolyhedron } from "./polyhedra.js";
 import {
@@ -17,11 +18,15 @@ const THIN = 3;
 const PANE_INDEX = 1.28;
 const PORE_INDEX = 1.22; // there is a lot of it, one behind the other
 
-// Colors that stay apart for color-blind readers (Okabe and Ito).
-const TYPE_COLORS = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#b5a800", "#7a7a7a"];
+// Colors that stay apart for color-blind readers: those of Okabe and Ito, and
+// four more that are as far from all others for every kind of color vision.
+const TYPE_COLORS = [
+  "#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#f0e442", "#6c300c", "#483c48", "#b4e490", "#303c6c",
+];
 export const typeColor = (type) => TYPE_COLORS[type % TYPE_COLORS.length];
 const CONNECTION_COLOR = "#ff3fa4";
 const CUT_COLOR = "#ff2d95"; // of bonds that are marked, on the page "pink"
+const HYDROGEN_BOND_COLOR = "#7fa8c9";
 
 const BOND_RADIUS = 0.135;
 const STICK_RADIUS = 0.17;
@@ -72,6 +77,26 @@ export class Parts {
 
   cylinder(start, end, radius, looks, { probes = [-1, -1], seams = 0, source = null } = {}) {
     this.cylinders.push({ start, end, radius, looks, probes, seams, source });
+  }
+
+  // A dashed line between two points. It begins and ends with half a gap.
+  dashes(start, end, radius, look, { dash, gap, source = null }) {
+    const length = distance(start, end);
+    const count = Math.max(1, Math.round(length / (dash + gap)));
+    const step = length / count;
+    const half = (0.5 * step * dash) / (dash + gap);
+    for (let i = 0; i < count; i += 1) {
+      const [from, to] = [-half, half].map((v) => mix(start, end, ((i + 0.5) * step + v) / length));
+      this.cylinder(from, to, radius, [look, look], { source });
+    }
+  }
+
+  // Dashes between the surfaces of two spheres.
+  dashedBond(i, j, radius, look, options) {
+    const [p, q] = [this.spheres[i], this.spheres[j]];
+    const direction = unit(subtract(q.center, p.center));
+    if (distance(p.center, q.center) < p.radius + q.radius + radius) return;
+    this.dashes(add(p.center, scale(direction, p.radius)), subtract(q.center, scale(direction, q.radius)), radius, look, options);
   }
 
   // Triangles of thin glass. `points` and `normals` hold three numbers for each
@@ -174,7 +199,8 @@ export class Scene {
       if (kind === "atom") counts.set(element, (counts.get(element) ?? 0) + 1);
     }
     const list = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([element, n]) => `${n} ${element}`).join(", ");
-    return `${this.kind === "block" ? "Building block" : "Structure"} with the atoms ${list}.`;
+    const held = this.nHydrogenBonds ? ` Dashed lines show ${this.nHydrogenBonds} hydrogen bonds.` : "";
+    return `${this.kind === "block" ? "Building block" : "Structure"} with the atoms ${list}.${held}`;
   }
 
   // What light has that comes from the model, each part by its size.
@@ -301,7 +327,7 @@ export class Scene {
 // The finish of an element. Metals shine, everything else is satin plastic;
 // so the nodes of a framework stand out from its linkers.
 function makeLook(parts, element, material) {
-  const color = toLinear(hexToRgb(element.color));
+  const color = element.light ?? toLinear(hexToRgb(element.color));
   if (material === "glass") {
     // Deeper than the usual colors, as light passes and gets paler.
     const strongest = Math.max(...color);
@@ -326,35 +352,52 @@ function shine({ reflectance }, color) {
   return mix(measured, usual, reflectance ? 0.4 : 0.65).map((v) => Math.min(0.98, Math.max(0.05, v)));
 }
 
+// An element of a copy that has a color of its own. Metals still shine, and
+// hydrogen is paler, so that the shape of the molecules can be seen.
+function dye(element, color) {
+  const own = toLinear(hexToRgb(color));
+  const shown = element.symbol === "H" ? mix(own, [1, 1, 1], 0.45) : own;
+  return { ...element, light: shown, reflectance: element.isMetal ? shown : null };
+}
+
 function atomRadius(element, style) {
   if (style === "space") return element.vanDerWaals;
   if (style === "stick") return element.isMetal ? 0.34 : STICK_RADIUS;
   return 0.13 + 0.33 * element.covalent;
 }
 
-// Adds atoms and bonds; `sources` tells what each atom is.
-function addMolecule(parts, atoms, bonds, { style, material, sourceOf = () => null, bondSourceOf = () => null }) {
+// Adds atoms, bonds and hydrogen bonds. `sourceOf` tells what each atom is, and
+// `colorOf` its color if that is not the one of the element.
+function addMolecule(parts, atoms, bonds, {
+  style, material, hydrogenBonds = [], sourceOf = () => null, bondSourceOf = () => null, colorOf = () => null,
+}) {
   const looks = new Map();
+  const keys = atoms.map(([symbol], i) => `${symbol} ${colorOf(i) ?? ""}`);
+  const elementAt = (i) => {
+    const [element, color] = [elementOf(atoms[i][0]), colorOf(i)];
+    return color ? dye(element, color) : element;
+  };
   const spheres = atoms.map(([symbol, ...position], i) => {
+    const key = keys[i];
     if (symbol === "X") {
-      if (!looks.has("X")) {
-        looks.set("X", parts.look(paint(toLinear(hexToRgb(CONNECTION_COLOR))), { roughness: 0.42, coat: 0.35 }));
+      if (!looks.has(key)) {
+        looks.set(key, parts.look(paint(toLinear(hexToRgb(CONNECTION_COLOR))), { roughness: 0.42, coat: 0.35 }));
       }
-      return parts.sphere(position, style === "stick" ? 0.22 : 0.26, looks.get("X"), sourceOf(i));
+      return parts.sphere(position, style === "stick" ? 0.22 : 0.26, looks.get(key), sourceOf(i));
     }
-    const element = elementOf(symbol);
-    if (!looks.has(symbol)) looks.set(symbol, makeLook(parts, element, material));
-    return parts.sphere(position, atomRadius(element, style), looks.get(symbol), sourceOf(i));
+    const element = elementAt(i);
+    if (!looks.has(key)) looks.set(key, makeLook(parts, element, material));
+    return parts.sphere(position, atomRadius(element, style), looks.get(key), sourceOf(i));
   });
   if (style === "space") return spheres;
   const radius = style === "stick" ? STICK_RADIUS : BOND_RADIUS;
   // Bonds stay solid between atoms of glass: this is how such models are made.
   const solid = new Map();
   const solidLook = (i) => {
-    const symbol = atoms[i][0];
-    if (material !== "glass" || symbol === "X") return looks.get(symbol);
-    if (!solid.has(symbol)) solid.set(symbol, makeLook(parts, { ...elementOf(symbol), isMetal: false }, "model"));
-    return solid.get(symbol);
+    const key = keys[i];
+    if (material !== "glass" || atoms[i][0] === "X") return looks.get(key);
+    if (!solid.has(key)) solid.set(key, makeLook(parts, { ...elementAt(i), isMetal: false }, "model"));
+    return solid.get(key);
   };
   bonds.forEach(([i, j], k) => {
     const pair = [solidLook(i), solidLook(j)];
@@ -363,14 +406,16 @@ function addMolecule(parts, atoms, bonds, { style, material, sourceOf = () => nu
     const isLoose = atoms[i][0] === "X" || atoms[j][0] === "X";
     parts.bond(spheres[i], spheres[j], isLoose ? 0.6 * radius : radius, { looks: pair, seams, source: bondSourceOf(k) });
   });
+  const line = parts.look(paint(toLinear(hexToRgb(HYDROGEN_BOND_COLOR))), { roughness: 0.5 });
+  for (const [i, j] of hydrogenBonds) parts.dashedBond(spheres[i], spheres[j], 0.05, line, { dash: 0.13, gap: 0.1 });
   return spheres;
 }
 
 // Panes between the atoms around each metal, in its color.
-function addPolyhedra(parts, atoms, bonds) {
+function addPolyhedra(parts, atoms, bonds, colorOf = () => null) {
   const elements = atoms.map(([symbol]) => elementOf(symbol));
   for (const polyhedron of findPolyhedra(atoms, bonds, (i) => elements[i].isMetal)) {
-    const color = toLinear(hexToRgb(elements[polyhedron.center].color));
+    const color = toLinear(hexToRgb(colorOf(polyhedron.center) ?? elements[polyhedron.center].color));
     const strongest = Math.max(...color);
     const pane = parts.look(color.map((v) => 0.3 + 0.62 * (v / strongest) ** 0.8), { kind: THIN, index: PANE_INDEX });
     const frame = parts.look(paint(color), { roughness: 0.35, coat: 0.5 });
@@ -427,8 +472,14 @@ function bubble(center, radius, steps = 28) {
 
 // ------------------------------------------------------------------- scenes
 
-// A net: balls for nodes and rods for edges. `used` maps slots to colors.
-export function netScene(net, { used = new Map() } = {}) {
+// The color of a thing by its number, or null if it has none.
+const copyColor = (numbers, i) => (Number.isInteger(numbers?.[i]) ? typeColor(numbers[i]) : null);
+
+// A net: balls for nodes and rods for edges. `used` maps slots to colors, and
+// `copies` holds a number for every slot, which gives its color, or is "part" for
+// a color of each net of several that go through each other. Of the slots that
+// are `missing` only a trace is left: a dot, or a dashed line.
+export function netScene(net, { used = new Map(), missing = new Set(), copies = null } = {}) {
   const parts = new Parts();
   const drawn = drawNet(net);
   const lengths = net.edges.map(({ ends: [a, b] }) => distance(a.position, b.position));
@@ -437,64 +488,82 @@ export function netScene(net, { used = new Map() } = {}) {
   const plastic = { roughness: 0.36, coat: 0.5, coatRoughness: 0.1 };
   const painted = (color) => parts.look(paint(toLinear(hexToRgb(color))), plastic);
   const types = new Map(net.nodes.map(({ slot, type }) => [slot, type]));
-  const spheres = new Map();
-  const addNode = (slot, position) => {
-    const key = [slot, ...position.map((v) => v.toFixed(2))].join();
-    if (!spheres.has(key)) {
-      const look = painted(used.get(slot) ?? typeColor(types.get(slot) ?? 0));
-      spheres.set(key, parts.sphere(scale(position, factor), 0.14 * EDGE_LENGTH, look, { kind: "node", slot }));
-    }
-    return spheres.get(key);
+  const ownColor = (slot, part) => (copies === "part" ? typeColor(part) : copyColor(copies, slot))
+    ?? (missing.has(slot) ? null : used.get(slot));
+  // Every edge names its ends, whose coordinates are rounded.
+  const spheres = new Map(net.nodes.map(({ slot }) => [slot, []]));
+  const addNode = (slot, position, part) => {
+    const center = scale(position, factor);
+    const same = spheres.get(slot).find((i) => distance(parts.spheres[i].center, center) < 0.05 * EDGE_LENGTH);
+    if (same !== undefined) return same;
+    const look = painted(ownColor(slot, part) ?? typeColor(types.get(slot) ?? 0));
+    const size = missing.has(slot) ? 0.05 : 0.14;
+    const added = parts.sphere(center, size * EDGE_LENGTH, look, { kind: "node", slot });
+    spheres.get(slot).push(added);
+    return added;
   };
   const steel = parts.look([0.66, 0.665, 0.67], { kind: METAL, roughness: 0.34 });
-  for (const { slot, positions, nodes } of drawn) {
+  const trace = parts.look([0.36, 0.38, 0.41], { roughness: 0.6 });
+  for (const { slot, part, positions, nodes } of drawn) {
     if (!nodes) {
-      addNode(slot, positions[0]);
+      addNode(slot, positions[0], part);
       continue;
     }
-    const look = used.has(slot) ? painted(used.get(slot)) : steel;
-    const [i, j] = nodes.map((node, k) => addNode(node, positions[k]));
-    parts.bond(i, j, 0.035 * EDGE_LENGTH, { looks: [look, look], source: { kind: "edge", slot } });
+    const color = ownColor(slot, part);
+    const [i, j] = nodes.map((node, k) => addNode(node, positions[k], part));
+    const source = { kind: "edge", slot };
+    if (missing.has(slot)) {
+      const look = color ? painted(color) : trace;
+      parts.dashedBond(i, j, 0.016 * EDGE_LENGTH, look, { dash: 0.055 * EDGE_LENGTH, gap: 0.055 * EDGE_LENGTH, source });
+      continue;
+    }
+    const look = color ? painted(color) : steel;
+    parts.bond(i, j, 0.035 * EDGE_LENGTH, { looks: [look, look], source });
   }
+  const nParts = new Set(drawn.map(({ part }) => part)).size;
   // Layers come with a cell that is much higher than they are.
   const cell = net.cell.map((v) => scale(v, factor));
   const isFlat = net.periodicity === 2;
   const heights = net.nodes.map(({ position }) => position[2] * factor);
   const base = isFlat && heights.length ? [0, 0, heights.reduce((a, b) => a + b) / heights.length] : [0, 0, 0];
   if (net.nodes.length) parts.cell(cell, 0.045, { base, isFlat });
-  return new Scene(parts, { cell, kind: "net", factor, nNodes: net.nodes.length, nEdges: net.edges.length });
+  return new Scene(parts, { cell, kind: "net", factor, nNodes: net.nodes.length, nEdges: net.edges.length, nParts });
 }
 
 export function blockScene({ atoms, bonds, open_bonds: openBonds = [] }, { style = "ball", material = "model" } = {}) {
   const parts = new Parts();
+  const hydrogenBonds = findHydrogenBondsOf(atoms, bonds);
   if (style === "polyhedra") addPolyhedra(parts, atoms, bonds);
   addMolecule(parts, atoms, bonds, {
     style: style === "polyhedra" ? "stick" : style,
     material,
+    hydrogenBonds,
     sourceOf: (index) => ({ kind: "atom", index, element: atoms[index][0], position: atoms[index].slice(1) }),
     bondSourceOf: (k) => ({ kind: "bond", atoms: bonds[k], image: [0, 0, 0] }),
   });
   // The bonds with which a rod or a sheet goes on.
   const look = parts.look([0.5, 0.5, 0.5], { roughness: 0.5 });
   for (const [start, end] of openBonds) {
-    const direction = unit(subtract(end, start));
-    const length = distance(start, end);
-    for (let from = 0.3; from < length; from += 0.35) {
-      const to = Math.min(length, from + 0.2);
-      parts.cylinder(add(start, scale(direction, from)), add(start, scale(direction, to)), 0.075, [look, look]);
-    }
+    const from = add(start, scale(unit(subtract(end, start)), 0.25));
+    parts.dashes(from, end, 0.075, look, { dash: 0.2, gap: 0.15 });
   }
-  return new Scene(parts, { kind: "block", atoms, bonds });
+  return new Scene(parts, { kind: "block", atoms, bonds, nHydrogenBonds: hydrogenBonds.length });
 }
 
-// `pores` is what `findPores` in pores.js returns, once it is known.
-export function structureScene(crystal, { style = "ball", material = "model", pores = null, hasSurface, hasSphere, hasCell = true } = {}) {
+// `pores` is what `findPores` in pores.js returns, once it is known. `copies`
+// holds a number for every atom of the CIF, which gives its color.
+export function structureScene(crystal, {
+  style = "ball", material = "model", copies = null, pores = null, hasSurface, hasSphere, hasCell = true,
+} = {}) {
   const parts = new Parts();
-  const { atoms, bonds, origins, bondOrigins } = crystal;
-  if (style === "polyhedra") addPolyhedra(parts, atoms, bonds);
+  const { atoms, bonds, hydrogenBonds, origins, bondOrigins } = crystal;
+  const colorOf = (i) => copyColor(copies, origins[i].index);
+  if (style === "polyhedra") addPolyhedra(parts, atoms, bonds, colorOf);
   addMolecule(parts, atoms, bonds, {
     style: style === "polyhedra" ? "stick" : style,
     material,
+    hydrogenBonds,
+    colorOf,
     sourceOf: (i) => ({
       kind: "atom", index: origins[i].index, element: atoms[i][0], slot: origins[i].slot, position: atoms[i].slice(1),
     }),
@@ -504,5 +573,7 @@ export function structureScene(crystal, { style = "ball", material = "model", po
   const cutLook = parts.look(paint(toLinear(hexToRgb(CUT_COLOR))), { roughness: 0.42, coat: 0.35 });
   if (hasCell) parts.cell(crystal.cell, Math.min(0.14, 0.03 + 0.0016 * size));
   if (pores) addPores(parts, pores, { cell: crystal.cell, repeats: crystal.repeats, hasSurface, hasSphere });
-  return new Scene(parts, { cell: crystal.cell, kind: "structure", atoms, bonds, cutLook });
+  return new Scene(parts, {
+    cell: crystal.cell, kind: "structure", atoms, bonds, cutLook, nHydrogenBonds: hydrogenBonds.length,
+  });
 }
