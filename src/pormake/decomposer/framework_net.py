@@ -123,13 +123,25 @@ class FrameworkNet(NamedNet):
         if self.has_rods:
             if self.problem:
                 return None
-            graph, cell, positions = place_rods(self.crystal, self._shrunk)
+            graph, _, _ = place_rods(self.crystal, self._shrunk)
         elif self.network.edges:
             graph = self.network.graph
-            cell, positions = place_vertices(self.crystal, self.network)
         else:
             return None
-        return identify(graph, self.database, cell=cell, positions=positions)
+        return identify(graph, self.database)
+
+    @cached_property
+    def _correspondence(self):
+        """Correspondence or None: How the units lie on the net called ``name``.
+
+        A symmetric net can be laid on itself in many ways. This is the one that
+        is closest to the crystal. To find it takes much longer than the name.
+        """
+        cell, positions = place_vertices(self.crystal, self.network)
+        identity = identify(
+            self.network.graph, self.database, cell=cell, positions=positions
+        )
+        return identity.correspondences.get(self.name)
 
     @cached_property
     def topology(self):
@@ -175,8 +187,7 @@ class FrameworkNet(NamedNet):
                 "rods and sheets are built from the connections of a net "
                 "alone, so the result is that on the net of the crystal"
             )
-        correspondence = self.identity.correspondences.get(self.name)
-        if correspondence is None:
+        if self._correspondence is None:
             raise DecompositionError(
                 "it is not known which unit belongs into which slot"
             )
@@ -184,7 +195,7 @@ class FrameworkNet(NamedNet):
             return ideal_net(
                 self.network,
                 self.database.get_topology(self.name),
-                correspondence,
+                self._correspondence,
                 self.name,
             )
         except (KeyError, ValueError) as error:
@@ -203,15 +214,8 @@ class FrameworkNet(NamedNet):
         """tuple of str: Names if linkers between the same nodes were one."""
         if not self.has_parallel_edges:
             return ()
-        cell, positions = place_vertices(self.crystal, self.network)
-        return tuple(
-            identify(
-                self.network.graph.without_parallel_edges(),
-                self.database,
-                cell=cell,
-                positions=positions,
-            ).names
-        )
+        graph = self.network.graph.without_parallel_edges()
+        return tuple(identify(graph, self.database).names)
 
     @property
     def periodicity(self):

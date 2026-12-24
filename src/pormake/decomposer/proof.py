@@ -470,11 +470,17 @@ def _judge(kind, net, crystal, framework, built, deadline, within=None):
             built[0].atoms.numbers, target.numbers
         )
         text = (
-            f"the composition differs ({difference})"
-            if difference
-            else "the result is so different that its atoms have no "
-            "counterparts within 3 Å"
+            "the result is so different that its atoms have no counterparts "
+            "within 3 Å"
         )
+        if len(built) > 1:
+            text = (
+                "the same blocks fit together in several ways, and the atoms "
+                f"of none of the {len(built)} results have counterparts "
+                "within 3 Å"
+            )
+        if difference:
+            text = f"the composition differs ({difference})"
         if effort.is_cut and not difference:
             text = (
                 "the search for a way to lay it on the crystal was given up "

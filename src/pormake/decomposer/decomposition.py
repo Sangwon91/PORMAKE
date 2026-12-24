@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..database import Database
+from ..net_identity import default_database
 from .contents import Inventory, take_stock, without
 from .crystal import read_crystal
 from .cutting import CONVENTIONS, find_cuts
@@ -191,7 +191,7 @@ def _take_apart(crystal, stock, doubts, convention, database):
         for member in unit.members:
             owners[member.part][member.fragment] = (unit, member)
     if database is None:
-        database = Database()
+        database = default_database()
     frameworks = [
         FrameworkNet(
             crystal,

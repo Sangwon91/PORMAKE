@@ -92,12 +92,7 @@ class ExtensionNet(NamedNet):
         """NetIdentity or None: Which known net this is."""
         if self.problem:
             return None
-        return identify(
-            self.graph,
-            self.database,
-            cell=self.cell,
-            positions=self.positions,
-        )
+        return identify(self.graph, self.database)
 
     @cached_property
     def coordination(self):

@@ -365,3 +365,9 @@ def test_joints_of_several_bonds_are_built_again():
     n_copies = len(framework.atoms) / len(built.atoms)
     assert len(framework.bonds) == n_copies * len(built.bonds)
     assert len(framework.bond_images) == len(framework.bonds)
+
+
+def test_known_nets_are_read_once_for_all_crystals(mof5):
+    first, second = pm.decompose(mof5.atoms), pm.decompose(mof5.atoms)
+
+    assert first.net.database is second.net.database
