@@ -370,6 +370,23 @@ def describe_arrangement(framework: Framework, title: str) -> dict:
     }
 
 
+def describe_alone(framework: Framework, title: str) -> dict:
+    """Describe a structure that was not built from a selection."""
+    if "junctions" not in framework.info:
+        described = describe_framework(framework, title)
+        return described | {"larger_cell": None}
+    arrangement = describe_arrangement(framework, title) | {"number": 1}
+    return {
+        "title": title,
+        **_describe_atoms(framework, framework),
+        "warnings": [],
+        "n_arrangements": 1,
+        "may_have_more": False,
+        "n_without_room": 0,
+        "arrangements": [arrangement],
+    }
+
+
 def _describe_contacts(info: dict) -> dict:
     """Return how close atoms come and which blocks are mirrored.
 

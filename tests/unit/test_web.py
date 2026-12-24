@@ -27,6 +27,7 @@ from pormake.rcsr import RcsrDownloadError, RcsrOfflineError
 from pormake.web import (
     builds,
     catalog,
+    decompositions,
     nets,
     processes,
     selection,
@@ -414,7 +415,7 @@ def test_host_name_is_accepted_when_it_was_asked_for(database):
 def test_requests_of_other_sites_are_refused_everywhere(client, marks):
     """No other site can use the interface through a visitor's browser."""
     routes = [r for r in concrete_paths(client.app) if "/api/" in r[1]]
-    assert len(routes) == 26
+    assert len(routes) == 29
     for method, path in routes:
         answer = client.request(method, path, **marks)
         assert_refused(answer, 403, "other web sites")
@@ -1591,3 +1592,73 @@ def test_malformed_arrangements_are_refused(layer_client, arrangement):
     """The number ends up in the code, so it has to be one."""
     body = MOF_74 | {"arrangement": arrangement}
     assert layer_client.post("/api/code", body).status == 400
+
+
+# Crystals that are taken apart
+
+MOF_5 = {"topology": "pcu", "nodes": {"0": "N16"}, "edges": {"0-0": "E14"}}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"filename": "../a.cif"},
+        {"filename": "a.xyz"},
+        {"text": None},
+        {"convention": "other"},
+        {"convention": ["blocks"]},
+        {"solvent": True},
+        {"hydrogen": None},
+        {"hydrogen_bonds": "yes"},
+        {"ambiguous": "maybe"},
+        {"net": "regular"},
+        {"framework": -1},
+        {"blocks": ["E14"]},
+        {"blocks": {"linker1": 3}},
+        {"blocks": {f"linker{k}": "E14" for k in range(100)}},
+    ],
+    ids=str,
+)
+def test_malformed_wishes_about_a_crystal_are_refused(client, change):
+    """No process is started for them, and no code is written."""
+    body = {"filename": "a.cif", "text": "", "blocks": {"linker1": "E14"}}
+    path = "/api/decompositions/builds"
+    assert client.post(path, body | change).status == 400
+
+
+@pytest.mark.parametrize("seconds", [-1, 10**6, "5", True, None])
+def test_time_for_a_proof_is_limited(client, seconds):
+    """Nobody can keep a process busy for longer than the page allows."""
+    body = {"filename": "a.cif", "text": "", "seconds": seconds}
+    assert client.post("/api/decompositions", body).status == 400
+
+
+def test_large_crystals_are_not_taken_apart(client):
+    """The page says how large they may be and who can change that."""
+    [mof_5] = client.post("/api/builds", MOF_5).lines
+    for task, arguments in (
+        (decompositions.take_apart, (1, 1)),
+        (decompositions.rebuild, ({}, "ideal", 0)),
+    ):
+        answer = task(
+            "a.cif", mof_5["cif"], decompositions.Options(), 52, *arguments
+        )
+        answer = answer if isinstance(answer, dict) else next(answer)
+        assert "a.cif has 53 atoms" in answer["error"]
+        assert "--max-atoms" in answer["error"]
+
+
+def test_exchange_for_large_blocks_is_limited(client):
+    """The size is known before anything is built."""
+    [mof_5] = client.post("/api/builds", MOF_5).lines
+    linker = pormake.Database().get_building_block("E34")
+    answer = decompositions.rebuild(
+        "a.cif",
+        mof_5["cif"],
+        decompositions.Options(),
+        53,
+        {"linker1": linker},
+        "ideal",
+        0,
+    )
+    assert "about 83 atoms" in answer["error"]
