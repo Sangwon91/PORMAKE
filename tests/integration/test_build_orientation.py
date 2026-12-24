@@ -554,32 +554,79 @@ class TestSupercellHint:
         assert warnings(caplog) == []
 
 
-class TestFlatCell:
-    """N5 is a flat hexagon, on ``pcu`` its angles only fit a flat cell."""
+class Press(pormake.Scaler):
+    """A scaler that flattens the net, as distorted blocks may do."""
 
-    @pytest.mark.parametrize("linker", [None, "E14"])
-    def test_build_finishes_and_warns(self, builder, database, caplog, linker):
-        with caplog.at_level(logging.WARNING):
-            framework = build(builder, database, "pcu", ["N5"], linker)
-        (warning,) = warnings(caplog)
-        assert "flat" in warning
-        assert "N5" in warning and "0.61" in warning
-        assert len(framework.atoms) == 6 + (0 if linker is None else 30)
+    def scale(self, topology, bbs, perms, return_result=False):
+        net, result = super().scale(topology, bbs, perms, return_result=True)
+        net.atoms.set_cell(net.atoms.cell[:] * [1, 1, 1e-4], scale_atoms=True)
+        for end in (end for ends in net.neighbor_list for end in ends):
+            end.distance_vector[2] *= 1e-4
+        return net, result
 
-    def test_thin_cell_is_not_searched_for_contacts(
-        self, builder, database, caplog, monkeypatch
+
+class TestCollapsedCell:
+    def test_build_finishes_and_names_the_block(
+        self, database, caplog, monkeypatch
     ):
-        """Its atoms have so many images nearby that memory would run out."""
+        """Contacts must not be searched for, memory would run out."""
 
         def search(*args, **kwargs):
             pytest.fail("searched a collapsed cell for contacts")
 
-        monkeypatch.setattr("pormake.builder.total_overlap", search)
+        monkeypatch.setattr("pormake.twist.primitive_neighbor_list", search)
+        monkeypatch.setattr("ase.neighborlist.neighbor_list", search)
         with caplog.at_level(logging.WARNING):
-            framework = build(builder, database, "roa", ["N638"], None)
-        assert min(framework.atoms.cell.lengths()) < 0.01
+            framework = build(
+                pormake.Builder(scaler=Press()), database, *HKUST1, "E14"
+            )
+        assert np.ptp(framework.atoms.positions[:, 2]) < 0.1 * np.ptp(
+            framework.atoms.positions[:, 0]
+        )
         (warning,) = warnings(caplog)
-        assert "flat" in warning and "N638" in warning
+        assert "tbo is too small for its atoms" in warning
+
+    @pytest.mark.parametrize(
+        ("net", "nodes", "linker"),
+        [
+            ("pcu", ["N5"], "E14"),
+            ("roa", ["N638"], None),
+            ("gwg", ["N211", "N196"], None),
+            ("gwg", ["N200", "N130"], None),
+        ],
+    )
+    def test_net_that_folds_up_is_kept_open(
+        self, builder, database, caplog, net, nodes, linker
+    ):
+        with caplog.at_level(logging.WARNING):
+            framework = build(builder, database, net, nodes, linker)
+        cell = framework.atoms.cell
+        spacings = 1 / np.linalg.norm(cell.reciprocal(), axis=1)
+        assert spacings.min() > 4
+        (warning,) = warnings(caplog)
+        assert f"{net} can fold up" in warning
+
+    def test_candidate_that_collapses_is_not_considered(
+        self, builder, database, monkeypatch
+    ):
+        """The nodes of this net are turned over if nothing stops it."""
+        nodes = {t: database.get_bb(n) for t, n in enumerate(HKUST1[1])}
+        scaler = builder.scaler
+        n_calls = 0
+
+        class PressSecond(Press):
+            def scale(self, *args, **kwargs):
+                nonlocal n_calls
+                n_calls += 1
+                return (scaler if n_calls == 1 else super()).scale(
+                    *args, **kwargs
+                )
+
+        framework = pormake.Builder(scaler=PressSecond()).build_by_type(
+            database.get_topo(HKUST1[0]), nodes
+        )
+        assert n_calls > 1
+        assert framework.atoms.cell.volume > 1000
 
     def test_no_warning_for_blocks_that_fit(self, builder, database, caplog):
         with caplog.at_level(logging.WARNING):

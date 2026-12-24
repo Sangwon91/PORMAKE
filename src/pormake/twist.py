@@ -19,8 +19,9 @@ drops out of every sum.
 from dataclasses import dataclass
 
 import numpy as np
+from ase.neighborlist import primitive_neighbor_list
 
-from .contacts import atoms_within, clash_radii, overlap
+from .contacts import clash_radii, has_room
 
 # A group counts as planar when its bonds spread out of their best plane by
 # less than this fraction of their spread within it. Among the bundled blocks
@@ -195,8 +196,9 @@ class _Rod:
         For both ends, the twist that would make linker and node coplanar.
         Zero where one of them has no plane.
     adjacent : list of tuple
-        Triples of a linker atom, a node slot and an atom of that node which
-        are at most two bonds apart, so that their distance says nothing.
+        A linker atom, a node slot, the lattice translation of the node and
+        one of its atoms, for all pairs of atoms at most two bonds apart.
+        Their distance says nothing.
     """
 
     slot: int
@@ -283,9 +285,10 @@ def _mount(edge, cell, bbs, bonded, permutations):
     order = np.asarray(permutations[edge.slot])
 
     ends, planes, adjacent = [], [], []
-    for node, connection, own_atom in zip(
+    for node, connection, image, own_atom in zip(
         edge.nodes,
         edge.connections,
+        ((0, 0, 0), edge.image),
         linker.attached_atoms[order],
         strict=True,
     ):
@@ -297,8 +300,10 @@ def _mount(edge, cell, bbs, bonded, permutations):
         planes.append(_group_normal(positions, bonded[node], point, atom))
 
         near = (atom, *bonded[node][atom])
-        adjacent += [(own_atom, node, k) for k in near]
-        adjacent += [(k, node, atom) for k in bonded[edge.slot][own_atom]]
+        adjacent += [(own_atom, node, image, k) for k in near]
+        adjacent += [
+            (k, node, image, atom) for k in bonded[edge.slot][own_atom]
+        ]
 
     start, stop = ends
     stop = stop + np.array(edge.image) @ cell
@@ -323,39 +328,44 @@ def _mount(edge, cell, bbs, bonded, permutations):
 
 @dataclass(frozen=True, slots=True)
 class _Crowd:
-    """All real atoms of the placed blocks. Positions are updated in place."""
+    """The real atoms of all placed blocks.
 
-    slots: np.ndarray
-    atoms: np.ndarray
-    radii: np.ndarray
-    positions: np.ndarray
+    ``atoms``, ``radii`` and ``positions`` map the slot of a block to the
+    indices of its real atoms, their radii and where they currently are.
+    """
+
+    atoms: dict
+    radii: dict
+    positions: dict
 
 
 def _avoid_clashes(rods, cell, bbs):
     """Return a twist for every linker that keeps its atoms clear of others.
 
     Linkers start coplanar. Those that overlap with a node or another linker
-    are turned one by one, until nothing improves any more.
+    are turned one by one, until nothing improves any more. In a cell without
+    room they stay coplanar, since everything overlaps there.
     """
     twists = [rod.coplanar_twist() for rod in rods]
     turnable = [
         n for n, rod in enumerate(rods) if not _is_straight(bbs[rod.slot])
     ]
-    if not turnable:
-        return twists
-
     crowd = _gather(rods, twists, bbs)
-    # Smallest deviations from the coplanar twist first, so that they win
-    # among equally good ones. Turning a plane over keeps it coplanar.
+    if not turnable or not has_room(
+        sum(len(atoms) for atoms in crowd.atoms.values()), cell
+    ):
+        return twists
+    neighbors = _find_neighbors(rods, crowd, cell)
+    turnable = [n for n in turnable if neighbors[n]]
+
     steps = np.radians(np.arange(0, 360, CLASH_SCAN_STEP))
-    steps = steps[np.argsort(np.abs(np.sin(steps)).round(6), kind="stable")]
 
     for _ in range(MAX_CLASH_SWEEPS):
         turned = False
         for n in turnable:
             rod = rods[n]
-            clash = _clash_function(rod, crowd, cell)
-            now = clash(np.array(twists[n]))
+            clash = _clash_function(rod, crowd, neighbors[n], cell)
+            now = clash(twists[n])
             if now == 0:
                 continue
             trials = rod.coplanar_twist() + steps
@@ -365,9 +375,8 @@ def _avoid_clashes(rods, cell, bbs):
                 rod.mismatch(twists[n]) + CLASH_WEIGHT * now - 1e-3
             ):
                 twists[n] = trials[best]
-                own = crowd.slots == rod.slot
-                crowd.positions[own] = rod.positions(trials[best])[
-                    crowd.atoms[own]
+                crowd.positions[rod.slot] = rod.positions(trials[best])[
+                    crowd.atoms[rod.slot]
                 ]
                 turned = True
         if not turned:
@@ -381,51 +390,86 @@ def _gather(rods, twists, bbs):
         rod.slot: rod.positions(twist)
         for rod, twist in zip(rods, twists, strict=True)
     }
-    slots, atoms, numbers, positions = [], [], [], []
+    crowd = _Crowd({}, {}, {})
     for slot, bb in enumerate(bbs):
-        if bb is None:
-            continue
-        real = np.flatnonzero(~(bb.atoms.symbols == "X"))
-        slots.append(np.full(len(real), slot))
-        atoms.append(real)
-        numbers.append(bb.atoms.numbers[real])
-        positions.append(placed.get(slot, bb.atoms.positions)[real])
-    return _Crowd(
-        slots=np.concatenate(slots),
-        atoms=np.concatenate(atoms),
-        radii=clash_radii(np.concatenate(numbers)),
-        positions=np.concatenate(positions),
-    )
+        if bb is not None:
+            real = np.flatnonzero(~(bb.atoms.symbols == "X"))
+            crowd.atoms[slot] = real
+            crowd.radii[slot] = clash_radii(bb.atoms.numbers[real])
+            crowd.positions[slot] = placed.get(slot, bb.atoms.positions)[real]
+    return crowd
 
 
-def _clash_function(rod, crowd, cell):
-    """Return a function from twists of a linker to its overlap with others."""
-    own = np.flatnonzero(crowd.slots == rod.slot)
-    others = np.flatnonzero(crowd.slots != rod.slot)
-    reach = np.linalg.norm(rod.body[crowd.atoms[own]], axis=1).max()
-    found, images = atoms_within(
-        rod.center,
-        reach + 2 * crowd.radii.max(),
-        crowd.positions[others],
-        cell,
-    )
-    found = others[found]
+def _find_neighbors(rods, crowd, cell):
+    """Return the blocks that each linker might touch in the course of a turn.
 
-    ignored = np.zeros((len(own), len(found)), dtype=bool)
-    for own_atom, slot, atom in rod.adjacent:
-        ignored |= (crowd.atoms[own] == own_atom)[:, np.newaxis] & (
-            (crowd.slots[found] == slot) & (crowd.atoms[found] == atom)
+    Returns
+    -------
+    list of list
+        For every rod, slots and lattice translations of the blocks that are
+        close.
+    """
+    centers = {slot: np.mean(p, axis=0) for slot, p in crowd.positions.items()}
+    # Turning does not move the center of a linker.
+    centers |= {rod.slot: rod.center for rod in rods}
+    slots = list(centers)
+    reaches = [
+        np.max(
+            np.linalg.norm(crowd.positions[slot] - centers[slot], axis=1)
+            + crowd.radii[slot]
         )
+        for slot in slots
+    ]
+    first, second, shifts = primitive_neighbor_list(
+        "ijS", (True,) * 3, cell, np.array(list(centers.values())), reaches
+    )
+    found = {slot: [] for slot in slots}
+    for i, j, shift in zip(first, second, shifts.tolist(), strict=True):
+        if i != j:
+            found[slots[i]].append((slots[j], tuple(shift)))
+    return [found[rod.slot] for rod in rods]
+
+
+def _clash_function(rod, crowd, neighbors, cell):
+    """Return a function from twists of a linker to its overlap with others.
+
+    On a full turn, most atoms never come near any other. Only the pairs that
+    do are kept, with the terms of their squared distance
+    ``base - 2 * (cosine * cos(twist) + sine * sin(twist))``.
+    """
+    own_atoms, own_radii = crowd.atoms[rod.slot], crowd.radii[rod.slot]
+    along, right, up = rod.body[own_atoms].T[:, :, np.newaxis]
+    others = np.concatenate(
+        [crowd.positions[slot] + shift @ cell for slot, shift in neighbors]
+    )
+    other_along, other_right, other_up = ((others - rod.center) @ rod.frame.T).T
+    limits = own_radii[:, np.newaxis] + np.concatenate(
+        [crowd.radii[slot] for slot, _ in neighbors]
+    )
+
+    apart = (along - other_along) ** 2
+    distance = np.hypot(right, up)
+    other_distance = np.hypot(other_right, other_up)
+    close = apart + (distance - other_distance) ** 2 < limits**2
+    for own_atom, *block, atom in rod.adjacent:
+        close[own_atoms == own_atom] &= ~np.concatenate(
+            [
+                (crowd.atoms[near[0]] == atom) & (near == tuple(block))
+                for near in neighbors
+            ]
+        )
+
+    limits = limits[close]
+    base = (apart + distance**2 + other_distance**2)[close]
+    cosine = (right * other_right + up * other_up)[close]
+    sine = (right * other_up - up * other_right)[close]
 
     def clash(twists):
         """Return the overlap at each twist."""
-        return overlap(
-            rod.positions(twists)[..., crowd.atoms[own], :],
-            crowd.radii[own],
-            images,
-            crowd.radii[found],
-            ignored,
-        )
+        twists = np.asarray(twists)[..., np.newaxis]
+        squares = base - 2 * (cosine * np.cos(twists) + sine * np.sin(twists))
+        distances = np.sqrt(np.maximum(squares, 0.0))
+        return np.sum(np.maximum(1 - distances / limits, 0.0) ** 2, axis=-1)
 
     return clash
 

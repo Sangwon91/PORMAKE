@@ -27,7 +27,7 @@ from numbers import Integral
 import ase
 import numpy as np
 
-from .contacts import total_overlap
+from .contacts import has_room, total_overlap
 from .edge_ends import resolve_edge_ends
 from .framework import MAX_BOND_LENGTH, Framework
 from .local_structure import LocalStructure
@@ -47,15 +47,6 @@ BEND_WEIGHTS = (10.0, 100.0)
 # these values do not count.
 MAX_RMSD_INCREASE = 1e-3
 MAX_MISFIT_INCREASE = 5e-3
-
-# A cell that fills less than this fraction of the box spanned by its edge
-# lengths has collapsed to a plane. All bundled nets fill more than 0.8.
-MIN_CELL_FILL = 0.05
-
-# A cell thinner than this (angstrom) in any direction has collapsed too: no
-# two atoms are that close. Contacts must not be searched for in it, as every
-# atom has a practically unlimited number of images nearby.
-MIN_CELL_HEIGHT = 1.0
 
 # A given permutation is reported when its fit exceeds the best one by this
 # value and by this factor.
@@ -79,6 +70,8 @@ class _Draft:
         The scaled net.
     relax_obj : float
         Remaining misfit of the scaled net.
+    folded : bool
+        Whether the scaler had to keep the net from folding up.
     located_bbs : list
         Placed building blocks by slot.
     rmsds : numpy.ndarray
@@ -95,6 +88,7 @@ class _Draft:
     permutations: list
     net: Topology
     relax_obj: float
+    folded: bool
     located_bbs: list
     rmsds: np.ndarray
     atoms: ase.Atoms
@@ -105,9 +99,9 @@ class _Draft:
     twists: np.ndarray
 
     @property
-    def is_flat(self):
-        """Whether the cell has collapsed to a plane."""
-        return _is_flat(self.atoms.cell)
+    def has_room(self):
+        """Whether the cell is large enough for the atoms."""
+        return has_room(len(self.atoms), self.atoms.cell[:])
 
     def fits_like(self, other):
         """Return whether nodes and cell fit as well as in another draft."""
@@ -122,13 +116,15 @@ class _Draft:
 
         It adds up twisted joints, overlapping atoms and nodes that do not
         fit their slots, with the weights used to choose the orientations.
+        It is infinite if the cell has collapsed.
         """
         coordination = [
             len(self.net.neighbor_list[i]) for i in self.net.node_indices
         ]
         return (
             np.nansum(1 - np.cos(2 * np.radians(self.twists)))
-            + CLASH_WEIGHT * total_overlap(self.atoms, self.bonds)
+            + CLASH_WEIGHT
+            * total_overlap(self.atoms, self.bonds, self.bond_images)
             + BEND_WEIGHTS[0] * np.sum(coordination * self.rmsds**2)
         )
 
@@ -398,12 +394,19 @@ class Builder:
         draft = self._assemble(
             topology, edges, blocks, chosen, optimize_orientation
         )
-        if optimize_orientation and not draft.is_flat:
+        if optimize_orientation:
             draft = self._turn_nodes(topology, edges, draft, given)
-        if draft.is_flat:
-            self._warn_flat(topology, draft)
-        else:
+        if draft.has_room:
             _warn_long_joints(topology, draft.joint_lengths)
+        else:
+            self._warn_no_room(topology, draft)
+        if draft.folded:
+            logger.warning(
+                "%s can fold up with these building blocks, so they do not "
+                "determine its volume. It was held at about half of what the "
+                "regular net has. Check the structure before you use it.",
+                topology.name,
+            )
 
         measured = draft.twists[~np.isnan(draft.twists)]
         info = {
@@ -557,9 +560,7 @@ class Builder:
         permutations : list
             Connection-point permutations by slot.
         align : bool
-            Whether to turn the linkers to match their neighbors. In a flat
-            cell they never are: everything overlaps there, and the number
-            of periodic images to check has no bound.
+            Whether to turn the linkers to match their neighbors.
 
         Returns
         -------
@@ -577,7 +578,7 @@ class Builder:
         for edge in edges:
             located_bbs[edge.slot] = blocks[edge.slot]
 
-        if align and not _is_flat(net.atoms.cell):
+        if align:
             linkers = lay_linkers(
                 edges, net.atoms.cell[:], located_bbs, permutations
             )
@@ -603,6 +604,8 @@ class Builder:
             permutations=permutations,
             net=net,
             relax_obj=scaling.fun,
+            # Custom scalers need not know about this.
+            folded=getattr(scaling, "folded", False),
             located_bbs=located_bbs,
             rmsds=np.array(rmsds),
             atoms=atoms,
@@ -652,11 +655,7 @@ class Builder:
             candidate = self._assemble(
                 topology, edges, blocks, permutations, align=True
             )
-            if (
-                not candidate.is_flat
-                and candidate.fits_like(draft)
-                and candidate.strain() < strain
-            ):
+            if candidate.fits_like(draft) and candidate.strain() < strain:
                 logger.debug(
                     "Turned over nodes %s to align neighboring blocks.",
                     list(choice.fits),
@@ -664,10 +663,10 @@ class Builder:
                 return candidate
         return draft
 
-    def _warn_flat(self, topology, draft):
+    def _warn_no_room(self, topology, draft):
         """Name the node block that made the cell collapse.
 
-        The nodes fit the flat net well, so ``max_rmsd`` does not give the
+        The nodes may fit the collapsed net well, so ``max_rmsd`` does not give the
         problem away. Their fit to the net before scaling does.
         """
         rmsd, slot = max(
@@ -682,8 +681,9 @@ class Builder:
             for i in topology.node_indices
         )
         logger.warning(
-            "The unit cell of %s became flat because building block %s does "
-            "not suit node type %d (RMSD %.2f). The structure is not usable.",
+            "The unit cell of %s is too small for its atoms because building "
+            "block %s does not suit node type %d (RMSD %.2f). The structure "
+            "is not usable.",
             topology.name,
             draft.blocks[slot].name,
             topology.node_types[slot],
@@ -748,19 +748,6 @@ class Builder:
             located.set_centroid((start + stop) / 2)
             laid[edge.slot] = located
         return laid
-
-
-def _is_flat(cell):
-    """Return whether a unit cell has collapsed to a plane, line or point."""
-    volume = abs(cell.volume)
-    a, b, c = cell[:]
-    faces = np.linalg.norm(
-        [np.cross(b, c), np.cross(c, a), np.cross(a, b)], axis=1
-    )
-    return bool(
-        volume < MIN_CELL_FILL * np.prod(cell.lengths())
-        or volume < MIN_CELL_HEIGHT * faces.max()
-    )
 
 
 def _normalize_edge_types(edge_bbs):

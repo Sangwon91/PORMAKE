@@ -2,7 +2,14 @@ import numpy as np
 import pytest
 
 import pormake
+from pormake.contacts import total_overlap
+from pormake.edge_ends import resolve_edge_ends
 from pormake.twist import (
+    _bonded,
+    _clash_function,
+    _find_neighbors,
+    _gather,
+    _mount,
     connection_normals,
     linker_twists,
     mismatch,
@@ -145,3 +152,92 @@ def test_twist_between_the_ends_is_the_same_from_either_side(database):
 def test_straight_linker_has_no_twist_of_its_own(database):
     assert linker_twists(database.get_bb("E41"), [0, 1]) is None
     assert linker_twists(None, [0, 1]) is None
+
+
+@pytest.fixture(scope="module")
+def crowded(database):
+    """Linkers with two methyl groups between the nodes of a small net."""
+    framework = pormake.Builder().build_by_type(
+        database.get_topo("pcu"),
+        {0: database.get_bb("N577")},
+        {(0, 0): database.get_bb("E176")},
+        wrap=False,
+    )
+    net, bbs, permutations = (
+        framework.info[key]
+        for key in ("topology", "located_bbs", "permutations")
+    )
+    cell = net.atoms.cell[:]
+    bonded = [_bonded(bb) for bb in bbs]
+    rods = [
+        _mount(edge, cell, bbs, bonded, permutations)
+        for edge in resolve_edge_ends(net)
+    ]
+    return rods, bbs, cell, framework
+
+
+@pytest.mark.parametrize("squeeze", [1.0, 0.25])
+def test_clash_function_counts_every_pair_except_bonds_and_angles(
+    crowded, squeeze
+):
+    """Compare with the overlap that the framework gains by a linker.
+
+    A squeezed cell brings linkers close to other images of the atoms they
+    are bonded to.
+    """
+    rods, bbs, cell, framework = crowded
+    cell = cell * [[1.0], [1.0], [squeeze]]
+    crowd = _gather(rods, [0.0] * len(rods), bbs)
+    neighbors = _find_neighbors(rods, crowd, cell)
+    atoms = framework.atoms.copy()
+    atoms.set_cell(cell)
+    first = np.cumsum([0] + [len(crowd.atoms[slot]) for slot in crowd.atoms])
+    atoms.positions = np.concatenate(list(crowd.positions.values()))
+
+    def overlap(own):
+        """Return the overlap of some atoms with others, not among them."""
+        parts = []
+        for chosen in (slice(None), own, ~own):
+            index = np.full(len(atoms), -1)
+            index[chosen] = np.arange(len(index[chosen]))
+            kept = (index[framework.bonds] >= 0).all(axis=1)
+            parts.append(
+                total_overlap(
+                    atoms[chosen],
+                    index[framework.bonds[kept]],
+                    framework.bond_images[kept],
+                )
+            )
+        return parts[0] - parts[1] - parts[2]
+
+    twists = np.radians(np.arange(0, 360, 20))
+    for rod, near in zip(rods, neighbors, strict=True):
+        slot = list(crowd.atoms).index(rod.slot)
+        own = np.zeros(len(atoms), dtype=bool)
+        own[first[slot] : first[slot + 1]] = True
+        home = atoms.positions[own]
+        expected = []
+        for twist in twists:
+            atoms.positions[own] = rod.positions(twist)[crowd.atoms[rod.slot]]
+            expected.append(overlap(own))
+        atoms.positions[own] = home
+
+        assert max(expected) > 0
+        np.testing.assert_allclose(
+            _clash_function(rod, crowd, near, cell)(twists), expected, atol=1e-9
+        )
+
+
+def test_linker_is_turned_out_of_the_way_of_an_atom(database):
+    """Two planes at right angles are better than two atoms in one place."""
+    topology = database.get_topo("tbo")
+    nodes = {0: database.get_bb("N10"), 1: database.get_bb("N409")}
+
+    def twist(linker):
+        framework = pormake.Builder().build_by_type(
+            topology, nodes, {(0, 1): database.get_bb(linker)}
+        )
+        return framework.info["mean_twist"]
+
+    assert twist("E14") < 5
+    assert twist("E176") > 20
