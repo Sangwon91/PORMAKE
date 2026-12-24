@@ -356,16 +356,16 @@ class Decomposition:
         Parameters
         ----------
         seconds : float, optional
-            About the longest time. Whether the blocks account for all atoms
-            and bonds is checked in any case. A search that is not finished by
+            About the longest time. Whether the blocks and the net are those of
+            the crystal is checked in any case. A search that is not finished by
             then is given up, and the result says so.
 
         Returns
         -------
         Proof
-            For every framework, whether the blocks account for all atoms and
-            bonds, and how close PORMAKE comes to the crystal on its own net
-            and on the ideal one.
+            For every framework, whether the blocks and the net are those of the
+            crystal, and how close PORMAKE comes to it on its own net and on the
+            ideal one.
         """
         if self.proof is None or (
             self.proof.is_cut and self.proof.seconds < seconds
@@ -554,6 +554,7 @@ class Decomposition:
                         "without_twist": _number(check.without_twist),
                         "rms_displacement": _number(check.rms_displacement),
                         "cell_change": _number(check.cell_change),
+                        "is_mirrored": check.is_mirrored,
                         "is_cut": check.is_cut,
                     }
                     for check in checks

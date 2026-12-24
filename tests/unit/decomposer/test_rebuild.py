@@ -96,7 +96,7 @@ def test_a_proof_shows_where_the_net_puts_the_blocks_and_where_they_settle(
     """Settling turns the linkers of ZIF-8 as they are."""
     outcome = zif8.verify()
     kinds = [check.kind for check in outcome.checks[0]]
-    assert kinds == ["parts", "own net", "ideal net", SETTLED]
+    assert kinds == ["parts", "net", "own net", "ideal net", SETTLED]
     for kind in ("own net", "ideal net"):
         assert not outcome.worst(kind).framework.info["settled"]
         assert not outcome.worst(kind).is_reproduced

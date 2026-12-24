@@ -8,6 +8,7 @@ from pormake.decomposer.comparison import (
     _assign,
     compare,
     composition_difference,
+    equals_mirror_image,
 )
 
 
@@ -81,6 +82,17 @@ def test_the_same_crystal_in_another_setting(low_symmetry, whole, mirrored):
         len(low_symmetry.numbers),
         3,
     )
+
+
+def test_only_symmetric_crystals_equal_their_mirror_images(low_symmetry, mof5):
+    assert equals_mirror_image(mof5)
+    assert not equals_mirror_image(low_symmetry)
+    other = disguised(low_symmetry, ONE, mirrored=True)
+    result = compare(low_symmetry, other, may_mirror=False)
+    assert result is None or result.max_displacement > 0.5
+    other = disguised(mof5, SHEARED, mirrored=True)
+    result = compare(mof5, other, may_mirror=False)
+    assert result.max_displacement < 0.01 and not result.is_mirrored
 
 
 def test_cells_that_are_no_multiples_of_each_other(low_symmetry):

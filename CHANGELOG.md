@@ -194,8 +194,8 @@ methods are the same as well. Please check these points:
   overlap, and a warning says so.
 - `pormake.decompose` takes the CIF file of a crystal apart into building blocks and their
   net, and accounts for every other atom in it: guests, ions, disorder, missing hydrogen.
-  `verify` builds the crystal again from the parts and compares all atoms, on the net of
-  the crystal and on the ideal net, before and after the blocks settle; `replace`
+  `verify` lays the blocks back into the crystal, follows the edges of the net from bond to
+  bond, and builds the crystal again from both, on its own net and on the ideal one; `replace`
   exchanges blocks, `nets` names the net under five conventions, among them the points of
   extension by which frameworks with rods are usually named, and `write` saves
   everything. Rods, sheets, frameworks without metal atoms, interpenetrating frameworks

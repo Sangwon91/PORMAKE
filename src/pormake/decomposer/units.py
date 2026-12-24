@@ -234,6 +234,9 @@ class Member:
     distances : numpy.ndarray
         How far its atoms and connection points are from those of the block
         (angstrom).
+    matrix : numpy.ndarray of shape (3, 3)
+        How the shape of the unit is turned, and mirrored, to lie on this copy.
+        Applied to row vectors from the right.
     """
 
     part: int
@@ -242,6 +245,7 @@ class Member:
     points: np.ndarray
     is_mirrored: bool
     distances: np.ndarray
+    matrix: np.ndarray
 
 
 @dataclass(eq=False)
@@ -524,6 +528,7 @@ def sort_by_shape(copies):
                     placement.order[n_atoms:] - n_atoms,
                     placement.is_mirrored,
                     placement.distances,
+                    placement.matrix,
                 )
                 for (part, fragment, _, atoms), placement in placed
             ],

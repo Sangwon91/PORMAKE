@@ -117,18 +117,20 @@ class FrameworkNet(NamedNet):
         """The net between rods or sheets."""
         return shrink(self.network)
 
+    @property
+    def graph(self):
+        """PeriodicGraph or None: The net without coordinates, if any."""
+        if self.problem:
+            return None
+        if self.has_rods:
+            return place_rods(self.crystal, self._shrunk)[0]
+        return self.network.graph
+
     @cached_property
     def identity(self):
         """NetIdentity or None: Which known net this is."""
-        if self.has_rods:
-            if self.problem:
-                return None
-            graph, _, _ = place_rods(self.crystal, self._shrunk)
-        elif self.network.edges:
-            graph = self.network.graph
-        else:
-            return None
-        return identify(graph, self.database)
+        graph = self.graph
+        return None if graph is None else identify(graph, self.database)
 
     @cached_property
     def _correspondence(self):

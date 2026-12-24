@@ -129,28 +129,38 @@ def test_the_conclusion_comes_first(mof5):
     assert first.startswith("The blocks and the net are right")
     assert "PORMAKE builds the crystal from them" in first
 
-    parts_check, own, ideal, settled = proof.checks[0]
+    *right, own, ideal, settled = proof.checks[0]
     turned = replace(own, max_heavy_displacement=1.5, without_twist=0.1)
-    text = Proof([[parts_check, turned, ideal]], 60.0).conclusion
+    text = Proof([[*right, turned, ideal]], 60.0).conclusion
     assert "are right" in text
     assert "turned about their axes" in text
     moved = replace(own, max_heavy_displacement=1.5, without_twist=1.5)
-    text = Proof([[parts_check, moved, ideal]], 60.0).conclusion
+    text = Proof([[*right, moved, ideal]], 60.0).conclusion
     assert "differs from the crystal by up to 1.5 Å" in text
     # Where settling leads says nothing about the blocks and the net.
     far = replace(settled, max_heavy_displacement=6.0)
     for checks in (
-        [parts_check, own, ideal],
-        [parts_check, turned, ideal],
-        [parts_check, moved, ideal],
+        [*right, own, ideal],
+        [*right, turned, ideal],
+        [*right, moved, ideal],
     ):
         without = Proof([checks], 60.0).conclusion
         assert Proof([[*checks, far]], 60.0).conclusion == without
         close = Proof([[*checks, settled]], 60.0).conclusion
         assert close.startswith(without) and "blocks settled" in close
-    wrong = replace(parts_check, reason="atoms are missing or occur twice")
-    text = Proof([[wrong, own, ideal]], 60.0).conclusion
-    assert text.startswith("The blocks and the net do not describe")
+    # Only what was shown is called right.
+    wrong = [replace(c, reason="something is missing") for c in right]
+    for checks, start in (
+        (wrong, "The blocks and the net do not describe"),
+        ([wrong[0], right[1]], "The blocks do not describe"),
+        ([right[0], wrong[1]], "The blocks are right"),
+    ):
+        text = Proof([[*checks, own, ideal]], 60.0).conclusion
+        assert text.startswith(start) and "something is missing" in text
+    failed = replace(own, reason="the search was given up")
+    text = Proof([[*right, failed, ideal]], 60.0).conclusion
+    assert text.startswith("The blocks and the net are right")
+    assert "not shown that this is possible: the search was given up" in text
 
 
 def test_interpenetrating_frameworks_are_told_apart(mof5):
@@ -427,10 +437,10 @@ def test_the_result_as_plain_data_says_what_the_proof_says():
 
 def test_reasons_are_not_told_twice(mof5):
     """Without a known net there is neither a plain nor a settled build."""
-    parts_check, own, ideal, settled = pm.decompose(mof5).verify().checks[0]
+    *right, own, ideal, settled = pm.decompose(mof5).verify().checks[0]
     assert "did not have to move" in settled.explain()
     same = [replace(c, reason="its net has no name") for c in (ideal, settled)]
-    text = str(Proof([[parts_check, own, *same]], 60.0))
+    text = str(Proof([[*right, own, *same]], 60.0))
     assert text.count("its net has no name") == 1
     other = replace(settled, reason="rods and sheets do not settle")
-    assert "do not settle" in str(Proof([[parts_check, own, ideal, other]], 1))
+    assert "do not settle" in str(Proof([[*right, own, ideal, other]], 1))

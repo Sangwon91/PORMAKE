@@ -332,6 +332,38 @@ def identify(
     )
 
 
+def is_net(
+    graph: PeriodicGraph, name: str, nets: Database | None = None
+) -> bool:
+    """Check whether a graph is the net of this name.
+
+    Parameters
+    ----------
+    graph : PeriodicGraph
+        A connected graph.
+    name : str
+        Name of a known net.
+    nets : Database, optional
+        Where the known nets come from, see :func:`identify`.
+
+    Returns
+    -------
+    bool
+        Whether there is a map between all vertices and edges of both. If the
+        search for it ends without an answer, this is false.
+    """
+    pieces = components(graph)
+    if len(pieces) != 1:
+        return False
+    database = _default_database() if nets is None else nets
+    try:
+        with _quiet():
+            topology, _ = _load(database, name)
+        return _correspondence(pieces[0], topology, None) is not None
+    except (KeyError, ValueError, SearchLimitError):
+        return False
+
+
 def graph_from_topology(topology: Topology) -> PeriodicGraph:
     """Return the nodes and edges of a topology as a graph.
 

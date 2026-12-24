@@ -243,6 +243,10 @@ module. They are at the top of the modules, each with its reason.
 | `_WORTH_MENTIONING` | 0.1 | `decomposition.py` | Copies that differ by more are mentioned in the summary |
 | `_SHARE_OF_TIME` | 0.7 | `library.py` | After this part of the time for one file, `verify` begins no further check. The rest is for writing the blocks, so that a slow proof does not lose them |
 | `REPRODUCED` | 0.5 | `proof.py` | A framework is reproduced if no atom except hydrogen is farther from its place. It is a third of a bond length |
+| `FARTHEST`, `FARTHEST_HYDROGEN` | 0.5, 1.0 | `laying_back.py` | A block of which an atom or connection point is farther from its place in the crystal is not the one that is there. These are the widest limits by which copies are counted as one unit, `SAME_ENDS` and the tolerance of `superpose` in `matching.py`, so no right block fails |
+| `_PERIOD_ERROR` | 0.15 | `laying_back.py` | The same for the period of a rod or sheet, as a share of its length. `matching.py` uses this value, too |
+| `_SYMMETRY_ERROR` | 0.05 | `comparison.py` | An operation is a symmetry of a crystal if it brings every atom except hydrogen this close to an equal one. Files have about three decimals |
+| `_AS_GOOD` | 0.05 | `proof.py` | A structure that has to be mirrored is preferred to one that need not be only if it is closer by more than this (root mean square). It is the distance below which a comparison ends anyway |
 | `MAX_DISPLACEMENT` | 3.0 | `comparison.py` | Atoms farther apart are not partners |
 | `MAX_STRAIN` | 0.12 | `comparison.py` | Largest difference of lengths between two cells that are compared |
 | `CH_BOND` | 1.09 | `valence.py` | Length of the bonds to added hydrogen atoms |
