@@ -201,22 +201,23 @@ def test_every_angle_and_length_counts_once(hkust1):
 
 
 def scale(database, net, names, linker=None):
+    """Return a net and what a build without any extras says about it."""
     topology = database.get_topo(net)
     nodes = {t: database.get_bb(name) for t, name in enumerate(names)}
-    bbs = Builder().make_bbs_by_type(topology, nodes)
-    blocks, permutations = Builder()._match_nodes(topology, bbs, {}, 6)
-    for i in topology.edge_indices:
-        blocks[i] = linker and database.get_bb(linker)
-    return topology, *Scaler().scale(
-        topology, blocks, permutations, return_result=True
-    )
+    edges = {
+        tuple(t): linker and database.get_bb(linker)
+        for t in topology.unique_edge_types
+    }
+    return topology, Builder().build_by_type(
+        topology, nodes, edges, optimize_orientation=False
+    ).info
 
 
 def test_nodes_may_cross_the_faces_of_the_cell(database):
     """Where the cell begins is arbitrary, so it must not hold them back."""
-    _, _, result = scale(database, "cor", ["N237", "N214"])
-    assert result.fun < 0.2
-    assert result.loose_cell is None
+    _, info = scale(database, "cor", ["N237", "N214"])
+    assert info["relax_obj"] < 0.2
+    assert info["loose_cell"] is None
 
 
 @pytest.mark.parametrize(
@@ -225,15 +226,16 @@ def test_nodes_may_cross_the_faces_of_the_cell(database):
 )
 def test_net_that_can_fold_up_freely_stays_open(database, net, nodes, linker):
     """These fit their blocks exactly at any volume down to zero."""
-    topology, scaled, result = scale(database, net, nodes, linker)
+    topology, info = scale(database, net, nodes, linker)
+    scaled = info["topology"]
     lengths = [
         np.mean([t.get_edge_length(i) for i in t.edge_indices])
         for t in (topology, scaled)
     ]
     natural = topology.atoms.cell.volume * (lengths[1] / lengths[0]) ** 3
     assert scaled.atoms.cell.volume > 0.4 * natural
-    assert result.fun < 0.01
-    assert result.loose_cell == "volume"
+    assert info["relax_obj"] < 0.01
+    assert info["loose_cell"] == "volume"
 
 
 @pytest.mark.parametrize(
