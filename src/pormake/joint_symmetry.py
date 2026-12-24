@@ -372,13 +372,28 @@ class Symmetry:
             The full group if there is no such group.
         """
         elements = np.flatnonzero(np.isfinite(comparison.turns).all(axis=1))
-        group = self.full.group
         if len(elements) == len(comparison.turns) or not _is_closed(
-            group, elements
+            self.full.group, elements
         ):
             return self.full
-        members = _subset_elements(group, elements)
-        return Subgroup(_Group(group.subset(elements), self.net), members)
+        return self.subgroup(elements)
+
+    def subgroup(self, members):
+        """Return the group that consists of some operations.
+
+        Parameters
+        ----------
+        members : numpy.ndarray of int
+            Their numbers in the full group, in any order.
+        """
+        group = self.full.group
+        if group is None:
+            return self.full
+        members = np.sort(members)
+        return Subgroup(
+            _Group(group.subset(members), self.net),
+            _subset_elements(group, members),
+        )
 
     def subgroups(self, parent, seen):
         """Return the maximal subgroups of a group, one of each kind.
@@ -832,6 +847,29 @@ def symmetric_motions(action, layers):
     return scipy.sparse.csr_matrix(
         (entries, (rows, columns)), shape=(6 * n + 6, count)
     )
+
+
+def breaking_motions(action, subgroup, layers):
+    """Return the motions that keep a subgroup but not the whole group.
+
+    Parameters
+    ----------
+    action : Action
+        The operations of the whole group.
+    subgroup : Action
+        Some of these operations.
+    layers : numpy.ndarray of shape (d, 3)
+        Reciprocal directions along which the cell must not be strained.
+
+    Returns
+    -------
+    scipy.sparse.csr_matrix of shape (6 n + 6, m)
+        Orthonormal motions as columns.
+    """
+    motions = symmetric_motions(subgroup, layers)
+    shared = (symmetric_motions(action, layers).T @ motions).toarray()
+    values, vectors = np.linalg.eigh(shared.T @ shared)
+    return scipy.sparse.csr_matrix(motions @ vectors[:, values < 0.5])
 
 
 def kept_directions(turns):

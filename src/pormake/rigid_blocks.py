@@ -78,6 +78,9 @@ MAX_MOVE = 0.6
 # The search ends when a step lowers the strain by less than this fraction.
 CONVERGED = 1e-10
 
+# Step (angstrom, radians) for the differences that tell a curvature.
+CURVATURE_STEP = 1e-3
+
 # Equations with more unknowns than this are solved as sparse ones.
 MAX_DENSE = 400
 
@@ -290,7 +293,8 @@ class RigidBlocks:
         every joint. There is no limit at first.
     clearance : float
         Atoms overlap if they are closer than the smallest distance that is
-        tolerated times this factor, 1 at first and at most 1.1.
+        tolerated times this factor, 1 at first and at most 1.1. With 0 they
+        pass through each other.
     """
 
     def __init__(self, blocks, joints, cell):
@@ -614,7 +618,7 @@ class RigidBlocks:
             self._add_hinges(rows, arrangement)
         self._add_planes(rows, arrangement)
         self._add_contacts(rows, arrangement)
-        if self._pairs is not None:
+        if self._pairs is not None and self.clearance:
             self._add_overlaps(rows, arrangement)
         self._add_shortfall(rows, arrangement)
         return rows
@@ -893,6 +897,40 @@ class RigidBlocks:
             if gain < CONVERGED * max(1.0, strain) and size < 1e-4:
                 break
         return arrangement, self.strain(arrangement)
+
+    def softest_motion(self, arrangement, motions):
+        """Return the motion along which the strain curves upwards least.
+
+        Parameters
+        ----------
+        arrangement : Arrangement
+            Where no motion changes the strain at first.
+        motions : scipy.sparse.csr_matrix of shape (6 n + 6, m)
+            Orthonormal motions (columns) to combine.
+
+        Returns
+        -------
+        motion : numpy.ndarray of shape (6 n + 6,)
+            The step in which the block that moves farthest does so by 1
+            angstrom or radian.
+        curvature : float
+            Second derivative of the strain, for a step of length 1. The
+            arrangement is no minimum if it is negative.
+        """
+        self.find_pairs(arrangement)
+
+        def slope(step):
+            moved = self.moved(arrangement, motions @ step)
+            residuals, jacobian = self.residuals(moved)
+            return 2 * (jacobian @ motions).T @ residuals
+
+        steps = CURVATURE_STEP * np.eye(motions.shape[1])
+        curvatures = np.array([slope(s) - slope(-s) for s in steps])
+        curvatures /= 2 * CURVATURE_STEP
+        values, vectors = np.linalg.eigh((curvatures + curvatures.T) / 2)
+        motion = motions @ vectors[:, 0]
+        farthest = np.linalg.norm(motion.reshape(-1, 3), axis=1).max()
+        return motion / farthest, float(values[0])
 
     def lay_hinges(self, arrangement):
         """Turn the atoms with a soft angle towards their neighbors.
