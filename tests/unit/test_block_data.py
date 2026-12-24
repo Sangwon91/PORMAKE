@@ -253,7 +253,7 @@ def test_bonds_and_distances_fit_the_covalent_radii(blocks):
             overlapping.add(block.name)
     assert overlong == set()
     assert too_short == {"N191", "N349", "N655"}
-    assert overlapping == {"N15"}
+    assert overlapping == set()
 
 
 def test_no_atom_is_on_a_foreign_connection_point(blocks):
