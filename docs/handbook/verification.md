@@ -111,17 +111,22 @@ net, even if `max_rmsd` is small.
 `pormake.decompose` and `verify` were measured once with crystals that nobody had looked at
 during the development: 300 chosen at random from the CoRE MOF 2019 set (without solvent) and
 100 from the CURATED COFs. "Within 0.5 Å" means that no atom but hydrogen is farther from its
-place, which is stricter than a mean value.
+place, which is stricter than a mean value. The cells are laid on each other before, by
+stretching one of them, so their difference has a column of its own.
 
-| | 300 MOFs | 100 COFs |
-| --- | --- | --- |
-| Taken apart | 258 | 97 |
-| Blocks and net proven right | 257 | 97 |
-| Built on the net of the crystal, within 0.5 Å | 101 | 28 |
-| The same, if linkers may be turned about their axis | 123 | 64 |
-| Built on the ideal net, without settling, within 0.5 Å | 31 | 17 |
-| Built on the ideal net, with settling, within 0.5 Å | 74 | 45 |
-| At least one of these three builds within 0.5 Å | 141 | 50 |
+The first two rows say that the crystal was taken apart in the right way: put back where they
+were, the blocks give every atom and every bond exactly once, and every edge of the net is a
+bond between two blocks. Only the other rows say how well PORMAKE builds the crystal itself.
+
+| | 300 MOFs | cells within 2 % | 100 COFs | cells within 2 % |
+| --- | --- | --- | --- | --- |
+| Taken apart | 258 | | 97 | |
+| Blocks and net proven right | 257 | | 97 | |
+| Built on the net of the crystal, within 0.5 Å | 101 | 100 | 28 | 28 |
+| The same, if linkers may be turned about their axis | 123 | 122 | 64 | 64 |
+| Built on the ideal net, without settling, within 0.5 Å | 31 | 14 | 17 | 16 |
+| Built on the ideal net, with settling, within 0.5 Å | 74 | 68 | 45 | 40 |
+| At least one of these three builds within 0.5 Å | 141 | 138 | 50 | 48 |
 
 Of the 45 that were refused, 30 are disordered in a way that the file does not resolve, 11 are
 oxides whose metal atoms are joined in all directions without a linker, 3 consist of
