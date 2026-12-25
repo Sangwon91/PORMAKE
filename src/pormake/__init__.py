@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     from .periodic_block import PeriodicBlock, cut_blocks, load_periodic_block
     from .periodic_builder import PeriodicBuilder, stack
     from .scaler import Scaler
+    from .single_atoms import single_atom
     from .topology import Topology
 
 try:
@@ -96,6 +97,7 @@ _MODULE_OF = {
     "max_interpenetration": "packing",
     "remove_linkers": "capping",
     "remove_nodes": "capping",
+    "single_atom": "single_atoms",
     "stack": "periodic_builder",
     "stack_layers": "packing",
     "vacancy": "capping",
@@ -120,6 +122,7 @@ __all__ = [
     "max_interpenetration",
     "remove_linkers",
     "remove_nodes",
+    "single_atom",
     "stack",
     "stack_layers",
     "utils",

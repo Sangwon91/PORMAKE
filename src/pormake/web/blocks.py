@@ -14,6 +14,7 @@ from ase.io.extxyz import key_val_str_to_dict
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from .. import single_atoms
 from ..building_block import BuildingBlock
 from ..database import Database
 from ..fits import good_fits, mirror_gain
@@ -110,7 +111,8 @@ def load_block(database: Database, reference: str) -> Block:
     """Load a bundled building block, or one from an ``.xyz`` file.
 
     The rods and sheets that come with PORMAKE, and their linkers, are not in
-    the database but are found by their names all the same.
+    the database but are found by their names all the same. So are the nodes
+    of :mod:`pormake.single_atoms`.
 
     Raises
     ------
@@ -122,7 +124,10 @@ def load_block(database: Database, reference: str) -> Block:
     if is_file(reference):
         return read_block_file(Path(reference))
     # The database looks up the last part of a path, whatever comes before.
-    if reference in database.building_block_list:
+    if (
+        reference in database.building_block_list
+        or single_atoms.from_name(reference) is not None
+    ):
         return database.get_building_block(reference)
     if reference in periodic_block_names():
         return load_periodic_block(reference)

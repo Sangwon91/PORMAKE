@@ -12,6 +12,7 @@ import threading
 import warnings
 from pathlib import Path
 
+from . import single_atoms
 from .building_block import BuildingBlock
 from .log import logger
 from .rcsr import (
@@ -264,7 +265,11 @@ class Database:
         return self.get_topology(name, copies=copies)
 
     def get_building_block(self, name):
-        """Load a building block by name from the ``.xyz`` library.
+        """Return a building block by name.
+
+        It comes from the ``.xyz`` library. Names like ``N_octahedral_Fe`` that
+        are not there describe a single atom as a node, see
+        :mod:`pormake.single_atoms`.
 
         Parameters
         ----------
@@ -288,6 +293,9 @@ class Database:
         path = self.bb_dir / (stem + ".xyz")
 
         if not path.is_file():
+            atom = single_atoms.from_name(stem)
+            if atom is not None:
+                return atom
             raise BuildingBlockNotFoundError(
                 f"there is no building block {stem!r} in {self.bb_dir}."
                 + did_you_mean(stem, self.bb_list)
