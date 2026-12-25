@@ -73,9 +73,8 @@ def has_room(n_atoms, cell):
     cell : numpy.ndarray of shape (3, 3)
         Lattice vectors as rows.
     """
-    a, b, c = cell
-    faces = [np.cross(b, c), np.cross(c, a), np.cross(a, b)]
-    volume = abs(a @ faces[0])
+    faces = np.cross(cell[[1, 2, 0]], cell[[2, 0, 1]])
+    volume = abs(cell[0] @ faces[0])
     return bool(
         volume > MIN_CELL_HEIGHT * np.linalg.norm(faces, axis=1).max()
         and n_atoms <= MAX_DENSITY * volume

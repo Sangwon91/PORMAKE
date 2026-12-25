@@ -49,6 +49,10 @@ MAX_ATOM_SHIFT = 0.6
 # image (degrees). Copies of a draft in a larger cell differ by 1e-5.
 EXACT = 1e-3
 
+# The same where only the largest turn counts, which is compared with a degree or
+# more. Blocks from crystals are not quite as symmetric as their type.
+NEARLY_EXACT = 0.02
+
 # A structure with more operations times blocks than this, like a supercell of
 # thousands of blocks, is relaxed without symmetry, to save memory.
 MAX_IMAGES = 1_000_000
@@ -198,6 +202,7 @@ class Symmetry:
             operations = found if n_images <= MAX_IMAGES else _IDENTITY
         group = _Group(operations, self.net) if unique is not None else None
         self.full = Subgroup(group, np.arange(group.order if group else 1))
+        self._symbols = {}
 
     def min_volume(self, cell):
         """Return the volume below which the net counts as folded up.
@@ -448,11 +453,15 @@ class Symmetry:
         """
         if self.full.group is None or len(members) == 1:
             return "P1"
-        operations = self.full.group.subset(np.sort(members))
-        try:
-            return _space_group(self.lattice, operations)[0]
-        except ModuleNotFoundError:
-            return ""
+        members = np.sort(members)
+        key = members.tobytes()
+        if key not in self._symbols:
+            operations = self.full.group.subset(members)
+            try:
+                self._symbols[key] = _space_group(self.lattice, operations)[0]
+            except ModuleNotFoundError:
+                self._symbols[key] = ""
+        return self._symbols[key]
 
 
 def _symmetric_cell(cell, rotations):
@@ -643,7 +652,7 @@ class Shapes:
         # The angle of a hinge is free, so it has no shape to compare.
         self.solid = ~model.hinges
 
-    def compare(self, action, arrangement):
+    def compare(self, action, arrangement, exact=EXACT):
         """Compare an arrangement with its images.
 
         An arrangement often has some operations already, such as the
@@ -656,6 +665,9 @@ class Shapes:
             The operations.
         arrangement : Arrangement
             Where the blocks are.
+        exact : float, optional
+            How far (angstrom and degrees) the arrangement may be from having an
+            operation that is treated like this.
 
         Returns
         -------
@@ -681,7 +693,8 @@ class Shapes:
         for g in order.tolist():
             if rows[g] >= 0:
                 continue
-            correction, turn, is_exact = compare_one(g)
+            correction, turn, deviation = compare_one(g)
+            is_exact = deviation < exact
             element = int(action.members[g])
             if is_exact and compared:
                 generators.append(element)
@@ -706,7 +719,7 @@ class Shapes:
         callable
             Takes the number of an operation. It returns the rotations that
             turn each block onto its image, the largest angle of them, and
-            whether the arrangement has the operation already.
+            how far the arrangement is from having the operation already.
         """
         n = self.model.n
         rows = np.flatnonzero(self.solid[self.owners])
@@ -736,7 +749,7 @@ class Shapes:
             fits[goal[errors > MAX_ASYMMETRY]] = False
             turned = _angles(rotation).max() if fits.all() else np.inf
             farthest = max(turned, farthest, errors.max(initial=0.0))
-            return rotation, turned, farthest < EXACT
+            return rotation, turned, farthest
 
         return compare
 

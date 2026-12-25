@@ -74,7 +74,9 @@ HINGE_WEIGHT = BEND_WEIGHT / 12
 SKIN = 0.8
 
 # They are chosen from a list that reaches this far, which holds for many steps.
+# It is not worth its time if distances change by more than this in one of them.
 WIDE_SKIN = 3.0
+SMALL_DRIFT = 0.8
 
 # Bounds of the search for a minimum: steps, attempts to shorten a step,
 # enough to get from the least damping to the most, and the longest step of a
@@ -85,6 +87,13 @@ MAX_MOVE = 0.6
 
 # The search ends when a step lowers the strain by less than this fraction.
 CONVERGED = 1e-10
+
+# Where many arrangements are compared, a search also ends when two steps in a row
+# lower the strain by less than the first fraction, and when it would take more
+# than 20 times as many steps as the last 10 to become as good as another one.
+NEARLY_CONVERGED = 1e-6
+PACE_STEPS = 10
+MAX_PACES = 20
 
 # Step (angstrom, radians) for the differences that tell a curvature.
 CURVATURE_STEP = 1e-3
@@ -109,6 +118,8 @@ STRAINS = np.array(
         [[0, 0.5**0.5, 0], [0.5**0.5, 0, 0], [0, 0, 0]],
     ]
 )
+
+_STRAIN_ROWS = STRAINS.reshape(6, 9)
 
 # What each of them adds to the parts of a vector, for vectors as rows.
 _STRAINED = STRAINS.transpose(1, 2, 0).reshape(3, 18)
@@ -145,6 +156,24 @@ class Arrangement(NamedTuple):
     centers: np.ndarray
     rotations: np.ndarray
     cell: np.ndarray
+
+
+class Path(NamedTuple):
+    """The way from an arrangement to one of less strain.
+
+    Attributes
+    ----------
+    arrangement : Arrangement
+        Where it ends.
+    strains : list of float
+        The strain at first and after every step.
+    is_done : bool
+        Whether more steps would change nothing worth it.
+    """
+
+    arrangement: Arrangement
+    strains: list
+    is_done: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,6 +272,34 @@ class _AcrossHinges:
     hinges: np.ndarray
     first: _Ends
     second: _Ends
+
+
+class _Pairs(NamedTuple):
+    """Atoms that touch or may do so soon.
+
+    Attributes
+    ----------
+    first, second : numpy.ndarray of int, shape (m,)
+        The atoms of each pair, which is listed once.
+    images : numpy.ndarray of int, shape (m, 3)
+        Lattice translations of the second one.
+    sums : numpy.ndarray of shape (m,)
+        The smallest distances that are tolerated.
+    positions : numpy.ndarray of shape (n_atoms, 3)
+        Where all atoms were when the list was made.
+    cell : numpy.ndarray of shape (3, 3)
+        The cell then.
+    skin : float
+        How much farther (angstrom) than their contact the atoms were at most.
+    """
+
+    first: np.ndarray
+    second: np.ndarray
+    images: np.ndarray
+    sums: np.ndarray
+    positions: np.ndarray
+    cell: np.ndarray
+    skin: float
 
 
 class _Moving:
@@ -483,6 +540,7 @@ class RigidBlocks:
         self._collect_hinge_twists()
         self.set_shapes(self.points, self.directions)
         self._pairs = self._wide_pairs = None
+        self._latest = None, None
 
     @staticmethod
     def _real_positions(block):
@@ -627,9 +685,9 @@ class RigidBlocks:
             np.vstack([bonds, np.reshape(between, (-1, 2))]).astype(int),
             np.vstack([np.zeros((len(bonds), 3), int), self.images]),
         )
-        self._near = np.unique(
-            self._pair_codes(near[:, 0], near[:, 1], near[:, 2:])
-        )
+        codes = self._pair_codes(near[:, 0], near[:, 1], near[:, 2:])
+        # The last one is larger than any other, so there always is a next one.
+        self._near = np.append(np.unique(codes), np.iinfo(np.int64).max)
 
     # --- Twist and contacts across a joint ---------------------------------
 
@@ -973,11 +1031,16 @@ class RigidBlocks:
 
     def positions(self, arrangement):
         """Return the positions of all atoms without connection points."""
-        centers, rotations, _ = arrangement
-        bodies = self.atoms.bodies
-        return centers[bodies] + np.einsum(
-            "mi,mij->mj", self.atoms.vectors, rotations[bodies]
-        )
+        # The same ones are often asked for again.
+        latest, positions = self._latest
+        if latest is not arrangement:
+            centers, rotations, _ = arrangement
+            bodies = self.atoms.bodies
+            positions = centers[bodies] + np.einsum(
+                "mi,mij->mj", self.atoms.vectors, rotations[bodies]
+            )
+            self._latest = arrangement, positions
+        return positions
 
     def find_pairs(self, arrangement):
         """List the atoms that touch or nearly do.
@@ -988,31 +1051,37 @@ class RigidBlocks:
             Whether the cell has room for the atoms at all.
         """
         positions, cell = self.positions(arrangement), arrangement.cell
-        self._pairs = None
+        latest, self._pairs = self._pairs, None
         if not has_room(len(positions), cell):
             return False
         if not self.clearance:
             return True
-        first, second, images, sums = self._near_pairs(positions, cell)
+        # A list that reaches far is worth its time once atoms move little.
+        drift = np.inf if latest is None else self._drift(latest, arrangement)
+        first, second, images, sums = self._near_pairs(
+            arrangement, WIDE_SKIN if drift < SMALL_DRIFT else SKIN
+        )
         apart = positions[second] - positions[first] + images @ cell
         close = np.flatnonzero(
             np.einsum("mi,mi->m", apart, apart) < (sums + SKIN) ** 2
         )
-        self._pairs = (
-            first[close],
-            second[close],
-            images[close],
-            sums[close],
-            positions,
-            cell,
-        )
+        pairs = first[close], second[close], images[close], sums[close]
+        self._pairs = _Pairs(*pairs, positions, cell, SKIN)
         return True
 
-    def _near_pairs(self, positions, cell):
+    def _near_pairs(self, arrangement, skin):
         """List the atoms that may touch before they have moved far.
 
-        Searching the whole cell takes much longer than looking through this
-        list, which stays valid for most of the steps.
+        Searching the whole cell takes much longer than looking through a list
+        that reaches far, which stays valid for many steps.
+
+        Parameters
+        ----------
+        arrangement : Arrangement
+            Where the blocks are.
+        skin : float
+            How much farther (angstrom) than their contact atoms may be if a
+            new list is needed.
 
         Returns
         -------
@@ -1021,32 +1090,30 @@ class RigidBlocks:
         sums : numpy.ndarray of shape (m,)
             The smallest distances that are tolerated.
         """
-        if self._wide_pairs is not None:
-            pairs, old, old_cell = self._wide_pairs
-            # What all atoms do together with the cell changes a distance by no
-            # larger fraction than the strain.
-            strain = np.linalg.solve(old_cell, cell)
-            moved = positions - old @ strain
-            moved -= moved.mean(axis=0)
-            farthest = np.einsum("mi,mi->m", moved, moved).max() ** 0.5
-            stretch = np.linalg.norm(strain - np.eye(3))
-            reach = 2 * self._radii.max() + WIDE_SKIN
-            if 2 * farthest + stretch * reach < WIDE_SKIN - SKIN:
-                return pairs
+        wide = self._wide_pairs
+        if wide and self._drift(wide, arrangement) < wide.skin - SKIN:
+            return wide[:4]
+        positions, cell = self.positions(arrangement), arrangement.cell
         first, second, _, images = _touching_pairs(
-            positions, cell, self._radii + WIDE_SKIN / 2
+            positions, cell, self._radii + skin / 2
         )
         # Every pair is listed in both directions. Keep one.
-        order = images @ np.array([1 << 20, 1 << 10, 1])
+        half = np.flatnonzero(first <= second)
+        first, second, images = first[half], second[half], images[half]
         bodies = self.atoms.bodies
-        keep = (first < second) | ((first == second) & (order > 0))
-        keep &= (bodies[first] != bodies[second]) | images.any(axis=1)
+        keep = bodies[first] != bodies[second]
+        order = images @ np.array([1 << 20, 1 << 10, 1])
+        keep |= (first < second) & (order != 0) | (order > 0)
+        codes = self._pair_codes(first, second, images)
+        # Looking them up in a sorted list is faster than numpy.isin.
+        places = np.searchsorted(self._near, codes)
+        keep &= self._near[places] != codes
         first, second, images = first[keep], second[keep], images[keep]
-        apart = ~np.isin(self._pair_codes(first, second, images), self._near)
-        first, second, images = first[apart], second[apart], images[apart]
-        pairs = first, second, images, self._radii[first] + self._radii[second]
-        self._wide_pairs = pairs, positions, cell
-        return pairs
+        sums = self._radii[first] + self._radii[second]
+        pairs = _Pairs(first, second, images, sums, positions, cell, skin)
+        if skin > SKIN:
+            self._wide_pairs = pairs
+        return pairs[:4]
 
     def closest(self, arrangement):
         """Return how close atoms of different blocks come to each other.
@@ -1060,7 +1127,7 @@ class RigidBlocks:
         """
         if not self.find_pairs(arrangement):
             return 0.0
-        first, second, images, sums, positions, cell = self._pairs
+        first, second, images, sums, positions, cell, _ = self._pairs
         apart = positions[second] + images @ cell - positions[first]
         return float(np.min(_lengths(apart) / sums, initial=np.inf))
 
@@ -1075,15 +1142,33 @@ class RigidBlocks:
         pairs = first.astype(np.int64) * len(self.numbers) + second
         return pairs * (1 << 30) + (images + 512) @ strides
 
+    def _drift(self, pairs, arrangement):
+        """Return by how much distances can have changed since a list was made.
+
+        Parameters
+        ----------
+        pairs : _Pairs
+            The list. Only distances that it reaches to are looked at.
+        arrangement : Arrangement
+            Where the blocks are now.
+        """
+        # What all atoms do together with the cell changes a distance by no
+        # larger fraction than the strain.
+        strain = np.linalg.solve(pairs.cell, arrangement.cell)
+        moved = self.positions(arrangement) - pairs.positions @ strain
+        moved -= moved.mean(axis=0)
+        stretch = np.linalg.norm(strain - np.eye(3))
+        reach = 2 * self._radii.max() + pairs.skin
+        return 2 * _lengths(moved).max() + stretch * reach
+
     def _is_outdated(self, arrangement):
-        """Return whether atoms moved too far for the list of pairs."""
+        """Return whether atoms may touch that are not in the list of pairs."""
+        if not self.clearance:
+            return False
         if self._pairs is None:
             return True
-        *_, positions, cell = self._pairs
-        moved = self.positions(arrangement) - positions
-        strained = arrangement.cell - cell
-        longest = max(_lengths(moved).max(), _lengths(strained).max())
-        return longest > SKIN / 4
+        beyond = (self.clearance - 1) * 2 * self._radii.max()
+        return self._drift(self._pairs, arrangement) > SKIN - beyond
 
     # --- Relaxation ---------------------------------------------------------
 
@@ -1105,7 +1190,7 @@ class RigidBlocks:
         """
         centers, rotations, cell = arrangement
         shifts, turns = step[: 6 * self.n].reshape(2, self.n, 3)
-        strain = np.eye(3) + np.tensordot(step[-6:], STRAINS, 1)
+        strain = np.eye(3) + (step[-6:] @ _STRAIN_ROWS).reshape(3, 3)
         return Arrangement(
             centers @ strain + shifts,
             rotations @ _rotations(turns),
@@ -1135,41 +1220,69 @@ class RigidBlocks:
         TimeIsOver
             If a limit was set with :func:`pormake.time_limit.until`.
         """
+        path = self.descend(arrangement, motions, steps)
+        return path.arrangement, path.strains[-1]
+
+    def descend(self, arrangement, motions, steps, goal=None):
+        """Lower the strain of an arrangement, exactly or as far as worth it.
+
+        Parameters
+        ----------
+        arrangement, motions, steps
+            As for :meth:`relax`.
+        goal : float, optional
+            Strain that another arrangement has already. If it is given, the
+            search ends where little changes any more, or where it will not
+            come down to this strain.
+
+        Returns
+        -------
+        Path
+        """
         motions = self._prepared(motions)
         damping = 1e-2
         self.find_pairs(arrangement)
         rows = self._rows(arrangement)
-        strain = rows.strain()
+        strains = [rows.strain()]
         for _ in range(steps):
+            strain = strains[-1]
             reduced = rows.jacobian() @ motions
             gradient = reduced.T @ rows.vector()
             if np.abs(gradient).max() < 1e-9:
-                break
+                return Path(arrangement, strains, True)
             solve = _damped_solver(reduced.T @ reduced, gradient)
+            least = CONVERGED * max(1.0, strain)
             for _ in range(MAX_ATTEMPTS):
                 check_time()
-                step = -(motions @ solve(damping))
+                amounts = solve(damping)
+                # By how much the strain would fall if it were a parabola. At a
+                # minimum no shorter step is worth trying.
+                if amounts @ (gradient + damping * amounts) < least:
+                    return Path(arrangement, strains, True)
+                step = -(motions @ amounts)
                 size = _lengths(step.reshape(-1, 3)).max()
                 step *= min(1.0, MAX_MOVE / size)
                 trial = self.moved(arrangement, step)
                 rows = self._rows(trial)
-                trial_strain = rows.strain()
-                if trial_strain < strain:
+                strain = rows.strain()
+                if strain < strains[-1]:
                     break
                 damping *= 6
             else:
-                break
-            gain = strain - trial_strain
+                return Path(arrangement, strains, True)
+            gain = strains[-1] - strain
             arrangement = trial
             damping = max(damping / 5, 1e-9)
-            strain = trial_strain
             if self._is_outdated(arrangement):
                 self.find_pairs(arrangement)
                 rows = self._rows(arrangement)
                 strain = rows.strain()
-            if gain < CONVERGED * max(1.0, strain) and size < 1e-4:
-                break
-        return arrangement, self.strain(arrangement)
+            strains.append(strain)
+            if gain < least and size < 1e-4:
+                return Path(arrangement, strains, True)
+            if goal is not None and _is_enough(strains, goal):
+                return Path(arrangement, strains, True)
+        return Path(arrangement, strains, False)
 
     def _prepared(self, motions):
         """Return motions as a full matrix if they are few, else as sparse."""
@@ -1263,6 +1376,26 @@ class RigidBlocks:
             )
             placed.append(copy)
         return placed
+
+
+def _is_enough(strains, goal):
+    """Return whether a search that is one of many should end.
+
+    Parameters
+    ----------
+    strains : list of float
+        The strain at first and after every step.
+    goal : float
+        What another arrangement has.
+    """
+    strain = strains[-1]
+    if len(strains) > 2 and strains[-3] - strain < NEARLY_CONVERGED * strain:
+        return True
+    # The first step often gains more than all others.
+    if len(strains) < PACE_STEPS + 2:
+        return False
+    gain = strains[-1 - PACE_STEPS] - strain
+    return strain - goal > MAX_PACES * gain
 
 
 def _step(linker, directions):
@@ -1451,9 +1584,16 @@ def _damped_solver(normal, gradient):
     size = len(gradient)
     if size <= MAX_DENSE:
         dense = normal if isinstance(normal, np.ndarray) else normal.toarray()
-        return lambda damping: scipy.linalg.solve(
-            dense + damping * np.eye(size), gradient, assume_a="pos"
-        )
+
+        def solve(damping):
+            damped = dense + damping * np.eye(size)
+            # The checks of scipy.linalg.solve take longer than the solution.
+            _, solution, failed = scipy.linalg.lapack.dposv(damped, gradient)
+            return (
+                scipy.linalg.lstsq(damped, gradient)[0] if failed else solution
+            )
+
+        return solve
     ones = scipy.sparse.identity(size, format="csc")
     return lambda damping: scipy.sparse.linalg.splu(
         (normal + damping * ones).tocsc(),
