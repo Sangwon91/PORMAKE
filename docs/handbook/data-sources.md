@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
 | Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 235 | XYZ with `X` atoms and a bond list |
-| Older files of 53 of them | `src/pormake/database/bbs_as_in_0.2/` | 53 | The same, see [below](#blocks-that-lacked-atoms) |
+| Older files of 53 of them | `src/pormake/database/bbs_before_repair/` | 53 | The same, see [below](#blocks-that-lacked-atoms) |
 | Rods, sheets and their linkers | `src/pormake/database/periodic_bbs/` | 9 | The same, rods and sheets as extended XYZ with a lattice |
 | Symmetry operations | `src/pormake/nets/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
 
@@ -246,9 +246,10 @@ atoms. These rules were kept, and hold for the next one, too:
   edge of the cluster. `N419` has the symmetry T_d.
 - A terminal oxygen atom is a water molecule if its bond is long. `N9` and `N354` got three
   of them. Such a cluster has the charge +1. In materials like MIL-100, one of the three is
-  hydroxide or fluoride instead, but nothing in the block tells which.
+  hydroxide or fluoride instead, but nothing in the block tells which. In `N134`, the oxygen atom between
+  the three nickel atoms stayed oxide, which gives the charge −2. It may be hydroxide.
 
-`Database(repaired=False)` takes these blocks from `bbs_as_in_0.2`, where they are without the
+`Database(repaired=False)` takes these blocks from `bbs_before_repair`, where they are without the
 added atoms. Their connection points are the corrected ones, so they are not the files of 0.2.3.
 The list of names, the web page and the command do not know this folder.
 `pormake.decompose` compares with the complete blocks: a crystal whose file lacks these

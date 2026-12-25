@@ -132,7 +132,7 @@ class Database:
         if bb_dir is None:
             self.bb_dir = db_path / "bbs"
             if not repaired:
-                self._older_bb_dir = db_path / "bbs_as_in_0.2"
+                self._older_bb_dir = db_path / "bbs_before_repair"
             logger.debug("Default building block DB is loaded.")
         else:
             self.bb_dir = Path(bb_dir)

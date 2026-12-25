@@ -1,6 +1,6 @@
 """Bundled blocks that lacked atoms up to 0.2 are complete, and nothing else moved.
 
-The files that they replace are in ``bbs_as_in_0.2``.
+The files that they replace are in ``bbs_before_repair``.
 """
 
 from collections import Counter
@@ -15,7 +15,7 @@ import pormake
 from pormake.metals import METAL_LIKE
 
 DATABASE = Path(pormake.__file__).parent / "database"
-OLDER = DATABASE / "bbs_as_in_0.2"
+OLDER = DATABASE / "bbs_before_repair"
 
 METALS = set(METAL_LIKE) - {"B", "Si", "Ge", "As"}
 
