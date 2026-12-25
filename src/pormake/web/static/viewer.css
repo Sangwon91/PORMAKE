@@ -1,0 +1,52 @@
+/* The 3D view inside of #viewer and its controls in #view-tools. The page
+   decides about their place and size. */
+
+.view-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.view-canvas:active { cursor: grabbing; }
+.view-measuring .view-canvas { cursor: crosshair; }
+
+/* Distances and angles over the picture */
+
+.view-ruler { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.view-ruler-halo { stroke: var(--page); stroke-width: 5; stroke-opacity: 0.7; stroke-linecap: round; }
+.view-ruler-line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; }
+.view-ruler-ring { fill: var(--page); stroke: var(--accent); stroke-width: 2; }
+.view-ruler-text {
+  fill: var(--text);
+  stroke: var(--page);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  font: 600 13px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Controls */
+
+.view-tools { margin-top: 0.4rem; font-size: 0.93rem; }
+.view-bar { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; align-items: center; }
+.view-bar + .view-bar { column-gap: 0.9rem; }
+.view-bar + .view-bar { margin-top: 0.35rem; }
+.view-tools label { display: inline-flex; gap: 0.35rem; align-items: center; margin: 0; font-weight: 400; }
+.view-choice { color: var(--muted); }
+.view-tools select { width: auto; min-height: 1.8rem; padding: 0.1rem 0.3rem; }
+.view-tools button { min-height: 1.8rem; padding: 0.1rem 0.6rem; }
+.view-tools button[aria-pressed="true"], .view-tools button[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+.view-tools input[type="checkbox"] { min-height: 0; margin: 0; accent-color: var(--accent); }
+.view-note:not(:empty) { margin-top: 0.3rem; }
+.view-note { color: var(--muted); font-variant-numeric: tabular-nums; }
+.view-bad { color: var(--bad); }
+
+@media (max-width: 1023px) {
+  .view-tools select, .view-tools button { min-height: 2.5rem; font-size: 16px; }
+  .view-check { min-height: 2rem; }
+}

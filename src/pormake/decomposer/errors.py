@@ -1,0 +1,50 @@
+"""The error of the decomposer."""
+
+
+class DecompositionError(ValueError):
+    """A crystal cannot be read or taken apart; the message says why.
+
+    Parameters
+    ----------
+    reason : str
+        Why, in whole sentences if there is advice.
+    options : dict, optional
+        Options of :func:`decompose` with which there is an answer.
+    purpose : str, optional
+        What these options do, beginning with "to".
+
+    Attributes
+    ----------
+    reason : str
+        As given. ``str(error)`` adds the advice to it.
+    options : dict
+        As given, empty if no option helps.
+    advice : str
+        How to pass the options in Python, empty if there are none.
+
+    Examples
+    --------
+    >>> try:
+    ...     parts = pm.decompose(path)
+    ... except DecompositionError as error:
+    ...     parts = pm.decompose(path, **error.options)
+    """
+
+    def __init__(self, reason, *, options=None, purpose=""):
+        """Keep the reason and the options apart."""
+        super().__init__(reason)
+        self.reason = str(reason)
+        self.options = dict(options or {})
+        self._purpose = purpose
+
+    @property
+    def advice(self):
+        """str: How to pass the options in Python."""
+        if not self.options:
+            return ""
+        passed = " and ".join(f"{k}={v!r}" for k, v in self.options.items())
+        return " ".join(["Pass", passed, self._purpose]).strip() + "."
+
+    def __str__(self):
+        """Return the reason and the advice."""
+        return " ".join(filter(None, [self.reason, self.advice]))

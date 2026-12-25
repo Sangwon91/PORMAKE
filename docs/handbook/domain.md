@@ -94,8 +94,13 @@ for i in pcu.edge_indices:
 
 A **building block** is a rigid group of atoms with **connection points**. A
 connection point is a dummy atom `X` that marks where the next block is attached.
-It is bonded to one real atom of the block. When two blocks are joined, both `X`
-atoms disappear and the two atoms behind them are bonded.
+It is bonded to one real atom of the block, its **anchor**. When two blocks are joined,
+both `X` atoms disappear and the two anchors are bonded.
+
+An `X` without an anchor is an **open end**. The block touches its neighbour there, and no
+bond is made. An atom whose neighbour has an open end loses its partner, and a warning says
+so. A block may consist of open ends only: as a linker it is a distance, as a node a
+**vacancy**.
 
 | Kind | Connection points | Goes on | Bundled names |
 | --- | --- | --- | --- |
@@ -119,7 +124,9 @@ at a **joint**. Flat groups prefer to lie in one plane, because this keeps them
 conjugated. Atoms on both sides of the joint need room. PORMAKE weighs one against the
 other and finds a **preferred angle** between the two planes: 0 degrees for a
 carboxylate on a benzene ring, about 40 for two benzene rings, as in biphenyl, and up
-to 90 for a carboxylate between two bulky groups.
+to 90 for a carboxylate between two bulky groups. The bonds of a bent linker, for example
+an imidazolate, leave it at an angle to the axis, and then the twist also has to continue
+the bonds of the nodes.
 
 `info["twist_residuals"]` says how far each joint is from its preferred angle, in
 degrees, and `info["max_twist"]` is the largest of these values. 0 means that every
@@ -132,6 +139,32 @@ apart, but the linkers can.
 The **strain** of a structure is the sum of what is wrong with it: twisted, stretched
 and bent joints, and overlapping atoms. `Builder` compares structures by it. It has no
 physical unit and is not an energy of the material.
+
+In the end the blocks **settle**: all of them move and turn as rigid bodies, and the cell
+changes with them, until the strain is least. Before, every linker lies on the straight line
+between two nodes. A **bent** linker, such as an imidazolate or the oxygen of a zeolite, has to
+leave it, and the nodes turn towards it. A net **folds up** if its blocks can turn together until
+the pores are gone, without any strain. Its volume is then not determined by the blocks.
+
+## Defect and cap
+
+Real crystals lack some linkers and clusters. The net keeps all its slots, so each missing
+block is replaced by one with the same connection points and hardly any atoms. A **cap**, one
+atom or a small group, takes the place of the bond where the neighbour is still there.
+Where the neighbour is missing too, the end is open.
+
+Such a block remembers the one it `replaces`. `Builder` arranges the whole structure
+without defects and exchanges these blocks at the end. So a defect moves nothing but the caps.
+Permutations given by the user say how the original linker lies, and the cap goes to
+the end that has a neighbour. Every cap was made on its own, so two caps in one slot can
+overlap, unlike the atoms of any other block.
+In a real crystal, the atoms next to a defect relax a little; this is left to the programs
+that relax the whole structure.
+
+A linker can also be a pair of molecules held by **hydrogen bonds**, such as two carboxylic
+acids. They are no bonds in `Framework.bonds` nor in the CIF file: simulation programs
+take every listed bond for a covalent one and leave out the forces between its atoms, which
+are what holds the pair.
 
 ## Rod and sheet blocks
 
@@ -160,6 +193,51 @@ A rod can be **chiral**, which means that it differs from its mirror image. The 
 of MOF-74 is chiral, and the crystal contains both hands. `PeriodicBuilder` therefore
 may mirror a rod or sheet, unless it has a **stereocentre**, whose hand is a property
 of the molecule. Linkers are never mirrored.
+
+## Taking a crystal apart
+
+A **unit** is a part of a crystal between cuts, for example one of its clusters. Equal
+units become one building block, made from the copy that is closest to all the others.
+Units with three or more connection points are nodes, those with two are linkers.
+
+A metal atom that holds nothing but one ligand is a part of this ligand, for example the
+one in the middle of a porphyrin. It joins nothing, so the net is the same with and
+without it.
+
+A **convention** says where to cut. All answers are right, but they are different nets,
+so a result always names its convention:
+
+| Convention | What becomes a vertex |
+| --- | --- |
+| `blocks` | What the bundled blocks contain: a cluster with the groups that hold its metal atoms, such as carboxylates |
+| `single-node` | Every inorganic and every organic unit. Without metal atoms, branch points that a bond between carbon atoms joins count as one molecule |
+| `all-node` | Also every branch point inside an organic unit. A system of fused rings is one branch point, so pyrene with four arms has four neighbors |
+| `ligand` | Metal atoms or clusters without organic atoms, and whole ligands |
+| `points-of-extension` | The places where ligands leave the clusters and rods, and the branch points of the ligands |
+
+Covalent frameworks are cut at bonds between branch points and linkers. If the two are
+fused by a ring, as in COFs with dioxin or pyrazine rings, the ring is opened at the side
+of the branch point, and a warning says so.
+
+A **point of extension** is the carbon atom of a carboxylate, the phosphorus atom of a
+phosphonate, or an azolate ring. The points of one cluster or rod are neighbors unless a
+third one lies between them. Frameworks with rods are usually named this way: MIL-53 is
+`sra` and MOF-74 is `etb`. The metal atoms are no vertices, so this convention gives a name
+and no blocks. It is an entry of `Decomposition.nets` and no option of `decompose`.
+
+The **own net** of a crystal has its vertices, lengths and angles. The **ideal net** is the
+known net of the same name with all lengths taken from the blocks.
+
+A **proof** consists of five **checks**. The first two say whether the decomposition is
+right. The blocks are laid back into the crystal, where they have to hold every atom and bond
+once and every atom has to be near its place. The edges of the net are followed through the
+crystal from bond to bond, and compared with those of the known net of that name.
+
+The other three build the framework again and tell the largest distance between an atom and
+its place in the crystal: on the own net, on the ideal net, and there with the blocks
+settled, which is what `Decomposition.build(net="ideal")` returns. The first of them adds the
+angles of the joints to the differences between copies, and the second shows what the net
+alone predicts. A chiral crystal is not reproduced by its mirror image.
 
 ## Framework
 

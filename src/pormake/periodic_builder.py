@@ -36,6 +36,7 @@ Rods are parallel, and finite nodes cannot be mixed with periodic ones.
 """
 
 import itertools
+import time
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from functools import cached_property
@@ -49,7 +50,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from .builder import Builder
-from .contacts import CLASH_FRACTION, clash_radii, has_room
+from .contacts import CLASH_FRACTION, clash_radii, has_room, number_parts
 from .framework import Framework
 from .log import logger
 from .net import NetDescription, NetEdge, NetNode
@@ -120,6 +121,10 @@ LATTICE_TOLERANCE = 5e-3
 # cell (relative) agree this well.
 SCORE_TOLERANCE = 1e-4
 VOLUME_TOLERANCE = 1e-3
+
+# Joints that fit badly can span a cell that is flat. Its volume, relative to
+# that of a box with the same edges, is then zero but for rounding errors.
+FLAT_CELL = 1e-6
 
 # Closest contacts are equal within this (relative to the van der Waals radii).
 SAME_CONTACT = 0.01
@@ -271,7 +276,8 @@ class PeriodicBuilder:
                 a fraction of the sum of their van der Waals radii. Values
                 below about 0.75 mean that atoms overlap. Atoms of the same
                 rod, sheet or linker do not count, as blocks are rigid, but
-                those of its periodic images do. Straight linkers are turned
+                those of its periodic images do, and so do two caps that
+                replace the same linker. Straight linkers are turned
                 about their axes, away from the coplanar arrangement, where
                 that prevents overlap. Bent linkers with two connection points
                 are turned about the line between them, which bends their bonds
@@ -296,7 +302,7 @@ class PeriodicBuilder:
         """
         return self._frameworks(topology, bbs, mirror, wrap, only_best=True)[0]
 
-    def build_all(self, topology, bbs, *, mirror=None, wrap=True):
+    def build_all(self, topology, bbs, *, mirror=None, wrap=True, seconds=None):
         """Build every distinct way in which the blocks fit together.
 
         Rods and sheets can often be joined in several ways, for example with
@@ -307,6 +313,9 @@ class PeriodicBuilder:
         ----------
         topology, bbs, mirror, wrap
             See :meth:`build`.
+        seconds : float, optional
+            Longest time for the search, unlimited by default. Nothing is
+            returned if it does not suffice.
 
         Returns
         -------
@@ -322,13 +331,15 @@ class PeriodicBuilder:
         Raises
         ------
         PeriodicBuildError
-            See :meth:`build`.
+            See :meth:`build`. Also if the time is over.
         """
-        return self._frameworks(topology, bbs, mirror, wrap, only_best=False)
+        return self._frameworks(
+            topology, bbs, mirror, wrap, only_best=False, seconds=seconds
+        )
 
-    def _frameworks(self, topology, bbs, mirror, wrap, only_best):
+    def _frameworks(self, topology, bbs, mirror, wrap, only_best, seconds=None):
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
-        assembly = _Assembly(topology, bbs, mirror)
+        assembly = _Assembly(topology, bbs, mirror, seconds)
         free, overlapping = assembly.arrangements()
         chosen = (free + overlapping)[: 1 if only_best else N_REFINED]
         frameworks = [assembly.framework(found, wrap) for found in chosen]
@@ -457,7 +468,7 @@ class _Merged:
 
     ``vectors`` point from the first to the second atom of every bond, which
     tells which of its periodic images an atom is bonded to. ``owners`` numbers
-    the block of every atom, those on the nodes first.
+    the block of every atom, those on the nodes first. Every cap has its own.
     """
 
     atoms: ase.Atoms
@@ -574,8 +585,10 @@ def _isometries(cell, other):
 class _Assembly:
     """The working state of one build."""
 
-    def __init__(self, topology, bbs, mirror):
+    def __init__(self, topology, bbs, mirror, seconds=None):
         """Check the input and derive everything that does not change."""
+        self.seconds = np.inf if seconds is None else seconds
+        self.deadline = time.monotonic() + self.seconds
         self.topology = topology
         self.linker_bbs = {int(e): bbs[e] for e in topology.edge_indices}
         self.nodes = [int(i) for i in topology.node_indices]
@@ -606,6 +619,14 @@ class _Assembly:
             self.may_mirror = {i: not found for i, found in centers.items()}
             _report_unused_mirror_images(bbs, centers)
         self.poses = {i: self._find_poses(i, directions[i]) for i in self.nodes}
+
+    def _check_time(self):
+        """Stop the search if it took too long."""
+        if time.monotonic() > self.deadline:
+            raise PeriodicBuildError(
+                "the search for an arrangement of the blocks was given up "
+                f"after {self.seconds:.0f} s"
+            )
 
     # Stage 2: orientations.
 
@@ -648,6 +669,7 @@ class _Assembly:
         for _, matrix, ends in sorted(
             found.values(), key=lambda item: item[0].round(6)
         ):
+            self._check_time()
             image = block.transformed(matrix)
             if any(image.coincides_with(other) for other in images):
                 continue
@@ -710,6 +732,7 @@ class _Assembly:
 
         def joints(edge, pose, other_pose):
             """Return the joints of an edge for two poses, given by index."""
+            self._check_time()
             key = (edge.slot, pose, other_pose)
             if key not in cache:
                 i, j = edge.nodes
@@ -722,6 +745,7 @@ class _Assembly:
                     self.linkers[edge.slot],
                     self.lattice,
                     crosswise,
+                    self._check_time,
                 )[:MAX_JOINTS]
             return cache[key]
 
@@ -772,13 +796,17 @@ class _Assembly:
     def distinct(self, layouts, limit=None):
         """Return layouts without those that are copies of earlier ones.
 
-        A copy may be mirrored as a whole.
+        A copy may be mirrored as a whole. Layouts with a flat cell, which
+        holds no crystal, are left out, too.
         """
         kept, crystals = [], []
         for layout in layouts:
             if len(kept) == limit:
                 break
             volume = abs(np.linalg.det(layout.cell))
+            box = np.prod(np.linalg.norm(layout.cell, axis=1))
+            if volume <= FLAT_CELL * box:
+                continue
             crystal = self._crystal(layout)
             if not any(
                 abs(layout.score - other.score) < SCORE_TOLERANCE
@@ -1029,6 +1057,7 @@ class _Assembly:
 
     def refine(self, start):
         """Move the blocks and change the cell until the joints fit best."""
+        self._check_time()
         poses = start.poses
         positions = np.array([start.positions[i] for i in self.nodes])
         refinement = _Refinement(
@@ -1136,6 +1165,11 @@ class _Assembly:
                 (lambda solution: solution.score, SAME_MISFIT),
             )
         )
+        if not solutions:
+            raise PeriodicBuildError(
+                f"the blocks do not fit together on {self.topology.name}: "
+                f"the unit cell would be flat"
+            )
         possible = [s for s in solutions if _is_joined(self._measure(s))]
         if not possible:
             self._refuse(solutions[0])
@@ -1349,6 +1383,7 @@ class _Assembly:
 
     def _contact(self, solution):
         """Return the closest contact, see :meth:`_closest`."""
+        self._check_time()
         return self._closest(self._fuse(solution, self._locate(solution)))
 
     def _closest(self, merged):
@@ -1575,7 +1610,7 @@ class _Assembly:
         renumbered[real] = np.arange(len(real))
         bonds = renumbered[bonds]
         kept = (bonds >= 0).all(axis=1)
-        owners = np.repeat(np.arange(len(pieces)), [p.n_atoms for p in pieces])
+        owners = number_parts(pieces)
         return _Merged(
             atoms=atoms[real],
             bonds=bonds[kept],

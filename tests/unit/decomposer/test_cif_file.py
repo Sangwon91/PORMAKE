@@ -1,0 +1,267 @@
+"""CIF files that leave things out or say them in unusual ways."""
+
+import numpy as np
+import pytest
+
+from pormake.decomposer.cif_file import read_cif
+from pormake.decomposer.crystal import read_crystal
+from pormake.decomposer.errors import DecompositionError
+
+CELL = """data_{name}
+_cell_length_a 10.000(1)
+_cell_length_b 10.000(1)
+_cell_length_c 10.000(1)
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+"""
+
+
+def write(path, atoms, columns=(), header="", name="test"):
+    """Write a CIF file with a cubic cell and return its path."""
+    tags = ["label", "fract_x", "fract_y", "fract_z", *columns]
+    text = CELL.format(name=name) + header + "\nloop_\n"
+    text += "".join(f"_atom_site_{tag}\n" for tag in tags)
+    path.write_text(text + "\n".join(atoms) + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("symbol", "label", "formula", "expected"),
+    [
+        ("Cu2+", "M1", "", 29),
+        ("Cu", "Cu1", "C6 H6", 29),
+        ("D", "D1A", "", 1),
+        ("Ho", "Ho1", "", 67),
+        (None, "CA1", "C12 H8 Zn", 6),
+        (None, "CA1", "C12 H8 Ca", 20),
+        (None, "ZN1", "", 30),
+        (None, "OW1", "", 8),
+        (None, "HO1", "C2 H8 O2", 1),
+        (None, "D2", "C2 D8 O2", 1),
+        ("?", "N1", "", 7),
+        ("O2-", "O1", "", 8),
+        ("Zn2+", "Zn1", "", 30),
+        ("CL1-", "Cl1", "", 17),
+        ("C_R", "C1", "", 6),
+        ("C12A", "C12A", "", 6),
+        ("OW", "O1", "", 8),
+        (None, "C12A", "", 6),
+        (None, "CB", "C12 H8 Zn", 6),
+        (None, "DW1", "C2 D8 O2", 1),
+        # Superheavy elements are in no crystal.
+        (None, "CN1", "C12 H8 N2 Zn", 6),
+    ],
+)
+def test_element_of_an_atom(tmp_path, symbol, label, formula, expected):
+    columns = ["type_symbol"] if symbol else []
+    path = write(
+        tmp_path / "a.cif",
+        [f"{label} 0.1 0.2 0.3 {symbol or ''}"],
+        columns,
+        f"_chemical_formula_sum '{formula or '?'}'",
+    )
+
+    assert [s.number for s in read_cif(path).sites] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "label", "formula"),
+    [
+        ("Wat", "OW1", ""),
+        ("Du", "Du1", ""),
+        ("Cg", "Cg1", "C12 H8 Zn"),
+        (None, "Du1", ""),
+        (None, "Du1", "C12 H8 Zn"),
+        (None, "DUM1", ""),
+        (None, "Wat1", "C12 H8 O2 Zn"),
+        (None, "X1", ""),
+    ],
+)
+def test_what_names_no_element_is_no_atom(tmp_path, symbol, label, formula):
+    columns = ["type_symbol"] if symbol else []
+    path = write(
+        tmp_path / "a.cif",
+        [
+            f"C1 0.5 0.5 0.5 {'C' if symbol else ''}",
+            f"{label} 0.1 0.2 0.3 {symbol or ''}",
+        ],
+        columns,
+        f"_chemical_formula_sum '{formula or '?'}'",
+    )
+    content = read_cif(path)
+
+    assert [site.label for site in content.sites] == ["C1"]
+    ((name, reason),) = content.skipped
+    assert name == label
+    assert "is no element" in reason
+    assert any(label in note for note in content.notes)
+
+
+def test_columns_of_different_lengths_are_refused(tmp_path):
+    path = write(tmp_path / "a.cif", ["C1 0 0 0", "C2 0.5 0 0"])
+    text = path.read_text().replace("_atom_site_label\n", "")
+    text = text.replace("C1 ", "").replace("C2 ", "")
+    path.write_text(text + "loop_\n_atom_site_label\nC1\n")
+
+    with pytest.raises(DecompositionError, match="but 1 labels"):
+        read_cif(path)
+
+
+def test_more_operations_than_any_space_group_are_refused(tmp_path):
+    lines = "".join(f"'x+{k}/1000,y,z'\n" for k in range(193))
+    header = "loop_\n_symmetry_equiv_pos_as_xyz\n" + lines
+    path = write(tmp_path / "a.cif", ["C1 0 0 0"], header=header)
+
+    with pytest.raises(DecompositionError, match="193 symmetry operations"):
+        read_cif(path)
+
+
+def test_operations_that_are_repeated_count_once(tmp_path):
+    lines = "'x,y,z'\n'-x,-y,-z'\n" * 200
+    header = "loop_\n_symmetry_equiv_pos_as_xyz\n" + lines
+    path = write(tmp_path / "a.cif", ["C1 0.1 0 0"], header=header)
+
+    assert len(read_crystal(path).atoms) == 2
+
+
+def test_more_atoms_than_can_be_handled_are_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr("pormake.decomposer.cif_file._MAX_POSITIONS", 100)
+    path = write(
+        tmp_path / "a.cif",
+        ["C1 0.1 0.2 0.3"],
+        header="_symmetry_space_group_name_H-M 'F m -3 m'",
+    )
+
+    with pytest.raises(DecompositionError, match="192 positions"):
+        read_cif(path)
+
+
+def test_what_is_no_atom_is_listed_with_the_reason(tmp_path):
+    path = write(
+        tmp_path / "a.cif",
+        [
+            "C1 0.1 0.1 0.1 C 1 d",
+            "Q1 0.5 0.5 0.5 ? 1 d",
+            "C2 ? ? ? C 1 d",
+            "C3 0.3 0.3 0.3 C 1 dum",
+            "C4 0.7 0.7 0.7 C 0 d",
+        ],
+        ["type_symbol", "occupancy", "calc_flag"],
+    )
+    content = read_cif(path)
+
+    assert [site.label for site in content.sites] == ["C1"]
+    assert [label for label, _ in content.skipped] == ["C2", "C3", "C4", "Q1"]
+
+
+@pytest.mark.parametrize("value", [".", "?"])
+def test_missing_occupancy_counts_as_one(tmp_path, value):
+    path = write(tmp_path / "a.cif", [f"C1 0 0 0 {value}"], ["occupancy"])
+
+    assert read_cif(path).sites[0].occupancy == 1.0
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "_symmetry_space_group_name_H-M 'F m -3 m'",
+        "_space_group_name_H-M_alt 'Fm-3m'",
+        "_symmetry_space_group_name_Hall '-F 4 2 3'",
+        "_symmetry_Int_Tables_number 225",
+        "_space_group_IT_number 225\n_symmetry_space_group_name_H-M ?",
+    ],
+)
+def test_symmetry_given_only_by_name(tmp_path, header):
+    path = write(tmp_path / "a.cif", ["Cu1 0.25 0.25 0.1"], header=header)
+
+    assert len(read_crystal(path).atoms) == 48
+
+
+def test_origin_is_the_one_that_suits_the_atoms(tmp_path):
+    # Diamond has its atoms at 0 0 0 with the first origin of F d -3 m and at
+    # 1/8 1/8 1/8 with the second one.
+    counts = []
+    for x in (0, 0.125):
+        path = write(
+            tmp_path / f"{x}.cif",
+            [f"C1 {x} {x} {x}"],
+            header="_symmetry_space_group_name_H-M 'F d -3 m'",
+        )
+        text = path.read_text().replace("10.000(1)", "3.567")
+        path.write_text(text)
+        crystal = read_crystal(path)
+        counts.append(len(crystal.atoms))
+        assert len(crystal.bonds) == 16
+
+    assert counts == [8, 8]
+
+
+def test_rhombohedral_axes_are_told_by_the_cell(tmp_path):
+    header = "_symmetry_space_group_name_H-M 'R -3 m'"
+    path = write(tmp_path / "a.cif", ["C1 0.12 0.68 0.4"], header=header)
+    counts = {}
+    for gamma, angles in ((120, (90, 90, 120)), (80, (80, 80, 80))):
+        text = path.read_text()
+        for tag, angle in zip(("alpha", "beta", "gamma"), angles, strict=True):
+            text = text.replace(f"{tag} 90", f"{tag} {angle}")
+        other = tmp_path / f"{gamma}.cif"
+        other.write_text(text)
+        counts[gamma] = len(read_crystal(other).atoms)
+
+    assert counts == {120: 36, 80: 12}
+
+
+def test_no_symmetry_at_all_is_noted(tmp_path):
+    crystal = read_crystal(write(tmp_path / "a.cif", ["C1 0.1 0.2 0.3"]))
+
+    assert len(crystal.atoms) == 1
+    assert "symmetry" in crystal.notes[0]
+
+
+def test_unknown_space_group_is_refused(tmp_path):
+    header = "_symmetry_space_group_name_H-M 'P 7 7 7'"
+    path = write(tmp_path / "a.cif", ["C1 0.1 0.2 0.3"], header=header)
+
+    with pytest.raises(DecompositionError, match="only by name"):
+        read_crystal(path)
+
+
+def test_choice_of_data_block(tmp_path):
+    one = write(tmp_path / "a.cif", ["C1 0 0 0"], name="one").read_text()
+    two = write(tmp_path / "b.cif", ["N1 0 0 0"], name="two").read_text()
+    path = tmp_path / "both.cif"
+    path.write_text(one + two)
+
+    first = read_crystal(path)
+    assert first.atoms.get_chemical_formula() == "C"
+    assert "2 structures" in first.notes[0]
+    assert read_crystal(path, block="two").atoms.symbols[0] == "N"
+    assert read_crystal(path, block=1).atoms.symbols[0] == "N"
+    with pytest.raises(DecompositionError, match="'one', 'two'"):
+        read_crystal(path, block="three")
+
+
+@pytest.mark.parametrize("text", ["", "data_x\n_cell_length_a 3\n", "hello"])
+def test_file_without_a_crystal_is_refused(tmp_path, text):
+    path = tmp_path / "a.cif"
+    path.write_text(text)
+
+    with pytest.raises(DecompositionError, match=r"a\.cif"):
+        read_cif(path)
+
+
+def test_atom_near_its_own_copy_is_one_atom(tmp_path):
+    header = "loop_\n_symmetry_equiv_pos_as_xyz\n'x,y,z'\n'-x,-y,-z'\n"
+    path = write(
+        tmp_path / "a.cif",
+        ["Zn1 0.004 0 0", "Zn2 0.512 0.5 0.5"],
+        header=header,
+    )
+    crystal = read_crystal(path)
+
+    np.testing.assert_allclose(
+        crystal.atoms.get_scaled_positions(), [[0, 0, 0], [0.5] * 3], atol=1e-9
+    )
+    # A shift below 0.1 Å is rounding, a larger one is worth a word.
+    assert [w.split()[0] for w in crystal.warnings] == ["Zn2"]

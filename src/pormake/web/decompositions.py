@@ -1,0 +1,495 @@
+"""Take a crystal apart with :func:`pormake.decompose` for the web page.
+
+The tasks run in a process with limits, one after the other: nothing is kept
+between them, because the first answer takes a second or less. What cannot be
+done is returned, not raised, with a sentence for the visitor.
+"""
+
+import base64
+import io
+import tempfile
+import zipfile
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+
+from ..cif import Bond
+from .blocks import Block, short_name
+from .builds import describe_alone
+from .catalog import block_files, block_structure, describe_block, net_cgd
+from .crystals import crystal_cif
+from .messages import SelectionError, allow_more, collect_warnings
+from .nets import format_edge_type
+from .python_code import quote, write_load
+
+#: Values of the options of :func:`pormake.decompose`, the default first.
+CHOICES = {
+    "convention": ("blocks", "single-node", "all-node", "ligand"),
+    "solvent": ("keep", "remove"),
+    "hydrogen": ("report", "add"),
+    "ambiguous": ("raise", "accept"),
+}
+#: How long the crystal is built again and compared, and the longest time that
+#: a visitor may ask for.
+SECONDS = 20
+MAX_SECONDS = 200
+#: Different units that are described.
+MAX_UNITS = 60
+#: A net with more nodes would fill the page with types of nodes.
+_MAX_OWN_NODES = 60
+
+
+@dataclass(frozen=True)
+class Options:
+    """What a visitor may choose about :func:`pormake.decompose`.
+
+    The attributes are its arguments.
+    """
+
+    convention: str = "blocks"
+    solvent: str = "keep"
+    hydrogen: str = "report"
+    hydrogen_bonds: bool = False
+    ambiguous: str = "raise"
+
+    def call(self, filename: str) -> str:
+        """Write the call with the options that are not the usual ones."""
+        usual = asdict(Options())
+        changed = [
+            f"{name}={quote(value) if isinstance(value, str) else value}"
+            for name, value in asdict(self).items()
+            if value != usual[name]
+        ]
+        return f"pm.decompose({', '.join([quote(filename), *changed])})"
+
+
+def take_apart(
+    filename: str,
+    text: str,
+    options: Options,
+    max_atoms: int,
+    seconds: float,
+    most_seconds: float,
+) -> Iterator[dict]:
+    """Yield the parts of a crystal, then the proof, and then the rest.
+
+    Parameters
+    ----------
+    filename : str
+        Name of the file on the computer of the visitor.
+    text : str
+        Its content.
+    options : Options
+        How to take it apart.
+    max_atoms : int
+        Size of the largest crystal.
+    seconds : float
+        About the longest time to build it again and to compare it.
+    most_seconds : float
+        How many a visitor may ask for.
+    """
+    try:
+        parts = _decompose(filename, text, options, max_atoms)
+    except SelectionError as error:
+        yield {"error": str(error), "choices": error.choices}
+        return
+    yield _describe(parts)
+    yield {"proof": _prove(parts, seconds, most_seconds)}
+    yield {"nets": _list_nets(parts), "files": _pack(parts)}
+
+
+def rebuild(
+    filename: str,
+    text: str,
+    options: Options,
+    max_atoms: int,
+    blocks: dict[str, Block],
+    net: str,
+    framework: int,
+) -> dict:
+    """Build a crystal with other blocks in the place of some units.
+
+    Parameters
+    ----------
+    filename, text, options, max_atoms
+        See :func:`take_apart`.
+    blocks : dict of str to Block
+        New blocks by the names of the units.
+    net : {"ideal", "crystal"}
+        See :meth:`pormake.decomposer.Design.build`.
+    framework : int
+        Which of several separate frameworks to build, counted from 0.
+    """
+    from ..decomposer import DecompositionError
+
+    try:
+        parts = _decompose(filename, text, options, max_atoms)
+        if framework >= len(parts.frameworks):
+            raise SelectionError(
+                f"The crystal has {len(parts.frameworks)} separate frameworks."
+            )
+        with collect_warnings() as warnings:
+            design = parts.replace(blocks)
+            _check_size(parts.frameworks[framework], blocks, max_atoms)
+            built = design.build(net=net, framework=framework)
+    except SelectionError as error:
+        return {"error": str(error), "choices": error.choices}
+    except DecompositionError as error:
+        other = {"ideal": "crystal", "crystal": "ideal"}[net]
+        return {
+            "error": f"This cannot be built: {_sentence(str(error))}",
+            "choices": {"net": other},
+        }
+    except (KeyError, ValueError) as error:
+        return {"error": _sentence(str(error.args[0])), "choices": {}}
+    names = [block.name for block in blocks.values()]
+    result = describe_alone(built, _title(filename, names))
+    told = {
+        warning
+        for each in [result, *result.get("arrangements", [])]
+        for warning in each["warnings"]
+    }
+    result["warnings"] += [w for w in dict.fromkeys(warnings) if w not in told]
+    return result
+
+
+def decomposition_code(
+    filename: str,
+    options: Options,
+    blocks: dict[str, str],
+    net: str,
+    framework: int,
+    database: str,
+) -> str:
+    """Write the script that does the same as the page.
+
+    Parameters
+    ----------
+    filename, options, net, framework
+        See :func:`rebuild`.
+    blocks : dict of str to str
+        References to the new blocks by the names of the units. Without any,
+        nothing is built.
+    database : str
+        The call that makes the database.
+    """
+    lines = [
+        "import pormake as pm",
+        "",
+        f"parts = {options.call(filename)}",
+        "print(parts.verify())",
+        "print(parts.summary())",
+        "# The blocks, the net and the summary go into this folder.",
+        f"parts.write({quote(f'{Path(filename).stem}-parts')})",
+    ]
+    if not blocks:
+        return "\n".join(lines) + "\n"
+    calls = {name: write_load(each) for name, each in blocks.items()}
+    if any(call.startswith("database.") for call in calls.values()):
+        lines += ["", f"database = {database}"]
+    title = _title(filename, map(short_name, blocks.values()))
+    arguments = [f"net={quote(net)}"]
+    if framework:
+        arguments.append(f"framework={framework}")
+    return "\n".join(
+        [
+            *lines,
+            "",
+            "# Exchange units of the crystal for other blocks.",
+            "design = parts.replace(",
+            "    {",
+            *(f"        {quote(n)}: {call}," for n, call in calls.items()),
+            "    }",
+            ")",
+            f"framework = design.build({', '.join(arguments)})",
+            f"framework.write_cif({quote(f'{title}.cif')})",
+            "",
+        ]
+    )
+
+
+def _title(filename: str, blocks: Iterable[str]) -> str:
+    """Name a structure after the crystal and what is new in it."""
+    # Some systems have no files with names that are much longer.
+    return "-".join([Path(filename).stem, *blocks])[:100]
+
+
+def _decompose(filename, text, options, max_atoms):
+    """Take the crystal in a file apart.
+
+    Raises
+    ------
+    pormake.web.messages.SelectionError
+        If there is no answer, with the reason.
+    """
+    # Reading needs spglib, which other users of this package do without.
+    from ..decomposer import DecompositionError, decompose
+
+    with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
+        # The name of the file comes from outside, so it names no path.
+        path = Path(directory) / "crystal.cif"
+        path.write_text(text, encoding="utf-8")
+        try:
+            parts = decompose(path, name=Path(filename).stem, **asdict(options))
+        except DecompositionError as error:
+            raise SelectionError(
+                _sentence(
+                    error.reason.replace(path.name, filename),
+                    Path(filename).stem,
+                ),
+                error.options,
+            ) from error
+    n_atoms = len(parts.crystal.atoms)
+    if n_atoms > max_atoms:
+        raise SelectionError(
+            f"{filename} has {n_atoms} atoms per cell. The web page takes at "
+            f"most {max_atoms}." + allow_more("--max-atoms")
+        )
+    return parts
+
+
+def _sentence(text: str, name: str = "") -> str:
+    """Return a text with a full stop, and a capital letter unless it starts
+    with the name of the crystal."""
+    if not (name and text.startswith(name)):
+        text = text[:1].upper() + text[1:]
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+# --- What the crystal consists of --------------------------------------------
+
+
+def _describe(parts) -> dict:
+    """Return the parts of a crystal, and what the 3D view needs of them."""
+    told = parts.as_dict()
+    shown = parts.units[:MAX_UNITS]
+    blocks = [
+        describe_block(unit.block)
+        | block_structure(unit.block)
+        | entry
+        | {"text": block_files(unit.block)["xyz"]}
+        for unit, entry in zip(shown, told["units"], strict=False)
+    ]
+    doubts = set(told["doubts"])
+    return {
+        "name": parts.name,
+        "convention": parts.convention,
+        "formula": parts.crystal.atoms.get_chemical_formula(),
+        "n_atoms": len(parts.crystal.atoms),
+        "units": blocks,
+        "n_units": len(parts.units),
+        "nets": [
+            entry | {"text": framework.describe()}
+            for entry, framework in zip(
+                told["nets"], parts.frameworks, strict=True
+            )
+        ],
+        "n_frameworks": parts.n_frameworks,
+        "contents": told["contents"],
+        "notes": told["notes"],
+        "warnings": [w for w in told["warnings"] if w not in doubts],
+        "doubts": told["doubts"],
+        "structure": _color_by_unit(parts),
+        "selection": _find_selection(parts),
+    }
+
+
+def _color_by_unit(parts) -> dict:
+    """Return the crystal with the unit of every atom.
+
+    Frameworks with rods or sheets are described in a cell of their own, which
+    may hold nothing else. ``owners`` numbers the units, and whatever is not
+    bonded to them, one by one; ``kinds`` has the place of each in the list of
+    units, or ``None``.
+    """
+    crystal = parts.net.crystal
+    numbers = {id(unit): k for k, unit in enumerate(parts.units)}
+    owners = np.full(len(crystal.atoms), -1)
+    kinds = []
+    for framework in parts.frameworks:
+        for fragment, (unit, _) in zip(
+            framework.network.part.fragments, framework.units, strict=True
+        ):
+            owners[list(fragment.atoms)] = len(kinds)
+            kinds.append(numbers[id(unit)])
+    for piece in crystal.graph.whole:
+        atoms = list(piece.cells)
+        if owners[atoms[0]] < 0:
+            owners[atoms] = len(kinds)
+            kinds.append(None)
+    return {
+        "cif": crystal_cif(crystal.atoms, _list_bonds(crystal)),
+        "owners": owners.tolist(),
+        "kinds": kinds,
+        "is_whole": len(crystal.atoms) == len(parts.crystal.atoms),
+    }
+
+
+def _list_bonds(crystal) -> list[Bond]:
+    """Return the bonds of a crystal as a CIF file lists them."""
+    positions, cell = crystal.atoms.positions, crystal.atoms.cell.array
+    return [
+        Bond(i, j, float(np.linalg.norm(vector)), image)
+        for i, j, image in crystal.graph.bonds
+        for vector in [positions[j] - positions[i] + np.array(image) @ cell]
+    ]
+
+
+def _list_nets(parts) -> list[dict]:
+    """Return the net under every convention, or why there is none."""
+    return [
+        {
+            "convention": convention,
+            "text": net if isinstance(net, str) else net.describe(),
+            "is_net": not isinstance(net, str),
+        }
+        for convention, net in parts.nets().items()
+    ]
+
+
+def _prove(parts, seconds: float, most_seconds: float) -> dict:
+    """Build the crystal again and tell how close that comes."""
+    proof = parts.verify(seconds=seconds)
+    conclusion, *checks = str(proof).splitlines()
+    return {
+        "conclusion": conclusion,
+        "checks": checks,
+        "is_complete": proof.is_complete,
+        "is_cut": proof.is_cut,
+        "seconds": round(seconds),
+        # Worth another search only if that may take clearly longer.
+        "more_seconds": round(min(6 * seconds, most_seconds))
+        if proof.is_cut and most_seconds > 1.5 * seconds
+        else None,
+    }
+
+
+def _pack(parts) -> str:
+    """Return everything as a ZIP file, in the letters of base64."""
+    data = io.BytesIO()
+    with (
+        tempfile.TemporaryDirectory(prefix="pormake-") as directory,
+        zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive,
+    ):
+        for path in parts.write(directory):
+            archive.write(path, path.name)
+    return base64.b64encode(data.getvalue()).decode()
+
+
+# --- The same on the page for one structure ----------------------------------
+
+
+def _find_selection(parts) -> dict:
+    """Return the net and the blocks as somebody would choose them.
+
+    Blocks are given by their place in the list of units. If there is no such
+    choice, ``problem`` says why.
+    """
+    from ..decomposer import DecompositionError
+
+    if len(parts.units) > MAX_UNITS:
+        return {"problem": "There are too many different units."}
+    numbers = {id(unit): k for k, unit in enumerate(parts.units)}
+    try:
+        return _choose_known_net(parts.net, numbers)
+    except DecompositionError:
+        # Without a name, or with different units on slots of one type.
+        pass
+    try:
+        return _choose_own_net(parts.net, numbers)
+    except (DecompositionError, SelectionError) as error:
+        return {"problem": _sentence(str(error))}
+
+
+def _choose_known_net(framework, numbers) -> dict:
+    """Return the blocks by the types of a known net."""
+    choice = framework.blocks_by_type
+    return {
+        "topology": framework.name,
+        "nodes": {
+            str(t): numbers[id(unit)] for t, unit in choice.nodes.items()
+        },
+        "edges": {
+            format_edge_type(t): numbers[id(unit)]
+            for t, unit in choice.edges.items()
+        },
+    } | _name_replaced(choice.replaced)
+
+
+def _choose_own_net(framework, numbers) -> dict:
+    """Return the blocks on the net as it is in the crystal."""
+    units, topology = framework.units_by_slot, framework.topology
+    n = topology.n_nodes
+    if n > _MAX_OWN_NODES:
+        raise SelectionError(
+            f"The net has no known name and {n} nodes per cell, which are too "
+            "many to choose blocks one by one."
+        )
+    # Reading the file gives every node a type of its own.
+    types = [
+        format_edge_type(sorted(topology.get_edge_ends(e)[:2]))
+        for e in topology.edge_indices
+    ]
+    linkers = units[n:]
+    found = defaultdict(Counter)
+    for name, unit in zip(types, linkers, strict=True):
+        found[name][unit] += 1
+    edges = {
+        name: min(set(each) - {None}, key=lambda u: (-each[u], u.name))
+        for name, each in found.items()
+        if set(each) != {None}
+    }
+    # Edges between the same two nodes may hold linkers that differ by more.
+    mixed = {
+        name
+        for name, each in found.items()
+        if len({unit and unit.family for unit in each}) > 1
+    }
+    slots = {
+        str(n + k): None if unit is None else numbers[id(unit)]
+        for k, (name, unit) in enumerate(zip(types, linkers, strict=True))
+        if name in mixed
+    }
+    name = "".join(c if c.isalnum() else "-" for c in topology.name)
+    return {
+        "topology": f"{name[:60]}.cgd",
+        "net_text": net_cgd(topology),
+        "slots": slots,
+        "nodes": {
+            str(v): numbers[id(unit)] for v, unit in enumerate(units[:n])
+        },
+        "edges": {name: numbers[id(unit)] for name, unit in edges.items()},
+    } | _name_replaced(
+        {
+            unit
+            for name, unit in zip(types, linkers, strict=True)
+            if unit and name not in mixed and unit is not edges[name]
+        }
+    )
+
+
+def _name_replaced(units) -> dict:
+    """Return a note about units whose shape is not on the net."""
+    if not units:
+        return {}
+    names = ", ".join(sorted(unit.name for unit in units))
+    return {
+        "note": "Units that differ only in their shape are replaced by the "
+        f"most frequent one: {names}."
+    }
+
+
+def _check_size(framework, blocks: dict[str, Block], max_atoms: int) -> None:
+    """Refuse a structure that would keep the server busy for too long."""
+    n_atoms = sum(
+        np.count_nonzero(blocks.get(unit.name, unit.block).atoms.numbers)
+        for unit, _ in framework.units
+    )
+    if n_atoms > max_atoms:
+        raise SelectionError(
+            f"This structure would have about {n_atoms} atoms. The web page "
+            f"builds at most {max_atoms}." + allow_more("--max-atoms")
+        )

@@ -24,7 +24,7 @@ your change.
 | role | file | responsibility | read or update when |
 | --- | --- | --- | --- |
 | purpose | [purpose.md](purpose.md) | What PORMAKE is for, what it leaves out, where each kind of fact is defined, and the known limits | The scope, a source of truth or a known limit changes |
-|  | [domain.md](domain.md) | The words of the project: net, slot, types, building block, permutation, twist, strain, rod, sheet | A term is unclear, or a new concept gets a name |
+|  | [domain.md](domain.md) | The words of the project: net, slot, types, building block, permutation, twist, strain, rod, sheet, and those of the decomposer | A term is unclear, or a new concept gets a name |
 | architecture | [architecture.md](architecture.md) | The build pipeline, the modules and their dependency direction, and the invariants with the tests that protect them | A module is added or gets a new dependency, or an invariant is touched |
 |  | [data-sources.md](data-sources.md) | Bundled files, RCSR and its corrections, the cache, the block formats, and how to add a net source, a net or a block | A reader, a data file, a download or a correction changes |
 |  | [numerics.md](numerics.md) | Numerical tolerances, search limits and weights: value, place and reason | A threshold changes, or a result differs in the last digits |
@@ -42,7 +42,8 @@ your change.
 | `src/pormake/*.py` | The library | A change of behaviour | The author of the change |
 | `src/pormake/web/` | The local web page: server, catalogue, page files | A change of the page or its limits | The author of the change |
 | `src/pormake/database/` | Bundled nets and building blocks | A net or block is added or corrected | The author of the change |
-| `src/pormake/experimental/` | The MOF decomposer, without a promise of stability | A change of the decomposer | The author of the change |
+| `src/pormake/decomposer/` | From a crystal to blocks and net, and back | A change of the conventions, the options or the proof | The author of the change |
+| `src/pormake/experimental/` | The older MOF decomposer, kept for old scripts | It stops working | The author of the change |
 | `tests/unit/`, `tests/integration/`, `tests/smoke/` | Tests of single modules, of whole builds, and of the bundled data | Any change of behaviour | The author of the change |
 | `tests/data/` | Reference data that did not come from this code | The reference itself is shown to be wrong | The author, with the source in the commit message |
 | `.github/` | Checks, weekly jobs, release | The checks or the release process change | The maintainer |

@@ -1,6 +1,7 @@
+import subprocess
+import sys
 from importlib.metadata import metadata, version
 from importlib.resources import files
-from pathlib import Path
 
 import pytest
 
@@ -38,14 +39,11 @@ def test_version_is_the_one_in_the_distribution_metadata():
     assert pormake.__version__ == version("pormake")
 
 
-def test_metadata_names_every_license():
-    """The wheel contains 3Dmol.js, which is not under our license."""
+def test_metadata_names_the_license():
+    """The package contains nothing that is under another license."""
     package = metadata("pormake")
-    assert package["License-Expression"] == "MIT AND BSD-3-Clause"
-    assert {Path(name).name for name in package.get_all("License-File")} == {
-        "LICENSE.md",
-        "3Dmol.LICENSE.txt",
-    }
+    assert package["License-Expression"] == "MIT"
+    assert package.get_all("License-File") == ["LICENSE.md"]
 
 
 def test_package_is_marked_as_typed():
@@ -64,3 +62,31 @@ def test_star_import_brings_the_modules_that_scripts_use():
     exec("from pormake import *", names)
     assert names["log"] is pormake.log
     assert names["utils"] is pormake.utils
+
+
+def test_a_web_browser_can_build():
+    """Pyodide has no spglib and cannot start processes.
+
+    Pages that run PORMAKE there use the parts of ``pormake web`` that turn a
+    selection into a structure, into Python code and into lists of blocks.
+    """
+    code = """
+import sys
+for missing in ("spglib", "_multiprocessing"):
+    sys.modules[missing] = None
+import pormake
+from pormake.web import builds, catalog, decompositions, python_code, selection
+database = pormake.Database()
+node, linker = map(
+    database.get_building_block, ("N_tetrahedral_Zn", "E_2-methylimidazolate")
+)
+zif8 = pormake.Builder().build_by_type(
+    database.get_topology("sod"), {0: node}, {(0, 0): linker}
+)
+print(zif8.atoms.cell.lengths()[0])
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert float(result.stdout.split()[-1]) == pytest.approx(16.967, abs=1e-3)

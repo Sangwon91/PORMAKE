@@ -371,3 +371,17 @@ def test_a_framework_pickled_by_an_older_version_can_be_written(tmp_path):
     old.wrap()
     old.write_cif(path)
     assert written_bonds(path) == [(0, 1, 1.5, (1, 0, 0), "S")]
+
+
+@pytest.mark.parametrize("missing", [["located_bbs"], ["relax_obj"], None])
+def test_a_framework_of_unknown_origin_can_be_written(tmp_path, missing):
+    """Someone who makes a framework from atoms has nothing to say about it."""
+    given = framework([[0.1, 0, 0], [0.3, 0, 0]], [5, 5, 5], [(0, 1)])
+    given.info = {
+        key: value
+        for key, value in NO_PROVENANCE.items()
+        if missing is not None and key not in missing
+    }
+    path = tmp_path / "unknown.cif"
+    given.write_cif(path)
+    assert len(written_bonds(path)) == 1

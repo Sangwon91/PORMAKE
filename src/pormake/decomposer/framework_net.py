@@ -1,0 +1,310 @@
+"""One framework of a crystal with the net its units lie on."""
+
+from collections import Counter
+from dataclasses import dataclass, field
+from functools import cached_property
+
+from ..net_identity import identify
+from .blocks_by_type import choose_by_type, units_on_net
+from .errors import DecompositionError
+from .rebuild import (
+    ideal_net,
+    net_of_crystal,
+    place_vertices,
+    with_single_edges,
+)
+from .rods import net_between_rods, place_rods, shrink
+
+
+class NamedNet:
+    """What can be said about a net once it was compared with the known ones.
+
+    Those that inherit from it have the attributes ``identity``, ``problem``,
+    ``periodicity`` and ``coordination``.
+    """
+
+    simplified_names = ()
+
+    @property
+    def names(self):
+        """tuple of str: All names of the net, the most common one first."""
+        return () if self.identity is None else tuple(self.identity.names)
+
+    @property
+    def name(self):
+        """str or None: The most common name of the net."""
+        return self.names[0] if self.names else None
+
+    @property
+    def certainty(self):
+        """str: What the name, or that there is none, is worth."""
+        if self.identity is None:
+            return self.problem
+        return str(self.identity.certainty)
+
+    @property
+    def notes(self):
+        """tuple of str: What limits the search for the name."""
+        return () if self.identity is None else tuple(self.identity.notes)
+
+    def describe(self):
+        """Return the net in a few words."""
+        if self.name:
+            text = f"{self.name} ({self.certainty})"
+            if others := self.names[1:]:
+                text += f", also called {', '.join(others)}"
+            return text
+        if self.identity is None:
+            return f"none, {self.certainty}"
+        kind = {3: "net", 2: "layer", 1: "chain"}.get(self.periodicity, "net")
+        degrees = sorted({n for _, n in self.coordination})
+        text = (
+            f"a {kind} without a known name ({self.certainty}), "
+            f"{','.join(map(str, degrees))}-connected"
+        )
+        if self.simplified_names:
+            text += (
+                f", which is {self.simplified_names[0]} if linkers that join "
+                "the same two nodes count as one edge"
+            )
+        return text
+
+
+@dataclass(eq=False)
+class FrameworkNet(NamedNet):
+    """One framework of a crystal: its units and how they are joined.
+
+    Attributes
+    ----------
+    crystal : Crystal
+        Where it comes from. With rods or sheets, this has a primitive cell and
+        only the atoms of the frameworks.
+    network : Network
+        Vertices and edges.
+    units : list of (Unit, Member)
+        The unit of every fragment of the framework.
+    copies : int
+        How many separate frameworks the lattice vectors of the crystal make of
+        this one.
+    database : Database
+        Known nets.
+    """
+
+    crystal: object
+    network: object
+    units: list
+    copies: int
+    database: object = field(repr=False)
+
+    @property
+    def has_rods(self):
+        """bool: Whether some units are rods or sheets."""
+        return any(unit.is_periodic for unit, _ in self.units)
+
+    @cached_property
+    def problem(self):
+        """str: Why the framework has no net, empty if it has one."""
+        if not self.network.edges:
+            return "it has no edges"
+        if self.has_rods:
+            try:
+                self._shrunk  # noqa: B018
+            except DecompositionError as error:
+                return str(error)
+        return ""
+
+    @cached_property
+    def _shrunk(self):
+        """The net between rods or sheets."""
+        return shrink(self.network)
+
+    @property
+    def graph(self):
+        """PeriodicGraph or None: The net without coordinates, if any."""
+        if self.problem:
+            return None
+        if self.has_rods:
+            return place_rods(self.crystal, self._shrunk)[0]
+        return self.network.graph
+
+    @cached_property
+    def identity(self):
+        """NetIdentity or None: Which known net this is."""
+        graph = self.graph
+        return None if graph is None else identify(graph, self.database)
+
+    @cached_property
+    def _correspondence(self):
+        """Correspondence or None: How the units lie on the net called ``name``.
+
+        A symmetric net can be laid on itself in many ways. This is the one that
+        is closest to the crystal. To find it takes much longer than the name.
+        """
+        cell, positions = place_vertices(self.crystal, self.network)
+        identity = identify(
+            self.network.graph, self.database, cell=cell, positions=positions
+        )
+        return identity.correspondences.get(self.name)
+
+    @cached_property
+    def topology(self):
+        """Topology: The net in the geometry of the crystal.
+
+        Raises
+        ------
+        DecompositionError
+            If there is none, with the reason.
+        """
+        if self.problem:
+            raise DecompositionError(f"There is no net, {self.problem}.")
+        name = self.crystal.name
+        try:
+            if self.has_rods:
+                return net_between_rods(self.crystal, self._shrunk, name)
+            return net_of_crystal(
+                self.crystal, with_single_edges(self.network), name
+            )
+        except ValueError as error:
+            raise DecompositionError(f"There is no net, {error}.") from error
+
+    @cached_property
+    def ideal_topology(self):
+        """Topology: The same slots as in :attr:`topology`, but regular.
+
+        Its geometry is that of the known net with the first name.
+
+        Raises
+        ------
+        DecompositionError
+            If there is none, with the reason.
+        """
+        if self.has_parallel_edges:
+            raise DecompositionError(
+                "several linkers join the same two nodes, for which a known "
+                "net has a single edge"
+            )
+        if self.name is None:
+            raise DecompositionError("its net has no known name")
+        if self.has_rods:
+            raise DecompositionError(
+                "rods and sheets are built from the connections of a net "
+                "alone, so the result is that on the net of the crystal"
+            )
+        if self._correspondence is None:
+            raise DecompositionError(
+                "it is not known which unit belongs into which slot"
+            )
+        try:
+            return ideal_net(
+                self.network,
+                self.database.get_topology(self.name),
+                self._correspondence,
+                self.name,
+            )
+        except (KeyError, ValueError) as error:
+            raise DecompositionError(str(error.args[0])) from error
+
+    @cached_property
+    def _placed_units(self):
+        """The units on the vertices and on the edges, in order."""
+        if self.has_rods:
+            bundles, ends = self._shrunk.bundles, self._shrunk.ends
+        else:
+            bundles = [[edge] for edge in self.network.edges]
+            ends = [edge.ends for edge in self.network.edges]
+        return units_on_net(
+            self.network,
+            self.units,
+            bundles,
+            ends,
+            with_rods=self.has_rods,
+            has_parallel_edges=self.has_parallel_edges,
+        )
+
+    @property
+    def units_by_slot(self):
+        """list of Unit or None: What is on each slot of :attr:`topology`.
+
+        ``None`` where two nodes are joined without a linker. The blocks of these
+        units are a list that :meth:`Builder.build` takes.
+
+        Raises
+        ------
+        DecompositionError
+            If an edge holds more than one linker, with the reason.
+        """
+        vertices, edges = self._placed_units
+        return [*vertices, *edges]
+
+    @cached_property
+    def blocks_by_type(self):
+        """BlocksByType: The net called :attr:`name` and the units for its types.
+
+        With them, :meth:`Builder.build_by_type` builds a framework of the same
+        kind. Its blocks may be turned otherwise than in the crystal, because the
+        types do not tell which connection point belongs to which neighbor;
+        :meth:`Decomposition.build` keeps that.
+
+        Raises
+        ------
+        DecompositionError
+            If the net has no known name, an edge holds more than one linker, or
+            slots of one type hold different units, with the reason.
+        """
+        vertices, edges = self._placed_units
+        if self.name is None:
+            raise DecompositionError("The net has no known name.")
+        correspondence = self.identity.correspondences.get(self.name)
+        if correspondence is None:
+            raise DecompositionError(
+                "It is not known which unit belongs into which slot."
+            )
+        return choose_by_type(
+            self.database.get_topology(self.name),
+            correspondence,
+            vertices,
+            edges,
+        )
+
+    @property
+    def has_parallel_edges(self):
+        """bool: Whether several linkers join the same two nodes."""
+        if self.has_rods:
+            return False
+        graph = self.network.graph
+        return graph.without_parallel_edges().n_edges < graph.n_edges
+
+    @cached_property
+    def simplified_names(self):
+        """tuple of str: Names if linkers between the same nodes were one."""
+        if not self.has_parallel_edges:
+            return ()
+        graph = self.network.graph.without_parallel_edges()
+        return tuple(identify(graph, self.database).names)
+
+    @property
+    def periodicity(self):
+        """int: Number of directions in which the net repeats."""
+        blocks = max((len(unit.shape.lattice) for unit, _ in self.units))
+        return self.network.rank - blocks
+
+    @cached_property
+    def coordination(self):
+        """dict: Number of vertices per cell, by unit and by neighbors."""
+        ends = [edge.ends for edge in self.network.edges]
+        if self.has_rods and not self.problem:
+            ends = self._shrunk.ends
+        degrees = Counter(v for pair in ends for v in pair)
+        found = Counter(
+            (self.units[f][0].name, degrees[v])
+            for v, f in enumerate(self.network.vertices)
+        )
+        return dict(sorted(found.items()))
+
+    def __repr__(self):
+        """Return the name of the net and its size."""
+        return (
+            f"FrameworkNet: {self.describe()}, "
+            f"{len(self.network.vertices)} vertices, "
+            f"{len(self.network.edges)} edges"
+        )

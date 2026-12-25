@@ -1,0 +1,201 @@
+"""Missing linkers and clusters: what the page and the command line build."""
+
+import io
+import json
+from wsgiref.util import setup_testing_defaults
+
+import ase.io
+import pytest
+from cif_tools import assert_same_file
+
+from pormake import cli
+
+PCU = {
+    "topology": "pcu",
+    "supercell": "2x1x1",
+    "nodes": {"0": "N16"},
+    "edges": {"0-0": "E14"},
+}
+
+
+def ask(app, path, body):
+    """Send a request to the page and return the last line of its answer."""
+    data = json.dumps(body).encode()
+    environ = {
+        "REQUEST_METHOD": "POST",
+        "PATH_INFO": path,
+        "HTTP_HOST": "localhost",
+        "HTTP_X_PORMAKE": "1",
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": str(len(data)),
+        "wsgi.input": io.BytesIO(data),
+    }
+    setup_testing_defaults(environ)
+    chunks = app(environ, lambda *args: None)
+    return json.loads(b"".join(chunks).splitlines()[-1])
+
+
+def test_a_missing_linker_leaves_a_cap_on_both_nodes(app):
+    """The atoms of the caps belong to the slot, which a click can select."""
+    whole = ask(app, "/api/builds", PCU)
+    result = ask(app, "/api/builds", PCU | {"removed": [1]})
+    benzene = 10  # C6H4 in place of a linker
+    assert result["n_atoms"] == whole["n_atoms"] - benzene + 2
+    assert result["owners"].count(1) == 2
+    assert result["slots"][1]["block"] == "E14 replaced by 2 H"
+    assert result["cell"] == pytest.approx(whole["cell"], abs=0.01)
+    assert result["warnings"] == whole["warnings"]
+
+
+def test_the_page_learns_which_slots_are_missing(app):
+    """What chance chose is marked in the net, before anything is built."""
+    body = PCU | {"removed": [0], "drawn": {"0-0": "50%"}}
+    missing = ask(app, "/api/code", body)["missing"]
+    beside = {1, 2, 3, 5}
+    assert missing["drawn"] == {"0-0": [1, 2]}
+    assert {0, *beside} < set(missing["slots"]) < {0, *beside, 6, 7}
+    assert "problem" not in missing
+    assert "missing" not in ask(app, "/api/code", PCU)
+
+
+def test_a_share_that_takes_nothing_out_is_said(app):
+    """Neither the page nor the name of the file claim a defect."""
+    body = PCU | {"drawn": {"0-0": "1%"}}
+    [note] = ask(app, "/api/code", body)["missing"]["notes"]
+    assert note.startswith("1% of 6 linkers is less than one")
+    result = ask(app, "/api/builds", body)
+    assert note in result["warnings"]
+    assert result["title"] == ask(app, "/api/builds", PCU)["title"]
+    # The name of another structure is not used again.
+    again = body | {"taken": [result["title"]]}
+    assert ask(app, "/api/builds", again)["title"] == f"{result['title']}-2"
+
+
+@pytest.mark.parametrize("path", ["/api/builds", "/api/code"])
+def test_a_larger_cell_is_offered_if_no_node_is_left(app, path):
+    """The page turns the choice into a button."""
+    answer = ask(app, path, PCU | {"supercell": "1", "removed": [0]})
+    told = answer.get("missing", answer)
+    assert "2x1x1" in told.get("problem", told.get("error"))
+    assert told["choices"] == {"cells": [2, 1, 1]}
+
+
+def test_caps_without_room_are_explained(app):
+    """That turns out while the blocks are made, and is no failure."""
+    body = PCU | {"edges": {"0-0": "E50"}, "removed": [1], "cap": "Cs"}
+    error = ask(app, "/api/builds", body)["error"]
+    assert error.startswith("This cannot be taken out. E50 is too short")
+
+
+def test_a_cap_is_no_block_for_a_node(app):
+    """One point gives a block no direction, even if a node has one edge."""
+    net = """CRYSTAL
+  NAME loose
+  GROUP P1
+  CELL 1 1 1 90 90 90
+  NODE a 5 0 0 0
+  NODE b 1 0.4 0.4 0.4
+  EDGE 0 0 0 1 0 0
+  EDGE 0 0 0 0 1 0
+  EDGE a b
+END
+"""
+    cap = "2\n\nF 0.6 0 0\nX 0 0 0\n"
+    body = {"topology": "loose.cgd", "uploads": {"loose.cgd": net}}
+    upload = body | {"filename": "cap.xyz", "text": cap}
+    assert ask(app, "/api/building-blocks", upload)["fits"] == {}
+    body["uploads"]["cap.xyz"] = cap
+    body["nodes"] = {"0": "N133", "1": "cap.xyz"}
+    error = ask(app, "/api/builds", body)["error"]
+    assert "Node type 1 has only one neighbor" in error
+
+
+def test_large_caps_count_for_the_size(app):
+    """Many caps of a large molecule are no way around the limit."""
+    rows = "\n".join(f"C 0 {i} 0" for i in range(900))
+    big = f"901\n\n{rows}\nX -0.7 0 0\n900 0 S\n"
+    body = {
+        "topology": "pcu",
+        "supercell": "3",
+        "nodes": {"0": "N16"},
+        "edges": {"0-0": "E14"},
+        "drawn": {"0-0": "50%"},
+        "cap": "big.xyz",
+        "uploads": {"big.xyz": big},
+    }
+    assert "at most 30000" in ask(app, "/api/builds", body)["error"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"removed": [4]},
+        {"removed": [0, 6], "cap": "F"},
+        {"supercell": "2", "removed": [0], "drawn": {"0-0": "3"}, "seed": 4},
+    ],
+    ids=["node", "node and linker", "node and drawn"],
+)
+def test_code_removes_nodes_like_the_page(app, tmp_path, monkeypatch, changes):
+    """Whoever goes on in Python gets the vacancy that the page shows."""
+    result = check_code_and_page(app, tmp_path, monkeypatch, PCU | changes)
+    assert changes["removed"][0] not in result["owners"]
+
+
+def test_code_removes_nodes_without_linkers_like_the_page(
+    app, tmp_path, monkeypatch
+):
+    """The caps stand in the place of the node, so nothing stays open."""
+    body = {
+        "topology": "tbo",
+        "nodes": {"0": "N10", "1": "N409"},
+        "removed": [0, 3],
+    }
+    result = check_code_and_page(app, tmp_path, monkeypatch, body)
+    assert result["owners"].count(0) == 3
+
+
+def check_code_and_page(app, tmp_path, monkeypatch, body):
+    """Compare the structure of the page with that of its Python code."""
+    result = ask(app, "/api/builds", body)
+    assert "error" not in result, result
+    monkeypatch.chdir(tmp_path)
+    exec(compile(ask(app, "/api/code", body)["code"], "code", "exec"), {})
+    [path] = tmp_path.glob("*.cif")
+    assert path.stem == result["title"]
+    assert_same_file(path.read_text(), result["cif"])
+    return result
+
+
+def test_the_command_line_removes_nodes(tmp_path):
+    output = tmp_path / "out.cif"
+    args = ["build", "pcu", "-n", "0=N16", "-e", "0-0=E14", "-s", "2x1x1"]
+    assert cli.main([*args, "--remove", "4", "-o", str(output)]) == 0
+    assert "H" in ase.io.read(output).symbols
+
+
+def test_the_command_line_warns_if_nothing_is_left_out(tmp_path, capsys):
+    args = ["build", "pcu", "-n", "0=N16", "-e", "0-0=E14"]
+    args += ["--remove-linkers", "0-0=1%", "-o", str(tmp_path / "out.cif")]
+    assert cli.main(args) == 0
+    err = capsys.readouterr().err
+    assert "warning: 1% of 3 linkers is less than one" in err
+
+
+def test_the_command_line_leaves_out_the_linkers_of_the_page(
+    app, tmp_path, capsys
+):
+    """The same numbers mean the same structure in both."""
+    output = tmp_path / "out.cif"
+    args = ["build", "pcu", "-n", "0=N16", "-e", "0-0=E14", "-s", "2x1x1"]
+    args += ["--remove", "1, 2", "--remove-linkers", "0-0=50%"]
+    args += ["--seed", "3", "--cap", "F", "-o", str(output)]
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "left out: slots 1, 2\n" in out
+    assert "left out: 2 of 4 linkers of edge type 0-0, slots " in out
+    body = PCU | {"removed": [1, 2], "drawn": {"0-0": "50%"}, "seed": 3}
+    result = ask(app, "/api/builds", body | {"cap": "F"})
+    name = f"data_{result['title']}\n"
+    assert_same_file(
+        output.read_text(), result["cif"].replace(name, "data_out\n")
+    )

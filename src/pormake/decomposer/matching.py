@@ -1,0 +1,504 @@
+"""Tell whether two building units are the same, and how their atoms correspond.
+
+Units are the same if their atoms are bonded in the same way. That is decided on
+the graph alone, see :class:`Colors` and :func:`isomorphism`. Copies of one unit in
+a crystal are then laid on top of each other, see :func:`superpose`, which gives the
+correspondence of their atoms and measures how much they differ.
+"""
+
+import itertools
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from functools import cached_property
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+from .elements import HYDROGEN, is_metal
+
+# Steps after which a search for an isomorphism gives up.
+MAX_STEPS = 200_000
+
+# Distances between three atoms may differ by this (angstrom) in two copies.
+_ANCHOR_TOLERANCE = 0.7
+# Placements that are tried for one pair of units.
+_MAX_PLACEMENTS = 600
+# Stands for the distance of two atoms that cannot correspond.
+_NO_PARTNER = 1e6
+# Copies that differ by less (angstrom) are not compared any further.
+_GOOD_ENOUGH = 0.03
+
+
+@dataclass(eq=False)
+class Shape:
+    """Atoms of a unit with its bonds, in space.
+
+    Attributes
+    ----------
+    numbers : numpy.ndarray of int
+        Atomic numbers, 0 for connection points.
+    positions : numpy.ndarray of shape (n, 3)
+        Cartesian coordinates.
+    bonds : list of (int, int)
+        Bonded atoms. A pair that is bonded through two images is listed twice.
+    lattice : numpy.ndarray of shape (k, 3)
+        Translations that map the unit onto itself.
+    colors : tuple of int
+        Classes of equivalent atoms, see :class:`Colors`.
+    ties : list of (int, int)
+        Atoms that belong together although no bonds connect them.
+    """
+
+    numbers: np.ndarray
+    positions: np.ndarray
+    bonds: list
+    lattice: np.ndarray
+    colors: tuple = ()
+    ties: list = field(default_factory=list)
+
+    @cached_property
+    def neighbors(self):
+        """list of list of int: Atoms bonded or tied to each one.
+
+        Bonds between metal atoms are missing.
+
+        Whether two metal atoms count as bonded depends on the radius that one
+        gives them, so this must not make a difference.
+        """
+        neighbors = [[] for _ in self.numbers]
+        metal = [is_metal(n) for n in self.numbers.tolist()]
+        pairs = [(i, j) for i, j in self.bonds if not (metal[i] and metal[j])]
+        for i, j in pairs + self.ties:
+            neighbors[i].append(j)
+            neighbors[j].append(i)
+        return neighbors
+
+    @cached_property
+    def extent(self):
+        """float: Sum of the distances between all atoms except hydrogen.
+
+        The same for all copies of a unit, whatever the order of their atoms,
+        and for mirror images. In rods and sheets the nearest images count.
+        """
+        places = self.positions[self.numbers != HYDROGEN]
+        gaps = to_nearest_image(places[:, np.newaxis] - places, self.lattice)
+        return float(np.linalg.norm(gaps, axis=-1).sum())
+
+    @property
+    def signature(self):
+        """tuple: Equal for equal units, and almost never for others."""
+        # Not cached, because the same unit may be painted again.
+        return tuple(sorted(Counter(self.colors).items()))
+
+
+class Colors:
+    """Names for the surroundings of atoms that are the same for all units.
+
+    Atoms start with their element as color. Then the colors of the neighbors
+    are added to that of each atom until no more atoms can be told apart. Equal
+    surroundings get equal numbers for all units that one instance has seen.
+    """
+
+    def __init__(self):
+        """Start without any names."""
+        self._names = {}
+
+    def _name(self, key):
+        return self._names.setdefault(key, len(self._names))
+
+    def paint(self, shape):
+        """Set the colors of a unit and return it.
+
+        Parameters
+        ----------
+        shape : Shape
+            The unit.
+
+        Returns
+        -------
+        Shape
+            The same object.
+        """
+        colors = [self._name(int(n)) for n in shape.numbers]
+        n_colors = len(set(colors))
+        while True:
+            finer = [
+                self._name((color, tuple(sorted(colors[j] for j in near))))
+                for color, near in zip(colors, shape.neighbors, strict=True)
+            ]
+            colors = finer
+            if len(set(finer)) == n_colors:
+                break
+            n_colors = len(set(finer))
+        shape.colors = tuple(colors)
+        return shape
+
+
+def isomorphism(a, b, max_steps=MAX_STEPS, agrees=None):
+    """Return which atoms of two units correspond, if they are the same.
+
+    Parameters
+    ----------
+    a, b : Shape
+        Units painted by the same :class:`Colors`.
+    max_steps : int, optional
+        Steps after which the search ends without a result.
+    agrees : callable, optional
+        Another condition for a correspondence. It is called with an atom of each
+        unit and with a dict of all atoms that already have a counterpart.
+
+    Returns
+    -------
+    list of int or None
+        For every atom of ``a`` its counterpart in ``b``, or ``None`` if there
+        is no correspondence that keeps all bonds.
+    """
+    if a.signature != b.signature:
+        return None
+    n = len(a.numbers)
+    near_a = [Counter(near) for near in a.neighbors]
+    near_b = [Counter(near) for near in b.neighbors]
+    by_color = defaultdict(list)
+    for j, color in enumerate(b.colors):
+        by_color[color].append(j)
+
+    # Go along the bonds, beginning with atoms that have few counterparts.
+    order, placed = [], set()
+    for start in sorted(
+        range(n), key=lambda i: (len(by_color[a.colors[i]]), i)
+    ):
+        if start in placed:
+            continue
+        placed.add(start)
+        order.append(start)
+        for i in itertools.islice(order, len(order) - 1, None):
+            for j in near_a[i]:
+                if j not in placed:
+                    placed.add(j)
+                    order.append(j)
+
+    forward, backward, steps = {}, {}, 0
+
+    def fits(i, j):
+        return (
+            j not in backward
+            and a.colors[i] == b.colors[j]
+            and near_a[i][i] == near_b[j][j]
+            and all(
+                near_b[j][forward[k]] == count
+                for k, count in near_a[i].items()
+                if k in forward
+            )
+            and all(
+                near_a[i][backward[k]] == count
+                for k, count in near_b[j].items()
+                if k in backward
+            )
+            and (agrees is None or agrees(i, j, forward))
+        )
+
+    def candidates(i):
+        known = next((k for k in near_a[i] if k in forward), None)
+        pool = (
+            by_color[a.colors[i]] if known is None else near_b[forward[known]]
+        )
+        return iter(sorted(j for j in pool if fits(i, j)))
+
+    stack = [candidates(order[0])] if order else []
+    while stack:
+        steps += 1
+        if steps > max_steps:
+            return None
+        i = order[len(stack) - 1]
+        if i in forward:
+            del backward[forward.pop(i)]
+        j = next(stack[-1], None)
+        if j is None:
+            stack.pop()
+            continue
+        forward[i], backward[j] = j, i
+        if len(forward) == n:
+            return [forward[k] for k in range(n)]
+        stack.append(candidates(order[len(stack)]))
+    return [] if n == 0 else None
+
+
+@dataclass(frozen=True, eq=False)
+class Placement:
+    """How one unit lies on top of another one.
+
+    Attributes
+    ----------
+    matrix : numpy.ndarray of shape (3, 3)
+        Rotation, applied to row vectors from the right. Its determinant is
+        negative if the unit is mirrored.
+    shift : numpy.ndarray of shape (3,)
+        Translation applied afterwards.
+    order : numpy.ndarray of int
+        For every atom of the first unit its counterpart in the second one.
+    offsets : numpy.ndarray of shape (n, 3)
+        Vector from each atom to its counterpart, before the rotation.
+    """
+
+    matrix: np.ndarray
+    shift: np.ndarray
+    order: np.ndarray
+    offsets: np.ndarray
+
+    @cached_property
+    def distances(self):
+        """numpy.ndarray: How far each atom is from its counterpart."""
+        return np.linalg.norm(self.offsets, axis=1)
+
+    @property
+    def rmsd(self):
+        """float: Root mean square distance of corresponding atoms."""
+        return float(np.sqrt(np.mean(self.distances**2)))
+
+    @property
+    def is_mirrored(self):
+        """bool: Whether the unit is mirrored."""
+        return bool(np.linalg.det(self.matrix) < 0)
+
+
+def superpose(a, b, *, tolerance=1.0):
+    """Lay a unit on another one with the same signature.
+
+    Parameters
+    ----------
+    a : Shape
+        The unit to move.
+    b : Shape
+        The unit that stays.
+    tolerance : float, optional
+        Largest distance (angstrom) of corresponding atoms.
+
+    Returns
+    -------
+    tuple of (Placement or None, Placement or None)
+        The best placement by a rotation, and the best one that mirrors the
+        unit. Either is ``None`` if there is none within the tolerance.
+    """
+    if a.signature != b.signature:
+        return None, None
+    masks = np.array(a.colors)[:, np.newaxis] == np.array(b.colors)
+    best = [None, None]
+    for matrix, shift in _placements(a, b):
+        hand = int(np.linalg.det(matrix) < 0)
+        if best[hand] is not None and best[hand].rmsd < _GOOD_ENOUGH:
+            if all(p is not None and p.rmsd < _GOOD_ENOUGH for p in best):
+                break
+            continue
+        placement = _refine(a, b, matrix, shift, masks, tolerance)
+        if placement is None:
+            continue
+        if best[hand] is None or placement.rmsd < best[hand].rmsd - 1e-6:
+            best[hand] = placement
+    return tuple(best)
+
+
+def _refine(a, b, matrix, shift, masks, tolerance):
+    """Pair the atoms for a first placement and improve it."""
+    order = None
+    for _ in range(4):
+        vectors = to_nearest_image(
+            b.positions - (a.positions @ matrix + shift)[:, np.newaxis],
+            b.lattice,
+        )
+        distances = np.linalg.norm(vectors, axis=-1)
+        distances[~masks] = np.inf
+        pairs = distances.argmin(axis=1)
+        rows = np.arange(len(pairs))
+        # The first placement is only right for three of the atoms.
+        limit = tolerance if order is not None else 2.0 * tolerance
+        if distances[rows, pairs].max() > limit:
+            return None
+        if len(set(pairs.tolist())) < len(pairs):
+            # Each hydrogen atom of a turned methyl group is between two others.
+            distances[distances > limit] = _NO_PARTNER
+            pairs = linear_sum_assignment(distances)[1]
+            if distances[rows, pairs].max() > limit:
+                return None
+        if order is not None and (pairs == order).all():
+            break
+        order = pairs
+        targets = a.positions @ matrix + shift + vectors[rows, order]
+        matrix, shift = fit(
+            a.positions, targets, mirrored=np.linalg.det(matrix) < 0
+        )
+        if len(b.lattice):
+            matrix = _keep_lattice(a.lattice, b.lattice, matrix)
+            shift = np.mean(targets - a.positions @ matrix, axis=0)
+    vectors = to_nearest_image(
+        b.positions[order] - (a.positions @ matrix + shift), b.lattice
+    )
+    placement = Placement(matrix, shift, order, vectors @ matrix.T)
+    return placement if placement.distances.max() <= tolerance else None
+
+
+def to_nearest_image(vectors, lattice):
+    """Shorten vectors by translations of a lattice.
+
+    Parameters
+    ----------
+    vectors : numpy.ndarray of shape (..., 3)
+        Cartesian vectors.
+    lattice : numpy.ndarray of shape (k, 3)
+        The translations as rows. Without any, the vectors stay as they are.
+
+    Returns
+    -------
+    numpy.ndarray of shape (..., 3)
+    """
+    if not len(lattice):
+        return vectors
+    return vectors - np.rint(vectors @ np.linalg.pinv(lattice)) @ lattice
+
+
+def _keep_lattice(lattice, other, matrix):
+    """Turn a rotation a little so that it maps one lattice onto another."""
+    moved = lattice @ matrix
+    images = np.rint(moved @ np.linalg.pinv(other)) @ other
+    normals = _normals(moved)
+    return (
+        matrix
+        @ fit(
+            np.vstack([moved, normals]),
+            np.vstack([images, _towards(_normals(images), normals)]),
+            centered=False,
+        )[0]
+    )
+
+
+def _normals(lattice):
+    """Return unit vectors perpendicular to one or two lattice vectors."""
+    _, _, axes = np.linalg.svd(lattice)
+    return axes[len(lattice) :]
+
+
+def _towards(basis, vectors):
+    """Return vectors projected into the span of an orthonormal basis."""
+    projected = vectors @ basis.T @ basis
+    lengths = np.linalg.norm(projected, axis=1, keepdims=True)
+    return projected / np.maximum(lengths, 1e-9)
+
+
+def fit(points, targets, *, mirrored=False, centered=True):
+    """Return the rotation and shift that bring points closest to targets.
+
+    Parameters
+    ----------
+    points, targets : numpy.ndarray of shape (n, 3)
+        Corresponding positions.
+    mirrored : bool, optional
+        Whether to mirror the points as well.
+    centered : bool, optional
+        Whether a shift is allowed.
+
+    Returns
+    -------
+    matrix : numpy.ndarray of shape (3, 3)
+        Orthogonal matrix, applied to row vectors from the right.
+    shift : numpy.ndarray of shape (3,)
+        Translation applied afterwards.
+    """
+    start = points.mean(axis=0) if centered else np.zeros(3)
+    goal = targets.mean(axis=0) if centered else np.zeros(3)
+    u, _, vt = np.linalg.svd((points - start).T @ (targets - goal))
+    hand = np.linalg.det(u) * np.linalg.det(vt)
+    if (hand < 0) != bool(mirrored):
+        u[:, 2] *= -1.0
+    matrix = u @ vt
+    return matrix, goal - start @ matrix
+
+
+def _placements(a, b):
+    """Yield rotations and shifts that bring three atoms to counterparts."""
+    anchors = _anchors(a)
+    p = a.positions[anchors]
+    images = np.zeros((1, 3))
+    if len(b.lattice):
+        steps = itertools.product((0, 1, -1, 2, -2), repeat=len(b.lattice))
+        images = np.array(list(steps)) @ b.lattice
+    pools = [np.flatnonzero(np.array(b.colors) == a.colors[k]) for k in anchors]
+    count = 0
+    for first in b.positions[pools[0]]:
+        if len(anchors) == 1:
+            matrix = np.eye(3)
+            for hand in (matrix, -matrix):
+                yield hand, first - p[0] @ hand
+            continue
+        seconds = _at_distance(
+            b.positions[pools[1]], images, [(first, p[0])], p[1]
+        )
+        for second in seconds:
+            if len(anchors) == 2:
+                thirds = [None]
+            else:
+                thirds = _at_distance(
+                    b.positions[pools[2]],
+                    images,
+                    [(first, p[0]), (second, p[1])],
+                    p[2],
+                )
+            for third in thirds:
+                targets = [first, second] + ([] if third is None else [third])
+                for mirrored in (False, True):
+                    matrix, shift = fit(p, np.array(targets), mirrored=mirrored)
+                    if len(b.lattice) and not _maps_lattice(a, b, matrix):
+                        continue
+                    yield matrix, shift
+                    count += 1
+                    if count >= _MAX_PLACEMENTS:
+                        return
+
+
+def _maps_lattice(a, b, matrix):
+    """Return whether a rotation maps the lattice of a unit onto another."""
+    moved = a.lattice @ matrix
+    misfit = to_nearest_image(moved, b.lattice)
+    lengths = np.linalg.norm(moved, axis=1)
+    return bool((np.linalg.norm(misfit, axis=1) < 0.15 * lengths).all())
+
+
+def _at_distance(candidates, images, known, point):
+    """Return the candidates with the same distances to known atoms."""
+    points = (candidates[:, np.newaxis] + images).reshape(-1, 3)
+    good = np.ones(len(points), dtype=bool)
+    misfit = np.zeros(len(points))
+    for target, origin in known:
+        error = np.abs(
+            np.linalg.norm(points - target, axis=1)
+            - np.linalg.norm(point - origin)
+        )
+        good &= error < _ANCHOR_TOLERANCE
+        misfit += error
+    order = np.argsort(misfit[good], kind="stable")
+    return points[good][order]
+
+
+def _anchors(a):
+    """Choose up to three atoms that fix the orientation of a unit."""
+    classes = Counter(a.colors)
+    rarity = np.array([classes[color] for color in a.colors], dtype=float)
+    positions = a.positions
+    spread = np.linalg.norm(positions - positions.mean(axis=0), axis=1)
+    if len(a.lattice):
+        spread[:] = 0.0
+    chosen = [int(np.lexsort([-spread.round(3), rarity])[0])]
+    offsets = positions - positions[chosen[0]]
+    for _ in range(2):
+        if len(chosen) == 1:
+            reach = np.linalg.norm(offsets, axis=1)
+        else:
+            axis = offsets[chosen[1]] / np.linalg.norm(offsets[chosen[1]])
+            reach = np.linalg.norm(np.cross(offsets, axis), axis=1)
+        far = reach > min(1.0, 0.5 * reach.max() + 1e-3)
+        if not far.any() or reach.max() < 0.3:
+            break
+        # Rare colors first, and among them the farthest atom, or for units
+        # without an end the nearest one.
+        wanted = reach if len(a.lattice) else -reach
+        order = np.lexsort([wanted.round(3), rarity, ~far])
+        chosen.append(int(order[0]))
+    return chosen

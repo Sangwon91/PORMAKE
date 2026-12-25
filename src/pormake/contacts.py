@@ -7,8 +7,6 @@ just above that limit, while a chlorine atom pushed into a carboxylate falls
 below it.
 """
 
-from itertools import product
-
 import numpy as np
 from ase.data import vdw_radii
 from scipy.spatial import cKDTree
@@ -17,6 +15,9 @@ CLASH_FRACTION = 0.75
 
 # Used for the metals whose radius is not tabulated.
 DEFAULT_RADIUS = 2.0
+
+# An image this close (angstrom) to where a rod or sheet goes on is part of it.
+SAME_BLOCK = 0.1
 
 # No sound structure has lattice planes this close (angstrom) or this many
 # atoms per cubic angstrom, diamond has 0.18. In such a cell every atom has an
@@ -40,6 +41,26 @@ def clash_radii(numbers):
     """
     radii = vdw_radii[numbers]
     return CLASH_FRACTION * np.where(np.isnan(radii), DEFAULT_RADIUS, radii)
+
+
+def number_parts(blocks):
+    """Number the parts of several blocks one after the other.
+
+    Parameters
+    ----------
+    blocks : iterable of BuildingBlock or PeriodicBlock
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (n_atoms_of_all,)
+        Atoms with the same number are close on purpose. Those of a block
+        follow after those of the blocks before.
+    """
+    numbers, n = [np.zeros(0, dtype=int)], 0
+    for block in blocks:
+        numbers.append(block.parts + n)
+        n = numbers[-1].max(initial=n - 1) + 1
+    return np.concatenate(numbers)
 
 
 def has_room(n_atoms, cell):
@@ -79,9 +100,9 @@ def total_overlap(atoms, bonds, bond_images, blocks=None):
     blocks : array_like of int, shape (n_atoms,), optional
         The building block each atom belongs to. Atoms of the same block are
         left out as well, since whoever made it wanted them there: a block may
-        be a pair of molecules held by hydrogen bonds. The atoms of a block
-        must lie together and not be wrapped into the cell. Its periodic
-        images count.
+        be a pair of molecules held by hydrogen bonds. Caps are no such pair,
+        so each needs its own number. The atoms of a block must lie together
+        and not be wrapped into the cell. Its periodic images count.
 
     Returns
     -------
@@ -96,11 +117,17 @@ def total_overlap(atoms, bonds, bond_images, blocks=None):
     return 0.5 * float(np.sum((1.0 - fractions / CLASH_FRACTION) ** 2))
 
 
-def closest_contact(atoms, bonds, bond_images, blocks=None):
+def closest_contact(atoms, bonds, bond_images, blocks=None, lattices=None):
     """Return the shortest distance between atoms that are not bonded.
 
-    The parameters, and which pairs count, are those of
+    The other parameters, and which pairs count, are those of
     :func:`total_overlap`.
+
+    Parameters
+    ----------
+    lattices : dict, optional
+        For blocks that go on through the crystal, the vectors along which they
+        repeat, as rows. Images along these are the same block.
 
     Returns
     -------
@@ -111,11 +138,11 @@ def closest_contact(atoms, bonds, bond_images, blocks=None):
     """
     if not has_room(len(atoms), atoms.cell[:]):
         return 0.0
-    fractions = _contacts(atoms, bonds, bond_images, blocks, 1.0)
+    fractions = _contacts(atoms, bonds, bond_images, blocks, 1.0, lattices)
     return float(np.min(fractions, initial=1.0))
 
 
-def _contacts(atoms, bonds, bond_images, blocks, limit):
+def _contacts(atoms, bonds, bond_images, blocks, limit, lattices=None):
     """Return the distances of all close pairs that are not bonded.
 
     They are fractions of the sum of the van der Waals radii, and those below
@@ -131,16 +158,32 @@ def _contacts(atoms, bonds, bond_images, blocks, limit):
         np.reshape(bonds, (-1, 2)), np.reshape(bond_images, (-1, 3))
     )
     pairs = np.column_stack([first, second, images])
-    # One number per row is much faster to look up than the rows themselves.
-    rows = np.vstack([near, pairs])
-    rows -= rows.min(axis=0)
-    keys = np.ravel_multi_index(rows.T, rows.max(axis=0) + 1)
+    keys = _row_codes(np.vstack([near, pairs]))
     apart = ~np.isin(keys[len(near) :], keys[: len(near)])
     if blocks is not None:
         blocks = np.asarray(blocks)
-        apart &= (blocks[first] != blocks[second]) | images.any(axis=1)
+        away = images.any(axis=1)
+        for block, lattice in (lattices or {}).items():
+            own = np.flatnonzero(away & (blocks[first] == block))
+            steps = images[own] @ atoms.cell[:]
+            outside = steps - steps @ np.linalg.pinv(lattice) @ lattice
+            away[own] = np.linalg.norm(outside, axis=1) > SAME_BLOCK
+        apart &= (blocks[first] != blocks[second]) | away
     sums = radii[first[apart]] + radii[second[apart]]
     return limit * distances[apart] / sums
+
+
+def _row_codes(rows):
+    """Return one integer for each row, the same one only for equal rows.
+
+    They are much faster to look up than the rows themselves.
+    """
+    # The default integers of some platforms are too short.
+    rows = rows.astype(np.int64)
+    rows -= rows.min(axis=0)
+    sizes = rows.max(axis=0) + 1
+    strides = np.append(np.cumprod(sizes[:0:-1])[::-1], 1)
+    return rows @ strides
 
 
 def _touching_pairs(positions, cell, radii):
@@ -166,15 +209,14 @@ def _touching_pairs(positions, cell, radii):
     # All copies that lie in the cell or within reach of its faces.
     reach = 2 * np.max(radii)
     margin = reach * np.linalg.norm(inverse, axis=0)
-    copies, shifts = [], []
-    for shift in product(
-        *(range(-n, n + 1) for n in np.ceil(margin).astype(int))
-    ):
-        moved = fractional + shift
-        near = np.all((moved >= -margin) & (moved <= 1 + margin), axis=1)
-        copies.append(np.flatnonzero(near))
-        shifts.append(np.tile(shift, (len(copies[-1]), 1)))
-    copies, shifts = np.concatenate(copies), np.concatenate(shifts)
+    copies = np.arange(len(positions))
+    shifts = np.zeros((len(positions), 3), dtype=int)
+    for axis, width in enumerate(margin):
+        steps = np.arange(-np.ceil(width), np.ceil(width) + 1).astype(int)
+        moved = fractional[copies, axis] + steps[:, None]
+        step, near = np.nonzero((moved >= -width) & (moved <= 1 + width))
+        copies, shifts = copies[near], shifts[near]
+        shifts[:, axis] = steps[step]
 
     pairs = cKDTree(fractional @ cell).sparse_distance_matrix(
         cKDTree((fractional[copies] + shifts) @ cell),

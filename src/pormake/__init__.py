@@ -38,11 +38,20 @@ Scaler
     Rescales the topology cell to fit the chosen building blocks.
 Topology
     Abstract net of nodes and edge centers with connectivity.
+cap_ends, vacancy, remove_linkers, remove_nodes
+    Leave out linkers and clusters, and cap what they were bonded to.
 cut_blocks, load_periodic_block, stack
     Make a rod or sheet from a crystal, load a bundled one, and arrange
     sheets without connection points.
+decompose
+    Take a crystal apart into building blocks and their net.
+interpenetrate, max_interpenetration
+    Put copies of a finished framework into each other, and count how many
+    have room.
 log
     Switches for the messages, such as ``log.disable_print()``.
+stack_layers
+    Stack the layers of a finished framework in another way.
 utils
     Readers of block files and geometry helpers.
 """
@@ -55,8 +64,11 @@ if TYPE_CHECKING:
     from . import log, utils
     from .builder import Builder
     from .building_block import BuildingBlock
+    from .capping import cap_ends, remove_linkers, remove_nodes, vacancy
     from .database import Database
+    from .decomposer import decompose
     from .locator import Locator
+    from .packing import interpenetrate, max_interpenetration, stack_layers
     from .periodic_block import PeriodicBlock, cut_blocks, load_periodic_block
     from .periodic_builder import PeriodicBuilder, stack
     from .scaler import Scaler
@@ -76,9 +88,17 @@ _MODULE_OF = {
     "PeriodicBuilder": "periodic_builder",
     "Scaler": "scaler",
     "Topology": "topology",
+    "cap_ends": "capping",
     "cut_blocks": "periodic_block",
+    "decompose": "decomposer",
+    "interpenetrate": "packing",
     "load_periodic_block": "periodic_block",
+    "max_interpenetration": "packing",
+    "remove_linkers": "capping",
+    "remove_nodes": "capping",
     "stack": "periodic_builder",
+    "stack_layers": "packing",
+    "vacancy": "capping",
 }
 
 __all__ = [
@@ -90,12 +110,20 @@ __all__ = [
     "PeriodicBuilder",
     "Scaler",
     "Topology",
+    "cap_ends",
     "cut_blocks",
+    "decompose",
+    "interpenetrate",
     "load_periodic_block",
     # Scripts use this and ``utils`` after ``from pormake import *``.
     "log",
+    "max_interpenetration",
+    "remove_linkers",
+    "remove_nodes",
     "stack",
+    "stack_layers",
     "utils",
+    "vacancy",
 ]
 
 

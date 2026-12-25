@@ -26,7 +26,6 @@ different images is listed twice.
 
 import copy
 import itertools
-import tempfile
 from collections import defaultdict
 from pathlib import Path
 
@@ -38,7 +37,12 @@ from ase.data import atomic_numbers, covalent_radii
 from ase.io.extxyz import key_val_dict_to_str, key_val_str_to_dict
 
 from .building_block import BuildingBlock
-from .utils import METAL_LIKE, read_building_block_xyz
+from .cif import Bond
+from .utils import (
+    METAL_LIKE,
+    read_building_block_xyz,
+    write_building_block_xyz,
+)
 
 # Bundled rods and sheets, and the linkers that belong to them.
 BLOCK_DIR = Path(__file__).parent / "database" / "periodic_bbs"
@@ -189,6 +193,11 @@ class PeriodicBlock:
     def lattice(self):
         """numpy.ndarray of shape (periodicity, 3): The lattice vectors."""
         return self.atoms.cell.array[self.atoms.pbc]
+
+    @property
+    def parts(self):
+        """numpy.ndarray of int: 0 for every atom, as a block is one part."""
+        return np.zeros(self.n_atoms, dtype=int)
 
     @property
     def n_atoms(self):
@@ -406,18 +415,9 @@ class PeriodicBlock:
         header = [f'Lattice="{numbers}" pbc="{pbc}"']
         if self.atoms.info:
             header.append(key_val_dict_to_str(self.atoms.info))
-        lines = [str(self.n_atoms), " ".join(header)]
-        lines += [
-            f"{symbol:<2} {x:12.6f} {y:12.6f} {z:12.6f}"
-            for symbol, (x, y, z) in zip(
-                self.atoms.symbols, self.atoms.positions, strict=True
-            )
-        ]
-        lines += [
-            f"{i:4d} {j:4d} {t}"
-            for (i, j), t in zip(self.bonds, self.bond_types, strict=True)
-        ]
-        Path(filename).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        write_building_block_xyz(
+            filename, self.atoms, self.bonds, self.bond_types, " ".join(header)
+        )
 
     def view(self, *args, **kwargs):
         """Open the block in the ASE viewer; arguments are passed on."""
@@ -584,6 +584,41 @@ def _nearest_images(atoms, bonds):
     return vectors
 
 
+def find_bonds(crystal):
+    """Return the bonds of a crystal, among which ``cut_blocks`` can cut.
+
+    Atoms are bonded if they are closer than 1.2 times the sum of their
+    covalent radii.
+
+    Parameters
+    ----------
+    crystal : ase.Atoms
+        A periodic structure with all atoms of the unit cell.
+
+    Returns
+    -------
+    list of pormake.cif.Bond
+        Every bond once. Two atoms may be bonded through several images.
+    """
+    bonds = []
+    for i, j, shift, vector in _neighbors(crystal):
+        image = tuple(shift.tolist())
+        if i < j or (i == j and image > (0, 0, 0)):
+            bonds.append(Bond(i, j, float(np.linalg.norm(vector)), image))
+    return bonds
+
+
+def _neighbors(crystal):
+    """Yield both atoms of each bond, the shift of the second, the vector.
+
+    Every bond comes in both directions.
+    """
+    first, second, shifts, vectors = ase.neighborlist.neighbor_list(
+        "ijSD", crystal, BOND_SCALE * covalent_radii[crystal.numbers]
+    )
+    return zip(first.tolist(), second.tolist(), shifts, vectors, strict=True)
+
+
 def cut_blocks(crystal, cuts, names=None):
     """Cut a crystal into rods, sheets and finite blocks.
 
@@ -613,14 +648,9 @@ def cut_blocks(crystal, cuts, names=None):
     ValueError
         If a cut is not a bond, or a unit repeats in all three directions.
     """
-    first, second, shifts, vectors = ase.neighborlist.neighbor_list(
-        "ijSD", crystal, BOND_SCALE * covalent_radii[crystal.numbers]
-    )
+    neighbors = list(_neighbors(crystal))
     cuts = {frozenset((int(i), int(j))) for i, j in cuts}
-    bonded = {
-        frozenset(pair)
-        for pair in zip(first.tolist(), second.tolist(), strict=True)
-    }
+    bonded = {frozenset((i, j)) for i, j, _, _ in neighbors}
     if cuts - bonded:
         raise ValueError(
             f"not bonded: {sorted(sorted(pair) for pair in cuts - bonded)}"
@@ -628,9 +658,7 @@ def cut_blocks(crystal, cuts, names=None):
 
     kept = defaultdict(list)
     ends = defaultdict(list)
-    for i, j, shift, vector in zip(
-        first.tolist(), second.tolist(), shifts, vectors, strict=True
-    ):
+    for i, j, shift, vector in neighbors:
         if frozenset((i, j)) in cuts:
             ends[i].append(vector)
         else:
@@ -699,7 +727,7 @@ def _unit(name, crystal, cells, periods, kept, ends):
         ]
         owners = [index[i] for i in members for _ in ends[i]]
         bonds += zip(owners, itertools.count(len(members)), strict=False)
-        return _finite_block(name, atoms, bonds)
+        return BuildingBlock.from_atoms(atoms, name, bonds)
 
     lattice = _shortest_basis(periods @ crystal.cell.array, dimension)
     cell = np.zeros((3, 3))
@@ -712,26 +740,6 @@ def _unit(name, crystal, cells, periods, kept, ends):
     block.atoms.positions -= np.mean(
         block.connection_points if points else block.atoms.positions, axis=0
     )
-    return block
-
-
-def _finite_block(name, atoms, bonds):
-    """Return an ordinary building block, which only a file can define."""
-    lines = [str(len(atoms)), ""]
-    lines += [
-        f"{symbol} {x:.10f} {y:.10f} {z:.10f}"
-        for symbol, (x, y, z) in zip(
-            atoms.symbols, atoms.positions, strict=True
-        )
-    ]
-    lines += [f"{i} {j} S" for i, j in bonds]
-    with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
-        # The given name need not suit a file, or could name one elsewhere.
-        # Warnings about the atoms show this one.
-        path = Path(directory, "unit cut from a crystal.xyz")
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        block = BuildingBlock(path)
-    block.name = block.atoms.info["name"] = name
     return block
 
 

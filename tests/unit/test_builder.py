@@ -7,6 +7,9 @@ import numpy as np
 import pytest
 
 from pormake.builder import _find_best, _share_equal_blocks
+from pormake.net import NetDescription, NetNode
+from pormake.subgroups import to_p1
+from pormake.topology import Topology
 
 
 @pytest.fixture(scope="module")
@@ -127,6 +130,20 @@ def test_linker_without_an_edge_is_an_error_if_edges_stay_empty(
         linkers(builder, database, tbo, {key: database.get_bb("E14")})
 
 
+def test_an_edge_type_may_be_covered_by_its_classes(builder, database):
+    """The linker for (1, 1) is not used, but it is no mistake either."""
+    net = to_p1(database.get_topo("pcu") * (2, 1, 1))
+    e14, e41 = database.get_bb("E14"), database.get_bb("E41")
+    slots = [i for i in net.edge_indices if set(net.edge_types[i]) == {1}]
+    classes = {int(net.node_types[i]): e41 for i in slots}
+    nodes = dict.fromkeys((0, 1), database.get_bb("N16"))
+    bbs = builder.make_bbs_by_type(net, nodes, {(1, 1): e14, **classes})
+    names = {i: bbs[i].name for i in net.edge_indices if bbs[i]}
+    assert names == dict.fromkeys(slots, "E41")
+    with pytest.raises(ValueError, match=r"no edges of type \[\(2, 3\)\]"):
+        builder.make_bbs_by_type(net, nodes, {(1, 1): e14, (2, 3): e14})
+
+
 def test_linkers_may_be_shared_between_nets(builder, database, tbo):
     """Entries for other nets do no harm once every edge has its own."""
     e14, e41 = database.get_bb("E14"), database.get_bb("E41")
@@ -220,3 +237,24 @@ def test_equal_blocks_are_shared(database):
     other.name = one.name
     bbs = [one, other, None, one.copy(), other.copy()]
     assert _share_equal_blocks(bbs) == [one, other, None, one, other]
+
+
+def test_a_linker_may_be_a_node_as_well(builder, database):
+    """It is one where a net has nodes with two neighbors."""
+    topology = Topology.from_net(
+        NetDescription(
+            name="pcu with nodes on its edges",
+            space_group="Pm-3m",
+            cell=(2.0, 2.0, 2.0, 90.0, 90.0, 90.0),
+            nodes=(
+                NetNode("V1", 6, (0.0, 0.0, 0.0)),
+                NetNode("V2", 2, (0.5, 0.0, 0.0)),
+            ),
+            edges=(),
+        )
+    )
+    node, linker = database.get_bb("N16"), database.get_bb("E1")
+    framework = builder.build_by_type(
+        topology, {0: node, 1: linker}, {(0, 1): linker}
+    )
+    assert framework.info["max_joint_length"] < 2

@@ -5,7 +5,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 import pormake
-from pormake.contacts import total_overlap
+from pormake.contacts import CLASH_FRACTION, total_overlap
 from pormake.edge_ends import EdgeEnds, resolve_edge_ends
 from pormake.twist import (
     TWISTS,
@@ -323,6 +323,50 @@ def test_linkers_stand_up_the_same_way_however_they_were_drawn(database, name):
         )
 
 
+# On the wrong side the bonds are bent by twice as much. For 2.5 degrees that costs
+# less than the energies of two sides may differ by if their planes decide.
+@pytest.mark.parametrize("bend", [20.0, 2.5])
+@pytest.mark.parametrize("angle", [30, 100, 200])
+def test_bent_linker_turns_so_that_its_bonds_are_straight(
+    tmp_path, angle, bend
+):
+    """Only one of all twists continues the bonds of both neighbors."""
+    c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+    turn = np.array([[1, 0, 0], [0, c, s], [0, -s, c]])
+    # The bonds meet at the connection points, a little off the axis.
+    x, y = np.cos(np.radians(bend)), np.sin(np.radians(bend))
+    linker = make_block(
+        tmp_path,
+        "bent",
+        [
+            ("X", -3, 0, 0),
+            ("N", -3 + x, y, 0),
+            ("C", 0, 1.2, 0),
+            ("N", 3 - x, y, 0),
+            ("X", 3, 0, 0),
+        ],
+        [(0, 1), (1, 2), (2, 3), (3, 4)],
+    )
+    nodes = []
+    for side in (-1, 1):
+        atoms = [("Zn", side * x, -y, 0), ("X", 0, 0, 0)]
+        node = make_block(tmp_path, f"metal{side}", atoms, [(0, 1)])
+        node.atoms.positions = node.atoms.positions @ turn + [side * 3, 0, 0]
+        nodes.append(node)
+    (laid,) = lay_linkers(
+        [EdgeEnds(2, (0, 1), (0, 0), (0, 0, 0))],
+        40 * np.eye(3),
+        [*nodes, linker],
+        [[0], [0], [0, 1]],
+    ).values()
+    for node, nitrogen, point in ((nodes[0], 1, 0), (nodes[1], 3, 4)):
+        across = laid.atoms.positions[nitrogen] - node.atoms.positions[0]
+        assert np.linalg.norm(across) == pytest.approx(2, abs=1e-3)
+        np.testing.assert_allclose(
+            laid.atoms.positions[point], node.atoms.positions[1], atol=1e-6
+        )
+
+
 class TestMeasureJoints:
     """The numbers that decide which of two structures is better."""
 
@@ -424,6 +468,18 @@ def test_groups_can_be_moved_with_their_block(database, name):
     )
 
 
+def test_overlap_is_not_traded_for_straighter_bonds(database):
+    """The methyl groups in ZIF-8 touch where its bonds are straightest."""
+    net = database.get_topo("sod")
+    framework = pormake.Builder().build_by_type(
+        net,
+        {0: database.get_bb("N_tetrahedral_Zn")},
+        {(0, 0): database.get_bb("E_2-methylimidazolate")},
+        settle=False,
+    )
+    assert framework.info["min_contact"] >= CLASH_FRACTION
+
+
 @pytest.mark.parametrize("squeeze", [1.0, 0.25])
 def test_clash_function_counts_every_pair_except_bonds_and_angles(
     crowded, squeeze
@@ -472,3 +528,29 @@ def test_clash_function_counts_every_pair_except_bonds_and_angles(
         np.testing.assert_allclose(
             _clash_function(rod, crowd, around)(twists), expected, atol=1e-9
         )
+
+
+def test_only_a_linker_in_one_piece_joins_its_nodes(database, tmp_path):
+    """Two caps on the same axis pass on no plane."""
+    ethyne = database.get_bb("E44")
+    assert connection_groups(ethyne).joins_nodes
+    caps = pormake.cap_ends(ethyne, ends=[0])
+    groups = connection_groups(caps)
+    assert groups.is_straight and not groups.joins_nodes
+    assert groups.attached == [0, -1]
+    atoms = [("H", 0.33, 0, 0), ("X", 0, 0, 0)]
+    atoms += [("H", 4.67, 0, 0), ("X", 5, 0, 0)]
+    two = make_block(tmp_path, "two", atoms, [(0, 1), (2, 3)])
+    assert connection_groups(two).is_straight
+    assert not connection_groups(two).joins_nodes
+
+
+def test_open_ends_have_no_plane(database):
+    """The ring is still there, but it is not bonded to the neighbor."""
+    linker = database.get_bb("E14")
+    point = linker.connection_point_indices[1]
+    bonds = linker.bonds[(linker.bonds != point).all(axis=1)]
+    block = pormake.BuildingBlock.from_atoms(linker.atoms, "open", bonds)
+    first, second = connection_normals(block)
+    np.testing.assert_allclose(np.linalg.norm(first), 1)
+    np.testing.assert_array_equal(second, 0)

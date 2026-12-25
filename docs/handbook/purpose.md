@@ -22,16 +22,20 @@ The project serves two kinds of use:
 - **People who build one structure.** They use the README examples, the
   `pormake` command or the local web page.
 
+The reverse is possible too: `pormake.decompose` takes a crystal apart into building
+blocks and a net, proves the answer by building the crystal again, and lets the user
+exchange parts.
+
 The Python API is the primary interface. The command and the web page only pass
 the choices of the user to it.
 
 ## What is out of scope
 
-- **Energies.** There is no force field, no charge calculation and no relaxation
-  of the atoms. Blocks are rigid. Relax the result with another program before
-  you compute properties from it.
+- **Energies.** There is no force field, no charge calculation and no relaxation of the
+  atoms. Blocks are moved and turned as a whole, but stay rigid. Relax the result with
+  another program before you compute properties from it.
 - **Judging stability.** PORMAKE reports how well blocks fit (`max_rmsd`,
-  `relax_obj`, `max_joint_length`, `max_twist`), not whether a material can be made.
+  `relax_obj`, `max_joint_length`, `max_twist`, `strain`), not whether a material can be made.
 - **Hosting.** The web page has no login. It is meant for the computer it runs
   on.
 - **Inventing nets.** Nets come from RCSR or from files of the user.
@@ -58,13 +62,22 @@ of them are in the [roadmap](../../ROADMAP.md).
 
 | Limit | What a user sees | Where |
 | --- | --- | --- |
-| The scaler moves nodes and cell freely and does not keep the symmetry of the net | HKUST-1 comes out with cell angles between 90.3 and 91.2 degrees instead of 90 | `src/pormake/scaler.py` |
-| Layers and rods of a net are stacked right above each other | The distance between them is the `gap` of `Builder.build`. Other ways of stacking, such as shifted layers, have to be made by hand | `src/pormake/layers.py` |
-| Some nets can fold up without changing a length or an angle, so the blocks do not determine their volume | The net is held at about half of its regular volume, and a warning says so | `src/pormake/scaler.py` |
+| The scaler moves nodes and cell freely and does not keep the symmetry of the net. Only settling restores it | Without settling, HKUST-1 has cell angles between 90.3 and 91.2 degrees instead of 90 | `src/pormake/scaler.py` |
+| Some nets have several shapes without any strain, because blocks can turn together. One of them is taken | The crystal may have another one, so the cell can be wrong although `info["strain"]` is 0. This is so for ZIF-4 on `cag` and Zn(mIm)₂ on `qtz`. Zinc imidazolate on `zni` has a soft cell and is up to 2 % off | `src/pormake/settling.py` |
+| Guests, other nets and charges are not known when blocks settle | One of the interpenetrated nets of COF-300, built alone, is 15 % too long along *c*. The tetrahedra of ZIF-65 are flattened in the crystal, and its cell comes out 1.9 % too small | `src/pormake/settling.py` |
+| Nothing settles with `optimize_orientation=False`, a custom locator, a custom scaler, a block with open ends, or a crystal taken apart whose units are held by several bonds at one joint, such as Rb–O bonds. Rods and sheets have a refinement of their own | `info["settled"]` is `False`. With open ends, `info["strain"]` is `nan` | `Builder.build` in `src/pormake/builder.py` |
+| The structure of some nets depends on how a source describes them: which lattice vectors it names and in which order it lists the nodes | The builder can lay a paddle wheel, which is no exact square, into its slot in another way, and [the volume of `nbo` then differs by 5 %](numerics.md#names-of-the-lattice-vectors). From the same start, 31 of 32 nets settled to the same structure for three descriptions. If the blocks do not suit the net, the difference can be larger | `src/pormake/orientation.py`, `src/pormake/joint_net.py`, `src/pormake/settling.py` |
+| Large cells take time to settle | 5400 atoms took 18 seconds instead of 2, and two to three times as long on a busy computer. Little symmetry costs time, too: a net with 1000 atoms took 15 seconds, and ZIF-7, with only 348 atoms, 8 seconds | `src/pormake/settling.py` |
+| Layers and rods of a net are stacked right above each other | The distance between them is the `gap` of `Builder.build`. `stack_layers` changes the stacking of a finished framework; the builder does not tell which one a material prefers | `src/pormake/layers.py`, `src/pormake/packing.py` |
+| Some nets can fold up without changing a length or an angle, so the blocks do not determine their volume | The net is held at about half of its regular volume, and a warning says so. When blocks settle, such a net keeps its volume; one that folds up only then, which `info["folded"]` tells, is held at half of the largest volume that its bonds allow. If its atoms have no symmetry either, the last digits of a computer can decide between shapes that are nearly as good | `src/pormake/scaler.py`, `src/pormake/settling.py` |
 | Node orientations are chosen with simple models of the net, and above 5000 combinations not all are tried | The structure with the least strain among up to 18 finished ones is taken. The result is reproducible, but it may not be the best one | `src/pormake/orientation.py` |
 | A better arrangement may need a larger cell | `info["better_supercell"]` and a log line name one; it is not used automatically. It is an estimate, and only doubled cells are tried | `src/pormake/orientation.py` |
 | A chiral node block without a stereocentre may be replaced by its mirror image: if that fits its slot better by an RMSD of 0.03 in the finished structure, or as a last resort if atoms overlap otherwise | `info["mirrored"]` lists these nodes, and `mirror=False` prevents it | `Builder.build` in `src/pormake/builder.py`, `mirror_gain` in `src/pormake/fits.py` |
 | All rods in one build are parallel, and finite nodes cannot be mixed with rods or sheets | `PeriodicBuildError` | `src/pormake/periodic_builder.py` |
+| Linkers and nodes that are left out do not move their neighbours | The structure next to a defect is that of the perfect framework, with caps | `Builder.build` in `src/pormake/builder.py` |
+| A block with caps that was saved to a file and read again is an ordinary block | An overlap between two of its caps is not reported, and a permutation given for it cannot move the cap to the other end | `BuildingBlock.cap` in `src/pormake/building_block.py` |
+| A node that is bonded without linkers can only be left out if none of its neighbours is, and if it has no linker at all | `ValueError` that says which slot is meant | `remove_nodes` in `src/pormake/capping.py` |
+| Rods and sheets need an atom at every connection point | `PeriodicBuilder` refuses blocks with open ends | `src/pormake/periodic_joints.py` |
 | Building blocks are rigid | Flexible frameworks such as MIL-53 get the ideal angles of their blocks. One cell length of MIL-53(Al) comes out 3.7 % too long | `src/pormake/periodic_builder.py` |
 | Rods and sheets often fit in several ways that are equally good | `PeriodicBuilder.build` returns one of them and says so in the log; `build_all` returns all that were found, at most 48 | `src/pormake/periodic_builder.py` |
 | A rod or sheet keeps its hand only if it has a stereocentre: a C, Si, P or S atom with four different groups. Groups that differ only in the metal atoms they hold do not count | Other blocks may be mirrored. `info["mirrored"]` lists them, and `mirror=False` prevents it | `PeriodicBlock.stereocenters` in `src/pormake/periodic_block.py` |
@@ -75,4 +88,12 @@ of them are in the [roadmap](../../ROADMAP.md).
 | For woven and interpenetrating nets, nothing in the source tells how the parts are entangled | The net has the right connections, but strands may pass each other differently than in RCSR | `src/pormake/connectivity.py` |
 | Some bundled blocks come from disordered or poorly refined crystals | Bond lengths or hydrogen atoms in them are wrong, see [the list](data-sources.md#blocks-with-doubtful-geometry) | `src/pormake/database/bbs/` |
 | Windows is not tested | It may work; nobody checks it | `.github/workflows/test.yaml` |
-| The decomposer is experimental | Its functions may change in any release | `src/pormake/experimental/decomposer/` |
+| How linkers are turned about their axes follows from neither the blocks nor the net | `verify` reports large distances for crystals whose linkers are turned out of the plane, and says separately how close the atoms would be if they were turned as in the crystal | `src/pormake/decomposer/movement.py` |
+| Neither the blocks nor the net tell how a linker bends or how a node is turned: the builder points the arms of a node at its neighbors | Crystals with bent linkers, such as MOF-801 or zeolitic imidazolates, are built again with atoms 0.5 Å to 3.5 Å from their places. Blocks and net are right, which `verify` says first. It compares the blocks where the net puts them, and as an entry of its own after they settled, which brings most of them to their places. `Builder.build` settles the blocks, too, but nobody tells it which connection point of a node belongs to which linker, so it may turn them otherwise | `src/pormake/decomposer/rebuild.py`; the design names [what the builders would need](../superpowers/specs/2026-12-24-decomposer-design.md) |
+| `PeriodicBuilder` does not find every arrangement of rods | For about one in fifty frameworks of a random sample, all arrangements that it finds differ from the crystal, and `verify` says so. Ligands that hold the same rod in several places, as in STA-12, are not built at all | `src/pormake/periodic_joints.py` |
+| Files that list several positions of disordered atoms with full occupancy | `decompose` leaves out the second position if it is equal to the first one. Otherwise it refuses the file and names the crowded atoms, as nothing tells which belong together | `src/pormake/decomposer/disorder.py` |
+| Known nets have no parallel edges | Several linkers between the same two nodes are reported as such. The net of the crystal can be built, the known net without them is only named | `src/pormake/decomposer/framework_net.py` |
+| Chains, rods that cross, and rods together with finite nodes or sheets | `decompose` names the parts or refuses, but cannot build such frameworks again | `src/pormake/decomposer/rods.py` |
+| Frameworks whose metal atoms are joined through single atoms in every direction in which they repeat, such as dense oxides | `decompose` refuses them: they have no separate clusters, rods or sheets | `src/pormake/decomposer/cutting.py` |
+| Defects are not named as such | A cluster next to a missing linker becomes a unit of its own with fewer connection points. The framework is built again correctly, but its net is that of the crystal with its gaps: it has no known name, or that of another net (MOF-5 in a doubled cell without one linker is `fsg`). Nothing says that it is `pcu` with a gap. There is a warning if two clusters differ by nothing but hydrogen atoms and the number of their connection points. Partial occupancies are counted as present, which the summary says | `src/pormake/decomposer/decomposition.py` |
+| The older decomposer in `pormake.experimental` is not developed further | It finds blocks, but no net, and handles no disorder | `src/pormake/experimental/decomposer/` |

@@ -64,7 +64,7 @@ from functools import cached_property
 from typing import NamedTuple
 
 import numpy as np
-import spglib
+from ase.geometry import minkowski_reduce
 from scipy.spatial import cKDTree
 
 # Largest mismatch, in units of the mean edge length, between a node and the
@@ -319,6 +319,9 @@ def _space_group(cell, operations):
     net instead would report a supergroup whenever slots happen to be more
     symmetric than the subgroup.
     """
+    # Nothing else needs spglib, which does not exist for web browsers (Pyodide).
+    import spglib
+
     # One operation per rotation is left in the primitive cell. In a supercell
     # with many translations spglib can fail to reduce them itself.
     basis = _primitive_basis(operations.translations)
@@ -542,11 +545,8 @@ class _Net:
         orbit = np.array(permutations)[:, self.nodes[targets]].min(axis=0)
         targets = targets[np.unique(orbit, return_index=True)[1]]
 
-        lattice = spglib.get_symmetry(
-            (self.cell, [[0.0, 0.0, 0.0]], [1]), symprec=self.tolerance
-        )
         rotations, offsets = [identity], [np.zeros(3)]
-        for rotation in lattice["rotations"].astype(int):
+        for rotation in _lattice_rotations(self.cell, self.tolerance):
             if (rotation == identity).all():
                 continue
             for offset in self.candidate_offsets(rotation, anchor, targets):
@@ -555,6 +555,48 @@ class _Net:
                     offsets.append(self.refine_offset(rotation, offset))
                     break
         return _Operations(np.array(rotations), np.array(offsets), translations)
+
+
+def _lattice_rotations(cell, tolerance):
+    """Return all rotations and reflections that keep a lattice.
+
+    Parameters
+    ----------
+    cell : numpy.ndarray of shape (3, 3)
+        Lattice vectors as rows.
+    tolerance : float
+        How far a sum or difference of two lattice vectors may be from the
+        length that it should have.
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (n, 3, 3)
+        Matrices for fractional positions as columns, in a fixed order.
+    """
+    basis, to_basis = minkowski_reduce(cell)
+    # The images of the shortest basis have no larger coefficients than 1.
+    steps = np.array(list(itertools.product((1, 0, -1), repeat=3)))
+    vectors = steps @ basis
+
+    def has_length_of(vectors, wanted):
+        lengths = np.linalg.norm(vectors, axis=-1)
+        return np.abs(lengths - np.linalg.norm(wanted)) <= tolerance
+
+    images = [np.flatnonzero(has_length_of(vectors, b)) for b in basis]
+    triples = np.stack(np.meshgrid(*images, indexing="ij"), axis=-1)
+    triples = triples.reshape(-1, 3)
+    for i, j in ((0, 1), (0, 2), (1, 2)):
+        for sign in (1, -1):
+            fits = has_length_of(
+                vectors[triples[:, i]] + sign * vectors[triples[:, j]],
+                basis[i] + sign * basis[j],
+            )
+            triples = triples[fits]
+    images = steps[triples]
+    images = images[np.abs(np.rint(np.linalg.det(images))) == 1]
+    rotations = np.linalg.inv(to_basis) @ images @ to_basis
+    rotations = np.rint(np.swapaxes(rotations, 1, 2)).astype(int)
+    return np.unique(rotations, axis=0)[::-1]
 
 
 def _wrap(x):

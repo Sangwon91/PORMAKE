@@ -40,11 +40,17 @@ uv run pytest -m network
 | The distance of layers and rods | `tests/unit/test_layers.py`, `tests/integration/test_build_layers.py` | The space between the atoms of neighbouring layers equals `gap` |
 | The preferred twist | `tests/unit/test_twist.py`, `tests/unit/test_contacts.py` | Benzoate is flat and biphenyl twisted, as measured |
 | Fitting or orientation of blocks | `tests/unit/test_orientation.py`, `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms and bonds of the other builds stay the same, and their fit gets worse by no more than the limits in [numerics.md](numerics.md#placing-nodes-and-scaling) |
+| How blocks settle, or a weight of the strain | `tests/unit/test_settling.py`, `tests/unit/test_rigid_blocks.py`, `tests/unit/test_joint_net.py`, `tests/unit/test_strands.py`, `tests/integration/test_settled_crystals.py`, `tests/integration/test_build_settled.py` | ZIFs, zeolites and quartz have the cells, bonds and angles of their crystals [below](#check-a-build-by-hand); HKUST-1 is cubic from every start; MOF-5 and UiO-66 stay as they are; two versions of NumPy with another BLAS give the same cells; a disturbance of 1e-9, another order of the operations or other names of the lattice vectors change nothing. After a change of the search, compare some nets in Pyodide as well, whose default integers have 32 bits |
+| Caps, open ends or the exchange of blocks | `tests/integration/test_build_defects.py`, `tests/integration/test_build_open_ends.py`, `tests/unit/test_capping.py` | UiO-66, MOF-5, HKUST-1 and ZIF-8 with defects equal the whole structures within 1e-6 ångström, but for the slots beside a defect |
+| Which linkers chance takes out | `tests/unit/test_draws.py`, `tests/unit/test_web_defects.py`, `tests/integration/test_web_missing.py` | As many are missing as reported, the draws of two types are independent, and the page, the command and the Python code leave out the same ones |
 | Rods and sheets | `tests/integration/test_build_periodic.py`, `tests/unit/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
+| The decomposer | `tests/unit/decomposer/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |
+| The decomposer, with real crystals | `tests/integration/test_crystals_nets.py`, `test_crystals_units.py` and `test_crystals_rebuilt.py`, which can run side by side | 35 crystals have the nets, units and connections of the publications in `tests/data/crystals/answers.json`. What is not solved is marked as an expected failure with the reason. Never change an answer to agree with the code |
+| Names of nets | `tests/unit/test_net_identity.py` | A name is given only with a proof |
 | A building block | `tests/unit/test_block_data.py`, `tests/integration/test_build_hkust1.py`, `tests/integration/test_build_uio66.py` | Bond lengths and connection points are possible, and the cells of known materials are within 1 % of the experiment |
 | Lowering the symmetry | `tests/unit/test_subgroups.py` | The subgroups equal those in International Tables A1 |
 | Bonds or CIF files | `tests/unit/test_cif.py`, `tests/unit/test_framework.py`, `tests/integration/test_cif_roundtrip.py` | Another program reads back the same atoms and cell |
-| The command or web page | `tests/unit/test_cli.py`, `tests/unit/test_web.py`, `tests/integration/test_web_build.py`, `tests/integration/test_web_page.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework |
+| The command or web page | `tests/unit/test_cli.py`, `tests/unit/test_web.py`, `tests/integration/test_web_build.py`, `tests/integration/test_web_page.py`, `tests/integration/test_web_render.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework |
 | Packaging or the lazy import | `uv build`, then `.github/scripts/check_wheel.py` in a clean environment | The script prints the number of nets and blocks and the 624 atoms of HKUST-1 |
 | Only documentation | The code blocks, by running them | The printed text is the real output |
 
@@ -55,10 +61,16 @@ blocks of the database, so the difference to the crystal shows how good the bloc
 
 | Material | Net, nodes, linker | Cell length built | Cell length in the crystal |
 | --- | --- | --- | --- |
-| HKUST-1 | `tbo`, `N10` and `N409` | 26.39 | 26.34 (Chui et al., *Science* 1999, 283, 1148) |
+| HKUST-1 | `tbo`, `N10` and `N409` | 26.41 | 26.34 (Chui et al., *Science* 1999, 283, 1148) |
 | MOF-5 | `pcu * 2`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
 | UiO-66 | `fcu`, `N419`, `E14` | 20.72 | 20.75 (COD 4512072) |
 | UiO-67 | `fcu`, `N419`, `E34` | 26.90 | 26.88 (COD 4512073) |
+| ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.10 (COD 7236367) |
+| ZIF-7 | `sod`, `N_tetrahedral_Zn`, `E_benzimidazolate` | *a* 22.86, *c* 15.70 | 22.99, 15.76 (COD 4121899) |
+| Co(nIm)₂ | `rho`, `N_tetrahedral_Co`, `E_2-nitroimidazolate` | 29.18 | 29.03 (COD 7108644) |
+| Faujasite, SiO₂ | `fau`, `N_tetrahedral_Si`, `E_oxide` | 24.35 | 24.26 (COD 7224240) |
+| LTA, SiO₂ | `lta`, the same blocks | 11.92 | 11.86 (COD 4003210) |
+| Quartz | `qtz`, the same blocks | *a* 4.96, *c* 5.38 | 4.91, 5.41 (COD 9013321) |
 
 COD is the [Crystallography Open Database](https://www.crystallography.net/cod/). HKUST-1
 has 624 atoms per cell. MOF-5 has 424 atoms and no twist:
@@ -86,13 +98,38 @@ print(f"{framework.info['max_rmsd']:.3f} {abs(framework.info['max_twist']):.1f}"
 0.000 0.0
 ```
 
-Then compare with `optimize_orientation=False`, which skips the third stage of the
-build and the choice of the twist. The number of atoms and bonds must be equal, and `max_rmsd` must not be better
+Then compare with `optimize_orientation=False`, which skips the repeated search, the
+choice of the twist and the settling. The number of atoms and bonds must be equal, and `max_rmsd` must not be better
 there by more than 0.01.
 
 For any other pair of blocks, look at `info["max_joint_length"]` first. Bonds between
 blocks are about 1.5 ångström long. Much longer ones mean that the blocks do not suit the
 net, even if `max_rmsd` is small.
+
+## How many crystals come out right
+
+`pormake.decompose` and `verify` were measured once with crystals that nobody had looked at
+during the development: 300 chosen at random from the CoRE MOF 2019 set (without solvent) and
+100 from the CURATED COFs. "Within 0.5 Å" means that no atom but hydrogen is farther from its
+place, which is stricter than a mean value.
+
+| | 300 MOFs | 100 COFs |
+| --- | --- | --- |
+| Taken apart | 258 | 97 |
+| Blocks and net proven right | 257 | 97 |
+| Built on the net of the crystal, within 0.5 Å | 101 | 28 |
+| The same, if linkers may be turned about their axis | 123 | 64 |
+| Built on the ideal net, without settling, within 0.5 Å | 31 | 17 |
+| Built on the ideal net, with settling, within 0.5 Å | 74 | 45 |
+| At least one of these three builds within 0.5 Å | 141 | 50 |
+
+Of the 45 that were refused, 30 are disordered in a way that the file does not resolve, 11 are
+oxides whose metal atoms are joined in all directions without a linker, 3 consist of
+molecules, and 1 has no branch point. In one of the others, bonds are missing or counted
+twice, and `verify` says so. The 400 crystals that were used during the development gave
+nearly the same shares, so the rules are not fitted to them.
+
+Do not use these 400 crystals to improve the rules. A new measurement needs a new sample.
 
 ## Check all nets of RCSR
 
@@ -151,12 +188,24 @@ RCSR or a mistake in your change.
 - Shared fixtures, such as `database`, `builder` and `locator`, are in
   `tests/conftest.py`. Do not change the objects they return.
 
+## Check the 3D view
+
+`tests/integration/render_checks.js` compares pictures with what physics says: a white
+object in even white light must disappear, a ball of glass must bend light as Snell and
+Fresnel say, shadows fall away from the lamp, and the picture in motion must have the same
+light and outline as the path-traced one. `tests/integration/test_web_render.py` runs it in
+Chrome with the software renderer, as on GitHub. It also runs `drawn_checks.js`, which goes
+through the page with a view that draws: clicks in the picture and the choices of colors. The
+other tests of the page draw nothing, because that would take minutes. Look at the page as
+well: numbers find lost light, but not an ugly picture. On a Mac, Chrome draws with the
+graphics processor when it gets `--use-angle=metal`.
+
 ## What the tests do not show
 
-- **Whether a framework is chemically sensible** beyond the materials that are
-  compared with crystals: MOF-5, HKUST-1, UiO-66, UiO-67, MOF-74, MIL-53, and a pillared
-  layer. For the two UiO materials only the cell is compared, for HKUST-1 the cell and
-  the composition.
+- **Whether a framework is chemically sensible** beyond the materials that are compared with
+  crystals: MOF-5, HKUST-1, UiO-66, UiO-67, MOF-74, MIL-53, a pillared layer, several ZIFs
+  and forms of silica. For the two UiO materials only the cell is compared, for HKUST-1 the
+  cell and the composition.
 - **All combinations of nets and blocks.** 2404 nets are loaded, but only a few
   dozen are built on.
 - **Slot numbers of all nets.** Only the 14 nets in `tests/data/slots.json` are
@@ -164,12 +213,18 @@ RCSR or a mistake in your change.
 - **That the best arrangement of the nodes is found.** The tests compare the search with
   trying all combinations on small nets. The estimates behind it are only shown to
   help, not to be right in every net.
+- **That settled blocks have the shape of the crystal.** Some nets have several shapes
+  without strain. In a survey of 114 random builds, most of which are no real materials, the
+  strain fell in all that changed but HKUST-1, and no overlap grew; the only comparison with
+  measurements are the crystals of the tests.
 - **That a hint about a larger cell is right.** It is an estimate. In a comparison of 95
   hints, 72 led to a clearly better structure and 8 to a worse one.
 - **That `Builder.build` leaves the blocks it is given unchanged.** It does, but
   only the topology is checked by a test.
 - **The look of the web page.** `tests/integration/test_web_page.py` runs its script in
-  Chrome or Chromium and checks that answers reach the right place. Without one of these
-  browsers, these tests are skipped.
+  Chrome or Chromium and checks that answers reach the right place, and the checks of the
+  3D view know nothing of beauty. Without one of these browsers, these tests are skipped.
+- **The 3D view in other browsers and on other graphics processors.** It was looked at in
+  Chrome on an Apple M4 only.
 - **Speed.** No test fails when a build becomes slower.
 - **Windows.**

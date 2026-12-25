@@ -7,6 +7,8 @@ package is imported when a command runs, so that ``--help`` stays fast.
 import argparse
 import importlib.metadata
 import logging
+import math
+import os
 import sys
 import warnings
 from collections.abc import Callable, Sequence
@@ -19,6 +21,8 @@ examples:
   pormake topology tbo
   pormake build tbo --node 0=N10 --node 1=N409 -o HKUST-1.cif
   pormake build tbo --node 0=N10 --node 1=N409 --edge 0-1=E41 -o MOF.cif
+  pormake build pcu --node 0=N16 --edge 0-0=E14 -s 3 \\
+      --remove-linkers 0-0=10% -o MOF-5-defects.cif
   pormake build hcb --node 0=Zn-MOF-74 --edge 0-0=dobdc-ring -o MOF-74.cif
   pormake web
 """
@@ -104,12 +108,98 @@ def _make_parser() -> argparse.ArgumentParser:
         help="repeat the cell of the net first, such as 2 or 2x2x1",
     )
     build.add_argument(
+        "--remove",
+        metavar="SLOT,...",
+        action="append",
+        default=[],
+        help="leave out the linkers or nodes with these numbers, such as "
+        "5,12, and close what they leave open; a node takes its linkers "
+        "along. 'pormake topology NET' lists the slots of one cell",
+    )
+    build.add_argument(
+        "--remove-linkers",
+        metavar="TYPE=AMOUNT",
+        action="append",
+        default=[],
+        help="leave out linkers of an edge type at random, such as 0-1=10%% "
+        "or 0-1=5; types with the same share are rounded together",
+    )
+    build.add_argument(
+        "--seed",
+        metavar="N",
+        type=_seed,
+        default=1,
+        help="another number draws other linkers, the same one draws the "
+        "same (default: %(default)s)",
+    )
+    build.add_argument(
+        "--cap",
+        metavar="CAP",
+        default="H",
+        help="what closes the open ends: an element, or a BLOCK with one "
+        "connection point (default: %(default)s)",
+    )
+    packing = build.add_argument_group(
+        "packing",
+        "How the layers of the structure, or several nets of it, lie next to "
+        "each other. Which of them a material adopts is not predicted.",
+    )
+    packing.add_argument(
+        "--stacking",
+        choices=["eclipsed", "inclined", "serrated", "staggered", "abc"],
+        help="stack the layers in another way: inclined moves each a little "
+        "further, serrated a little back and forth, staggered and abc put "
+        "nodes above pores",
+    )
+    packing.add_argument(
+        "--slip",
+        metavar="A",
+        type=_length,
+        help="how far inclined and serrated move a layer in angstrom "
+        "(default: 1.7)",
+    )
+    packing.add_argument(
+        "--direction",
+        metavar="DEG",
+        type=float,
+        help="direction of the slip in degrees from the first cell vector "
+        "(default: where atoms avoid each other the most)",
+    )
+    packing.add_argument(
+        "--spacing",
+        metavar="A",
+        type=_amount,
+        help="distance from one layer to the next in angstrom (default: as "
+        "built)",
+    )
+    packing.add_argument(
+        "--interpenetrate",
+        metavar="N",
+        type=_position,
+        default=1,
+        help="put N nets like this one into each other; if there is no room, "
+        "the message says how many have it",
+    )
+    packing.add_argument(
+        "--inverted",
+        action="store_true",
+        help="invert every second one of these nets",
+    )
+    build.add_argument(
         "--mirror",
         choices=["auto", "allow", "forbid"],
         default="auto",
         help="whether rods and sheets may be placed as their mirror images; "
         "auto leaves those with stereocenters as they are (default: "
         "%(default)s)",
+    )
+    build.add_argument(
+        "--no-settle",
+        dest="settle",
+        action="store_false",
+        help="leave the blocks where the scaled net has them. By default they "
+        "move and turn in the end, together with the cell, until the bonds "
+        "between them are as good as they can be; rods and sheets never do",
     )
     build.add_argument(
         "--arrangement",
@@ -176,6 +266,48 @@ def _make_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not open the browser",
     )
+    contents = web.add_argument_group("nets and building blocks")
+    contents.add_argument(
+        "--nets",
+        metavar="DIR",
+        type=_directory,
+        help="use the .cgd files in this directory instead of the bundled "
+        "ones; the nets of RCSR stay available",
+    )
+    contents.add_argument(
+        "--building-blocks",
+        metavar="DIR",
+        type=_directory,
+        help="use the .xyz files in this directory instead of the bundled "
+        "building blocks",
+    )
+    contents.add_argument(
+        "--offline",
+        action="store_true",
+        help="never download nets from RCSR; those that are cached stay "
+        "available",
+    )
+    limits = web.add_argument_group(
+        "limits", "For every structure, so that none can stall the computer."
+    )
+    limits.add_argument(
+        "--max-atoms",
+        metavar="N",
+        type=_position,
+        help="size of the largest structure to build (default: 30000)",
+    )
+    limits.add_argument(
+        "--max-memory",
+        metavar="GB",
+        type=_amount,
+        help="memory that building one may take (default: 2)",
+    )
+    limits.add_argument(
+        "--max-seconds",
+        metavar="S",
+        type=_amount,
+        help="time that building one may take (default: 300)",
+    )
     web.set_defaults(run=_serve)
     return parser
 
@@ -207,6 +339,42 @@ def _position(text: str) -> int:
     return int(text)
 
 
+def _seed(text: str) -> int:
+    """Parse a number that chance starts from."""
+    if not text.isdecimal():
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number")
+    return int(text)
+
+
+def _amount(text: str) -> float:
+    """Parse a limit, which has to leave room for something."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not 0 < value < math.inf:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number above 0")
+    return value
+
+
+def _length(text: str) -> float:
+    """Parse a length, which may be 0."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not 0 <= value < math.inf:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a length")
+    return value
+
+
+def _directory(text: str) -> Path:
+    """Parse a directory that has to be there."""
+    if not Path(text).is_dir():
+        raise argparse.ArgumentTypeError(f"there is no directory {text!r}")
+    return Path(text)
+
+
 def _port(text: str) -> int:
     """Parse a TCP port."""
     if not text.isdecimal() or int(text) > 65535:
@@ -218,27 +386,106 @@ def _port(text: str) -> int:
 
 def _explain(error: Exception) -> _UsageError:
     """Turn a problem with the selection into a message for the terminal."""
-    from .web.selection import NetUnavailableError
+    from .web.messages import NetUnavailableError
 
     if isinstance(error, NetUnavailableError):
         return _UsageError(f"{error} Reason: {error.__cause__}")
     return _UsageError(error)
 
 
-def _split_pairs(items: list[str], parse_type: Callable) -> dict:
-    """Read ``TYPE=BLOCK`` options into a dictionary."""
-    from .web.selection import SelectionError
+def _split_pairs(
+    items: list[str], parse_type: Callable, what: str = "BLOCK"
+) -> dict:
+    """Read options such as ``TYPE=BLOCK`` into a dictionary."""
+    from .web.messages import SelectionError
 
     pairs = {}
     for item in items:
         key, equals, block = item.partition("=")
         if not (equals and block):
-            raise SelectionError(f"{item!r} does not have the form TYPE=BLOCK")
+            raise SelectionError(f"{item!r} does not have the form TYPE={what}")
         node_or_edge_type = parse_type(key)
         if node_or_edge_type in pairs:
             raise SelectionError(f"type {key} is given more than once")
         pairs[node_or_edge_type] = block
     return pairs
+
+
+def _read_defects(args: argparse.Namespace):
+    """Read what is to be left out."""
+    from .web.defects import Defects, parse_amount
+    from .web.selection import parse_edge_type, parse_slot
+
+    slots = [
+        parse_slot(text.strip())
+        for item in args.remove
+        for text in item.split(",")
+    ]
+    amounts = _split_pairs(args.remove_linkers, parse_edge_type, "AMOUNT")
+    return Defects(
+        slots=tuple(slots),
+        drawn={t: parse_amount(text) for t, text in amounts.items()},
+        seed=args.seed,
+        cap=args.cap,
+    )
+
+
+def _read_packing(args: argparse.Namespace):
+    """Read how the structure is to be packed."""
+    from .web.packings import SLIP, Packing
+
+    return Packing(
+        stacking=args.stacking or "",
+        slip=SLIP if args.slip is None else args.slip,
+        direction=args.direction,
+        spacing=args.spacing,
+        nets=args.interpenetrate,
+        inverted=args.inverted,
+    )
+
+
+def _pack(framework, packing):
+    """Pack the structure that the builder returned."""
+    from .web.messages import SelectionError
+
+    try:
+        # Whoever types a command may use all of the computer.
+        return packing.apply(framework, max_atoms=math.inf)
+    except SelectionError as error:
+        raise _explain(error) from error
+
+
+def _report_packing(framework) -> None:
+    """Print how the structure was packed."""
+    packing = framework.info["packing"]
+    print(f"  packing: {packing['summary']}")
+    if packing.get("slip"):
+        print(
+            f"  each layer slips by {packing['slip']:.2f} Å, "
+            f"{packing['direction']:.0f}° from a"
+        )
+    if packing["room"] < math.inf:
+        pieces = "layers" if packing["kind"] == "layers" else "nets"
+        print(
+            f"  closest atoms of different {pieces}: "
+            f"{100 * packing['room']:.0f}% of the van der Waals distance"
+        )
+
+
+def _report_missing(missing) -> None:
+    """Print what was left out."""
+    from .web.nets import format_edge_type
+
+    if chosen := [*missing.nodes, *missing.linkers]:
+        print(f"  left out: slots {', '.join(map(str, chosen))}")
+    for edge_type, slots in missing.drawn.items():
+        print(
+            f"  left out: {len(slots)} of {missing.pools[edge_type]} linkers "
+            f"of edge type {format_edge_type(edge_type)}"
+            + (f", slots {', '.join(map(str, slots))}" if slots else "")
+        )
+    for note in missing.notes:
+        print(f"pormake: warning: {note}", file=sys.stderr)
 
 
 def _show_only_warnings() -> None:
@@ -260,7 +507,10 @@ def _build(args: argparse.Namespace) -> None:
     from .builder import Builder
     from .cif import cif_path
     from .database import Database
+    from .web import nets
     from .web import selection as s
+    from .web.blocks import GOOD_FIT, load_block
+    from .web.messages import SelectionError
 
     if not args.verbose:
         _show_only_warnings()
@@ -268,28 +518,36 @@ def _build(args: argparse.Namespace) -> None:
     database = Database()
     try:
         selection = s.Selection(
-            topology=args.topology,
+            nets.Net(args.topology, nets.parse_supercell(args.supercell)),
             nodes=_split_pairs(args.node, s.parse_node_type),
             edges=_split_pairs(args.edge, s.parse_edge_type),
-            supercell=s.parse_supercell(args.supercell),
+            options=s.Options(settle=args.settle),
             mirror=args.mirror,
+            defects=_read_defects(args),
+            packing=_read_packing(args),
         )
-        topology = s.load_topology(database, selection.topology)
-        node_bbs, edge_bbs = s.resolve_blocks(
-            selection, topology, lambda name: s.load_block(database, name)
+        topology = nets.load_base(database, selection.net)
+        topology = nets.take_steps(topology, selection.net).topology
+        blocks = s.resolve_blocks(
+            selection, topology, lambda name: load_block(database, name)
         )
-        periodic = s.is_periodic(node_bbs)
+        periodic = blocks.are_periodic
         if args.arrangement > 1 and not periodic:
-            raise s.SelectionError(
+            raise SelectionError(
                 "only rods and sheets can be joined in several arrangements"
             )
-    except s.SelectionError as error:
+        if blocks.missing and 0 in blocks.missing.pools.values():
+            raise SelectionError(
+                "--remove-linkers is about an edge type without linkers that "
+                "could still be left out. Choose one with --edge, or leave "
+                "out less"
+            )
+        bbs = blocks.by_slot(topology)
+    except SelectionError as error:
         raise _explain(error) from error
 
-    if selection.supercell != (1, 1, 1):
-        topology = topology * selection.supercell
     if periodic:
-        frameworks = _arrange(topology, node_bbs, edge_bbs, selection.mirror)
+        frameworks = _arrange(topology, bbs, selection.mirror)
         if args.arrangement > len(frameworks):
             raise _UsageError(
                 f"arrangement {args.arrangement} does not exist, as the "
@@ -297,7 +555,13 @@ def _build(args: argparse.Namespace) -> None:
             )
         framework = frameworks[args.arrangement - 1]
     else:
-        framework = Builder().build_by_type(topology, node_bbs, edge_bbs)
+        framework = Builder().build(
+            topology, bbs, **selection.builder_options()
+        )
+    larger = s.larger_cell(
+        selection.net, framework.info.get("better_supercell")
+    )
+    framework = _pack(framework, selection.packing)
     try:
         framework.write_cif(args.output)
     except OSError as error:
@@ -312,6 +576,10 @@ def _build(args: argparse.Namespace) -> None:
     print(
         "  cell:  {:.2f} {:.2f} {:.2f} Å, {:.1f} {:.1f} {:.1f}°".format(*cell)
     )
+    if blocks.missing:
+        _report_missing(blocks.missing)
+    if selection.packing:
+        _report_packing(framework)
     if periodic:
         _report_arrangement(framework, args.arrangement, len(frameworks))
         return
@@ -319,30 +587,55 @@ def _build(args: argparse.Namespace) -> None:
     print(f"  RMSD:  {framework.info['mean_rmsd']:.3f} mean, {worst:.3f} max")
     longest = framework.info["max_joint_length"]
     print(f"  bonds between blocks: at most {longest:.2f} Å")
-    if larger := s.larger_cell(selection, framework.info["better_supercell"]):
+    _report_settled(framework.info)
+    if "min_contact" in framework.info:
+        print(f"  {_describe_contact(framework)}")
+    _report_mirrored(framework)
+    if larger:
         print(
             "  Neighboring blocks may arrange better in a larger cell. To "
             f"compare, add\n  --supercell {larger}"
         )
-    if worst > s.GOOD_FIT:
+    if worst > GOOD_FIT:
         print(
             f"pormake: warning: a node fits its block poorly (RMSD "
-            f"{worst:.2f}); above {s.GOOD_FIT} structures are often distorted",
+            f"{worst:.2f}); above {GOOD_FIT} structures are often distorted",
             file=sys.stderr,
         )
 
 
-def _arrange(topology, node_bbs: dict, edge_bbs: dict, mirror: str) -> list:
+def _arrange(topology, bbs, mirror: str) -> list:
     """Join rods or sheets in every way that fits."""
-    from .builder import Builder
     from .periodic_builder import PeriodicBuilder, PeriodicBuildError
     from .web.selection import MIRROR
 
-    bbs = Builder().make_bbs_by_type(topology, node_bbs, edge_bbs)
     try:
         return PeriodicBuilder().build_all(topology, bbs, mirror=MIRROR[mirror])
     except PeriodicBuildError as error:
         raise _UsageError(error) from error
+
+
+def _describe_contact(framework) -> str:
+    """Say how close atoms come that are not bonded."""
+    contact = framework.info["min_contact"]
+    return f"closest contact {100 * contact:.0f}% of the van der Waals distance"
+
+
+def _report_settled(info: dict) -> None:
+    """Print what the blocks gained when they settled, if they did."""
+    if info["settled"]:
+        print(
+            f"  blocks settled: strain per bond between them "
+            f"{info['strain_before']:.2f} -> {info['strain']:.2f}"
+        )
+
+
+def _report_mirrored(framework) -> None:
+    """Print which blocks were placed as their mirror images, if any."""
+    info = framework.info
+    mirrored = {info["located_bbs"][i].name for i in info.get("mirrored", ())}
+    if mirrored:
+        print(f"  contains mirror images of {', '.join(sorted(mirrored))}")
 
 
 def _report_arrangement(framework, number: int, n_found: int) -> None:
@@ -352,12 +645,9 @@ def _report_arrangement(framework, number: int, n_found: int) -> None:
     info = framework.info
     print(
         f"  fit:   gap {info['max_gap']:.2f} Å, bend {info['max_bend']:.1f}°, "
-        f"closest contact {100 * info['min_contact']:.0f}% of the van der "
-        "Waals distance"
+        f"{_describe_contact(framework)}"
     )
-    mirrored = {info["located_bbs"][i].name for i in info["mirrored"]}
-    if mirrored:
-        print(f"  contains mirror images of {', '.join(sorted(mirrored))}")
+    _report_mirrored(framework)
     if n_found > 1:
         print(
             f"  arrangement {number} of {n_found}, best first; choose with "
@@ -371,13 +661,14 @@ def _report_arrangement(framework, number: int, n_found: int) -> None:
 def _describe(args: argparse.Namespace) -> None:
     """Run ``pormake topology``."""
     from .database import Database
-    from .web import selection as s
+    from .web import nets
+    from .web.messages import SelectionError
 
     _show_only_warnings()
     database = Database()
     try:
-        topology = s.load_topology(database, args.topology)
-    except s.SelectionError as error:
+        topology = nets.load_base(database, nets.Net(args.topology))
+    except SelectionError as error:
         raise _explain(error) from error
     topology.describe(file=sys.stdout)
     if args.fits:
@@ -388,19 +679,22 @@ def _describe(args: argparse.Namespace) -> None:
 
 def _print_fits(database, topology, n_shown: int) -> None:
     """List the ordinary building blocks that fit best."""
-    from .web import selection as s
+    from .web.blocks import GOOD_FIT, iter_fits
+    from .web.nets import node_coordination
 
-    print(f"\nBest fitting building blocks (RMSD, good below {s.GOOD_FIT})")
+    print(f"\nBest fitting building blocks (RMSD, good below {GOOD_FIT})")
     print("-" * 79, flush=True)
     blocks = [
         database.get_building_block(name)
         for name in database.building_block_list
     ]
-    for t, cn in s.node_coordination(topology).items():
-        fits = sorted(s.iter_fits(topology, t, blocks), key=lambda f: f[1])
+    for t, cn in node_coordination(topology).items():
+        fits = sorted(iter_fits(topology, t, blocks), key=lambda f: f[1])
         print(f"Node type: {t}, CN: {cn}, {len(fits)} building blocks")
-        for name, rmsd in fits[:n_shown]:
-            print(f"  {name:<8} {rmsd:.3f}")
+        shown = fits[:n_shown]
+        width = max((len(name) for name, _ in shown), default=0)
+        for name, rmsd in shown:
+            print(f"  {name:<{width}}  {rmsd:.3f}")
         sys.stdout.flush()
     n_linkers = sum(block.is_edge for block in blocks)
     print(f"Edge types: any of {n_linkers} linkers, or none")
@@ -409,14 +703,15 @@ def _print_fits(database, topology, n_shown: int) -> None:
 def _print_periodic_blocks(topology) -> None:
     """List the bundled rods or sheets that can go on the nodes."""
     from .periodic_block import load_periodic_block, periodic_block_names
-    from .web import selection as s
+    from .web.blocks import is_periodic, iter_periodic_fits
+    from .web.nets import node_coordination
 
     kind = "rods" if topology.periodicity == 2 else "sheets"
     print(f"\nBundled {kind}, for all nodes instead of building blocks")
     print("-" * 79)
     blocks = [load_periodic_block(name) for name in periodic_block_names()]
-    for t, cn in s.node_coordination(topology).items():
-        fitting = list(s.iter_periodic_fits(topology, t, blocks))
+    for t, cn in node_coordination(topology).items():
+        fitting = list(iter_periodic_fits(topology, t, blocks))
         print(f"Node type: {t}, CN: {cn}, {len(fitting)} {kind}")
         for block in fitting:
             n = block.n_connection_points
@@ -429,7 +724,7 @@ def _print_periodic_blocks(topology) -> None:
                 f"  {block.name:<14} {n} connection points per "
                 f"{periods} Å{share}"
             )
-    linkers = [b.name for b in blocks if not s.is_periodic({0: b})]
+    linkers = [b.name for b in blocks if not is_periodic({0: b})]
     print(
         f"Edge types: {', '.join(linkers)}, none, or any building block\nwith "
         "an even number of connection points"
@@ -438,11 +733,27 @@ def _print_periodic_blocks(topology) -> None:
 
 def _serve(args: argparse.Namespace) -> None:
     """Run ``pormake web``."""
+    from .database import Database
+    from .web.app import Limits
     from .web.server import serve
 
     _show_only_warnings()
+    if args.offline:
+        # Also for the processes that the page starts.
+        os.environ["PORMAKE_OFFLINE"] = "1"
+    given = {
+        "atoms": args.max_atoms,
+        "bytes": args.max_memory and args.max_memory * 2**30,
+        "seconds": args.max_seconds,
+    }
     try:
-        serve(args.host, args.port, open_browser=not args.no_browser)
+        serve(
+            args.host,
+            args.port,
+            open_browser=not args.no_browser,
+            database=Database(args.nets, args.building_blocks),
+            limits=Limits(**{k: v for k, v in given.items() if v is not None}),
+        )
     except OSError as error:
         raise _UsageError(
             f"cannot listen on {args.host}, port {args.port}: "

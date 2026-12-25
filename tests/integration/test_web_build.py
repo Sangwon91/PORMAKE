@@ -19,9 +19,11 @@ import ase.io
 import pytest
 import spglib
 from ase.geometry import cell_to_cellpar
+from cif_tools import assert_same_file
 
 import pormake
 from pormake.web import builds, server
+from pormake.web.app import MAX_CONCURRENT_BUILDS
 
 HKUST1 = {
     "topology": "tbo",
@@ -48,10 +50,14 @@ def ask(address, method, path, body=None):
         connection.close()
 
 
-@pytest.fixture
-def address():
-    """Serve the page in this process on a free port."""
-    with server.make_server("127.0.0.1", 0) as httpd:
+@pytest.fixture(scope="module")
+def address(layer_cache):
+    """Serve the page, which finds hcb and sql, on a free port."""
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        server.make_server("127.0.0.1", 0) as httpd,
+    ):
+        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
         thread = threading.Thread(target=httpd.serve_forever)
         thread.start()
         yield httpd.server_address
@@ -73,13 +79,15 @@ def test_python_code_builds_what_the_page_builds(
     code = json.loads(ask(address, "POST", "/api/code", HKUST1)[1])["code"]
     monkeypatch.chdir(tmp_path)
     (tmp_path / "mine.xyz").write_text(own_block)
-    exec(compile(code, "code", "exec"), {})
+    names = {}
+    exec(compile(code, "code", "exec"), names)
 
     [path] = tmp_path.glob("*.cif")
     assert path.stem == result["title"] == "tbo-N10-mine-E41"
-    atoms = ase.io.read(path)
+    assert_same_file(path.read_text(), result["cif"])
+    atoms = names["framework"].atoms
     assert atoms.get_chemical_formula() == result["formula"]
-    assert atoms.cell.cellpar() == pytest.approx(result["cell"], abs=0.1)
+    assert atoms.cell.cellpar() == pytest.approx(result["cell"], abs=1e-3)
 
 
 def build(address, body):
@@ -179,7 +187,7 @@ def test_every_arrangement_can_be_judged_and_reproduced(
         code = json.loads(ask(address, "POST", "/api/code", body)[1])["code"]
         exec(compile(code, "code", "exec"), {})
         path = tmp_path / f"{shown['title']}.cif"
-        assert path.read_text() == shown["cif"]
+        assert_same_file(path.read_text(), shown["cif"])
         path.unlink()
 
 
@@ -223,7 +231,7 @@ def test_server_answers_while_a_build_runs(address, monkeypatch, tmp_path):
     """A long build does not freeze the page."""
     release = tmp_path / "release"
     monkeypatch.setattr(
-        builds, "build", functools.partial(waiting_build, str(release))
+        builds, "build_or_pack", functools.partial(waiting_build, str(release))
     )
     selection = {"topology": "srs", "nodes": {"0": "N10"}}
     answers = []
@@ -237,7 +245,10 @@ def test_server_answers_while_a_build_runs(address, monkeypatch, tmp_path):
         while not multiprocessing.active_children():
             assert thread.is_alive()
             time.sleep(0.01)
-        assert ask(address, "GET", "/api/topologies/srs")[0] == 200
+        assert (
+            ask(address, "POST", "/api/topologies", {"topology": "srs"})[0]
+            == 200
+        )
         assert answers == []
     finally:
         release.touch()
@@ -250,10 +261,12 @@ def test_cancelled_builds_do_not_stand_in_the_way(
 ):
     """Whoever cancels a build can start the next one at once."""
     monkeypatch.setattr(
-        builds, "build", functools.partial(waiting_build, str(tmp_path / "no"))
+        builds,
+        "build_or_pack",
+        functools.partial(waiting_build, str(tmp_path / "no")),
     )
     body = json.dumps({"topology": "srs", "nodes": {"0": "N10"}})
-    for _ in range(builds.MAX_CONCURRENT_BUILDS * 2):
+    for _ in range(MAX_CONCURRENT_BUILDS * 2):
         connection = http.client.HTTPConnection(*address, timeout=60)
         connection.request("POST", "/api/builds", body, HEADERS)
         response = connection.getresponse()
@@ -280,14 +293,20 @@ def test_lost_connections_are_no_errors(address, monkeypatch, capsys):
         with socket.create_connection(address, timeout=10) as idle:
             idle.sendall(data)
             assert idle.recv(1) == b""
-    # A visitor who asks for much and reads nothing.
+    # A visitor who asks for more than fits on the way, and reads nothing.
+    setup = server._RequestHandler.setup
+
+    def set_up_with_little_room(handler):
+        handler.request.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024)
+        setup(handler)
+
+    monkeypatch.setattr(
+        server._RequestHandler, "setup", set_up_with_little_room
+    )
     with socket.socket() as deaf:
         deaf.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
         deaf.connect(address)
-        deaf.sendall(
-            b"GET /static/vendor/3Dmol.es6-min.js HTTP/1.1\r\n"
-            b"Host: localhost\r\n\r\n"
-        )
+        deaf.sendall(b"GET /static/app.js HTTP/1.1\r\nHost: localhost\r\n\r\n")
         time.sleep(0.5)
     assert capsys.readouterr().err == ""
 
