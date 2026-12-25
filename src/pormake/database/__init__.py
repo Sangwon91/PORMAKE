@@ -15,6 +15,12 @@ from pathlib import Path
 
 from ..blocks import single_atoms
 from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import (
+    PeriodicBlock,
+    is_periodic_file,
+    load_periodic_block,
+    periodic_block_names,
+)
 from ..log import logger
 from ..nets.rcsr import (
     RcsrClient,
@@ -373,7 +379,9 @@ class Database:
 
         It comes from the ``.xyz`` library. Names like ``N_octahedral_Fe`` that
         are not there describe a single atom as a node, see
-        :mod:`pormake.blocks.single_atoms`.
+        :mod:`pormake.blocks.single_atoms`. Rods, sheets and the linkers that
+        belong to them can be loaded, too. They are not in ``bb_list``, but in
+        :func:`~pormake.blocks.periodic_block.periodic_block_names`.
 
         Parameters
         ----------
@@ -383,8 +391,11 @@ class Database:
 
         Returns
         -------
-        pormake.blocks.building_block.BuildingBlock
-            The requested building block.
+        BuildingBlock or PeriodicBlock
+            The requested building block. A rod or sheet is a
+            :class:`~pormake.blocks.periodic_block.PeriodicBlock`, which only
+            :class:`~pormake.rods_sheets.periodic_builder.PeriodicBuilder` can
+            build with.
 
         Raises
         ------
@@ -403,7 +414,10 @@ class Database:
             atom = single_atoms.from_name(stem)
             if atom is not None:
                 return atom
-            hint = did_you_mean(stem, self.bb_list)
+            endless = periodic_block_names()
+            if stem in endless:
+                return load_periodic_block(stem)
+            hint = did_you_mean(stem, [*self.bb_list, *endless])
             if advice := single_atoms.explain(stem):
                 hint = f" {advice}"
             raise BuildingBlockNotFoundError(
@@ -411,6 +425,8 @@ class Database:
             )
 
         try:
+            if is_periodic_file(path):
+                return PeriodicBlock(path)
             return BuildingBlock(path)
         except Exception as error:
             error.add_note(f"While loading the building block file {path}")

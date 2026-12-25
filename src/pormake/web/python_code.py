@@ -48,7 +48,7 @@ def python_code(
     database : str, optional
         The call that makes the database, see :func:`write_database`.
     """
-    periodic = periodic or _is_periodic(selection.nodes.values())
+    periodic = periodic or are_bundled_periodic(selection.nodes.values())
     node_class = "PeriodicBlock" if periodic else "BuildingBlock"
     imports, lines = _write_net(selection.net, steps)
     lines += ["", "node_bbs = {"]
@@ -130,7 +130,7 @@ def python_code_of_all(
     """
     selection = combinations.selection
     names = {r for refs in combinations.nodes.values() for r in refs}
-    periodic = periodic or _is_periodic(names)
+    periodic = periodic or are_bundled_periodic(names)
     # Files on edges are ordinary blocks also between rods and sheets.
     on_nodes = names | {
         reference
@@ -252,7 +252,7 @@ def _script(imports: list[str], lines: list[str], database: str) -> str:
     return "\n".join([*head, "", *lines]).lstrip() + "\n"
 
 
-def _is_periodic(references: Iterable[str]) -> bool:
+def are_bundled_periodic(references: Iterable[str]) -> bool:
     """Tell whether there are bundled rods or sheets among some blocks."""
     return not set(periodic_block_names()).isdisjoint(references)
 

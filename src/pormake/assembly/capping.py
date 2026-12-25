@@ -14,6 +14,11 @@ The new block remembers the one that it ``replaces``. The builder arranges the
 whole structure first and then exchanges these blocks, so that everything else
 stays where it is without the defect. All functions return new objects and
 leave their arguments alone.
+
+Rods and sheets can be missing like nodes, and the linkers between them like
+others. Each layer of a net stands for one period of the rods on it. So a net
+that is repeated across its layers, like ``topology * (2, 2, 3)``, has slots for
+single linkers, but a rod goes through all layers and is taken out of each.
 """
 
 from collections.abc import Iterable
@@ -27,6 +32,8 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import cdist
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import PeriodicBlock
+from ..nets.repeats import find_all_layers
 from .twist import REFERENCE, connection_normals, unit
 
 # Distances (angstrom) between a connection point and its atom in the blocks of
@@ -44,6 +51,34 @@ TURN_STEP = 10
 # old block within this (angstrom).
 SAME_MISFIT = 1e-3
 
+# Atoms are bonded within a period if the bond agrees this well with their
+# distance (angstrom).
+SAME_VECTOR = 1e-3
+
+
+def find_stand_ins(bbs):
+    """Tell blocks apart from those that only take the place of others.
+
+    Parameters
+    ----------
+    bbs : list
+        Blocks by slot, None for an edge without a linker.
+
+    Returns
+    -------
+    originals : list
+        Blocks by slot. Where one ``replaces`` another, it is the other.
+    stand_ins : dict
+        Maps these slots to the blocks that were given.
+    """
+    originals = [getattr(bb, "replaces", None) for bb in bbs]
+    stand_ins = {
+        slot: bbs[slot] for slot, bb in enumerate(originals) if bb is not None
+    }
+    return [
+        own or bb for own, bb in zip(originals, bbs, strict=True)
+    ], stand_ins
+
 
 def cap_ends(linker, cap="H", ends=None):
     """Replace a block by caps on its ends.
@@ -54,7 +89,7 @@ def cap_ends(linker, cap="H", ends=None):
 
     Parameters
     ----------
-    linker : BuildingBlock
+    linker : BuildingBlock or PeriodicBlock
         The block to be replaced, usually a linker. A node works as well.
     cap : str or BuildingBlock, optional
         Symbol of an atom, or a building block with one connection point, such
@@ -67,7 +102,8 @@ def cap_ends(linker, cap="H", ends=None):
 
     Returns
     -------
-    BuildingBlock
+    BuildingBlock or PeriodicBlock
+        Of the same kind as the one it replaces.
 
     Raises
     ------
@@ -84,13 +120,16 @@ def cap_ends(linker, cap="H", ends=None):
     cap = _as_block(cap)
     points = linker.connection_points
     original = linker.replaces or linker
+    is_endless = isinstance(original, PeriodicBlock)
+    whole = _cut_out(original) if is_endless else original
 
-    atoms, bonds, bond_types = ase.Atoms(), [], []
+    atoms = ase.Atoms(cell=original.atoms.cell, pbc=original.atoms.pbc)
+    bonds, bond_types = [], []
     is_real = cap.atoms.numbers > 0
     size = np.count_nonzero(is_real)
     for k, end in enumerate(ends):
         piece = cap.atoms.copy()
-        piece.positions = _place(cap, original, end)
+        piece.positions = _place(cap, whole, end)
         atoms += piece[is_real]
         # The connection points follow after the atoms of all caps.
         index = np.where(
@@ -104,7 +143,12 @@ def cap_ends(linker, cap="H", ends=None):
     what = f"{linker.name} without atoms"
     if len(ends):
         what = f"{linker.name} replaced by {len(ends)} {cap.name}"
-    block = BuildingBlock.from_atoms(atoms, what, bonds, bond_types)
+    if is_endless:
+        block = PeriodicBlock.from_atoms(
+            what, atoms, bonds, bond_types, may_be_open=True
+        )
+    else:
+        block = BuildingBlock.from_atoms(atoms, what, bonds, bond_types)
     block.replaces = original.copy()
     block.cap = cap.copy()
     return block
@@ -118,12 +162,13 @@ def vacancy(node):
 
     Parameters
     ----------
-    node : BuildingBlock
+    node : BuildingBlock or PeriodicBlock
         The block that is missing.
 
     Returns
     -------
-    BuildingBlock
+    BuildingBlock or PeriodicBlock
+        Of the same kind.
     """
     return cap_ends(node, ends=())
 
@@ -185,6 +230,8 @@ def remove_nodes(topology, bbs, slots, cap="H"):
         :meth:`~pormake.assembly.builder.Builder.make_bbs_by_type` makes them.
     slots : int or iterable of int
         Node slots that are emptied. It does not matter if one is given twice.
+        A rod or sheet is taken out as a whole, whichever of its periods is
+        named.
     cap : str or BuildingBlock, optional
         What the neighbors get in place of the linker, see :func:`cap_ends`.
 
@@ -201,6 +248,8 @@ def remove_nodes(topology, bbs, slots, cap="H"):
         another removed node.
     """
     slots = _check_slots(topology, bbs, slots, "node")
+    if any(isinstance(bbs[slot], PeriodicBlock) for slot in slots):
+        slots = find_all_layers(topology, slots)
     bbs = list(bbs)
     direct = {i: _is_bonded_directly(topology, bbs, i, slots) for i in slots}
     for slot in slots:
@@ -295,8 +344,13 @@ def _is_left_over(block):
 
 
 def _cap_towards_neighbors(topology, bbs, slot, cap):
-    """Replace a linker by caps on the nodes that are there."""
+    """Replace a linker by caps on the nodes that are there.
+
+    A linker between rods can have several ends on each side. The builder finds
+    out which, so only their number counts here.
+    """
     first, second, _ = topology.get_edge_ends(slot)
+    size = bbs[slot].n_connection_points // 2
     # The builder lays the first connection point to the node of lower type. If
     # a permutation says otherwise, it caps the other end.
     if topology.node_types[first] > topology.node_types[second]:
@@ -306,9 +360,33 @@ def _cap_towards_neighbors(topology, bbs, slot, cap):
         cap,
         [
             end
-            for end, node in enumerate((first, second))
+            for end, node in enumerate([first] * size + [second] * size)
             if not _is_empty(bbs[node])
         ],
+    )
+
+
+def _cut_out(block):
+    """Return three periods of a rod or sheet as a finite block.
+
+    The surroundings of a connection point can reach into the next period. Only
+    those of the period in the middle are connection points of the result.
+    """
+    d = block.periodicity
+    larger = block.fitted([3] * d, 3 * block.lattice)
+    middle = larger.connection_point_indices.reshape(3**d, -1)[3**d // 2]
+    kept = larger.atoms.numbers > 0
+    kept[middle] = True
+    first, second = larger.bonds.T
+    distances = larger.atoms.positions[second] - larger.atoms.positions[first]
+    inside = np.abs(distances - larger.bond_vectors).max(axis=1) < SAME_VECTOR
+    chosen = np.flatnonzero(inside & kept[first] & kept[second])
+    atoms = ase.Atoms(larger.atoms.numbers[kept], larger.atoms.positions[kept])
+    return BuildingBlock.from_atoms(
+        atoms,
+        block.name,
+        (np.cumsum(kept) - 1)[larger.bonds[chosen]],
+        [larger.bond_types[k] for k in chosen],
     )
 
 
@@ -395,9 +473,8 @@ def _check_room(block, cap, atoms, n_caps):
         return
     radii = covalent_radii[atoms.numbers]
     owner = np.repeat(np.arange(n_caps), len(atoms) // n_caps)
-    too_close = atoms.get_all_distances() < BOND_SCALE * (
-        radii + radii[:, np.newaxis]
-    )
+    distances = atoms.get_all_distances(mic=bool(atoms.pbc.any()))
+    too_close = distances < BOND_SCALE * (radii + radii[:, np.newaxis])
     if (too_close & (owner != owner[:, np.newaxis])).any():
         raise ValueError(
             f"{block.name} is too short to be replaced by {n_caps} caps "

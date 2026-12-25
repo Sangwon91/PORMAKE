@@ -55,7 +55,7 @@ from ..local_structure import LocalStructure
 from ..log import logger
 from ..nets.topology import Topology
 from . import settling
-from .capping import cap_ends
+from .capping import cap_ends, find_stand_ins
 from .chirality import find_stereocenters
 from .choice import nearly
 from .edge_ends import list_joints, resolve_edge_ends
@@ -612,7 +612,7 @@ class Builder:
             np.count_nonzero(bb.atoms.numbers) for bb in bbs if bb is not None
         )
         net, topology = topology, gather(topology)
-        bbs, stand_ins = _find_stand_ins(bbs)
+        bbs, stand_ins = find_stand_ins(bbs)
         bbs = _share_equal_blocks(bbs)
         bbs, symmetrized = _symmetrize(bbs, symmetrize)
         gains = {id(bbs[i]): bbs[i] for i in topology.node_indices}
@@ -1524,26 +1524,6 @@ def _check_input(topology, bbs, given):
             )
     if not any(bb is not None and bb.atoms.numbers.any() for bb in bbs):
         raise ValueError("No building block has an atom")
-
-
-def _find_stand_ins(bbs):
-    """Tell blocks apart from those that only take the place of others.
-
-    Returns
-    -------
-    originals : list
-        Blocks by slot. Where one ``replaces`` another, it is the other.
-    stand_ins : dict
-        Maps these slots to the blocks that were given.
-    """
-    # Rods and sheets have no such attribute. An error follows for them.
-    originals = [getattr(bb, "replaces", None) for bb in bbs]
-    stand_ins = {
-        slot: bbs[slot] for slot, bb in enumerate(originals) if bb is not None
-    }
-    return [
-        own or bb for own, bb in zip(originals, bbs, strict=True)
-    ], stand_ins
 
 
 def _put_in_place(bb, there):

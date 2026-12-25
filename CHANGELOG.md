@@ -265,6 +265,16 @@ methods are the same as well. Please check these points:
   where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
   overlap otherwise. `pormake.periodic_builder.find_doubts` tells what speaks against an
   arrangement.
+- Longer rods, larger sheets and defects in them. A layer net that is repeated across its layers,
+  such as `sql * (2, 1, 3)`, has a layer for each period of the rods, so every linker has a
+  slot of its own; a chain does the same for sheets along `a` and `b`. `remove_linkers`,
+  `remove_nodes`, `cap_ends`, `vacancy` and `draw_linkers` work there as they do for other
+  frameworks, and so do the command and the web page. A rod or sheet is always taken out as a
+  whole. A larger cell gives the same crystal as the smallest one, which was not always
+  found before.
+- `Database.get_bb` loads the bundled rods, sheets and their linkers by name, and rods and
+  sheets from the folder of your own blocks.
+- Layers can be multiplied by two numbers, `hcb * (2, 1)`, and chains by one, `chain * (2,)`.
 - `PeriodicBuilder.build_all` returns up to 48 arrangements of the same rods or sheets.
   Those without overlapping atoms come first, then those that fit best. If bonds were bent
   on purpose to make room, the arrangement comes after all that fit as well without.

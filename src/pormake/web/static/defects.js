@@ -5,7 +5,7 @@
 // Python code is, and says it in `state.missing`.
 
 import {
-  factsOf, isAmount, isCap, placeOfSlot, placesWithLinkers, repeatingKind, slotsOf, state, takeOut,
+  factsOf, isAmount, isCap, placeOfSlot, placesWithLinkers, slotsOf, state, takeOut,
 } from "./choices.js";
 import { $, capitalize, make, plural, reportTo } from "./common.js";
 
@@ -28,7 +28,6 @@ const isShared = (type) => state.net.edge_types.some((each) => each.type === typ
   && each.classes.some((one) => one.type in state.drawn));
 
 export function drawDefects() {
-  $("defects").hidden = Boolean(repeatingKind());
   $("defects").open ||= state.removed.size > 0 || Object.keys(state.drawn).length > 0;
   drawTypes();
   drawOut();
@@ -100,7 +99,7 @@ function drawButton() {
   const isOut = state.removed.has(index);
   const isGone = !isOut && missingSlots().has(index);
   const isEmpty = kind === "edge" && index !== undefined && !(state.slots[index] ?? state.edges[state.place.type]);
-  $("take-out").hidden = index === undefined || Boolean(repeatingKind()) || isEmpty;
+  $("take-out").hidden = index === undefined || isEmpty;
   $("take-out").disabled = isGone;
   $("take-out").textContent = isOut ? "Put it back" : isGone ? "Is out" : "Take it out";
   $("take-out").title = isGone ? "Chance or a node that is out took it along" : "";

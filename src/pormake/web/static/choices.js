@@ -212,10 +212,6 @@ export function takeOut(slot) {
 
 // Forgets what is out where nothing is to take out any more.
 export function pruneDefects() {
-  if (repeatingKind()) {
-    Object.assign(state, { removed: new Set(), drawn: {} });
-    return;
-  }
   for (const slot of state.removed) {
     if (state.slotInfo.get(slot).kind === "edge" && !hasLinker(slot)) state.removed.delete(slot);
   }
@@ -391,9 +387,6 @@ export function removeMisfits(place) {
   return notes.join(" ");
 }
 
-// Rods and sheets come already repeated along their own directions.
-export const isUsefulCell = (axis, kind = repeatingKind()) => ({ rod: axis !== 2, sheet: axis === 2 }[kind] ?? true);
-
 // ------------------------------------------- the same blocks on a new net
 
 // The block of every slot, with the slot it has in a single cell.
@@ -437,7 +430,9 @@ const mostFrequent = (values) => {
 // node, somebody asks for more cells to have others left.
 function carryDefects(net, origin) {
   const slots = [...net.nodes, ...net.edges].map(({ slot }) => slot);
-  const isAll = state.net.nodes.every(({ slot }) => state.removed.has(slot));
+  // The other periods of a rod or sheet are out as well, but nobody clicked them.
+  const out = new Set([...state.removed, ...(state.missing?.slots ?? [])]);
+  const isAll = state.net.nodes.every(({ slot }) => out.has(slot));
   const seen = new Set();
   const removed = slots.filter((slot) => {
     const old = origin(slot);

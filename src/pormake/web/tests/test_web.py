@@ -1595,16 +1595,6 @@ MIXED = {"topology": "two", "edges": {}}
             "Zn-dobpdc has 3 connection points per period, but node type 0 "
             "has 4 neighbors",
         ),
-        ({"supercell": "1x1x2"}, "Rods already repeat along c"),
-        (
-            {
-                "topology": "stack",
-                "nodes": {"0": "Zn2-bdc2"},
-                "edges": {"0-0": "dabco"},
-                "supercell": "2x1x1",
-            },
-            "Sheets already repeat along a and b",
-        ),
         ({"mirror": "maybe"}, "one of auto, allow, forbid"),
     ],
 )

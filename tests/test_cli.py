@@ -372,6 +372,21 @@ def test_rods_are_built_like_other_blocks(layers, tmp_path, capsys):
     assert "RMSD" not in out
 
 
+def test_linkers_between_rods_can_be_left_out(layers, tmp_path, capsys):
+    """More cells along c are more periods, which have linkers of their own."""
+    output = tmp_path / "rods.cif"
+    args = ["build", "sql", "-n", "0=Al-MIL-53", "-e", "0-0=phenylene"]
+    args += ["-s", "1x1x3", "-o", str(output)]
+    assert cli.main(args) == 0
+    whole = ase.io.read(output)
+    assert cli.main([*args, "--remove-linkers", "0-0=1"]) == 0
+    assert "left out: 1 of 6 linkers" in capsys.readouterr().out
+    defective = ase.io.read(output)
+    assert len(whole) - len(defective) == 8
+    assert whole.symbols.count("C") - defective.symbols.count("C") == 6
+    assert defective.cell.cellpar() == pytest.approx(whole.cell.cellpar())
+
+
 def test_every_arrangement_can_be_written(layers, tmp_path, capsys):
     """The last one of all hands is the only one of a single hand."""
     cells = []

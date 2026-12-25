@@ -189,8 +189,11 @@ in the *other* directions only:
 | MIL-53 | Rod | `sql`, a layer |
 | Pillared layers | Sheet | `stack()`, a chain |
 
-One edge of such a net stands for all linkers between two blocks. The reasons for
-this model are in [ADR 0004](../adr/0004-periodic-blocks-as-nodes.md#decision).
+One edge of such a net stands for all linkers between two blocks within one period. A net
+that is repeated across its layers, such as `sql * (1, 1, 3)`, has a layer for each of
+three **periods** of the rods, and each linker has a slot of its own. A chain that is
+repeated along `a` and `b` does the same for sheets. The reasons for this model are in
+[ADR 0004](../adr/0004-periodic-blocks-as-nodes.md#decision).
 
 A place where a linker meets a rod or sheet is a **junction**. Its **gap** is the
 distance between the two connection points in ångström, and its **bend** is the

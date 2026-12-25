@@ -234,9 +234,12 @@ def _describe(
 ) -> dict:
     """Pack what was built and put it into words."""
     if blocks.are_periodic:
-        return _describe_arrangements(
+        described = _describe_arrangements(
             selection, built, max_atoms, max_arrangements
         )
+        if blocks.missing:
+            described["warnings"] += blocks.missing.notes
+        return described
     [framework] = built.frameworks
     with collect_warnings() as warnings:
         packed = selection.packing.apply(framework, max_atoms)

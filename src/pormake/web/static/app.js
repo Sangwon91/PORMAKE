@@ -9,7 +9,7 @@ import { connectPacking, drawPacking, offerNets } from "./packing.js";
 import { connectBatch, isRunning, progress, resumeBatch, startBatch } from "./many.js";
 import {
   MIRRORED, REPEATING, allChosen, atomsInUse, batchOrder, blockOfType, chooseAll, countCombinations, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
-  fitOf, hasDefects, isCap, isFile, isMirrored, isNetFile, isOffered, isSamePlace, isUsefulCell, join, kindOf, mayMirror, misfit, nameOf, netOrder,
+  fitOf, hasDefects, isCap, isFile, isMirrored, isNetFile, isOffered, isSamePlace, join, kindOf, mayMirror, misfit, nameOf, netOrder,
   othersThan, pruneDefects, pruneExtra, readOrder,
   newSpec, placeName, placeOfSlot, places, put, readAddress, removeMisfits, repeatingKind, repeats, selection, setDefects, setNet, setPacking, withoutPacking,
   shapesFor, sharesEqually, slotsOf, state, storeFiles, storedFiles, suits, takenTitles, typeOfSlot, writeAddress,
@@ -559,11 +559,10 @@ function drawOptions() {
   const kind = repeatingKind();
   document.querySelectorAll("#cells input").forEach((input, axis) => {
     if (input !== document.activeElement) input.value = opened.cells[axis];
-    input.disabled = !isUsefulCell(axis);
   });
   $("cells-hint").textContent = {
-    rod: "Rods repeat along c by themselves. More cells along a and b allow neighbors to differ.",
-    sheet: "Sheets repeat along a and b by themselves. More cells along c allow neighbors to differ.",
+    rod: "Cells along c are periods of the same rods. More of them make room to take out single linkers.",
+    sheet: "Cells along a and b are periods of the same sheets. More of them make room to take out single linkers.",
   }[kind] ?? "";
   $("mirror-choice").hidden = !mayMirror();
   $("mirror-label").textContent = `Mirror images of the ${kind ?? "block"}s`;
@@ -590,10 +589,6 @@ function selectionChanged() {
   clearStatus();
   refresh();
   writeAddress();
-  const { cells } = state.spec;
-  if (cells.some((n, axis) => n !== 1 && !isUsefulCell(axis))) {
-    changeNet({ cells: cells.map((n, axis) => (isUsefulCell(axis) ? n : 1)), symmetry: [] });
-  }
 }
 
 function selectPlace(place) {
@@ -1858,8 +1853,6 @@ function connectControls() {
 function openFromAddress() {
   const { spec, wanted, area } = readAddress();
   openArea(area);
-  const kind = Object.values(wanted.nodes).filter(repeats).map(kindOf)[0];
-  if (spec) spec.cells = spec.cells.map((n, axis) => (isUsefulCell(axis, kind) ? n : 1));
   if (spec) openNet(spec, wanted, { push: false });
 }
 
