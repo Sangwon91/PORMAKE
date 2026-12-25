@@ -162,6 +162,8 @@ methods are the same as well. Please check these points:
   | `spn`, `N10` and `N16` | P1 | F-43m |
   | `tbo`, `N10` and `N409`, benzene | P-1 | Fm-3 |
 
+  The hydrogen atoms of methyl groups are left out here. Each group turns to where it has room.
+
   In 87 builds with blocks chosen at random among those that fit, 40 gained symmetry and none
   lost any. The median number of different atoms fell from 212 to 73, and that of the strain
   from 3.9 to 3.4.
@@ -169,9 +171,9 @@ methods are the same as well. Please check these points:
   `BuildingBlock.symmetrized` returns a copy that has it exactly. The option `symmetrize` of
   `Builder.build` and `build_by_type`, which the page and `pormake build --symmetrize` have
   as well, does this for all blocks of a structure, and `info["symmetrized"]` tells how far
-  atoms moved. It is off by default: of 52 structures, 18
-  got more symmetry and none lost any, but the strain fell in 6 and rose in 9, and structures
-  of known materials did not come closer to their crystals.
+  atoms moved. It is off by default: of 52 structures, 18 got more symmetry and none lost any,
+  but the strain fell in 6 and rose in 9, and structures of known materials did not come
+  closer to their crystals.
 - Nodes of one atom for any element, by name: `N_octahedral_Fe`, `N_square_Cu`. There are 14
   coordinations with 2 to 12 neighbors. `pormake.single_atom` makes them with another distance
   of the connection points. The web page offers them under **Single atom of any element**.

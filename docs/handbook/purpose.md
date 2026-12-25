@@ -63,6 +63,7 @@ of them are in the [roadmap](../../ROADMAP.md).
 | Limit | What a user sees | Where |
 | --- | --- | --- |
 | The scaler moves nodes and cell freely and does not keep the symmetry of the net. Only settling restores it | Without settling, HKUST-1 with a paddle wheel that is no exact square has cell angles between 90.3 and 91.2 degrees instead of 90 | `src/pormake/scaler.py` |
+| Methyl groups turn one by one to where their hydrogen atoms have room, whatever the symmetry | spglib finds P1 for ZIF-8, and I-43m without the hydrogen atoms | `src/pormake/methyl.py` |
 | Most blocks from crystals are not exactly symmetric, and then no structure of them has the full symmetry of its net | The space group is lower than that of the material, or spglib needs a tolerance of some tenths of an ångström. `symmetrize=True` in `Builder.build` makes the blocks exact, for more symmetry but not for less strain | `src/pormake/block_symmetry.py` |
 | Some nets have several shapes without any strain, because blocks can turn together. One of them is taken | The crystal may have another one, so the cell can be wrong although `info["strain"]` is 0. This is so for ZIF-4 on `cag` and Zn(mIm)₂ on `qtz`. Zinc imidazolate on `zni` has a soft cell and is up to 2 % off | `src/pormake/settling.py` |
 | Guests, other nets and charges are not known when blocks settle | One of the interpenetrated nets of COF-300, built alone, is 15 % too long along *c*. The tetrahedra of ZIF-65 are flattened in the crystal, and its cell comes out 1.9 % too small | `src/pormake/settling.py` |
