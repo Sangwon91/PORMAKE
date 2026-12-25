@@ -8,11 +8,11 @@ import { connectDefects, countMissing, drawDefects, missingSlots } from "./defec
 import { connectPacking, drawPacking, offerNets } from "./packing.js";
 import { connectBatch, isRunning, progress, resumeBatch, startBatch } from "./many.js";
 import {
-  MIRRORED, REPEATING, allChosen, atomsInUse, batchOrder, blockOfType, chooseAll, countCombinations, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
-  fitOf, hasDefects, isCap, isFile, isMirrored, isNetFile, isOffered, isSamePlace, join, kindOf, mayMirror, misfit, nameOf, netOrder,
+  MIRRORED, allChosen, canBeEmpty, chooseStrand, describeStrand, endlessFiles, isUneven, kindIn, strandKey, strandOf, strandsAt, takeBlocks, wantedStrand, atomsInUse, batchOrder, blockOfType, chooseAll, countCombinations, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
+  fitOf, hasDefects, isCap, isFile, isMirrored, isNetFile, isOffered, isPartOfStrand, isSamePlace, join, kindOf, mayMirror, misfit, nameOf, netOrder,
   othersThan, pruneDefects, pruneExtra, readOrder,
   newSpec, placeName, placeOfSlot, places, put, readAddress, removeMisfits, repeatingKind, repeats, selection, setDefects, setNet, setPacking, withoutPacking,
-  shapesFor, sharesEqually, slotsOf, state, storeFiles, storedFiles, suits, takenTitles, typeOfSlot, writeAddress,
+  shapesFor, slotsOf, state, storeFiles, storedFiles, suits, takenTitles, typeOfSlot, writeAddress,
   OPTIONS,
 } from "./choices.js";
 import {
@@ -115,26 +115,13 @@ function applyNet(spec, net, wanted) {
   blockRequest.abort();
   setNet(net);
   Object.assign(state, {
-    spec, nodes: {}, edges: {}, slots: {}, turns: {}, divided: new Set(), fits: wanted.fits ?? new Map(),
+    spec, nodes: {}, edges: {}, slots: {}, turns: {}, divided: new Set(), along: {}, fits: wanted.fits ?? new Map(),
     options: { ...OPTIONS, ...wanted.options }, block: null, place: null, extra: new Map(wanted.extra), missing: null,
   });
   for (const { type, classes } of net.edge_types) {
     if (classes.some((each) => each.type in (wanted.edges ?? {}))) state.divided.add(type);
   }
-  const removed = [];
-  const groups = { node: "nodes", edge: "edges", slot: "slots" };
-  for (const [kind, group] of Object.entries(groups)) {
-    for (const [type, block] of Object.entries(wanted[group] ?? {})) {
-      const place = kind === "slot" ? typeOfSlot(Number(type)) : places().find((p) => p.kind === kind && p.type === type);
-      const mixes = place?.kind === "node" && Object.values(state.nodes).some((other) => repeats(other) !== repeats(block));
-      const isEmpty = block === "" && place?.kind === "edge";
-      if (isEmpty || (place && suits(place, block) && !mixes)) {
-        if (!isEmpty || kind === "slot") state[group][type] = block;
-      } else {
-        removed.push(`${block || "no linker"} (${kind === "slot" ? "slot" : `${kind} type`} ${type})`);
-      }
-    }
-  }
+  const removed = takeBlocks(wanted);
   for (const [slot, turn] of Object.entries(wanted.turns ?? {})) {
     const place = typeOfSlot(Number(slot));
     const isOrder = turn.length === place?.connections && [...turn].sort((a, b) => a - b).every((n, i) => n === i);
@@ -451,7 +438,9 @@ function makePlace(place) {
     revealIfNarrow("picker");
   });
   const item = make("li", {}, button);
-  if (place.kind === "edge" && place.classes > 1 && (!isClass || isFirstClass(place))) {
+  // Classes on the strand of a rod have to stay apart from the others.
+  const isDivisible = place.kind === "edge" && place.classes > 1 && !places().some((p) => p.pair === place.pair && strandOf(p));
+  if (isDivisible && (!isClass || isFirstClass(place))) {
     const link = make("button", {
       type: "button", className: "link",
       textContent: isClass ? `Join the classes of ${place.pair} again` : `Choose for each of ${place.classes} classes`,
@@ -501,15 +490,16 @@ function drawChosen() {
     const missing = countMissing(place, allMissing);
     button.querySelector(".detail").textContent = (place.kind === "node" ? `${plural(place.connections, "connection")}, ` : "")
       + `${place.count} per cell${others ? `, ${others} set apart` : ""}`
+      + (place.kind === "edge" && strandOf(place) ? `, along the ${repeatingKind()}` : "")
       + (missing ? `, ${missing} taken out` : "");
     const fit = button.querySelector(".fit");
     if (further > 0) {
       setFit(fit); // each has one of its own in the list
-    } else if (place.kind === "node" && !(block && repeats(block))) {
+    } else if (place.kind === "node" && !(block && (repeats(block) || factsOf(block).connection_points !== place.connections))) {
       setFit(fit, block && fitOf(place, block), "RMSD ");
     } else {
       fit.classList.remove("poor");
-      fit.textContent = block ? measureOf(place, block) + (factsOf(block).length ? " Å" : "") : "";
+      fit.textContent = block ? measureOf(place, block) + (place.kind === "edge" && factsOf(block).length ? " Å" : "") : "";
     }
   }
 }
@@ -522,7 +512,6 @@ function refresh() {
   drawTurn();
   drawDefects();
   drawPacking();
-  noteMixing();
   markSlots();
   markOutdated();
   updateCode();
@@ -560,7 +549,8 @@ function drawOptions() {
   document.querySelectorAll("#cells input").forEach((input, axis) => {
     if (input !== document.activeElement) input.value = opened.cells[axis];
   });
-  $("cells-hint").textContent = {
+  // The rods of a net in three directions go on where its strands do.
+  $("cells-hint").textContent = state.net.periodicity === 3 ? "" : {
     rod: "Cells along c are periods of the same rods. More of them make room to take out single linkers.",
     sheet: "Cells along a and b are periods of the same sheets. More of them make room to take out single linkers.",
   }[kind] ?? "";
@@ -591,7 +581,8 @@ function selectionChanged() {
   writeAddress();
 }
 
-function selectPlace(place) {
+function selectPlace(wanted) {
+  const place = holderOf(wanted);
   // The answers belong to the list that is replaced here, as do its errors.
   fitRequest.abort();
   $("upload-message").textContent = "";
@@ -600,6 +591,14 @@ function selectPlace(place) {
   drawPicker();
   refresh();
   if (place.kind === "node") compareBlocks(place);
+}
+
+// The edges of a strand have the rod of its nodes, which is chosen there.
+function holderOf(place) {
+  const strand = place.kind === "edge" && strandOf(place);
+  if (!strand) return place;
+  if (place.index === undefined) return places().find((p) => p.kind === "node" && p.type === String(strand.node_types[0]));
+  return placeOfSlot(state.net.edges.find(({ slot }) => slot === place.index).ends[0].slot);
 }
 
 // -------------------------------------------------------- building blocks
@@ -618,6 +617,7 @@ function drawPicker() {
   const type = place.index === undefined ? "" : ` (${placeName({ ...place, index: undefined })})`;
   $("picker-title").textContent = `Building blocks for ${placeName(place)}${type}`;
   drawScope();
+  drawStrands();
   rowOf.clear();
   for (const name of [...state.uploads.keys(), ...atomsInUse(), ...state.blocks.keys()]) {
     if (isOffered(place, name)) rowOf.set(name, makeRow(name, factsOf(name), place));
@@ -629,7 +629,7 @@ function drawPicker() {
   const measure = isNode ? "RMSD of fit" : "Length (Å)";
   const special = [...rowOf.keys()].map(kindOf).find(Boolean);
   headings = special ? [
-    isNode ? makeHeading(`${capitalize(special)}s`, "points per period")
+    isNode ? makeHeading(`${capitalize(special)}s`, "points per period", describeTaking(place))
       : makeHeading("For rods and sheets", measure),
     makeHeading("Ordinary building blocks", measure),
   ] : [];
@@ -645,7 +645,7 @@ function drawPicker() {
   $("blocks").replaceChildren(...rows);
   sortRows();
   filterRows();
-  describePicker(isNode ? "" : describeLinkers());
+  describePicker(isNode ? describePart(place) : describeLinkers());
   if (isOut) $("blocks").scrollTop = 0; // where it says so, as nothing is chosen
   $("blocks").querySelector(":checked")?.closest("label").scrollIntoView({ block: "nearest" });
 }
@@ -712,29 +712,43 @@ function drawScope() {
 function describeLinkers() {
   const kind = repeatingKind();
   if (!kind) return "A linker is optional. Without one, the nodes are joined directly.";
-  return `A linker has half of its connection points on each side. Without one, the ${kind}s are joined directly.`;
+  const both = "A linker has half of its connection points on each side.";
+  if (!canBeEmpty(state.place)) return `${both} The ${kind}s have too many of them to do without one.`;
+  return `${both} Without one, the ${isAllRepeating() ? `${kind}s` : "nodes"} are joined directly.`;
 }
 
-function makeHeading(text, measure) {
+const isAllRepeating = () => [...Object.values(state.nodes), ...Object.entries(state.slots)
+  .filter(([slot]) => typeOfSlot(Number(slot)).kind === "node").map(([, block]) => block)].every(repeats);
+
+function makeHeading(text, measure, hint = "") {
   return make("div", { className: "group" },
-    make("h3", {}, text, make("span", { textContent: measure })), make("p", { className: "hint" }));
+    make("h3", {}, text, make("span", { textContent: measure })), make("p", { className: "hint", textContent: hint }));
 }
 
-// Says before the choice what it does to the other nodes.
-function noteMixing() {
-  if (!headings.length || state.place.kind !== "node") return;
-  const others = places().filter((p) => p.kind === "node" && p.type !== state.place.type);
-  const kind = REPEATING[state.net.periodicity];
-  const notes = [true, false].map((repeating) => {
-    const removed = others.map(chosen).filter((block) => block && repeats(block) !== repeating);
-    if (removed.length) {
-      return `Choosing one removes ${removed.join(", ")} from the other nodes, as ${kind}s and ordinary blocks cannot `
-        + "be mixed.";
-    }
-    return repeating && others.length ? `All nodes have to be ${kind}s then.` : "";
-  });
-  headings.forEach((heading, i) => { heading.querySelector("p").textContent = notes[i]; });
+// Offers the strands that a rod can lie on if there are several.
+function drawStrands() {
+  const { place } = state;
+  const strands = place.kind === "node" && place.index === undefined ? strandsAt(place) : [];
+  $("strand-choice").hidden = strands.length < 2;
+  const hasSheets = strands.some(({ kind }) => kind === "sheet");
+  $("strand-label").textContent = hasSheets ? "Rods or sheets take" : "Rods take";
+  $("strand").replaceChildren(...strands.map((strand) => makeOption(
+    strandKey(strand), describeStrand(strand) + (hasSheets ? ` (${strand.kind})` : ""), strand === wantedStrand(place),
+  )));
 }
+
+// Says before the choice of a rod what else it takes.
+function describeTaking(place) {
+  const strand = place.index === undefined && wantedStrand(place);
+  if (!strand) return "";
+  const others = strand.node_types.filter((type) => String(type) !== place.type);
+  const nodes = others.length ? `node${others.length > 1 ? "s" : ""} ${others.join(", ")} and ` : "";
+  return `It also takes ${nodes}${describeStrand(strand)}, so nothing else is chosen there.`;
+}
+
+// Why there is nothing to choose for a single node on a strand.
+const describePart = (place) => (isPartOfStrand(place)
+  ? `This node is a part of a ${repeatingKind()}, which has one block for all of its slots.` : "");
 
 function describePicker(text) {
   $("picker-hint").textContent = text;
@@ -771,13 +785,12 @@ const makePlainRow = (textContent, name, place) => make(
 
 function makeRow(name, facts, place) {
   const measure = make("span", { className: "measure" });
-  if (place.kind === "edge") {
-    measure.textContent = measureOf(place, name);
-  } else if (repeats(name)) {
-    measure.textContent = (sharesEqually(place, name) ? "" : "uneven, ") + measureOf(place, name);
-    measure.classList.toggle("poor", !sharesEqually(place, name));
-  } else {
+  if (hasShape(place, name)) {
     setFit(measure, fitOf(place, name));
+  } else {
+    const uneven = isUneven(place, name);
+    measure.textContent = (uneven ? "uneven, " : "") + measureOf(place, name);
+    measure.classList.toggle("poor", uneven);
   }
   return make(
     "label",
@@ -796,19 +809,25 @@ const isLong = (name) => name.length > 10;
 // What the formula does not tell.
 const noteOf = ({ note, open_ends: open }) => [note, open && plural(open, "open end")].filter(Boolean).join(", ");
 
+// Whether a block is compared with the shape of a node.
+const hasShape = (place, reference) => place.kind === "node" && !repeats(reference)
+  && factsOf(reference).connection_points === place.connections;
+
 // What to go by when choosing, apart from the fit of an ordinary block.
 function measureOf(place, reference) {
   const facts = factsOf(reference);
   if (repeats(reference)) return `${facts.connection_points} per ${periodsOf(facts)}`;
-  return facts.length ? facts.length.toFixed(1) : `${facts.connection_points} points`;
+  return place.kind === "edge" && facts.length ? facts.length.toFixed(1) : `${facts.connection_points} points`;
 }
 
 function sortRows() {
   const { place } = state;
   const measure = (name) => {
-    if (place.kind === "edge") return factsOf(name).length ?? 1000 + factsOf(name).connection_points;
-    if (repeats(name)) return sharesEqually(place, name) ? 0 : 1;
-    return fitOf(place, name) ?? Infinity;
+    if (hasShape(place, name)) return fitOf(place, name) ?? Infinity;
+    if (repeats(name)) return isUneven(place, name) ? 1 : 0;
+    // Those that fit only over several periods come last.
+    const { length, connection_points: n } = factsOf(name);
+    return isUneven(place, name) ? 2000 + n : (place.kind === "edge" && length) || 1000 + n;
   };
   const order = [...rowOf.keys()].sort((a, b) => (groupOf(a) - groupOf(b))
     || (isFile(b) - isFile(a))
@@ -842,20 +861,26 @@ function filterRows() {
 async function compareBlocks(place) {
   fitRequest = new AbortController();
   const { signal } = fitRequest;
+  if (isPartOfStrand(place)) return;
   if (!state.fits.has(place.type)) state.fits.set(place.type, new Map());
   const fits = state.fits.get(place.type);
   const bundled = [...rowOf.keys()].filter((name) => state.blocks.has(name));
-  const ordinary = bundled.filter((name) => !repeats(name)).length;
-  const total = ordinary + shapesFor(place).length;
+  const ordinary = bundled.filter((name) => hasShape(place, name));
+  // The server compares every shape, also those that do not go with a rod.
+  const wantedFits = [...ordinary, ...shapesFor(place)];
+  const total = wantedFits.length;
+  const countDone = () => wantedFits.filter((name) => fits.has(name)).length;
   const showFit = (name) => setFit(rowOf.get(name).querySelector(".measure"), fitOf(place, name));
   const finish = () => {
     sortRows();
-    const others = bundled.length - ordinary;
-    describePicker((others ? `${plural(others, REPEATING[state.net.periodicity])}, and ` : "")
-      + `${plural(ordinary, "block")} with ${plural(place.connections, "connection point")}, `
-      + `best fit first. An RMSD below ${GOOD_FIT} is usually good.`);
+    const special = bundled.filter(repeats);
+    const others = bundled.length - ordinary.length - special.length;
+    describePicker((special.length ? `${plural(special.length, kindOf(special[0]))}, and ` : "")
+      + `${plural(ordinary.length, "block")} with ${plural(place.connections, "connection point")}, `
+      + `best fit first. An RMSD below ${GOOD_FIT} is usually good.`
+      + (others ? ` ${plural(others, "other")} can share the connection points of the ${repeatingKind()}s.` : ""));
   };
-  if (fits.size === total) {
+  if (countDone() === total) {
     finish();
     return;
   }
@@ -874,14 +899,14 @@ async function compareBlocks(place) {
           drawAtoms();
           atomsInUse().filter((atom) => rowOf.has(atom)).forEach(showFit);
         }
-        describePicker(`Comparing the shapes… ${fits.size} of ${total}`);
+        describePicker(`Comparing the shapes… ${countDone()} of ${total}`);
       }
       // An answer that is cut off ends like a complete one.
-      if (fits.size < total) throw new Error("The comparison stopped early.");
+      if (countDone() < total) throw new Error("The comparison stopped early.");
     } catch (error) {
       if (!signal.aborted) {
         sortRows();
-        describePicker(`Only ${fits.size} of ${total} blocks were compared. `
+        describePicker(`Only ${countDone()} of ${total} blocks were compared. `
           + `Choose ${placeName(place)} again to go on.`);
       }
       throw error;
@@ -895,10 +920,17 @@ function chooseBlock(place, name) {
   state.actions += 1;
   state.removed.delete(place.index); // what gets a block is there again
   put(place, name);
-  $("slots-note").textContent = place.kind === "node" && chosen(place) ? removeMisfits(place) : "";
+  nodeChanged(place);
   selectionChanged();
   if (place.index !== undefined) drawScope();
   if (chosen(place)) showBlock(chosen(place));
+}
+
+// Takes away what does not go with a new block on a node.
+function nodeChanged(place) {
+  $("slots-note").textContent = place.kind === "node" && chosen(place) ? removeMisfits(place) : "";
+  // A rod may have divided a type of edges.
+  if (state.net.strands?.length) drawPlaces();
 }
 
 // Adds blocks to those that a place is tried with, or takes them away.
@@ -910,7 +942,7 @@ function tick(place, names, checked) {
   // Rods and ordinary blocks never mix, so the last one ticked counts.
   if (place.kind === "node") blocks = blocks.filter((block) => repeats(block) === repeats(names.at(-1)));
   chooseAll(place, blocks);
-  $("slots-note").textContent = place.kind === "node" && chosen(place) ? removeMisfits(place) : "";
+  nodeChanged(place);
   selectionChanged();
   const now = allChosen(place).map(nameOf);
   for (const box of $("blocks").querySelectorAll("input")) box.checked = now.includes(box.value);
@@ -1082,10 +1114,11 @@ function show(view) {
     viewer?.showBlock(state.unit.structure);
   } else {
     const { title, cif } = shownStructure();
-    const { kind, owners } = state.result;
-    const cells = viewer?.showStructure({ cif, kind, owners, repeats: repeatsOf(shownStructure()) }) ?? [1, 1, 1];
+    const { kind, owners, isUpright } = state.result;
+    // Rods on strands run in any direction, so they are shown like other nets.
+    const cells = viewer?.showStructure({ cif, kind: isUpright ? kind : null, owners, repeats: repeatsOf(shownStructure()) }) ?? [1, 1, 1];
     colorCopies();
-    const along = kind === "rod" ? " Seen along the rods." : "";
+    const along = kind === "rod" && isUpright ? " Seen along the rods." : "";
     const several = cells.some((n) => n > 1) ? ` ${cells.join(" × ")} cells are drawn.` : "";
     $("caption").textContent = `${title}.${along}${several} `
       + (owners.length ? "Building blocks on the faces of the cell are drawn whole."
@@ -1204,7 +1237,7 @@ const saveBlock = (format) => reportTo("view-message", async () => {
 async function buildAll() {
   $("build").disabled = true;
   $("batch-message").textContent = "";
-  await reportTo("build-message", () => startBatch({ ...batchOrder(), periodic: Boolean(repeatingKind()) }));
+  await reportTo("build-message", () => startBatch({ ...batchOrder(), endless: endlessFiles() }));
   drawBuildButton();
   revealIfNarrow("batch");
 }
@@ -1255,7 +1288,7 @@ async function build() {
   const started = performance.now();
   const seconds = () => Math.round((performance.now() - started) / 1000);
   const { actions } = state;
-  const kind = repeatingKind();
+  const kinds = kindsOf(order);
 
   buildRequest = new AbortController();
   isBuilding = true;
@@ -1280,7 +1313,7 @@ async function build() {
         : `Your earlier selection for the net ${order.topology}: `;
       throw new Error(earlier + result.error);
     }
-    const built = { ...result, kind, ...fingerprintsOf(order), shown: result.arrangements?.[0].number ?? 1, seconds: seconds() };
+    const built = { ...result, ...kinds, ...fingerprintsOf(order), shown: result.arrangements?.[0].number ?? 1, seconds: seconds() };
     state.titles.set(result.title, built.order);
     status = `${result.title} is ready.`;
     if (state.area !== "one") {
@@ -1309,6 +1342,12 @@ async function build() {
   isBuilding = false;
   $("larger").disabled = false;
   drawBuildButton();
+}
+
+// The kind of what repeats by itself, and whether that has the direction in
+// which the builder lays the rods of a layer, which is c.
+function kindsOf(order) {
+  return { kind: kindIn(order), isUpright: !Object.values(order.edges).some((block) => block && repeats(block)) };
 }
 
 // Rods and sheets come in several arrangements, everything else in one.
@@ -1514,9 +1553,8 @@ function openArea(area) {
 
 // Shows one of many structures.
 function viewOne(result, order) {
-  const kind = Object.values(order.nodes).map(kindOf).find(Boolean);
   state.actions += 1;
-  state.result = { ...result, kind, from: order, ...fingerprintsOf(order), shown: result.arrangements?.[0].number ?? 1, seconds: Infinity };
+  state.result = { ...result, ...kindsOf(order), from: order, ...fingerprintsOf(order), shown: result.arrangements?.[0].number ?? 1, seconds: Infinity };
   drawResult();
   show("framework");
 }
@@ -1592,10 +1630,10 @@ async function updateCode() {
     $("code").textContent = code;
     return;
   }
-  const periodic = Boolean(repeatingKind());
+  const endless = endlessFiles();
   const many = state.area === "many";
-  const body = many ? { ...batchOrder(), periodic }
-    : { ...selection(), arrangement: state.arrangement, periodic, taken: takenTitles() };
+  const body = many ? { ...batchOrder(), endless }
+    : { ...selection(), arrangement: state.arrangement, endless, taken: takenTitles() };
   const answer = await requestJson(many ? "/api/batches/code" : "/api/code", { body }).catch(() => null);
   if (number !== codeRequest) return;
   $("code-panel").hidden = !answer;
@@ -1697,6 +1735,14 @@ function connectBlockControls() {
   });
   $("turn-back").addEventListener("click", () => step(-1));
   $("turn-on").addEventListener("click", () => step(1));
+  $("strand").addEventListener("change", () => {
+    state.actions += 1;
+    const { place } = state;
+    chooseStrand(place, $("strand").value);
+    nodeChanged(place);
+    selectionChanged();
+    selectPlace(place);
+  });
   $("turn-free").addEventListener("click", () => setTurn(null));
   $("block-xyz").addEventListener("click", () => saveBlock("xyz"));
   $("block-cif").addEventListener("click", () => saveBlock("cif"));
@@ -1711,7 +1757,7 @@ function connectManyControls() {
   }
   $("tick-shown").addEventListener("click", () => tickShown(() => true));
   $("tick-good").addEventListener("click", () => tickShown(
-    (name) => repeats(name) ? sharesEqually(state.place, name) : fitOf(state.place, name) <= GOOD_FIT,
+    (name) => repeats(name) ? !isUneven(state.place, name) : fitOf(state.place, name) <= GOOD_FIT,
   ));
   $("tick-none").addEventListener("click", () => tick(state.place, allChosen(state.place).map(nameOf), false));
   $("adopt").addEventListener("click", adopt);

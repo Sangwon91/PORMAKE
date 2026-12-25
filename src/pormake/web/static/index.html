@@ -42,7 +42,8 @@
           <button type="button" class="link" id="update">Update list</button></p>
         <p class="hint">Rods go on layers, such as <button type="button" class="link" data-net="hcb">hcb</button>
           or <button type="button" class="link" data-net="sql">sql</button>, and sheets on the net
-          <button type="button" class="link" data-net="stack">stack</button>. For a net of your own,
+          <button type="button" class="link" data-net="stack">stack</button>. Rods also lie along the strands of nets such as
+          <button type="button" class="link" data-net="etb">etb</button>. For a net of your own,
           <button type="button" class="link" id="net-file">add a .cgd file</button> or
           <button type="button" class="link" id="net-paste" aria-expanded="false"
                   aria-controls="net-text-form">paste its text</button>.</p>
@@ -250,6 +251,10 @@
           <label for="scope">For</label>
           <select id="scope"></select>
           <button id="take-out" type="button" hidden>Take it out</button>
+        </div>
+        <div id="strand-choice" class="choice-row" hidden>
+          <label id="strand-label" for="strand">Rods take</label>
+          <select id="strand"></select>
         </div>
         <div id="turn-choice" class="choice-row" hidden>
           <span id="turn">Turn</span>
