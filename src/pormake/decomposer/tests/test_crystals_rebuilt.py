@@ -21,6 +21,9 @@ _LIMITS = {
     "PCN-223": 0.6,
     # A linker without symmetry that fits in two ways.
     "MOF-177-NH2": 0.4,
+    # The oxygen atoms of a node, 0.18 out of its mirror planes, leave it the
+    # symmetry 4/m. It fits the same when it is turned over.
+    "Zn2-bdc2-dabco": 0.4,
 }
 # Largest change of a length of the cell.
 _CELL_LIMITS = {

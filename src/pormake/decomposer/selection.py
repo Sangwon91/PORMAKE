@@ -89,6 +89,95 @@ def select(problem):
     return result.x[:n] > 0.5, result.status == 0
 
 
+def cost_of(problem, chosen):
+    """Return what a selection costs, infinity if it is not allowed.
+
+    Parameters
+    ----------
+    problem : Problem
+        What was chosen from.
+    chosen : numpy.ndarray of bool, shape (n,)
+        Whether each thing is there.
+    """
+    if (
+        any(chosen[list(things)].all() for things in problem.clashes)
+        or any(
+            (first is None or chosen[first]) and chosen[others].sum() > limit
+            for first, others, limit in problem.limits
+        )
+        or any(
+            chosen[first] and not chosen[others].any()
+            for first, others in problem.needs
+        )
+    ):
+        return np.inf
+    cost = -problem.value[chosen].sum()
+    for things, expected, each in problem.counts:
+        cost += each * abs(chosen[things].sum() - expected)
+    for (i, j), worth in problem.pairs.items():
+        cost -= worth * (chosen[i] and chosen[j])
+    return float(cost)
+
+
+def merge(problem, groups):
+    """Return the problem in which the things of a group are there together.
+
+    Parameters
+    ----------
+    problem : Problem
+        What to choose from.
+    groups : numpy.ndarray of int, shape (n,)
+        Number of the group of each thing, from zero.
+
+    Returns
+    -------
+    Problem
+        Its things are the groups.
+    """
+    group = groups.tolist()
+    value = np.bincount(groups, weights=problem.value)
+    pairs = {}
+    for (i, j), worth in problem.pairs.items():
+        pair = tuple(sorted((group[i], group[j])))
+        if pair[0] == pair[1]:
+            value[pair[0]] += worth
+        else:
+            pairs[pair] = pairs.get(pair, 0.0) + worth
+    # A thing that is listed several times counts as often.
+    return Problem(
+        value,
+        [
+            ([group[i] for i in things], expected, cost)
+            for things, expected, cost in problem.counts
+        ],
+        pairs,
+        list(
+            dict.fromkeys(
+                tuple(sorted({group[i] for i in things}))
+                for things in problem.clashes
+            )
+        ),
+        [
+            (first, list(others), limit)
+            for first, others, limit in dict.fromkeys(
+                (
+                    None if first is None else group[first],
+                    tuple(sorted(group[i] for i in others)),
+                    limit,
+                )
+                for first, others, limit in problem.limits
+            )
+        ],
+        [
+            (first, list(others))
+            for first, others in dict.fromkeys(
+                (group[first], tuple(sorted({group[i] for i in others})))
+                for first, others in problem.needs
+            )
+        ],
+    )
+
+
 class _Rows:
     """The integer linear program of a problem.
 

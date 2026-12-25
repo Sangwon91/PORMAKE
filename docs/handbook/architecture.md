@@ -150,6 +150,14 @@ CIF file ──> crystal.py    one arrangement of the atoms, bonds as (i, j, ima
 
 The net is named and the crystal is built again only when the user asks for it.
 
+Where atoms are disordered about a symmetry element, one arrangement is first chosen at every
+place by itself. If that breaks the symmetry of the file, `common_symmetry.py` looks for the
+largest subgroup of its operations under which every place keeps one of its best selections, and
+arranges the copies of each place by it: ZIF-8 becomes I23 with one of the two positions of
+each methyl group. A selection that costs more is never taken for the sake of symmetry. If no
+subgroup suits all places, the one in the way is chosen as before. So is everything if the
+search is given up, or if the numbers of atoms would change.
+
 ## Folders
 
 Each folder in `src/pormake/` does one thing for the user and has its tests in `tests/`.
@@ -204,7 +212,7 @@ groups above it:
 | Group | Modules in `src/pormake/decomposer/` | Responsibility |
 | --- | --- | --- |
 | 1. Base | `errors.py`, `options.py`, `elements.py`, `graph.py` | The error; the options and their values; what is a metal; graphs whose bonds carry an image |
-| 2. Reading | `cif_file.py`, `selection.py`, `disorder.py`, `bonding.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds; what the bonds of an atom tell about its charge and missing hydrogen |
+| 2. Reading | `cif_file.py`, `selection.py`, `common_symmetry.py`, `disorder.py`, `bonding.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds; what the bonds of an atom tell about its charge and missing hydrogen |
 | 3. Taking stock | `contents.py`, `hydrogen.py` | What every atom belongs to; charges; hydrogen atoms |
 | 4. Units | `ligands.py`, `cutting.py`, `matching.py`, `units.py`, `periods.py`, `forms.py`, `recognition.py`, `network.py` | Cuts, blocks, their names, and how they are joined |
 | 5. Building again | `comparison.py`, `closing.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `any_directions.py`, `movement.py`, `framework_net.py`, `extension.py`, `blocks_by_type.py`, `laying_back.py`, `proof.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal |
@@ -246,6 +254,7 @@ of a `Topology`.
 | **Input that cannot be right is an error; a poor fit is a warning.** A block needs one connection point per neighbour of its slot. Blocks that fit badly are built, and the log and `info` say how badly. | Users screen many combinations and sort them by the numbers in `info`. | `src/pormake/assembly/tests/test_builder.py::test_node_block_must_have_one_connection_point_per_neighbor`, `src/pormake/assembly/tests/test_build_orientation.py::TestJoints::test_long_joints_are_reported` |
 | **A decomposition accounts for every atom.** Each atom of the unit cell is in exactly one entry of `Decomposition.contents`, and what was left out of the file is in `set_aside` with the reason. | An atom that disappears silently makes a wrong answer look right. | `src/pormake/decomposer/tests/test_contents.py::test_every_atom_belongs_to_one_entry` |
 | **A decomposition does not depend on how the crystal is written down**: cell, origin, order of the atoms. | They are choices of the author of the file, not properties of the crystal. | `src/pormake/decomposer/tests/test_roundtrip.py::test_random_frameworks_come_back` |
+| **Symmetry decides only between arrangements that agree equally well with the file.** The number of atoms of each element is the same as without it. | More symmetry must not cost agreement with the measurement. | `src/pormake/decomposer/tests/test_common_symmetry.py` |
 | **Cutting sees elements and bonds, never coordinates or names of materials.** | A rule for one material breaks another one. | Review |
 | **Permutations given by the user are never changed.** | They are the way to repeat or to control a build. | `src/pormake/assembly/tests/test_build_orientation.py::TestInterface::test_given_permutations_are_respected`, `src/pormake/assembly/tests/test_build_orientation.py::TestGivenPermutations::test_those_of_a_framework_reproduce_it` |
 | **Inputs stay unchanged.** Scaling, lowering the symmetry and building return new objects. | Users build many frameworks from one `Topology` and one block. | `src/pormake/assembly/tests/test_scaler.py::test_scaling_keeps_connections_and_leaves_the_input_alone`, `src/pormake/nets/tests/test_subgroups.py::test_lowering_leaves_the_original_alone` |
