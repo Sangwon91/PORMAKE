@@ -30,7 +30,9 @@ Starts
     linkers can choose independently, all combinations are tried as long as
     they are few. Atoms in the way can hold a linker back that would fit
     behind them. So every start is relaxed for some steps with and without
-    contacts, and goes on from the better of the two arrangements.
+    contacts, and goes on from the better of the two arrangements. Where
+    contacts change nothing, one way is enough, and what several starts lead
+    to is followed once.
 
 Ridges
     The least strain that a symmetry allows can be a ridge between two better

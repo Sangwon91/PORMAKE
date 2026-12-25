@@ -192,18 +192,45 @@ the cell, until the strain of all joints is least. The strain has the weights of
 | `MIN_BEND` | 15 | `src/pormake/rigid_blocks.py` | A linker is bent if its two bonds deviate from a straight line by more than this (degrees). Then the side to which it points is searched |
 | `MIN_STEP` | 0.5 | `src/pormake/rigid_blocks.py` | A linker is stepped if its two bonds are parallel but this far (ångström) beside each other. 46 of the bundled linkers are, all others have less than 0.25. Such a linker has a side, too, and COF-300 gets its space group only if it is searched |
 | `CLEARANCES` | 1.01, 1.02, 1.04, 1.08 | `src/pormake/settling.py` | If atoms overlap in the end, they are kept apart by these factors more than needed, one after the other. An arrangement with more overlap than before is never taken |
-| `FIRST_STEPS`, `MAX_STEPS`, `LAST_STEPS` | 10, 60, 500 | `src/pormake/settling.py`, `src/pormake/rigid_blocks.py` | Steps of the search for a minimum: to compare the two ways to begin with a start, with and without contacts, to go on with the better one, and to finish the arrangement that is taken. If it is not finished, the result depends on rounding errors. All starts of a group are followed: with only the one that led after the first steps, two of 60 structures ended with more strain |
+| `FIRST_STEPS`, `MAX_STEPS`, `LAST_STEPS` | 10, 60, 500 | `src/pormake/settling.py`, `src/pormake/rigid_blocks.py` | Steps of the search for a minimum: to compare the two ways to begin with a start, with and without contacts, to go on with the better one, and to finish the arrangement that is taken. If it is not finished, the result depends on rounding errors. All starts of a group are followed: with only the one that led after the first steps, two of 60 structures ended with more strain. [Below](#what-the-search-leaves-out) is which steps are left out |
+| `NO_HINDRANCE`, `STEADY` | 0.1, 1e-3 | `src/pormake/settling.py` | A start is only relaxed with contacts from the beginning if they matter: if they add more than this fraction of `SAME_STRAIN`, or if one of the last two steps still lowered the strain by more than the second fraction. With 1 instead of 0.1, a better arrangement of `acs` with `N481` and `E139` was missed, and with 0.01 instead of 1e-3 one of `qtz` with `N32` and `E142` |
+| `SAME_WAY` | 1e-4 | `src/pormake/settling.py` | Two starts have led to the same place if their strains, with and without contacts, differ by less than this fraction |
+| `CONVERGED` | 1e-10 | `src/pormake/rigid_blocks.py` | A search for a minimum ends when a step lowers the strain by less than this fraction, or could not lower it by more |
+| `NEARLY_CONVERGED` | 1e-6 | `src/pormake/rigid_blocks.py` | A search that is one of many ends when two steps lower the strain by less than this fraction. With 1e-5, 39 searches ended before the strain fell again; with 1e-6 three did, and none of them would have led to the best arrangement |
+| `PACE_STEPS`, `MAX_PACES` | 10, 20 | `src/pormake/rigid_blocks.py` | It also ends if it would need more than 20 times as many steps as the last 10 to become as good as the best arrangement so far. Strain can fall slowly at first and fast later: with 10 instead of 20, better arrangements of `qtz` and `ana` were missed |
+| `SKIN`, `WIDE_SKIN` | 0.8, 3.0 | `src/pormake/rigid_blocks.py` | How far (ångström) beyond their contact atoms are listed. A list is used until distances can have changed by this much, so it never misses an overlap. The short list is taken from the long one while that holds |
+| `SMALL_DRIFT` | 0.8 | `src/pormake/rigid_blocks.py` | The long list is only made once distances change by less than this (ångström) from one short list to the next; limits time |
+| `MAX_DENSE`, `MAX_FULL` | 400, 200 | `src/pormake/rigid_blocks.py` | Up to this many unknowns the equations are solved as full ones, and up to this many motions are kept as a full matrix; limits time |
+| `EXACT`, `NEARLY_EXACT` | 1e-3, 0.02 | `src/pormake/joint_symmetry.py` | If every block is this close (ångström and degrees) to its image under an operation, the structure has this operation. Others that differ by it are not compared any more, which saves most of the time for larger cells of a net. The second value is for questions where only turns of a degree or more count |
 | `MAX_ATTEMPTS` | 20 | `src/pormake/rigid_blocks.py` | How often a step is shortened before the search ends. With 12, three of 43 structures ended before the minimum |
 | `PUSHES` | 0.05, 0.1, 0.2, 0.4, 0.8 | `src/pormake/settling.py` | How far (ångström or radians) the block that moves most is pushed off a ridge. The start with the least strain is relaxed, so the values only have to be spaced closely enough |
 | `CURVATURE_STEP` | 1e-3 | `src/pormake/rigid_blocks.py` | Step for the second derivative of the strain, from differences of its gradient |
 | `NO_CURVATURE` | 1e-6 | `src/pormake/rigid_blocks.py` | A second derivative closer to 0 than this is a rounding error and shows no way down |
 | `MAX_BREAKING_MOTIONS` | 200 | `src/pormake/settling.py` | Up to this many motions that break a symmetry are examined for a way down; limits time |
-| `MAX_GROUPS`, `MAX_DEPTH`, `MAX_RELAXED_BLOCKS` | 40, 3, 3000 | `src/pormake/settling.py` | Bounds of the search over symmetries; they limit time |
+| `MAX_GROUPS`, `MAX_DEPTH`, `MAX_RELAXED_BLOCKS` | 40, 3, 3000 | `src/pormake/settling.py` | Bounds of the search over symmetries; they limit time. They count groups, steps and blocks and never seconds, so that every computer gives the same result |
 | `MAX_COMBINATIONS` | 16 | `src/pormake/settling.py` | Linkers that no operation of a group connects can lean to different sides. Up to this many combinations are all tried. With more, all linkers go on to their next side together, and the result can depend on [how the net is described](#names-of-the-lattice-vectors); limits time |
 | `MAX_PLACES` | 48 | `src/pormake/settling.py` | A symmetry can be kept in several places of a net, such as along each diagonal of a cube. This many are compared at most; limits time |
 | `SAME_PLACE` | 0.01 | `src/pormake/settling.py` | Two such places are the same for the blocks if the roots of their strains differ by less than this fraction of the root of `SAME_STRAIN`. For most blocks all are, and nothing more is calculated |
 | `WAY_STEPS` | 32 | `src/pormake/strands.py` | In how many steps the way of the blocks is looked at, to see whether two nets passed through each other |
 | `SAME_PLANE` | 1e-6 | `src/pormake/strands.py` | Two bonds that are this close (ångström) to one plane are on neither side of each other. Symmetry puts many there |
+
+### What the search leaves out
+
+Most of the time goes into the starts of the search: ZIF-7 has 122 of them in 20 groups. Four
+rules leave out work that is not needed for the result.
+
+1. A start that a larger group or an operation of the net has led to is known.
+2. Without contacts, many starts of a group come together at the same place. The way from there,
+   with contacts, is followed once.
+3. If contacts add nothing at that place, the start is not relaxed a second time with contacts from
+   the beginning.
+4. A search ends when little changes any more, or when it falls too slowly to become as good as the
+   best arrangement so far. The one that is taken in the end is relaxed exactly.
+
+The limits of rules 3 and 4 were set with the steps of all 1703 starts of 112 structures: test cases,
+zeolites, ZIFs and random blocks on random nets. With these values no better arrangement was missed.
+None of the 112 structures ended with more strain, less symmetry or closer atoms than with a search
+that leaves out only rule 1. One, zinc benzimidazolate on `rho`, ended with less strain.
 
 ### Which of two arrangements is taken
 
