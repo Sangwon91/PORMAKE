@@ -17,6 +17,7 @@ derived from the records; if they disagree, the record is right.
 | [0005](0005-python-api-first.md) | Put the Python API first and serve a local web page without dependencies | Command and page are thin clients; the server is the standard library | Proposed | — | — |
 | [0006](0006-drop-jax.md) | Replace JAX with a gradient written by hand | NumPy gradient, checked against finite differences | Proposed | — | — |
 | [0007](0007-own-3d-view.md) | Draw structures with a renderer of our own | WebGL2 without a library: ray-cast spheres and cylinders in motion, path tracing at rest | Proposed | — | — |
+| [0008](0008-drop-pymatgen.md) | Keep the space groups in a table instead of asking pymatgen | A text file with the operations of every setting, in the order of pymatgen, checked against spglib | Proposed | [0006](0006-drop-jax.md): pymatgen is no longer needed | — |
 
 A proposed record takes effect when the owner merges it. The records list only
 alternatives that the design notes, commit messages or research notes of the project

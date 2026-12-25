@@ -40,10 +40,17 @@ def test_version_is_the_one_in_the_distribution_metadata():
 
 
 def test_metadata_names_the_license():
-    """The package contains nothing that is under another license."""
+    """The package contains nothing that is under another license.
+
+    The table of space groups is from pymatgen, whose MIT license has another
+    copyright holder.
+    """
     package = metadata("pormake")
     assert package["License-Expression"] == "MIT"
-    assert package.get_all("License-File") == ["LICENSE.md"]
+    assert package.get_all("License-File") == [
+        "LICENSE.md",
+        "LICENSES/pymatgen.txt",
+    ]
 
 
 def test_package_is_marked_as_typed():

@@ -121,6 +121,9 @@ methods are the same as well. Please check these points:
   which `PORMAKE_CACHE_DIR` changes. `Database.rcsr_topology_list` lists the names
   and `Database.update_topologies()` fetches newer files. ([#27], [#29]) Of the 4041 nets
   of RCSR, 14 contradict themselves and are refused with a reason.
+- `Database(rcsr_files=...)`: the data files of RCSR, given as paths or as text, for programs
+  that cannot open a connection, such as Python in a web browser. Neither the network nor
+  the cache directory is used then.
 - The option `copies` of `Database.get_topology`, `Topology` and `Topology.from_net`: the
   number of interpenetrating nets. 12 woven nets of RCSR need it, because their record fits
   two numbers, for example `database.get_topo("sql-ww", copies=2)`.
@@ -318,6 +321,10 @@ methods are the same as well. Please check these points:
 ### Removed
 
 - The dependency on JAX.
+- The dependency on pymatgen, which was used only for the symmetry operations of the space
+  groups. They are in a table of the package now, in the same order, so all nets are the same
+  to the last digit. A new environment holds 17 packages instead of 41, and 199 MB instead
+  of 363 MB; a web browser (Pyodide) loads 32 MB instead of 61 MB. If your own script imports pymatgen, install it yourself. ([#36])
 - The extra `pormake[web]` with Streamlit. The web page is part of the package.
 - `pillow` and `soupsieve` as direct dependencies; PORMAKE does not import them.
 
