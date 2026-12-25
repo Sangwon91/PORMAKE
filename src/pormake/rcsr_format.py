@@ -296,7 +296,7 @@ _ERRATA: dict[str, list[tuple[str, str]]] = {
 
 
 def normalize_space_group(symbol: str) -> str:
-    """Convert an RCSR space group symbol to the notation of ``pymatgen``.
+    """Convert an RCSR space group symbol to that of a :class:`NetDescription`.
 
     Parameters
     ----------
