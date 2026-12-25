@@ -26,6 +26,15 @@ nets. Which of them suit the shapes of the blocks is left to the user.
 `Locator.calculate_rmsds` compares many blocks with a few nodes, and the web page ranks the
 blocks for a net. Nothing ranks the nets for blocks.
 
+**Investigation.**
+A detailed investigation — precise code diagnosis (the 2-point Kabsch twist
+degeneracy), prior-art analysis (the geonho42 fork and external tools such as
+ToBaCCo, AuToGraFS, MOFBuilder), an adversarial comparison of three candidate
+algorithms, and a recommended per-edge numerical approach (a
+relaxation-surviving node-frame seed plus a 1-D axial optimization that extends
+`Locator.locate`) — is written up in
+[docs/research/edge-linker-twist-investigation.md](./docs/research/edge-linker-twist-investigation.md).
+
 **Proposed approach.**
 Load the nets that were found, compare each kind of node with each block, and give every
 net the best assignment and its largest RMSD.
