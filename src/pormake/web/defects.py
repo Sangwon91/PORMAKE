@@ -12,18 +12,15 @@ from dataclasses import dataclass, field
 from itertools import chain
 from typing import NamedTuple
 
-from ase.data import chemical_symbols
-
 from ..building_block import BuildingBlock
 from ..capping import remove_linkers, remove_nodes
 from ..draws import draw_linkers, linkers_by_type
+from ..single_atoms import ELEMENTS
 from ..topology import Topology
 from .blocks import Block, short_name
 from .messages import SelectionError
 from .nets import EdgeType, format_edge_type
 
-#: The elements that can be a cap. For the others no radius is known.
-ELEMENTS = chemical_symbols[1:97]
 MAX_SEED = 999_999
 
 

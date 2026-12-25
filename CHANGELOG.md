@@ -48,8 +48,9 @@ methods are the same as well. Please check these points:
   carboxylate lies in the plane of a benzene ring, and two rings are twisted by about
   40°. Bent linkers such as imidazolate turn so that their bonds continue those of the
   nodes. Node blocks can lie slightly off the node positions of the net if that closes gaps
-  between blocks, but not if it pushes atoms into each other. Which atoms are bonded does
-  not change. *What to do:* nothing, or pass
+  between blocks, but not if it pushes atoms into each other. Linkers and clusters that the
+  net makes equivalent are turned alike, so most structures have more symmetry. Which atoms
+  are bonded does not change. *What to do:* nothing, or pass
   `optimize_orientation=False` to `Builder.build` or `build_by_type` to keep the
   orientation arbitrary and the nodes in place, as before.
 
@@ -135,14 +136,37 @@ methods are the same as well. Please check these points:
   from its crystal, agrees with this crystal within 0.03 Å for every atom. `info` of a
   framework has the new entries `twist_residuals`, `max_twist` and `mean_twist`: how far
   the angles are from the preferred ones.
+- Equivalent linkers are turned alike. Where many turns of a linker are equally good, as
+  between single metal atoms, each one took its own before, and the structure had no symmetry.
+  Now the operations of the net relate them, as many as the shape of the linker allows. This
+  also sets the order of the ends of a linker that has two different ones. Clusters that fit in
+  several ways follow the symmetry of the net if that costs nothing. The idea comes from
+  [#28], which turned the farthest atom of a linker with the space group and let a force field
+  choose the angle. Here all atoms count, and no force field is needed.
+
+  | Blocks, before they settle | Space group before | Now |
+  | --- | --- | --- |
+  | `sod`, Zn, 2-methylimidazolate | P1 | I-43m, that of ZIF-8 |
+  | `nbo`, Cu, benzene | P1 | Im-3 |
+  | `dia`, Zn, benzene | P1 | I4₁/amd |
+  | `dia`, Zn, cyanide | P1 | F-43m |
+  | `spn`, `N10` and `N16` | P1 | F-43m |
+  | `tbo`, `N10` and `N409`, benzene | P-1 | Pa-3 |
+
+  In 87 builds with blocks chosen at random among those that fit, 40 gained symmetry and none
+  lost any. The median number of different atoms fell from 212 to 73, and that of the strain
+  from 3.9 to 3.4.
+- Nodes of one atom for any element, by name: `N_octahedral_Fe`, `N_square_Cu`. There are 14
+  coordinations with 2 to 12 neighbors. `pormake.single_atom` makes them with another distance
+  of the connection points. The web page offers them under **Single atom of any element**.
 - The option `settle` of `Builder.build` and `build_by_type`, on by default, and
   `--no-settle` of `pormake build`: blocks and cell move until the bonds between blocks are
   as good as they can be, see [above](#changes-that-affect-existing-scripts). New entries of
   `info`: `settled`, `settled_symmetry` (the space group that was kept), `strain_before`,
   `strain` and `folded`. A warning tells when the bonds are still badly strained afterwards.
 - Building blocks for zeolites and zeolitic imidazolate frameworks: tetrahedral atoms as
-  nodes (`N_tetrahedral_Zn`, and the same with Al, B, Cd, Co, Ge, P and Si), and the bent
-  linkers `E_oxide`, `E_imidazolate`, `E_2-methylimidazolate`, `E_2-nitroimidazolate` and
+  nodes (`N_tetrahedral_Zn`, and the same with Al, B, Cd, Co, Ge, P and Si, whose distances
+  come from crystals), and the bent linkers `E_oxide`, `E_imidazolate`, `E_2-methylimidazolate`, `E_2-nitroimidazolate` and
   `E_benzimidazolate`.
 - Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
   and caps (hydrogen, another element, or a block with one connection point) close the ends
@@ -439,6 +463,7 @@ _Released on PyPI._
 [0.1.1]: https://pypi.org/project/pormake/0.1.1/
 [0.1.0]: https://pypi.org/project/pormake/0.1.0/
 [#27]: https://github.com/Sangwon91/PORMAKE/issues/27
+[#28]: https://github.com/Sangwon91/PORMAKE/pull/28
 [#29]: https://github.com/Sangwon91/PORMAKE/issues/29
 [#36]: https://github.com/Sangwon91/PORMAKE/issues/36
 [#57]: https://github.com/Sangwon91/PORMAKE/pull/57

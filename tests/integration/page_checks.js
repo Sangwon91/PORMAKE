@@ -36,6 +36,8 @@ C3 C4 1.8 . S
 `;
 
 const FACTS = { N1: 3, N2: 3, N3: 3, L1: 2, L2: 2 };
+const FITS = Object.entries({ "N_trigonal_*": 0.4, "N_pyramidal_*": 0.05, N1: 0.1, N2: 0.1, N3: 0.1 })
+  .map(([name, rmsd]) => ({ name, rmsd }));
 const describe = (name, n) => ({ name, connection_points: n, formula: "C", length: 1 });
 const PAIR = { ...describe("P2", 2), note: "hydrogen-bonded pair" };
 const describeRod = (name, n) => ({ name, connection_points: n, formula: "Zn", kind: "rod", periods: [6.8] });
@@ -128,7 +130,10 @@ const REST = { nets: [{ convention: "blocks", text: "one (proven)" }, { conventi
 function normalAnswer({ path, body }) {
   if (path === "/api/topologies" && !body) return { names: ["one", "two"] };
   if (path === "/api/building-blocks" && !body) {
-    return { blocks: [...Object.entries(FACTS).map(([name, n]) => describe(name, n)), ...SPECIAL], elements: ["H", "Li", "F"] };
+    return {
+      blocks: [...Object.entries(FACTS).map(([name, n]) => describe(name, n)), ...SPECIAL],
+      elements: ["H", "Li", "F"], geometries: { trigonal: 3, pyramidal: 3, octahedral: 6 },
+    };
   }
   if (path === "/api/building-blocks" && body.filename.startsWith("rod")) {
     return { ...describeRod(body.filename, 6), atoms: [], bonds: [], repeats: 3, open_bonds: [], fits: {} };
@@ -153,7 +158,7 @@ function normalAnswer({ path, body }) {
   if (path === "/api/builds/room") return [{ room_for: 4 }];
   if (path === "/api/turns") return { turns: [[0, 1, 2], [1, 2, 0], [2, 0, 1]] };
   if (path.startsWith("/api/topologies/subgroups")) return { subgroups: [{ step: "0", label: "P1", splits: true }] };
-  if (path.startsWith("/api/topologies/fits")) return ["N1", "N2", "N3"].map((name) => ({ name, rmsd: 0.1 }));
+  if (path.startsWith("/api/topologies/fits")) return FITS;
   return describeNet(body);
 }
 
@@ -238,7 +243,7 @@ const CHECKS = {
     const fits = await requested(/fits/);
     fits.begin();
     fits.line({ name: "N1", rmsd: 0.1 });
-    await until(() => $("picker-hint").textContent.includes("1 of 3"), "the first fit");
+    await until(() => $("picker-hint").textContent.includes("1 of 5"), "the first fit");
     $("slot-edge-0-0").click();
     fits.line({ name: "N2", rmsd: 0.1 });
     fits.end();
@@ -279,7 +284,7 @@ const CHECKS = {
     $("net-form").requestSubmit();
     (await requested(/nope/)).answer({ error: "There is no such net." }, 404);
     await until(() => $("net-message").textContent, "the message");
-    ["N1", "N2", "N3"].forEach((name) => fits.line({ name, rmsd: 0.1 }));
+    FITS.forEach(fits.line);
     fits.end();
     await until(() => $("picker-hint").textContent.includes("best fit first"), "all fits");
   },
@@ -553,6 +558,48 @@ const CHECKS = {
     equal(location.search.includes("slot.1=N2"), true, "the slot in the address");
     row("").click();
     equal(text(lastCode().slots), "{}", "the slots after going back");
+  },
+
+  async single_atom_of_any_element_goes_on_a_node() {
+    await open("one");
+    await until(() => $("picker-hint").textContent.startsWith("3 blocks with 3"), "the fits");
+    const shapes = () => [...document.querySelectorAll("#shapes button")];
+    equal(shapes().map((button) => button.textContent).join(), "pyramidalRMSD 0.050,trigonalpoor RMSD 0.400", "the shapes");
+    equal(rows().join(), "N1,N2,N3", "the list before");
+    $("atom").open = true;
+    $("element").value = "Li";
+    shapes()[1].focus();
+    shapes()[1].click();
+    equal(document.activeElement, shapes()[1], "the focus");
+    equal(chosenFor("node-0"), "N_trigonal_Li", "the block");
+    equal(rows().join(), "N1,N2,N3,N_trigonal_Li", "the list");
+    equal([row("N_trigonal_Li").checked, row("N_trigonal_Li").closest("label").textContent].join(), "true,N_trigonal_LiLipoor 0.400", "its row");
+    await until(() => $("caption").textContent === "N_trigonal_Li, Li. Pink: the 3 connection points.", "the block in the view");
+    enter($("scope"), "1");
+    $("element").value = "F";
+    shapes()[0].click();
+    equal(text([lastCode().nodes, lastCode().slots]), '[{"0":"N_trigonal_Li"},{"1":"N_pyramidal_F"}]', "the code");
+    row("N1").click();
+    area("many").click();
+    shapes()[0].click();
+    equal(chosenFor("node-0"), "N_trigonal_Li and 1 more", "several atoms");
+    equal(location.search.endsWith("node.0=N_trigonal_Li&slot.1=N1&node.0=N_pyramidal_F"), true, "the address");
+    $("slot-edge-0-0").click();
+    equal($("atom").hidden, true, "absence of atoms for an edge");
+  },
+
+  async address_keeps_single_atoms() {
+    held = /fits/;
+    history.pushState(null, "", "?net=one&node.0=N_trigonal_Li&slot.0=N_trigonal_Xx&slot.1=N_octahedral_Li");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    const fits = await requested(/fits/);
+    fits.begin();
+    fits.line(FITS[0]);
+    await until(() => row("N_trigonal_Li").closest("label").textContent.endsWith("poor 0.400"), "the fit");
+    equal(row("N_trigonal_Li").checked, true, "the choice");
+    await until(() => $("net-message").textContent, "the message");
+    equal($("net-message").textContent.endsWith("no place for it: N_trigonal_Xx (slot 0), N_octahedral_Li (slot 1)."), true, "what is not used");
+    equal(location.search, "?net=one&node.0=N_trigonal_Li", "the address");
   },
 
   async one_edge_can_be_without_a_linker() {

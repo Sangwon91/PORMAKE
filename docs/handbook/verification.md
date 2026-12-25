@@ -39,6 +39,8 @@ uv run pytest -m network
 | The scaler | `tests/unit/test_scaler.py`, `tests/integration/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow; nets that can fold up stay open |
 | The distance of layers and rods | `tests/unit/test_layers.py`, `tests/integration/test_build_layers.py` | The space between the atoms of neighbouring layers equals `gap` |
 | The preferred twist | `tests/unit/test_twist.py`, `tests/unit/test_contacts.py` | Benzoate is flat and biphenyl twisted, as measured |
+| How equivalent linkers or nodes are made alike | `tests/integration/test_build_alike.py`, `tests/unit/test_equivalence.py`, `tests/unit/test_regular_nodes.py`, `tests/unit/test_net_symmetry.py`, `tests/unit/test_methyl.py` | spglib, which knows neither net nor blocks, finds the listed space groups in the finished atoms; the drawing of a linker makes no difference; permutations of the user and directions between different nodes stay; nothing gets more strain without a gain in symmetry |
+| Nodes of one atom | `tests/unit/test_single_atoms.py` | The angles are those of the ideal polyhedra, and a file of the same name comes first |
 | Fitting or orientation of blocks | `tests/unit/test_orientation.py`, `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms and bonds of the other builds stay the same, and their fit gets worse by no more than the limits in [numerics.md](numerics.md#placing-nodes-and-scaling) |
 | How blocks settle, or a weight of the strain | `tests/unit/test_settling.py`, `tests/unit/test_rigid_blocks.py`, `tests/unit/test_joint_net.py`, `tests/unit/test_strands.py`, `tests/integration/test_settled_crystals.py`, `tests/integration/test_build_settled.py` | ZIFs, zeolites and quartz have the cells, bonds and angles of their crystals [below](#check-a-build-by-hand); HKUST-1 is cubic from every start; MOF-5 and UiO-66 stay as they are; two versions of NumPy with another BLAS give the same cells; a disturbance of 1e-9, another order of the operations or other names of the lattice vectors change nothing. After a change of the search, compare some nets in Pyodide as well, whose default integers have 32 bits |
 | Caps, open ends or the exchange of blocks | `tests/integration/test_build_defects.py`, `tests/integration/test_build_open_ends.py`, `tests/unit/test_capping.py` | UiO-66, MOF-5, HKUST-1 and ZIF-8 with defects equal the whole structures within 1e-6 ångström, but for the slots beside a defect |
@@ -111,17 +113,22 @@ net, even if `max_rmsd` is small.
 `pormake.decompose` and `verify` were measured once with crystals that nobody had looked at
 during the development: 300 chosen at random from the CoRE MOF 2019 set (without solvent) and
 100 from the CURATED COFs. "Within 0.5 Å" means that no atom but hydrogen is farther from its
-place, which is stricter than a mean value.
+place, which is stricter than a mean value. The cells are laid on each other before, by
+stretching one of them, so their difference has a column of its own.
 
-| | 300 MOFs | 100 COFs |
-| --- | --- | --- |
-| Taken apart | 258 | 97 |
-| Blocks and net proven right | 257 | 97 |
-| Built on the net of the crystal, within 0.5 Å | 101 | 28 |
-| The same, if linkers may be turned about their axis | 123 | 64 |
-| Built on the ideal net, without settling, within 0.5 Å | 31 | 17 |
-| Built on the ideal net, with settling, within 0.5 Å | 74 | 45 |
-| At least one of these three builds within 0.5 Å | 141 | 50 |
+The first two rows say that the crystal was taken apart in the right way: put back where they
+were, the blocks give every atom and every bond exactly once, and every edge of the net is a
+bond between two blocks. Only the other rows say how well PORMAKE builds the crystal itself.
+
+| | 300 MOFs | cells within 2 % | 100 COFs | cells within 2 % |
+| --- | --- | --- | --- | --- |
+| Taken apart | 258 | | 97 | |
+| Blocks and net proven right | 257 | | 97 | |
+| Built on the net of the crystal, within 0.5 Å | 101 | 100 | 28 | 28 |
+| The same, if linkers may be turned about their axis | 123 | 122 | 64 | 64 |
+| Built on the ideal net, without settling, within 0.5 Å | 31 | 14 | 17 | 16 |
+| Built on the ideal net, with settling, within 0.5 Å | 74 | 68 | 45 | 40 |
+| At least one of these three builds within 0.5 Å | 141 | 138 | 50 | 48 |
 
 Of the 45 that were refused, 30 are disordered in a way that the file does not resolve, 11 are
 oxides whose metal atoms are joined in all directions without a linker, 3 consist of

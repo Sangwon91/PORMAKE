@@ -87,6 +87,9 @@ jobs:
     env:
       # One cell is enough; the suite covers the same lines everywhere.
       COVERAGE: ${{ matrix.python-version == '3.12' && matrix.os == 'ubuntu-22.04' }}
+      # Finds the same lines as the default, which makes the tests take a fifth
+      # longer. On a slow runner that was more than the time limit.
+      COVERAGE_CORE: sysmon
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

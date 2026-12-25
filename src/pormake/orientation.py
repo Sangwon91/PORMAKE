@@ -30,6 +30,7 @@ turned, or whose atoms are numbered differently, gives the same structure.
 """
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 from itertools import product
 
 import numpy as np
@@ -37,6 +38,7 @@ import numpy as np
 from .choice import Joint, Problem
 from .contacts import clash_radii
 from .fits import superimpose
+from .regular_nodes import NodeSymmetry
 from .twist import (
     BEND_WEIGHT,
     CLASH_WEIGHT,
@@ -112,6 +114,7 @@ class NodeOrientations:
 
     def __init__(self, topology, edges, bbs, permutations, fits):
         """List the orientations of every node that differ for others."""
+        self._topology = topology
         self.slots = [int(i) for i in topology.node_indices]
         self._edges = edges
         self._bbs = bbs
@@ -169,6 +172,7 @@ class NodeOrientations:
         for rated, weight in ((joints, CLOSURE_WEIGHT), (bent, 0.0)):
             problem = Problem(self._sizes, rated, weight)
             found, is_optimal = problem.solve(N_CHOICES, current)
+            found = self._regular_first(problem, found, min_gain)
             limit = np.inf
             if current is not None:
                 limit = problem.costs([current])[0] - min_gain
@@ -181,6 +185,39 @@ class NodeOrientations:
             )
             seen.update(states for states, _ in found)
         return choices
+
+    @cached_property
+    def _symmetry(self):
+        """The operations of the net, and what they do to the orientations."""
+        turned = {}
+        for slot, view in zip(self.slots, self._views, strict=True):
+            positions = self._topology.local_structure(slot).positions
+            key = id(view), positions.round(4).tobytes()
+            if key not in turned:
+                turned[key] = view.rotations(positions)
+            turned[slot] = turned[key]
+        return NodeSymmetry(
+            self._topology,
+            self.slots,
+            self._bbs,
+            [turned[slot] for slot in self.slots],
+        )
+
+    def _regular_first(self, problem, found, tolerance):
+        """Put choices that keep more of the symmetry before the others.
+
+        They must cost as little as the best one, up to a tolerance.
+        """
+        if len(self.slots) == 1 or not self._symmetry.is_small:
+            return found
+        best, lowest = found[0]
+        regular = self._symmetry.most_regular(
+            problem,
+            lowest + tolerance,
+            self._symmetry.count_operations(best),
+        )
+        known = {states for states, _ in regular}
+        return regular + [pair for pair in found if pair[0] not in known]
 
     def _choice(self, states, is_optimal):
         """Return a choice together with the fits it stands for."""

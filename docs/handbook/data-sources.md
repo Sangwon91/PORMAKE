@@ -171,6 +171,11 @@ They were made from the mean bond lengths and angles of several crystals, which 
 line of each file names. Only their shape is given. The angle between two nodes, and so the
 cell, follows when the blocks settle.
 
+A node of one atom needs no file. If `Database` finds none with the name
+`N_<coordination>_<element>`, `src/pormake/single_atoms.py` makes the block: the connection
+points are at the corners of the ideal polyhedron, at the covalent radius of the atom. Files
+come first, so the tetrahedral atoms above keep their measured distances.
+
 ### Blocks with doubtful geometry
 
 Many bundled blocks were cut from published crystals, and some of these are disordered

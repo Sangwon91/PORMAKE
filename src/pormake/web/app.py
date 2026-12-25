@@ -23,6 +23,7 @@ from ..building_block import BuildingBlock
 from ..database import Database
 from ..log import logger
 from ..rcsr import RcsrDownloadError, RcsrError, RcsrOfflineError
+from ..single_atoms import ELEMENTS, GEOMETRIES
 from ..topology import Topology
 from . import builds, crystals, decompositions
 from .batches import MAX_COMBINATIONS, Batch, Batches
@@ -46,7 +47,6 @@ from .catalog import (
 )
 from .combinations import Combinations
 from .defects import (
-    ELEMENTS,
     MAX_SEED,
     Defects,
     Missing,
@@ -546,12 +546,17 @@ class Application:
         return _Response(_started(lines()), "application/x-ndjson")
 
     def _blocks(self) -> _Response:
-        """List the building blocks, and whether they may be mirrored."""
+        """List the building blocks, and whether they may be mirrored.
+
+        Single atoms are too many for the list. The page names them by a
+        geometry, here with its number of connection points, and an element.
+        """
         return _json_response(
             {
                 "blocks": self._catalog.describe_blocks(),
                 "mirrors": BUILDER_MIRRORS,
                 "elements": ELEMENTS,
+                "geometries": {g: len(GEOMETRIES[g]) for g in GEOMETRIES},
                 "warnings": self._catalog.problems,
             }
         )

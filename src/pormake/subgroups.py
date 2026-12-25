@@ -60,7 +60,7 @@ conjugacy class.
 import itertools
 import math
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import NamedTuple
 
 import numpy as np
@@ -663,29 +663,33 @@ class _Group:
     translation ``t``.
     """
 
-    def __init__(self, operations, net):
-        """Tabulate products and check that ``net`` has the symmetry."""
+    def __init__(self, operations, net, permutations=None):
+        """Tabulate products and check that ``net`` has the symmetry.
+
+        The check is left out if the images of the slots under the rotations
+        and under the translations are known.
+        """
         self.operations = operations
         self.n_p = len(operations.rotations)
         self.n_t = operations.n_t
         self.order = self.n_p * self.n_t
 
-        identity = np.eye(3, dtype=int)
-        self._rotation_permutations = [
-            net.permutation(r, o)
-            for r, o in zip(
-                operations.rotations, operations.offsets, strict=True
+        if permutations is None:
+            identity = np.eye(3, dtype=int)
+            permutations = (
+                [
+                    net.permutation(r, o)
+                    for r, o in zip(
+                        operations.rotations, operations.offsets, strict=True
+                    )
+                ],
+                [net.permutation(identity, t) for t in operations.translations],
             )
-        ]
-        self._translation_permutations = [
-            net.permutation(identity, t) for t in operations.translations
-        ]
-        if any(
-            p is None
-            for p in self._rotation_permutations
-            + self._translation_permutations
-        ):
-            raise _NotASymmetry
+            if any(p is None for p in itertools.chain(*permutations)):
+                raise _NotASymmetry
+        self._rotation_permutations, self._translation_permutations = (
+            permutations
+        )
 
         # By Lagrange's theorem n_t times any translation is a whole number of
         # cells, so translations are exact integers modulo ``modulus``.
@@ -752,6 +756,17 @@ class _Group:
             translations,
         )
 
+    def subgroup(self, members):
+        """Return the subgroup of some elements."""
+        p = members // self.n_t
+        _, first = np.unique(p, return_index=True)
+        images = self.slot_permutations
+        return _Group(
+            self.subset(members),
+            None,
+            (images[members[first]], images[members[p == 0]]),
+        )
+
 
 def _maximal_subgroups(group):
     """Yield every maximal subgroup up to conjugacy.
@@ -791,11 +806,23 @@ def _maximal_point_subgroups(product):
     list of (tuple of int, int)
         One representative per conjugacy class and the size of the class.
     """
-    n = len(product)
+    # Groups of nets that are looked at one after the other often have the same
+    # table.
+    return _maximal_subgroups_of_table(product.astype(np.int8).tobytes())
+
+
+@lru_cache(maxsize=256)
+def _maximal_subgroups_of_table(table):
+    """Find what :func:`_maximal_point_subgroups` returns."""
+    product = np.frombuffer(table, dtype=np.int8)
+    n = math.isqrt(len(product))
+    product = product.reshape(n, n)
 
     def generate(elements):
         while True:
-            closed = np.unique(product[np.ix_(elements, elements)])
+            closed = np.zeros(n, dtype=bool)
+            closed[product[elements[:, None], elements]] = True
+            closed = np.flatnonzero(closed)
             if len(closed) == len(elements):
                 return tuple(closed.tolist())
             elements = closed

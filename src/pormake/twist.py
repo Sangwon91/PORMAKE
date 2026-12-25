@@ -844,8 +844,12 @@ def _gather(rods, twists, bbs):
     return _Crowd(rows, atoms, np.concatenate(radii), np.concatenate(positions))
 
 
-def _find_surroundings(rods, crowd, cell):
-    """Return the :class:`_Surroundings` of every rod, or None without any."""
+def _find_surroundings(rods, crowd, cell, with_own_images=False):
+    """Return the :class:`_Surroundings` of every rod, or None without any.
+
+    The periodic images of the rod itself turn along with it. They are only
+    listed if the caller can deal with that.
+    """
     centers = {
         slot: np.mean(crowd.positions[rows], axis=0)
         for slot, rows in crowd.rows.items()
@@ -865,7 +869,7 @@ def _find_surroundings(rods, crowd, cell):
     )
     found = {slot: [] for slot in slots}
     for i, j, shift in zip(first, second, shifts.tolist(), strict=True):
-        if i != j:
+        if i != j or with_own_images:
             found[slots[i]].append((slots[j], tuple(shift)))
     return [
         _surround(rod, crowd, cell, found[rod.slot])

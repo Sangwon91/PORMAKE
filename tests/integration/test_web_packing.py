@@ -71,7 +71,7 @@ def test_layers_are_stacked_as_asked(app):
 
 def test_layers_without_room_are_built_with_a_warning(app):
     """As in Python, where this may be what somebody wants to relax."""
-    body = COF | {"stacking": "staggered", "spacing": 3}
+    body = COF | {"stacking": "staggered", "spacing": 2.5}
     result = ask(app, "/api/builds", body)
     assert result["packing"]["overlaps"]
     [warning] = result["warnings"]

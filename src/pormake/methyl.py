@@ -1,0 +1,154 @@
+"""Turn methyl groups out of the way of other atoms.
+
+A methyl group turns freely about its bond, so where its hydrogen atoms are in
+the file of a building block means little. Two linkers that lie alike may have
+theirs in different places, and where several methyl groups meet, as in the
+windows of ZIF-8, hydrogen atoms would come as close as 1.4 angstrom.
+"""
+
+import numpy as np
+
+from .contacts import _touching_pairs, clash_radii
+
+# Angles (degrees) to try. The group looks the same after 120 degrees, and
+# small turns come first, since the first of equally good ones is taken.
+ANGLES = np.array(sorted(range(-55, 65, 5), key=abs))
+MAX_SWEEPS = 5
+
+
+def find_methyls(bb):
+    """Return the methyl groups of a building block.
+
+    Returns
+    -------
+    list of tuple
+        The atom that a group hangs on, its carbon atom, and its three
+        hydrogen atoms. Other elements with three hydrogen atoms count too,
+        but no hydrogen atom that has another bond.
+    """
+    numbers = bb.atoms.numbers
+    bonded = [[] for _ in numbers]
+    for i, j in np.asarray(bb.bonds, dtype=int).reshape(-1, 2).tolist():
+        bonded[i].append(j)
+        bonded[j].append(i)
+    found = []
+    for atom, others in enumerate(bonded):
+        light = [i for i in others if numbers[i] == 1 and len(bonded[i]) == 1]
+        if len(light) == 3 and len(others) == 4:
+            (parent,) = set(others) - set(light)
+            # The one next to a connection point may be bonded to anything.
+            if numbers[parent] > 0:
+                found.append((parent, atom, light))
+    return found
+
+
+def turn_methyls(bbs, cell):
+    """Turn the methyl groups that overlap with other atoms.
+
+    Parameters
+    ----------
+    bbs : list of BuildingBlock or None
+        Placed blocks. They are not modified.
+    cell : numpy.ndarray of shape (3, 3)
+        Unit cell of the structure.
+
+    Returns
+    -------
+    dict
+        Maps the places in the list whose blocks changed to new ones.
+    """
+    known, methyls, starts, n_atoms = {}, [], {}, 0
+    for slot, bb in enumerate(bbs):
+        if bb is None:
+            continue
+        key = bb.atoms.numbers.tobytes(), np.asarray(bb.bonds).tobytes()
+        if key not in known:
+            known[key] = find_methyls(bb)
+        starts[slot] = n_atoms
+        methyls += [
+            (slot, parent + n_atoms, atom + n_atoms, np.add(light, n_atoms))
+            for parent, atom, light in known[key]
+        ]
+        n_atoms += len(bb.atoms)
+    if not methyls:
+        return {}
+
+    present = [bbs[slot] for slot in starts]
+    positions = np.concatenate([bb.atoms.positions for bb in present])
+    numbers = np.concatenate([bb.atoms.numbers for bb in present])
+    radii = np.where(numbers > 0, clash_radii(numbers), 0.0)
+    around = _find_neighbors(positions, numbers, radii, cell, methyls)
+
+    changed = set()
+    for _ in range(MAX_SWEEPS):
+        settled = True
+        for (slot, parent, atom, light), (others, shifts) in zip(
+            methyls, around, strict=True
+        ):
+            if not others.size:
+                continue
+            tried = _turned(positions, parent, atom, light)
+            there = np.tile(positions[others] + shifts, (len(tried), 1, 1))
+            for n, own in enumerate(light):
+                # Its images turn with the group.
+                same = others == own
+                there[:, same] = tried[:, [n]] + shifts[same]
+            distances = np.linalg.norm(
+                tried[:, :, np.newaxis] - there[:, np.newaxis], axis=-1
+            )
+            limits = radii[light][:, np.newaxis] + radii[others]
+            costs = np.sum(
+                np.maximum(1 - distances / limits, 0.0) ** 2, axis=(1, 2)
+            )
+            best = int(np.argmax(costs <= costs.min() + 1e-6))
+            if best:
+                positions[light] = tried[best]
+                changed.add(slot)
+                settled = False
+        if settled:
+            break
+
+    result = {}
+    for slot in changed:
+        result[slot] = bbs[slot].copy()
+        rows = slice(starts[slot], starts[slot] + len(bbs[slot].atoms))
+        result[slot].atoms.set_positions(positions[rows])
+    return result
+
+
+def _turned(positions, parent, atom, light):
+    """Return the hydrogen atoms of a group at all angles that are tried."""
+    axis = positions[atom] - positions[parent]
+    axis = axis / np.linalg.norm(axis)
+    arms = positions[light] - positions[atom]
+    along = np.outer(arms @ axis, axis)
+    across = arms - along
+    angles = np.radians(ANGLES)[:, np.newaxis, np.newaxis]
+    return (
+        positions[atom]
+        + along
+        + np.cos(angles) * across
+        + np.sin(angles) * np.cross(axis, across)
+    )
+
+
+def _find_neighbors(positions, numbers, radii, cell, methyls):
+    """Return the atoms that each group may touch, and their translations."""
+    reach = np.where(numbers > 0, radii, 0.0)
+    for _, _, atom, light in methyls:
+        arms = np.linalg.norm(positions[light] - positions[atom], axis=1)
+        reach[atom] = arms.max() + radii[light].max()
+        # These move themselves, by the width of their circle at most.
+        reach[light] = 2 * arms.max() + radii[light]
+    real = np.flatnonzero(numbers > 0)
+    first, second, _, images = _touching_pairs(
+        positions[real], cell, reach[real]
+    )
+    first, second = real[first], real[second]
+    around = []
+    for _, parent, atom, light in methyls:
+        rows = np.flatnonzero(first == atom)
+        own = np.isin(second[rows], [parent, *light])
+        rows = rows[~own | images[rows].any(axis=1)]
+        around.append((second[rows], images[rows] @ cell))
+    return around

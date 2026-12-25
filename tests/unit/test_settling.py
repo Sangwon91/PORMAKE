@@ -360,7 +360,7 @@ def disturbed(size, degrees):
 
 def fully_relaxed():
     """Return the lopsided cell that suits the irregular wheels best."""
-    blocks, joints, cell = joined_blocks(build(*HKUST1))
+    blocks, joints, cell = DRAFTS["wheels in line with 123"]()
     model = RigidBlocks(blocks, joints, cell)
     relaxed, _ = model.relax(model.placed)
     return model.placed_blocks(relaxed), joints, relaxed.cell
@@ -501,7 +501,7 @@ class TestOverlap:
         assert model.closest(model.placed) >= 1.0
 
     def test_clearing_costs_no_noticeable_strain(self, monkeypatch):
-        case = ("stu", ("N610", "N409"))
+        case = ("gme", "N_tetrahedral_Zn", "E_2-methylimidazolate")
         structure = joined_blocks(build(*case))
         cleared = settle(*structure)
         monkeypatch.setattr(settling, "CLEARANCES", ())
@@ -512,7 +512,7 @@ class TestOverlap:
 
     def test_new_overlap_is_refused(self, monkeypatch):
         """Without a way to clear it, the blocks stay where they are."""
-        structure = joined_blocks(build("stu", ("N610", "N409")))
+        structure = joined_blocks(build("cds", "N_square_Cu", "E14"))
         monkeypatch.setattr(settling, "CLEARANCES", ())
         assert not settle(*structure).changed
 

@@ -24,6 +24,7 @@
                                                           │
              1. list fits     fits: all good rotations and permutations per node slot
              2. choose        orientation, choice: the most promising combinations
+                              regular_nodes: of equally good ones the most regular
              3. assemble      Scaler: fit cell and nodes to the block sizes
                               shift the nodes to close the gaps between blocks
                               twist: lay linkers and turn them about their axes
@@ -31,6 +32,8 @@
                               fuse: drop X atoms, bond the atoms behind them
              2. and 3. again on the net of the structure with the least strain,
                               until nothing better comes out
+                              equivalence: turn those linkers alike that the net
+                              makes equivalent; methyl: make room for hydrogen
              4. settle        settling: move and turn all blocks together with the cell
                               until the bonds between them are least strained
              5. exchange      blocks that only take the place of others: caps, vacancies
@@ -50,6 +53,16 @@ net: one looks at the net as a whole, the other at every edge alone. Neither is 
 right, so up to three choices of each are built, and the finished structures are compared.
 If chiral blocks take part, the search is repeated without their mirror images, or with
 both hands when atoms overlap; no structure is built twice.
+The stages up to here choose each block by its neighbours. Where several choices are equally
+good, equivalent places can get different ones, and the structure loses the symmetry that the
+blocks would allow. `net_symmetry.py` finds the operations of the net and the groups of them,
+from large to small, and keeps them for the nets that were used last. `regular_nodes.py` puts
+the choice of node orientations first that the most operations keep, if it costs no more than
+the best one. When the nodes are placed, `equivalence.py` does the same for the twist of the
+linkers and the order of their ends: under a group, one linker decides how all its images lie.
+The linkers become as alike as their shape allows, for
+[a limited price](numerics.md#equivalent-linkers-and-nodes).
+
 With `optimize_orientation=False`, the `Locator` finds one fit per node, and the net is
 assembled once, without the shift of the nodes and the choice of the twist. A custom
 locator has the same effect, because it has the last word on how blocks are oriented. See
@@ -108,9 +121,9 @@ A module may import modules from its own group and from the groups above it.
 | 1. Base | `log.py`, `bounded.py`, `time_limit.py`, `net.py`, `periodic_graph.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py`, `chirality.py` | Logging; work in a process with limits on time and memory; a time limit for a search deep inside of a call; the description of a net; graphs that repeat; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot; stereocentres |
 | 2. Readers | `cgd.py`, `rcsr_format.py` | Text to `NetDescription`. No symmetry, no slots |
 | 3. Net | `connectivity.py`, `topology.py`, `subgroups.py`, `draws.py` | Description to a full cell with checked edges; slots and types; lower symmetry; edges chosen at random |
-| 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `database.py` | Download and cache; blocks; names to objects |
+| 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `single_atoms.py`, `database.py` | Download and cache; blocks; nodes of one atom; names to objects |
 | 5. Names of nets | `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py` | Which known net a graph is, with proof, and a `Topology` for any graph. No chemistry |
-| 6. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `capping.py`, `choice.py`, `orientation.py`, `rigid_blocks.py`, `joint_net.py`, `joint_symmetry.py`, `settling.py`, `strands.py`, `periodic_joints.py` | One geometric question each |
+| 6. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `methyl.py`, `equivalence.py`, `capping.py`, `choice.py`, `regular_nodes.py`, `orientation.py`, `net_symmetry.py`, `rigid_blocks.py`, `joint_net.py`, `joint_symmetry.py`, `settling.py`, `strands.py`, `periodic_joints.py` | One geometric question each |
 | 7. Assembly | `framework.py`, `builder.py`, `periodic_builder.py`, `packing.py` | Run the stages and return a `Framework`; stack layers and interpenetrate finished frameworks |
 | 8. Taking apart | `decomposer/` | From a crystal to blocks and net, the proof, and the exchange of blocks |
 | 9. Clients | `cli.py`, `web/` | Pass the choices of a user to the Python API and show the result |
@@ -156,7 +169,7 @@ Three details of the dependencies matter in practice:
 | **Slot numbers are public.** Nodes come first, by node type, then edges by class, each in the order in which the space group generates them. | Scripts write `bbs[33] = block`. A new order puts the block elsewhere and reports nothing. | `tests/unit/test_topology.py::test_slots_are_those_of_earlier_releases` |
 | **Neighbours have a fixed order.** A node lists its edges by ascending slot number, an edge its two nodes in the order of the source. Every copy in a supercell keeps the order of the original slot. | `permutations` refer to positions in this list. | `tests/unit/test_topology.py::test_neighbors_are_listed_in_a_defined_order`, `tests/unit/test_topology.py::test_a_supercell_is_the_same_net` |
 | **A name means the net that RCSR publishes under it.** | Results are reported under this name in publications. | `tests/smoke/test_topology_samples.py::test_all_bundled_nets_are_those_of_rcsr` |
-| **The same input gives the same result.** Nothing is random; ties are broken by order, and linkers are drawn with a seed. With NumPy 1.26, whose rounding is not the same every time, positions may differ by about 1e-7 ångström. | Results in publications must be repeatable. | `tests/integration/test_build_orientation.py::TestInterface::test_builds_are_reproducible`, `tests/integration/test_build_periodic.py::test_two_builds_are_identical` |
+| **The same input gives the same result.** Nothing is random; ties are broken by order, and linkers are drawn with a seed. With NumPy 1.26, whose rounding is not the same every time, positions may differ by about 1e-7 ångström. | Results in publications must be repeatable. | `tests/integration/test_build_orientation.py::TestInterface::test_builds_are_reproducible`, `tests/integration/test_build_periodic.py::test_two_builds_are_identical`, `tests/integration/test_build_alike.py::test_rounding_does_not_decide_between_equal_arrangements` |
 | **Edges are computed from symmetry and checked.** The expanded net must reproduce every coordination number and, where the source has them, multiplicities, coordination sequences and the number of interpenetrating nets. Otherwise it is refused. If the source leaves room for two answers, the user is asked. See [what this does not show](#what-the-check-of-a-net-does-not-show). | A wrong edge gives a structure that looks fine and is another material. | `tests/unit/test_connectivity.py::test_a_wrong_sequence_is_never_accepted`, `tests/unit/test_connectivity.py::test_contradictory_records_are_refused`, `tests/unit/test_connectivity.py::test_nets_that_sequences_cannot_tell_apart`, `tests/unit/test_connectivity.py::test_a_choice_between_numbers_of_copies_is_not_made_silently` |
 | **An edge is two nodes and a lattice image**, never a position or a distance. | Two edges can share a midpoint, and two nodes can be joined several times. | `tests/unit/test_topology.py::test_supercell_keeps_edges_that_cross_at_their_midpoints`, `tests/unit/test_edge_ends.py` |
 | **Bonds come from the slots, never from the orientation of the blocks.** Turning blocks changes neither the atoms nor the number of bonds of any atom, and makes the fit at most a little worse, by the limits in [numerics.md](numerics.md#placing-nodes-and-scaling). | Orientation is an improvement of the geometry. It must not change the material. | `tests/integration/test_build_orientation.py::test_everything_but_the_twist_stays_as_good` |
