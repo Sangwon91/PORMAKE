@@ -390,7 +390,7 @@ def _in_best_place(given, candidate, same):
     the net is described.
     """
     model, symmetry = given.model, given.symmetry
-    possible = np.isfinite(given.comparison.turns).all(axis=1)
+    possible = np.isfinite(given.comparison.turns)
     places = [candidate]
     for element, members in itertools.islice(
         symmetry.images(candidate.members), MAX_PLACES - 1
@@ -654,8 +654,9 @@ def _with_hidden_symmetry(given, candidates, same):
 
 def _near_symmetries(symmetry, comparison):
     """Return the groups that an arrangement nearly has, without repeats."""
-    turns = comparison.turns.max(axis=1)
-    chosen = [np.flatnonzero(turns <= limit) for limit in TURN_LIMITS]
+    chosen = [
+        np.flatnonzero(comparison.turns <= limit) for limit in TURN_LIMITS
+    ]
     found = {m.tobytes(): m for m in symmetry.closed_groups(chosen)}
     return [*found.values()]
 
