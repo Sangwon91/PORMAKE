@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from pormake.decomposer import selection
-from pormake.decomposer.selection import Problem, select
+from pormake.decomposer.selection import Problem, cost_of, merge, select
 
 
 def cost(problem, chosen):
@@ -98,3 +98,18 @@ def test_the_limit_of_a_search_is_its_work(monkeypatch):
 
     assert "time_limit" not in seen
     assert seen["node_limit"] > 0
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_costs_and_things_that_come_together(seed):
+    rng = np.random.default_rng(seed)
+    problem = random_problem(rng)
+    groups = rng.permutation([0, 0, 1, 1, 1, 2, 3, 3])
+    merged = merge(problem, groups)
+    for some in itertools.product([False, True], repeat=4):
+        chosen = np.array(some)[groups]
+        wanted = cost(problem, chosen)
+        wanted = np.inf if wanted is None else wanted
+
+        assert cost_of(problem, chosen) == pytest.approx(wanted)
+        assert cost_of(merged, np.array(some)) == pytest.approx(wanted)
