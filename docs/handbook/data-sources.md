@@ -11,7 +11,7 @@
 | Data | Place | Amount | Format |
 | --- | --- | --- | --- |
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
-| Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 227 | XYZ with `X` atoms and a bond list |
+| Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 235 | XYZ with `X` atoms and a bond list |
 | Rods, sheets and their linkers | `src/pormake/database/periodic_bbs/` | 9 | The same, rods and sheets as extended XYZ with a lattice |
 
 `Database` finds the first two by file name. `load_periodic_block` in
@@ -176,11 +176,27 @@ A node of one atom needs no file. If `Database` finds none with the name
 points are at the corners of the ideal polyhedron, at the covalent radius of the atom. Files
 come first, so the tetrahedral atoms above keep their measured distances.
 
+### Which atom a linker ends on
+
+Most linkers end on a carbon atom, and most nodes on the carbon atom of a carboxylate.
+These linkers end on a nitrogen atom instead, which binds the metal itself: `E_pyrazine`,
+`E_pyrimidine`, `E_bipyridine`, `E_dipyridylethylene`, `E_dipyridylethane`,
+`E_dipyridylacetylene`, `E_dipyridylbenzene`, `E_dichloroimidazolate` and the
+`E_...imidazolate` above. Use them with nodes of one metal atom, such as
+`N_octahedral_Fe`. On a carboxylate, they would give its carbon atom a bond to nitrogen.
+
+The first eight come from
+[PORMAKE_v2](https://github.com/geonho42/PORMAKE_v2), which is under the MIT license too. The bonds
+of rings are marked aromatic here. The other organic blocks of that collection are left out on
+purpose. They end on the atoms that bind the metal, mostly the oxygen atoms of
+carboxylates, and the nodes of this package have these atoms already: a script that
+combines all linkers with all nodes would get carbonates instead of carboxylates.
+
 ### Blocks with doubtful geometry
 
 Many bundled blocks were cut from published crystals, and some of these are disordered
 or have no hydrogen atoms. `tests/unit/test_block_data.py` checks bond lengths and
-directions of all 883 blocks and names the exceptions. In the following ones something
+directions of all 891 blocks and names the exceptions. In the following ones something
 is wrong, but the file does not tell what the right structure is, so they are left as
 they are. Do not take bond lengths or a composition from them.
 

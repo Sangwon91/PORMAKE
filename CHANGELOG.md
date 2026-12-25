@@ -168,6 +168,10 @@ methods are the same as well. Please check these points:
   nodes (`N_tetrahedral_Zn`, and the same with Al, B, Cd, Co, Ge, P and Si, whose distances
   come from crystals), and the bent linkers `E_oxide`, `E_imidazolate`, `E_2-methylimidazolate`, `E_2-nitroimidazolate` and
   `E_benzimidazolate`.
+- Linkers that bind a metal atom with nitrogen, for the nodes of one atom: `E_pyrazine`,
+  `E_pyrimidine`, `E_bipyridine`, `E_dipyridylethylene`, `E_dipyridylethane`,
+  `E_dipyridylacetylene`, `E_dipyridylbenzene` and `E_dichloroimidazolate`, the linker of
+  ZIF-71. They come from PORMAKE_v2 by geonho42.
 - Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
   and caps (hydrogen, another element, or a block with one connection point) close the ends
   of the neighbors. Everything that is not next to a defect stays where it is in the whole

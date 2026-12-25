@@ -70,8 +70,41 @@ def bond_lengths(block):
     ]
 
 
+@pytest.mark.parametrize(
+    ("name", "between_nitrogens"),
+    [
+        ("pyrazine", 2.8),
+        ("pyrimidine", 2.4),
+        ("dichloroimidazolate", 2.2),
+        ("bipyridine", 7.1),
+        ("dipyridylethane", 9.4),
+        ("dipyridylethylene", 9.4),
+        ("dipyridylacetylene", 9.6),
+        ("dipyridylbenzene", 11.4),
+    ],
+)
+def test_linkers_for_single_metal_atoms_end_on_nitrogen(
+    name, between_nitrogens
+):
+    block = pormake.BuildingBlock(BBS / f"E_{name}.xyz")
+    symbols = np.array(block.atoms.get_chemical_symbols())
+    ends = [
+        [i for bond in block.bonds if x in bond for i in bond if i != x]
+        for x in block.connection_point_indices
+    ]
+    first, second = (block.atoms.positions[atom] for (atom,) in ends)
+    assert set(symbols[np.ravel(ends)]) == {"N"}
+    assert np.linalg.norm(first - second) == pytest.approx(
+        between_nitrogens, abs=0.15
+    )
+    # Two bonds in the ring and one to the metal.
+    for (atom,) in ends:
+        types = np.array(block.bond_types)[(block.bonds == atom).any(axis=1)]
+        assert sorted(types) == ["A", "A", "S"]
+
+
 def test_all_blocks_are_checked(blocks):
-    assert len(blocks) == 883
+    assert len(blocks) == 891
 
 
 @pytest.mark.parametrize(
