@@ -602,10 +602,6 @@ class _Arranger:
             worst.check(self.name)
         return _ranked(solved)
 
-    def upright(self, solution):
-        """Turn a solution as a whole, which changes nothing by default."""
-        return solution
-
     def _arrangement(self, draft, wiring, solution):
         """Collect what it takes to make a framework of a solution."""
         joint_edges = []
@@ -1133,6 +1129,12 @@ class _OnStrands(_Arranger):
             rows = piece.lattice @ net.cell
             offsets = offsets - offsets @ np.linalg.pinv(rows) @ rows
             self.off_axis |= dict(zip(slots, offsets, strict=True))
+
+    def upright(self, solution):
+        """Turn a solution as a whole, so that it is only stretched against the net."""
+        change = np.linalg.inv(self.net.cell) @ solution.cell
+        left, _, right = np.linalg.svd(change)
+        return solution.turned((left @ right).T)
 
     def drafts(self):
         """Return the puzzle, of which there is one."""

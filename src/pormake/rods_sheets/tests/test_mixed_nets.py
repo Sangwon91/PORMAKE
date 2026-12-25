@@ -344,6 +344,12 @@ def test_mof_74_on_etb(builder, database):
     )
     assert same_bonds(built.atoms, MOF_74)
     assert built.info["min_contact"] > 0.75
+    # It is not turned against the net.
+    turned = (
+        etb.atoms.cell.array[[0, 2]] / etb.atoms.cell.lengths()[[0, 2], None]
+    )
+    found = built.atoms.cell.array[[0, 2]] / [[25.929], [6.796]]
+    assert found == pytest.approx(turned, abs=0.01)
 
 
 def test_a_rod_can_be_taken_from_its_strand(builder, database):
