@@ -10,8 +10,8 @@ import pormake as pm
 OH = 0.96
 
 
-def build(net, nodes, linkers=None):
-    database = pm.Database()
+def build(net, nodes, linkers=None, **options):
+    database = pm.Database(**options)
     return (
         pm.Builder()
         .build_by_type(
@@ -93,10 +93,13 @@ def test_solvent_on_metal_atoms_is_kept_or_removed(hkust1):
 
 
 def test_water_without_hydrogen_is_solvent_with_a_warning():
-    # The block N17 is N409 with the oxygen atoms of two water molecules.
-    atoms = build("tbo", {0: "N10", 1: "N17"})
+    # The block N17 is N409 with two water molecules. Its older file has only
+    # their oxygen atoms.
+    atoms = build("tbo", {0: "N10", 1: "N17"}, repaired=False)
     parts = pm.decompose(atoms)
-    assert {unit.known_as for unit in parts.units} == {"N17", "N10"}
+    (node,) = (unit for unit in parts.units if unit.has_metal)
+    assert node.known_as is None
+    assert node.remark == "N17 with 4 hydrogen atoms less"
     (ligand,) = (c for c in parts.contents if c.kind == "ligand")
     assert "water or hydroxide" in ligand.note
     assert any("48 oxygen atoms" in warning for warning in parts.warnings)

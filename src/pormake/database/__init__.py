@@ -84,13 +84,21 @@ class Database:
         whole text, in any order and under any name. They take the place of
         cache and download, neither of which is used then, whatever
         ``download`` says. Files in ``topo_dir`` still come first.
+    repaired : bool, optional
+        Some bundled building blocks had no hydrogen atoms on water, hydroxide,
+        carbon or nitrogen up to version 0.2, and two had too few oxygen atoms.
+        They are complete now. With ``False``, :meth:`get_building_block` takes
+        them without the atoms that were added, for structures that must have
+        the composition of older ones. The names and the connection points are
+        the same. Ignored if ``bb_dir`` is given.
 
     Attributes
     ----------
     topo_dir : pathlib.Path
         Resolved directory of topology files.
     bb_dir : pathlib.Path
-        Resolved directory of building-block files.
+        Resolved directory of building-block files. Those that
+        ``repaired=False`` gives instead are not in it.
 
     Raises
     ------
@@ -102,7 +110,13 @@ class Database:
     """
 
     def __init__(
-        self, topo_dir=None, bb_dir=None, download=True, *, rcsr_files=None
+        self,
+        topo_dir=None,
+        bb_dir=None,
+        download=True,
+        *,
+        rcsr_files=None,
+        repaired=True,
     ):
         """Resolve and validate the topology/building-block directories."""
         db_path = Path(__file__).parent
@@ -114,8 +128,11 @@ class Database:
             self.topo_dir = Path(topo_dir)
             logger.debug(f"topo_dir type is changed to {type(self.topo_dir)}")
 
+        self._older_bb_dir = None
         if bb_dir is None:
             self.bb_dir = db_path / "bbs"
+            if not repaired:
+                self._older_bb_dir = db_path / "bbs_as_in_0.2"
             logger.debug("Default building block DB is loaded.")
         else:
             self.bb_dir = Path(bb_dir)
@@ -378,6 +395,9 @@ class Database:
         # Add .xyz to the building block name.
         stem = Path(name).stem
         path = self.bb_dir / (stem + ".xyz")
+        if self._older_bb_dir is not None:
+            older = self._older_bb_dir / path.name
+            path = older if older.is_file() else path
 
         if not path.is_file():
             atom = single_atoms.from_name(stem)

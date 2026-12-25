@@ -253,6 +253,7 @@ NOT_NEEDED = {
     "RcsrClient(cache_dir)": "PORMAKE_CACHE_DIR sets it for the page, too",
     "RcsrClient(files)": _WITHOUT_NETWORK,
     "Database(rcsr_files)": _WITHOUT_NETWORK,
+    "Database(repaired)": "for scripts that repeat an old result",
     "RcsrClient.get": "Database calls it",
     "NetFiles": _PART_OF_SEARCH,
     "NetFiles.descriptions": _PART_OF_SEARCH,

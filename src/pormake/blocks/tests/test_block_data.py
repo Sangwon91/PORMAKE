@@ -33,11 +33,6 @@ MEAN_LENGTHS = {
     ("N", "N", "D"): (1.20, 1.30),
     ("C", "C", "T"): (1.15, 1.25),
 }
-MEAN_EXCEPTIONS = {
-    ("C", "C", "D"): {"E111", "E119", "E225"},
-    ("N", "N", "D"): {"E119"},
-}
-
 # Length of each single bond, whatever its type.
 LENGTHS = {
     ("C", "C"): (1.15, 1.63),
@@ -177,7 +172,7 @@ def test_mean_length_fits_the_bond_type(blocks, kind):
         ]
         if lengths and not low <= np.mean(lengths) <= high:
             wrong.add(block.name)
-    assert wrong == MEAN_EXCEPTIONS.get(kind, set())
+    assert wrong == set()
 
 
 @pytest.mark.parametrize("kind", LENGTHS, ids="-".join)
@@ -232,7 +227,7 @@ def test_no_carbon_atom_lacks_a_neighbour(blocks):
             if lacks_a_neighbour(bonds):
                 wrong.add(block.name)
     # Their files do not tell what is missing.
-    assert wrong == {"E111", "N207", "N356", "N546"}
+    assert wrong == {"N207", "N546"}
 
 
 def missing_bond(block, x):
@@ -279,6 +274,8 @@ def test_connection_points_continue_the_missing_bond(blocks):
     # joints are bent in the crystal.
     bent = {"N129", "N141", "N32", "N493", "N520"}
     bent |= {"N564", "N568", "N599", "N671"}
+    # The direction is right, but it is 0.67 A from its carbon atom.
+    short = {"N356"}
     wrong = set()
     for block in blocks:
         for x in block.connection_point_indices:
@@ -291,7 +288,7 @@ def test_connection_points_continue_the_missing_bond(blocks):
             angle = np.degrees(np.arccos(min(bond @ direction / length, 1)))
             if abs(length - radius) > 0.061 or angle > 10.1:
                 wrong.add(block.name)
-    assert wrong == bent
+    assert wrong == bent | short
 
 
 def test_few_connection_points_have_an_unknown_direction(blocks):
@@ -302,7 +299,7 @@ def test_few_connection_points_have_an_unknown_direction(blocks):
         for x in block.connection_point_indices
         if missing_bond(block, x) is None
     }
-    assert unknown == {"E223", "E27", "N356", "N514", "N546", "N595"}
+    assert unknown == {"E223", "E27", "N514", "N546", "N595"}
 
 
 def test_the_four_ethers_of_n514_are_equivalent(blocks):
@@ -362,7 +359,7 @@ def test_bonds_and_distances_fit_the_covalent_radii(blocks):
         if (~bonded & (ratio < limit)).any():
             overlapping.add(block.name)
     assert overlong == set()
-    assert too_short == {"N191", "N349", "N655"}
+    assert too_short == {"N191", "N349"}
     assert overlapping == set()
 
 

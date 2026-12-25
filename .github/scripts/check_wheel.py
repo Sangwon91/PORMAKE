@@ -33,6 +33,9 @@ with tempfile.TemporaryDirectory() as directory:
 for name in ("web/static/index.html", "database/periodic_bbs"):
     if not (package / name).exists():
         raise SystemExit(f"{name} is missing from the wheel")
+older = pormake.Database(repaired=False).get_bb("N419")
+if older.n_atoms == database.get_bb("N419").n_atoms:
+    raise SystemExit("the older building blocks are missing from the wheel")
 
 print(
     f"pormake {pormake.__version__}: {len(database.topo_list)} nets, "

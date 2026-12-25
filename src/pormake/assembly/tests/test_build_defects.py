@@ -15,7 +15,7 @@ from pormake.contacts import CLASH_FRACTION
 #: Length of the cell of UiO-66, COD 4512072 at 100 K.
 UIO66 = 20.747
 #: Blocks of UiO-66 without connection points, as part of the framework.
-CLUSTER, LINKER = Formula("Zr6O32C12"), Formula("C6H4")
+CLUSTER, LINKER = Formula("Zr6O32H4C12"), Formula("C6H4")
 CARBOXYLIC_ACIDS = "E_carboxylic_acid_pair"
 
 
