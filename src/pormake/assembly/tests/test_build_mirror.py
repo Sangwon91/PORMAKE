@@ -26,6 +26,7 @@ def build(builder, database, optimize):
         return builder.build_by_type(
             database.get_topo(net),
             {0: block},
+            {(0, 0): None},
             optimize_orientation=optimize,
             **kwargs,
         )

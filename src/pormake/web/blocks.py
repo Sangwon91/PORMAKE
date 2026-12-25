@@ -31,8 +31,6 @@ from ..nets.topology import Topology
 from .messages import SelectionError, UnknownNameError
 from .nets import node_coordination
 
-#: Above this RMSD a block rarely gives a reasonable structure (see README).
-GOOD_FIT = 0.3
 #: Ends a reference to the mirror image of a block.
 MIRRORED = " (mirror image)"
 
@@ -136,12 +134,11 @@ def load_block(database: Database, reference: str) -> Block:
         return database.get_building_block(reference)
     if reference in periodic_block_names():
         return load_periodic_block(reference)
+    advice = single_atoms.explain(reference)
+    known = [*database.building_block_list, *periodic_block_names()]
     raise UnknownNameError(
         f"There is no building block called {reference!r}."
-        + did_you_mean(
-            reference,
-            [*database.building_block_list, *periodic_block_names()],
-        )
+        + (f" {advice}" if advice else did_you_mean(reference, known))
     )
 
 

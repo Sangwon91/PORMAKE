@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from pormake.assembly.builder import _find_best, _share_equal_blocks
+from pormake.blocks.periodic_block import load_periodic_block
 from pormake.nets.net import NetDescription, NetNode
 from pormake.nets.subgroups import to_p1
 from pormake.nets.topology import Topology
@@ -32,7 +33,9 @@ def names_by_class(topology, bbs):
 
 
 def missing_types(caplog):
-    return [m for m in caplog.messages if "No edge building block" in m]
+    """Return what was said about edges that nobody chose a linker for."""
+    said = "No edge building block", "bonded to each other"
+    return [m for m in caplog.messages if any(part in m for part in said)]
 
 
 def make(builder, database, topology, edge_bbs):
@@ -258,3 +261,87 @@ def test_a_linker_may_be_a_node_as_well(builder, database):
         topology, {0: node, 1: linker}, {(0, 1): linker}
     )
     assert framework.info["max_joint_length"] < 2
+
+
+def test_a_node_type_without_a_block_is_named(builder, database):
+    with pytest.raises(ValueError, match=r"types \[0, 1\].*block for \[1\]"):
+        builder.build_by_type(
+            database.get_topo("tbo"), {0: database.get_bb("N10")}
+        )
+
+
+def test_a_rod_belongs_to_the_other_builder(builder, database):
+    """The numbers of connection points would be a misleading reason."""
+    pcu = database.get_topo("pcu")
+    with pytest.raises(ValueError, match="use PeriodicBuilder"):
+        builder.build_by_type(pcu, {0: load_periodic_block("Zn-MOF-74")})
+
+
+class TestWhatIsMostLikelyAMistake:
+    """A structure comes out, but hardly the one that was meant."""
+
+    @pytest.fixture(autouse=True)
+    def only_warnings(self, caplog):
+        """Look at what is shown after ``disable_print()``, too."""
+        caplog.set_level(logging.WARNING, logger="pormake")
+
+    def test_nodes_of_one_type_without_linkers(self, builder, database, caplog):
+        pcu, block = database.get_topo("pcu"), database.get_bb("N16")
+        builder.build_by_type(pcu, {0: block})
+        assert "edge_bbs={(0, 0): None}" in caplog.text
+        caplog.clear()
+        builder.build_by_type(pcu, {0: block}, {(0, 0): None})
+        # The slots can still be filled one by one.
+        builder.make_bbs_by_type(pcu, {0: block})
+        # HKUST-1 has no linkers besides its nodes.
+        blocks = {0: database.get_bb("N10"), 1: database.get_bb("N409")}
+        builder.build_by_type(database.get_topo("tbo"), blocks)
+        assert not caplog.messages
+
+    def test_a_node_of_another_shape(self, builder, database, caplog):
+        """The example of the README: a prism where an octahedron belongs."""
+        prism, benzene = database.get_bb("N198"), database.get_bb("E14")
+        for name, is_poor in [("pcu", True), ("acs", False)]:
+            caplog.clear()
+            builder.build_by_type(
+                database.get_topo(name), {0: prism}, {(0, 0): benzene}
+            )
+            expected = f"N198 fits the nodes of type 0 of {name} poorly"
+            assert (expected in caplog.text) == is_poor
+
+    def test_a_wrong_permutation_does_not_blame_the_block(
+        self, builder, database, caplog
+    ):
+        pcu, block = database.get_topo("pcu"), database.get_bb("N16")
+        blocks = {0: block}, {(0, 0): database.get_bb("E14")}
+        [slot] = pcu.node_indices
+        built = builder.build_by_type(pcu, *blocks, max_enlarged_atoms=0)
+        turned = np.roll(built.info["permutations"][slot], 1)
+        assert not caplog.messages
+        builder.build_by_type(pcu, *blocks, permutations={slot: turned})
+        assert "permutations given for 1 nodes of pcu fit badly" in caplog.text
+        assert "fits the nodes" not in caplog.text
+
+
+def test_blocks_can_be_given_as_a_list(builder, database):
+    """Types count from 0, so this has always worked."""
+    tbo = database.get_topo("tbo")
+    blocks = [database.get_bb("N10"), database.get_bb("N409")]
+    assert None not in builder.make_bbs_by_type(tbo, blocks)[: tbo.n_nodes]
+    with pytest.raises(ValueError, match=r"block for \[1\]"):
+        builder.make_bbs_by_type(tbo, blocks[:1])
+
+
+def test_permutations_can_be_taken_from_a_framework(builder, database):
+    """A dictionary by slot and the list in the info mean the same."""
+    topology = database.get_topo("pcu")
+    blocks = {0: database.get_bb("N16")}, {(0, 0): database.get_bb("E14")}
+    first = builder.build_by_type(topology, *blocks, max_enlarged_atoms=0)
+    found = first.info["permutations"]
+    for given in (found, dict(enumerate(found)), [], None):
+        again = builder.build_by_type(
+            topology, *blocks, permutations=given, max_enlarged_atoms=0
+        )
+        np.testing.assert_allclose(again.atoms.positions, first.atoms.positions)
+    with pytest.raises(ValueError, match="3 permutations were given for the 4"):
+        builder.build_by_type(topology, *blocks, permutations=found[:3])

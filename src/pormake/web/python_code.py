@@ -12,7 +12,7 @@ from ..nets.topology import Topology
 from .blocks import is_file, split_reference
 from .combinations import Combinations
 from .defects import Missing
-from .nets import P1, STACK, Net, node_coordination
+from .nets import P1, STACK, EdgeType, Net, node_coordination
 from .selection import MIRROR, Selection, edge_order
 
 
@@ -61,10 +61,13 @@ def python_code(
             lines.append(f"    {t}: None,  # choose a building block")
     lines.append("}")
     blocks = "topology, node_bbs"
-    if selection.edges:
+    edges = dict(selection.edges)
+    if not (periodic or selection.slots or missing):
+        edges |= _name_joined_nodes(selection, topology)
+    if edges:
         lines.append("edge_bbs = {")
-        for t in sorted(selection.edges, key=edge_order):
-            reference = selection.edges[t]
+        for t in sorted(edges, key=edge_order):
+            reference = edges[t]
             lines.append(
                 f"    {t}: {write_load(reference) if reference else None},"
             )
@@ -376,6 +379,22 @@ def _write_net(net: Net, steps: Sequence[str]) -> tuple[list, list]:
         names = ", ".join(sorted(functions))
         imports.append(f"from pormake.nets.subgroups import {names}")
     return imports, lines
+
+
+def _name_joined_nodes(
+    selection: Selection, topology: Topology
+) -> dict[EdgeType, None]:
+    """Return the types of edges that join equal nodes without a linker.
+
+    ``Builder.build_by_type`` warns of them unless they are given.
+    """
+    pairs = topology.edge_types.tolist()
+    return {
+        tuple(pairs[i]): None
+        for i in sorted(selection.empty_edges(topology))
+        if pairs[i][0] == pairs[i][1]
+        and int(topology.node_types[i]) not in selection.edges
+    }
 
 
 def _build(blocks: str, by_slot: list[str], selection: Selection) -> list[str]:

@@ -149,6 +149,31 @@ def test_missing_rcsr_data_is_explained_with_what_to_do(capsys):
     assert os.environ["PORMAKE_CACHE_DIR"] in message
 
 
+def test_nets_are_listed_by_connection_points(capsys):
+    """The simple ones come first, and what is left out is counted."""
+    assert cli.main(["nets", "3", "4", "--show", "5"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].endswith("nets whose nodes have 3 and 4 neighbors")
+    assert [line.split()[0] for line in lines[2:7]] == [
+        *("bor", "ctn", "mhq", "pto", "tbo")
+    ]
+    assert (
+        lines[7].strip()
+        == f"and {int(lines[0].split()[0]) - 5} more, see --show"
+    )
+    assert cli.main(["nets", "47"]) == 0
+    assert capsys.readouterr().out == "0 nets whose nodes have 47 neighbors\n"
+
+
+def test_poor_fit_of_a_node_is_told(tmp_path, caplog):
+    """The builder says it, and the command shows its warnings."""
+    args = ["build", "pcu", "-n", "0=N198", "-o", str(tmp_path / "out.cif")]
+    assert cli.main(args) == 0
+    (record,) = [r for r in caplog.records if "poorly" in r.message]
+    assert record.levelname == "WARNING"
+    assert "RMSD 0.42" in record.message
+
+
 def test_topology_lists_the_best_fitting_blocks(capsys):
     """The description is followed by blocks for every node type."""
     assert cli.main(["topology", "tbo", "--fits", "3"]) == 0

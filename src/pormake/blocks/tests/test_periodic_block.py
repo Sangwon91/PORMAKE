@@ -280,7 +280,7 @@ def test_chiral_blocks_differ_from_their_mirror_images(name, is_chiral):
 def test_the_ordinary_builder_names_the_right_one(chain):
     """Rods and sheets have no local structure to match with a node."""
     net = stack()
-    with pytest.raises(AttributeError, match="PeriodicBuilder"):
+    with pytest.raises(ValueError, match=r"chain is an endless rod.*Periodic"):
         Builder().build_by_type(net, {0: chain})
     with pytest.raises(AttributeError, match="PeriodicBuilder"):
         Locator().calculate_rmsd(net.unique_local_structures[0], chain)

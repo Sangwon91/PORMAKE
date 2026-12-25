@@ -18,6 +18,7 @@ DEFAULT_PORT = 8357
 
 _EPILOG = """\
 examples:
+  pormake nets 3 4
   pormake topology tbo
   pormake build tbo --node 0=N10 --node 1=N409 -o HKUST-1.cif
   pormake build tbo --node 0=N10 --node 1=N409 --edge 0-1=E41 -o MOF.cif
@@ -257,6 +258,38 @@ def _make_parser() -> argparse.ArgumentParser:
         "comparison, which can take a minute (default: %(default)s)",
     )
     topology.set_defaults(run=_describe)
+
+    nets = commands.add_parser(
+        "nets",
+        help="find the nets that building blocks can go on",
+        description="List the nets whose nodes have as many neighbors as "
+        "your building blocks have connection points. Nets with the fewest "
+        "types of nodes and edges come first. 'pormake topology NET' tells "
+        "which blocks suit the shape of one.",
+    )
+    nets.add_argument(
+        "numbers",
+        metavar="N",
+        type=_position,
+        nargs="+",
+        help="connection points of a block, such as 6 for one kind of block "
+        "or 3 4 for two kinds",
+    )
+    nets.add_argument(
+        "--periodicity",
+        type=int,
+        choices=(1, 2, 3),
+        help="only layers (2), rods (1), or nets that repeat in all "
+        "directions (3)",
+    )
+    nets.add_argument(
+        "--show",
+        metavar="N",
+        type=_position,
+        default=30,
+        help="how many to list (default: %(default)s)",
+    )
+    nets.set_defaults(run=_find_nets)
 
     web = commands.add_parser(
         "web",
@@ -527,7 +560,7 @@ def _build(args: argparse.Namespace) -> None:
     from .database import Database
     from .web import nets
     from .web import selection as s
-    from .web.blocks import GOOD_FIT, load_block
+    from .web.blocks import load_block
     from .web.messages import SelectionError
 
     if not args.verbose:
@@ -625,12 +658,6 @@ def _build(args: argparse.Namespace) -> None:
             "  Neighboring blocks may arrange better in a larger cell. To "
             f"compare, add\n  --supercell {larger}"
         )
-    if worst > GOOD_FIT:
-        print(
-            f"pormake: warning: a node fits its block poorly (RMSD "
-            f"{worst:.2f}); above {GOOD_FIT} structures are often distorted",
-            file=sys.stderr,
-        )
 
 
 def _arrange(topology, bbs, mirror: str) -> list:
@@ -698,6 +725,39 @@ def _report_arrangement(framework, number: int, n_found: int) -> None:
         print(f"pormake: warning: {doubt}", file=sys.stderr)
 
 
+def _find_nets(args: argparse.Namespace) -> None:
+    """Run ``pormake nets``."""
+    from .database import Database
+
+    _show_only_warnings()
+    found = Database().find_topologies(
+        args.numbers, periodicity=args.periodicity
+    )
+    numbers = " and ".join(map(str, sorted(set(args.numbers))))
+    print(f"{len(found)} nets whose nodes have {numbers} neighbors")
+    if not found:
+        return
+    rows = [("net", "CN of the node types", "edge types", "repeats in")]
+    for net in found[: args.show]:
+        directions = "direction" if net.periodicity == 1 else "directions"
+        rows.append(
+            (
+                net.name,
+                ", ".join(map(str, net.coordination_numbers)),
+                str(net.n_edge_types or "?"),
+                f"{net.periodicity} {directions}",
+            )
+        )
+    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+    for row in rows:
+        cells = [
+            f"{cell:<{width}}" for cell, width in zip(row, widths, strict=True)
+        ]
+        print(("  " + "  ".join(cells)).rstrip())
+    if len(found) > args.show:
+        print(f"  and {len(found) - args.show} more, see --show")
+
+
 def _describe(args: argparse.Namespace) -> None:
     """Run ``pormake topology``."""
     from .database import Database
@@ -719,7 +779,8 @@ def _describe(args: argparse.Namespace) -> None:
 
 def _print_fits(database, topology, n_shown: int) -> None:
     """List the ordinary building blocks that fit best."""
-    from .web.blocks import GOOD_FIT, iter_fits
+    from .assembly.builder import GOOD_FIT
+    from .web.blocks import iter_fits
     from .web.nets import node_coordination
 
     print(f"\nBest fitting building blocks (RMSD, good below {GOOD_FIT})")

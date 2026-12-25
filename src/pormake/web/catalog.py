@@ -20,7 +20,12 @@ from ..blocks.periodic_block import (
     load_periodic_block,
     periodic_block_names,
 )
-from ..blocks.single_atoms import GEOMETRIES, from_name, single_atom
+from ..blocks.single_atoms import (
+    GEOMETRIES,
+    explain,
+    from_name,
+    single_atom,
+)
 from ..database import Database
 from ..nets.topology import Topology
 from . import nets
@@ -139,6 +144,28 @@ class Catalog:
             )
         return outcome
 
+    def find_nets(
+        self, coordination_numbers: list[int], periodicity: int | None
+    ) -> dict:
+        """List the nets whose nodes have these numbers of neighbors."""
+        with collect_warnings() as warnings:
+            found = self.database.find_topologies(
+                coordination_numbers, periodicity=periodicity
+            )
+        return {
+            "nets": [
+                {
+                    "name": net.name,
+                    "coordination_numbers": net.coordination_numbers,
+                    "n_edge_types": net.n_edge_types,
+                    "periodicity": net.periodicity,
+                }
+                for net in found
+            ],
+            # The warnings themselves name directories of this computer.
+            "is_complete": not warnings,
+        }
+
     def update(self) -> list[str]:
         """Bring the nets of RCSR up to date and return their names.
 
@@ -240,7 +267,10 @@ class Catalog:
             atom = from_name(name)
             if atom is not None:
                 return atom
-        raise UnknownNameError(f"There is no building block called {name!r}.")
+        raise UnknownNameError(
+            f"There is no building block called {name!r}. "
+            f"{explain(name)}".strip()
+        )
 
     def describe_blocks(self) -> list[dict]:
         """Describe every bundled block; linkers for rods have a ``kind``."""

@@ -476,7 +476,7 @@ def test_host_name_is_accepted_when_it_was_asked_for(database):
 def test_requests_of_other_sites_are_refused_everywhere(client, marks):
     """No other site can use the interface through a visitor's browser."""
     routes = [r for r in concrete_paths(client.app) if "/api/" in r[1]]
-    assert len(routes) == 29
+    assert len(routes) == 30
     for method, path in routes:
         answer = client.request(method, path, **marks)
         assert_refused(answer, 403, "other web sites")
@@ -1105,6 +1105,28 @@ def test_damaged_files_never_crash_the_reader():
 # Python code
 
 
+def test_code_says_that_no_linker_is_meant(client):
+    """Python would warn otherwise. A net of two kinds of nodes needs none."""
+    code = client.post(
+        "/api/code", {"topology": "pcu", "nodes": {"0": "N16"}, "edges": {}}
+    ).json["code"]
+    assert "    (0, 0): None,\n" in code
+    code = client.post(
+        "/api/code",
+        {"topology": "tbo", "nodes": {"0": "N10", "1": "N409"}, "edges": {}},
+    ).json["code"]
+    assert "edge_bbs" not in code
+
+
+def test_wrong_name_of_a_single_atom_lists_the_coordinations(client):
+    answer = client.post(
+        "/api/builds",
+        {"topology": "pcu", "nodes": {"0": "N_octahedron_Fe"}, "edges": {}},
+    )
+    assert answer.status == 404
+    assert "octahedral" in answer.json["error"]
+
+
 def test_code_marks_what_is_still_missing(client):
     """The code can be read while blocks are being chosen."""
     body = {"topology": "tbo", "nodes": {"0": "N10"}, "supercell": "2x1x1"}
@@ -1364,8 +1386,27 @@ def test_poor_fit_is_put_into_words(client):
     [result] = client.post("/api/builds", body).lines
     assert result["max_rmsd"] > 0.3
     assert any(
-        "fits its building block poorly" in w for w in result["warnings"]
+        "fits the nodes of type 0 of pcu poorly" in w
+        for w in result["warnings"]
     )
+
+
+def test_nets_are_found_by_the_connection_points_of_blocks(client):
+    """The layers of RCSR are missing here, which the page has to say."""
+    address = "/api/topologies/search"
+    found = client.post(address, {"coordination_numbers": [3, 4]}).json
+    assert {
+        "name": "tbo",
+        "coordination_numbers": [3, 4],
+        "n_edge_types": 1,
+        "periodicity": 3,
+    } in found["nets"]
+    assert found["is_complete"] is False
+    body = {"coordination_numbers": [3, 4], "periodicity": 1}
+    assert client.post(address, body).json["nets"] == []
+    for numbers in ([], [0], ["3"], [2.5], [True], [3] * 99, 3, None):
+        answer = client.post(address, {"coordination_numbers": numbers})
+        assert answer.status == 400, numbers
 
 
 # Rods and sheets

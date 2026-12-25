@@ -189,16 +189,60 @@ class RcsrClient:
         RcsrError
             If a needed data file cannot be provided.
         """
+        nets, errors = self.descriptions(periodicity)
+        if errors:
+            raise errors[0]
+        return sorted(nets)
+
+    def descriptions(
+        self, periodicity: int | None = None
+    ) -> tuple[dict[str, NetDescription], list[RcsrError]]:
+        """Return what is at hand or can be downloaded, and what went wrong.
+
+        Parameters
+        ----------
+        periodicity : int, optional
+            3 for nets, 2 for layers, 1 for rods. All of them by default.
+
+        Returns
+        -------
+        nets : dict of str to NetDescription
+            The nets by their names.
+        errors : list of RcsrError
+            Why data files are missing. If it is empty, the nets are all.
+
+        Raises
+        ------
+        ValueError
+            If ``periodicity`` is none of the above.
+        """
         names = {f.periodicity: f.name for f in _DATA_FILES}
         if periodicity not in (None, *names):
             raise ValueError(f"periodicity must be 1, 2, or 3: {periodicity!r}")
         files = [f for f in self._files if periodicity in (None, f.periodicity)]
-        # An empty list would claim that there are no such nets.
+        nets, errors = {}, []
+        # An empty result would claim that there are no such nets.
         if periodicity is not None and not files:
-            raise RcsrOfflineError(
-                f"{names[periodicity]} is not among the given files of RCSR."
+            errors.append(
+                RcsrOfflineError(
+                    f"{names[periodicity]} is not among the given files of "
+                    "RCSR."
+                )
             )
-        return sorted(name for f in files for name in self._nets(f))
+        is_reachable = True
+        for data_file in files:
+            # Waiting for the same servers once more would not help.
+            if not is_reachable and self._is_missing(data_file):
+                continue
+            try:
+                found = self._nets(data_file)
+            except RcsrError as error:
+                errors.append(error)
+                is_reachable &= not isinstance(error, RcsrDownloadError)
+                continue
+            for name, net in found.items():
+                nets.setdefault(name, net)
+        return nets, errors
 
     def get(self, name: str) -> NetDescription:
         """Return the description of the RCSR net called ``name``.

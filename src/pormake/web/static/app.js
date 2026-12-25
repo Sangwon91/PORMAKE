@@ -196,6 +196,45 @@ async function updateNets() {
   $("update").disabled = false;
 }
 
+const MOST_NETS_SHOWN = 60;
+
+// Lists the nets that take blocks with the numbers of connection points in the field.
+async function findNets() {
+  $("found-nets").replaceChildren();
+  $("found-note").textContent = "Searching…";
+  try {
+    const { nets, is_complete: isComplete } = await requestJson("/api/topologies/search", {
+      body: {
+        coordination_numbers: $("numbers-wanted").value.split(/[\s,;]+/).filter(Boolean).map(Number),
+        periodicity: Number($("wanted-periodicity").value) || null,
+      },
+    });
+    const shown = nets.slice(0, MOST_NETS_SHOWN);
+    $("found-note").textContent = [
+      nets.length ? `${plural(nets.length, "net")}, those with the fewest types of nodes and edges first.` : "There is no such net.",
+      nets.length > shown.length ? `The first ${shown.length}:` : "",
+      isComplete ? "" : "Not all nets could be searched, such as the layers of RCSR. The terminal PORMAKE runs in tells the reason.",
+    ].filter(Boolean).join(" ");
+    $("found-nets").replaceChildren(...shown.map((net) => makeNetLink(net.name, {
+      title: `${plural(net.coordination_numbers.length, "type")} of nodes with ${net.coordination_numbers.join(", ")} neighbors, `
+        + `${net.n_edge_types === null ? "" : `${plural(net.n_edge_types, "type")} of edges, `}repeats in ${plural(net.periodicity, "direction")}`,
+    })));
+  } catch (error) {
+    $("found-note").textContent = error.message;
+  }
+}
+
+function makeNetLink(name, attributes) {
+  const link = make("button", { type: "button", className: "link", textContent: name, ...attributes });
+  link.addEventListener("click", () => openByName(name));
+  return link;
+}
+
+function openByName(name) {
+  $("net").value = name;
+  $("net-form").requestSubmit();
+}
+
 let offered = { net: "", copies: [] }; // numbers of copies that a net allows
 
 // Asks what the source of a net leaves open.
@@ -1759,6 +1798,10 @@ function connectControls() {
   $("net").addEventListener("input", (event) => {
     if (event.inputType === "insertReplacementText" || !event.inputType) $("net-form").requestSubmit();
   });
+  $("numbers-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    findNets();
+  });
   $("filter").addEventListener("input", filterRows);
   $("upload").addEventListener("click", () => $("upload-file").click());
   $("upload-file").addEventListener("change", (event) => {
@@ -1795,10 +1838,7 @@ function connectControls() {
   });
   $("numbers").addEventListener("toggle", () => { if (state.result) drawNumbers(); });
   for (const link of document.querySelectorAll("[data-net]")) {
-    link.addEventListener("click", () => {
-      $("net").value = link.dataset.net;
-      $("net-form").requestSubmit();
-    });
+    link.addEventListener("click", () => openByName(link.dataset.net));
   }
   $("build").addEventListener("click", startBuild);
   $("cancel").addEventListener("click", () => buildRequest.abort());
