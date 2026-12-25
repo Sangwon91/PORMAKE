@@ -283,8 +283,9 @@ methods are the same as well. Please check these points:
   and, as an option, frameworks held by hydrogen bonds are included. Of a disordered
   crystal it takes the arrangement that agrees with the occupancies, and refuses the file
   if there is none. Of those that agree equally well, it takes one with the highest symmetry:
-  ZIF-8 has the space group I23 with one position of each methyl group, not P1. `parts.net.blocks_by_type` gives a known net with the units for its
-  types, to go on with `Builder.build_by_type`. Tests compare the nets and units of 35 crystals with the publications.
+  ZIF-8 has the space group I23 with one position of each methyl group, not P1.
+  `parts.net.blocks_by_type` gives a known net with the units for its types, to go on with
+  `Builder.build_by_type`. Tests compare the nets and units of 35 crystals with the publications.
   The web page does the same under "Crystal to blocks", where a crystal can also be cut by
   hand.
 - `pormake.decomposer.Library` does this for many files, with limits on time and memory for
