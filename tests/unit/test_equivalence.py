@@ -1,0 +1,173 @@
+import numpy as np
+import pytest
+
+from pormake.builder import _connect
+from pormake.contacts import total_overlap
+from pormake.edge_ends import resolve_edge_ends
+from pormake.equivalence import (
+    Arrangement,
+    Linkers,
+    _most_regular,
+    _Shape,
+    max_energy,
+)
+from pormake.twist import axis_frame, groups_by_slot
+
+
+def shape_of(linker):
+    """Describe a linker as it is seen along its axis from both ends."""
+    points = linker.connection_points
+    bodies = [
+        (linker.atoms.positions - linker.centroid)
+        @ axis_frame(points[1 - end] - points[end]).T
+        for end in (0, 1)
+    ]
+    real = linker.atoms.numbers > 0
+    bodies = np.array(bodies)[:, real]
+    return _Shape(
+        linker.atoms.numbers[real],
+        bodies[..., 0],
+        bodies[..., 1] + 1j * bodies[..., 2],
+    )
+
+
+def degrees(angles):
+    return sorted(np.degrees(angles).round().astype(int) % 360)
+
+
+class TestShape:
+    @pytest.mark.parametrize("is_reversed", [False, True])
+    @pytest.mark.parametrize("is_mirrored", [False, True])
+    def test_a_benzene_ring_looks_the_same_after_half_a_turn(
+        self, database, is_reversed, is_mirrored
+    ):
+        shape = shape_of(database.get_building_block("E14"))
+        first, second = degrees(shape.matches(0, 0, is_reversed, is_mirrored))
+        assert second - first == 180
+
+    def test_two_different_ends(self, database):
+        """E142 has a CH2 group on one side of its ring only."""
+        shape = shape_of(database.get_building_block("E142"))
+        assert shape.matches(0, 0, False, False)
+        assert not shape.matches(0, 0, True, False)
+        assert not shape.matches(0, 1, False, False)
+        assert shape.matches(0, 1, True, False) or shape.matches(
+            0, 1, True, True
+        )
+
+    def test_a_bent_linker_has_one_position(self, database):
+        shape = shape_of(database.get_building_block("E_2-methylimidazolate"))
+        assert degrees(shape.matches(0, 0, False, False)) == [0]
+        assert len(shape.matches(0, 0, False, True)) == 1
+
+    def test_equal_drawings(self, database):
+        ring = shape_of(database.get_building_block("E14"))
+        assert ring.equals(shape_of(database.get_building_block("E14")))
+        assert not ring.equals(shape_of(database.get_building_block("E16")))
+
+
+class TestLinkers:
+    @pytest.fixture(params=[("pcu", "N_octahedral_Fe"), ("pts", None)])
+    def mounted(self, request, builder, database):
+        """Return crowded linkers, and what is needed to join the blocks."""
+        net, node = request.param
+        topology = database.get_topology(net)
+        names = [node] if node else ["N_square_Pt", "N_tetrahedral_Zn"]
+        framework = builder.build_by_type(
+            topology,
+            {n: database.get_building_block(k) for n, k in enumerate(names)},
+            {
+                tuple(edge): database.get_building_block("E185")
+                for edge in topology.unique_edge_types
+            },
+            settle=False,
+        )
+        info = framework.info
+        scaled, bbs = info["topology"], info["located_bbs"]
+        edges = resolve_edge_ends(topology)
+        permutations = [
+            None if p is None else np.asarray(p) for p in info["permutations"]
+        ]
+        linkers = Linkers(
+            edges,
+            scaled.atoms.cell[:],
+            bbs,
+            permutations,
+            groups_by_slot(bbs),
+            set(),
+        )
+        return linkers, scaled, edges, bbs, permutations
+
+    def test_overlap_is_that_of_the_finished_structure(self, mounted):
+        linkers, net, edges, bbs, permutations = mounted
+        rng = np.random.default_rng(0)
+        everyone = np.full(linkers.n, True)
+        for _ in range(3):
+            orders = rng.integers(0, 2, linkers.n)
+            twists = rng.uniform(0, 2 * np.pi, linkers.n)
+            placed, turned = list(bbs), list(permutations)
+            for n, slot in enumerate(linkers.slots):
+                placed[slot] = bbs[slot].copy()
+                rod = linkers.rods[orders[n]][n]
+                placed[slot].atoms.set_positions(rod.positions(twists[n]))
+                if orders[n]:
+                    turned[slot] = turned[slot][::-1]
+            joined = _connect(net, edges, placed, turned)
+            expected = total_overlap(
+                joined["atoms"],
+                joined["bonds"],
+                joined["bond_images"],
+                joined["owners"],
+            )
+            found = sum(
+                linkers.overlaps(n, orders[None], twists[None], everyone)[0]
+                for n in range(linkers.n)
+            )
+            assert expected > 0.1
+            assert found == pytest.approx(expected, rel=1e-6)
+
+    def test_twists_of_linkers_that_lie_somewhere(self, mounted):
+        linkers, *_, bbs, _ = mounted
+        np.testing.assert_allclose(
+            np.exp(1j * linkers.twists_of(bbs)), 1, atol=1e-6
+        )
+        turned = list(bbs)
+        for n, slot in enumerate(linkers.slots):
+            turned[slot] = bbs[slot].copy()
+            rod = linkers.rods[0][n]
+            turned[slot].atoms.set_positions(rod.positions(0.1 * n))
+        np.testing.assert_allclose(
+            linkers.twists_of(turned), 0.1 * np.arange(linkers.n), atol=1e-6
+        )
+
+
+class TestChoice:
+    @staticmethod
+    def arrangement(energy, n_kinds, swapped=0, n_operations=1):
+        return Arrangement(
+            np.arange(6) < swapped,
+            np.zeros(6),
+            energy,
+            n_kinds,
+            n_kinds,
+            n_operations,
+        )
+
+    def test_the_most_regular_one_within_the_limit(self):
+        good, better, too_much = (
+            self.arrangement(10, 3),
+            self.arrangement(12, 1),
+            self.arrangement(20, 1, n_operations=48),
+        )
+        limit = max_energy(10, 6)
+        assert limit == pytest.approx(13.8)
+        assert _most_regular([good, better, too_much], limit) is better
+
+    def test_ends_are_not_swapped_without_need(self):
+        kept = self.arrangement(11, 1)
+        swapped = self.arrangement(10, 1, swapped=3)
+        assert _most_regular([swapped, kept], 20) is kept
+
+    def test_linkers_that_all_differ_are_not_regular(self):
+        assert _most_regular([self.arrangement(1, 6)], 20) is None
+        assert _most_regular([], 20) is None

@@ -50,6 +50,7 @@ from .contacts import (
     total_overlap,
 )
 from .edge_ends import list_joints, resolve_edge_ends
+from .equivalence import Linkers, arrange_linkers, max_energy
 from .fits import (
     MIN_MIRROR_GAIN,
     good_fits,
@@ -62,6 +63,7 @@ from .layers import finite_axes, gather, pack
 from .local_structure import LocalStructure
 from .locator import Locator
 from .log import logger
+from .methyl import turn_methyls
 from .orientation import LONELY_WEIGHT, NodeOrientations
 from .scaler import Scaler, _resize
 from .topology import Topology
@@ -70,6 +72,7 @@ from .twist import (
     CLASH_WEIGHT,
     SAME_ENERGY,
     JointReport,
+    connection_groups,
     groups_by_slot,
     is_straight,
     lay_linkers,
@@ -610,6 +613,8 @@ class Builder:
                 if other.contact >= wanted and other.strain < draft.strain:
                     draft, orientations = other, other_orientations
         supercell = _suggest_supercell(draft, orientations)
+        if optimize and draft.has_room:
+            draft = _turn_alike(topology, draft, edges, given)
         loose_cell = draft.loose_cell
         # Objects with ideas of their own have the last word.
         may_settle = settle and optimize and type(self.scaler) is Scaler
@@ -1676,6 +1681,78 @@ def _connect(net, edges, located_bbs, permutations, groups=None):
         "lonely": lonely,
         "joints": measure_joints(net, edges, located_bbs, permutations, groups),
     }
+
+
+def _turn_alike(topology, draft, edges, given):
+    """Turn those linkers alike that symmetry makes equivalent."""
+    # A linker between nodes of different types has the direction that was asked
+    # for, and one with an open end points at another one.
+    fixed = set(given) | {
+        edge.slot
+        for edge in edges
+        if np.ptp(topology.node_types[list(edge.nodes)])
+        or (
+            draft.blocks[edge.slot] is not None
+            and draft.blocks[edge.slot].open_ends.size
+        )
+    }
+    bbs = list(draft.located_bbs)
+    for edge in edges:
+        bbs[edge.slot] = draft.blocks[edge.slot]
+    groups = _groups_of(draft.blocks, bbs)
+    linkers = Linkers(
+        edges, draft.net.atoms.cell[:], bbs, draft.permutations, groups, fixed
+    )
+    arrangement = arrange_linkers(
+        topology, linkers, bbs, linkers.twists_of(draft.located_bbs)
+    )
+    draft = _turn_methyls(draft, edges)
+    if arrangement is None:
+        return draft
+    located_bbs = list(draft.located_bbs)
+    permutations = list(draft.permutations)
+    for n, slot in enumerate(linkers.slots):
+        order, twist = arrangement.orders[n], arrangement.twists[n]
+        located_bbs[slot] = bbs[slot].copy()
+        located_bbs[slot].atoms.set_positions(
+            linkers.rods[order][n].positions(twist)
+        )
+        groups[slot] = groups[slot].moved(located_bbs[slot])
+        if order:
+            permutations[slot] = np.asarray(permutations[slot])[::-1]
+    result = replace(
+        draft,
+        permutations=permutations,
+        **_connect(draft.net, edges, located_bbs, permutations, groups),
+    )
+    result = _turn_methyls(result, edges)
+    logger.debug(
+        "With %d kinds of linkers and %d operations the strain is %.4g instead "
+        "of %.4g.",
+        arrangement.n_kinds,
+        arrangement.n_operations,
+        result.strain,
+        draft.strain,
+    )
+    if result.strain <= max_energy(draft.strain, linkers.n):
+        return result
+    return draft
+
+
+def _turn_methyls(draft, edges):
+    """Turn methyl groups that overlap with other atoms."""
+    turned = turn_methyls(draft.located_bbs, draft.net.atoms.cell[:])
+    if not turned:
+        return draft
+    located_bbs = list(draft.located_bbs)
+    groups = _groups_of(draft.blocks, located_bbs)
+    for slot, bb in turned.items():
+        located_bbs[slot], groups[slot] = bb, connection_groups(bb)
+    result = replace(
+        draft,
+        **_connect(draft.net, edges, located_bbs, draft.permutations, groups),
+    )
+    return result if result.strain < draft.strain else draft
 
 
 def _settle(draft, edges, gap, regular_cell, may_settle):
