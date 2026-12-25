@@ -147,7 +147,7 @@ methods are the same as well. Please check these points:
   | Blocks, before they settle | Space group before | Now |
   | --- | --- | --- |
   | `sod`, Zn, 2-methylimidazolate | P1 | I-43m, that of ZIF-8 |
-  | `nbo`, Cu, benzene | P1 | I432 |
+  | `nbo`, Cu, benzene | P1 | Im-3 |
   | `dia`, Zn, benzene | P1 | I4₁/amd |
   | `dia`, Zn, cyanide | P1 | F-43m |
   | `spn`, `N10` and `N16` | P1 | F-43m |

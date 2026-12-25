@@ -501,7 +501,7 @@ class TestOverlap:
         assert model.closest(model.placed) >= 1.0
 
     def test_clearing_costs_no_noticeable_strain(self, monkeypatch):
-        case = ("stu", ("N610", "N409"))
+        case = ("gme", "N_tetrahedral_Zn", "E_2-methylimidazolate")
         structure = joined_blocks(build(*case))
         cleared = settle(*structure)
         monkeypatch.setattr(settling, "CLEARANCES", ())
@@ -512,7 +512,7 @@ class TestOverlap:
 
     def test_new_overlap_is_refused(self, monkeypatch):
         """Without a way to clear it, the blocks stay where they are."""
-        structure = joined_blocks(build("stu", ("N610", "N409")))
+        structure = joined_blocks(build("cds", "N_square_Cu", "E14"))
         monkeypatch.setattr(settling, "CLEARANCES", ())
         assert not settle(*structure).changed
 

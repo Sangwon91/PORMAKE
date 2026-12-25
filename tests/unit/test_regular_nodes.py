@@ -61,9 +61,12 @@ def test_operations_that_keep_a_choice(symmetry, parity):
 
 
 def test_the_most_regular_choice_is_found(symmetry, parity):
-    choice, cost = symmetry.most_regular(Costs(lambda row: 0), 0, 24)
-    assert cost == 0
-    assert symmetry.count_operations(choice) == 4 * 48
+    choices = symmetry.most_regular(Costs(lambda row: 0), 0, 24)
+    # The two colors of a checkerboard cost the same.
+    assert len({choice for choice, _ in choices}) == 2
+    for choice, cost in choices:
+        assert cost == 0
+        assert symmetry.count_operations(choice) == 4 * 48
 
 
 def test_it_must_not_cost_more(symmetry, parity):
@@ -72,14 +75,14 @@ def test_it_must_not_cost_more(symmetry, parity):
         n_wrong = np.count_nonzero(states != parity)
         return min(n_wrong, 8 - n_wrong)
 
-    choice, _ = symmetry.most_regular(Costs(cost), 0, 24)
+    (choice, _), *_ = symmetry.most_regular(Costs(cost), 0, 24)
     assert cost(np.array(choice)) == 0
     # Nothing costs so little.
-    assert symmetry.most_regular(Costs(cost), -1, 24) is None
+    assert symmetry.most_regular(Costs(cost), -1, 24) == []
 
 
 def test_only_more_operations_are_of_interest(symmetry):
-    assert symmetry.most_regular(Costs(lambda row: 0), 0, 4 * 48) is None
+    assert symmetry.most_regular(Costs(lambda row: 0), 0, 4 * 48) == []
 
 
 def test_different_blocks_are_not_images_of_each_other(net, database):
@@ -95,7 +98,7 @@ def test_sets_are_changed_one_by_one_if_there_are_many(
 ):
     monkeypatch.setattr("pormake.regular_nodes.MAX_COMBINATIONS", 1)
     problem = Costs(lambda row: np.count_nonzero(row != 1 - parity))
-    choice, cost = symmetry.most_regular(problem, 0, 24)
+    ((choice, cost),) = symmetry.most_regular(problem, 0, 24)
     assert cost == 0
     assert list(choice) == (1 - parity).tolist()
 
@@ -106,6 +109,6 @@ def test_nodes_with_a_given_orientation(net, database, parity):
     symmetry = symmetry_with(net, blocks, given={0: 1})
     # The first node points the other way in its only orientation.
     assert symmetry.count_operations([0] + [1] * 7) == 8 * 24
-    choice, _ = symmetry.most_regular(Costs(lambda row: 0), 0, 24)
+    (choice, _), *_ = symmetry.most_regular(Costs(lambda row: 0), 0, 24)
     assert symmetry.count_operations(choice) >= 4 * 48
     assert choice[0] == 0

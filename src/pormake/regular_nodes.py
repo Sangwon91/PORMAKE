@@ -16,6 +16,7 @@ import itertools
 import numpy as np
 from scipy.spatial import cKDTree
 
+from .choice import SAME_COST, first_lowest
 from .equivalence import SAME_ATOM, SAME_SHAPE
 from .net_symmetry import symmetry_of
 
@@ -23,6 +24,11 @@ from .net_symmetry import symmetry_of
 # changed one after the other instead of trying all.
 MAX_COMBINATIONS = 256
 MAX_SWEEPS = 4
+# How many combinations are given if several cost the same. Two is what it takes
+# if all nodes of a kind can point either up or down.
+MAX_EQUAL = 2
+# Orientations that fit equally well up to this (angstrom) are the same.
+SAME_FIT = 1e-3
 
 
 class NodeSymmetry:
@@ -65,7 +71,7 @@ class NodeSymmetry:
         return int(keeps.sum())
 
     def most_regular(self, problem, limit, n_operations):
-        """Return the most regular choice of orientations up to some cost.
+        """Return the most regular choices of orientations up to some cost.
 
         Parameters
         ----------
@@ -78,8 +84,9 @@ class NodeSymmetry:
 
         Returns
         -------
-        tuple of (tuple of int, float) or None
-            Orientations of all nodes and their cost.
+        list of (tuple of int, float)
+            Orientations of all nodes and their cost. There are several if they
+            are equal in both respects, and none if no choice is good enough.
         """
         everything = np.arange(len(self.images))
         for k, members in enumerate(self._net.groups(everything, self._slots)):
@@ -91,9 +98,9 @@ class NodeSymmetry:
             if sets is None:
                 continue
             states, cost = _cheapest(problem, sets)
-            if cost <= limit:
-                return tuple(states.tolist()), float(cost)
-        return None
+            if cost <= limit + SAME_COST:
+                return [(tuple(row), cost) for row in states.tolist()]
+        return []
 
     def _find_sets(self, members):
         """Return the orientations that a group allows for each set of nodes.
@@ -166,8 +173,10 @@ class NodeSymmetry:
             fits = fits.reshape(own.shape[:3])
             missing = np.arange(sizes.max()) >= sizes[:, np.newaxis]
             fits[np.broadcast_to(missing[:, np.newaxis], fits.shape)] = np.inf
-            best = np.argmin(fits, axis=2)
-            result[same] = np.where(np.isfinite(fits.min(axis=2)), best, -1)
+            # The first of equal ones, whatever the rounding errors.
+            lowest = fits.min(axis=2, keepdims=True)
+            best = np.argmax(fits <= lowest + SAME_FIT, axis=2)
+            result[same] = np.where(np.isfinite(lowest[:, :, 0]), best, -1)
             self._known[n] = result[numbers]
         return self._known[n]
 
@@ -204,7 +213,10 @@ class NodeSymmetry:
 
 
 def _cheapest(problem, sets):
-    """Return the cheapest choice, with one row of every set, and its cost."""
+    """Return the cheapest choices, with one row of every set, and their cost.
+
+    Only the first ones are given if many cost the same.
+    """
     n_nodes = sum(len(nodes) for nodes, _ in sets)
 
     def combine(rows):
@@ -218,8 +230,8 @@ def _cheapest(problem, sets):
     if np.prod(sizes, dtype=float) <= MAX_COMBINATIONS:
         states = combine(list(itertools.product(*map(range, sizes))))
         costs = problem.costs(states)
-        best = int(np.argmin(costs))
-        return states[best], costs[best]
+        lowest = float(costs.min())
+        return states[costs <= lowest + SAME_COST][:MAX_EQUAL], lowest
     rows = [0] * len(sets)
     lowest = np.inf
     for _ in range(MAX_SWEEPS):
@@ -227,7 +239,8 @@ def _cheapest(problem, sets):
         for k, size in enumerate(sizes):
             tried = [[*rows[:k], row, *rows[k + 1 :]] for row in range(size)]
             costs = problem.costs(combine(tried))
-            rows, lowest = tried[int(np.argmin(costs))], costs.min()
-        if lowest >= before:
+            best = first_lowest(costs)
+            rows, lowest = tried[best], float(costs[best])
+        if lowest >= before - SAME_COST:
             break
-    return combine([rows])[0], lowest
+    return combine([rows]), lowest

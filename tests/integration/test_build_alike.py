@@ -12,6 +12,8 @@ import spglib
 
 from pormake import BuildingBlock
 from pormake import builder as builder_module
+from pormake import scaler as scaler_module
+from pormake.equivalence import Linkers
 from pormake.subgroups import lower_symmetry, maximal_subgroups
 
 
@@ -48,7 +50,7 @@ def symmetry(framework):
         ("sod", ["N_tetrahedral_Zn"], "E_imidazolate", "Im-3m"),
         # A flat ring has no fourfold axis.
         ("pcu", ["N_octahedral_Fe"], "E14", "Pm-3"),
-        ("nbo", ["N_square_Cu"], "E14", "I432"),
+        ("nbo", ["N_square_Cu"], "E14", "Im-3"),
         ("dia", ["N_tetrahedral_Zn"], "E14", "I4_1/amd"),
         ("dia", ["N_tetrahedral_Zn"], "E_2-methylimidazolate", "I4_122"),
         ("qtz", ["N_tetrahedral_Zn"], "E14", "P6_222"),
@@ -73,6 +75,57 @@ def test_space_group(builder, database, net, nodes, linker, space_group):
             for bb in (blocks[0], blocks[-1])
         ]
         assert n_different <= sum(sizes)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+@pytest.mark.parametrize(
+    ("net", "nodes", "linker"),
+    [
+        ("sod", ["N_tetrahedral_Zn"], "E_2-methylimidazolate"),
+        ("dia", ["N_tetrahedral_Zn"], "E_2-methylimidazolate"),
+        ("cds", ["N_square_Cu"], "E14"),
+        ("pts", ["N_square_Pt", "N_tetrahedral_Zn"], "E14"),
+        ("tbo", ["N10", "N409"], "E14"),
+    ],
+)
+def test_rounding_does_not_decide_between_equal_arrangements(
+    builder, database, monkeypatch, net, nodes, linker, seed
+):
+    """Computers round differently, and still have to build the same."""
+    wanted = build(builder, database, net, nodes, linker)
+    rng = np.random.default_rng(seed)
+    resize = scaler_module._resize
+    joint_energies = Linkers.joint_energies
+
+    def rough(values):
+        return values + 1e-9 * rng.normal(size=np.shape(values))
+
+    monkeypatch.setattr(
+        scaler_module,
+        "_resize",
+        lambda topology, edges, positions, cell: resize(
+            topology, edges, rough(positions), rough(cell)
+        ),
+    )
+    monkeypatch.setattr(
+        Linkers,
+        "joint_energies",
+        lambda self, *state: rough(joint_energies(self, *state)),
+    )
+    found = build(builder, database, net, nodes, linker)
+    apart = found.atoms.positions - wanted.atoms.positions
+    apart = np.linalg.solve(wanted.atoms.cell[:].T, apart.T).T
+    apart -= np.rint(apart)
+    np.testing.assert_allclose(apart @ wanted.atoms.cell[:], 0, atol=1e-4)
+
+
+def test_equally_good_nodes_are_compared_in_the_structure(builder, database):
+    """The uranyl groups can point to either side of their three linkers.
+
+    For the joints that is the same. Atoms come closer on one side.
+    """
+    framework = build(builder, database, "rht", ["N22", "N682"], "E44")
+    assert symmetry(framework)[0] == "Fm-3m"
 
 
 @pytest.mark.parametrize(
@@ -106,7 +159,7 @@ def turned(linker, degrees):
 def test_the_drawing_of_a_linker_does_not_matter(builder, database, degrees):
     linker = turned(database.get_building_block("E14"), degrees)
     framework = build(builder, database, "nbo", ["N_square_Cu"], linker)
-    assert symmetry(framework)[0] == "I432"
+    assert symmetry(framework)[0] == "Im-3"
 
 
 @pytest.mark.parametrize(

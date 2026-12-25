@@ -204,9 +204,9 @@ class NodeOrientations:
         )
 
     def _regular_first(self, problem, found, tolerance):
-        """Put a choice that keeps more of the symmetry before the others.
+        """Put choices that keep more of the symmetry before the others.
 
-        It must cost as little as the best one, up to a tolerance.
+        They must cost as little as the best one, up to a tolerance.
         """
         if len(self.slots) == 1 or not self._symmetry.is_small:
             return found
@@ -216,9 +216,8 @@ class NodeOrientations:
             lowest + tolerance,
             self._symmetry.count_operations(best),
         )
-        if regular is None:
-            return found
-        return [regular, *(pair for pair in found if pair[0] != regular[0])]
+        known = {states for states, _ in regular}
+        return regular + [pair for pair in found if pair[0] not in known]
 
     def _choice(self, states, is_optimal):
         """Return a choice together with the fits it stands for."""

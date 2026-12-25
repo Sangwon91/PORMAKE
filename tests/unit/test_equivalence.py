@@ -9,6 +9,7 @@ from pormake.edge_ends import resolve_edge_ends
 from pormake.equivalence import (
     Arrangement,
     Linkers,
+    _distinct,
     _most_regular,
     _Shape,
     max_energy,
@@ -197,6 +198,18 @@ class TestLinkers:
         )
 
 
+@pytest.mark.parametrize("noise", [-1e-9, 0, 1e-9])
+def test_angles_have_an_order_that_does_not_depend_on_rounding(noise):
+    angles = np.radians([180, 360, 90, 5]) + noise
+    assert degrees(_distinct(angles)) == [0, 90, 180]
+    np.testing.assert_allclose(
+        np.degrees(_distinct(angles)), [360, 90, 180], atol=1e-6
+    )
+    # Half a turn can be 180 or -180 degrees.
+    assert degrees(_distinct([-np.pi, 0])) == degrees(_distinct([0, np.pi]))
+    assert np.argmin(np.abs(_distinct([-np.pi + noise, noise]))) == 0
+
+
 class TestChoice:
     @staticmethod
     def arrangement(energy, n_kinds, swapped=0, n_operations=1):
@@ -227,6 +240,11 @@ class TestChoice:
         )
         assert _most_regular([high, low], 20) is low
         assert _most_regular([high, low, equal], 20) is equal
+
+    @pytest.mark.parametrize("noise", [-1e-9, 0, 1e-9])
+    def test_the_first_of_equal_ones(self, noise):
+        first, second = self.arrangement(10, 1), self.arrangement(10 + noise, 1)
+        assert _most_regular([first, second], 10 + noise) is first
 
     def test_ends_are_not_swapped_without_need(self):
         kept = self.arrangement(11, 1)

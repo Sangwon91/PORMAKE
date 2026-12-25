@@ -158,6 +158,9 @@ of a net from large to small.
 | `MAX_COMMON_TWISTS` | 8 | `src/pormake/equivalence.py` | Twists that are tried for this |
 | `MAX_DISTANCES` | 30,000,000 | `src/pormake/equivalence.py` | The search ends after so many distances between atoms, about two seconds. It limits the work and not the time, so that every computer gives the same result |
 | `MAX_COMBINATIONS` | 256 | `src/pormake/regular_nodes.py` | Up to this many combinations of node orientations under a group, all are compared. Above, the sets of nodes are changed one after the other |
+| `SAME_FRACTION` | 1e-4 | `src/pormake/equivalence.py` | Arrangements whose energies differ by less than this fraction, and `SAME_COST` for each linker, are equal, and the first one is taken. On many nets, several arrangements are equally good for reasons of symmetry. Without this, rounding chose between I-43m and Pn-3m for ZIF-8, and computers did not agree |
+| `MAX_EQUAL` | 2 | `src/pormake/regular_nodes.py` | How many combinations of node orientations are built if several are kept by as many operations and cost the same. Atoms far from the joints tell them apart |
+| `SAME_FIT` | 1e-3 | `src/pormake/regular_nodes.py` | Orientations whose atoms are as close to those of an image within this (ångström) are equal, and the first one is taken |
 | `MAX_GROUPS` | 60 | `src/pormake/net_symmetry.py` | Groups that are listed for a net. This takes one second for the largest net in the package, and less than 0.02 for half of them |
 | `MAX_IMAGES` | 1,000,000 | `src/pormake/net_symmetry.py` | Nets with more operations times slots are left alone, to save memory. `pcu * 4` is still looked at, `pcu * 5` is not |
 | `KEPT_NETS` | 8 | `src/pormake/net_symmetry.py` | Nets whose groups are remembered, so that a series of builds on one net finds them once |

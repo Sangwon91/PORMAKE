@@ -30,6 +30,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.spatial import cKDTree
 
+from .choice import SAME_COST
 from .contacts import CLASH_FRACTION
 from .joint_symmetry import _is_closed
 from .methyl import find_methyls
@@ -66,6 +67,9 @@ MAX_EXCESS = 0.2
 MAX_COMMON_TWISTS = 8
 MAX_ALIKE = 3
 MAX_SWEEPS = 4
+# Energies that differ by less than this fraction, and SAME_COST for each linker,
+# are equal, and the first of them counts.
+SAME_FRACTION = 1e-4
 # The search ends when so many distances were calculated, which takes about two
 # seconds. It has seen the largest groups by then.
 MAX_DISTANCES = 30_000_000
@@ -76,10 +80,29 @@ def _apart(first, second):
     return np.abs((np.asarray(first) - second + np.pi) % (2 * np.pi) - np.pi)
 
 
+def _nearly(energy, n):
+    """Return up to which energy others of n linkers are the same.
+
+    Different arrangements can be equally good for reasons of symmetry. Then
+    rounding, which differs between computers, must not choose one of them.
+    """
+    return energy * (1 + SAME_FRACTION) + SAME_COST * n
+
+
+def _first_lowest(energies, n):
+    """Return the index of the first energy that is as low as any other."""
+    energies = np.asarray(energies)
+    return int(np.argmax(energies <= _nearly(energies.min(), n)))
+
+
 def _distinct(angles):
-    """Return angles without those that are the same position."""
+    """Return angles without those that are the same position.
+
+    They are sorted, and rounding does not make 0 the last instead of the
+    first one.
+    """
     kept = []
-    for angle in angles:
+    for angle in sorted(angles, key=lambda a: (np.degrees(a) + 1) % 360):
         if all(_apart(angle, other) > SAME_TWIST for other in kept):
             kept.append(float(angle))
     return kept
@@ -159,7 +182,8 @@ class _Shape:
             )
             return [] if distances.max(initial=0) > SAME_ATOM else [0.0]
         tree = cKDTree(point(target_along, target))
-        first = int(np.argmax(np.abs(across)))
+        radii = np.abs(across)
+        first = int(np.argmax(radii >= radii.max() - 1e-3))
         partners = (
             (numbers == numbers[first])
             & (np.abs(target_along - along[first]) < SAME_ATOM)
@@ -454,7 +478,9 @@ class _Set:
     def key(self):
         """What distinguishes the set from others."""
         orders, senses, shifts = self.images[0]
-        shifts = np.round(np.degrees(shifts) / 10).astype(int) % 36
+        # The offset keeps regular angles away from where rounding could go
+        # either way.
+        shifts = np.round(np.degrees(shifts) / 10 + 0.2).astype(int) % 36
         return (
             self.members.tobytes(),
             orders.tobytes(),
@@ -754,8 +780,7 @@ class _Search:
         for k, (order, twist) in enumerate(zip(*states, strict=True)):
             one.apply(order, twist, tried_orders[k], tried_twists[k])
         costs = self.cost(one, tried_orders, tried_twists)
-        # The first of equal ones, whatever the rounding errors.
-        best = int(np.argmax(costs <= costs.min() * (1 + 1e-6) + 1e-3))
+        best = _first_lowest(costs, len(one.members))
         n = one.members[0]
         changed = (
             orders[n] != states[0][best]
@@ -796,7 +821,7 @@ class _Search:
                     np.append(0, states[0]),
                     np.append(self.given[n], states[1]),
                 )
-            best = int(np.argmin(linkers.joint_energies(n, *states)))
+            best = _first_lowest(linkers.joint_energies(n, *states), 1)
             one.apply(states[0][best], states[1][best], orders, twists)
             if len(states[1]) > 1:
                 turning.append((one, states))
@@ -871,7 +896,7 @@ class _Search:
                                 order,
                                 new,
                                 sense,
-                                round(np.degrees(shift) / 8) % 45,
+                                round(np.degrees(shift) / 8 + 0.2) % 45,
                             )
                             found.setdefault(key, (order, new, sense, shift))
             if not found:
@@ -924,7 +949,7 @@ class _Search:
                 break
             else:
                 (energy,) = self.energy(sets, *(s[None] for s in states))
-                if best is None or energy < best[0]:
+                if best is None or _nearly(energy, len(orders)) < best[0]:
                     best = energy, states
         if best is None:
             return False
@@ -1012,8 +1037,12 @@ def arrange_linkers(topology, linkers, bbs, twists):
             arrangement = search.arrange(sets, len(members))
             least = min(least, arrangement.energy)
             level_found.append((arrangement, sets))
-        level_found.sort(key=lambda pair: pair[0].energy)
-        for arrangement, sets in level_found[:MAX_ALIKE]:
+        found += [arrangement for arrangement, _ in level_found]
+        for _ in range(min(MAX_ALIKE, len(level_found))):
+            energies = [arrangement.energy for arrangement, _ in level_found]
+            arrangement, sets = level_found.pop(
+                _first_lowest(energies, linkers.n)
+            )
             if (
                 len(sets) > search.n_classes
                 and linkers.n_distances <= MAX_DISTANCES
@@ -1021,7 +1050,6 @@ def arrange_linkers(topology, linkers, bbs, twists):
                 alike = search.arrange_alike(sets, arrangement)
                 if alike is not None:
                     found.append(alike)
-        found += [arrangement for arrangement, _ in level_found]
         best = _most_regular(found, max_energy(least, linkers.n))
         # Smaller groups only make more linkers differ.
         is_done = best is not None and best.n_kinds == search.n_classes
@@ -1046,15 +1074,19 @@ def _most_regular(arrangements, limit):
     good = [
         a
         for a in arrangements
-        if a.energy <= limit and a.n_kinds < len(a.twists)
+        if a.energy <= _nearly(limit, len(a.twists))
+        and a.n_kinds < len(a.twists)
     ]
     if not good:
         return None
     first = min(a.rank for a in good)
     good = [a for a in good if a.rank == first]
-    limit = min(a.energy for a in good) + SAME_ENERGY * len(good[0].twists)
+    n = len(good[0].twists)
+    limit = _nearly(min(a.energy for a in good) + SAME_ENERGY * n, n)
     good = [a for a in good if a.energy <= limit]
-    return min(good, key=lambda a: (-a.n_operations, a.energy))
+    most = max(a.n_operations for a in good)
+    good = [a for a in good if a.n_operations == most]
+    return good[_first_lowest([a.energy for a in good], n)]
 
 
 def _keep_nodes(nodes, bbs, images, turns, n_translations):
