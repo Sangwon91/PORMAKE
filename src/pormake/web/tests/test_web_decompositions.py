@@ -12,6 +12,10 @@ import numpy as np
 import pytest
 from net_tools import DATA
 
+from pormake.decomposer import DecompositionError
+from pormake.decomposer import proof as proof_module
+from pormake.decomposer.any_directions import build_any
+
 CRYSTALS = DATA / "crystals"
 #: What the page builds, and which units it has to find in it.
 BUILT = {
@@ -297,6 +301,28 @@ def test_a_search_out_of_time_offers_more(ask):
     answer = ask("/api/decompositions", real("MOF-5") | {"seconds": 0.001})
     proof = answer[1]["proof"]
     assert proof["is_cut"] is True
+
+
+@pytest.mark.parametrize("start", ["bonds", "places"])
+def test_the_page_tells_where_the_check_of_rods_started(
+    ask, monkeypatch, start
+):
+    """A start from the crystal shows less, so it never goes unsaid."""
+
+    def build(*args, start, **options):
+        if start not in allowed:
+            raise DecompositionError("This start leads nowhere.")
+        return build_any(*args, start=start, **options)
+
+    allowed = {start}
+    monkeypatch.setattr(proof_module, "build_any", build)
+    text = (DATA / "core_mof_2019" / "IYOQAQ.cif").read_text(encoding="utf-8")
+    _, line, _ = ask(
+        "/api/decompositions", {"filename": "IYOQAQ.cif", "text": text}
+    )
+    proof = line["proof"]
+    assert len(proof["starts"]) == len(proof["checks"])
+    assert set(proof["starts"]) - {""} == {start}
 
 
 def test_a_disordered_crystal_is_taken_on_request(ask):

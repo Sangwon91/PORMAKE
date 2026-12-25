@@ -31,6 +31,9 @@ const CONVENTIONS = {
   ligand: "At the metal atoms", "points-of-extension": "Points of extension",
 };
 const REPEATING = { 1: "rod", 2: "sheet" };
+// What a check of rods or sheets took from the crystal besides the bonds. The
+// text of the check says what that means.
+const STARTS = { net: "(started from the net in the crystal)", places: "(started from the places in the crystal)" };
 
 let page = {}; // what the page does for this module, see connectApart()
 let file = null; // the crystal, also while it is taken apart
@@ -228,10 +231,12 @@ function takeProof(line) {
   $("proof").hidden = false;
   $("conclusion").textContent = proof.conclusion;
   $("conclusion").classList.toggle("poor", !proof.is_complete);
-  $("checks").replaceChildren(...proof.checks.map((text) => {
+  $("checks").replaceChildren(...proof.checks.map((text, i) => {
     const at = text.indexOf(": ");
     const [title, detail] = at < 0 ? [text, ""] : [text.slice(0, at), capitalize(text.slice(at + 2))];
-    return make("li", {}, make("strong", { textContent: title }), make("span", { className: "detail", textContent: detail }));
+    const start = STARTS[proof.starts[i]];
+    return make("li", {}, make("strong", { textContent: title }), ...(start ? [` ${start}`] : []),
+      make("span", { className: "detail", textContent: detail }));
   }));
   if (proof.is_cut) {
     const { seconds, more_seconds: more } = proof;

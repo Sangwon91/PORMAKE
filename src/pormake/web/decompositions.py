@@ -354,9 +354,20 @@ def _prove(parts, seconds: float, most_seconds: float) -> dict:
     """Build the crystal again and tell how close that comes."""
     proof = parts.verify(seconds=seconds)
     conclusion, *checks = str(proof).splitlines()
+    # What the checks of rods and sheets took from the crystal.
+    starts = {
+        check.explain(): check.start
+        for of_framework in proof.checks
+        for check in of_framework
+        if check.start
+    }
     return {
         "conclusion": conclusion,
         "checks": checks,
+        "starts": [
+            next((starts[each] for each in starts if text.endswith(each)), "")
+            for text in checks
+        ],
         "is_complete": proof.is_complete,
         "is_cut": proof.is_cut,
         "seconds": round(seconds),
