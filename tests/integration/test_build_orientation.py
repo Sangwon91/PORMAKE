@@ -154,7 +154,9 @@ class TestLinkerRotation:
     def test_parallel_linkers_are_twisted_the_same_way(self, stretched_hkust1):
         """Both senses are equally good, but mixing them would be disorder.
 
-        The net is face-centered, so a shift must not change anything.
+        The net is face-centered, so a shift changes little. The wheels are not
+        quite square and may lie differently, but no ring is turned the other
+        way, which would move its hydrogen atoms by more than 1 angstrom.
         """
         atoms = stretched_hkust1.atoms.copy()
         atoms.translate([0.5, 0.5, 0] @ atoms.cell[:])
@@ -164,7 +166,7 @@ class TestLinkerRotation:
             cell=atoms.cell,
             pbc=True,
         )
-        assert distances.min(axis=1).max() < 0.3
+        assert distances.min(axis=1).max() < 0.5
 
     def test_before_they_were_not(self, builder, database):
         old = build(

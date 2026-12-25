@@ -24,7 +24,6 @@ A linker with two different ends has a direction as well. The images of one
 linker decide that of the others in the same way.
 """
 
-import heapq
 import itertools
 from dataclasses import dataclass
 
@@ -32,10 +31,9 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .contacts import CLASH_FRACTION
-from .joint_symmetry import _is_closed, _subset_elements
+from .joint_symmetry import _is_closed
 from .methyl import find_methyls
-from .subgroups import _Group, _maximal_subgroups, _Net
-from .time_limit import check_time
+from .net_symmetry import symmetry_of
 from .twist import (
     CLASH_WEIGHT,
     SAME_ENERGY,
@@ -62,18 +60,15 @@ SCAN_STEP = 5
 # Atoms may overlap more by this fraction for linkers to be alike. Around a
 # single atom some overlap cannot be avoided, and a part of it says nothing.
 MAX_EXCESS = 0.2
-# How many groups are tried at most, how many twists for linkers of different
-# sets, in how many of the groups with the same number of sets, and how often each
-# twist is chosen again with regard to the others.
-MAX_GROUPS = 60
+# How many twists are tried for linkers of different sets, in how many of the
+# groups with the same number of sets, and how often each twist is chosen again
+# with regard to the others.
 MAX_COMMON_TWISTS = 8
 MAX_ALIKE = 3
 MAX_SWEEPS = 4
 # The search ends when so many distances were calculated, which takes about two
 # seconds. It has seen the largest groups by then.
 MAX_DISTANCES = 30_000_000
-# Nets with more operations times slots are left alone, to save memory.
-MAX_IMAGES = 1_000_000
 
 
 def _apart(first, second):
@@ -470,14 +465,12 @@ class Arrangement:
 
     @property
     def rank(self):
-        """The most regular arrangement has the lowest value."""
+        """The most regular arrangements have the lowest value."""
         return (
             self.n_kinds,
             self.n_sets,
             # Without need, linkers keep the direction they were given.
             bool(self.orders.any()),
-            -self.n_operations,
-            self.energy,
         )
 
 
@@ -532,6 +525,44 @@ class _Images:
                 )
             ]
         return self._steps[key]
+
+    def are_followed(self, members, twists):
+        """Return which operations map each linker onto another as it is.
+
+        Parameters
+        ----------
+        members : numpy.ndarray of int, shape (m,)
+            The operations.
+        twists : numpy.ndarray of shape (n_linkers,)
+            The twists. All linkers have the given order of ends.
+
+        Returns
+        -------
+        numpy.ndarray of bool, shape (m,)
+        """
+        images = self.images[members]
+        is_reversed = self._is_reversed[members]
+        is_mirrored = self._is_mirrored[members]
+        # What is left has to be a turn that the linker does not show.
+        left = (
+            twists[images]
+            - np.where(is_mirrored, -1, 1) * twists
+            - self._angles[members]
+        )
+        follows = np.broadcast_to(self.linkers.is_straight, left.shape).copy()
+        for n in np.flatnonzero(~self.linkers.is_straight):
+            for how in itertools.product((False, True), repeat=2):
+                rows = np.flatnonzero(
+                    (is_reversed[:, n] == how[0])
+                    & (is_mirrored[:, n] == how[1])
+                )
+                if len(rows):
+                    # The net maps linkers only onto others of their kind.
+                    same = self.linkers.matches(n, n, 0, 0, *how)
+                    if same:
+                        apart = _apart(left[rows, n, np.newaxis], same)
+                        follows[rows, n] = apart.min(axis=1) <= ALREADY_ALIKE
+        return follows.all(axis=1)
 
     def n_sets(self, members):
         """Return how many sets of linkers a group has."""
@@ -694,26 +725,24 @@ class _Search:
         orders[:], twists[:] = tried_orders[best], tried_twists[best]
         return changed
 
-    def is_followed(self, sets):
-        """Return whether the given twists are what some sets demand."""
-        for one in sets:
-            n = one.members[0]
-            if self.linkers.is_straight[n]:
-                continue
-            orders, senses, shifts = one.images[0]
-            off = self.given[one.members] - senses * self.given[n] - shifts
-            # A ring looks the same after half a turn.
-            same = self.linkers.matches(n, n, 0, 0, False, False)
-            apart = _apart(off[:, np.newaxis], same).min(axis=1)
-            if orders.any() or apart.max() > ALREADY_ALIKE:
-                return False
-            possible = one.states[1][one.states[0] == 0]
-            if (
-                not one.is_free
-                and _apart(possible, self.given[n]).min() > ALREADY_ALIKE
-            ):
-                return False
-        return True
+    def lowest_energy(self):
+        """Return a limit below which no arrangement can be."""
+        linkers = self.linkers
+        grid = np.radians(np.arange(0, 360, SCAN_STEP))
+        total = 0.0
+        for n in range(linkers.n):
+            twists = np.append(self.given[n], grid)
+            total += min(
+                linkers.joint_energies(n, np.full(len(twists), k), twists).min()
+                for k in ((0, 1) if linkers.can_swap[n] else (0,))
+            )
+        return total
+
+    def count_given_kinds(self):
+        """Return how many kinds of linkers there are with the given twists."""
+        images = self.images.images[self.full]
+        kept = images[self.images.are_followed(self.full, self.given)]
+        return len(np.unique(kept.min(axis=0)))
 
     def arrange(self, sets, n_operations):
         """Return the best arrangement of sets that do not depend on others."""
@@ -892,31 +921,35 @@ def arrange_linkers(topology, linkers, bbs, twists):
     """
     if not linkers.n or linkers.is_straight.all():
         return None
-    net = _Net(topology)
-    group = _Group(net.symmetry(), net)
-    if group.order * topology.n_slots > MAX_IMAGES:
+    symmetry = symmetry_of(topology)
+    if not symmetry.is_small:
         return None
-    turns = _orthogonal(group.operations.rotations, topology.atoms.cell[:])
-    turns = np.repeat(turns, group.n_t, axis=0)
     full = np.flatnonzero(
-        _keep_nodes(topology.node_indices, bbs, group.slot_permutations, turns)
+        _keep_nodes(topology.node_indices, bbs, symmetry.images, symmetry.turns)
     )
-    if len(full) == 1 or not _is_closed(group, full):
+    if len(full) == 1 or not _is_closed(symmetry.group, full):
         return None
 
     numbers = np.full(topology.n_slots, -1)
     numbers[linkers.slots] = np.arange(linkers.n)
-    slots = group.slot_permutations[:, linkers.slots]
-    images = _Images(linkers, numbers[slots], turns)
+    images = _Images(
+        linkers, numbers[symmetry.images[:, linkers.slots]], symmetry.turns
+    )
     search = _Search(images, full, twists)
     if search.n_classes == linkers.n:
         return None
     given = least = search.energy_of(twists)
-    rank = (linkers.n,)
+    n_given = search.count_given_kinds()
+    tolerance = SAME_ENERGY * linkers.n
+    if (
+        n_given == search.n_classes
+        and given <= search.lowest_energy() + tolerance
+    ):
+        return None
     found, tried = [], set()
     best = None
     levels = itertools.groupby(
-        _descend(group, full, net, images), key=images.n_sets
+        symmetry.groups(full, linkers.slots), key=images.n_sets
     )
     for _, level in levels:
         level_found = []
@@ -930,8 +963,6 @@ def arrange_linkers(topology, linkers, bbs, twists):
             if key in tried:
                 continue
             tried.add(key)
-            if search.is_followed(sets):
-                rank = min(rank, (len(sets), len(sets), -len(members)))
             arrangement = search.arrange(sets, len(members))
             least = min(least, arrangement.energy)
             level_found.append((arrangement, sets))
@@ -952,8 +983,8 @@ def arrange_linkers(topology, linkers, bbs, twists):
             break
     if (
         best is not None
-        and rank <= (best.n_kinds, best.n_sets, -best.n_operations)
-        and given <= best.energy + SAME_ENERGY * linkers.n
+        and n_given <= best.n_kinds
+        and given <= best.energy + tolerance
     ):
         return None
     return best
@@ -962,59 +993,22 @@ def arrange_linkers(topology, linkers, bbs, twists):
 def _most_regular(arrangements, limit):
     """Return the most regular arrangement up to an energy, or None.
 
-    Those in which all linkers differ are not regular at all.
+    Those in which all linkers differ are not regular at all. If the linkers
+    are alike in several of them, more operations are no reason to take a
+    worse one.
     """
     good = [
         a
         for a in arrangements
         if a.energy <= limit and a.n_kinds < len(a.twists)
     ]
-    return min(good, key=lambda a: a.rank) if good else None
-
-
-def _descend(group, full, net, images):
-    """Yield groups of operations from the largest to smaller ones.
-
-    Those with fewer sets of linkers come first.
-    """
-    start = _Group(group.subset(full), net)
-    members = _subset_elements(group, full)
-    count = itertools.count()
-    queue = [
-        (images.n_sets(members), -len(members), next(count), start, members)
-    ]
-    seen = {np.sort(members).tobytes()}
-    for _ in range(MAX_GROUPS):
-        if not queue:
-            return
-        check_time()
-        *_, parent, members = heapq.heappop(queue)
-        yield np.sort(members)
-        if parent.order == 1:
-            continue
-        for _, elements, _ in _maximal_subgroups(parent):
-            smaller = members[_subset_elements(parent, elements)]
-            key = np.sort(smaller).tobytes()
-            if key not in seen:
-                seen.add(key)
-                child = _Group(parent.subset(elements), net)
-                heapq.heappush(
-                    queue,
-                    (
-                        images.n_sets(smaller),
-                        -len(smaller),
-                        next(count),
-                        child,
-                        smaller,
-                    ),
-                )
-
-
-def _orthogonal(rotations, cell):
-    """Return operations for Cartesian vectors as rows."""
-    turns = np.linalg.inv(cell) @ np.swapaxes(rotations, 1, 2) @ cell
-    u, _, v = np.linalg.svd(turns)
-    return u @ v
+    if not good:
+        return None
+    first = min(a.rank for a in good)
+    good = [a for a in good if a.rank == first]
+    limit = min(a.energy for a in good) + SAME_ENERGY * len(good[0].twists)
+    good = [a for a in good if a.energy <= limit]
+    return min(good, key=lambda a: (-a.n_operations, a.energy))
 
 
 def _keep_nodes(nodes, bbs, images, turns):

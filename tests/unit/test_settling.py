@@ -360,7 +360,7 @@ def disturbed(size, degrees):
 
 def fully_relaxed():
     """Return the lopsided cell that suits the irregular wheels best."""
-    blocks, joints, cell = joined_blocks(build(*HKUST1))
+    blocks, joints, cell = DRAFTS["wheels in line with 123"]()
     model = RigidBlocks(blocks, joints, cell)
     relaxed, _ = model.relax(model.placed)
     return model.placed_blocks(relaxed), joints, relaxed.cell

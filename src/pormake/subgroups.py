@@ -60,7 +60,7 @@ conjugacy class.
 import itertools
 import math
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import NamedTuple
 
 import numpy as np
@@ -791,11 +791,23 @@ def _maximal_point_subgroups(product):
     list of (tuple of int, int)
         One representative per conjugacy class and the size of the class.
     """
-    n = len(product)
+    # Groups of nets that are looked at one after the other often have the same
+    # table.
+    return _maximal_subgroups_of_table(product.astype(np.int8).tobytes())
+
+
+@lru_cache(maxsize=256)
+def _maximal_subgroups_of_table(table):
+    """Find what :func:`_maximal_point_subgroups` returns."""
+    product = np.frombuffer(table, dtype=np.int8)
+    n = math.isqrt(len(product))
+    product = product.reshape(n, n)
 
     def generate(elements):
         while True:
-            closed = np.unique(product[np.ix_(elements, elements)])
+            closed = np.zeros(n, dtype=bool)
+            closed[product[elements[:, None], elements]] = True
+            closed = np.flatnonzero(closed)
             if len(closed) == len(elements):
                 return tuple(closed.tolist())
             elements = closed

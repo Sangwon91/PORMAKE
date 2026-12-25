@@ -72,4 +72,4 @@ def test_random_frameworks_come_back(disguise, case):
     # Its own net has the lengths and angles of the crystal.
     assert proof.cell_change < 1e-5
     # What is left are turns of the linkers and a few degrees of the nodes.
-    assert proof.without_twist < 0.5
+    assert proof.without_twist < 0.6

@@ -163,6 +163,15 @@ class TestChoice:
         assert limit == pytest.approx(13.8)
         assert _most_regular([good, better, too_much], limit) is better
 
+    def test_more_operations_are_not_worth_a_higher_energy(self):
+        low, equal, high = (
+            self.arrangement(10, 1, n_operations=24),
+            self.arrangement(11, 1, n_operations=48),
+            self.arrangement(12, 1, n_operations=96),
+        )
+        assert _most_regular([high, low], 20) is low
+        assert _most_regular([high, low, equal], 20) is equal
+
     def test_ends_are_not_swapped_without_need(self):
         kept = self.arrangement(11, 1)
         swapped = self.arrangement(10, 1, swapped=3)

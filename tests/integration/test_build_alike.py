@@ -53,6 +53,8 @@ def symmetry(framework):
         ("cds", ["N_square_Cu"], "E14", "Cccm"),
         ("pts", ["N_square_Pt", "N_tetrahedral_Zn"], "E14", "P-42c"),
         ("fcu", ["N419"], "E14", "F-43m"),
+        # A mirror plane would need flat joints, which cost more.
+        ("tbo", ["N10", "N409"], "E14", "Pa-3"),
     ],
 )
 def test_space_group(builder, database, net, nodes, linker, space_group):
@@ -68,6 +70,25 @@ def test_space_group(builder, database, net, nodes, linker, space_group):
             for bb in (blocks[0], blocks[-1])
         ]
         assert n_different <= sum(sizes)
+
+
+@pytest.mark.parametrize(
+    ("net", "nodes", "space_group"),
+    [
+        ("spn", ["N10", "N16"], "F-43m"),
+        ("pyr", ["N10", "N16"], "P2_13"),
+        ("tbo", ["N10", "N409"], "Pa-3"),
+    ],
+)
+def test_clusters_that_fit_in_many_ways_are_put_alike(
+    builder, database, net, nodes, space_group
+):
+    framework = builder.build_by_type(
+        database.get_topology(net),
+        {n: database.get_building_block(name) for n, name in enumerate(nodes)},
+        settle=False,
+    )
+    assert symmetry(framework)[0] == space_group
 
 
 def turned(linker, degrees):
@@ -160,13 +181,23 @@ def test_settled_zif8_keeps_the_symmetry(builder, database):
     assert framework.atoms.cell.cellpar()[0] == pytest.approx(16.97, rel=0.01)
 
 
+@pytest.mark.parametrize(
+    ("net", "node"),
+    [
+        # The rings of UiO-66 are coplanar with their carboxylates anyway.
+        ("fcu", "N419"),
+        # One cell of MOF-5 has three rings at 45 degrees, related by a
+        # threefold axis. There are four such axes, and three others are found
+        # as images of this one only.
+        ("pcu", "N16"),
+    ],
+)
 def test_linkers_that_are_alike_already_are_left_alone(
-    builder, database, monkeypatch
+    builder, database, monkeypatch, net, node
 ):
-    """The rings of UiO-66 are coplanar with their carboxylates anyway."""
-    alike = build(builder, database, "fcu", ["N419"], "E14")
+    alike = build(builder, database, net, [node], "E14")
     monkeypatch.setattr(
         builder_module, "_turn_alike", lambda topology, draft, *_: draft
     )
-    apart = build(builder, database, "fcu", ["N419"], "E14")
+    apart = build(builder, database, net, [node], "E14")
     np.testing.assert_array_equal(alike.atoms.positions, apart.atoms.positions)
