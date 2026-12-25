@@ -70,7 +70,9 @@
 The default `gap` of `Builder.build`, 3.4, is the distance between the layers of
 graphite.
 
-Two values have no name in the code. `Locator.locate` stops at an RMSD below 1e-4.
+`Locator.locate` stops at an RMSD below `_PERFECT_RMSD`, 1e-4, and takes a new fit only if it
+is better by `_RMSD_NOISE`, 1e-6. `Locator.calculate_rmsds` does the same search for many
+blocks together, and `_MAX_DISTANCES` limits its memory. One value has no name in the code:
 `Builder._locate_nodes`, which places the nodes if orientations are not optimized, repeats
 the search with a finer grid when a slot is more than 1 % worse than the best fit of the
 same block.
@@ -386,6 +388,32 @@ there are, and `decompose` refuses the framework.
   on a cell face ends up at 0, never at 1, because some CIF readers count atoms on the
   boundary twice. `_FACE_TOLERANCE` in `src/pormake/framework.py` is half of the last
   digit that a CIF file holds.
+
+## Blocks on the faces of the cell in the 3D view
+
+A block on a face belongs to both sides of the cell and is drawn on both. Bent linkers push
+blocks up to 2 Å off the face, by the same length in a small cell and in a large one, while
+large nets have blocks that are closer to a face without being on it. So neither a length nor
+a share of the cell can tell them apart. `src/pormake/web/static/render/faces.js` asks the net
+instead: it puts every block in the middle between its neighbours, which only depends on the
+bonds, and sees which blocks lie in one plane. The plane is on the face if the median of its
+blocks is.
+
+| Constant | Value | Meaning and reason |
+| --- | --- | --- |
+| `EXACT` | 0.1 Å | A plane this close to the face is on it. More than rounding, less than any distance between two planes of blocks |
+| `NEAR` | 1.2 Å | It may be this far away if it is alone there. The centre of a cluster with a group on one side is not on the node |
+| `CLEARLY` | 3 | Alone means that the next plane is this many times further away |
+| `MOST` | 0.15 | A block that is further from the face than this share of the cell is not repeated. Bent linkers in small cells reach 0.144 |
+| `SAME` | 1e-4 | Blocks have the same place in the net if they differ by less, in cell lengths. The equations are solved to 1e-8 |
+| `ATOM_ON_FACE` in `pieces.js` | 0.1 Å | For atoms and molecules that are joined to no other block |
+
+In 69 structures on 17 nets (1428 places on a face among 10899), this misses none and adds
+none. A limit of 1 % of the cell misses 336, 3 % misses 92 and adds 34, and 1.2 Å misses 69
+and adds 14. Structures on `ths` are left out: bent linkers fold that net so much that its
+blocks have no plane any more. In 866 bundled nets, whose nodes are exactly in place, 710 of 260455 places beside a face count as on
+it (1 %: 1031, 3 %: 4746, 1.2 Å: 3640). There the net has another shape than the middle
+between the neighbours gives; one block more is drawn.
 
 ## Limits of downloads and of the web page
 

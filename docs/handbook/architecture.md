@@ -210,15 +210,17 @@ it, the number of strands.
 
 | Question | Files |
 | --- | --- |
-| What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `hydrogen.js` (hydrogen bonds, which no file lists), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
+| What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `faces.js` (which of them are on a face of the cell), `hydrogen.js` (hydrogen bonds, which no file lists), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
 | How does it look in motion? | `raster.js` with `glsl-raster.js`: visible surfaces, shadows, occlusion, light, smooth edges, depth of field |
 | How does it look at rest? | `path.js` with `glsl-path.js`: path tracing and its denoiser; `bvh.js` finds what a ray meets |
 | What do both share? | `glsl-common.js` (shapes, materials, camera), `studio.js` (lamps, table, backdrop), `albedo.js`, `finish.js` (glare and film) |
 | Where does the user look? | `camera.js`, and `flight.js` for the way through the pores |
 | What can the user find out? | `pores.js`, `ruler.js` |
 | What can the user choose and keep? | `tools.js`, `picture.js`, `film.js` (MP4), `model.js` (GLB) |
+| What do other pages use? | `own.js` (scenes whose parts move), `parts.js` (molecules and structures as parts), `painter.js` (pictures without a view), `check.js` (says what is wrong with an argument) |
+| What runs beside the page? | `background.js`, `worker.js` |
 
-Four rules hold it together:
+Five rules hold it together:
 
 - **Nothing is drawn when nothing changes.** `Viewer.#go` starts the frames, and they end
   when the picture is finished.
@@ -229,6 +231,89 @@ Four rules hold it together:
   changes in the other, or the picture jumps when it comes to rest.
 - **The model turns, the studio does not.** The camera, the lamps and the table stay where
   they are, as on a turntable, so the light falls well on every side.
+- **A tree of the scene is never older than the scene.** Path tracing and reflections find
+  what a ray meets with a tree that takes a while to make. When parts move, it is dropped at
+  once, and a new one is made when they are at rest. Until then there is no ray that could
+  meet what is no longer there.
+
+### The 3D view for other pages
+
+Other pages can use the view without the rest of the web app. They serve the folder
+`pormake/web/static`, of which they need `viewer.js`, `viewer.css` and `render/`, and
+import from `viewer.js` as a module. Nothing is loaded from elsewhere.
+
+```html
+<link rel="stylesheet" href="/static/viewer.css">
+<div id="view" style="position: relative; width: 600px; height: 400px"></div>
+<script type="module">
+  import { Viewer, crystalParts } from "/static/viewer.js";
+
+  const { cif, owners } = await (await fetch("/HKUST-1.json")).json();
+  const viewer = new Viewer(document.getElementById("view"));
+  const { parts } = crystalParts(cif, { owners });
+  viewer.showParts(parts);
+  viewer.onPick = (source) => console.log(source);
+  let time = 0;
+  viewer.onFrame = (seconds) => {
+    time += seconds;
+    if (time < 5) viewer.move([{ part: 0, shift: [0, 0, time] }]);
+  };
+</script>
+```
+
+Here `cif` is what `Framework.write_cif` writes, and `owners` is
+`framework.atom_slots.tolist()`. They have the same order of atoms.
+
+The element needs a size and `position: relative`. The colors around the picture come from
+the CSS variables `--page`, `--text`, `--muted`, `--accent`, `--bad` and `--selected`.
+
+| Name | Use |
+| --- | --- |
+| `Viewer` | A view in an element. `showParts` shows a scene of one's own, `move` moves its parts, `showNet`, `showBlock` and `showStructure` show what the web app shows. `onPick`, `onFrame` and `onRest` tell the page what happens. `destroy` gives everything back |
+| `Painter` | Pictures of scenes on canvases of the page. One painter needs one WebGL context for any number of pictures; browsers allow about 16 |
+| `moleculePart`, `crystalParts`, `cellPart` | A molecule, the blocks of a structure and the edges of a cell as parts |
+| `elementLook`, `typeColor` | The look of an element, and the color of a type of node or edge |
+| `STUDIOS` | The lamps, table and backdrop of `bright` and `dark`, to make others from |
+| `turnAbout`, `combineTurns` | Turns as quaternions `[x, y, z, w]` |
+
+Lengths are in ångström. All data are plain objects and lists, described by the types `Part`
+and `Look` and the comments in `viewer.js`. A wrong argument is an error that says what is
+wrong and where, and then nothing has changed.
+
+- **Public** are the names that `viewer.js` exports, the methods and fields of `Viewer` and
+  `Painter` with a comment that begins with `/**`, and what these comments say. A change
+  that breaks a page needs an entry in the changelog.
+- **Everything else may change at any time**: the files in `render/`, all other fields, and
+  how the picture looks to the last pixel.
+
+`tests/integration/view_checks.js` uses the view as such a page does. It fails when a public
+name is missing or new, or does not do what is written here. Add a check for each new name.
+
+Two choices suit pages with many or small pictures. The quality `sharp` draws all pixels
+while something moves and traces no rays, and `drawNow` draws all frames that a picture
+needs at once, instead of one with each frame of the screen.
+
+## What a framework tells about its making
+
+`Framework.info` keeps the steps of a build for programs that show or check them. All are in
+one frame: the axes and the origin stay, and no block jumps to another cell between two steps.
+
+| Step | Net | Blocks |
+| --- | --- | --- |
+| Blocks placed on the scaled net | `info["before_settling"]["topology"]` | `info["before_settling"]["located_bbs"]` |
+| After settling | `info["topology"]` | `info["located_bbs"]` |
+| Finished | the same | `framework.atoms`; `framework.atom_slots` holds the slot of each |
+
+The connection points `X` of the blocks are no atoms of the framework. With `wrap=True`,
+atoms lie in the cell and are whole lattice vectors away from those of the blocks. A block
+that replaces another one, such as a cap, comes in after settling, so the first step still
+has the other one. `PeriodicBuilder` places and refines blocks in one step and has no
+`before_settling`, and packed frameworks have none either.
+
+`atom_slots` compares the atoms with the blocks, so it still works when atoms were relaxed,
+listed in another order or packed. If atoms were added or removed, it is an error, because
+a wrong slot would look like a right one. Protected by
+`tests/integration/test_build_steps.py`.
 
 ## Trust boundaries
 
