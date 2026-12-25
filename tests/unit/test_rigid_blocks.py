@@ -5,7 +5,7 @@ from settling_tools import DATA, bonds_and_angles, build, joined_blocks
 
 from pormake.contacts import CLASH_FRACTION, total_overlap
 from pormake.edge_ends import resolve_edge_ends
-from pormake.rigid_blocks import MIN_BEND, RigidBlocks
+from pormake.rigid_blocks import MIN_BEND, PACE_STEPS, RigidBlocks
 from pormake.twist import (
     CLASH_WEIGHT,
     connection_groups,
@@ -99,6 +99,28 @@ def test_derivative_agrees_with_finite_differences(case):
         np.testing.assert_allclose(
             jacobian @ step, slope, atol=1e-6 * np.abs(slope).max()
         )
+
+
+@pytest.mark.parametrize("clearance", [1.0, 1.08])
+def test_lists_of_close_atoms_hold_until_they_are_outdated(clearance):
+    """A model that kept its lists sees the same overlap as a new one."""
+    model = model_of(BIPHENYL)
+    model.clearance = clearance
+    rng = np.random.default_rng(5)
+    arrangement, kept = model.placed, []
+    model.find_pairs(arrangement)
+    for size in [0.02] * 8 + [0.4] * 2 + [0.02] * 8:
+        step = size * rng.normal(size=model.n_motions)
+        step[-6:] /= 10
+        arrangement = model.moved(arrangement, step)
+        kept.append(not model._is_outdated(arrangement))
+        if not kept[-1]:
+            model.find_pairs(arrangement)
+        residuals, _ = model.residuals(arrangement)
+        new = model_of(BIPHENYL)
+        new.clearance = clearance
+        assert residuals @ residuals == pytest.approx(new.strain(arrangement))
+    assert 0 < sum(kept) < len(kept)
 
 
 def test_only_the_shape_counts():
@@ -309,3 +331,38 @@ def test_pairs_of_atoms_have_distinct_codes_with_short_integers():
 
     assert len(np.unique(codes)) == len(codes)
     np.testing.assert_array_equal(short, codes)
+
+
+class TestDescent:
+    """A search that is one of many ends where going on is not worth it."""
+
+    @pytest.fixture(scope="class")
+    def model(self):
+        # The last of its 26 steps change next to nothing.
+        return model_of(ETHER)
+
+    def descend(self, model, **options):
+        motions = scipy.sparse.identity(model.n_motions, format="csr")
+        return model.descend(disturbed(model, 0.1), motions, 60, **options)
+
+    def test_without_a_goal_it_is_a_relaxation(self, model):
+        path = self.descend(model)
+        relaxed, strain = model.relax(disturbed(model, 0.1))
+        assert path.strains[-1] == pytest.approx(strain, rel=1e-9)
+        np.testing.assert_allclose(
+            path.arrangement.cell, relaxed.cell, atol=1e-6
+        )
+        assert (np.diff(path.strains) <= 0).all()
+
+    def test_it_ends_where_little_changes(self, model):
+        exact, rough = self.descend(model), self.descend(model, goal=np.inf)
+        assert rough.is_done
+        assert len(rough.strains) < len(exact.strains)
+        assert rough.strains[-1] == pytest.approx(exact.strains[-1], rel=1e-3)
+
+    def test_it_ends_far_from_a_goal(self, model):
+        """How long it goes on depends on steps and never on time."""
+        rough = self.descend(model, goal=np.inf)
+        hopeless = self.descend(model, goal=-1e9)
+        assert hopeless.is_done
+        assert PACE_STEPS < len(hopeless.strains) < len(rough.strains)

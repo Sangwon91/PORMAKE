@@ -1,4 +1,5 @@
 import sys
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -17,7 +18,7 @@ from settling_tools import (
 import pormake
 from pormake import settling, subgroups
 from pormake.fits import good_fits
-from pormake.joint_symmetry import Shapes, Symmetry
+from pormake.joint_symmetry import Shapes, Symmetry, _is_closed
 from pormake.rigid_blocks import RigidBlocks
 from pormake.settling import SAME_STRAIN, settle
 
@@ -187,6 +188,24 @@ def test_the_cell_does_not_depend_on_names(case):
         settled = settle(*relabelled(*turned(*structure, change), change))
         volumes.append(abs(np.linalg.det(settled.cell)))
     assert np.ptp(volumes) < 1e-3 * max(volumes)
+
+
+def test_search_does_not_repeat_its_work(monkeypatch):
+    """The strain is calculated 947 times, and 1555 times if each start is
+    followed to its end, even where another one has led to the same place.
+    """
+    n_strains = 0
+    rows = RigidBlocks._rows
+
+    def counted(self, arrangement):
+        nonlocal n_strains
+        n_strains += 1
+        return rows(self, arrangement)
+
+    monkeypatch.setattr(RigidBlocks, "_rows", counted)
+    settled = settle(*joined_blocks(build(*RHO)))
+    assert settled.space_group == "I-43m"
+    assert n_strains < 1200
 
 
 class TestRidge:
@@ -581,6 +600,52 @@ class TestSymmetry:
             assert model.strain(image) == pytest.approx(
                 model.strain(given), rel=1e-4
             )
+
+    @pytest.fixture(scope="class")
+    def compared(self):
+        """A larger cell, whose translations map it onto itself."""
+        model = RigidBlocks(
+            *joined_blocks(build("pcu", "N16", "E14", (2,) * 3))
+        )
+        symmetry, shapes = Symmetry(model), Shapes(model)
+        action = symmetry.action(symmetry.full.members, model.placed.cell)
+        return model, shapes, action
+
+    def test_operations_that_a_structure_has_are_used(self, compared):
+        """What they do is known, so few of the others are compared."""
+        model, shapes, action = compared
+        comparison = shapes.compare(action, model.placed)
+        assert len(action.members) == 384
+        assert len(comparison.corrections) <= 48
+        for g in range(0, 384, 17):
+            alone = replace(action.subset([g]), group=None)
+            one = shapes.compare(alone, model.placed)
+            assert comparison.turns[g] == pytest.approx(one.turns[0], abs=1e-2)
+            np.testing.assert_allclose(
+                comparison.corrections[comparison.rows[g]],
+                one.corrections[0],
+                atol=1e-4,
+            )
+
+    def test_mean_over_a_group_is_that_over_all_operations(self, compared):
+        model, _, action = compared
+        values = np.random.default_rng(0).normal(size=(model.n, 3))
+        total = np.zeros_like(values)
+        for bodies, turn in zip(action.bodies, action.turns, strict=True):
+            total[bodies] += values @ turn
+        np.testing.assert_allclose(
+            action.mean(values, action.bodies, action.turns),
+            total / len(action.bodies),
+            atol=1e-12,
+        )
+
+    def test_a_group_with_an_element_missing_is_none(self, compared):
+        model, *_ = compared
+        symmetry = Symmetry(model)
+        for group in symmetry.subgroups(symmetry.full, set()):
+            assert _is_closed(symmetry.full.group, group.members)
+            assert not _is_closed(symmetry.full.group, group.members[1:])
+            assert not _is_closed(symmetry.full.group, group.members[:-1])
 
     def test_layers_are_equivalent(self):
         """Operations that exchange them come on top of those of one layer."""
