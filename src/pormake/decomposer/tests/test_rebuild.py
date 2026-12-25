@@ -2,9 +2,11 @@
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 import pormake as pm
 from pormake.assembly.fits import good_fits
+from pormake.assembly.methyl import find_methyls
 from pormake.decomposer import proof
 from pormake.decomposer.matching import fit
 from pormake.decomposer.proof import SETTLED
@@ -110,6 +112,42 @@ def test_a_proof_shows_where_the_net_puts_the_blocks_and_where_they_settle(
     assert "with the blocks settled" in outcome.conclusion
     same = zif8.build(net="ideal").atoms.positions
     np.testing.assert_allclose(settled.framework.atoms.positions, same)
+
+
+@pytest.mark.parametrize("angle", [25, 60])
+def test_turned_methyl_groups_do_not_count_as_a_difference(zif8, angle):
+    """Files often show one of several places of their hydrogen atoms."""
+    database = pm.Database()
+    framework = pm.Builder().build_by_type(
+        database.get_topo("sod"),
+        {0: database.get_bb("N_tetrahedral_Zn")},
+        {(0, 0): database.get_bb("E_2-methylimidazolate")},
+    )
+    positions = framework.atoms.positions
+    groups = find_methyls(framework)
+    assert len(groups) == 24
+    for parent, carbon, light in groups:
+        # The group may lie in another cell than the atom it hangs on.
+        axis = framework.atoms.get_distance(
+            parent, carbon, mic=True, vector=True
+        )
+        turn = Rotation.from_rotvec(
+            np.radians(angle) * axis / np.linalg.norm(axis)
+        )
+        arms = framework.atoms.get_distances(
+            carbon, light, mic=True, vector=True
+        )
+        positions[light] = positions[carbon] + turn.apply(arms)
+    turned = pm.decompose(framework).verify()
+
+    settled, same = turned.worst(SETTLED), zif8.verify().worst(SETTLED)
+    assert settled.is_reproduced
+    assert settled.max_heavy_displacement < 0.05
+    # The groups themselves do differ, and the check says so.
+    assert settled.max_displacement > 0.4 > same.max_displacement
+    assert turned.without_twist == pytest.approx(
+        zif8.verify().without_twist, abs=0.01
+    )
 
 
 def test_only_the_settled_entry_runs_out_of_time(zif8, monkeypatch):
