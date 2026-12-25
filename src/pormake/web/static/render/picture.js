@@ -2,6 +2,7 @@
 // around the model.
 
 import { clamp, quasiRandom } from "./math.js";
+import { PROBE_DIRECTIONS } from "./raster.js";
 
 export const LARGEST = 4096; // pixels along each side
 // Large pictures are traced in strips, because the sums of all samples would
@@ -13,6 +14,8 @@ const samplesFor = (nPixels) => Math.round(clamp(1.28e8 / nPixels, 32, 128));
 const FIRST_CHECK = 16;
 const BUDGET = 20; // milliseconds of each frame, more than usual, as someone waits
 const FRAMES = 32; // of the picture for motion, where path tracing is not possible
+const PIXELS_AT_ONCE = 1.5e6; // of these, so that small pictures do not wait for the screen
+const PROBE_FRAMES = 3;
 
 // Waits for the next frame, and ends the work if it can no longer succeed.
 export async function nextFrame({ gl }, signal) {
@@ -61,21 +64,22 @@ async function trace({ gpu, path }, uniforms, view, options) {
 // The same from the picture for motion.
 async function draw({ gpu, raster }, viewOf, lens, { width, height, report, signal }) {
   raster.resize(width, height);
-  while (!raster.probe(8)) await nextFrame(gpu, signal);
+  while (!raster.probe(Math.ceil(PROBE_DIRECTIONS / PROBE_FRAMES))) await nextFrame(gpu, signal);
+  const atOnce = Math.max(1, Math.floor(PIXELS_AT_ONCE / (width * height)));
   let view;
   for (let i = 0; i < FRAMES; i += 1) {
     const [x, y] = quasiRandom(i);
     view = viewOf([(2 * x - 1) / width, (2 * y - 1) / height]);
     raster.render(view, { isStill: i > 0, share: 1 / (i + 1) });
     report((i + 1) / FRAMES);
-    await nextFrame(gpu, signal);
+    if ((i + 1) % atOnce === 0) await nextFrame(gpu, signal);
   }
   return { texture: raster.focus(view, lens), isBorrowed: true };
 }
 
-// Returns a PNG. `stage` holds what draws: gpu, raster, path, finish, scene,
+// Returns a canvas with the picture. `stage` holds what draws: gpu, raster, path, finish, scene,
 // camera, studio and lens. `report` is told which share is done.
-export async function takePicture(stage, options) {
+export async function drawPicture(stage, options) {
   const { gpu, raster, path, finish, scene, camera, studio, lens } = stage;
   const { width, height } = options;
   const viewOf = (shift) => camera.view(scene, { hasTable: studio.hasTable, shift });
@@ -95,6 +99,12 @@ export async function takePicture(stage, options) {
   gpu.release(shown, light.isBorrowed ? null : light);
   const canvas = Object.assign(document.createElement("canvas"), { width, height });
   canvas.getContext("2d").putImageData(new ImageData(data, width, height), 0, 0);
+  return canvas;
+}
+
+// The same as a PNG.
+export async function takePicture(stage, options) {
+  const canvas = await drawPicture(stage, options);
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The browser could not write the picture."))), "image/png");
   });

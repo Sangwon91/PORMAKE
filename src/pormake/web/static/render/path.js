@@ -7,7 +7,7 @@ import { Program } from "./gl.js";
 const ROUNDS = 5; // of the denoiser
 
 export class PathTracer {
-  constructor(gpu, { budget = 13, tile = 128 } = {}) {
+  constructor(gpu, { budget = gpu.isSlow ? 60 : 13, tile = gpu.isSlow ? 32 : 128 } = {}) {
     Object.assign(this, { gpu, budget, tileSize: tile });
     const make = (name, fragment) => new Program(gpu, { name, fragment });
     this.programs = {
