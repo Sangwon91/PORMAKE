@@ -79,9 +79,16 @@ jobs:
   test:
     strategy:
       fail-fast: false
+      # GitHub often has no free macOS runner, and cancels a job that found none
+      # after 15 minutes. So pull requests do not wait for one. macOS is tested
+      # once they are merged and before a release, on one version of Python: the
+      # others differ from it in the same way as on Linux.
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
-        os: ["ubuntu-22.04", "macos-latest"]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-22.04"]' || '["ubuntu-22.04", "macos-latest"]') }}
+        exclude:
+          - {os: macos-latest, python-version: "3.12"}
+          - {os: macos-latest, python-version: "3.13"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
