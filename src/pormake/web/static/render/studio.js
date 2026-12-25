@@ -3,11 +3,12 @@
 // left above, a wide weak one on the right to open the shadows, and a strip
 // behind that draws bright edges.
 
+import { demand, readChoice, readList, readNumber, readObject, readPoint } from "./check.js";
 import { cross, dot, mix, scale, smoothstep, unit } from "./math.js";
 
 // Directions are x to the right, y up, z to the camera. Sizes are the half
 // width and height that a soft box would have at distance 1.
-const SCENES = {
+export const STUDIOS = {
   bright: {
     boxes: [
       { from: [-0.62, 0.95, 0.55], size: [0.24, 0.24], color: [1, 0.965, 0.92], power: 23 },
@@ -33,6 +34,47 @@ const SCENES = {
     lamp: 2.2,
   },
 };
+for (const studio of Object.values(STUDIOS)) freeze(studio);
+
+// Pages take a studio as the pattern for their own, which must not change it.
+function freeze(value) {
+  if (typeof value === "object") Object.values(value).forEach(freeze);
+  Object.freeze(value);
+}
+
+// A studio of another page: the name of one, or an object like those above.
+export function readStudio(studio, names) {
+  if (typeof studio === "string") return readChoice(studio, names, "The studio");
+  const what = "The studio";
+  const { boxes, room, floor, backdrop } = readObject(studio, Object.keys(STUDIOS.bright), what);
+  const above = { low: 0 };
+  const color = (value, of) => demand(readPoint(value, of).every((v) => v >= 0), `${of} must not be negative.`);
+  demand(readList(boxes, "The boxes of the studio").length === 3, "The studio must have three boxes.");
+  boxes.forEach((box, i) => {
+    const which = `box ${i} of the studio`;
+    readObject(box, ["from", "size", "color", "power"], which);
+    readPoint(box.from, `"from" of ${which}`);
+    demand(readList(box.size, `The size of ${which}`).length === 2, `The size of ${which} must be [width, height].`);
+    for (const v of box.size) readNumber(v, `The size of ${which}`, above);
+    color(box.color, `The color of ${which}`);
+    readNumber(box.power, `The power of ${which}`, above);
+  });
+  readObject(room, ["back", "front", "top"], "The room of the studio");
+  for (const side of ["front", "top"]) color(room[side], `"${side}" of the room of the studio`);
+  if (room.back) color(room.back, `"back" of the room of the studio`);
+  readObject(floor, ["radiance", "roughness", "index"], "The floor of the studio");
+  readNumber(floor.radiance, "The radiance of the floor", above);
+  readNumber(floor.roughness, "The roughness of the floor", { low: 0, high: 1 });
+  readNumber(floor.index, "The index of the floor", { low: 1, high: 3 });
+  readObject(backdrop, ["low", "high", "glow"], "The backdrop of the studio");
+  if (backdrop.low) color(backdrop.low, "The low part of the backdrop");
+  readNumber(backdrop.high, "The high part of the backdrop", above);
+  readNumber(backdrop.glow, "The glow of the backdrop", above);
+  readNumber(studio.exposure, "The exposure of the studio", above);
+  readNumber(studio.lamp, "The lamp of the studio", above);
+  return studio;
+}
+
 // Without a table, some light still comes from below.
 const GROUND = 0.42;
 
@@ -86,12 +128,14 @@ function measureRoom(room, steps = 48) {
   return { onTable, mean };
 }
 
-// Everything that the shaders need to know about a scene. `view` is how far one
-// sees inside of a structure; there is no table then, but a lamp beside the
-// camera and some haze, in which the end of the structure disappears.
-export function makeStudio(name, { view = Infinity } = {}) {
+// Everything that the shaders need to know about a studio: the name of one, or
+// "transparent" for no table, or an object like those in STUDIOS. `view` is how
+// far one sees inside of a structure; there is no table then, but a lamp beside
+// the camera and some haze, in which the end of the structure disappears.
+export function makeStudio(studio, { view = Infinity } = {}) {
+  const name = typeof studio === "string" ? studio : "own";
   const isTransparent = name === "transparent";
-  const { boxes, room: walls, floor, backdrop, exposure, lamp } = SCENES[isTransparent ? "bright" : name];
+  const { boxes, room: walls, floor, backdrop, exposure, lamp } = name === "own" ? studio : STUDIOS[isTransparent ? "bright" : name];
   const lights = boxes.map(makeBox);
   const isInside = view < Infinity;
   const table = !isInside && !isTransparent;

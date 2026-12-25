@@ -22,6 +22,7 @@ def framework():
         database.get_topo("pcu"),
         {0: database.get_bb("N16")},
         {(0, 0): database.get_bb("E1")},
+        max_enlarged_atoms=0,
     )
 
 
@@ -116,6 +117,7 @@ def test_atoms_that_collide_are_not_bonded():
         {0: database.get_bb("N138")},
         {(0, 0): database.get_bb("E15")},
         settle=False,
+        max_enlarged_atoms=0,
     )
     with tempfile.TemporaryDirectory() as folder:
         framework.write_cif(f"{folder}/built.cif")

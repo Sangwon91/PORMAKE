@@ -38,9 +38,10 @@ const isShown = (view) => !$("build").disabled
 
 // Clicks here and there in the picture until something came of it.
 async function clickUntil(test, what) {
-  const { left, top, width, height } = $("viewer").getBoundingClientRect();
   for (let y = 0.5; y < 0.9; y += 0.04) {
     for (let x = 0.1; x < 0.9; x += 0.03) {
+      // A click can change what is above the picture, which moves it.
+      const { left, top, width, height } = $("viewer").getBoundingClientRect();
       const place = { clientX: left + x * width, clientY: top + y * height, pointerId: 1, bubbles: true };
       for (const type of ["pointerdown", "pointerup"]) $("viewer").dispatchEvent(new PointerEvent(type, place));
       if (test()) return;

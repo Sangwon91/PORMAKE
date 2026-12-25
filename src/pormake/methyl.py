@@ -8,7 +8,9 @@ windows of ZIF-8, hydrogen atoms would come as close as 1.4 angstrom.
 
 import numpy as np
 
+from .choice import first_lowest
 from .contacts import _touching_pairs, clash_radii
+from .twist import CLASH_WEIGHT
 
 # Angles (degrees) to try. The group looks the same after 120 degrees, and
 # small turns come first, since the first of equally good ones is taken.
@@ -97,10 +99,10 @@ def turn_methyls(bbs, cell):
                 tried[:, :, np.newaxis] - there[:, np.newaxis], axis=-1
             )
             limits = radii[light][:, np.newaxis] + radii[others]
-            costs = np.sum(
+            costs = CLASH_WEIGHT * np.sum(
                 np.maximum(1 - distances / limits, 0.0) ** 2, axis=(1, 2)
             )
-            best = int(np.argmax(costs <= costs.min() + 1e-6))
+            best = first_lowest(costs)
             if best:
                 positions[light] = tried[best]
                 changed.add(slot)

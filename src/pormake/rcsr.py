@@ -3,6 +3,8 @@
 RCSR has no endpoint for a single net, so whole data files are fetched the
 first time they are needed and then served from a per-user cache. A cached
 file is only fetched again when :meth:`RcsrClient.update` is called.
+
+Programs without network or cache can hand over the files themselves.
 """
 
 import difflib
@@ -21,8 +23,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .log import logger
-from .net import NetDescription
-from .rcsr_format import parse_layers, parse_nets, parse_rods
+from .net import NetDescription, NetFormatError
+from .rcsr_format import (
+    find_periodicity,
+    parse_layers,
+    parse_nets,
+    parse_rods,
+)
 
 # Tried in order. rcsr.net refuses HTTPS, so its mirror on GitHub comes first.
 BASE_URLS = (
@@ -117,32 +124,60 @@ class RcsrClient:
     offline : bool, optional
         Forbid network use; cached files keep working. Defaults to whether
         ``PORMAKE_OFFLINE`` is set to something other than ``0``.
+    files : str, os.PathLike or iterable of them, optional
+        Data files of RCSR, each as its path or its whole text. Only these
+        are used then: the cache is neither read nor written, and no
+        connection is opened.
 
     Attributes
     ----------
-    cache_dir : pathlib.Path
-        Directory of the cached data files. Files downloaded by hand can be
-        put there under their RCSR names.
+    cache_dir : pathlib.Path or None
+        Directory of the cached data files, or ``None`` if ``files`` are given.
+        Files downloaded by hand can be put there under their RCSR names.
     offline : bool
         Whether network use is forbidden.
+    given : tuple of str or None
+        RCSR's names of the ``files``, such as ``"3dall.txt"``, or ``None`` if
+        the cache is used.
 
     Raises
     ------
     RcsrCacheError
         If no directory is given and the user has no home directory.
+    NetFormatError
+        If one of ``files`` is no data file of RCSR. This is a ``ValueError``.
+    OSError
+        If one of ``files`` cannot be read.
     """
 
     def __init__(
-        self, cache_dir: Path | None = None, offline: bool | None = None
+        self,
+        cache_dir: Path | None = None,
+        offline: bool | None = None,
+        files: str | os.PathLike | Iterable[str | os.PathLike] | None = None,
     ):
-        """Choose the cache directory; nothing is read or fetched yet."""
+        """Read the given files, or choose the cache without reading it."""
+        self._warned_about_cache = False
+        if files is not None:
+            self.cache_dir = None
+            self.offline = True
+            self._loaded = _read_given(files)
+            self.given = tuple(self._loaded)
+            return
+        self.given = None
         if offline is None:
             offline = os.environ.get("PORMAKE_OFFLINE", "") not in ("", "0")
         self.cache_dir = Path(cache_dir or _default_cache_dir())
         self.offline = offline
         # File name -> net name -> net, for the files read so far.
         self._loaded: dict[str, dict[str, NetDescription]] = {}
-        self._warned_about_cache = False
+
+    @property
+    def _files(self) -> list[_DataFile]:
+        """The data files to search, in this order."""
+        return [
+            f for f in _DATA_FILES if self.given is None or f.name in self.given
+        ]
 
     def names(self, periodicity: int | None = None) -> list[str]:
         """Return the sorted names of the nets published by RCSR.
@@ -159,9 +194,15 @@ class RcsrClient:
         RcsrError
             If a needed data file cannot be provided.
         """
-        files = [f for f in _DATA_FILES if periodicity in (None, f.periodicity)]
-        if not files:
+        names = {f.periodicity: f.name for f in _DATA_FILES}
+        if periodicity not in (None, *names):
             raise ValueError(f"periodicity must be 1, 2, or 3: {periodicity!r}")
+        files = [f for f in self._files if periodicity in (None, f.periodicity)]
+        # An empty list would claim that there are no such nets.
+        if periodicity is not None and not files:
+            raise RcsrOfflineError(
+                f"{names[periodicity]} is not among the given files of RCSR."
+            )
         return sorted(name for f in files for name in self._nets(f))
 
     def get(self, name: str) -> NetDescription:
@@ -181,7 +222,7 @@ class RcsrClient:
             If a needed data file cannot be provided.
         """
         # What is at hand comes first: it may make a download unnecessary.
-        for data_file in sorted(_DATA_FILES, key=self._is_missing):
+        for data_file in sorted(self._files, key=self._is_missing):
             if net := self._nets(data_file).get(name):
                 return net
         raise TopologyNotFoundError(
@@ -198,10 +239,14 @@ class RcsrClient:
         Raises
         ------
         RcsrOfflineError
-            If network use is forbidden.
+            If network use is forbidden, or the files were given.
         RcsrDownloadError
             If a file cannot be downloaded. Its cached copy is kept.
         """
+        if self.given is not None:
+            raise RcsrOfflineError(
+                "cannot update RCSR data that was given as files"
+            )
         if self.offline:
             raise RcsrOfflineError("cannot update RCSR data while offline")
         with _LOADING:
@@ -222,13 +267,16 @@ class RcsrClient:
 
     def _load(self, data_file: _DataFile) -> dict[str, NetDescription]:
         """Do the work of ``_nets`` for one thread at a time."""
+        if data_file.name in self._loaded:
+            return self._loaded[data_file.name]
         path = self.cache_dir / data_file.name
         if self._is_missing(data_file):
             if self.offline:
                 raise RcsrOfflineError(
                     f"{data_file.name} is not cached and network use is "
                     "disabled. Run once with network access, or download "
-                    f"{BASE_URLS[0]}{data_file.name} and save it as {path}."
+                    f"{BASE_URLS[0]}{data_file.name} and save it as {path} or "
+                    "pass it to Database(rcsr_files=...)."
                 )
             failed_at, message = _FAILED.get(_attempt(path), (0, ""))
             if message and time.monotonic() - failed_at < RETRY_SECONDS:
@@ -297,7 +345,8 @@ class RcsrClient:
                 f"cannot download {data_file.name} from RCSR.",
                 *failures,
                 "Check the network connection, or download the file by hand "
-                f"and save it as {path}. The download is not tried again for "
+                f"and save it as {path} or pass it to "
+                "Database(rcsr_files=...). The download is not tried again for "
                 f"{RETRY_SECONDS // 60} minutes, unless you call "
                 "Database.update_topologies().",
             ]
@@ -389,15 +438,65 @@ def _read_nets(
         If ``content`` is not a complete data file, e.g. an HTML error page
         or a download that was cut off.
     """
-    text = content.decode("utf-8", errors="replace")
-    # A file that was cut off can still hold thousands of good records.
-    if text.rstrip()[-20:].split()[-2:] != ["start", "-1"]:
-        raise ValueError("not a complete RCSR data file (no end marker)")
+    text = _decode(content)
     try:
         nets = data_file.parse(text, data_file.name)
     except Exception as error:
         raise ValueError(f"cannot parse it: {error!r}") from error
     return {net.name: net for net in nets}
+
+
+def _decode(content: bytes) -> str:
+    """Return the text of a data file, or raise ``ValueError`` if it is none."""
+    # Some editors put a mark at the start, which would hide the first record.
+    text = content.decode("utf-8-sig", errors="replace")
+    # A file that was cut off can still hold thousands of good records.
+    if text.rstrip()[-20:].split()[-2:] != ["start", "-1"]:
+        raise ValueError("not a complete RCSR data file (no end marker)")
+    return text
+
+
+def _read_given(
+    files: str | os.PathLike | Iterable[str | os.PathLike],
+) -> dict[str, dict[str, NetDescription]]:
+    """Return the nets of data files that the user has, by RCSR's file name.
+
+    Raises
+    ------
+    NetFormatError
+        If one of them is no data file of RCSR.
+    ValueError
+        If two of them are the same one of RCSR's files.
+    """
+    if isinstance(files, str | os.PathLike):
+        files = [files]
+    given = {}
+    for file in files:
+        # No path has several lines, and a download may have been empty.
+        is_text = isinstance(file, str) and ("\n" in file or not file.strip())
+        content = (
+            file.encode(errors="replace")
+            if is_text
+            else Path(file).read_bytes()
+        )
+        try:
+            periodicity = find_periodicity(_decode(content))
+            if periodicity is None:
+                raise ValueError("it holds no readable net")
+            (data_file,) = (
+                f for f in _DATA_FILES if f.periodicity == periodicity
+            )
+            nets = _read_nets(content, data_file)
+        except ValueError as error:
+            raise NetFormatError(
+                f"cannot use {'the given text' if is_text else file} as RCSR "
+                f"data: {error}. It must be 3dall.txt, 2dall.txt or 1dall.txt "
+                f"as {BASE_URLS[0]} has them."
+            ) from error
+        if data_file.name in given:
+            raise ValueError(f"{data_file.name} of RCSR was given twice")
+        given[data_file.name] = nets
+    return {f.name: given[f.name] for f in _DATA_FILES if f.name in given}
 
 
 class _QuickConnection:

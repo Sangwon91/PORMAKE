@@ -2,7 +2,7 @@
 
 const STYLES = [["ball", "Balls and sticks"], ["stick", "Sticks"], ["space", "Space filling"], ["polyhedra", "Polyhedra"]];
 const MATERIALS = [["model", "Plastic and metal"], ["glass", "Glass"], ["matte", "Matte"]];
-const SCENES = [["auto", "Like the page"], ["bright", "Bright studio"], ["dark", "Dark studio"], ["transparent", "No background"]];
+const STUDIOS = [["auto", "Like the page"], ["bright", "Bright studio"], ["dark", "Dark studio"], ["transparent", "No background"]];
 const QUALITIES = [["auto", "Automatic"], ["fast", "Fast"], ["best", "Best"]];
 const SIZES = [["view", "As shown"], ["1920", "1920 pixels"], ["3840", "3840 pixels (4K)"]];
 const WIDEST_FILM = 1920;
@@ -25,7 +25,7 @@ function save(blob, name) {
 
 export class Tools {
   constructor(element, viewer) {
-    this.viewer = viewer;
+    Object.assign(this, { element, viewer });
     const choice = (key, label, options) => {
       const select = make("select", {}, ...options.map(([value, text]) => make("option", { value }, text)));
       select.addEventListener("change", () => viewer.choose({ [key]: select.value }));
@@ -54,7 +54,7 @@ export class Tools {
     this.opened = null;
     this.selects = [
       choice("style", "", STYLES), choice("material", "Material", MATERIALS),
-      choice("scene", "Light", SCENES), choice("quality", "Quality", QUALITIES),
+      choice("studio", "Light", STUDIOS), choice("quality", "Quality", QUALITIES),
     ];
     this.checks = [
       check("depthOfField", "Depth of field", "What is far away gets a little soft, as in a photograph."),
@@ -100,15 +100,23 @@ export class Tools {
     this.update();
   }
 
+  // Leaves the element as it was.
+  destroy() {
+    this.work?.abort();
+    this.element.classList.remove("view-tools");
+    this.element.replaceChildren();
+  }
+
   // Shows the state of the view.
   update() {
     const { viewer } = this;
     const { choices, kind, isFlying } = viewer;
     const isNet = kind === "net";
     const isStructure = kind === "structure";
+    const isFixed = isNet || kind === "parts";
     for (const { key, select, node } of this.selects) {
       select.value = choices[key];
-      node.hidden = isNet && (key === "style" || key === "material");
+      node.hidden = isFixed && (key === "style" || key === "material");
     }
     for (const { key, input } of this.checks) {
       input.checked = choices[key];

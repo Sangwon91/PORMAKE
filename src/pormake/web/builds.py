@@ -7,9 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-import numpy as np
-
-from ..builder import Builder
+from ..builder import MAX_ENLARGED_ATOMS, Builder
 from ..building_block import BuildingBlock
 from ..contacts import CLASH_FRACTION
 from ..framework import Framework
@@ -30,6 +28,7 @@ from .selection import (
     Selection,
     iter_blocks,
     larger_cell,
+    write_cells,
 )
 
 
@@ -203,6 +202,12 @@ def _run_builder(
                     f"The build found no structure: {error}."
                 ) from error
         else:
+            options = selection.builder_options()
+            # A larger cell must not be in the way of the chosen packing.
+            options["max_enlarged_atoms"] = min(
+                options.get("max_enlarged_atoms", MAX_ENLARGED_ATOMS),
+                max_atoms // selection.packing.most_copies,
+            )
             frameworks = [
                 Builder().build(
                     topology,
@@ -210,7 +215,7 @@ def _run_builder(
                     permutations=selection.turns_without(
                         blocks.missing.slots if blocks.missing else ()
                     ),
-                    **selection.builder_options(),
+                    **options,
                 )
             ]
     # Together they are no larger than the largest single structure.
@@ -236,6 +241,9 @@ def _describe(
     with collect_warnings() as warnings:
         packed = selection.packing.apply(framework, max_atoms)
     result = describe_framework(packed, selection.title(), framework)
+    repeats = framework.info["supercell"]
+    result["cells"] = write_cells(selection.net, repeats)
+    result["is_enlarged"] = repeats != (1, 1, 1)
     result["larger_cell"] = larger_cell(
         selection.net, framework.info["better_supercell"]
     )
@@ -291,18 +299,19 @@ def _describe_atoms(packed: Framework, framework: Framework) -> dict:
     """Return what is in a cell, and on which slots of the chosen net.
 
     ``owners`` holds the slot of every atom, or nothing if the packing has
-    taken the cell apart.
+    taken the cell apart. If the builder took several cells of the net, their
+    slots follow one after the other.
     """
     n_slots = framework.info["topology"].n_slots
     owners = []
     if packed is framework:
-        owners = list_owners(framework)
+        owners = framework.atom_slots.tolist()
     elif (
         packed.info["topology"].n_slots
         == packed.info["packing"]["copies"] * n_slots
     ):
         # One copy after the other has all slots of the net.
-        owners = [slot % n_slots for slot in list_owners(packed)]
+        owners = (packed.atom_slots % n_slots).tolist()
     return {
         "n_atoms": len(packed.atoms),
         "mass": _total_mass(packed),
@@ -311,32 +320,6 @@ def _describe_atoms(packed: Framework, framework: Framework) -> dict:
         "owners": owners,
         "slots": _describe_slots(framework),
     }
-
-
-def list_owners(framework: Framework) -> list[int]:
-    """Return the slot that every atom of a structure belongs to.
-
-    Builders put the blocks of the nodes first in one case and go by the
-    number of the slot in the other.
-    """
-    info = framework.info
-    net, placed = info["topology"], info["located_bbs"]
-    if "junctions" in info:
-        slots = [*net.node_indices.tolist(), *net.edge_indices.tolist()]
-    else:
-        slots = range(net.n_slots)
-    owners = []
-    for i in slots:
-        block = placed[i]
-        # One edge between rods or sheets takes several linkers.
-        copies = block if isinstance(block, tuple) else [block]
-        n_atoms = sum(
-            np.count_nonzero(copy.atoms.numbers)
-            for copy in copies
-            if copy is not None
-        )
-        owners += [i] * n_atoms
-    return owners
 
 
 def _total_mass(framework: Framework) -> float:
@@ -417,6 +400,14 @@ def _describe_settling(info: dict) -> dict:
     }
 
 
+def _describe_exact_blocks(info: dict) -> list[dict]:
+    """Return the point groups of blocks that were made symmetric for it."""
+    return [
+        {"block": name, "group": group, "shift": _finite(shift, 3)}
+        for name, (group, shift) in sorted(info["symmetrized"].items())
+    ]
+
+
 def describe_framework(
     framework: Framework, title: str, unpacked: Framework | None = None
 ) -> dict:
@@ -445,6 +436,7 @@ def describe_framework(
         "max_twist": _finite(framework.info["max_twist"]),
         "mean_twist": _finite(framework.info["mean_twist"]),
         **_describe_settling(framework.info),
+        "exact_blocks": _describe_exact_blocks(framework.info),
         **_describe_contacts(framework.info),
         "warnings": warnings,
     }

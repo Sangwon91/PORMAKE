@@ -7,7 +7,11 @@ import { cross, dot, unit } from "./math.js";
 // copy of atom j that is `image` cells away.
 export function readCif(text) {
   const lines = text.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
-  const number = (key) => Number(lines.find((line) => line.startsWith(key)).split(/\s+/)[1]);
+  const number = (key) => {
+    const line = lines.find((one) => one.startsWith(key));
+    if (!line) throw new Error(`The CIF has no ${key}.`);
+    return Number(line.split(/\s+/)[1]);
+  };
   const [a, b, c] = ["a", "b", "c"].map((k) => number(`_cell_length_${k}`));
   const [alpha, beta, gamma] = ["alpha", "beta", "gamma"].map((k) => number(`_cell_angle_${k}`) * Math.PI / 180);
   const cx = Math.cos(beta);

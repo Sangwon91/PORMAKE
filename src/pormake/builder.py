@@ -40,8 +40,10 @@ import ase
 import numpy as np
 
 from . import settling
+from .block_symmetry import MAX_SHIFT
 from .capping import cap_ends
 from .chirality import find_stereocenters
+from .choice import nearly
 from .contacts import (
     CLASH_FRACTION,
     closest_contact,
@@ -50,7 +52,12 @@ from .contacts import (
     total_overlap,
 )
 from .edge_ends import list_joints, resolve_edge_ends
-from .equivalence import Linkers, arrange_linkers, max_energy
+from .equivalence import (
+    Linkers,
+    arrange_linkers,
+    max_energy,
+    typed_by_blocks,
+)
 from .fits import (
     MIN_MIRROR_GAIN,
     good_fits,
@@ -95,9 +102,15 @@ MAX_ROUNDS = 3
 SAME_STRAIN = 0.02
 SAME_FIT = 1e-3
 
-# A larger cell is worth mentioning when it promises to save at least this much
-# strain per edge, and at least this fraction of all strain.
+# A larger cell is worth trying when it promises to save at least this much
+# strain per edge, and at least this fraction of all strain. It is worth its
+# atoms when the finished structure saves as much.
 MIN_GAIN_OF_SUPERCELL = 0.1
+# Closest contacts that differ by no more than this are equally good.
+SAME_CONTACT = 0.01
+
+# Up to this number of atoms, a larger cell is taken without asking.
+MAX_ENLARGED_ATOMS = 5000
 
 # A given permutation is reported when its fit exceeds the best one by this
 # value and by this factor.
@@ -356,7 +369,7 @@ class Builder:
         **kwargs
             Forwarded to :meth:`build` (``permutations``, ``accuracy``,
             ``wrap``, ``optimize_orientation``, ``gap``, ``mirror``,
-            ``settle``).
+            ``settle``, ``symmetrize``, ``max_enlarged_atoms``).
 
         Returns
         -------
@@ -378,6 +391,8 @@ class Builder:
         gap=3.4,
         mirror=None,
         settle=True,
+        symmetrize=False,
+        max_enlarged_atoms=MAX_ENLARGED_ATOMS,
     ):
         """Assemble a framework from a per-slot list of building blocks.
 
@@ -395,7 +410,8 @@ class Builder:
 
         Some arrangements need more than one cell: in MOF-5 neighboring
         clusters are mirror images, which a ``pcu`` cell with its single
-        node cannot hold. The result then names a larger cell to try.
+        node cannot hold. The framework is then built on several cells of the
+        net as well, and that one is returned if it is clearly less strained.
 
         Parameters
         ----------
@@ -415,6 +431,8 @@ class Builder:
             permutation, bypassing the search for that slot. It is never
             overridden. A warning tells if it fits badly, or only fits the
             mirror image of the block. Defaults to no pre-set permutations.
+            To repeat a build with ``info["permutations"]``, build on
+            ``topology * info["supercell"]``, which they belong to.
             Those saved with versions before 0.3 are not valid any more,
             because the order of the neighbors of a slot has changed.
         accuracy : int, optional
@@ -453,6 +471,20 @@ class Builder:
             scaler and blocks with open ends. Caps and vacancies made with
             :mod:`~pormake.capping` are no such blocks: they take their places
             in the settled structure.
+        symmetrize : bool or float, optional
+            Whether to build with blocks that have their point groups exactly,
+            see :meth:`~pormake.building_block.BuildingBlock.symmetrized`.
+            ``True`` moves an atom by up to 0.1 angstrom, a number is another
+            limit, 0.5 at most. Blocks from crystals are slightly irregular, and then a
+            framework cannot have the symmetry of its net. By default they
+            stay as they are, since they are often known better than that:
+            with exact ones, structures mostly get more symmetry, but not less
+            strain. Caps and other blocks that replace a block are never
+            changed.
+        max_enlarged_atoms : int, optional
+            Largest number of atoms for which the framework may get several
+            cells of the net, see above. All of them get the same blocks and
+            ``permutations``. ``0`` always keeps the cell of the net.
 
         Returns
         -------
@@ -461,8 +493,9 @@ class Builder:
             and build metadata in ``info``:
 
             ``topology``
-                The scaled net. Its nodes are at the centers of their blocks
-                and its edges are straight.
+                The scaled net with straight edges. If blocks have settled,
+                its nodes are at their centers. Otherwise they can be some
+                tenths of an angstrom away.
             ``located_bbs``, ``permutations``
                 Placed building block and connection-point permutation of
                 every slot, ``None`` for empty edges.
@@ -484,6 +517,11 @@ class Builder:
                 Vacancies without any atom do not count.
             ``settled``
                 Whether the blocks and the cell were moved in the end.
+            ``before_settling``
+                Dictionary with the ``topology`` and the ``located_bbs`` from
+                before that, in the same frame: the scaled net and the blocks
+                where they were put on it. Where a block replaces another one,
+                as a cap does, it holds the other one.
             ``strain``, ``strain_before``
                 What is wrong with an average bond between two blocks, in the
                 end and before anything settled. A gap of 0.1 angstrom or a
@@ -498,9 +536,12 @@ class Builder:
                 is ``None`` if nothing settled, or if there was a symmetry but
                 spglib, which knows its name, is missing. It is not that of
                 the atoms, unless every block is as symmetric as its slot.
-                Blocks from crystals seldom are exactly: the cell of HKUST-1
-                settles in Fm-3m, and its atoms have no symmetry within 0.1
-                angstrom.
+                Blocks from crystals seldom are exactly, see ``symmetrize``.
+            ``symmetrized``
+                With ``symmetrize``, the name of every block with its point
+                group and how far (angstrom) the farthest atom was moved for
+                it. Of blocks with the same name, it is the one that was moved
+                farthest. Empty otherwise.
             ``folded``
                 Whether the net had to be kept from folding up while the
                 blocks settled. Its volume means nothing then, and
@@ -527,19 +568,27 @@ class Builder:
                 without a planar group.
             ``max_twist``, ``mean_twist``
                 Largest and average of these deviations, NaN without any.
+            ``supercell``
+                How many cells of the net it was built on, ``(1, 1, 1)``
+                unless the blocks arrange better on several of them. The
+                other entries describe ``topology * supercell`` then. The
+                first ``topology.n_slots`` slots are those of the net itself.
             ``better_supercell``
                 Repeats of the net, such as ``(2, 2, 2)``, that may allow a
-                better arrangement of the blocks, or ``None``. To try it,
-                build on ``topology * repeats``. This is an estimate and
-                does not mean that anything is wrong with the structure.
+                better arrangement of the blocks but were not tried: there
+                would be more than ``max_enlarged_atoms``, the scaler is a
+                custom one, or a block has open ends. Otherwise ``None``. To
+                try it, build on ``topology * repeats``. This is an estimate
+                and does not mean that anything is wrong with the structure.
 
         Raises
         ------
         ValueError
-            If a slot has no suitable building block or permutation, if
-            ``gap`` is not positive, if no block has an atom, or if a
-            permutation only fits the mirror image of a block and ``mirror``
-            is ``False``.
+            If a slot has no suitable building block or permutation, if a
+            permutation is for a slot that the net does not have, if
+            ``gap`` is not positive, if ``symmetrize`` is negative or above
+            0.5, if no block has an atom, or if a permutation only fits the mirror image
+            of a block and ``mirror`` is ``False``.
         """
         if not gap > 0:
             raise ValueError(f"gap must be positive: {gap}")
@@ -549,22 +598,180 @@ class Builder:
             if permutation is not None
         }
         _check_input(topology, bbs, given)
-        topology = gather(topology)
-        edges = resolve_edge_ends(topology)
+        n_atoms = sum(
+            np.count_nonzero(bb.atoms.numbers) for bb in bbs if bb is not None
+        )
+        net, topology = topology, gather(topology)
         bbs, stand_ins = _find_stand_ins(bbs)
         bbs = _share_equal_blocks(bbs)
+        bbs, symmetrized = _symmetrize(bbs, symmetrize)
         gains = {id(bbs[i]): bbs[i] for i in topology.node_indices}
         gains = {key: mirror_gain(bb, mirror) for key, bb in gains.items()}
         _check_permutations(topology, bbs, given, gains, mirror)
         if mirror is None:
             _report_unused_mirror_images(topology, bbs, given, gains)
 
+        # Reorienting blocks would overrule a locator with ideas of its own.
+        optimize = optimize_orientation and type(self.locator) is Locator
+        # Objects with ideas of their own have the last word.
+        may_settle = settle and optimize and type(self.scaler) is Scaler
+        options = (gains, gap, accuracy, optimize, may_settle)
+        result = self._place_blocks(topology, bbs, given, *options)
+        cells, better = (1, 1, 1), result.better_supercell
+        n_cells = math.prod(better or cells)
+        # A scaler with ideas of its own may only know this net, and without
+        # a strain, nobody can tell which structure is better.
+        may_compare = type(self.scaler) is Scaler and np.isfinite(result.strain)
+        if better and may_compare and n_cells * n_atoms <= max_enlarged_atoms:
+            n_slots = topology.n_slots
+            larger = self._place_blocks(
+                gather(net * better),
+                bbs * n_cells,
+                _repeat(given, n_slots, n_cells),
+                *options,
+            )
+            if larger.is_better_than(result):
+                logger.info(
+                    "%s is built on %dx%dx%d cells, because its blocks arrange "
+                    "better there: the strain falls from %.2f to %.2f. Pass "
+                    "max_enlarged_atoms=0 to keep one cell.",
+                    topology.name,
+                    *better,
+                    result.strain,
+                    larger.strain,
+                )
+                cells, result, bbs = better, larger, bbs * n_cells
+                given = _repeat(given, n_slots, n_cells)
+                stand_ins = _repeat(stand_ins, n_slots, n_cells)
+            better = None
+        topology, edges, draft = result.topology, result.edges, result.draft
+        settled, n_joints = draft.settled, result.n_joints
+        if stand_ins:
+            draft = self._exchange(draft, edges, stand_ins, given, optimize)
+        chiral = tuple(i for i in draft.mirrored if not is_achiral(bbs[i]))
+        if chiral:
+            logger.info(
+                "Contains the mirror image of %s, see info['mirrored']; pass "
+                "mirror=False to keep all blocks as they are.",
+                " and ".join(sorted({bbs[i].name for i in chiral})),
+            )
+        if draft.has_room:
+            _warn_long_joints(topology, draft.joint_lengths)
+            _warn_lonely_atoms(topology, draft)
+            if draft.contact < CLASH_FRACTION:
+                logger.warning(
+                    "Atoms overlap: the closest are at %.0f%% of their van "
+                    "der Waals distance.",
+                    100 * draft.contact,
+                )
+        else:
+            self._warn_no_room(topology, draft)
+        if may_settle and draft.has_room:
+            _warn_strain(topology, result.strain)
+        if draft.loose_cell == "volume" != result.before.loose_cell:
+            logger.warning(
+                "%s folds up with these building blocks, so they do not "
+                "determine its volume. It was held at half the volume that "
+                "their bonds allow at most. Check the structure before you use "
+                "it.",
+                topology.name,
+            )
+        elif draft.loose_cell == "volume":
+            logger.warning(
+                "%s can fold up with these building blocks, so they do not "
+                "determine its volume. Of the possible shapes the one closest "
+                "to the regular net was taken. Check the structure before you "
+                "use it.",
+                topology.name,
+            )
+        elif draft.loose_cell == "shape":
+            logger.info(
+                "%s is flexible with these building blocks, so they do not "
+                "determine the shape of the cell. Of the possible shapes the "
+                "one closest to the regular net was taken.",
+                topology.name,
+            )
+
+        residuals = draft.joints.residuals
+        measured = residuals[~np.isnan(residuals)]
+        rmsds = [
+            rmsd
+            for rmsd, slot in zip(
+                draft.rmsds, topology.node_indices, strict=True
+            )
+            if draft.blocks[slot].atoms.numbers.any()
+        ]
+        info = {
+            "topology": draft.net,
+            "located_bbs": draft.located_bbs,
+            "permutations": draft.permutations,
+            "mirrored": chiral,
+            "symmetrized": symmetrized,
+            "relax_obj": draft.relax_obj,
+            "loose_cell": draft.loose_cell,
+            "settled": settled.changed,
+            "before_settling": {
+                "topology": result.before.net,
+                "located_bbs": result.before.located_bbs,
+            },
+            "strain": result.strain,
+            "strain_before": settled.strain_before / n_joints,
+            "settled_symmetry": settled.space_group or None,
+            "folded": settled.folded,
+            "max_rmsd": np.max(rmsds) if rmsds else 0.0,
+            "mean_rmsd": np.mean(rmsds) if rmsds else 0.0,
+            "max_joint_length": np.max(draft.joint_lengths, initial=0.0),
+            "min_contact": draft.contact,
+            "twist_residuals": residuals,
+            "max_twist": np.max(measured) if measured.size else np.nan,
+            "mean_twist": np.mean(measured) if measured.size else np.nan,
+            "supercell": cells,
+            "better_supercell": better,
+        }
+
+        framework = Framework(
+            draft.atoms,
+            draft.bonds,
+            draft.bond_types,
+            info=info,
+            wrap=wrap,
+            bond_images=draft.bond_images,
+        )
+        logger.info(
+            "Built %s with %d atoms per cell. RMSD of the nodes: at most "
+            "%.3f, %.3f on average. Misfit of the net: %.3f. Longest joint: "
+            "%.2f angstrom.",
+            topology.name,
+            len(framework.atoms),
+            info["max_rmsd"],
+            info["mean_rmsd"],
+            info["relax_obj"],
+            info["max_joint_length"],
+        )
+        if better is not None:
+            logger.info(
+                "The blocks may suit each other better in a larger cell. "
+                "Build on `topology * %s` to find out.",
+                better,
+            )
+        return framework
+
+    def _place_blocks(
+        self, topology, bbs, given, gains, gap, accuracy, optimize, may_settle
+    ):
+        """Arrange the blocks on a net and let them settle.
+
+        Nothing is logged that only concerns this one structure, as it may be
+        dropped for another one.
+
+        Returns
+        -------
+        _Structure
+        """
+        edges = resolve_edge_ends(topology)
         permutations = [None] * topology.n_slots
         for edge in edges:
             permutations[edge.slot] = _order_linker(topology, edge, bbs, given)
-
-        # Reorienting blocks would overrule a locator with ideas of its own.
-        optimize = optimize_orientation and type(self.locator) is Locator
 
         built = {}
 
@@ -615,121 +822,13 @@ class Builder:
         supercell = _suggest_supercell(draft, orientations)
         if optimize and draft.has_room:
             draft = _turn_alike(topology, draft, edges, given)
-        loose_cell = draft.loose_cell
-        # Objects with ideas of their own have the last word.
-        may_settle = settle and optimize and type(self.scaler) is Scaler
+        before = draft
         draft = _settle(draft, edges, gap, topology.atoms.cell[:], may_settle)
-        settled = draft.settled
-        if settled.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
+        if draft.settled.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
             edges
         ):
             supercell = None
-        # Nothing is missing yet. Only blocks with open ends may have none.
-        n_joints = max(len(draft.joint_lengths), 1)
-        strain = settled.strain / n_joints
-        if stand_ins:
-            draft = self._exchange(draft, edges, stand_ins, given, optimize)
-        chiral = tuple(i for i in draft.mirrored if not is_achiral(bbs[i]))
-        if chiral:
-            logger.info(
-                "Contains the mirror image of %s, see info['mirrored']; pass "
-                "mirror=False to keep all blocks as they are.",
-                " and ".join(sorted({bbs[i].name for i in chiral})),
-            )
-        if draft.has_room:
-            _warn_long_joints(topology, draft.joint_lengths)
-            _warn_lonely_atoms(topology, draft)
-            if draft.contact < CLASH_FRACTION:
-                logger.warning(
-                    "Atoms overlap: the closest are at %.0f%% of their van "
-                    "der Waals distance.",
-                    100 * draft.contact,
-                )
-        else:
-            self._warn_no_room(topology, draft)
-        if may_settle and draft.has_room:
-            _warn_strain(topology, strain)
-        if draft.loose_cell == "volume" != loose_cell:
-            logger.warning(
-                "%s folds up with these building blocks, so they do not "
-                "determine its volume. It was held at half the volume that "
-                "their bonds allow at most. Check the structure before you use "
-                "it.",
-                topology.name,
-            )
-        elif draft.loose_cell == "volume":
-            logger.warning(
-                "%s can fold up with these building blocks, so they do not "
-                "determine its volume. Of the possible shapes the one closest "
-                "to the regular net was taken. Check the structure before you "
-                "use it.",
-                topology.name,
-            )
-        elif draft.loose_cell == "shape":
-            logger.info(
-                "%s is flexible with these building blocks, so they do not "
-                "determine the shape of the cell. Of the possible shapes the "
-                "one closest to the regular net was taken.",
-                topology.name,
-            )
-
-        residuals = draft.joints.residuals
-        measured = residuals[~np.isnan(residuals)]
-        rmsds = [
-            rmsd
-            for rmsd, slot in zip(
-                draft.rmsds, topology.node_indices, strict=True
-            )
-            if draft.blocks[slot].atoms.numbers.any()
-        ]
-        info = {
-            "topology": draft.net,
-            "located_bbs": draft.located_bbs,
-            "permutations": draft.permutations,
-            "mirrored": chiral,
-            "relax_obj": draft.relax_obj,
-            "loose_cell": draft.loose_cell,
-            "settled": settled.changed,
-            "strain": strain,
-            "strain_before": settled.strain_before / n_joints,
-            "settled_symmetry": settled.space_group or None,
-            "folded": settled.folded,
-            "max_rmsd": np.max(rmsds) if rmsds else 0.0,
-            "mean_rmsd": np.mean(rmsds) if rmsds else 0.0,
-            "max_joint_length": np.max(draft.joint_lengths, initial=0.0),
-            "min_contact": draft.contact,
-            "twist_residuals": residuals,
-            "max_twist": np.max(measured) if measured.size else np.nan,
-            "mean_twist": np.mean(measured) if measured.size else np.nan,
-            "better_supercell": supercell,
-        }
-
-        framework = Framework(
-            draft.atoms,
-            draft.bonds,
-            draft.bond_types,
-            info=info,
-            wrap=wrap,
-            bond_images=draft.bond_images,
-        )
-        logger.info(
-            "Built %s with %d atoms per cell. RMSD of the nodes: at most "
-            "%.3f, %.3f on average. Misfit of the net: %.3f. Longest joint: "
-            "%.2f angstrom.",
-            topology.name,
-            len(framework.atoms),
-            info["max_rmsd"],
-            info["mean_rmsd"],
-            info["relax_obj"],
-            info["max_joint_length"],
-        )
-        if supercell is not None:
-            logger.info(
-                "The blocks may suit each other better in a larger cell. "
-                "Build on `topology * %s` to find out.",
-                supercell,
-            )
-        return framework
+        return _Structure(topology, edges, before, draft, supercell)
 
     def _locate_nodes(
         self, topology, bbs, permutations, given, gains, accuracy
@@ -1050,7 +1149,7 @@ class Builder:
             bbs[edge.slot] = linkers.get(id(bbs[edge.slot]))
         fits = _list_fits(topology, bbs, given, gains)
         orientations = NodeOrientations(
-            topology, edges, bbs, permutations, fits
+            _typed_net(topology, bbs, given), edges, bbs, permutations, fits
         )
         mirror_images = {}
         drafts = {}
@@ -1224,6 +1323,58 @@ class Builder:
         return laid
 
 
+@dataclass(frozen=True)
+class _Structure:
+    """What came out for the blocks on one choice of the cell.
+
+    Attributes
+    ----------
+    topology : Topology
+        The net before it was scaled.
+    edges : list
+        Its edges with their ends.
+    before, draft : _Draft
+        The structure before and after it settled. Nothing is missing in it
+        yet.
+    better_supercell : tuple of int or None
+        Repeats of the net that promise a better arrangement.
+    """
+
+    topology: Topology
+    edges: list
+    before: _Draft
+    draft: _Draft
+    better_supercell: tuple[int, int, int] | None
+
+    @property
+    def n_joints(self):
+        """Number of bonds between blocks. Only open ends may leave none."""
+        return max(len(self.draft.joint_lengths), 1)
+
+    @property
+    def strain(self):
+        """What is wrong with an average bond between two blocks."""
+        return self.draft.settled.strain / self.n_joints
+
+    def is_better_than(self, other):
+        """Whether this structure is worth its larger number of atoms."""
+        gain = MIN_GAIN_OF_SUPERCELL * max(1.0, other.strain)
+        # Atoms that overlap a trifle more than before are no new overlap.
+        least = min(CLASH_FRACTION, other.draft.contact - SAME_CONTACT)
+        return (
+            self.strain <= other.strain - gain and self.draft.contact >= least
+        )
+
+
+def _repeat(by_slot, n_slots, n_cells):
+    """Return a mapping from slots for a net that is repeated."""
+    return {
+        slot + n_slots * cell: value
+        for cell in range(n_cells)
+        for slot, value in by_slot.items()
+    }
+
+
 def _normalize_edge_types(edge_bbs):
     """Return linkers by edge class or by sorted pair of node types."""
     normalized = {}
@@ -1256,6 +1407,14 @@ def _check_input(topology, bbs, given):
             f"{len(bbs)} building blocks were given for the "
             f"{topology.n_slots} slots of {topology.name}"
         )
+    for slot in given:
+        if not 0 <= slot < topology.n_slots:
+            raise ValueError(
+                f"There is a permutation for slot {slot}, but "
+                f"{topology.name} only has slots 0 to {topology.n_slots - 1}. "
+                "The permutations in the info of a framework belong to "
+                "`topology * info['supercell']`"
+            )
     nodes = set(topology.node_indices.tolist())
     for i, bb in enumerate(bbs):
         kind = "node" if i in nodes else "edge"
@@ -1350,6 +1509,32 @@ def _share_equal_blocks(bbs):
             bb = known.setdefault((bb.name, *key), bb)
         shared.append(bb)
     return shared
+
+
+def _symmetrize(bbs, max_shift):
+    """Return blocks by slot with their symmetry made exact, and what was done.
+
+    Equal blocks are one object, before and after. ``max_shift`` is the option
+    ``symmetrize`` of :meth:`Builder.build`.
+    """
+    changed = {}
+    if not max_shift:
+        return bbs, changed
+    if isinstance(max_shift, (bool, np.bool_)):
+        max_shift = MAX_SHIFT
+    known = {}
+    for bb in bbs:
+        if bb is None or id(bb) in known:
+            continue
+        group = bb.find_symmetry(max_shift)
+        known[id(bb)] = copy = bb.copy()
+        copy.atoms.set_positions(group.positions)
+        # Names need not be unique.
+        found = group.symbol, group.largest_shift
+        changed[bb.name] = max(
+            changed.get(bb.name, found), found, key=lambda each: each[1]
+        )
+    return [bb and known[id(bb)] for bb in bbs], changed
 
 
 def _list_fits(topology, bbs, given, gains):
@@ -1683,6 +1868,16 @@ def _connect(net, edges, located_bbs, permutations, groups=None):
     }
 
 
+def _typed_net(topology, bbs, given):
+    """Return the net whose types tell which slots can be equivalent.
+
+    What the source of the net says about this must not matter. But whoever
+    gives the order of connection points describes one structure, such as a
+    crystal that was taken apart, and the types of its net belong to it.
+    """
+    return topology if given else typed_by_blocks(topology, bbs)
+
+
 def _turn_alike(topology, draft, edges, given):
     """Turn those linkers alike that symmetry makes equivalent."""
     # A linker between nodes of different types has the direction that was asked
@@ -1704,7 +1899,10 @@ def _turn_alike(topology, draft, edges, given):
         edges, draft.net.atoms.cell[:], bbs, draft.permutations, groups, fixed
     )
     arrangement = arrange_linkers(
-        topology, linkers, bbs, linkers.twists_of(draft.located_bbs)
+        _typed_net(topology, bbs, given),
+        linkers,
+        bbs,
+        linkers.twists_of(draft.located_bbs),
     )
     draft = _turn_methyls(draft, edges)
     if arrangement is None:
@@ -1737,7 +1935,7 @@ def _turn_alike(topology, draft, edges, given):
     limit = draft.strain
     if arrangement.n_kinds < arrangement.n_given:
         limit = max_energy(limit, linkers.n)
-    return result if result.strain <= limit else draft
+    return result if result.strain <= nearly(limit) else draft
 
 
 def _turn_methyls(draft, edges):
@@ -1753,7 +1951,7 @@ def _turn_methyls(draft, edges):
         draft,
         **_connect(draft.net, edges, located_bbs, draft.permutations, groups),
     )
-    return result if result.strain < draft.strain else draft
+    return result if result.strain <= nearly(draft.strain) else draft
 
 
 def _settle(draft, edges, gap, regular_cell, may_settle):

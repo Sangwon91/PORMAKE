@@ -15,6 +15,7 @@ PCU = {
     "supercell": "2x1x1",
     "nodes": {"0": "N16"},
     "edges": {"0-0": "E14"},
+    "max_enlarged_atoms": 0,
 }
 
 
@@ -189,6 +190,7 @@ def test_the_command_line_leaves_out_the_linkers_of_the_page(
     args = ["build", "pcu", "-n", "0=N16", "-e", "0-0=E14", "-s", "2x1x1"]
     args += ["--remove", "1, 2", "--remove-linkers", "0-0=50%"]
     args += ["--seed", "3", "--cap", "F", "-o", str(output)]
+    args += ["--max-enlarged-atoms", "0"]
     assert cli.main(args) == 0
     out = capsys.readouterr().out
     assert "left out: slots 1, 2\n" in out

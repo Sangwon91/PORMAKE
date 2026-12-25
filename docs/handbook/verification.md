@@ -34,12 +34,14 @@ uv run pytest -m network
 | You changed | Look at | It is right when |
 | --- | --- | --- |
 | How nets are read or expanded | `tests/smoke/test_topology_samples.py`, `tests/unit/test_connectivity.py`, `tests/unit/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
+| The table of symmetry operations | `tests/unit/test_space_groups.py`, and `test_slots_of_all_bundled_nets` in `tests/smoke/test_topology_samples.py` | spglib has the same operations for all 530 settings that it knows, every line is a group, and no slot moves |
 | The RCSR reader or a correction | `tests/unit/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
 | Download or cache | `tests/unit/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
 | The scaler | `tests/unit/test_scaler.py`, `tests/integration/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow; nets that can fold up stay open |
 | The distance of layers and rods | `tests/unit/test_layers.py`, `tests/integration/test_build_layers.py` | The space between the atoms of neighbouring layers equals `gap` |
 | The preferred twist | `tests/unit/test_twist.py`, `tests/unit/test_contacts.py` | Benzoate is flat and biphenyl twisted, as measured |
-| How equivalent linkers or nodes are made alike | `tests/integration/test_build_alike.py`, `tests/unit/test_equivalence.py`, `tests/unit/test_regular_nodes.py`, `tests/unit/test_net_symmetry.py`, `tests/unit/test_methyl.py` | spglib, which knows neither net nor blocks, finds the listed space groups in the finished atoms; the drawing of a linker makes no difference; permutations of the user and directions between different nodes stay; nothing gets more strain without a gain in symmetry |
+| How equivalent linkers or nodes are made alike | `tests/integration/test_build_alike.py`, `tests/unit/test_equivalence.py`, `tests/unit/test_regular_nodes.py`, `tests/unit/test_net_symmetry.py`, `tests/unit/test_methyl.py`, `tests/integration/test_build_descriptions.py` | spglib, which knows neither net nor blocks, finds the listed space groups in the finished atoms; the drawing of a linker makes no difference; permutations of the user and directions between different nodes stay; nothing gets more strain without a gain in symmetry; a net without space group and with other lattice vectors gives the same structures |
+| The exact symmetry of blocks | `tests/unit/test_block_symmetry.py`, `tests/integration/test_build_symmetrized.py`, `tests/integration/test_build_hkust1.py` | Molecules drawn with 25 point groups are recognised with errors of 0.02 ångström and come out closer to the drawing; twisted rings keep their twist; HKUST-1 has the space group Fm-3m of the crystal within 0.001 ångström |
 | Nodes of one atom | `tests/unit/test_single_atoms.py` | The angles are those of the ideal polyhedra, and a file of the same name comes first |
 | Fitting or orientation of blocks | `tests/unit/test_orientation.py`, `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms and bonds of the other builds stay the same, and their fit gets worse by no more than the limits in [numerics.md](numerics.md#placing-nodes-and-scaling) |
 | How blocks settle, or a weight of the strain | `tests/unit/test_settling.py`, `tests/unit/test_rigid_blocks.py`, `tests/unit/test_joint_net.py`, `tests/unit/test_strands.py`, `tests/integration/test_settled_crystals.py`, `tests/integration/test_build_settled.py` | ZIFs, zeolites and quartz have the cells, bonds and angles of their crystals [below](#check-a-build-by-hand); HKUST-1 is cubic from every start; MOF-5 and UiO-66 stay as they are; two versions of NumPy with another BLAS give the same cells; a disturbance of 1e-9, another order of the operations or other names of the lattice vectors change nothing. After a change of the search, compare some nets in Pyodide as well, whose default integers have 32 bits |
@@ -63,8 +65,8 @@ blocks of the database, so the difference to the crystal shows how good the bloc
 
 | Material | Net, nodes, linker | Cell length built | Cell length in the crystal |
 | --- | --- | --- | --- |
-| HKUST-1 | `tbo`, `N10` and `N409` | 26.41 | 26.34 (Chui et al., *Science* 1999, 283, 1148) |
-| MOF-5 | `pcu * 2`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
+| HKUST-1 | `tbo`, `N10` and `N409` | 26.37 | 26.34 (Chui et al., *Science* 1999, 283, 1148) |
+| MOF-5 | `pcu`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
 | UiO-66 | `fcu`, `N419`, `E14` | 20.72 | 20.75 (COD 4512072) |
 | UiO-67 | `fcu`, `N419`, `E34` | 26.90 | 26.88 (COD 4512073) |
 | ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.10 (COD 7236367) |
@@ -85,7 +87,7 @@ database = pm.Database()
 builder = pm.Builder()
 
 framework = builder.build_by_type(
-    topology=database.get_topo("pcu") * 2,
+    topology=database.get_topo("pcu"),
     node_bbs={0: database.get_bb("N16")},
     edge_bbs={(0, 0): database.get_bb("E14")},
 )
@@ -178,6 +180,7 @@ RCSR or a mistake in your change.
 | --- | --- | --- |
 | `tests/data/td10.txt` | TD10 of every bundled net | Published by RCSR; the exceptions are named in the file |
 | `tests/data/slots.json` | Slots of 14 nets | Written by PORMAKE 0.2.3, which users' scripts are based on |
+| `tests/data/slot_hashes.txt` | A hash of the slots of every bundled net | Written by PORMAKE while the order still came from pymatgen |
 | `tests/data/rcsr/` | Records that are hard to read | Copied from RCSR |
 | Coordinates in `tests/integration/test_build_mof5.py` and `tests/integration/test_build_periodic.py` | Crystal structures | Published crystals, cited in the files |
 
@@ -202,8 +205,10 @@ object in even white light must disappear, a ball of glass must bend light as Sn
 Fresnel say, shadows fall away from the lamp, and the picture in motion must have the same
 light and outline as the path-traced one. `tests/integration/test_web_render.py` runs it in
 Chrome with the software renderer, as on GitHub. It also runs `drawn_checks.js`, which goes
-through the page with a view that draws: clicks in the picture and the choices of colors. The
-other tests of the page draw nothing, because that would take minutes. Look at the page as
+through the page with a view that draws: clicks in the picture and the choices of colors, and
+`view_checks.js`, which uses the view as [another page](architecture.md#the-3d-view-for-other-pages)
+does: parts that move, pictures without a view, and whether anything is left when views are
+destroyed. The other tests of the page draw nothing, because that would take minutes. Look at the page as
 well: numbers find lost light, but not an ugly picture. On a Mac, Chrome draws with the
 graphics processor when it gets `--use-angle=metal`.
 
@@ -212,11 +217,10 @@ graphics processor when it gets `--use-angle=metal`.
 - **Whether a framework is chemically sensible** beyond the materials that are compared with
   crystals: MOF-5, HKUST-1, UiO-66, UiO-67, MOF-74, MIL-53, a pillared layer, several ZIFs
   and forms of silica. For the two UiO materials only the cell is compared, for HKUST-1 the
-  cell and the composition.
+  cell, the composition and the space group.
 - **All combinations of nets and blocks.** 2404 nets are loaded, but only a few
   dozen are built on.
-- **Slot numbers of all nets.** Only the 14 nets in `tests/data/slots.json` are
-  pinned.
+- **Slot numbers of nets that only RCSR has.** Those of the bundled nets are pinned.
 - **That the best arrangement of the nodes is found.** The tests compare the search with
   trying all combinations on small nets. The estimates behind it are only shown to
   help, not to be right in every net.
@@ -224,8 +228,8 @@ graphics processor when it gets `--use-angle=metal`.
   without strain. In a survey of 114 random builds, most of which are no real materials, the
   strain fell in all that changed but HKUST-1, and no overlap grew; the only comparison with
   measurements are the crystals of the tests.
-- **That a hint about a larger cell is right.** It is an estimate. In a comparison of 95
-  hints, 72 led to a clearly better structure and 8 to a worse one.
+- **That every structure gets the cell it needs.** Whether a larger one is tried is an
+  estimate. It is taken only if the finished structure is clearly better, which is tested.
 - **That `Builder.build` leaves the blocks it is given unchanged.** It does, but
   only the topology is checked by a test.
 - **The look of the web page.** `tests/integration/test_web_page.py` runs its script in

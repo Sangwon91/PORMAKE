@@ -16,7 +16,7 @@ import itertools
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .choice import SAME_COST, first_lowest
+from .choice import SAME_COST, first_lowest, nearly
 from .equivalence import SAME_ATOM, SAME_SHAPE
 from .net_symmetry import symmetry_of
 
@@ -98,7 +98,7 @@ class NodeSymmetry:
             if sets is None:
                 continue
             states, cost = _cheapest(problem, sets)
-            if cost <= limit + SAME_COST:
+            if cost <= nearly(limit):
                 return [(tuple(row), cost) for row in states.tolist()]
         return []
 
@@ -142,7 +142,10 @@ class NodeSymmetry:
             # Neither a translation nor an equal node makes a difference.
             keys = {}
             numbers = [
-                keys.setdefault((id(self._rotations[image]), g), len(keys))
+                keys.setdefault(
+                    (id(self._rotations[image]), id(self._bbs[image]), g),
+                    len(keys),
+                )
                 for image, g in zip(
                     images, turns // self._net.group.n_t, strict=True
                 )
@@ -231,7 +234,7 @@ def _cheapest(problem, sets):
         states = combine(list(itertools.product(*map(range, sizes))))
         costs = problem.costs(states)
         lowest = float(costs.min())
-        return states[costs <= lowest + SAME_COST][:MAX_EQUAL], lowest
+        return states[costs <= nearly(lowest)][:MAX_EQUAL], lowest
     rows = [0] * len(sets)
     lowest = np.inf
     for _ in range(MAX_SWEEPS):

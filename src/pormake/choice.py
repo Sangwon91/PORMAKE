@@ -18,6 +18,10 @@ import numpy as np
 # They are calculated from scaled nets, which agree to about 1e-5 angstrom
 # between computers.
 SAME_COST = 1e-3
+# Most of a high cost is a sum of squares: of overlaps, gaps and bends. An error of
+# the positions changes the root of such a sum, whatever its value, so roots that
+# differ by less than this are equal, too.
+SAME_ROOT = 1e-3
 
 # The search does not follow improvements of the total cost below this.
 MIN_GAIN = 0.01
@@ -29,6 +33,14 @@ MAX_LISTED_CHOICES = 5000
 # limit on the work and not on the time, so that results are the same
 # everywhere.
 MAX_FORCED_MOVES = 50
+
+
+def nearly(cost):
+    """Return up to which cost others are the same as a given one.
+
+    Unlike :func:`first_lowest`, this is for costs that are sums of squares.
+    """
+    return cost + 2 * SAME_ROOT * np.sqrt(np.maximum(cost, 0.0)) + SAME_COST
 
 
 def first_lowest(costs, tolerance=SAME_COST):

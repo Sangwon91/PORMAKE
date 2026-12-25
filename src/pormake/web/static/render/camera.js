@@ -3,6 +3,8 @@
 // The camera and the light stay in the studio; what turns is the model, which
 // always lies on the table with its lowest point.
 
+import { readNumber, readObject, readPoint, readTurn } from "./check.js";
+import { HIDDEN } from "./scene.js";
 import {
   add, clamp, conjugate, dot, interpolate, multiply, multiplyMatrices, normalize, perspective, rotate, scale, subtract,
   turnAbout, viewMatrix,
@@ -12,6 +14,26 @@ const HALF_ANGLE = (14 * Math.PI) / 180; // a long lens, as for products
 const TURN_SECONDS = 10; // of the model in a film
 const FRICTION = 0.22; // seconds until a turn has lost two thirds of its speed
 const EASE = 0.09; // seconds that zooming and keys take to catch up
+
+const DEGREE = Math.PI / 180;
+// Look along b with c upright, or along c, and a little from the side. The model
+// stands flat on the table, and the camera is above it.
+export const ASIDE = turnAbout([0, 1, 0], 18 * DEGREE);
+export const ALONG_B = multiply(ASIDE, turnAbout([1, 0, 0], -90 * DEGREE));
+export const ALONG_C = turnAbout([0, 1, 0], 6 * DEGREE);
+
+// Where another page wants the camera to be: what is not given is left out.
+export function readPlace(place) {
+  const what = "The place of the camera";
+  readObject(place, ["turn", "target", "distance", "elevation"], what);
+  const readers = {
+    turn: (value) => readTurn(value, "The turn"),
+    target: (value) => readPoint(value, "The target"),
+    distance: (value) => readNumber(value, "The distance", { low: 0.5 }),
+    elevation: (value) => readNumber(value, "The elevation", { low: 0, high: Math.PI / 2 }),
+  };
+  return Object.fromEntries(Object.entries(place).filter(([, value]) => value !== undefined).map(([key, value]) => [key, readers[key](value)]));
+}
 
 export class Camera {
   constructor() {
@@ -62,15 +84,19 @@ export class Camera {
   }
 
   // How far along a direction the model begins.
-  #lowest({ primitives, nSpheres, count }, [x, y, z]) {
+  #lowest({ primitives, nSpheres, count, corners = [] }, [x, y, z]) {
     let lowest = Infinity;
     for (let i = 0; i < count; i += 1) {
       const at = 12 * i;
+      if (primitives[at + 3] <= HIDDEN) continue;
       const a = primitives[at] * x + primitives[at + 1] * y + primitives[at + 2] * z;
       const b = i < nSpheres ? a : primitives[at + 4] * x + primitives[at + 5] * y + primitives[at + 6] * z;
       lowest = Math.min(lowest, Math.min(a, b) - primitives[at + 3]);
     }
-    return lowest;
+    for (let at = 0; at < corners.length; at += 3) {
+      lowest = Math.min(lowest, corners[at] * x + corners[at + 1] * y + corners[at + 2] * z);
+    }
+    return Number.isFinite(lowest) ? lowest : 0;
   }
 
   // The ray through a point of the picture, from (-1, -1) to (1, 1).
@@ -92,7 +118,7 @@ export class Camera {
   }
 
   // The target and distance that fill the picture with the scene.
-  fit({ primitives, nSpheres, count, center }, { margin = 1.12, turn = this.turn } = {}) {
+  fit({ primitives, nSpheres, count, center, corners = [] }, { margin = 1.12, turn = this.turn } = {}) {
     const { right, up, back } = this.studioAxes;
     const [r, u, b] = [right, up, back].map((axis) => rotate(conjugate(turn), axis));
     // Shifting the camera sideways changes which points touch the border, so
@@ -102,18 +128,24 @@ export class Camera {
     const tan = [this.tan * this.aspect, this.tan].map((v) => v / margin);
     for (let round = 0; round < 6; round += 1) {
       const sides = [[-Infinity, -Infinity], [-Infinity, -Infinity]];
+      const include = (point, radius) => {
+        const f = subtract(point, target);
+        const z = dot(f, b) + radius;
+        [r, u].forEach((axis, k) => {
+          const x = dot(f, axis);
+          sides[k][0] = Math.max(sides[k][0], (x + radius) / tan[k] + z);
+          sides[k][1] = Math.max(sides[k][1], (radius - x) / tan[k] + z);
+        });
+      };
       for (let i = 0; i < count; i += 1) {
+        const radius = primitives[12 * i + 3];
+        if (radius <= HIDDEN) continue;
         for (const at of i < nSpheres ? [12 * i] : [12 * i, 12 * i + 4]) {
-          const radius = primitives[12 * i + 3];
-          const f = [primitives[at] - target[0], primitives[at + 1] - target[1], primitives[at + 2] - target[2]];
-          const z = dot(f, b) + radius;
-          [r, u].forEach((axis, k) => {
-            const x = dot(f, axis);
-            sides[k][0] = Math.max(sides[k][0], (x + radius) / tan[k] + z);
-            sides[k][1] = Math.max(sides[k][1], (radius - x) / tan[k] + z);
-          });
+          include([primitives[at], primitives[at + 1], primitives[at + 2]], radius);
         }
       }
+      for (let at = 0; at < corners.length; at += 3) include([corners[at], corners[at + 1], corners[at + 2]], 0);
+      if (!Number.isFinite(sides[0][0])) return { target, distance: 10, turn }; // nothing to see
       distance = Math.max(...sides.flat());
       const move = sides.map(([high, low], k) => ((high - low) / 2) * tan[k]);
       target = add(target, add(scale(r, move[0]), scale(u, move[1])));

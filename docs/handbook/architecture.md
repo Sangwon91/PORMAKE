@@ -60,6 +60,8 @@ from large to small, and keeps them for the nets that were used last. `regular_n
 the choice of node orientations first that the most operations keep, if it costs no more than
 the best one. When the nodes are placed, `equivalence.py` does the same for the twist of the
 linkers and the order of their ends: under a group, one linker decides how all its images lie.
+The operations have to keep the blocks, and not the types of slots that the source of the net
+gives: a file without a space group gives every node a type of its own.
 The linkers become as alike as their shape allows, for
 [a limited price](numerics.md#equivalent-linkers-and-nodes).
 
@@ -118,9 +120,9 @@ A module may import modules from its own group and from the groups above it.
 
 | Group | Modules in `src/pormake/` | Responsibility |
 | --- | --- | --- |
-| 1. Base | `log.py`, `bounded.py`, `time_limit.py`, `net.py`, `periodic_graph.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py`, `chirality.py` | Logging; work in a process with limits on time and memory; a time limit for a search deep inside of a call; the description of a net; graphs that repeat; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot; stereocentres |
+| 1. Base | `log.py`, `bounded.py`, `time_limit.py`, `net.py`, `periodic_graph.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py`, `chirality.py`, `block_symmetry.py` | Logging; work in a process with limits on time and memory; a time limit for a search deep inside of a call; the description of a net; graphs that repeat; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot; stereocentres; the point group that a block nearly has |
 | 2. Readers | `cgd.py`, `rcsr_format.py` | Text to `NetDescription`. No symmetry, no slots |
-| 3. Net | `connectivity.py`, `topology.py`, `subgroups.py`, `draws.py` | Description to a full cell with checked edges; slots and types; lower symmetry; edges chosen at random |
+| 3. Net | `space_groups.py`, `connectivity.py`, `topology.py`, `subgroups.py`, `draws.py` | Symmetry operations by symbol; description to a full cell with checked edges; slots and types; lower symmetry; edges chosen at random |
 | 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `single_atoms.py`, `database.py` | Download and cache; blocks; nodes of one atom; names to objects |
 | 5. Names of nets | `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py` | Which known net a graph is, with proof, and a `Topology` for any graph. No chemistry |
 | 6. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `methyl.py`, `equivalence.py`, `capping.py`, `choice.py`, `regular_nodes.py`, `orientation.py`, `net_symmetry.py`, `rigid_blocks.py`, `joint_net.py`, `joint_symmetry.py`, `settling.py`, `strands.py`, `periodic_joints.py` | One geometric question each |
@@ -166,10 +168,10 @@ Three details of the dependencies matter in practice:
 
 | Invariant | Why | Protected by |
 | --- | --- | --- |
-| **Slot numbers are public.** Nodes come first, by node type, then edges by class, each in the order in which the space group generates them. | Scripts write `bbs[33] = block`. A new order puts the block elsewhere and reports nothing. | `tests/unit/test_topology.py::test_slots_are_those_of_earlier_releases` |
+| **Slot numbers are public.** Nodes come first, by node type, then edges by class, each in the order in which the space group generates them. | Scripts write `bbs[33] = block`. A new order puts the block elsewhere and reports nothing. | `tests/unit/test_topology.py::test_slots_are_those_of_earlier_releases`, `tests/smoke/test_topology_samples.py::test_slots_of_all_bundled_nets` |
 | **Neighbours have a fixed order.** A node lists its edges by ascending slot number, an edge its two nodes in the order of the source. Every copy in a supercell keeps the order of the original slot. | `permutations` refer to positions in this list. | `tests/unit/test_topology.py::test_neighbors_are_listed_in_a_defined_order`, `tests/unit/test_topology.py::test_a_supercell_is_the_same_net` |
 | **A name means the net that RCSR publishes under it.** | Results are reported under this name in publications. | `tests/smoke/test_topology_samples.py::test_all_bundled_nets_are_those_of_rcsr` |
-| **The same input gives the same result.** Nothing is random; ties are broken by order, and linkers are drawn with a seed. With NumPy 1.26, whose rounding is not the same every time, positions may differ by about 1e-7 ångström. | Results in publications must be repeatable. | `tests/integration/test_build_orientation.py::TestInterface::test_builds_are_reproducible`, `tests/integration/test_build_periodic.py::test_two_builds_are_identical`, `tests/integration/test_build_alike.py::test_rounding_does_not_decide_between_equal_arrangements` |
+| **The same input gives the same result.** Nothing is random; ties are broken by order, and linkers are drawn with a seed. Errors of the size by which computers differ change no choice. With NumPy 1.26, whose rounding is not the same every time, positions may differ by about 1e-7 ångström. | Results in publications must be repeatable. | `tests/integration/test_build_orientation.py::TestInterface::test_builds_are_reproducible`, `tests/integration/test_build_periodic.py::test_two_builds_are_identical`, `tests/integration/test_build_alike.py::test_rounding_does_not_decide_between_equal_arrangements`, `tests/integration/test_build_noise.py` |
 | **Edges are computed from symmetry and checked.** The expanded net must reproduce every coordination number and, where the source has them, multiplicities, coordination sequences and the number of interpenetrating nets. Otherwise it is refused. If the source leaves room for two answers, the user is asked. See [what this does not show](#what-the-check-of-a-net-does-not-show). | A wrong edge gives a structure that looks fine and is another material. | `tests/unit/test_connectivity.py::test_a_wrong_sequence_is_never_accepted`, `tests/unit/test_connectivity.py::test_contradictory_records_are_refused`, `tests/unit/test_connectivity.py::test_nets_that_sequences_cannot_tell_apart`, `tests/unit/test_connectivity.py::test_a_choice_between_numbers_of_copies_is_not_made_silently` |
 | **An edge is two nodes and a lattice image**, never a position or a distance. | Two edges can share a midpoint, and two nodes can be joined several times. | `tests/unit/test_topology.py::test_supercell_keeps_edges_that_cross_at_their_midpoints`, `tests/unit/test_edge_ends.py` |
 | **Bonds come from the slots, never from the orientation of the blocks.** Turning blocks changes neither the atoms nor the number of bonds of any atom, and makes the fit at most a little worse, by the limits in [numerics.md](numerics.md#placing-nodes-and-scaling). | Orientation is an improvement of the geometry. It must not change the material. | `tests/integration/test_build_orientation.py::test_everything_but_the_twist_stays_as_good` |
@@ -185,7 +187,7 @@ Three details of the dependencies matter in practice:
 | **Permutations given by the user are never changed.** | They are the way to repeat or to control a build. | `tests/integration/test_build_orientation.py::TestInterface::test_given_permutations_are_respected`, `tests/integration/test_build_orientation.py::TestGivenPermutations::test_those_of_a_framework_reproduce_it` |
 | **Inputs stay unchanged.** Scaling, lowering the symmetry and building return new objects. | Users build many frameworks from one `Topology` and one block. | `tests/unit/test_scaler.py::test_scaling_keeps_connections_and_leaves_the_input_alone`, `tests/unit/test_subgroups.py::test_lowering_leaves_the_original_alone` |
 | **Importing the package writes no file.** Loading a net does not write into the package either. | Packages are often installed in read-only places and used by several processes at once. | `tests/unit/test_log.py::test_import_creates_no_file`, `tests/unit/test_database.py::test_loading_writes_nothing_into_topo_dir` |
-| **Only `rcsr.py` uses the network**, only when a net is neither bundled nor cached, and never when `PORMAKE_OFFLINE` is set. The request names only the library and its version. | Clusters have no network, and a library must not report on its users. | `tests/unit/test_rcsr.py::test_offline_client_never_opens_a_connection`, `tests/unit/test_rcsr.py::test_request_identifies_only_the_library_and_its_version`, `tests/unit/test_database.py::test_download_disabled_never_consults_rcsr` |
+| **Only `rcsr.py` uses the network**, only when a net is neither bundled nor cached, and never when `PORMAKE_OFFLINE` is set or the files of RCSR are given. The request names only the library and its version. | Clusters have no network, and a library must not report on its users. | `tests/unit/test_rcsr.py::test_offline_client_never_opens_a_connection`, `tests/unit/test_rcsr.py::test_request_identifies_only_the_library_and_its_version`, `tests/unit/test_database.py::test_download_disabled_never_consults_rcsr`, `tests/unit/test_database.py::TestGivenRcsrFiles` |
 | **The command and the web page hold no chemistry.** Everything they build, the Python API builds from the code they show. | Otherwise two versions of the science drift apart. | `tests/integration/test_web_build.py::test_python_code_builds_what_the_page_builds`, `tests/integration/test_web_decompositions.py::test_the_code_does_what_the_page_does` |
 | **One module writes CIF files, and it writes all or nothing.** A failure raises and leaves an existing file alone. | A half-written file looks like a result. | `tests/unit/test_cif.py::test_inconsistent_input_raises_and_keeps_the_existing_file`, `tests/unit/test_framework.py::test_a_failed_write_raises_and_keeps_the_existing_file` |
 | **A download replaces the cached file only when it is complete.** | Several processes share the cache, and a cut-off file can hold thousands of good records. | `tests/unit/test_rcsr.py::test_failed_update_keeps_the_cached_file`, `tests/unit/test_rcsr.py::test_download_cut_off_after_many_good_records_is_rejected` |
@@ -210,15 +212,17 @@ it, the number of strands.
 
 | Question | Files |
 | --- | --- |
-| What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `hydrogen.js` (hydrogen bonds, which no file lists), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
+| What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `faces.js` (which of them are on a face of the cell), `hydrogen.js` (hydrogen bonds, which no file lists), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
 | How does it look in motion? | `raster.js` with `glsl-raster.js`: visible surfaces, shadows, occlusion, light, smooth edges, depth of field |
 | How does it look at rest? | `path.js` with `glsl-path.js`: path tracing and its denoiser; `bvh.js` finds what a ray meets |
 | What do both share? | `glsl-common.js` (shapes, materials, camera), `studio.js` (lamps, table, backdrop), `albedo.js`, `finish.js` (glare and film) |
 | Where does the user look? | `camera.js`, and `flight.js` for the way through the pores |
 | What can the user find out? | `pores.js`, `ruler.js` |
 | What can the user choose and keep? | `tools.js`, `picture.js`, `film.js` (MP4), `model.js` (GLB) |
+| What do other pages use? | `own.js` (scenes whose parts move), `parts.js` (molecules and structures as parts), `painter.js` (pictures without a view), `check.js` (says what is wrong with an argument) |
+| What runs beside the page? | `background.js`, `worker.js` |
 
-Four rules hold it together:
+Five rules hold it together:
 
 - **Nothing is drawn when nothing changes.** `Viewer.#go` starts the frames, and they end
   when the picture is finished.
@@ -229,6 +233,89 @@ Four rules hold it together:
   changes in the other, or the picture jumps when it comes to rest.
 - **The model turns, the studio does not.** The camera, the lamps and the table stay where
   they are, as on a turntable, so the light falls well on every side.
+- **A tree of the scene is never older than the scene.** Path tracing and reflections find
+  what a ray meets with a tree that takes a while to make. When parts move, it is dropped at
+  once, and a new one is made when they are at rest. Until then there is no ray that could
+  meet what is no longer there.
+
+### The 3D view for other pages
+
+Other pages can use the view without the rest of the web app. They serve the folder
+`pormake/web/static`, of which they need `viewer.js`, `viewer.css` and `render/`, and
+import from `viewer.js` as a module. Nothing is loaded from elsewhere.
+
+```html
+<link rel="stylesheet" href="/static/viewer.css">
+<div id="view" style="position: relative; width: 600px; height: 400px"></div>
+<script type="module">
+  import { Viewer, crystalParts } from "/static/viewer.js";
+
+  const { cif, owners } = await (await fetch("/HKUST-1.json")).json();
+  const viewer = new Viewer(document.getElementById("view"));
+  const { parts } = crystalParts(cif, { owners });
+  viewer.showParts(parts);
+  viewer.onPick = (source) => console.log(source);
+  let time = 0;
+  viewer.onFrame = (seconds) => {
+    time += seconds;
+    if (time < 5) viewer.move([{ part: 0, shift: [0, 0, time] }]);
+  };
+</script>
+```
+
+Here `cif` is what `Framework.write_cif` writes, and `owners` is
+`framework.atom_slots.tolist()`. They have the same order of atoms.
+
+The element needs a size and `position: relative`. The colors around the picture come from
+the CSS variables `--page`, `--text`, `--muted`, `--accent`, `--bad` and `--selected`.
+
+| Name | Use |
+| --- | --- |
+| `Viewer` | A view in an element. `showParts` shows a scene of one's own, `move` moves its parts, `showNet`, `showBlock` and `showStructure` show what the web app shows. `onPick`, `onFrame` and `onRest` tell the page what happens. `destroy` gives everything back |
+| `Painter` | Pictures of scenes on canvases of the page. One painter needs one WebGL context for any number of pictures; browsers allow about 16 |
+| `moleculePart`, `crystalParts`, `cellPart` | A molecule, the blocks of a structure and the edges of a cell as parts |
+| `elementLook`, `typeColor` | The look of an element, and the color of a type of node or edge |
+| `STUDIOS` | The lamps, table and backdrop of `bright` and `dark`, to make others from |
+| `turnAbout`, `combineTurns` | Turns as quaternions `[x, y, z, w]` |
+
+Lengths are in ångström. All data are plain objects and lists, described by the types `Part`
+and `Look` and the comments in `viewer.js`. A wrong argument is an error that says what is
+wrong and where, and then nothing has changed.
+
+- **Public** are the names that `viewer.js` exports, the methods and fields of `Viewer` and
+  `Painter` with a comment that begins with `/**`, and what these comments say. A change
+  that breaks a page needs an entry in the changelog.
+- **Everything else may change at any time**: the files in `render/`, all other fields, and
+  how the picture looks to the last pixel.
+
+`tests/integration/view_checks.js` uses the view as such a page does. It fails when a public
+name is missing or new, or does not do what is written here. Add a check for each new name.
+
+Two choices suit pages with many or small pictures. The quality `sharp` draws all pixels
+while something moves and traces no rays, and `drawNow` draws all frames that a picture
+needs at once, instead of one with each frame of the screen.
+
+## What a framework tells about its making
+
+`Framework.info` keeps the steps of a build for programs that show or check them. All are in
+one frame: the axes and the origin stay, and no block jumps to another cell between two steps.
+
+| Step | Net | Blocks |
+| --- | --- | --- |
+| Blocks placed on the scaled net | `info["before_settling"]["topology"]` | `info["before_settling"]["located_bbs"]` |
+| After settling | `info["topology"]` | `info["located_bbs"]` |
+| Finished | the same | `framework.atoms`; `framework.atom_slots` holds the slot of each |
+
+The connection points `X` of the blocks are no atoms of the framework. With `wrap=True`,
+atoms lie in the cell and are whole lattice vectors away from those of the blocks. A block
+that replaces another one, such as a cap, comes in after settling, so the first step still
+has the other one. `PeriodicBuilder` places and refines blocks in one step and has no
+`before_settling`, and packed frameworks have none either.
+
+`atom_slots` compares the atoms with the blocks, so it still works when atoms were relaxed,
+listed in another order or packed. If atoms were added or removed, it is an error, because
+a wrong slot would look like a right one. Protected by
+`tests/integration/test_build_steps.py`.
 
 ## Trust boundaries
 

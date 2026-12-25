@@ -11,12 +11,12 @@ import {
   add, basis, conjugate, cross, dot, luminance, multiplyMatrices, orthographic, quasiRandom, rotate, scale, viewMatrix,
 } from "./math.js";
 
-const PROBE_DIRECTIONS = 96;
+export const PROBE_DIRECTIONS = 96;
 const PROBE_PIXELS = 512;
 const UNDERSIDE_CELLS = 48;
 
 export class Raster {
-  constructor(gpu, { isSmall = false } = {}) {
+  constructor(gpu, { isSmall = gpu.isSlow } = {}) {
     this.gpu = gpu;
     const make = (name, fragment, options = {}) => new Program(gpu, { name, fragment, ...options });
     this.make = make;
@@ -102,6 +102,8 @@ export class Raster {
     if (scene.hasGlass || scene.nFaces) this.#makeTints();
     this.primitives = gpu.table(scene.primitives);
     this.palette = gpu.table(scene.palette);
+    this.sent = { faces: scene.faces, palette: scene.palette };
+    this.shadowAxes = null; // the shadows are those of another scene
     // One pixel for each sphere: what it sees of the sky, and what else.
     this.probes = gpu.target({
       width: 2048, height: Math.max(1, Math.ceil(scene.nSpheres / 2048)), formats: ["RGBA16F", "RGBA16F"],
@@ -117,9 +119,17 @@ export class Raster {
     }
   }
 
-  // Sends changed primitives. If more than marks changed, a new tree is needed.
+  // Sends changed primitives, and faces and palette if the scene has new ones. If
+  // more than marks changed, a new tree is needed.
   updateScene({ isMarkOnly = false } = {}) {
     if (!isMarkOnly) this.#dropTree();
+    for (const name of ["faces", "palette"]) {
+      if (this.scene[name] === this.sent[name]) continue;
+      this.gpu.release(this[name]);
+      this[name] = this.gpu.table(this.scene[name]);
+      this.sent[name] = this.scene[name];
+    }
+    if (this.hasTint) this.#makeTints();
     this.gpu.write(this.primitives, padded(this.scene.primitives, this.primitives));
   }
 

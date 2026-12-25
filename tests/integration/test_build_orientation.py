@@ -125,9 +125,7 @@ class TestLinkerRotation:
         ("net", "nodes", "linker", "repeats", "limit"),
         [
             ("pcu", ["N16"], "E14", 2, 0.5),
-            # Its paddle wheel comes from a crystal and is not quite square,
-            # which a cubic cell does not make up for.
-            (*HKUST1, None, 1, 7),
+            (*HKUST1, None, 1, 0.5),
             ("fcu", ["N419"], "E14", 1, 0.5),
             ("fcu", ["N419"], "E34", 1, 0.5),
         ],
@@ -317,7 +315,15 @@ MAX_RMSD_LOSS = 0.0175
 def test_everything_but_the_twist_stays_as_good(
     builder, database, net, nodes, linker
 ):
-    new = build(builder, database, net, nodes, linker, settle=False)
+    new = build(
+        builder,
+        database,
+        net,
+        nodes,
+        linker,
+        settle=False,
+        max_enlarged_atoms=0,
+    )
     old = build(
         builder, database, net, nodes, linker, optimize_orientation=False
     )
@@ -405,7 +411,7 @@ def test_no_structure_is_built_in_vain(database, monkeypatch):
         return scale(*args, **kwargs)
 
     monkeypatch.setattr(builder.scaler, "scale", count)
-    build(builder, database, "pcu", ["N16"], "E14")
+    build(builder, database, "pcu", ["N16"], "E14", max_enlarged_atoms=0)
     assert n_calls == 1
     build(builder, database, "pcu", ["N16"], "E14", 2)
     assert n_calls == 1 + 1
@@ -667,21 +673,129 @@ def test_orientations_of_a_custom_locator_are_kept(database):
         )
 
 
-class TestSupercellHint:
-    def test_single_cell_that_is_too_small(self, builder, database, caplog):
-        """It is advice and no warning, as nothing is wrong."""
+class TestLargerCell:
+    def test_blocks_that_must_alternate_get_the_cells_they_need(
+        self, builder, database, caplog
+    ):
+        """Nobody has to know that neighboring clusters of MOF-5 differ."""
         with caplog.at_level(logging.INFO):
             framework = build(builder, database, "pcu", ["N16"], "E14")
+        assert framework.info["supercell"] == (2, 2, 2)
+        assert framework.info["better_supercell"] is None
+        assert framework.info["max_twist"] < 1
+        assert len(framework.atoms) == 424
+        assert warnings(caplog) == []
+        assert "2x2x2 cells" in caplog.text
+
+    def test_it_is_the_structure_of_the_repeated_net(self, builder, database):
+        chosen = build(builder, database, "pcu", ["N577"], "E14")
+        repeats = chosen.info["supercell"]
+        asked_for = build(builder, database, "pcu", ["N577"], "E14", repeats)
+        assert asked_for.info["supercell"] == (1, 1, 1)
+        assert np.array_equal(chosen.atoms.positions, asked_for.atoms.positions)
+        assert chosen.info["mean_twist"] < 3
+
+    @pytest.mark.parametrize("most", [0, 423])
+    def test_the_cell_of_the_net_can_be_kept(
+        self, builder, database, most, caplog
+    ):
+        """It is advice and no warning, as nothing is wrong."""
+        with caplog.at_level(logging.INFO):
+            framework = build(
+                builder,
+                database,
+                "pcu",
+                ["N16"],
+                "E14",
+                max_enlarged_atoms=most,
+            )
+        assert framework.info["supercell"] == (1, 1, 1)
         assert framework.info["better_supercell"] == (2, 2, 2)
+        assert len(framework.atoms) == 53
         assert warnings(caplog) == []
         assert "`topology * (2, 2, 2)`" in caplog.records[-1].getMessage()
 
-    def test_hint_leads_to_a_better_structure(self, builder, database):
-        single = build(builder, database, "pcu", ["N577"], "E14")
-        repeats = single.info["better_supercell"]
-        larger = build(builder, database, "pcu", ["N577"], "E14", repeats)
-        assert larger.info["better_supercell"] is None
-        assert single.info["mean_twist"] > 30 > 3 > larger.info["mean_twist"]
+    def test_a_larger_cell_that_is_not_better_is_dropped(
+        self, builder, database, caplog
+    ):
+        """The estimate promises more than the finished structure keeps."""
+        blocks = "pth", ["N385", "N623"], "E157"
+        with caplog.at_level(logging.INFO):
+            framework = build(builder, database, *blocks)
+        alone = build(builder, database, *blocks, max_enlarged_atoms=0)
+        assert alone.info["better_supercell"] is not None
+        assert framework.info["better_supercell"] is None
+        assert framework.info["supercell"] == (1, 1, 1)
+        assert np.array_equal(framework.atoms.positions, alone.atoms.positions)
+        assert "cells" not in caplog.text
+
+    def test_the_limit_counts_the_atoms_of_the_result(self, builder, database):
+        """Atoms that a missing linker does not have do not count."""
+        pcu = database.get_topo("pcu")
+        bbs = builder.make_bbs_by_type(
+            pcu, {0: database.get_bb("N16")}, {(0, 0): database.get_bb("E14")}
+        )
+        bbs = pormake.remove_linkers(pcu, bbs, [int(pcu.edge_indices[0])])
+        framework = builder.build(pcu, bbs, max_enlarged_atoms=360)
+        assert len(framework.atoms) == 360
+        framework = builder.build(pcu, bbs, max_enlarged_atoms=359)
+        assert framework.info["better_supercell"] == (2, 2, 2)
+
+    def test_a_custom_scaler_only_gets_the_given_net(self, database):
+        """It may know nothing of others."""
+
+        class Known(pormake.Scaler):
+            def scale(self, topology, *args, **options):
+                assert topology.n_slots == 4
+                return super().scale(topology, *args, **options)
+
+        builder = pormake.Builder(scaler=Known())
+        framework = build(builder, database, "pcu", ["N16"], "E14")
+        assert framework.info["supercell"] == (1, 1, 1)
+        assert framework.info["better_supercell"] == (2, 2, 2)
+
+    def test_open_ends_leave_the_advice(self, builder, database):
+        """Without a strain, nobody can tell which structure is better."""
+        net = database.get_topo("pcu") * (3, 3, 1)
+        E14 = database.get_bb("E14")
+        bbs = builder.make_bbs_by_type(
+            net, {0: database.get_bb("N16")}, {(0, 0): E14}
+        )
+        empty = pormake.vacancy(E14)
+        bbs[int(net.edge_indices[0])] = pormake.BuildingBlock.from_atoms(
+            empty.atoms, empty.name, empty.bonds, empty.bond_types
+        )
+        framework = builder.build(net, bbs)
+        assert np.isnan(framework.info["strain"])
+        assert framework.info["supercell"] == (1, 1, 1)
+        assert framework.info["better_supercell"] == (2, 2, 2)
+
+    def test_a_build_can_be_repeated(self, builder, database):
+        """The permutations belong to the repeated net, not to the given one."""
+        framework = build(builder, database, "pcu", ["N16"], "E14")
+        given = dict(enumerate(framework.info["permutations"]))
+        blocks = "pcu", ["N16"], "E14"
+        with pytest.raises(ValueError, match="only has slots 0 to 3"):
+            build(builder, database, *blocks, permutations=given)
+        repeats = framework.info["supercell"]
+        again = build(builder, database, *blocks, repeats, permutations=given)
+        assert np.allclose(again.atoms.positions, framework.atoms.positions)
+
+    def test_choices_for_a_slot_hold_in_every_cell(self, builder, database):
+        """A given permutation and a missing linker are repeated."""
+        pcu = database.get_topo("pcu")
+        bbs = builder.make_bbs_by_type(
+            pcu, {0: database.get_bb("N16")}, {(0, 0): database.get_bb("E19")}
+        )
+        missing, turned, _ = map(int, pcu.edge_indices)
+        bbs = pormake.remove_linkers(pcu, bbs, [missing])
+        options = {"permutations": {turned: [1, 0]}}
+        alone = builder.build(pcu, bbs, max_enlarged_atoms=0, **options)
+        framework = builder.build(pcu, bbs, **options)
+        assert framework.info["supercell"] == (2, 2, 2)
+        assert len(framework.atoms) == 8 * len(alone.atoms)
+        orders = framework.info["permutations"][turned :: pcu.n_slots]
+        assert [list(order) for order in orders] == [[1, 0]] * 8
 
     @pytest.mark.parametrize(
         ("net", "nodes", "linker", "repeats"),
@@ -692,13 +806,14 @@ class TestSupercellHint:
             ("pcu", ["N197"], "E14", 1),
         ],
     )
-    def test_no_hint_without_need(
+    def test_the_cell_stays_without_need(
         self, builder, database, net, nodes, linker, repeats
     ):
         framework = build(builder, database, net, nodes, linker, repeats)
+        assert framework.info["supercell"] == (1, 1, 1)
         assert framework.info["better_supercell"] is None
 
-    def test_no_hint_without_optimization(self, builder, database):
+    def test_the_cell_stays_without_optimization(self, builder, database):
         framework = build(
             builder,
             database,
@@ -707,6 +822,7 @@ class TestSupercellHint:
             "E14",
             optimize_orientation=False,
         )
+        assert framework.info["supercell"] == (1, 1, 1)
         assert framework.info["better_supercell"] is None
 
 
@@ -825,13 +941,15 @@ class TestJoints:
         assert found == expected
 
     def test_flat_block_does_not_follow_a_node_out_of_its_plane(
-        self, builder, database
+        self, builder, database, skewed_block
     ):
         """The scaler moves the 3-connected nodes of tbo by 0.3 angstrom.
 
-        Their three neighbors stay in place, so the block must as well.
+        It does so for a paddle wheel that is no exact square. Their three
+        neighbors stay in place, so the block must as well.
         """
-        info = build(builder, database, *HKUST1, None, settle=False).info
+        nodes = ("N10", skewed_block("N409"))
+        info = build(builder, database, "tbo", nodes, None, settle=False).info
         assert 1.49 < info["max_joint_length"] < 1.53
         net = info["topology"]
         shifts = [

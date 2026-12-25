@@ -2055,13 +2055,13 @@ dependencies = [
     { name = "ase" },
     { name = "networkx" },
     { name = "numpy" },
-    { name = "pymatgen" },
     { name = "scipy" },
     { name = "spglib", marker = "sys_platform != 'emscripten'" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "pymatgen" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
@@ -2076,13 +2076,13 @@ requires-dist = [
     { name = "ase", specifier = ">=3.23.0" },
     { name = "networkx", specifier = ">=3.1" },
     { name = "numpy", specifier = ">=1.26" },
-    { name = "pymatgen", specifier = ">=2024.5.1" },
     { name = "scipy", specifier = ">=1.11.2" },
     { name = "spglib", marker = "sys_platform != 'emscripten'", specifier = ">=2.7.0" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "pymatgen", specifier = ">=2024.5.1" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-cov", specifier = ">=5.0" },
     { name = "pytest-xdist", specifier = ">=3.5" },

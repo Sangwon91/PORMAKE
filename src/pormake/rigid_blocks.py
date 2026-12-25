@@ -24,6 +24,7 @@ neighbors.
 Vectors are rows, so a rotation is applied as ``vector @ rotation``.
 """
 
+import itertools
 from dataclasses import dataclass
 from functools import cached_property
 from typing import NamedTuple
@@ -72,6 +73,11 @@ HINGE_WEIGHT = BEND_WEIGHT / 12
 # contact, so that the list stays valid for a few steps.
 SKIN = 0.8
 
+# They are chosen from a list that reaches this far, which holds for many steps.
+# It is not worth its time if distances change by more than this in one of them.
+WIDE_SKIN = 3.0
+SMALL_DRIFT = 0.8
+
 # Bounds of the search for a minimum: steps, attempts to shorten a step,
 # enough to get from the least damping to the most, and the longest step of a
 # block (angstrom or radians).
@@ -82,6 +88,13 @@ MAX_MOVE = 0.6
 # The search ends when a step lowers the strain by less than this fraction.
 CONVERGED = 1e-10
 
+# Where many arrangements are compared, a search also ends when two steps in a row
+# lower the strain by less than the first fraction, and when it would take more
+# than 20 times as many steps as the last 10 to become as good as another one.
+NEARLY_CONVERGED = 1e-6
+PACE_STEPS = 10
+MAX_PACES = 20
+
 # Step (angstrom, radians) for the differences that tell a curvature.
 CURVATURE_STEP = 1e-3
 
@@ -90,6 +103,9 @@ NO_CURVATURE = 1e-6
 
 # Equations with more unknowns than this are solved as sparse ones.
 MAX_DENSE = 400
+
+# Up to this many motions are kept as a full matrix. A symmetry leaves some ten.
+MAX_FULL = 200
 
 # The six symmetric strains, as an orthonormal basis.
 STRAINS = np.array(
@@ -102,6 +118,28 @@ STRAINS = np.array(
         [[0, 0.5**0.5, 0], [0.5**0.5, 0, 0], [0, 0, 0]],
     ]
 )
+
+_STRAIN_ROWS = STRAINS.reshape(6, 9)
+
+_UNIT = np.eye(3)
+
+# What each of them adds to the parts of a vector, for vectors as rows.
+_STRAINED = STRAINS.transpose(1, 2, 0).reshape(3, 18)
+
+# The matrices of the cross products with the three axes.
+_CROSSED = np.array(
+    [
+        [0, 0, 0, 0, 0, -1, 0, 1, 0],
+        [0, 0, 1, 0, 0, 0, -1, 0, 0],
+        [0, -1, 0, 1, 0, 0, 0, 0, 0],
+    ],
+    dtype=float,
+)
+
+# The components that follow each one, and those before it.
+_NEXT, _LAST = [1, 2, 0], [2, 0, 1]
+
+_STEPS = np.arange(6)
 
 
 class Arrangement(NamedTuple):
@@ -122,6 +160,24 @@ class Arrangement(NamedTuple):
     cell: np.ndarray
 
 
+class Path(NamedTuple):
+    """The way from an arrangement to one of less strain.
+
+    Attributes
+    ----------
+    arrangement : Arrangement
+        Where it ends.
+    strains : list of float
+        The strain at first and after every step.
+    is_done : bool
+        Whether more steps would change nothing worth it.
+    """
+
+    arrangement: Arrangement
+    strains: list
+    is_done: bool
+
+
 @dataclass(frozen=True, slots=True)
 class _Ends:
     """One vector fixed to a block for every row of a list of interactions.
@@ -136,6 +192,43 @@ class _Ends:
 
     bodies: np.ndarray
     vectors: np.ndarray
+
+
+class _Table:
+    """Vectors fixed to blocks, turned all at once.
+
+    Parameters
+    ----------
+    parts : list of _Ends
+        The vectors of each kind of interaction.
+    offset : int
+        The motion that turns the first block.
+    """
+
+    def __init__(self, parts, offset):
+        """Put all vectors below each other."""
+        self.bodies = np.concatenate([p.bodies for p in parts])
+        self.vectors = np.concatenate([p.vectors for p in parts])
+        self.motions = offset + 3 * self.bodies
+        ends = np.cumsum([0, *(len(p.bodies) for p in parts)]).tolist()
+        self._rows = {
+            id(part): slice(*rows)
+            for part, rows in zip(parts, itertools.pairwise(ends), strict=True)
+        }
+
+    def turned(self, arrangement):
+        """Return a function that gives the vectors of a part in space."""
+        rotations = arrangement.rotations[self.bodies]
+        values = np.einsum("mi,mij->mj", self.vectors, rotations)
+
+        def of(part, chosen=None):
+            rows = self._rows[id(part)]
+            value, motions = values[rows], self.motions[rows]
+            if chosen is not None:
+                value, motions = value[chosen], motions[chosen]
+            return _spinning(value, motions)
+
+        return of
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +276,34 @@ class _AcrossHinges:
     second: _Ends
 
 
+class _Pairs(NamedTuple):
+    """Atoms that touch or may do so soon.
+
+    Attributes
+    ----------
+    first, second : numpy.ndarray of int, shape (m,)
+        The atoms of each pair, which is listed once.
+    images : numpy.ndarray of int, shape (m, 3)
+        Lattice translations of the second one.
+    sums : numpy.ndarray of shape (m,)
+        The smallest distances that are tolerated.
+    positions : numpy.ndarray of shape (n_atoms, 3)
+        Where all atoms were when the list was made.
+    cell : numpy.ndarray of shape (3, 3)
+        The cell then.
+    skin : float
+        How much farther (angstrom) than their contact the atoms were at most.
+    """
+
+    first: np.ndarray
+    second: np.ndarray
+    images: np.ndarray
+    sums: np.ndarray
+    positions: np.ndarray
+    cell: np.ndarray
+    skin: float
+
+
 class _Moving:
     """Vectors in space and how they change with the motions of the blocks.
 
@@ -198,9 +319,10 @@ class _Moving:
 
     Attributes
     ----------
-    changes : list of (numpy.ndarray, numpy.ndarray)
+    changes : list of (numpy.ndarray, numpy.ndarray or float)
         First motion, shape (m,), and derivative with respect to it and the
-        following ones, shape (m, 3, k).
+        following ones, shape (m, 3, k). A number stands for this multiple of
+        the unit matrix.
     """
 
     def __init__(self, value, find_changes):
@@ -221,18 +343,28 @@ class _Moving:
 
     def __neg__(self):
         """Return the opposite vectors."""
-        return _Moving(-self.value, lambda: [(c, -d) for c, d in self.changes])
+        return _Moving(-self.value, lambda: self.scaled(-1.0))
 
     def __sub__(self, other):
         """Return the differences of two lists of vectors."""
-        return self + -other
+        return _Moving(
+            self.value - other.value,
+            lambda: self.changes + other.scaled(-1.0),
+        )
 
     def __getitem__(self, rows):
         """Return some of the vectors."""
         return _Moving(
             self.value[rows],
-            lambda: [(c[rows], d[rows]) for c, d in self.changes],
+            lambda: [
+                (c[rows], d if isinstance(d, float) else d[rows])
+                for c, d in self.changes
+            ],
         )
+
+    def scaled(self, factor):
+        """Return the changes of a multiple of the vectors."""
+        return [(c, factor * d) for c, d in self.changes]
 
     def through(self, matrices):
         """Return the changes of a function of the vectors.
@@ -242,12 +374,15 @@ class _Moving:
         matrices : numpy.ndarray of shape (m, r, 3)
             Its derivative with respect to each vector.
         """
-        return [(c, matrices @ d) for c, d in self.changes]
+        return [
+            (c, matrices * d if isinstance(d, float) else matrices @ d)
+            for c, d in self.changes
+        ]
 
     def cross(self, other):
         """Return the cross products with other vectors."""
         return _Moving(
-            np.cross(self.value, other.value),
+            _cross(self.value, other.value),
             lambda: (
                 self.through(-_cross_matrix(other.value))
                 + other.through(_cross_matrix(self.value))
@@ -256,11 +391,11 @@ class _Moving:
 
     def normalized(self):
         """Return the directions of the vectors."""
-        lengths = np.linalg.norm(self.value, axis=1)
+        lengths = _lengths(self.value)
         value = self.value / lengths[:, None]
 
         def changes():
-            across = np.eye(3) - value[:, :, None] * value[:, None, :]
+            across = _UNIT - value[:, :, None] * value[:, None, :]
             return self.through(across / lengths[:, None, None])
 
         return _Moving(value, changes)
@@ -272,7 +407,6 @@ class _Residuals:
     def __init__(self, n_motions):
         """Start without any row."""
         self.n_motions = n_motions
-        self.n_rows = 0
         self.values = []
         self.changes = []
 
@@ -286,34 +420,47 @@ class _Residuals:
         changes : callable
             Returns their derivatives as a list of the first motion, shape
             (m,), and derivatives for it and the following ones, shape
-            (m, r, k).
+            (m, r, k). A number stands for this multiple of the unit matrix.
         """
-        rows = self.n_rows + np.arange(values.size).reshape(values.shape)
-        self.changes.append((rows, changes))
-        self.values.append(values.ravel())
-        self.n_rows += values.size
+        if values.size:
+            self.values.append(values)
+            self.changes.append(changes)
+
+    def strain(self):
+        """Return the sum of the squares of all residuals."""
+        return float(sum(np.vdot(v, v) for v in self.values))
 
     def vector(self):
         """Return all residuals."""
-        return np.concatenate(self.values)
+        return np.concatenate([np.zeros(0), *(v.ravel() for v in self.values)])
 
     def jacobian(self):
-        """Return their derivatives as a sparse matrix."""
-        parts = []
-        for numbers, changes in self.changes:
+        """Return their derivatives as a sparse matrix.
+
+        A motion can appear twice in a row, and both entries count.
+        """
+        entries, columns = [np.zeros(0)], [np.zeros(0, np.int32)]
+        sizes = [np.zeros(1, np.int32)]
+        for values, changes in zip(self.values, self.changes, strict=True):
+            (m, r), blocks, motions = values.shape, [], []
             for first, derivative in changes():
-                columns = first[:, None, None] + np.arange(derivative.shape[2])
-                parts.append(
-                    [
-                        np.broadcast_to(part, derivative.shape).ravel()
-                        for part in (numbers[:, :, None], columns, derivative)
-                    ]
-                )
-        rows, columns, entries = (
-            np.concatenate(part) for part in zip(*parts, strict=True)
-        )
+                if isinstance(derivative, float):
+                    derivative = np.tile(derivative * _UNIT, (m, 1, 1))
+                blocks.append(derivative)
+                motions.append(first[:, None] + _STEPS[: derivative.shape[2]])
+            blocks = np.concatenate(blocks, axis=2)
+            entries.append(blocks.ravel())
+            motions = np.concatenate(motions, axis=1)
+            columns.append(np.repeat(motions, r, axis=0).ravel())
+            sizes.append(np.full(m * r, blocks.shape[2], np.int32))
+        starts = np.cumsum(np.concatenate(sizes), dtype=np.int32)
         return scipy.sparse.csr_matrix(
-            (entries, (rows, columns)), shape=(self.n_rows, self.n_motions)
+            (
+                np.concatenate(entries),
+                np.concatenate(columns).astype(np.int32),
+                starts,
+            ),
+            shape=(len(starts) - 1, self.n_motions),
         )
 
 
@@ -373,6 +520,7 @@ class RigidBlocks:
             unit(b.connection_points - b.atoms.positions[g.attached])
             for b, g in zip(blocks, self.groups, strict=True)
         ]
+        self._first_points = np.cumsum([0, *map(len, self.directions)])[:-1]
         self._find_linkers()
         centers = np.array(
             [
@@ -386,14 +534,15 @@ class RigidBlocks:
         ]
         self.placed = Arrangement(
             centers,
-            np.tile(np.eye(3), (self.n, 1, 1)),
+            np.tile(_UNIT, (self.n, 1, 1)),
             np.array(cell, dtype=float),
         )
         self._collect_atoms(centers)
         self._collect_twists()
         self._collect_hinge_twists()
         self.set_shapes(self.points, self.directions)
-        self._pairs = None
+        self._pairs = self._wide_pairs = None
+        self._latest = None, None
 
     @staticmethod
     def _real_positions(block):
@@ -451,9 +600,13 @@ class RigidBlocks:
             In the form of the attributes with these names.
         """
 
+        starts = self._first_points
+        points, directions = np.concatenate(points), np.concatenate(directions)
+
         def ends(sides, vectors):
-            chosen = [vectors[b][p] for b, p in sides]
-            return _Ends(sides[:, 0], np.reshape(chosen, (-1, 3)))
+            return _Ends(
+                sides[:, 0], vectors[starts[sides[:, 0]] + sides[:, 1]]
+            )
 
         hinged = self.hinges[self.first[:, 0]] | self.hinges[self.second[:, 0]]
         first, second = self.first[~hinged], self.second[~hinged]
@@ -472,16 +625,30 @@ class RigidBlocks:
         images = np.where(turned, -self.images[hinged], self.images[hinged])
         order = np.lexsort(hinge.T[::-1])
         hinge, other, images = hinge[order], other[order], images[order]
-        arms = np.reshape([points[b][p] for b, p in hinge], (-1, 3))
-        cosines = [directions[b][0] @ directions[b][1] for b in hinge[::2, 0]]
+        first = starts[hinge[::2, 0]]
         self._hinges = _Hinges(
             hinge[:, 0],
             hinge[:, 1],
-            np.linalg.norm(arms, axis=1),
-            np.array(cosines),
+            _lengths(ends(hinge, points).vectors),
+            np.einsum("mi,mi->m", directions[first], directions[first + 1]),
             ends(other, points),
             ends(other, directions),
             images,
+        )
+        self._turning = _Table(
+            [
+                *self._joints[:4],
+                self._hinges.points,
+                self._hinges.directions,
+                *self._planes,
+                *self._contacts[:3],
+                self._planes_across.first,
+                self._planes_across.second,
+                self._contacts_across.first,
+                self._contacts_across.second,
+                self._planes_beside[1],
+            ],
+            3 * self.n,
         )
 
     def _collect_atoms(self, centers):
@@ -520,9 +687,9 @@ class RigidBlocks:
             np.vstack([bonds, np.reshape(between, (-1, 2))]).astype(int),
             np.vstack([np.zeros((len(bonds), 3), int), self.images]),
         )
-        self._near = np.unique(
-            self._pair_codes(near[:, 0], near[:, 1], near[:, 2:])
-        )
+        codes = self._pair_codes(near[:, 0], near[:, 1], near[:, 2:])
+        # The last one is larger than any other, so there always is a next one.
+        self._near = np.append(np.unique(codes), np.iinfo(np.int64).max)
 
     # --- Twist and contacts across a joint ---------------------------------
 
@@ -673,29 +840,21 @@ class RigidBlocks:
 
     # --- Residuals ----------------------------------------------------------
 
-    def _turned(self, ends, arrangement):
-        """Return vectors that turn with their blocks."""
-        value = np.einsum(
-            "mi,mij->mj", ends.vectors, arrangement.rotations[ends.bodies]
-        )
-        first = 3 * self.n + 3 * ends.bodies
-        return _Moving(value, lambda: [(first, -_cross_matrix(value))])
-
     def _between(self, first, second, images, arrangement):
         """Return the vectors between the centers of two blocks."""
         centers, _, cell = arrangement
         value = centers[second] + images @ cell - centers[first]
-
-        def changes():
-            ones = np.broadcast_to(np.eye(3), (len(value), 3, 3))
-            strained = np.einsum("mi,kij->mjk", value, STRAINS)
-            return [
-                (3 * second, ones),
-                (3 * first, -ones),
-                (np.full(len(value), 6 * self.n), strained),
-            ]
-
-        return _Moving(value, changes)
+        return _Moving(
+            value,
+            lambda: [
+                (3 * second, 1.0),
+                (3 * first, -1.0),
+                (
+                    np.full(len(value), 6 * self.n),
+                    (value @ _STRAINED).reshape(-1, 3, 6),
+                ),
+            ],
+        )
 
     def residuals(self, arrangement):
         """Return the numbers whose squares add up to the strain.
@@ -718,53 +877,50 @@ class RigidBlocks:
     def _rows(self, arrangement):
         """Collect the residuals of all interactions."""
         rows = _Residuals(self.n_motions)
-        self._add_joints(rows, arrangement)
+        turned = self._turning.turned(arrangement)
+        self._add_joints(rows, arrangement, turned)
         if len(self._hinges.bodies):
-            bonds = self._hinge_bonds(arrangement)
-            self._add_hinges(rows, arrangement, bonds)
-            self._add_hinge_twists(rows, arrangement, bonds)
-        self._add_planes(rows, arrangement)
-        self._add_contacts(rows, arrangement)
+            bonds = self._hinge_bonds(arrangement, turned)
+            self._add_hinges(rows, bonds, turned)
+            self._add_hinge_twists(rows, bonds, turned)
+        self._add_planes(rows, turned)
+        self._add_contacts(rows, turned)
         if self._pairs is not None:
             self._add_overlaps(rows, arrangement)
         self._add_shortfall(rows, arrangement)
         return rows
 
-    def _add_joints(self, rows, arrangement):
+    def _add_joints(self, rows, arrangement, turned):
         """Add the gap and the bend of the joints between rigid blocks."""
         first, second, inward, outward, images = self._joints
+        if not len(images):
+            return
         gap = (
             self._between(first.bodies, second.bodies, images, arrangement)
-            + self._turned(second, arrangement)
-            - self._turned(first, arrangement)
+            + turned(second)
+            - turned(first)
         )
         weight = STRETCH_WEIGHT**0.5
-        ones = np.broadcast_to(weight * np.eye(3), (len(gap.value), 3, 3))
-        rows.add(weight * gap.value, lambda: gap.through(ones))
-        _add_bends(
-            rows,
-            self._turned(inward, arrangement)
-            + self._turned(outward, arrangement),
-        )
+        rows.add(weight * gap.value, lambda: gap.scaled(weight))
+        _add_bends(rows, turned(inward) + turned(outward))
 
-    def _hinge_bonds(self, arrangement):
+    def _hinge_bonds(self, arrangement, turned):
         """Return the vectors from the hinges to their neighbors' points."""
         hinges = self._hinges
         return self._between(
             hinges.bodies, hinges.points.bodies, hinges.images, arrangement
-        ) + self._turned(hinges.points, arrangement)
+        ) + turned(hinges.points)
 
-    def _add_hinges(self, rows, arrangement, bonds):
+    def _add_hinges(self, rows, bonds, turned):
         """Add the bonds and the angles of atoms with a soft angle."""
         hinges = self._hinges
-        lengths = np.linalg.norm(bonds.value, axis=1)
         weight = STRETCH_WEIGHT**0.5
         arms = bonds.normalized()
         rows.add(
-            weight * (lengths - hinges.arms)[:, None],
+            weight * (_lengths(bonds.value) - hinges.arms)[:, None],
             lambda: bonds.through(weight * arms.value[:, None]),
         )
-        _add_bends(rows, arms + self._turned(hinges.directions, arrangement))
+        _add_bends(rows, arms + turned(hinges.directions))
 
         # The deviation of the cosine, scaled to that of the angle.
         first, second = arms[::2], arms[1::2]
@@ -778,7 +934,7 @@ class RigidBlocks:
             ),
         )
 
-    def _add_hinge_twists(self, rows, arrangement, bonds):
+    def _add_hinge_twists(self, rows, bonds, turned):
         """Add twists and contacts around the atoms with a soft angle.
 
         The plane of the bonds of such an atom counts less the straighter
@@ -790,62 +946,75 @@ class RigidBlocks:
             _add_twist(
                 rows,
                 spans[pairs.hinges].normalized(),
-                self._turned(pairs.first, arrangement),
-                self._turned(pairs.second, arrangement),
+                turned(pairs.first),
+                turned(pairs.second),
             )
         pairs = self._contacts_across
         if len(pairs.hinges):
             apart = (
-                spans[pairs.hinges]
-                + self._turned(pairs.second, arrangement)
-                - self._turned(pairs.first, arrangement)
+                spans[pairs.hinges] + turned(pairs.second) - turned(pairs.first)
             )
-            _add_closeness(rows, apart, self._reach_across, CONTACT_WEIGHT**0.5)
+            _add_closeness(
+                rows,
+                apart.value,
+                self._reach_across,
+                CONTACT_WEIGHT**0.5,
+                lambda close: apart[close],
+            )
         hinges, normals = self._planes_beside
         if len(hinges):
             arms = bonds.normalized()
             _add_twist(
                 rows,
                 spans[hinges].normalized(),
-                self._turned(normals, arrangement),
+                turned(normals),
                 arms[::2].cross(arms[1::2])[hinges],
             )
 
-    def _add_planes(self, rows, arrangement):
+    def _add_planes(self, rows, turned):
         """Add the loss of conjugation between twisted planar groups."""
-        if not len(self._planes[0].bodies):
-            return
-        first, second, *halves = (
-            self._turned(ends, arrangement) for ends in self._planes
-        )
-        _add_twist(rows, halves[0] + halves[1], first, second)
+        if len(self._planes[0].bodies):
+            first, second, *halves = map(turned, self._planes)
+            _add_twist(rows, halves[0] + halves[1], first, second)
 
-    def _add_contacts(self, rows, arrangement):
+    def _add_contacts(self, rows, turned):
         """Add atoms that come too close to each other across a joint."""
-        first, second, span, limits = self._contacts
+        *ends, limits = self._contacts
         if not len(limits):
             return
-        apart = (
-            self._turned(second, arrangement)
-            + self._turned(span, arrangement)
-            - self._turned(first, arrangement)
+        first, second, span = (turned(end).value for end in ends)
+
+        def moving(close):
+            first, second, span = (turned(end, close) for end in ends)
+            return second + span - first
+
+        _add_closeness(
+            rows, second + span - first, limits, CONTACT_WEIGHT**0.5, moving
         )
-        _add_closeness(rows, apart, limits, CONTACT_WEIGHT**0.5)
 
     def _add_overlaps(self, rows, arrangement):
         """Add the overlap between atoms anywhere in the structure."""
-        first, second, images = self._pairs[:3]
-        a, b = (
-            _Ends(self.atoms.bodies[k], self.atoms.vectors[k])
-            for k in (first, second)
-        )
-        apart = (
-            self._between(a.bodies, b.bodies, images, arrangement)
-            + self._turned(b, arrangement)
-            - self._turned(a, arrangement)
-        )
-        limits = self.clearance * (self._radii[first] + self._radii[second])
-        _add_closeness(rows, apart, limits, CLASH_WEIGHT**0.5 / limits)
+        first, second, images, sums = self._pairs[:4]
+        positions = self.positions(arrangement)
+        bodies = self.atoms.bodies
+
+        def moving(close):
+            a, b = first[close], second[close]
+            between = self._between(
+                bodies[a], bodies[b], images[close], arrangement
+            )
+            arms = [
+                _spinning(
+                    positions[k] - arrangement.centers[bodies[k]],
+                    3 * (self.n + bodies[k]),
+                )
+                for k in (a, b)
+            ]
+            return between + arms[1] - arms[0]
+
+        apart = positions[second] - positions[first] + images @ arrangement.cell
+        limits = self.clearance * sums
+        _add_closeness(rows, apart, limits, CLASH_WEIGHT**0.5 / limits, moving)
 
     def _add_shortfall(self, rows, arrangement):
         """Add the logarithm of how much the volume falls below its limit."""
@@ -864,11 +1033,16 @@ class RigidBlocks:
 
     def positions(self, arrangement):
         """Return the positions of all atoms without connection points."""
-        centers, rotations, _ = arrangement
-        bodies = self.atoms.bodies
-        return centers[bodies] + np.einsum(
-            "mi,mij->mj", self.atoms.vectors, rotations[bodies]
-        )
+        # The same ones are often asked for again.
+        latest, positions = self._latest
+        if latest is not arrangement:
+            centers, rotations, _ = arrangement
+            bodies = self.atoms.bodies
+            positions = centers[bodies] + np.einsum(
+                "mi,mij->mj", self.atoms.vectors, rotations[bodies]
+            )
+            self._latest = arrangement, positions
+        return positions
 
     def find_pairs(self, arrangement):
         """List the atoms that touch or nearly do.
@@ -879,29 +1053,64 @@ class RigidBlocks:
             Whether the cell has room for the atoms at all.
         """
         positions, cell = self.positions(arrangement), arrangement.cell
-        self._pairs = None
+        latest, self._pairs = self._pairs, None
         if not has_room(len(positions), cell):
             return False
         if not self.clearance:
             return True
-        first, second, _, images = _touching_pairs(
-            positions, cell, self._radii + SKIN / 2
+        # A list that reaches far is worth its time once atoms move little.
+        drift = np.inf if latest is None else self._drift(latest, arrangement)
+        first, second, images, sums = self._near_pairs(
+            arrangement, WIDE_SKIN if drift < SMALL_DRIFT else SKIN
         )
-        # Every pair is listed in both directions. Keep one.
-        order = images @ np.array([1 << 20, 1 << 10, 1])
-        bodies = self.atoms.bodies
-        keep = (first < second) | ((first == second) & (order > 0))
-        keep &= (bodies[first] != bodies[second]) | images.any(axis=1)
-        first, second, images = first[keep], second[keep], images[keep]
-        apart = ~np.isin(self._pair_codes(first, second, images), self._near)
-        self._pairs = (
-            first[apart],
-            second[apart],
-            images[apart],
-            positions,
-            cell,
+        apart = positions[second] - positions[first] + images @ cell
+        close = np.flatnonzero(
+            np.einsum("mi,mi->m", apart, apart) < (sums + SKIN) ** 2
         )
+        pairs = first[close], second[close], images[close], sums[close]
+        self._pairs = _Pairs(*pairs, positions, cell, SKIN)
         return True
+
+    def _near_pairs(self, arrangement, skin):
+        """List the atoms that may touch before they have moved far.
+
+        Searching the whole cell takes much longer than looking through a list
+        that reaches far, which stays valid for many steps.
+
+        Parameters
+        ----------
+        arrangement : Arrangement
+            Where the blocks are.
+        skin : float
+            How much farther (angstrom) than their contact atoms may be if a
+            new list is needed.
+
+        Returns
+        -------
+        first, second : numpy.ndarray of int, shape (m,)
+        images : numpy.ndarray of int, shape (m, 3)
+        sums : numpy.ndarray of shape (m,)
+            The smallest distances that are tolerated.
+        """
+        wide = self._wide_pairs
+        if wide and self._drift(wide, arrangement) < wide.skin - SKIN:
+            return wide[:4]
+        positions, cell = self.positions(arrangement), arrangement.cell
+        first, second, _, images = _touching_pairs(
+            positions, cell, self._radii + skin / 2, once=True
+        )
+        bodies = self.atoms.bodies
+        keep = (bodies[first] != bodies[second]) | images.any(axis=1)
+        codes = self._pair_codes(first, second, images)
+        # Looking them up in a sorted list is faster than numpy.isin.
+        places = np.searchsorted(self._near, codes)
+        keep &= self._near[places] != codes
+        first, second, images = first[keep], second[keep], images[keep]
+        sums = self._radii[first] + self._radii[second]
+        pairs = _Pairs(first, second, images, sums, positions, cell, skin)
+        if skin > SKIN:
+            self._wide_pairs = pairs
+        return pairs[:4]
 
     def closest(self, arrangement):
         """Return how close atoms of different blocks come to each other.
@@ -915,12 +1124,9 @@ class RigidBlocks:
         """
         if not self.find_pairs(arrangement):
             return 0.0
-        first, second, images, positions, cell = self._pairs
+        first, second, images, sums, positions, cell, _ = self._pairs
         apart = positions[second] + images @ cell - positions[first]
-        limits = self._radii[first] + self._radii[second]
-        return float(
-            np.min(np.linalg.norm(apart, axis=1) / limits, initial=np.inf)
-        )
+        return float(np.min(_lengths(apart) / sums, initial=np.inf))
 
     def _pair_codes(self, first, second, images):
         """Return an integer for each pair of atoms and lattice translation.
@@ -933,15 +1139,33 @@ class RigidBlocks:
         pairs = first.astype(np.int64) * len(self.numbers) + second
         return pairs * (1 << 30) + (images + 512) @ strides
 
+    def _drift(self, pairs, arrangement):
+        """Return by how much distances can have changed since a list was made.
+
+        Parameters
+        ----------
+        pairs : _Pairs
+            The list. Only distances that it reaches to are looked at.
+        arrangement : Arrangement
+            Where the blocks are now.
+        """
+        # What all atoms do together with the cell changes a distance by no
+        # larger fraction than the strain.
+        strain = np.linalg.solve(pairs.cell, arrangement.cell)
+        moved = self.positions(arrangement) - pairs.positions @ strain
+        moved -= moved.mean(axis=0)
+        stretch = np.linalg.norm(strain - _UNIT)
+        reach = 2 * self._radii.max() + pairs.skin
+        return 2 * _lengths(moved).max() + stretch * reach
+
     def _is_outdated(self, arrangement):
-        """Return whether atoms moved too far for the list of pairs."""
+        """Return whether atoms may touch that are not in the list of pairs."""
+        if not self.clearance:
+            return False
         if self._pairs is None:
             return True
-        *_, positions, cell = self._pairs
-        moved = self.positions(arrangement) - positions
-        strained = arrangement.cell - cell
-        longest = np.linalg.norm(np.vstack([moved, strained]), axis=1).max()
-        return longest > SKIN / 4
+        beyond = (self.clearance - 1) * 2 * self._radii.max()
+        return self._drift(self._pairs, arrangement) > SKIN - beyond
 
     # --- Relaxation ---------------------------------------------------------
 
@@ -949,13 +1173,7 @@ class RigidBlocks:
         """Return the strain of an arrangement, infinite without room."""
         if not self.find_pairs(arrangement):
             return np.inf
-        return self._rows_and_strain(arrangement)[1]
-
-    def _rows_and_strain(self, arrangement):
-        """Return residuals and strain with the present list of pairs."""
-        rows = self._rows(arrangement)
-        residuals = rows.vector()
-        return rows, float(residuals @ residuals)
+        return self._rows(arrangement).strain()
 
     def moved(self, arrangement, step):
         """Return an arrangement after a step.
@@ -969,7 +1187,7 @@ class RigidBlocks:
         """
         centers, rotations, cell = arrangement
         shifts, turns = step[: 6 * self.n].reshape(2, self.n, 3)
-        strain = np.eye(3) + np.einsum("k,kij->ij", step[-6:], STRAINS)
+        strain = _UNIT + (step[-6:] @ _STRAIN_ROWS).reshape(3, 3)
         return Arrangement(
             centers @ strain + shifts,
             rotations @ _rotations(turns),
@@ -999,42 +1217,77 @@ class RigidBlocks:
         TimeIsOver
             If a limit was set with :func:`pormake.time_limit.until`.
         """
-        if motions is None:
-            motions = scipy.sparse.identity(self.n_motions, format="csr")
-        motions = scipy.sparse.csr_matrix(motions)
+        path = self.descend(arrangement, motions, steps)
+        return path.arrangement, path.strains[-1]
 
+    def descend(self, arrangement, motions, steps, goal=None):
+        """Lower the strain of an arrangement, exactly or as far as worth it.
+
+        Parameters
+        ----------
+        arrangement, motions, steps
+            As for :meth:`relax`.
+        goal : float, optional
+            Strain that another arrangement has already. If it is given, the
+            search ends where little changes any more, or where it will not
+            come down to this strain.
+
+        Returns
+        -------
+        Path
+        """
+        motions = self._prepared(motions)
         damping = 1e-2
         self.find_pairs(arrangement)
-        rows, strain = self._rows_and_strain(arrangement)
+        rows = self._rows(arrangement)
+        strains = [rows.strain()]
         for _ in range(steps):
-            residuals = rows.vector()
+            strain = strains[-1]
             reduced = rows.jacobian() @ motions
-            gradient = reduced.T @ residuals
+            gradient = reduced.T @ rows.vector()
             if np.abs(gradient).max() < 1e-9:
-                break
+                return Path(arrangement, strains, True)
             solve = _damped_solver(reduced.T @ reduced, gradient)
+            least = CONVERGED * max(1.0, strain)
             for _ in range(MAX_ATTEMPTS):
                 check_time()
-                step = -(motions @ solve(damping))
-                size = np.linalg.norm(step.reshape(-1, 3), axis=1).max()
+                amounts = solve(damping)
+                # By how much the strain would fall if it were a parabola. At a
+                # minimum no shorter step is worth trying.
+                if amounts @ (gradient + damping * amounts) < least:
+                    return Path(arrangement, strains, True)
+                step = -(motions @ amounts)
+                size = _lengths(step.reshape(-1, 3)).max()
                 step *= min(1.0, MAX_MOVE / size)
                 trial = self.moved(arrangement, step)
-                rows, trial_strain = self._rows_and_strain(trial)
-                if trial_strain < strain:
+                rows = self._rows(trial)
+                strain = rows.strain()
+                if strain < strains[-1]:
                     break
                 damping *= 6
             else:
-                break
-            gain = strain - trial_strain
+                return Path(arrangement, strains, True)
+            gain = strains[-1] - strain
             arrangement = trial
             damping = max(damping / 5, 1e-9)
-            strain = trial_strain
             if self._is_outdated(arrangement):
                 self.find_pairs(arrangement)
-                rows, strain = self._rows_and_strain(arrangement)
-            if gain < CONVERGED * max(1.0, strain) and size < 1e-4:
-                break
-        return arrangement, self.strain(arrangement)
+                rows = self._rows(arrangement)
+                strain = rows.strain()
+            strains.append(strain)
+            if gain < least and size < 1e-4:
+                return Path(arrangement, strains, True)
+            if goal is not None and _is_enough(strains, goal):
+                return Path(arrangement, strains, True)
+        return Path(arrangement, strains, False)
+
+    def _prepared(self, motions):
+        """Return motions as a full matrix if they are few, else as sparse."""
+        if motions is None:
+            return scipy.sparse.identity(self.n_motions, format="csr")
+        if motions.shape[1] <= MAX_FULL:
+            return motions.toarray()
+        return scipy.sparse.csr_matrix(motions)
 
     def softest_motion(self, arrangement, motions):
         """Return the motion along which the strain curves upwards least.
@@ -1062,14 +1315,19 @@ class RigidBlocks:
             If a limit was set with :func:`pormake.time_limit.until`.
         """
         self.find_pairs(arrangement)
+        motions = self._prepared(motions)
 
-        def slope(step):
+        def slope(motion):
             check_time()
-            moved = self.moved(arrangement, motions @ step)
-            residuals, jacobian = self.residuals(moved)
-            return 2 * (jacobian @ motions).T @ residuals
+            residuals, jacobian = self.residuals(
+                self.moved(arrangement, motion)
+            )
+            return 2 * (motions.T @ (jacobian.T @ residuals))
 
-        steps = CURVATURE_STEP * np.eye(motions.shape[1])
+        if scipy.sparse.issparse(motions):
+            steps = (CURVATURE_STEP * motions).T.toarray()
+        else:
+            steps = CURVATURE_STEP * motions.T
         curvatures = np.array([slope(s) - slope(-s) for s in steps])
         curvatures /= 2 * CURVATURE_STEP
         values, vectors = np.linalg.eigh((curvatures + curvatures.T) / 2)
@@ -1087,7 +1345,9 @@ class RigidBlocks:
         hinges = self._hinges
         if not len(hinges.bodies):
             return arrangement
-        bonds = unit(self._hinge_bonds(arrangement).value).reshape(-1, 2, 3)
+        turned = self._turning.turned(arrangement)
+        bonds = self._hinge_bonds(arrangement, turned)
+        bonds = unit(bonds.value).reshape(-1, 2, 3)
         rotations = arrangement.rotations.copy()
         for body, pair in zip(hinges.bodies[::2], bonds, strict=True):
             own = self.directions[body]
@@ -1113,6 +1373,26 @@ class RigidBlocks:
             )
             placed.append(copy)
         return placed
+
+
+def _is_enough(strains, goal):
+    """Return whether a search that is one of many should end.
+
+    Parameters
+    ----------
+    strains : list of float
+        The strain at first and after every step.
+    goal : float
+        What another arrangement has.
+    """
+    strain = strains[-1]
+    if len(strains) > 2 and strains[-3] - strain < NEARLY_CONVERGED * strain:
+        return True
+    # The first step often gains more than all others.
+    if len(strains) < PACE_STEPS + 2:
+        return False
+    gain = strains[-1 - PACE_STEPS] - strain
+    return strain - goal > MAX_PACES * gain
 
 
 def _step(linker, directions):
@@ -1147,13 +1427,13 @@ def _add_twist(rows, axes, first, second):
     """
     n, m, t = first.value, second.value, axes.value
     weight = 2**0.5
-    across = np.cross(n, m)
+    across = weight * _cross(n, m)
     rows.add(
-        weight * np.einsum("mi,mi->m", t, across)[:, None],
+        np.einsum("mi,mi->m", t, across)[:, None],
         lambda: (
-            axes.through(weight * across[:, None])
-            + first.through(weight * np.cross(m, t)[:, None])
-            + second.through(weight * np.cross(t, n)[:, None])
+            axes.through(across[:, None])
+            + first.through(weight * _cross(m, t)[:, None])
+            + second.through(weight * _cross(t, n)[:, None])
         ),
     )
 
@@ -1177,14 +1457,14 @@ def _add_bends(rows, sums):
     scale = np.where(
         small,
         1 + squares / 24,
-        2 * np.arcsin(np.clip(lengths / 2, 0, 1)) / safe,
+        2 * np.arcsin(np.minimum(lengths / 2, 1.0)) / safe,
     )
     weight = BEND_WEIGHT**0.5
 
     def changes():
         cosines = np.sqrt(np.maximum(1 - squares / 4, 1e-12))
         slope = np.where(small, 1 / 12, (1 / cosines - scale) / safe**2)
-        matrices = scale[:, None, None] * np.eye(3) + slope[:, None, None] * (
+        matrices = scale[:, None, None] * _UNIT + slope[:, None, None] * (
             value[:, :, None] * value[:, None, :]
         )
         return sums.through(weight * matrices)
@@ -1192,48 +1472,76 @@ def _add_bends(rows, sums):
     rows.add(weight * scale[:, None] * value, changes)
 
 
-def _add_closeness(rows, apart, limits, weight):
+def _add_closeness(rows, apart, limits, weight, moving):
     """Add by how much distances fall below their limits.
 
     Parameters
     ----------
     rows : _Residuals
         Where to add them.
-    apart : _Moving
+    apart : numpy.ndarray of shape (m, 3)
         Vectors between the atoms.
     limits : numpy.ndarray of shape (m,)
         Distances (angstrom) that are far enough.
     weight : float or numpy.ndarray of shape (m,)
         Factor of the difference.
+    moving : callable
+        Returns some of the vectors, given by their numbers, as
+        :class:`_Moving`. Only few are ever close enough.
     """
-    distances = np.linalg.norm(apart.value, axis=1)
-    close = np.flatnonzero(distances < limits)
-    weight = np.broadcast_to(weight, limits.shape)[close]
-    apart, distances = apart[close], distances[close]
+    squares = np.einsum("mi,mi->m", apart, apart)
+    close = np.flatnonzero(squares < limits**2)
+    if not len(close):
+        return
+    if not isinstance(weight, float):
+        weight = weight[close]
+    distances = np.sqrt(squares[close])
 
     def changes():
-        outward = apart.value / np.maximum(distances, 1e-9)[:, None]
-        return apart.through((-weight[:, None] * outward)[:, None])
+        inward = -weight / np.maximum(distances, 1e-9)
+        return moving(close).through((inward[:, None] * apart[close])[:, None])
 
     rows.add((weight * (limits[close] - distances))[:, None], changes)
 
 
+def _spinning(value, motions):
+    """Return vectors that turn with blocks.
+
+    Parameters
+    ----------
+    value : numpy.ndarray of shape (m, 3)
+        The vectors.
+    motions : numpy.ndarray of int, shape (m,)
+        The first of the motions that turn the block of each.
+    """
+    return _Moving(value, lambda: [(motions, -_cross_matrix(value))])
+
+
+def _lengths(vectors):
+    """Return the lengths of vectors."""
+    return np.sqrt(np.einsum("mi,mi->m", vectors, vectors))
+
+
+def _cross(first, second):
+    """Return cross products, much faster than NumPy for short lists."""
+    a, b = first[:, _NEXT], second[:, _NEXT]
+    c, d = first[:, _LAST], second[:, _LAST]
+    return a * d - c * b
+
+
 def _cross_matrix(vectors):
     """Return the matrices ``C`` with ``C @ u = cross(vector, u)``."""
-    x, y, z = vectors.T
-    o = np.zeros(len(vectors))
-    rows = [[o, -z, y], [z, o, -x], [-y, x, o]]
-    return np.moveaxis(np.array(rows), 2, 0)
+    return (vectors @ _CROSSED).reshape(-1, 3, 3)
 
 
 def _rotations(turns):
     """Return the rotation matrices of rotation vectors, for row vectors."""
-    angles = np.linalg.norm(turns, axis=1)[:, None, None]
+    angles = _lengths(turns)[:, None, None]
     cross = -_cross_matrix(turns)
     return (
-        np.eye(3)
+        _UNIT
         + np.sinc(angles / np.pi) * cross
-        + 0.5 * np.sinc(angles / (2 * np.pi)) ** 2 * cross @ cross
+        + 0.5 * np.sinc(angles / (2 * np.pi)) ** 2 * (cross @ cross)
     )
 
 
@@ -1272,10 +1580,18 @@ def _damped_solver(normal, gradient):
     """
     size = len(gradient)
     if size <= MAX_DENSE:
-        dense = normal.toarray()
-        return lambda damping: scipy.linalg.solve(
-            dense + damping * np.eye(size), gradient, assume_a="pos"
-        )
+        dense = normal if isinstance(normal, np.ndarray) else normal.toarray()
+
+        def solve(damping):
+            damped = dense.copy()
+            damped.flat[:: size + 1] += damping
+            # The checks of scipy.linalg.solve take longer than the solution.
+            _, solution, failed = scipy.linalg.lapack.dposv(damped, gradient)
+            return (
+                scipy.linalg.lstsq(damped, gradient)[0] if failed else solution
+            )
+
+        return solve
     ones = scipy.sparse.identity(size, format="csc")
     return lambda damping: scipy.sparse.linalg.splu(
         (normal + damping * ones).tocsc(),

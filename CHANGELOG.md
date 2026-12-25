@@ -20,6 +20,13 @@ methods are the same as well. Please check these points:
   several cut bonds got only one `X`, and a metal cluster that is bonded directly to its
   own copy in the next cell got none for these bonds. PORMAKE cannot correct your files.
   *What to do:* extract these blocks again, and build again what you built from them.
+- **A framework can have several cells of the net.** The blocks of MOF-5 and others only
+  suit each other if neighbors alternate, which one cell of `pcu` cannot hold. `Builder` then
+  builds on a doubled cell as well and returns that structure if it is clearly less
+  strained: MOF-5 comes out with 424 atoms in Fm-3m, as in the crystal, and no longer with 53
+  atoms and rings that are twisted by 90°. `info["supercell"]` tells how many cells there
+  are. The slots of the net keep their numbers, and those of the other cells follow. *What to
+  do:* nothing, or pass `max_enlarged_atoms=0` to always keep the cell of the net.
 - **652 of the 867 bundled building blocks have changed, so cells have another size.**
   570 of them had the error described above. 58 others were drawn by hand with 1.54 Å for
   every bond, benzene rings and triple bonds included, which made cells up to 5 % too
@@ -32,7 +39,7 @@ methods are the same as well. Please check these points:
 
   | Material | With the blocks of 0.2.3 (Å) | Now (Å) | Crystal (Å) |
   | --- | --- | --- | --- |
-  | HKUST-1 | 27.14 | 26.41 | 26.34 |
+  | HKUST-1 | 27.14 | 26.37 | 26.34 |
   | MOF-5 | 26.49 | 25.93 | 25.82 |
   | UiO-66 | 19.86, 21.33, 21.11 | 20.72 | 20.75 |
   | UiO-67 | 26.16, 27.99, 27.73 | 26.90 | 26.88 |
@@ -72,9 +79,8 @@ methods are the same as well. Please check these points:
   | ZIF-8 | 16.78 | 16.97 | 17.10 |
   | ZIF-7 | 23.77, 14.56 | 22.86, 15.70 | 22.99, 15.76 |
   | Faujasite, SiO₂ | 23.57 | 24.35 | 24.26 |
-  | HKUST-1 | 26.39, angles 90.3 to 91.2° | 26.41, angles 90° | 26.34, angles 90° |
 
-  The cells of MOF-5, IRMOF-10, UiO-66 and UiO-67 do not change. Of 114 structures with
+  The cells of HKUST-1, MOF-5, IRMOF-10, UiO-66 and UiO-67 do not change. Of 114 structures with
   blocks chosen at random among those that fit the nodes, 105 changed. The median of the new
   `info["strain"]` fell from 12.7 to 2.3, and atoms overlapped in 46 instead of 79. In none
   did an overlap appear or grow. Of 94 structures whose symmetry was measured, 6 gained
@@ -121,6 +127,9 @@ methods are the same as well. Please check these points:
   which `PORMAKE_CACHE_DIR` changes. `Database.rcsr_topology_list` lists the names
   and `Database.update_topologies()` fetches newer files. ([#27], [#29]) Of the 4041 nets
   of RCSR, 14 contradict themselves and are refused with a reason.
+- `Database(rcsr_files=...)`: the data files of RCSR, given as paths or as text, for programs
+  that cannot open a connection, such as Python in a web browser. Neither the network nor
+  the cache directory is used then.
 - The option `copies` of `Database.get_topology`, `Topology` and `Topology.from_net`: the
   number of interpenetrating nets. 12 woven nets of RCSR need it, because their record fits
   two numbers, for example `database.get_topo("sql-ww", copies=2)`.
@@ -151,11 +160,20 @@ methods are the same as well. Please check these points:
   | `dia`, Zn, benzene | P1 | I4₁/amd |
   | `dia`, Zn, cyanide | P1 | F-43m |
   | `spn`, `N10` and `N16` | P1 | F-43m |
-  | `tbo`, `N10` and `N409`, benzene | P-1 | Pa-3 |
+  | `tbo`, `N10` and `N409`, benzene | P-1 | Fm-3 |
+
+  The hydrogen atoms of methyl groups are left out here. Each group turns to where it has room.
 
   In 87 builds with blocks chosen at random among those that fit, 40 gained symmetry and none
   lost any. The median number of different atoms fell from 212 to 73, and that of the strain
   from 3.9 to 3.4.
+- `BuildingBlock.find_symmetry` finds the point group that a block has within a tolerance, and
+  `BuildingBlock.symmetrized` returns a copy that has it exactly. The option `symmetrize` of
+  `Builder.build` and `build_by_type`, which the page and `pormake build --symmetrize` have
+  as well, does this for all blocks of a structure, and `info["symmetrized"]` tells how far
+  atoms moved. It is off by default: of 52 structures, 18 got more symmetry and none lost any,
+  but the strain fell in 6 and rose in 9, and structures of known materials did not come
+  closer to their crystals.
 - Nodes of one atom for any element, by name: `N_octahedral_Fe`, `N_square_Cu`. There are 14
   coordinations with 2 to 12 neighbors. `pormake.single_atom` makes them with another distance
   of the connection points. The web page offers them under **Single atom of any element**.
@@ -195,9 +213,7 @@ methods are the same as well. Please check these points:
   list of the framework or of the CIF file, because simulation programs would take them for
   covalent bonds.
 - `info["max_joint_length"]`, the longest bond between two blocks, tells whether the blocks
-  suit the net. `info["better_supercell"]` names a larger cell that may allow a better
-  arrangement. This is an estimate: of 142 such hints, 99 led to a clearly better structure
-  and 24 to a worse one.
+  suit the net.
 - `info["loose_cell"]` tells whether the blocks leave the volume or the shape of the cell
   open.
 - The option `mirror` of `Builder.build`. By default a chiral node block without a
@@ -247,8 +263,7 @@ methods are the same as well. Please check these points:
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
   that runs on your own computer and needs no other package. Both build with rods and
   sheets, too: the page shows every arrangement that was found, and the command chooses one
-  with `--arrangement` and `--mirror`. Both suggest a larger cell where neighboring blocks
-  may arrange better in it. Programs that use the addresses of the page under `/api/` must
+  with `--arrangement` and `--mirror`. Programs that use the addresses of the page under `/api/` must
   send the header `X-Pormake: 1`.
 - The 3D view of this page shows nets, blocks and structures as if they existed: solid
   spheres and bonds with measured colors of metals, soft shadows and reflections, and path
@@ -263,6 +278,18 @@ methods are the same as well. Please check these points:
 - `Framework.bond_images`: the cell in which the second atom of each bond lies. It stays
   right when you edit `atoms` or `bonds`, for example when you copy relaxed coordinates
   back into a framework and write it with `write_cif`.
+- `Framework.atom_slots` tells which slot of the net each atom belongs to, also after atoms
+  were relaxed or reordered, and for stacked layers and interpenetrating nets.
+- `info["before_settling"]` holds the scaled net and the placed blocks from before they
+  settled. Together with `info["located_bbs"]` and the atoms, it shows the steps of a build
+  in one frame.
+- `Locator.calculate_rmsds` compares many blocks with one or many local structures. The
+  numbers are those of `calculate_rmsd`, and it is 4 to 11 times faster for three or more
+  connection points. The command and the web page use it.
+- Other web pages can use the 3D view: `Viewer` shows scenes whose parts move, `Painter`
+  makes pictures without a view, and `destroy` gives everything back. The
+  [Handbook](./docs/handbook/architecture.md#the-3d-view-for-other-pages) says what they can
+  rely on.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - Type information for type checkers (`py.typed`).
 - A [Handbook](./docs/handbook/index.md) for contributors and
@@ -287,10 +314,18 @@ methods are the same as well. Please check these points:
 - A build gives the same structure on every platform, however the blocks were turned in their
   files. This includes Python in a web browser (Pyodide), where the integers of NumPy are
   shorter.
+- Errors of 1e-5 Å, by which computers differ in the scaled net, no longer choose between
+  arrangements of linkers in crowded structures. Of 90 random structures, 5 changed with
+  them before, and none does now. One very crowded structure is known that still does.
+- Which places of a net are equivalent follows from the net and the blocks on it, not from the
+  file it came from. A net without a space group, such as one that another program wrote,
+  leads to the same structure as the net of RCSR more often: for 20 instead of 14 of 24
+  structures on well known nets.
 - `Locator.locate` is more than three times faster. With `settle=False`, a build takes as
   long as before in the median of the 58 structures above (0.20 s; 0.21 s with 0.2.3), but
   up to 2.5 s instead of 0.6 s where atoms overlap, because more arrangements are compared.
-  Settling adds 0.4 s in the median and up to 7 s. A cell with 5400 atoms took 17 s longer.
+  Settling adds 0.5 s in the median of 112 structures and up to 7 s. A cell with 5000 atoms
+  took 2.6 s longer, and one with 6500 atoms and bent linkers 6 s.
 - `Database.serialize()` does nothing except to show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name.
@@ -318,6 +353,10 @@ methods are the same as well. Please check these points:
 ### Removed
 
 - The dependency on JAX.
+- The dependency on pymatgen, which was used only for the symmetry operations of the space
+  groups. They are in a table of the package now, in the same order, so all nets are the same
+  to the last digit. A new environment holds 17 packages instead of 41, and 199 MB instead
+  of 363 MB; a web browser (Pyodide) loads 32 MB instead of 61 MB. If your own script imports pymatgen, install it yourself. ([#36])
 - The extra `pormake[web]` with Streamlit. The web page is part of the package.
 - `pillow` and `soupsieve` as direct dependencies; PORMAKE does not import them.
 
@@ -330,6 +369,7 @@ are below the table.
 | Blocks | What changed |
 | --- | --- |
 | 570, among them `N409` and `N419` | Position of the connection points |
+| `N409` | The paddle wheel of copper is an exact square. No atom moved by more than 0.1 Å. HKUST-1 has the space group Fm-3m of the crystal now, and had Pa-3 with the wheel as it was cut from a crystal |
 | 58, among them `E14`, `E34`, `E41` and `N10` | Bond lengths and connection points of drawn blocks |
 | 81 | Repeated bonds removed from the list; no atom moved |
 | `N514` | Position of the connection points, recovered from the symmetry of the molecule |

@@ -29,13 +29,10 @@ import functools
 import heapq
 import itertools
 import operator
-import warnings
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from pymatgen.core import Lattice
-from pymatgen.symmetry.groups import SpaceGroup
 
 from .log import logger
 from .net import (
@@ -48,6 +45,7 @@ from .net import (
     NetNode,
 )
 from .periodic_graph import PeriodicGraph, components, walk
+from .space_groups import symmetry_operations
 
 # Two fractional coordinates closer than this in every component are the same
 # point. Sources print four or five decimals, and the images of a special
@@ -93,7 +91,7 @@ class ExpandedNet:
     """All vertices and edges in one unit cell of a net.
 
     Vertices are ordered by type, and within a type by the first symmetry
-    operation (in the order of ``pymatgen``) that generates them; edges
+    operation (in the order of ``space_groups.txt``) that generates them; edges
     likewise. This order is the order of the slots of a topology.
 
     Attributes
@@ -338,13 +336,8 @@ def _error(net: NetDescription, reason: str) -> NetConnectivityError:
 
 @functools.cache
 def _operations(space_group: str) -> _Symmetry:
-    """Look up a space group, keeping the order ``pymatgen`` gives it."""
-    with warnings.catch_warnings():
-        # pymatgen has no full symbol for some settings, which is not used.
-        warnings.filterwarnings("ignore", "Full symbol not available")
-        operations = SpaceGroup(space_group).symmetry_ops
-    matrices = np.array([op.affine_matrix for op in operations])
-    return _Symmetry(matrices[:, :3, :3], matrices[:, :3, 3])
+    """Look up a space group and keep it for the next net."""
+    return _Symmetry(*symmetry_operations(space_group))
 
 
 def _symmetry(net: NetDescription) -> _Symmetry:
@@ -582,8 +575,30 @@ def _assemble(
 
 
 def _lattice(cell: Cell) -> np.ndarray:
-    """Return the lattice vectors of a cell, one per row."""
-    return np.array(Lattice.from_parameters(*cell).matrix)
+    """Return the lattice vectors of a cell, one per row.
+
+    The third lies along z and the first in the xz plane. Every topology has
+    this orientation since the first release, so ASE's, which puts the first
+    along x, would turn all of them.
+    """
+    a, b, c = cell[:3]
+    angles = np.radians(cell[3:])
+    cos_alpha, cos_beta, cos_gamma = np.cos(angles)
+    sin_alpha, sin_beta, _ = np.sin(angles)
+    cos_star = (cos_alpha * cos_beta - cos_gamma) / (sin_alpha * sin_beta)
+    # Rounding can lead slightly beyond 1.
+    gamma_star = np.arccos(np.clip(cos_star, -1, 1))
+    return np.array(
+        [
+            [a * sin_beta, 0.0, a * cos_beta],
+            [
+                -b * sin_alpha * np.cos(gamma_star),
+                b * sin_alpha * np.sin(gamma_star),
+                b * cos_alpha,
+            ],
+            [0.0, 0.0, c],
+        ]
+    )
 
 
 def _unit_edge_cell(

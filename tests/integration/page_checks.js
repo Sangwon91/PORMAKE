@@ -77,6 +77,7 @@ function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
 const describeResult = (title) => ({
   title, cif: CIF, formula: "C", n_atoms: 1, cell: [1, 1, 1, 90, 90, 90],
   warnings: [], mean_rmsd: 0, max_rmsd: 0, max_joint_length: 1.5, larger_cell: null,
+  cells: "1x1x1", is_enlarged: false,
   charge: null, relax_obj: 0, max_twist: null, mean_twist: null, owners: [], slots: [], packing: null,
   settled: false, settled_symmetry: null, joint_strain: 0, joint_strain_before: 0, folded: false,
 });
@@ -419,6 +420,25 @@ const CHECKS = {
     equal($("advice").hidden, true, "end of the advice");
   },
 
+  async an_enlarged_cell_is_told() {
+    await open("one");
+    row("N1").click();
+    enter($("enlarge"), "0");
+    equal(lastCode().max_enlarged_atoms, 0, "the option in the code");
+    equal(location.search.includes("max_enlarged_atoms=0"), true, "the option in the address");
+    enter($("enlarge"), "");
+    equal("max_enlarged_atoms" in lastCode(), false, "the default again");
+    held = /builds/;
+    $("build").click();
+    const build = await requested(/builds/);
+    build.begin();
+    build.line({ ...describeResult("one-N1"), cells: "2x1x2", is_enlarged: true });
+    build.end();
+    await until(() => $("facts").textContent.includes("Cells of the net"), "the facts");
+    equal($("facts").textContent.includes("2 × 1 × 2, as the blocks arrange better there"), true, "the cells");
+    equal($("advice").hidden, true, "absence of advice");
+  },
+
   async rods_are_offered_on_layers_only() {
     await open("one");
     equal(rows().join(), "N1,N2,N3", "blocks for a net");
@@ -718,6 +738,10 @@ const CHECKS = {
     equal([lastCode().settle, location.search.endsWith("&settle=false")].join(), "false,true", "blocks that stay");
     $("settle").click();
     equal("settle" in lastCode(), false, "blocks that settle again");
+    $("symmetrize").click();
+    equal([lastCode().symmetrize, location.search.endsWith("&symmetrize=true")].join(), "true,true", "exact blocks");
+    $("symmetrize").click();
+    equal("symmetrize" in lastCode(), false, "blocks as they are");
     $("optimize").click();
     equal([lastCode().accuracy, lastCode().optimize_orientation].join(), "8,false", "the options");
     equal([$("settle").disabled, $("settle").checked].join(), "true,false", "blocks that cannot settle");
@@ -754,7 +778,7 @@ const CHECKS = {
   },
 
   async address_keeps_slots_turns_and_options() {
-    const address = "?net=one&cells=1x1x2&node.0=N1&edge.-1=L1&edge.-2=L2&slot.1=N2+%28mirror+image%29&slot.4=&turn.0=2.0.1&accuracy=9&settle=false";
+    const address = "?net=one&cells=1x1x2&node.0=N1&edge.-1=L1&edge.-2=L2&slot.1=N2+%28mirror+image%29&slot.4=&turn.0=2.0.1&accuracy=9&settle=false&symmetrize=true";
     history.pushState(null, "", address);
     window.dispatchEvent(new PopStateEvent("popstate"));
     await until(() => $("net-facts").textContent.startsWith("one:"), "the net");

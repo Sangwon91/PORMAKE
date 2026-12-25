@@ -1,26 +1,33 @@
 // Chooses which part of an endless structure is drawn, so that it could stand
 // on a table: only whole building blocks, and none that is joined to nothing.
 
+import { findOnFaces } from "./faces.js";
 import { findHydrogenBonds } from "./hydrogen.js";
 import { add, distance, inverseCell, norm, scale, subtract, toCartesian, toFractional } from "./math.js";
 
-// Blocks this close to a face of the cell, in cell lengths, belong to both sides.
-const ON_FACE = 0.01;
+// What is on a face of the cell belongs to both sides. The nodes of a net and
+// single atoms are exactly there, apart from rounding: in cell lengths for a net,
+// and in angstrom for an atom. Blocks that are joined are not, see faces.js.
+const ROUNDING = 0.01;
+const ATOM_ON_FACE = 0.1;
 const NONE = [0, 0, 0];
 // A net is drawn over this many lengths of its shortest edge along each axis, as
 // far as that takes no more than so many nodes.
 const NET_LENGTHS = 2;
 const NET_NODES = 100;
 
+const isNearFace = (x, margin) => Math.abs(x - Math.round(x)) <= margin;
+
 // Finds the copies of pieces to draw. `centers` holds a point in each piece, in
 // cell lengths. A link [u, v, shift] joins piece u to the copy of piece v that
 // is `shift` cells away. `isClosed` tells along which axes the pieces on the
-// first face of the drawn cells are repeated on the last one.
+// first face of the drawn cells are repeated on the last one, and `isOnFace(u, k)`
+// whether piece u is on a face across axis k.
 //
 // Returns `chosen`, [piece, image, part] for each copy, where `part` counts what
 // is not joined to each other; how many such parts there are; and in how many
 // directions they go on without end, 2 for layers.
-function choosePieces(centers, links, repeats, isClosed = [true, true, true]) {
+function choosePieces(centers, links, repeats, { isClosed = [true, true, true], isOnFace }) {
   const neighbors = centers.map(() => []);
   for (const [u, v, shift] of links) {
     neighbors[u].push([v, shift]);
@@ -32,8 +39,9 @@ function choosePieces(centers, links, repeats, isClosed = [true, true, true]) {
   const keyOf = (u, image) => `${u} ${image}`;
   centers.forEach((center, u) => {
     const [xs, ys, zs] = center.map((x, k) => {
-      const first = -Math.floor(x + ON_FACE);
-      const count = repeats[k] + (isClosed[k] && x + first <= ON_FACE ? 1 : 0);
+      const isOn = isOnFace(u, k);
+      const first = isOn ? -Math.round(x) : -Math.floor(x);
+      const count = repeats[k] + (isOn && isClosed[k] ? 1 : 0);
       return Array.from({ length: count }, (_, i) => first + i);
     });
     for (const x of xs) {
@@ -210,9 +218,9 @@ function growToward(main, drawn, wanted, around, keyOf) {
 // case every bond.
 //
 // Atoms are [symbol, x, y, z] and bonds [i, j]. `origins` tells for each atom
-// its index in the crystal, its slot and its cell, and `bondOrigins` the bond
-// of the crystal. `hydrogenBonds` are pairs of atoms like `bonds`, `nParts` and
-// `periodicity` are those of `choosePieces`.
+// its index in the crystal, its slot, its cell and the number of the drawn piece,
+// and `bondOrigins` the bond of the crystal. `hydrogenBonds` are pairs of atoms
+// like `bonds`, `nParts` and `periodicity` are those of `choosePieces`.
 export function drawCrystal(crystal, { owners = null, repeats = [1, 1, 1] } = {}) {
   const { cell, atoms: all, bonds: links } = crystal;
   const contacts = findHydrogenBonds(crystal);
@@ -223,19 +231,28 @@ export function drawCrystal(crystal, { owners = null, repeats = [1, 1, 1] } = {}
   const joints = links.map(([i, j, image]) => [pieceOf[i], pieceOf[j], subtract(add(shifts[i], image), shifts[j])])
     .filter(([u, v, shift]) => u !== v || shift.some((n) => n !== 0));
 
-  const { chosen, ...facts } = choosePieces(centers, joints, repeats);
+  const heights = inverseCell(cell).map((row) => 1 / norm(row));
+  const joined = new Set(owners ? joints.flatMap(([u, v]) => [u, v]) : []);
+  const joinedOnFace = findOnFaces(centers, owners ? joints : [], heights);
+  const isOnFace = (u, k) => (joined.has(u) ? joinedOnFace[u][k] : isNearFace(centers[u][k], ATOM_ON_FACE / heights[k]));
+  const { chosen, ...facts } = choosePieces(centers, joints, repeats, { isOnFace });
   const drawn = { cell, repeats, ...facts, atoms: [], bonds: [], hydrogenBonds: [], origins: [], bondOrigins: [] };
   const places = new Map();
-  const addAtom = (i, place) => {
+  const addAtom = (i, place, piece) => {
     if (places.has(`${i} ${place}`)) return;
     places.set(`${i} ${place}`, drawn.atoms.length);
     drawn.atoms.push([all[i].symbol, ...toCartesian(add(all[i].fraction, place), cell)]);
-    drawn.origins.push({ index: i, slot: owners?.[i] ?? null, image: place });
+    drawn.origins.push({ index: i, slot: owners?.[i] ?? null, image: place, piece });
   };
+  let nPieces = 0;
   for (const [u, image] of chosen) {
-    for (const i of pieces[u]) addAtom(i, add(image, shifts[i]));
+    for (const i of pieces[u]) addAtom(i, add(image, shifts[i]), nPieces);
+    nPieces += 1;
   }
-  if (!owners) showEveryBond(links, drawn.origins.slice(), places, addAtom);
+  if (!owners) showEveryBond(links, drawn.origins.slice(), places, (i, place) => {
+    addAtom(i, place, nPieces);
+    nPieces += 1;
+  });
   const forEachDrawn = (pairs, act) => {
     const from = all.map(() => []);
     for (const pair of pairs) from[pair[0]].push(pair);
@@ -328,7 +345,8 @@ export function drawNet({ cell, periodicity, nodes, edges }) {
   // One layer is enough.
   const isFlat = periodicity === 2;
   const repeats = isFlat ? [0, 1].map(() => (nodes.length > 8 ? 1 : 3)).concat(1) : repeatsOf(cell, nodes.length, edges);
-  const { chosen } = nodes.length ? choosePieces(centers, links, repeats, [true, true, !isFlat]) : { chosen: [] };
+  const isOnFace = (u, k) => isNearFace(centers[u][k], ROUNDING);
+  const { chosen } = nodes.length ? choosePieces(centers, links, repeats, { isClosed: [true, true, !isFlat], isOnFace }) : { chosen: [] };
   return chosen.map(([k, image, part]) => {
     const shift = toCartesian(image, cell);
     if (k < nodes.length) return { slot: nodes[k].slot, part, positions: [add(nodes[k].position, shift)] };

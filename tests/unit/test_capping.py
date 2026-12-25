@@ -281,7 +281,7 @@ def test_the_distance_between_two_caps_counts(
     if moved:
         bbs[slot].set_centroid(bbs[slot].centroid + 1.0)
         assert bbs[slot].replaces is None
-    framework = builder.build(net, bbs)
+    framework = builder.build(net, bbs, max_enlarged_atoms=0)
     a, b = np.flatnonzero(framework.atoms.numbers == 9)
     found = framework.atoms.get_distance(a, b, mic=True)
     assert found == pytest.approx(distance, abs=0.02)
@@ -326,7 +326,11 @@ def test_caps_are_at_the_nodes_that_are_there_for_given_permutations(
     monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
     net, bbs, cut = one_removed(linker, "F", which)
     given = {int(i): [1, 0] for i in net.edge_indices}
-    options = {"wrap": False, "optimize_orientation": optimize}
+    options = {
+        "wrap": False,
+        "optimize_orientation": optimize,
+        "max_enlarged_atoms": 0,
+    }
     whole = builder.build(net, bbs, given, **options)
     # Those of the nodes come from the whole framework, too.
     given = dict(enumerate(whole.info["permutations"]))

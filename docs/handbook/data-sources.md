@@ -13,10 +13,17 @@
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
 | Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 235 | XYZ with `X` atoms and a bond list |
 | Rods, sheets and their linkers | `src/pormake/database/periodic_bbs/` | 9 | The same, rods and sheets as extended XYZ with a lattice |
+| Symmetry operations | `src/pormake/database/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
 
 `Database` finds the first two by file name. `load_periodic_block` in
 `src/pormake/periodic_block.py` finds the third. The archive and the two name
 lists next to the nets are not read by the package and are not in the wheel.
+
+`src/pormake/space_groups.py` reads the operations. The symbols and the order of the
+operations are those of pymatgen, which older versions asked instead. The order decides the
+slot numbers, so **never sort this file or replace it by the output of another program**.
+`.github/scripts/list_space_groups.py` made it and can compare it with pymatgen. What a
+symbol without a setting means is decided in `with_default_setting` in `src/pormake/net.py`.
 
 ## How a net is found
 
@@ -25,7 +32,9 @@ lists next to the nets are not read by the package and are not in the wheel.
 1. `<name>.cgd` in `topo_dir`, which is the bundled directory unless the user
    gives another one.
 2. The files of RCSR: nets, then layers, then rods, first in the cache and then on
-   the network. `Database(download=False)` skips this step.
+   the network. `Database(download=False)` skips this step. With
+   `Database(rcsr_files=...)`, the given files are searched instead, and neither the
+   cache nor the network is touched.
 
 A bundled file wins over RCSR because its slot numbers are fixed. RCSR may list
 the atoms of a net in another order tomorrow.
@@ -79,6 +88,13 @@ are in [numerics.md](numerics.md#limits-of-downloads-and-of-the-web-page).
 
 **Offline.** With `PORMAKE_OFFLINE` set to anything but an empty text or `0`, no
 connection is opened. Cached nets still work; others raise `RcsrOfflineError`.
+
+**Given files.** `Database(rcsr_files=...)` takes the three files, or some of them, as paths or
+as text. This is for programs that cannot open a connection themselves, such as Python in a
+web browser. The content tells which file it is: no record of one can be read as a record of
+another. A file must end with the end marker of RCSR, like a download, because a file that was
+cut off can still hold thousands of good records. Nets that are not in the given files are
+unknown; nothing is fetched for them, so that the result does not depend on the network.
 
 ### Corrections
 
@@ -165,6 +181,13 @@ the published crystal they were cut from in `source=`.
 An `X` stands on the bond that will join the two blocks, at the covalent radius of its
 atom: 0.75 ångström from a carbon atom, so that two of them make a bond of 1.50. It
 points away from the other bonds of the atom.
+
+Blocks from crystals are slightly irregular, and stay so: averaged over their point groups, they
+make structures more symmetric, but agree no better with crystals. Only the paddle wheel `N409`
+is averaged, because HKUST-1 and many examples are built with it. Its arms were 3.24 and 3.34
+ångström long, at 89 and 91 degrees, although all four are equal in HKUST-1 (3.25). Now it is an
+exact square, and no atom moved by more than 0.1 ångström. `BuildingBlock.find_symmetry` tells
+what other blocks would be.
 
 The blocks `N_tetrahedral_...`, `E_oxide` and `E_...imidazolate` are for zeolites and ZIFs.
 They were made from the mean bond lengths and angles of several crystals, which the comment

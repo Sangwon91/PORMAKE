@@ -24,7 +24,16 @@ import numpy as np
 import scipy
 
 from .fits import superimpose
+from .local_structure import LocalStructure
 from .log import logger
+
+# A fit this good ends the search.
+_PERFECT_RMSD = 1e-4
+# A fit has to be this much better to take the place of one found before. The
+# first of equal fits wins, not the one with less noise.
+_RMSD_NOISE = 1e-6
+# How many distances calculate_rmsds holds at a time, about 50 MB.
+_MAX_DISTANCES = 2_000_000
 
 
 def find_best_permutation(p, q):
@@ -104,6 +113,70 @@ def _trial_rotations(n_slices):
     ]
 
 
+def _n_slices(n_points, max_n_slices):
+    """Return the slices per angle. Few points need few trial orientations."""
+    reduction = {2: max_n_slices - 1, 3: 2, 4: 1}
+    return max_n_slices - reduction.get(n_points, 0)
+
+
+@functools.lru_cache(maxsize=16)
+def _trial_matrices(n_slices):
+    """Return the same rotations as matrices to multiply rows with."""
+    return np.array([turn.as_matrix().T for turn in _trial_rotations(n_slices)])
+
+
+def _best_rmsds(targets, points, rotations):
+    """Return the RMSD that :meth:`Locator.locate` finds, for many pairs.
+
+    Parameters
+    ----------
+    targets, points : numpy.ndarray of shape (n_pairs, n, 3)
+        Directions of the slots, and of the connection points of the blocks.
+    rotations : numpy.ndarray of shape (n_rotations, 3, 3)
+        Trial orientations, applied from the right.
+
+    Returns
+    -------
+    numpy.ndarray of shape (n_pairs,)
+        RMSDs of the best fits.
+    """
+    n_pairs, n, _ = points.shape
+    turned = points[:, np.newaxis] @ rotations
+    offsets = targets[:, np.newaxis, :, np.newaxis] - turned[:, :, np.newaxis]
+    # Like find_best_permutation, for all pairs and rotations at once.
+    distances = np.linalg.norm(offsets, axis=-1).round(6).reshape(-1, n, n)
+    matches = distances.argmin(axis=2)
+    nearest = distances.min(axis=2, keepdims=True)
+    # If every direction has one nearest point, and no two have the same, this
+    # is the best assignment and there is no other one.
+    is_clear = np.count_nonzero(distances == nearest, axis=(1, 2)) == n
+    is_clear &= np.all(np.sort(matches, axis=1) == np.arange(n), axis=1)
+    for index in np.flatnonzero(~is_clear):
+        _, matches[index] = scipy.optimize.linear_sum_assignment(
+            distances[index]
+        )
+
+    # Every permutation of a pair counts once, in the order of the search.
+    pairs = np.repeat(np.arange(n_pairs), len(rotations))
+    keys = np.column_stack([pairs, matches]).astype(np.int32)
+    keys = np.ascontiguousarray(keys).view(f"V{4 * (n + 1)}").ravel()
+    _, first = np.unique(keys, return_index=True)
+    first.sort()
+    pairs, matches = pairs[first], matches[first]
+    _, rmsds = superimpose(
+        targets[pairs], points[pairs[:, np.newaxis], matches]
+    )
+    starts = np.searchsorted(pairs, np.arange(n_pairs))
+    ranks = np.arange(len(pairs)) - starts[pairs]
+    table = np.full((ranks.max() + 1, n_pairs), np.inf)
+    table[ranks, pairs] = rmsds
+    best = table[0]
+    for row in table[1:]:
+        is_better = (row < best - _RMSD_NOISE) & (best >= _PERFECT_RMSD)
+        best = np.where(is_better, row, best)
+    return best
+
+
 def _rotate(bb, U):
     """Return a copy of a building block rotated about its centroid."""
     bb = bb.copy()
@@ -166,9 +239,7 @@ class Locator:
         p_coord = target.positions
         q_coord = bb.local_structure().positions
 
-        # Few points need few trial orientations.
-        reduction = {2: max_n_slices - 1, 3: 2, 4: 1}
-        n_slices = max_n_slices - reduction.get(len(p_coord), 0)
+        n_slices = _n_slices(len(p_coord), max_n_slices)
         logger.debug("n_slices: %d", n_slices)
 
         min_rmsd_val = 1e30
@@ -183,14 +254,12 @@ class Locator:
             seen.add(key)
 
             U, rmsd_val = find_best_orientation(p_coord, q_coord[q_perm])
-            # The first of equal fits wins, not the one with less noise.
-            if rmsd_val < min_rmsd_val - 1e-6:
+            if rmsd_val < min_rmsd_val - _RMSD_NOISE:
                 min_rmsd_val = rmsd_val
                 min_rmsd_U = U
                 min_perm = q_perm
 
-            # The value of 1e-4 can be changed.
-            if min_rmsd_val < 1e-4:
+            if min_rmsd_val < _PERFECT_RMSD:
                 break
 
         return _rotate(bb, min_rmsd_U), min_perm, min_rmsd_val
@@ -255,3 +324,65 @@ class Locator:
         """
         _, _, rmsd_val = self.locate(target, bb, max_n_slices)
         return rmsd_val
+
+    def calculate_rmsds(self, targets, bbs, max_n_slices=6):
+        """Return the best-fit RMSDs of many blocks against many targets.
+
+        The numbers are those of :meth:`calculate_rmsd`, apart from rounding
+        in the last digits, but they are computed together, which is several
+        times faster. Use it to rank the blocks of a database.
+
+        Parameters
+        ----------
+        targets : LocalStructure or sequence of LocalStructure
+            One local structure, or several.
+        bbs : sequence of BuildingBlock
+            The building blocks to compare them with.
+        max_n_slices : int, optional
+            As for :meth:`calculate_rmsd`.
+
+        Returns
+        -------
+        numpy.ndarray
+            RMSDs, shape ``(len(bbs),)`` for one target and
+            ``(len(targets), len(bbs))`` for several. They are ``nan`` where a
+            block does not have as many connection points as the target has
+            directions.
+
+        Examples
+        --------
+        >>> blocks = [database.get_bb(name) for name in names]
+        >>> rmsds = Locator().calculate_rmsds(topology.local_structure(0), blocks)
+        >>> best = blocks[np.nanargmin(rmsds)]
+        """
+        if isinstance(targets, LocalStructure):
+            return self.calculate_rmsds([targets], bbs, max_n_slices)[0]
+        targets, bbs = list(targets), list(bbs)
+        slots = [target.positions for target in targets]
+        blocks = [bb.local_structure().positions for bb in bbs]
+        rmsds = np.full((len(slots), len(blocks)), np.nan)
+        # A subclass may orient blocks in another way.
+        is_changed = any(
+            getattr(type(self), name) is not getattr(Locator, name)
+            for name in ("locate", "calculate_rmsd")
+        )
+        for n in {len(slot) for slot in slots}:
+            rows = [i for i, slot in enumerate(slots) if len(slot) == n]
+            columns = [j for j, block in enumerate(blocks) if len(block) == n]
+            pairs = np.array([*itertools.product(rows, columns)], dtype=int)
+            if is_changed:
+                for i, j in pairs:
+                    rmsds[i, j] = self.calculate_rmsd(
+                        targets[i], bbs[j], max_n_slices
+                    )
+                continue
+            rotations = _trial_matrices(_n_slices(n, max_n_slices))
+            size = max(1, _MAX_DISTANCES // (len(rotations) * n * n))
+            for start in range(0, len(pairs), size):
+                i, j = pairs[start : start + size].T
+                rmsds[i, j] = _best_rmsds(
+                    np.array([slots[k] for k in i]),
+                    np.array([blocks[k] for k in j]),
+                    rotations,
+                )
+        return rmsds

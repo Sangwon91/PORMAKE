@@ -184,6 +184,10 @@
               Let the blocks settle</label>
             <p id="settle-hint" class="hint">Moves and turns whole blocks, together with the cell, until the bonds
               between them are as good as they can be. Bent linkers need it.</p>
+            <label class="check"><input id="symmetrize" type="checkbox" aria-describedby="symmetrize-hint">
+              Make every block exactly symmetric</label>
+            <p id="symmetrize-hint" class="hint">Blocks from crystals are slightly irregular, which lowers the symmetry of
+              the structure. Exact ones let it have all of its net. No atom of a block moves by more than 0.1 Å.</p>
             <div id="gap-choice" class="choice-row">
               <label for="gap">Gap between layers or chains (Å)</label>
               <input id="gap" type="number" min="0.1" max="100" step="0.1" value="3.4">
@@ -192,6 +196,13 @@
               <label for="accuracy">Accuracy of the search for a fit</label>
               <input id="accuracy" type="number" min="1" max="12" value="6">
             </div>
+            <div class="choice-row">
+              <label for="enlarge">Most atoms in a cell that is enlarged</label>
+              <input id="enlarge" type="number" min="0" max="99999" step="100" value="5000"
+                aria-describedby="enlarge-hint">
+            </div>
+            <p id="enlarge-hint" class="hint">Some blocks suit each other only if neighbors alternate, as in MOF-5.
+              Then the structure gets several cells of the net. 0 keeps the cells that you chose.</p>
           </div>
         </details>
 
@@ -486,8 +497,8 @@
         <dl id="facts" class="facts"></dl>
         <p id="strain-hint" class="hint">The strain tells what is wrong with an average bond between two blocks. A gap
           of 0.1&nbsp;Å or a bend of 15° counts 1. Above 4, the blocks do not suit the net.</p>
-        <p id="advice" hidden>Neighboring blocks may arrange better in a larger cell. This is an estimate, so
-          compare the structures. <button id="larger" type="button"></button></p>
+        <p id="advice" hidden>Neighboring blocks may arrange better in a larger cell, which has more atoms than are
+          allowed. This is an estimate, so compare the structures. <button id="larger" type="button"></button></p>
         <details id="numbers">
           <summary>All numbers</summary>
           <dl id="more-facts" class="facts"></dl>

@@ -8,6 +8,7 @@ from ase.neighborlist import neighbor_list
 from pormake.contacts import (
     CLASH_FRACTION,
     _row_codes,
+    _touching_pairs,
     clash_radii,
     closest_contact,
     has_room,
@@ -137,6 +138,25 @@ def test_all_contacts_are_found_in_skewed_cells(seed):
     )
     assert len(first) > 5
     assert overlap == pytest.approx(expected.sum() / 2)
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_each_contact_can_be_listed_once(seed):
+    rng = np.random.default_rng(seed)
+    cell = 4 * np.eye(3) + rng.normal(size=(3, 3))
+    positions = 6 * rng.normal(size=(12, 3))
+    radii = rng.uniform(0.5, 1.6, size=12)
+
+    def pairs(**options):
+        first, second, _, images = _touching_pairs(
+            positions, cell, radii, **options
+        )
+        return [*map(tuple, np.column_stack([first, second, images]).tolist())]
+
+    once = pairs(once=True)
+    back = [(j, i, -a, -b, -c) for i, j, a, b, c in once]
+    assert once
+    assert sorted(once + back) == sorted(pairs())
 
 
 def test_empty_space_costs_no_memory():

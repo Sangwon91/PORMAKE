@@ -21,7 +21,9 @@ def build(net, nodes, linkers):
         for k, edge in enumerate(topology.edge_indices):
             names[edge] = linkers[k % len(linkers)]
     blocks = [name and database.get_bb(name) for name in names]
-    return pm.Builder().build(topology, blocks, settle=False)
+    return pm.Builder().build(
+        topology, blocks, settle=False, max_enlarged_atoms=0
+    )
 
 
 def names(units):
@@ -38,7 +40,11 @@ def test_named_net_with_the_units_for_its_types():
     assert choice.replaced == ()
 
     again = pm.Builder().build_by_type(
-        choice.topology, choice.node_bbs, choice.edge_bbs, settle=False
+        choice.topology,
+        choice.node_bbs,
+        choice.edge_bbs,
+        settle=False,
+        max_enlarged_atoms=0,
     )
     assert sorted(again.atoms.numbers) == sorted(built.atoms.numbers)
     assert again.atoms.cell.volume == pytest.approx(
@@ -71,7 +77,10 @@ def test_different_linkers_on_one_type_are_no_choice_by_type():
         "E34": 1,
     }
     again = pm.Builder().build(
-        net.topology, [unit.block for unit in units], settle=False
+        net.topology,
+        [unit.block for unit in units],
+        settle=False,
+        max_enlarged_atoms=0,
     )
     assert np.allclose(
         np.sort(again.atoms.cell.lengths()),

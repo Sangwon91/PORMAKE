@@ -5,6 +5,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 import pormake
+from pormake.choice import SAME_COST
 from pormake.contacts import CLASH_FRACTION, total_overlap
 from pormake.edge_ends import EdgeEnds, resolve_edge_ends
 from pormake.twist import (
@@ -12,6 +13,7 @@ from pormake.twist import (
     _clash_function,
     _coplanar_twist,
     _find_surroundings,
+    _first_valley,
     _gather,
     _mount,
     axis_frame,
@@ -236,6 +238,27 @@ def test_noise_does_not_decide_between_equal_twists():
     assert np.degrees(preferred_twist(energy)) == pytest.approx(42, abs=0.1)
     energy[:n] += 0.2
     assert np.degrees(preferred_twist(energy)) == pytest.approx(162, abs=0.1)
+
+
+@pytest.mark.parametrize("height", [0.01, 0.3, 2.0])
+def test_preferred_twist_moves_as_little_as_the_energy(height):
+    """Rounding the energy made steps of up to 0.3 degrees out of an error."""
+    energy = height * (1 - np.cos(2 * (TWISTS - 0.5)))
+    expected = np.degrees(preferred_twist(energy))
+    for seed in range(20):
+        error = 1e-6 * np.random.default_rng(seed).normal(size=energy.shape)
+        found = np.degrees(preferred_twist(energy + error))
+        assert found == pytest.approx(expected, abs=0.1 * 0.01 / height)
+
+
+def test_a_valley_is_found_and_not_its_edge():
+    """The first valley that is as deep as others counts, down to its bottom."""
+    costs = np.array([9, 5, 1.0001, 1.0, 4, 2, 4, 1.0 - 1e-6, 3, 0.0])
+    assert _first_valley(costs) == 2
+    # Both ends are only neighbors.
+    assert _first_valley(np.array([0.0, 1.0, 2.0, 3.0])) == 0
+    flat = 1.0 + 1e-6 * np.random.default_rng(0).normal(size=20)
+    assert _first_valley(flat, SAME_COST) == 0
 
 
 def test_preferred_twist_is_the_first_of_equal_ones():

@@ -71,6 +71,16 @@ def test_blocks_settle_unless_told_otherwise(tmp_path, capsys):
     assert lengths[1] < lengths[0]
 
 
+def test_blocks_are_made_symmetric_on_request(tmp_path, capsys):
+    args = ["build", "tbo", "-n", "0=N10", "-n", "1=N153"]
+    args += ["-o", str(tmp_path / "out.cif")]
+    cli.main(args)
+    assert "exactly" not in capsys.readouterr().out
+    cli.main([*args, "--symmetrize"])
+    out = capsys.readouterr().out
+    assert "N153 is exactly D4h: atoms moved by up to 0.05 Å" in out
+
+
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
@@ -293,15 +303,31 @@ def test_ctrl_c_ends_quietly(monkeypatch, capsys):
     assert "interrupted" in capsys.readouterr().err
 
 
-def test_larger_cell_is_recommended_with_the_option_to_use(tmp_path, capsys):
+def test_a_larger_cell_is_chosen_or_recommended(tmp_path, capsys):
     """Neighboring blocks can only alternate where there are two of them."""
-    args = ["build", "pcu", "-n", "0=N16", "-o", str(tmp_path / "x.cif")]
+    path = tmp_path / "x.cif"
+    args = ["build", "pcu", "-n", "0=N16", "-o", str(path)]
     cli.main(args)
     out = capsys.readouterr().out
-    assert "--supercell 2x2x2" in out
+    assert "built on 2x2x2 cells of the net" in out
     assert "bonds between blocks: at most 1.50 Å" in out
+    larger = path.read_text()
     cli.main([*args, "--supercell", "2"])
-    assert "--supercell" not in capsys.readouterr().out
+    assert "cells of the net" not in capsys.readouterr().out
+    assert path.read_text() == larger
+    cli.main([*args, "--max-enlarged-atoms", "183"])
+    assert "--supercell 2x2x2" in capsys.readouterr().out
+    assert len(ase.io.read(path)) == 23
+
+
+def test_what_an_enlarged_structure_repeats_is_told(tmp_path, capsys):
+    """Neither a packing nor a defect hides that there are several cells."""
+    args = ["build", "pcu", "-n", "0=N16", "-o", str(tmp_path / "x.cif")]
+    cli.main([*args, "-e", "0-0=E32", "--interpenetrate", "2"])
+    assert "built on 2x2x2 cells of the net" in capsys.readouterr().out
+    cli.main([*args, "-e", "0-0=E14", "--remove", "3"])
+    out = capsys.readouterr().out
+    assert "left out: slots 3, in each of 8 repeats" in out
 
 
 # Rods and sheets

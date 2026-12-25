@@ -509,6 +509,8 @@ def build_from_slots(topology, slots, originals=None, *, settle=True):
                 wrap=False,
                 # The ends of joints of several bonds meet only later.
                 settle=settle and not has_wide_joints,
+                # A crystal has a cell of its own.
+                max_enlarged_atoms=0,
             )
     except ValueError as error:
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error

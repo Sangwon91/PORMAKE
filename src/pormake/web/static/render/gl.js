@@ -115,6 +115,9 @@ export class Gpu {
     if (!this.hasFloatTargets && !gl.getExtension("EXT_color_buffer_half_float")) {
       throw new Error("The graphics processor cannot compute with enough precision for the 3D view.");
     }
+    // Without a graphics processor, less has to be enough.
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    this.isSlow = /swiftshader|llvmpipe|software/i.test(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "");
     this.parallel = gl.getExtension("KHR_parallel_shader_compile");
     this.maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     this.vertexArray = gl.createVertexArray();
@@ -216,6 +219,13 @@ export class Gpu {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
+  // Gives everything back at once, instead of when the browser finds the time.
+  // Browsers allow about 16 contexts and take the oldest away for a further one.
+  destroy() {
+    this.timer.stop();
+    this.gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+
   release(...things) {
     const { gl } = this;
     for (const thing of things) {
@@ -272,6 +282,11 @@ class Timer {
       this.poll();
       if (this.isBusy) this.#watch();
     }, 2);
+  }
+
+  stop() {
+    clearTimeout(this.next);
+    this.running = [];
   }
 
   poll() {

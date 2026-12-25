@@ -108,6 +108,15 @@ def _make_parser() -> argparse.ArgumentParser:
         help="repeat the cell of the net first, such as 2 or 2x2x1",
     )
     build.add_argument(
+        "--max-enlarged-atoms",
+        metavar="N",
+        type=_seed,
+        default=5000,
+        help="repeat the cell as often as the blocks need it to arrange "
+        "clearly better, unless it gets more atoms than this; 0 never does "
+        "(default: %(default)s)",
+    )
+    build.add_argument(
         "--remove",
         metavar="SLOT,...",
         action="append",
@@ -200,6 +209,13 @@ def _make_parser() -> argparse.ArgumentParser:
         help="leave the blocks where the scaled net has them. By default they "
         "move and turn in the end, together with the cell, until the bonds "
         "between them are as good as they can be; rods and sheets never do",
+    )
+    build.add_argument(
+        "--symmetrize",
+        action="store_true",
+        help="make every block exactly symmetric first, which moves an atom "
+        "by up to 0.1 Å, so that the structure can have the full symmetry of "
+        "its net",
     )
     build.add_argument(
         "--arrangement",
@@ -472,17 +488,19 @@ def _report_packing(framework) -> None:
         )
 
 
-def _report_missing(missing) -> None:
-    """Print what was left out."""
+def _report_missing(missing, n_repeats) -> None:
+    """Print what was left out, in each repeat of the chosen net."""
     from .web.nets import format_edge_type
 
+    each = f", in each of {n_repeats} repeats" if n_repeats > 1 else ""
     if chosen := [*missing.nodes, *missing.linkers]:
-        print(f"  left out: slots {', '.join(map(str, chosen))}")
+        print(f"  left out: slots {', '.join(map(str, chosen))}{each}")
     for edge_type, slots in missing.drawn.items():
         print(
             f"  left out: {len(slots)} of {missing.pools[edge_type]} linkers "
             f"of edge type {format_edge_type(edge_type)}"
             + (f", slots {', '.join(map(str, slots))}" if slots else "")
+            + each
         )
     for note in missing.notes:
         print(f"pormake: warning: {note}", file=sys.stderr)
@@ -521,7 +539,11 @@ def _build(args: argparse.Namespace) -> None:
             nets.Net(args.topology, nets.parse_supercell(args.supercell)),
             nodes=_split_pairs(args.node, s.parse_node_type),
             edges=_split_pairs(args.edge, s.parse_edge_type),
-            options=s.Options(settle=args.settle),
+            options=s.Options(
+                settle=args.settle,
+                max_enlarged_atoms=args.max_enlarged_atoms,
+                symmetrize=args.symmetrize,
+            ),
             mirror=args.mirror,
             defects=_read_defects(args),
             packing=_read_packing(args),
@@ -576,8 +598,14 @@ def _build(args: argparse.Namespace) -> None:
     print(
         "  cell:  {:.2f} {:.2f} {:.2f} Å, {:.1f} {:.1f} {:.1f}°".format(*cell)
     )
+    repeats = framework.info.get("supercell", (1, 1, 1))
+    if repeats != (1, 1, 1):
+        print(
+            f"  built on {s.write_cells(selection.net, repeats)} cells of the "
+            "net, as the blocks arrange better there"
+        )
     if blocks.missing:
-        _report_missing(blocks.missing)
+        _report_missing(blocks.missing, math.prod(repeats))
     if selection.packing:
         _report_packing(framework)
     if periodic:
@@ -588,6 +616,7 @@ def _build(args: argparse.Namespace) -> None:
     longest = framework.info["max_joint_length"]
     print(f"  bonds between blocks: at most {longest:.2f} Å")
     _report_settled(framework.info)
+    _report_symmetrized(framework.info)
     if "min_contact" in framework.info:
         print(f"  {_describe_contact(framework)}")
     _report_mirrored(framework)
@@ -627,6 +656,14 @@ def _report_settled(info: dict) -> None:
         print(
             f"  blocks settled: strain per bond between them "
             f"{info['strain_before']:.2f} -> {info['strain']:.2f}"
+        )
+
+
+def _report_symmetrized(info: dict) -> None:
+    """Print the point groups of blocks that were made symmetric, if any."""
+    for name, (group, shift) in sorted(info["symmetrized"].items()):
+        print(
+            f"  {name} is exactly {group}: atoms moved by up to {shift:.2f} Å"
         )
 
 

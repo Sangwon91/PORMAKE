@@ -76,4 +76,5 @@ for it.
 - When a larger cell may allow a better arrangement, `info["better_supercell"]` and the
   log name it. This is an estimate: of 142 such hints, 99 led to a clearly better
   structure and 24 to a worse one. PORMAKE does not enlarge the cell by itself, because
-  that changes the slot numbers.
+  that changes the slot numbers. [Record 0009](0009-larger-cells-without-asking.md)
+  replaces this point.

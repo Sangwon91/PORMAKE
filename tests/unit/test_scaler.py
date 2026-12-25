@@ -267,13 +267,13 @@ def test_net_that_can_fold_up_freely_stays_open(database, net, nodes, linker):
     [
         # Rings of tetrahedra that turn against each other at no cost. The
         # hexagonal net is as good as any other shape.
-        ("tfp", ("N10", "N409", "N10"), "E14", (90, 90, 120), "shape"),
+        ("tfp", ("N10", "irregular", "N10"), "E14", (90, 90, 120), "shape"),
         # The net is cubic, but these blocks are not regular at all.
         ("srs-a", ("N411",), "E1", (111, 90, 90), "volume"),
     ],
 )
 def test_flexible_net_gets_a_defined_shape(
-    database, locator, net, names, linker, angles, loose
+    database, skewed_block, locator, net, names, linker, angles, loose
 ):
     """Among equally good shapes the one closest to the regular net counts.
 
@@ -281,7 +281,12 @@ def test_flexible_net_gets_a_defined_shape(
     the cell by 10 angstrom.
     """
     topology = database.get_topo(net)
-    nodes = {t: database.get_bb(name) for t, name in enumerate(names)}
+    nodes = {
+        t: skewed_block("N409")
+        if name == "irregular"
+        else database.get_bb(name)
+        for t, name in enumerate(names)
+    }
     blocks, permutations = place(
         topology, locator, nodes, database.get_bb(linker)
     )

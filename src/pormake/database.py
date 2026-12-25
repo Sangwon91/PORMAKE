@@ -76,6 +76,12 @@ class Database:
         ``topo_dir`` from RCSR, downloading its data on first use. See
         :class:`~pormake.rcsr.RcsrClient` for the cache and offline
         settings.
+    rcsr_files : str, os.PathLike or iterable of them, optional
+        Data files of RCSR that you have already: ``3dall.txt`` (nets),
+        ``2dall.txt`` (layers) or ``1dall.txt`` (rods), each as its path or its
+        whole text, in any order and under any name. They take the place of
+        cache and download, neither of which is used then, whatever
+        ``download`` says. Files in ``topo_dir`` still come first.
 
     Attributes
     ----------
@@ -87,10 +93,15 @@ class Database:
     Raises
     ------
     FileNotFoundError
-        If either resolved directory does not exist.
+        If either resolved directory or one of ``rcsr_files`` does not exist.
+    ValueError
+        If one of ``rcsr_files`` is not one of RCSR's data files, or is not
+        complete.
     """
 
-    def __init__(self, topo_dir=None, bb_dir=None, download=True):
+    def __init__(
+        self, topo_dir=None, bb_dir=None, download=True, *, rcsr_files=None
+    ):
         """Resolve and validate the topology/building-block directories."""
         db_path = Path(__file__).parent / "database"
 
@@ -112,8 +123,11 @@ class Database:
             if not directory.exists():
                 raise FileNotFoundError(f"{directory} does not exist.")
 
-        self.download = download
+        # Others ask this whether nets of RCSR belong to the database.
+        self.download = download or rcsr_files is not None
         self._rcsr_client = None
+        if rcsr_files is not None:
+            self._rcsr_client = RcsrClient(files=rcsr_files)
 
     @property
     def _rcsr(self):
@@ -169,7 +183,8 @@ class Database:
     def rcsr_topology_list(self):
         """list of str: Names of the topologies available from RCSR.
 
-        Downloads the RCSR data that is not cached yet.
+        Downloads the RCSR data that is not cached yet, or lists the nets of
+        ``rcsr_files``.
         """
         return self._rcsr.names()
 
@@ -179,7 +194,8 @@ class Database:
         Raises
         ------
         pormake.rcsr.RcsrError
-            If offline, or the data cannot be downloaded.
+            If offline, the data cannot be downloaded, or it was given as
+            ``rcsr_files``.
         """
         self._rcsr.update()
 
@@ -199,7 +215,8 @@ class Database:
         """Load a topology by name.
 
         ``<name>.cgd`` in ``topo_dir`` is used if it exists, otherwise the
-        RCSR net of that name (unless ``download`` is false).
+        RCSR net of that name (unless ``download`` is false), from
+        ``rcsr_files`` if they were given.
 
         Parameters
         ----------
@@ -240,7 +257,7 @@ class Database:
                 return self._get_rcsr_topology(name, copies)
             except TopologyNotFoundError:
                 known += self._rcsr.names()
-                place += " or in RCSR"
+                place += self._rcsr_place()
             except RcsrError as error:
                 # Without the RCSR names, a typo is the likelier cause.
                 if hint := did_you_mean(name, known):
@@ -250,6 +267,13 @@ class Database:
             f"there is no topology {name!r} {place}.",
             did_you_mean(name, known),
         )
+
+    def _rcsr_place(self):
+        """Say in which data of RCSR a name was sought."""
+        if self._rcsr.given is None:
+            return " or in RCSR"
+        files = ", ".join(self._rcsr.given) or "none"
+        return f" or in the given files of RCSR ({files})"
 
     def _get_rcsr_topology(self, name, copies):
         """Build the RCSR net called ``name``."""

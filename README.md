@@ -24,7 +24,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Command line and web page](#command-line-and-web-page)
-- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [bent linkers](#13-bent-linkers-zif-8) · [taking a crystal apart](#14-taking-a-crystal-apart) · [partial charges](#15-partial-charges)
+- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [bent linkers](#13-bent-linkers-zif-8) · [taking a crystal apart](#14-taking-a-crystal-apart) · [partial charges](#15-partial-charges) · [exact symmetry](#16-blocks-with-exact-symmetry)
 - [How to cite](#how-to-cite)
 - [Contributions](#contributions)
 
@@ -96,7 +96,7 @@ print("largest RMSD: %.3f" % HKUST1.info["max_rmsd"])
 ```text
 624 C288H96Cu48O192
 [26.4 26.4 26.4 90.  90.  90. ]
-largest RMSD: 0.007
+largest RMSD: 0.005
 ```
 
 The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/10.1126/science.283.5405.1148)).
@@ -111,9 +111,12 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
 | `strain` | What is wrong with an average bond between two blocks, `strain_before` before they settled. A bend of 15 degrees or a gap of 0.1 Å counts 1. Above 4, the blocks do not suit the net |
 | `settled` | Whether the blocks moved off the slots of the net to fit better. See [example 13](#13-bent-linkers-zif-8) |
-| `better_supercell` | A larger cell that may allow a better arrangement, or `None`. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
+| `supercell` | How many cells of the net the framework has, `(1, 1, 1)` unless its blocks arrange better on several. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
+| `before_settling` | The scaled `topology` and the `located_bbs` before the blocks moved, in the same frame as the result |
 | `loose_cell` | `"volume"` or `"shape"` if the blocks leave this property of the cell open, else `None`. The real material may then have another cell |
 | `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this |
+
+`framework.atom_slots` tells for each atom of `framework.atoms` which slot, and so which block in `info["located_bbs"]`, it belongs to.
 
 PORMAKE reports each build on the screen. After `pm.log.disable_print()`, only warnings and errors appear, and `pm.log.start_file_log("build.log")` writes it to a file.
 
@@ -150,10 +153,10 @@ Then build. `-n` gives the block of a node type, `-e` the linker of an edge type
 
 ```bash
 pormake build tbo -n 0=N10 -n 1=N409 -o HKUST-1.cif
-pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 -o MOF-5.cif
+pormake build pcu -n 0=N16 -e 0-0=E14 -o MOF-5.cif
 ```
 
-If neighboring blocks may arrange better in a larger cell, the command says so and names the `--supercell` to try. This is an estimate, so compare both structures. `--no-settle` keeps all linkers on the straight lines of the net, see [example 13](#13-bent-linkers-zif-8).
+If the blocks arrange better on several cells of the net, as in MOF-5, they get them, and the command says so. `--max-enlarged-atoms 0` keeps the cell. `--no-settle` keeps all linkers on the straight lines of the net, see [example 13](#13-bent-linkers-zif-8). `--symmetrize` makes all blocks exactly symmetric, see [example 16](#16-blocks-with-exact-symmetry).
 
 [Rods and sheets](#11-rods-and-sheets) work in the same way. For layers such as `hcb`, `pormake topology` lists the rods that fit, and for the net `stack` the sheets:
 
@@ -189,7 +192,7 @@ Click a node or an edge in the 3D view to give it a block of its own, to turn it
 
 **Save work** writes all your choices and files to one file, which **Open work** reads again.
 
-The 3D view can measure distances, show the pores, and save pictures, films and models for Blender.
+The 3D view can measure distances, show the pores, and save pictures, films and models for Blender. Other web pages can use it for scenes of their own, see [the Handbook](docs/handbook/architecture.md#the-3d-view-for-other-pages).
 
 The page runs on your own computer and works without internet for the nets that come with the package.
 
@@ -556,6 +559,24 @@ RMSD at pcu node type 0: 0.42
 
 In general, `RMSD < 0.3` is a good threshold for the MOF constructions.
 
+To rank many building blocks, compare them together. This gives the same numbers, about 4 to 10 times faster. Blocks with another number of connection points get `nan`.
+
+```python
+names = database.building_block_list
+bbs = [database.get_bb(name) for name in names]
+rmsds = locator.calculate_rmsds(acs_local_0, bbs)
+for i in rmsds.argsort()[:3]:
+    print(names[i], "%.3f" % rmsds[i])
+```
+
+```text
+N528 0.002
+N198 0.002
+N354 0.037
+```
+
+With a list of local structures instead of one, the result is a table with one row for each.
+
 ### 5. Simple example of MOF construction using low-symmetry building blocks
 
 Load `ith` topology.
@@ -732,6 +753,15 @@ The file is kept in `~/Library/Caches/pormake` on macOS and in `~/.cache/pormake
 | `PORMAKE_CACHE_DIR` | Keep the files in this directory. Useful to prepare a cluster without internet |
 | `PORMAKE_OFFLINE=1` | Never open a connection. Nets that are already in the cache still work |
 
+If your program cannot open a connection at all, for example Python in a web browser, get the file in another way and give it to `Database`, either its path or its whole text:
+
+```python
+layers = pm.Database(rcsr_files="Downloads/2dall.txt")
+hcb = layers.get_topo("hcb")
+```
+
+There are three files, `3dall.txt` (nets), `2dall.txt` (layers) and `1dall.txt` (rods), in [this folder of RCSR](https://github.com/rcsr-net/RCSR-content/tree/master/public/data). Give one of them or a list of several. Their names do not matter, because PORMAKE looks at the content. With `rcsr_files`, it neither opens a connection nor uses the cache, so it knows only the nets in these files and those of the package. If a net is in both, the one of the package is used.
+
 A file in the cache is not replaced by itself, so that your results do not change. `database.update_topologies()` asks RCSR for newer files. After a failed download, PORMAKE waits five minutes before it tries again; `update_topologies()` tries at once. `pm.Database(download=False)` uses only the nets of the package.
 
 If a name does not exist, the error suggests similar ones:
@@ -790,42 +820,47 @@ The cell is higher than the gap because the benzene rings are twisted against ea
 
 Connection points fix the axis of a linker, but not its rotation about the axis. Some nodes, such as the Zn<sub>4</sub>O cluster of MOF-5, also fit their slot in two ways. `Builder` chooses both so that flat groups next to each other have the angle they prefer: 0 degrees for a carboxylate on a benzene ring, and about 40 degrees for two benzene rings, whose hydrogen atoms would touch otherwise.
 
-In MOF-5, neighboring clusters are mirror images of each other. One cell of `pcu` has only one node and cannot hold this pattern. Then `info["better_supercell"]` names a larger cell to try:
+In MOF-5, neighboring clusters are mirror images of each other. One cell of `pcu` has only one node and cannot hold this pattern. You do not have to know this. `Builder` notices it, builds on several cells as well, and returns that structure if it is clearly better:
 
 ```python
 node_bbs = {0: database.get_bb("N16")}  # Zn4O(CO2)6
 edge_bbs = {(0, 0): database.get_bb("E14")}  # benzene ring
 
-small = builder.build_by_type(topology=pcu, node_bbs=node_bbs, edge_bbs=edge_bbs)
-print("largest twist: %.0f degrees" % small.info["max_twist"])
-print(small.info["better_supercell"])
-```
-
-```text
-largest twist: 90 degrees
-(2, 2, 2)
-```
-
-This is an estimate, so compare both structures. `None` means that no larger cell is expected to help.
-
-Multiplying a topology repeats its cell; `pcu * 2` is the same as `pcu * (2, 2, 2)`. With it, the clusters and rings are arranged as in the crystal, whose cell length is 25.82 Å ([COD 1516287](https://www.crystallography.net/cod/1516287.html)):
-
-```python
-MOF5 = builder.build_by_type(topology=pcu * 2, node_bbs=node_bbs, edge_bbs=edge_bbs)
+MOF5 = builder.build_by_type(topology=pcu, node_bbs=node_bbs, edge_bbs=edge_bbs)
 MOF5.write_cif("MOF-5.cif")
 
+print("cells of the net:", MOF5.info["supercell"])
 print("largest twist: %.0f degrees" % abs(MOF5.info["max_twist"]))
 print(MOF5.atoms.get_chemical_formula(), MOF5.atoms.cell.lengths().round(1))
 ```
 
 ```text
+cells of the net: (2, 2, 2)
 largest twist: 0 degrees
 C192H96O104Zn32 [25.9 25.9 25.9]
 ```
 
-A linker between single atoms can turn freely, and many turns are equally good. Then the net decides. Its symmetry makes linkers equivalent, and `Builder` turns these alike as far as the shape of the linker allows. 2-Methylimidazolate on `sod` gets the space group of ZIF-8 in this way (I-43m), see [below](#13-bent-linkers-zif-8). A linker with two different ends gets a regular order of its ends as well.
+The clusters and rings are arranged as in the crystal, whose cell length is 25.82 Å ([COD 1516287](https://www.crystallography.net/cod/1516287.html)). It is the same structure as on `pcu * 2`: multiplying a topology repeats its cell, and `pcu * 2` is short for `pcu * (2, 2, 2)`.
 
-The bonds do not depend on the orientation. `optimize_orientation=False` leaves it arbitrary, as before version 0.3. If you know better how a block should be placed, give the order of its connection points for each slot: `permutations={0: [0, 1, 2, 3, 4, 5]}`. They are never changed. `info["permutations"]` holds the ones that were used, so you can repeat a build with them.
+A larger cell is taken up to 5000 atoms. `max_enlarged_atoms` changes this limit, and `max_enlarged_atoms=0` always keeps the cell of the net. If the limit prevents a larger cell, `info["better_supercell"]` names the one to try. It does so as well with a scaler of your own, and with blocks that have open ends.
+
+A linker between single atoms can turn freely, and many turns are equally good. Then the net decides. Its symmetry makes linkers equivalent, and `Builder` turns these alike as far as the shape of the linker allows. 2-Methylimidazolate on `sod` gets the space group of ZIF-8 in this way (I-43m), see [below](#13-bent-linkers-zif-8). Only the hydrogen atoms of its methyl groups do not follow it: each group turns to where it has room. A linker with two different ends gets a regular order of its ends as well.
+
+The bonds do not depend on the orientation. `optimize_orientation=False` leaves it arbitrary, as before version 0.3. If you know better how a block should be placed, give the order of its connection points for each slot: `permutations={0: [0, 1, 2, 3, 4, 5]}`. They are never changed. `info["permutations"]` holds the ones that were used. They belong to the cells that `info["supercell"]` names, so build on these to get the same structure again:
+
+```python
+again = builder.build_by_type(
+    topology=pcu * MOF5.info["supercell"],
+    node_bbs=node_bbs,
+    edge_bbs=edge_bbs,
+    permutations=dict(enumerate(MOF5.info["permutations"])),
+)
+print("atoms:", len(again.atoms), "strain: %.2f" % again.info["strain"])
+```
+
+```text
+atoms: 424 strain: 0.00
+```
 
 ### 10. More freedom by lowering the symmetry
 
@@ -1023,14 +1058,14 @@ print(parts.summary())
 MOF-5, cut by the convention 'blocks'
 
 Building units
-  node1: C6O13Zn4 = N16, 6 connection points, 1 per cell
-  linker1: C6H4 = E14, 2 connection points, 3 per cell
+  node1: C6O13Zn4 = N16, 6 connection points, 8 per cell
+  linker1: C6H4 = E14, 2 connection points, 24 per cell
 
 Nets
   framework 1: pcu (proven), also called pcu-b, pcu-z, pcu-b3, pcu-b4, pcu-b3*
 
 Contents of the unit cell
-  framework: 1 C24H12O13Zn4
+  framework: 1 C192H96O104Zn32
 
 Proof
   This result was not verified, call verify().
@@ -1064,7 +1099,7 @@ parts.write("MOF-5")
 ```
 
 ```text
-[17.3 17.3 17.3]
+[34.7 34.7 34.7]
 ```
 
 `write` puts the blocks, the net and the summary into a folder. PORMAKE can read the blocks and the net again.
@@ -1083,7 +1118,7 @@ framework = pm.Builder().build_by_type(
 ```
 
 ```text
-pcu {0: Unit: node1 = N16, C6O13Zn4, 6 connection points, 1 per cell} {(0, 0): Unit: linker1 = E14, C6H4, 2 connection points, 3 per cell}
+pcu {0: Unit: node1 = N16, C6O13Zn4, 6 connection points, 8 per cell} {(0, 0): Unit: linker1 = E14, C6H4, 2 connection points, 24 per cell}
 ```
 
 If a crystal cannot be described that way, for example because two linkers join the same two nodes, this raises a `DecompositionError` with the reason. `parts.net.units_by_slot` gives the unit for each slot of `parts.net.topology` when units of one type differ.
@@ -1126,6 +1161,35 @@ The [older decomposer](./src/pormake/experimental/decomposer/README.md) in `porm
 ### 15. Partial charges
 
 Building block files can hold partial charges, which are written to the CIF file: [example](./example/notebook/test_charged.py).
+
+### 16. Blocks with exact symmetry
+
+Many building blocks were cut from crystals, where atoms are known to some hundredths of an ångström. Such a paddle wheel is no exact square, and then a framework cannot have the full symmetry of its net. `find_symmetry` tells which point group a block has within a tolerance, and how far the farthest atom is from where it should be. With `symmetrize=True`, `Builder` uses exact copies of all blocks:
+
+```python
+import spglib
+
+N153 = database.get_bb("N153")  # zinc paddle-wheel
+print(N153.find_symmetry(0.001).symbol)
+print(N153.find_symmetry().symbol, "%.2f" % N153.find_symmetry().largest_shift)
+
+for symmetrize in (False, True):
+    MOF = builder.build_by_type(
+        topology=tbo, node_bbs={0: N10, 1: N153}, symmetrize=symmetrize
+    )
+    atoms = MOF.atoms
+    crystal = (atoms.cell[:], atoms.get_scaled_positions(), atoms.numbers)
+    print(spglib.get_spacegroup(crystal, symprec=0.01))
+```
+
+```text
+C2v
+D4h 0.05
+Cm (8)
+Fm-3m (225)
+```
+
+No atom moves by more than 0.1 Å; `symmetrize=0.05` sets another limit, up to 0.5. A block whose lower symmetry is real, such as a twisted linker or a chiral one, keeps it. The option is off by default, because symmetry is all that it improves: strain and contacts change in both directions.
 
 ## How to cite
 
