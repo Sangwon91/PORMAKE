@@ -36,7 +36,8 @@
                               makes equivalent; methyl: make room for hydrogen
              4. settle        settling: move and turn all blocks together with the cell
                               until the bonds between them are least strained
-             5. exchange      blocks that only take the place of others: caps, vacancies
+             5. methyl groups methyl_symmetry: turn them by the symmetry of all other atoms
+             6. exchange      blocks that only take the place of others: caps, vacancies
                                                           │
                                                           v
                                                       Framework ──> cif.py
@@ -87,7 +88,19 @@ except for the fit of the nodes to the net. A custom scaler or locator, or
 `optimize_orientation=False`, switches this stage off, for the same reason as above.
 `settle=False` does so on request.
 
-Stage 5 is last so that a defect changes nothing else. If the caps of a missing linker took
+Stage 5 exists because methyl groups that turn one by one follow no symmetry. In stage 3 they
+do so, to tell which arrangements have room. In the end, `atom_symmetry.py` finds the operations
+that map all other atoms onto each other, whatever net and blocks they came from, and
+`methyl_symmetry.py` turns the groups by as many of these as they can follow. A group on a mirror
+plane has two ways to lie, and one on a twofold axis has none, so then subgroups are tried from
+large to small. The first one is taken in which atoms overlap no more than if every group turned as
+it likes. Of several with the same number of operations, the one counts that leaves the fewest atoms
+different. The smallest cell is looked at first, since a longer one can lack operations that the
+crystal has. Angles are measured from the atoms around, not from the hydrogen atoms as they are
+drawn. These get the mean bond length and angle of the groups of their kind, and no other atom moves.
+The blocks in `info["before_settling"]` get the same hydrogen atoms.
+
+Stage 6 is last so that a defect changes nothing else. If the caps of a missing linker took
 part in stage 2, its neighbours could turn. Caps lie as the linker did, unless another
 twist lowers the strain. Open ends of blocks that replace no other one, for example from a
 file, take part in all stages: atoms without a partner count as strain.
@@ -154,8 +167,8 @@ Inside a folder, a module imports only from the groups above it:
 | `database/` | | `__init__.py`; `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py`; `net_search.py` | Names to objects; which known net a graph is, with proof, and a `Topology` for any graph; which nets suit blocks with given numbers of connection points. No chemistry |
 | `assembly/` | 1. One block, one choice | `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `fits.py`, `locator.py`, `capping.py`, `draws.py` | Which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocentres; the angle between neighbours; good ways to place a node; what to leave out |
 | | 2. The net | `layers.py`, `scaler.py` | Cell and nodes for the sizes of the blocks |
-| | 3. Joints and symmetry | `rigid_blocks.py`, `joint_net.py`, `joint_symmetry.py`, `net_symmetry.py` | The strain between blocks; the operations that the joints or the net allow |
-| | 4. All together | `regular_nodes.py`, `orientation.py`, `equivalence.py`, `methyl.py` | Which of the good ways |
+| | 3. Joints and symmetry | `rigid_blocks.py`, `joint_net.py`, `joint_symmetry.py`, `net_symmetry.py`, `atom_symmetry.py` | The strain between blocks; the operations that the joints or the net allow, or that placed atoms have |
+| | 4. All together | `regular_nodes.py`, `orientation.py`, `equivalence.py`, `methyl.py`, `methyl_symmetry.py` | Which of the good ways |
 | | 5. Settling | `strands.py`, `settling.py` | Move all blocks with the cell |
 | | 6. The result | `owners.py`, `framework.py`, `builder.py` | The slot of every atom; the structure; run the stages |
 | `rods_sheets/` | | `periodic_joints.py`, `periodic_builder.py` | How rods and sheets meet linkers; run the stages |

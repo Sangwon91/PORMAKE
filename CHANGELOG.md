@@ -170,11 +170,19 @@ methods are the same as well. Please check these points:
   | `spn`, `N10` and `N16` | P1 | F-43m |
   | `tbo`, `N10` and `N409`, benzene | P-1 | Fm-3 |
 
-  The hydrogen atoms of methyl groups are left out here. Each group turns to where it has room.
+  The hydrogen atoms of methyl groups are left out here. The next entry is about them.
 
   In 87 builds with blocks chosen at random among those that fit, 40 gained symmetry and none
   lost any. The median number of different atoms fell from 212 to 73, and that of the strain
   from 3.9 to 3.4.
+- Methyl groups follow the symmetry of the structure. Each one turned to where it has room, so ZIF-8
+  was P1 with 276 different atoms. Now equivalent groups turn together, and all atoms of ZIF-8 have the
+  space group I-43m of the crystal, with 8 different atoms. Where a group lies on a twofold axis,
+  which three hydrogen atoms cannot have, the largest possible subgroup is kept. Fewer overlaps still
+  come before symmetry. No other atom moves. The hydrogen atoms of a group now have equal bond
+  lengths and angles, the mean of those in the block.
+- `Decomposition.verify()` no longer takes a turned methyl group for a linker that is out of place.
+  Its hydrogen atoms still count in `max_displacement`, but not in `without_twist` and the movements.
 - `BuildingBlock.find_symmetry` finds the point group that a block has within a tolerance, and
   `BuildingBlock.symmetrized` returns a copy that has it exactly. The option `symmetrize` of
   `Builder.build` and `build_by_type`, which the page and `pormake build --symmetrize` have

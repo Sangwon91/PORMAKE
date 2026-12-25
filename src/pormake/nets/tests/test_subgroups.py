@@ -17,7 +17,7 @@ import pormake
 from pormake.nets.operations import (
     NetGroup,
     NetSlots,
-    _lattice_rotations,
+    lattice_rotations,
     subgroups_of,
 )
 from pormake.nets.subgroups import lower_symmetry, maximal_subgroups, to_p1
@@ -148,7 +148,7 @@ def test_rotations_of_a_lattice(cell, order):
     )
     for choice in choices:
         lattice = choice @ Cell.new(cell)[:]
-        rotations = _lattice_rotations(lattice, 1e-3)
+        rotations = lattice_rotations(lattice, 1e-3)
         assert len(rotations) == order
         by_spglib = spglib.get_symmetry(
             (lattice, [[0.0, 0.0, 0.0]], [1]), symprec=1e-3

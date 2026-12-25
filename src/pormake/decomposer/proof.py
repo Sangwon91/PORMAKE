@@ -50,7 +50,7 @@ from .comparison import (
 from .errors import DecompositionError
 from .laying_back import follow_edges, lay_back, misnamed
 from .matching import Colors, Shape
-from .movement import SMALL_SHIFT, find_movements
+from .movement import SMALL_SHIFT, find_free_hydrogen, find_movements
 from .rebuild import (
     as_periodic,
     build_again,
@@ -513,11 +513,13 @@ def _check_net(kind, name, crystal, framework, deadline):
         # A net that can fold may have got another cell, and where blocks may
         # turn either way the result may be the mirror image. The comparison
         # does not know which atom is which, so hydrogen has to fit as well.
-        other = _judge(
-            kind, name, crystal, framework, [whole], deadline, REPRODUCED
-        )
-        if other.max_displacement <= REPRODUCED:
-            return other
+        # Only methyl groups turn, whatever the net and the blocks are.
+        effort = Effort(deadline)
+        other = _lay_on([whole], target, effort, REPRODUCED)
+        solid = ~find_free_hydrogen(crystal)[order]
+        if other and other[1].displacements[solid].max() <= REPRODUCED:
+            other = _describe(kind, name, crystal, framework, *other)
+            return replace(other, is_cut=effort.is_cut)
     return check
 
 
@@ -549,21 +551,11 @@ def _interchangeable(crystal, network, order):
     return [np.array(group) for group in groups.values() if len(group) > 1]
 
 
-def _judge(kind, net, crystal, framework, built, deadline, within=None):
+def _judge(kind, net, crystal, framework, built, deadline):
     """Return the check for the structure that is closest to the crystal."""
     target, _ = crystal_of(crystal, framework.network)
     effort = Effort(deadline)
-    best = _closest(built, target, within, effort)
-    is_mirrored = best is not None and best[1].is_mirrored
-    if is_mirrored and equals_mirror_image(target):
-        best = best[0], replace(best[1], is_mirrored=False)
-    elif is_mirrored:
-        other = _closest(built, target, REPRODUCED, effort, may_mirror=False)
-        if other is not None and (
-            other[1].max_heavy_displacement <= REPRODUCED
-            or other[1].rms_displacement < best[1].rms_displacement + _AS_GOOD
-        ):
-            best = other
+    best = _lay_on(built, target, effort)
     if best is None:
         difference = composition_difference(
             built[0].atoms.numbers, target.numbers
@@ -589,6 +581,22 @@ def _judge(kind, net, crystal, framework, built, deadline, within=None):
     n = len(built) if framework.has_rods else 1
     check = _describe(kind, net, crystal, framework, *best, n)
     return replace(check, is_cut=effort.is_cut)
+
+
+def _lay_on(built, target, effort, within=None):
+    """Return the structure closest to a crystal, mirrored only if it has to be."""
+    best = _closest(built, target, within, effort)
+    if best is None or not best[1].is_mirrored:
+        return best
+    if equals_mirror_image(target):
+        return best[0], replace(best[1], is_mirrored=False)
+    other = _closest(built, target, REPRODUCED, effort, may_mirror=False)
+    if other is not None and (
+        other[1].max_heavy_displacement <= REPRODUCED
+        or other[1].rms_displacement < best[1].rms_displacement + _AS_GOOD
+    ):
+        return other
+    return best
 
 
 def _closest(built, target, within, effort, *, may_mirror=True):
