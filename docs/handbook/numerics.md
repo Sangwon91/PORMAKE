@@ -276,7 +276,10 @@ that leaves out only rule 1. One, zinc benzimidazolate on `rho`, ended with less
    of `SAME_STRAIN`. A symmetry may cost that much, because crystals are symmetric and blocks
    cut from them are not quite. Of all arrangements within this limit, the most symmetric one is
    taken. ZIF-7 needs this: the best arrangement without its threefold axis has 0.21 per joint
-   and the one with it 0.24.
+   and the one with it 0.24. So does `nbo` with `N409` and `E14`: the search finds a rhombohedral
+   arrangement with 0.83, and nothing better came out of 150 random starts, but the cubic one with 1.00
+   is taken. MOF-101 has the same net and a bromine atom more on its linker (COD 4114576). It is cubic
+   with a volume of 10,087 Å³. The cubic arrangement has 10,291 Å³ and the other one 9,404 Å³.
 2. Of several that are equally symmetric, the one with the least strain is taken. One limit for
    both would be wrong: a single net of COF-300 has nearly the shape of the crystal at a strain of
    1.05, and larger cells of the same symmetry, which do not, at 1.09 and 1.26.
@@ -322,10 +325,20 @@ four ways, 10 depended on the description before and 4 do now. Of 28 with random
 symmetric linkers, it was 12 and is 9. The types of the source count only if `permutations` are
 given, as for a crystal that was taken apart: such a net describes one structure.
 
+The last step of settling tries the lattice that it was given. The blocks keep the symmetry that was
+found for them meanwhile. Without it, a structure on a ridge went down on either side: `nbo` with
+`N409` and `E6` had a volume between 26,731 and 27,740 Å³ and a strain of 0.86, and its atoms had not
+the symmetry that `info["settled_symmetry"]` named. Now seven descriptions give 18,957 Å³ in R-3m
+with 0.72, the least that was found from 150 random starts, too.
+
 What is left has two reasons. Of several arrangements that are equally good within the tolerances,
-the first one is taken, and other names change the order. And in the last step, settling relaxes
-all blocks in the lattice that it was given, where a structure on a ridge can go down on either
-side: `nbo` with `N409` and `E6` has a volume between 26,731 and 27,740 Å³.
+the first one is taken, and other names change the order. Most often, this happens before anything
+settles. Of 104 structures, 36 on well known nets and 68 with random nodes and straight or bent
+linkers, 46 depend on the description, and 32 of these have another strain before they settle
+already. And with little symmetry, not all sides are tried.
+Larger limits do not help reliably: with 64 instead of 16 `MAX_COMBINATIONS`, one of four such
+structures no longer depended on the description, and `fcu` with `N419` and `E6` ended with a strain
+of 1.32 instead of 0.90.
 
 If the blocks do not suit the net and no symmetry is left, there are more sides to try than
 `MAX_COMBINATIONS`, and it depends on the description which of them are. `ecf` with `N348` and `E198`
