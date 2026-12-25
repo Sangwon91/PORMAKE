@@ -1,0 +1,238 @@
+"""Find the operations that map the atoms of a finished structure onto each other.
+
+The operations of a net say what a structure of ideal blocks could have, and
+those of the joints what it could have when it settles. This module looks at the
+atoms themselves, so it needs neither, and it does not matter how the structure
+was made.
+"""
+
+from typing import NamedTuple
+
+import numpy as np
+from ase.geometry import minkowski_reduce
+from scipy.spatial import cKDTree
+
+from ..nets.operations import (
+    NetGroup,
+    Operations,
+    lattice_rotations,
+    primitive_basis,
+    wrap_into_cell,
+)
+
+# An operation counts if it brings every atom this close (angstrom) to an equal
+# one. The first value whose operations form a group is used. Blocks from crystals
+# deviate by some hundredths of an angstrom from the symmetry that they are
+# meant to have.
+TOLERANCES = (0.1, 0.02, 0.004)
+# So many bonds around an atom tell which atoms can be equal to it.
+KIND_RADIUS = 4
+# How many atoms are looked at first. Most operations fail for one of them.
+N_PROBES = 8
+
+
+def atom_kinds(bbs):
+    """Number the atoms of blocks so that only equal ones can be images.
+
+    Parameters
+    ----------
+    bbs : list of BuildingBlock
+
+    Returns
+    -------
+    list of numpy.ndarray of int, shape (n_atoms,)
+        One for each block. Atoms with the same number are of one element, and
+        so are the atoms that they are bonded to, and those behind them.
+    """
+    bonded = []
+    for bb in bbs:
+        start = len(bonded)
+        bonded += [[] for _ in range(bb.n_atoms)]
+        for i, j in np.asarray(bb.bonds, dtype=int).reshape(-1, 2).tolist():
+            bonded[start + i].append(start + j)
+            bonded[start + j].append(start + i)
+    kinds = np.concatenate([bb.atoms.numbers for bb in bbs]).tolist()
+    for _ in range(KIND_RADIUS):
+        around = [
+            (kinds[i], *sorted(kinds[j] for j in others))
+            for i, others in enumerate(bonded)
+        ]
+        number = {kind: n for n, kind in enumerate(sorted(set(around)))}
+        kinds = [number[kind] for kind in around]
+    ends = np.cumsum([bb.n_atoms for bb in bbs])[:-1]
+    return np.split(np.array(kinds), ends)
+
+
+class PrimitiveCell(NamedTuple):
+    """The smallest cell of a structure.
+
+    Attributes
+    ----------
+    cell : numpy.ndarray of shape (3, 3)
+        Its lattice vectors as rows.
+    first : numpy.ndarray of int, shape (n,)
+        For each atom of the larger cell the first one that is its copy. Those
+        that are their own are the atoms of the smallest cell.
+    """
+
+    cell: np.ndarray
+    first: np.ndarray
+
+
+class PlacedAtoms:
+    """Atoms in a cell.
+
+    Parameters
+    ----------
+    positions : numpy.ndarray of shape (n, 3)
+    cell : numpy.ndarray of shape (3, 3)
+        Lattice vectors as rows.
+    kinds : numpy.ndarray of int, shape (n,)
+        Only atoms with the same number can be images of each other.
+    """
+
+    def __init__(self, positions, cell, kinds):
+        """Prepare the search for the atom at some place."""
+        self.cell, self.kinds = cell, kinds
+        inverse = np.linalg.inv(cell)
+        self.x = positions @ inverse
+        self._tree = cKDTree(wrap_into_cell(self.x), boxsize=1.0)
+        # The search in fractional coordinates has to include all atoms within
+        # a distance. The distance itself is checked after.
+        self._stretch = np.linalg.norm(inverse, 2)
+        numbers, counts = np.unique(kinds, return_counts=True)
+        self._rarest = np.flatnonzero(kinds == numbers[np.argmin(counts)])
+
+    def primitive(self):
+        """Return the :class:`PrimitiveCell`."""
+        for tolerance in TOLERANCES:
+            found = self._translations(tolerance)
+            if found is not None:
+                shifts, images = found
+                cell, _ = minkowski_reduce(primitive_basis(shifts) @ self.cell)
+                return PrimitiveCell(cell, images.min(axis=0))
+        return PrimitiveCell(self.cell, np.arange(len(self.x)))
+
+    def symmetry(self, chosen):
+        """Return the group of all operations and what they do to some atoms.
+
+        Parameters
+        ----------
+        chosen : numpy.ndarray of int
+            The atoms that the group is to act on. All their images have to be
+            among them.
+
+        Returns
+        -------
+        pormake.nets.operations.NetGroup
+            Its slots are the chosen atoms.
+        """
+        for tolerance in TOLERANCES:
+            group = self._group(chosen, tolerance)
+            if group is not None:
+                return group
+        identity = np.eye(3, dtype=int)[None], np.zeros((1, 3))
+        same = [np.arange(len(chosen))]
+        operations = Operations(*identity, np.zeros((1, 3)))
+        return NetGroup(operations, None, (same, same))
+
+    def _group(self, chosen, tolerance):
+        """Return the group for one tolerance, None if there is none."""
+        found = self._translations(tolerance)
+        if found is None:
+            return None
+        shifts, images = found
+        number = np.full(len(self.x), -1)
+        number[chosen] = np.arange(len(chosen))
+
+        # Atoms that are copies of others behave as these do.
+        first = np.flatnonzero(images.min(axis=0) == np.arange(len(self.x)))
+        anchor, targets = self._rarest[0], np.intersect1d(self._rarest, first)
+        identity = np.eye(3, dtype=int)
+        found = [(identity, np.zeros(3), np.arange(len(chosen)))]
+        for rotation in lattice_rotations(self.cell, tolerance):
+            if (rotation == identity).all():
+                continue
+            for offset in self._offsets(rotation, anchor, targets, tolerance):
+                match = self._match(rotation, offset, first, tolerance)
+                if match is None:
+                    continue
+                offset = offset - match[1]
+                # The copies are off by the errors of the translations, too.
+                match = self._match(rotation, offset, chosen, 2 * tolerance)
+                if match is not None:
+                    found.append((rotation, offset, number[match[0]]))
+                    break
+        rotations, offsets, moved = zip(*found, strict=True)
+        operations = Operations(np.array(rotations), np.array(offsets), shifts)
+        moved_by_shifts = list(number[images[:, chosen]])
+        try:
+            group = NetGroup(operations, None, (list(moved), moved_by_shifts))
+            _ = group.product, group.excess, group.rotated
+        except KeyError:
+            # A product of two operations is not among them.
+            return None
+        return group
+
+    def _match(self, rotation, offset, rows, tolerance):
+        """Return the images of some atoms and the mean of their errors.
+
+        None if one of them has no image.
+        """
+        x = self.x[rows] @ rotation.T + offset
+        distances, found = self._tree.query(
+            wrap_into_cell(x), distance_upper_bound=tolerance * self._stretch
+        )
+        if not np.isfinite(distances).all():
+            return None
+        if (self.kinds[found] != self.kinds[rows]).any():
+            return None
+        errors = x - self.x[found]
+        errors -= np.rint(errors)
+        if np.linalg.norm(errors @ self.cell, axis=1).max() > tolerance:
+            return None
+        return found, errors.mean(axis=0)
+
+    def _offsets(self, rotation, anchor, targets, tolerance):
+        """Return the offsets that may complete a rotation to an operation."""
+        offsets = self.x[targets] - rotation @ self.x[anchor]
+        probes = np.linspace(0, len(self.x) - 1, N_PROBES).astype(int)
+        distances, _ = self._tree.query(
+            wrap_into_cell(self.x[probes] @ rotation.T + offsets[:, None]),
+            distance_upper_bound=tolerance * self._stretch,
+        )
+        return offsets[np.isfinite(distances).all(axis=1)]
+
+    def _translations(self, tolerance):
+        """Return all translations and the images of all atoms under them.
+
+        None if they are no group.
+        """
+        everything, identity = np.arange(len(self.x)), np.eye(3, dtype=int)
+        anchor = self._rarest[0]
+        shifts, images = np.zeros((1, 3)), everything[None]
+        for offset in self._offsets(identity, anchor, self._rarest, tolerance):
+            known = self.x[images[:, anchor]] - self.x[anchor] - offset
+            known -= np.rint(known)
+            if (np.abs(known) < 1e-9).all(axis=1).any():
+                continue
+            match = self._match(identity, offset, everything, tolerance)
+            if match is None:
+                continue
+            step, error = match
+            # Its multiples come along, each together with all known ones.
+            image, more_images, more_shifts = step, [images], [shifts]
+            while not (images[:, anchor] == image[anchor]).any():
+                more_shifts.append(shifts + len(more_shifts) * (offset - error))
+                more_images.append(image[images])
+                image = step[image]
+            shifts, images = map(np.concatenate, (more_shifts, more_images))
+        # A translation as often as there are translations is a lattice vector.
+        n = len(shifts)
+        exact = np.rint(shifts * n) / n
+        errors = np.linalg.norm((shifts - exact) @ self.cell, axis=1)
+        if errors.max() > 2 * tolerance or not np.isclose(
+            n * abs(np.linalg.det(primitive_basis(exact % 1.0))), 1.0
+        ):
+            return None
+        return exact % 1.0, images

@@ -193,7 +193,7 @@ class NetSlots:
         targets = targets[np.unique(orbit, return_index=True)[1]]
 
         rotations, offsets = [identity], [np.zeros(3)]
-        for rotation in _lattice_rotations(self.cell, self.tolerance):
+        for rotation in lattice_rotations(self.cell, self.tolerance):
             if (rotation == identity).all():
                 continue
             for offset in self.candidate_offsets(rotation, anchor, targets):
@@ -204,7 +204,7 @@ class NetSlots:
         return Operations(np.array(rotations), np.array(offsets), translations)
 
 
-def _lattice_rotations(cell, tolerance):
+def lattice_rotations(cell, tolerance):
     """Return all rotations and reflections that keep a lattice.
 
     Parameters
@@ -381,7 +381,7 @@ def name_space_group(cell, operations):
 
     # One operation per rotation is left in the primitive cell. In a supercell
     # with many translations spglib can fail to reduce them itself.
-    basis = _primitive_basis(operations.translations)
+    basis = primitive_basis(operations.translations)
     to_primitive = np.linalg.inv(basis.T)
     found = spglib.get_spacegroup_type_from_symmetry(
         np.rint(to_primitive @ operations.rotations @ basis.T).astype(int),
@@ -395,7 +395,7 @@ def name_space_group(cell, operations):
     return found.international_short.replace("_", ""), found.number
 
 
-def _primitive_basis(translations):
+def primitive_basis(translations):
     """Return a basis (rows) of the lattice of translations and whole cells."""
     n = len(translations)
     rows = np.rint(np.vstack([np.eye(3), translations]) * n).astype(int)
@@ -512,7 +512,7 @@ def _maximal_sublattices(group):
         ``d`` independent characters (rows) evaluated for every translation.
     """
     translations = group.operations.translations
-    to_primitive = np.linalg.inv(_primitive_basis(translations))
+    to_primitive = np.linalg.inv(primitive_basis(translations))
     coordinates = np.rint(translations @ to_primitive).astype(int)
     cell = np.rint(to_primitive).astype(int)
 
