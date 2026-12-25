@@ -210,6 +210,17 @@ def test_the_framework_has_all_atoms_and_bonds():
     assert len(built.info["junctions"]) == 4
 
 
+def test_blocks_with_the_same_middle_have_nodes_of_their_own():
+    """Two rods can wind around each other. Their nodes are moved, not they."""
+    slots, cell = slots_of(crossed()), np.diag([4.0, 4.0, 11.0])
+    centers = np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 11.0]])
+    topology = net_of_slots(slots, cell, centers, "crossed")
+    nodes = topology.atoms.positions[topology.node_indices]
+    np.testing.assert_allclose(nodes[0], centers[0], atol=1e-9)
+    np.testing.assert_allclose(nodes[1] - centers[1], cell.sum(axis=0) / 100)
+    assert topology.n_slots == 6
+
+
 @pytest.mark.parametrize("angle", [0.0, 40.0, 130.0])
 @pytest.mark.parametrize("is_turned_over", [False, True])
 def test_a_rod_finds_its_place(angle, is_turned_over):

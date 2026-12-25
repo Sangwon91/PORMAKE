@@ -22,6 +22,12 @@ from ..nets.topology import Topology
 from .block_net import Junction
 from .periodic_joints import BEND_LENGTH, block_sites
 
+# Two nodes of a net need places of their own. Where the middles of two blocks are
+# closer than half of this in every coordinate (fraction of the cell), as those of two
+# rods that wind around each other, one node is moved by this much. No atom moves.
+# A net takes places that differ by less than 0.002 for the same.
+NODE_DISTANCE = 0.01
+
 
 @dataclass(frozen=True)
 class Edge:
@@ -142,7 +148,7 @@ def net_of_slots(slots, cell, centers, name):
     -------
     Topology
     """
-    places = centers[slots.vertices]
+    places = _apart(centers[slots.vertices], cell)
     fractional = places @ np.linalg.inv(cell)
     wrapped = np.mod(np.round(fractional, 10), 1.0)
     moves = np.rint(fractional - wrapped).astype(int)
@@ -167,6 +173,21 @@ def net_of_slots(slots, cell, centers, name):
         cell,
         dict(enumerate(places)),
     )
+
+
+def _apart(places, cell):
+    """Return places of which no two are the same in the crystal."""
+    fractional = places @ np.linalg.inv(cell)
+    moves = np.zeros(len(places))
+    for k in range(1, len(places)):
+        for _ in range(k):
+            away = fractional[:k] - fractional[k]
+            away = np.abs(away - np.rint(away)).max(axis=1)
+            if away.min() > NODE_DISTANCE / 2:
+                break
+            fractional[k] += NODE_DISTANCE
+            moves[k] += NODE_DISTANCE
+    return places + moves[:, None] * cell.sum(axis=0)
 
 
 def lay_net(topology, edges, cell, places):
