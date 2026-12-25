@@ -106,6 +106,17 @@ def test_the_drawing_does_not_matter(linker, degrees):
         assert np.linalg.norm(steps, axis=2).min(axis=0).max() < 1e-5
 
 
+def test_three_hydrogen_atoms_that_are_not_even_stay_as_they_are():
+    """They would get equal angles, but this one is flat with 90 degrees."""
+    symbols = ["Re", "X", "X", "Re", "H", "H", "H"]
+    positions = [(0, 0, 0), (1.2, 0, -0.5), (-1.2, 0, -0.5), (0, 0, 2.8)]
+    positions += [(1.6, 0, 2.8), (-1.6, 0, 2.8), (0, 1.6, 2.8)]
+    bonds = [(0, 1), (0, 2), (0, 3), (3, 4), (3, 5), (3, 6)]
+    atoms = ase.Atoms(symbols, positions)
+    bb = BuildingBlock.from_atoms(atoms, "ReH3", bonds=bonds)
+    assert turn_together([bb], np.diag([11.0, 12.0, 13.0])) == {}
+
+
 def test_equivalent_groups_follow_an_operation(linker):
     """An inversion center joins two linkers that were drawn differently."""
     cell = np.array([[14.0, 0, 0], [2.0, 15.0, 0], [1.0, 3.0, 13.0]])

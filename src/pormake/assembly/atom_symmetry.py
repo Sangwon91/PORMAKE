@@ -208,7 +208,8 @@ class PlacedAtoms:
     def _match(self, rotation, offset, rows, tolerance):
         """Return the images of some atoms and the mean of their errors.
 
-        None if one of them has no image.
+        None if one of them has no image, or two of them have the same. The
+        latter happens if atoms are closer to each other than the tolerance.
         """
         x = self.x[rows] @ rotation.T + offset
         distances, found = self._tree.query(
@@ -217,6 +218,8 @@ class PlacedAtoms:
         if not np.isfinite(distances).all():
             return None
         if (self.kinds[found] != self.kinds[rows]).any():
+            return None
+        if len(np.unique(found)) < len(found):
             return None
         errors = x - self.x[found]
         errors -= np.rint(errors)

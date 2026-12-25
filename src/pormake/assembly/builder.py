@@ -71,6 +71,7 @@ from .framework import MAX_BOND_LENGTH, Framework
 from .layers import finite_axes, gather, pack
 from .locator import Locator
 from .methyl import find_methyls, follow_methyls, turn_methyls
+from .methyl_symmetry import SAME_CONTACT as SAME_METHYL_CONTACT
 from .methyl_symmetry import turn_together
 from .orientation import LONELY_WEIGHT, NodeOrientations
 from .scaler import Scaler, _resize
@@ -196,13 +197,17 @@ class _Draft:
         It adds up twists, gaps and bends of the joints, overlapping atoms,
         and atoms without a partner. It is infinite if the cell has collapsed.
         """
-        overlap = total_overlap(
-            self.atoms, self.bonds, self.bond_images, self.owners
-        )
         return (
             self.joints.strain
-            + CLASH_WEIGHT * overlap
+            + CLASH_WEIGHT * self.overlap
             + LONELY_WEIGHT * len(self.lonely)
+        )
+
+    @cached_property
+    def overlap(self):
+        """How much atoms overlap, see :func:`~pormake.contacts.total_overlap`."""
+        return total_overlap(
+            self.atoms, self.bonds, self.bond_images, self.owners
         )
 
     @cached_property
@@ -2078,6 +2083,7 @@ def _turn_methyls_together(draft, before, edges):
     turned = turn_together(draft.located_bbs, draft.net.atoms.cell[:])
     if not turned:
         return draft, before
+    given = before
     located_bbs, before = list(draft.located_bbs), list(before)
     for slot, bb in turned.items():
         before[slot] = (
@@ -2090,6 +2096,10 @@ def _turn_methyls_together(draft, before, edges):
         draft,
         **_connect(draft.net, edges, located_bbs, draft.permutations),
     )
+    closer = result.contact < draft.contact - SAME_METHYL_CONTACT
+    if closer and result.overlap > draft.overlap:
+        # Where the groups were turned one by one, there was more room.
+        return draft, given
     return result, before
 
 

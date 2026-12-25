@@ -83,6 +83,20 @@ def test_small_errors_are_tolerated(error, order):
     assert found.order == order
 
 
+@pytest.mark.parametrize("apart", [0.001, 0.01, 0.05, 0.09, 0.15])
+def test_two_atoms_in_almost_one_place(apart):
+    """A metal site that is split in two. The search for translations did not end."""
+    atoms = make(215, (24, 24, 24, 90, 90, 90))
+    pair = [[0, 0, 0], [apart, 0, 0]]
+    positions = np.concatenate([atoms.positions, pair])
+    numbers = np.append(atoms.numbers, [30, 30])
+    split = PlacedAtoms(positions, atoms.cell[:], numbers)
+    cell, _ = split.primitive()
+    assert abs(np.linalg.det(cell)) == pytest.approx(24**3)
+    # The twofold axes and mirror planes of the line through both.
+    assert split.symmetry(np.arange(len(positions))).order == 4
+
+
 def test_one_kind_of_atom_is_not_mapped_to_another():
     cell = 5 * np.eye(3)
     positions = np.array([[0.0, 0.0, 0.0], [2.5, 2.5, 2.5]])

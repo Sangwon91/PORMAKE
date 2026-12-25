@@ -98,6 +98,7 @@ it likes. Of several with the same number of operations, the one counts that lea
 different. The smallest cell is looked at first, since a longer one can lack operations that the
 crystal has. Angles are measured from the atoms around, not from the hydrogen atoms as they are
 drawn. These get the mean bond length and angle of the groups of their kind, and no other atom moves.
+If atoms then overlap more than before and are closer, everything stays as it was.
 The blocks in `info["before_settling"]` get the same hydrogen atoms.
 
 Stage 6 is last so that a defect changes nothing else. If the caps of a missing linker took

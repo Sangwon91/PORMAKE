@@ -75,6 +75,9 @@ FADING = 0.3
 MIN_DIRECTION = 0.05
 # In radians.
 ODD_ANGLE = 0.271828
+# Three hydrogen atoms seen along the axis are 120 degrees apart. If they are off by
+# more than this, they are no methyl group, whatever else they are.
+MAX_UNEVEN = 30.0
 HYDROGEN = vdw_radii[1]
 
 
@@ -261,6 +264,7 @@ def turn_together(bbs, cell):
         ones.
     """
     methyls, starts, positions, numbers = gather_methyls(bbs)
+    methyls = [m for m in methyls if _is_threefold(positions, *m[1:])]
     if not methyls:
         return {}
     slots, parents, atoms, light = map(np.array, zip(*methyls, strict=True))
@@ -542,6 +546,20 @@ def _angles_from(groups, starts):
             np.einsum("mi,mi->m", starts, groups.starts),
         )
     )
+
+
+def _is_threefold(positions, parent, atom, light):
+    """Return whether hydrogen atoms are evenly spread around an axis."""
+    axis = positions[atom] - positions[parent]
+    axis /= np.linalg.norm(axis)
+    arms = positions[light] - positions[atom]
+    arms -= np.outer(arms @ axis, axis)
+    lengths = np.linalg.norm(arms, axis=1)
+    if lengths.min() < MIN_ARM:
+        return False
+    cosines = (arms @ arms.T / np.outer(lengths, lengths))[[0, 0, 1], [1, 2, 2]]
+    angles = np.degrees(np.arccos(np.clip(cosines, -1, 1)))
+    return bool(np.abs(angles - 120).max() <= MAX_UNEVEN)
 
 
 def _mean_arms(positions, atoms, light, axes, kinds):

@@ -14,6 +14,7 @@ import spglib
 import pormake as pm
 from pormake.assembly import builder as builder_module
 from pormake.assembly.methyl import find_methyls
+from pormake.assembly.methyl_symmetry import turn_together
 
 from .test_build_descriptions import describe_differently
 
@@ -169,6 +170,26 @@ def test_errors_of_the_last_digits_change_nothing(database, monkeypatch, net):
     monkeypatch.setattr(builder_module, "turn_together", disturbed)
     found = build(database, net, ZINC, MIM, wrap=False).atoms.positions
     assert np.linalg.norm(found - expected, axis=1).max() < 1e-3
+
+
+def test_groups_stay_if_they_only_lose_room(database, monkeypatch):
+    """It happened to ZIF-8 in 3 x 3 x 3 cells, which followed no symmetry."""
+
+    def push_out(bbs, cell):
+        """Move the hydrogen atoms of all groups into the windows."""
+        turned = turn_together(bbs, cell)
+        for bb in turned.values():
+            for parent, atom, light in find_methyls(bb):
+                axis = bb.atoms.positions[atom] - bb.atoms.positions[parent]
+                bb.atoms.positions[light] += axis
+        return turned
+
+    built = []
+    for turn in (lambda *_: {}, push_out):
+        monkeypatch.setattr(builder_module, "turn_together", turn)
+        built.append(build(database, "sod", ZINC, MIM, wrap=False))
+    before, after = built
+    np.testing.assert_array_equal(after.atoms.positions, before.atoms.positions)
 
 
 def test_crowded_groups_have_no_less_room(database):
