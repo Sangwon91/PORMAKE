@@ -7,7 +7,7 @@ import pormake as pm
 from pormake.assembly.capping import remove_linkers, remove_nodes
 from pormake.nets.net import NetDescription, NetEdge, NetNode
 from pormake.rods_sheets.block_net import PeriodicBuildError
-from pormake.rods_sheets.mixed_nets import find_strands
+from pormake.rods_sheets.mixed_nets import find_strands, list_strands
 from pormake.rods_sheets.tests.test_block_net import (
     HALF,
     PERIOD,
@@ -330,6 +330,26 @@ def test_al_mil_53_on_sra(builder, database):
     assert found.atoms.cell.volume == pytest.approx(
         ratio * known.atoms.cell.volume, rel=0.02
     )
+
+
+def test_places_for_rods_are_listed_with_their_nodes(database):
+    """Choices are found for any nodes, without unions and loose ends."""
+    [choice] = list_strands(database.get_topo("etb"))
+    assert (choice.classes, choice.node_types) == ((-2,), (0,))
+    assert sorted(map(len, choice.strands)) == [3] * 6
+
+    found = {c.classes: c.node_types for c in list_strands(crossing())}
+    assert found == {(-1,): (0,), (-2,): (1,), (-3, -4): (0, 1)}
+    assert (-1, -2) in find_strands(crossing())
+
+    # In rad, some nodes are on no strand of a choice.
+    rad = database.get_topo("rad")
+    choices = list_strands(rad)
+    assert {len(choice.node_types) for choice in choices} == {1, 2, 3}
+    for choice in choices:
+        known = find_strands(rad, choice.node_types)
+        assert choice.classes in known
+    assert list_strands(database.get_topo("pcu"), 2) == []
 
 
 def test_mof_74_on_etb(builder, database):

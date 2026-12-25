@@ -249,7 +249,8 @@ def remove_nodes(topology, bbs, slots, cap="H"):
         another removed node.
     """
     slots = _check_slots(topology, bbs, slots, "node")
-    slots = _with_whole_rods(topology, bbs, slots)
+    endless = [i for i, bb in enumerate(bbs) if isinstance(bb, PeriodicBlock)]
+    slots = whole_rods(topology, endless, slots)
     bbs = list(bbs)
     direct = {i: _is_bonded_directly(topology, bbs, i, slots) for i in slots}
     for slot in slots:
@@ -272,20 +273,35 @@ def remove_nodes(topology, bbs, slots, cap="H"):
     return bbs
 
 
-def _with_whole_rods(topology, bbs, slots):
-    """Return the slots of nodes with those of all periods of rods and sheets."""
-    chosen = set(slots)
-    endless = [slot for slot in slots if isinstance(bbs[slot], PeriodicBlock)]
-    if endless and topology.periodicity < 3:
-        chosen |= set(find_all_layers(topology, endless))
+def whole_rods(topology, endless, slots):
+    """Return the slots of nodes with those of all periods of rods and sheets.
+
+    Parameters
+    ----------
+    topology : Topology
+        Net of the framework.
+    endless : iterable of int
+        The slots that hold rods and sheets. If these lie on strands of a net that
+        repeats in three directions, the edges of the strands are among them.
+    slots : iterable of int
+        Some node slots.
+
+    Returns
+    -------
+    list of int
+        In ascending order.
+    """
+    endless, chosen = set(endless), set(slots)
+    waiting = sorted(chosen & endless)
+    if waiting and topology.periodicity < 3:
+        return sorted(chosen.union(find_all_layers(topology, waiting)))
     # On a net in three directions, a rod lies on nodes and edges in turn.
-    for slot in endless:
-        for edge in {n.index for n in topology.neighbor_list[slot]}:
-            if isinstance(bbs[edge], PeriodicBlock):
-                for node in topology.get_edge_ends(edge)[:2]:
-                    if node not in chosen:
-                        chosen.add(node)
-                        endless.append(node)
+    for slot in waiting:
+        for edge in {n.index for n in topology.neighbor_list[slot]} & endless:
+            for node in topology.get_edge_ends(edge)[:2]:
+                if node not in chosen:
+                    chosen.add(node)
+                    waiting.append(node)
     return sorted(chosen)
 
 
@@ -370,7 +386,16 @@ def _cap_towards_neighbors(topology, bbs, slot, cap):
     out which, so only their number counts here.
     """
     first, second, _ = topology.get_edge_ends(slot)
-    size = bbs[slot].n_connection_points // 2
+    size, rest = divmod(bbs[slot].n_connection_points, 2)
+    if rest:
+        if _is_empty(bbs[first]) or _is_empty(bbs[second]):
+            raise ValueError(
+                f"{bbs[slot].name} on edge slot {slot} of {topology.name} has "
+                f"{2 * size + 1} connection points. Which of them belong to a "
+                "node that is removed is not known before the build"
+            )
+        bbs[slot] = cap_ends(bbs[slot], cap)
+        return
     # The builder lays the first connection point to the node of lower type. If
     # a permutation says otherwise, it caps the other end.
     if topology.node_types[first] > topology.node_types[second]:
