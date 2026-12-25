@@ -21,6 +21,11 @@ and its own angle bends with a small weight. How the atom itself is turned
 means nothing, so all that matters at a hinge follows from the bonds to its
 neighbors.
 
+Rods and sheets take part, too. Each of them has to repeat along lattice vectors
+of the cell, whichever way it runs, so its *periods*, turned with it, have to be
+these vectors. This condition counts like a joint, but so much more that joints
+cannot move it.
+
 Vectors are rows, so a rotation is applied as ``vector @ rotation``.
 """
 
@@ -29,11 +34,14 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import NamedTuple
 
+import ase
 import numpy as np
 import scipy.linalg
 import scipy.sparse
 import scipy.sparse.linalg
 
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import PeriodicBlock
 from ..contacts import (
     clash_radii,
     has_room,
@@ -68,6 +76,15 @@ MIN_STEP = 0.5
 # 139 to 160. The value itself matters little. The cells of these crystals
 # change by less than 1 % for weights between 0.4 and 3.
 HINGE_WEIGHT = BEND_WEIGHT / 12
+
+# Weight of the squared mismatch (angstrom) between the period of a rod or sheet and
+# the lattice vectors it runs along. A joint that is stretched by 0.1 angstrom
+# changes a period by 0.001 angstrom, which is less than any crystal tells.
+PERIOD_WEIGHT = 100 * STRETCH_WEIGHT
+
+# Periods on each side of a rod or sheet in which the surroundings of its
+# connection points are looked for. Two bonds do not lead farther.
+_REACH = 2
 
 # Overlapping atoms are looked for up to this distance (angstrom) beyond their
 # contact, so that the list stays valid for a few steps.
@@ -477,6 +494,11 @@ class RigidBlocks:
         other block.
     cell : numpy.ndarray of shape (3, 3)
         Lattice vectors as rows.
+    periods : list of array_like of int, shape (d, 3), optional
+        For every block the lattice translations along which it repeats: none for
+        a ``BuildingBlock``, one or two for a ``PeriodicBlock``, in the order of its
+        lattice vectors. Its connection points have to lie next to the atoms
+        that hold them.
 
     Attributes
     ----------
@@ -503,9 +525,13 @@ class RigidBlocks:
         pass through each other.
     """
 
-    def __init__(self, blocks, joints, cell):
+    def __init__(self, blocks, joints, cell, periods=None):
         """Collect the interactions of all blocks."""
         self.blocks = blocks
+        self.periods = [
+            np.asarray(rows, dtype=int).reshape(-1, 3)
+            for rows in (periods or [()] * len(blocks))
+        ]
         joints = np.asarray(joints, dtype=int).reshape(-1, 7)
         self.first, self.second = joints[:, :2], joints[:, 2:4]
         self.images = joints[:, 4:]
@@ -515,7 +541,7 @@ class RigidBlocks:
         self.clearance = 1.0
 
         # Blocks of a type are copies of each other, but turned.
-        self.groups = [connection_groups(block) for block in blocks]
+        self.groups = [connection_groups(_surroundings(b)) for b in blocks]
         self.directions = [
             unit(b.connection_points - b.atoms.positions[g.attached])
             for b, g in zip(blocks, self.groups, strict=True)
@@ -524,7 +550,9 @@ class RigidBlocks:
         self._find_linkers()
         centers = np.array(
             [
-                self._real_positions(b)[0] if hinge else b.centroid
+                self._real_positions(b)[0]
+                if hinge
+                else b.connection_points.mean(axis=0)
                 for b, hinge in zip(blocks, self.hinges, strict=True)
             ]
         )
@@ -538,6 +566,7 @@ class RigidBlocks:
             np.array(cell, dtype=float),
         )
         self._collect_atoms(centers)
+        self._collect_periods()
         self._collect_twists()
         self._collect_hinge_twists()
         self.set_shapes(self.points, self.directions)
@@ -552,7 +581,10 @@ class RigidBlocks:
     def _find_linkers(self):
         """Tell straight, bent, stepped and one-atomic linkers apart."""
         self.linkers = np.array(
-            [b.n_connection_points == 2 for b in self.blocks]
+            [
+                b.n_connection_points == 2 and not len(rows)
+                for b, rows in zip(self.blocks, self.periods, strict=True)
+            ]
         )
         cosine = -np.cos(np.radians(MIN_BEND))
         self.bent = np.array(
@@ -647,6 +679,7 @@ class RigidBlocks:
                 self._contacts_across.first,
                 self._contacts_across.second,
                 self._planes_beside[1],
+                self._repeats[0],
             ],
             3 * self.n,
         )
@@ -678,18 +711,54 @@ class RigidBlocks:
             index[-1][r] = start + np.arange(len(r))
         bonds = [i[b.bonds] for b, i in zip(self.blocks, index, strict=True)]
         bonds = np.vstack(bonds)
-        bonds = bonds[(bonds >= 0).all(axis=1)]
+        ahead = np.vstack(
+            [
+                bond_steps(b) @ rows
+                for b, rows in zip(self.blocks, self.periods, strict=True)
+            ]
+        )
+        kept = (bonds >= 0).all(axis=1)
+        bonds, ahead = bonds[kept], ahead[kept]
         between = [
             [index[b][self.groups[b].attached[p]] for b, p in (first, second)]
             for first, second in zip(self.first, self.second, strict=True)
         ]
         near = pairs_within_two_bonds(
             np.vstack([bonds, np.reshape(between, (-1, 2))]).astype(int),
-            np.vstack([np.zeros((len(bonds), 3), int), self.images]),
+            np.vstack([ahead, self.images]),
         )
         codes = self._pair_codes(near[:, 0], near[:, 1], near[:, 2:])
         # The last one is larger than any other, so there always is a next one.
         self._near = np.append(np.unique(codes), np.iinfo(np.int64).max)
+
+    def _collect_periods(self):
+        """List the lattice vectors that rods and sheets run along."""
+        bodies = np.repeat(np.arange(self.n), [len(p) for p in self.periods])
+        vectors = [
+            b.lattice
+            for b, rows in zip(self.blocks, self.periods, strict=True)
+            if len(rows)
+        ]
+        self._repeats = (
+            _Ends(bodies, np.vstack([np.zeros((0, 3)), *vectors])),
+            np.vstack(self.periods),
+        )
+
+    def _inside(self, bodies, images):
+        """Return whether lattice translations map blocks onto themselves.
+
+        Parameters
+        ----------
+        bodies : numpy.ndarray of int, shape (m,)
+        images : numpy.ndarray of int, shape (m, 3)
+        """
+        inside = np.zeros(len(bodies), dtype=bool)
+        for body in np.unique(self._repeats[0].bodies).tolist():
+            rows = np.flatnonzero(bodies == body)
+            steps = images[rows] @ np.linalg.pinv(self.periods[body])
+            left = np.rint(steps) @ self.periods[body] - images[rows]
+            inside[rows] = (np.abs(left) < 1e-6).all(axis=1)
+        return inside
 
     # --- Twist and contacts across a joint ---------------------------------
 
@@ -879,6 +948,7 @@ class RigidBlocks:
         rows = _Residuals(self.n_motions)
         turned = self._turning.turned(arrangement)
         self._add_joints(rows, arrangement, turned)
+        self._add_periods(rows, arrangement, turned)
         if len(self._hinges.bodies):
             bonds = self._hinge_bonds(arrangement, turned)
             self._add_hinges(rows, bonds, turned)
@@ -903,6 +973,25 @@ class RigidBlocks:
         weight = STRETCH_WEIGHT**0.5
         rows.add(weight * gap.value, lambda: gap.scaled(weight))
         _add_bends(rows, turned(inward) + turned(outward))
+
+    def _add_periods(self, rows, arrangement, turned):
+        """Add how far rods and sheets miss the lattice they run along."""
+        vectors, images = self._repeats
+        if not len(images):
+            return
+        along = images @ arrangement.cell
+        lattice = _Moving(
+            along,
+            lambda: [
+                (
+                    np.full(len(along), 6 * self.n),
+                    (along @ _STRAINED).reshape(-1, 3, 6),
+                )
+            ],
+        )
+        misfit = turned(vectors) - lattice
+        weight = PERIOD_WEIGHT**0.5
+        rows.add(weight * misfit.value, lambda: misfit.scaled(weight))
 
     def _hinge_bonds(self, arrangement, turned):
         """Return the vectors from the hinges to their neighbors' points."""
@@ -1105,6 +1194,10 @@ class RigidBlocks:
         # Looking them up in a sorted list is faster than numpy.isin.
         places = np.searchsorted(self._near, codes)
         keep &= self._near[places] != codes
+        if len(self._repeats[1]):
+            # A rod does not overlap with itself further on.
+            same = np.flatnonzero(keep & (bodies[first] == bodies[second]))
+            keep[same] = ~self._inside(bodies[first[same]], images[same])
         first, second, images = first[keep], second[keep], images[keep]
         sums = self._radii[first] + self._radii[second]
         pairs = _Pairs(first, second, images, sums, positions, cell, skin)
@@ -1367,12 +1460,70 @@ class RigidBlocks:
             arrangement.rotations,
             strict=True,
         ):
+            if isinstance(block, PeriodicBlock):
+                shift = center - start @ rotation
+                placed.append(block.transformed(rotation, shift))
+                continue
             copy = block.copy()
             copy.atoms.set_positions(
                 (block.atoms.positions - start) @ rotation + center
             )
             placed.append(copy)
         return placed
+
+
+def bond_steps(block):
+    """Return the periods of a block that its bonds lead across.
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (n_bonds, d)
+        With as many columns as the block has directions of repetition.
+    """
+    if not isinstance(block, PeriodicBlock):
+        return np.zeros((len(block.bonds), 0), dtype=int)
+    first, second = block.atoms.positions[block.bonds.T]
+    beyond = block.bond_vectors - (second - first)
+    return np.rint(beyond @ np.linalg.pinv(block.lattice)).astype(int)
+
+
+def _surroundings(block):
+    """Return a finite block with the connection points of one period.
+
+    For a rod or sheet, it goes on for some periods, so that the atoms around each
+    connection point are the right ones. Those of the period itself come first.
+    """
+    if not isinstance(block, PeriodicBlock):
+        return block
+    steps, n = bond_steps(block), block.n_atoms
+    # The period itself comes first, and the rest in any order.
+    cells = sorted(
+        itertools.product(range(-_REACH, _REACH + 1), repeat=steps.shape[1]),
+        key=lambda cell: (any(cell), cell),
+    )
+    is_real = block.atoms.numbers != 0
+    bonds = []
+    for cell, (i, j), step in (
+        (cell, pair, step)
+        for cell in cells
+        for pair, step in zip(block.bonds.tolist(), steps, strict=True)
+    ):
+        other = tuple((cell + step).tolist())
+        # Only the connection points of the period itself are wanted.
+        if other in cells and all(
+            is_real[k] or not any(place) for k, place in ((i, cell), (j, other))
+        ):
+            bonds.append(
+                (n * cells.index(cell) + i, n * cells.index(other) + j)
+            )
+    # Atoms that are cut off at the ends are left out.
+    used = np.union1d(np.arange(n), bonds).astype(int)
+    shifts = np.array(cells)[used // n] @ block.lattice
+    atoms = block.atoms[used % n]
+    atoms = ase.Atoms(atoms.numbers, atoms.positions + shifts)
+    return BuildingBlock.from_atoms(
+        atoms, block.name, np.searchsorted(used, bonds)
+    )
 
 
 def _is_enough(strains, goal):

@@ -78,6 +78,13 @@ from ..nets.repeats import (
     read_edges,
 )
 from ..nets.topology import Topology
+from .block_net import (
+    MAX_BEND,
+    MAX_GAP,
+    MAX_STRAIN,
+    Junction,
+    PeriodicBuildError,
+)
 from .periodic_joints import (
     BEND_LENGTH,
     NO_LINKER,
@@ -94,13 +101,9 @@ from .periodic_joints import (
     twist_mismatches,
 )
 
-# Blocks with different periods are stretched to a common one by at most this.
-MAX_STRAIN = 0.02
+# Periods of a block that may be joined to reach one common to all blocks.
 MAX_REPEATS = 4
 
-# Joints that fit worse than this are not bonds any more (angstrom, degrees).
-MAX_GAP = 0.5
-MAX_BEND = 30.0
 # A bend that relaxes without much strain; larger ones are reported.
 LARGE_BEND = 10.0
 
@@ -146,39 +149,6 @@ SAME_CONTACT = 0.01
 
 # Rotations about the rod axis that are tried, in degrees.
 ROD_ROTATION_STEP = 5
-
-
-class PeriodicBuildError(ValueError):
-    """The blocks cannot be joined on the net."""
-
-
-@dataclass(frozen=True)
-class Junction:
-    """How well two blocks fit together at one bond between them.
-
-    Attributes
-    ----------
-    edge : int
-        Edge slot of the net.
-    node : int
-        Node slot on this side of the bond.
-    connection_point : int
-        Atom index of the connection point in the block at ``node``.
-    gap : float
-        Distance in angstrom between the connection points of both blocks.
-    bend : float
-        Angle in degrees by which the bonds to them miss a straight line.
-    twist : float
-        Angle in degrees between the planes that meet here, from 0 to 90.
-        NaN if one side has no planar group.
-    """
-
-    edge: int
-    node: int
-    connection_point: int
-    gap: float
-    bend: float
-    twist: float
 
 
 def stack(n_sheets=1):
