@@ -28,6 +28,10 @@ MAX_DISPLACEMENT = 3.0
 # Lengths and volumes of corresponding cells may differ by this share.
 MAX_STRAIN = 0.12
 
+# A methyl group that is turned by 60 degrees, the farthest from its three places, moves
+# its hydrogen atoms by 1.03 to 1.05 (angstrom).
+_TURNED_METHYL = 1.2
+
 # Partners are looked for within these distances (angstrom), one after the other. A
 # short one keeps groups of atoms apart that have nothing to do with each other.
 _REACHES = (0.75, 1.5, MAX_DISPLACEMENT)
@@ -338,7 +342,8 @@ def compare(
     # The shift of a trial comes from a single atom, which can be off as well.
     coarse, reaches = _COARSE, _REACHES
     if within is not None:
-        coarse, reaches = min(_COARSE, 2 * within), (2 * within,)
+        coarse = min(_COARSE, 2 * within)
+        reaches = (max(2 * within, _TURNED_METHYL),)
     for trial in _relations(rebuilt, crystal, coarse, effort, may_mirror):
         result = _pair(rebuilt, crystal, *trial, reaches=reaches)
         if result is not None and (

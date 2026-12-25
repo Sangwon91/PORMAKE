@@ -203,10 +203,39 @@ of symmetry. Without this, rounding chose between I-43m and Pn-3m for ZIF-8, and
 agree.
 
 `METHYL_RADIUS` in `src/pormake/assembly/equivalence.py` is the radius of a methyl group as one sphere,
-1.575 ångström. Its hydrogen atoms turn freely and get out of the way afterwards, by
-`src/pormake/assembly/methyl.py`. With a larger radius, the arrangement of ZIF-8 would count as crowded,
+1.575 ångström. Its hydrogen atoms turn freely and get out of the way afterwards, see
+[below](#methyl-groups). With a larger radius, the arrangement of ZIF-8 would count as crowded,
 because three methyl groups meet in each of its windows. Linkers that already differ by less than
 2 degrees (`ALREADY_ALIKE`) are left as they are.
+
+## Methyl groups
+
+`src/pormake/assembly/methyl_symmetry.py` turns the groups of a finished structure, and
+`src/pormake/assembly/atom_symmetry.py` finds the operations of its other atoms.
+
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `TOLERANCES` | 0.1, 0.02, 0.004 | `src/pormake/assembly/atom_symmetry.py` | An operation counts if it brings every atom this close (ångström) to an equal one. Blocks from crystals are off by some hundredths. The first value whose operations form a group is used |
+| `SAME_ATOM` | 0.3 | `src/pormake/assembly/atom_symmetry.py` | An atom that moves by less (ångström) is on the axis or plane. It is more than two errors of the first tolerance, and less than half of a bond to hydrogen |
+| `KIND_RADIUS` | 4 | `src/pormake/assembly/atom_symmetry.py` | Atoms can only be equal if the bonds around them are, up to so many away. This saves time. Equal blocks whose lists of bonds differ count as different |
+| `N_PROBES` | 8 | `src/pormake/assembly/atom_symmetry.py` | Atoms that are looked at before all others. It saves time and decides nothing |
+| `STEP` | 5 | `src/pormake/assembly/methyl_symmetry.py` | Degrees between the turns that are compared. Mirror planes ask for multiples of 30 |
+| `SMALL_STEPS` | up to 3 | `src/pormake/assembly/methyl_symmetry.py` | Turns (degrees, in steps of 1) that are tried from the best one, by groups that no mirror plane holds |
+| `MARGIN` | 0.005 | `src/pormake/assembly/methyl_symmetry.py` | Hydrogen atoms are kept apart by this fraction of the van der Waals distance more than needed. Otherwise many would lie at the limit, and rounding would decide whether they overlap |
+| `OTHER_BLOCK_WEIGHT` | 4 | `src/pormake/assembly/methyl_symmetry.py` | How much more an overlap counts between blocks than within one. `info["min_contact"]` only knows the first kind. With 1, neighbouring groups of one ring mesh at the cost of other blocks: the closest contact of `fcu` with `N419` and `E205` was 0.690, with 4 it is 0.732 |
+| `REPULSION_WEIGHT` | 0.01 | `src/pormake/assembly/methyl_symmetry.py` | Weight of the inverse twelfth power of the distance, as a fraction of the van der Waals distance. It chooses between turns without any overlap, and is too small to cause one |
+| `SAME_CONTACT` | 0.002 | `src/pormake/assembly/methyl_symmetry.py` | If atoms overlap, a symmetric arrangement may have a closest contact that is lower by this. If it is even lower and the overlaps are more than before, the groups stay as they were |
+| `MIN_ARM`, `FADING`, `MIN_DIRECTION` | 0.3, 0.3, 0.05 | `src/pormake/assembly/methyl_symmetry.py` | Atoms closer to the axis of a group than the first (ångström) do not tell where 0 degrees is. The influence of others falls by a factor of e with every step of the second (ångström). If what is left is below the third, as a fraction, a mirror plane tells it |
+| `ODD_ANGLE` | 0.271828 | `src/pormake/assembly/methyl_symmetry.py` | Six directions are equally good for 0 degrees. The one next to this angle (radians) is taken. No symmetry puts two equally far from it, so rounding cannot decide |
+| `MAX_UNEVEN` | 30 | `src/pormake/assembly/methyl_symmetry.py` | Three hydrogen atoms are a methyl group, or another one like it, if they are 120 degrees apart around the axis, up to this. In the bundled blocks they are off by 3 degrees at most, and by up to 19 in `N330` |
+| `MAX_GROUPS` | 100 | `src/pormake/assembly/methyl_symmetry.py` | Groups of operations that are tried. Twelve frameworks that were looked at needed 9 at most |
+| `MAX_IMAGES` | 1,000,000 | `src/pormake/assembly/methyl_symmetry.py` | With more operations times methyl groups, only the smallest cell is looked at, to save memory |
+| `MAX_THOROUGH` | 30 | `src/pormake/assembly/methyl_symmetry.py` | Up to this many sets of equivalent groups, the search begins with every turn of the first set, above it with the two best. 96 single groups take about 0.1 second |
+| `SAME_CARBON` | 0.1 | `src/pormake/assembly/methyl.py` | A group of a cap is that of the linker if their carbon atoms are this close (ångström) |
+
+In 49 structures of 42 to 2160 atoms, this lowered the closest contact by more than 0.002 only once:
+`srs` with `N484` and `E205` went from 0.716 to 0.706, while the sum of its overlaps fell from 138 to
+37. It has a strain of 21, so its blocks do not suit the net.
 
 ## Settling
 
@@ -276,7 +305,10 @@ that leaves out only rule 1. One, zinc benzimidazolate on `rho`, ended with less
    of `SAME_STRAIN`. A symmetry may cost that much, because crystals are symmetric and blocks
    cut from them are not quite. Of all arrangements within this limit, the most symmetric one is
    taken. ZIF-7 needs this: the best arrangement without its threefold axis has 0.21 per joint
-   and the one with it 0.24.
+   and the one with it 0.24. So does `nbo` with `N409` and `E14`: the search finds a rhombohedral
+   arrangement with 0.83, and nothing better came out of 1200 random starts, but the cubic one with 1.00
+   is taken. MOF-101 has the same net and a bromine atom more on its linker (COD 4114576). It is cubic
+   with a volume of 10,087 Å³. The cubic arrangement has 10,291 Å³ and the other one 9,404 Å³.
 2. Of several that are equally symmetric, the one with the least strain is taken. One limit for
    both would be wrong: a single net of COF-300 has nearly the shape of the crystal at a strain of
    1.05, and larger cells of the same symmetry, which do not, at 1.09 and 1.26.
@@ -322,10 +354,20 @@ four ways, 10 depended on the description before and 4 do now. Of 28 with random
 symmetric linkers, it was 12 and is 9. The types of the source count only if `permutations` are
 given, as for a crystal that was taken apart: such a net describes one structure.
 
+The last step of settling tries the lattice that it was given. The blocks keep the symmetry that was
+found for them meanwhile. Without it, a structure on a ridge went down on either side: `nbo` with
+`N409` and `E6` had a volume between 26,731 and 27,740 Å³ and a strain of 0.86, and its atoms had not
+the symmetry that `info["settled_symmetry"]` named. Now seven descriptions give 18,957 Å³ in R-3m
+with 0.72, the least that was found from 1200 random starts, too.
+
 What is left has two reasons. Of several arrangements that are equally good within the tolerances,
-the first one is taken, and other names change the order. And in the last step, settling relaxes
-all blocks in the lattice that it was given, where a structure on a ridge can go down on either
-side: `nbo` with `N409` and `E6` has a volume between 26,731 and 27,740 Å³.
+the first one is taken, and other names change the order. Most often, this happens before anything
+settles. Of 104 structures, 36 on well known nets and 68 with random nodes and straight or bent
+linkers, 46 depend on the description, and 32 of these have another strain before they settle
+already. And with little symmetry, not all sides are tried.
+Larger limits do not help reliably: with 64 instead of 16 `MAX_COMBINATIONS`, one of four such
+structures no longer depended on the description, and `fcu` with `N419` and `E6` ended with a strain
+of 1.32 instead of 0.90.
 
 If the blocks do not suit the net and no symmetry is left, there are more sides to try than
 `MAX_COMBINATIONS`, and it depends on the description which of them are. `ecf` with `N348` and `E198`
@@ -436,6 +478,7 @@ module. They are at the top of the modules, each with its reason.
 | `_COARSE` | 1.8 | `comparison.py` | How far (angstrom) an atom may be from its partner in a first guess, before all atoms are paired within `MAX_DISPLACEMENT`. Only atoms of the rarest kind count here, mostly metal atoms, which are off by less than others. With 1.0, 27 of 28 test crystals give the same results |
 | `_MAX_FULL_TRIALS`, `_MAX_PAIRED_ATOMS` | 200, 60,000 | `comparison.py` | First guesses, the best ones first, for which every atom is given a partner, and the number of atoms in all of them. The operations of the lattice make guesses that are equally good at first: up to 192, and the right one was the 61st for ZIF-8. Beyond the limits, the proof says that the search was cut |
 | `MAX_DISPLACEMENT` | 3.0 | `comparison.py` | Atoms farther apart are not partners |
+| `_TURNED_METHYL` | 1.2 | `comparison.py` | Partners are looked for at least this far (ångström), even if all atoms have to fit. A methyl group that is turned by 60 degrees moves its hydrogen atoms by 1.03 to 1.05. Their distance does not decide whether a framework is reproduced |
 | `MAX_STRAIN` | 0.12 | `comparison.py` | Largest difference of lengths between two cells that are compared |
 | `CH_BOND` | 1.09 | `valence.py` | Length of the bonds to added hydrogen atoms |
 

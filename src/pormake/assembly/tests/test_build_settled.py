@@ -5,6 +5,7 @@ import logging
 
 import numpy as np
 import pytest
+import spglib
 from net_tools import layer_net
 
 import pormake
@@ -126,6 +127,42 @@ class TestCells:
         assert framework.info["strain"] < framework.info["strain_before"]
         assert cell[:3] == pytest.approx([cell[0]] * 3, abs=1e-6)
         assert cell[3:] == pytest.approx([90.0] * 3, abs=1e-6)
+
+    def test_a_symmetric_cell_is_worth_some_strain(self, build):
+        """MOF-101 is cubic with 21.607 angstrom, and has a bromine atom more.
+
+        See Eddaoudi et al., J. Am. Chem. Soc. 2002, 124, 376. A rhombohedral
+        cell would have a strain of 0.83 instead of 1.00 and a volume that is
+        7 % smaller than that of the crystal.
+        """
+        cell = build("nbo", "N409", "E14").atoms.cell.cellpar()
+        assert cell[:3] == pytest.approx([21.607] * 3, rel=0.01)
+        assert cell[3:] == pytest.approx([90.0] * 3, abs=1e-3)
+
+    @pytest.mark.parametrize(
+        ("case", "order"),
+        [
+            # The cell is far from that of the regular net.
+            (("nbo", "N409", "E6"), 12),
+            (("dia", "N_tetrahedral_Zn", "E_imidazolate"), 8),
+            # The cell is kept as symmetric as that of the net.
+            (("crb", "N_tetrahedral_Zn", "E_benzimidazolate"), 4),
+        ],
+        ids=["R-3m", "I-42d", "F222"],
+    )
+    def test_the_atoms_have_the_symmetry_that_is_reported(
+        self, build, case, order, request
+    ):
+        """It was lost where the cell of the regular net was tried."""
+        framework = build(*case)
+        atoms = framework.atoms[framework.atoms.numbers > 1]
+        crystal = atoms.cell[:], atoms.get_scaled_positions(), atoms.numbers
+        symmetry = spglib.get_symmetry_dataset(crystal, 0.05)
+        symbol = request.node.callspec.id
+        assert framework.info["settled_symmetry"] == symbol
+        assert symmetry.international == symbol
+        rotations = np.unique(symmetry.rotations, axis=0)
+        assert len(rotations) == order
 
 
 class TestInfo:

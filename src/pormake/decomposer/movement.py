@@ -2,7 +2,8 @@
 
 The displacements of the atoms of a unit are split into a shift and a turn of the
 whole unit. For linkers the turn about their own axis is looked at separately, because
-neither the blocks nor the net say anything about it.
+neither the blocks nor the net say anything about it. The hydrogen atoms of methyl
+groups are left out, since these turn freely on their unit.
 """
 
 from collections import defaultdict
@@ -61,6 +62,33 @@ class Movement:
         return f"{self.unit} is {' and '.join(found)}." if found else ""
 
 
+def find_free_hydrogen(crystal):
+    """Return which atoms are the hydrogen atoms of a methyl group.
+
+    Parameters
+    ----------
+    crystal : Crystal
+        Atoms and bonds.
+
+    Returns
+    -------
+    numpy.ndarray of bool
+        For every atom whether it is one of three hydrogen atoms without
+        another bond, on an atom with one more neighbor.
+    """
+    numbers = crystal.atoms.numbers
+    bonded = [[] for _ in numbers]
+    for i, j, _ in crystal.graph.bonds:
+        bonded[i].append(j)
+        bonded[j].append(i)
+    is_free = np.zeros(len(numbers), dtype=bool)
+    for others in bonded:
+        light = [i for i in others if numbers[i] == 1 and len(bonded[i]) == 1]
+        if len(light) == 3 and len(others) == 4:
+            is_free[light] = True
+    return is_free
+
+
 def find_movements(crystal, framework, order, result, known=None):
     """Split the displacements of the atoms into movements of the units.
 
@@ -91,6 +119,7 @@ def find_movements(crystal, framework, order, result, known=None):
     cell = crystal.atoms.cell.array
     inverse = np.linalg.inv(network.basis)
     index = {int(i): k for k, i in enumerate(order)}
+    is_solid = ~find_free_hydrogen(crystal)
     joints = defaultdict(list)
     for joint in network.part.joints:
         for side, fragment in enumerate(joint.fragments):
@@ -108,12 +137,15 @@ def find_movements(crystal, framework, order, result, known=None):
         shape = shape_of(crystal, fragment)
         before, ends = np.split(shape.positions, [len(atoms)])
         after = before + result.offsets_at(numbers, steps)
+        # A methyl group that turned does not mean that its unit did.
+        solid = is_solid[atoms]
+        before, after = before[solid], after[solid]
         moved = _movement(before, after)
         rest = after - before
         own = after if moved[2] <= _RIGID else None
         if known is not None:
             # The nearest atoms can be others than those of the same block.
-            own = result.positions[known[numbers]]
+            own = result.positions[known[numbers]][solid]
             if moved[2] > _RIGID:
                 moved = (moved[0], *_movement(before, own)[1:])
             lattice = (network.basis @ cell)[: network.rank]
@@ -125,7 +157,7 @@ def find_movements(crystal, framework, order, result, known=None):
         ):
             axis = [ends[joint].mean(axis=0) for joint in joints[number]]
             rest = _shorter(rest, _without_twist(before, own, np.array(axis)))
-        offsets.append(rest[crystal.atoms.numbers[atoms] != 1])
+        offsets.append(rest[crystal.atoms.numbers[atoms][solid] != 1])
         largest = found.get(unit.name, (0.0, 0.0, 0.0))
         found[unit.name] = tuple(
             max(a, b) for a, b in zip(largest, moved, strict=True)
