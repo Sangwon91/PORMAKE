@@ -182,6 +182,8 @@ Rods and sheets often fit together in several ways. The command writes the best 
 
 `pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. You can add your own building blocks, rods and sheets as `.xyz` files. **Single atom of any element** puts one atom on a node, in each coordination that has the right number of neighbors, best fit first. If rods or sheets fit together in several ways, the page lists all that were found, and you can look at each and download it.
 
+On a layer or a chain, ordinary blocks can go next to rods or sheets, for a whole type of nodes or for single slots. On a net such as `etb`, a rod takes a strand of nodes and edges. If there are several strands, choose one under **Rods take**. If the page offers no rod, as on `pcu`, **Lower the symmetry** can set the edges apart that it needs.
+
 Click a node or an edge in the 3D view to give it a block of its own, to turn its block, or to take it out. **Take out linkers or clusters** does this at random for a number or a share of the linkers. You can also open a net of your own from a `.cgd` file, and the page says which known net it is. You can lower the symmetry, stack different sheets, use the mirror image of a block, and change the options of the builder. The nets and blocks can be downloaded as files too.
 
 **Stack the layers** and **Put nets into each other** pack a structure in another way, before or after you build it. The 3D view then gives each layer or net a color of its own, and **How many have room?** finds the largest number of nets.
@@ -1030,7 +1032,7 @@ C72H18O54Zn18 [26.  25.9  6.8]
 
 If the strands of a net run in several directions, so do the rods. Frameworks of all these kinds also come from [crystals that you take apart](#14-taking-a-crystal-apart), with `parts.build()` and `parts.replace(...)`.
 
-If blocks do not fit, the error names the joint that is farthest from closing, and by how much. The [example script](./example/script/6_make_rod_and_sheet_MOFs.py) shows more: longer linkers, several arrangements of the same blocks, and how to cut your own rod from a crystal structure. The [command line and the web page](#command-line-and-web-page) build with rods and sheets, too.
+If blocks do not fit, the error names the joint that is farthest from closing, and by how much. The [example script](./example/script/6_make_rod_and_sheet_MOFs.py) shows more: longer linkers, several arrangements of the same blocks, and how to cut your own rod from a crystal structure. The [command line and the web page](#command-line-and-web-page) build with rods and sheets, too, and the page offers the strands of a net for them.
 
 ### 12. Missing linkers and clusters
 

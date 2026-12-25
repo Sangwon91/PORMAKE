@@ -276,9 +276,10 @@ methods are the same as well. Please check these points:
   chain, `PeriodicBuilder` takes ordinary blocks on some of the nodes, for example linkers with
   three or four connection points between rods. On a net that repeats in three directions, a rod
   takes a whole strand of nodes and edges, so MOF-74 can be built on `etb` and MIL-53 on `sra`.
-  `find_strands` in `pormake.rods_sheets.mixed_nets` lists the strands of a net. Defects and
-  repeated nets work there, too. Blocks that do not fit are refused, and the error names the joint
-  that is farthest from closing.
+  `find_strands` in `pormake.rods_sheets.mixed_nets` lists the strands of a net, and `list_strands`
+  tells their nodes as well. Defects and repeated nets work there, too. Blocks that do not fit
+  are refused, and the error names the joint that is farthest from closing. The web page does all
+  of this: it offers the strands of a net, and only blocks whose connection points can match.
 - `Database.get_bb` loads the bundled rods, sheets and their linkers by name, and rods and
   sheets from the folder of your own blocks.
 - Layers can be multiplied by two numbers, `hcb * (2, 1)`, and chains by one, `chain * (2,)`.
@@ -309,7 +310,7 @@ methods are the same as well. Please check these points:
   is between them and in whichever directions they run. Of 410 such crystals of CoRE MOF 2019 that were
   not used in the development, 406 are built with the right bonds, and 380 with all atoms but hydrogen
   within 0.5 Å. `verify` begins with nothing but the bonds between the blocks, and
-  says so if it had to start from the places in the crystal (`Check.start`).
+  says so if it had to start from the places in the crystal (`Check.start`), as does the web page.
 - `pormake.decomposer.Library` does this for many files, with limits on time and memory for
   each, and collects their distinct blocks. Files that were read by another version of
   PORMAKE are read again when they are added.

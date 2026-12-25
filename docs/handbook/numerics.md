@@ -454,6 +454,7 @@ and crystals that are built again.
 | `_PAIRINGS` | 5 | `src/pormake/rods_sheets/poses.py` | How often connection points are paired with their places while the rod slides along the strand |
 | `N_POSES` | 12 | `src/pormake/rods_sheets/mixed_nets.py` | Ways to lay a rod on its strand that are tried |
 | `MAX_CLASSES` | 10 | `src/pormake/rods_sheets/mixed_nets.py` | Up to this many edge classes, every choice of them is looked at for strands |
+| `MAX_LOOKED_AT` | 20,000 | `src/pormake/rods_sheets/mixed_nets.py` | `list_strands` stops after so many edge classes, counted over all choices, and then lacks choices of many classes. This keeps it below 0.3 s |
 | `SAME_ARRANGEMENT` | 1e-3 | `src/pormake/rods_sheets/mixed_nets.py` | Two arrangements are the same if strain, contact and volume agree this well |
 | `SAME_STRAIN`, `SAME_CONTACT` | 1e-2, 0.01 | `src/pormake/rods_sheets/mixed_nets.py` | Strains within this are equally good; then the one with more room comes first, if the contacts differ by more than the second value |
 
