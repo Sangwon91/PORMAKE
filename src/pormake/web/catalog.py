@@ -139,6 +139,28 @@ class Catalog:
             )
         return outcome
 
+    def find_nets(
+        self, coordination_numbers: list[int], periodicity: int | None
+    ) -> dict:
+        """List the nets whose nodes have these numbers of neighbors."""
+        with collect_warnings() as warnings:
+            found = self.database.find_topologies(
+                coordination_numbers, periodicity=periodicity
+            )
+        return {
+            "nets": [
+                {
+                    "name": net.name,
+                    "coordination_numbers": net.coordination_numbers,
+                    "n_edge_types": net.n_edge_types,
+                    "periodicity": net.periodicity,
+                }
+                for net in found
+            ],
+            # The warnings themselves name directories of this computer.
+            "is_complete": not warnings,
+        }
+
     def update(self) -> list[str]:
         """Bring the nets of RCSR up to date and return their names.
 

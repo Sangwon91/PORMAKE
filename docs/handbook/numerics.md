@@ -64,7 +64,7 @@
 | `SAME_CONTACT` | 0.01 | `src/pormake/assembly/builder.py` | If atoms overlap in the cell of the net already, a larger cell may bring them closer by this fraction of the van der Waals distance |
 | `MAX_ENLARGED_ATOMS` | 5000 | `src/pormake/assembly/builder.py` | Up to this many atoms, a larger cell is tried without asking. It limits time, and the size of what a user has to simulate. `max_enlarged_atoms` of `Builder.build` changes it |
 | `MAX_SOUND_STRAIN` | 4.0 | `src/pormake/assembly/builder.py` | A warning follows if this much strain per bond is left after the blocks settled. It is that of bonds that are all bent by 30 degrees. Without it, blocks that do not suit a net could go unnoticed, because settling removes most overlaps |
-| `MAX_RMSD_FOR_ADVICE` | 0.3 | `src/pormake/assembly/builder.py` | For blocks that fit worse, no larger cell is considered |
+| `GOOD_FIT` | 0.3 | `src/pormake/assembly/builder.py` | For a node block with a larger RMSD, a warning follows and no larger cell is considered. A triangular prism on an octahedral node has 0.42. The web page and `pormake topology` use the same limit |
 | `MAX_EXCESS_RMSD` | 0.1 | `src/pormake/assembly/builder.py` | Permutations given by the user are reported when their RMSD exceeds the best one by this and by the next value |
 | `MAX_EXCESS_RATIO` | 2.0 | `src/pormake/assembly/builder.py` | The factor that belongs to it |
 | `MIN_VOLUME_FRACTION` | 0.3 | `src/pormake/assembly/scaler.py` | A net that shrinks below this fraction of its regular volume is folding up. Sound frameworks keep more |

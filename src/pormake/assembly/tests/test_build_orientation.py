@@ -105,9 +105,7 @@ def build(builder, database, net, nodes, linker, repeats=1, **kwargs):
     if repeats != 1:
         topology = topology * repeats
     node_bbs = {t: block(name) for t, name in enumerate(nodes)}
-    edge_bbs = None
-    if linker is not None:
-        edge_bbs = {tuple(t): block(linker) for t in topology.unique_edge_types}
+    edge_bbs = {tuple(t): block(linker) for t in topology.unique_edge_types}
     return builder.build_by_type(topology, node_bbs, edge_bbs, **kwargs)
 
 
@@ -536,7 +534,9 @@ class TestGivenPermutations:
     ):
         """Every other node of this net holds the mirror image of N109."""
         topology = database.get_topo("dia")
-        bbs = builder.make_bbs_by_type(topology, {0: database.get_bb("N109")})
+        bbs = builder.make_bbs_by_type(
+            topology, {0: database.get_bb("N109")}, {(0, 0): None}
+        )
         framework = builder.build(topology, bbs, settle=optimize)
         # The net stays a little closer to its regular shape than ideal.
         assert framework.info["max_rmsd"] < 5e-3
@@ -979,7 +979,7 @@ class TestJoints:
     def test_long_joints_are_reported(self, builder, database, caplog):
         with caplog.at_level(logging.WARNING):
             framework = self.misfit(builder, database, settle=False)
-        assert "longer than 3.5" in warnings(caplog)[0]
+        assert any("longer than 3.5" in w for w in warnings(caplog))
         assert framework.info["max_joint_length"] > 6
 
     def test_sound_joints_are_not(self, builder, database, caplog):

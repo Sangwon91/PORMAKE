@@ -18,7 +18,7 @@ from ..rods_sheets.periodic_builder import (
     PeriodicBuildError,
     find_doubts,
 )
-from .blocks import GOOD_FIT, Block
+from .blocks import Block
 from .messages import SelectionError, allow_more, collect_warnings
 from .nets import node_coordination
 from .packings import count_nets, describe_packing
@@ -415,21 +415,13 @@ def describe_framework(
 
     ``unpacked`` is what the builder returned, if that was packed afterwards.
     """
-    worst = float(framework.info["max_rmsd"])
-    warnings = []
-    if worst > GOOD_FIT:
-        warnings.append(
-            f"At least one node fits its building block poorly (RMSD "
-            f"{worst:.2f}). Above {GOOD_FIT} structures are often "
-            "distorted. Choose a block with a better fit."
-        )
     return {
         "title": title,
         "cif": _cif_text(framework, title),
         "packing": describe_packing(framework),
         **_describe_atoms(framework, unpacked or framework),
         "cell": framework.atoms.cell.cellpar().round(3).tolist(),
-        "max_rmsd": round(worst, 4),
+        "max_rmsd": round(float(framework.info["max_rmsd"]), 4),
         "mean_rmsd": round(float(framework.info["mean_rmsd"]), 4),
         "max_joint_length": round(float(framework.info["max_joint_length"]), 3),
         "relax_obj": round(float(framework.info["relax_obj"]), 4),
@@ -438,7 +430,7 @@ def describe_framework(
         **_describe_settling(framework.info),
         "exact_blocks": _describe_exact_blocks(framework.info),
         **_describe_contacts(framework.info),
-        "warnings": warnings,
+        "warnings": [],
     }
 
 

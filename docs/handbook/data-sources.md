@@ -43,6 +43,10 @@ If no source has the name, `TopologyNotFoundError` suggests similar names. It is
 a `KeyError`. If RCSR is needed but cannot be reached, the error is a
 `RcsrError`, so that a script can tell "no such net" from "no network".
 
+`Database.find_topologies(coordination_numbers)` searches the same places, but does not need
+RCSR: without a network, it warns and lists the bundled nets. It reads descriptions, and
+builds a `Topology` only for a record that lists no edges.
+
 ## RCSR
 
 RCSR publishes its whole database as three text files. There is no address for a

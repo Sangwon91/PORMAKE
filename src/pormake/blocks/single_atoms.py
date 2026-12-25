@@ -124,6 +124,29 @@ def single_atom(symbol, geometry, arm=None):
     )
 
 
+def explain(name):
+    """Say what is wrong with a name that almost describes a single atom.
+
+    Returns
+    -------
+    str
+        A sentence, or an empty string if the name has another form.
+    """
+    found = NAME.fullmatch(name)
+    if found is None or found[2] not in atomic_numbers or found[2] == "X":
+        return ""
+    if found[1] in GEOMETRIES:
+        return (
+            f"The radius of {found[2]} is not known, so use "
+            f"pormake.single_atom({found[2]!r}, {found[1]!r}, arm=...)."
+        )
+    return (
+        "A name of this form is a single atom in one of these coordinations: "
+        + ", ".join(GEOMETRIES)
+        + "."
+    )
+
+
 def from_name(name):
     """Return the node that a name describes, or None if it describes none."""
     found = NAME.fullmatch(name)

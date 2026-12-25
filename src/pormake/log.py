@@ -11,7 +11,9 @@ so nothing appears twice. A file trace is written only after
 :func:`start_file_log` (or :func:`enable_file_print`).
 """
 
+import contextlib
 import logging
+import threading
 from pathlib import Path
 
 logger = logging.getLogger("pormake")
@@ -137,3 +139,22 @@ def enable_file_print():
     file_log_handler.setLevel(logging.DEBUG)
     _refresh_logger_level()
     logger.warning("File logs (all levels) are enabled.")
+
+
+@contextlib.contextmanager
+def only_warnings():
+    """Drop progress messages of this thread for a while.
+
+    Loading a net tells what was corrected in its source, which nobody wants
+    to know of nets that were not asked for. Warnings stay.
+    """
+    thread = threading.get_ident()
+
+    def matters(record):
+        return record.thread != thread or record.levelno >= logging.WARNING
+
+    logger.addFilter(matters)
+    try:
+        yield
+    finally:
+        logger.removeFilter(matters)

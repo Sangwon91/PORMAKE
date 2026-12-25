@@ -98,6 +98,8 @@ MAX_CONCURRENT_DECOMPOSITIONS = 2
 #: Nets that are read or lowered in symmetry at the same time, and how many
 #: seconds the next one waits for its turn.
 MAX_CONCURRENT_NETS = 3
+# More kinds of nodes than any net of RCSR has.
+_MAX_SEARCHED_NUMBERS = 50
 _NET_PATIENCE = 20
 
 #: The only files served, with their content types.
@@ -259,6 +261,7 @@ class Application:
             ("GET", r"/api/rcsr-topologies", self._rcsr_topologies),
             ("POST", r"/api/rcsr-topologies", self._update_topologies),
             ("POST", r"/api/topologies", self._topology),
+            ("POST", r"/api/topologies/search", self._find_nets),
             ("POST", r"/api/topologies/fits", self._fits),
             ("POST", r"/api/topologies/subgroups", self._subgroups),
             ("POST", r"/api/topologies/file", self._net_file),
@@ -443,6 +446,21 @@ class Application:
         with collect_warnings() as warnings:
             names = self._catalog.database.rcsr_topology_list
         return _json_response({"names": names, "warnings": warnings})
+
+    def _find_nets(self, body: dict) -> _Response:
+        """List the nets for blocks with these numbers of connection points."""
+        numbers = body.get("coordination_numbers")
+        if (
+            not isinstance(numbers, list)
+            or not 0 < len(numbers) <= _MAX_SEARCHED_NUMBERS
+            or not all(type(n) is int and n > 0 for n in numbers)
+        ):
+            raise SelectionError(
+                "Give the numbers of connection points of your blocks, such "
+                "as 6 or 3 4."
+            )
+        periodicity = _integer(body, "periodicity", None, 1, 3)
+        return _json_response(self._catalog.find_nets(numbers, periodicity))
 
     def _update_topologies(self, body: dict) -> _Response:
         """Download what changed at RCSR and list its nets."""

@@ -130,6 +130,10 @@ const REST = { nets: [{ convention: "blocks", text: "one (proven)" }, { conventi
 
 function normalAnswer({ path, body }) {
   if (path === "/api/topologies" && !body) return { names: ["one", "two"] };
+  if (path.startsWith("/api/topologies/search")) {
+    const nets = body.coordination_numbers.length === 2 ? ["two", "three"] : [];
+    return { nets: nets.map((name) => ({ name, coordination_numbers: [3, 4], n_edge_types: 1, periodicity: 3 })), is_complete: false };
+  }
   if (path === "/api/building-blocks" && !body) {
     return {
       blocks: [...Object.entries(FACTS).map(([name, n]) => describe(name, n)), ...SPECIAL],
@@ -674,6 +678,20 @@ const CHECKS = {
     enter($("entry"), "1");
     await until(() => location.search.includes("entry=1"), "the second net");
     equal(lastNet().entry, 1, "the net in the file");
+  },
+
+  async net_is_found_by_the_connection_points_of_blocks() {
+    $("numbers-wanted").value = "3, 4";
+    $("numbers-form").requestSubmit();
+    await until(() => $("found-nets").childElementCount, "the nets");
+    equal($("found-note").textContent.startsWith("2 nets,"), true, "how many there are");
+    equal($("found-note").textContent.includes("Not all nets could be searched"), true, "what is missing");
+    $("found-nets").firstElementChild.click();
+    await until(() => $("net-facts").textContent.startsWith("two:"), "the net");
+    $("numbers-wanted").value = "7";
+    $("numbers-form").requestSubmit();
+    await until(() => $("found-note").textContent.startsWith("There is no such net."), "the answer");
+    equal($("found-nets").childElementCount, 0, "no nets");
   },
 
   async pasted_net_goes_away_when_it_is_open() {

@@ -25,15 +25,12 @@ colored (``pcu-b`` is ``pcu`` with two kinds of vertices) or drawn differently
 (``gan-z``). All of them are returned, the common one first.
 """
 
-import contextlib
 import enum
 import functools
 import hashlib
 import itertools
-import logging
 import os
-import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -41,7 +38,7 @@ import ase.cell
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..log import logger
+from ..log import only_warnings
 from ..nets.net import (
     AmbiguousNetError,
     NetConnectivityError,
@@ -295,7 +292,7 @@ def identify(
     undecided = []
     for name in candidates:
         try:
-            with _quiet():
+            with only_warnings():
                 topology, certain = _load(database, name)
             correspondence = _correspondence(piece, topology, vectors)
         except (ValueError, SearchLimitError) as error:
@@ -359,7 +356,7 @@ def is_net(
         return False
     database = default_database() if nets is None else nets
     try:
-        with _quiet():
+        with only_warnings():
             topology, _ = _load(database, name)
         return _correspondence(pieces[0], topology, None) is not None
     except (KeyError, ValueError, SearchLimitError):
@@ -489,24 +486,6 @@ def _load(database: Database, name: str) -> tuple[Topology | None, bool]:
         return database.get_topology(name, copies=1), False
     except NetConnectivityError:
         return None, True
-
-
-@contextlib.contextmanager
-def _quiet() -> Iterator[None]:
-    """Drop messages about nets that the user did not ask for.
-
-    Loading a net tells what was corrected in its source. Warnings stay.
-    """
-    thread = threading.get_ident()
-
-    def matters(record: logging.LogRecord) -> bool:
-        return record.thread != thread or record.levelno >= logging.WARNING
-
-    logger.addFilter(matters)
-    try:
-        yield
-    finally:
-        logger.removeFilter(matters)
 
 
 def _geometry(
@@ -822,7 +801,7 @@ def _of_file(path: Path, modified: int, size: int) -> _Fingerprint | None:
     if key in _index():
         return _index()[key]
     try:
-        with _quiet():
+        with only_warnings():
             return fingerprint(Topology(path))
     except (OSError, ValueError):
         return None
@@ -832,14 +811,14 @@ def _of_file(path: Path, modified: int, size: int) -> _Fingerprint | None:
 def _of_net(net: NetDescription) -> _Fingerprint | None:
     """Return the fingerprint of a net that has no published sequences."""
     try:
-        with _quiet():
+        with only_warnings():
             return fingerprint(Topology.from_net(net))
     except AmbiguousNetError:
         pass
     except ValueError:
         return None
     try:
-        with _quiet():
+        with only_warnings():
             return fingerprint(Topology.from_net(net, copies=1))
     except ValueError:
         return _SEVERAL_PIECES

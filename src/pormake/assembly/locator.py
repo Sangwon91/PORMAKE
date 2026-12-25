@@ -177,6 +177,15 @@ def _best_rmsds(targets, points, rotations):
     return best
 
 
+def _check_size(directions, bb):
+    """Raise an error if a block has too few or too many connection points."""
+    if bb.n_connection_points != len(directions):
+        raise ValueError(
+            f"{bb.name} has {bb.n_connection_points} connection points, but "
+            f"the slot has {len(directions)} neighbors"
+        )
+
+
 def _rotate(bb, U):
     """Return a copy of a building block rotated about its centroid."""
     bb = bb.copy()
@@ -238,6 +247,7 @@ class Locator:
         # p: target points, q: to be rotated points.
         p_coord = target.positions
         q_coord = bb.local_structure().positions
+        _check_size(p_coord, bb)
 
         n_slices = _n_slices(len(p_coord), max_n_slices)
         logger.debug("n_slices: %d", n_slices)
@@ -292,6 +302,7 @@ class Locator:
         rmsd_val : float
             Per-point RMSD of the returned orientation.
         """
+        _check_size(target.positions, bb)
         q_coord = bb.local_structure().positions[permutation]
         U, rmsd_val = find_best_orientation(target.positions, q_coord)
         return _rotate(bb, U), rmsd_val

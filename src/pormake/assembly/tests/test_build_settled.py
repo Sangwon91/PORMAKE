@@ -29,7 +29,7 @@ def build(database):
         return (builder or pormake.Builder()).build_by_type(
             net,
             {i: read_block(name) for i, name in enumerate(nodes)},
-            linker and dict.fromkeys(edges, database.get_bb(linker)),
+            dict.fromkeys(edges, linker and database.get_bb(linker)),
             **options,
         )
 

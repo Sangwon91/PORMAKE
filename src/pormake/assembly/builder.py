@@ -31,6 +31,7 @@ nothing settles.
 """
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from itertools import compress
@@ -40,6 +41,7 @@ import ase
 import numpy as np
 
 from ..blocks.block_symmetry import MAX_SHIFT
+from ..blocks.periodic_block import PeriodicBlock
 from ..contacts import (
     CLASH_FRACTION,
     closest_contact,
@@ -116,9 +118,9 @@ MAX_EXCESS_RATIO = 2.0
 # this much, or remove the overlap.
 MIN_CONTACT_GAIN = 0.05
 
-# Blocks that fit worse than this do not suit their slot at all, and advice
-# on how to arrange them would be misleading.
-MAX_RMSD_FOR_ADVICE = 0.3
+# Blocks that fit worse than this do not suit their slot at all. A warning says
+# so, and advice on how to arrange them would be misleading.
+GOOD_FIT = 0.3
 
 # Blocks do not suit a net if the bonds between them stay more strained than
 # this after they settled. It corresponds to a bend of 30 degrees at each of
@@ -272,8 +274,9 @@ class Builder:
         edge slot that tells such classes apart. It can be used as a key
         too, and takes priority over the pair of node types.
 
-        Edges covered by neither key are logged and left empty (``None``),
-        producing direct node-to-node bonds.
+        Edges covered by neither key are left empty (``None``), so their
+        nodes are bonded to each other. Between nodes of one type this is
+        seldom meant, and a warning tells about it.
 
         Entries for edges that the net does not have are ignored, so one
         dictionary can serve several nets. If at the same time an edge of
@@ -303,14 +306,21 @@ class Builder:
         Raises
         ------
         ValueError
-            If ``edge_bbs`` holds a key that is no edge type, contradicts
-            itself, or misses the edges of the net.
+            If ``node_bbs`` has no block for a node type, or if ``edge_bbs``
+            holds a key that is no edge type, contradicts itself, or misses
+            the edges of the net.
         """
         bbs = [None] * topology.n_slots
 
+        node_types = topology.unique_node_types.tolist()
+        absent = [t for t in node_types if node_bbs.get(t) is None]
+        if absent:
+            raise ValueError(
+                f"{topology.name} has nodes of the types {node_types}, but "
+                f"node_bbs holds no building block for {absent}"
+            )
         for i in topology.node_indices:
-            t = topology.node_types[i]
-            bbs[i] = node_bbs[t].copy()
+            bbs[i] = node_bbs[topology.node_types[i]].copy()
 
         edge_bbs = _normalize_edge_types(edge_bbs or {})
 
@@ -338,7 +348,20 @@ class Builder:
                 "the value to leave edges empty."
             )
         for t in sorted(undefined):
-            logger.info("No edge building block for type %s in edge_bbs.", t)
+            if t[0] == t[1]:
+                logger.warning(
+                    "The nodes of type %d of %s are bonded to each other, "
+                    "because edge_bbs holds no linker for %s. If that is "
+                    "right, say so with edge_bbs={%s: None}.",
+                    t[0],
+                    topology.name,
+                    t,
+                    t,
+                )
+            else:
+                logger.info(
+                    "No edge building block for type %s in edge_bbs.", t
+                )
 
         return bbs
 
@@ -421,9 +444,10 @@ class Builder:
             see :func:`~pormake.assembly.capping.remove_linkers` and
             :func:`~pormake.assembly.capping.remove_nodes`. The rest of the framework
             is then the same as without the defect.
-        permutations : dict, optional
+        permutations : dict or sequence, optional
             Maps a slot index to a pre-determined connection-point
-            permutation, bypassing the search for that slot. It is never
+            permutation, bypassing the search for that slot. A sequence holds
+            one for each slot, or ``None``. It is never
             overridden. A warning tells if it fits badly, or only fits the
             mirror image of the block. Defaults to no pre-set permutations.
             To repeat a build with ``info["permutations"]``, build on
@@ -587,11 +611,7 @@ class Builder:
         """
         if not gap > 0:
             raise ValueError(f"gap must be positive: {gap}")
-        given = {
-            int(i): np.array(permutation)
-            for i, permutation in (permutations or {}).items()
-            if permutation is not None
-        }
+        given = _by_slot(topology, permutations)
         _check_input(topology, bbs, given)
         n_atoms = sum(
             np.count_nonzero(bb.atoms.numbers) for bb in bbs if bb is not None
@@ -651,6 +671,7 @@ class Builder:
                 " and ".join(sorted({bbs[i].name for i in chiral})),
             )
         if draft.has_room:
+            _warn_poor_fits(topology, draft)
             _warn_long_joints(topology, draft.joint_lengths)
             _warn_lonely_atoms(topology, draft)
             if draft.contact < CLASH_FRACTION:
@@ -1395,6 +1416,26 @@ def _normalize_edge_types(edge_bbs):
     return normalized
 
 
+def _by_slot(topology, permutations):
+    """Return the given permutations as a dictionary by slot."""
+    if permutations is None:
+        return {}
+    if not isinstance(permutations, Mapping):
+        permutations = list(permutations)
+        if len(permutations) != topology.n_slots:
+            raise ValueError(
+                f"{len(permutations)} permutations were given for the "
+                f"{topology.n_slots} slots of {topology.name}. Those in the "
+                "info of a framework belong to `topology * info['supercell']`"
+            )
+        permutations = dict(enumerate(permutations))
+    return {
+        int(i): np.array(permutation)
+        for i, permutation in permutations.items()
+        if permutation is not None
+    }
+
+
 def _check_input(topology, bbs, given):
     """Raise an error if blocks or permutations do not suit their slots."""
     if len(bbs) != topology.n_slots:
@@ -1417,6 +1458,12 @@ def _check_input(topology, bbs, given):
             if kind == "node":
                 raise ValueError(f"No building block for node slot {i}")
             continue
+        if isinstance(bb, PeriodicBlock):
+            shape = "rod" if bb.periodicity == 1 else "sheet"
+            raise ValueError(
+                f"{bb.name} is an endless {shape}. Builder joins finite "
+                "blocks only, use PeriodicBuilder for this one"
+            )
         n_neighbors = len(topology.neighbor_list[i])
         if bb.n_connection_points != n_neighbors:
             raise ValueError(
@@ -1761,7 +1808,7 @@ def _suggest_supercell(draft, orientations):
     min_gain = MIN_GAIN_OF_SUPERCELL * max(n_edges, draft.strain)
     if (
         orientations is None
-        or draft.rmsds.max() > MAX_RMSD_FOR_ADVICE
+        or draft.rmsds.max() > GOOD_FIT
         or draft.strain < min_gain
     ):
         return None
@@ -2035,6 +2082,27 @@ def _settle(draft, edges, gap, regular_cell, may_settle):
         )
         return replace(draft, settled=settling.unsettled(*structure))
     return result
+
+
+def _warn_poor_fits(topology, draft):
+    """Tell the user about nodes that have another shape than their slots."""
+    worst = {}
+    for rmsd, slot in zip(draft.rmsds, topology.node_indices, strict=True):
+        bb = draft.blocks[slot]
+        # A vacancy has no shape that could matter.
+        if rmsd > GOOD_FIT and bb.atoms.numbers.any():
+            key = bb.name, int(topology.node_types[slot])
+            worst[key] = max(rmsd, worst.get(key, 0.0))
+    for (name, node_type), rmsd in worst.items():
+        logger.warning(
+            "%s fits the nodes of type %d of %s poorly (RMSD %.2f). Above %.1f "
+            "structures are often distorted. Choose a block with a better fit.",
+            name,
+            node_type,
+            topology.name,
+            rmsd,
+            GOOD_FIT,
+        )
 
 
 def _warn_strain(topology, strain):

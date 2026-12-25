@@ -122,7 +122,7 @@ PORMAKE reports each build on the screen. After `pm.log.disable_print()`, only w
 
 ## Command line and web page
 
-The `pormake` command does the same without Python. First look at a net and at the building blocks that fit it:
+The `pormake` command does the same without Python. If you do not know the net yet, `pormake nets 3 4` lists those for blocks with 3 and 4 connection points. Then look at a net and at the building blocks that fit it:
 
 ```bash
 pormake topology tbo
@@ -557,7 +557,22 @@ print("RMSD at pcu node type 0: %.2f" % pcu_rmsd_0)
 RMSD at pcu node type 0: 0.42
 ```
 
-In general, `RMSD < 0.3` is a good threshold for the MOF constructions.
+In general, `RMSD < 0.3` is a good threshold for the MOF constructions. `Builder` prints a warning if a node is above it.
+
+If you have building blocks and look for a net, ask for the nets whose nodes have as many neighbors as your blocks have connection points. For HKUST-1, these are 3 and 4:
+
+```python
+nets = database.find_topologies([3, 4], periodicity=3)
+print(len(nets), "nets, such as", [net.name for net in nets[:5]])
+print(nets[4])
+```
+
+```text
+428 nets, such as ['bor', 'ctn', 'mhq', 'pto', 'tbo']
+NetSummary(name='tbo', coordination_numbers=(3, 4), n_edge_types=1, periodicity=3)
+```
+
+Nets with the fewest types of nodes and edges come first. `periodicity=2` finds layers, and without this option the list has both. The nets of [RCSR](#7-any-net-of-rcsr-by-name) are searched as well.
 
 To rank many building blocks, compare them together. This gives the same numbers, about 4 to 10 times faster. Blocks with another number of connection points get `nan`.
 
@@ -853,7 +868,7 @@ again = builder.build_by_type(
     topology=pcu * MOF5.info["supercell"],
     node_bbs=node_bbs,
     edge_bbs=edge_bbs,
-    permutations=dict(enumerate(MOF5.info["permutations"])),
+    permutations=MOF5.info["permutations"],
 )
 print("atoms:", len(again.atoms), "strain: %.2f" % again.info["strain"])
 ```

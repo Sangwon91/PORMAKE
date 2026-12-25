@@ -177,6 +177,15 @@ class RcsrClient:
     def names(self, periodicity: int | None = None) -> list[str]:
         """Return the sorted names of the nets published by RCSR.
 
+        See :meth:`descriptions` for the parameter and for errors.
+        """
+        return sorted(self.descriptions(periodicity))
+
+    def descriptions(
+        self, periodicity: int | None = None
+    ) -> dict[str, NetDescription]:
+        """Return the nets published by RCSR by their names.
+
         Parameters
         ----------
         periodicity : int, optional
@@ -198,7 +207,11 @@ class RcsrClient:
             raise RcsrOfflineError(
                 f"{names[periodicity]} is not among the given files of RCSR."
             )
-        return sorted(name for f in files for name in self._nets(f))
+        nets = {}
+        for data_file in files:
+            for name, net in self._nets(data_file).items():
+                nets.setdefault(name, net)
+        return nets
 
     def get(self, name: str) -> NetDescription:
         """Return the description of the RCSR net called ``name``.

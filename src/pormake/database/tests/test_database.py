@@ -403,3 +403,90 @@ class TestGivenRcsrFiles:
     def test_a_missing_file_is_named(self, tmp_path):
         with pytest.raises(FileNotFoundError, match=r"3dall\.txt"):
             pormake.Database(rcsr_files=tmp_path / "3dall.txt")
+
+
+class TestFindTopologies:
+    """Whoever has blocks asks first which nets take them."""
+
+    @staticmethod
+    def names(database, *arguments, **options):
+        found = database.find_topologies(*arguments, **options)
+        return [net.name for net in found]
+
+    def test_simple_nets_come_first(self, database):
+        """The nets of well-known materials are at the top of the list."""
+        for numbers, name, n_first in [
+            (6, "pcu", 6),
+            ([3, 4], "tbo", 5),
+            (4, "dia", 5),
+            ([12], "fcu", 3),
+            ([4, 8], "csq", 4),
+        ]:
+            assert name in self.names(database, numbers)[:n_first]
+
+    def test_every_node_has_one_of_the_numbers(self, database):
+        found = database.find_topologies([4, 4])
+        assert found
+        for net in found:
+            assert set(net.coordination_numbers) == {4}
+            assert len(net.coordination_numbers) >= 2
+        # One kind of block can go on nodes of several types.
+        assert {net.name for net in found} < set(self.names(database, 4))
+
+    def test_the_numbers_are_those_of_the_topology(self, database):
+        """The file is read without building the net, so compare the two."""
+        for net in database.find_topologies([3, 4])[::40]:
+            topology = database.get_topology(net.name)
+            assert topology.unique_cn.tolist() == [*net.coordination_numbers]
+            assert topology.periodicity == net.periodicity
+
+    def test_nets_of_rcsr_are_found_as_well(self, topo_dir):
+        database = pormake.Database(topo_dir=topo_dir, rcsr_files=HCB)
+        [hcb] = database.find_topologies(3)
+        # Its record does not list the edges.
+        assert (hcb.name, hcb.n_edge_types, hcb.periodicity) == ("hcb", 1, 2)
+        assert self.names(database, 3, periodicity=2) == ["hcb"]
+        assert self.names(database, 3, periodicity=3) == []
+        assert "pcu" in self.names(database, 6)
+
+    def test_a_warning_tells_what_was_not_searched(self, database, caplog):
+        """Without network, layers would seem not to exist."""
+        assert "hcb" not in self.names(database, 3)
+        assert "not those of RCSR" in caplog.text
+        caplog.clear()
+        self.names(pormake.Database(download=False), 3)
+        assert not caplog.messages
+
+    def test_a_file_that_cannot_be_read_does_not_matter(self, topo_dir, caplog):
+        database = pormake.Database(topo_dir=topo_dir, download=False)
+        assert "pcu" in self.names(database, 6)
+        (topo_dir / "broken.cgd").write_text("CRYSTAL")
+        assert "pcu" in self.names(database, 6)
+        assert "broken.cgd is left out" in caplog.text
+
+    @pytest.mark.parametrize(
+        ("numbers", "options"),
+        [
+            ([], {}),
+            (0, {}),
+            ([3, -1], {}),
+            ([2.5], {}),
+            (6, {"periodicity": 4}),
+        ],
+    )
+    def test_what_makes_no_sense_is_refused(self, database, numbers, options):
+        with pytest.raises(ValueError, match="must be"):
+            database.find_topologies(numbers, **options)
+
+
+def test_wrong_name_of_a_single_atom_lists_the_coordinations(database):
+    """The names of other files are no help for it."""
+    with pytest.raises(KeyError) as caught:
+        database.get_bb("N_octahedron_Fe")
+    assert "octahedral" in str(caught.value)
+    assert "Did you mean" not in str(caught.value)
+    with pytest.raises(KeyError, match="radius of Bk is not known"):
+        database.get_bb("N_octahedral_Bk")
+    # Names of another form still get similar ones.
+    with pytest.raises(KeyError, match="Did you mean"):
+        database.get_bb("N_tetrahedral-Zn")

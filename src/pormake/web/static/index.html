@@ -47,6 +47,28 @@
           <button type="button" class="link" id="net-paste" aria-expanded="false"
                   aria-controls="net-text-form">paste its text</button>.</p>
       </form>
+      <details id="find-nets">
+        <summary>Find nets for your blocks</summary>
+        <form id="numbers-form">
+          <label for="numbers-wanted">Connection points of the blocks on the nodes</label>
+          <div class="row">
+            <input id="numbers-wanted" autocomplete="off" inputmode="numeric" placeholder="Such as 6, or 3 4 for two kinds"
+                   required>
+            <button type="submit">Find</button>
+          </div>
+          <div class="choice-row">
+            <label for="wanted-periodicity">The net repeats in</label>
+            <select id="wanted-periodicity">
+              <option value="">any number of directions</option>
+              <option value="3">3 directions</option>
+              <option value="2">2 directions (layers)</option>
+              <option value="1">1 direction (rods)</option>
+            </select>
+          </div>
+        </form>
+        <p id="found-note" class="hint" role="status"></p>
+        <p id="found-nets" class="names"></p>
+      </details>
       <input id="net-file-input" type="file" accept=".cgd" hidden>
       <form id="net-text-form" hidden>
         <label for="net-text">Text of a .cgd file</label>

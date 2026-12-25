@@ -193,3 +193,15 @@ def test_a_locator_with_ideas_of_its_own_is_asked(database):
     blocks = [database.get_bb(name) for name in ("N10", "N16")]
     rmsds = Picky().calculate_rmsds(pcu, blocks)
     np.testing.assert_array_equal(rmsds, [np.nan, 7.0])
+
+
+def test_a_block_with_another_number_of_arms_is_refused(database):
+    """The message names the block and both numbers."""
+    target = database.get_topo("pcu").unique_local_structures[0]
+    block = database.get_bb("N10")
+    locator = pormake.Locator()
+    message = "N10 has 3 connection points, but the slot has 6 neighbors"
+    with pytest.raises(ValueError, match=message):
+        locator.calculate_rmsd(target, block)
+    with pytest.raises(ValueError, match=message):
+        locator.locate_with_permutation(target, block, [0, 1, 2])

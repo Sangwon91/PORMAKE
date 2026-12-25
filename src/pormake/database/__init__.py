@@ -10,6 +10,7 @@ are not on disk come from RCSR through :mod:`pormake.nets.rcsr`.
 
 import threading
 import warnings
+from numbers import Integral
 from pathlib import Path
 
 from ..blocks import single_atoms
@@ -22,6 +23,7 @@ from ..nets.rcsr import (
     did_you_mean,
 )
 from ..nets.topology import Topology
+from .net_search import NetFiles, search
 
 # Not part of the database, which could not be pickled with a lock.
 _CREATING_CLIENT = threading.Lock()
@@ -123,6 +125,7 @@ class Database:
             if not directory.exists():
                 raise FileNotFoundError(f"{directory} does not exist.")
 
+        self._net_files = NetFiles(self.topo_dir)
         # Others ask this whether nets of RCSR belong to the database.
         self.download = download or rcsr_files is not None
         self._rcsr_client = None
@@ -187,6 +190,67 @@ class Database:
         ``rcsr_files``.
         """
         return self._rcsr.names()
+
+    def find_topologies(self, coordination_numbers, *, periodicity=None):
+        """Find the nets that building blocks can go on.
+
+        A block needs a node with as many neighbors as it has connection
+        points. Which of these nets suit its shape is another question, see
+        :meth:`~pormake.assembly.locator.Locator.calculate_rmsd`.
+
+        Like :attr:`rcsr_topology_list`, this downloads the data of RCSR if
+        they are needed and not cached yet. If that is impossible, a warning
+        says so, and only the nets of ``topo_dir`` are searched.
+
+        Parameters
+        ----------
+        coordination_numbers : int or iterable of int
+            The number of neighbors for every type of node: ``6`` for one
+            kind of block with six connection points, ``[3, 4]`` for two
+            kinds. No node of the net has another number. There can be more
+            types of nodes, but each given number needs a type of its own, so
+            ``[4, 4]`` finds nets for two different blocks.
+        periodicity : int, optional
+            3 for nets, 2 for layers, 1 for rods. All of them by default.
+
+        Returns
+        -------
+        list of pormake.database.net_search.NetSummary
+            Name, coordination numbers by node type, number of edge types and
+            periodicity of each net. Those with the fewest types of nodes and
+            then of edges come first, since most materials have such nets.
+            Nets that RCSR names after another one, such as ``pcu-a``, follow
+            at the end.
+
+        Raises
+        ------
+        ValueError
+            If a number is not positive, or there is none.
+
+        Examples
+        --------
+        >>> found = Database().find_topologies([3, 4], periodicity=3)
+        >>> [net.name for net in found[:5]]
+        ['bor', 'ctn', 'mhq', 'pto', 'tbo']
+        """
+        if isinstance(coordination_numbers, Integral):
+            coordination_numbers = [coordination_numbers]
+        nets = {}
+        if self.download:
+            try:
+                nets = self._rcsr.descriptions(periodicity)
+            except RcsrError as error:
+                logger.warning(
+                    "Only the nets in %s are searched, not those of RCSR: %s",
+                    self.topo_dir,
+                    error,
+                )
+        # Those of the directory take the place of others with the same name.
+        return search(
+            nets | self._net_files.descriptions(),
+            coordination_numbers,
+            periodicity,
+        )
 
     def update_topologies(self):
         """Download the RCSR data that changed since it was cached.
@@ -320,9 +384,11 @@ class Database:
             atom = single_atoms.from_name(stem)
             if atom is not None:
                 return atom
+            hint = did_you_mean(stem, self.bb_list)
+            if advice := single_atoms.explain(stem):
+                hint = f" {advice}"
             raise BuildingBlockNotFoundError(
-                f"there is no building block {stem!r} in {self.bb_dir}."
-                + did_you_mean(stem, self.bb_list)
+                f"there is no building block {stem!r} in {self.bb_dir}." + hint
             )
 
         try:

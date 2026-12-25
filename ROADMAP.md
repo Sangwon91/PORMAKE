@@ -13,56 +13,32 @@ full design spec when work on it begins. Shipped work is recorded in
 
 ---
 
-## 1. Shifted stacking of layers
-
-**Status:** Planned · **Difficulty:** low–medium
-
-**Motivation / Problem.**
-Layers of covalent organic frameworks are often shifted against each other instead of
-lying right above each other. The shift changes the shape of the pores.
-
-**Current state.**
-The option `gap` of `Builder.build` sets the distance between the atoms of neighboring
-layers. The next layer always lies right above. To shift it, the user has to change the
-cell after the build.
-
-**Proposed approach.**
-Let the user give the shift between layers next to the gap. A shift that alternates needs
-two layers in the cell.
-
-**Open questions.**
-- The gap is measured between the outermost atoms. Layers with twisted rings can
-  interlock and come closer. Should the distance follow from the contacts instead?
-- Should common ways of stacking (AA, AB, shifted) have names?
-
----
-
-## 2. Search nets by their properties
+## 1. Rank nets for several blocks
 
 **Status:** Planned · **Difficulty:** low
 
 **Motivation / Problem.**
-More than 4000 nets are available by name. A user who has a node with four connection
-points and one with three has no way to ask which nets take both.
+`Database.find_topologies` finds the nets whose nodes have as many neighbors as the blocks
+have connection points. For blocks with three and four of them, these are more than 400
+nets. Which of them suit the shapes of the blocks is left to the user.
 
 **Current state.**
-`Database.topology_list` and `Database.rcsr_topology_list` return names only. The
-coordination numbers are in the files of both sources, but a net has to be loaded to see
-them.
+`Locator.calculate_rmsds` compares many blocks with a few nodes, and the web page ranks the
+blocks for a net. Nothing ranks the nets for blocks.
 
 **Proposed approach.**
-Provide a search by coordination numbers, number of node and edge types, and periodicity.
-Then compare the shape of the blocks with the nodes of the nets that remain, as
-`pormake topology` does for one net.
+Load the nets that were found, compare each kind of node with each block, and give every
+net the best assignment and its largest RMSD.
 
 **Open questions.**
-- Reading all bundled nets takes about 15 seconds. Is a small index file worth keeping up
-  to date?
-- How should nets be ranked when several blocks have to fit at the same time?
+- Building one net takes some milliseconds, so 500 of them take seconds. Is it worth
+  keeping the shapes of all nodes in a file?
+- The RMSD does not tell how much the net has to be strained. Would the misfit of the
+  scaled net be a better measure?
 
 ---
 
-## 3. Better search for node orientations
+## 2. Better search for node orientations
 
 **Status:** Research · **Difficulty:** medium
 
@@ -76,9 +52,8 @@ built, so the choice relies on two simple estimates.
 The search in `src/pormake/assembly/orientation.py` tries all combinations up to 5000. Above, it
 grows a choice node by node and improves it, which can miss the best one. The best
 choice of each estimate is built, and the structure with the least strain is kept. When a
-larger cell may help, `info["better_supercell"]` names it. In a comparison, 72 of 95 such
-hints led to a clearly better structure and 8 to a worse one. Only cells that are doubled
-along one or more directions are tried, and the user has to build again.
+larger cell promises to help, it is built as well, and kept if it is clearly better. Only
+cells that are doubled along one or more directions are tried.
 
 **Proposed approach.**
 - Compare the heuristic with an exact search on nets of medium size, to learn how
@@ -86,12 +61,11 @@ along one or more directions are tried, and the user has to build again.
 - Turn groups of nodes at once where single turns do not help.
 
 **Open questions.**
-- Should the larger cell be used automatically? It changes the slot numbers.
 - Which nets need a cell that is tripled instead of doubled?
 
 ---
 
-## 4. Hosting the web page
+## 3. Hosting the web page
 
 **Status:** Exploratory · **Difficulty:** medium
 
@@ -111,7 +85,7 @@ and time of each, but not per visitor. It has no login, and everybody who can re
 
 ---
 
-## 5. Finite nodes together with rods or sheets
+## 4. Finite nodes together with rods or sheets
 
 **Status:** Exploratory · **Difficulty:** high
 
@@ -131,7 +105,7 @@ Finite nodes are refused with an error.
 
 ---
 
-## 6. Rods that are not parallel
+## 5. Rods that are not parallel
 
 **Status:** Exploratory · **Difficulty:** high
 

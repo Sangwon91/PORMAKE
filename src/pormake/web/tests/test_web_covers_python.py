@@ -89,6 +89,9 @@ ON_PAGE = {
     "Database(topo_dir)": "pormake web --nets",
     "Database.get_building_block": "#blocks",
     "Database.get_topology": "#net",
+    "Database.find_topologies": "#find-nets",
+    "Database.find_topologies(periodicity)": "#wanted-periodicity",
+    "NetSummary": "#found-nets",
     "Database.get_topology(copies)": "#copies",
     "Database.update_topologies": "#update",
     "Decomposition": "#drop",
@@ -172,6 +175,7 @@ ON_PAGE = {
 
 _OWN_OBJECTS = "takes an object that somebody programs; that needs Python"
 _PART_OF_BUILD = "a step of the build, which the page runs as a whole"
+_PART_OF_SEARCH = "a step of Database.find_topologies"
 _ANOTHER_NAME = "an older name for the same thing"
 _CHECK = "a check that loading or building runs by itself"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
@@ -250,6 +254,13 @@ NOT_NEEDED = {
     "RcsrClient(files)": _WITHOUT_NETWORK,
     "Database(rcsr_files)": _WITHOUT_NETWORK,
     "RcsrClient.get": "Database calls it",
+    "NetFiles": _PART_OF_SEARCH,
+    "NetFiles.descriptions": _PART_OF_SEARCH,
+    "search": _PART_OF_SEARCH,
+    "search(periodicity)": _PART_OF_SEARCH,
+    "explain": "the message for a name that does not exist",
+    "RcsrClient.descriptions": "Database calls it",
+    "RcsrClient.descriptions(periodicity)": "Database calls it",
     "RcsrClient.names": "Database calls it",
     "RcsrClient.names(periodicity)": "the page offers all of them",
     "draw_linkers(without)": "follows from what is taken out by hand",

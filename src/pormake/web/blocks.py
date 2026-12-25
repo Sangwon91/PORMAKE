@@ -31,8 +31,6 @@ from ..nets.topology import Topology
 from .messages import SelectionError, UnknownNameError
 from .nets import node_coordination
 
-#: Above this RMSD a block rarely gives a reasonable structure (see README).
-GOOD_FIT = 0.3
 #: Ends a reference to the mirror image of a block.
 MIRRORED = " (mirror image)"
 
