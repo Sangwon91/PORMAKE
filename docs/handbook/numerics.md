@@ -56,6 +56,7 @@
 | `SAME_FIT` | 1e-3 | `src/pormake/builder.py` | If the sum of `max_rmsd` and `relax_obj` differs by less than this too, the first one is taken, and not the one that rounding errors prefer |
 | `MIN_CONTACT_GAIN` | 0.05 | `src/pormake/builder.py` | If atoms overlap, mirror images are used when they remove the overlap or raise the closest contact by this fraction of the van der Waals distance |
 | `MIN_GAIN_OF_SUPERCELL` | 0.1 | `src/pormake/builder.py` | A larger cell is tried when it promises to save this much strain per edge, and this fraction of all strain. It is taken when the finished structure saves this much per bond between blocks (this fraction, if the strain is above 1) and has no new overlap |
+| `SAME_CONTACT` | 0.01 | `src/pormake/builder.py` | If atoms overlap in the cell of the net already, a larger cell may bring them closer by this fraction of the van der Waals distance |
 | `MAX_ENLARGED_ATOMS` | 5000 | `src/pormake/builder.py` | Up to this many atoms, a larger cell is tried without asking. It limits time, and the size of what a user has to simulate. `max_enlarged_atoms` of `Builder.build` changes it |
 | `MAX_SOUND_STRAIN` | 4.0 | `src/pormake/builder.py` | A warning follows if this much strain per bond is left after the blocks settled. It is that of bonds that are all bent by 30 degrees. Without it, blocks that do not suit a net could go unnoticed, because settling removes most overlaps |
 | `MAX_RMSD_FOR_ADVICE` | 0.3 | `src/pormake/builder.py` | For blocks that fit worse, no larger cell is considered |

@@ -310,6 +310,16 @@ def test_a_larger_cell_is_chosen_or_recommended(tmp_path, capsys):
     assert len(ase.io.read(path)) == 23
 
 
+def test_what_an_enlarged_structure_repeats_is_told(tmp_path, capsys):
+    """Neither a packing nor a defect hides that there are several cells."""
+    args = ["build", "pcu", "-n", "0=N16", "-o", str(tmp_path / "x.cif")]
+    cli.main([*args, "-e", "0-0=E32", "--interpenetrate", "2"])
+    assert "built on 2x2x2 cells of the net" in capsys.readouterr().out
+    cli.main([*args, "-e", "0-0=E14", "--remove", "3"])
+    out = capsys.readouterr().out
+    assert "left out: slots 3, in each of 8 repeats" in out
+
+
 # Rods and sheets
 
 

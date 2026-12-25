@@ -99,6 +99,8 @@ SAME_FIT = 1e-3
 # strain per edge, and at least this fraction of all strain. It is worth its
 # atoms when the finished structure saves as much.
 MIN_GAIN_OF_SUPERCELL = 0.1
+# Closest contacts that differ by no more than this are equally good.
+SAME_CONTACT = 0.01
 
 # Up to this number of atoms, a larger cell is taken without asking.
 MAX_ENLARGED_ATOMS = 5000
@@ -421,6 +423,8 @@ class Builder:
             permutation, bypassing the search for that slot. It is never
             overridden. A warning tells if it fits badly, or only fits the
             mirror image of the block. Defaults to no pre-set permutations.
+            To repeat a build with ``info["permutations"]``, build on
+            ``topology * info["supercell"]``, which they belong to.
             Those saved with versions before 0.3 are not valid any more,
             because the order of the neighbors of a slot has changed.
         accuracy : int, optional
@@ -549,16 +553,17 @@ class Builder:
                 first ``topology.n_slots`` slots are those of the net itself.
             ``better_supercell``
                 Repeats of the net, such as ``(2, 2, 2)``, that may allow a
-                better arrangement of the blocks but were not tried, because
-                there would be more than ``max_enlarged_atoms``. Otherwise
-                ``None``. To try it, build on ``topology * repeats``. This is
-                an estimate and does not mean that anything is wrong with the
-                structure.
+                better arrangement of the blocks but were not tried: there
+                would be more than ``max_enlarged_atoms``, the scaler is a
+                custom one, or a block has open ends. Otherwise ``None``. To
+                try it, build on ``topology * repeats``. This is an estimate
+                and does not mean that anything is wrong with the structure.
 
         Raises
         ------
         ValueError
-            If a slot has no suitable building block or permutation, if
+            If a slot has no suitable building block or permutation, if a
+            permutation is for a slot that the net does not have, if
             ``gap`` is not positive, if no block has an atom, or if a
             permutation only fits the mirror image of a block and ``mirror``
             is ``False``.
@@ -571,6 +576,9 @@ class Builder:
             if permutation is not None
         }
         _check_input(topology, bbs, given)
+        n_atoms = sum(
+            np.count_nonzero(bb.atoms.numbers) for bb in bbs if bb is not None
+        )
         net, topology = topology, gather(topology)
         bbs, stand_ins = _find_stand_ins(bbs)
         bbs = _share_equal_blocks(bbs)
@@ -588,7 +596,10 @@ class Builder:
         result = self._place_blocks(topology, bbs, given, *options)
         cells, better = (1, 1, 1), result.better_supercell
         n_cells = math.prod(better or cells)
-        if better and n_cells * len(result.draft.atoms) <= max_enlarged_atoms:
+        # A scaler with ideas of its own may only know this net, and without
+        # a strain, nobody can tell which structure is better.
+        may_compare = type(self.scaler) is Scaler and np.isfinite(result.strain)
+        if better and may_compare and n_cells * n_atoms <= max_enlarged_atoms:
             n_slots = topology.n_slots
             larger = self._place_blocks(
                 gather(net * better),
@@ -1324,8 +1335,10 @@ class _Structure:
     def is_better_than(self, other):
         """Whether this structure is worth its larger number of atoms."""
         gain = MIN_GAIN_OF_SUPERCELL * max(1.0, other.strain)
-        return self.strain <= other.strain - gain and self.draft.contact >= min(
-            CLASH_FRACTION, other.draft.contact
+        # Atoms that overlap a trifle more than before are no new overlap.
+        least = min(CLASH_FRACTION, other.draft.contact - SAME_CONTACT)
+        return (
+            self.strain <= other.strain - gain and self.draft.contact >= least
         )
 
 
@@ -1370,6 +1383,14 @@ def _check_input(topology, bbs, given):
             f"{len(bbs)} building blocks were given for the "
             f"{topology.n_slots} slots of {topology.name}"
         )
+    for slot in given:
+        if not 0 <= slot < topology.n_slots:
+            raise ValueError(
+                f"There is a permutation for slot {slot}, but "
+                f"{topology.name} only has slots 0 to {topology.n_slots - 1}. "
+                "The permutations in the info of a framework belong to "
+                "`topology * info['supercell']`"
+            )
     nodes = set(topology.node_indices.tolist())
     for i, bb in enumerate(bbs):
         kind = "node" if i in nodes else "edge"

@@ -731,6 +731,58 @@ class TestLargerCell:
         assert np.array_equal(framework.atoms.positions, alone.atoms.positions)
         assert "cells" not in caplog.text
 
+    def test_the_limit_counts_the_atoms_of_the_result(self, builder, database):
+        """Atoms that a missing linker does not have do not count."""
+        pcu = database.get_topo("pcu")
+        bbs = builder.make_bbs_by_type(
+            pcu, {0: database.get_bb("N16")}, {(0, 0): database.get_bb("E14")}
+        )
+        bbs = pormake.remove_linkers(pcu, bbs, [int(pcu.edge_indices[0])])
+        framework = builder.build(pcu, bbs, max_enlarged_atoms=360)
+        assert len(framework.atoms) == 360
+        framework = builder.build(pcu, bbs, max_enlarged_atoms=359)
+        assert framework.info["better_supercell"] == (2, 2, 2)
+
+    def test_a_custom_scaler_only_gets_the_given_net(self, database):
+        """It may know nothing of others."""
+
+        class Known(pormake.Scaler):
+            def scale(self, topology, *args, **options):
+                assert topology.n_slots == 4
+                return super().scale(topology, *args, **options)
+
+        builder = pormake.Builder(scaler=Known())
+        framework = build(builder, database, "pcu", ["N16"], "E14")
+        assert framework.info["supercell"] == (1, 1, 1)
+        assert framework.info["better_supercell"] == (2, 2, 2)
+
+    def test_open_ends_leave_the_advice(self, builder, database):
+        """Without a strain, nobody can tell which structure is better."""
+        net = database.get_topo("pcu") * (3, 3, 1)
+        E14 = database.get_bb("E14")
+        bbs = builder.make_bbs_by_type(
+            net, {0: database.get_bb("N16")}, {(0, 0): E14}
+        )
+        empty = pormake.vacancy(E14)
+        bbs[int(net.edge_indices[0])] = pormake.BuildingBlock.from_atoms(
+            empty.atoms, empty.name, empty.bonds, empty.bond_types
+        )
+        framework = builder.build(net, bbs)
+        assert np.isnan(framework.info["strain"])
+        assert framework.info["supercell"] == (1, 1, 1)
+        assert framework.info["better_supercell"] == (2, 2, 2)
+
+    def test_a_build_can_be_repeated(self, builder, database):
+        """The permutations belong to the repeated net, not to the given one."""
+        framework = build(builder, database, "pcu", ["N16"], "E14")
+        given = dict(enumerate(framework.info["permutations"]))
+        blocks = "pcu", ["N16"], "E14"
+        with pytest.raises(ValueError, match="only has slots 0 to 3"):
+            build(builder, database, *blocks, permutations=given)
+        repeats = framework.info["supercell"]
+        again = build(builder, database, *blocks, repeats, permutations=given)
+        assert np.allclose(again.atoms.positions, framework.atoms.positions)
+
     def test_choices_for_a_slot_hold_in_every_cell(self, builder, database):
         """A given permutation and a missing linker are repeated."""
         pcu = database.get_topo("pcu")

@@ -506,23 +506,11 @@ def _find_owners(framework):
     places = np.concatenate(positions) @ inverse
     actual = framework.atoms.get_scaled_positions(wrap=False)
     cell = framework.atoms.cell.array
-
-    def displacement(order):
-        """Return how far atoms have moved relative to their blocks."""
-        moves = actual - places[order]
-        # Compare with the first atom of the same block.
-        _, first, group = np.unique(
-            slots[order], return_index=True, return_inverse=True
-        )
-        moves = moves - moves[first][group.ravel()]
-        moves -= np.rint(moves)
-        return np.linalg.norm(moves @ cell, axis=1).max()
-
     order = np.arange(len(slots))
     in_order = np.array_equal(numbers, framework.atoms.numbers)
-    moved = displacement(order) if in_order else np.inf
-    if moved > SAME_LAYER:
-        # The atoms may have been listed in another order.
+    if not in_order or _displacement(actual - places, cell) > SAME_LAYER:
+        # The atoms may have been listed in another order. Equal blocks that
+        # changed places look right, unless all blocks are compared.
         found = next(
             _translations(
                 framework.atoms.numbers,
@@ -536,8 +524,17 @@ def _find_owners(framework):
         )
         if found is not None:
             order = found[1]
-        elif moved > MAX_DISPLACEMENT:
+        elif not in_order:
             return None
+        else:
+            # Whole layers or nets may have slipped, but no block falls apart.
+            _, first, group = np.unique(
+                slots, return_index=True, return_inverse=True
+            )
+            moves = actual - places
+            moves = moves - moves[first][group.ravel()]
+            if _displacement(moves, cell) > MAX_DISPLACEMENT:
+                return None
     parts = number_parts(blocks)
     lattices = {
         int(parts[start]): block.lattice @ inverse
@@ -552,8 +549,25 @@ def _find_owners(framework):
     return _Owners(slots[order], places[order], parts[order], lattices)
 
 
+def _displacement(moves, cell):
+    """Return how far an atom has moved at most, apart from what all have.
+
+    Parameters
+    ----------
+    moves : numpy.ndarray of shape (n, 3)
+        In fractions of the cell. Whole numbers do not count.
+    cell : numpy.ndarray of shape (3, 3)
+    """
+    moves = moves - moves[0]
+    moves = moves - np.rint(moves)
+    moves = moves - np.median(moves, axis=0)
+    return np.linalg.norm(moves @ cell, axis=1).max()
+
+
 def _translations(numbers, points, others, places, lattice, tolerance):
     """Find the translations that map atoms onto others of the same element.
+
+    Those that move the atoms least come first.
 
     Parameters
     ----------
@@ -582,8 +596,8 @@ def _translations(numbers, points, others, places, lattice, tolerance):
     home = np.floor(places @ inverse)
     copies, cells = _padded(places - home @ lattice, lattice, 2 * tolerance)
     tree = cKDTree((places - home @ lattice)[copies] + cells @ lattice)
-    for target in places[others == rare]:
-        shift = target - origin
+    shifts = places[others == rare] - origin
+    for shift in shifts[np.argsort(_shortest(shifts, lattice), kind="stable")]:
         moved = points + shift
         cell_of = np.floor(moved @ inverse)
         distances, found = tree.query(moved - cell_of @ lattice)
@@ -596,6 +610,15 @@ def _translations(numbers, points, others, places, lattice, tolerance):
             continue
         images = cells[found] - home[partners] + cell_of
         yield shift, partners, images.astype(int)
+
+
+def _shortest(vectors, lattice):
+    """Return the lengths of vectors, up to translations of a lattice."""
+    vectors = vectors - np.rint(vectors @ np.linalg.pinv(lattice)) @ lattice
+    steps = [*itertools.product((-1, 0, 1), repeat=len(lattice))]
+    images = vectors[:, np.newaxis] + np.array(steps) @ lattice
+    # Rounded, so that noise does not decide which of equal ones comes first.
+    return np.round(np.linalg.norm(images, axis=2).min(axis=1), 3)
 
 
 def _padded(points, lattice, margin):
@@ -1869,8 +1892,10 @@ def _carry_info(framework, unit, placements, cell):
     """Return the entries of ``info`` that are known for the new structure."""
     info = framework.info
     carried = {key: info[key] for key in _SAME_FOR_ALL if key in info}
-    if "better_supercell" in info and unit.keeps_axes:
-        carried["better_supercell"] = info["better_supercell"]
+    if unit.keeps_axes:
+        for key in ("supercell", "better_supercell"):
+            if key in info:
+                carried[key] = info[key]
     net = info.get("topology")
     n_slots = 0 if unit.slots is None else len(unit.slots) * len(placements)
     if "relax_obj" in info:

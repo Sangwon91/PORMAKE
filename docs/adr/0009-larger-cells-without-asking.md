@@ -48,4 +48,6 @@ alone. Structures for which a larger cell is named take the time of both builds.
 - Blocks, permutations and defects that are given for a slot are repeated in every cell. The
   slots of the net keep their numbers.
 - `decompose` builds crystals again in their own cell.
+- With a custom scaler, which may only know the given net, and with open ends, for which there
+  is no strain, the larger cell is named and not built.
 - The page and the command have the same option.

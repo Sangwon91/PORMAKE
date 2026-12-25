@@ -842,11 +842,25 @@ C192H96O104Zn32 [25.9 25.9 25.9]
 
 The clusters and rings are arranged as in the crystal, whose cell length is 25.82 Å ([COD 1516287](https://www.crystallography.net/cod/1516287.html)). It is the same structure as on `pcu * 2`: multiplying a topology repeats its cell, and `pcu * 2` is short for `pcu * (2, 2, 2)`.
 
-A larger cell is taken up to 5000 atoms. `max_enlarged_atoms` changes this limit, and `max_enlarged_atoms=0` always keeps the cell of the net. If the limit prevents a larger cell, `info["better_supercell"]` names the one to try.
+A larger cell is taken up to 5000 atoms. `max_enlarged_atoms` changes this limit, and `max_enlarged_atoms=0` always keeps the cell of the net. If the limit prevents a larger cell, `info["better_supercell"]` names the one to try. It does so as well with a scaler of your own, and with blocks that have open ends.
 
 A linker between single atoms can turn freely, and many turns are equally good. Then the net decides. Its symmetry makes linkers equivalent, and `Builder` turns these alike as far as the shape of the linker allows. 2-Methylimidazolate on `sod` gets the space group of ZIF-8 in this way (I-43m), see [below](#13-bent-linkers-zif-8). A linker with two different ends gets a regular order of its ends as well.
 
-The bonds do not depend on the orientation. `optimize_orientation=False` leaves it arbitrary, as before version 0.3. If you know better how a block should be placed, give the order of its connection points for each slot: `permutations={0: [0, 1, 2, 3, 4, 5]}`. They are never changed. `info["permutations"]` holds the ones that were used, so you can repeat a build with them.
+The bonds do not depend on the orientation. `optimize_orientation=False` leaves it arbitrary, as before version 0.3. If you know better how a block should be placed, give the order of its connection points for each slot: `permutations={0: [0, 1, 2, 3, 4, 5]}`. They are never changed. `info["permutations"]` holds the ones that were used. They belong to the cells that `info["supercell"]` names, so build on these to get the same structure again:
+
+```python
+again = builder.build_by_type(
+    topology=pcu * MOF5.info["supercell"],
+    node_bbs=node_bbs,
+    edge_bbs=edge_bbs,
+    permutations=dict(enumerate(MOF5.info["permutations"])),
+)
+print("atoms:", len(again.atoms), "strain: %.2f" % again.info["strain"])
+```
+
+```text
+atoms: 424 strain: 0.00
+```
 
 ### 10. More freedom by lowering the symmetry
 

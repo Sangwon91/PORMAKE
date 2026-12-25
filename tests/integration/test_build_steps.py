@@ -97,6 +97,28 @@ class TestSlotsOfAtoms:
                 other.atom_slots, hkust1.atom_slots[order]
             )
 
+    def test_follow_equal_blocks_that_changed_places(self, hkust1, database):
+        """Every other cluster of MOF-5 is the same but for a translation."""
+        N16, E14 = map(database.get_bb, ("N16", "E14"))
+        mof5 = pm.Builder().build_by_type(
+            database.get_topo("pcu"), {0: N16}, {(0, 0): E14}
+        )
+        n = len(mof5.atoms)
+        cells = np.arange(n).reshape(8, -1)
+        for order, shift in (
+            (np.random.default_rng(0).permutation(n), 0.0),
+            # Two cells of the net change places, atom by atom.
+            (cells[[3, 1, 2, 0, 4, 5, 6, 7]].ravel(), 0.0),
+            # Nothing changes places if the whole structure moves.
+            (np.arange(n), 12.9),
+        ):
+            atoms = mof5.atoms[order]
+            atoms.positions += shift
+            other = Framework(atoms, np.empty((0, 2), dtype=int), [], mof5.info)
+            np.testing.assert_array_equal(
+                other.atom_slots, mof5.atom_slots[order]
+            )
+
     def test_of_packed_frameworks(self, build, database, layers):
         """The net holds all copies, each with all slots of the first one."""
         cubes = build(database.get_topo("pcu"), ["N16"], "E32")
@@ -106,6 +128,7 @@ class TestSlotsOfAtoms:
         ):
             slots = packed.atom_slots
             assert_slots_are_right(packed, slots)
+            assert packed.info["supercell"] == framework.info["supercell"]
             n_slots = framework.info["topology"].n_slots
             copies = packed.info["packing"]["copy_of_atom"]
             np.testing.assert_array_equal(slots // n_slots, copies)

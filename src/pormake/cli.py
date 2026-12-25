@@ -481,17 +481,19 @@ def _report_packing(framework) -> None:
         )
 
 
-def _report_missing(missing) -> None:
-    """Print what was left out."""
+def _report_missing(missing, n_repeats) -> None:
+    """Print what was left out, in each repeat of the chosen net."""
     from .web.nets import format_edge_type
 
+    each = f", in each of {n_repeats} repeats" if n_repeats > 1 else ""
     if chosen := [*missing.nodes, *missing.linkers]:
-        print(f"  left out: slots {', '.join(map(str, chosen))}")
+        print(f"  left out: slots {', '.join(map(str, chosen))}{each}")
     for edge_type, slots in missing.drawn.items():
         print(
             f"  left out: {len(slots)} of {missing.pools[edge_type]} linkers "
             f"of edge type {format_edge_type(edge_type)}"
             + (f", slots {', '.join(map(str, slots))}" if slots else "")
+            + each
         )
     for note in missing.notes:
         print(f"pormake: warning: {note}", file=sys.stderr)
@@ -594,7 +596,7 @@ def _build(args: argparse.Namespace) -> None:
             "net, as the blocks arrange better there"
         )
     if blocks.missing:
-        _report_missing(blocks.missing)
+        _report_missing(blocks.missing, math.prod(repeats))
     if selection.packing:
         _report_packing(framework)
     if periodic:
