@@ -87,9 +87,13 @@ and `dev`:
 | --- | --- |
 | `lint` | `ruff check` and `ruff format --check` pass |
 | `build` | The wheel works in a clean environment, away from the sources |
-| `test` | The tests pass on Python 3.12, 3.13 and 3.14, on Ubuntu and macOS |
+| `test` | The tests pass on Python 3.12, 3.13 and 3.14 on Ubuntu and, once a pull request is merged and before a release, on Python 3.14 on macOS |
 | `lowest-dependencies` | The tests pass with the oldest allowed versions |
 | `all-checks` | All jobs above succeeded. Require this one in the branch rules, so that the list there never has to change |
+
+Pull requests do not wait for macOS, because GitHub often has no computer free for it. If
+a change depends on the system, start the tests with macOS by hand:
+`gh workflow run test.yaml --ref BRANCH`.
 
 `.github/workflows/weekly.yaml` runs every Monday. It fetches the real RCSR files
 and runs the tests with the newest versions of all dependencies. A failure there
