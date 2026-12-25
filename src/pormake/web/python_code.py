@@ -3,15 +3,15 @@
 import json
 import pprint
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 
 from ..blocks.periodic_block import periodic_block_names
 from ..database import Database
 from ..nets.topology import Topology
-from .blocks import is_file, split_reference
+from .blocks import is_endless, is_file, split_reference
 from .combinations import Combinations
-from .defects import Missing
+from .defects import Missing, strand_edges
 from .nets import P1, STACK, EdgeType, Net, node_coordination
 from .selection import MIRROR, Selection, edge_order
 
@@ -21,7 +21,7 @@ def python_code(
     topology: Topology,
     *,
     missing: Missing | None = None,
-    periodic: bool = False,
+    endless_files: Collection[str] = (),
     arrangement: int = 1,
     steps: Sequence[str] = (),
     database: str = "pm.Database()",
@@ -38,9 +38,8 @@ def python_code(
         The net that ``selection.net`` stands for.
     missing : Missing, optional
         The slots that lose their block, if any do.
-    periodic : bool, optional
-        Whether node blocks from files are rods or sheets. For bundled ones
-        this is known.
+    endless_files : collection of str, optional
+        The files that hold a rod or sheet. Of bundled blocks this is known.
     arrangement : int, optional
         Which arrangement of rods or sheets to write, counted from 1.
     steps : sequence of str, optional
@@ -48,29 +47,27 @@ def python_code(
     database : str, optional
         The call that makes the database, see :func:`write_database`.
     """
-    periodic = periodic or are_bundled_periodic(selection.nodes.values())
-    node_class = "PeriodicBlock" if periodic else "BuildingBlock"
+    endless = selection.find_endless(topology, endless_files)
+
+    def load(reference):
+        return write_load(reference, endless_files) if reference else "None"
+
     imports, lines = _write_net(selection.net, steps)
     lines += ["", "node_bbs = {"]
     for t in node_coordination(topology):
         if t in selection.nodes:
-            lines.append(
-                f"    {t}: {write_load(selection.nodes[t], node_class)},"
-            )
+            lines.append(f"    {t}: {load(selection.nodes[t])},")
         else:
             lines.append(f"    {t}: None,  # choose a building block")
     lines.append("}")
     blocks = "topology, node_bbs"
     edges = dict(selection.edges)
-    if not (periodic or selection.slots or missing):
+    if not (endless or selection.slots or missing):
         edges |= _name_joined_nodes(selection, topology)
     if edges:
         lines.append("edge_bbs = {")
         for t in sorted(edges, key=edge_order):
-            reference = edges[t]
-            lines.append(
-                f"    {t}: {write_load(reference) if reference else None},"
-            )
+            lines.append(f"    {t}: {load(edges[t])},")
         lines.append("}")
         blocks += ", edge_bbs"
 
@@ -80,9 +77,7 @@ def python_code(
         slots_of[selection.slots[i]].append(i)
     by_slot = []
     for reference, slots in slots_of.items():
-        is_node = topology.node_types[slots[0]] >= 0
-        file_class = node_class if is_node else "BuildingBlock"
-        call = write_load(reference, file_class) if reference else "None"
+        call = load(reference)
         if len(slots) == 1:
             by_slot.append(f"bbs[{slots[0]}] = {call}")
         else:
@@ -94,12 +89,14 @@ def python_code(
     if missing:
         imports = _imports_for(missing) + imports
         by_slot += _write_cap(selection)
-        by_slot += _write_missing(selection, missing)
+        by_slot += _write_missing(
+            selection, missing, strand_edges(topology, endless)
+        )
         turns = selection.turns_without(missing.slots)
         selection = replace(selection, turns=turns)
 
     lines.append("")
-    if periodic:
+    if endless:
         lines += _build_periodic(blocks, by_slot, selection.mirror, arrangement)
     else:
         lines += _build(blocks, by_slot, selection)
@@ -115,7 +112,7 @@ def python_code_of_all(
     topology: Topology,
     *,
     missing: Missing | None = None,
-    periodic: bool = False,
+    endless_files: Collection[str] = (),
     steps: Sequence[str] = (),
     database: str = "pm.Database()",
 ) -> str:
@@ -125,29 +122,16 @@ def python_code_of_all(
     ----------
     combinations : Combinations
         What to build.
-    topology, missing, periodic, steps, database
+    topology, missing, endless_files, steps, database
         As for :func:`python_code`.
     """
     selection = combinations.selection
-    names = {r for refs in combinations.nodes.values() for r in refs}
-    periodic = periodic or are_bundled_periodic(names)
-    # Files on edges are ordinary blocks also between rods and sheets.
-    on_nodes = names | {
-        reference
-        for i, references in combinations.slots.items()
-        for reference in references
-        if topology.node_types[i] >= 0
-    }
+    endless = combinations.first.find_endless(topology, endless_files)
     imports, lines = _write_net(selection.net, steps)
     labels = combinations.labels
     lines += ["", "blocks = {"]
     for reference, label in labels.items():
-        file_class = (
-            "PeriodicBlock"
-            if periodic and reference in on_nodes
-            else "BuildingBlock"
-        )
-        call = write_load(reference, file_class) if reference else "None"
+        call = write_load(reference, endless_files) if reference else "None"
         lines.append(f"    {quote(label)}: {call},")
     lines.append("}")
     for group in ("nodes", "edges", "slots"):
@@ -165,7 +149,7 @@ def python_code_of_all(
         lines.append("}")
 
     lines += ["", "builder = pm.Builder()"]
-    if periodic:
+    if endless:
         lines.append("periodic_builder = pm.PeriodicBuilder()")
     if missing:
         imports = _imports_for(missing) + imports
@@ -192,6 +176,10 @@ def python_code_of_all(
         "    chosen = [blocks[name] for name in names]",
         "    node_bbs = dict(zip(nodes, chosen))",
         "    edge_bbs = dict(zip(edges, chosen[len(nodes) :]))",
+        *(
+            f"    {group[:-1]}_bbs[{key}] = node_bbs[{t}]"
+            for (group, key), t in combinations.follows.items()
+        ),
         "    try:",
         "        bbs = builder.make_bbs_by_type(topology, node_bbs, edge_bbs)",
     ]
@@ -202,15 +190,17 @@ def python_code_of_all(
             "            bbs[i] = block and block.copy()",
         ]
     if missing:
-        taking_out = _write_missing(selection, missing)
+        taking_out = _write_missing(
+            selection, missing, strand_edges(topology, endless)
+        )
         lines += [f"        {line}" for line in taking_out]
     options = selection.builder_options()
-    if periodic:
+    if endless:
         options = {k: v for k, v in options.items() if k == "mirror"}
     arguments = [f"{name}={value}" for name, value in options.items()]
     if selection.turns:
         arguments.insert(0, "permutations=permutations")
-    builder = "periodic_builder" if periodic else "builder"
+    builder = "periodic_builder" if endless else "builder"
     call = f"framework = {builder}.build("
     if arguments:
         lines.append(f"        {call}")
@@ -252,15 +242,12 @@ def _script(imports: list[str], lines: list[str], database: str) -> str:
     return "\n".join([*head, "", *lines]).lstrip() + "\n"
 
 
-def are_bundled_periodic(references: Iterable[str]) -> bool:
-    """Tell whether there are bundled rods or sheets among some blocks."""
-    return not set(periodic_block_names()).isdisjoint(references)
-
-
-def write_load(reference: str, file_class: str = "BuildingBlock") -> str:
-    """Write the call that loads a block; ``file_class`` is for files."""
+def write_load(reference: str, endless_files: Collection[str] = ()) -> str:
+    """Write the call that loads a block; some files hold a rod or sheet."""
     name, mirrored = split_reference(reference)
     if is_file(name):
+        endless = is_endless(name, endless_files)
+        file_class = "PeriodicBlock" if endless else "BuildingBlock"
         call = f"pm.{file_class}({quote(name)})"
     elif name in periodic_block_names():
         call = f"pm.load_periodic_block({quote(name)})"
@@ -304,8 +291,13 @@ def _write_cap(selection: Selection) -> list[str]:
     return [f"cap = {write_load(reference)}"] if reference else []
 
 
-def _write_missing(selection: Selection, missing: Missing) -> list[str]:
-    """Return the lines that take linkers and nodes out of ``bbs``."""
+def _write_missing(
+    selection: Selection, missing: Missing, on_strands: Collection[int]
+) -> list[str]:
+    """Return the lines that take linkers and nodes out of ``bbs``.
+
+    ``on_strands`` are the edges that hold a part of a rod or sheet.
+    """
     defects = selection.defects
     cap = "" if defects.cap == "H" else f", {quote(defects.cap)}"
     if defects.cap_block:
@@ -319,8 +311,8 @@ def _write_missing(selection: Selection, missing: Missing) -> list[str]:
     if missing.linkers:
         lines.append(remove("remove_linkers", missing.linkers))
     if missing.drawn:
-        # Those that go anyway are not drawn, nor are empty edges.
-        gone = sorted({*missing.linkers, *missing.beside})
+        # Those that go anyway are not drawn, nor are empty edges and rods.
+        gone = sorted({*missing.linkers, *missing.beside, *on_strands})
         if gone:
             lines.append(f"without = {wrap(gone, 10)}")
         lines += [

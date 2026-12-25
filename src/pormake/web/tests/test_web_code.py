@@ -58,6 +58,49 @@ X -0.75 0 0
 0 3 S
 0 4 S
 """
+#: Strands along a and strands along b, joined where they cross.
+CROSSED = """CRYSTAL
+  NAME crossed
+  GROUP P1
+  CELL 1 1 2 90 90 90
+  NODE A 4 0 0 0
+  NODE B 4 0 0 0.5
+  EDGE A 1 0 0
+  EDGE B 0 1 0.5
+  EDGE A 0 0 0.5
+  EDGE B 0 0 1
+END
+"""
+#: One arm up and one arm down in each period.
+TWO_ARMS = """7
+Lattice="0 0 0 0 0 0 0 0 4" pbc="F F T"
+Zn 0 0 0
+O 0 0 1.333333
+O 0 0 -1.333333
+C 2 0 0
+C -2 0 0
+X 2.75 0 0
+X -2.75 0 0
+0 1 S
+0 2 S
+1 2 S
+0 3 S
+0 4 S
+3 5 S
+4 6 S
+"""
+MOF_74 = {
+    "topology": "etb",
+    "nodes": {"0": "Zn-MOF-74"},
+    "edges": {"-1": "dobdc-ring", "-2": "Zn-MOF-74"},
+}
+CROSSED_RODS = {
+    "topology": "crossed.cgd",
+    "nodes": {"0": "arms.xyz", "1": "arms.xyz"},
+    "edges": {"-1": "arms.xyz", "-2": "arms.xyz"},
+    "uploads": {"crossed.cgd": CROSSED, "arms.xyz": TWO_ARMS},
+    "endless": ["arms.xyz"],
+}
 
 
 def ask(app, path, body):
@@ -157,7 +200,22 @@ SELECTIONS = {
                 / "Al-MIL-53.xyz"
             ).read_text()
         },
-        "periodic": True,
+        "endless": ["rod.xyz"],
+    },
+    "rods and ordinary nodes on a layer": {
+        "topology": "sql",
+        "supercell": "2x2x1",
+        "nodes": {"0": "Al-MIL-53"},
+        "slots": {"3": "N12", "6": "N12"},
+    },
+    "a rod on the strands of a net": MOF_74,
+    "rods that cross": CROSSED_RODS,
+    "a rod and linkers left out between strands": CROSSED_RODS
+    | {
+        "supercell": "2x2x1",
+        "edges": CROSSED_RODS["edges"] | {"-3": "E14", "-4": "E14"},
+        "removed": [1],
+        "drawn": {"-3": "1"},
     },
     "own net": {
         "topology": "mine.cgd",

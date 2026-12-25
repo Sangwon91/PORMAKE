@@ -16,9 +16,11 @@ from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.topology import Topology
+from ..rods_sheets.mixed_nets import list_strands
 from .blocks import (
     Block,
     BlockLoader,
+    is_endless,
     is_file,
     is_periodic,
     kind_of,
@@ -160,15 +162,17 @@ class Selection:
             options["mirror"] = MIRROR[self.mirror]
         return options
 
-    def find_missing(self, topology: Topology, periodic: bool) -> Missing:
+    def find_missing(
+        self, topology: Topology, endless: Collection[int]
+    ) -> Missing:
         """Find the slots that lose their block, and check them.
 
         Parameters
         ----------
         topology : Topology
             The net.
-        periodic : bool
-            Whether its nodes are rods or sheets.
+        endless : collection of int
+            Slots that hold rods or sheets.
 
         Raises
         ------
@@ -176,21 +180,37 @@ class Selection:
             If there is nothing to take out, or if nothing would stay.
         """
         empty = self.empty_edges(topology)
-        missing = find_missing(self.defects, topology, empty, periodic)
-        check_missing(missing, topology, empty, self.net.supercell)
+        missing = find_missing(self.defects, topology, empty, endless)
+        check_missing(missing, topology, empty, self.net.supercell, endless)
         return missing
+
+    def references_by_slot(self, topology: Topology) -> list[str]:
+        """Return the reference of every slot, an empty one without a block."""
+        return [
+            reference or ""
+            for _, reference in _iter_slots(
+                topology, self.nodes, self.edges, self.slots
+            )
+        ]
+
+    def find_endless(
+        self, topology: Topology, files: Collection[str] = ()
+    ) -> list[int]:
+        """Return the slots that get a rod or sheet.
+
+        This needs no blocks. ``files`` names the files that hold a rod or
+        sheet.
+        """
+        return [
+            i
+            for i, reference in enumerate(self.references_by_slot(topology))
+            if reference and is_endless(reference, files)
+        ]
 
     def empty_edges(self, topology: Topology) -> set[int]:
         """Return the edges without a linker."""
-        pairs = topology.edge_types.tolist()
-        classes = topology.node_types.tolist()
-        return {
-            i
-            for i in topology.edge_indices.tolist()
-            if not self.slots.get(
-                i, self.edges.get(classes[i], self.edges.get(tuple(pairs[i])))
-            )
-        }
+        references = self.references_by_slot(topology)
+        return {i for i in topology.edge_indices.tolist() if not references[i]}
 
     def turns_without(self, missing: Collection[int]) -> dict:
         """Return the turns of the slots that keep their block."""
@@ -238,8 +258,8 @@ class Blocks(NamedTuple):
 
     @property
     def are_periodic(self) -> bool:
-        """bool: Whether the nodes are rods or sheets."""
-        return is_periodic(self.nodes)
+        """bool: Whether there are rods or sheets on some of the nodes."""
+        return is_periodic(self.nodes) or is_periodic(self.slots)
 
     def by_slot(self, topology: Topology) -> list[Block | None]:
         """Return the block of every slot, as the builders take them."""
@@ -385,18 +405,17 @@ def resolve_blocks(
     edges = [place for place in edges if place.block is not None]
 
     if selection.defects:
+        endless = [
+            i
+            for i, block in iter_blocks(topology, blocks)
+            if isinstance(block, PeriodicBlock)
+        ]
         blocks = blocks._replace(
-            missing=selection.find_missing(topology, blocks.are_periodic),
+            missing=selection.find_missing(topology, endless),
             cap=resolve_cap(selection.defects.cap, load),
         )
 
-    for place in edges:
-        if isinstance(place.block, PeriodicBlock):
-            raise SelectionError(
-                f"{place.reference} is a {kind_of(place.block)}, which goes "
-                "on the nodes of a net and cannot be a linker."
-            )
-    if any(isinstance(place.block, PeriodicBlock) for place in nodes):
+    if any(isinstance(p.block, PeriodicBlock) for p in [*nodes, *edges]):
         _check_periodic(selection, topology, nodes, edges)
         return blocks
 
@@ -497,50 +516,80 @@ def _check_periodic(
     nodes: list[_Place],
     edges: list[_Place],
 ) -> None:
-    """Check a selection with rods or sheets on some nodes."""
-    first = next(p for p in nodes if isinstance(p.block, PeriodicBlock))
-    block = first.block
+    """Check a selection with rods or sheets on some nodes.
+
+    Whether the connection points come out even is left to the builder.
+    """
+    endless = [p for p in nodes if isinstance(p.block, PeriodicBlock)]
+    strands = [p for p in edges if isinstance(p.block, PeriodicBlock)]
+    for place in strands:
+        kind = kind_of(place.block)
+        if topology.periodicity != 3:
+            raise SelectionError(
+                f"{place.reference} is a {kind}, which goes on the nodes of a "
+                "net and cannot be a linker."
+            )
+        if not endless:
+            raise SelectionError(
+                f"{place.reference} is a {kind}, which goes on edges only "
+                "together with the nodes at their ends."
+            )
+    for place in endless:
+        _check_room(place, topology, bool(strands))
+    kind = kind_of(endless[0].block)
+    if topology.periodicity == 3:
+        for place in edges:
+            n = place.block.n_connection_points
+            if place not in strands and n % 2:
+                raise SelectionError(
+                    f"{place.reference} has {n} connection points, but a "
+                    f"linker on a net with {kind}s needs an even number, half "
+                    "of them for each side."
+                )
+    if selection.turns or selection.options.changed():
+        raise SelectionError(
+            "Turns of single blocks, the accuracy, the orientation, the gap, "
+            "whether blocks settle or are made symmetric, and how large a "
+            "cell may become can only be set if all blocks are ordinary, not "
+            f"for {kind}s."
+        )
+
+
+def _check_room(place: _Place, topology: Topology, is_marked: bool) -> None:
+    """Check that a rod or sheet can lie on a net.
+
+    ``is_marked`` tells whether edges of the net hold rods or sheets.
+    """
+    block = place.block
     kind = kind_of(block)
+    if topology.periodicity == 3:
+        if is_marked or list_strands(topology, block.periodicity):
+            return
+        directions, others = {
+            "rod": ("one direction", "etb, or a layer, such as hcb"),
+            "sheet": ("two directions", STACK),
+        }[kind]
+        raise SelectionError(
+            f"{place.reference} is a {kind}, but no edges of {topology.name} "
+            f"go on without end in {directions} only, where it could lie. "
+            f"Lower the symmetry of the net, or use another one, such as "
+            f"{others}."
+        )
     if topology.periodicity != 3 - block.periodicity:
         needed = {
             "rod": "a layer net, such as hcb or sql",
             "sheet": f"a chain of sheets, which is the net {STACK}",
         }[kind]
-        found = {
-            1: "a chain",
-            2: "a layer",
-            3: "a net in three dimensions",
-        }[topology.periodicity]
+        found = {1: "a chain", 2: "a layer"}[topology.periodicity]
         raise SelectionError(
-            f"{first.reference} is a {kind} and needs {needed}, but "
+            f"{place.reference} is a {kind} and needs {needed}, but "
             f"{topology.name} is {found}."
         )
-    for place in nodes:
-        if getattr(place.block, "periodicity", 0) != block.periodicity:
-            raise SelectionError(
-                f"{first.reference} on {first.name} is a {kind} and "
-                f"{place.reference} on {place.name} is not. The nodes of a "
-                f"structure are all {kind}s or none of them is."
-            )
-        if place.block.n_connection_points < place.needed:
-            raise SelectionError(
-                f"{place.reference} has {place.block.n_connection_points} "
-                f"connection points per period, but {place.name} has "
-                f"{place.needed} neighbors to reach."
-            )
-    for place in edges:
-        if place.block.n_connection_points % 2:
-            raise SelectionError(
-                f"{place.reference} has {place.block.n_connection_points} "
-                f"connection points, but a linker between {kind}s needs an "
-                "even number, half of them for each side."
-            )
-    if selection.turns or selection.options.changed():
+    if block.n_connection_points < place.needed:
         raise SelectionError(
-            "Turns of single blocks, the accuracy, the orientation, the gap, "
-            "whether blocks settle or are made symmetric, and how large a "
-            f"cell may become can only be set for ordinary blocks, not for "
-            f"{kind}s."
+            f"{place.reference} has {block.n_connection_points} "
+            f"connection points per period, but {place.name} has "
+            f"{place.needed} neighbors to reach."
         )
 
 
@@ -548,12 +597,18 @@ def iter_blocks(
     topology: Topology, blocks: Blocks
 ) -> Iterator[tuple[int, Block | None]]:
     """Yield the number and the block of every slot without copying blocks."""
+    return _iter_slots(topology, blocks.nodes, blocks.edges, blocks.slots)
+
+
+def _iter_slots(
+    topology: Topology, nodes: Mapping, edges: Mapping, slots: Mapping
+) -> Iterator[tuple[int, object]]:
+    """Yield every slot with what was chosen for it or for its type."""
     pairs = topology.edge_types.tolist()
     for i, t in enumerate(topology.node_types.tolist()):
-        if i in blocks.slots:
-            yield i, blocks.slots[i]
+        if i in slots:
+            yield i, slots[i]
         elif t >= 0:
-            yield i, blocks.nodes[t]
+            yield i, nodes.get(t)
         else:
-            pair = tuple(pairs[i])
-            yield i, blocks.edges.get(t, blocks.edges.get(pair))
+            yield i, edges.get(t, edges.get(tuple(pairs[i])))

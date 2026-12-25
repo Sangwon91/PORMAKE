@@ -1551,7 +1551,6 @@ MOF_74 = {
     "nodes": {"0": "Zn-MOF-74"},
     "edges": {"0-0": "dobdc-ring"},
 }
-MIXED = {"topology": "two", "edges": {}}
 
 
 @pytest.mark.parametrize(
@@ -1559,8 +1558,8 @@ MIXED = {"topology": "two", "edges": {}}
     [
         (
             {"topology": "pcu", "edges": {}},
-            "Zn-MOF-74 is a rod and needs a layer net, such as hcb or sql, "
-            "but pcu is a net in three dimensions.",
+            "Zn-MOF-74 is a rod, but no edges of pcu go on without end in one "
+            "direction only, where it could lie. Lower the symmetry",
         ),
         (
             {"topology": "stack", "edges": {}},
@@ -1573,17 +1572,26 @@ MIXED = {"topology": "two", "edges": {}}
             "net stack, but hcb is a layer.",
         ),
         (
-            MIXED | {"nodes": {"0": "Zn-MOF-74", "1": "N10"}},
-            "Zn-MOF-74 on node type 0 is a rod and N10 on node type 1 is not.",
+            {
+                "topology": "two",
+                "nodes": {"0": "Zn-MOF-74", "1": "Zn2-bdc2"},
+                "edges": {},
+            },
+            "Zn2-bdc2 is a sheet and needs a chain of sheets",
         ),
         (
-            MIXED | {"nodes": {"0": "N10", "1": "Zn-MOF-74"}},
-            "Zn-MOF-74 on node type 1 is a rod and N10 on node type 0 is not.",
+            {"topology": "etb", "edges": {"-1": "N10", "-2": "Zn-MOF-74"}},
+            "N10 has 3 connection points, but a linker on a net with rods "
+            "needs an even number",
         ),
         (
-            {"edges": {"0-0": "N10"}},
-            "N10 has 3 connection points, but a linker between rods needs an "
-            "even number",
+            {
+                "topology": "pcu",
+                "nodes": {"0": "N16"},
+                "edges": {"0-0": "Al-MIL-53"},
+            },
+            "Al-MIL-53 is a rod, which goes on edges only together with the "
+            "nodes at their ends.",
         ),
         (
             {"edges": {"0-0": "Al-MIL-53"}},
@@ -1604,6 +1612,19 @@ def test_impossible_rods_and_sheets_are_explained(
     """A sentence says what does not go together before the build starts."""
     answer = layer_client.post("/api/builds", MOF_74 | change)
     assert_refused(answer, 400, expected)
+
+
+def test_a_net_tells_where_rods_and_sheets_can_lie(client):
+    """The page offers a rod or sheet together with the edges that it takes."""
+    ask = functools.partial(client.post, "/api/topologies")
+    [choice] = ask({"topology": "etb"}).json["strands"]
+    strands = choice.pop("strands")
+    assert choice == {"kind": "rod", "classes": ["-2"], "node_types": [0]}
+    assert sorted(i for slots in strands for i in slots) == [*range(18)]
+    assert {len(slots) for slots in strands} == {3}
+    assert ask({"topology": "pcu"}).json["strands"] == []
+    lower = ask({"topology": "pcu", "symmetry": "0"}).json["strands"]
+    assert [each["kind"] for each in lower] == ["rod", "sheet"]
 
 
 @pytest.mark.parametrize("offered", [False, True])
@@ -1700,7 +1721,8 @@ def test_code_for_rods_names_only_what_is_needed(layer_client):
     code = layer_client.post("/api/code", body).json["code"]
     assert 'load_periodic_block("Zn-MOF-74")' in code
     assert "    topology, node_bbs, edge_bbs, mirror=False\n" in code
-    body = {"topology": "stack", "nodes": {"0": "a.xyz"}, "periodic": True}
+    body = {"topology": "stack", "nodes": {"0": "a.xyz"}}
+    body["endless"] = ["a.xyz"]
     code = layer_client.post("/api/code", body).json["code"]
     assert "topology = pm.stack()" in code
     assert 'pm.PeriodicBlock("a.xyz")' in code

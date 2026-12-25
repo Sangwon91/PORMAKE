@@ -78,7 +78,6 @@ from .nets import (
 from .packings import MAX_NETS, SLIP, Packing
 from .processes import Runner
 from .python_code import (
-    are_bundled_periodic,
     python_code,
     python_code_of_all,
     write_database,
@@ -753,8 +752,7 @@ class Application:
             selection,
             opened.topology,
             missing=missing,
-            # The files are not sent, so only the page knows what is in them.
-            periodic=_flag(body, "periodic", False),
+            endless_files=_read_endless(body),
             arrangement=_integer(body, "arrangement", 1, 1, 1000),
             steps=opened.steps,
             database=self._database_code,
@@ -858,7 +856,7 @@ class Application:
             combinations.without_idle(missing),
             opened.topology,
             missing=missing,
-            periodic=_flag(body, "periodic", False),
+            endless_files=_read_endless(body),
             steps=opened.steps,
             database=self._database_code,
         )
@@ -916,18 +914,18 @@ def _find_missing(
 ) -> tuple[Missing | None, dict]:
     """Find the slots that lose their block, and describe them for the page.
 
-    What is wrong with them is said right away, not only by a build. The page
-    says in ``body`` whether files that it has not sent are rods or sheets.
+    What is wrong with them is said right away, not only by a build.
     """
     if not selection.defects:
         return None, {}
     problem = {}
     empty = selection.empty_edges(topology)
-    periodic = _flag(body, "periodic", False)
-    periodic = periodic or are_bundled_periodic(selection.nodes.values())
-    missing = find_missing(selection.defects, topology, empty, periodic)
+    endless = selection.find_endless(topology, _read_endless(body))
+    missing = find_missing(selection.defects, topology, empty, endless)
     try:
-        check_missing(missing, topology, empty, selection.net.supercell)
+        check_missing(
+            missing, topology, empty, selection.net.supercell, endless
+        )
     except SelectionError as error:
         problem = {"problem": str(error), "choices": error.choices}
     drawn = {
@@ -1218,6 +1216,7 @@ def _read_combinations(body: dict) -> Combinations:
     combinations = Combinations(
         _read_selection({k: v for k, v in body.items() if k not in groups}),
         **groups,
+        follows=_read_follows(body, groups["nodes"]),
     )
     n = len(combinations)
     if n > MAX_COMBINATIONS:
@@ -1226,6 +1225,35 @@ def _read_combinations(body: dict) -> Combinations:
             "built at once, so choose fewer blocks, or use the Python code."
         )
     return combinations
+
+
+def _read_follows(body: dict, nodes: dict) -> dict:
+    """Read which places share the rod or sheet of a node type."""
+    follows = body.get("follows", {})
+    if not isinstance(follows, dict):
+        raise _bad_request("follows must be an object.")
+    found = {}
+    for name, parse in (("nodes", parse_node_type), ("edges", parse_edge_type)):
+        group = follows.get(name, {})
+        if not isinstance(group, dict) or not all(
+            type(t) is int and t in nodes for t in group.values()
+        ):
+            raise _bad_request(f"{name} can only follow a type of nodes.")
+        found |= {(name, parse(key)): t for key, t in group.items()}
+    return found
+
+
+def _read_endless(body: dict) -> list[str]:
+    """Read which files hold rods or sheets.
+
+    Files are not always sent, so only the page knows what is in them.
+    """
+    names = body.get("endless", [])
+    if not isinstance(names, list) or not all(
+        isinstance(name, str) for name in names
+    ):
+        raise _bad_request("endless must be a list of names of files.")
+    return names
 
 
 def _read_defects(body: dict) -> Defects:

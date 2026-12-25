@@ -35,12 +35,17 @@ class Combinations:
     nodes, edges, slots : dict
         Block references by node type, edge type or slot, as in
         :class:`~pormake.web.selection.Selection`, but a sequence of them.
+    follows : dict
+        Maps other places, given as ``("nodes", 1)`` or ``("edges", -2)``, to
+        the node type whose block they always share. These are the places of
+        one rod.
     """
 
     selection: Selection
     nodes: dict = field(default_factory=dict)
     edges: dict = field(default_factory=dict)
     slots: dict = field(default_factory=dict)
+    follows: dict = field(default_factory=dict)
 
     @property
     def first(self) -> Selection:
@@ -52,14 +57,22 @@ class Combinations:
         """Selection: Has a linker wherever one of the combinations has."""
         return replace(
             self.selection,
-            **{
-                group: {
-                    key: next(filter(None, references), "")
-                    for key, references in getattr(self, group).items()
+            **self._with_followers(
+                {
+                    group: {
+                        key: next(filter(None, references), "")
+                        for key, references in getattr(self, group).items()
+                    }
+                    for group in _GROUPS
                 }
-                for group in _GROUPS
-            },
+            ),
         )
+
+    def _with_followers(self, groups: dict[str, dict]) -> dict[str, dict]:
+        """Add the places that share the block of a node type."""
+        for (group, key), node_type in self.follows.items():
+            groups[group][key] = groups["nodes"][node_type]
+        return groups
 
     @functools.cached_property
     def places(self) -> list[tuple[str, object]]:
@@ -138,7 +151,9 @@ class Combinations:
             ):
                 groups[group][key] = reference
             yield replace(
-                self.selection, name=self.title(number, references), **groups
+                self.selection,
+                name=self.title(number, references),
+                **self._with_followers(groups),
             )
 
 

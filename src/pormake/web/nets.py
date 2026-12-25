@@ -17,6 +17,7 @@ from ..nets.net import NetConnectivityError, NetDescription
 from ..nets.rcsr import RcsrError, TopologyNotFoundError
 from ..nets.subgroups import lower_symmetry, maximal_subgroups, to_p1
 from ..nets.topology import Topology
+from ..rods_sheets.mixed_nets import list_strands
 from ..rods_sheets.periodic_builder import stack
 from .messages import (
     NetUnavailableError,
@@ -348,6 +349,7 @@ def describe_topology(opened: OpenNet) -> dict:
             for t, cn in node_coordination(topology).items()
         ],
         "edge_types": _describe_edge_types(topology),
+        "strands": _describe_strands(topology),
         "cell": topology.atoms.cell.array.round(4).tolist(),
         "nodes": [
             {
@@ -396,4 +398,21 @@ def _describe_edge_types(topology: Topology) -> list[dict]:
             ],
         }
         for pair, counts in classes.items()
+    ]
+
+
+def _describe_strands(topology: Topology) -> list[dict]:
+    """Tell where rods and sheets can lie on a net in three directions."""
+    if topology.periodicity != 3:
+        return []
+    return [
+        {
+            "kind": kind,
+            "classes": [str(t) for t in choice.classes],
+            "node_types": list(choice.node_types),
+            # The slots of the nodes of each strand.
+            "strands": choice.strands,
+        }
+        for periodicity, kind in [(1, "rod"), (2, "sheet")]
+        for choice in list_strands(topology, periodicity)
     ]
