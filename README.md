@@ -8,7 +8,7 @@
 PORMAKE builds crystal structures of porous materials such as MOFs and COFs. You choose a topology (a net such as `tbo`) and a building block for each kind of node and edge. PORMAKE scales the net to the size of the blocks, places the blocks, joins them, and writes a CIF file.
 
 - **Topologies**: 2404 nets come with the package. Nearly all others that [RCSR](http://rcsr.net) lists, including layers for 2D COFs, are downloaded when you ask for them.
-- **Building blocks**: 656 nodes and 227 linkers come with the package. A single atom of any element can be a node, in 14 coordinations. You can add your own as XYZ files.
+- **Building blocks**: 656 nodes and 235 linkers come with the package. A single atom of any element can be a node, in 14 coordinations. You can add your own as XYZ files.
 - **Orientation**: linkers and nodes are turned to suit their neighbors. A carboxylate lies in the plane of the benzene ring next to it, and two rings are twisted against each other. Linkers that the net makes equivalent are turned alike, so the structure is as regular as its blocks allow.
 - **Bent linkers**: blocks and cell settle together until the bonds between them are right. The cells of ZIF-8, ZIF-7 and faujasite come out within 1 % of the crystals.
 - **Defects**: linkers and nodes can be left out, and caps such as hydrogen atoms close what they leave open.
@@ -143,7 +143,7 @@ Node type: 1, CN: 4, 187 building blocks
   N376     0.019
   N90      0.022
   N665     0.023
-Edge types: any of 227 linkers, or none
+Edge types: any of 235 linkers, or none
 ```
 
 Then build. `-n` gives the block of a node type, `-e` the linker of an edge type, and `-s` repeats the cell of the net:
