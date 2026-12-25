@@ -727,7 +727,9 @@ class TestUnusualNets:
         assert settled.changed
         assert settled.strain < settled.strain_before
         before, after = (blocks, cell), (settled.blocks, settled.cell)
-        assert not passages(before, after, joints, parts)
+        # With 40 steps, strands that glide past each other are mistaken for
+        # strands that cross. From 160 steps on, none are.
+        assert not passages(before, after, joints, parts, n_steps=320)
 
     def test_other_links_are_refused(self, monkeypatch):
         structure = joined_blocks(on_all_edges(two_cubic_nets(), "E6"))
