@@ -15,7 +15,7 @@ from ase.geometry import cell_to_cellpar
 from ase.spacegroup import crystal
 from scipy.spatial.transform import Rotation
 
-from pormake import BuildingBlock, Topology
+from pormake import BuildingBlock, Database, Topology
 from pormake.assembly.capping import cap_ends
 from pormake.blocks.periodic_block import PeriodicBlock, cut_blocks
 from pormake.blocks.periodic_block import load_periodic_block as load
@@ -440,7 +440,9 @@ def test_straight_joints_come_before_coplanar_groups(hcb, database):
         pytest.param("E119", 0.74, id="the overlap is too small to matter"),
     ],
 )
-def test_joints_are_not_bent_in_vain(hcb, database, caplog, name, contact):
+def test_joints_are_not_bent_in_vain(hcb, caplog, name, contact):
+    # The older E119 overlaps a little. The complete one has room (0.755).
+    database = Database(repaired=False)
     framework = build(hcb, load("Zn-IRMOF-74"), database.get_bb(name))
     assert contact < framework.info["min_contact"] < 0.75
     assert framework.info["max_bend"] < 0.1

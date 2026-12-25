@@ -12,11 +12,12 @@
 | --- | --- | --- | --- |
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
 | Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 235 | XYZ with `X` atoms and a bond list |
+| Older files of 53 of them | `src/pormake/database/bbs_before_repair/` | 53 | The same, see [below](#blocks-that-lacked-atoms) |
 | Rods, sheets and their linkers | `src/pormake/database/periodic_bbs/` | 9 | The same, rods and sheets as extended XYZ with a lattice |
 | Symmetry operations | `src/pormake/nets/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
 
 `Database` finds the first two by file name. `load_periodic_block` in
-`src/pormake/blocks/periodic_block.py` finds the third. The archive and the two name
+`src/pormake/blocks/periodic_block.py` finds the rods and sheets. The archive and the two name
 lists next to the nets are not read by the package and are not in the wheel.
 
 `src/pormake/nets/space_groups.py` reads the operations. The symbols and the order of the
@@ -221,29 +222,71 @@ purpose. They end on the atoms that bind the metal, mostly the oxygen atoms of
 carboxylates, and the nodes of this package have these atoms already: a script that
 combines all linkers with all nodes would get carbonates instead of carboxylates.
 
-### Blocks with doubtful geometry
+### Blocks that lacked atoms
 
-Many bundled blocks were cut from published crystals, and some of these are disordered
-or have no hydrogen atoms. `src/pormake/blocks/tests/test_block_data.py` checks bond lengths and
-directions of all 891 blocks and names the exceptions. In the following ones something
-is wrong, but the file does not tell what the right structure is, so they are left as
-they are. Do not take bond lengths or a composition from them.
+Many bundled blocks were cut from published crystals, whose files often leave out
+hydrogen atoms. After 0.2.3, all blocks were checked and compared with units of published
+crystals, and 53 were completed: 51 with hydrogen atoms, `N356` and `N448` with
+oxygen atoms. `src/pormake/database/tests/test_repaired_blocks.py` lists them with the number of
+atoms. These rules were kept, and hold for the next one, too:
+
+- A block is changed only if its bond lengths ask for the atoms and crystals with the same unit
+  or the known chemistry agree. All others went into the list of doubtful blocks.
+- No other atom moves, and the new atoms and their bonds follow the old ones, since
+  scripts use the indices. The exceptions are 16 hydrogen atoms: where a CH₂ or CH₃ group
+  had one hydrogen atom too few, the others were in a plane with the carbon atom, and two
+  O–H bonds of `N655` were 0.57 ångström long.
+- Hydrogen atoms get the bond lengths that other blocks from X-ray structures have: 0.85 on
+  oxygen, 0.86 or 0.91 on nitrogen, 0.96 or 0.97 on carbon, and 0.97 on the acids of `N655`.
+- A water molecule on one metal atom is flat with the bond to the metal, which keeps the most
+  symmetry, and is turned to where it has the most room. In crystals, it is mostly tilted:
+  the median angle M–O–H is 111 degrees in 146 molecules, and 126 here.
+- Four of the eight central oxygen atoms of `N419`, `N490` and `N510` are hydroxides. They are
+  the four that are farthest out of the plane of their metal atoms, and no two of them share an
+  edge of the cluster. `N419` has the symmetry T_d.
+- A terminal oxygen atom is a water molecule if its bond is long. `N9` and `N354` got three
+  of them. Such a cluster has the charge +1. In materials like MIL-100, one of the three is
+  hydroxide or fluoride instead, but nothing in the block tells which. In `N134`, the oxygen atom between
+  the three nickel atoms stayed oxide, which gives the charge −2. It may be hydroxide.
+
+`Database(repaired=False)` takes these blocks from `bbs_before_repair`, where they are without the
+added atoms. Their connection points are the corrected ones, so they are not the files of 0.2.3.
+The list of names, the web page and the command do not know this folder.
+`pormake.decompose` compares with the complete blocks: a crystal whose file lacks these
+hydrogen atoms gets no block name, and the unit has the remark `N419 with 4 hydrogen atoms less`.
+**Never change a file in it**, and put the old file there when you complete another block.
+
+### Blocks that are doubtful
+
+`src/pormake/blocks/tests/test_block_data.py` checks bond lengths and directions of all 891
+blocks and names the exceptions. In the following ones something is wrong or
+missing, but the file does not tell what the right structure is, so they are left as
+they are. Do not take a composition or a charge from them.
+
+| Blocks | What is in doubt |
+| --- | --- |
+| `N18`, `N66`, `N69`, `N73`, `N95`, `N122`, `N169`, `N177`, `N179`, `N182`, `N226`, `N233`, `N268`, `N269`, `N272`, `N275`, `N287`, `N305`, `N326`, `N329`, `N348`, `N380`, `N391`, `N401`, `N432`, `N478`, `N508`, `N541`, `N554`, `N582`, `N583`, `N589`, `N602`, `N619`, `N624` | Oxygen atoms on metal atoms have fewer hydrogen atoms than their bond lengths suggest: they may be oxide, hydroxide or water. `N18` has a hydroxide with two hydrogen atoms, too |
+| `N209`, `N261`, `N273`, `N363` | It is not known which oxygen atoms of acids or of methanol hold hydrogen |
+| `N327`, `N332`, `N395`, `N428`, `N476` | The molybdenum atoms have an empty place where such clusters have another oxygen atom |
+| `E74`, `E103` | Rhodium or iridium is bonded to one carbon and one nitrogen atom only, so its other ligands are missing |
+| `N26`, `N320`, `N370`, `N647` | Oxygen atoms of several positions of a disordered crystal are all there, or averaged. In `N26`, two are 1.73 from chlorine |
+| `N71`, `N191`, `N207`, `N565` | Some distances are impossible. `N71` has C=O of 1.49 and a C–C bond of 1.25, `N191` has Li–O of 1.27, and `N207` C–C from 1.20 to 1.78 and carbon atoms without all their neighbours. The methoxide groups of `N565` lack a hydrogen atom each, but their carbon atoms are only 2.56 apart, which leaves no room for it |
+| `E122`, `N206`, `N293`, `N426`, `N640` | Probably another element: carbon for nitrogen in `E122` and `N293`, and cadmium with bonds that are too short for it in the others |
+| `N160` | Both nitrogen atoms of a pyrimidine ring have hydrogen |
+| `E183` | It is complete only if the bonds at its connection points are double bonds |
+
+In these the atoms are complete, but some lengths are off. Do not take bond lengths from
+them.
 
 | Block | What does not fit |
 | --- | --- |
-| `E111` | Two ring bonds are marked double but are 1.52 ångström long. Either the type is wrong or hydrogen atoms are missing or misplaced |
-| `E119` | Bonds marked double are as long as single ones (C–C 1.48, N–N 1.42), and C–N marked single is short (1.26) |
-| `E225` | A C–C bond marked double is 1.49 long; two hydrogen atoms may be missing |
 | `N21` | The Zr6 core is too small: neighbouring Zr atoms are 3.1 to 3.3 apart, against 3.5 in `N14`. C–O in the carboxylates is 1.42 |
 | `N52` | Disorder: C–O from 0.97, C–C in rings from 1.26 to 1.53 |
-| `N191` | Li–O of 1.27 is too short |
-| `N207` | C–C from 1.20 to 1.78, and carbon atoms without all their neighbours |
 | `N404` | C–C up to 1.67 |
 | `N595` | C–N in one ring from 1.18 to 1.60 |
 | `N696` | C–O of 1.06 |
 | `E223` | One connection point is only 0.61 from its oxygen atom, whose direction the file does not tell |
-| `N71` | Doubtful: C=O of 1.49 and a C–C bond of 1.25 |
-| `N356` | Doubtful: one carboxylate has only one oxygen atom |
+| `N356` | One connection point is 0.67 from its carbon atom instead of 0.75 |
 
 ## How to add a net source
 
@@ -333,4 +376,6 @@ work offline or its slot numbers must be fixed.
 4. Compare it with the nodes it should fit:
    `Locator().calculate_rmsd(topology.unique_local_structures[0], block)`.
 5. Run `src/pormake/blocks/tests/test_block_data.py`, which checks the bonds, their lengths and the
-   place of every `X`. It counts the bundled blocks, so raise the number there.
+   place of every `X`. It counts the bundled blocks, so raise the number there. Run
+   `src/pormake/database/tests/test_repaired_blocks.py` as well: it finds carbon atoms and
+   oxygen atoms on metals that lack hydrogen.

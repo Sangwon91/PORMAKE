@@ -722,7 +722,7 @@ You can load the building block using the `BuildingBlock` object like below:
 bb = pm.BuildingBlock("N10.xyz")
 ```
 
-Most blocks of the package were cut from published crystals. In a few of them, bond lengths or hydrogen atoms are wrong: see [this list](./docs/handbook/data-sources.md#blocks-with-doubtful-geometry).
+Most blocks of the package were cut from published crystals. In some of them, atoms are missing or bond lengths are wrong: see [this list](./docs/handbook/data-sources.md#blocks-that-are-doubtful).
 
 ### 7. Any net of RCSR by name
 
@@ -1008,9 +1008,9 @@ for framework in (UiO66, no_linker, no_cluster):
 ```
 
 ```text
-C192H96O128Zr24 [20.72 20.72 20.72]
-C180H92O128Zr24 [20.72 20.72 20.72]
-C108H60O96Zr18 [20.72 20.72 20.72]
+C192H112O128Zr24 [20.72 20.72 20.72]
+C180H108O128Zr24 [20.72 20.72 20.72]
+C108H72O96Zr18 [20.72 20.72 20.72]
 ```
 
 Everything that is not next to a defect stays where it is in the whole structure. The last framework has the missing clusters that [Cliffe et al.](https://doi.org/10.1038/ncomms5176) found in UiO-66(Hf). For defects that are farther apart, start from a larger cell such as `fcu * 2`.
