@@ -48,8 +48,14 @@ class BlocksByType:
 
     @property
     def edge_bbs(self):
-        """dict of (int, int) to BuildingBlock: Those for the types of edges."""
-        return {t: unit.block for t, unit in self.edges.items()}
+        """dict of (int, int) to BuildingBlock: Those for the types of edges.
+
+        ``None`` stands for nodes that are joined without a linker.
+        """
+        kinds = [tuple(t) for t in self.topology.unique_edge_types.tolist()]
+        return dict.fromkeys(kinds) | {
+            t: unit.block for t, unit in self.edges.items()
+        }
 
 
 def units_on_net(

@@ -58,7 +58,7 @@ def test_every_type_of_node_has_its_unit():
 
     assert names(choice.nodes) == {0: "N10", 1: "N17"}
     assert choice.edges == {}
-    assert choice.edge_bbs == {}
+    assert choice.edge_bbs == {(0, 1): None}
 
 
 def test_different_linkers_on_one_type_are_no_choice_by_type():

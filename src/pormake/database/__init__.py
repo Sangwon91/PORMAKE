@@ -200,7 +200,7 @@ class Database:
 
         Like :attr:`rcsr_topology_list`, this downloads the data of RCSR if
         they are needed and not cached yet. If that is impossible, a warning
-        says so, and only the nets of ``topo_dir`` are searched.
+        says so, and the nets at hand are searched.
 
         Parameters
         ----------
@@ -219,8 +219,9 @@ class Database:
             Name, coordination numbers by node type, number of edge types and
             periodicity of each net. Those with the fewest types of nodes and
             then of edges come first, since most materials have such nets.
-            Nets that RCSR names after another one, such as ``pcu-a``, follow
-            at the end.
+            Nets that RCSR names after another one, such as ``pcu-a``, follow,
+            and at the end those that need the option ``copies`` of
+            :meth:`get_topology`.
 
         Raises
         ------
@@ -238,13 +239,11 @@ class Database:
         nets = {}
         if self.download:
             try:
-                nets = self._rcsr.descriptions(periodicity)
+                nets, errors = self._rcsr.descriptions(periodicity)
             except RcsrError as error:
-                logger.warning(
-                    "Only the nets in %s are searched, not those of RCSR: %s",
-                    self.topo_dir,
-                    error,
-                )
+                errors = [error]
+            for error in errors:
+                logger.warning("Not all nets of RCSR are searched: %s", error)
         # Those of the directory take the place of others with the same name.
         return search(
             nets | self._net_files.descriptions(),

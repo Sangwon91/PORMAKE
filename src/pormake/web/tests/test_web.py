@@ -1105,6 +1105,28 @@ def test_damaged_files_never_crash_the_reader():
 # Python code
 
 
+def test_code_says_that_no_linker_is_meant(client):
+    """Python would warn otherwise. A net of two kinds of nodes needs none."""
+    code = client.post(
+        "/api/code", {"topology": "pcu", "nodes": {"0": "N16"}, "edges": {}}
+    ).json["code"]
+    assert "    (0, 0): None,\n" in code
+    code = client.post(
+        "/api/code",
+        {"topology": "tbo", "nodes": {"0": "N10", "1": "N409"}, "edges": {}},
+    ).json["code"]
+    assert "edge_bbs" not in code
+
+
+def test_wrong_name_of_a_single_atom_lists_the_coordinations(client):
+    answer = client.post(
+        "/api/builds",
+        {"topology": "pcu", "nodes": {"0": "N_octahedron_Fe"}, "edges": {}},
+    )
+    assert answer.status == 404
+    assert "octahedral" in answer.json["error"]
+
+
 def test_code_marks_what_is_still_missing(client):
     """The code can be read while blocks are being chosen."""
     body = {"topology": "tbo", "nodes": {"0": "N10"}, "supercell": "2x1x1"}

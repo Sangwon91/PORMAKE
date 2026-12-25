@@ -44,8 +44,10 @@ a `KeyError`. If RCSR is needed but cannot be reached, the error is a
 `RcsrError`, so that a script can tell "no such net" from "no network".
 
 `Database.find_topologies(coordination_numbers)` searches the same places, but does not need
-RCSR: without a network, it warns and lists the bundled nets. It reads descriptions, and
-builds a `Topology` only for a record that lists no edges.
+RCSR: without a network, it warns and searches the files at hand. It reads descriptions, and
+builds a `Topology` only for rods and for records that list no edges, to leave out those that
+contradict themselves. Three nets are listed although they do not load, because finding
+out would take a second or more for each search: `kpc-a`, `laf` and `qyc`.
 
 ## RCSR
 

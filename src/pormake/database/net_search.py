@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..log import logger, only_warnings
 from ..nets.cgd import read_cgd_nets
-from ..nets.net import NetDescription
+from ..nets.net import AmbiguousNetError, NetDescription
 from ..nets.topology import Topology
 
 
@@ -31,7 +31,8 @@ class NetSummary:
         Number of neighbors of the nodes of type 0, 1, and so on.
     n_edge_types : int or None
         How many kinds of edges the symmetry of the net tells apart. ``None``
-        if the source leaves out the edges and they cannot be found.
+        if the source leaves out the edges, and which ones there are depends on
+        the number of interpenetrating nets, ``copies``.
     periodicity : int
         3 for nets, 2 for layers, 1 for rods.
     """
@@ -48,27 +49,31 @@ class NetFiles:
     def __init__(self, directory: Path):
         """Read nothing yet."""
         self._directory = directory
-        self._known: dict[tuple[str, int], NetDescription | None] = {}
+        self._known: dict[tuple[str, int], NetDescription | str] = {}
 
     def descriptions(self) -> dict[str, NetDescription]:
-        """Return the nets by name. Files without one readable net are left out."""
-        known = {}
+        """Return the nets by name, and warn of files without a readable one."""
+        known, nets = {}, {}
         for path in sorted(self._directory.glob("*.cgd")):
-            key = path.stem, path.stat().st_mtime_ns
-            if key not in self._known:
-                self._known[key] = _read(path)
-            known[key] = self._known[key]
+            try:
+                key = path.stem, path.stat().st_mtime_ns
+            except FileNotFoundError:
+                continue  # It was deleted in the meantime.
+            known[key] = net = self._known.get(key) or _read(path)
+            if isinstance(net, str):
+                logger.warning("The net in %s is left out: %s", path.name, net)
+            else:
+                nets[path.stem] = net
         self._known = known
-        return {name: net for (name, _), net in known.items() if net}
+        return nets
 
 
-def _read(path: Path) -> NetDescription | None:
-    """Read the net in a file, or say why it is left out."""
+def _read(path: Path) -> NetDescription | str:
+    """Return the net in a file, or why there is none."""
     try:
         (net,) = read_cgd_nets(path)
     except (OSError, ValueError) as error:
-        logger.warning("The net in %s is left out: %s", path.name, error)
-        return None
+        return str(error) or type(error).__name__
     return net
 
 
@@ -96,17 +101,19 @@ def search(
     for name, net in nets.items():
         present = Counter(node.coordination_number for node in net.nodes)
         if (
-            periodicity in (None, net.periodicity)
-            and present.keys() == wanted.keys()
-            and present >= wanted
+            periodicity not in (None, net.periodicity)
+            or present.keys() != wanted.keys()
+            or not present >= wanted
         ):
+            continue
+        n_edge_types = len(net.edges)
+        # Every fourth record of a rod contradicts itself, and rods are few.
+        if not net.edges or net.periodicity == 1:
+            n_edge_types = _count_edge_types(net)
+        if n_edge_types != 0:
+            numbers = tuple(node.coordination_number for node in net.nodes)
             found.append(
-                NetSummary(
-                    name,
-                    tuple(node.coordination_number for node in net.nodes),
-                    len(net.edges) or _count_edge_types(net),
-                    net.periodicity,
-                )
+                NetSummary(name, numbers, n_edge_types, net.periodicity)
             )
     return sorted(found, key=_complexity)
 
@@ -129,10 +136,19 @@ def _complexity(net: NetSummary) -> tuple:
 
 @functools.lru_cache(maxsize=4096)
 def _count_edge_types(net: NetDescription) -> int | None:
-    """Count the kinds of edges of a net whose source leaves out the edges."""
+    """Build a net to count its kinds of edges.
+
+    Returns
+    -------
+    int or None
+        0 if the description contradicts itself, ``None`` if it fits several
+        numbers of interpenetrating nets.
+    """
     try:
         with only_warnings():
             topology = Topology.from_net(net)
-    except ValueError:
+    except AmbiguousNetError:
         return None
+    except ValueError:
+        return 0
     return len(set(topology.node_types[topology.edge_indices].tolist()))

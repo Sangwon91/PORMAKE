@@ -135,9 +135,9 @@ methods are the same as well. Please check these points:
   the web page do the same.
 - `Builder.build` takes the saved `framework.info["permutations"]` as they are, without
   turning the list into a dictionary first.
-- Warnings that say what to do: when a block fits its slots poorly, and when nodes are
-  bonded to each other because `edge_bbs` has no linker for their type of edge. An explicit
-  `None` there says that this is intended.
+- Warnings that say what to do: when a block fits its slots poorly, and when
+  `build_by_type` bonds nodes of one type to each other because `edge_bbs` has no linker for
+  them. An explicit `None` there says that this is intended.
 - The option `copies` of `Database.get_topology`, `Topology` and `Topology.from_net`: the
   number of interpenetrating nets. 12 woven nets of RCSR need it, because their record fits
   two numbers, for example `database.get_topo("sql-ww", copies=2)`.

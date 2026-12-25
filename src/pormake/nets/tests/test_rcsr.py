@@ -246,6 +246,25 @@ def test_names_are_sorted_and_filtered_by_periodicity(server):
     assert {"pcu", "hcb", "qaa"} <= set(everything)
 
 
+def test_descriptions_tell_what_is_missing(server, cache):
+    """One file at hand is better than none."""
+    rcsr.RcsrClient().names(2)
+    nets, errors = rcsr.RcsrClient(offline=True).descriptions()
+    assert "hcb" in nets
+    assert [type(error) for error in errors] == [rcsr.RcsrOfflineError] * 2
+    nets, errors = rcsr.RcsrClient(offline=True).descriptions(2)
+    assert "hcb" in nets
+    assert not errors
+
+
+def test_descriptions_wait_only_once_for_a_dead_server(server):
+    server.status = {"primary": 500, "fallback": 500}
+    nets, errors = rcsr.RcsrClient().descriptions()
+    assert not nets
+    assert [type(error) for error in errors] == [rcsr.RcsrDownloadError]
+    assert len(server.requests) == 2
+
+
 def test_names_rejects_unknown_periodicity(server):
     with pytest.raises(ValueError, match="periodicity"):
         rcsr.RcsrClient().names(periodicity=0)

@@ -4,13 +4,20 @@ import socket
 import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 from net_tools import DATA
 
 import pormake
 from pormake.database.net_identity import graph_from_topology, identify
-from pormake.nets.net import NetConnectivityError, NetFormatError
+from pormake.database.net_search import search
+from pormake.nets.net import (
+    NetConnectivityError,
+    NetDescription,
+    NetFormatError,
+    NetNode,
+)
 from pormake.nets.rcsr import (
     RcsrClient,
     RcsrOfflineError,
@@ -452,7 +459,7 @@ class TestFindTopologies:
     def test_a_warning_tells_what_was_not_searched(self, database, caplog):
         """Without network, layers would seem not to exist."""
         assert "hcb" not in self.names(database, 3)
-        assert "not those of RCSR" in caplog.text
+        assert "Not all nets of RCSR are searched" in caplog.text
         caplog.clear()
         self.names(pormake.Database(download=False), 3)
         assert not caplog.messages
@@ -461,8 +468,23 @@ class TestFindTopologies:
         database = pormake.Database(topo_dir=topo_dir, download=False)
         assert "pcu" in self.names(database, 6)
         (topo_dir / "broken.cgd").write_text("CRYSTAL")
-        assert "pcu" in self.names(database, 6)
-        assert "broken.cgd is left out" in caplog.text
+        for _ in range(2):
+            caplog.clear()
+            assert "pcu" in self.names(database, 6)
+            assert "broken.cgd is left out" in caplog.text
+
+    def test_a_record_that_contradicts_itself_is_left_out(self):
+        """Such nets do not load, so nobody could build on them."""
+        node = NetNode("V1", 3, (1 / 3, 2 / 3, 0.0))
+        cell = (1.0, 1.0, 10.0, 90.0, 90.0, 120.0)
+        good = NetDescription("good", "P6/mmm", cell, (node,), (), 2)
+        bad = replace(
+            good, name="bad", nodes=(replace(node, coordination_number=5),)
+        )
+        assert [n.name for n in search({"bad": bad, "good": good}, [3])] == [
+            "good"
+        ]
+        assert search({"bad": bad}, [5]) == []
 
     @pytest.mark.parametrize(
         ("numbers", "options"),

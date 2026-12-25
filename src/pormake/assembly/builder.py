@@ -274,9 +274,8 @@ class Builder:
         edge slot that tells such classes apart. It can be used as a key
         too, and takes priority over the pair of node types.
 
-        Edges covered by neither key are left empty (``None``), so their
-        nodes are bonded to each other. Between nodes of one type this is
-        seldom meant, and a warning tells about it.
+        Edges covered by neither key are logged and left empty (``None``),
+        producing direct node-to-node bonds.
 
         Entries for edges that the net does not have are ignored, so one
         dictionary can serve several nets. If at the same time an edge of
@@ -313,7 +312,7 @@ class Builder:
         bbs = [None] * topology.n_slots
 
         node_types = topology.unique_node_types.tolist()
-        absent = [t for t in node_types if node_bbs.get(t) is None]
+        absent = [t for t in node_types if _lookup(node_bbs, t) is None]
         if absent:
             raise ValueError(
                 f"{topology.name} has nodes of the types {node_types}, but "
@@ -323,19 +322,15 @@ class Builder:
             bbs[i] = node_bbs[topology.node_types[i]].copy()
 
         edge_bbs = _normalize_edge_types(edge_bbs or {})
+        undefined = _find_undefined_edges(topology, edge_bbs)
 
-        types, undefined = set(), set()
+        types = set()
         for i in topology.edge_indices:
-            t = int(topology.node_types[i])
-            pair = tuple(sorted(int(n) for n in topology.edge_types[i]))
+            t, pair = _types_of_edge(topology, i)
             types |= {t, pair}
-            if t not in edge_bbs:
-                t = pair
-            if t not in edge_bbs:
-                undefined.add(t)
-                continue
-            if edge_bbs[t] is not None:
-                bbs[i] = edge_bbs[t].copy()
+            bb = edge_bbs.get(t if t in edge_bbs else pair)
+            if bb is not None:
+                bbs[i] = bb.copy()
 
         missing = [
             t for t, bb in edge_bbs.items() if t not in types and bb is not None
@@ -347,21 +342,8 @@ class Builder:
                 f"{sorted(undefined)}, for which it holds none. Use None as "
                 "the value to leave edges empty."
             )
-        for t in sorted(undefined):
-            if t[0] == t[1]:
-                logger.warning(
-                    "The nodes of type %d of %s are bonded to each other, "
-                    "because edge_bbs holds no linker for %s. If that is "
-                    "right, say so with edge_bbs={%s: None}.",
-                    t[0],
-                    topology.name,
-                    t,
-                    t,
-                )
-            else:
-                logger.info(
-                    "No edge building block for type %s in edge_bbs.", t
-                )
+        for t in undefined:
+            logger.info("No edge building block for type %s in edge_bbs.", t)
 
         return bbs
 
@@ -383,7 +365,10 @@ class Builder:
         edge_bbs : dict, optional
             Maps edge type (tuple of two ints) or edge class (negative
             int) to its linker building block, see
-            :meth:`make_bbs_by_type`. Defaults to no edge blocks.
+            :meth:`make_bbs_by_type`. Defaults to no edge blocks. A warning
+            tells if nodes of one type are bonded to each other for want of a
+            linker, which is seldom meant. An explicit ``None`` as the value
+            says that it is.
         **kwargs
             Forwarded to :meth:`build` (``permutations``, ``accuracy``,
             ``wrap``, ``optimize_orientation``, ``gap``, ``mirror``,
@@ -395,6 +380,8 @@ class Builder:
             The assembled framework.
         """
         bbs = self.make_bbs_by_type(topology, node_bbs, edge_bbs)
+        # Whoever makes the list first may still fill the empty slots.
+        _warn_missing_linkers(topology, edge_bbs)
         return self.build(topology, bbs, **kwargs)
 
     def build(
@@ -622,7 +609,7 @@ class Builder:
         bbs, symmetrized = _symmetrize(bbs, symmetrize)
         gains = {id(bbs[i]): bbs[i] for i in topology.node_indices}
         gains = {key: mirror_gain(bb, mirror) for key, bb in gains.items()}
-        _check_permutations(topology, bbs, given, gains, mirror)
+        suited = _check_permutations(topology, bbs, given, gains, mirror)
         if mirror is None:
             _report_unused_mirror_images(topology, bbs, given, gains)
 
@@ -657,6 +644,7 @@ class Builder:
                 )
                 cells, result, bbs = better, larger, bbs * n_cells
                 given = _repeat(given, n_slots, n_cells)
+                suited = _repeat(suited, n_slots, n_cells)
                 stand_ins = _repeat(stand_ins, n_slots, n_cells)
             better = None
         topology, edges, draft = result.topology, result.edges, result.draft
@@ -671,7 +659,7 @@ class Builder:
                 " and ".join(sorted({bbs[i].name for i in chiral})),
             )
         if draft.has_room:
-            _warn_poor_fits(topology, draft)
+            _warn_poor_fits(topology, draft, suited)
             _warn_long_joints(topology, draft.joint_lengths)
             _warn_lonely_atoms(topology, draft)
             if draft.contact < CLASH_FRACTION:
@@ -1416,9 +1404,54 @@ def _normalize_edge_types(edge_bbs):
     return normalized
 
 
+def _lookup(blocks, node_type):
+    """Return the block for a node type, None if there is none.
+
+    A list serves as well as a dictionary, since types count from 0.
+    """
+    try:
+        return blocks[node_type]
+    except LookupError:
+        return None
+
+
+def _types_of_edge(topology, slot):
+    """Return the class of an edge and the sorted types of its nodes."""
+    pair = tuple(sorted(int(n) for n in topology.edge_types[slot]))
+    return int(topology.node_types[slot]), pair
+
+
+def _find_undefined_edges(topology, edge_bbs):
+    """Return the pairs of node types that normalized linkers leave out."""
+    kinds = {_types_of_edge(topology, i) for i in topology.edge_indices}
+    return sorted(
+        {
+            pair
+            for t, pair in kinds
+            if t not in edge_bbs and pair not in edge_bbs
+        }
+    )
+
+
+def _warn_missing_linkers(topology, edge_bbs):
+    """Tell the user about nodes that are bonded to others of their type."""
+    edge_bbs = _normalize_edge_types(edge_bbs or {})
+    for pair in _find_undefined_edges(topology, edge_bbs):
+        if pair[0] == pair[1]:
+            logger.warning(
+                "The nodes of type %d of %s are bonded to each other, because "
+                "edge_bbs holds no linker for %s. If that is right, say so "
+                "with edge_bbs={%s: None}.",
+                pair[0],
+                topology.name,
+                pair,
+                pair,
+            )
+
+
 def _by_slot(topology, permutations):
     """Return the given permutations as a dictionary by slot."""
-    if permutations is None:
+    if permutations is None or len(permutations) == 0:
         return {}
     if not isinstance(permutations, Mapping):
         permutations = list(permutations)
@@ -1643,13 +1676,20 @@ def _find_best(drafts):
 def _check_permutations(topology, bbs, given, gains, mirror):
     """Tell the user about permutations of nodes that do not fit.
 
+    Returns
+    -------
+    dict
+        The slots whose blocks have the right shape, as keys, with the RMSD
+        that is possible. If such a block fits poorly, it is because of the
+        permutation.
+
     Raises
     ------
     ValueError
         If a permutation only fits the mirror image of a block and ``mirror``
         is ``False``.
     """
-    misfits, inverted = [], {}
+    misfits, inverted, suited = [], {}, {}
     for i in map(int, topology.node_indices):
         if i not in given:
             continue
@@ -1658,6 +1698,8 @@ def _check_permutations(topology, bbs, given, gains, mirror):
         points = bb.local_structure().positions
         rmsd = good_fits(target, points, gain, given[i])[0].rmsd
         best = good_fits(target, points, gain)[0].rmsd
+        if best <= GOOD_FIT:
+            suited[i] = best
         if rmsd > max(best + MAX_EXCESS_RMSD, best * MAX_EXCESS_RATIO):
             misfits.append((rmsd, best))
         if gain == 0:
@@ -1696,6 +1738,7 @@ def _check_permutations(topology, bbs, given, gains, mirror):
             else "but its stereocenters forbid that; pass mirror=True to "
             "allow it",
         )
+    return suited
 
 
 def _order_linker(topology, edge, bbs, given):
@@ -2084,13 +2127,18 @@ def _settle(draft, edges, gap, regular_cell, may_settle):
     return result
 
 
-def _warn_poor_fits(topology, draft):
-    """Tell the user about nodes that have another shape than their slots."""
+def _warn_poor_fits(topology, draft, suited):
+    """Tell the user about nodes that have another shape than their slots.
+
+    Those on the slots ``suited`` have the right one, see
+    :func:`_check_permutations`.
+    """
     worst = {}
     for rmsd, slot in zip(draft.rmsds, topology.node_indices, strict=True):
         bb = draft.blocks[slot]
         # A vacancy has no shape that could matter.
-        if rmsd > GOOD_FIT and bb.atoms.numbers.any():
+        is_known = slot in suited or not bb.atoms.numbers.any()
+        if rmsd > GOOD_FIT and not is_known:
             key = bb.name, int(topology.node_types[slot])
             worst[key] = max(rmsd, worst.get(key, 0.0))
     for (name, node_type), rmsd in worst.items():
