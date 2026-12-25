@@ -6,6 +6,7 @@ connection points, which lie on edges. A rod or sheet has an edge to its own nex
 period, too, along which nothing lies: it is what makes the net repeat there.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass
 
 import ase
@@ -14,10 +15,11 @@ import numpy as np
 
 from ..assembly.framework import Framework
 from ..assembly.rigid_blocks import bond_steps
-from ..assembly.twist import unit
+from ..contacts import closest_contact, number_parts
 from ..nets.net import plain_net
+from ..nets.periodic_graph import lattice_basis
 from ..nets.topology import Topology
-from .block_net import Junction, outward
+from .block_net import Junction
 from .periodic_joints import BEND_LENGTH, block_sites
 
 
@@ -201,8 +203,59 @@ def lay_net(topology, edges, cell, places):
     return net
 
 
+@dataclass(frozen=True, eq=False)
+class Piece:
+    """A block of a solution, or what takes its place, in a framework.
+
+    Attributes
+    ----------
+    slot : int
+        Its slot in the net of the framework.
+    body : int
+        Its number in the solution.
+    step : tuple of int
+        The unit cell of the solution that it is taken from.
+    block : BuildingBlock or PeriodicBlock
+        The block at its place in the framework.
+    """
+
+    slot: int
+    body: int
+    step: tuple
+    block: object
+
+
+class Cells:
+    """The unit cells of a solution that make up the cell of a framework.
+
+    Parameters
+    ----------
+    vectors : numpy.ndarray of int, shape (3, 3)
+        The lattice vectors of the framework in terms of those of the solution.
+    """
+
+    def __init__(self, vectors):
+        """Remember the vectors and their inverse."""
+        self.vectors = np.asarray(vectors, dtype=int)
+        self._inverse = np.linalg.inv(self.vectors)
+
+    def split(self, step):
+        """Tell in which cell of the framework a cell of the solution lies.
+
+        Returns
+        -------
+        home : tuple of int
+            The equivalent cell of the solution in the first cell of the framework.
+        image : numpy.ndarray of int, shape (3,)
+            The cell of the framework.
+        """
+        step = np.asarray(step, dtype=int)
+        image = np.floor(step @ self._inverse + 1e-6).astype(int)
+        return tuple((step - image @ self.vectors).tolist()), image
+
+
 def framework_of(solution, slots, topology, *, mirrored=(), wrap=True):
-    """Merge placed blocks into a framework.
+    """Merge placed blocks into a framework of one unit cell.
 
     Every pair of connection points becomes a bond between the atoms that hold them.
 
@@ -222,126 +275,247 @@ def framework_of(solution, slots, topology, *, mirrored=(), wrap=True):
     Returns
     -------
     Framework
-        Its atoms are in the order of the slots. ``info`` has the entries that
+        See :func:`merge`.
+    """
+    n = len(slots.vertices)
+    slot = {body: k for k, body in enumerate(slots.vertices)}
+    for k, edge in enumerate(slots.edges):
+        slot |= dict.fromkeys(edge.linkers, n + k)
+    between = {
+        _named(*edge.ends, tuple(edge.image)): n + k
+        for k, edge in enumerate(slots.edges)
+    }
+    edge_slots = {}
+    for k, (a, _, b, _, *image) in enumerate(
+        np.asarray(solution.net.joints).tolist()
+    ):
+        found = next((slot[body] for body in (a, b) if slot[body] >= n), None)
+        if found is None:
+            found = between.get(_named(slot[a], slot[b], tuple(image)), -1)
+        edge_slots[k, (0, 0, 0)] = found
+    pieces = [
+        Piece(slot[body], body, (0, 0, 0), solution.blocks[body])
+        for body in slots.order
+    ]
+    return merge(
+        solution,
+        pieces,
+        Cells(np.eye(3)),
+        edge_slots,
+        topology,
+        mirrored=mirrored,
+        wrap=wrap,
+        contact=solution.min_contact,
+    )
+
+
+def merge(
+    solution,
+    pieces,
+    cells,
+    edge_slots,
+    topology,
+    *,
+    mirrored=(),
+    wrap=True,
+    contact=None,
+):
+    """Merge the blocks of one or many cells of a solution into a framework.
+
+    Every pair of connection points becomes a bond between the atoms that hold them.
+    Where one of them has none, because a block is missing, there is no bond.
+
+    Parameters
+    ----------
+    solution : Solution
+        The blocks at their places.
+    pieces : list of Piece
+        Every block of the framework, in the order of the slots.
+    cells : Cells
+        Which cells of the solution the framework has.
+    edge_slots : dict
+        Maps the number of a joint, and the cell that its first block is taken from,
+        to the slot of its edge.
+    topology : Topology
+        The net in its final geometry.
+    mirrored : iterable of int, optional
+        The blocks of the solution that are the mirror images of those given.
+    wrap : bool, optional
+        Whether to move all atoms into the unit cell.
+    contact : float, optional
+        The closest contact. By default it is measured.
+
+    Returns
+    -------
+    Framework
+        Its atoms are in the order of the pieces. ``info`` has the entries that
         :meth:`~pormake.rods_sheets.periodic_builder.PeriodicBuilder.build`
         describes, and the ``strain`` that was left.
     """
     net = solution.net
-    atoms = ase.Atoms(cell=solution.cell, pbc=True)
-    index, bonds, images, types = {}, [], [], []
-    for body in slots.order:
-        block, rows = solution.blocks[body], net.periods[body]
-        real = block.atoms.numbers != 0
-        number = np.full(block.n_atoms, -1)
+    atoms = ase.Atoms(cell=cells.vectors @ solution.cell, pbc=True)
+    bonds, images, types = [], [], []
+    numbers, places = [], {}
+    for k, piece in enumerate(pieces):
+        real = piece.block.atoms.numbers != 0
+        number = np.full(piece.block.n_atoms, -1)
         number[real] = len(atoms) + np.arange(np.count_nonzero(real))
-        index[body] = number
-        part = block.atoms[real]
+        numbers.append(number)
+        part = piece.block.atoms[real]
         atoms += ase.Atoms(
             part.numbers,
             part.positions,
             charges=part.get_initial_charges(),
         )
+        home, image = cells.split(piece.step)
+        places[piece.body, home] = k, image
+
+    def partner(piece, body, step):
+        """Return the piece of a block next to one, and its unit cell."""
+        home, image = cells.split(np.add(piece.step, step))
+        k, own = places[body, home]
+        return k, (image - own).tolist()
+
+    for k, piece in enumerate(pieces):
+        block, rows = piece.block, net.periods[piece.body]
         steps = bond_steps(block) @ np.reshape(rows, (-1, 3)).astype(int)
         done = set()
         for (i, j), step, kind in zip(
-            number[block.bonds].tolist(),
-            steps.tolist(),
-            block.bond_types,
-            strict=True,
+            block.bonds.tolist(), steps.tolist(), block.bond_types, strict=True
         ):
             # Some files of the database list a bond in both directions.
             back = (j, i, *(-n for n in step))
-            if min(i, j) < 0 or back in done or (i, j, *step) in done:
+            if back in done or (i, j, *step) in done:
                 continue
             done.add((i, j, *step))
-            bonds.append((i, j))
-            images.append(step)
+            other, image = (
+                partner(piece, piece.body, step) if any(step) else (k, [0] * 3)
+            )
+            ends = int(numbers[k][i]), int(numbers[other][j])
+            if min(ends) < 0:
+                continue
+            bonds.append(ends)
+            images.append(image)
             types.append(kind)
-    anchors = [block_sites(block).anchors for block in solution.blocks]
-    for a, p, b, q, *image in np.asarray(net.joints).tolist():
-        bonds.append((index[a][anchors[a][p]], index[b][anchors[b][q]]))
-        images.append(image)
-        types.append("S")
-    return Framework(
-        atoms,
-        np.array(bonds, dtype=int),
-        types,
-        _describe(solution, slots, topology, mirrored),
-        wrap,
-        np.array(images, dtype=int),
-    )
+    of_body = defaultdict(list)
+    for k, piece in enumerate(pieces):
+        of_body[piece.body].append(k)
+    anchors = [piece.block.anchors for piece in pieces]
+    met = []
+    for number, (a, p, b, q, *image) in enumerate(
+        np.asarray(net.joints).tolist()
+    ):
+        for one in of_body[a]:
+            two, cell = partner(pieces[one], b, image)
+            ends = anchors[one][p], anchors[two][q]
+            if min(ends) < 0:
+                continue
+            bonds.append((numbers[one][ends[0]], numbers[two][ends[1]]))
+            images.append(cell)
+            types.append("S")
+            met.append(
+                (number, edge_slots[number, pieces[one].step], one, p, two, q)
+            )
+    bonds = np.array(bonds, dtype=int).reshape(-1, 2)
+    images = np.array(images, dtype=int).reshape(-1, 3)
+    if contact is None:
+        parts, lattices = _parts(solution, pieces, cells)
+        contact = closest_contact(atoms, bonds, images, parts, lattices)
+    info = _describe(solution, pieces, topology, met, contact, set(mirrored))
+    return Framework(atoms, bonds, types, info, wrap, images)
 
 
-def _describe(solution, slots, topology, mirrored):
+def _parts(solution, pieces, cells):
+    """Number the parts of all blocks, and give the lattices of endless ones.
+
+    All periods of a rod or sheet are one part.
+    """
+    numbers = number_parts([piece.block for piece in pieces])
+    ends = np.cumsum([0, *(piece.block.n_atoms for piece in pieces)])
+    first, lattices = {}, {}
+    for piece, start, end in zip(pieces, ends[:-1], ends[1:], strict=True):
+        rows = np.reshape(solution.net.periods[piece.body], (-1, 3))
+        if not len(rows) or getattr(piece.block, "replaces", None) is not None:
+            continue
+        rows = rows.astype(int)
+        basis = lattice_basis(np.vstack([cells.vectors, rows]))
+        key = piece.body, Cells(basis).split(piece.step)[0]
+        part = first.setdefault(key, int(numbers[start]))
+        numbers[start:end] = part
+        lattices[part] = rows @ solution.cell
+    real = np.concatenate([piece.block.atoms.numbers for piece in pieces]) != 0
+    return numbers[real], lattices
+
+
+def _describe(solution, pieces, topology, met, contact, mirrored):
     """Return what ``Framework.info`` holds."""
-    n = len(slots.vertices)
-    slot = {body: k for k, body in enumerate(slots.vertices)}
-    located = [solution.blocks[body] for body in slots.vertices]
-    for k, edge in enumerate(slots.edges):
-        located.append(tuple(solution.blocks[b] for b in edge.linkers) or None)
-        slot |= dict.fromkeys(edge.linkers, n + k)
-    junctions = _junctions(solution, slots, slot)
-    gaps = {}
-    for junction in junctions:
-        gaps.setdefault(junction.edge, []).append(junction.gap)
-    rmsds = [np.sqrt(np.mean(np.square(g))) for g in gaps.values()]
+    is_node = np.zeros(topology.n_slots, dtype=bool)
+    is_node[topology.node_indices] = True
+    held = defaultdict(list)
+    for piece in pieces:
+        held[piece.slot].append(piece.block)
+    located = [
+        blocks[0]
+        if is_node[slot] and len(blocks) == 1
+        else tuple(blocks) or None
+        for slot, blocks in ((k, held[k]) for k in range(topology.n_slots))
+    ]
+    sites = [block_sites(block) for block in solution.blocks]
+    junctions, gaps = [], defaultdict(list)
+    for number, edge, one, p, two, q in met:
+        a, b = pieces[one].body, pieces[two].body
+        twist = _twist(sites[a], p, sites[b], q)
+        for k, point in ((one, p), (two, q)):
+            if not is_node[pieces[k].slot]:
+                continue
+            points = pieces[k].block.connection_point_indices
+            junctions.append(
+                Junction(
+                    edge=edge,
+                    node=pieces[k].slot,
+                    connection_point=int(points[point]),
+                    gap=float(solution.gaps[number]),
+                    bend=float(solution.bends[number]),
+                    twist=twist,
+                )
+            )
+            gaps[edge].append(junctions[-1].gap)
+    rmsds = [float(np.sqrt(np.mean(np.square(g)))) for g in gaps.values()]
     twists = [j.twist for j in junctions if not np.isnan(j.twist)]
     bends = 2 * np.sin(np.radians(solution.bends) / 2)
+    misfit = np.sum(solution.gaps**2) + BEND_LENGTH**2 * np.sum(bends**2)
     return {
         "topology": topology,
         "located_bbs": located,
         "junctions": junctions,
-        "max_gap": float(solution.gaps.max()),
-        "max_bend": float(solution.bends.max()),
+        "max_gap": max((j.gap for j in junctions), default=0.0),
+        "max_bend": max((j.bend for j in junctions), default=0.0),
         "max_twist": max(twists) if twists else np.nan,
-        "min_contact": solution.min_contact,
-        "mirrored": tuple(sorted(slot[body] for body in mirrored)),
-        "strains": {
-            slot[body]: solution.strains[body]
-            for body, rows in enumerate(solution.net.periods)
-            if len(rows)
-        },
-        "relax_obj": float(
-            np.sum(solution.gaps**2) + BEND_LENGTH**2 * np.sum(bends**2)
+        "min_contact": contact,
+        "mirrored": tuple(
+            sorted({piece.slot for piece in pieces if piece.body in mirrored})
         ),
-        "max_rmsd": float(max(rmsds)),
-        "mean_rmsd": float(np.mean(rmsds)),
+        "strains": {
+            piece.slot: solution.strains[piece.body]
+            for piece in pieces
+            if len(solution.net.periods[piece.body])
+        },
+        "relax_obj": float(misfit) * len({piece.step for piece in pieces}),
+        "max_rmsd": max(rmsds, default=0.0),
+        "mean_rmsd": float(np.mean(rmsds or [0.0])),
         "strain": solution.strain,
     }
 
 
-def _junctions(solution, slots, slot):
-    """Return a junction for each side of a joint that is a vertex."""
-    net, n = solution.net, len(slots.vertices)
-    between = {
-        _named(*edge.ends, tuple(edge.image)): n + k
-        for k, edge in enumerate(slots.edges)
-    }
-    sites = [block_sites(block) for block in solution.blocks]
-    junctions = []
-    for k, (a, p, b, q, *image) in enumerate(np.asarray(net.joints).tolist()):
-        one, two = sites[a].normals[p], sites[b].normals[q]
-        axis = unit(outward(solution.blocks[a])[p])
-        one, two = (v - (v @ axis) * axis for v in (one, two))
-        norms = np.linalg.norm(one) * np.linalg.norm(two)
-        twist = np.nan
-        if norms > 0.1:
-            cosine = np.clip(abs(one @ two) / norms, 0.0, 1.0)
-            twist = float(np.degrees(np.arccos(cosine)))
-        edge = next((slot[body] for body in (a, b) if slot[body] >= n), None)
-        if edge is None:
-            edge = between.get(_named(slot[a], slot[b], tuple(image)), -1)
-        for body, point in ((a, p), (b, q)):
-            if slot[body] < n:
-                points = solution.blocks[body].connection_point_indices
-                junctions.append(
-                    Junction(
-                        edge=edge,
-                        node=slot[body],
-                        connection_point=int(points[point]),
-                        gap=float(solution.gaps[k]),
-                        bend=float(solution.bends[k]),
-                        twist=twist,
-                    )
-                )
-    return junctions
+def _twist(one, p, other, q):
+    """Return the angle in degrees between the planes that meet at a joint."""
+    axis = one.directions[p]
+    first, second = (
+        normal - (normal @ axis) * axis
+        for normal in (one.normals[p], other.normals[q])
+    )
+    norms = np.linalg.norm(first) * np.linalg.norm(second)
+    if norms <= 0.1:
+        return np.nan
+    cosine = np.clip(abs(first @ second) / norms, 0.0, 1.0)
+    return float(np.degrees(np.arccos(cosine)))

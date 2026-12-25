@@ -1,0 +1,413 @@
+"""Nets that hold rods or sheets next to finite blocks, or rods that cross."""
+
+import numpy as np
+import pytest
+
+import pormake as pm
+from pormake.assembly.capping import remove_linkers, remove_nodes
+from pormake.nets.net import NetDescription, NetEdge, NetNode
+from pormake.rods_sheets.block_net import PeriodicBuildError
+from pormake.rods_sheets.mixed_nets import find_strands
+from pormake.rods_sheets.tests.test_block_net import (
+    HALF,
+    PERIOD,
+    SPAN,
+    rod,
+    star,
+)
+from pormake.rods_sheets.tests.test_build_periodic import (
+    MOF_74,
+    TETRAGONAL,
+    layer,
+    same_bonds,
+)
+
+
+def net(name, cell, nodes, edges, periodicity):
+    """Return a net without symmetry from fractional coordinates.
+
+    ``edges`` holds the numbers of two nodes and the cell of the second one.
+    """
+    places = [np.array(place, dtype=float) for _, place in nodes]
+    return pm.Topology.from_net(
+        NetDescription(
+            name=name,
+            space_group="P1",
+            cell=cell,
+            nodes=tuple(
+                NetNode(
+                    f"V{k}",
+                    sum((i == k) + (j == k) for i, j, _ in edges),
+                    tuple(place),
+                )
+                for k, place in enumerate(places)
+            ),
+            edges=tuple(
+                NetEdge(
+                    tuple((places[i] + places[j] + image) / 2),
+                    (tuple(places[i]), tuple(places[j] + image)),
+                )
+                for i, j, image in edges
+            ),
+            periodicity=periodicity,
+        )
+    )
+
+
+def honeycomb():
+    """Return the layer hcb with a node type for either kind of node."""
+    return net(
+        "hcb-b",
+        (np.sqrt(3), np.sqrt(3), 1.0, 90.0, 90.0, 120.0),
+        [("A", (1 / 3, 2 / 3, 0)), ("B", (2 / 3, 1 / 3, 0))],
+        [(0, 1, (0, 0, 0)), (0, 1, (-1, 0, 0)), (0, 1, (0, 1, 0))],
+        2,
+    )
+
+
+def crossing():
+    """Return a net with strands along a and strands along b."""
+    return net(
+        "crossed",
+        (1.0, 1.0, 2.0, 90.0, 90.0, 90.0),
+        [("A", (0, 0, 0)), ("B", (0, 0, 0.5))],
+        [
+            (0, 0, (1, 0, 0)),
+            (1, 1, (0, 1, 0)),
+            (0, 1, (0, 0, 0)),
+            (1, 0, (0, 0, 1)),
+        ],
+        3,
+    )
+
+
+@pytest.fixture(scope="module")
+def database():
+    """Return the bundled blocks and nets."""
+    return pm.Database()
+
+
+@pytest.fixture(scope="module")
+def builder():
+    """Return a builder of rods and sheets."""
+    return pm.PeriodicBuilder()
+
+
+def blocks_on(topology, nodes, edges=None):
+    """Return the block of every slot."""
+    return pm.Builder().make_bbs_by_type(topology, nodes, edges)
+
+
+def n_partners(framework):
+    """Return how many bonds each atom has, sorted by element."""
+    counts = np.bincount(
+        framework.bonds.ravel(), minlength=len(framework.atoms)
+    )
+    return sorted(zip(framework.atoms.symbols, counts.tolist(), strict=True))
+
+
+def lengths(framework):
+    """Return the lengths of all bonds."""
+    first, second = framework.bonds.T
+    images = framework.bond_images
+    atoms = framework.atoms
+    return np.linalg.norm(
+        atoms.positions[second]
+        + images @ atoms.cell.array
+        - atoms.positions[first],
+        axis=1,
+    )
+
+
+# --- Parallel rods with finite nodes ------------------------------------------
+
+
+def test_rods_and_flat_nodes(builder):
+    """The distance of rod and node, and so the cell, can be written down."""
+    topology = honeycomb()
+    built = builder.build_by_type(topology, {0: rod(3), 1: star(3)})
+
+    side = np.sqrt(3) * (2.0 + HALF + 1.5 + HALF)
+    assert built.atoms.cell.cellpar() == pytest.approx(
+        [side, side, PERIOD, 90, 90, 120], abs=1e-3
+    )
+    assert built.info["max_gap"] < 1e-3
+    # Six bonds in the rod, three in the node and three between them.
+    assert len(built.bonds) == 12
+    assert lengths(built).max() < 2.7
+    assert built.info["located_bbs"][1].name == "star3"
+
+
+def test_linkers_between_rods_and_nodes(builder, database):
+    linker = database.get_bb("E1")
+    built = builder.build_by_type(
+        honeycomb(), {0: rod(3), 1: star(3)}, {(0, 1): linker}
+    )
+
+    long = np.linalg.norm(np.diff(linker.connection_points, axis=0))
+    side = np.sqrt(3) * (2.0 + HALF + long + 1.5 + HALF)
+    assert built.atoms.cell.cellpar()[:3] == pytest.approx(
+        [side, side, PERIOD], abs=0.02
+    )
+    assert built.info["min_contact"] > 0.75
+
+
+@pytest.mark.parametrize("n_arms", [4, 6])
+def test_nodes_are_copied_along_the_rod(builder, n_arms):
+    """One finite node per period cannot serve all places of a long rod."""
+    short = rod(n_arms // 2)
+    double = short.fitted([2], 2 * short.lattice)
+    topology = (
+        honeycomb()
+        if n_arms == 6
+        else net(
+            "chains",
+            (1.0, 1.0, 1.0, 90.0, 90.0, 90.0),
+            [("A", (0, 0, 0)), ("B", (0.5, 0, 0)), ("C", (0, 0.5, 0))],
+            [
+                (0, 1, (0, 0, 0)),
+                (1, 0, (1, 0, 0)),
+                (0, 2, (0, 0, 0)),
+                (2, 0, (0, 1, 0)),
+            ],
+            2,
+        )
+    )
+    if n_arms == 4:
+        four = rod(4)
+        double = four.fitted([2], 2 * four.lattice)
+        blocks = {0: double, 1: star(2), 2: star(2)}
+    else:
+        blocks = {0: double, 1: star(3)}
+    built = builder.build_by_type(topology, blocks)
+
+    assert built.info["max_gap"] < 1e-3
+    assert built.atoms.cell.lengths()[2] == pytest.approx(2 * PERIOD)
+    assert len(built.info["located_bbs"][1]) == 2
+
+
+def test_a_finite_node_with_two_ends_is_a_linker(builder, database):
+    """The same crystal comes out if linkers are called nodes."""
+    al = database.get_bb("Al-MIL-53")
+    linker = database.get_bb("E1")
+    sql = layer("sql", TETRAGONAL, 1.0, 4, (0.0, 0.0, 0.0))
+    known = builder.build_by_type(sql, {0: al}, {(0, 0): linker})
+    dense = net(
+        "sql-e",
+        (1.0, 1.0, 1.0, 90.0, 90.0, 90.0),
+        [("A", (0, 0, 0)), ("B", (0.5, 0, 0)), ("C", (0, 0.5, 0))],
+        [
+            (0, 1, (0, 0, 0)),
+            (1, 0, (1, 0, 0)),
+            (0, 2, (0, 0, 0)),
+            (2, 0, (0, 1, 0)),
+        ],
+        2,
+    )
+    found = builder.build_by_type(dense, {0: al, 1: linker, 2: linker})
+
+    assert n_partners(found) == n_partners(known)
+    assert found.atoms.cell.volume == pytest.approx(
+        known.atoms.cell.volume, rel=0.02
+    )
+
+
+def test_a_repeated_net_has_the_same_crystal_and_can_have_defects(
+    builder, database
+):
+    linker, small = database.get_bb("E1"), honeycomb()
+    blocks = {0: rod(3), 1: star(3)}
+    one = builder.build_by_type(small, blocks, {(0, 1): linker})
+    topology = small * (2, 1, 3)
+    bbs = blocks_on(topology, blocks, {(0, 1): linker})
+    whole = builder.build(topology, bbs)
+
+    assert len(whole.atoms) == 6 * len(one.atoms)
+    assert len(whole.bonds) == 6 * len(one.bonds)
+    assert whole.atoms.cell.volume == pytest.approx(6 * one.atoms.cell.volume)
+    assert whole.info["min_contact"] == pytest.approx(
+        one.info["min_contact"], abs=1e-6
+    )
+
+    linker_atoms = linker.n_atoms - 2
+    edge = int(topology.edge_indices[0])
+    capped = builder.build(topology, remove_linkers(topology, bbs, [edge]))
+    assert len(capped.atoms) == len(whole.atoms) - linker_atoms + 2
+    assert capped.atoms.cell.array == pytest.approx(whole.atoms.cell.array)
+
+    types = topology.node_types
+    node = next(i for i in topology.node_indices if types[i] == 1)
+    without = builder.build(topology, remove_nodes(topology, bbs, [int(node)]))
+    # The node has four atoms, and each of its linkers leaves a cap on a rod.
+    assert len(without.atoms) == len(whole.atoms) - 4 - 3 * linker_atoms + 3
+
+    axis = next(i for i in topology.node_indices if types[i] == 0)
+    hollow = builder.build(topology, remove_nodes(topology, bbs, [int(axis)]))
+    # A rod goes through all three layers.
+    assert len(hollow.atoms) == len(whole.atoms) - 3 * (
+        6 + 3 * linker_atoms - 3
+    )
+    for framework in (capped, without, hollow):
+        assert lengths(framework).max() < 2.7
+
+
+def test_the_same_twice(builder, database):
+    """Nothing in the search depends on chance."""
+    results = [
+        builder.build_by_type(
+            honeycomb(),
+            {0: rod(3), 1: star(3)},
+            {(0, 1): database.get_bb("E1")},
+        )
+        for _ in range(2)
+    ]
+    assert np.array_equal(
+        results[0].atoms.positions, results[1].atoms.positions
+    )
+
+
+# --- Sheets with finite nodes ------------------------------------------------
+
+
+def test_pillars_may_be_nodes(builder, database):
+    """A stack with pillars on nodes is that with pillars on edges."""
+    sheet, pillar = database.get_bb("Zn2-bdc2"), database.get_bb("dabco")
+    known = builder.build_by_type(pm.stack(), {0: sheet}, {(0, 0): pillar})
+    topology = net(
+        "stack-e",
+        (10.0, 10.0, 2.0, 90.0, 90.0, 90.0),
+        [("A", (0, 0, 0)), ("B", (0, 0, 0.5))],
+        [(0, 1, (0, 0, 0)), (1, 0, (0, 0, 1))],
+        1,
+    )
+    found = builder.build_by_type(topology, {0: sheet, 1: pillar})
+
+    assert n_partners(found) == n_partners(known)
+    assert found.atoms.cell.cellpar() == pytest.approx(
+        known.atoms.cell.cellpar(), abs=0.05
+    )
+
+
+# --- Rods on strands ---------------------------------------------------------
+
+
+def test_rods_that_cross(builder):
+    topology = crossing()
+    blocks = {0: rod(2), 1: rod(2)}
+    edges = {(0, 0): rod(2), (1, 1): rod(2)}
+    built = builder.build_by_type(topology, blocks, edges)
+    assert built.atoms.cell.cellpar() == pytest.approx(
+        [PERIOD, PERIOD, 2 * SPAN, 90, 90, 90], abs=1e-3
+    )
+    assert built.info["max_bend"] < 0.1
+
+    big = builder.build_by_type(topology * (2, 2, 1), blocks, edges)
+    assert len(big.atoms) == 4 * len(built.atoms)
+    assert big.atoms.cell.volume == pytest.approx(4 * built.atoms.cell.volume)
+
+
+def test_crossing_rods_have_periods_of_their_own(builder):
+    """Two different rods cannot lie on one strand, so the edges are clear."""
+    built = builder.build_by_type(crossing(), {0: rod(2), 1: rod(2, 5.0)})
+    assert sorted(built.atoms.cell.lengths()) == pytest.approx(
+        [PERIOD, 5.0, 2 * SPAN], abs=1e-3
+    )
+
+
+def test_al_mil_53_on_sra(builder, database):
+    """The net of the literature gives the crystal that sql gives."""
+    al, linker = database.get_bb("Al-MIL-53"), database.get_bb("E1")
+    sra = database.get_topo("sra")
+    known = builder.build_by_type(
+        layer("sql", TETRAGONAL, 1.0, 4, (0.0, 0.0, 0.0)),
+        {0: al},
+        {(0, 0): linker},
+    )
+    found = builder.build_by_type(sra, {0: al}, {-3: linker, -1: al, -2: al})
+
+    assert find_strands(sra)[-1, -2] == (4,)
+    ratio = len(found.atoms) / len(known.atoms)
+    assert found.atoms.cell.volume == pytest.approx(
+        ratio * known.atoms.cell.volume, rel=0.02
+    )
+
+
+def test_mof_74_on_etb(builder, database):
+    """Each linker holds on to a rod with two connection points."""
+    etb, zn = database.get_topo("etb"), database.get_bb("Zn-MOF-74")
+    built = builder.build_by_type(
+        etb, {0: zn}, {-2: zn, -1: database.get_bb("dobdc-ring")}
+    )
+    # The crystal of test_mof_74_equals_the_experiment.
+    assert built.atoms.cell.cellpar() == pytest.approx(
+        [25.929, 25.929, 6.796, 90, 90, 120], rel=0.01
+    )
+    assert same_bonds(built.atoms, MOF_74)
+    assert built.info["min_contact"] > 0.75
+
+
+def test_a_rod_can_be_taken_from_its_strand(builder, database):
+    al, linker = database.get_bb("Al-MIL-53"), database.get_bb("phenylene")
+    topology = database.get_topo("sra")
+    bbs = blocks_on(topology, {0: al}, {-3: linker, -1: al, -2: al})
+    whole = builder.build(topology, bbs)
+    hollow = builder.build(topology, remove_nodes(topology, bbs, [0]))
+
+    # One of two rods is missing, and with it all linkers but their caps.
+    n_rod = al.n_atoms - al.n_connection_points
+    n_linker = linker.n_atoms - linker.n_connection_points
+    n_linkers = (len(whole.atoms) - 2 * n_rod) // n_linker
+    gone = len(whole.atoms) - len(hollow.atoms)
+    assert gone == n_rod + n_linkers * (n_linker - 1)
+    assert hollow.atoms.cell.array == pytest.approx(whole.atoms.cell.array)
+
+
+def test_strands_that_are_not_clear_are_named(builder, database):
+    al = database.get_bb("Al-MIL-53")
+    with pytest.raises(PeriodicBuildError, match=r"\[-1, -2\] for 4"):
+        builder.build_by_type(database.get_topo("sra"), {0: al}, {-3: None})
+    with pytest.raises(PeriodicBuildError, match="no edges of this net"):
+        builder.build_by_type(database.get_topo("pcu"), {0: al})
+
+
+# --- What cannot be built ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("blocks", "reason"),
+    [
+        ({0: rod(3), 1: star(5)}, "neighbors offer 3 per period"),
+        ({0: rod(2), 1: star(3)}, "cannot point its 2 connection points"),
+    ],
+)
+def test_numbers_that_do_not_agree(builder, blocks, reason):
+    with pytest.raises(PeriodicBuildError, match=reason):
+        builder.build_by_type(honeycomb(), blocks)
+
+
+def test_the_worst_joint_is_named(builder):
+    """Square nodes do not fit the angles of rods with three arms."""
+    bent = star(3).copy()
+    positions = bent.atoms.positions.copy()
+    turn = np.radians(80)
+    matrix = np.array(
+        [
+            [np.cos(turn), np.sin(turn), 0],
+            [-np.sin(turn), np.cos(turn), 0],
+            [0, 0, 1],
+        ]
+    )
+    positions[[2, 5]] = positions[[1, 4]] @ matrix
+    positions[[3, 6]] = positions[[1, 4]] @ matrix.T
+    bent.atoms.set_positions(positions)
+    with pytest.raises(PeriodicBuildError, match="away from its partner"):
+        builder.build_by_type(honeycomb(), {0: rod(3), 1: bent})
+
+
+def test_the_time_can_be_limited(builder):
+    with pytest.raises(PeriodicBuildError, match="given up"):
+        builder.build_all(
+            honeycomb(),
+            blocks_on(honeycomb(), {0: rod(3), 1: star(3)}),
+            seconds=0.0,
+        )

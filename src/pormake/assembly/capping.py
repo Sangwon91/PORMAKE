@@ -231,7 +231,8 @@ def remove_nodes(topology, bbs, slots, cap="H"):
     slots : int or iterable of int
         Node slots that are emptied. It does not matter if one is given twice.
         A rod or sheet is taken out as a whole, whichever of its periods is
-        named.
+        named. If it lies on a strand of a net that repeats in three directions,
+        ``bbs`` has to hold it on the edges of the strand, too.
     cap : str or BuildingBlock, optional
         What the neighbors get in place of the linker, see :func:`cap_ends`.
 
@@ -248,8 +249,7 @@ def remove_nodes(topology, bbs, slots, cap="H"):
         another removed node.
     """
     slots = _check_slots(topology, bbs, slots, "node")
-    if any(isinstance(bbs[slot], PeriodicBlock) for slot in slots):
-        slots = find_all_layers(topology, slots)
+    slots = _with_whole_rods(topology, bbs, slots)
     bbs = list(bbs)
     direct = {i: _is_bonded_directly(topology, bbs, i, slots) for i in slots}
     for slot in slots:
@@ -264,9 +264,29 @@ def remove_nodes(topology, bbs, slots, cap="H"):
         )
     for slot in slots:
         for edge in {n.index for n in topology.neighbor_list[slot]}:
-            if bbs[edge] is not None:
+            if isinstance(bbs[edge], PeriodicBlock):
+                # It is the same rod that goes on there.
+                bbs[edge] = vacancy(bbs[edge])
+            elif bbs[edge] is not None:
                 _cap_towards_neighbors(topology, bbs, edge, cap)
     return bbs
+
+
+def _with_whole_rods(topology, bbs, slots):
+    """Return the slots of nodes with those of all periods of rods and sheets."""
+    chosen = set(slots)
+    endless = [slot for slot in slots if isinstance(bbs[slot], PeriodicBlock)]
+    if endless and topology.periodicity < 3:
+        chosen |= set(find_all_layers(topology, endless))
+    # On a net in three directions, a rod lies on nodes and edges in turn.
+    for slot in endless:
+        for edge in {n.index for n in topology.neighbor_list[slot]}:
+            if isinstance(bbs[edge], PeriodicBlock):
+                for node in topology.get_edge_ends(edge)[:2]:
+                    if node not in chosen:
+                        chosen.add(node)
+                        endless.append(node)
+    return sorted(chosen)
 
 
 def _check_slots(topology, bbs, slots, kind):

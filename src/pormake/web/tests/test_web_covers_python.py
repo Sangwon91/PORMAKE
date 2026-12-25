@@ -24,13 +24,16 @@ FOLDERS = ("nets", "blocks", "database", "assembly", "rods_sheets", "packing")
 #: Modules that nobody has to import to build a structure.
 INTERNAL_MODULES = {
     "__main__": "starts the command line",
+    "block_framework": "turns nets of blocks into a Framework",
     "block_file": "reads and writes files for BuildingBlock",
     "block_symmetry": "finds the point group of a block for BuildingBlock",
     "atom_symmetry": "finds the operations of placed atoms for methyl_symmetry",
+    "block_net": "solves nets of blocks for PeriodicBuilder and Decomposition",
     "bounded": "limits the time and memory of tasks for Library and the page",
     "choice": "finds the best turns of all nodes together for Builder",
     "cif": "writes the files behind every write_cif",
     "cli": "the command line",
+    "common_period": "stretches rods and sheets for PeriodicBuilder",
     "connectivity": "finds the edges of a net for Topology",
     "contacts": "judges overlaps for the builders",
     "fits": "finds the ways to put a block on a slot for Builder",
@@ -53,6 +56,8 @@ INTERNAL_MODULES = {
     "owners": "finds the slots of atoms for Framework.atom_slots",
     "periodic_graph": "nets as net_identity compares them",
     "time_limit": "ends the search of Decomposition.verify in time",
+    "poses": "turns rods and sheets for PeriodicBuilder",
+    "wiring": "chooses the bonds of mixed nets for PeriodicBuilder",
     "periodic_joints": "joins rods and sheets for PeriodicBuilder",
     "rcsr_format": "reads the files of RCSR for Database",
     "repeats": "finds the periods of rods and sheets for PeriodicBuilder",
@@ -181,6 +186,7 @@ _PART_OF_BUILD = "a step of the build, which the page runs as a whole"
 _PART_OF_SEARCH = "a step of Database.find_topologies"
 _ANOTHER_NAME = "an older name for the same thing"
 _CHECK = "a check that loading or building runs by itself"
+_RODS_ALONE = "the page puts rods on layers only, where they need no strands"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _BY_OPTION = "an option of the page does it for all blocks of a structure"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
@@ -190,6 +196,14 @@ _WITHOUT_NETWORK = "for programs without network; the page downloads the files"
 
 #: What the page leaves out, with the reason.
 NOT_NEEDED = {
+    "build_on_net": "PeriodicBuilder calls it",
+    "build_on_net(mirror)": "PeriodicBuilder calls it",
+    "build_on_net(seconds)": "PeriodicBuilder calls it",
+    "build_on_net(wrap)": "PeriodicBuilder calls it",
+    "find_strands": _RODS_ALONE,
+    "find_strands(node_types)": _RODS_ALONE,
+    "find_strands(periodicity)": _RODS_ALONE,
+    "is_mixed": "PeriodicBuilder calls it",
     "default_database": "nets are named with it unless another one is given",
     "Builder": "the page has one",
     "Builder(locator)": _OWN_OBJECTS,

@@ -38,7 +38,9 @@ errors tell them apart, which differ from one library for linear algebra to
 the next. All decisions therefore treat numbers as equal that nearly are, and
 then follow a fixed order (:func:`~pormake.rods_sheets.periodic_joints.ranked`).
 
-Rods are parallel, and finite nodes cannot be mixed with periodic ones.
+All of this is for parallel rods, or parallel sheets, on every node. Nets that have
+finite blocks on some nodes, and those that repeat in three directions, where rods lie
+on strands, are left to :mod:`~pormake.rods_sheets.mixed_nets`.
 """
 
 import copy
@@ -65,7 +67,6 @@ from ..blocks.periodic_block import (
     PeriodicBlock,
     nearest,
     rotation,
-    sheet_symmetries,
 )
 from ..contacts import CLASH_FRACTION, clash_radii, has_room, number_parts
 from ..log import logger
@@ -81,17 +82,17 @@ from ..nets.topology import Topology
 from .block_net import (
     MAX_BEND,
     MAX_GAP,
-    MAX_STRAIN,
     Junction,
     PeriodicBuildError,
 )
+from .common_period import with_common_period
+from .mixed_nets import build_on_net, is_mixed
 from .periodic_joints import (
     BEND_LENGTH,
     NO_LINKER,
     SAME_MISFIT,
     TWIST_WEIGHT,
     Linker,
-    Sites,
     block_sites,
     distinct_bonds,
     find_joints,
@@ -100,9 +101,7 @@ from .periodic_joints import (
     ranked,
     twist_mismatches,
 )
-
-# Periods of a block that may be joined to reach one common to all blocks.
-MAX_REPEATS = 4
+from .poses import find_orientations
 
 # A bend that relaxes without much strain; larger ones are reported.
 LARGE_BEND = 10.0
@@ -147,9 +146,6 @@ FLAT_CELL = 1e-6
 # Closest contacts are equal within this (relative to the van der Waals radii).
 SAME_CONTACT = 0.01
 
-# Rotations about the rod axis that are tried, in degrees.
-ROD_ROTATION_STEP = 5
-
 
 def stack(n_sheets=1):
     """Return the net for a stack of sheets.
@@ -189,8 +185,8 @@ def stack(n_sheets=1):
 class PeriodicBuilder:
     """Build frameworks from rods or sheets joined by linkers.
 
-    The counterpart of :class:`~pormake.assembly.builder.Builder` for nets whose nodes
-    are :class:`~pormake.blocks.periodic_block.PeriodicBlock` instances.
+    The counterpart of :class:`~pormake.assembly.builder.Builder` for nets with
+    :class:`~pormake.blocks.periodic_block.PeriodicBlock` instances on their nodes.
     """
 
     def build_by_type(self, topology, node_bbs, edge_bbs=None, **kwargs):
@@ -201,10 +197,12 @@ class PeriodicBuilder:
         topology : Topology
             See :meth:`build`.
         node_bbs : dict
-            Maps node type to its periodic block.
+            Maps node type to its block, periodic or finite.
         edge_bbs : dict, optional
-            Maps edge type (tuple of two node types) to its linker. The
-            blocks at both ends of other edges are bonded directly.
+            Maps edge type (tuple of two node types) or edge class (a negative
+            number in ``topology.node_types``) to its linker, or to the rod or
+            sheet that goes on there. The blocks at both ends of other edges are
+            bonded directly.
         **kwargs
             Forwarded to :meth:`build`.
 
@@ -222,17 +220,25 @@ class PeriodicBuilder:
         Parameters
         ----------
         topology : Topology
-            A layer (``periodicity`` 2) for rods, a chain (``periodicity`` 1,
-            see :func:`stack`) for sheets. Only its connectivity and the
+            A layer (``periodicity`` 2) for parallel rods, a chain
+            (``periodicity`` 1, see :func:`stack`) for sheets, or a net that
+            repeats in three directions, in which rods lie on strands of nodes
+            and edges, like ``etb`` for MOF-74. Only its connectivity and the
             approximate directions of its edges are used. Repeat it to have
             room for defects: ``topology * (2, 1, 3)`` has two rods for each
             of the net and three periods of them. All periods need the same
             blocks, except for what is missing.
         bbs : list
-            Block of every slot: a ``PeriodicBlock`` for nodes; for edges a
-            ``BuildingBlock``, or ``None`` to bond the nodes directly. A
-            linker needs an even number of connection points, half of which
-            go to each side. Where the functions of
+            Block of every slot. Nodes have a ``PeriodicBlock`` or a
+            ``BuildingBlock``, such as a cluster or a linker with three
+            connection points. In a layer or chain, there are as many copies of
+            a finite block per period as the connection points of the rods ask
+            for. Edges have a ``BuildingBlock``, or ``None`` to bond the nodes
+            directly. In a net that repeats in three directions, a rod or sheet
+            is given for its nodes and for the edges between them as well.
+            :func:`~pormake.rods_sheets.mixed_nets.find_strands` lists the
+            edges on which it can lie, and if there is only one choice, they
+            may be left empty. Where the functions of
             :mod:`pormake.assembly.capping` took something out, everything
             else stays where it is in the whole framework.
         mirror : bool, optional
@@ -249,14 +255,17 @@ class PeriodicBuilder:
         Framework
             The framework that fits best. Several may fit equally well, and
             then it takes :meth:`build_all` to find the one that a material
-            adopts; a log message says so. Rods run along the third cell
-            vector, sheets along the first two. ``info`` holds
+            adopts; a log message says so. Rods on a layer run along the third
+            cell vector, sheets on a chain along the first two. ``info`` holds
 
             ``topology``
                 The net in its final geometry.
             ``located_bbs``
-                Per slot, the placed ``PeriodicBlock`` of a node, which is one
-                period of it, or a tuple with the placed linkers of an edge.
+                Per slot, the placed block of a node, of which a
+                ``PeriodicBlock`` is one period, or a tuple with the placed
+                linkers of an edge. A finite node with several copies per period
+                has a tuple, too. The rod on a strand is on the first of its
+                node slots, and the others hold ``None``.
             ``junctions``
                 A :class:`Junction` for each side of every new bond. There are
                 none at open ends.
@@ -331,6 +340,14 @@ class PeriodicBuilder:
 
     def _frameworks(self, topology, bbs, mirror, wrap, only_best, seconds=None):
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
+        if is_mixed(topology, find_stand_ins(bbs)[0]):
+            frameworks = build_on_net(
+                topology, bbs, mirror=mirror, wrap=wrap, seconds=seconds
+            )
+            if only_best:
+                frameworks = frameworks[:1]
+            self._report(frameworks, bbs)
+            return frameworks
         bbs, stand_ins = find_stand_ins(bbs)
         assembly = _Assembly(topology, bbs, mirror, seconds)
         free, overlapping = assembly.arrangements(every=not only_best)
@@ -338,8 +355,7 @@ class PeriodicBuilder:
         frameworks = [
             assembly.framework(found, wrap, stand_ins) for found in chosen
         ]
-        for doubt in find_doubts(frameworks[0]):
-            logger.warning("%s", doubt)
+        self._report(frameworks, bbs)
         equal = [
             s for s in free if s.misfit <= free[0].misfit + SCORE_TOLERANCE
         ]
@@ -348,6 +364,13 @@ class PeriodicBuilder:
                 "The blocks fit equally well in another arrangement; "
                 "build_all returns all of them."
             )
+        return frameworks
+
+    @staticmethod
+    def _report(frameworks, bbs):
+        """Log what speaks against the best framework, and mirror images."""
+        for doubt in find_doubts(frameworks[0]):
+            logger.warning("%s", doubt)
         if mirrored := {
             bbs[i].name for f in frameworks for i in f.info["mirrored"]
         }:
@@ -356,7 +379,6 @@ class PeriodicBuilder:
                 "mirror=False to keep all blocks as they are.",
                 " and ".join(sorted(mirrored)),
             )
-        return frameworks
 
 
 def find_doubts(framework):
@@ -396,25 +418,6 @@ class _Edge:
     nodes: tuple[int, int]
     image: np.ndarray
     ends: tuple[int, int]
-
-
-@dataclass(frozen=True)
-class _Pose:
-    """An orientation of a block that serves every edge of its node.
-
-    Attributes
-    ----------
-    matrix : numpy.ndarray of shape (3, 3)
-        Rotation or reflection, applied to row vectors from the right.
-    sites : Sites
-        The connection points after applying it.
-    ports : tuple of list of int
-        For each edge end at the node, the connection points that serve it.
-    """
-
-    matrix: np.ndarray
-    sites: Sites
-    ports: tuple[list[int], ...]
 
 
 @dataclass(frozen=True)
@@ -611,7 +614,7 @@ class _Assembly:
         ]
         edges = [e for e in read_edges(topology) if e[0] in task.slots]
         self.linker_bbs = {e: bbs[e] for e, *_ in edges}
-        self.blocks, self.strains = _with_common_period(
+        self.blocks, self.strains = with_common_period(
             {i: bbs[i] for i in self.nodes}
         )
         self.lattice = self.blocks[self.nodes[0]].lattice
@@ -647,7 +650,16 @@ class _Assembly:
     @cached_property
     def poses(self):
         """dict: The orientations to try for the block of every node."""
-        return {i: self._find_poses(i, self.directions[i]) for i in self.nodes}
+        return {
+            i: find_orientations(
+                self.blocks[i],
+                self.directions[i],
+                mirror=self.may_mirror[i],
+                slot=i,
+                check=self._check_time,
+            )
+            for i in self.nodes
+        }
 
     def _check_time(self):
         """Stop the search if it took too long."""
@@ -656,88 +668,6 @@ class _Assembly:
                 "the search for an arrangement of the blocks was given up "
                 f"after {self.seconds:.0f} s"
             )
-
-    # Stage 2: orientations.
-
-    def _find_poses(self, node, directions):
-        """Return the distinct orientations of a block that serve its edges.
-
-        ``directions`` are those of the edge ends at the node.
-        """
-        block = self.blocks[node]
-        sites = block_sites(block)
-        directions = directions / np.linalg.norm(
-            directions, axis=1, keepdims=True
-        )
-
-        # Only the direction towards a neighbor counts, not the slope.
-        flat = sites.directions.copy()
-        flat[:, self.block_axes] = 0.0
-        norms = np.linalg.norm(flat, axis=1, keepdims=True)
-        if norms.min(initial=1.0) < 1e-3:
-            raise PeriodicBuildError(
-                f"{block.name}: a connection point is directed along the "
-                "block instead of towards a neighbor"
-            )
-        flat = flat / norms
-
-        found = {}
-        for variant, matrix in enumerate(self._orthogonal_matrices(block)):
-            if np.linalg.det(matrix) < 0 and not self.may_mirror[node]:
-                continue
-            cosines = flat @ matrix @ directions.T
-            ends = np.argmax(cosines.round(6), axis=1)
-            if len(set(ends.tolist())) < len(directions):
-                continue
-            misfit = np.sum((flat @ matrix - directions[ends]) ** 2)
-            key = (variant // self.n_rotations, tuple(ends.tolist()))
-            if key not in found or misfit < found[key][0] - 1e-6:
-                found[key] = (misfit, matrix, ends)
-
-        poses, images = [], []
-        for _, matrix, ends in sorted(
-            found.values(), key=lambda item: item[0].round(6)
-        ):
-            self._check_time()
-            image = block.transformed(matrix)
-            if any(image.coincides_with(other) for other in images):
-                continue
-            images.append(image)
-            poses.append(
-                _Pose(
-                    matrix,
-                    sites.moved(matrix),
-                    tuple(
-                        np.flatnonzero(ends == end).tolist()
-                        for end in range(len(directions))
-                    ),
-                )
-            )
-        if not poses:
-            raise PeriodicBuildError(
-                f"{block.name} on node slot {node} cannot point its "
-                f"{len(sites.points)} connection points per period at "
-                f"{len(directions)} neighbors"
-            )
-        return poses
-
-    @property
-    def n_rotations(self):
-        """int: Consecutive matrices that differ by a rotation of a rod."""
-        return 360 // ROD_ROTATION_STEP if self.block_axes == [2] else 1
-
-    def _orthogonal_matrices(self, block):
-        """Yield all candidate rotations and reflections of a block."""
-        if self.block_axes == [2]:
-            # As it is, turned over, mirrored, turned over and mirrored.
-            for signs in [(1, 1, 1), (1, -1, -1), (1, -1, 1), (1, 1, -1)]:
-                for k in range(self.n_rotations):
-                    yield np.diag(signs) @ rotation(
-                        np.radians(k * ROD_ROTATION_STEP)
-                    )
-            return
-
-        yield from sheet_symmetries(block.lattice)
 
     # Stage 3: combination.
 
@@ -2196,9 +2126,7 @@ def _check_blocks(topology, bbs):
     needed = 3 - topology.periodicity
     if needed == 0:
         raise PeriodicBuildError(
-            f"the net {topology.name} repeats in three directions and leaves "
-            "none to rods or sheets; use a layer for rods, "
-            "pormake.rods_sheets.periodic_builder.stack() for sheets, or "
+            f"none of the blocks on {topology.name} is a rod or sheet; use "
             "pormake.Builder for finite blocks"
         )
     for i in topology.node_indices:
@@ -2211,94 +2139,6 @@ def _check_blocks(topology, bbs):
                 f"in {found}"
             )
     return needed
-
-
-def _with_common_period(blocks):
-    """Repeat and stretch blocks until all have the same lattice.
-
-    Parameters
-    ----------
-    blocks : dict
-        Periodic block of every node slot.
-
-    Returns
-    -------
-    blocks : dict
-        The adapted blocks.
-    strains : dict
-        Largest relative change of a period of each.
-    """
-    lattices = np.array([block.lattice for block in blocks.values()])
-    names = [block.name for block in blocks.values()]
-    lengths = np.linalg.norm(lattices, axis=2)
-    repeats = np.column_stack(
-        [_common_multiple(column, names) for column in lengths.T]
-    )
-    targets = np.mean(lengths * repeats, axis=0)
-    common = np.diag(targets)
-    if len(targets) == 1:
-        common = np.array([[0.0, 0.0, targets[0]]])
-    else:
-        cosines = np.sum(lattices[:, 0] * lattices[:, 1], axis=1) / np.prod(
-            lengths, axis=1
-        )
-        angles = np.degrees(np.arccos(cosines))
-        if np.ptp(angles) > np.degrees(MAX_STRAIN):
-            raise PeriodicBuildError(
-                "the sheets have different cell angles: "
-                + ", ".join(
-                    f"{name} {angle:.1f} degrees"
-                    for name, angle in zip(names, angles, strict=True)
-                )
-            )
-        angle = np.radians(np.mean(angles))
-        common = np.array(
-            [
-                [targets[0], 0.0, 0.0],
-                [
-                    targets[1] * np.cos(angle),
-                    targets[1] * np.sin(angle),
-                    0.0,
-                ],
-            ]
-        )
-        common[np.abs(common) < 1e-9] = 0.0
-
-    adapted = {
-        i: block.fitted(count.tolist(), common)
-        for (i, block), count in zip(blocks.items(), repeats, strict=True)
-    }
-    strains = {
-        i: float(np.abs(targets / length - 1.0).max())
-        for i, length in zip(blocks, lengths * repeats, strict=True)
-    }
-    return adapted, strains
-
-
-def _common_multiple(lengths, names):
-    """Return small multiples of some periods that agree with each other."""
-    best = None
-    for first in range(1, MAX_REPEATS + 1):
-        repeats = np.rint(first * lengths[0] / lengths).astype(int)
-        if repeats.min() < 1 or repeats.max() > MAX_REPEATS:
-            continue
-        multiples = repeats * lengths
-        strain = np.abs(multiples.mean() / multiples - 1.0).max()
-        if strain <= MAX_STRAIN:
-            return repeats
-        if best is None or strain < best[0]:
-            best = (strain, repeats)
-    periods = dict.fromkeys(
-        f"{name} ({length:.3f} angstrom)"
-        for name, length in zip(names, lengths, strict=True)
-    )
-    message = "no common period for " + ", ".join(periods)
-    if best is not None:
-        message += (
-            f": {best[1].tolist()} periods come closest, but need a strain of "
-            f"{100 * best[0]:.1f}%, the limit is {100 * MAX_STRAIN:.0f}%"
-        )
-    raise PeriodicBuildError(message)
 
 
 def _with_directions(edges, net_axes):

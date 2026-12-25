@@ -25,7 +25,7 @@ approximate places and goes to the nearest arrangement of least strain:
 """
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 
 import numpy as np
@@ -204,6 +204,17 @@ class Solution:
             and (self.bends <= MAX_BEND).all()
             and max(self.strains, default=0.0) <= MAX_STRAIN
         )
+
+    def turned(self, turn):
+        """Return the solution after a rotation of the whole crystal."""
+        blocks = []
+        for block in self.blocks:
+            if isinstance(block, PeriodicBlock):
+                blocks.append(block.transformed(turn))
+                continue
+            blocks.append(block.copy())
+            blocks[-1].atoms.set_positions(block.atoms.positions @ turn)
+        return replace(self, cell=self.cell @ turn, blocks=blocks)
 
     def check(self, name):
         """Raise an error that names the worst joint if the blocks do not fit.
