@@ -102,9 +102,10 @@ class BlockNet:
             zip(self.blocks, self.periods, strict=True)
         ):
             rank = getattr(block, "periodicity", 0)
-            if len(rows) != rank or np.linalg.matrix_rank(
-                np.reshape(rows, (-1, 3))
-            ) != len(rows):
+            # NumPy 1.26 has no rank for a matrix without rows.
+            if len(rows) != rank or (
+                rank and np.linalg.matrix_rank(np.reshape(rows, (-1, 3))) < rank
+            ):
                 raise PeriodicBuildError(
                     f"{block.name} repeats in {rank} directions, and the net "
                     f"has {len(rows)} for it"
