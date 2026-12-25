@@ -8,8 +8,8 @@
 PORMAKE builds crystal structures of porous materials such as MOFs and COFs. You choose a topology (a net such as `tbo`) and a building block for each kind of node and edge. PORMAKE scales the net to the size of the blocks, places the blocks, joins them, and writes a CIF file.
 
 - **Topologies**: 2404 nets come with the package. Nearly all others that [RCSR](http://rcsr.net) lists, including layers for 2D COFs, are downloaded when you ask for them.
-- **Building blocks**: 656 nodes and 227 linkers come with the package. You can add your own as XYZ files.
-- **Orientation**: linkers and nodes are turned to suit their neighbors. A carboxylate lies in the plane of the benzene ring next to it, and two rings are twisted against each other. MOF-5 comes out as in the crystal.
+- **Building blocks**: 656 nodes and 227 linkers come with the package. A single atom of any element can be a node, in 14 coordinations. You can add your own as XYZ files.
+- **Orientation**: linkers and nodes are turned to suit their neighbors. A carboxylate lies in the plane of the benzene ring next to it, and two rings are twisted against each other. Linkers that the net makes equivalent are turned alike, so the structure is as regular as its blocks allow.
 - **Bent linkers**: blocks and cell settle together until the bonds between them are right. The cells of ZIF-8, ZIF-7 and faujasite come out within 1 % of the crystals.
 - **Defects**: linkers and nodes can be left out, and caps such as hydrogen atoms close what they leave open.
 - **Rods and sheets**: infinite building units, as in MOF-74 and MIL-53.
@@ -96,7 +96,7 @@ print("largest RMSD: %.3f" % HKUST1.info["max_rmsd"])
 ```text
 624 C288H96Cu48O192
 [26.4 26.4 26.4 90.  90.  90. ]
-largest RMSD: 0.008
+largest RMSD: 0.007
 ```
 
 The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/10.1126/science.283.5405.1148)).
@@ -823,6 +823,8 @@ largest twist: 0 degrees
 C192H96O104Zn32 [25.9 25.9 25.9]
 ```
 
+A linker between single atoms can turn freely, and many turns are equally good. Then the net decides. Its symmetry makes linkers equivalent, and `Builder` turns these alike as far as the shape of the linker allows. 2-Methylimidazolate on `sod` gets the space group of ZIF-8 in this way (I-43m), see [below](#13-bent-linkers-zif-8). A linker with two different ends gets a regular order of its ends as well.
+
 The bonds do not depend on the orientation. `optimize_orientation=False` leaves it arbitrary, as before version 0.3. If you know better how a block should be placed, give the order of its connection points for each slot: `permutations={0: [0, 1, 2, 3, 4, 5]}`. They are never changed. `info["permutations"]` holds the ones that were used, so you can repeat a build with them.
 
 ### 10. More freedom by lowering the symmetry
@@ -858,10 +860,10 @@ tetragonal.describe(symmetry_edge_type=True)
 Edge type information (symmetry)
 -------------------------------------------------------------------------------
 Edge type: -1
-  slot indices: 1, 2, 5, 6, 9, 10, 13, 14, 17, 18
-                21, 22, 25, 26, 29, 30
+  slot indices: 1, 3, 5, 7, 9, 11, 13, 15, 17, 19
+                21, 23, 25, 27, 29, 31
 Edge type: -2
-  slot indices: 3, 7, 11, 15, 19, 23, 27, 31
+  slot indices: 2, 6, 10, 14, 18, 22, 26, 30
 ===============================================================================
 ```
 
@@ -877,7 +879,7 @@ print(MOF.atoms.cell.lengths().round(1))
 ```
 
 ```text
-[25.9 25.9 33.1]
+[33.1 25.9 25.9]
 ```
 
 You can lower the result again. `to_p1(net)` goes to the end at once, where every slot has its own type.
@@ -986,14 +988,16 @@ print(ZIF8.info["settled_symmetry"])
 ```
 
 ```text
-cell: 16.78, Zn-N: 1.90, strain: 2.88
+cell: 16.78, Zn-N: 1.90, strain: 1.45
 cell: 16.97, Zn-N: 1.99, strain: 0.00
 I-43m
 ```
 
 The crystal has a cell length of 17.10 Å, a Zn–N bond of 1.99 Å and the space group I-43m ([COD 7236367](https://www.crystallography.net/cod/7236367.html)). Blocks that fit already stay where they are, such as those of MOF-5 and UiO-66.
 
-The blocks named `N_tetrahedral_...`, `E_oxide` and `E_...imidazolate` build zeolites and ZIFs. Some nets have several shapes without any strain, and the crystal may have another one than PORMAKE finds, as ZIF-4 does. If `info["folded"]` is true, the blocks do not determine the volume at all.
+`N_tetrahedral_Zn` is one zinc atom. The same name with another element or coordination works too, although no such file exists: `N_octahedral_Fe`, `N_square_Cu`, `N_trigonal_prismatic_Mo`. The connection points are at the covalent radius of the atom; `pm.single_atom("Zr", "cubic", arm=1.2)` sets another distance. A wrong name raises an error that lists the 14 coordinations.
+
+The nodes `N_tetrahedral_...` with the linkers `E_oxide` and `E_...imidazolate` build zeolites and ZIFs. Some nets have several shapes without any strain, and the crystal may have another one than PORMAKE finds, as ZIF-4 does. If `info["folded"]` is true, the blocks do not determine the volume at all.
 
 ### 14. Taking a crystal apart
 

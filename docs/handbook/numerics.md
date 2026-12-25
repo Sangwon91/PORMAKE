@@ -143,6 +143,31 @@ angle. All weights below are relative to the first term.
 | `MIN_GAIN_PER_EDGE` | 0.01 | `src/pormake/orientation.py` | Average improvement per edge worth building a structure for. Two planes 6 degrees apart cost 0.02 |
 | `MAX_SUPERCELL_NODES` | 2000 | `src/pormake/orientation.py` | Largest net for which a larger cell is considered; limits time |
 
+## Equivalent linkers and nodes
+
+`src/pormake/equivalence.py` and `src/pormake/regular_nodes.py` try the groups of operations
+of a net from large to small.
+
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `MAX_EXCESS` | 0.2 | `src/pormake/equivalence.py` | Linkers are made alike if the energy of joints and overlap rises by no more than this fraction, and by `SAME_ENERGY` for each linker. Around a single metal atom some overlap cannot be avoided, and it differs a little between arrangements that are all possible. If no more linkers become alike than before, the strain must not rise at all |
+| `SAME_SHAPE` | 0.2 | `src/pormake/equivalence.py` | Two placed blocks are the same if their atoms, without hydrogen, differ by less than this (ångström, root mean square). Paddle wheels cut from a crystal are no exact squares and have to count as such |
+| `SAME_ATOM` | 0.5 | `src/pormake/equivalence.py` | No atom may differ by more than this. It is a third of a bond length, so no two atoms can be mixed up |
+| `SCAN_STEP` | 5 | `src/pormake/equivalence.py` | Step (degrees) of the twist of a set of linkers. The best one is then refined to 1 degree |
+| `MAX_ALIKE` | 3 | `src/pormake/equivalence.py` | If even the largest possible group leaves several sets of linkers, this many groups are tried to give all sets the same surroundings |
+| `MAX_COMMON_TWISTS` | 8 | `src/pormake/equivalence.py` | Twists that are tried for this |
+| `MAX_DISTANCES` | 30,000,000 | `src/pormake/equivalence.py` | The search ends after so many distances between atoms, about two seconds. It limits the work and not the time, so that every computer gives the same result |
+| `MAX_COMBINATIONS` | 256 | `src/pormake/regular_nodes.py` | Up to this many combinations of node orientations under a group, all are compared. Above, the sets of nodes are changed one after the other |
+| `MAX_GROUPS` | 60 | `src/pormake/net_symmetry.py` | Groups that are listed for a net. This takes one second for the largest net in the package, and less than 0.02 for half of them |
+| `MAX_IMAGES` | 1,000,000 | `src/pormake/net_symmetry.py` | Nets with more operations times slots are left alone, to save memory. `pcu * 4` is still looked at, `pcu * 5` is not |
+| `KEPT_NETS` | 8 | `src/pormake/net_symmetry.py` | Nets whose groups are remembered, so that a series of builds on one net finds them once |
+
+`METHYL_RADIUS` in `src/pormake/equivalence.py` is the radius of a methyl group as one sphere,
+1.575 ångström. Its hydrogen atoms turn freely and get out of the way afterwards, by
+`src/pormake/methyl.py`. With a larger radius, the arrangement of ZIF-8 would count as crowded,
+because three methyl groups meet in each of its windows. Linkers that already differ by less than
+2 degrees (`ALREADY_ALIKE`) are left as they are.
+
 ## Settling
 
 After the last arrangement is chosen, all blocks move and turn as rigid bodies, together with

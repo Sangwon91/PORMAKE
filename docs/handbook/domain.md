@@ -136,6 +136,13 @@ A node block can have a similar freedom. A Zn₄O cluster fits an octahedral nod
 in two ways, which are mirror images. The connection points cannot tell them
 apart, but the linkers can.
 
+Two linkers are **equivalent** in a net if an operation of its symmetry maps one edge onto
+the other. They are **alike** in a structure if such an operation also maps the atoms of one
+onto those of the other. Equivalent linkers cannot always be alike under all operations of the
+net: a benzene ring lies on a fourfold axis of `pcu`, but it does not look the same after a
+quarter turn. Then a smaller group has to do, in which the axis is only twofold. This is how a
+crystal gets a space group that is a subgroup of that of its net.
+
 The **strain** of a structure is the sum of what is wrong with it: twisted, stretched
 and bent joints, and overlapping atoms. `Builder` compares structures by it. It has no
 physical unit and is not an energy of the material.

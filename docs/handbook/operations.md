@@ -46,7 +46,9 @@ tools. The last command lets ruff check every commit. Add `--group notebook` to
 | Add a net or building block | `src/pormake/database/`, see [data-sources.md](data-sources.md#how-to-add-or-correct-a-bundled-net) |
 | Change how a block is fitted to a slot | `src/pormake/locator.py`, or pass your own object to `Builder(locator=...)`. The builder then keeps the orientations it returns |
 | Change how the net is resized | `src/pormake/scaler.py`, or pass your own object to `Builder(scaler=...)` |
-| Change how linkers turn | `src/pormake/twist.py` |
+| Change how one linker turns to suit its neighbours | `src/pormake/twist.py` |
+| Change how equivalent linkers are made alike | `src/pormake/equivalence.py`; for nodes `src/pormake/regular_nodes.py` |
+| Add a coordination for nodes of one atom | `GEOMETRIES` in `src/pormake/single_atoms.py` |
 | Change how layers and rods of a net are spaced | `src/pormake/layers.py` |
 | Change how nodes are chosen | `src/pormake/orientation.py` |
 | Report another number about a build | `info` in `Builder.build` and its docstring |
