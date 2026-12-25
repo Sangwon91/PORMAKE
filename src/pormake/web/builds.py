@@ -400,6 +400,14 @@ def _describe_settling(info: dict) -> dict:
     }
 
 
+def _describe_exact_blocks(info: dict) -> list[dict]:
+    """Return the point groups of blocks that were made symmetric for it."""
+    return [
+        {"block": name, "group": group, "shift": _finite(shift, 3)}
+        for name, (group, shift) in sorted(info["symmetrized"].items())
+    ]
+
+
 def describe_framework(
     framework: Framework, title: str, unpacked: Framework | None = None
 ) -> dict:
@@ -428,6 +436,7 @@ def describe_framework(
         "max_twist": _finite(framework.info["max_twist"]),
         "mean_twist": _finite(framework.info["mean_twist"]),
         **_describe_settling(framework.info),
+        "exact_blocks": _describe_exact_blocks(framework.info),
         **_describe_contacts(framework.info),
         "warnings": warnings,
     }

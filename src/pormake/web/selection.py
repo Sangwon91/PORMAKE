@@ -60,6 +60,7 @@ class Options:
     gap: float = 3.4
     settle: bool = True
     max_enlarged_atoms: int = MAX_ENLARGED_ATOMS
+    symmetrize: bool = False
 
     def changed(self) -> dict:
         """Return the options that differ from the defaults."""
@@ -535,8 +536,9 @@ def _check_periodic(
     if selection.turns or selection.options.changed():
         raise SelectionError(
             "Turns of single blocks, the accuracy, the orientation, the gap, "
-            "whether blocks settle and how large a cell may become can only "
-            f"be set for ordinary blocks, not for {kind}s."
+            "whether blocks settle or are made symmetric, and how large a "
+            f"cell may become can only be set for ordinary blocks, not for "
+            f"{kind}s."
         )
     along = [n > 1 for n in selection.net.supercell]
     if kind == "rod" and along[2]:

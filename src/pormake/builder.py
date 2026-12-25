@@ -40,8 +40,10 @@ import ase
 import numpy as np
 
 from . import settling
+from .block_symmetry import MAX_SHIFT
 from .capping import cap_ends
 from .chirality import find_stereocenters
+from .choice import nearly
 from .contacts import (
     CLASH_FRACTION,
     closest_contact,
@@ -50,7 +52,12 @@ from .contacts import (
     total_overlap,
 )
 from .edge_ends import list_joints, resolve_edge_ends
-from .equivalence import Linkers, arrange_linkers, max_energy
+from .equivalence import (
+    Linkers,
+    arrange_linkers,
+    max_energy,
+    typed_by_blocks,
+)
 from .fits import (
     MIN_MIRROR_GAIN,
     good_fits,
@@ -362,7 +369,7 @@ class Builder:
         **kwargs
             Forwarded to :meth:`build` (``permutations``, ``accuracy``,
             ``wrap``, ``optimize_orientation``, ``gap``, ``mirror``,
-            ``settle``, ``max_enlarged_atoms``).
+            ``settle``, ``symmetrize``, ``max_enlarged_atoms``).
 
         Returns
         -------
@@ -384,6 +391,7 @@ class Builder:
         gap=3.4,
         mirror=None,
         settle=True,
+        symmetrize=False,
         max_enlarged_atoms=MAX_ENLARGED_ATOMS,
     ):
         """Assemble a framework from a per-slot list of building blocks.
@@ -463,6 +471,16 @@ class Builder:
             scaler and blocks with open ends. Caps and vacancies made with
             :mod:`~pormake.capping` are no such blocks: they take their places
             in the settled structure.
+        symmetrize : bool or float, optional
+            Whether to build with blocks that have their point groups exactly,
+            see :meth:`~pormake.building_block.BuildingBlock.symmetrized`.
+            ``True`` moves an atom by up to 0.1 angstrom, a number is another
+            limit. Blocks from crystals are slightly irregular, and then a
+            framework cannot have the symmetry of its net. By default they
+            stay as they are, since they are often known better than that:
+            with exact ones, structures get more symmetry, but not less
+            strain. Caps and other blocks that replace a block are never
+            changed.
         max_enlarged_atoms : int, optional
             Largest number of atoms for which the framework may get several
             cells of the net, see above. All of them get the same blocks and
@@ -475,8 +493,9 @@ class Builder:
             and build metadata in ``info``:
 
             ``topology``
-                The scaled net. Its nodes are at the centers of their blocks
-                and its edges are straight.
+                The scaled net with straight edges. If blocks have settled,
+                its nodes are at their centers. Otherwise they can be some
+                tenths of an angstrom away.
             ``located_bbs``, ``permutations``
                 Placed building block and connection-point permutation of
                 every slot, ``None`` for empty edges.
@@ -517,9 +536,11 @@ class Builder:
                 is ``None`` if nothing settled, or if there was a symmetry but
                 spglib, which knows its name, is missing. It is not that of
                 the atoms, unless every block is as symmetric as its slot.
-                Blocks from crystals seldom are exactly: the cell of HKUST-1
-                settles in Fm-3m, and its atoms have no symmetry within 0.1
-                angstrom.
+                Blocks from crystals seldom are exactly, see ``symmetrize``.
+            ``symmetrized``
+                With ``symmetrize``, the name of every block with its point
+                group and how far (angstrom) the farthest atom was moved for
+                it. Empty otherwise.
             ``folded``
                 Whether the net had to be kept from folding up while the
                 blocks settled. Its volume means nothing then, and
@@ -564,9 +585,9 @@ class Builder:
         ValueError
             If a slot has no suitable building block or permutation, if a
             permutation is for a slot that the net does not have, if
-            ``gap`` is not positive, if no block has an atom, or if a
-            permutation only fits the mirror image of a block and ``mirror``
-            is ``False``.
+            ``gap`` is not positive, if ``symmetrize`` is negative, if no
+            block has an atom, or if a permutation only fits the mirror image
+            of a block and ``mirror`` is ``False``.
         """
         if not gap > 0:
             raise ValueError(f"gap must be positive: {gap}")
@@ -582,6 +603,7 @@ class Builder:
         net, topology = topology, gather(topology)
         bbs, stand_ins = _find_stand_ins(bbs)
         bbs = _share_equal_blocks(bbs)
+        bbs, symmetrized = _symmetrize(bbs, symmetrize)
         gains = {id(bbs[i]): bbs[i] for i in topology.node_indices}
         gains = {key: mirror_gain(bb, mirror) for key, bb in gains.items()}
         _check_permutations(topology, bbs, given, gains, mirror)
@@ -683,6 +705,7 @@ class Builder:
             "located_bbs": draft.located_bbs,
             "permutations": draft.permutations,
             "mirrored": chiral,
+            "symmetrized": symmetrized,
             "relax_obj": draft.relax_obj,
             "loose_cell": draft.loose_cell,
             "settled": settled.changed,
@@ -1125,7 +1148,7 @@ class Builder:
             bbs[edge.slot] = linkers.get(id(bbs[edge.slot]))
         fits = _list_fits(topology, bbs, given, gains)
         orientations = NodeOrientations(
-            topology, edges, bbs, permutations, fits
+            _typed_net(topology, bbs, given), edges, bbs, permutations, fits
         )
         mirror_images = {}
         drafts = {}
@@ -1487,6 +1510,28 @@ def _share_equal_blocks(bbs):
     return shared
 
 
+def _symmetrize(bbs, max_shift):
+    """Return blocks by slot with their symmetry made exact, and what was done.
+
+    Equal blocks are one object, before and after. ``max_shift`` is the option
+    ``symmetrize`` of :meth:`Builder.build`.
+    """
+    changed = {}
+    if not max_shift:
+        return bbs, changed
+    if max_shift is True:
+        max_shift = MAX_SHIFT
+    known = {}
+    for bb in bbs:
+        if bb is None or id(bb) in known:
+            continue
+        group = bb.find_symmetry(max_shift)
+        known[id(bb)] = copy = bb.copy()
+        copy.atoms.set_positions(group.positions)
+        changed[bb.name] = group.symbol, group.largest_shift
+    return [bb and known[id(bb)] for bb in bbs], changed
+
+
 def _list_fits(topology, bbs, given, gains):
     """Return the good fits of every node slot. Equal slots share a list."""
     known = {}
@@ -1818,6 +1863,16 @@ def _connect(net, edges, located_bbs, permutations, groups=None):
     }
 
 
+def _typed_net(topology, bbs, given):
+    """Return the net whose types tell which slots can be equivalent.
+
+    What the source of the net says about this must not matter. But whoever
+    gives the order of connection points describes one structure, such as a
+    crystal that was taken apart, and the types of its net belong to it.
+    """
+    return topology if given else typed_by_blocks(topology, bbs)
+
+
 def _turn_alike(topology, draft, edges, given):
     """Turn those linkers alike that symmetry makes equivalent."""
     # A linker between nodes of different types has the direction that was asked
@@ -1839,7 +1894,10 @@ def _turn_alike(topology, draft, edges, given):
         edges, draft.net.atoms.cell[:], bbs, draft.permutations, groups, fixed
     )
     arrangement = arrange_linkers(
-        topology, linkers, bbs, linkers.twists_of(draft.located_bbs)
+        _typed_net(topology, bbs, given),
+        linkers,
+        bbs,
+        linkers.twists_of(draft.located_bbs),
     )
     draft = _turn_methyls(draft, edges)
     if arrangement is None:
@@ -1872,7 +1930,7 @@ def _turn_alike(topology, draft, edges, given):
     limit = draft.strain
     if arrangement.n_kinds < arrangement.n_given:
         limit = max_energy(limit, linkers.n)
-    return result if result.strain <= limit else draft
+    return result if result.strain <= nearly(limit) else draft
 
 
 def _turn_methyls(draft, edges):
@@ -1888,7 +1946,7 @@ def _turn_methyls(draft, edges):
         draft,
         **_connect(draft.net, edges, located_bbs, draft.permutations, groups),
     )
-    return result if result.strain < draft.strain else draft
+    return result if result.strain <= nearly(draft.strain) else draft
 
 
 def _settle(draft, edges, gap, regular_cell, may_settle):

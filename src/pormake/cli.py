@@ -211,6 +211,13 @@ def _make_parser() -> argparse.ArgumentParser:
         "between them are as good as they can be; rods and sheets never do",
     )
     build.add_argument(
+        "--symmetrize",
+        action="store_true",
+        help="make every block exactly symmetric first, which moves an atom "
+        "by up to 0.1 Å, so that the structure can have the full symmetry of "
+        "its net",
+    )
+    build.add_argument(
         "--arrangement",
         metavar="N",
         type=_position,
@@ -533,7 +540,9 @@ def _build(args: argparse.Namespace) -> None:
             nodes=_split_pairs(args.node, s.parse_node_type),
             edges=_split_pairs(args.edge, s.parse_edge_type),
             options=s.Options(
-                settle=args.settle, max_enlarged_atoms=args.max_enlarged_atoms
+                settle=args.settle,
+                max_enlarged_atoms=args.max_enlarged_atoms,
+                symmetrize=args.symmetrize,
             ),
             mirror=args.mirror,
             defects=_read_defects(args),
@@ -607,6 +616,7 @@ def _build(args: argparse.Namespace) -> None:
     longest = framework.info["max_joint_length"]
     print(f"  bonds between blocks: at most {longest:.2f} Å")
     _report_settled(framework.info)
+    _report_symmetrized(framework.info)
     if "min_contact" in framework.info:
         print(f"  {_describe_contact(framework)}")
     _report_mirrored(framework)
@@ -646,6 +656,14 @@ def _report_settled(info: dict) -> None:
         print(
             f"  blocks settled: strain per bond between them "
             f"{info['strain_before']:.2f} -> {info['strain']:.2f}"
+        )
+
+
+def _report_symmetrized(info: dict) -> None:
+    """Print the point groups of blocks that were made symmetric, if any."""
+    for name, (group, shift) in sorted(info["symmetrized"].items()):
+        print(
+            f"  {name} is exactly {group}: atoms moved by up to {shift:.2f} Å"
         )
 
 

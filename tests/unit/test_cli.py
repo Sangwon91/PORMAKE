@@ -71,6 +71,16 @@ def test_blocks_settle_unless_told_otherwise(tmp_path, capsys):
     assert lengths[1] < lengths[0]
 
 
+def test_blocks_are_made_symmetric_on_request(tmp_path, capsys):
+    args = ["build", "tbo", "-n", "0=N10", "-n", "1=N153"]
+    args += ["-o", str(tmp_path / "out.cif")]
+    cli.main(args)
+    assert "exactly" not in capsys.readouterr().out
+    cli.main([*args, "--symmetrize"])
+    out = capsys.readouterr().out
+    assert "N153 is exactly D4h: atoms moved by up to 0.05 Å" in out
+
+
 @pytest.mark.parametrize(
     ("args", "expected"),
     [

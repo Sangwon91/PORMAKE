@@ -534,6 +534,7 @@ function drawOptions() {
   // Blocks that keep their orientation do not settle either.
   $("settle").checked = state.options.settle && state.options.optimize_orientation;
   $("settle").disabled = !state.options.optimize_orientation;
+  $("symmetrize").checked = state.options.symmetrize;
   $("accuracy").value = state.options.accuracy;
   $("gap").value = state.options.gap;
   $("enlarge").value = state.options.max_enlarged_atoms;
@@ -1393,6 +1394,10 @@ function drawNumbers() {
   drawFacts("more-facts", shown === result ? {
     "Misfit of the net": result.relax_obj.toFixed(3),
     ...(result.settled ? { "Symmetry kept while settling": result.settled_symmetry ?? "none" } : {}),
+    ...(result.exact_blocks?.length ? {
+      "Point groups of the blocks": result.exact_blocks
+        .map(({ block, group, shift }) => `${block} ${group} (atoms moved by up to ${shift.toFixed(2)} Å)`).join(", "),
+    } : {}),
     "Off the best twist": `${inDegrees(result.mean_twist)} mean, ${inDegrees(result.max_twist)} worst`,
   } : {
     "Misfit of all gaps and bends": shown.relax_obj.toFixed(4),
@@ -1779,6 +1784,7 @@ function connectControls() {
   connectBlockControls();
   $("optimize").addEventListener("change", () => setOption("optimize_orientation", $("optimize").checked));
   $("settle").addEventListener("change", () => setOption("settle", $("settle").checked));
+  $("symmetrize").addEventListener("change", () => setOption("symmetrize", $("symmetrize").checked));
   $("accuracy").addEventListener("change", () => {
     setOption("accuracy", within(1, 12, Math.round(Number($("accuracy").value)) || OPTIONS.accuracy));
   });

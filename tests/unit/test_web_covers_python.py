@@ -20,6 +20,7 @@ from pormake.web.app import Application
 #: Modules that nobody has to import to build a structure.
 INTERNAL_MODULES = {
     "__main__": "starts the command line",
+    "block_symmetry": "finds the point group of a block for BuildingBlock",
     "bounded": "limits the time and memory of tasks for Library and the page",
     "choice": "finds the best turns of all nodes together for Builder",
     "cif": "writes the files behind every write_cif",
@@ -65,6 +66,7 @@ ON_PAGE = {
     "Builder.build(optimize_orientation)": "#optimize",
     "Builder.build(permutations)": "#turn",
     "Builder.build(settle)": "#settle",
+    "Builder.build(symmetrize)": "#symmetrize",
     "Builder.build_by_type": "#build",
     "Builder.build_by_type(edge_bbs)": "#edge-types",
     "Builder.make_bbs_by_type": "#node-types",
@@ -165,6 +167,7 @@ _PART_OF_BUILD = "a step of the build, which the page runs as a whole"
 _ANOTHER_NAME = "an older name for the same thing"
 _CHECK = "a check that loading or building runs by itself"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
+_BY_OPTION = "an option of the page does it for all blocks of a structure"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
 _COLLECTS = "goes through many files for hours, in a folder that it keeps"
 _OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
@@ -180,11 +183,15 @@ NOT_NEEDED = {
     "BuildingBlock.calculate_bonds": "done while a file is read",
     "BuildingBlock.check_bonds": _CHECK,
     "BuildingBlock.copy": _FOR_PROGRAMS,
+    "BuildingBlock.find_symmetry": _BY_OPTION,
+    "BuildingBlock.find_symmetry(max_shift)": _BY_OPTION,
     "BuildingBlock.from_atoms": "an added file gives the same block",
     "BuildingBlock.from_atoms(bond_types)": "an added file lists them",
     "BuildingBlock.from_atoms(bonds)": "an added file lists them",
     "BuildingBlock.local_structure": _FOR_PROGRAMS,
     "BuildingBlock.set_centroid": "builders place the blocks",
+    "BuildingBlock.symmetrized": _BY_OPTION,
+    "BuildingBlock.symmetrized(max_shift)": _BY_OPTION,
     "Database(download)": "pormake web --offline forbids the same downloads",
     "Database.get_bb": _ANOTHER_NAME,
     "Database.get_topo": _ANOTHER_NAME,

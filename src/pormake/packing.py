@@ -1884,6 +1884,7 @@ _SAME_FOR_ALL = (
     "strain",
     "strain_before",
     "settled_symmetry",
+    "symmetrized",
     "folded",
 )
 

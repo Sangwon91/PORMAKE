@@ -7,11 +7,13 @@ import scipy.sparse
 from ase.geometry import cell_to_cellpar
 from packing_checks import layer_net
 from settling_tools import (
+    IRREGULAR_WHEEL,
     bonds_and_angles,
     build,
     joined_blocks,
     on_all_edges,
     passages,
+    read_block,
     two_cubic_nets,
 )
 
@@ -22,7 +24,8 @@ from pormake.joint_symmetry import Shapes, Symmetry, _is_closed
 from pormake.rigid_blocks import RigidBlocks
 from pormake.settling import SAME_STRAIN, settle
 
-HKUST1 = ("tbo", ("N10", "N409"))
+# The wheel of the database is an exact square, which leaves nothing to settle.
+HKUST1 = ("tbo", ("N10", IRREGULAR_WHEEL))
 ZIF8 = ("sod", "N_tetrahedral_Zn", "E_2-methylimidazolate")
 QUARTZ = ("qtz", "N_tetrahedral_Si", "E_oxide")
 CHABAZITE = ("cha", "N_tetrahedral_Si", "E_oxide")
@@ -176,7 +179,7 @@ def test_result_does_not_depend_on_the_description(structure, settled, change):
         ("dia", "N305", "E_oxide"),
         # Any diagonal of the cube can stay a threefold axis. Paddle wheels
         # are not quite square, so it matters a little which one does.
-        ("nbo", "N409", "E6"),
+        ("nbo", IRREGULAR_WHEEL, "E6"),
     ],
     ids=["dia", "nbo"],
 )
@@ -331,7 +334,7 @@ def turned_wheels(chosen):
     """
     database = pormake.Database()
     net, (linker, wheel) = HKUST1
-    topology, wheel = database.get_topo(net), database.get_bb(wheel)
+    topology, wheel = database.get_topo(net), read_block(wheel)
     permutations = {
         slot: chosen(topology.local_structure(slot).positions, fits)
         for slot, fits in wheel_fits(topology, wheel).items()
@@ -475,7 +478,7 @@ def flipped_linkers(structure, seed):
         # The group of COF-300, 10.1021/ja8096256.
         (("dia", "N600", "E6"), "I41/a"),
         (("pcu", "N16", "E6"), "R3m"),
-        (("nbo", "N409", "E6"), "R-3m"),
+        (("nbo", IRREGULAR_WHEEL, "E6"), "R-3m"),
     ],
     ids=["dia", "pcu", "nbo"],
 )

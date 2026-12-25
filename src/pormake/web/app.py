@@ -1273,6 +1273,7 @@ def _read_selection(body: dict) -> Selection:
             max_enlarged_atoms=_integer(
                 body, "max_enlarged_atoms", MAX_ENLARGED_ATOMS, 0, 100_000
             ),
+            symmetrize=_flag(body, "symmetrize", False),
         ),
         mirror=parse_mirror(str(body.get("mirror", "auto"))),
         defects=_read_defects(body),

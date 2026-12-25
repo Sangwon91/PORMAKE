@@ -738,6 +738,10 @@ const CHECKS = {
     equal([lastCode().settle, location.search.endsWith("&settle=false")].join(), "false,true", "blocks that stay");
     $("settle").click();
     equal("settle" in lastCode(), false, "blocks that settle again");
+    $("symmetrize").click();
+    equal([lastCode().symmetrize, location.search.endsWith("&symmetrize=true")].join(), "true,true", "exact blocks");
+    $("symmetrize").click();
+    equal("symmetrize" in lastCode(), false, "blocks as they are");
     $("optimize").click();
     equal([lastCode().accuracy, lastCode().optimize_orientation].join(), "8,false", "the options");
     equal([$("settle").disabled, $("settle").checked].join(), "true,false", "blocks that cannot settle");
@@ -774,7 +778,7 @@ const CHECKS = {
   },
 
   async address_keeps_slots_turns_and_options() {
-    const address = "?net=one&cells=1x1x2&node.0=N1&edge.-1=L1&edge.-2=L2&slot.1=N2+%28mirror+image%29&slot.4=&turn.0=2.0.1&accuracy=9&settle=false";
+    const address = "?net=one&cells=1x1x2&node.0=N1&edge.-1=L1&edge.-2=L2&slot.1=N2+%28mirror+image%29&slot.4=&turn.0=2.0.1&accuracy=9&settle=false&symmetrize=true";
     history.pushState(null, "", address);
     window.dispatchEvent(new PopStateEvent("popstate"));
     await until(() => $("net-facts").textContent.startsWith("one:"), "the net");

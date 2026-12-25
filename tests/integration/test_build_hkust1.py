@@ -1,6 +1,7 @@
 from collections import Counter
 
 import pytest
+import spglib
 
 
 @pytest.fixture(scope="module")
@@ -25,3 +26,12 @@ def test_hkust1_cell_equals_the_experiment(hkust1):
     assert a == pytest.approx(26.343, rel=1e-2)
     assert b == pytest.approx(26.343, rel=1e-2)
     assert c == pytest.approx(26.343, rel=1e-2)
+
+
+def test_hkust1_has_the_space_group_of_the_crystal(hkust1):
+    """All atoms count, within a thousandth of an angstrom."""
+    atoms = hkust1.atoms
+    crystal = atoms.cell[:], atoms.get_scaled_positions(), atoms.numbers
+    symmetry = spglib.get_symmetry_dataset(crystal, symprec=1e-3)
+    assert symmetry.international == "Fm-3m"
+    assert len(symmetry.rotations) == 192

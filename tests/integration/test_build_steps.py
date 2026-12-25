@@ -149,8 +149,10 @@ class TestSlotsOfAtoms:
 class TestStepsOfABuild:
     def test_are_in_one_frame(self, hkust1, bent, layers):
         """Blocks go from step to step without a jump to another cell."""
+        # The blocks of HKUST-1 suit their net, so nothing has to move.
+        assert not hkust1.info["settled"]
+        assert bent.info["settled"] and layers.info["settled"]
         for framework in (hkust1, bent, layers):
-            assert framework.info["settled"]
             before = framework.info["before_settling"]
             nets = before["topology"], framework.info["topology"]
             cells = [net.atoms.cell[:] for net in nets]
@@ -179,10 +181,11 @@ class TestStepsOfABuild:
                 )
                 assert np.abs(moved).max() < 0.1
                 if slot in nets[0].node_indices:
-                    # Blocks may lie a little off the nodes at first.
+                    # Blocks may lie a little off the nodes until they settle.
+                    settled = framework.info["settled"]
                     for net, block, limit in (
                         (nets[0], first, 0.5),
-                        (nets[1], last, 1e-6),
+                        (nets[1], last, 1e-6 if settled else 0.5),
                     ):
                         away = net.atoms.positions[slot] - block.centroid
                         assert np.linalg.norm(away) < limit

@@ -6,7 +6,7 @@ import logging
 import numpy as np
 import pytest
 from packing_checks import layer_net
-from settling_tools import joined_blocks
+from settling_tools import IRREGULAR_WHEEL, joined_blocks, read_block
 
 import pormake
 from pormake import settling
@@ -27,7 +27,7 @@ def build(database):
         edges = map(tuple, net.unique_edge_types)
         return (builder or pormake.Builder()).build_by_type(
             net,
-            {i: database.get_bb(name) for i, name in enumerate(nodes)},
+            {i: read_block(name) for i, name in enumerate(nodes)},
             linker and dict.fromkeys(edges, database.get_bb(linker)),
             **options,
         )
@@ -93,7 +93,7 @@ class TestCells:
 
     def test_hkust1_is_cubic(self, build):
         """Chui et al., Science 1999, 283, 1148: 26.343 angstrom."""
-        framework = build("tbo", ["N10", "N409"])
+        framework = build("tbo", ["N10", IRREGULAR_WHEEL])
         cell = framework.atoms.cell.cellpar()
         assert cell[:3] == pytest.approx([cell[0]] * 3, abs=1e-6)
         assert cell[3:] == pytest.approx([90.0] * 3, abs=1e-6)
@@ -201,7 +201,8 @@ class TestInfo:
 
 class TestChoices:
     def test_without_optimization_nothing_settles(self, build):
-        framework = build("tbo", ["N10", "N409"], optimize_orientation=False)
+        nodes = ["N10", IRREGULAR_WHEEL]
+        framework = build("tbo", nodes, optimize_orientation=False)
         assert not framework.info["settled"]
 
     @pytest.mark.parametrize(
@@ -275,7 +276,7 @@ class TestChoices:
         """Atoms of neighboring layers overlap if the gap is small."""
         square = (90.0, "P4/mmm")
         net = layer_net("sql", square, 1.0, 4, (0.0, 0.0, 0.0)) * repeats
-        framework = build(net, "N409", "E_imidazolate", gap=gap)
+        framework = build(net, IRREGULAR_WHEEL, "E_imidazolate", gap=gap)
         assert framework.info["settled"]
         blocks, joints, cell = joined_blocks(framework)
         again = settling.unsettled(blocks, joints, cell).strain / len(joints)
@@ -336,7 +337,7 @@ class TestSafety:
 
     def test_the_input_stays_unchanged(self, database):
         net = database.get_topo("tbo")
-        blocks = {0: database.get_bb("N10"), 1: database.get_bb("N409")}
+        blocks = {0: database.get_bb("N10"), 1: read_block(IRREGULAR_WHEEL)}
         before = [bb.atoms.positions.copy() for bb in blocks.values()]
         cell = net.atoms.cell[:].copy()
         assert pormake.Builder().build_by_type(net, blocks).info["settled"]

@@ -12,6 +12,15 @@ from pormake.net import NetDescription, NetEdge, NetNode
 
 DATA = Path(__file__).parent / "data"
 NETS = DATA / "nets"
+# A paddle wheel of copper as it was cut from a crystal. It is no exact square.
+IRREGULAR_WHEEL = str(DATA / "skewed_blocks" / "N409.xyz")
+
+
+def read_block(name):
+    """Return a block of the database, or that of a file."""
+    if name.endswith(".xyz"):
+        return pormake.BuildingBlock(name)
+    return pormake.Database().get_bb(name)
 
 
 @functools.cache
@@ -25,7 +34,8 @@ def build(net, nodes, linker=None, repeats=None):
     net : str
         Name of a net of the database or in ``tests/data/nets``.
     nodes : str or tuple of str
-        Name of the block for all nodes, or one for each type of node.
+        Name of the block for all nodes, or one for each type of node. Paths of
+        files are possible, too.
     linker : str, optional
         Name of the block for all edges, or the path of its file.
     repeats : tuple of int, optional
@@ -43,13 +53,10 @@ def build(net, nodes, linker=None, repeats=None):
     if isinstance(nodes, str):
         nodes = (nodes,) * len(types)
     edges = [tuple(t) for t in topology.unique_edge_types]
-    if linker:
-        is_file = linker.endswith(".xyz")
-        read = pormake.BuildingBlock if is_file else database.get_bb
-        linker = read(linker)
+    linker = linker and read_block(linker)
     return pormake.Builder().build_by_type(
         topology,
-        {i: database.get_bb(nodes[i]) for i in types},
+        {i: read_block(nodes[i]) for i in types},
         linker and dict.fromkeys(edges, linker),
         settle=False,
         max_enlarged_atoms=0,

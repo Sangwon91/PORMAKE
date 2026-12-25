@@ -30,7 +30,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .choice import SAME_COST
+from .choice import nearly
 from .contacts import CLASH_FRACTION
 from .joint_symmetry import _is_closed
 from .methyl import find_methyls
@@ -67,9 +67,6 @@ MAX_EXCESS = 0.2
 MAX_COMMON_TWISTS = 8
 MAX_ALIKE = 3
 MAX_SWEEPS = 4
-# Energies that differ by less than this fraction, and SAME_COST for each linker,
-# are equal, and the first of them counts.
-SAME_FRACTION = 1e-4
 # The search ends when so many distances were calculated, which takes about two
 # seconds. It has seen the largest groups by then.
 MAX_DISTANCES = 30_000_000
@@ -86,7 +83,7 @@ def _nearly(energy, n):
     Different arrangements can be equally good for reasons of symmetry. Then
     rounding, which differs between computers, must not choose one of them.
     """
-    return energy * (1 + SAME_FRACTION) + SAME_COST * n
+    return n * nearly(energy / n)
 
 
 def _first_lowest(energies, n):
@@ -962,13 +959,55 @@ def max_energy(energy, n):
     return energy * (1 + MAX_EXCESS) + SAME_ENERGY * n
 
 
+def typed_by_blocks(topology, bbs):
+    """Return a net whose slots have the same type if their blocks may be equal.
+
+    Which slots are equivalent is up to the source of a net. One that lists
+    every node by itself gives each its own type, and hardly any operation is
+    left. What the operations have to keep are the blocks. Whether two of the
+    same atoms have the same shape is looked at later, when it is known how
+    they lie: linkers of one kind can be listed from either end.
+
+    Parameters
+    ----------
+    topology : Topology
+        The net before scaling. It is not modified.
+    bbs : list of BuildingBlock or None
+        Blocks by slot.
+
+    Returns
+    -------
+    Topology
+        The same net with other types.
+    """
+    net = topology.copy()
+    tags = np.empty(net.n_slots, dtype=int)
+    for slots, sign in ((net.node_indices, 1), (net.edge_indices, -1)):
+        types = {}
+        for slot in slots:
+            number = types.setdefault(_composition(bbs[slot]), len(types))
+            # Those of edges are negative.
+            tags[slot] = number if sign > 0 else -1 - number
+    net.atoms.set_tags(tags)
+    net.calculate_properties()
+    return net
+
+
+def _composition(bb):
+    """Return what equal blocks have in common. Hydrogen does not count."""
+    if bb is None:
+        return None
+    numbers = bb.atoms.numbers
+    return np.sort(numbers[numbers != 1]).tobytes()
+
+
 def arrange_linkers(topology, linkers, bbs, twists):
     """Arrange the linkers of a structure as regularly as their shape allows.
 
     Parameters
     ----------
     topology : Topology
-        The net before scaling.
+        The net before scaling, see :func:`typed_by_blocks`.
     linkers : Linkers
         The linkers in the structure.
     bbs : list of BuildingBlock or None

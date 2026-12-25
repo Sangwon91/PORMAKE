@@ -6,7 +6,7 @@
 import { plural } from "./common.js";
 
 // The defaults of the builder, which nobody has to hear about.
-export const OPTIONS = { accuracy: 6, optimize_orientation: true, settle: true, gap: 3.4, max_enlarged_atoms: 5000 };
+export const OPTIONS = { accuracy: 6, optimize_orientation: true, settle: true, gap: 3.4, max_enlarged_atoms: 5000, symmetrize: false };
 // The same for the packing: layers as built, and a single net.
 export const PACKING = { stacking: "", slip: 1.7, direction: null, spacing: null, nets: 1, inverted: false };
 export const SLIPPED = ["inclined", "serrated"]; // stackings with a slip of a certain length
@@ -662,6 +662,7 @@ export function readAddress(address = location.search) {
   for (const name of ["optimize_orientation", "settle"]) {
     if (query.get(name) === "false") wanted.options[name] = false;
   }
+  if (query.get("symmetrize") === "true") wanted.options.symmetrize = true;
   wanted.removed = matching("removed", /^\d{1,6}(\.\d{1,6})*$/)?.split(".").map(Number) ?? [];
   wanted.seed = number("seed", /^\d{1,6}$/) ?? 1;
   wanted.cap = query.get("cap");

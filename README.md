@@ -24,7 +24,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Command line and web page](#command-line-and-web-page)
-- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [bent linkers](#13-bent-linkers-zif-8) · [taking a crystal apart](#14-taking-a-crystal-apart) · [partial charges](#15-partial-charges)
+- [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [bent linkers](#13-bent-linkers-zif-8) · [taking a crystal apart](#14-taking-a-crystal-apart) · [partial charges](#15-partial-charges) · [exact symmetry](#16-blocks-with-exact-symmetry)
 - [How to cite](#how-to-cite)
 - [Contributions](#contributions)
 
@@ -96,7 +96,7 @@ print("largest RMSD: %.3f" % HKUST1.info["max_rmsd"])
 ```text
 624 C288H96Cu48O192
 [26.4 26.4 26.4 90.  90.  90. ]
-largest RMSD: 0.007
+largest RMSD: 0.005
 ```
 
 The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/10.1126/science.283.5405.1148)).
@@ -156,7 +156,7 @@ pormake build tbo -n 0=N10 -n 1=N409 -o HKUST-1.cif
 pormake build pcu -n 0=N16 -e 0-0=E14 -o MOF-5.cif
 ```
 
-If the blocks arrange better on several cells of the net, as in MOF-5, they get them, and the command says so. `--max-enlarged-atoms 0` keeps the cell. `--no-settle` keeps all linkers on the straight lines of the net, see [example 13](#13-bent-linkers-zif-8).
+If the blocks arrange better on several cells of the net, as in MOF-5, they get them, and the command says so. `--max-enlarged-atoms 0` keeps the cell. `--no-settle` keeps all linkers on the straight lines of the net, see [example 13](#13-bent-linkers-zif-8). `--symmetrize` makes all blocks exactly symmetric, see [example 16](#16-blocks-with-exact-symmetry).
 
 [Rods and sheets](#11-rods-and-sheets) work in the same way. For layers such as `hcb`, `pormake topology` lists the rods that fit, and for the net `stack` the sheets:
 
@@ -1161,6 +1161,35 @@ The [older decomposer](./src/pormake/experimental/decomposer/README.md) in `porm
 ### 15. Partial charges
 
 Building block files can hold partial charges, which are written to the CIF file: [example](./example/notebook/test_charged.py).
+
+### 16. Blocks with exact symmetry
+
+Many building blocks were cut from crystals, where atoms are known to some hundredths of an ångström. Such a paddle wheel is no exact square, and then a framework cannot have the full symmetry of its net. `find_symmetry` tells which point group a block has within a tolerance, and how far the farthest atom is from where it should be. With `symmetrize=True`, `Builder` uses exact copies of all blocks:
+
+```python
+import spglib
+
+N153 = database.get_bb("N153")  # zinc paddle-wheel
+print(N153.find_symmetry(0.001).symbol)
+print(N153.find_symmetry().symbol, "%.2f" % N153.find_symmetry().largest_shift)
+
+for symmetrize in (False, True):
+    MOF = builder.build_by_type(
+        topology=tbo, node_bbs={0: N10, 1: N153}, symmetrize=symmetrize
+    )
+    atoms = MOF.atoms
+    crystal = (atoms.cell[:], atoms.get_scaled_positions(), atoms.numbers)
+    print(spglib.get_spacegroup(crystal, symprec=0.01))
+```
+
+```text
+C2v
+D4h 0.05
+Cm (8)
+Fm-3m (225)
+```
+
+No atom moves by more than 0.1 Å; `symmetrize=0.05` sets another limit. A block whose lower symmetry is real, such as a twisted linker or a chiral one, keeps it. The option is off by default, because symmetry is all that it improves: strain and contacts change in both directions.
 
 ## How to cite
 
