@@ -65,6 +65,22 @@ def test_an_interrupted_search_is_not_taken_for_a_complete_one(
     assert len(all_groups(symmetry, topology)) == expected
 
 
+def test_few_lists_of_groups_are_kept(database, monkeypatch):
+    monkeypatch.setattr(net_symmetry, "KEPT_LISTS", 2)
+    topology = database.get_topology("pcu")
+    symmetry = NetSymmetry(topology)
+    nodes, everything = topology.node_indices, np.arange(48)
+    expected = [g.tolist() for g in symmetry.groups(everything, nodes)]
+    unfinished = symmetry.groups(everything, nodes)
+    first = next(unfinished).tolist()
+    for slots in ([1], [2], [3]):
+        next(symmetry.groups(everything, slots))
+    assert len(symmetry._lists) == 2
+    assert [first, *(g.tolist() for g in unfinished)] == expected
+    again = symmetry.groups(everything, nodes)
+    assert [g.tolist() for g in again] == expected
+
+
 class TestSymmetryOf:
     def test_a_net_is_analysed_once(self, database):
         topology = database.get_topology("pcu")

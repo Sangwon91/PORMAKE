@@ -15,7 +15,10 @@ from ase.cell import Cell
 
 import pormake
 from pormake.subgroups import (
+    _Group,
     _lattice_rotations,
+    _maximal_subgroups,
+    _Net,
     lower_symmetry,
     maximal_subgroups,
     to_p1,
@@ -589,3 +592,17 @@ def test_reduction_of_an_earlier_state_is_rejected(load, chiral_pcu):
         if step is not first:
             with pytest.raises(ValueError, match="is not a subgroup of Fm-3m"):
                 lower_symmetry(lowered, step)
+
+
+@pytest.mark.parametrize("net", ["pcu", "dia", "nbo"])
+def test_images_under_a_subgroup_are_those_under_the_group(database, net):
+    """They are looked up, which is faster than finding them again."""
+    net = _Net(database.get_topology(net) * (1, 1, 2))
+    group = _Group(net.symmetry(), net)
+    for _, members, _ in _maximal_subgroups(group):
+        expected = _Group(group.subset(members), net)
+        found = group.subgroup(members)
+        np.testing.assert_array_equal(
+            found.slot_permutations, expected.slot_permutations
+        )
+        np.testing.assert_array_equal(found.product, expected.product)

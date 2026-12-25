@@ -1,6 +1,8 @@
+import ase
 import numpy as np
 import pytest
 
+from pormake import BuildingBlock
 from pormake.contacts import CLASH_FRACTION
 from pormake.methyl import find_methyls, turn_methyls
 
@@ -36,6 +38,20 @@ def test_groups_are_found(linker, database):
 def test_a_group_with_a_connection_point_is_none(database):
     """E50 is C2H4, whose carbon atoms have two hydrogen atoms each."""
     assert find_methyls(database.get_building_block("E50")) == []
+
+
+def test_hydrogen_atoms_with_two_bonds_do_not_turn():
+    """They would lose the atom that they bridge to."""
+    angles = np.radians([0, 120, 240])
+    light = np.column_stack([np.cos(angles), np.sin(angles), [0.4] * 3])
+    positions = [[0, 0, 0], [0, 0, -1.6], *light, [2.4, 0, 1.4]]
+    positions += [[0, 0, -2.3], [3.4, 0, 2.4]]
+    atoms = ase.Atoms("BCHHHZrXX", positions)
+    bonds = [(0, 1), (0, 2), (0, 3), (0, 4), (1, 6), (5, 7)]
+    free = BuildingBlock.from_atoms(atoms, "free", bonds=[*bonds, (5, 1)])
+    assert find_methyls(free) == [(1, 0, [2, 3, 4])]
+    bridge = BuildingBlock.from_atoms(atoms, "bridge", bonds=[*bonds, (5, 2)])
+    assert find_methyls(bridge) == []
 
 
 def test_groups_that_touch_turn(facing):

@@ -5,11 +5,14 @@ neither the net nor the blocks. Hydrogen atoms are left out, since methyl
 groups turn freely.
 """
 
+import ase
 import numpy as np
 import pytest
 import spglib
 
+from pormake import BuildingBlock
 from pormake import builder as builder_module
+from pormake.subgroups import lower_symmetry, maximal_subgroups
 
 
 def build(builder, database, net, nodes, linker, **options):
@@ -139,6 +142,30 @@ def test_given_permutations_are_kept(builder, database):
         assert list(framework.info["permutations"][slot]) == order
 
 
+@pytest.mark.parametrize(
+    ("net", "node", "space_group"),
+    [
+        # Half of the metal atoms get four C, the others four N.
+        ("dia", "N_tetrahedral_Zn", "F-43m"),
+        ("nbo", "N_square_Cu", "Im-3"),
+        ("sod", "N_tetrahedral_Zn", "Im-3"),
+    ],
+)
+def test_cyanide_gets_a_regular_order(
+    builder, database, net, node, space_group
+):
+    """It is straight, so only the order of its ends is left to choose."""
+    cyanide = BuildingBlock.from_atoms(
+        ase.Atoms(
+            "CNXX", [[0, 0, 0], [0, 0, 1.15], [0, 0, -0.75], [0, 0, 1.9]]
+        ),
+        "E_cyanide",
+        bonds=[(0, 1), (0, 2), (1, 3)],
+    )
+    framework = build(builder, database, net, [node], cyanide)
+    assert symmetry(framework)[0] == space_group
+
+
 def test_linkers_between_different_nodes_keep_their_direction(
     builder, database, monkeypatch
 ):
@@ -201,3 +228,98 @@ def test_linkers_that_are_alike_already_are_left_alone(
     )
     apart = build(builder, database, net, [node], "E14")
     np.testing.assert_array_equal(alike.atoms.positions, apart.atoms.positions)
+
+
+def build_slots(builder, database, net, node, linkers):
+    """Give every edge a linker of its own, or none."""
+    blocks = [None] * net.n_slots
+    for slot in net.node_indices:
+        blocks[slot] = database.get_building_block(node)
+    for slot, name in zip(net.edge_indices, linkers, strict=True):
+        blocks[slot] = name and database.get_building_block(name)
+    return builder.build(net, blocks, settle=False)
+
+
+@pytest.mark.parametrize(
+    ("net", "subgroup", "linker", "space_group"),
+    [
+        ("dia", "F-43m", "E14", "I-4m2"),
+        ("sod", "Pm-3n", "E_2-methylimidazolate", "P-43n"),
+    ],
+)
+def test_two_metals_in_turn(
+    builder, database, net, subgroup, linker, space_group
+):
+    """The net lists some edges from one metal to the other, some back."""
+    net = database.get_topology(net)
+    (step,) = (s for s in maximal_subgroups(net) if s.space_group == subgroup)
+    net = lower_symmetry(net, step)
+    linker = database.get_building_block(linker)
+    framework = builder.build_by_type(
+        net,
+        {
+            n: database.get_building_block(f"N_tetrahedral_{metal}")
+            for n, metal in enumerate(["Zn", "Cd"])
+        },
+        {tuple(edge): linker for edge in net.unique_edge_types},
+        settle=False,
+    )
+    assert symmetry(framework)[0] == space_group
+
+
+def test_straight_linkers_do_not_forbid_an_axis(builder, database):
+    """C2 looks the same after any turn about its axis."""
+    net = database.get_topology("fsc")
+    framework = builder.build_by_type(
+        net,
+        {
+            0: database.get_building_block("N_square_Cu"),
+            1: database.get_building_block("N_octahedral_Fe"),
+        },
+        {
+            (0, 1): database.get_building_block("E_2-methylimidazolate"),
+            (1, 1): database.get_building_block("E44"),
+        },
+        settle=False,
+    )
+    assert symmetry(framework) == ("P222", 9)
+
+
+@pytest.mark.parametrize("place", [0, 1, 2])
+def test_different_linkers_on_one_type_of_edge(builder, database, place):
+    """Only equal linkers can be alike, wherever they are in the list."""
+    linkers = ["E44"] * 3
+    linkers[place] = "E14"
+    net = database.get_topology("pcu")
+    framework = build_slots(builder, database, net, "N16", linkers)
+    assert symmetry(framework)[0] == "Cmm2"
+    framework = build_slots(builder, database, net, "N_octahedral_Fe", linkers)
+    assert symmetry(framework)[0] == "Cmmm"
+
+
+@pytest.mark.parametrize(
+    ("net", "repeats", "node"), [("pcu", (2, 1, 1), "N16"), ("dia", 1, "N238")]
+)
+def test_empty_edges_do_not_make_it_worse(
+    builder, database, monkeypatch, net, repeats, node
+):
+    net = database.get_topology(net) * repeats
+    linkers = ["E14" if n % 4 else None for n in range(net.n_edges)]
+    alike = build_slots(builder, database, net, node, linkers)
+    monkeypatch.setattr(
+        builder_module, "_turn_alike", lambda topology, draft, *_: draft
+    )
+    apart = build_slots(builder, database, net, node, linkers)
+    assert alike.info["strain"] <= apart.info["strain"] + 1e-6
+    assert alike.info["min_contact"] >= apart.info["min_contact"] - 1e-6
+
+
+def test_strain_does_not_rise_for_nothing(builder, database, monkeypatch):
+    """Here another arrangement is as regular as the first one."""
+    nodes = ["N282", "N419"]
+    alike = build(builder, database, "edc", nodes, "E139")
+    monkeypatch.setattr(
+        builder_module, "_turn_alike", lambda topology, draft, *_: draft
+    )
+    apart = build(builder, database, "edc", nodes, "E139")
+    assert alike.info["strain"] <= apart.info["strain"] + 1e-6

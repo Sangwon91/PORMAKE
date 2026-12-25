@@ -1734,9 +1734,10 @@ def _turn_alike(topology, draft, edges, given):
         result.strain,
         draft.strain,
     )
-    if result.strain <= max_energy(draft.strain, linkers.n):
-        return result
-    return draft
+    limit = draft.strain
+    if arrangement.n_kinds < arrangement.n_given:
+        limit = max_energy(limit, linkers.n)
+    return result if result.strain <= limit else draft
 
 
 def _turn_methyls(draft, edges):

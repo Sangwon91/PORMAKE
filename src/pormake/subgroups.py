@@ -663,29 +663,33 @@ class _Group:
     translation ``t``.
     """
 
-    def __init__(self, operations, net):
-        """Tabulate products and check that ``net`` has the symmetry."""
+    def __init__(self, operations, net, permutations=None):
+        """Tabulate products and check that ``net`` has the symmetry.
+
+        The check is left out if the images of the slots under the rotations
+        and under the translations are known.
+        """
         self.operations = operations
         self.n_p = len(operations.rotations)
         self.n_t = operations.n_t
         self.order = self.n_p * self.n_t
 
-        identity = np.eye(3, dtype=int)
-        self._rotation_permutations = [
-            net.permutation(r, o)
-            for r, o in zip(
-                operations.rotations, operations.offsets, strict=True
+        if permutations is None:
+            identity = np.eye(3, dtype=int)
+            permutations = (
+                [
+                    net.permutation(r, o)
+                    for r, o in zip(
+                        operations.rotations, operations.offsets, strict=True
+                    )
+                ],
+                [net.permutation(identity, t) for t in operations.translations],
             )
-        ]
-        self._translation_permutations = [
-            net.permutation(identity, t) for t in operations.translations
-        ]
-        if any(
-            p is None
-            for p in self._rotation_permutations
-            + self._translation_permutations
-        ):
-            raise _NotASymmetry
+            if any(p is None for p in itertools.chain(*permutations)):
+                raise _NotASymmetry
+        self._rotation_permutations, self._translation_permutations = (
+            permutations
+        )
 
         # By Lagrange's theorem n_t times any translation is a whole number of
         # cells, so translations are exact integers modulo ``modulus``.
@@ -750,6 +754,17 @@ class _Group:
             ops.rotations[rotations],
             ops.offsets[rotations] + ops.translations[t[first]],
             translations,
+        )
+
+    def subgroup(self, members):
+        """Return the subgroup of some elements."""
+        p = members // self.n_t
+        _, first = np.unique(p, return_index=True)
+        images = self.slot_permutations
+        return _Group(
+            self.subset(members),
+            None,
+            (images[members[first]], images[members[p == 0]]),
         )
 
 

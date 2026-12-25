@@ -1,6 +1,8 @@
+import ase
 import numpy as np
 import pytest
 
+from pormake import BuildingBlock
 from pormake.builder import _connect
 from pormake.contacts import total_overlap
 from pormake.edge_ends import resolve_edge_ends
@@ -65,6 +67,23 @@ class TestShape:
         assert ring.equals(shape_of(database.get_building_block("E14")))
         assert not ring.equals(shape_of(database.get_building_block("E16")))
 
+    def test_a_straight_linker_has_a_direction_at_most(self):
+        """Cyanide looks the same after any turn, but not from both ends."""
+        shape = shape_of(cyanide())
+        for is_mirrored in (False, True):
+            assert shape.matches(0, 0, False, is_mirrored) == [0.0]
+            assert shape.matches(0, 0, True, is_mirrored) == []
+            assert shape.matches(0, 1, True, is_mirrored) == [0.0]
+
+
+def cyanide():
+    atoms = ase.Atoms(
+        "CNXX", [[0, 0, 0], [0, 0, 1.15], [0, 0, -0.75], [0, 0, 1.9]]
+    )
+    return BuildingBlock.from_atoms(
+        atoms, "E_cyanide", bonds=[(0, 1), (0, 2), (1, 3)]
+    )
+
 
 class TestLinkers:
     @pytest.fixture(params=[("pcu", "N_octahedral_Fe"), ("pts", None)])
@@ -125,6 +144,43 @@ class TestLinkers:
             )
             assert expected > 0.1
             assert found == pytest.approx(expected, rel=1e-6)
+
+    @pytest.mark.parametrize("linker", ["E185", "E142", None])
+    def test_a_linker_given_the_other_way_round(
+        self, builder, database, linker
+    ):
+        """It is the same linker, not one of another kind."""
+        linker = database.get_building_block(linker) if linker else cyanide()
+        topology = database.get_topology("pcu")
+        framework = builder.build_by_type(
+            topology,
+            {0: database.get_building_block("N_octahedral_Fe")},
+            {(0, 0): linker},
+            settle=False,
+        )
+        info = framework.info
+        net, bbs = info["topology"], list(info["located_bbs"])
+        for slot in topology.edge_indices:
+            bbs[slot] = linker
+        permutations = [
+            None if p is None else np.asarray(p) for p in info["permutations"]
+        ]
+        first, second = topology.edge_indices[:2]
+        permutations[first] = permutations[second][::-1]
+        linkers = Linkers(
+            resolve_edge_ends(topology),
+            net.atoms.cell[:],
+            bbs,
+            permutations,
+            groups_by_slot(bbs),
+            set(),
+        )
+        assert linkers.kinds[0] == linkers.kinds[1]
+        assert linkers.is_flipped[0] != linkers.is_flipped[1]
+        # With its ends swapped, the first one lies as the second one does.
+        none = pytest.approx([0.0], abs=1e-9)
+        assert linkers.matches(0, 1, 0, 1, False, False) == none
+        assert linkers.matches(0, 0, 0, 0, False, False) == none
 
     def test_twists_of_linkers_that_lie_somewhere(self, mounted):
         linkers, *_, bbs, _ = mounted

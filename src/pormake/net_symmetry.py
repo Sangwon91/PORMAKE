@@ -7,6 +7,7 @@ longer than using them, so they are kept for the nets that were used last.
 
 import heapq
 import itertools
+from collections import OrderedDict
 from functools import cached_property
 from threading import Lock
 
@@ -19,8 +20,9 @@ from .subgroups import _Group, _maximal_subgroups, _Net
 MAX_GROUPS = 60
 # Nets with more operations times slots are left alone, to save memory.
 MAX_IMAGES = 1_000_000
-# How many nets are remembered.
+# How many nets are remembered, and for how many arrangements of nodes in each.
 KEPT_NETS = 8
+KEPT_LISTS = 16
 
 
 class NetSymmetry:
@@ -41,11 +43,11 @@ class NetSymmetry:
 
     def __init__(self, topology):
         """Find the operations."""
-        self._net = _Net(topology)
-        self.group = _Group(self._net.symmetry(), self._net)
+        net = _Net(topology)
+        self.group = _Group(net.symmetry(), net)
         self.is_small = self.group.order * topology.n_slots <= MAX_IMAGES
         self._cell = topology.atoms.cell[:]
-        self._lists, self._lock = {}, Lock()
+        self._lists, self._lock = OrderedDict(), Lock()
 
     @property
     def images(self):
@@ -78,20 +80,26 @@ class NetSymmetry:
         """
         key = np.asarray(start).tobytes(), np.asarray(slots).tobytes()
         with self._lock:
-            known, rest = self._lists.setdefault(
-                key, ([], self._search(start, slots))
-            )
+            # What is known already, and the search for the rest.
+            entry = self._lists.setdefault(key, [[], None])
+            self._lists.move_to_end(key)
+            if len(self._lists) > KEPT_LISTS:
+                self._lists.popitem(last=False)
         for n in itertools.count():
             with self._lock:
+                known, rest = entry
                 if n == len(known):
-                    try:
-                        known.append(next(rest))
-                    except StopIteration:
+                    if rest is None:
+                        rest = itertools.islice(
+                            self._search(start, slots), n, None
+                        )
+                    # If this is interrupted, the search starts again.
+                    entry[1] = None
+                    group = next(rest, None)
+                    entry[1] = rest
+                    if group is None:
                         return
-                    except BaseException:
-                        # Interrupted. The list would seem to be complete.
-                        self._lists.pop(key, None)
-                        raise
+                    known.append(group)
             yield known[n]
 
     def _search(self, start, slots):
@@ -105,7 +113,7 @@ class NetSymmetry:
 
         count = itertools.count()
         members = _subset_elements(self.group, start)
-        largest = _Group(self.group.subset(start), self._net)
+        largest = self.group.subgroup(np.asarray(start))
         queue = [entry(largest, members)]
         seen = {np.sort(members).tobytes()}
         for _ in range(MAX_GROUPS):
@@ -120,7 +128,7 @@ class NetSymmetry:
                 key = np.sort(smaller).tobytes()
                 if key not in seen:
                     seen.add(key)
-                    child = _Group(group.subset(elements), self._net)
+                    child = group.subgroup(np.asarray(elements))
                     heapq.heappush(queue, entry(child, smaller))
 
 

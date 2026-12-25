@@ -23,7 +23,8 @@ def find_methyls(bb):
     -------
     list of tuple
         The atom that a group hangs on, its carbon atom, and its three
-        hydrogen atoms. Other elements with three hydrogen atoms count too.
+        hydrogen atoms. Other elements with three hydrogen atoms count too,
+        but no hydrogen atom that has another bond.
     """
     numbers = bb.atoms.numbers
     bonded = [[] for _ in numbers]
@@ -32,7 +33,7 @@ def find_methyls(bb):
         bonded[j].append(i)
     found = []
     for atom, others in enumerate(bonded):
-        light = [i for i in others if numbers[i] == 1]
+        light = [i for i in others if numbers[i] == 1 and len(bonded[i]) == 1]
         if len(light) == 3 and len(others) == 4:
             (parent,) = set(others) - set(light)
             # The one next to a connection point may be bonded to anything.

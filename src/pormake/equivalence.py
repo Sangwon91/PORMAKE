@@ -25,7 +25,7 @@ linker decide that of the others in the same way.
 """
 
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -116,7 +116,8 @@ class _Shape:
         """Return which twists of a linker look like an image of it.
 
         Hydrogen atoms count only if nothing else is beside the axis: methyl
-        groups turn freely.
+        groups turn freely. The twist of a straight linker means nothing, so
+        there is only the angle 0, if its ends are where they should be.
 
         Parameters
         ----------
@@ -151,6 +152,12 @@ class _Shape:
                 [along, across.real, across.imag, 10.0 * numbers]
             )
 
+        if np.abs(across).max(initial=0) < STRAIGHT_LINKER_RADIUS:
+            across, target = 0 * across, 0 * target
+            distances, _ = cKDTree(point(target_along, target)).query(
+                point(along, across)
+            )
+            return [] if distances.max(initial=0) > SAME_ATOM else [0.0]
         tree = cKDTree(point(target_along, target))
         first = int(np.argmax(np.abs(across)))
         partners = (
@@ -229,29 +236,43 @@ class Linkers:
         self._contacts, self._matches = {}, {}
         self.n_distances = 0
 
-        self._shapes, self._kinds = [], []
+        self._shapes = []
+        # Equal linkers have the same kind. A linker that was given to its
+        # edge the other way round is a flipped one of the same kind.
+        self.kinds = np.full(self.n, -1)
+        self.is_flipped = np.full(self.n, False)
         n_atoms = len(self._crowd.radii)
         self._owners = np.full(n_atoms, -1)
         self._along = np.zeros((2, n_atoms))
         self._across = np.zeros((2, n_atoms), dtype=complex)
         for n, slot in enumerate(self.slots):
             if slot not in self._crowd.rows:
-                self._kinds.append(-1)
                 continue
             rows, atoms = self._crowd.rows[slot], self._crowd.atoms[slot]
             bodies = np.array([rods[n].body[atoms] for rods in self.rods])
             self._owners[rows] = n
             self._along[:, rows] = bodies[..., 0]
             self._across[:, rows] = bodies[..., 1] + 1j * bodies[..., 2]
-            self._kinds.append(
-                self._kind_of(
-                    _Shape(
-                        bbs[slot].atoms.numbers[atoms],
-                        self._along[:, rows],
-                        self._across[:, rows],
-                    )
+            self.kinds[n], self.is_flipped[n] = self._kind_of(
+                _Shape(
+                    bbs[slot].atoms.numbers[atoms],
+                    self._along[:, rows],
+                    self._across[:, rows],
                 )
             )
+        #: Linkers that nothing can change: they have no twist, and look the
+        #: same the other way round or must not be swapped.
+        self.is_still = np.array(
+            [
+                self.is_straight[n]
+                and (
+                    not self.can_swap[n]
+                    or bool(self.matches(n, n, 0, 1, False, False))
+                )
+                for n in range(self.n)
+            ],
+            dtype=bool,
+        )
 
     def twists_of(self, bbs):
         """Return the twists of linkers that lie somewhere already."""
@@ -265,21 +286,32 @@ class Linkers:
         return twists
 
     def _kind_of(self, shape):
-        """Return a number that equal linkers share."""
+        """Return a number that equal linkers share, and whether it is flipped."""
+        flipped = _Shape(shape.numbers, shape.along[::-1], shape.across[::-1])
         for kind, other in enumerate(self._shapes):
             if other.equals(shape):
-                return kind
+                return kind, False
+            if other.equals(flipped):
+                return kind, True
         self._shapes.append(shape)
-        return len(self._shapes) - 1
+        return len(self._shapes) - 1, False
 
-    def matches(self, first, second, *how):
+    def matches(self, first, second, order, image_order, *how):
         """Return which twists of a linker look like an image of another one.
 
         See :meth:`_Shape.matches`.
         """
-        kind = self._kinds[first]
-        if kind != self._kinds[second]:
+        kind = self.kinds[first]
+        if kind != self.kinds[second]:
             return []
+        if kind < 0:
+            # It has no atoms.
+            return [0.0]
+        how = (
+            int(order != self.is_flipped[first]),
+            int(image_order != self.is_flipped[second]),
+            *how,
+        )
         if (kind, how) not in self._matches:
             self._matches[kind, how] = self._shapes[kind].matches(*how)
         return self._matches[kind, how]
@@ -454,6 +486,8 @@ class Arrangement:
         Number of sets of linkers that the group does not map onto each other.
     n_operations : int
         Size of the group.
+    n_given : int
+        Number of linkers that differed before.
     """
 
     orders: np.ndarray
@@ -462,6 +496,7 @@ class Arrangement:
     n_kinds: int
     n_sets: int
     n_operations: int
+    n_given: int = 0
 
     @property
     def rank(self):
@@ -518,11 +553,7 @@ class _Images:
                 for new in (
                     (order, 1 - order) if linkers.can_swap[image] else (order,)
                 )
-                for angle in (
-                    [0.0]
-                    if linkers.is_straight[n]
-                    else linkers.matches(n, image, order, new, *how)
-                )
+                for angle in linkers.matches(n, image, order, new, *how)
             ]
         return self._steps[key]
 
@@ -532,7 +563,7 @@ class _Images:
         Parameters
         ----------
         members : numpy.ndarray of int, shape (m,)
-            The operations.
+            The operations. They map linkers only onto others of their kind.
         twists : numpy.ndarray of shape (n_linkers,)
             The twists. All linkers have the given order of ends.
 
@@ -549,19 +580,25 @@ class _Images:
             - np.where(is_mirrored, -1, 1) * twists
             - self._angles[members]
         )
-        follows = np.broadcast_to(self.linkers.is_straight, left.shape).copy()
-        for n in np.flatnonzero(~self.linkers.is_straight):
-            for how in itertools.product((False, True), repeat=2):
-                rows = np.flatnonzero(
-                    (is_reversed[:, n] == how[0])
-                    & (is_mirrored[:, n] == how[1])
+        follows = np.full(left.shape, False)
+        for n in range(self.linkers.n):
+            # Images of the same kind differ in the way they were given only.
+            cases = (
+                4 * self.linkers.is_flipped[images[:, n]]
+                + 2 * is_reversed[:, n]
+                + is_mirrored[:, n]
+            )
+            for case in np.unique(cases):
+                rows = np.flatnonzero(cases == case)
+                same = self.linkers.matches(
+                    n, images[rows[0], n], 0, 0, bool(case & 2), bool(case & 1)
                 )
-                if len(rows):
-                    # The net maps linkers only onto others of their kind.
-                    same = self.linkers.matches(n, n, 0, 0, *how)
-                    if same:
-                        apart = _apart(left[rows, n, np.newaxis], same)
-                        follows[rows, n] = apart.min(axis=1) <= ALREADY_ALIKE
+                if not same:
+                    continue
+                apart = _apart(left[rows, n, np.newaxis], same).min(axis=1)
+                follows[rows, n] = self.linkers.is_straight[n] | (
+                    apart <= ALREADY_ALIKE
+                )
         return follows.all(axis=1)
 
     def n_sets(self, members):
@@ -614,6 +651,8 @@ class _Images:
         for g in members[targets == n]:
             # The linker has to look the same afterwards.
             states = [s for s in self.step(g, n, order) if s[0] == order]
+            if self.linkers.is_straight[n] and states:
+                continue
             if any(s > 0 and _apart(c, 0) < SAME_TWIST for _, s, c in states):
                 continue
             fitting = [
@@ -800,7 +839,7 @@ class _Search:
         orders, twists = arrangement.orders.copy(), arrangement.twists.copy()
         for name in np.unique(self.classes):
             alike = [s for s in sets if self.classes[s.members[0]] == name]
-            if len(alike) == 1 or self.linkers.is_straight[name]:
+            if len(alike) == 1 or self.linkers.is_still[name]:
                 continue
             if not self._share_twist(name, sets, alike, orders, twists):
                 return None
@@ -858,7 +897,7 @@ class _Search:
             for _ in range(2):
                 for one, options in zip(alike, links, strict=True):
                     fitting = [o for o in options if o[0] == order]
-                    if not one.is_free:
+                    if not one.is_free and not self.linkers.is_straight[name]:
                         fitting = [
                             o
                             for o in fitting
@@ -919,22 +958,29 @@ def arrange_linkers(topology, linkers, bbs, twists):
         overlap much more in every regular arrangement than with ``twists``, or
         if none is better than these.
     """
-    if not linkers.n or linkers.is_straight.all():
+    if linkers.is_still.all():
         return None
     symmetry = symmetry_of(topology)
     if not symmetry.is_small:
         return None
-    full = np.flatnonzero(
-        _keep_nodes(topology.node_indices, bbs, symmetry.images, symmetry.turns)
+    keeps = _keep_nodes(
+        topology.node_indices,
+        bbs,
+        symmetry.images,
+        symmetry.turns,
+        symmetry.group.n_t,
     )
+    # Edges can be empty, and edges of one type can have different linkers.
+    numbers = np.full(topology.n_slots, -1)
+    numbers[linkers.slots] = np.arange(linkers.n)
+    targets = numbers[symmetry.images[:, linkers.slots]]
+    keeps &= (targets >= 0).all(axis=1)
+    keeps &= (linkers.kinds[targets] == linkers.kinds).all(axis=1)
+    full = np.flatnonzero(keeps)
     if len(full) == 1 or not _is_closed(symmetry.group, full):
         return None
 
-    numbers = np.full(topology.n_slots, -1)
-    numbers[linkers.slots] = np.arange(linkers.n)
-    images = _Images(
-        linkers, numbers[symmetry.images[:, linkers.slots]], symmetry.turns
-    )
+    images = _Images(linkers, targets, symmetry.turns)
     search = _Search(images, full, twists)
     if search.n_classes == linkers.n:
         return None
@@ -987,7 +1033,7 @@ def arrange_linkers(topology, linkers, bbs, twists):
         and given <= best.energy + tolerance
     ):
         return None
-    return best
+    return best and replace(best, n_given=n_given)
 
 
 def _most_regular(arrangements, limit):
@@ -1011,28 +1057,57 @@ def _most_regular(arrangements, limit):
     return min(good, key=lambda a: (-a.n_operations, a.energy))
 
 
-def _keep_nodes(nodes, bbs, images, turns):
-    """Return which operations map the placed nodes onto each other."""
-    positions, labels, slots = [], [], []
+def _keep_nodes(nodes, bbs, images, turns, n_translations):
+    """Return which operations map the placed nodes onto each other.
+
+    Operations that differ by a translation follow each other and turn blocks
+    in the same way.
+    """
+    bodies, kinds = [], []
     for slot in nodes:
         numbers = bbs[slot].atoms.numbers
         chosen = numbers > 1 if (numbers > 1).any() else numbers > 0
-        positions.append(bbs[slot].atoms.positions[chosen] - bbs[slot].centroid)
-        labels.append(10.0 * numbers[chosen])
-        slots.append(np.full(np.count_nonzero(chosen), slot))
-    x, labels, slots = map(np.concatenate, (positions, labels, slots))
-    if not len(x):
+        # Atoms of different elements are never close.
+        body = np.column_stack(
+            [
+                bbs[slot].atoms.positions[chosen] - bbs[slot].centroid,
+                10.0 * numbers[chosen],
+            ]
+        )
+        same = (
+            kind
+            for kind, other in enumerate(bodies)
+            if body.shape == other.shape
+            and np.allclose(body, other, rtol=0, atol=1e-4)
+        )
+        kinds.append(next(same, len(bodies)))
+        if kinds[-1] == len(bodies):
+            bodies.append(body)
+    if not sum(map(len, bodies)):
         return np.full(len(turns), True)
-    # Atoms of different elements or blocks are never close.
-    tree = cKDTree(np.column_stack([x, labels, 100.0 * slots]))
-    keeps = []
-    for image, turn in zip(images, turns, strict=True):
-        distances, _ = tree.query(
-            np.column_stack([x @ turn, labels, 100.0 * image[slots]]),
-            distance_upper_bound=SAME_ATOM,
-        )
-        keeps.append(
-            np.isfinite(distances).all()
-            and np.sqrt(np.mean(distances**2)) < SAME_SHAPE
-        )
-    return np.array(keeps)
+    kind_of = np.full(images.shape[1], -1)
+    kind_of[nodes] = kinds
+    trees = [cKDTree(body) for body in bodies]
+
+    # Each block with each place it is brought to, and how it is turned.
+    n, n_turns = len(bodies), len(turns) // n_translations
+    first, turn, second = np.broadcast_arrays(
+        np.array(kinds),
+        (np.arange(len(turns)) // n_translations)[:, np.newaxis],
+        kind_of[images[:, nodes]],
+    )
+    cases = np.ravel_multi_index((first, turn, second), (n, n_turns, n))
+    squares = np.zeros(n * n_turns * n)
+    for case in np.unique(cases):
+        one, turned, other = np.unravel_index(case, (n, n_turns, n))
+        body = bodies[one].copy()
+        body[:, :3] = body[:, :3] @ turns[turned * n_translations]
+        if len(body) != len(bodies[other]):
+            squares[case] = np.inf
+        elif len(body):
+            distances, _ = trees[other].query(
+                body, distance_upper_bound=SAME_ATOM
+            )
+            squares[case] = np.sum(distances**2)
+    n_atoms = sum(len(bodies[kind]) for kind in kinds)
+    return squares[cases].sum(axis=1) < SAME_SHAPE**2 * n_atoms
