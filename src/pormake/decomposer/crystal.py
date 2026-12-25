@@ -18,6 +18,7 @@ from ase.data import chemical_symbols
 from ..assembly.framework import Framework
 from .bonding import find_bonds
 from .cif_file import read_cif
+from .common_symmetry import PositionSymmetry
 from .disorder import FULL, choose_arrangement, count_impossible
 from .errors import DecompositionError
 from .graph import BondGraph
@@ -262,11 +263,25 @@ class _Arrangement:
 
 
 def _arrange(
-    numbers, fractional, cell, occupancies, groups, labels, copies=None
+    numbers,
+    fractional,
+    cell,
+    occupancies,
+    groups,
+    labels,
+    copies=None,
+    symmetry=None,
 ):
     """Choose one arrangement, see :func:`choose_arrangement`."""
     choice = choose_arrangement(
-        numbers, fractional, cell, occupancies, groups, labels, copies
+        numbers,
+        fractional,
+        cell,
+        occupancies,
+        groups,
+        labels,
+        copies,
+        symmetry,
     )
     kept = np.flatnonzero(choice.kept)
     new_index = {int(i): k for k, i in enumerate(kept)}
@@ -291,8 +306,11 @@ def _arrange(
 def _from_cif(path, block, bonds, name):
     """Return the content of a CIF file as a crystal."""
     content = read_cif(path, block)
-    site, fractional, copies, warnings = _expand(content)
+    site, fractional, copies, warnings, operations = _expand(content)
     sites = content.sites
+    symmetry = None
+    if len(operations[0]) > 1:
+        symmetry = PositionSymmetry(*operations, site, copies)
     arrangement = _arrange(
         np.array([sites[k].number for k in site]),
         fractional,
@@ -301,6 +319,7 @@ def _from_cif(path, block, bonds, name):
         [sites[k].group for k in site],
         [sites[k].label for k in site],
         copies,
+        symmetry,
     )
     kept = arrangement.kept
     atoms = ase.Atoms(
@@ -367,9 +386,11 @@ def _expand(content):
         Numbers of the symmetry operations that lead to every position.
     warnings : list of str
         What is doubtful about the symmetry.
+    operations : (rotations, translations)
+        The operations that were applied.
     """
     results = [
-        _apply(content.sites, content.cell, *operations)
+        (*_apply(content.sites, content.cell, *operations), operations)
         for operations in content.operations
     ]
     if len(results) == 1:
@@ -389,7 +410,7 @@ def _expand(content):
             else 0
         )
     good = [k for k, n in enumerate(wrong) if n == min(wrong)]
-    site, fractional, copies, warnings = results[good[0]]
+    site, fractional, copies, warnings, operations = results[good[0]]
     if len(good) > 1:
         warnings = [
             *warnings,
@@ -397,7 +418,7 @@ def _expand(content):
             f"{len(good)} settings of this space group suit the atoms. The "
             "first one was taken.",
         ]
-    return site, fractional, copies, warnings
+    return site, fractional, copies, warnings, operations
 
 
 def _apply(sites, cell, rotations, translations):

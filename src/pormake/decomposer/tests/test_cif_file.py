@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import spglib
 
 from pormake.decomposer.cif_file import read_cif
 from pormake.decomposer.crystal import read_crystal
@@ -197,6 +198,49 @@ def test_origin_is_the_one_that_suits_the_atoms(tmp_path):
     assert counts == [8, 8]
 
 
+def _marked_settings():
+    """Yield names of groups with two origins or two kinds of axes, with their marks."""
+    for hall in range(1, 531):
+        group = spglib.get_spacegroup_type(hall)
+        if group.choice in ("1", "2", "H", "R"):
+            yield hall, f"{group.international_full}:{group.choice}"
+        if group.choice in ("1", "2"):
+            suffix = {"1": "S", "2": "Z"}[group.choice]
+            yield hall, f"{group.international_full} {suffix}"
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize(("hall", "name"), _marked_settings())
+def test_the_mark_of_the_setting_counts(tmp_path, hall, name):
+    """An atom in a general place would fit any of them."""
+    expected = spglib.get_symmetry_from_database(hall)
+    number = spglib.get_spacegroup_type(hall).number
+    angles, lengths = "90 90 90", "10 10 10"
+    if name.endswith("H"):
+        angles, lengths = "90 90 120", "10 10 13"
+    elif name.endswith("R"):
+        angles = "80 80 80"
+    elif number < 75:
+        lengths = "10 11 13"
+    elif number < 195:
+        lengths = "10 10 13"
+    tags = ("length_a", "length_b", "length_c")
+    tags += ("angle_alpha", "angle_beta", "angle_gamma")
+    values = zip(tags, f"{lengths} {angles}".split(), strict=True)
+    path = tmp_path / "a.cif"
+    path.write_text(
+        "data_a\n"
+        + "".join(f"_cell_{tag} {value}\n" for tag, value in values)
+        + f"_space_group_name_H-M_alt '{name}'\n"
+        + "loop_\n_atom_site_label\n_atom_site_fract_x\n"
+        + "_atom_site_fract_y\n_atom_site_fract_z\nC1 0.11 0.13 0.17\n",
+        encoding="utf-8",
+    )
+    [(rotations, translations)] = read_cif(path).operations
+    assert (rotations == expected["rotations"]).all()
+    assert translations == pytest.approx(expected["translations"])
+
+
 def test_rhombohedral_axes_are_told_by_the_cell(tmp_path):
     header = "_symmetry_space_group_name_H-M 'R -3 m'"
     path = write(tmp_path / "a.cif", ["C1 0.12 0.68 0.4"], header=header)
@@ -265,3 +309,25 @@ def test_atom_near_its_own_copy_is_one_atom(tmp_path):
     )
     # A shift below 0.1 Å is rounding, a larger one is worth a word.
     assert [w.split()[0] for w in crystal.warnings] == ["Zn2"]
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (
+            "# A project\n\nIt has *no* atoms.\n",
+            "no line that begins with data_",
+        ),
+        ("data_x\nthis is no tag\n", "this is no tag"),
+        ("data_x\n_tag\n;a text without an end\n", "rules of the format"),
+    ],
+)
+def test_a_file_of_another_format_is_refused_with_a_reason(
+    tmp_path, text, reason
+):
+    path = tmp_path / "README.md"
+    path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(DecompositionError, match=reason) as caught:
+        read_cif(path)
+    assert "README.md" in str(caught.value)

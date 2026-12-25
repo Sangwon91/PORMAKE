@@ -12,6 +12,9 @@ this order of preference:
    the one is taken in which every site of the file is occupied as often as its
    occupancy says. Of several such selections, the atoms of the best one are
    bonded to each other and stay away from the others.
+3. If symmetry copies of a place could be arranged in several equally good ways,
+   they are arranged alike, so that as much symmetry as possible is left. See
+   :mod:`~pormake.decomposer.common_symmetry`.
 
 Whether the outcome is certain is measured, not assumed: the number of atoms
 that were kept has to match the sum of the occupancies, and no atom may have more
@@ -19,14 +22,18 @@ neighbors than its element can have. If a file lists two positions of the same p
 as if both were always there, one of them is left out with a warning.
 """
 
+import copy
+import itertools
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 import numpy as np
 from ase.data import chemical_symbols, covalent_radii
 from scipy.optimize import linear_sum_assignment
+from scipy.sparse import csr_array
 
 from ..contacts import touching_pairs
+from .common_symmetry import Place, arrange
 from .elements import BORON, CARBON, HYDROGEN, is_metal
 from .graph import add
 from .selection import Problem, select
@@ -85,6 +92,11 @@ _SURPLUS = 0.7
 _ALL_SHARES = 0.05
 # Two parts are equal if their atoms are up to this many bonds away.
 _ROUNDS = 8
+# What changes in an arrangement while atoms are left out.
+_CHANGED = {"shares", "kept", "reasons", "warnings", "surplus", "twins"}
+# How far (angstrom) atoms of different places affect each other when equally
+# symmetric arrangements are compared.
+_FAR = 12.0
 
 
 @dataclass(frozen=True)
@@ -111,7 +123,14 @@ class Choice:
 
 
 def choose_arrangement(
-    numbers, fractional, cell, occupancies, groups, labels, copies=None
+    numbers,
+    fractional,
+    cell,
+    occupancies,
+    groups,
+    labels,
+    copies=None,
+    symmetry=None,
 ):
     """Choose atoms that can exist at the same time.
 
@@ -132,6 +151,9 @@ def choose_arrangement(
     copies : list of set of int, optional
         Numbers of the symmetry operations that made each position from its
         site.
+    symmetry : PositionSymmetry, optional
+        How the operations move the positions. Without it, every place is
+        arranged by itself.
 
     Returns
     -------
@@ -143,13 +165,19 @@ def choose_arrangement(
     )
     work.merge_same_atoms()
     work.choose_groups()
+    other = work.branch()
     work.choose_among_ends()
     work.choose_by_geometry()
-    work.thin_out_crowds()
-    work.drop_lone_hydrogen()
-    work.compare_composition()
-    work.report_twins()
-    work.report_given_up()
+    work.finish()
+    if (
+        symmetry is not None
+        and not symmetry.is_kept_by(work.kept)
+        and other.choose_by_symmetry(symmetry, work.kept)
+    ):
+        other.finish()
+        if other.is_as_good_as(work):
+            work = other
+    work.report()
     return Choice(
         work.kept, work.reasons, work.warnings, work.describe_conflicts()
     )
@@ -202,6 +230,37 @@ class _Arrangement:
         ):
             ratio = distance / (radii[i] + radii[j])
             self.near[i].append((j, tuple(image), distance, ratio))
+
+    def branch(self):
+        """Return a copy in which other atoms can be left out."""
+        other = copy.copy(self)
+        for name, value in vars(self).items():
+            if name in _CHANGED:
+                setattr(other, name, value.copy())
+        other.conflicts, other.given_up = defaultdict(list), []
+        return other
+
+    def finish(self):
+        """Correct what the choice of positions leaves behind."""
+        self.thin_out_crowds()
+        self.drop_lone_hydrogen()
+
+    def report(self):
+        """Say where the file leaves a doubt."""
+        self.compare_composition()
+        self.report_twins()
+        self.report_given_up()
+
+    def is_as_good_as(self, other):
+        """Return whether this agrees with the file as well as another one."""
+
+        def count(work):
+            return Counter(work.numbers[work.kept].tolist())
+
+        def doubts(work):
+            return sum(map(len, work.conflicts.values())) + len(work.crowded)
+
+        return count(self) == count(other) and doubts(self) <= doubts(other)
 
     def _drop(self, i, reason):
         """Leave an atom out."""
@@ -325,6 +384,15 @@ class _Arrangement:
         Both positions are far apart, so only their occupancies say that they
         are the same atom: together they make up one.
         """
+        for atoms in self._find_ends():
+            best = min(atoms, key=lambda i: (-round(self.shares[i], 3), i))
+            self.shares[best] = 1.0
+            for i in atoms:
+                if i != best:
+                    self._drop(i, "second position of a disordered part")
+
+    def _find_ends(self):
+        """Yield the sets of positions of a single atom at another one."""
         for center in np.flatnonzero(self.kept).tolist():
             if self._is_partial(center):
                 continue
@@ -339,15 +407,10 @@ class _Arrangement:
                     ends[int(self.numbers[i])].append(i)
             for atoms in ends.values():
                 if (
-                    len(set(atoms)) < 2
-                    or abs(sum(self.shares[atoms]) - 1.0) > _ALL_SHARES
+                    len(set(atoms)) > 1
+                    and abs(sum(self.shares[atoms]) - 1.0) <= _ALL_SHARES
                 ):
-                    continue
-                best = min(atoms, key=lambda i: (-round(self.shares[i], 3), i))
-                self.shares[best] = 1.0
-                for i in atoms:
-                    if i != best:
-                        self._drop(i, "second position of a disordered part")
+                    yield atoms
 
     def relation(self, i, j, distance, ratio):
         """Return how two positions get along.
@@ -400,6 +463,11 @@ class _Arrangement:
 
     def choose_by_geometry(self):
         """Settle everything that the groups of the file leave open."""
+        for region in self._open(self._find_open()):
+            self._compare(region, *self._settle(region))
+
+    def _find_open(self):
+        """Return the atoms that are partly there or too close to others."""
         open_atoms = {
             i for i in np.flatnonzero(self.kept).tolist() if self._is_partial(i)
         }
@@ -408,13 +476,93 @@ class _Arrangement:
             for j, _, _, ratio in self.near[i]:
                 if self.kept[j] and ratio < MIN_BOND:
                     open_atoms |= {i, j}
-        for region in self._open(open_atoms):
-            chosen, is_best = self._settle(region)
-            surplus = self._difference(region, chosen)
-            if surplus and not self._stand_for_others(region, chosen):
-                self.conflicts[surplus, is_best].append(
-                    (region, sorted(chosen))
-                )
+        return open_atoms
+
+    def _compare(self, region, chosen, is_best):
+        """Note where a selection does not agree with the occupancies."""
+        surplus = self._difference(region, chosen)
+        if surplus and not self._stand_for_others(region, chosen):
+            self.conflicts[surplus, is_best].append((region, sorted(chosen)))
+
+    def choose_by_symmetry(self, symmetry, kept):
+        """Settle the same with all copies of a place arranged alike.
+
+        Parameters
+        ----------
+        symmetry : PositionSymmetry
+            How the operations move the positions.
+        kept : numpy.ndarray of bool
+            The atoms that stay if every place is arranged by itself.
+
+        Returns
+        -------
+        bool
+            Whether this was possible, and leaves no less symmetry than `kept`.
+        """
+        images = symmetry.images
+        if images is None or not symmetry.is_kept_by(self.kept):
+            return False
+        # Some may have been left out with their group.
+        ends = [atoms for atoms in self._find_ends() if self.kept[atoms].all()]
+        regions = _unite(self._open(self._find_open()), ends)
+        number = np.full(len(self.kept), -1)
+        for k, region in enumerate(regions):
+            number[region] = k
+        # One region of each kind, and the place for every region.
+        places, place_of = [], [None] * len(regions)
+        seen = set()
+        for k, region in enumerate(regions):
+            if k in seen:
+                continue
+            moved = number[images[:, region]]
+            if (moved != moved[:, :1]).any():
+                return False
+            seen.update(moved[:, 0].tolist())
+            puzzle = _Puzzle(self, region)
+            here = [atoms for atoms in ends if number[atoms[0]] == k]
+            puzzle.take_one_of_each(here)
+            if puzzle.has_choice:
+                places.append(Place(symmetry, region, puzzle.problem))
+                for j in np.unique(moved[:, 0]):
+                    place_of[j] = places[-1]
+        if not places:
+            return False
+        result = arrange(symmetry, places, self._closeness(), self.cell)
+        if result is None:
+            return False
+        chosen, arranged = result
+        for region, place in zip(regions, place_of, strict=True):
+            if place is None:
+                stay = set(region)
+            else:
+                stays = chosen if place in arranged else kept
+                stay = {i for i in region if stays[i]}
+                if not place.is_best:
+                    self.given_up.append(region)
+            for i in region:
+                if i not in stay:
+                    self._drop(i, "second position of a disordered part")
+            self.open.difference_update(region)
+            self._compare(region, stay, place is None or place.is_best)
+
+        def n_operations(stays):
+            return (stays[images] == stays).all(axis=1).sum()
+
+        return n_operations(self.kept) >= n_operations(kept)
+
+    def _closeness(self):
+        """Return how close the open positions are to each other."""
+        atoms = np.array(sorted(self.open))
+        first, second, distances, _ = touching_pairs(
+            self.fractional[atoms] @ self.cell,
+            self.cell,
+            np.full(len(atoms), _FAR / 2),
+        )
+        # It falls to zero without a step.
+        weights = (1.0 - (distances / _FAR) ** 2) ** 2
+        weights /= np.maximum(distances, 0.5) ** 6
+        n = len(self.kept)
+        return csr_array((weights, (atoms[first], atoms[second])), shape=(n, n))
 
     def _open(self, atoms):
         """Open some atoms and return those that touch each other as sets."""
@@ -776,6 +924,20 @@ class _Arrangement:
             )
 
 
+def _unite(regions, ends):
+    """Unite the regions that hold positions of the same atom."""
+    number = {i: k for k, region in enumerate(regions) for i in region}
+    united = {k: list(region) for k, region in enumerate(regions)}
+    for first, *others in ends:
+        for i in others:
+            here, there = number[first], number[i]
+            if here != there:
+                moved = united.pop(there)
+                united[here] += moved
+                number.update(dict.fromkeys(moved, here))
+    return [sorted(region) for region in united.values()]
+
+
 def _if_closer(distance, limit):
     """Return the relation of two atoms that are not bonded."""
     if distance >= limit:
@@ -821,6 +983,14 @@ class _Puzzle:
         self._add_rings(region)
         self._add_limits(region)
         self.has_choice = self._collides()
+
+    def take_one_of_each(self, ends):
+        """Demand that one atom of each set is there."""
+        for atoms in ends:
+            things = sorted({self.index[i] for i in atoms})
+            self.problem.clashes += itertools.combinations(things, 2)
+            self.problem.counts.append((things, 1.0, _COST_COUNT))
+            self.has_choice = True
 
     def _expect(self, atoms, cost):
         """Ask for as many of some atoms as their occupancies say."""
