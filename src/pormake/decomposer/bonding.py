@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 from ase.data import covalent_radii
 
-from ..contacts import _touching_pairs
+from ..contacts import touching_pairs
 from .elements import CARBON, HYDROGEN, is_metal
 from .graph import add, subtract
 
@@ -86,7 +86,7 @@ def find_bonds(numbers, positions, cell):
     """
     numbers = np.asarray(numbers)
     radii = covalent_radii[numbers]
-    first, second, distances, images = _touching_pairs(
+    first, second, distances, images = touching_pairs(
         np.asarray(positions, dtype=float), cell, CONTACT_SCALE * radii
     )
     ratios = distances / (radii[first] + radii[second])

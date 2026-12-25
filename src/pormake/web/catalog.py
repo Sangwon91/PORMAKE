@@ -14,15 +14,15 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..building_block import BuildingBlock
-from ..database import Database
-from ..periodic_block import (
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import (
     PeriodicBlock,
     load_periodic_block,
     periodic_block_names,
 )
-from ..single_atoms import GEOMETRIES, from_name, single_atom
-from ..topology import Topology
+from ..blocks.single_atoms import GEOMETRIES, from_name, single_atom
+from ..database import Database
+from ..nets.topology import Topology
 from . import nets
 from .blocks import (
     Block,
@@ -144,7 +144,7 @@ class Catalog:
 
         Raises
         ------
-        pormake.rcsr.RcsrError
+        pormake.nets.rcsr.RcsrError
             If that is not possible. What was there before stays.
         """
         try:

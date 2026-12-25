@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from ..net_identity import identify
+from ..database.net_identity import identify
 from .blocks_by_type import choose_by_type, units_on_net
 from .errors import DecompositionError
 from .rebuild import (

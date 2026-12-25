@@ -42,18 +42,18 @@ tools. The last command lets ruff check every commit. Add `--group notebook` to
 | Goal | Place |
 | --- | --- |
 | Read nets from another file or database | A new reader, see [data-sources.md](data-sources.md#how-to-add-a-net-source) |
-| Correct a net of RCSR | `_ERRATA` in `src/pormake/rcsr_format.py` |
+| Correct a net of RCSR | `_ERRATA` in `src/pormake/nets/rcsr_format.py` |
 | Add a net or building block | `src/pormake/database/`, see [data-sources.md](data-sources.md#how-to-add-or-correct-a-bundled-net) |
-| Change how a block is fitted to a slot | `src/pormake/locator.py`, or pass your own object to `Builder(locator=...)`. The builder then keeps the orientations it returns |
-| Change how the net is resized | `src/pormake/scaler.py`, or pass your own object to `Builder(scaler=...)` |
-| Change how one linker turns to suit its neighbours | `src/pormake/twist.py` |
-| Change how equivalent linkers are made alike | `src/pormake/equivalence.py`; for nodes `src/pormake/regular_nodes.py` |
-| Add a coordination for nodes of one atom | `GEOMETRIES` in `src/pormake/single_atoms.py` |
-| Change how layers and rods of a net are spaced | `src/pormake/layers.py` |
-| Change how nodes are chosen | `src/pormake/orientation.py` |
+| Change how a block is fitted to a slot | `src/pormake/assembly/locator.py`, or pass your own object to `Builder(locator=...)`. The builder then keeps the orientations it returns |
+| Change how the net is resized | `src/pormake/assembly/scaler.py`, or pass your own object to `Builder(scaler=...)` |
+| Change how one linker turns to suit its neighbours | `src/pormake/assembly/twist.py` |
+| Change how equivalent linkers are made alike | `src/pormake/assembly/equivalence.py`; for nodes `src/pormake/assembly/regular_nodes.py` |
+| Add a coordination for nodes of one atom | `GEOMETRIES` in `src/pormake/blocks/single_atoms.py` |
+| Change how layers and rods of a net are spaced | `src/pormake/assembly/layers.py` |
+| Change how nodes are chosen | `src/pormake/assembly/orientation.py` |
 | Report another number about a build | `info` in `Builder.build` and its docstring |
 | Change how the page shows structures in 3D | `src/pormake/web/static/viewer.js` and `render/`, see [architecture.md](architecture.md#the-3d-view) |
-| Change what other pages can do with the 3D view | The same, see [what is public](architecture.md#the-3d-view-for-other-pages), with a check in `tests/integration/view_checks.js` |
+| Change what other pages can do with the 3D view | The same, see [what is public](architecture.md#the-3d-view-for-other-pages), with a check in `src/pormake/web/tests/view_checks.js` |
 | Add an option to the command or web page | The Python API first, then `src/pormake/web/selection.py`, which both share |
 
 ## Dependencies

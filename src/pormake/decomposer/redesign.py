@@ -1,6 +1,6 @@
 """New materials from a crystal by exchanging its building units."""
 
-from ..periodic_builder import PeriodicBuilder, PeriodicBuildError
+from ..rods_sheets.periodic_builder import PeriodicBuilder, PeriodicBuildError
 from .errors import DecompositionError
 from .rebuild import build_from_slots, fill_slots, with_single_edges
 from .rods import blocks_of_rods, net_between_rods, shrink

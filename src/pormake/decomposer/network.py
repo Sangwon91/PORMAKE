@@ -12,7 +12,7 @@ from functools import cached_property
 
 import numpy as np
 
-from ..periodic_graph import PeriodicGraph
+from ..nets.periodic_graph import PeriodicGraph
 from .graph import HOME, add, subtract
 
 

@@ -15,19 +15,19 @@ from ase.io.extxyz import key_val_str_to_dict
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from .. import single_atoms
-from ..building_block import BuildingBlock
-from ..database import Database
-from ..fits import good_fits, mirror_gain
-from ..locator import Locator
-from ..periodic_block import (
+from ..assembly.fits import good_fits, mirror_gain
+from ..assembly.locator import Locator
+from ..blocks import single_atoms
+from ..blocks.block_file import read_building_block_xyz
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import (
     PeriodicBlock,
     load_periodic_block,
     periodic_block_names,
 )
-from ..rcsr import did_you_mean
-from ..topology import Topology
-from ..utils import read_building_block_xyz
+from ..database import Database
+from ..nets.rcsr import did_you_mean
+from ..nets.topology import Topology
 from .messages import SelectionError, UnknownNameError
 from .nets import node_coordination
 
@@ -117,7 +117,7 @@ def load_block(database: Database, reference: str) -> Block:
 
     The rods and sheets that come with PORMAKE, and their linkers, are not in
     the database but are found by their names all the same. So are the nodes
-    of :mod:`pormake.single_atoms`.
+    of :mod:`pormake.blocks.single_atoms`.
 
     Raises
     ------

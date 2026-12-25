@@ -1,4 +1,4 @@
-"""Write the index of the bundled nets that pormake.net_identity uses.
+"""Write the index of the bundled nets that pormake.database.net_identity uses.
 
 Run it after a change of the files in src/pormake/database/topologies, or of
 how nets are compared:
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 import pormake
-from pormake.net_identity import (
+from pormake.database.net_identity import (
     components,
     file_key,
     fingerprint,

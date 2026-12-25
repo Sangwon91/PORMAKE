@@ -16,8 +16,8 @@ Two classes hold a net, at two stages:
 
 | Class | File | Holds |
 | --- | --- | --- |
-| `NetDescription` | `src/pormake/net.py` | What a source says: space group, cell, one entry per kind of node and edge |
-| `Topology` | `src/pormake/topology.py` | One full unit cell: every node, every edge, and who is joined to whom |
+| `NetDescription` | `src/pormake/nets/net.py` | What a source says: space group, cell, one entry per kind of node and edge |
+| `Topology` | `src/pormake/nets/topology.py` | One full unit cell: every node, every edge, and who is joined to whom |
 
 `NetDescription.cell` may be `None`. A few Systre files give no cell; the cell is
 then derived such that the edges come as close to unit length as possible.
@@ -63,7 +63,7 @@ an edge. `topology.describe(symmetry_edge_type=True)` lists the classes.
 `Topology` stores all types in the ASE tags of its atoms: node types as numbers
 from 0, symmetry edge classes as negative numbers.
 
-**Lowering the symmetry** of a net (`src/pormake/subgroups.py`) removes symmetry
+**Lowering the symmetry** of a net (`src/pormake/nets/subgroups.py`) removes symmetry
 operations but no slots. Slots that were equivalent become independent, so one
 type splits into several. In P1 every slot has its own type.
 
@@ -248,7 +248,7 @@ alone predicts. A chiral crystal is not reproduced by its mirror image.
 
 ## Framework
 
-A `Framework` (`src/pormake/framework.py`) is the result: atoms with a cell,
+A `Framework` (`src/pormake/assembly/framework.py`) is the result: atoms with a cell,
 bonds, bond types and `info`, a dictionary that says how the build went. Bond
 types follow the block files: `S` single, `D` double, `T` triple, `A` aromatic.
 

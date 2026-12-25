@@ -1,0 +1,245 @@
+"""Whether a build may turn node blocks into their mirror images.
+
+The four connection points of N346 are far from a regular shape. They fit half
+of the nodes of ``uov`` well, and the mirror image of the block fits the others.
+"""
+
+import logging
+
+import numpy as np
+import pytest
+
+import pormake
+from pormake.assembly.fits import superimpose
+
+
+@pytest.fixture(params=[True, False], ids=["optimized", "first fit"])
+def optimize(request):
+    return request.param
+
+
+@pytest.fixture
+def build(builder, database, optimize):
+    """Build a net from one node block without linkers."""
+
+    def build_net(block, net="uov", **kwargs):
+        return builder.build_by_type(
+            database.get_topo(net),
+            {0: block},
+            optimize_orientation=optimize,
+            **kwargs,
+        )
+
+    return build_net
+
+
+@pytest.fixture(scope="module")
+def conformer(database):
+    """A chiral block without stereocenter."""
+    return database.get_bb("N346")
+
+
+@pytest.fixture(scope="module")
+def stereocenter(conformer, tmp_path_factory):
+    """A carbon atom with four different arms that lead the same ways."""
+    points = conformer.local_structure().positions
+    points = points / np.linalg.norm(points, axis=1, keepdims=True)
+    atoms, bonds = ["C 0 0 0"], []
+    for n, (symbol, out) in enumerate(zip("NOPS", points, strict=True)):
+        for name, distance in ((symbol, 1.6), ("X", 2.4)):
+            atoms.append(" ".join([name, *map(str, distance * out)]))
+        bonds += [f"0 {2 * n + 1} S", f"{2 * n + 1} {2 * n + 2} S"]
+    path = tmp_path_factory.mktemp("blocks") / "center.xyz"
+    path.write_text("\n".join([str(len(atoms)), "center", *atoms, *bonds]))
+    return pormake.BuildingBlock(path)
+
+
+def mirrored_nodes(framework, block):
+    """Return the node slots that hold the mirror image of the block."""
+    shape = block.atoms.positions - block.centroid
+    result = []
+    for i in framework.info["topology"].node_indices.tolist():
+        located = framework.info["located_bbs"][i]
+        found = located.atoms.positions - located.centroid
+        rmsds = [superimpose(found, hand * shape)[1] for hand in (1, -1)]
+        assert min(rmsds) < 1e-3 < max(rmsds)
+        if np.argmin(rmsds):
+            result.append(i)
+    return tuple(result)
+
+
+def messages(caplog, level):
+    return [r.getMessage() for r in caplog.records if r.levelno == level]
+
+
+def test_mirror_image_replaces_a_block_that_fits_clearly_worse(
+    build, conformer, caplog
+):
+    with caplog.at_level(logging.INFO):
+        framework = build(conformer)
+    assert framework.info["max_rmsd"] < 0.06
+    mirrored = mirrored_nodes(framework, conformer)
+    assert len(mirrored) == 4
+    # The user is told about it.
+    assert framework.info["mirrored"] == mirrored
+    assert any(
+        "the mirror image of N346" in message
+        for message in messages(caplog, logging.INFO)
+    )
+
+
+def test_hand_is_kept_where_the_net_can_adapt_to_it(build, database):
+    """On the regular net the mirror image seems better by 0.05."""
+    block = database.get_bb("N158")
+    kept, free = (build(block, "mmt", mirror=m) for m in (None, True))
+    assert kept.info["mirrored"] == mirrored_nodes(kept, block) == ()
+    # There is something to gain, but not much.
+    assert len(free.info["mirrored"]) == 4
+    assert 0.01 < kept.info["max_rmsd"] - free.info["max_rmsd"] < 0.03
+
+
+def test_mirror_images_can_be_excluded(build, conformer, caplog):
+    with caplog.at_level(logging.INFO):
+        framework = build(conformer, mirror=False)
+    assert framework.info["max_rmsd"] > 0.1
+    assert framework.info["mirrored"] == ()
+    assert mirrored_nodes(framework, conformer) == ()
+    assert not any("mirror" in m for m in messages(caplog, logging.INFO))
+
+
+def test_block_with_a_stereocenter_keeps_its_hand(build, stereocenter, caplog):
+    """Its mirror image is another substance, however well it fits."""
+    with caplog.at_level(logging.INFO):
+        framework = build(stereocenter)
+    assert framework.info["mirrored"] == ()
+    assert mirrored_nodes(framework, stereocenter) == ()
+    (message,) = (m for m in messages(caplog, logging.INFO) if "mirror" in m)
+    assert "stereocenters C0" in message
+    assert "mirror=True" in message
+
+    framework = build(stereocenter, mirror=True)
+    mirrored = mirrored_nodes(framework, stereocenter)
+    assert len(mirrored) == 4
+    assert framework.info["mirrored"] == mirrored
+
+
+class TestOverlap:
+    """On ``bcu`` both hands of N337 fit equally well, but one alone is tight.
+
+    A block without stereocenter exists in both hands, while overlapping
+    atoms make a structure useless. The choice is made before the blocks
+    settle, which takes a part of the overlap away.
+    """
+
+    @pytest.fixture
+    def build_bcu(self, builder, database):
+        def build(**kwargs):
+            return builder.build_by_type(
+                database.get_topo("bcu"),
+                {0: database.get_bb("N337")},
+                {(0, 0): database.get_bb("E14")},
+                settle=False,
+                **kwargs,
+            ).info
+
+        return build
+
+    def test_mirror_image_is_the_last_resort(self, build_bcu, caplog):
+        kept = build_bcu(mirror=False)
+        assert kept["mirrored"] == ()
+        assert kept["min_contact"] < 0.6
+        with caplog.at_level(logging.INFO):
+            info = build_bcu()
+        assert len(info["mirrored"]) == 1
+        assert info["min_contact"] > 0.7
+        assert any(
+            "the mirror image of N337" in message
+            for message in messages(caplog, logging.INFO)
+        )
+
+    def test_a_stereocenter_forbids_it_nevertheless(
+        self, build_bcu, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "pormake.assembly.fits.find_stereocenters",
+            lambda numbers, bonds: [0],
+        )
+        info = build_bcu()
+        assert info["mirrored"] == ()
+        assert info["min_contact"] < 0.6
+
+
+def test_no_arrangement_is_built_twice(database):
+    """The search is repeated with mirror images, but starts from its results.
+
+    Scaling is the slowest step, and every arrangement needs it once.
+    """
+    seen = []
+
+    class Recorder(pormake.Scaler):
+        def scale(self, topology, bbs, perms, **kwargs):
+            seen.append(
+                tuple(
+                    (tuple(perms[i]), bbs[i].atoms.positions.tobytes())
+                    for i in topology.node_indices
+                )
+            )
+            return super().scale(topology, bbs, perms, **kwargs)
+
+    info = (
+        pormake.Builder(scaler=Recorder())
+        .build_by_type(
+            database.get_topo("bcu"),
+            {0: database.get_bb("N337")},
+            {(0, 0): database.get_bb("E14")},
+        )
+        .info
+    )
+    assert info["mirrored"]
+    assert len(seen) == len(set(seen))
+
+
+def test_mirrored_nodes_that_equal_the_block_are_not_listed(builder, database):
+    """Every other cluster of MOF-5 is the mirror image of its neighbors."""
+    topology = database.get_topo("pcu") * 2
+    framework = builder.build_by_type(
+        topology, {0: database.get_bb("N16")}, {(0, 0): database.get_bb("E14")}
+    )
+    assert framework.info["max_twist"] < 1
+    assert framework.info["mirrored"] == ()
+
+
+class TestGivenPermutations:
+    @pytest.fixture
+    def permutations(self, build, conformer):
+        """Permutations that only fit the mirror image."""
+        framework = build(conformer)
+        nodes = framework.info["mirrored"]
+        return {i: framework.info["permutations"][i] for i in nodes}
+
+    def test_those_of_the_mirror_image_are_reported(
+        self, build, conformer, permutations, caplog
+    ):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            framework = build(conformer, permutations=permutations)
+        assert "mirror image of N346" in messages(caplog, logging.WARNING)[0]
+        assert framework.info["mirrored"] == tuple(permutations)
+
+    def test_they_are_an_error_if_it_is_excluded(
+        self, build, conformer, permutations
+    ):
+        with pytest.raises(ValueError, match="only fits the mirror image"):
+            build(conformer, permutations=permutations, mirror=False)
+
+    def test_a_stereocenter_is_kept_nevertheless(
+        self, build, stereocenter, permutations, caplog
+    ):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            framework = build(stereocenter, permutations=permutations)
+        assert framework.info["mirrored"] == ()
+        assert any(
+            "its stereocenters forbid that" in message
+            for message in messages(caplog, logging.WARNING)
+        )

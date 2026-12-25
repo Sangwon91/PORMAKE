@@ -1,14 +1,14 @@
 """Pack a finished structure: stack its layers, or put nets into each other.
 
 The choices of the page and the command line, and what they become in the end.
-The functions that do it are those of :mod:`pormake.packing`.
+The functions that do it are those of :mod:`pormake.packing.packing`.
 """
 
 from dataclasses import dataclass
 
+from ..assembly.framework import Framework
 from ..contacts import CLASH_FRACTION
-from ..framework import Framework
-from ..packing import (
+from ..packing.packing import (
     STACKINGS,
     interpenetrate,
     max_interpenetration,
@@ -31,7 +31,7 @@ class Packing:
     Attributes
     ----------
     stacking : str
-        One of :data:`pormake.packing.STACKINGS`, empty to leave the layers as
+        One of :data:`pormake.packing.packing.STACKINGS`, empty to leave the layers as
         they are.
     slip, direction, spacing : float or None
         As :func:`pormake.stack_layers` takes them.

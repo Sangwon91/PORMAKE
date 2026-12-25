@@ -1,4 +1,4 @@
-"""Write the table of symmetry operations that pormake.space_groups reads.
+"""Write the table of symmetry operations that pormake.nets.space_groups reads.
 
 It was made once, with pymatgen 2026.10.24, and is not meant to change: the
 order of the operations decides the numbers of the slots, which users write
@@ -65,7 +65,7 @@ for symbol in symbols():
 table = HEADER + "".join(
     f"{' '.join(names)}\t{line}\n" for line, names in groups.items()
 )
-path = Path(pormake.__file__).parent / "database" / "space_groups.txt"
+path = Path(pormake.__file__).parent / "nets" / "space_groups.txt"
 if "--write" in sys.argv[1:]:
     path.write_text(table, newline="\n")
 elif path.read_text() != table:

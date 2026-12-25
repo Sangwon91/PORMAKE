@@ -522,7 +522,7 @@ def _build(args: argparse.Namespace) -> None:
     if args.output.is_dir():
         raise _UsageError(f"{args.output} is a directory")
 
-    from .builder import Builder
+    from .assembly.builder import Builder
     from .cif import cif_path
     from .database import Database
     from .web import nets
@@ -635,7 +635,10 @@ def _build(args: argparse.Namespace) -> None:
 
 def _arrange(topology, bbs, mirror: str) -> list:
     """Join rods or sheets in every way that fits."""
-    from .periodic_builder import PeriodicBuilder, PeriodicBuildError
+    from .rods_sheets.periodic_builder import (
+        PeriodicBuilder,
+        PeriodicBuildError,
+    )
     from .web.selection import MIRROR
 
     try:
@@ -677,7 +680,7 @@ def _report_mirrored(framework) -> None:
 
 def _report_arrangement(framework, number: int, n_found: int) -> None:
     """Print how well rods or sheets fit together."""
-    from .periodic_builder import find_doubts
+    from .rods_sheets.periodic_builder import find_doubts
 
     info = framework.info
     print(
@@ -739,7 +742,7 @@ def _print_fits(database, topology, n_shown: int) -> None:
 
 def _print_periodic_blocks(topology) -> None:
     """List the bundled rods or sheets that can go on the nodes."""
-    from .periodic_block import load_periodic_block, periodic_block_names
+    from .blocks.periodic_block import load_periodic_block, periodic_block_names
     from .web.blocks import is_periodic, iter_periodic_fits
     from .web.nets import node_coordination
 

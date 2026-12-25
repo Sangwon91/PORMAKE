@@ -2,8 +2,8 @@
 
 The blocks are the representative copies of the units, so the result differs from
 the crystal by what these copies and the net do not say. It is built by
-:class:`~pormake.builder.Builder` and
-:class:`~pormake.periodic_builder.PeriodicBuilder` as any other framework.
+:class:`~pormake.assembly.builder.Builder` and
+:class:`~pormake.rods_sheets.periodic_builder.PeriodicBuilder` as any other framework.
 """
 
 from collections import defaultdict
@@ -14,12 +14,12 @@ from itertools import pairwise
 import ase
 import numpy as np
 
-from ..builder import Builder
-from ..building_block import BuildingBlock
-from ..edge_ends import resolve_edge_ends
+from ..assembly.builder import Builder
+from ..assembly.edge_ends import resolve_edge_ends
+from ..assembly.scaler import Scaler
+from ..blocks.building_block import BuildingBlock
+from ..database.net_identity import topology_from_graph
 from ..log import logger
-from ..net_identity import topology_from_graph
-from ..scaler import Scaler
 from .closing import Contact, close_contacts
 from .comparison import Periodic
 from .crystal_scaler import CrystalScaler

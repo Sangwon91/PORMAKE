@@ -165,7 +165,7 @@ pormake build hcb -n 0=Zn-MOF-74 -e 0-0=dobdc-ring -o MOF-74.cif
 pormake build stack -n 0=Zn2-bdc2 -e 0-0=dabco -o pillared.cif
 ```
 
-Real crystals have defects. `--remove-linkers` leaves out some linkers at random, and `--remove` single linkers or nodes by the number of their slot. Hydrogen, or what you give with `--cap`, closes the ends that this leaves. The same `--seed` always leaves out the same linkers. A share that you give for several types of edges is rounded for all of them together. In Python, `draw_linkers` of `pormake.draws` chooses the same ones:
+Real crystals have defects. `--remove-linkers` leaves out some linkers at random, and `--remove` single linkers or nodes by the number of their slot. Hydrogen, or what you give with `--cap`, closes the ends that this leaves. The same `--seed` always leaves out the same linkers. A share that you give for several types of edges is rounded for all of them together. In Python, `draw_linkers` of `pormake.assembly.draws` chooses the same ones:
 
 ```bash
 pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 --remove-linkers 0-0=10% --seed 1 -o defects.cif
@@ -867,7 +867,7 @@ atoms: 424 strain: 0.00
 In `pcu`, symmetry makes all nodes equivalent, so all of them get the same building block. Removing some of the symmetry splits them into several types, each with its own block. `maximal_subgroups` lists the smallest possible steps:
 
 ```python
-from pormake.subgroups import lower_symmetry, maximal_subgroups, to_p1
+from pormake.nets.subgroups import lower_symmetry, maximal_subgroups, to_p1
 
 net = pcu * 2
 reductions = maximal_subgroups(net)
@@ -924,7 +924,7 @@ You can lower the result again. `to_p1(net)` goes to the end at once, where ever
 The metal oxide chains of MOF-74 and MIL-53 have no end. `PeriodicBuilder` treats such a rod as a node of a *layer* net, because the rod fills the third direction itself: `hcb` for MOF-74 and `sql` for MIL-53. A sheet is a node of a simple chain, which `stack()` makes.
 
 ```python
-from pormake.periodic_block import periodic_block_names
+from pormake.blocks.periodic_block import periodic_block_names
 
 print(periodic_block_names())
 

@@ -200,7 +200,7 @@ methods are the same as well. Please check these points:
   most room, and `max_interpenetration` tells how many fit. `stack_layers` stacks the layers
   of a 2D framework in another way: eclipsed, inclined, serrated, staggered or with an offset
   of your own. The command has `--interpenetrate`, `--inverted` and `--stacking` for this.
-- `pormake.net_identity.identify` finds the names of a net that has none, for example of one
+- `pormake.database.net_identity.identify` finds the names of a net that has none, for example of one
   from your own file. It compares all connections, not only the coordination sequences.
 - Open ends of building blocks: an `X` to which the bond list of the file joins no atom.
   The block touches its neighbor there, and no bond is made. Nodes and linkers turn so that
@@ -301,6 +301,8 @@ methods are the same as well. Please check these points:
 
 ### Changed
 
+- The modules are in folders by what they do, for example `pormake.nets.topology` and
+  `pormake.assembly.builder`. The addresses of version 0.2.3, such as `pormake.topology`, still work.
 - The edges of a net are computed from its symmetry and checked against the published
   coordination numbers and sequences. Before, they were guessed from distances.
 - A build writes one line about its result to the log. The single steps are debug messages.

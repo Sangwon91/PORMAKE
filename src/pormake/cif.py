@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 from ase.cell import Cell
 from numpy.typing import ArrayLike
 
@@ -163,3 +164,54 @@ def write_cif(
         )
 
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def write_molecule_cif(filename, atoms, bond_pairs, bond_types):
+    """Write a single molecule to a P1 CIF file with bonds.
+
+    Places the molecule, centered on its center of mass, inside a cubic
+    ``P1`` cell sized to comfortably enclose it, then writes fractional
+    coordinates, partial charges, and the supplied bond list. This is
+    used to export an individual building block or fragment for
+    inspection in crystallographic viewers.
+
+    Parameters
+    ----------
+    filename : str or pathlib.Path
+        Output path; a ``.cif`` suffix is enforced.
+    atoms : ase.Atoms
+        The molecule to write.
+    bond_pairs : list of tuple of int
+        Bonded atom-index pairs ``(i, j)``.
+    bond_types : list of str
+        Bond type for each pair, one of ``"S"``, ``"D"``, ``"T"``, or
+        ``"A"`` (single, double, triple, aromatic).
+
+    Raises
+    ------
+    OSError
+        If the file cannot be written.
+    """
+    path = cif_path(filename)
+    symbols = atoms.get_chemical_symbols()
+    positions = atoms.get_positions()
+    com = atoms.get_center_of_mass()
+
+    box_length = 2 * np.max(np.linalg.norm(positions - com, axis=1)) + 4
+    bonds = [
+        Bond(
+            int(i), int(j), np.linalg.norm(positions[i] - positions[j]), type=t
+        )
+        for (i, j), t in zip(bond_pairs, bond_types, strict=True)
+    ]
+
+    write_cif(
+        path,
+        name=path.stem,
+        cell=[box_length] * 3 + [90.0] * 3,
+        symbols=symbols,
+        # The center of mass sits in the middle of the box.
+        fractional=(positions - com) / box_length + 0.5,
+        charges=atoms.get_initial_charges(),
+        bonds=bonds,
+    )

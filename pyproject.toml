@@ -60,6 +60,8 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/pormake"]
 exclude = [
+    # Every folder has its tests in it.
+    "src/pormake/**/tests",
     "src/pormake/database/topologies/RCSR_topology.zip",
     "src/pormake/database/topologies/cgd_list.txt",
     "src/pormake/database/topologies/rcsr_list.txt",
@@ -96,12 +98,18 @@ notebook = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+# Every part of the package has its tests in its folder. Those of what belongs to no
+# part, and what the tests share, are in tests.
+testpaths = ["src", "tests"]
+pythonpath = ["tests"]
 addopts = ["--strict-markers", "-m", "not network"]
 markers = [
     "network: needs internet access; deselected unless requested with -m",
     "slow: takes more than a few seconds",
 ]
+
+[tool.coverage.run]
+omit = ["*/tests/*"]
 
 [tool.ruff]
 line-length = 80
@@ -119,4 +127,4 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["B017"]
+"**/tests/**" = ["B017"]

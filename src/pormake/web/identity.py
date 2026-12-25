@@ -3,9 +3,9 @@
 from collections import Counter
 
 from ..database import Database
-from ..net_identity import components, graph_from_topology, identify
-from ..rcsr import RcsrError
-from ..topology import Topology
+from ..database.net_identity import components, graph_from_topology, identify
+from ..nets.rcsr import RcsrError
+from ..nets.topology import Topology
 
 
 def known_nets(database: Database) -> Database:

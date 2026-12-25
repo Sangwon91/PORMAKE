@@ -12,13 +12,13 @@ from functools import lru_cache
 
 import numpy as np
 
-from ..database import Database
-from ..periodic_block import (
+from ..blocks.block_file import read_building_block_xyz
+from ..blocks.periodic_block import (
     PeriodicBlock,
     load_periodic_block,
     periodic_block_names,
 )
-from ..utils import read_building_block_xyz
+from ..database import Database
 from .bonding import find_bonds
 from .elements import HYDROGEN
 from .forms import compare_forms

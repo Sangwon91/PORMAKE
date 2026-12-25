@@ -14,15 +14,15 @@ from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 from pathlib import Path
 
-from ..bounded import BoundedWorker, TaskError
-from ..building_block import BuildingBlock
-from ..database import Database
-from ..log import logger
-from ..periodic_block import (
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import (
     PeriodicBlock,
     load_periodic_block,
     periodic_block_names,
 )
+from ..bounded import BoundedWorker, TaskError
+from ..database import Database
+from ..log import logger
 from .decomposition import decompose
 from .elements import formula
 from .library_index import read_index

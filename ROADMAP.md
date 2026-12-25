@@ -73,7 +73,7 @@ is strained least. How good a combination is, is only known after the structure 
 built, so the choice relies on two simple estimates.
 
 **Current state.**
-The search in `src/pormake/orientation.py` tries all combinations up to 5000. Above, it
+The search in `src/pormake/assembly/orientation.py` tries all combinations up to 5000. Above, it
 grows a choice node by node and improves it, which can miss the best one. The best
 choice of each estimate is built, and the structure with the least strain is kept. When a
 larger cell may help, `info["better_supercell"]` names it. In a comparison, 72 of 95 such

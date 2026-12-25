@@ -1,11 +1,11 @@
 # %%
 import pormake as pm
-from pormake.periodic_block import (
+from pormake.blocks.periodic_block import (
     PeriodicBlock,
     cut_blocks,
     load_periodic_block,
 )
-from pormake.periodic_builder import PeriodicBuilder, stack
+from pormake.rods_sheets.periodic_builder import PeriodicBuilder, stack
 
 database = pm.Database()
 builder = PeriodicBuilder()

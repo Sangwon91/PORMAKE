@@ -148,16 +148,16 @@ def _contacts(atoms, bonds, bond_images, blocks, limit, lattices=None):
     ``limit`` are listed, every pair in both directions.
     """
     radii = clash_radii(atoms.numbers) * (limit / CLASH_FRACTION)
-    first, second, distances, images = _touching_pairs(
+    first, second, distances, images = touching_pairs(
         atoms.positions, atoms.cell[:], radii
     )
     if not distances.size:
         return distances
-    near = _pairs_within_two_bonds(
+    near = pairs_within_two_bonds(
         np.reshape(bonds, (-1, 2)), np.reshape(bond_images, (-1, 3))
     )
     pairs = np.column_stack([first, second, images])
-    keys = _row_codes(np.vstack([near, pairs]))
+    keys = row_codes(np.vstack([near, pairs]))
     apart = ~np.isin(keys[len(near) :], keys[: len(near)])
     if blocks is not None:
         blocks = np.asarray(blocks)
@@ -172,7 +172,7 @@ def _contacts(atoms, bonds, bond_images, blocks, limit, lattices=None):
     return limit * distances[apart] / sums
 
 
-def _row_codes(rows):
+def row_codes(rows):
     """Return one integer for each row, the same one only for equal rows.
 
     They are much faster to look up than the rows themselves.
@@ -185,7 +185,7 @@ def _row_codes(rows):
     return rows @ strides
 
 
-def _touching_pairs(positions, cell, radii, once=False):
+def touching_pairs(positions, cell, radii, once=False):
     """Return all pairs of overlapping spheres in a crystal.
 
     It does the same as ``ase.neighborlist.neighbor_list``, whose memory grows
@@ -250,7 +250,7 @@ def _touching_pairs(positions, cell, radii, once=False):
     return first, second, distances[keep], images
 
 
-def _pairs_within_two_bonds(bonds, images):
+def pairs_within_two_bonds(bonds, images):
     """Return rows of two atoms and the image of the second one.
 
     Every pair that is bonded or has a common neighbor is listed in both

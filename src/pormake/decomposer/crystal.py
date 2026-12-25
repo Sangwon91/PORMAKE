@@ -1,7 +1,7 @@
 """Crystals as atoms with bonds that carry their image.
 
 :func:`read_crystal` turns a CIF file, an :class:`ase.Atoms` object or a
-:class:`~pormake.framework.Framework` into a :class:`Crystal`: one arrangement of
+:class:`~pormake.assembly.framework.Framework` into a :class:`Crystal`: one arrangement of
 atoms that can exist, all bonds between them, and a record of everything in the
 file that is not part of it.
 """
@@ -15,7 +15,7 @@ import ase
 import numpy as np
 from ase.data import chemical_symbols
 
-from ..framework import Framework
+from ..assembly.framework import Framework
 from .bonding import find_bonds
 from .cif_file import read_cif
 from .disorder import FULL, choose_arrangement, count_impossible

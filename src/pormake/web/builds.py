@@ -7,17 +7,17 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from ..builder import MAX_ENLARGED_ATOMS, Builder
-from ..building_block import BuildingBlock
+from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
+from ..assembly.framework import Framework
+from ..blocks.building_block import BuildingBlock
 from ..contacts import CLASH_FRACTION
-from ..framework import Framework
-from ..periodic_builder import (
+from ..nets.topology import Topology
+from ..rods_sheets.periodic_builder import (
     N_REFINED,
     PeriodicBuilder,
     PeriodicBuildError,
     find_doubts,
 )
-from ..topology import Topology
 from .blocks import GOOD_FIT, Block
 from .messages import SelectionError, allow_more, collect_warnings
 from .nets import node_coordination
