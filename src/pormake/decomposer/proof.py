@@ -41,6 +41,7 @@ import numpy as np
 
 from ..contacts import has_room
 from ..time_limit import TimeIsOver, check_time, until
+from .any_directions import build_any
 from .comparison import (
     Effort,
     compare,
@@ -440,17 +441,45 @@ def _describe_parts(crystal, laid):
 def _check_own_net(crystal, framework, deadline):
     """Build the framework on its net as it is in the crystal."""
     if framework.has_rods:
-        check_time()
-        try:
-            net = shrink(framework.network)
-            built = build_rods(
-                crystal, net, framework.units, deadline - time.monotonic()
-            )
-        except DecompositionError as error:
-            is_late = time.monotonic() > deadline
-            return Check("own net", reason=str(error), is_cut=is_late)
-        return _judge("own net", "", crystal, framework, built, deadline)
+        return _check_rods("own net", crystal, framework, deadline)
     return _check_net("own net", "", crystal, framework, deadline)
+
+
+def _check_rods(kind, crystal, framework, deadline):
+    """Build a framework of rods or sheets.
+
+    The bonds between the blocks are known, and lead to a single arrangement. Only
+    if this is not that of the crystal, and all rods are parallel, all others in
+    which the blocks fit together are searched as well.
+    """
+    check_time()
+    network, best = framework.network, None
+    try:
+        whole, atoms = build_any(crystal, network, framework.units)
+    except DecompositionError as error:
+        best = Check(kind, reason=str(error))
+    else:
+        best = _judge_known(
+            kind, "", crystal, framework, whole, atoms, deadline
+        )
+    if best.is_reproduced:
+        return best
+    try:
+        built = build_rods(
+            crystal,
+            shrink(network),
+            framework.units,
+            deadline - time.monotonic(),
+        )
+        other = _judge(kind, "", crystal, framework, built, deadline)
+    except (DecompositionError, TimeIsOver):
+        return replace(best, is_cut=time.monotonic() > deadline)
+    if other.reason or not (
+        best.reason
+        or other.max_heavy_displacement < best.max_heavy_displacement
+    ):
+        return replace(best, is_cut=other.is_cut)
+    return other
 
 
 def _check_ideal_net(crystal, framework, deadline):
@@ -499,6 +528,12 @@ def _check_net(kind, name, crystal, framework, deadline):
         )
     except DecompositionError as error:
         return Check(kind, name, str(error))
+    return _judge_known(kind, name, crystal, framework, whole, atoms, deadline)
+
+
+def _judge_known(kind, name, crystal, framework, whole, atoms, deadline):
+    """Return the check for a structure whose ``atoms`` in the crystal are known."""
+    network = framework.network
     target, order = crystal_of(crystal, network)
     partners = np.searchsorted(order, atoms)
     result = compare(

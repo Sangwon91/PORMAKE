@@ -1,9 +1,8 @@
 """New materials from a crystal by exchanging its building units."""
 
-from ..rods_sheets.periodic_builder import PeriodicBuilder, PeriodicBuildError
+from .any_directions import build_any
 from .errors import DecompositionError
 from .rebuild import build_from_slots, fill_slots, with_single_edges
-from .rods import blocks_of_rods, net_between_rods, shrink
 
 
 def _check_exchange(unit, block):
@@ -100,13 +99,15 @@ class Design:
         chosen = self.decomposition.frameworks[framework]
         crystal, network, units = chosen.crystal, chosen.network, chosen.units
         if chosen.has_rods:
-            between = shrink(network)
-            blocks = blocks_of_rods(between, units, self.blocks)
-            topology = net_between_rods(crystal, between, crystal.name)
-            try:
-                return PeriodicBuilder().build(topology, blocks)
-            except PeriodicBuildError as error:
-                raise DecompositionError(str(error)) from error
+            # The regular geometry of a net says nothing about rods and sheets.
+            return build_any(
+                crystal,
+                network,
+                units,
+                self.blocks,
+                keep_turns=True,
+                wrap=True,
+            )[0]
         if network.rank < 2:
             raise DecompositionError(
                 "PORMAKE builds layers and frameworks, and this is a chain"

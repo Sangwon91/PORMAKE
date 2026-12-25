@@ -3,7 +3,9 @@
 A rod is infinite, and all linkers between the same two rods lead in the same
 direction of the net. Shrinking every rod to a point leaves a layer, and shrinking
 every sheet leaves a chain. This is the net that
-:class:`~pormake.rods_sheets.periodic_builder.PeriodicBuilder` starts from.
+:class:`~pormake.rods_sheets.periodic_builder.PeriodicBuilder` starts from, and the one
+that a framework of rods is named after. For frameworks without it see
+:mod:`~pormake.decomposer.any_directions`.
 """
 
 from collections import defaultdict
@@ -86,7 +88,7 @@ def shrink(network):
             for rank in sorted(ranks, reverse=True)
         )
         raise DecompositionError(
-            f"it joins {what}, and PORMAKE builds frameworks of one kind only"
+            f"it joins {what}, which leave no net of points"
         )
     (rank,) = ranks
     kind = {1: "rods", 2: "sheets"}[rank]
@@ -105,8 +107,8 @@ def shrink(network):
         together = np.vstack([first, lattice])
         if np.linalg.matrix_rank(together) > rank:
             raise DecompositionError(
-                f"its {kind} run in different directions, and PORMAKE builds "
-                "frameworks of parallel ones only"
+                f"its {kind} run in different directions, so that they leave no "
+                "net of points"
             )
     # A framework repeats along its rods as often as the rods themselves,
     # unless several are wound around each other.
@@ -136,7 +138,7 @@ def shrink(network):
     )
 
 
-def blocks_of_rods(net, units, replacements=None):
+def blocks_of_rods(net, units):
     """Return the blocks for the net between rods or sheets.
 
     Parameters
@@ -145,8 +147,6 @@ def blocks_of_rods(net, units, replacements=None):
         The net between the blocks.
     units : list of (Unit, Member)
         The unit of every fragment.
-    replacements : dict, optional
-        Other blocks by the name of the unit whose place they take.
 
     Returns
     -------
@@ -158,9 +158,7 @@ def blocks_of_rods(net, units, replacements=None):
     DecompositionError
         If PORMAKE has no place for all linkers, with the reason.
     """
-    chosen = replacements or {}
-    vertices = [units[f][0] for f in net.network.vertices]
-    blocks = [chosen.get(unit.name, unit.block) for unit in vertices]
+    blocks = [units[f][0].block for f in net.network.vertices]
     for bundle in net.bundles:
         linkers = {}
         for edge in bundle:
@@ -171,7 +169,7 @@ def blocks_of_rods(net, units, replacements=None):
                 )
             for step in edge.steps:
                 unit = units[step.fragment][0]
-                linkers[unit.name] = chosen.get(unit.name, unit.block)
+                linkers[unit.name] = unit.block
         if len(linkers) > 1 or (
             linkers and not all(edge.steps for edge in bundle)
         ):
