@@ -287,6 +287,9 @@ methods are the same as well. Please check these points:
 - A build gives the same structure on every platform, however the blocks were turned in their
   files. This includes Python in a web browser (Pyodide), where the integers of NumPy are
   shorter.
+- Errors of 1e-5 Å, by which computers differ in the scaled net, no longer choose between
+  arrangements of linkers in crowded structures. Of 90 random structures, 5 changed with
+  them before, and none does now.
 - `Locator.locate` is more than three times faster. With `settle=False`, a build takes as
   long as before in the median of the 58 structures above (0.20 s; 0.21 s with 0.2.3), but
   up to 2.5 s instead of 0.6 s where atoms overlap, because more arrangements are compared.

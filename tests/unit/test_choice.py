@@ -3,13 +3,20 @@ from itertools import product
 import numpy as np
 import pytest
 
-from pormake.choice import SAME_COST, Joint, Problem, first_lowest
+from pormake.choice import SAME_COST, Joint, Problem, first_lowest, nearly
 
 
 def test_first_of_equal_costs_is_taken():
     """Rounding errors must not decide."""
     assert first_lowest(np.array([2.0, 1.0 + 1e-6, 1.0, 1.0 - 1e-6])) == 1
     assert first_lowest(np.array([1.0 + 2 * SAME_COST, 1.0])) == 1
+
+
+@pytest.mark.parametrize("root", [0.0, 0.5, 3.0, 20.0])
+def test_costs_are_nearly_the_same_if_their_roots_are(root):
+    """An error of the positions changes the root of a sum of squares."""
+    assert (root + 4e-4) ** 2 < nearly(root**2) < (root + 0.04) ** 2
+    assert nearly(-1.0) < 0
 
 
 def make_joint(i, j, energies, image=(0, 0, 0), starts=None, stops=None):

@@ -54,6 +54,9 @@ from .twist import (
 # around the connection points differ by less than this (angstrom).
 SAME_ORIENTATION = 0.02
 
+# Parts of a net whose vectors differ by less than this (angstrom) are equal.
+SAME_VECTORS = 1e-4
+
 # How many choices each estimate of the shape contributes. They ignore atoms
 # that overlap far from the joints, so the best one is not always the first.
 # With three, the average strain is 4% lower than with one.
@@ -189,19 +192,8 @@ class NodeOrientations:
     @cached_property
     def _symmetry(self):
         """The operations of the net, and what they do to the orientations."""
-        turned = {}
-        for slot, view in zip(self.slots, self._views, strict=True):
-            positions = self._topology.local_structure(slot).positions
-            key = id(view), positions.round(4).tobytes()
-            if key not in turned:
-                turned[key] = view.rotations(positions)
-            turned[slot] = turned[key]
-        return NodeSymmetry(
-            self._topology,
-            self.slots,
-            self._bbs,
-            [turned[slot] for slot in self.slots],
-        )
+        _, rotations = self._turn(self._topology)
+        return NodeSymmetry(self._topology, self.slots, self._bbs, rotations)
 
     def _regular_first(self, problem, found, tolerance):
         """Put choices that keep more of the symmetry before the others.
@@ -277,34 +269,82 @@ class NodeOrientations:
     def _rate_edges(self, net):
         """Return the :class:`~pormake.choice.Joint` of every edge."""
         # Large nets consist of many equal parts, which are rated only once.
-        turned, numbers = {}, {}
-        for n, (slot, view) in enumerate(
-            zip(self.slots, self._views, strict=True)
-        ):
-            positions = net.local_structure(slot).positions
-            key = (id(view), positions.round(4).tobytes())
-            if key not in turned:
-                turned[key] = (len(turned), view, view.rotations(positions))
-            numbers[slot] = n, turned[key]
+        firsts, rotations = self._turn(net)
+        numbers = {slot: n for n, slot in enumerate(self.slots)}
+        axes, kinds = [], []
+        for edge in self._edges:
+            axes.append(unit(net.neighbor_list[edge.slot][1].distance_vector))
+            order = self._permutations[edge.slot]
+            kinds.append(
+                (
+                    *(firsts[numbers[i]] for i in edge.nodes),
+                    edge.connections,
+                    id(self._bbs[edge.slot]),
+                    None if order is None else tuple(order),
+                )
+            )
 
         rated, joints = {}, []
-        for edge in self._edges:
-            nodes, ends = zip(*(numbers[i] for i in edge.nodes), strict=True)
-            axis = unit(net.neighbor_list[edge.slot][1].distance_vector)
-            linker = self._bbs[edge.slot]
-            order = self._permutations[edge.slot]
-            key = (
-                *(end[0] for end in ends),
-                edge.connections,
-                axis.round(4).tobytes(),
-                id(linker),
-                None if order is None else tuple(order),
-            )
-            if key not in rated:
-                groups = self._linker_groups[edge.slot]
-                rated[key] = _rate_edge(ends, edge, axis, linker, groups, order)
-            joints.append(Joint(*nodes, edge.image, *rated[key]))
+        for edge, axis, first in zip(
+            self._edges, axes, _find_firsts(kinds, axes), strict=True
+        ):
+            nodes = [numbers[i] for i in edge.nodes]
+            if first not in rated:
+                rated[first] = _rate_edge(
+                    [(self._views[n], rotations[n]) for n in nodes],
+                    edge,
+                    axis,
+                    self._bbs[edge.slot],
+                    self._linker_groups[edge.slot],
+                    self._permutations[edge.slot],
+                )
+            joints.append(Joint(*nodes, edge.image, *rated[first]))
         return joints
+
+    def _turn(self, net):
+        """Turn the blocks of all nodes into their slots.
+
+        Returns
+        -------
+        firsts : list of int
+            For every node the first one that looks the same in the net.
+        rotations : list of numpy.ndarray
+            See :meth:`_View.rotations`. Nodes that look the same share them.
+        """
+        positions = [net.local_structure(slot).positions for slot in self.slots]
+        firsts = _find_firsts([id(view) for view in self._views], positions)
+        turned = {
+            n: self._views[n].rotations(positions[n]) for n in set(firsts)
+        }
+        return firsts, [turned[n] for n in firsts]
+
+
+def _find_firsts(kinds, vectors):
+    """Return for every part of a net the first part that is equal to it.
+
+    Rounded vectors would do as keys, too, but those next to a border of the
+    rounding would be told apart by the smallest error.
+
+    Parameters
+    ----------
+    kinds : list
+        Only parts of the same kind can be equal.
+    vectors : list of numpy.ndarray
+        Those of one kind have the same shape.
+    """
+    rows = {}
+    for n, kind in enumerate(kinds):
+        rows.setdefault(kind, []).append(n)
+    firsts = [0] * len(kinds)
+    for members in rows.values():
+        left = np.array(members)
+        values = np.array([np.ravel(vectors[n]) for n in members])
+        while left.size:
+            same = np.abs(values - values[0]).max(axis=1) < SAME_VECTORS
+            for n in left[same].tolist():
+                firsts[n] = int(left[0])
+            left, values = left[~same], values[~same]
+    return firsts
 
 
 class _View:
@@ -458,13 +498,13 @@ def _describe_atoms(bb, rotations):
 def _rate_edge(ends, edge, axis, linker, groups, permutation):
     """Return all but the place of the joint that an edge makes.
 
-    ``ends`` holds a number, the :class:`_View` and the rotations of the nodes
+    ``ends`` holds the :class:`_View` and the rotations of the nodes
     at both ends, and ``groups`` are those of the linker.
     """
     frame = axis_frame(axis)
     first, second = (
         view.tips(connection, frame, side, rotations)
-        for (_, view, rotations), connection, side in zip(
+        for (view, rotations), connection, side in zip(
             ends, edge.connections, (1, -1), strict=True
         )
     )
@@ -497,7 +537,7 @@ def _rate_edge(ends, edge, axis, linker, groups, permutation):
 
     starts, stops = (
         view.arms[:, connection]
-        for (_, view, _), connection in zip(ends, edge.connections, strict=True)
+        for (view, _), connection in zip(ends, edge.connections, strict=True)
     )
     bends = unit(starts)[:, np.newaxis] + unit(stops)[np.newaxis]
     return (
@@ -516,7 +556,7 @@ def _count_lonely(ends, edge, groups):
     """
     first, second = (
         view.is_open(connection)
-        for (_, view, _), connection in zip(ends, edge.connections, strict=True)
+        for (view, _), connection in zip(ends, edge.connections, strict=True)
     )
     first, second = first[:, np.newaxis], second[np.newaxis]
     if groups is None:
@@ -536,7 +576,7 @@ def _overlap(ends, edge):
     """
     sides = [
         view.surroundings(connection, rotations)
-        for (_, view, rotations), connection in zip(
+        for (view, rotations), connection in zip(
             ends, edge.connections, strict=True
         )
     ]

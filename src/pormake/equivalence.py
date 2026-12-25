@@ -30,7 +30,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .choice import SAME_COST
+from .choice import nearly
 from .contacts import CLASH_FRACTION
 from .joint_symmetry import _is_closed
 from .methyl import find_methyls
@@ -67,9 +67,6 @@ MAX_EXCESS = 0.2
 MAX_COMMON_TWISTS = 8
 MAX_ALIKE = 3
 MAX_SWEEPS = 4
-# Energies that differ by less than this fraction, and SAME_COST for each linker,
-# are equal, and the first of them counts.
-SAME_FRACTION = 1e-4
 # The search ends when so many distances were calculated, which takes about two
 # seconds. It has seen the largest groups by then.
 MAX_DISTANCES = 30_000_000
@@ -86,7 +83,7 @@ def _nearly(energy, n):
     Different arrangements can be equally good for reasons of symmetry. Then
     rounding, which differs between computers, must not choose one of them.
     """
-    return energy * (1 + SAME_FRACTION) + SAME_COST * n
+    return n * nearly(energy / n)
 
 
 def _first_lowest(energies, n):

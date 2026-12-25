@@ -20,6 +20,11 @@
   by its content or by a number from a dictionary.
 - The order of the lines in a file decides nothing. `read_cif` sorts the atoms by label, and
   groups of similar things are made so that each member is compared with all others.
+- Computers differ by up to about 1e-5 ångström in the scaled net. So a choice takes the first
+  one of those that are nearly as good, and what can change by small steps is not left on a
+  grid: the scan only finds the valley, and its bottom is calculated. A sharp limit is
+  replaced by a cost that rises, because in a crowded structure a thousand choices are made, and
+  one of them is always close to a limit.
 - An RMSD of a node compares *directions* before scaling (no unit) and positions
   of connection points in ångström after it. `info["max_rmsd"]` is the second one.
 
@@ -110,7 +115,12 @@ angle. All weights below are relative to the first term.
 | `SAME_BEND` | 0.05 | `src/pormake/twist.py` | Of the angles that are equally good otherwise, the one with straighter bonds is taken if it is better by this. A linker whose bonds leave its axis by 1 degree costs as much on the wrong side. Of 94 covalent organic frameworks that were built again, 10 come out differently with this rule, and all of these agree better with the crystal |
 | `SAME_SIDE` | 1e-3 | `src/pormake/twist.py` | A linker whose atoms are balanced within this (ångström) looks the same after half a turn |
 | `MAX_BEND_FOR_ROOM` | 3.0 | `src/pormake/twist.py` | What the bonds of a bent linker may cost to avoid the last bit of overlap: as much as one bond that is bent by 25 degrees. With 1.5, atoms of ZIF-8 on the regular net stay at 74% of their van der Waals distance. With 4, linkers of the zinc 2-methylimidazolate with the net `qtz` turn to the side where they do not lie in the crystal |
-| `CLASH_SCAN_STEP` | 5 | `src/pormake/twist.py` | Step of the angle when a linker has to turn away from other atoms. The best angle is then refined to 1 degree |
+| `MAX_REST` | 0.05 | `src/pormake/twist.py` | A linker may only bend its bonds by `MAX_BEND_FOR_ROOM` where the rest of the energy, overlap included, is as low as anywhere. Up to this much above, a part of the allowance is left. An overlap that costs less than this is a weaker reason to turn the linker to another side |
+| `CLASH_SCAN_STEP` | 5 | `src/pormake/twist.py` | Step of the angle when a linker has to turn away from other atoms |
+| `N_REFINEMENTS`, `REFINEMENT` | 6, 4 | `src/pormake/twist.py` | The best angle is refined so often, each time with a step that is smaller by this factor, down to 0.001 degrees. With steps of 1 degree, an error of 1e-6 in the net moved a linker by a whole step, and the next ones with it |
+| `STAY_WEIGHT` | 0.1 | `src/pormake/twist.py` | Weight of a squared turn (radian). It keeps a linker in its place where all angles are the same |
+| `SAME_TWIST` | 0.01 | `src/pormake/twist.py` | If a linker was turned by less (degree), its neighbours are not looked at again |
+| `NO_CLASH` | 1e-4 | `src/pormake/twist.py` | An overlap that costs less is none: two atoms that are too close by 0.001 ångström |
 | `MAX_CLASH_SWEEPS` | 5 | `src/pormake/twist.py` | How often all linkers are turned in this way, since one can get in the way of another |
 | `MAX_OUT_OF_PLANE_SPREAD` | 0.25 | `src/pormake/twist.py` | A group is planar below this ratio. It separates sp2 atoms from sp3 atoms and metal centres in the bundled blocks |
 | `MAX_CHAIN_BEND` | 15.0 | `src/pormake/twist.py` | Bonds bent by less continue a straight chain, for example an alkyne |
@@ -140,6 +150,8 @@ angle. All weights below are relative to the first term.
 | `MAX_FORCED_MOVES` | 50 | `src/pormake/choice.py` | How often the heuristic forces a node into another orientation. It limits the work and not the time, so that every computer gives the same result |
 | `MIN_GAIN` | 0.01 | `src/pormake/choice.py` | The search does not follow smaller improvements |
 | `SAME_COST` | 1e-3 | `src/pormake/choice.py` | Combinations whose costs differ by less are equal, and the first one is taken |
+| `SAME_ROOT` | 1e-3 | `src/pormake/choice.py` | Overlaps, gaps and bends are squared. An error of the positions changes the root of such a cost by the same amount, whatever its value, so costs whose roots differ by less are equal, too. An error of 1e-5 ångström in one overlap or gap changes the root by about 1e-4 |
+| `SAME_VECTORS` | 1e-4 | `src/pormake/orientation.py` | Parts of a net whose vectors differ by less (ångström) are rated once. If the vectors were rounded instead, two equal parts next to a border of the rounding would be told apart |
 | `MIN_GAIN_PER_EDGE` | 0.01 | `src/pormake/orientation.py` | Average improvement per edge worth building a structure for. Two planes 6 degrees apart cost 0.02 |
 | `MAX_SUPERCELL_NODES` | 2000 | `src/pormake/orientation.py` | Largest net for which a larger cell is considered; limits time |
 
@@ -158,12 +170,16 @@ of a net from large to small.
 | `MAX_COMMON_TWISTS` | 8 | `src/pormake/equivalence.py` | Twists that are tried for this |
 | `MAX_DISTANCES` | 30,000,000 | `src/pormake/equivalence.py` | The search ends after so many distances between atoms, about two seconds. It limits the work and not the time, so that every computer gives the same result |
 | `MAX_COMBINATIONS` | 256 | `src/pormake/regular_nodes.py` | Up to this many combinations of node orientations under a group, all are compared. Above, the sets of nodes are changed one after the other |
-| `SAME_FRACTION` | 1e-4 | `src/pormake/equivalence.py` | Arrangements whose energies differ by less than this fraction, and `SAME_COST` for each linker, are equal, and the first one is taken. On many nets, several arrangements are equally good for reasons of symmetry. Without this, rounding chose between I-43m and Pn-3m for ZIF-8, and computers did not agree |
 | `MAX_EQUAL` | 2 | `src/pormake/regular_nodes.py` | How many combinations of node orientations are built if several are kept by as many operations and cost the same. Atoms far from the joints tell them apart |
 | `SAME_FIT` | 1e-3 | `src/pormake/regular_nodes.py` | Orientations whose atoms are as close to those of an image within this (ångström) are equal, and the first one is taken |
 | `MAX_GROUPS` | 60 | `src/pormake/net_symmetry.py` | Groups that are listed for a net. This takes one second for the largest net in the package, and less than 0.02 for half of them |
 | `MAX_IMAGES` | 1,000,000 | `src/pormake/net_symmetry.py` | Nets with more operations times slots are left alone, to save memory. `pcu * 4` is still looked at, `pcu * 5` is not |
 | `KEPT_NETS` | 8 | `src/pormake/net_symmetry.py` | Nets whose groups are remembered, so that a series of builds on one net finds them once |
+
+Arrangements whose energies per linker differ by less than `SAME_COST` and `SAME_ROOT` allow are
+equal, and the first one is taken. On many nets, several arrangements are equally good for reasons
+of symmetry. Without this, rounding chose between I-43m and Pn-3m for ZIF-8, and computers did not
+agree.
 
 `METHYL_RADIUS` in `src/pormake/equivalence.py` is the radius of a methyl group as one sphere,
 1.575 ångström. Its hydrogen atoms turn freely and get out of the way afterwards, by

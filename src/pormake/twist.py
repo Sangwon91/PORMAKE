@@ -32,6 +32,7 @@ import numpy as np
 from ase.data import vdw_radii
 from ase.neighborlist import primitive_neighbor_list
 
+from .choice import SAME_COST, nearly
 from .contacts import DEFAULT_RADIUS, clash_radii, has_room
 
 # A group counts as planar when its bonds spread out of their best plane by
@@ -77,9 +78,27 @@ CLASH_WEIGHT = 1000.0
 # they may cost this much more. It is what one bond costs that is bent by 25
 # degrees. Without a limit, a linker would turn to its wrong side for it.
 MAX_BEND_FOR_ROOM = 3.0
-# Steps (degrees) of the scan for the best twist. It is refined in steps of 1.
+# The rest of the energy, overlaps included, has to be as low as anywhere for that.
+# From there to this much more, the allowance goes down to nothing. A sharp limit
+# would let the smallest error decide.
+MAX_REST = 0.05
+# Step (degrees) of the scan for the best twist.
 CLASH_SCAN_STEP = 5
 MAX_CLASH_SWEEPS = 5
+# The best twist of the scan is refined this often, each time with steps that are
+# smaller by this factor, down to 0.001 degrees. If it were left on a grid, an
+# error in the last digit could move it by a whole step, and the next linkers
+# with it.
+N_REFINEMENTS = 6
+REFINEMENT = 4
+# A linker that was turned by less than this (radians) changes nothing for others.
+SAME_TWIST = np.radians(0.01)
+# An overlap that costs less is none. It is what two atoms cost that are too close
+# by about 0.001 angstrom.
+NO_CLASH = 1e-4
+# Weight (per square radian) that keeps a linker where it is if all twists nearby
+# are the same. With it, a step of the scan has to gain about SAME_COST.
+STAY_WEIGHT = 0.1
 
 VDW_RADII = np.nan_to_num(vdw_radii, nan=DEFAULT_RADIUS)
 
@@ -442,24 +461,33 @@ def preferred_twist(energy, bends=0.0):
         The part due to bent bonds. Unlike the rest it is never the same on both
         sides of a bent linker, so small differences count.
     """
-    energy = energy.round(3)
-    is_minimum = (energy <= np.roll(energy, 1)) & (
-        energy <= np.roll(energy, -1)
-    )
+    # Rounding the energies would do the same, but where a digit just changes the
+    # result would jump.
+    beside = np.minimum(np.roll(energy, 1), np.roll(energy, -1))
+    is_minimum = energy <= beside + SAME_COST
     is_good = is_minimum & (energy <= energy.min() + SAME_ENERGY)
     bends = np.where(is_good, bends, np.inf)
     best = int(np.argmax(bends <= bends.min() + SAME_BEND))
     before, here, after = energy[[best - 1, best, (best + 1) % len(energy)]]
-    # The bottom of a parabola through the three points.
-    curvature = before - 2 * here + after
-    shift = (before - after) / (2 * curvature) if curvature > 1e-9 else 0.0
-    return TWISTS[best] + np.clip(shift, -0.5, 0.5) * TWISTS[1]
+    # The bottom of a parabola through the three points. It can lie beyond the
+    # next point, which is as good. Where the energy is flat, mostly errors are
+    # left of the curvature, and the point stays where it is.
+    curvature = max(before - 2 * here + after, 0.0)
+    shift = (before - after) * curvature / (2 * (curvature**2 + SAME_COST**2))
+    return TWISTS[best] + np.clip(shift, -1.0, 1.0) * TWISTS[1]
 
 
 def _coplanar_twist(first, second):
-    """Return the smallest turn of the second plane into the first one."""
+    """Return the smallest turn of the second plane into the first one.
+
+    Of two planes at right angles, both turns are the smallest. Then it is the
+    positive one, whatever the rounding errors.
+    """
     turn = np.conj(second.planes) * first.planes
-    return np.angle(turn) / 2 if np.abs(turn) > 1e-6 else None
+    if np.abs(turn) < 1e-6:
+        return None
+    angle = np.angle(turn)
+    return (angle + 2 * np.pi if angle < SAME_SIDE - np.pi else angle) / 2
 
 
 def is_straight(bb):
@@ -771,11 +799,9 @@ def _avoid_clashes(rods, cell, bbs):
     surroundings = _find_surroundings(rods, crowd, cell)
     turnable = [n for n in turnable if surroundings[n] is not None]
 
-    coarse = np.arange(0, 360, CLASH_SCAN_STEP)
-    fine = np.arange(1 - CLASH_SCAN_STEP, CLASH_SCAN_STEP)
-    trials = {n: twists[n] + np.radians(np.arange(360)) for n in turnable}
-    turns = dict.fromkeys(turnable, 0)
-    energies, bends = {}, {}
+    scan = np.radians(np.arange(0, 360, CLASH_SCAN_STEP))
+    starts = list(twists)
+    known = {}
 
     # A linker only needs another look after one beside it was turned.
     can_turn = {rods[n].slot for n in turnable}
@@ -787,40 +813,108 @@ def _avoid_clashes(rods, cell, bbs):
                 continue
             unsettled.remove(rod.slot)
             clash = _clash_function(rod, crowd, surroundings[n])
-            now = clash(trials[n][turns[n]])
-            if now == 0:
+            now = CLASH_WEIGHT * clash(twists[n])
+            if now <= NO_CLASH:
                 continue
-            if n not in energies:
-                energies[n] = rod.energy(trials[n])
-                bends[n] = rod.bend_energy(trials[n])
-            lowest = energies[n][turns[n]] + CLASH_WEIGHT * now
-            turn = 0
-            for steps in (coarse, fine):
-                tried = (turn + steps) % 360
-                costs = energies[n][tried]
-                clashes = CLASH_WEIGHT * clash(trials[n][tried])
-                others = costs - bends[n][tried] + clashes
-                costs = costs + clashes
-                is_clear = (
-                    (clashes < 1e-9)
-                    & (others <= others.min() + 1e-3)
-                    & (costs <= min(lowest, costs.min()) + MAX_BEND_FOR_ROOM)
-                )
-                if is_clear.any():
-                    costs = np.where(is_clear, costs, np.inf)
-                # The first of equal ones, whatever the rounding errors.
-                best = int(np.argmax(costs <= costs.min() + 1e-3))
-                turn = tried[best]
-            if is_clear[best] or costs[best] < lowest - 1e-3:
-                turns[n] = turn
-                twists[n] = trials[n][turn]
-                crowd.positions[crowd.rows[rod.slot]] = rod.positions(
-                    twists[n]
-                )[crowd.atoms[rod.slot]]
+            if n not in known:
+                tried = starts[n] + scan
+                known[n] = rod.energy(tried), rod.bend_energy(tried)
+            before = twists[n]
+            twists[n] = _turn_away(
+                rod, clash, before, now, starts[n] + scan, *known[n]
+            )
+            crowd.positions[crowd.rows[rod.slot]] = rod.positions(twists[n])[
+                crowd.atoms[rod.slot]
+            ]
+            if abs(twists[n] - before) > SAME_TWIST:
                 unsettled |= can_turn & surroundings[n].slots
         if not unsettled:
             break
     return twists
+
+
+def _turn_away(rod, clash, twist, now, tried, energies, bends):
+    """Find the twist at which a linker has the most room.
+
+    Parameters
+    ----------
+    rod : _Rod
+        The linker.
+    clash : callable
+        Result of :func:`_clash_function`.
+    twist, now : float
+        Its present twist, and what the overlap there costs.
+    tried, energies, bends : numpy.ndarray of shape (n,)
+        Twists in equal steps over a full turn, the energy of the joints there,
+        and the part of it that is due to bent bonds.
+
+    Returns
+    -------
+    float
+        The best twist. It is the bottom of the valley in which the linker is now,
+        unless another one is clearly better.
+    """
+    clashes = CLASH_WEIGHT * clash(tried)
+    others = energies - bends + clashes
+    least = others.min()
+    # Where atoms overlap at every twist, bending bonds does not help.
+    left = np.min(clashes + others - least) / MAX_REST
+    allowance = MAX_BEND_FOR_ROOM * max(1.0 - left, 0.0)
+
+    def rate(energies, bends, clashes):
+        """Return the costs of some twists."""
+        rest = (energies - bends + clashes - least) / MAX_REST
+        return energies + clashes + allowance * np.clip(rest, 0.0, 1.0)
+
+    def rate_at(twists):
+        """Return the costs of an array of twists."""
+        return rate(
+            rod.energy(twists),
+            rod.bend_energy(twists),
+            CLASH_WEIGHT * clash(twists),
+        )
+
+    costs = rate(energies, bends, clashes)
+    lowest = costs.min()
+    # The less atoms overlap, the less reason there is to go elsewhere.
+    pressure = min((now - NO_CLASH) / MAX_REST, 1.0)
+    gain = pressure * (rate_at(np.array([twist]))[0] - lowest)
+    found = twist
+    if lowest + gain > nearly(lowest):
+        ring = np.concatenate([costs[-1:], costs, costs[:1]])
+        found = tried[_first_valley(ring, SAME_COST)]
+
+    # The bottom of a valley moves by as little as the atoms do, but the best
+    # twist of a scan jumps from one to the next.
+    size = np.radians(CLASH_SCAN_STEP)
+    ends = np.full(1, np.inf)
+    for _ in range(N_REFINEMENTS):
+        size /= REFINEMENT
+        steps = size * np.arange(-REFINEMENT, REFINEMENT + 1)
+        # Where there is no valley, the twist stays as it is.
+        costs = rate_at(found + steps) + STAY_WEIGHT * steps**2
+        found += steps[_first_valley(np.concatenate([ends, costs, ends]))]
+    return found
+
+
+def _first_valley(costs, same=0.0):
+    """Return the index of the first valley that is as deep as any other.
+
+    If a linker can turn to either side of an atom, both valleys are the same but
+    for rounding errors, which must not decide.
+
+    Parameters
+    ----------
+    costs : numpy.ndarray of shape (n + 2,)
+        The costs, with one neighbor at either end that cannot be chosen and is
+        not counted.
+    same : float, optional
+        A cost may be higher than the next one by this much. Where everything is
+        the same, the first one counts.
+    """
+    inner = costs[1:-1]
+    is_valley = inner <= np.minimum(costs[:-2], costs[2:]) + same
+    return int(np.argmax(is_valley & (inner <= nearly(inner.min()))))
 
 
 def _gather(rods, twists, bbs):

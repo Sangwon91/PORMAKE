@@ -6,7 +6,7 @@ from scipy.spatial.transform import Rotation
 
 from pormake.edge_ends import resolve_edge_ends
 from pormake.fits import good_fits, superimpose
-from pormake.orientation import N_CHOICES, NodeOrientations
+from pormake.orientation import N_CHOICES, NodeOrientations, _find_firsts
 
 
 class ClustersOnPcu:
@@ -187,3 +187,15 @@ def test_without_a_choice_there_is_nothing_to_do(database):
     assert choice.fits == fixed
     assert list_choices(orientations, net, choice.states) == []
     assert orientations.find_better_supercell(net, 0.5) is None
+
+
+def test_equal_parts_of_a_net_are_found_beside_a_border_of_rounding():
+    """Coordinates of 0.00005 would round to 0 or to 0.0001."""
+    rng = np.random.default_rng(0)
+    first, other = np.full((2, 3), 5e-5), np.full((2, 3), 0.1)
+    vectors = [
+        vectors + 1e-7 * rng.normal(size=(2, 3))
+        for vectors in (first, other, first, first, other, first)
+    ]
+    kinds = ["a", "a", "a", "b", "a", "a"]
+    assert _find_firsts(kinds, vectors) == [0, 1, 0, 3, 1, 0]

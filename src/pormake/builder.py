@@ -42,6 +42,7 @@ import numpy as np
 from . import settling
 from .capping import cap_ends
 from .chirality import find_stereocenters
+from .choice import nearly
 from .contacts import (
     CLASH_FRACTION,
     closest_contact,
@@ -1737,7 +1738,7 @@ def _turn_alike(topology, draft, edges, given):
     limit = draft.strain
     if arrangement.n_kinds < arrangement.n_given:
         limit = max_energy(limit, linkers.n)
-    return result if result.strain <= limit else draft
+    return result if result.strain <= nearly(limit) else draft
 
 
 def _turn_methyls(draft, edges):
@@ -1753,7 +1754,7 @@ def _turn_methyls(draft, edges):
         draft,
         **_connect(draft.net, edges, located_bbs, draft.permutations, groups),
     )
-    return result if result.strain < draft.strain else draft
+    return result if result.strain <= nearly(draft.strain) else draft
 
 
 def _settle(draft, edges, gap, regular_cell, may_settle):
