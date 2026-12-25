@@ -195,6 +195,20 @@ three **periods** of the rods, and each linker has a slot of its own. A chain th
 repeated along `a` and `b` does the same for sheets. The reasons for this model are in
 [ADR 0004](../adr/0004-periodic-blocks-as-nodes.md#decision).
 
+Finite blocks may sit on other nodes of the same layer or chain. How many copies of them there
+are per period follows from the connection points of the rods.
+
+Rods can also lie on a net that repeats in three directions. A **strand** is a row of its
+nodes and edges that goes on without end, and a rod takes the place of a whole strand. In
+`etb`, the net of MOF-74 in the literature, each node of the strand stands for one of the
+places where linkers hold the rod. Strands may run in different directions.
+
+All of these are a **net of blocks**: a graph whose vertices are blocks, each with its own
+lattice vectors along which it repeats (none, one or two), and whose edges are pairs of
+connection points. Every framework of rigid blocks is one, which is why a crystal can be built again
+without a name for its net. The reasons are in
+[ADR 0012](../adr/0012-net-of-blocks.md#decision).
+
 A place where a linker meets a rod or sheet is a **junction**. Its **gap** is the
 distance between the two connection points in ångström, and its **bend** is the
 angle by which the bond is kinked.

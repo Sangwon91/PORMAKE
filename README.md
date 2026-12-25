@@ -983,7 +983,54 @@ print(MOF74.info["mirrored"])
 (1,)
 ```
 
-All rods in a structure are parallel, and rods cannot be mixed with ordinary nodes. The [example script](./example/script/6_make_rod_and_sheet_MOFs.py) shows more: longer linkers, several arrangements of the same blocks, and how to cut your own rod from a crystal structure. The [command line and the web page](#command-line-and-web-page) build with rods and sheets, too.
+Ordinary blocks can sit on the other nodes of the same net. In this layer, every second node is a rod, and the others are linkers with four connection points:
+
+```python
+sql = database.get_topo("sql") * (2, 2, 1)
+rod, core = database.get_bb("Al-MIL-53"), database.get_bb("N12")
+bbs = [None] * sql.n_slots
+for slot, bb in zip(sql.node_indices, [rod, core, core, rod]):
+    bbs[slot] = bb
+branched = periodic_builder.build(sql, bbs)
+print(
+    branched.atoms.get_chemical_formula(),
+    branched.atoms.cell.lengths().round(2),
+    "largest gap: %.2f" % branched.info["max_gap"],
+)
+```
+
+```text
+C60H36Al4O20 [17.58 17.58  6.63] largest gap: 0.00
+```
+
+A layer says which blocks are neighbors, but not how many linkers there are per period of the rods. PORMAKE counts them from the connection points, and refuses blocks whose numbers do not agree. Sheets and ordinary blocks go together on a chain in the same way.
+
+A rod can also lie on a net that repeats in three directions, as in the literature: MOF-74 is `etb` there and MIL-53 `sra`. Give the rod for the nodes and for the edges that it runs along. `find_strands` lists the edge classes that go on without end, with the connection points that a rod on them needs per period:
+
+```python
+from pormake.rods_sheets.mixed_nets import find_strands
+
+etb, zinc = database.get_topo("etb"), database.get_bb("Zn-MOF-74")
+print(find_strands(etb))
+MOF74 = periodic_builder.build_by_type(
+    topology=etb,
+    node_bbs={0: zinc},
+    edge_bbs={-2: zinc, -1: database.get_bb("dobdc-ring")},
+)
+print(
+    MOF74.atoms.get_chemical_formula(),
+    MOF74.atoms.cell.lengths().round(1),
+)
+```
+
+```text
+{(-2,): (3,)}
+C72H18O54Zn18 [26.  25.9  6.8]
+```
+
+If the strands of a net run in several directions, so do the rods. Frameworks of all these kinds also come from [crystals that you take apart](#14-taking-a-crystal-apart), with `parts.build()` and `parts.replace(...)`.
+
+If blocks do not fit, the error names the joint that is farthest from closing, and by how much. The [example script](./example/script/6_make_rod_and_sheet_MOFs.py) shows more: longer linkers, several arrangements of the same blocks, and how to cut your own rod from a crystal structure. The [command line and the web page](#command-line-and-web-page) build with rods and sheets, too.
 
 ### 12. Missing linkers and clusters
 

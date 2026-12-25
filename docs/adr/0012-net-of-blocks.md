@@ -42,8 +42,10 @@ linker is a block like any other.
 
 **There are three ways to get such a net**, and one solver behind them:
 
-1. *From a crystal.* The decomposer has the graph. `build`, `verify` and `replace` use it wherever
-   the net of parallel blocks does not exist.
+1. *From a crystal.* The decomposer has the graph, so `build`, `verify` and `replace` always use it
+   for rods and sheets. `verify` starts from the bonds alone. If the result is not the crystal, it runs the
+   search for parallel rods, and as a last resort starts from the places in the crystal, which
+   the proof then says.
 2. *From a layer or a chain*, as today, with finite blocks on some of its nodes. The graph is not
    complete: which connection point meets which, and how far the blocks are shifted along the
    rods, is searched for.
@@ -61,7 +63,8 @@ the strand of a known net gives such frameworks the names of the literature.
 
 **Against:** There are two ways to build parallel rods. The old one searches for arrangements that
 the new one is told. The solver finds the nearest arrangement to its start, so a poor start can
-end in a worse one.
+end in a worse one. Where rods can move apart without strain, as in MIL-47, the bonds leave a length
+open, and a start from the bonds alone gives another one than the crystal has (by 1.3 %).
 
 ## Alternatives
 
@@ -78,4 +81,10 @@ end in a worse one.
 - `shrink` no longer decides what can be built, only what has a net of points.
 - Frameworks of rods that were refused for other reasons, such as different linkers between the same
   two rods, can be built from their crystal as well.
+- On 410 crystals that were not used in the development, 406 were built with the right bonds, see
+  [verification.md](../handbook/verification.md#rods-and-sheets-in-all-directions).
+- Of 60 crystals with parallel rods or sheets alone, `verify` reproduces 53 instead of 36, in a fourth of
+  the time, and none is lost.
+- A finite block has to find its neighbors in the net. A unit that a sheet holds at its own height, in a
+  hole of it, has no place on a chain, and can only be built from its crystal.
 - A web page can offer the third way with a net, a rod and the edges that the rod takes.

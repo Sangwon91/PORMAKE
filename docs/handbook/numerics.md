@@ -401,10 +401,10 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
 | `SAME_SLOT` | 1e-4 | `src/pormake/nets/repeats.py` | A net repeats within its cell if every slot, moved along, meets another one this closely (fraction of the cell) |
-| `MAX_STRAIN` | 0.02 | `src/pormake/rods_sheets/periodic_builder.py` | Blocks with different periods are stretched by at most 2 % to a common one |
-| `MAX_REPEATS` | 4 | `src/pormake/rods_sheets/periodic_builder.py` | Most periods of a block in that common period |
-| `MAX_GAP` | 0.5 | `src/pormake/rods_sheets/periodic_builder.py` | A joint with a larger gap is not a bond any more, and the build is refused |
-| `MAX_BEND` | 30.0 | `src/pormake/rods_sheets/periodic_builder.py` | The same for the bend |
+| `MAX_STRAIN` | 0.02 | `src/pormake/rods_sheets/block_net.py` | Blocks with different periods are stretched by at most 2 % to a common one |
+| `MAX_REPEATS` | 4 | `src/pormake/rods_sheets/common_period.py` | Most periods of a block in that common period |
+| `MAX_GAP` | 0.5 | `src/pormake/rods_sheets/block_net.py` | A joint with a larger gap is not a bond any more, and the build is refused |
+| `MAX_BEND` | 30.0 | `src/pormake/rods_sheets/block_net.py` | The same for the bend |
 | `LARGE_BEND` | 10.0 | `src/pormake/rods_sheets/periodic_builder.py` | A smaller bend disappears when the structure is relaxed. A larger one gets a warning |
 | `BEAM_WIDTH` | 300 | `src/pormake/rods_sheets/periodic_builder.py` | Partial arrangements kept during the search. In 114 builds, a search four times wider found nothing better |
 | `N_REFINED` | 48 | `src/pormake/rods_sheets/periodic_builder.py` | Arrangements that are refined afterwards, and the most that `build_all` returns. 16 are too few when each straight linker can turn in several ways |
@@ -417,7 +417,7 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 | `FLAT_CELL` | 1e-6 | `src/pormake/rods_sheets/periodic_builder.py` | A cell with less volume than this, relative to a box with the same edges, is flat. Joints that fit badly can span one, and no refinement opened it (92 of the 300 starts of a crystal with 16 connection points per rod). The volume is 1e-16 then |
 | `SAME_CONTACT` | 0.01 | `src/pormake/rods_sheets/periodic_builder.py` | Closest contacts are equal within this fraction of the van der Waals distance. Of arrangements that fit equally well, the one with more room comes first, and if that is equal, the denser one |
 | `SAME_PLACE` | 0.05 | `src/pormake/blocks/periodic_block.py` | Atoms closer than this are at the same place when blocks or crystals are compared |
-| `ROD_ROTATION_STEP` | 5 | `src/pormake/rods_sheets/periodic_builder.py` | Start angles of a rod; the refinement finds the exact one |
+| `ROD_ROTATION_STEP` | 5 | `src/pormake/rods_sheets/poses.py` | Start angles of a rod; the refinement finds the exact one |
 | `TURN_STEP` | 15 | `src/pormake/rods_sheets/periodic_builder.py` | Step in which straight linkers turn away from an overlap |
 | `BENT_TURN_STEP` | 5 | `src/pormake/rods_sheets/periodic_builder.py` | Step in which bent linkers are turned where turning straight ones does not prevent overlap. The best angle is then refined to 1 degree |
 | `BEND_LENGTH` | 0.5 | `src/pormake/rods_sheets/periodic_joints.py` | Converts a bend into a length: bending a bond by 0.1 rad costs about as much energy as stretching it by 0.05 ångström |
@@ -426,6 +426,36 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 | `MEMORY_WEIGHT` | 1e-6 | `src/pormake/rods_sheets/periodic_joints.py` | How strongly a linker that is free to turn keeps its orientation, relative to the pull of the connection points (square ångström). Far above rounding errors, far below real differences |
 | `SAME_MISFIT` | 1e-6 | `src/pormake/rods_sheets/periodic_joints.py` | Two linkers fit equally well within this (square ångström). The first one is then taken, and not the one that rounding errors prefer |
 | `PORT_TOLERANCE` | 0.3 | `src/pormake/rods_sheets/periodic_joints.py` | How well the distances between connection points must agree when a linker has several at one end |
+
+### Blocks whose bonds are known
+
+These belong to nets of blocks: rods or sheets next to finite blocks, rods in several directions,
+and crystals that are built again.
+
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `PERIOD_WEIGHT` | 100 times `STRETCH_WEIGHT` | `src/pormake/assembly/rigid_blocks.py` | Weight of the difference between the period of a rod and the lattice vectors along which it runs. A joint that is stretched by 0.1 ångström changes a period by 0.001 ångström, which is less than any crystal tells |
+| `_ROUNDS` | 12 | `src/pormake/rods_sheets/block_net.py` | How often blocks are turned and joints closed before all is relaxed together. With 4 or 40 rounds, no arrangement of 79 crystals differed by 0.05 ångström |
+| `_ARM` | 0.5 | `src/pormake/rods_sheets/block_net.py` | Converts a bend into a length in these rounds, as `BEND_LENGTH` does |
+| `_PERIOD_FACTOR`, `_STAY_FACTOR` | 30, 1e-3 | `src/pormake/rods_sheets/block_net.py` | The same as `PERIOD_WEIGHT` in these rounds, and a slight wish to stay, which decides only what no joint does |
+| `_TURN_STEP` | 30 | `src/pormake/rods_sheets/block_net.py` | Step in which linkers with two neighbours are turned about the line between them |
+| `NODE_DISTANCE` | 0.01 | `src/pormake/rods_sheets/block_framework.py` | Two blocks with the same middle, such as rods that wind around each other, get nodes that are this far apart (fraction of the cell). Nets are refused if two nodes are closer than 0.002. No atom moves |
+| `BEAM_WIDTH`, `FIRST_WIDTH` | 100, 400 | `src/pormake/rods_sheets/wiring.py` | Partial choices of partners that are kept, and those after the first bond of a block, which says little about its turn |
+| `N_SOLVED` | 24 | `src/pormake/rods_sheets/wiring.py` | Complete choices that are relaxed with their atoms |
+| `MAX_DIVISIONS`, `MAX_SPREADS` | 24, 16 | `src/pormake/rods_sheets/wiring.py`, `src/pormake/rods_sheets/mixed_nets.py` | Ways to share the connection points of a finite block, and of all rods, among their neighbours. The best ones for the directions in the net are tried |
+| `HALFWAY` | 0.25 | `src/pormake/rods_sheets/wiring.py` | A linker that reaches a rod between two places is tried at both from this part of a period on |
+| `MAX_ORDERED`, `N_TURNS` | 6, 500 | `src/pormake/rods_sheets/wiring.py` | Up to 6 connection points, all orders of them are looked at. For more, the orders come from 500 directions |
+| `SAME_POINTS` | 0.3 | `src/pormake/rods_sheets/wiring.py` | Two orders are the same if the block is symmetric within this (ångström) |
+| `_ROUNDS`, `_LAST_ROUNDS` | 5, 12 | `src/pormake/rods_sheets/wiring.py` | As in `block_net.py`, after each choice and before the best are taken |
+| `_PERIOD_WEIGHT`, `_STAY_WEIGHT`, `_AXIS_WEIGHT` | 900, 1e-6, 1e4 | `src/pormake/rods_sheets/wiring.py` | The squares of the factors in `block_net.py`, and the weight that keeps a rod on its axis while it is turned |
+| `_SAME_MISFIT`, `_SAME_VOLUME` | 1e-3, 1e-2 | `src/pormake/rods_sheets/wiring.py` | Two choices that agree within this (square ångström, relative) are kept once |
+| `ALONG`, `_ACROSS` | 1.0, 0.05 | `src/pormake/rods_sheets/poses.py` | Weight of the squared distances along and across a rod against that of directions, when it is laid on a strand. The distance from the axis says little, because blocks differ in size |
+| `SPREAD` | 0.2 | `src/pormake/rods_sheets/mixed_nets.py` | Replaces `ALONG` where a linker holds a rod with several connection points. They belong to one node of the net, but are spread along the rod |
+| `_PAIRINGS` | 5 | `src/pormake/rods_sheets/poses.py` | How often connection points are paired with their places while the rod slides along the strand |
+| `N_POSES` | 12 | `src/pormake/rods_sheets/mixed_nets.py` | Ways to lay a rod on its strand that are tried |
+| `MAX_CLASSES` | 10 | `src/pormake/rods_sheets/mixed_nets.py` | Up to this many edge classes, every choice of them is looked at for strands |
+| `SAME_ARRANGEMENT` | 1e-3 | `src/pormake/rods_sheets/mixed_nets.py` | Two arrangements are the same if strain, contact and volume agree this well |
+| `SAME_STRAIN`, `SAME_CONTACT` | 1e-2, 0.01 | `src/pormake/rods_sheets/mixed_nets.py` | Strains within this are equally good; then the one with more room comes first, if the contacts differ by more than the second value |
 
 ## Taking crystals apart
 
