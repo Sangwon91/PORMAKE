@@ -504,7 +504,9 @@ function misfitOfRepeating(place, reference) {
     if (kind !== REPEATING[state.net.periodicity]) return `${reference} is a ${kind}, which needs ${HOME[kind]}`;
     return n >= place.connections ? "" : `${points}, too few for the ${place.connections} neighbors of ${placeName(place)}`;
   }
-  if (!strandsAt(place).some((strand) => strand.kind === kind)) return `${reference} is a ${kind}, which needs ${HOME[kind]}`;
+  if (!strandsAt(place).some((strand) => strand.kind === kind)) {
+    return `${reference} is a ${kind}, which needs ${HOME[kind]}. A lower symmetry can set such edges apart`;
+  }
   if (place.index !== undefined) return `${reference} is a ${kind}, which takes more than one slot. Choose it for the whole type`;
   const strand = wantedStrand(place);
   if (strand.kind !== kind) return `${reference} is a ${kind}, but ${describeStrand(strand)} would hold a ${strand.kind}`;

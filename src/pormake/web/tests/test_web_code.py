@@ -217,6 +217,21 @@ SELECTIONS = {
         "removed": [1],
         "drawn": {"-3": "1"},
     },
+    "a rod on the strands of a net with copies": {
+        "topology": "d.cgd",
+        "copies": 3,
+        "symmetry": "1",
+        "nodes": {"0": "Al-MIL-53"},
+        "edges": {"-1": "Al-MIL-53", "-2": "E41"},
+        "uploads": {"d.cgd": DIAMONDS},
+    },
+    "nets with rods on strands in each other": {
+        "topology": "pcu",
+        "symmetry": "0",
+        "nodes": {"0": "Al-MIL-53"},
+        "edges": {"-1": "E41", "-2": "Al-MIL-53"},
+        "nets": 2,
+    },
     "own net": {
         "topology": "mine.cgd",
         "nodes": {"0": "N16"},

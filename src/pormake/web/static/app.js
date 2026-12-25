@@ -743,7 +743,7 @@ function describeTaking(place) {
   if (!strand) return "";
   const others = strand.node_types.filter((type) => String(type) !== place.type);
   const nodes = others.length ? `node${others.length > 1 ? "s" : ""} ${others.join(", ")} and ` : "";
-  return `It also takes ${nodes}${describeStrand(strand)}, so nothing else is chosen there.`;
+  return `A ${strand.kind} also takes ${nodes}${describeStrand(strand)}, so nothing else is chosen there.`;
 }
 
 // Why there is nothing to choose for a single node on a strand.

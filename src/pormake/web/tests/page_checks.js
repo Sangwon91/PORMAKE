@@ -503,7 +503,7 @@ const CHECKS = {
     equal([...$("strand").options].map((option) => option.textContent).join("; "), "edge 0-0 class -2; edge 0-0 class -1", "the strands");
     // Four bonds beside each strand, or eight with larger linkers.
     equal(rows().join(), "R2,R4,N1,N2,N3", "rods that fit");
-    equal($("blocks").textContent.includes("It also takes edge 0-0 class -2"), true, "what else it takes");
+    equal($("blocks").textContent.includes("A rod also takes edge 0-0 class -2"), true, "what else it takes");
     row("R4").click();
     equal([chosenFor("node-0"), chosenFor("edge--1"), chosenFor("edge--2")].join(), "R4,no linker,R4", "the blocks");
     equal(text([lastCode().nodes, lastCode().edges]), '[{"0":"R4"},{"-2":"R4"}]', "the blocks in the code");
