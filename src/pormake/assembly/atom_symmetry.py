@@ -25,6 +25,9 @@ from ..nets.operations import (
 # deviate by some hundredths of an angstrom from the symmetry that they are
 # meant to have.
 TOLERANCES = (0.1, 0.02, 0.004)
+# An atom stays where it is if it moves by less than this (angstrom). It is more
+# than the errors above, and less than half of any distance between atoms.
+SAME_ATOM = 0.3
 # So many bonds around an atom tell which atoms can be equal to it.
 KIND_RADIUS = 4
 # How many atoms are looked at first. Most operations fail for one of them.
@@ -135,6 +138,34 @@ class PlacedAtoms:
         same = [np.arange(len(chosen))]
         operations = Operations(*identity, np.zeros((1, 3)))
         return NetGroup(operations, None, (same, same))
+
+    def count_fixed(self, group):
+        """Return how many atoms stay where they are under each operation.
+
+        By Burnside's lemma, the mean of these numbers over a group is the
+        number of atoms that it leaves different.
+
+        Parameters
+        ----------
+        group : pormake.nets.operations.NetGroup
+            What :meth:`symmetry` returned.
+
+        Returns
+        -------
+        numpy.ndarray of int, shape (g,)
+        """
+        rotations, offsets, shifts = group.operations
+        counts = np.empty((len(rotations), len(shifts)), dtype=int)
+        for p, (rotation, offset) in enumerate(
+            zip(rotations, offsets, strict=True)
+        ):
+            moves = self.x @ (rotation - np.eye(3)).T + offset
+            for t, shift in enumerate(shifts):
+                away = moves + shift
+                away = (away - np.rint(away)) @ self.cell
+                near = np.einsum("ni,ni->n", away, away) < SAME_ATOM**2
+                counts[p, t] = np.count_nonzero(near)
+        return counts.ravel()
 
     def _group(self, chosen, tolerance):
         """Return the group for one tolerance, None if there is none."""

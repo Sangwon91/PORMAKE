@@ -21,7 +21,9 @@ The build proceeds in stages:
 4. pick the orientations again now that the shape of the net is known, and
    keep the best structure;
 5. let all blocks settle together with the cell (:mod:`~pormake.assembly.settling`);
-6. exchange the blocks that only take the place of others, such as the caps of
+6. turn the methyl groups by the symmetry of all other atoms
+   (:mod:`~pormake.assembly.methyl_symmetry`);
+7. exchange the blocks that only take the place of others, such as the caps of
    a missing linker (:mod:`~pormake.assembly.capping`). Up to here the others stand in
    their slots, so a defect moves nothing else.
 

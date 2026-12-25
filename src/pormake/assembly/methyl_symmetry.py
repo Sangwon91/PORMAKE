@@ -202,8 +202,8 @@ class _Neighbors(NamedTuple):
 class _Ratings(NamedTuple):
     """What the states of single groups and of pairs cost.
 
-    The first axis of both tables has three entries: the energy, the part of it
-    that is overlap, and the closest contact with another block.
+    The first axis of both tables has three entries: the energy, how much atoms
+    overlap, and the closest contact with another block.
 
     Attributes
     ----------
@@ -330,7 +330,7 @@ def _follow_symmetry(placed, atoms, groups, around):
         group = smallest.symmetry(np.searchsorted(kept, atoms[own]))
         found = _turn_by(
             group,
-            smallest.cell,
+            smallest,
             groups.subset(own),
             around.reduced(own, copied, groups.centers),
         )
@@ -341,15 +341,17 @@ def _follow_symmetry(placed, atoms, groups, around):
     group = placed.symmetry(atoms)
     if n_cells > 1 and group.order * len(atoms) > MAX_IMAGES:
         return angles
-    whole = _turn_by(group, placed.cell, groups, around)
+    whole = _turn_by(group, placed, groups, around)
     if n_cells > 1:
         order, energy, overlap = (
             n_cells * value
             for value in (found.order, found.energy, found.overlap)
         )
+        # More operations, fewer different atoms, less energy.
+        gains = order - whole.order, whole.different - found.different
         if overlap <= nearly(whole.overlap) and (
-            order > whole.order
-            or (order == whole.order and energy <= nearly(whole.energy))
+            gains > (0, 0)
+            or (gains == (0, 0) and energy <= nearly(whole.energy))
         ):
             return angles
     return whole.angles + _angles_from(groups, whole.starts)
@@ -362,6 +364,8 @@ class _Turned(NamedTuple):
     ----------
     order : int
         The number of operations that they follow.
+    different : int
+        The number of atoms that these leave different.
     energy, overlap : float
         See :class:`_Ratings`.
     starts : numpy.ndarray of shape (m, 3)
@@ -371,21 +375,22 @@ class _Turned(NamedTuple):
     """
 
     order: int
+    different: int
     energy: float
     overlap: float
     starts: np.ndarray
     angles: np.ndarray
 
 
-def _turn_by(group, cell, groups, around):
+def _turn_by(group, placed, groups, around):
     """Turn methyl groups by the largest possible part of a group.
 
     Parameters
     ----------
     group : pormake.nets.operations.NetGroup
         What the other atoms allow. Its slots are the methyl groups.
-    cell : numpy.ndarray of shape (3, 3)
-        The cell of its operations.
+    placed : PlacedAtoms
+        These atoms.
     groups : _Groups
     around : _Neighbors
 
@@ -393,7 +398,7 @@ def _turn_by(group, cell, groups, around):
     -------
     _Turned
     """
-    operations = _cartesian(group, cell)
+    operations = _cartesian(group, placed.cell)
     groups = groups._replace(
         starts=_complete(groups, group.slot_permutations, operations)
     )
@@ -406,8 +411,9 @@ def _turn_by(group, cell, groups, around):
         moved = np.rint(turns / STEP).astype(int)
         return (hands.astype(int) * states + moved) % N_STATES
 
+    fixed = placed.count_fixed(group) + _count_fixed_hydrogen(images)
     members, choice = _best_choice(
-        group, images, _rate(groups, angles, around), coarse
+        group, images, fixed, _rate(groups, angles, around), coarse
     )
     images = images.subset(members)
     lead, hands, turns = _leaders(images)
@@ -426,6 +432,7 @@ def _turn_by(group, cell, groups, around):
     )
     return _Turned(
         len(members),
+        _count_different(fixed, members),
         choice.energy,
         choice.overlap,
         groups.starts,
@@ -565,6 +572,25 @@ def _images_of(groups, images, operations):
     return _Images(images, hands, np.degrees(turns))
 
 
+def _count_fixed_hydrogen(images):
+    """Return how many of their hydrogen atoms stay under each operation.
+
+    A mirror plane along the axis of a group holds one of its atoms, and a
+    threefold axis none.
+    """
+    stay = images.groups == np.arange(images.groups.shape[1])
+    fixed = np.count_nonzero(stay, axis=1)
+    # The first operation is the identity.
+    fixed[1:][images.hands[1:] > 0] = 0
+    fixed[0] *= 3
+    return fixed
+
+
+def _count_different(fixed, members):
+    """Return how many different atoms some operations leave."""
+    return round(float(np.mean(fixed[members])))
+
+
 def _leaders(images):
     """Return the first image of each methyl group and what leads back.
 
@@ -664,21 +690,20 @@ def _costs(steps, limits, away, axes):
     # Atoms in the same place are as bad as they can be.
     ratios = np.sqrt(np.einsum("...i,...i->...", steps, steps)) / limits
     ratios = np.clip(ratios, 0.1, 1.0)
-    deep = np.maximum(1 - ratios / (CLASH_FRACTION + MARGIN), 0.0)
-    overlap = CLASH_WEIGHT * np.sum(deep**2, axis=axes)
-    overlap *= np.where(away, OTHER_BLOCK_WEIGHT, 1.0)
-    repulsion = np.sum(ratios**-12 - 1, axis=axes)
-    return (
-        overlap + REPULSION_WEIGHT * repulsion,
-        overlap,
-        np.where(away, ratios.min(axis=axes), 1.0),
+    weights = CLASH_WEIGHT * np.where(away, OTHER_BLOCK_WEIGHT, 1.0)
+    overlap, wary = (
+        weights * np.sum(np.maximum(1 - ratios / limit, 0.0) ** 2, axis=axes)
+        for limit in (CLASH_FRACTION, CLASH_FRACTION + MARGIN)
     )
+    repulsion = REPULSION_WEIGHT * np.sum(ratios**-12 - 1, axis=axes)
+    contacts = np.where(away, ratios.min(axis=axes), 1.0)
+    return wary + repulsion, overlap, contacts
 
 
 # --- Choice -----------------------------------------------------------------
 
 
-def _best_choice(group, images, ratings, move):
+def _best_choice(group, images, fixed, ratings, move):
     """Return the largest group of operations that methyl groups can follow.
 
     Parameters
@@ -687,6 +712,8 @@ def _best_choice(group, images, ratings, move):
         All operations.
     images : _Images
         What they do.
+    fixed : numpy.ndarray of int, shape (g,)
+        How many atoms stay where they are under each of them.
     ratings : _Ratings
     move : callable
         See :func:`_choose`.
@@ -696,7 +723,8 @@ def _best_choice(group, images, ratings, move):
     members : numpy.ndarray of int
         The operations.
     choice : _Choice
-        The best states among all groups of that size.
+        The best states. Of several groups of that size, the one counts that
+        leaves the fewest atoms different.
     """
     alone = None
     found, size = [], 0
@@ -740,6 +768,12 @@ def _best_choice(group, images, ratings, move):
         members = np.zeros(1, dtype=int)
         choice = alone or _choose(ratings, images.subset(members), move)
         return members, choice
+    different = [_count_different(fixed, members) for members, _ in found]
+    found = [
+        one
+        for one, n in zip(found, different, strict=True)
+        if n == min(different)
+    ]
     return found[_first_low(np.array([c.energy for _, c in found]))]
 
 
