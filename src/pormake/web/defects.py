@@ -2,7 +2,7 @@
 
 What is left out is chosen by the numbers of the slots, or as a number or a
 share of the linkers of one type, drawn at random. The functions that do it
-are those of :mod:`pormake.capping`.
+are those of :mod:`pormake.assembly.capping`.
 """
 
 import re
@@ -12,11 +12,11 @@ from dataclasses import dataclass, field
 from itertools import chain
 from typing import NamedTuple
 
-from ..building_block import BuildingBlock
-from ..capping import remove_linkers, remove_nodes
-from ..draws import draw_linkers, linkers_by_type
-from ..single_atoms import ELEMENTS
-from ..topology import Topology
+from ..assembly.capping import remove_linkers, remove_nodes
+from ..assembly.draws import draw_linkers, linkers_by_type
+from ..blocks.building_block import BuildingBlock
+from ..blocks.single_atoms import ELEMENTS
+from ..nets.topology import Topology
 from .blocks import Block, short_name
 from .messages import SelectionError
 from .nets import EdgeType, format_edge_type
@@ -35,7 +35,7 @@ class Defects:
     drawn : dict of tuple or int to str
         How many linkers to draw at random, such as ``"3"`` or ``"10%"``, by
         the type or the class of their edges, as
-        :func:`pormake.draws.draw_linkers` takes them.
+        :func:`pormake.assembly.draws.draw_linkers` takes them.
     seed : int
         Another one draws other linkers. The same one draws the same.
     cap : str

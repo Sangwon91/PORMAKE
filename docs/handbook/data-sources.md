@@ -13,21 +13,21 @@
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
 | Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 235 | XYZ with `X` atoms and a bond list |
 | Rods, sheets and their linkers | `src/pormake/database/periodic_bbs/` | 9 | The same, rods and sheets as extended XYZ with a lattice |
-| Symmetry operations | `src/pormake/database/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
+| Symmetry operations | `src/pormake/nets/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
 
 `Database` finds the first two by file name. `load_periodic_block` in
-`src/pormake/periodic_block.py` finds the third. The archive and the two name
+`src/pormake/blocks/periodic_block.py` finds the third. The archive and the two name
 lists next to the nets are not read by the package and are not in the wheel.
 
-`src/pormake/space_groups.py` reads the operations. The symbols and the order of the
+`src/pormake/nets/space_groups.py` reads the operations. The symbols and the order of the
 operations are those of pymatgen, which older versions asked instead. The order decides the
 slot numbers, so **never sort this file or replace it by the output of another program**.
 `.github/scripts/list_space_groups.py` made it and can compare it with pymatgen. What a
-symbol without a setting means is decided in `with_default_setting` in `src/pormake/net.py`.
+symbol without a setting means is decided in `with_default_setting` in `src/pormake/nets/net.py`.
 
 ## How a net is found
 
-`Database.get_topology(name)` in `src/pormake/database.py` looks in this order:
+`Database.get_topology(name)` in `src/pormake/database/__init__.py` looks in this order:
 
 1. `<name>.cgd` in `topo_dir`, which is the bundled directory unless the user
    gives another one.
@@ -47,7 +47,7 @@ a `KeyError`. If RCSR is needed but cannot be reached, the error is a
 
 RCSR publishes its whole database as three text files. There is no address for a
 single net. On the first use of a net that is not bundled, `RcsrClient` in
-`src/pormake/rcsr.py` downloads the files it needs, in search order:
+`src/pormake/nets/rcsr.py` downloads the files it needs, in search order:
 
 | File | Content | Size | Nets on 2026-12-24 |
 | --- | --- | --- | --- |
@@ -98,7 +98,7 @@ unknown; nothing is fetched for them, so that the result does not depend on the 
 
 ### Corrections
 
-Some records of RCSR contain misprints. `_ERRATA` in `src/pormake/rcsr_format.py`
+Some records of RCSR contain misprints. `_ERRATA` in `src/pormake/nets/rcsr_format.py`
 lists the wrong text and the right text by net symbol. A correction is applied
 only while the record still contains *all* the misprints listed for it. When RCSR
 repairs a record, the entry stops having an effect.
@@ -109,7 +109,7 @@ nets that its symbol tells, and has edges of nearly equal length. RCSR gives no
 sequences for rods. There, every edge centre must lie halfway between two nodes, and every node
 must get its coordination number.
 
-`tests/unit/test_rcsr_format.py::test_known_misprints_are_corrected` protects the
+`src/pormake/nets/tests/test_rcsr_format.py::test_known_misprints_are_corrected` protects the
 corrections.
 
 ### Edges that a source leaves out
@@ -139,7 +139,7 @@ check cannot see.
 
 ## Systre files
 
-`src/pormake/cgd.py` reads the `CRYSTAL` records that Systre reads: all synonyms of the
+`src/pormake/nets/cgd.py` reads the `CRYSTAL` records that Systre reads: all synonyms of the
 keywords (`VERTEX` for `NODE`, `BOND` for `EDGE`), fractions such as `5/8`, layers in plane
 groups and rods in the line groups `op1` and `opm`, and space group symbols in short or
 old form (`P21/c`, `Fm3m`). Either end of an edge can be the label of a node. Lines with
@@ -175,7 +175,7 @@ A partial charge can follow the coordinates as a fifth value in the line.
 
 Rods and sheets add `Lattice` and `pbc` in the comment line: `pbc="F F T"` is a rod
 along the third lattice vector and `pbc="T T F"` a sheet along the first two. The
-docstring of `src/pormake/periodic_block.py` has the details. All bundled ones name
+docstring of `src/pormake/blocks/periodic_block.py` has the details. All bundled ones name
 the published crystal they were cut from in `source=`.
 
 An `X` stands on the bond that will join the two blocks, at the covalent radius of its
@@ -195,7 +195,7 @@ line of each file names. Only their shape is given. The angle between two nodes,
 cell, follows when the blocks settle.
 
 A node of one atom needs no file. If `Database` finds none with the name
-`N_<coordination>_<element>`, `src/pormake/single_atoms.py` makes the block: the connection
+`N_<coordination>_<element>`, `src/pormake/blocks/single_atoms.py` makes the block: the connection
 points are at the corners of the ideal polyhedron, at the covalent radius of the atom. Files
 come first, so the tetrahedral atoms above keep their measured distances.
 
@@ -218,7 +218,7 @@ combines all linkers with all nodes would get carbonates instead of carboxylates
 ### Blocks with doubtful geometry
 
 Many bundled blocks were cut from published crystals, and some of these are disordered
-or have no hydrogen atoms. `tests/unit/test_block_data.py` checks bond lengths and
+or have no hydrogen atoms. `src/pormake/blocks/tests/test_block_data.py` checks bond lengths and
 directions of all 891 blocks and names the exceptions. In the following ones something
 is wrong, but the file does not tell what the right structure is, so they are left as
 they are. Do not take bond lengths or a composition from them.
@@ -244,7 +244,7 @@ they are. Do not take bond lengths or a composition from them.
 Follow these steps for another file format or another database.
 
 1. **Write a reader** in a new module of the group "Readers", next to
-   `src/pormake/cgd.py`. It takes text and returns a list of `NetDescription`. It
+   `src/pormake/nets/cgd.py`. It takes text and returns a list of `NetDescription`. It
    raises `NetFormatError` with the file and line for text it cannot read. It does
    not generate symmetry copies and does not look for neighbours.
 2. **Fill in what the source knows** and leave out what it does not know. Give
@@ -252,14 +252,14 @@ Follow these steps for another file format or another database.
    `multiplicity` and `copies` if it has them, because the edges are checked against
    them. Leave `copies` at `None` if the source does not tell the number. Set
    `nearest_neighbors` only if a source without edges means that. Use
-   `with_default_setting` from `src/pormake/net.py` for the space group symbol, since
+   `with_default_setting` from `src/pormake/nets/net.py` for the space group symbol, since
    some groups have two settings.
 3. **Test one net of each kind** against numbers that the reader did not produce,
-   as `tests/unit/test_connectivity.py` does.
+   as `src/pormake/nets/tests/test_connectivity.py` does.
 4. **Connect it.** `Topology.from_net` is enough for a file that the user opens. If
    the source should also answer to names, call it from `Database.get_topology`
    *after* `topo_dir`, and decide explicitly whether it comes before or after RCSR.
-5. **If it needs the network,** put the client next to `src/pormake/rcsr.py`, honour
+5. **If it needs the network,** put the client next to `src/pormake/nets/rcsr.py`, honour
    `PORMAKE_OFFLINE`, and extend the invariant in
    [architecture.md](architecture.md#invariants).
 
@@ -267,8 +267,8 @@ This is all that a reader has to deliver:
 
 ```python
 import pormake as pm
-from pormake.connectivity import coordination_sequences, expand
-from pormake.net import NetDescription, NetEdge, NetNode
+from pormake.nets.connectivity import coordination_sequences, expand
+from pormake.nets.net import NetDescription, NetEdge, NetNode
 
 net = NetDescription(
     name="my-pcu",
@@ -312,7 +312,7 @@ work offline or its slot numbers must be fixed.
    both ends, so that nothing has to be inferred.
 2. Add its TD10 to `tests/data/td10.txt`. Take the value from RCSR, never from
    PORMAKE.
-3. Run `tests/smoke/test_topology_samples.py`.
+3. Run `src/pormake/nets/tests/test_topology_samples.py`.
 4. If you change an existing file, compare the slots before and after. Changed slot
    numbers belong at the top of the changelog.
 
@@ -322,9 +322,9 @@ work offline or its slot numbers must be fixed.
    or sheet. Use `N<number>` for nodes and `E<number>` for linkers.
 2. Write the bond list with the real bond types. Guessed bonds are all single.
 3. Put every `X` where the missing bond goes, see
-   [above](#building-block-files). For a rod or sheet, `cut_blocks` in `src/pormake/periodic_block.py` makes the
+   [above](#building-block-files). For a rod or sheet, `cut_blocks` in `src/pormake/blocks/periodic_block.py` makes the
    block from a crystal structure. Name the crystal and its licence in `source=`.
 4. Compare it with the nodes it should fit:
    `Locator().calculate_rmsd(topology.unique_local_structures[0], block)`.
-5. Run `tests/unit/test_block_data.py`, which checks the bonds, their lengths and the
+5. Run `src/pormake/blocks/tests/test_block_data.py`, which checks the bonds, their lengths and the
    place of every `X`. It counts the bundled blocks, so raise the number there.

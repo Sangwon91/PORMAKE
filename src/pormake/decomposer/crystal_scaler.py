@@ -1,6 +1,6 @@
 """Scale the net of a crystal by what exchanged blocks change.
 
-:class:`~pormake.scaler.Scaler` assumes that the connection points of a node lie on
+:class:`~pormake.assembly.scaler.Scaler` assumes that the connection points of a node lie on
 the straight lines to its neighbors. In a crystal they often do not, because linkers
 are bent and nodes tilted. The lengths and angles of its net are known, however.
 """
@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from ..scaler import Scaler
+from ..assembly.scaler import Scaler
 
 
 class CrystalScaler(Scaler):

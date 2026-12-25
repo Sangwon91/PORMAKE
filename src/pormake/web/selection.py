@@ -12,10 +12,10 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field, fields, replace
 from typing import NamedTuple
 
-from ..builder import MAX_ENLARGED_ATOMS, Builder
-from ..building_block import BuildingBlock
-from ..periodic_block import PeriodicBlock
-from ..topology import Topology
+from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import PeriodicBlock
+from ..nets.topology import Topology
 from .blocks import (
     Block,
     BlockLoader,

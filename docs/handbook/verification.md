@@ -19,42 +19,49 @@ uv run pytest -n auto
 All three must succeed. The test suite takes 30 to 90 seconds with two processes.
 On Linux, set `OPENBLAS_NUM_THREADS=1` first, as the workflow does; otherwise it takes
 several times as long.
-It needs no network: `tests/conftest.py` gives the tests an empty cache and sets
+It needs no network: `conftest.py` gives the tests an empty cache and sets
 `PORMAKE_OFFLINE`, so that they neither use nor change the files of the developer.
 
 Tests that need the network are not selected by default. Run them after a change
-of `src/pormake/rcsr.py`:
+of `src/pormake/nets/rcsr.py`:
 
 ```bash
 uv run pytest -m network
+```
+
+While you work on one folder, its own tests are enough:
+
+```bash
+uv run pytest -n auto src/pormake/packing
 ```
 
 ## Which check proves which change
 
 | You changed | Look at | It is right when |
 | --- | --- | --- |
-| How nets are read or expanded | `tests/smoke/test_topology_samples.py`, `tests/unit/test_connectivity.py`, `tests/unit/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
-| The table of symmetry operations | `tests/unit/test_space_groups.py`, and `test_slots_of_all_bundled_nets` in `tests/smoke/test_topology_samples.py` | spglib has the same operations for all 530 settings that it knows, every line is a group, and no slot moves |
-| The RCSR reader or a correction | `tests/unit/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
-| Download or cache | `tests/unit/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
-| The scaler | `tests/unit/test_scaler.py`, `tests/integration/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow; nets that can fold up stay open |
-| The distance of layers and rods | `tests/unit/test_layers.py`, `tests/integration/test_build_layers.py` | The space between the atoms of neighbouring layers equals `gap` |
-| The preferred twist | `tests/unit/test_twist.py`, `tests/unit/test_contacts.py` | Benzoate is flat and biphenyl twisted, as measured |
-| How equivalent linkers or nodes are made alike | `tests/integration/test_build_alike.py`, `tests/unit/test_equivalence.py`, `tests/unit/test_regular_nodes.py`, `tests/unit/test_net_symmetry.py`, `tests/unit/test_methyl.py`, `tests/integration/test_build_descriptions.py` | spglib, which knows neither net nor blocks, finds the listed space groups in the finished atoms; the drawing of a linker makes no difference; permutations of the user and directions between different nodes stay; nothing gets more strain without a gain in symmetry; a net without space group and with other lattice vectors gives the same structures |
-| The exact symmetry of blocks | `tests/unit/test_block_symmetry.py`, `tests/integration/test_build_symmetrized.py`, `tests/integration/test_build_hkust1.py` | Molecules drawn with 25 point groups are recognised with errors of 0.02 ångström and come out closer to the drawing; twisted rings keep their twist; HKUST-1 has the space group Fm-3m of the crystal within 0.001 ångström |
-| Nodes of one atom | `tests/unit/test_single_atoms.py` | The angles are those of the ideal polyhedra, and a file of the same name comes first |
-| Fitting or orientation of blocks | `tests/unit/test_orientation.py`, `tests/integration/test_build_mof5.py`, `tests/integration/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms and bonds of the other builds stay the same, and their fit gets worse by no more than the limits in [numerics.md](numerics.md#placing-nodes-and-scaling) |
-| How blocks settle, or a weight of the strain | `tests/unit/test_settling.py`, `tests/unit/test_rigid_blocks.py`, `tests/unit/test_joint_net.py`, `tests/unit/test_strands.py`, `tests/integration/test_settled_crystals.py`, `tests/integration/test_build_settled.py` | ZIFs, zeolites and quartz have the cells, bonds and angles of their crystals [below](#check-a-build-by-hand); HKUST-1 is cubic from every start; MOF-5 and UiO-66 stay as they are; two versions of NumPy with another BLAS give the same cells; a disturbance of 1e-9, another order of the operations or other names of the lattice vectors change nothing. After a change of the search, compare some nets in Pyodide as well, whose default integers have 32 bits |
-| Caps, open ends or the exchange of blocks | `tests/integration/test_build_defects.py`, `tests/integration/test_build_open_ends.py`, `tests/unit/test_capping.py` | UiO-66, MOF-5, HKUST-1 and ZIF-8 with defects equal the whole structures within 1e-6 ångström, but for the slots beside a defect |
-| Which linkers chance takes out | `tests/unit/test_draws.py`, `tests/unit/test_web_defects.py`, `tests/integration/test_web_missing.py` | As many are missing as reported, the draws of two types are independent, and the page, the command and the Python code leave out the same ones |
-| Rods and sheets | `tests/integration/test_build_periodic.py`, `tests/unit/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
-| The decomposer | `tests/unit/decomposer/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |
-| The decomposer, with real crystals | `tests/integration/test_crystals_nets.py`, `test_crystals_units.py` and `test_crystals_rebuilt.py`, which can run side by side | 35 crystals have the nets, units and connections of the publications in `tests/data/crystals/answers.json`. What is not solved is marked as an expected failure with the reason. Never change an answer to agree with the code |
-| Names of nets | `tests/unit/test_net_identity.py` | A name is given only with a proof |
-| A building block | `tests/unit/test_block_data.py`, `tests/integration/test_build_hkust1.py`, `tests/integration/test_build_uio66.py` | Bond lengths and connection points are possible, and the cells of known materials are within 1 % of the experiment |
-| Lowering the symmetry | `tests/unit/test_subgroups.py` | The subgroups equal those in International Tables A1 |
-| Bonds or CIF files | `tests/unit/test_cif.py`, `tests/unit/test_framework.py`, `tests/integration/test_cif_roundtrip.py` | Another program reads back the same atoms and cell |
-| The command or web page | `tests/unit/test_cli.py`, `tests/unit/test_web.py`, `tests/integration/test_web_build.py`, `tests/integration/test_web_page.py`, `tests/integration/test_web_render.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework |
+| How nets are read or expanded | `src/pormake/nets/tests/test_topology_samples.py`, `src/pormake/nets/tests/test_connectivity.py`, `src/pormake/nets/tests/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
+| The table of symmetry operations | `src/pormake/nets/tests/test_space_groups.py`, and `test_slots_of_all_bundled_nets` in `src/pormake/nets/tests/test_topology_samples.py` | spglib has the same operations for all 530 settings that it knows, every line is a group, and no slot moves |
+| The RCSR reader or a correction | `src/pormake/nets/tests/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
+| Download or cache | `src/pormake/nets/tests/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
+| The scaler | `src/pormake/assembly/tests/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow; nets that can fold up stay open |
+| The distance of layers and rods | `src/pormake/assembly/tests/test_layers.py`, `src/pormake/rods_sheets/tests/test_build_layers.py` | The space between the atoms of neighbouring layers equals `gap` |
+| The preferred twist | `src/pormake/assembly/tests/test_twist.py`, `tests/test_contacts.py` | Benzoate is flat and biphenyl twisted, as measured |
+| How equivalent linkers or nodes are made alike | `src/pormake/assembly/tests/test_build_alike.py`, `src/pormake/assembly/tests/test_equivalence.py`, `src/pormake/assembly/tests/test_regular_nodes.py`, `src/pormake/assembly/tests/test_net_symmetry.py`, `src/pormake/assembly/tests/test_methyl.py`, `src/pormake/assembly/tests/test_build_descriptions.py` | spglib, which knows neither net nor blocks, finds the listed space groups in the finished atoms; the drawing of a linker makes no difference; permutations of the user and directions between different nodes stay; nothing gets more strain without a gain in symmetry; a net without space group and with other lattice vectors gives the same structures |
+| The exact symmetry of blocks | `src/pormake/blocks/tests/test_block_symmetry.py`, `src/pormake/assembly/tests/test_build_symmetrized.py`, `src/pormake/assembly/tests/test_build_hkust1.py` | Molecules drawn with 25 point groups are recognised with errors of 0.02 ångström and come out closer to the drawing; twisted rings keep their twist; HKUST-1 has the space group Fm-3m of the crystal within 0.001 ångström |
+| Nodes of one atom | `src/pormake/blocks/tests/test_single_atoms.py` | The angles are those of the ideal polyhedra, and a file of the same name comes first |
+| Fitting or orientation of blocks | `src/pormake/assembly/tests/test_orientation.py`, `src/pormake/assembly/tests/test_build_mof5.py`, `src/pormake/assembly/tests/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms and bonds of the other builds stay the same, and their fit gets worse by no more than the limits in [numerics.md](numerics.md#placing-nodes-and-scaling) |
+| How blocks settle, or a weight of the strain | `src/pormake/assembly/tests/test_settling.py`, `src/pormake/assembly/tests/test_rigid_blocks.py`, `src/pormake/assembly/tests/test_joint_net.py`, `src/pormake/assembly/tests/test_strands.py`, `src/pormake/assembly/tests/test_settled_crystals.py`, `src/pormake/assembly/tests/test_build_settled.py` | ZIFs, zeolites and quartz have the cells, bonds and angles of their crystals [below](#check-a-build-by-hand); HKUST-1 is cubic from every start; MOF-5 and UiO-66 stay as they are; two versions of NumPy with another BLAS give the same cells; a disturbance of 1e-9, another order of the operations or other names of the lattice vectors change nothing. After a change of the search, compare some nets in Pyodide as well, whose default integers have 32 bits |
+| Caps, open ends or the exchange of blocks | `src/pormake/assembly/tests/test_build_defects.py`, `src/pormake/assembly/tests/test_build_open_ends.py`, `src/pormake/assembly/tests/test_capping.py` | UiO-66, MOF-5, HKUST-1 and ZIF-8 with defects equal the whole structures within 1e-6 ångström, but for the slots beside a defect |
+| Which linkers chance takes out | `src/pormake/assembly/tests/test_draws.py`, `src/pormake/web/tests/test_web_defects.py`, `src/pormake/web/tests/test_web_missing.py` | As many are missing as reported, the draws of two types are independent, and the page, the command and the Python code leave out the same ones |
+| Rods and sheets | `src/pormake/rods_sheets/tests/test_build_periodic.py`, `src/pormake/blocks/tests/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
+| Which folder uses which | `tests/test_folders.py` | Every dependency is listed with its reason |
+| The decomposer | `src/pormake/decomposer/tests/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |
+| The decomposer, with real crystals | `src/pormake/decomposer/tests/test_crystals_nets.py`, `test_crystals_units.py` and `test_crystals_rebuilt.py`, which can run side by side | 35 crystals have the nets, units and connections of the publications in `tests/data/crystals/answers.json`. What is not solved is marked as an expected failure with the reason. Never change an answer to agree with the code |
+| Names of nets | `src/pormake/database/tests/test_net_identity.py` | A name is given only with a proof |
+| A building block | `src/pormake/blocks/tests/test_block_data.py`, `src/pormake/assembly/tests/test_build_hkust1.py`, `src/pormake/assembly/tests/test_build_uio66.py` | Bond lengths and connection points are possible, and the cells of known materials are within 1 % of the experiment |
+| Lowering the symmetry | `src/pormake/nets/tests/test_subgroups.py` | The subgroups equal those in International Tables A1 |
+| Bonds or CIF files | `tests/test_cif.py`, `src/pormake/assembly/tests/test_framework.py`, `tests/test_cif_roundtrip.py` | Another program reads back the same atoms and cell |
+| The command or web page | `tests/test_cli.py`, `src/pormake/web/tests/test_web.py`, `src/pormake/web/tests/test_web_build.py`, `src/pormake/web/tests/test_web_page.py`, `src/pormake/web/tests/test_web_render.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework |
 | Packaging or the lazy import | `uv build`, then `.github/scripts/check_wheel.py` in a clean environment | The script prints the number of nets and blocks and the 624 atoms of HKUST-1 |
 | Only documentation | The code blocks, by running them | The printed text is the real output |
 
@@ -143,7 +150,7 @@ Do not use these 400 crystals to improve the rules. A new measurement needs a ne
 ## Check all nets of RCSR
 
 No test loads all nets of RCSR, because the data is not part of the repository. Do
-it by hand after a change of the reader or of `src/pormake/connectivity.py`. It
+it by hand after a change of the reader or of `src/pormake/nets/connectivity.py`. It
 downloads 5 MB on first use and takes about a minute:
 
 ```python
@@ -179,10 +186,10 @@ RCSR or a mistake in your change.
 | File | Content | Origin |
 | --- | --- | --- |
 | `tests/data/td10.txt` | TD10 of every bundled net | Published by RCSR; the exceptions are named in the file |
-| `tests/data/slots.json` | Slots of 14 nets | Written by PORMAKE 0.2.3, which users' scripts are based on |
-| `tests/data/slot_hashes.txt` | A hash of the slots of every bundled net | Written by PORMAKE while the order still came from pymatgen |
+| `src/pormake/nets/tests/data/slots.json` | Slots of 14 nets | Written by PORMAKE 0.2.3, which users' scripts are based on |
+| `src/pormake/nets/tests/data/slot_hashes.txt` | A hash of the slots of every bundled net | Written by PORMAKE while the order still came from pymatgen |
 | `tests/data/rcsr/` | Records that are hard to read | Copied from RCSR |
-| Coordinates in `tests/integration/test_build_mof5.py` and `tests/integration/test_build_periodic.py` | Crystal structures | Published crystals, cited in the files |
+| Coordinates in `src/pormake/assembly/tests/test_build_mof5.py` and `src/pormake/rods_sheets/tests/test_build_periodic.py` | Crystal structures | Published crystals, cited in the files |
 
 > **Caution**
 >
@@ -192,18 +199,20 @@ RCSR or a mistake in your change.
 
 ## How to write a test here
 
+- Put the test into the folder of what it tests. What belongs to no folder is tested in
+  `tests/`, and what tests of several folders share is there as well.
 - Test through the public interface and check a result that a user can see.
 - For a bug, write the failing test first. It must fail for the reason you expect.
 - Mark a test that needs internet with `@pytest.mark.network`.
 - Shared fixtures, such as `database`, `builder` and `locator`, are in
-  `tests/conftest.py`. Do not change the objects they return.
+  `conftest.py`. Do not change the objects they return.
 
 ## Check the 3D view
 
-`tests/integration/render_checks.js` compares pictures with what physics says: a white
+`src/pormake/web/tests/render_checks.js` compares pictures with what physics says: a white
 object in even white light must disappear, a ball of glass must bend light as Snell and
 Fresnel say, shadows fall away from the lamp, and the picture in motion must have the same
-light and outline as the path-traced one. `tests/integration/test_web_render.py` runs it in
+light and outline as the path-traced one. `src/pormake/web/tests/test_web_render.py` runs it in
 Chrome with the software renderer, as on GitHub. It also runs `drawn_checks.js`, which goes
 through the page with a view that draws: clicks in the picture and the choices of colors, and
 `view_checks.js`, which uses the view as [another page](architecture.md#the-3d-view-for-other-pages)
@@ -232,7 +241,7 @@ graphics processor when it gets `--use-angle=metal`.
   estimate. It is taken only if the finished structure is clearly better, which is tested.
 - **That `Builder.build` leaves the blocks it is given unchanged.** It does, but
   only the topology is checked by a test.
-- **The look of the web page.** `tests/integration/test_web_page.py` runs its script in
+- **The look of the web page.** `src/pormake/web/tests/test_web_page.py` runs its script in
   Chrome or Chromium and checks that answers reach the right place, and the checks of the
   3D view know nothing of beauty. Without one of these browsers, these tests are skipped.
 - **The 3D view in other browsers and on other graphics processors.** It was looked at in

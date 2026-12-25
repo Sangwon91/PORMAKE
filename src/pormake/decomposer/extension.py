@@ -27,8 +27,8 @@ from functools import cached_property
 import numpy as np
 from scipy.spatial.distance import cdist
 
-from ..net_identity import identify
-from ..periodic_graph import PeriodicGraph
+from ..database.net_identity import identify
+from ..nets.periodic_graph import PeriodicGraph
 from .cutting import find_cuts
 from .errors import DecompositionError
 from .framework_net import NamedNet

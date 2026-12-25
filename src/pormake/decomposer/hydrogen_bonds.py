@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from ..contacts import _touching_pairs
+from ..contacts import touching_pairs
 from .elements import HYDROGEN, is_metal
 from .graph import HOME, subtract
 
@@ -64,7 +64,7 @@ def find_hydrogen_bonds(crystal):
         for k, piece in enumerate(graph.whole)
         for i, inner in piece.cells.items()
     }
-    first, second, lengths, images = _touching_pairs(
+    first, second, lengths, images = touching_pairs(
         positions[polar], cell, np.full(len(polar), MAX_LENGTH / 2)
     )
     best = {}

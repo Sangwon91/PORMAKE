@@ -3,7 +3,7 @@
 A rod is infinite, and all linkers between the same two rods lead in the same
 direction of the net. Shrinking every rod to a point leaves a layer, and shrinking
 every sheet leaves a chain. This is the net that
-:class:`~pormake.periodic_builder.PeriodicBuilder` starts from.
+:class:`~pormake.rods_sheets.periodic_builder.PeriodicBuilder` starts from.
 """
 
 from collections import defaultdict
@@ -11,9 +11,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..net_identity import topology_from_graph
-from ..periodic_builder import PeriodicBuilder, PeriodicBuildError
-from ..periodic_graph import PeriodicGraph
+from ..database.net_identity import topology_from_graph
+from ..nets.periodic_graph import PeriodicGraph
+from ..rods_sheets.periodic_builder import PeriodicBuilder, PeriodicBuildError
 from .errors import DecompositionError
 from .graph import unimodular_basis
 from .units import shape_of

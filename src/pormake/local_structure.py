@@ -3,7 +3,7 @@
 This module defines :class:`LocalStructure`, the normalised set of unit
 direction vectors around a centroid. Both a topology slot (its directions
 to neighbours) and a building block (its directions to connection points)
-are expressed as local structures so the :class:`~pormake.locator.Locator`
+are expressed as local structures so the :class:`~pormake.assembly.locator.Locator`
 can align one onto the other independently of size or absolute position.
 """
 
@@ -11,7 +11,7 @@ import ase
 import ase.visualize
 import numpy as np
 
-from .utils import write_molecule_cif
+from .cif import write_molecule_cif
 
 
 class LocalStructure:

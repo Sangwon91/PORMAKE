@@ -19,13 +19,13 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from importlib.resources import files
 
-from ..builder import MAX_ENLARGED_ATOMS
-from ..building_block import BuildingBlock
+from ..assembly.builder import MAX_ENLARGED_ATOMS
+from ..blocks.building_block import BuildingBlock
+from ..blocks.single_atoms import ELEMENTS, GEOMETRIES
 from ..database import Database
 from ..log import logger
-from ..rcsr import RcsrDownloadError, RcsrError, RcsrOfflineError
-from ..single_atoms import ELEMENTS, GEOMETRIES
-from ..topology import Topology
+from ..nets.rcsr import RcsrDownloadError, RcsrError, RcsrOfflineError
+from ..nets.topology import Topology
 from . import builds, crystals, decompositions
 from .batches import MAX_COMBINATIONS, Batch, Batches
 from .blocks import (

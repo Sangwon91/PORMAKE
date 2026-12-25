@@ -39,13 +39,13 @@ your change.
 
 | path pattern | responsibility | update trigger | who updates |
 | --- | --- | --- | --- |
-| `src/pormake/*.py` | The library | A change of behaviour | The author of the change |
+| `src/pormake/` | The library, one folder for each thing it does, see [architecture.md](architecture.md#folders) | A change of behaviour | The author of the change |
 | `src/pormake/web/` | The local web page: server, catalogue, page files | A change of the page or its limits | The author of the change |
 | `src/pormake/database/` | Bundled nets and building blocks | A net or block is added or corrected | The author of the change |
 | `src/pormake/decomposer/` | From a crystal to blocks and net, and back | A change of the conventions, the options or the proof | The author of the change |
 | `src/pormake/experimental/` | The older MOF decomposer, kept for old scripts | It stops working | The author of the change |
-| `tests/unit/`, `tests/integration/`, `tests/smoke/` | Tests of single modules, of whole builds, and of the bundled data | Any change of behaviour | The author of the change |
-| `tests/data/` | Reference data that did not come from this code | The reference itself is shown to be wrong | The author, with the source in the commit message |
+| `src/pormake/*/tests/`, `tests/` | The tests of each folder; those of the shared modules, the command line and the package, and what tests share | Any change of behaviour | The author of the change |
+| `tests/data/`, `src/pormake/*/tests/data/` | Reference data that did not come from this code | The reference itself is shown to be wrong | The author, with the source in the commit message |
 | `.github/` | Checks, weekly jobs, release | The checks or the release process change | The maintainer |
 | `docs/adr/` | Why large decisions were made | A decision is made or replaced | The maintainer accepts by merging |
 | `docs/superpowers/specs/` | Design notes of finished and running work | The design they describe changes | The author of the design |

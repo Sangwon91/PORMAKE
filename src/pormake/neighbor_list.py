@@ -3,10 +3,12 @@
 :class:`Neighbor` is a single (index, distance-vector) record and
 :class:`NeighborList` holds the full node-edge connectivity used
 everywhere downstream: the
-:class:`~pormake.topology.Topology` derives local structures and edge
-types from it, and the :class:`~pormake.scaler.Scaler` rewrites it with
+:class:`~pormake.nets.topology.Topology` derives local structures and edge
+types from it, and the :class:`~pormake.assembly.scaler.Scaler` rewrites it with
 rescaled edge geometry after cell optimization.
 """
+
+from ase.neighborlist import natural_cutoffs, neighbor_list
 
 
 class Neighbor:
@@ -52,7 +54,7 @@ class NeighborList:
     different unit cells.
 
     The connectivity is given, not searched for:
-    :mod:`~pormake.connectivity` derives it from the symmetry of the net.
+    :mod:`~pormake.nets.connectivity` derives it from the symmetry of the net.
 
     Parameters
     ----------
@@ -130,3 +132,45 @@ class NeighborList:
                 line += f"{n}\n"
             output += line
         return output
+
+
+def covalent_neighbor_list(
+    atoms, scale=1.2, neglected_species=(), neglected_indices=()
+):
+    """Build a bonded neighbor list from scaled covalent radii.
+
+    Wraps :func:`ase.neighborlist.neighbor_list` using per-atom cutoffs
+    derived from ASE's natural (covalent) radii, scaled by ``scale`` so
+    that atoms within roughly bonding distance are treated as
+    neighbors. Selected species or indices can be excluded from bonding
+    by zeroing their cutoff, which is useful for ignoring connection
+    markers or specific atoms when inferring molecular bonds.
+
+    Parameters
+    ----------
+    atoms : ase.Atoms
+        Atoms to analyze.
+    scale : float, optional
+        Multiplier applied to each natural cutoff radius.
+    neglected_species : sequence of str, optional
+        Element symbols whose atoms should not form bonds.
+    neglected_indices : sequence of int, optional
+        Atom indices that should not form bonds.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        The ``("ijD")`` neighbor-list arrays: first-atom indices,
+        second-atom indices, and the distance vectors between them.
+    """
+    cutoffs = natural_cutoffs(atoms)
+    cutoffs = [scale * c for c in cutoffs]
+    # Remove radii to neglect them.
+    species_indices = [
+        i for i, a in enumerate(atoms) if a.symbol in neglected_species
+    ]
+
+    for i in [*neglected_indices, *species_indices]:
+        cutoffs[i] = 0.0
+
+    return neighbor_list("ijD", atoms, cutoff=cutoffs)

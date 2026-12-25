@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..net_identity import is_net
+from ..database.net_identity import is_net
 from .elements import HYDROGEN
 from .errors import DecompositionError
 from .graph import HOME, add, lattice_basis, reduce_cell, subtract

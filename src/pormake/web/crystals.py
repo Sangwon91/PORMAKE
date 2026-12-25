@@ -16,8 +16,8 @@ import ase
 import ase.io
 from ase.data import chemical_symbols, covalent_radii
 
+from ..blocks.periodic_block import cut_blocks, find_bonds
 from ..cif import write_cif
-from ..periodic_block import cut_blocks, find_bonds
 from .catalog import block_files, block_structure, describe_block
 from .messages import SelectionError, collect_warnings
 from .python_code import quote, wrap
@@ -137,7 +137,7 @@ def crystal_code(
     lines = [
         "import ase.io",
         "",
-        "from pormake.periodic_block import cut_blocks",
+        "from pormake.blocks.periodic_block import cut_blocks",
         "",
         f"crystal = ase.io.read({quote(filename)})",
         "# Pairs of bonded atoms to separate, counted from 0.",

@@ -6,9 +6,9 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
+from ..blocks.periodic_block import periodic_block_names
 from ..database import Database
-from ..periodic_block import periodic_block_names
-from ..topology import Topology
+from ..nets.topology import Topology
 from .blocks import is_file, split_reference
 from .combinations import Combinations
 from .defects import Missing
@@ -286,8 +286,12 @@ def _imports_for(missing: Missing) -> list[str]:
     if missing.nodes:
         functions.append("remove_nodes")
     return [
-        f"from pormake.capping import {', '.join(functions)}",
-        *(["from pormake.draws import draw_linkers"] if missing.drawn else []),
+        f"from pormake.assembly.capping import {', '.join(functions)}",
+        *(
+            ["from pormake.assembly.draws import draw_linkers"]
+            if missing.drawn
+            else []
+        ),
     ]
 
 
@@ -347,7 +351,7 @@ def _write_net(net: Net, steps: Sequence[str]) -> tuple[list, list]:
     elif net.entry is None:
         call = f"pm.Topology({quote(net.name)}{copies})"
     else:
-        imports.append("from pormake.cgd import read_cgd_nets")
+        imports.append("from pormake.nets.cgd import read_cgd_nets")
         call = (
             f"pm.Topology.from_net(\n    "
             f"read_cgd_nets({quote(net.name)})[{net.entry}]{copies}\n)"
@@ -370,7 +374,7 @@ def _write_net(net: Net, steps: Sequence[str]) -> tuple[list, list]:
         ]
     if functions:
         names = ", ".join(sorted(functions))
-        imports.append(f"from pormake.subgroups import {names}")
+        imports.append(f"from pormake.nets.subgroups import {names}")
     return imports, lines
 
 

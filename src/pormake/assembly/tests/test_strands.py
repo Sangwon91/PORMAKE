@@ -1,0 +1,73 @@
+import numpy as np
+import pytest
+
+from pormake.assembly.joint_symmetry import Symmetry
+from pormake.assembly.rigid_blocks import RigidBlocks
+from pormake.assembly.strands import is_relinked
+
+from .settling_tools import (
+    joined_blocks,
+    on_all_edges,
+    passages,
+    two_cubic_nets,
+)
+
+
+@pytest.fixture(scope="module")
+def cubic_nets():
+    """Return two nets, one in the holes of the other, and which is which."""
+    structure = joined_blocks(on_all_edges(two_cubic_nets(), "E14"))
+    model = RigidBlocks(*structure)
+    return structure, model, Symmetry(model).net.parts
+
+
+def moved(blocks, shifts):
+    copies = [block.copy() for block in blocks]
+    for block, shift in zip(copies, shifts, strict=True):
+        block.atoms.translate(shift)
+    return copies
+
+
+def test_a_net_that_moves_through_another_one(cubic_nets):
+    """Compare with a count that goes through all pairs of strands."""
+    (blocks, joints, cell), model, parts = cubic_nets
+    rng = np.random.default_rng(3)
+    found = []
+    for size in (0.1, 0.2, 0.4, 0.4, 0.9, 0.9):
+        push = size * rng.uniform(-1, 1, size=3) @ cell
+        shifts = parts[:, None] * push
+        start = model.placed
+        found.append(
+            is_relinked(model, start._replace(centers=start.centers + shifts))
+        )
+        after = moved(blocks, shifts), cell
+        count = passages((blocks, cell), after, joints, parts)
+        assert found[-1] == bool(count)
+    assert not found[0]
+    assert found[-1]
+
+
+def test_all_of_it_can_move(cubic_nets):
+    _, model, _ = cubic_nets
+    start = model.placed
+    turn = np.array([[0.0, 1, 0], [-1, 0, 0], [0, 0, 1]])
+    assert not is_relinked(
+        model,
+        start._replace(
+            centers=start.centers @ turn + [30, 20, 10],
+            rotations=start.rotations @ turn,
+            cell=start.cell @ turn,
+        ),
+    )
+
+
+def test_a_linker_may_turn_about_its_ends(cubic_nets):
+    """Its atoms go past the bonds at its ends."""
+    _, model, _ = cubic_nets
+    start = model.placed
+    rotations = start.rotations.copy()
+    for body in np.flatnonzero(model.linkers):
+        axis = np.diff(model.points[body], axis=0)[0]
+        axis /= np.linalg.norm(axis)
+        rotations[body] = 2 * np.outer(axis, axis) - np.eye(3)
+    assert not is_relinked(model, start._replace(rotations=rotations))

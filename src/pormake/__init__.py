@@ -62,18 +62,31 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from . import log, utils
-    from .builder import Builder
-    from .building_block import BuildingBlock
-    from .capping import cap_ends, remove_linkers, remove_nodes, vacancy
+    from .assembly.builder import Builder
+    from .assembly.capping import (
+        cap_ends,
+        remove_linkers,
+        remove_nodes,
+        vacancy,
+    )
+    from .assembly.locator import Locator
+    from .assembly.scaler import Scaler
+    from .blocks.building_block import BuildingBlock
+    from .blocks.periodic_block import (
+        PeriodicBlock,
+        cut_blocks,
+        load_periodic_block,
+    )
+    from .blocks.single_atoms import single_atom
     from .database import Database
     from .decomposer import decompose
-    from .locator import Locator
-    from .packing import interpenetrate, max_interpenetration, stack_layers
-    from .periodic_block import PeriodicBlock, cut_blocks, load_periodic_block
-    from .periodic_builder import PeriodicBuilder, stack
-    from .scaler import Scaler
-    from .single_atoms import single_atom
-    from .topology import Topology
+    from .nets.topology import Topology
+    from .packing.packing import (
+        interpenetrate,
+        max_interpenetration,
+        stack_layers,
+    )
+    from .rods_sheets.periodic_builder import PeriodicBuilder, stack
 
 try:
     __version__ = version("pormake")
@@ -81,26 +94,26 @@ except PackageNotFoundError:  # a source tree on sys.path, not installed
     __version__ = "0+unknown"
 
 _MODULE_OF = {
-    "Builder": "builder",
-    "BuildingBlock": "building_block",
+    "Builder": "assembly.builder",
+    "BuildingBlock": "blocks.building_block",
     "Database": "database",
-    "Locator": "locator",
-    "PeriodicBlock": "periodic_block",
-    "PeriodicBuilder": "periodic_builder",
-    "Scaler": "scaler",
-    "Topology": "topology",
-    "cap_ends": "capping",
-    "cut_blocks": "periodic_block",
+    "Locator": "assembly.locator",
+    "PeriodicBlock": "blocks.periodic_block",
+    "PeriodicBuilder": "rods_sheets.periodic_builder",
+    "Scaler": "assembly.scaler",
+    "Topology": "nets.topology",
+    "cap_ends": "assembly.capping",
+    "cut_blocks": "blocks.periodic_block",
     "decompose": "decomposer",
-    "interpenetrate": "packing",
-    "load_periodic_block": "periodic_block",
-    "max_interpenetration": "packing",
-    "remove_linkers": "capping",
-    "remove_nodes": "capping",
-    "single_atom": "single_atoms",
-    "stack": "periodic_builder",
-    "stack_layers": "packing",
-    "vacancy": "capping",
+    "interpenetrate": "packing.packing",
+    "load_periodic_block": "blocks.periodic_block",
+    "max_interpenetration": "packing.packing",
+    "remove_linkers": "assembly.capping",
+    "remove_nodes": "assembly.capping",
+    "single_atom": "blocks.single_atoms",
+    "stack": "rods_sheets.periodic_builder",
+    "stack_layers": "packing.packing",
+    "vacancy": "assembly.capping",
 }
 
 __all__ = [

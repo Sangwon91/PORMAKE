@@ -11,13 +11,13 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from ..cgd import parse_cgd
 from ..database import Database
-from ..net import NetConnectivityError, NetDescription
-from ..periodic_builder import stack
-from ..rcsr import RcsrError, TopologyNotFoundError
-from ..subgroups import lower_symmetry, maximal_subgroups, to_p1
-from ..topology import Topology
+from ..nets.cgd import parse_cgd
+from ..nets.net import NetConnectivityError, NetDescription
+from ..nets.rcsr import RcsrError, TopologyNotFoundError
+from ..nets.subgroups import lower_symmetry, maximal_subgroups, to_p1
+from ..nets.topology import Topology
+from ..rods_sheets.periodic_builder import stack
 from .messages import (
     NetUnavailableError,
     SelectionError,
@@ -48,7 +48,7 @@ class Net:
         Repetition of the unit cell along its three axes.
     symmetry : tuple
         Steps down in symmetry, taken after the cell was repeated. Each is a
-        position in the list that :func:`pormake.subgroups.maximal_subgroups`
+        position in the list that :func:`pormake.nets.subgroups.maximal_subgroups`
         gives for the net so far, or :data:`P1`.
     copies : int or None
         How many interpenetrating nets are meant if the source leaves it open.

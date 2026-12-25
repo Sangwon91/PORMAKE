@@ -13,8 +13,8 @@ from functools import cached_property
 import ase
 import numpy as np
 
-from ..building_block import BuildingBlock
-from ..periodic_block import PeriodicBlock
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import PeriodicBlock
 from .elements import HYDROGEN, formula, is_metal
 from .graph import HOME, add, reduce_cell, subtract
 from .matching import Colors, Placement, Shape, superpose
