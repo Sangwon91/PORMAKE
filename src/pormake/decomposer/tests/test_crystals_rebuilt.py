@@ -22,15 +22,15 @@ _LIMITS = {
     # A linker without symmetry that fits in two ways.
     "MOF-177-NH2": 0.4,
 }
-_CROWDED = {
-    "STA-12-Ni": "each linker holds a rod at five places, more than the "
-    "builder of rods can pair up"
+# Largest change of a length of the cell.
+_CELL_LIMITS = {
+    # Its rods can move apart without any strain, so the bonds leave one length open.
+    "MIL-47-V": 0.015,
 }
 
 
 @pytest.mark.parametrize(
-    "name",
-    crystals(sorted(set(ANSWERS) - {"MIL-100-Fe"}), expected_failures=_CROWDED),
+    "name", crystals(sorted(set(ANSWERS) - {"MIL-100-Fe"}))
 )
 def test_crystal_is_built_again(name):
     proof = taken_apart(name).verify()
@@ -40,7 +40,7 @@ def test_crystal_is_built_again(name):
     own = proof.worst("own net")
     assert not own.reason
     assert own.without_twist < _LIMITS.get(name, 0.3)
-    assert own.cell_change < 0.01
+    assert own.cell_change < _CELL_LIMITS.get(name, 0.01)
 
 
 @pytest.mark.parametrize(

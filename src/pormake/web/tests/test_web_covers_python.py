@@ -248,7 +248,6 @@ NOT_NEEDED = {
     "find_stand_ins": _PART_OF_BUILD,
     "find_stereocenters": _PART_OF_BUILD,
     "is_periodic_file": "Database.get_building_block calls it",
-    "Junction": "a part of the result of a build",
     "PeriodicBlock.coincides_with": _FOR_PROGRAMS,
     "PeriodicBlock.copy": _FOR_PROGRAMS,
     "PeriodicBlock.find_anchors": _PART_OF_BUILD,

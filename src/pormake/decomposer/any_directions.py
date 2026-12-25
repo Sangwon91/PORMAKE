@@ -5,8 +5,9 @@ Parallel rods, or parallel sheets, leave a net of points that
 clusters and branched linkers, do not. But every framework is a net of blocks, see
 :mod:`~pormake.rods_sheets.block_net`, and taking the crystal apart gives all of
 it: which connection points are joined, and along which lattice vectors each block
-repeats. The geometry is not taken from the crystal, except for the start: its cell, the
-places of the units and, unless this is what has to be shown, how they are turned.
+repeats. The geometry can be worked out from that alone. The search finds the nearest
+arrangement of least strain, though, so it may take a start from the crystal to find
+the right one, and whoever uses this has to say so.
 """
 
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from ..rods_sheets.block_net import (
     BlockNet,
     PeriodicBuildError,
     outward,
+    regular_start,
     solve,
 )
 from ..rods_sheets.poses import find_poses
@@ -240,7 +242,7 @@ def build_any(
     units,
     replacements=None,
     *,
-    keep_turns=False,
+    start="bonds",
     wrap=False,
 ):
     """Build a framework from its units, whichever way these repeat.
@@ -249,9 +251,12 @@ def build_any(
     ----------
     crystal, network, units, replacements
         See :func:`net_of_blocks`.
-    keep_turns : bool, optional
-        Whether to start with the units turned as in the crystal. Otherwise only
-        their neighbors say how they are turned.
+    start : str, optional
+        Where the search for the arrangement of least strain begins. ``"bonds"``
+        takes nothing from the crystal but what is joined to what, see
+        :func:`~pormake.rods_sheets.block_net.regular_start`. ``"places"`` takes the
+        cell and the places of the units as well, and ``"crystal"`` also how they
+        are turned.
     wrap : bool, optional
         Whether to move all atoms into the unit cell.
 
@@ -271,13 +276,18 @@ def build_any(
         If the blocks do not fit together, with the reason.
     """
     placed = net_of_blocks(crystal, network, units, replacements)
-    solution = solve(
-        placed.net,
-        placed.cell,
-        placed.centers,
-        placed.turns if keep_turns else None,
-    )
+    cell, centers = placed.cell, placed.centers
     try:
+        if start == "bonds":
+            cell, centers = regular_start(placed.net)
+            if np.linalg.det(placed.cell) < 0:
+                cell, centers = -cell, -centers
+        solution = solve(
+            placed.net,
+            cell,
+            centers,
+            placed.turns if start == "crystal" else None,
+        )
         solution.check("the net of the crystal")
     except PeriodicBuildError as error:
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error

@@ -14,6 +14,7 @@ from pormake.rods_sheets.block_net import (
     BlockNet,
     PeriodicBuildError,
     outward,
+    regular_start,
     solve,
 )
 from pormake.rods_sheets.poses import find_poses
@@ -82,6 +83,32 @@ def test_rods_across_each_other():
         np.testing.assert_allclose(block.lattice, [axis], atol=1e-9)
     assert solution.gaps.max() < 1e-3
     assert solution.bends.max() < 0.1
+
+
+def test_a_start_follows_from_the_bonds():
+    """The cell is far off, but its axes are right and lead to the answer."""
+    cell, centers = regular_start(crossed())
+    lengths = np.linalg.norm(cell, axis=1)
+    np.testing.assert_allclose(cell, np.diag(lengths), atol=1e-9)
+    # The squares of all edges, and in each direction a third of them.
+    size = (2 * PERIOD**2 + 2 * SPAN**2) / 3
+    np.testing.assert_allclose(lengths**2, [size, size, 2 * size])
+    np.testing.assert_allclose(centers[1] - centers[0], [0, 0, lengths[2] / 2])
+
+    solution = solve(crossed(), cell, centers)
+    assert solution.is_joined
+    lengths = np.linalg.norm(solution.cell, axis=1)
+    np.testing.assert_allclose(lengths, [PERIOD, PERIOD, 2 * SPAN], atol=0.01)
+
+
+def test_blocks_in_a_layer_have_no_start():
+    net = BlockNet(
+        [star(4)],
+        [np.zeros((0, 3), int)],
+        np.array([[0, 0, 0, 2, 1, 0, 0], [0, 1, 0, 3, 0, 1, 0]]),
+    )
+    with pytest.raises(PeriodicBuildError, match="in three directions"):
+        regular_start(net)
 
 
 def test_rods_and_flat_nodes():

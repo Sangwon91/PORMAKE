@@ -109,6 +109,13 @@ class Check:
     is_cut : bool
         Whether a search was given up before everything was tried, so that a
         result could be missing or the displacements could be smaller.
+    start : str
+        For rods and sheets, what was taken from the crystal to build them with
+        their neighbors. ``"bonds"``: only which connection points are joined.
+        ``"places"``: also the cell and the places of the blocks, from which the
+        search for the best arrangement began. ``"net"``: the net between parallel
+        rods or sheets as it lies in the crystal, but not the bonds. Empty for other
+        blocks and checks.
     """
 
     kind: str
@@ -125,6 +132,7 @@ class Check:
     n_arrangements: int = 1
     is_mirrored: bool = False
     is_cut: bool = False
+    start: str = ""
 
     @property
     def is_reproduced(self):
@@ -168,6 +176,16 @@ class Check:
                 " This holds for the mirror image of the crystal. No way was "
                 "found to lay the structure on the crystal itself."
             )
+        text += {
+            "": "",
+            "bonds": " Only the bonds between the blocks were taken from the "
+            "crystal. Cell, places and turns follow from them.",
+            "places": " The start was the crystal: its cell and the places of "
+            "the blocks. This shows that the blocks fit together there, but "
+            "not that PORMAKE would find this arrangement by itself.",
+            "net": " The search for the bonds between the blocks began with the "
+            "net as it lies in the crystal.",
+        }[self.start]
         if self.kind == SETTLED and not self.framework.info["settled"]:
             text += " They did not have to move."
         if self.n_arrangements > 1:
@@ -309,6 +327,8 @@ class Proof:
                 ", and PORMAKE builds the crystal from them, with all "
                 f"atoms except hydrogen within {REPRODUCED} Å."
             )
+            if own.start == "places":
+                text += " It had to start from the places in the crystal."
         elif own.is_mirrored:
             text += (
                 ". What PORMAKE builds from them is the mirror image of the "
@@ -448,38 +468,56 @@ def _check_own_net(crystal, framework, deadline):
 def _check_rods(kind, crystal, framework, deadline):
     """Build a framework of rods or sheets.
 
-    The bonds between the blocks are known, and lead to a single arrangement. Only
-    if this is not that of the crystal, and all rods are parallel, all others in
-    which the blocks fit together are searched as well.
+    The first way takes nothing from the crystal but the bonds between the blocks.
+    If the result is another arrangement of the same blocks, parallel rods are joined
+    by a search that does not know the bonds, but how the net lies in the crystal. What
+    is left starts from all places in the crystal, which shows less, so it only counts
+    if nothing else reproduces it.
     """
     check_time()
-    network, best = framework.network, None
-    try:
-        whole, atoms = build_any(crystal, network, framework.units)
-    except DecompositionError as error:
-        best = Check(kind, reason=str(error))
-    else:
-        best = _judge_known(
-            kind, "", crystal, framework, whole, atoms, deadline
-        )
+    best = _check_bonds(kind, crystal, framework, "bonds", deadline)
     if best.is_reproduced:
         return best
+    near = _check_bonds(kind, crystal, framework, "places", deadline)
+    others, is_cut = [], False
     try:
         built = build_rods(
             crystal,
-            shrink(network),
+            shrink(framework.network),
             framework.units,
             deadline - time.monotonic(),
         )
-        other = _judge(kind, "", crystal, framework, built, deadline)
-    except (DecompositionError, TimeIsOver):
-        return replace(best, is_cut=time.monotonic() > deadline)
-    if other.reason or not (
-        best.reason
-        or other.max_heavy_displacement < best.max_heavy_displacement
-    ):
-        return replace(best, is_cut=other.is_cut)
-    return other
+        found = _judge(kind, "", crystal, framework, built, deadline)
+        others = [replace(found, start="net")]
+        is_cut = others[0].is_cut
+    except DecompositionError:
+        is_cut = time.monotonic() > deadline
+    except TimeIsOver:
+        is_cut = True
+    for other in [*others, near]:
+        if other.is_reproduced or (
+            not other.reason
+            and (
+                best.reason
+                or other.max_heavy_displacement < best.max_heavy_displacement
+            )
+        ):
+            best = other
+        if best.is_reproduced:
+            return best
+    return replace(best, is_cut=best.is_cut or is_cut)
+
+
+def _check_bonds(kind, crystal, framework, start, deadline):
+    """Build a framework of rods or sheets whose bonds are known."""
+    try:
+        whole, atoms = build_any(
+            crystal, framework.network, framework.units, start=start
+        )
+    except DecompositionError as error:
+        return Check(kind, reason=str(error))
+    check = _judge_known(kind, "", crystal, framework, whole, atoms, deadline)
+    return replace(check, start=start)
 
 
 def _check_ideal_net(crystal, framework, deadline):

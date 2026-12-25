@@ -7,7 +7,8 @@ import pytest
 
 import pormake as pm
 from pormake.decomposer import DecompositionError
-from pormake.decomposer.any_directions import net_of_blocks
+from pormake.decomposer import proof as proof_module
+from pormake.decomposer.any_directions import build_any, net_of_blocks
 from pormake.rods_sheets.block_net import solve
 
 CRYSTALS = Path(__file__).parents[4] / "tests" / "data" / "core_mof_2019"
@@ -59,6 +60,11 @@ def test_the_crystal_comes_back(crystal):
     assert proof.is_complete
     assert proof.is_reproduced
     assert proof.cell_change < 0.05
+    # No place in the crystal was needed for that.
+    assert proof.worst("own net").start == "bonds"
+    assert (
+        "Only the bonds between the blocks" in proof.worst("own net").explain()
+    )
 
     built = parts.build()
     original = framework.crystal
@@ -104,6 +110,22 @@ def test_the_result_does_not_depend_on_the_start():
         assert solution.is_joined
         volumes.append(np.linalg.det(solution.cell))
     np.testing.assert_allclose(*volumes, rtol=1e-3)
+
+
+def test_the_proof_says_that_it_started_from_the_crystal(monkeypatch):
+    """This shows less, so it is the last resort and never goes unsaid."""
+
+    def build(*args, start, **options):
+        if start == "bonds":
+            raise DecompositionError("The bonds alone lead nowhere.")
+        return build_any(*args, start=start, **options)
+
+    monkeypatch.setattr(proof_module, "build_any", build)
+    proof = pm.decompose(CRYSTALS / "IYOQAQ.cif").verify()
+    assert proof.is_reproduced
+    assert proof.worst("own net").start == "places"
+    assert "The start was the crystal" in proof.worst("own net").explain()
+    assert "had to start from the places in the crystal" in str(proof)
 
 
 def test_a_linker_with_three_ends_is_exchanged():

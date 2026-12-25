@@ -105,7 +105,7 @@ class Design:
                 network,
                 units,
                 self.blocks,
-                keep_turns=True,
+                start="crystal",
                 wrap=True,
             )[0]
         if network.rank < 2:

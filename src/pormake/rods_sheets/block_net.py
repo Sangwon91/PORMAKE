@@ -254,6 +254,68 @@ class Solution:
         )
 
 
+def regular_start(net):
+    """Find a cell and places for blocks that follow from their bonds alone.
+
+    Every block is put in the middle of its neighbors, and the cell is the one in
+    which the edges point in all directions alike (the standard realization of a
+    periodic graph). Its size follows from how far the connection points are from the
+    middles of their blocks.
+
+    Parameters
+    ----------
+    net : BlockNet
+
+    Returns
+    -------
+    cell : numpy.ndarray of shape (3, 3)
+        Right-handed.
+    centers : numpy.ndarray of shape (n, 3)
+
+    Raises
+    ------
+    PeriodicBuildError
+        If the net does not repeat in three directions.
+    """
+    n = len(net.blocks)
+    joints = np.asarray(net.joints)
+    reaches = [
+        np.linalg.norm(
+            block.connection_points - block.connection_points.mean(axis=0),
+            axis=1,
+        )
+        for block in net.blocks
+    ]
+    edges = [
+        (a, b, image, reaches[a][p] + reaches[b][q])
+        for a, p, b, q, *image in joints.tolist()
+    ]
+    # A rod is bonded to itself in the next period.
+    for body, (block, rows) in enumerate(
+        zip(net.blocks, net.periods, strict=True)
+    ):
+        for row, vector in zip(
+            rows, getattr(block, "lattice", ()), strict=False
+        ):
+            edges.append((body, body, row, np.linalg.norm(vector)))
+    ends = np.zeros((len(edges), n))
+    for k, (a, b, *_) in enumerate(edges):
+        ends[k, b] += 1.0
+        ends[k, a] -= 1.0
+    images = np.array([image for *_, image, _ in edges], dtype=float)
+    places = np.linalg.lstsq(ends, -images, rcond=None)[0]
+    vectors = ends @ places + images
+    spread = vectors.T @ vectors
+    if np.linalg.matrix_rank(spread) < 3:
+        raise PeriodicBuildError(
+            "the blocks are not joined in three directions, so nothing says "
+            "how large their cell is"
+        )
+    size = sum(length**2 for *_, length in edges) / 3
+    cell = np.linalg.cholesky(size * np.linalg.inv(spread))
+    return cell, places @ cell
+
+
 def solve(net, cell, centers, turns=None):
     """Find the arrangement of least strain next to an approximate one.
 
