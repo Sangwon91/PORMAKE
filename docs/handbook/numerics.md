@@ -162,13 +162,16 @@ angle. All weights below are relative to the first term.
 ## Exact symmetry of blocks
 
 `src/pormake/block_symmetry.py` finds the operations that map the atoms of a block onto each other.
-Elements and bonds have to agree, and connection points are atoms like the others. It takes the
-largest set of operations that is a group and moves no atom farther than allowed, and averages the
-atoms over it.
+Elements and bonds have to agree, and connection points are atoms like the others. It gives up the
+operation that is most off until the others are a group that moves no atom farther than allowed, and
+averages the atoms over it. For 891 blocks and a limit of 0.1 ångström, no other choice leaves a
+larger group; with 0.5 ångström, one does for 3 of them.
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
 | `MAX_SHIFT` | 0.1 | `src/pormake/block_symmetry.py` | How far (ångström) an atom may move by default. The paddle wheel `N409` as it was in version 0.2.3 needs 0.098. With this value, 73 of 656 bundled nodes and 73 of 235 linkers get more symmetry than they have. A biphenyl group that is twisted by 20 degrees keeps its twist |
+| `LARGEST_LIMIT` | 0.5 | `src/pormake/block_symmetry.py` | A larger limit (ångström) is an error. With 0.8, atoms of 21 of 872 blocks came closer together than half their distance, and structures with overlapping atoms followed. With 0.5, none did |
+| `OFF_LINE` | 0.1 | `src/pormake/block_symmetry.py` | A block counts as a line if no atom is farther (ångström) from it |
 | `MIN_REACH`, `MIN_SINE` | 0.4, 0.3 | `src/pormake/block_symmetry.py` | Two atoms give the first guess of an operation. They have to be this far from the center, as a fraction of the size of the block, and the sine of the angle between them this large. Otherwise a small error of theirs turns the block by too much to find the images of the others |
 | `N_REFINEMENTS` | 4 | `src/pormake/block_symmetry.py` | How often a guess is improved with all atoms |
 | `CONVERGED`, `MAX_ROUNDS` | 1e-12, 200 | `src/pormake/block_symmetry.py` | The atoms are averaged until they stay in place (ångström) |

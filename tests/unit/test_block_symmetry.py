@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+import pormake as pm
 from pormake.block_symmetry import find_point_group
 
 TURN = Rotation.from_rotvec([0.3, -0.7, 0.4]).as_matrix()
@@ -230,6 +231,27 @@ class TestBlocks:
         reaches = np.linalg.norm(copy.connection_points - copy.centroid, axis=1)
         assert np.ptp(reaches) < 1e-9
         assert np.ptp(np.linalg.norm(before[-4:], axis=1)) > 0
+
+    def test_a_large_limit_does_not_squeeze_a_block(self, database):
+        """The connection points are 0.93 angstrom from the copper atom."""
+        square = database.get_bb("N_square_Cu")
+        assert square.find_symmetry(0.5).symbol == "D4h"
+        assert square.find_symmetry(0.5).largest_shift < 1e-6
+        for limit in (-0.1, 0.6, np.nan):
+            with pytest.raises(ValueError, match=r"by 0 to 0\.5 angstrom"):
+                square.find_symmetry(limit)
+
+    def test_a_cap_keeps_fitting_its_place(self, database, skewed_block):
+        net = database.get_topo("nbo")
+        bbs = pm.Builder().make_bbs_by_type(
+            net, {0: skewed_block("N409")}, {(0, 0): database.get_bb("E205")}
+        )
+        slot = int(net.edge_indices[0])
+        cap = pm.remove_linkers(net, bbs, [slot])[slot]
+        assert cap.find_symmetry().largest_shift > 1e-6
+        copy = cap.symmetrized()
+        assert cap.replaces is not None and copy.replaces is not None
+        assert np.array_equal(copy.atoms.positions, cap.atoms.positions)
 
     @pytest.mark.parametrize("name", ["N10", "N16", "E14", "N_octahedral_Fe"])
     def test_exact_blocks_stay(self, database, name):

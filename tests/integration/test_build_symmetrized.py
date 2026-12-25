@@ -47,8 +47,28 @@ def test_the_limit_can_be_set(build):
     symbol, shift = framework.info["symmetrized"]["N409"]
     assert symbol == "Ci"
     assert shift < 0.01
-    with pytest.raises(ValueError, match="less than 0"):
-        build(IRREGULAR_WHEEL, symmetrize=-0.1)
+    for limit in (-0.1, 1):
+        with pytest.raises(ValueError, match=r"by 0 to 0\.5 angstrom"):
+            build(IRREGULAR_WHEEL, symmetrize=limit)
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_blocks_with_the_same_name_are_told_by_the_largest_shift(
+    database, order
+):
+    wheels = read_block(IRREGULAR_WHEEL), read_block("N409")
+    net = database.get_topo("nbo")
+    first, second = (wheels[i] for i in order)
+    assert first.name == second.name
+    bbs = [None] * net.n_slots
+    for n, slot in enumerate(net.node_indices):
+        bbs[slot] = second if n else first
+    framework = pm.Builder().build(
+        net, bbs, symmetrize=np.True_, settle=False, max_enlarged_atoms=0
+    )
+    symbol, shift = framework.info["symmetrized"]["N409"]
+    assert symbol == "D4h"
+    assert shift == pytest.approx(0.098, abs=0.002)
 
 
 def test_exact_blocks_change_nothing(build):

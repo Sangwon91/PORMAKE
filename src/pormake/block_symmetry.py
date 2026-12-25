@@ -20,6 +20,12 @@ from scipy.spatial import cKDTree
 # group into one plane moves its hydrogen atoms by this much if they were 5 degrees
 # apart, which is what crystals leave open.
 MAX_SHIFT = 0.1
+# No larger limit is accepted. Atoms could fall onto each other: connection points
+# may be only 0.6 angstrom away from their atom.
+LARGEST_LIMIT = 0.5
+# Atoms are on one line if none is farther (angstrom) from it, however large the
+# limit is. Otherwise a small flat block would count as a line.
+OFF_LINE = 0.1
 
 # Two atoms and the center give a first guess of an operation. They should be
 # at least this fraction of the size of the block away from it, and not on one
@@ -74,7 +80,11 @@ class PointGroup:
 
 
 def find_point_group(numbers, positions, bonds, max_shift=MAX_SHIFT):
-    """Find the largest point group that atoms have within a tolerance.
+    """Find the point group that atoms have within a tolerance.
+
+    All operations that hold within the tolerance are taken. Until they form a
+    group that moves no atom too far, the one that is most off is given up. With
+    a tolerance above 0.1 angstrom, other choices can leave a larger group.
 
     Parameters
     ----------
@@ -85,7 +95,8 @@ def find_point_group(numbers, positions, bonds, max_shift=MAX_SHIFT):
     bonds : numpy.ndarray of int, shape (m, 2)
         Bonded pairs of atoms.
     max_shift : float, optional
-        How far (angstrom) an atom may move when the group is made exact.
+        How far (angstrom) an atom may move when the group is made exact, 0.5 at
+        most.
 
     Returns
     -------
@@ -97,17 +108,20 @@ def find_point_group(numbers, positions, bonds, max_shift=MAX_SHIFT):
     Raises
     ------
     ValueError
-        If ``max_shift`` is negative.
+        If ``max_shift`` is negative or above 0.5.
     """
-    if not max_shift >= 0:
-        raise ValueError(f"an atom cannot move by less than 0: {max_shift}")
+    if not 0 <= max_shift <= LARGEST_LIMIT:
+        raise ValueError(
+            "atoms can be moved by 0 to 0.5 angstrom to make a block "
+            f"symmetric, not by {max_shift}"
+        )
     center = positions.mean(axis=0)
     atoms = positions - center
     kinds = _kinds(numbers, bonds)
     is_bonded = np.zeros((len(numbers),) * 2, dtype=bool)
     is_bonded[tuple(np.reshape(bonds, (-1, 2)).T)] = True
     is_bonded |= is_bonded.T
-    line = _line_through(atoms, max_shift)
+    line = _line_through(atoms, min(max_shift, OFF_LINE))
     if line is None:
         found = _operations(atoms, kinds, is_bonded, 2 * max_shift)
         average = _average

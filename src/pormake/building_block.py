@@ -192,13 +192,18 @@ class BuildingBlock:
         ----------
         max_shift : float, optional
             How far (angstrom) an atom may be from where it is in the exactly
-            symmetric block.
+            symmetric block, 0.5 at most.
 
         Returns
         -------
         PointGroup
             Its ``symbol``, such as ``"D4h"``, the ``order``, the
             ``largest_shift`` of an atom, and the averaged ``positions``.
+
+        Raises
+        ------
+        ValueError
+            If ``max_shift`` is negative or above 0.5.
         """
         return find_point_group(
             self.atoms.numbers, self.atoms.positions, self.bonds, max_shift
@@ -209,13 +214,18 @@ class BuildingBlock:
 
         Every atom moves to the mean of its images under the operations that
         :meth:`find_symmetry` finds with the same ``max_shift``, which also tells
-        how far the atoms move. This block stays as it is.
+        how far the atoms move. This block stays as it is. Partial charges and
+        types of bonds do not count and do not change.
+
+        A cap or vacancy, which :attr:`replaces` another block, has to fit the
+        place of that one. The copy is not changed then. Make the other one
+        symmetric before you leave it out.
 
         Parameters
         ----------
         max_shift : float, optional
-            How far (angstrom) an atom may move at most. If one would move
-            farther, fewer operations are used.
+            How far (angstrom) an atom may move at most, up to 0.5. If one
+            would move farther, fewer operations are used.
 
         Returns
         -------
@@ -223,7 +233,9 @@ class BuildingBlock:
             The copy. Its atoms have the same order and bonds.
         """
         block = self.copy()
-        block.atoms.set_positions(self.find_symmetry(max_shift).positions)
+        positions = self.find_symmetry(max_shift).positions
+        if self.replaces is None:
+            block.atoms.set_positions(positions)
         return block
 
     def local_structure(self):

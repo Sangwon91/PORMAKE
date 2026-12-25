@@ -475,10 +475,10 @@ class Builder:
             Whether to build with blocks that have their point groups exactly,
             see :meth:`~pormake.building_block.BuildingBlock.symmetrized`.
             ``True`` moves an atom by up to 0.1 angstrom, a number is another
-            limit. Blocks from crystals are slightly irregular, and then a
+            limit, 0.5 at most. Blocks from crystals are slightly irregular, and then a
             framework cannot have the symmetry of its net. By default they
             stay as they are, since they are often known better than that:
-            with exact ones, structures get more symmetry, but not less
+            with exact ones, structures mostly get more symmetry, but not less
             strain. Caps and other blocks that replace a block are never
             changed.
         max_enlarged_atoms : int, optional
@@ -540,7 +540,8 @@ class Builder:
             ``symmetrized``
                 With ``symmetrize``, the name of every block with its point
                 group and how far (angstrom) the farthest atom was moved for
-                it. Empty otherwise.
+                it. Of blocks with the same name, it is the one that was moved
+                farthest. Empty otherwise.
             ``folded``
                 Whether the net had to be kept from folding up while the
                 blocks settled. Its volume means nothing then, and
@@ -585,8 +586,8 @@ class Builder:
         ValueError
             If a slot has no suitable building block or permutation, if a
             permutation is for a slot that the net does not have, if
-            ``gap`` is not positive, if ``symmetrize`` is negative, if no
-            block has an atom, or if a permutation only fits the mirror image
+            ``gap`` is not positive, if ``symmetrize`` is negative or above
+            0.5, if no block has an atom, or if a permutation only fits the mirror image
             of a block and ``mirror`` is ``False``.
         """
         if not gap > 0:
@@ -1519,7 +1520,7 @@ def _symmetrize(bbs, max_shift):
     changed = {}
     if not max_shift:
         return bbs, changed
-    if max_shift is True:
+    if isinstance(max_shift, (bool, np.bool_)):
         max_shift = MAX_SHIFT
     known = {}
     for bb in bbs:
@@ -1528,7 +1529,11 @@ def _symmetrize(bbs, max_shift):
         group = bb.find_symmetry(max_shift)
         known[id(bb)] = copy = bb.copy()
         copy.atoms.set_positions(group.positions)
-        changed[bb.name] = group.symbol, group.largest_shift
+        # Names need not be unique.
+        found = group.symbol, group.largest_shift
+        changed[bb.name] = max(
+            changed.get(bb.name, found), found, key=lambda each: each[1]
+        )
     return [bb and known[id(bb)] for bb in bbs], changed
 
 

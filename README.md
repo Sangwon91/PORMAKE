@@ -1189,7 +1189,7 @@ Cm (8)
 Fm-3m (225)
 ```
 
-No atom moves by more than 0.1 Å; `symmetrize=0.05` sets another limit. A block whose lower symmetry is real, such as a twisted linker or a chiral one, keeps it. The option is off by default, because symmetry is all that it improves: strain and contacts change in both directions.
+No atom moves by more than 0.1 Å; `symmetrize=0.05` sets another limit, up to 0.5. A block whose lower symmetry is real, such as a twisted linker or a chiral one, keeps it. The option is off by default, because symmetry is all that it improves: strain and contacts change in both directions.
 
 ## How to cite
 
