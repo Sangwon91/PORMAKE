@@ -16,6 +16,7 @@ A few dozen records contain misprints that no reader could make sense of.
 ``_ERRATA`` lists their corrections.
 """
 
+import contextlib
 import dataclasses
 import itertools
 import re
@@ -482,6 +483,27 @@ def _reconcile(nodes: list[NetNode]) -> tuple[NetNode, ...]:
         )
         for node, sequence in zip(nodes, sequences, strict=True)
     )
+
+
+def find_periodicity(text: str) -> int | None:
+    """Tell which of the three files a text is, whatever its name.
+
+    The records of one file cannot be read as those of another, so the first
+    one that can be read decides.
+
+    Returns
+    -------
+    int or None
+        3 for nets, 2 for layers, 1 for rods, and ``None`` if the text holds
+        no readable record.
+    """
+    for periodicity, parse_record in ((3, _net), (2, _layer), (1, _rod)):
+        for lines in _records(text, ""):
+            with contextlib.suppress(NetFormatError):
+                lines.take()  # serial number
+                parse_record(lines, lines.take())
+                return periodicity
+    return None
 
 
 def parse_nets(text: str, source: str = "3dall.txt") -> list[NetDescription]:
