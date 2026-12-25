@@ -20,7 +20,12 @@ from ..blocks.periodic_block import (
     load_periodic_block,
     periodic_block_names,
 )
-from ..blocks.single_atoms import GEOMETRIES, from_name, single_atom
+from ..blocks.single_atoms import (
+    GEOMETRIES,
+    explain,
+    from_name,
+    single_atom,
+)
 from ..database import Database
 from ..nets.topology import Topology
 from . import nets
@@ -262,7 +267,10 @@ class Catalog:
             atom = from_name(name)
             if atom is not None:
                 return atom
-        raise UnknownNameError(f"There is no building block called {name!r}.")
+        raise UnknownNameError(
+            f"There is no building block called {name!r}. "
+            f"{explain(name)}".strip()
+        )
 
     def describe_blocks(self) -> list[dict]:
         """Describe every bundled block; linkers for rods have a ``kind``."""
