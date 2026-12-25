@@ -53,6 +53,7 @@ tools. The last command lets ruff check every commit. Add `--group notebook` to
 | Change how nodes are chosen | `src/pormake/orientation.py` |
 | Report another number about a build | `info` in `Builder.build` and its docstring |
 | Change how the page shows structures in 3D | `src/pormake/web/static/viewer.js` and `render/`, see [architecture.md](architecture.md#the-3d-view) |
+| Change what other pages can do with the 3D view | The same, see [what is public](architecture.md#the-3d-view-for-other-pages), with a check in `tests/integration/view_checks.js` |
 | Add an option to the command or web page | The Python API first, then `src/pormake/web/selection.py`, which both share |
 
 ## Dependencies

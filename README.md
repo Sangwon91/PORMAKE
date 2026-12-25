@@ -112,8 +112,11 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | `strain` | What is wrong with an average bond between two blocks, `strain_before` before they settled. A bend of 15 degrees or a gap of 0.1 Å counts 1. Above 4, the blocks do not suit the net |
 | `settled` | Whether the blocks moved off the slots of the net to fit better. See [example 13](#13-bent-linkers-zif-8) |
 | `supercell` | How many cells of the net the framework has, `(1, 1, 1)` unless its blocks arrange better on several. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
+| `before_settling` | The scaled `topology` and the `located_bbs` before the blocks moved, in the same frame as the result |
 | `loose_cell` | `"volume"` or `"shape"` if the blocks leave this property of the cell open, else `None`. The real material may then have another cell |
 | `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this |
+
+`framework.atom_slots` tells for each atom of `framework.atoms` which slot, and so which block in `info["located_bbs"]`, it belongs to.
 
 PORMAKE reports each build on the screen. After `pm.log.disable_print()`, only warnings and errors appear, and `pm.log.start_file_log("build.log")` writes it to a file.
 
@@ -189,7 +192,7 @@ Click a node or an edge in the 3D view to give it a block of its own, to turn it
 
 **Save work** writes all your choices and files to one file, which **Open work** reads again.
 
-The 3D view can measure distances, show the pores, and save pictures, films and models for Blender.
+The 3D view can measure distances, show the pores, and save pictures, films and models for Blender. Other web pages can use it for scenes of their own, see [the Handbook](docs/handbook/architecture.md#the-3d-view-for-other-pages).
 
 The page runs on your own computer and works without internet for the nets that come with the package.
 
@@ -555,6 +558,24 @@ RMSD at pcu node type 0: 0.42
 ```
 
 In general, `RMSD < 0.3` is a good threshold for the MOF constructions.
+
+To rank many building blocks, compare them together. This gives the same numbers, about 4 to 10 times faster. Blocks with another number of connection points get `nan`.
+
+```python
+names = database.building_block_list
+bbs = [database.get_bb(name) for name in names]
+rmsds = locator.calculate_rmsds(acs_local_0, bbs)
+for i in rmsds.argsort()[:3]:
+    print(names[i], "%.3f" % rmsds[i])
+```
+
+```text
+N528 0.002
+N198 0.002
+N354 0.037
+```
+
+With a list of local structures instead of one, the result is a table with one row for each.
 
 ### 5. Simple example of MOF construction using low-symmetry building blocks
 

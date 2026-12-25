@@ -204,8 +204,10 @@ object in even white light must disappear, a ball of glass must bend light as Sn
 Fresnel say, shadows fall away from the lamp, and the picture in motion must have the same
 light and outline as the path-traced one. `tests/integration/test_web_render.py` runs it in
 Chrome with the software renderer, as on GitHub. It also runs `drawn_checks.js`, which goes
-through the page with a view that draws: clicks in the picture and the choices of colors. The
-other tests of the page draw nothing, because that would take minutes. Look at the page as
+through the page with a view that draws: clicks in the picture and the choices of colors, and
+`view_checks.js`, which uses the view as [another page](architecture.md#the-3d-view-for-other-pages)
+does: parts that move, pictures without a view, and whether anything is left when views are
+destroyed. The other tests of the page draw nothing, because that would take minutes. Look at the page as
 well: numbers find lost light, but not an ugly picture. On a Mac, Chrome draws with the
 graphics processor when it gets `--use-angle=metal`.
 

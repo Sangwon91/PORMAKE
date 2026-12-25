@@ -1,19 +1,19 @@
 """The pictures of the 3D view, checked by numbers in a real browser.
 
 ``render_checks.js`` holds the checks of the view alone, with small pictures.
-``drawn_checks.js`` holds those of the page and the view together.
+``drawn_checks.js`` holds those of the page and the view together, and
+``view_checks.js`` what other pages can rely on.
 """
 
 import pytest
 from browser import DRAWING, CheckedPage, needs_browser
 
-VIEW = CheckedPage(
-    "render_checks.js",
-    page=b"""<!DOCTYPE html><title>Checks</title>
+ALONE = b"""<!DOCTYPE html><title>Checks</title>
 <link rel="stylesheet" href="/static/viewer.css">
 <script type="module" src="/checks.js"></script>
-<main></main>""",
-)
+<main></main>"""
+VIEW = CheckedPage("render_checks.js", page=ALONE)
+CONTRACT = CheckedPage("view_checks.js", page=ALONE)
 PAGE = CheckedPage("drawn_checks.js")
 # Two nets in each other, of paddle wheels and benzene rings.
 STRUCTURE = "/?net=pcu&node.0=N16&edge.0-0=E14&nets=2"
@@ -31,6 +31,20 @@ def results_of_page(tmp_path_factory):
     """Run the checks of the page and its view in one browser."""
     folder = tmp_path_factory.mktemp("browser")
     return PAGE.run(folder, DRAWING, address=STRUCTURE)
+
+
+@pytest.fixture(scope="module")
+def results_of_contract(tmp_path_factory):
+    """Run the checks of the interface for other pages in one browser."""
+    folder = tmp_path_factory.mktemp("browser")
+    return CONTRACT.run(folder, [*DRAWING, "--js-flags=--expose-gc"])
+
+
+@needs_browser
+@pytest.mark.parametrize("name", CONTRACT.names)
+def test_contract(results_of_contract, name):
+    """Other pages can rely on what the check of this name says."""
+    assert results_of_contract.get(name, "no result") == "ok"
 
 
 @needs_browser

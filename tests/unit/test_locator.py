@@ -128,3 +128,68 @@ def test_first_of_equal_fits_is_kept(database, locator):
         np.testing.assert_array_equal(
             locator.locate(target, noisy)[1], expected
         )
+
+
+@pytest.mark.parametrize("n_points", [2, 3, 4, 5, 6, 8, 12, 24])
+def test_many_blocks_get_the_numbers_of_each_alone(database, locator, n_points):
+    """Perfect fits, poor ones, and directions with many equal distances."""
+    fitting = [
+        bb
+        for bb in map(database.get_bb, database.building_block_list)
+        if isinstance(bb, pormake.BuildingBlock)
+        and bb.n_connection_points == n_points
+    ]
+    blocks = fitting[:: max(1, len(fitting) // 12)]
+    rng = np.random.default_rng(n_points)
+    points = [
+        blocks[0].connection_points,
+        blocks[-1].connection_points @ Rotation.random(None, rng).as_matrix(),
+        rng.normal(size=(n_points, 3)),
+    ]
+    # A regular polygon has many assignments that are equally good.
+    angles = 2 * np.pi * np.arange(n_points) / n_points
+    points.append(np.column_stack([np.cos(angles), np.sin(angles), 0 * angles]))
+    targets = [
+        pormake.local_structure.LocalStructure(p, range(n_points))
+        for p in points
+    ]
+    rmsds = locator.calculate_rmsds(targets, blocks)
+    alone = [[locator.calculate_rmsd(t, bb) for bb in blocks] for t in targets]
+    assert rmsds.shape == (len(targets), len(blocks))
+    np.testing.assert_allclose(rmsds, alone, rtol=0, atol=1e-6)
+    coarse = locator.calculate_rmsds(targets[2], blocks, max_n_slices=5)
+    alone = [locator.calculate_rmsd(targets[2], bb, 5) for bb in blocks]
+    np.testing.assert_allclose(coarse, alone, rtol=0, atol=1e-6)
+
+
+def test_blocks_of_another_size_have_no_rmsd(database, locator):
+    pcu = make_topology(database, "pcu").unique_local_structures[0]
+    acs = make_topology(database, "acs").unique_local_structures[0]
+    tbo = make_topology(database, "tbo").unique_local_structures[0]
+    blocks = [database.get_bb(name) for name in ("N10", "N198", "N16")]
+    one = locator.calculate_rmsds(pcu, blocks)
+    assert np.isnan(one).tolist() == [True, False, False]
+    assert np.nanargmin(one) == 2
+    several = locator.calculate_rmsds([tbo, acs, pcu], blocks)
+    assert np.isnan(several).tolist() == [
+        [False, True, True],
+        [True, False, False],
+        [True, False, False],
+    ]
+    assert np.nanargmin(several[1]) == 1
+    np.testing.assert_array_equal(several[2], one)
+    assert locator.calculate_rmsds([], blocks).shape == (0, 3)
+    assert locator.calculate_rmsds([pcu, acs], []).shape == (2, 0)
+
+
+def test_a_locator_with_ideas_of_its_own_is_asked(database):
+    """Programs may replace the search for the best orientation."""
+
+    class Picky(pormake.Locator):
+        def locate(self, target, bb, max_n_slices=4):
+            return bb, np.arange(bb.n_connection_points), 7.0
+
+    pcu = make_topology(database, "pcu").unique_local_structures[0]
+    blocks = [database.get_bb(name) for name in ("N10", "N16")]
+    rmsds = Picky().calculate_rmsds(pcu, blocks)
+    np.testing.assert_array_equal(rmsds, [np.nan, 7.0])

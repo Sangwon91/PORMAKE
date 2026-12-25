@@ -5,6 +5,7 @@ PORMAKE or of a file, which ends in ``.xyz``. :data:`MIRRORED` after it asks
 for the mirror image.
 """
 
+import itertools
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
@@ -39,6 +40,10 @@ MIRRORED = " (mirror image)"
 #: one of them and the hydrogen of another that is a hydrogen bond.
 _POLAR = [7, 8, 9]
 _HYDROGEN_BOND = 2.3
+
+# This many blocks take less than 0.1 seconds, and what was computed is lost if
+# the caller stops in between.
+_COMPARED_AT_ONCE = 16
 
 Block = BuildingBlock | PeriodicBlock
 #: Loads the block that a reference stands for.
@@ -305,14 +310,19 @@ def iter_fits(
     index = list(node_coordination(topology)).index(node_type)
     target = topology.unique_local_structures[index]
     needed = topology.unique_cn[index]
+    fitting = (
+        block
+        for block in blocks
+        if isinstance(block, BuildingBlock)
+        # A single point has no shape to compare.
+        and block.n_connection_points == needed > 1
+    )
     locator = Locator()
-    for block in blocks:
-        if (
-            isinstance(block, BuildingBlock)
-            # A single point has no shape to compare.
-            and block.n_connection_points == needed > 1
-        ):
-            yield block.name, float(locator.calculate_rmsd(target, block))
+    # Together they are compared faster, and the caller may stop in between.
+    while some := list(itertools.islice(fitting, _COMPARED_AT_ONCE)):
+        rmsds = locator.calculate_rmsds(target, some)
+        for block, rmsd in zip(some, rmsds, strict=True):
+            yield block.name, float(rmsd)
 
 
 def iter_periodic_fits(

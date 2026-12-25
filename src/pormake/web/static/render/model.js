@@ -1,6 +1,7 @@
 // The model as a file for other programs, such as Blender or the viewers of
 // phones: binary glTF 2.0 (ISO/IEC 12113). It has to consist of triangles.
 
+import { HIDDEN } from "./scene.js";
 import { add, basis, cross, dot, rotate, scale, subtract, unit } from "./math.js";
 
 const METER = 0.01; // of an angstrom, so a large cell fits on a table
@@ -107,6 +108,7 @@ export function makeGlb(scene, turn) {
   };
   for (let i = 0; i < count; i += 1) {
     const [ax, ay, az, radius, bx, by, bz, look] = primitives.subarray(12 * i, 12 * i + 8);
+    if (radius <= HIDDEN) continue;
     const [a, b] = [[ax, ay, az], [bx, by, bz]];
     if (i < nSpheres) {
       shapeOf(look).sphere(a, radius, ball);

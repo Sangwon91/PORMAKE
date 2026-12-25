@@ -9,10 +9,14 @@ import {
   add, distance, hexToRgb, luminance, mix, norm, scale, subtract, toCartesian, toLinear, unit,
 } from "./math.js";
 
-const PLASTIC = 0;
-const METAL = 1;
-const GLASS = 2;
-const THIN = 3;
+// Of what a surface is made: glass is a solid, a pane has no thickness.
+export const PLASTIC = 0;
+export const METAL = 1;
+export const GLASS = 2;
+export const THIN = 3;
+// What has this radius in angstrom or less is not there for the camera and for
+// clicks. The shaders need more than 0.
+export const HIDDEN = 1e-4;
 // Panes reflect less than bare glass does, as if they were coated like lenses.
 // Otherwise the lamps in them would hide the color.
 const PANE_INDEX = 1.28;
@@ -27,6 +31,9 @@ export const typeColor = (type) => TYPE_COLORS[type % TYPE_COLORS.length];
 const CONNECTION_COLOR = "#ff3fa4";
 const CUT_COLOR = "#ff2d95"; // of bonds that are marked, on the page "pink"
 const HYDROGEN_BOND_COLOR = "#7fa8c9";
+
+export const STYLES = ["ball", "stick", "space", "polyhedra"];
+export const MATERIALS = ["model", "glass", "matte"];
 
 const BOND_RADIUS = 0.135;
 const STICK_RADIUS = 0.17;
@@ -65,29 +72,24 @@ export class Parts {
   // joint at the start, 2 at the end and 4 in the middle.
   bond(i, j, radius, { looks, seams = 3, source = null } = {}) {
     const [p, q] = [this.spheres[i], this.spheres[j]];
-    const axis = subtract(q.center, p.center);
-    const length = norm(axis);
-    const from = inset(p.radius, radius);
-    const to = inset(q.radius, radius);
-    if (length - from - to < 1e-3) return;
-    const start = add(p.center, scale(axis, from / length));
-    const end = subtract(q.center, scale(axis, to / length));
-    this.cylinder(start, end, radius, looks ?? [p.look, q.look], { probes: [i, j], seams, source });
+    const ends = bridge(p, q, radius);
+    if (ends) this.cylinder(...ends, radius, looks ?? [p.look, q.look], { probes: [i, j], seams, source });
   }
 
-  cylinder(start, end, radius, looks, { probes = [-1, -1], seams = 0, source = null } = {}) {
-    this.cylinders.push({ start, end, radius, looks, probes, seams, source });
+  // `atom` is the sphere that this belongs to, if it does not say so itself.
+  cylinder(start, end, radius, looks, { probes = [-1, -1], seams = 0, source = null, atom = null } = {}) {
+    this.cylinders.push({ start, end, radius, looks, probes, seams, source, atom });
   }
 
   // A dashed line between two points. It begins and ends with half a gap.
-  dashes(start, end, radius, look, { dash, gap, source = null }) {
+  dashes(start, end, radius, look, { dash, gap, source = null, atom = null }) {
     const length = distance(start, end);
     const count = Math.max(1, Math.round(length / (dash + gap)));
     const step = length / count;
     const half = (0.5 * step * dash) / (dash + gap);
     for (let i = 0; i < count; i += 1) {
       const [from, to] = [-half, half].map((v) => mix(start, end, ((i + 0.5) * step + v) / length));
-      this.cylinder(from, to, radius, [look, look], { source });
+      this.cylinder(from, to, radius, [look, look], { source, atom });
     }
   }
 
@@ -101,8 +103,8 @@ export class Parts {
 
   // Triangles of thin glass. `points` and `normals` hold three numbers for each
   // corner, `triangles` three corners each.
-  mesh(points, normals, triangles, look) {
-    this.meshes.push({ points, normals, triangles, look });
+  mesh(points, normals, triangles, look, { atom = null } = {}) {
+    this.meshes.push({ points, normals, triangles, look, atom });
   }
 
   // The edges of the unit cell as thin steel rods, or of its base alone.
@@ -130,7 +132,18 @@ export class Parts {
 // How deep a cylinder has to go into a sphere for its rim to disappear.
 const inset = (sphere, cylinder) => (sphere > cylinder ? 0.985 * Math.sqrt(sphere ** 2 - cylinder ** 2) : 0);
 
-function packFaces(meshes) {
+// Where a cylinder begins and ends that joins two spheres, or null if there is
+// no room for it.
+export function bridge(p, q, radius) {
+  const axis = subtract(q.center, p.center);
+  const length = norm(axis);
+  const from = inset(p.radius, radius);
+  const to = inset(q.radius, radius);
+  if (length - from - to < 1e-3) return null;
+  return [add(p.center, scale(axis, from / length)), subtract(q.center, scale(axis, to / length))];
+}
+
+export function packFaces(meshes) {
   const faces = new Float32Array(16 * meshes.reduce((sum, { triangles }) => sum + triangles.length / 3, 0));
   let at = 0;
   for (const { points, normals, triangles, look } of meshes) {
@@ -180,8 +193,9 @@ export class Scene {
     this.palette = new Float32Array(parts.looks.flat());
     this.looks = parts.looks;
     this.hasGlass = parts.looks.some((look) => look[3] === GLASS);
-    this.color = this.#meanColor([...spheres, ...cylinders]);
-    this.#measure();
+    this.color = this.meanColor([...spheres, ...cylinders]);
+    this.revision = 0; // counts changes after which a tree of bvh.js is too old
+    this.measure();
   }
 
   // What `packPrimitives` in bvh.js needs.
@@ -204,7 +218,7 @@ export class Scene {
   }
 
   // What light has that comes from the model, each part by its size.
-  #meanColor(parts) {
+  meanColor(parts) {
     let sum = [0, 0, 0];
     let total = 0;
     for (const { radius, start, end, look, looks } of parts) {
@@ -215,23 +229,30 @@ export class Scene {
     return scale(sum, 1 / (total || 1));
   }
 
-  #measure() {
+  measure() {
     const low = [Infinity, Infinity, Infinity];
     const high = [-Infinity, -Infinity, -Infinity];
-    const { primitives } = this;
-    for (let i = 0; i < primitives.length; i += 12) {
-      for (const at of [i, i + 4]) {
-        for (let k = 0; k < 3; k += 1) {
-          low[k] = Math.min(low[k], primitives[at + k] - primitives[i + 3]);
-          high[k] = Math.max(high[k], primitives[at + k] + primitives[i + 3]);
-        }
+    const { primitives, corners = [] } = this;
+    const include = (from, at, r) => {
+      for (let k = 0; k < 3; k += 1) {
+        low[k] = Math.min(low[k], from[at + k] - r);
+        high[k] = Math.max(high[k], from[at + k] + r);
       }
+    };
+    for (let i = 0; i < primitives.length; i += 12) {
+      if (primitives[i + 3] <= HIDDEN) continue;
+      for (const at of [i, i + 4]) include(primitives, at, primitives[i + 3]);
     }
-    this.center = this.count ? mix(low, high, 0.5) : [0, 0, 0];
+    for (let at = 0; at < corners.length; at += 3) include(corners, at, 0);
+    this.center = low[0] <= high[0] ? mix(low, high, 0.5) : [0, 0, 0];
     this.radius = 1;
     for (let i = 0; i < primitives.length; i += 12) {
+      if (primitives[i + 3] <= HIDDEN) continue;
       const away = (at) => distance(primitives.subarray(at, at + 3), this.center) + primitives[i + 3];
       this.radius = Math.max(this.radius, away(i), away(i + 4));
+    }
+    for (let at = 0; at < corners.length; at += 3) {
+      this.radius = Math.max(this.radius, distance(corners.subarray(at, at + 3), this.center));
     }
   }
 
@@ -258,6 +279,7 @@ export class Scene {
       }
       isChanged = true;
     }
+    if (isChanged) this.revision += 1;
     return isChanged;
   }
 
@@ -278,6 +300,7 @@ export class Scene {
   pick(origin, direction, isWanted = () => true, spread = 0) {
     let best = null;
     for (let i = 0; i < this.count; i += 1) {
+      if (this.primitives[12 * i + 3] <= HIDDEN) continue;
       const t = this.#meet(i, origin, direction, spread);
       if (t !== null && (!best || t < best.t) && isWanted(this.sources[i], i)) best = { t, id: i };
     }
@@ -326,7 +349,7 @@ export class Scene {
 
 // The finish of an element. Metals shine, everything else is satin plastic;
 // so the nodes of a framework stand out from its linkers.
-function makeLook(parts, element, material) {
+export function makeLook(parts, element, material) {
   const color = element.light ?? toLinear(hexToRgb(element.color));
   if (material === "glass") {
     // Deeper than the usual colors, as light passes and gets paler.
@@ -342,7 +365,7 @@ function makeLook(parts, element, material) {
 
 // White paint reflects four fifths of the light, not all of it, and black one
 // not nothing.
-const paint = (color) => color.map((v) => 0.018 + 0.8 * v);
+export const paint = (color) => color.map((v) => 0.018 + 0.8 * v);
 
 // The measured color of a metal, with some of the color by which chemists
 // know it. Most metals are gray and would look the same.
@@ -354,7 +377,7 @@ function shine({ reflectance }, color) {
 
 // An element of a copy that has a color of its own. Metals still shine, and
 // hydrogen is paler, so that the shape of the molecules can be seen.
-function dye(element, color) {
+export function dye(element, color) {
   const own = toLinear(hexToRgb(color));
   const shown = element.symbol === "H" ? mix(own, [1, 1, 1], 0.45) : own;
   return { ...element, light: shown, reflectance: element.isMetal ? shown : null };
@@ -368,7 +391,7 @@ function atomRadius(element, style) {
 
 // Adds atoms, bonds and hydrogen bonds. `sourceOf` tells what each atom is, and
 // `colorOf` its color if that is not the one of the element.
-function addMolecule(parts, atoms, bonds, {
+export function addMolecule(parts, atoms, bonds, {
   style, material, hydrogenBonds = [], sourceOf = () => null, bondSourceOf = () => null, colorOf = () => null,
 }) {
   const looks = new Map();
@@ -407,12 +430,14 @@ function addMolecule(parts, atoms, bonds, {
     parts.bond(spheres[i], spheres[j], isLoose ? 0.6 * radius : radius, { looks: pair, seams, source: bondSourceOf(k) });
   });
   const line = parts.look(paint(toLinear(hexToRgb(HYDROGEN_BOND_COLOR))), { roughness: 0.5 });
-  for (const [i, j] of hydrogenBonds) parts.dashedBond(spheres[i], spheres[j], 0.05, line, { dash: 0.13, gap: 0.1 });
+  for (const [i, j] of hydrogenBonds) {
+    parts.dashedBond(spheres[i], spheres[j], 0.05, line, { dash: 0.13, gap: 0.1, atom: spheres[i] });
+  }
   return spheres;
 }
 
 // Panes between the atoms around each metal, in its color.
-function addPolyhedra(parts, atoms, bonds, colorOf = () => null) {
+export function addPolyhedra(parts, atoms, bonds, colorOf = () => null) {
   const elements = atoms.map(([symbol]) => elementOf(symbol));
   for (const polyhedron of findPolyhedra(atoms, bonds, (i) => elements[i].isMetal)) {
     const color = toLinear(hexToRgb(colorOf(polyhedron.center) ?? elements[polyhedron.center].color));
@@ -420,8 +445,9 @@ function addPolyhedra(parts, atoms, bonds, colorOf = () => null) {
     const pane = parts.look(color.map((v) => 0.3 + 0.62 * (v / strongest) ** 0.8), { kind: THIN, index: PANE_INDEX });
     const frame = parts.look(paint(color), { roughness: 0.35, coat: 0.5 });
     const { points, normals, triangles, edges } = meshPolyhedron(polyhedron);
-    parts.mesh(points, normals, triangles, pane);
-    for (const [start, end] of edges) parts.cylinder(start, end, 0.035, [frame, frame]);
+    const { center: atom } = polyhedron;
+    parts.mesh(points, normals, triangles, pane, { atom });
+    for (const [start, end] of edges) parts.cylinder(start, end, 0.035, [frame, frame], { atom });
   }
 }
 

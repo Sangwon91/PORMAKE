@@ -1,8 +1,14 @@
-// The 3D view: shows nets, building blocks and structures, and lets the user
-// turn them. See render/ for how the picture is made.
+// The 3D view: shows nets, building blocks, structures and scenes of other pages,
+// and lets the user turn them. See render/ for how the picture is made.
+//
+// What this file exports is what other pages can rely on, together with the
+// methods and fields of `Viewer` that have a comment with two stars. Everything
+// in render/ may change at any time. The Handbook says more, in "The 3D view for
+// other pages" of docs/handbook/architecture.md.
 
-import { compute } from "./render/background.js";
-import { Camera, Controls } from "./render/camera.js";
+import { Background } from "./render/background.js";
+import { ALONG_B, ALONG_C, ASIDE, Camera, Controls, readPlace } from "./render/camera.js";
+import { readChoice, readNumber, readObject } from "./render/check.js";
 import { readCif, turnUpright } from "./render/cif.js";
 import { RATE, takeFilm } from "./render/film.js";
 import { Finish } from "./render/finish.js";
@@ -10,17 +16,58 @@ import { FlightCamera, cellsAround } from "./render/flight.js";
 import { Gpu } from "./render/gl.js";
 import { cross, fromAxes, hexToRgb, multiply, principalAxes, quasiRandom, turnAbout } from "./render/math.js";
 import { makeGlb } from "./render/model.js";
+import { OwnScene } from "./render/own.js";
+import { Painter } from "./render/painter.js";
+import { cellPart, crystalParts, elementLook, moleculePart } from "./render/parts.js";
 import { PathTracer } from "./render/path.js";
 import { drawCrystal } from "./render/pieces.js";
 import { LARGEST, takePicture } from "./render/picture.js";
 import { spaceOf } from "./render/pores.js";
-import { Raster } from "./render/raster.js";
+import { PROBE_DIRECTIONS, Raster } from "./render/raster.js";
 import { Ruler } from "./render/ruler.js";
-import { blockScene, netScene, structureScene, typeColor } from "./render/scene.js";
-import { makeStudio } from "./render/studio.js";
+import { MATERIALS, STYLES, blockScene, netScene, structureScene, typeColor } from "./render/scene.js";
+import { STUDIOS, makeStudio, readStudio } from "./render/studio.js";
 import { Tools } from "./render/tools.js";
 
-export { typeColor };
+export { Painter, STUDIOS, cellPart, multiply as combineTurns, crystalParts, elementLook, moleculePart, turnAbout, typeColor };
+
+/**
+ * What a surface looks like.
+ *
+ * @typedef {object} Look
+ * @property {string|number[]} color "#rrggbb" of paint, or the shares of red,
+ *   green and blue light that come back or, for glass, go through
+ * @property {"plastic"|"metal"|"glass"|"pane"} [kind] "pane" is for meshes and
+ *   nothing else, the others are for spheres and cylinders
+ * @property {number} [roughness] from 0, a mirror, to 1
+ * @property {number} [coat] how much clear coat there is, from 0 to 1
+ * @property {number} [coatRoughness]
+ * @property {number} [index] of refraction, from 1 to 3
+ */
+
+/**
+ * Something that moves as a whole. Lengths are in angstrom. A radius of 0 hides
+ * a sphere, with the cylinders that end there.
+ *
+ * `source` is what a click reports, with `kind`, `part` and `index` added if it
+ * has none, and `null` lets clicks through. Meshes are never clicked.
+ *
+ * @typedef {object} Part
+ * @property {string|number} [name] else its place in the list
+ * @property {{center: number[], radius: number, look: Look, source?: object|null}[]} [spheres]
+ * @property {object[]} [cylinders] `{ between, radius, look, seams, source }` from
+ *   the surface of one sphere to that of another, or `{ start, end, radius, … }`.
+ *   `between` holds two spheres: numbers of this part, or `[name, number]` of any
+ *   part. The cylinder follows both, and has their looks if it has none. `look`
+ *   can be a list of two, one for each half. `seams` adds up 1 for a joint at the
+ *   start, 2 at the end and 4 in the middle.
+ * @property {{points: number[], normals: number[], triangles: number[], look: Look}[]} [meshes]
+ *   thin glass: three numbers for each point and normal, three points for each triangle
+ * @property {number[]} [turn] see `Viewer.move`, like `shift` and `about`
+ * @property {number[]} [shift]
+ * @property {number[]} [about]
+ * @property {*} [slot] the slot in clicks, and for `markSlots`
+ */
 
 // Structures of rods and sheets are repeated, as far as no more atoms result.
 const MANY_ATOMS = 6000;
@@ -30,6 +77,8 @@ const REPEATS_OF_LAYERS = [2, 2, 2];
 // the picture for motion is smooth.
 const PAUSE_FRAMES = 3;
 const STILL_FRAMES = 24;
+// As many as these take, with those in which the atoms learn what light they get.
+const FRAMES_AT_ONCE = 48;
 // Samples of path tracing before they are shown, more of them for glass, and
 // seconds to blend over.
 const FIRST_SAMPLES = 8;
@@ -42,13 +91,24 @@ const WATCHED_FRAMES = 6;
 const FRAME_LIMIT = 34;
 const LEAST_SCALE = 0.4;
 
+// Share of a new frame in the picture in motion, and the same when parts have
+// moved: the older frames show them where they are no more.
+const SHARE = 0.12;
+const SHARE_OF_MOVED = 0.34;
+// Frames without a change until parts that moved are taken to rest.
+const SETTLE_FRAMES = 10;
+// Frames that a sharp picture in motion consists of, if there is time for them.
+const SHARP_FRAMES = 4;
+
 // How much work a picture is worth. `scale` limits the pixels in motion
 // relative to those of the screen, `rest` those at rest. After 256 samples, one
-// pixel in 700 still changes by more than 8 of 255 steps.
+// pixel in 700 still changes by more than 8 of 255 steps. Sharp pictures have
+// all pixels in motion, too, and nothing in them is left from earlier frames.
 const QUALITIES = {
   auto: { isTraced: true, scale: 1, rest: 1, samples: 256, noise: 0.03 },
   fast: { isTraced: false, scale: 0.7, rest: 0.7, samples: 0, noise: 0 },
   best: { isTraced: true, scale: 1, rest: 1, samples: 8192, noise: 0.004 },
+  sharp: { isTraced: false, isSharp: true, scale: 1, rest: 1, samples: 0, noise: 0 },
 };
 
 // Width of the line around what is selected, in pixels of the page.
@@ -60,13 +120,22 @@ const LEAST_PASSAGE = 0.8;
 
 const NO_MARKS = { selected: [], used: new Map(), missing: new Set() };
 
-const DEGREE = Math.PI / 180;
-// Look along b with c upright, or along c, and a little from the side. The model
-// stands flat on the table, and the camera is above it.
-const ASIDE = turnAbout([0, 1, 0], 18 * DEGREE);
-const ALONG_B = multiply(ASIDE, turnAbout([1, 0, 0], -90 * DEGREE));
-const ALONG_C = turnAbout([0, 1, 0], 6 * DEGREE);
+// How things look before anybody chooses.
+const CHOICES = {
+  style: "ball", material: "model", studio: "auto", depthOfField: true, quality: "auto", poreSurface: false, largestSphere: false,
+};
 
+function readChoices(changes) {
+  readObject(changes, Object.keys(CHOICES), "The choice");
+  const known = { style: STYLES, material: MATERIALS, quality: Object.keys(QUALITIES) };
+  for (const [key, value] of Object.entries(changes)) {
+    if (key === "studio") readStudio(value, ["auto", "transparent", ...Object.keys(STUDIOS)]);
+    else readChoice(value, known[key] ?? [true, false], `"${key}"`);
+  }
+  return changes;
+}
+
+const DEGREE = Math.PI / 180;
 // Layers lean toward the camera: one of them a lot, so that its meshes can be
 // seen, and several a little, so that the gaps between them can be seen, too.
 const LAYER = multiply(turnAbout([1, 0, 0], 32 * DEGREE), ALONG_B);
@@ -87,13 +156,40 @@ function standingOf({ atoms, open_bonds: openBonds }) {
 }
 
 export class Viewer {
-  constructor(element, { tools = null } = {}) {
+  /**
+   * What the page wants to know. `onPick(source)` is called with what a click
+   * hit, or null, and `onRest()` when the picture is finished. `onFrame(seconds)`
+   * is called before every frame, with the time since the last one but no more
+   * than 0.1, so that nothing jumps after a pause. It may move parts or the
+   * camera. Frames follow each other as long as something changes.
+   *
+   * @type {(function(object|null): void)|null}
+   */
+  onPick = null;
+
+  /** @type {(function(): void)|null} */
+  onRest = null;
+
+  /** @type {(function(number): void)|null} */
+  onFrame = null;
+
+  // Everything that is added to the page or to other objects ends with this.
+  #end = new AbortController();
+  #background = new Background();
+
+  /**
+   * Adds a view to an element, which gives it its size.
+   *
+   * @param {HTMLElement} element
+   * @param {object} [options] `tools` is an element for the controls below the
+   *   view; everything else is as for `choose`
+   */
+  constructor(element, { tools = null, ...choices } = {}) {
     this.element = element;
-    this.onPick = () => {};
     this.canvas = document.createElement("canvas");
     this.canvas.className = "view-canvas";
     this.canvas.setAttribute("role", "img");
-    this.choices = { style: "ball", material: "model", scene: "auto", depthOfField: true, quality: "auto", poreSurface: false, largestSphere: false };
+    this.choices = { ...CHOICES, ...readChoices(choices) };
     this.marks = NO_MARKS;
     this.dark = window.matchMedia("(prefers-color-scheme: dark)");
     this.camera = new Camera();
@@ -107,28 +203,59 @@ export class Viewer {
       moved: () => this.#wake(),
       picked: (x, y) => this.#pick(x, y),
       centered: (x, y) => this.#centerAt(x, y),
-      reset: () => this.#fit({ isGliding: true }),
+      reset: () => this.fit({ isGliding: true }),
     });
-    this.dark.addEventListener("change", () => this.choose({}));
+    const { signal } = this.#end;
+    this.dark.addEventListener("change", () => this.choose({}), { signal });
     this.canvas.addEventListener("webglcontextlost", (event) => {
       event.preventDefault(); // or it is never given back
       cancelAnimationFrame(this.request);
       this.request = null;
       this.isLost = true;
-    });
+    }, { signal });
     this.canvas.addEventListener("webglcontextrestored", () => {
       this.isLost = false;
       this.#start();
       if (this.scene) this.#useScene(this.scene);
-    });
-    new ResizeObserver(() => this.#resize()).observe(element);
-    document.addEventListener("visibilitychange", () => this.#go());
-    element.addEventListener("keydown", ({ key }) => { if (key === "Escape") this.#escape(); });
+    }, { signal });
+    this.observer = new ResizeObserver(() => this.#resize());
+    this.observer.observe(element);
+    document.addEventListener("visibilitychange", () => this.#go(), { signal });
+    element.addEventListener("keydown", ({ key }) => { if (key === "Escape") this.#escape(); }, { signal });
     this.toolbar = tools && new Tools(tools, this);
     this.#resize();
   }
 
-  // "net", "block" or "structure", or null as long as there is nothing.
+  /**
+   * Ends the view and gives back everything it holds. The element is as it was
+   * before. Nothing else can be done with the view after that.
+   */
+  destroy() {
+    if (this.isDestroyed) return;
+    const error = new DOMException("The 3D view was destroyed.", "AbortError");
+    this.isDestroyed = true;
+    this.#end.abort(error);
+    this.controls.stop.abort(error);
+    this.observer.disconnect();
+    cancelAnimationFrame(this.request);
+    this.request = null;
+    this.exposure?.abort(error);
+    this.path?.stop();
+    this.#background.stop(error);
+    this.gpu.destroy();
+    this.canvas.remove();
+    this.ruler.svg.remove();
+    this.element.classList.remove("view-measuring");
+    this.toolbar?.destroy();
+    Object.assign(this, { content: null, scene: null, traced: null, toolbar: null });
+    Object.assign(this, { onPick: null, onRest: null, onFrame: null });
+  }
+
+  #demandAlive() {
+    if (this.isDestroyed) throw new Error("The 3D view was destroyed. Make a new one.");
+  }
+
+  /** "net", "block", "structure" or "parts", or null as long as there is nothing. */
   get kind() {
     return this.scene?.kind ?? null;
   }
@@ -154,20 +281,24 @@ export class Viewer {
   // Sets up everything that lives in the graphics processor.
   #start() {
     this.gpu = new Gpu(this.canvas);
-    const { gl } = this.gpu;
-    // Without a graphics processor, less has to be enough.
-    this.isSlow = /swiftshader|llvmpipe|software/i.test(rendererName(gl));
-    this.raster = new Raster(this.gpu, { isSmall: this.isSlow });
+    this.raster = new Raster(this.gpu);
     this.finish = new Finish(this.gpu);
-    this.path = this.gpu.hasFloatTargets ? new PathTracer(this.gpu, this.isSlow ? { tile: 32, budget: 60 } : {}) : null;
+    this.path = undefined;
     this.traced = null;
+    if (QUALITIES[this.choices.quality].isTraced) this.#preparePath();
     this.#setStudio();
   }
 
+  // Its programs are large, so they are only made for those who need them. It is
+  // null where path tracing is not possible.
+  #preparePath() {
+    if (this.path === undefined) this.path = this.gpu.hasFloatTargets ? new PathTracer(this.gpu) : null;
+  }
+
   #setStudio() {
-    const { scene } = this.choices;
-    const name = scene === "auto" || (this.isFlying && scene === "transparent") ? (this.dark.matches ? "dark" : "bright") : scene;
-    this.studio = makeStudio(name, { view: this.landing?.view });
+    const { studio } = this.choices;
+    const isUsual = studio === "auto" || (this.isFlying && studio === "transparent");
+    this.studio = makeStudio(isUsual ? (this.dark.matches ? "dark" : "bright") : studio, { view: this.landing?.view });
     this.raster.setStudio(this.studio);
   }
 
@@ -185,6 +316,45 @@ export class Viewer {
 
   // -------------------------------------------------------------- contents
 
+  /**
+   * Shows a scene of one's own. The camera frames all of it.
+   *
+   * @param {Part[]} parts
+   * @param {object} [options]
+   * @param {number[]} [options.turn] how the scene stands at first
+   * @param {string} [options.description] for those who do not see the picture
+   */
+  showParts(parts, { turn = ALONG_B, description } = {}) {
+    this.#demandAlive();
+    const scene = new OwnScene(parts, { description });
+    this.#show({ home: readPlace({ turn }).turn, make: () => scene });
+  }
+
+  /**
+   * Moves or changes some of the parts, as often as wanted. The next frame shows
+   * it, and when nothing moves any more the picture gets as good as if the parts
+   * had been there from the beginning.
+   *
+   * Every change is `{ part, turn, shift, about, spheres, cylinders }`. A point p of
+   * the part goes to about + turn(p - about) + shift, always counted from where
+   * `showParts` had it. `spheres` holds `{ index, center, radius, look }` and
+   * `cylinders` `{ index, start, end, radius, look }`, with places before the part
+   * moved. What is left out stays as it is.
+   *
+   * @param {object[]} changes if one is wrong, none is made
+   */
+  move(changes) {
+    this.#demandAlive();
+    if (this.kind !== "parts") throw new Error("Only what showParts() shows has parts that move.");
+    if (!this.scene.move(changes)) return;
+    this.exposure?.abort();
+    this.hasMoved = true;
+    this.isOld = true; // what the graphics processor has
+    if (this.ruler.atoms.length) this.measure(true);
+    this.#wake();
+  }
+
+  /** The net as `/api/topologies` of the web app describes it. */
   showNet(net) {
     this.marks = NO_MARKS;
     const content = { home: net.periodicity === 2 ? LAYER : ALONG_B };
@@ -192,15 +362,24 @@ export class Viewer {
     this.#show(content);
   }
 
+  /** The building block as `/api/building-blocks` describes it. */
   showBlock(block) {
     this.#show({ home: standingOf(block), make: () => blockScene(block, this.choices) });
   }
 
-  // Structures of rods are seen along the rods, which run along c. What a net
-  // of rods or sheets looks like takes more than one cell to see. `repeats` asks
-  // for a number of cells along each axis, and the function returns how many
-  // are drawn. `owners` holds the slot of every atom, and nothing if some of
-  // the atoms belong to none.
+  /**
+   * The structure in a CIF that PORMAKE wrote. Structures of rods are seen along
+   * the rods, which run along c. What a net of rods or sheets looks like takes
+   * more than one cell to see.
+   *
+   * @param {object} structure
+   * @param {string} structure.cif
+   * @param {"rod"|"sheet"|null} [structure.kind]
+   * @param {number[]|null} [structure.owners] the slot of every atom, and nothing
+   *   if some of the atoms belong to none
+   * @param {number[]} [structure.repeats] cells along each axis
+   * @returns {number[]} how many cells are drawn
+   */
   showStructure({ cif, kind = null, owners: slots = null, repeats: wanted = REPEATS[kind] }) {
     const crystal = readCif(cif);
     const owners = slots?.length ? slots : null;
@@ -228,9 +407,12 @@ export class Viewer {
     return drawn.repeats;
   }
 
-  // Colors bonds of the structure, each given by the numbers of its atoms in
-  // the CIF, for example those that are to be cut.
+  /**
+   * Colors bonds of the structure, each given by the numbers of its atoms in
+   * the CIF, for example those that are to be cut.
+   */
   markBonds(pairs) {
+    this.#demandAlive();
     if (!this.content?.crystal) return;
     this.exposure?.abort();
     this.content.cuts = pairs;
@@ -240,29 +422,33 @@ export class Viewer {
     this.#wake();
   }
 
-  // Gives everything with the same number the same color, for example the nets
-  // or layers of a structure that consists of several. A structure takes a whole
-  // number for every atom of its CIF, a net one for every slot, or "part" for a
-  // color of each net of several that go through each other. `null` brings the
-  // usual colors back, and so does everything that is shown next.
+  /**
+   * Gives everything with the same number the same color, for example the nets
+   * or layers of a structure that consists of several. A structure takes a whole
+   * number for every atom of its CIF, a net one for every slot, or "part" for a
+   * color of each net of several that go through each other. `null` brings the
+   * usual colors back, and so does everything that is shown next.
+   */
   colorBy(numbers) {
-    if (!this.content || this.kind === "block" || (!numbers && !this.content.copies)) return;
+    this.#demandAlive();
+    if (!["net", "structure"].includes(this.kind) || (!numbers && !this.content.copies)) return;
     this.content.copies = numbers;
     this.#rebuild();
   }
 
-  // How many separate nets the net on the screen consists of.
+  /** How many separate nets the net on the screen consists of. */
   get nParts() {
     return this.scene?.nParts ?? 1;
   }
 
-  // How many hydrogen bonds are drawn, as dashed lines.
+  /** How many hydrogen bonds are drawn, as dashed lines. */
   get nHydrogenBonds() {
     return this.scene?.nHydrogenBonds ?? 0;
   }
 
-  // Leaves nothing to see.
+  /** Leaves nothing to see. */
   clear() {
+    this.#demandAlive();
     this.#land();
     this.measure(false);
     this.exposure?.abort();
@@ -274,10 +460,13 @@ export class Viewer {
     this.toolbar?.update();
   }
 
-  // Marks slots: the selected ones by a line around them, and in a net also
-  // those with a block of their own by its color, and those that are taken out
-  // by leaving only a trace of them.
+  /**
+   * Marks slots: the selected ones by a line around them, and in a net also
+   * those with a block of their own by its color, and those that are taken out
+   * by leaving only a trace of them.
+   */
   markSlots({ selected = [], used = new Map(), missing = new Set() }) {
+    this.#demandAlive();
     const isOther = (key, value) => String([...this.marks[key]]) !== String([...value]);
     const isChanged = this.scene?.kind === "net" && (isOther("used", used) || isOther("missing", missing));
     this.marks = { selected, used, missing };
@@ -286,29 +475,49 @@ export class Viewer {
     else this.#drawMarks();
   }
 
-  // Changes some of the choices for how things look.
+  /**
+   * Changes some of the choices for how things look; `choices` holds all of them.
+   *
+   * @param {object} changes
+   * @param {"ball"|"stick"|"space"|"polyhedra"} [changes.style] not for parts,
+   *   like `material`
+   * @param {"model"|"glass"|"matte"} [changes.material]
+   * @param {string|object} [changes.studio] "auto" for bright or dark like the
+   *   page, "bright", "dark", "transparent" or an object like those in `STUDIOS`
+   * @param {"auto"|"fast"|"best"|"sharp"} [changes.quality] "auto" and "best" trace
+   *   rays when nothing moves. "sharp" does not, but has all pixels in motion,
+   *   too, and is made for small pictures
+   * @param {boolean} [changes.depthOfField]
+   * @param {boolean} [changes.poreSurface] of structures
+   * @param {boolean} [changes.largestSphere] that fits into a structure
+   */
   choose(changes) {
+    this.#demandAlive();
     const before = this.choices;
-    this.choices = { ...before, ...changes };
+    this.choices = { ...before, ...readChoices(changes) };
     this.exposure?.abort();
     const isChanged = (...keys) => keys.some((key) => before[key] !== this.choices[key]);
+    if (QUALITIES[this.choices.quality].isTraced && !this.isLost) this.#preparePath();
     this.#setStudio();
-    if (isChanged("style", "material", "poreSurface", "largestSphere") && this.scene) this.#rebuild();
+    const isFixed = this.kind === "parts";
+    if (isChanged("style", "material", "poreSurface", "largestSphere") && this.scene && !isFixed) this.#rebuild();
     else if (this.scene) this.#plantTree();
     this.toolbar?.update();
     this.#wake();
   }
 
-  // Clicks on atoms measure instead of choosing slots.
+  /** Whether clicks on atoms measure distances and angles instead of reporting them. */
   measure(isOn) {
+    this.#demandAlive();
     this.isMeasuring = isOn;
     this.element.classList.toggle("view-measuring", isOn);
     this.ruler.clear();
     this.toolbar?.update();
   }
 
-  // Starts or ends a flight through the pores.
+  /** Starts or ends a flight through the pores of a structure. */
   async fly(isOn) {
+    this.#demandAlive();
     if (!isOn) {
       this.#land();
       this.#rebuild();
@@ -355,17 +564,22 @@ export class Viewer {
     else if (this.isMeasuring) this.measure(false);
   }
 
-  // A PNG of what is seen, as a Blob. `report` is told which share of the work
-  // is done, and `signal` can end it.
+  /**
+   * A PNG of what is seen, by path tracing. `report` is told which share of the
+   * work is done, and `signal` can end it.
+   *
+   * @returns {Promise<Blob>}
+   */
   picture({
     width = this.canvas.width, height = this.canvas.height, transparent = false, samples, report = () => {}, signal = null,
   } = {}) {
     return this.#expose({ width, height, signal }, async (exposure) => {
+      this.#preparePath();
       const { gpu, raster, path, finish, scene } = this;
       const studio = transparent ? makeStudio("transparent") : this.studio;
       const isTraced = path && !this.isFlying;
       if (isTraced && !raster.tree) {
-        const tree = await compute("tree", scene.solids());
+        const tree = await this.#background.compute("tree", scene.solids());
         exposure.throwIfAborted();
         if (!raster.tree) raster.setTree(tree);
       }
@@ -380,8 +594,11 @@ export class Viewer {
     });
   }
 
-  // An MP4 as a Blob: the model turns round once, or the camera flies through
-  // the pores once.
+  /**
+   * An MP4: the model turns round once, or the camera flies through the pores once.
+   *
+   * @returns {Promise<Blob>}
+   */
   film({ width = this.canvas.width, height = this.canvas.height, report = () => {}, signal = null } = {}) {
     const size = { width: 2 * Math.round(width / 2), height: 2 * Math.round(height / 2) };
     return this.#expose({ ...size, signal }, (exposure) => {
@@ -393,8 +610,9 @@ export class Viewer {
     });
   }
 
-  // The model as a GLB file for other programs, as a Blob.
+  /** The model as a GLB file for other programs. @returns {Blob} */
   model() {
+    this.#demandAlive();
     if (!this.scene) throw new Error("There is nothing to save.");
     return makeGlb(this.scene, this.isFlying ? this.landing.camera.turn : this.camera.turn);
   }
@@ -410,6 +628,7 @@ export class Viewer {
   // Does something that needs the graphics processor for itself, and returns
   // to the view.
   async #expose({ width, height, signal }, act) {
+    this.#demandAlive();
     if (!this.scene) throw new Error("There is nothing to take a picture of.");
     if (this.exposure) throw new Error("Another picture is still being taken.");
     const most = Math.min(LARGEST, this.gpu.maxSize);
@@ -417,6 +636,7 @@ export class Viewer {
       throw new Error(`Pictures have 16 to ${most} pixels along each side.`);
     }
     this.exposure = new AbortController();
+    this.#settle();
     const stop = () => this.exposure?.abort();
     signal?.addEventListener("abort", stop);
     try {
@@ -425,19 +645,26 @@ export class Viewer {
     } finally {
       signal?.removeEventListener("abort", stop);
       this.exposure = null;
-      if (!this.isLost) this.raster.setStudio(this.studio);
-      this.traced = null;
-      this.#resize();
-      this.#wake();
+      if (!this.isDestroyed) this.#leaveExposure();
     }
   }
 
+  #leaveExposure() {
+    if (!this.isLost) this.raster.setStudio(this.studio);
+    this.traced = null;
+    this.#resize();
+    this.#wake();
+  }
+
   #show(content) {
+    this.#demandAlive();
+    const scene = content.make(); // before anything changes, as it may fail
     this.#land();
     this.ruler.clear();
     this.content = content;
-    this.#useScene(content.make());
-    this.#fit();
+    this.#useScene(scene);
+    this.raster.lastView = null; // nothing of what was there before
+    this.fit();
     this.#findPores();
   }
 
@@ -451,10 +678,20 @@ export class Viewer {
   async #findPores() {
     const { content, choices } = this;
     if (!content.crystal || !(choices.poreSurface || choices.largestSphere) || content.isSearching) return;
-    this.#findPassage(content).then(() => this.toolbar?.update());
-    await content.search;
+    this.#findPassage(content).then(() => this.toolbar?.update()).catch(this.#ignoreEnd);
+    try {
+      await content.search;
+    } catch (error) {
+      this.#ignoreEnd(error);
+      return;
+    }
     if (content === this.content && !this.isFlying) this.#rebuild();
   }
+
+  // Nobody waits for what is calculated for a view that is gone.
+  #ignoreEnd = (error) => {
+    if (!this.isDestroyed) throw error;
+  };
 
   // `content.search` ends when the pores are known, the result of this
   // function when the way through them is known, too.
@@ -462,9 +699,9 @@ export class Viewer {
     if (!content.isSearching) {
       content.isSearching = true;
       const space = spaceOf(content.crystal);
-      content.search = compute("pores", space).then((pores) => { content.pores = pores; });
+      content.search = this.#background.compute("pores", space).then((pores) => { content.pores = pores; });
       content.found = content.search
-        .then(() => content.pores.sphere && compute("passage", { ...space, center: content.pores.sphere.center }))
+        .then(() => content.pores.sphere && this.#background.compute("passage", { ...space, center: content.pores.sphere.center }))
         .then((passage) => { content.passage = passage; });
       this.toolbar?.update();
     }
@@ -474,6 +711,7 @@ export class Viewer {
   #useScene(scene) {
     this.exposure?.abort();
     this.scene = scene;
+    this.isOld = false;
     if (this.content.cuts?.length) scene.paintBonds(this.content.cuts);
     this.#mark();
     this.raster.setScene(scene);
@@ -485,15 +723,39 @@ export class Viewer {
     this.#wake();
   }
 
-  // Path tracing and glass need to find what a ray meets.
+  // Path tracing and glass need to find what a ray meets. A tree that is ready
+  // after something moved is of no use any more.
   async #plantTree() {
     const { scene, raster } = this;
     if (raster.tree || !(scene.hasGlass || this.#isTraced)) return;
-    const tree = await compute("tree", scene.solids());
-    if (scene !== this.scene || raster !== this.raster || raster.tree || this.isLost) return;
-    raster.setTree(tree);
-    if (scene.hasGlass) this.#wake();
-    else this.#go();
+    const { revision } = scene;
+    const isCurrent = () => scene === this.scene && raster === this.raster && revision === scene.revision && !this.isLost;
+    if (this.planting?.isCurrent()) return;
+    const planting = { isCurrent };
+    this.planting = planting;
+    try {
+      const tree = await this.#background.compute("tree", scene.solids());
+      if (!isCurrent() || raster.tree) return;
+      raster.setTree(tree);
+      if (scene.hasGlass) this.#wake();
+    } catch (error) {
+      this.#ignoreEnd(error);
+    } finally {
+      if (this.planting === planting) this.planting = null;
+      this.#go();
+    }
+  }
+
+  // Parts that moved are at rest: from here on, the scene is like a new one.
+  #settle() {
+    if (!this.scene?.isRough || this.isLost) return;
+    this.scene.settle();
+    this.raster.setScene(this.scene);
+    this.isOld = false;
+    // At once, as the picture is there already and would become darker.
+    this.raster.probe(PROBE_DIRECTIONS);
+    this.controls.limits = [0.5, 12 * this.scene.radius];
+    this.#plantTree();
   }
 
   get #isTraced() {
@@ -513,9 +775,41 @@ export class Viewer {
     this.#go();
   }
 
-  #fit({ isGliding = false } = {}) {
+  /**
+   * Moves the camera; what is left out stays as it is. `camera` holds the same
+   * numbers of now, and `camera.project(point)` tells where a point appears: x and
+   * y from -1 to 1, to the right and up, and how far away it is.
+   *
+   * @param {object} place
+   * @param {number[]} [place.turn] of the model, as a quaternion [x, y, z, w]
+   * @param {number[]} [place.target] the point in the middle of the picture
+   * @param {number} [place.distance] from there, in angstrom
+   * @param {number} [place.elevation] of the camera above the table, in radians
+   * @param {{isGliding?: boolean}} [options] whether it takes a moment
+   */
+  look(place, { isGliding = false } = {}) {
+    this.#demandAlive();
+    const { elevation = this.camera.elevation, ...goal } = readPlace(place);
+    if (this.isFlying) throw new Error("The camera flies through the pores and cannot be moved.");
+    const { camera } = this;
+    const isNew = (key) => String(goal[key]) !== String(camera[key]);
+    if (elevation === camera.elevation && !camera.goal && !Object.keys(goal).some(isNew)) return;
+    camera.elevation = elevation;
+    if (isGliding && !this.controls.isReduced) camera.glide(goal);
+    else camera.jump(goal);
+    this.#wake();
+  }
+
+  /**
+   * Frames everything that is shown.
+   *
+   * @param {{turn?: number[], isGliding?: boolean}} [options] `turn` is that of the
+   *   first moment if it is not given
+   */
+  fit({ turn = this.content?.home, isGliding = false } = {}) {
+    this.#demandAlive();
     if (!this.scene || this.isFlying) return;
-    const goal = this.camera.fit(this.scene, { turn: this.content.home });
+    const goal = this.camera.fit(this.scene, { turn: readPlace({ turn }).turn });
     if (isGliding && !this.controls.isReduced) this.camera.glide(goal);
     else this.camera.jump(goal);
     this.#wake();
@@ -523,18 +817,38 @@ export class Viewer {
 
   // -------------------------------------------------------------- pointer
 
-  #pick(x, y) {
-    if (!this.scene) return;
+  /**
+   * What is at a point of the page, such as that of a pointer event, or null. It
+   * is the same as `onPick` would get.
+   *
+   * @param {number} clientX
+   * @param {number} clientY
+   * @returns {object|null}
+   */
+  pick(clientX, clientY) {
+    this.#demandAlive();
+    const { left, top, width, height } = this.element.getBoundingClientRect();
+    const [x, y] = [(2 * (clientX - left)) / width - 1, 1 - (2 * (clientY - top)) / height];
+    return Math.max(Math.abs(x), Math.abs(y)) <= 1 ? this.#find(x, y, ({ kind }) => kind !== "cell")?.source ?? null : null;
+  }
+
+  // What is wanted there, or else close to it, and where that is.
+  #find(x, y, isWanted) {
+    if (!this.scene) return null;
     const { origin, direction } = this.camera.ray(x, y);
-    const isWanted = this.isMeasuring ? ({ kind }) => kind === "atom" : ({ kind }) => kind !== "cell";
     const find = (spread) => this.scene.pick(origin, direction, (source) => source && isWanted(source), spread);
     const hit = find(0) ?? find((2 * NEAR * this.camera.tan) / this.element.clientHeight);
-    const source = hit && this.scene.sources[hit.id];
+    return hit && { source: this.scene.sources[hit.id], position: [...this.scene.primitives.subarray(12 * hit.id, 12 * hit.id + 3)] };
+  }
+
+  #pick(x, y) {
+    if (!this.scene) return;
     if (!this.isMeasuring) {
-      this.onPick(source);
+      this.onPick?.(this.#find(x, y, ({ kind }) => kind !== "cell")?.source ?? null);
       return;
     }
-    if (source) this.ruler.add(source);
+    const hit = this.#find(x, y, ({ kind }) => kind === "atom");
+    if (hit) this.ruler.add({ position: hit.position, ...hit.source });
     else this.ruler.clear();
     this.ruler.draw(this.camera);
     this.toolbar?.update();
@@ -549,6 +863,28 @@ export class Viewer {
   }
 
   // --------------------------------------------------------------- picture
+
+  /**
+   * Draws several frames of the picture at once, without waiting for the screen,
+   * which shows the last one. The usual number finishes the picture, except for
+   * path tracing. A page with many small views does not have to wait
+   * for a frame of the screen for each frame of each view.
+   *
+   * @param {number} [count]
+   */
+  drawNow(count = FRAMES_AT_ONCE) {
+    this.#demandAlive();
+    readNumber(count, "The number of frames", { low: 1 });
+    if (this.isDrawing || this.exposure) return;
+    this.#resize();
+    cancelAnimationFrame(this.request);
+    this.request = null;
+    this.lastTime = performance.now();
+    for (let i = 0; i < count && (i === 0 || this.request); i += 1) {
+      cancelAnimationFrame(this.request);
+      this.#frame(performance.now(), { isAtOnce: true });
+    }
+  }
 
   // To be called after every change: draws frames until nothing changes.
   #wake() {
@@ -569,48 +905,68 @@ export class Viewer {
   }
 
   #go() {
-    if (this.request || document.hidden || this.isLost || this.exposure) return;
+    if (this.request || document.hidden || this.isLost || this.exposure || this.isDestroyed) return;
+    if (this.isDrawing) {
+      this.isWanted = true;
+      return;
+    }
     this.lastTime = performance.now();
     this.request = requestAnimationFrame((time) => this.#frame(time));
   }
 
-  #frame(time) {
+  #frame(time, { isAtOnce = false } = {}) {
     this.request = null;
-    if (!this.scene || document.hidden || this.isLost || this.exposure || !this.canvas.width) return;
+    const canDraw = () => this.scene && !document.hidden && !this.isLost && !this.exposure && this.canvas.width;
+    if (!canDraw()) return;
     this.gpu.timer.poll();
     const seconds = Math.min(0.1, Math.max(0, time - this.lastTime) / 1000);
-    this.#watch(time - this.lastTime);
+    if (!isAtOnce) this.#watch(time - this.lastTime);
     this.lastTime = time;
     if (this.camera.advance(seconds)) {
       if (this.path?.isRunning || this.traced) this.#leaveRest();
       this.still = 0;
       if (this.camera.jumped) this.raster.shiftHistory(this.camera.jumped);
     }
-    this.ruler.draw(this.camera);
-    if (this.#draw(time)) this.request = requestAnimationFrame((t) => this.#frame(t));
+    // What the page changes now is drawn at once.
+    this.isWanted = false;
+    this.isDrawing = true;
+    let isUnfinished = true;
+    try {
+      this.onFrame?.(seconds);
+      if (!canDraw()) return;
+      this.ruler.draw(this.camera);
+      isUnfinished = this.#draw(time);
+    } finally {
+      this.isDrawing = false;
+    }
+    if (isUnfinished || this.isWanted) this.request = requestAnimationFrame((t) => this.#frame(t));
+    else if (!this.planting) this.onRest?.(); // or it goes on when the tree is there
   }
 
   // Draws one frame. Returns whether there is more to do.
   #draw(time) {
+    if (this.isOld) {
+      this.raster.updateScene();
+      this.isOld = false;
+    }
+    if (this.still >= SETTLE_FRAMES && this.scene.isRough) {
+      this.#settle();
+      this.still = PAUSE_FRAMES;
+    }
     if (this.still < STILL_FRAMES) {
       this.#drawMoving();
       return true;
     }
     if (this.isStale && !this.traced) this.#develop(this.moving);
     const quality = QUALITIES[this.choices.quality];
-    if (!this.#isTraced || !this.raster.tree) return this.#rest(); // until the tree is there
+    if (!this.#isTraced || !this.raster.tree) return false;
     if (!this.path.isReady) return true;
     if (this.path.isDone && this.share >= 1 && this.traced) {
       if (this.isStale) this.#develop(this.traced);
-      return this.#rest();
+      return false;
     }
     this.#drawResting(time, quality);
     return true;
-  }
-
-  #rest() {
-    this.onRest?.();
-    return false;
   }
 
   // Light to the picture on the screen.
@@ -624,16 +980,25 @@ export class Viewer {
     const { raster, gpu, canvas } = this;
     const quality = QUALITIES[this.choices.quality];
     const isFull = this.still >= PAUSE_FRAMES;
-    const scale = isFull ? quality.rest : Math.min(quality.scale, this.scale);
+    const measured = this.scale;
+    const scale = isFull ? quality.rest : quality.isSharp ? 1 : Math.min(quality.scale, measured);
     raster.resize(Math.round(scale * canvas.width), Math.round(scale * canvas.height));
     const isStill = this.still > 0;
     this.trust = Math.max(1, (this.trust ?? 1) * 0.93);
+    // A sharp picture gets fewer frames where others get fewer pixels.
+    const nFrames = quality.isSharp && !isStill ? Math.max(1, Math.round(SHARP_FRAMES * measured ** 2)) : 1;
+    const moving = this.hasMoved || quality.isSharp ? SHARE_OF_MOVED : SHARE;
+    this.hasMoved = false;
     const draw = () => {
       const isProbed = raster.probe(isStill ? 8 : 4);
-      const [jx, jy] = quasiRandom(raster.nFrames % 1024);
-      const { width, height } = raster.screens;
-      const view = this.#view([(2 * jx - 1) / width, (2 * jy - 1) / height]);
-      raster.render(view, { isStill, share: isStill ? Math.max(1 / (this.still + 1), 1 / 32) : 0.12, trust: this.trust });
+      let view;
+      for (let k = 0; k < nFrames; k += 1) {
+        const [jx, jy] = quasiRandom(raster.nFrames % 1024);
+        const { width, height } = raster.screens;
+        view = this.#view([(2 * jx - 1) / width, (2 * jy - 1) / height]);
+        const share = isStill ? Math.max(1 / (this.still + 1), 1 / 32) : nFrames > 1 ? 1 / (k + 1) : moving;
+        raster.render(view, { isStill: isStill || k > 0, share, trust: this.trust });
+      }
       this.moving = raster.focus(view, this.#lens());
       this.#develop(this.moving);
       return isProbed;
@@ -641,7 +1006,7 @@ export class Viewer {
     let isProbed = false;
     if (isStill || gpu.timer.isBusy) isProbed = draw();
     else gpu.timer.measure(() => { isProbed = draw(); }, (time) => {
-      if (time > FRAME_LIMIT && scale === this.scale) this.#shrink(Math.sqrt(FRAME_LIMIT / 2 / time));
+      if (time > FRAME_LIMIT && measured === this.scale && (quality.isSharp || scale === measured)) this.#shrink(Math.sqrt(FRAME_LIMIT / 2 / time));
     });
     this.still = isProbed || !isStill ? this.still + 1 : this.still;
   }
@@ -722,9 +1087,4 @@ export class Viewer {
       shift: this.raster.shift,
     };
   }
-}
-
-function rendererName(gl) {
-  const info = gl.getExtension("WEBGL_debug_renderer_info");
-  return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "";
 }

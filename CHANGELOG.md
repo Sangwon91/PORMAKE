@@ -270,6 +270,18 @@ methods are the same as well. Please check these points:
 - `Framework.bond_images`: the cell in which the second atom of each bond lies. It stays
   right when you edit `atoms` or `bonds`, for example when you copy relaxed coordinates
   back into a framework and write it with `write_cif`.
+- `Framework.atom_slots` tells which slot of the net each atom belongs to, also after atoms
+  were relaxed or reordered, and for stacked layers and interpenetrating nets.
+- `info["before_settling"]` holds the scaled net and the placed blocks from before they
+  settled. Together with `info["located_bbs"]` and the atoms, it shows the steps of a build
+  in one frame.
+- `Locator.calculate_rmsds` compares many blocks with one or many local structures. The
+  numbers are those of `calculate_rmsd`, and it is 4 to 11 times faster for three or more
+  connection points. The command and the web page use it.
+- Other web pages can use the 3D view: `Viewer` shows scenes whose parts move, `Painter`
+  makes pictures without a view, and `destroy` gives everything back. The
+  [Handbook](./docs/handbook/architecture.md#the-3d-view-for-other-pages) says what they can
+  rely on.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - Type information for type checkers (`py.typed`).
 - A [Handbook](./docs/handbook/index.md) for contributors and

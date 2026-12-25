@@ -494,6 +494,11 @@ class Builder:
                 Vacancies without any atom do not count.
             ``settled``
                 Whether the blocks and the cell were moved in the end.
+            ``before_settling``
+                Dictionary with the ``topology`` and the ``located_bbs`` from
+                before that, in the same frame: the scaled net and the blocks
+                where they were put on it. Where a block replaces another one,
+                as a cap does, it holds the other one.
             ``strain``, ``strain_before``
                 What is wrong with an average bond between two blocks, in the
                 end and before anything settled. A gap of 0.1 angstrom or a
@@ -629,7 +634,7 @@ class Builder:
             self._warn_no_room(topology, draft)
         if may_settle and draft.has_room:
             _warn_strain(topology, result.strain)
-        if draft.loose_cell == "volume" != result.loose_cell:
+        if draft.loose_cell == "volume" != result.before.loose_cell:
             logger.warning(
                 "%s folds up with these building blocks, so they do not "
                 "determine its volume. It was held at half the volume that "
@@ -670,6 +675,10 @@ class Builder:
             "relax_obj": draft.relax_obj,
             "loose_cell": draft.loose_cell,
             "settled": settled.changed,
+            "before_settling": {
+                "topology": result.before.net,
+                "located_bbs": result.before.located_bbs,
+            },
             "strain": result.strain,
             "strain_before": settled.strain_before / n_joints,
             "settled_symmetry": settled.space_group or None,
@@ -778,13 +787,13 @@ class Builder:
         supercell = _suggest_supercell(draft, orientations)
         if optimize and draft.has_room:
             draft = _turn_alike(topology, draft, edges, given)
-        loose_cell = draft.loose_cell
+        before = draft
         draft = _settle(draft, edges, gap, topology.atoms.cell[:], may_settle)
         if draft.settled.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
             edges
         ):
             supercell = None
-        return _Structure(topology, edges, draft, loose_cell, supercell)
+        return _Structure(topology, edges, before, draft, supercell)
 
     def _locate_nodes(
         self, topology, bbs, permutations, given, gains, accuracy
@@ -1289,18 +1298,17 @@ class _Structure:
         The net before it was scaled.
     edges : list
         Its edges with their ends.
-    draft : _Draft
-        The settled structure. Nothing is missing in it yet.
-    loose_cell : str or None
-        The one of ``draft`` before it settled.
+    before, draft : _Draft
+        The structure before and after it settled. Nothing is missing in it
+        yet.
     better_supercell : tuple of int or None
         Repeats of the net that promise a better arrangement.
     """
 
     topology: Topology
     edges: list
+    before: _Draft
     draft: _Draft
-    loose_cell: str | None
     better_supercell: tuple[int, int, int] | None
 
     @property

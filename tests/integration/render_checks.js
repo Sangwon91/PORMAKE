@@ -454,6 +454,42 @@ const CHECKS = {
     equal(sizesOfParts(loose).length, 2, "parts without owners");
   },
 
+  // Bent linkers push the clusters of a primitive cubic framework aside, to and
+  // fro, and all of its 27 corners still need one, no matter how large the cell is.
+  async blocks_beside_a_face_are_on_it_if_the_net_says_so() {
+    const cube = (size) => [0, 1, 2].map((k) => [0, 1, 2].map((i) => (i === k ? size : 0)));
+    const corners = Array.from({ length: 8 }, (_, i) => [i & 1, (i >> 1) & 1, i >> 2]);
+    const count = (one, isWanted, options) => drawCrystal(one, options).origins.filter(({ index }) => isWanted(index)).length;
+    for (const [length, shift] of [[8, 0.3], [22, 0.5], [60, 1]]) {
+      const crystal = { cell: cube(length), atoms: [], bonds: [] };
+      for (const corner of corners) {
+        const side = corner.reduce((a, b) => a + b) % 2 ? -1 : 1;
+        crystal.atoms.push({ symbol: "Zn", fraction: corner.map((v) => v / 2 + (side * shift) / length) });
+      }
+      corners.forEach((corner, i) => [0, 1, 2].forEach((k) => {
+        const linker = crystal.atoms.push({ symbol: "C", fraction: corner.map((v, j) => v / 2 + (j === k ? 0.25 : 0)) }) - 1;
+        crystal.bonds.push([i, linker, [0, 0, 0]], [linker, i ^ (1 << k), [0, 1, 2].map((j) => (j === k ? corner[k] : 0))]);
+      }));
+      const owners = crystal.atoms.map((_, i) => i);
+      equal(count(crystal, (i) => i < 8, { owners }), 27, `clusters of 2 x 2 x 2 cells, ${length} angstrom long`);
+    }
+    // Rows of two blocks along x, side by side. Both are drawn on both sides of
+    // the cell along y and z. Along x the net puts them half a cell apart, so only
+    // the first one is on the face, however close the second one is.
+    const row = (size, away) => ({
+      cell: cube(size),
+      atoms: [0, away / size].map((x) => ({ symbol: "C", fraction: [x, 0, 0] })),
+      bonds: [[0, 1, [0, 0, 0]], [1, 0, [1, 0, 0]], [0, 0, [0, 1, 0]], [0, 0, [0, 0, 1]], [1, 1, [0, 1, 0]], [1, 1, [0, 0, 1]]],
+    });
+    for (const [size, away] of [[60, 0.5], [60, 1.7], [6, 0.3], [6, 0.75]]) {
+      const drawn = (index) => count(row(size, away), (i) => i === index, { owners: [0, 1] });
+      equal(drawn(0), 8, `the block on the face of a cell of ${size} angstrom`);
+      equal(drawn(1), 4, `the block ${away} angstrom beside it`);
+    }
+    equal(count(row(60, 0.5), (i) => i === 1), 4, "an atom beside the face");
+    equal(count(row(60, 0.01), (i) => i === 1), 8, "an atom that rounding moved away from it");
+  },
+
   async layers_are_framed_without_their_tall_cell() {
     const drawn = drawNet(SQUARES);
     equal(drawn.filter(({ nodes }) => !nodes).length, 16, "nodes");
