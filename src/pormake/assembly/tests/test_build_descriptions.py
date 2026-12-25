@@ -79,6 +79,8 @@ def summary(framework):
         # An exact square and one from a crystal.
         ("nbo", ["N409"], "E14"),
         ("nbo", [IRREGULAR_WHEEL], "E14"),
+        # Its volume was between 26,731 and 27,740 cubic angstrom.
+        ("nbo", ["N409"], "E6"),
         # Its volume was between 17,261 and 18,812 cubic angstrom.
         ("nbo", [IRREGULAR_WHEEL], "E6"),
         ("tbo", ["N10", IRREGULAR_WHEEL], None),

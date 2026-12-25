@@ -360,7 +360,7 @@ def _choose_improvement(given, candidates, before, same):
         motions = _motions_of(given, best)
         moved = *_with_own_shapes(model, best, motions[-1], same), motions
         if best.skew <= SAME_CELL:
-            moved = _in_given_lattice(given, moved, same)
+            moved = _in_given_lattice(given, best, moved, same)
         arrangement, strain, motions = moved
         accepted = before - same
         if best.strain < before + same:
@@ -431,12 +431,37 @@ def _motions_of(given, candidate):
     list of scipy.sparse.csr_matrix
         The narrower choice first.
     """
-    symmetry = given.symmetry
-    action = symmetry.action(candidate.members, candidate.arrangement.cell)
-    blocks = scipy.sparse.identity(6 * given.model.n)
+    action = given.symmetry.action(
+        candidate.members, candidate.arrangement.cell
+    )
+    return _motions(given, action, candidate.strains)
+
+
+def _motions(given, action, strains):
+    """Return motions of blocks with a symmetry or without, in the same cells.
+
+    Parameters
+    ----------
+    given : _Given
+        The blocks and their symmetry.
+    action : Action
+        The operations that the blocks may keep.
+    strains : numpy.ndarray of shape (k, 6)
+        What the cell may do. The operations keep it.
+
+    Returns
+    -------
+    list of scipy.sparse.csr_matrix
+        The narrower choice first.
+    """
+    n_turns = 6 * given.model.n
+    layers = given.symmetry.layers
+    symmetric = symmetric_motions(action, layers)[:n_turns]
+    # The last columns are the strains that the operations allow.
+    symmetric = symmetric[:, : -len(kept_strains(action, layers)) or None]
     return [
-        symmetric_motions(action, symmetry.layers),
-        scipy.sparse.block_diag([blocks, candidate.strains.T], "csr"),
+        scipy.sparse.block_diag([blocks, strains.T], "csr")
+        for blocks in (symmetric, scipy.sparse.identity(n_turns))
     ]
 
 
@@ -449,19 +474,25 @@ def _tolerated(strain, same):
     return (strain**0.5 + same**0.5) ** 2
 
 
-def _in_given_lattice(given, found, same):
+def _in_given_lattice(given, candidate, found, same):
     """Keep the symmetry of the given cell if that costs little strain.
 
     Linkers without symmetry, like a ring with one substituent, are turned at
     random, and every such arrangement pulls the cell a little askew. In a
     crystal this averages out.
 
+    The blocks keep the symmetry that was found for them. Without it, they
+    would slide off a ridge by chance, to a side that depends on how the net
+    is described.
+
     Parameters
     ----------
     given : _Given
         The given arrangement.
+    candidate : _Candidate
+        A better arrangement with symmetric blocks.
     found : tuple of (Arrangement, float, list of scipy.sparse.csr_matrix)
-        A better arrangement, its strain and how it may move.
+        The same with the blocks at hand, its strain and how it may move.
     same : float
         Strain that is not noticeable.
 
@@ -477,20 +508,17 @@ def _in_given_lattice(given, found, same):
         *symmetry.closed_groups([members])
     ]:
         return found
-    action = symmetry.action(members, arrangement.cell)
-    motions = scipy.sparse.block_diag(
-        [
-            scipy.sparse.identity(6 * model.n),
-            kept_strains(action, symmetry.layers).T,
-        ],
-        "csr",
-    )
-    fractional = arrangement.centers @ np.linalg.inv(arrangement.cell)
-    start = arrangement._replace(
-        centers=fractional @ action.cell, cell=action.cell
-    )
-    held, cost = model.relax(start, motions, LAST_STEPS)
-    return (held, cost, [motions]) if cost < _tolerated(strain, same) else found
+    start = candidate.arrangement
+    lattice = symmetry.action(members, start.cell)
+    fractional = start.centers @ np.linalg.inv(start.cell)
+    start = start._replace(centers=fractional @ lattice.cell, cell=lattice.cell)
+    action = symmetry.action(candidate.members, start.cell)
+    motions = _motions(given, action, kept_strains(lattice, symmetry.layers))
+    with given.symmetric_shapes(action, start):
+        start, cost = model.relax(start, motions[0], LAST_STEPS)
+    held = candidate._replace(arrangement=start, strain=cost)
+    held, cost = _with_own_shapes(model, held, motions[-1], same)
+    return (held, cost, motions) if cost < _tolerated(strain, same) else found
 
 
 def _is_worse(model, arrangement, closest):

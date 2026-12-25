@@ -16,6 +16,9 @@ from .twist import CLASH_WEIGHT
 # small turns come first, since the first of equally good ones is taken.
 ANGLES = np.array(sorted(range(-55, 65, 5), key=abs))
 MAX_SWEEPS = 5
+# A group of one block is that of another one if its carbon atom is this close
+# (angstrom). Caps keep the atoms of the linker where they are.
+SAME_CARBON = 0.1
 
 
 def find_methyls(bb):
@@ -44,20 +47,49 @@ def find_methyls(bb):
     return found
 
 
-def turn_methyls(bbs, cell):
-    """Turn the methyl groups that overlap with other atoms.
+def follow_methyls(bb, other):
+    """Turn the methyl groups of a placed block like those in the same places.
+
+    Parameters
+    ----------
+    bb : BuildingBlock
+        The block. It is modified.
+    other : BuildingBlock
+        A block that it takes the place of, or a part of it. Groups that this
+        one does not have stay as they are.
+    """
+    methyls = find_methyls(bb)
+    others = find_methyls(other) if methyls else []
+    if not others:
+        return
+    there = other.atoms.positions
+    centers = there[[atom for _, atom, _ in others]]
+    for _, atom, light in methyls:
+        distances = np.linalg.norm(centers - bb.atoms.positions[atom], axis=1)
+        nearest = int(np.argmin(distances))
+        if distances[nearest] < SAME_CARBON:
+            bb.atoms.positions[light] = there[others[nearest][2]]
+
+
+def gather_methyls(bbs):
+    """List the methyl groups and the atoms of placed blocks.
 
     Parameters
     ----------
     bbs : list of BuildingBlock or None
-        Placed blocks. They are not modified.
-    cell : numpy.ndarray of shape (3, 3)
-        Unit cell of the structure.
 
     Returns
     -------
-    dict
-        Maps the places in the list whose blocks changed to new ones.
+    methyls : list of tuple
+        The place of the block in the list, and the numbers of the atoms as in
+        :func:`find_methyls`, counted through all blocks.
+    starts : dict
+        The number of the first atom of each block.
+    positions : numpy.ndarray of shape (n, 3)
+        Those of all atoms, connection points included. None without a methyl
+        group.
+    numbers : numpy.ndarray of int, shape (n,)
+        Their atomic numbers. None without a methyl group.
     """
     known, methyls, starts, n_atoms = {}, [], {}, 0
     for slot, bb in enumerate(bbs):
@@ -73,11 +105,44 @@ def turn_methyls(bbs, cell):
         ]
         n_atoms += len(bb.atoms)
     if not methyls:
-        return {}
-
+        return methyls, starts, None, None
     present = [bbs[slot] for slot in starts]
     positions = np.concatenate([bb.atoms.positions for bb in present])
     numbers = np.concatenate([bb.atoms.numbers for bb in present])
+    return methyls, starts, positions, numbers
+
+
+def moved_blocks(bbs, slots, starts, positions):
+    """Return copies of some blocks with other positions of their atoms.
+
+    The other parameters are those that :func:`gather_methyls` takes and returns.
+    """
+    result = {}
+    for slot in slots:
+        result[slot] = bbs[slot].copy()
+        rows = slice(starts[slot], starts[slot] + len(bbs[slot].atoms))
+        result[slot].atoms.set_positions(positions[rows])
+    return result
+
+
+def turn_methyls(bbs, cell):
+    """Turn the methyl groups that overlap with other atoms.
+
+    Parameters
+    ----------
+    bbs : list of BuildingBlock or None
+        Placed blocks. They are not modified.
+    cell : numpy.ndarray of shape (3, 3)
+        Unit cell of the structure.
+
+    Returns
+    -------
+    dict
+        Maps the places in the list whose blocks changed to new ones.
+    """
+    methyls, starts, positions, numbers = gather_methyls(bbs)
+    if not methyls:
+        return {}
     radii = np.where(numbers > 0, clash_radii(numbers), 0.0)
     around = _find_neighbors(positions, numbers, radii, cell, methyls)
 
@@ -110,12 +175,7 @@ def turn_methyls(bbs, cell):
         if settled:
             break
 
-    result = {}
-    for slot in changed:
-        result[slot] = bbs[slot].copy()
-        rows = slice(starts[slot], starts[slot] + len(bbs[slot].atoms))
-        result[slot].atoms.set_positions(positions[rows])
-    return result
+    return moved_blocks(bbs, changed, starts, positions)
 
 
 def _turned(positions, parent, atom, light):

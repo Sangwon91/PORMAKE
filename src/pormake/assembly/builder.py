@@ -21,7 +21,9 @@ The build proceeds in stages:
 4. pick the orientations again now that the shape of the net is known, and
    keep the best structure;
 5. let all blocks settle together with the cell (:mod:`~pormake.assembly.settling`);
-6. exchange the blocks that only take the place of others, such as the caps of
+6. turn the methyl groups by the symmetry of all other atoms
+   (:mod:`~pormake.assembly.methyl_symmetry`);
+7. exchange the blocks that only take the place of others, such as the caps of
    a missing linker (:mod:`~pormake.assembly.capping`). Up to here the others stand in
    their slots, so a defect moves nothing else.
 
@@ -68,7 +70,9 @@ from .fits import (
 from .framework import MAX_BOND_LENGTH, Framework
 from .layers import finite_axes, gather, pack
 from .locator import Locator
-from .methyl import turn_methyls
+from .methyl import find_methyls, follow_methyls, turn_methyls
+from .methyl_symmetry import SAME_CONTACT as SAME_METHYL_CONTACT
+from .methyl_symmetry import turn_together
 from .orientation import LONELY_WEIGHT, NodeOrientations
 from .scaler import Scaler, _resize
 from .twist import (
@@ -193,13 +197,17 @@ class _Draft:
         It adds up twists, gaps and bends of the joints, overlapping atoms,
         and atoms without a partner. It is infinite if the cell has collapsed.
         """
-        overlap = total_overlap(
-            self.atoms, self.bonds, self.bond_images, self.owners
-        )
         return (
             self.joints.strain
-            + CLASH_WEIGHT * overlap
+            + CLASH_WEIGHT * self.overlap
             + LONELY_WEIGHT * len(self.lonely)
+        )
+
+    @cached_property
+    def overlap(self):
+        """How much atoms overlap, see :func:`~pormake.contacts.total_overlap`."""
+        return total_overlap(
+            self.atoms, self.bonds, self.bond_images, self.owners
         )
 
     @cached_property
@@ -649,6 +657,11 @@ class Builder:
             better = None
         topology, edges, draft = result.topology, result.edges, result.draft
         settled, n_joints = draft.settled, result.n_joints
+        blocks_before = result.before.located_bbs
+        if optimize and draft.has_room:
+            draft, blocks_before = _turn_methyls_together(
+                draft, blocks_before, edges
+            )
         if stand_ins:
             draft = self._exchange(draft, edges, stand_ins, given, optimize)
         chiral = tuple(i for i in draft.mirrored if not is_achiral(bbs[i]))
@@ -716,7 +729,7 @@ class Builder:
             "settled": settled.changed,
             "before_settling": {
                 "topology": result.before.net,
-                "located_bbs": result.before.located_bbs,
+                "located_bbs": blocks_before,
             },
             "strain": result.strain,
             "strain_before": settled.strain_before / n_joints,
@@ -1538,16 +1551,24 @@ def _put_in_place(bb, there):
 
     ``there`` is a placed copy of the other block.
     """
-    placed = _moved_along(bb, bb.replaces, there)
-    placed.replaces = _moved_along(bb.replaces, bb.replaces, there)
+    original = bb.replaces
+    placed = _moved_along(bb, original, there)
+    placed.replaces = _moved_along(original, original, there)
+    # The methyl groups that are left have turned in the whole structure.
+    follow_methyls(placed, there)
+    follow_methyls(placed.replaces, there)
     return placed
 
 
 def _moved_along(bb, start, stop):
     """Return a block moved like another one, given before and after."""
     origin, target = start.centroid, stop.centroid
+    solid = np.ones(len(start.atoms), dtype=bool)
+    for _, _, light in find_methyls(start):
+        solid[light] = False
     turn, _ = superimpose(
-        stop.atoms.positions - target, start.atoms.positions - origin
+        stop.atoms.positions[solid] - target,
+        start.atoms.positions[solid] - origin,
     )
     moved = bb.copy()
     moved.atoms.positions = (bb.atoms.positions - origin) @ turn + target
@@ -2037,6 +2058,70 @@ def _turn_methyls(draft, edges):
         **_connect(draft.net, edges, located_bbs, draft.permutations, groups),
     )
     return result if result.strain <= nearly(draft.strain) else draft
+
+
+def _turn_methyls_together(draft, before, edges):
+    """Turn all methyl groups of a finished structure by its symmetry.
+
+    Parameters
+    ----------
+    draft : _Draft
+        The structure.
+    before : list of BuildingBlock or None
+        Its blocks before they settled.
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+
+    Returns
+    -------
+    draft : _Draft
+        The structure with other hydrogen atoms.
+    before : list of BuildingBlock or None
+        The blocks from before with the same ones, so that every block still
+        moves as a whole when it settles.
+    """
+    turned = turn_together(draft.located_bbs, draft.net.atoms.cell[:])
+    if not turned:
+        return draft, before
+    given = before
+    located_bbs, before = list(draft.located_bbs), list(before)
+    for slot, bb in turned.items():
+        before[slot] = (
+            _laid_like(bb, located_bbs[slot], before[slot])
+            if draft.settled.changed
+            else bb
+        )
+        located_bbs[slot] = bb
+    result = replace(
+        draft,
+        **_connect(draft.net, edges, located_bbs, draft.permutations),
+    )
+    closer = result.contact < draft.contact - SAME_METHYL_CONTACT
+    if closer and result.overlap > draft.overlap:
+        # Where the groups were turned one by one, there was more room.
+        return draft, given
+    return result, before
+
+
+def _laid_like(bb, here, there):
+    """Return a block where another copy of it lies.
+
+    Parameters
+    ----------
+    bb : BuildingBlock
+        The block. Its atoms may differ a little from those of the others.
+    here, there : BuildingBlock
+        Equal blocks in two places, the first one where ``bb`` is.
+    """
+    start, stop = here.atoms.positions, there.atoms.positions
+    center, goal = start.mean(axis=0), stop.mean(axis=0)
+    rotation, _ = superimpose(stop - goal, start - center)
+    laid = bb.copy()
+    moved = (bb.atoms.positions - center) @ rotation + goal
+    # What did not change is where it was, to the last digit.
+    same = (bb.atoms.positions == start).all(axis=1)
+    laid.atoms.set_positions(np.where(same[:, None], stop, moved))
+    return laid
 
 
 def _settle(draft, edges, gap, regular_cell, may_settle):

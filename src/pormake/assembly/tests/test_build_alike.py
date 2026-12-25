@@ -1,8 +1,9 @@
 """Linkers that a net makes equivalent are turned alike.
 
 The space group of the finished atoms is found with spglib, which knows
-neither the net nor the blocks. Hydrogen atoms are left out, since methyl
-groups turn freely.
+neither the net nor the blocks. Hydrogen atoms are left out, since those of
+methyl groups cannot follow every operation. ``test_build_methyls.py`` is
+about them.
 """
 
 import ase

@@ -260,14 +260,14 @@ def test_order_of_the_operations_does_not_matter(monkeypatch, seed):
     """It decides which one of several equivalent subgroups is tried."""
     structure = joined_blocks(build("lon", "N_tetrahedral_Zn", "E_imidazolate"))
     settled = settle(*structure)
-    find = operations._lattice_rotations
+    find = operations.lattice_rotations
 
     def shuffled(cell, tolerance):
         rotations = find(cell, tolerance)
         order = np.random.default_rng(seed).permutation(len(rotations))
         return rotations[order]
 
-    monkeypatch.setattr(operations, "_lattice_rotations", shuffled)
+    monkeypatch.setattr(operations, "lattice_rotations", shuffled)
     again = settle(*structure)
     assert again.space_group == settled.space_group
     assert again.strain == pytest.approx(settled.strain, abs=1e-3)
@@ -727,7 +727,9 @@ class TestUnusualNets:
         assert settled.changed
         assert settled.strain < settled.strain_before
         before, after = (blocks, cell), (settled.blocks, settled.cell)
-        assert not passages(before, after, joints, parts)
+        # With 40 steps, strands that glide past each other are mistaken for
+        # strands that cross. From 160 steps on, none are.
+        assert not passages(before, after, joints, parts, n_steps=320)
 
     def test_other_links_are_refused(self, monkeypatch):
         structure = joined_blocks(on_all_edges(two_cubic_nets(), "E6"))
