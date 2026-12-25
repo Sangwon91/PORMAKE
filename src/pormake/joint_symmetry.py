@@ -44,6 +44,15 @@ MAX_ASYMMETRY = 0.2
 # which is half the length of a triple bond between two carbon atoms.
 MAX_ATOM_SHIFT = 0.6
 
+# An operation maps an arrangement onto itself if every atom and connection
+# point ends this close (angstrom) to its image, and every block is turned as its
+# image (degrees). Copies of a draft in a larger cell differ by 1e-5.
+EXACT = 1e-3
+
+# The same where only the largest turn counts, which is compared with a degree or
+# more. Blocks from crystals are not quite as symmetric as their type.
+NEARLY_EXACT = 0.02
+
 # A structure with more operations times blocks than this, like a supercell of
 # thousands of blocks, is relaxed without symmetry, to save memory.
 MAX_IMAGES = 1_000_000
@@ -67,6 +76,10 @@ class Action:
         The same for connection points, counted through all blocks.
     cell : numpy.ndarray of shape (3, 3)
         A cell that has the symmetry.
+    group : pormake.subgroups._Group or None
+        The group that the operations are from, None if they are no group.
+    members : numpy.ndarray of int, shape (g,)
+        Their numbers in it.
     """
 
     rotations: np.ndarray
@@ -75,6 +88,8 @@ class Action:
     bodies: np.ndarray
     points: np.ndarray
     cell: np.ndarray
+    group: _Group | None
+    members: np.ndarray
 
     def subset(self, members):
         """Return the action of some of the operations."""
@@ -85,7 +100,44 @@ class Action:
             self.bodies[members],
             self.points[members],
             self.cell,
+            self.group,
+            self.members[members],
         )
+
+    def factors(self):
+        """Return short lists of operations whose products are all.
+
+        Returns
+        -------
+        list of numpy.ndarray of int
+            One operation for each rotation, and the translations that follow.
+            Lists with nothing but the identity are left out.
+        """
+        if self.group is None:
+            return [np.arange(len(self.members))]
+        kinds = self.members // self.group.n_t
+        rotations = np.unique(kinds, return_index=True)[1]
+        lists = rotations, np.flatnonzero(kinds == 0)
+        return [chosen for chosen in lists if len(chosen) > 1]
+
+    def mean(self, values, images, turns):
+        """Return the mean of what all operations make of some vectors.
+
+        Parameters
+        ----------
+        values : numpy.ndarray of shape (k, 3)
+            The vectors.
+        images : numpy.ndarray of int, shape (g, k)
+            The place that each operation moves each of them to.
+        turns : numpy.ndarray of shape (g, 3, 3)
+            What it does to vectors as rows.
+        """
+        for chosen in self.factors():
+            total = np.zeros_like(values)
+            for image, turn in zip(images[chosen], turns[chosen], strict=True):
+                total[image] += values @ turn
+            values = total / len(chosen)
+        return values
 
     def orbits(self):
         """Return the first image of each block and what leads back.
@@ -150,6 +202,7 @@ class Symmetry:
             operations = found if n_images <= MAX_IMAGES else _IDENTITY
         group = _Group(operations, self.net) if unique is not None else None
         self.full = Subgroup(group, np.arange(group.order if group else 1))
+        self._symbols = {}
 
     def min_volume(self, cell):
         """Return the volume below which the net counts as folded up.
@@ -186,24 +239,44 @@ class Symmetry:
         cell : numpy.ndarray of shape (3, 3)
             Lattice vectors as rows.
         """
-        n = self.model.n
-        if self.full.group is None:
-            slots = np.arange(self.net.n_slots)[None]
-            rotations = np.eye(3, dtype=int)[None]
-        else:
-            slots = self.full.group.slot_permutations[members]
-            rotations = self.full.group.operations.rotations[
-                members // self.full.group.n_t
-            ]
-        cell = _symmetric_cell(cell, rotations)
+        rotations, hands, bodies, points = (
+            table[members] for table in self._images
+        )
+        cell = _symmetric_cell(cell, np.unique(rotations, axis=0))
         inverse = np.linalg.inv(cell)
         return Action(
             rotations,
             inverse @ np.swapaxes(rotations, 1, 2) @ cell,
-            np.rint(np.linalg.det(rotations)),
+            hands,
+            bodies,
+            points,
+            cell,
+            self.full.group,
+            members,
+        )
+
+    @cached_property
+    def _images(self):
+        """Return what all operations do, whatever the cell.
+
+        Returns
+        -------
+        tuple of numpy.ndarray
+            The attributes ``rotations``, ``hands``, ``bodies`` and ``points``
+            of :class:`Action`.
+        """
+        n, group = self.model.n, self.full.group
+        if group is None:
+            slots = np.arange(self.net.n_slots)[None]
+            rotations, n_t = np.eye(3, dtype=int)[None], 1
+        else:
+            slots, n_t = group.slot_permutations, group.n_t
+            rotations = group.operations.rotations
+        return (
+            np.repeat(rotations, n_t, axis=0),
+            np.repeat(np.rint(np.linalg.det(rotations)), n_t),
             slots[:, :n],
             self._image_points(rotations, slots[:, n:] - n),
-            cell,
         )
 
     @cached_property
@@ -216,22 +289,30 @@ class Symmetry:
         )
 
     def _image_points(self, rotations, joints):
-        """Return the image of every connection point under operations."""
+        """Return the image of every connection point under operations.
+
+        Parameters
+        ----------
+        rotations : numpy.ndarray of int, shape (p, 3, 3)
+        joints : numpy.ndarray of int, shape (p t, m)
+            The joint that each joint is mapped to by each rotation, followed
+            by each translation.
+        """
         first, second = self._point_numbers
         n_points = sum(map(len, self.model.points))
-        images = np.tile(np.arange(n_points), (len(rotations), 1))
-        vectors = self.net.vectors()
-        for image, rotation, target in zip(
-            images, rotations, joints, strict=True
-        ):
+        images = np.tile(np.arange(n_points), (len(joints), 1))
+        vectors = self.net.vectors() @ self.lattice
+        n_t = len(joints) // len(rotations)
+        for p, rotation in enumerate(rotations):
+            rows = slice(p * n_t, (p + 1) * n_t)
+            target = joints[rows]
             # A joint may be mapped to another one with its sides exchanged.
-            moved = vectors @ rotation.T @ self.lattice
-            along = vectors[target] @ self.lattice
+            moved = self.net.vectors() @ rotation.T @ self.lattice
             # Blocks at the same place are joined by a vector of length zero.
             # Then there is no operation but the identity.
-            same = np.einsum("mi,mi->m", moved, along) >= 0
-            image[first] = np.where(same, first[target], second[target])
-            image[second] = np.where(same, second[target], first[target])
+            same = np.einsum("mi,tmi->tm", moved, vectors[target]) >= 0
+            images[rows, first] = np.where(same, first[target], second[target])
+            images[rows, second] = np.where(same, second[target], first[target])
         return images
 
     def closed_groups(self, chosen):
@@ -299,7 +380,7 @@ class Symmetry:
         back = np.rint(np.linalg.inv(rotation)).astype(int)
         cell = _symmetric_cell(arrangement.cell, back[None])
         turn = np.linalg.solve(arrangement.cell, rotation.T @ cell)
-        operation = replace(operation, turns=turn[None], cell=cell)
+        operation = replace(operation, turns=turn[None], cell=cell, group=None)
         comparison = shapes.compare(operation, arrangement)
         return symmetrized(self, operation, comparison, arrangement)
 
@@ -319,7 +400,7 @@ class Symmetry:
         Subgroup
             The full group if there is no such group.
         """
-        elements = np.flatnonzero(np.isfinite(comparison.turns).all(axis=1))
+        elements = np.flatnonzero(np.isfinite(comparison.turns))
         if len(elements) == len(comparison.turns) or not _is_closed(
             self.full.group, elements
         ):
@@ -339,8 +420,7 @@ class Symmetry:
             return self.full
         members = np.sort(members)
         return Subgroup(
-            _Group(group.subset(members), self.net),
-            _subset_elements(group, members),
+            group.subgroup(members), _subset_elements(group, members)
         )
 
     def subgroups(self, parent, seen):
@@ -361,7 +441,7 @@ class Symmetry:
             key = np.sort(members).tobytes()
             if key not in seen:
                 seen.add(key)
-                group = _Group(parent.group.subset(elements), self.net)
+                group = parent.group.subgroup(elements)
                 found.append(Subgroup(group, members))
         return found
 
@@ -373,11 +453,15 @@ class Symmetry:
         """
         if self.full.group is None or len(members) == 1:
             return "P1"
-        operations = self.full.group.subset(np.sort(members))
-        try:
-            return _space_group(self.lattice, operations)[0]
-        except ModuleNotFoundError:
-            return ""
+        members = np.sort(members)
+        key = members.tobytes()
+        if key not in self._symbols:
+            operations = self.full.group.subset(members)
+            try:
+                self._symbols[key] = _space_group(self.lattice, operations)[0]
+            except ModuleNotFoundError:
+                self._symbols[key] = ""
+        return self._symbols[key]
 
 
 def _symmetric_cell(cell, rotations):
@@ -473,6 +557,26 @@ def _products(group, first, second):
     )
 
 
+def _generated(group, generators):
+    """Return the numbers of all elements of the group that some generate."""
+    found = np.zeros(group.order, dtype=bool)
+    found[0] = True
+    elements, used = np.zeros(1, dtype=int), []
+    for generator in generators:
+        if found[generator]:
+            continue
+        used.append(generator)
+        # The new group consists of parts as large as the old one.
+        parts, smaller = [0], elements
+        for part in parts:
+            for image in _products(group, used, [part])[:, 0].tolist():
+                if not found[image]:
+                    parts.append(image)
+                    found[_products(group, [image], smaller)[0]] = True
+        elements = np.flatnonzero(found)
+    return elements
+
+
 def _inverse(group, element):
     """Return the element that undoes another one."""
     back = int(np.argmin(group.product[element // group.n_t]))
@@ -485,7 +589,8 @@ def _is_closed(group, members):
     """Return whether the products of some elements are among them."""
     if len(members) in (1, group.order):
         return True
-    return bool(np.isin(_products(group, members, members), members).all())
+    # A table of all products takes hundreds of megabytes for a large group.
+    return len(_generated(group, members)) == len(members)
 
 
 def _subset_elements(group, members):
@@ -505,20 +610,35 @@ class Comparison:
 
     Attributes
     ----------
-    corrections : numpy.ndarray of shape (g, n, 3, 3)
-        Per operation the rotation that turns each block onto the image of
-        the block that is mapped to it.
-    turns : numpy.ndarray of shape (g, n)
-        The angles of these rotations in degrees, infinite where the image is
-        another block or has the other hand.
+    corrections : numpy.ndarray of shape (u, n, 3, 3)
+        The rotations that turn each block onto the image of the block that is
+        mapped to it. Many operations share them.
+    rows : numpy.ndarray of int, shape (g,)
+        Which of them belong to each operation.
+    turns : numpy.ndarray of shape (g,)
+        The largest angle of these rotations in degrees, infinite where some
+        image is another block or has the other hand.
     """
 
     corrections: np.ndarray
+    rows: np.ndarray
     turns: np.ndarray
 
     def subset(self, members):
         """Return the comparison for some of the operations."""
-        return Comparison(self.corrections[members], self.turns[members])
+        return Comparison(
+            self.corrections, self.rows[members], self.turns[members]
+        )
+
+    def mean_correction(self):
+        """Return the mean of the corrections over all operations.
+
+        Returns
+        -------
+        numpy.ndarray of shape (n, 3, 3)
+        """
+        weights = np.bincount(self.rows, minlength=len(self.corrections))
+        return np.tensordot(weights / len(self.rows), self.corrections, 1)
 
 
 class Shapes:
@@ -533,8 +653,12 @@ class Shapes:
         # The angle of a hinge is free, so it has no shape to compare.
         self.solid = ~model.hinges
 
-    def compare(self, action, arrangement):
+    def compare(self, action, arrangement, exact=EXACT):
         """Compare an arrangement with its images.
+
+        An arrangement often has some operations already, such as the
+        translations of a net in a larger cell. Two operations that differ by
+        one of these do the same.
 
         Parameters
         ----------
@@ -542,41 +666,93 @@ class Shapes:
             The operations.
         arrangement : Arrangement
             Where the blocks are.
+        exact : float, optional
+            How far (angstrom and degrees) the arrangement may be from having an
+            operation that is treated like this.
 
         Returns
         -------
         Comparison
         """
+        compare_one = self._comparer(action, arrangement)
+        group, n_operations = action.group, len(action.members)
+        rows = np.full(n_operations, -1)
+        corrections, turns, compared = [], [], []
+        if group is None or n_operations == 1:
+            for g in range(n_operations):
+                correction, turn, _ = compare_one(g)
+                corrections.append(correction)
+                turns.append(turn)
+            rows = np.arange(n_operations)
+            return Comparison(np.array(corrections), rows, np.array(turns))
+
+        place = np.full(group.order, -1)
+        place[action.members] = np.arange(n_operations)
+        kept, generators = np.zeros(1, dtype=int), []
+        # Translations come first, as they are kept most often.
+        order = np.argsort(action.members // group.n_t, kind="stable")
+        for g in order.tolist():
+            if rows[g] >= 0:
+                continue
+            correction, turn, deviation = compare_one(g)
+            is_exact = deviation < exact
+            element = int(action.members[g])
+            if is_exact and compared:
+                generators.append(element)
+                kept = _generated(group, generators)
+            else:
+                compared.append(element)
+                corrections.append(correction)
+                turns.append(turn)
+            alike = compared if is_exact else compared[-1:]
+            first = len(compared) - len(alike)
+            for row, images in enumerate(
+                place[_products(group, alike, kept)], start=first
+            ):
+                rows[images[rows[images] < 0]] = row
+        return Comparison(np.array(corrections), rows, np.array(turns)[rows])
+
+    def _comparer(self, action, arrangement):
+        """Return a function that compares blocks with their images.
+
+        Returns
+        -------
+        callable
+            Takes the number of an operation. It returns the rotations that
+            turn each block onto its image, the largest angle of them, and
+            how far the arrangement is from having the operation already.
+        """
         n = self.model.n
-        corrections = np.tile(np.eye(3), (len(action.turns), n, 1, 1))
-        turns = np.zeros((len(action.turns), n))
+        rows = np.flatnonzero(self.solid[self.owners])
         points = np.stack(
             [
-                _turned(v, self.owners, arrangement)
+                _turned(v[rows], self.owners[rows], arrangement)
                 for v in (self.points, self.directions)
             ]
-        )[:, self.solid[self.owners]]
+        )
         match_atoms = self._atom_matcher(arrangement)
-        rows = np.flatnonzero(self.solid[self.owners])
         number = np.full(len(self.owners), -1)
         number[rows] = np.arange(len(rows))
-        for g, turn in enumerate(action.turns):
+
+        def compare(g):
             check_time()
-            own = points[:, number[action.points[g][rows]]]
-            goal = self.owners[action.points[g][rows]]
+            targets, turn = action.points[g][rows], action.turns[g]
+            own, goal = points[:, number[targets]], self.owners[targets]
             images = points @ turn
             products = _summed_products(
                 n, np.tile(goal, 2), np.vstack(own), np.vstack(images)
             )
             rotation = self._block_rotations(products)
-            more, fits = match_atoms(turn, action.bodies[g], rotation)
+            more, fits, farthest = match_atoms(turn, action.bodies[g], rotation)
             rotation = self._block_rotations(products + more)
             errors = np.einsum("smi,mij->smj", own, rotation[goal]) - images
-            off = np.linalg.norm(errors, axis=2).max(axis=0) > MAX_ASYMMETRY
-            fits[goal[off]] = False
-            corrections[g] = rotation
-            turns[g] = np.where(fits, _angles(rotation), np.inf)
-        return Comparison(corrections, turns)
+            errors = np.linalg.norm(errors, axis=2).max(axis=0)
+            fits[goal[errors > MAX_ASYMMETRY]] = False
+            turned = _angles(rotation).max() if fits.all() else np.inf
+            farthest = max(turned, farthest, errors.max(initial=0.0))
+            return rotation, turned, farthest
+
+        return compare
 
     def _block_rotations(self, products):
         """Return the rotations of all blocks. Hinges do not turn."""
@@ -593,7 +769,8 @@ class Shapes:
             Takes the matrix of an operation, the image of each block and
             the rotations that bring each block close to what is mapped to
             it. It returns for each block the summed products of its atoms
-            and their images, and whether all atoms have one.
+            and their images, and whether all atoms have one, and the largest
+            distance between an atom and an image.
         """
         model = self.model
         # Hydrogen atoms follow the atom they are bonded to or, as in a methyl
@@ -611,7 +788,7 @@ class Shapes:
         def match(turn, images, rotations):
             fits = np.ones(model.n, dtype=bool)
             if tree is None:
-                return 0.0, fits
+                return 0.0, fits, 0.0
             goal, moved = images[bodies], atoms @ turn
             back = np.einsum("mj,mij->mi", moved, rotations[goal])
             distances, found = tree.query(
@@ -627,6 +804,7 @@ class Shapes:
                     model.n, goal[near], atoms[found[near]], moved[near]
                 ),
                 fits,
+                distances.max(),
             )
 
         return match
@@ -644,12 +822,9 @@ class Shapes:
         means = []
         for vectors in (self.points, self.directions):
             placed = _turned(vectors, self.owners, arrangement)
-            total = np.zeros_like(placed)
-            for turn, target in zip(action.turns, action.points, strict=True):
-                np.add.at(total, target, placed @ turn)
             mean = np.einsum(
                 "mj,mij->mi",
-                total / len(action.turns),
+                action.mean(placed, action.points, action.turns),
                 arrangement.rotations[self.owners],
             )
             solid = self.solid[self.owners]
@@ -666,9 +841,11 @@ def _turned(vectors, bodies, arrangement):
 
 def _summed_products(n, bodies, vectors, others):
     """Return the sum of the outer products of vectors for each block."""
-    total = np.zeros((n, 3, 3))
-    np.add.at(total, bodies, vectors[:, :, None] * others[:, None])
-    return total
+    products = (vectors[:, :, None] * others[:, None]).reshape(-1, 9)
+    places = 9 * bodies[:, None] + np.arange(9)
+    return np.bincount(
+        places.ravel(), products.ravel(), minlength=9 * n
+    ).reshape(n, 3, 3)
 
 
 def _angles(rotations):
@@ -711,14 +888,14 @@ def symmetrized(symmetry, action, comparison, arrangement):
     fractional = arrangement.centers @ np.linalg.inv(arrangement.cell)
     deviations = fractional - symmetry.x
     origin = deviations.mean(axis=0)
-    total = np.zeros_like(deviations)
-    for rotation, bodies in zip(action.rotations, action.bodies, strict=True):
-        total[bodies] += (deviations - origin) @ rotation.T
-    centers = symmetry.x + origin + total / len(action.bodies)
+    mean = action.mean(
+        deviations - origin,
+        action.bodies,
+        np.swapaxes(action.rotations, 1, 2),
+    )
     return Arrangement(
-        centers @ action.cell,
-        arrangement.rotations
-        @ best_rotations(comparison.corrections.mean(axis=0)),
+        (symmetry.x + origin + mean) @ action.cell,
+        arrangement.rotations @ best_rotations(comparison.mean_correction()),
         action.cell,
     )
 
