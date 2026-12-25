@@ -45,6 +45,17 @@ methods are the same as well. Please check these points:
   | UiO-67 | 26.16, 27.99, 27.73 | 26.90 | 26.88 |
 
   The crystals are cited in the [Handbook](./docs/handbook/verification.md#check-a-build-by-hand).
+- **53 building blocks have atoms that they lacked, so the composition of their structures
+  changes.** Crystal structures often omit hydrogen atoms, and these blocks were cut from such
+  ones. 51 got hydrogen atoms: on water at metal atoms, on hydroxide, on nitrogen, on
+  acids and alcohols, and in CH₂ and CH₃ groups. `N356` got the second oxygen atom of a
+  carboxylate, and `N448` the two of the uranyl ion. The best known one is `N419` of UiO-66:
+  its Zr₆ cluster has four oxides and four hydroxides now, Zr₆O₄(OH)₄ instead of Zr₆O₈.
+  [Below](#corrected-building-blocks) is the full list. The names, the connection points, and
+  the places and indices of all other atoms but 16 hydrogen atoms are the same. *What
+  to do:* nothing, or `Database(repaired=False)` for these blocks without the added atoms, to
+  compare with older structures. That option does not undo the corrections of the connection
+  points above.
 - **Saved `permutations` no longer apply.** The order in which a node lists its
   neighbors is now defined: by ascending slot number. Before, it came from an
   unstable sort. *What to do:* build once without `permutations`, and save
@@ -130,6 +141,8 @@ methods are the same as well. Please check these points:
 - `Database(rcsr_files=...)`: the data files of RCSR, given as paths or as text, for programs
   that cannot open a connection, such as Python in a web browser. Neither the network nor
   the cache directory is used then.
+- `Database(repaired=False)` gives 53 bundled blocks without the atoms that were added to
+  them, see [above](#changes-that-affect-existing-scripts).
 - `Database.find_topologies([3, 4])`: the nets for blocks with three and four connection points,
   the simplest first, with those of RCSR. `pormake nets 3 4` and "Find nets for your blocks" on
   the web page do the same.
@@ -372,7 +385,7 @@ methods are the same as well. Please check these points:
 
 ### Corrected building blocks
 
-Atoms keep their index in every block. Where hydrogen atoms were added, they come after
+Atoms keep their index in every block. Where atoms were added, they come after
 all other atoms. A block can be in more than one row. The names of the three large groups
 are below the table.
 
@@ -386,6 +399,14 @@ are below the table.
 | `N484`, `N565`, `N684` | Bonds removed between atoms that are only close to each other |
 | `E97`, `N367`, `N468`, `N471`, `N498`, `N662` | Geometry of disordered molecules relaxed |
 | `E115`, `E116`, `E170`, `E213`, `E229`, `N403` | Missing hydrogen atoms added, so the composition changes |
+| `E76`, `E111`, `E119`, `E225`, `N99`, `N190` | A hydrogen atom added to every CH₂ or CH₃ group that lacked one, and those that were there put in their right place. Bond types where they were wrong |
+| `E109`, `E146`, `N500`, `N634` | Hydrogen atoms added on nitrogen |
+| `N9`, `N17`, `N22`, `N30`, `N127`, `N134`, `N171`, `N183`, `N286`, `N342`, `N354`, `N379`, `N400`, `N421`, `N475`, `N572`, `N576`, `N581`, `N642`, `N656`, `N659`, `N674`, `N684`, `N689` | Hydrogen atoms added on water at one metal atom |
+| `N45`, `N138`, `N390` | The same, on water between two metal atoms |
+| `N33`, `N104`, `N419`, `N423`, `N490`, `N510`, `N590`, `N635`, `N651`, `N663` | Hydrogen atoms added on hydroxide between three metal atoms |
+| `N132`, `N373` | Both kinds, water and hydroxide |
+| `N301`, `N655` | Hydrogen atoms added on methanol, and on two carboxylic acids. Two others of `N655` were only 0.57 Å from their oxygen atoms |
+| `N356`, `N448` | Oxygen atoms added |
 | `E18` | Bond length of cubane |
 | `N15` | Hydrogen atoms that overlapped |
 
@@ -457,9 +478,8 @@ N648, N655, N692, N694, N708, N713, N715.
 
 </details>
 
-Thirteen blocks have a doubtful geometry and were left as they are, because their files do
-not tell the right one. The
-[Handbook](./docs/handbook/data-sources.md#blocks-with-doubtful-geometry) lists them.
+Other blocks are doubtful and were left as they are, because their files do not tell what is
+right. The [Handbook](./docs/handbook/data-sources.md#blocks-that-are-doubtful) lists them.
 
 ## [0.2.3] - 2026-05-30
 
