@@ -47,6 +47,7 @@ INTERNAL_MODULES = {
     "regular_nodes": "finds regular turns of nodes for Builder",
     "rigid_blocks": "moves blocks as rigid bodies for settling",
     "settling": "lets blocks settle for Builder",
+    "space_groups": "lists symmetry operations for Topology",
     "strands": "keeps nets linked as they are for settling",
     "twist": "turns linkers for Builder",
     "utils": "helpers without results of their own",
@@ -166,6 +167,7 @@ _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
 _COLLECTS = "goes through many files for hours, in a folder that it keeps"
 _OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
+_WITHOUT_NETWORK = "for programs without network; the page downloads the files"
 
 #: What the page leaves out, with the reason.
 NOT_NEEDED = {
@@ -227,6 +229,8 @@ NOT_NEEDED = {
     "sheet_symmetries": _PART_OF_BUILD,
     "RcsrClient": "Database has one",
     "RcsrClient(cache_dir)": "PORMAKE_CACHE_DIR sets it for the page, too",
+    "RcsrClient(files)": _WITHOUT_NETWORK,
+    "Database(rcsr_files)": _WITHOUT_NETWORK,
     "RcsrClient.get": "Database calls it",
     "RcsrClient.names": "Database calls it",
     "RcsrClient.names(periodicity)": "the page offers all of them",

@@ -199,8 +199,9 @@ def with_default_setting(space_group: str) -> str:
 
     Both RCSR and Systre use the second origin choice (inversion center at
     the origin), hexagonal axes, and b as the unique axis of monoclinic
-    groups. ``pymatgen`` reads a bare symbol of a two-origin group as the
-    first choice, and knows few monoclinic groups by their short symbol.
+    groups. :mod:`~pormake.space_groups` reads a bare symbol of a two-origin
+    group as the first choice, and knows few monoclinic groups by their short
+    symbol.
 
     Parameters
     ----------
@@ -210,17 +211,16 @@ def with_default_setting(space_group: str) -> str:
     Returns
     -------
     str
-        The symbol in the notation of ``pymatgen``, with ``:2`` appended
-        where the origin was ambiguous and with all three axes of a
-        monoclinic group (``"P121/c1"`` for ``"P21/c"``). Bare rhombohedral
-        symbols already mean hexagonal axes to ``pymatgen`` and are returned
-        unchanged.
+        The symbol with ``:2`` appended where the origin was ambiguous and
+        with all three axes of a monoclinic group (``"P121/c1"`` for
+        ``"P21/c"``). Bare rhombohedral symbols already mean hexagonal axes
+        and are returned unchanged.
     """
     if match := _SHORT_MONOCLINIC.fullmatch(space_group):
         return f"{match[1]}1{match[2]}1"
     if match := _OLD_CUBIC.fullmatch(space_group):
         space_group = f"{match[1]}-3{match[2]}"
-    if space_group == "Cmca":  # pymatgen only knows the current name
+    if space_group == "Cmca":  # space_groups.txt has the current name
         return "Cmce"
     if space_group in _TWO_ORIGIN_GROUPS:
         return f"{space_group}:2"

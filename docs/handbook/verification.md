@@ -34,6 +34,7 @@ uv run pytest -m network
 | You changed | Look at | It is right when |
 | --- | --- | --- |
 | How nets are read or expanded | `tests/smoke/test_topology_samples.py`, `tests/unit/test_connectivity.py`, `tests/unit/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
+| The table of symmetry operations | `tests/unit/test_space_groups.py`, and `test_slots_of_all_bundled_nets` in `tests/smoke/test_topology_samples.py` | spglib has the same operations for all 530 settings that it knows, every line is a group, and no slot moves |
 | The RCSR reader or a correction | `tests/unit/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
 | Download or cache | `tests/unit/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
 | The scaler | `tests/unit/test_scaler.py`, `tests/integration/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow; nets that can fold up stay open |
@@ -178,6 +179,7 @@ RCSR or a mistake in your change.
 | --- | --- | --- |
 | `tests/data/td10.txt` | TD10 of every bundled net | Published by RCSR; the exceptions are named in the file |
 | `tests/data/slots.json` | Slots of 14 nets | Written by PORMAKE 0.2.3, which users' scripts are based on |
+| `tests/data/slot_hashes.txt` | A hash of the slots of every bundled net | Written by PORMAKE while the order still came from pymatgen |
 | `tests/data/rcsr/` | Records that are hard to read | Copied from RCSR |
 | Coordinates in `tests/integration/test_build_mof5.py` and `tests/integration/test_build_periodic.py` | Crystal structures | Published crystals, cited in the files |
 
@@ -215,8 +217,7 @@ graphics processor when it gets `--use-angle=metal`.
   cell and the composition.
 - **All combinations of nets and blocks.** 2404 nets are loaded, but only a few
   dozen are built on.
-- **Slot numbers of all nets.** Only the 14 nets in `tests/data/slots.json` are
-  pinned.
+- **Slot numbers of nets that only RCSR has.** Those of the bundled nets are pinned.
 - **That the best arrangement of the nodes is found.** The tests compare the search with
   trying all combinations on small nets. The estimates behind it are only shown to
   help, not to be right in every net.

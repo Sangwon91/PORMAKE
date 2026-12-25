@@ -64,12 +64,18 @@ because it blocks other packages of the user.
 
 A new dependency needs a strong reason, because every user has to install it. The
 scaler has its own gradient instead of using JAX
-([ADR 0006](../adr/0006-drop-jax.md#decision)), and the web page uses the standard
+([ADR 0006](../adr/0006-drop-jax.md#decision)), the space groups are in a table instead of
+coming from pymatgen ([ADR 0008](../adr/0008-drop-pymatgen.md#decision)), and the web page uses the standard
 library only ([ADR 0005](../adr/0005-python-api-first.md#decision)). The page uses no
 JavaScript library either, so that it works without internet and the package is under MIT
 alone ([ADR 0007](../adr/0007-own-3d-view.md#decision)). If you ever put a copy of
 something else into the package, name its licence in `license` and add its text to
-`license-files` in `pyproject.toml`.
+`license-files` in `pyproject.toml`. The table of space groups comes from pymatgen, which is
+under MIT too; its text is in `LICENSES/`.
+
+`networkx` is used only by the older decomposer in `src/pormake/experimental/`. It stays
+because old scripts may need it, and its 8 MB have no dependencies of their own. pymatgen is
+in the group `dev`: a test reads CIF files with it.
 
 ## Checks on GitHub
 

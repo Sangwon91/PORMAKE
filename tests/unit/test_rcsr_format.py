@@ -115,7 +115,7 @@ def test_the_number_of_interpenetrating_nets(name, copies):
     ],
 )
 def test_space_group_notation(printed, expected):
-    """RCSR's symbols are rewritten for ``pymatgen``."""
+    """RCSR's symbols are rewritten to those that every reader returns."""
     assert normalize_space_group(printed) == expected
 
 

@@ -40,10 +40,17 @@ def test_version_is_the_one_in_the_distribution_metadata():
 
 
 def test_metadata_names_the_license():
-    """The package contains nothing that is under another license."""
+    """The package contains nothing that is under another license.
+
+    The table of space groups is from pymatgen, whose MIT license has another
+    copyright holder.
+    """
     package = metadata("pormake")
     assert package["License-Expression"] == "MIT"
-    assert package.get_all("License-File") == ["LICENSE.md"]
+    assert package.get_all("License-File") == [
+        "LICENSE.md",
+        "LICENSES/pymatgen.txt",
+    ]
 
 
 def test_package_is_marked_as_typed():
@@ -67,12 +74,14 @@ def test_star_import_brings_the_modules_that_scripts_use():
 def test_a_web_browser_can_build():
     """Pyodide has no spglib and cannot start processes.
 
+    pymatgen would work, but takes longer to load than everything else.
+
     Pages that run PORMAKE there use the parts of ``pormake web`` that turn a
     selection into a structure, into Python code and into lists of blocks.
     """
     code = """
 import sys
-for missing in ("spglib", "_multiprocessing"):
+for missing in ("spglib", "pymatgen", "_multiprocessing"):
     sys.modules[missing] = None
 import pormake
 from pormake.web import builds, catalog, decompositions, python_code, selection

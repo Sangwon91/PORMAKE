@@ -48,7 +48,7 @@ When two places say different things, the one in this table is right.
 | --- | --- | --- |
 | Which net a symbol stands for | RCSR | The bundled `.cgd` files, checked against `tests/data/td10.txt` |
 | Which nodes an edge joins | The symmetry of the net, checked against the coordination numbers, the coordination sequences and the number of interpenetrating nets that the source gives | Distances, used only to propose edges that a source leaves out |
-| Slot numbers of a net | The order in `Topology`, pinned by `tests/data/slots.json` | `describe()` and the examples |
+| Slot numbers of a net | The order in `Topology`, which follows that of the operations in `src/pormake/database/space_groups.txt`; pinned by `tests/data/slots.json` and `tests/data/slot_hashes.txt` | `describe()` and the examples |
 | The space group of a net description | The file it came from | `atoms.info["spacegroup"]` |
 | Which atoms are bonded in a result | `Framework.bonds` | Bonds that another program guesses from distances |
 | Public names and arguments | `src/pormake/__init__.py` and the docstrings | README, web page |

@@ -1,14 +1,20 @@
 import pickle
 import shutil
+import socket
 import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
 import pormake
-from pormake.net import NetConnectivityError
+from pormake.net import NetConnectivityError, NetFormatError
+from pormake.net_identity import graph_from_topology, identify
 from pormake.rcsr import RcsrClient, RcsrOfflineError, TopologyNotFoundError
+
+# Records of RCSR, in files that are complete but short.
+RCSR = Path(__file__).parents[1] / "data" / "rcsr"
 
 # A minimal layer record: enough for the lookup, which never builds it here.
 HCB = """start
@@ -274,3 +280,122 @@ def test_topo_list_is_sorted_and_contains_known(database):
 
 def test_rcsr_topology_list(cached_rcsr):
     assert pormake.Database().rcsr_topology_list == ["hcb"]
+
+
+class TestGivenRcsrFiles:
+    """Files of RCSR that a program hands over instead of a download."""
+
+    @pytest.fixture(autouse=True)
+    def no_network_and_no_place_for_a_cache(self, monkeypatch, tmp_path):
+        """Fail when either is touched, although both are allowed."""
+
+        def refuse(*args, **kwargs):
+            raise AssertionError("this must not be used")
+
+        monkeypatch.delenv("PORMAKE_OFFLINE")
+        monkeypatch.setenv("PORMAKE_CACHE_DIR", str(tmp_path / "none"))
+        monkeypatch.setattr(socket, "getaddrinfo", refuse)
+        monkeypatch.setattr(pormake.rcsr, "_default_cache_dir", refuse)
+        yield
+        assert not (tmp_path / "none").exists()
+
+    @pytest.mark.parametrize("download", [True, False])
+    def test_text_path_and_name_of_a_path_are_the_same(self, download):
+        """Whatever is given, the net is that of a cached file."""
+        path = RCSR / "2dall.txt"
+        expected = RcsrClient(cache_dir=RCSR, offline=True).get("hcb")
+        for files in (path, str(path), path.read_text(), [path.read_text()]):
+            database = pormake.Database(download=download, rcsr_files=files)
+            topology = database.get_topology("hcb")
+            assert topology.net == expected
+            assert topology.n_slots == 5
+
+    def test_the_content_tells_which_file_it_is(self, tmp_path):
+        """Browsers rename downloads, and the order is easily mixed up."""
+        given = []
+        for k, name in enumerate(["1dall.txt", "3dall.txt", "2dall.txt"]):
+            given.append(tmp_path / f"download ({k})")
+            shutil.copy(RCSR / name, given[-1])
+        database = pormake.Database(rcsr_files=given)
+        whole = RcsrClient(cache_dir=RCSR, offline=True)
+        assert database.rcsr_topology_list == whole.names()
+        for name, periodicity in [("dmp-c", 3), ("hcb", 2), ("qbb", 1)]:
+            assert database.get_topology(name).periodicity == periodicity
+
+    def test_bundled_files_win(self, topo_dir):
+        """Their slots are fixed, those of RCSR may change."""
+        record = HCB.replace("hcb", "pcu")
+        database = pormake.Database(topo_dir=topo_dir, rcsr_files=record)
+        assert database.rcsr_topology_list == ["pcu"]
+        assert database.get_topology("pcu").periodicity == 3
+
+    def test_other_files_are_not_fetched(self):
+        """The message tells what was searched."""
+        database = pormake.Database(rcsr_files=HCB)
+        with pytest.raises(TopologyNotFoundError) as caught:
+            database.get_topology("hcbb")
+        message = str(caught.value)
+        assert "or in the given files of RCSR (2dall.txt)." in message
+        assert "Did you mean: hcb" in message
+
+    def test_there_is_nothing_to_update(self):
+        with pytest.raises(RcsrOfflineError, match="given as files"):
+            pormake.Database(rcsr_files=HCB).update_topologies()
+
+    def test_nets_are_identified_with_them(self):
+        """What was not given is mentioned, or it would pass for searched."""
+        layers = pormake.Database(rcsr_files=RCSR / "2dall.txt")
+        graph = graph_from_topology(layers.get_topology("hcb"))
+        assert "hcb" in identify(graph, layers).names
+        nets = pormake.Database(rcsr_files=RCSR / "3dall.txt")
+        found = identify(graph, nets)
+        assert "hcb" not in found.names
+        assert any("2dall.txt is not among" in note for note in found.notes)
+
+    def test_the_database_can_still_be_sent_to_another_process(self):
+        database = pormake.Database(rcsr_files=HCB)
+        copy = pickle.loads(pickle.dumps(database))
+        assert copy.get_topology("hcb").name == "hcb"
+
+    @pytest.mark.parametrize("mark", ["", "\ufeff"])
+    @pytest.mark.parametrize("end_of_line", ["\n", "\r\n"])
+    def test_a_file_saved_by_an_editor_keeps_all_nets(
+        self, tmp_path, mark, end_of_line
+    ):
+        """Such a mark hid the first record."""
+        text = mark + HCB.replace("\n", end_of_line)
+        path = tmp_path / "saved.txt"
+        path.write_bytes(text.encode())
+        for files in (text, path):
+            database = pormake.Database(rcsr_files=files)
+            assert database.rcsr_topology_list == ["hcb"]
+
+    @pytest.mark.parametrize(
+        "text, reason",
+        [
+            ("<html>\n<h1>404: Not Found</h1>\n</html>\n", "no end marker"),
+            ("", "no end marker"),
+            (HCB[:-10], "no end marker"),
+            ("CRYSTAL\n  NAME pcu\nEND\n", "no end marker"),
+            ("start\n-1\n", "no readable net"),
+            ("start\n1\nodd\n0\nstart\n-1\n", "no readable net"),
+        ],
+    )
+    def test_other_files_are_refused(self, tmp_path, text, reason):
+        """The message names the file and says what is expected."""
+        path = tmp_path / "wrong.txt"
+        path.write_text(text)
+        for files, name in ((text, "the given text"), (path, "wrong.txt")):
+            with pytest.raises(NetFormatError, match=reason) as caught:
+                pormake.Database(rcsr_files=files)
+            assert name in str(caught.value)
+            assert "3dall.txt, 2dall.txt or 1dall.txt" in str(caught.value)
+
+    def test_the_same_file_twice_is_an_error(self):
+        """Silently, one of two versions would be lost."""
+        with pytest.raises(ValueError, match=r"2dall\.txt of RCSR was given"):
+            pormake.Database(rcsr_files=[HCB, RCSR / "2dall.txt"])
+
+    def test_a_missing_file_is_named(self, tmp_path):
+        with pytest.raises(FileNotFoundError, match=r"3dall\.txt"):
+            pormake.Database(rcsr_files=tmp_path / "3dall.txt")

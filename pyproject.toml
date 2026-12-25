@@ -3,7 +3,7 @@ name = "pormake"
 version = "0.3.0.dev0"
 description = "Python library for the construction of porous materials using topology and building blocks"
 license = "MIT"
-license-files = ["LICENSE.md"]
+license-files = ["LICENSE.md", "LICENSES/*.txt"]
 readme = "README.md"
 authors = [
     { name = "Sangwon Lee", email = "lsw91.main@gmail.com" }
@@ -37,7 +37,6 @@ dependencies = [
     "ase>=3.23.0",
     "networkx>=3.1",
     "numpy>=1.26",
-    "pymatgen>=2024.5.1",
     "scipy>=1.11.2",
     # Older versions misidentify subgroups, e.g. R-3m as P-1. There is none for
     # web browsers (Pyodide), where only lowering the symmetry needs it.
@@ -84,6 +83,8 @@ constraint-dependencies = [
 
 [dependency-groups]
 dev = [
+    # Only the tests use it, to read CIF files with another program.
+    "pymatgen>=2024.5.1",
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "pytest-xdist>=3.5",

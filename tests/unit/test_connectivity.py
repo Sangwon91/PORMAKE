@@ -448,7 +448,7 @@ def test_impossible_angles_are_refused_unless_the_group_fixes_them(angles):
 
 
 def test_nets_in_unusual_settings_load_without_warnings():
-    """``pymatgen`` lacks the full symbol of some monoclinic settings."""
+    """This one is no standard setting, which is no reason to complain."""
     x = np.array([0.03, 0.05, 0.08])
     pair = pcu(
         space_group="C12/n1",

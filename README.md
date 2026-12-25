@@ -732,6 +732,15 @@ The file is kept in `~/Library/Caches/pormake` on macOS and in `~/.cache/pormake
 | `PORMAKE_CACHE_DIR` | Keep the files in this directory. Useful to prepare a cluster without internet |
 | `PORMAKE_OFFLINE=1` | Never open a connection. Nets that are already in the cache still work |
 
+If your program cannot open a connection at all, for example Python in a web browser, get the file in another way and give it to `Database`, either its path or its whole text:
+
+```python
+layers = pm.Database(rcsr_files="Downloads/2dall.txt")
+hcb = layers.get_topo("hcb")
+```
+
+There are three files, `3dall.txt` (nets), `2dall.txt` (layers) and `1dall.txt` (rods), in [this folder of RCSR](https://github.com/rcsr-net/RCSR-content/tree/master/public/data). Give one of them or a list of several. Their names do not matter, because PORMAKE looks at the content. With `rcsr_files`, it neither opens a connection nor uses the cache, so it knows only the nets in these files and those of the package. If a net is in both, the one of the package is used.
+
 A file in the cache is not replaced by itself, so that your results do not change. `database.update_topologies()` asks RCSR for newer files. After a failed download, PORMAKE waits five minutes before it tries again; `update_topologies()` tries at once. `pm.Database(download=False)` uses only the nets of the package.
 
 If a name does not exist, the error suggests similar ones:

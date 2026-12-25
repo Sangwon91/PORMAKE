@@ -1,14 +1,21 @@
 """Every bundled net loads, and is the net that its name stands for."""
 
+import hashlib
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 import pormake
-from pormake.connectivity import ExpandedNet, coordination_sequences
+from pormake.cgd import read_cgd_nets
+from pormake.connectivity import (
+    ExpandedNet,
+    coordination_sequences,
+    expand,
+)
 
 TD10 = Path(__file__).parents[1] / "data" / "td10.txt"
+SLOT_HASHES = TD10.with_name("slot_hashes.txt")
 
 SAMPLE_TOPOLOGIES = [
     "tbo",
@@ -82,3 +89,40 @@ def test_all_bundled_nets_are_those_of_rcsr(database, part):
         if found != published[name]:
             wrong[name] = (found, published[name])
     assert not wrong
+
+
+def slot_hash(path):
+    """Hash the order of the nodes and edges of a net, and what they join."""
+    (net,) = read_cgd_nets(path)
+    expanded = expand(net)
+    # No coordinate in a file comes near half a step of this odd width, so
+    # rounding cannot change the hash.
+    steps = np.rint(expanded.positions * 3141.592653589793)
+    content = [
+        expanded.node_types,
+        steps,
+        expanded.ends,
+        expanded.images,
+        expanded.edge_types,
+    ]
+    digest = hashlib.blake2b(digest_size=8)
+    for array in content:
+        digest.update(array.astype("<i8").tobytes())
+    return digest.hexdigest()
+
+
+@pytest.mark.parametrize("part", range(4))
+def test_slots_of_all_bundled_nets(database, part):
+    """Scripts address slots by number, so their order must never change."""
+    recorded = dict(
+        line.split()
+        for line in SLOT_HASHES.read_text().splitlines()
+        if line[0] != "#"
+    )
+    assert sorted(recorded) == database.topology_list
+    changed = [
+        name
+        for name in database.topology_list[part::4]
+        if slot_hash(database.topo_dir / f"{name}.cgd") != recorded[name]
+    ]
+    assert not changed
