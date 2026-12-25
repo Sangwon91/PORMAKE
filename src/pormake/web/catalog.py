@@ -21,6 +21,7 @@ from ..periodic_block import (
     load_periodic_block,
     periodic_block_names,
 )
+from ..single_atoms import GEOMETRIES, from_name, single_atom
 from ..topology import Topology
 from . import nets
 from .blocks import (
@@ -210,8 +211,21 @@ class Catalog:
             name: load_periodic_block(name) for name in periodic_block_names()
         }
 
+    @functools.cached_property
+    def _shapes(self) -> dict[str, BuildingBlock]:
+        """dict: A single atom in every geometry, with a star as its element.
+
+        All elements fit equally well, as only directions count.
+        """
+        shapes = {}
+        for geometry in GEOMETRIES:
+            shape = single_atom("H", geometry)
+            shape.name = f"N_{geometry}_*"
+            shapes[shape.name] = shape
+        return shapes
+
     def block(self, name: str) -> Block:
-        """Return a bundled building block, rod or sheet.
+        """Return a bundled building block, rod or sheet, or a single atom.
 
         Raises
         ------
@@ -221,6 +235,11 @@ class Catalog:
         for blocks in (self.blocks, self.periodic_blocks):
             if name in blocks:
                 return blocks[name]
+        # A file that cannot be read keeps its name, as in Python.
+        if name not in self.database.building_block_list:
+            atom = from_name(name)
+            if atom is not None:
+                return atom
         raise UnknownNameError(f"There is no building block called {name!r}.")
 
     def describe_blocks(self) -> list[dict]:
@@ -235,8 +254,9 @@ class Catalog:
     ) -> Iterator[dict]:
         """Yield the RMSD of each block that has the right size.
 
-        What was computed before comes first and at once, so that a caller
-        that stopped halfway can go on later.
+        Single atoms come before the others, as ``N_octahedral_*`` for all
+        elements. What was computed before comes first and at once, so that a
+        caller that stopped halfway can go on later.
 
         Raises
         ------
@@ -258,7 +278,8 @@ class Catalog:
             done = dict(known)
             for block, rmsd in done.items():
                 yield {"name": block, "rmsd": _finite(rmsd)}
-            rest = [block for n, block in self.blocks.items() if n not in done]
+            blocks = self._shapes | self.blocks
+            rest = [block for n, block in blocks.items() if n not in done]
             for block, rmsd in iter_fits(base, base_type, rest):
                 known[block] = rmsd
                 yield {"name": block, "rmsd": _finite(rmsd)}

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from pormake.database import BuildingBlockNotFoundError
-from pormake.single_atoms import GEOMETRIES, single_atom
+from pormake.single_atoms import ELEMENTS, GEOMETRIES, single_atom
 
 # Number of connection points and the smallest angle between two of them.
 SHAPES = {
@@ -91,6 +91,12 @@ class TestDatabase:
         block = database.get_building_block("N_tetrahedral_Zn")
         arms = np.linalg.norm(block.connection_points, axis=1)
         assert arms == pytest.approx([1.28] * 4, abs=1e-3)
+
+    @pytest.mark.parametrize("symbol", ELEMENTS)
+    def test_every_element_with_a_radius_is_known(self, database, symbol):
+        """The radius of Pa is what ASE gives the elements without one."""
+        name = f"N_cubic_{symbol}"
+        assert database.get_building_block(name).name == name
 
     @pytest.mark.parametrize(
         "name",

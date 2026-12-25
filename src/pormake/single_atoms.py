@@ -20,11 +20,15 @@ import re
 
 import ase
 import numpy as np
-from ase.data import atomic_numbers, covalent_radii, missing
+from ase.data import atomic_numbers, chemical_symbols, covalent_radii
 
 from .building_block import BuildingBlock
 
 NAME = re.compile(r"N_([a-z_]+)_([A-Z][a-z]?)")
+
+#: The elements with a covalent radius. ASE gives the others a stand-in, which
+#: happens to be the radius of Pa.
+ELEMENTS = chemical_symbols[1:97]
 
 
 def _ring(n, height=0.0, start=0.0):
@@ -104,9 +108,9 @@ def single_atom(symbol, geometry, arm=None):
     if symbol == "X" or symbol not in atomic_numbers:
         raise ValueError(f"unknown element: {symbol!r}")
     if arm is None:
-        arm = covalent_radii[atomic_numbers[symbol]]
-        if arm == missing:
+        if symbol not in ELEMENTS:
             raise ValueError(f"the radius of {symbol} is not known, give arm")
+        arm = covalent_radii[atomic_numbers[symbol]]
     if not arm > 0:
         raise ValueError(f"arm must be positive: {arm}")
 
@@ -123,9 +127,6 @@ def single_atom(symbol, geometry, arm=None):
 def from_name(name):
     """Return the node that a name describes, or None if it describes none."""
     found = NAME.fullmatch(name)
-    if found is None or found[1] not in GEOMETRIES:
-        return None
-    number = atomic_numbers.get(found[2], 0)
-    if covalent_radii[number] == missing or number == 0:
+    if found is None or found[1] not in GEOMETRIES or found[2] not in ELEMENTS:
         return None
     return single_atom(found[2], found[1])

@@ -190,6 +190,8 @@ details > * + * { margin-top: 0.4rem; }
 /* List of building blocks */
 
 #picker-hint { margin-bottom: 0.6rem; }
+#atom { margin-bottom: 0.4rem; }
+#atom button { grid-template-columns: 1fr auto; }
 .columns, #blocks label {
   display: grid;
   grid-template-columns: 1.1rem 5rem minmax(0, 1fr) 5.6rem;

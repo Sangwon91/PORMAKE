@@ -8,11 +8,11 @@ import { connectDefects, countMissing, drawDefects, missingSlots } from "./defec
 import { connectPacking, drawPacking, offerNets } from "./packing.js";
 import { connectBatch, isRunning, progress, resumeBatch, startBatch } from "./many.js";
 import {
-  MIRRORED, REPEATING, allChosen, batchOrder, blockOfType, chooseAll, countCombinations, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
+  MIRRORED, REPEATING, allChosen, atomsInUse, batchOrder, blockOfType, chooseAll, countCombinations, buildOrder, carryOver, chosen, divide, exceptions, factsOf, filesOf, fingerprint,
   fitOf, hasDefects, isCap, isFile, isMirrored, isNetFile, isOffered, isSamePlace, isUsefulCell, join, kindOf, mayMirror, misfit, nameOf, netOrder,
   othersThan, pruneDefects, pruneExtra, readOrder,
   newSpec, placeName, placeOfSlot, places, put, readAddress, removeMisfits, repeatingKind, repeats, selection, setDefects, setNet, setPacking, withoutPacking,
-  sharesEqually, slotsOf, state, storeFiles, storedFiles, suits, takenTitles, typeOfSlot, writeAddress,
+  shapesFor, sharesEqually, slotsOf, state, storeFiles, storedFiles, suits, takenTitles, typeOfSlot, writeAddress,
   OPTIONS,
 } from "./choices.js";
 import {
@@ -453,7 +453,9 @@ function drawChosen() {
     const block = chosen(place);
     const choice = button.querySelector(".choice");
     const further = state.area === "many" ? allChosen(place).length - 1 : 0;
-    choice.textContent = (block ?? (place.kind === "node" ? "choose" : "no linker")) + (further > 0 ? ` and ${further} more` : "");
+    choice.replaceChildren(...breakable(
+      (block ?? (place.kind === "node" ? "choose" : "no linker")) + (further > 0 ? ` and ${further} more` : ""), /(?<=_)/,
+    ));
     choice.classList.toggle("missing", !block && !further);
     button.ariaPressed = String(isSamePlace(place, { ...state.place, index: undefined }));
     const others = exceptions(place).length;
@@ -574,9 +576,10 @@ function drawPicker() {
   $("picker-title").textContent = `Building blocks for ${placeName(place)}${type}`;
   drawScope();
   rowOf.clear();
-  for (const [name, facts] of [...state.uploads, ...state.blocks]) {
-    if (isOffered(place, name)) rowOf.set(name, makeRow(name, facts, place));
+  for (const name of [...state.uploads.keys(), ...atomsInUse(), ...state.blocks.keys()]) {
+    if (isOffered(place, name)) rowOf.set(name, makeRow(name, factsOf(name), place));
   }
+  drawAtoms();
   const hasNotes = [...rowOf.keys()].some((name) => factsOf(name).note);
   $("filter").placeholder = !hasNotes ? "Name or element, such as Zn"
     : isNode ? "Such as Zn, ZIF or silica" : "Such as ZIF, hydrogen bond";
@@ -602,6 +605,39 @@ function drawPicker() {
   describePicker(isNode ? "" : describeLinkers());
   if (isOut) $("blocks").scrollTop = 0; // where it says so, as nothing is chosen
   $("blocks").querySelector(":checked")?.closest("label").scrollIntoView({ block: "nearest" });
+}
+
+const atomButtons = new Map(); // shape of a single atom -> its item in the list of these
+
+// Offers one atom in every shape with the right number of connection points.
+function drawAtoms() {
+  const { place } = state;
+  const shapes = shapesFor(place);
+  const focused = document.activeElement;
+  $("atom").hidden = !shapes.length;
+  $("shapes").replaceChildren(...shapes.map((shape) => {
+    if (!atomButtons.has(shape)) atomButtons.set(shape, makeAtomButton(shape));
+    const item = atomButtons.get(shape);
+    setFit(item.querySelector(".measure"), fitOf(place, shape), "RMSD ");
+    return item;
+  }));
+  if ($("shapes").contains(focused)) focused.focus();
+}
+
+function makeAtomButton(shape) {
+  const name = shape.slice(2, -2).replaceAll("_", " ");
+  const button = make("button", { type: "button" }, make("span", { textContent: name }), make("span", { className: "measure" }));
+  button.addEventListener("click", () => addAtom(shape.replace("*", $("element").value)));
+  return make("li", {}, button);
+}
+
+// Chooses a single atom, which is in the list as long as it is in use.
+function addAtom(name) {
+  const { place } = state;
+  if (takesSeveral(place)) tick(place, [name], true);
+  else chooseBlock(place, name);
+  $("filter").value = "";
+  selectPlace(place);
 }
 
 const describeTaken = (slot) => (state.removed.has(slot) ? "Taken out. A block that you choose here goes in its place."
@@ -661,8 +697,9 @@ function describePicker(text) {
   $("picker-hint").textContent = text;
 }
 
-// Lets a long formula break between elements, not inside "O13".
-const breakable = (formula) => formula.split(/(?=[A-Z])/).flatMap((part) => [make("wbr"), part]);
+// Lets a long formula break between elements, not inside "O13", and a name
+// where it is told to.
+const breakable = (text, at = /(?=[A-Z])/) => text.split(at).flatMap((part) => [make("wbr"), part]);
 
 // The block in the list that a choice stands for; undefined follows the type.
 function choiceIn(place) {
@@ -764,13 +801,15 @@ async function compareBlocks(place) {
   const { signal } = fitRequest;
   if (!state.fits.has(place.type)) state.fits.set(place.type, new Map());
   const fits = state.fits.get(place.type);
-  const bundled = [...rowOf.keys()].filter((name) => !isFile(name));
-  const total = bundled.filter((name) => !repeats(name)).length;
+  const bundled = [...rowOf.keys()].filter((name) => state.blocks.has(name));
+  const ordinary = bundled.filter((name) => !repeats(name)).length;
+  const total = ordinary + shapesFor(place).length;
+  const showFit = (name) => setFit(rowOf.get(name).querySelector(".measure"), fitOf(place, name));
   const finish = () => {
     sortRows();
-    const others = bundled.length - total;
+    const others = bundled.length - ordinary;
     describePicker((others ? `${plural(others, REPEATING[state.net.periodicity])}, and ` : "")
-      + `${plural(total, "block")} with ${plural(place.connections, "connection point")}, `
+      + `${plural(ordinary, "block")} with ${plural(place.connections, "connection point")}, `
       + `best fit first. An RMSD below ${GOOD_FIT} is usually good.`);
   };
   if (fits.size === total) {
@@ -786,7 +825,12 @@ async function compareBlocks(place) {
       for await (const { name, rmsd } of readLines(response)) {
         signal.throwIfAborted();
         fits.set(name, rmsd);
-        setFit(rowOf.get(name).querySelector(".measure"), rmsd);
+        if (rowOf.has(name)) {
+          showFit(name);
+        } else { // the shape of single atoms
+          drawAtoms();
+          atomsInUse().filter((atom) => rowOf.has(atom)).forEach(showFit);
+        }
         describePicker(`Comparing the shapes… ${fits.size} of ${total}`);
       }
       // An answer that is cut off ends like a complete one.
@@ -1769,12 +1813,14 @@ async function start() {
   drawAreas();
   state.netFiles = new Map(storedFiles("nets"));
   await reportTo("net-message", async () => {
-    const [{ names }, { blocks, mirrors, elements = [], warnings = [] }] = await Promise.all([
+    const [{ names }, { blocks, mirrors, elements = [], geometries = {}, warnings = [] }] = await Promise.all([
       requestJson("/api/topologies"), requestJson("/api/building-blocks"),
     ]);
     state.blocks = new Map(blocks.map((block) => [block.name, block]));
     state.canMirror = Boolean(mirrors);
     state.elements = elements;
+    state.geometries = new Map(Object.entries(geometries));
+    $("element").replaceChildren(...elements.map((element) => makeOption(element, element, element === "Fe")));
     // Such as files in a directory of the user that hold no block.
     $("blocks-note").textContent = warnings.slice(0, 5).join(" ") + (warnings.length > 5 ? ` And ${warnings.length - 5} more.` : "");
     if (!readAddress().spec) drawExamples();

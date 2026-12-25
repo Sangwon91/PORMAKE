@@ -232,6 +232,14 @@
           <button id="upload" type="button">Add .xyz file</button>
           <input id="upload-file" type="file" accept=".xyz" hidden>
         </div>
+        <details id="atom">
+          <summary>Single atom of any element</summary>
+          <div class="choice-row">
+            <label for="element">Element</label>
+            <select id="element"></select>
+          </div>
+          <ul id="shapes" class="slots" aria-label="Coordination"></ul>
+        </details>
         <p id="tick" class="hint" hidden>Tick
           <button id="tick-shown" type="button" class="link">all shown</button>
           <button id="tick-good" type="button" class="link">good fits</button>

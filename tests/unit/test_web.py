@@ -353,6 +353,17 @@ def test_files_of_no_use_are_named_and_left_out(own):
     assert str(own.directory) not in answer.data.decode()
 
 
+def test_files_come_before_single_atoms(own):
+    """A name means the same as in Python, also if the file is of no use."""
+    blocks = own.directory / "blocks"
+    (blocks / "N_trigonal_Fe.xyz").write_text(N10)
+    (blocks / "N_trigonal_Co.xyz").write_text("no block")
+    path = "/api/building-blocks/N_trigonal"
+    assert len(own.get(f"{path}_Fe").json["atoms"]) == 12
+    assert own.get(f"{path}_Co").status == 404
+    assert len(own.get(f"{path}_Ni").json["atoms"]) == 4
+
+
 @pytest.mark.parametrize("path", ["/api/code", "/api/batches/code"])
 def test_code_uses_the_directories_of_the_user(own, path, monkeypatch):
     """The script finds the same nets and blocks as the page."""
@@ -724,12 +735,17 @@ def test_blocks_are_compared_with_a_node_type(client, database, locator):
     """Each block of the right size gets the RMSD of the locator."""
     fits = client.post(*FITS).lines
     names = {fit["name"] for fit in fits}
-    assert len(fits) == len(names) == 78
+    assert len(fits) == len(names) == 79
     assert "N409" not in names
     target = database.get_topo("tbo").unique_local_structures[0]
     expected = locator.calculate_rmsd(target, database.get_bb("N10"))
     [n10] = [fit["rmsd"] for fit in fits if fit["name"] == "N10"]
     assert n10 == pytest.approx(expected, abs=1e-6)
+    # Single atoms of all elements fit alike.
+    assert [name for name in names if name.endswith("*")] == ["N_trigonal_*"]
+    iron = locator.calculate_rmsd(target, database.get_bb("N_trigonal_Fe"))
+    assert fits[0]["name"] == "N_trigonal_*"
+    assert fits[0]["rmsd"] == pytest.approx(iron, abs=1e-6)
 
 
 def test_comparison_goes_on_where_it_was_left(database, monkeypatch):
@@ -750,8 +766,8 @@ def test_comparison_goes_on_where_it_was_left(database, monkeypatch):
         for _ in range(4):
             next(chunks)
         body.close()
-    assert len(client.post(*FITS).lines) == 78
-    assert len(compared) == 78
+    assert len(client.post(*FITS).lines) == 79
+    assert len(compared) == 79
 
 
 def test_too_many_comparisons_are_refused(client):
@@ -760,7 +776,7 @@ def test_too_many_comparisons_are_refused(client):
     assert_refused(client.post(*FITS), 503, "Try again")
     for body in running:
         body.close()
-    assert len(client.post(*FITS).lines) == 78
+    assert len(client.post(*FITS).lines) == 79
 
 
 def test_unknown_node_type_is_refused(client):
@@ -906,10 +922,25 @@ def test_block_structure_is_complete(client):
     assert [9, 0] in block["bonds"]
 
 
-@pytest.mark.parametrize("name", ["NOPE", "x%2fN10", "..%2fbbs%2fN10", "n10"])
+@pytest.mark.parametrize(
+    "name", ["NOPE", "x%2fN10", "..%2fbbs%2fN10", "n10", "N_cubic_Xx"]
+)
 def test_unknown_blocks_are_refused(client, name):
     """Only exact names count; the database would accept a path."""
     assert client.get(f"/api/building-blocks/{name}").status == 404
+
+
+def test_single_atoms_need_no_place_in_the_list(client):
+    """The page makes their names from what the server says about them."""
+    answer = client.get("/api/building-blocks").json
+    listed = {block["name"] for block in answer["blocks"]}
+    assert "N_octahedral_Fe" not in listed
+    assert answer["geometries"]["octahedral"] == 6
+    assert {"Fe", "Pa"} < set(answer["elements"])
+    for geometry, n in answer["geometries"].items():
+        block = client.get(f"/api/building-blocks/N_{geometry}_Pa").json
+        symbols = [symbol for symbol, *_ in block["atoms"]]
+        assert symbols == ["Pa"] + ["X"] * n
 
 
 # Uploads

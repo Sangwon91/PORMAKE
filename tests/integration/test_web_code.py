@@ -110,6 +110,12 @@ SELECTIONS = {
         "nodes": {"0": "N16"},
         "edges": {"-1": "E14", "-2": ""},
     },
+    "single atoms": PCU
+    | {
+        "supercell": "2x1x1",
+        "nodes": {"0": "N_octahedral_Fe"},
+        "slots": {"4": "N_trigonal_prismatic_Zr (mirror image)"},
+    },
     "types after two steps": {
         "topology": "pcu",
         "supercell": "2",
@@ -380,6 +386,9 @@ def test_files_of_blocks_and_nets_can_be_used_again(app, tmp_path):
     assert_same_file(path.with_suffix(".cif").read_text(), files["cif"])
     rod = ask(app, "/api/building-blocks/files", {"block": "Zn-MOF-74"})
     assert set(rod) == {"xyz"}
+    atom = ask(app, "/api/building-blocks/files", {"block": "N_cubic_Zr"})
+    path.write_text(atom["xyz"])
+    assert pormake.BuildingBlock(path).n_connection_points == 8
 
     pormake.Database().get_topology("tbo").write_cif(
         tmp_path / "net.cif", with_edge_atoms=True, scale=2.0

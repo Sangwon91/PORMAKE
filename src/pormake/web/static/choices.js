@@ -33,7 +33,8 @@ export const state = {
   drawn: {},
   seed: 1, // another one draws other linkers
   cap: "H", // element or block that closes the open ends
-  elements: [], // those that can be a cap
+  elements: [], // those that can be a cap or a single atom
+  geometries: new Map(), // geometry of a single atom -> its connection points
   missing: null, // what the server says about all that is out, see updateCode()
   options: { ...OPTIONS },
   packing: { ...PACKING }, // what happens to the finished structure
@@ -41,7 +42,7 @@ export const state = {
   canMirror: false, // whether that is a choice for ordinary blocks, too
   arrangement: 1, // which way to join the chosen rods or sheets
   place: null, // the place being filled
-  fits: new Map(), // node type -> Map of block -> RMSD
+  fits: new Map(), // node type -> Map of block, or shape of a single atom, -> RMSD
   block: null, // block shown in the 3D view
   result: null,
   titles: new Map(), // title of a result -> what it was built from
@@ -55,12 +56,40 @@ export const isNetFile = (name) => name.endsWith(".cgd");
 export const nameOf = (reference) => (reference.endsWith(MIRRORED) ? reference.slice(0, -MIRRORED.length) : reference);
 export const isMirrored = (reference) => reference.endsWith(MIRRORED);
 export const isFile = (reference) => nameOf(reference).endsWith(".xyz");
-export const factsOf = (reference) => (isFile(reference) ? state.uploads : state.blocks).get(nameOf(reference));
+export function factsOf(reference) {
+  const name = nameOf(reference);
+  return isFile(name) ? state.uploads.get(name) : state.blocks.get(name) ?? describeAtom(name);
+}
 // Rods and sheets repeat by themselves, ordinary building blocks do not.
 export const kindOf = (reference) => factsOf(reference)?.kind;
 export const repeats = (reference) => ["rod", "sheet"].includes(kindOf(reference));
 // The kind on the nodes now: "rod", "sheet" or undefined. They never mix.
 export const repeatingKind = () => Object.values(state.nodes).filter(repeats).map(kindOf)[0];
+
+// ----------------------------------------------------------- single atoms
+//
+// The server makes N_octahedral_Fe and the like by their names, for which no
+// list would be short enough. N_octahedral_* is the shape of all of them.
+
+function describeAtom(name) {
+  const [, geometry, element] = /^N_([a-z_]+)_([A-Z][a-z]?)$/.exec(name) ?? [];
+  if (!state.geometries.has(geometry) || !state.elements.includes(element)) return undefined;
+  return { name, connection_points: state.geometries.get(geometry), formula: element };
+}
+
+// The shapes that an atom on a node can have, best fit first.
+export function shapesFor(place) {
+  const measure = (shape) => fitOf(place, shape) ?? Infinity;
+  return [...state.geometries].filter(([, n]) => place.kind === "node" && n === place.connections)
+    .map(([geometry]) => `N_${geometry}_*`).sort((a, b) => measure(a) - measure(b) || 0);
+}
+
+// Those that somebody has chosen and that are not among the blocks.
+export function atomsInUse() {
+  const { nodes, edges, slots, extra } = state;
+  const used = [...[nodes, edges, slots].flatMap(Object.values), ...[...extra.values()].flat()];
+  return [...new Set(used.map(nameOf))].filter((name) => !state.blocks.has(name) && describeAtom(name));
+}
 
 // ----------------------------------------------------------------- places
 
@@ -334,7 +363,9 @@ export const isOffered = (place, reference) => suits(place, reference)
 
 export const fitOf = (place, reference) => {
   if (isMirrored(reference)) return undefined;
-  return isFile(reference) ? state.uploads.get(reference)?.fits[place.type] : state.fits.get(place.type)?.get(reference);
+  if (isFile(reference)) return state.uploads.get(reference)?.fits[place.type];
+  const fits = state.fits.get(place.type);
+  return fits?.get(fits.has(reference) ? reference : reference.replace(/[A-Z][a-z]?$/, "*"));
 };
 
 export const sharesEqually = (place, reference) => factsOf(reference).connection_points % place.connections === 0;

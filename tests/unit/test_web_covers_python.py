@@ -136,6 +136,7 @@ ON_PAGE = {
     "maximal_subgroups": "#subgroups",
     "parse_cgd": "#net-text",
     "periodic_block_names": "#blocks",
+    "single_atom": "#atom",
     "read_cgd_nets": "#net-file",
     "draw_linkers": "#draw",
     "draw_linkers(seed)": "#seed",
@@ -214,6 +215,8 @@ NOT_NEEDED = {
         "the page stops a build that takes too long by itself"
     ),
     "PeriodicBuilder.build_all(wrap)": _WRAPPED,
+    "from_name": "Database.get_building_block calls it",
+    "single_atom(arm)": "an added file can have any distance",
     "nearest": _PART_OF_BUILD,
     "rotation": _PART_OF_BUILD,
     "sheet_symmetries": _PART_OF_BUILD,

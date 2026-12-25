@@ -151,7 +151,7 @@ def test_results_can_be_saved_in_any_choice_and_order(client):
             "topology": "pcu",
             "supercell": "2",
             "symmetry": "0.0",
-            "nodes": {"0": ["N16"], "1": ["N16"]},
+            "nodes": {"0": ["N16", "N_octahedral_Fe"], "1": ["N16"]},
             # How many are drawn differs between the combinations.
             "edges": {"-1": ["E14"], "-2": ["", "E1"]},
             "drawn": {"-1": "15%", "-2": "15%"},
