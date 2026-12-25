@@ -495,9 +495,10 @@ def _space_groups():
 
     Returns
     -------
-    list of (int, int, str, frozenset)
-        Number of the setting, number of the space group, Hall symbol, and
-        Hermann-Mauguin symbols.
+    list of (int, int, str, frozenset, str)
+        Number of the setting, number of the space group, Hall symbol,
+        Hermann-Mauguin symbols, and what tells this setting from others with the same
+        symbols, such as ``"2"`` for the second origin.
     """
     settings = []
     with warnings.catch_warnings():
@@ -515,6 +516,7 @@ def _space_groups():
                     group.number,
                     _plain(group.hall_symbol),
                     frozenset(map(_plain, names)),
+                    group.choice.lower(),
                 )
             )
     return settings
@@ -523,13 +525,28 @@ def _space_groups():
 def _settings(names, number, cell):
     """Return the operations of all settings that a name can stand for."""
     names = {_plain(name) for name in names}
-    # Without the mark of the setting, as in "R-3m:H", "Fd-3mS" or "R-3mZ".
-    short = {re.sub(r":.*$|(?<=[a-z0-9/-])[sz]$", "", name) for name in names}
+    # The mark of the setting follows the name, as in "R-3m:H" or, for the first and
+    # the second origin, "Fd-3m:1" and "Fd-3m:2" or "Fd-3mS" and "Fd-3mZ".
+    marked = [_split_mark(name) for name in names]
+    short = {name for name, _ in marked}
+    marks = tuple(mark for _, mark in marked if mark)
     groups = _space_groups()
+    by_name = [
+        (hall, choice)
+        for hall, _, _, known, choice in groups
+        if known & (names | short)
+    ]
     for halls in (
-        [hall for hall, _, symbol, _ in groups if symbol in names],
-        [hall for hall, _, _, known in groups if known & (names | short)],
-        [hall for hall, group, _, _ in groups if group == number],
+        [hall for hall, _, symbol, _, _ in groups if symbol in names],
+        [hall for hall, choice in by_name if choice in marks],
+        # With other axes, the mark of spglib goes on, as in "2cab".
+        [
+            hall
+            for hall, choice in by_name
+            if marks and choice.startswith(marks)
+        ],
+        [hall for hall, _ in by_name],
+        [hall for hall, group, _, _, _ in groups if group == number],
     ):
         candidates = []
         for hall in halls:
@@ -546,6 +563,14 @@ def _settings(names, number, cell):
         if candidates:
             return candidates
     return []
+
+
+def _split_mark(name):
+    """Return the name of a space group without the mark of the setting, and that."""
+    name, _, mark = name.partition(":")
+    if not mark and (match := re.fullmatch(r"(.*[a-z0-9/-])([sz])", name)):
+        return match[1], {"s": "1", "z": "2"}[match[2]]
+    return name, mark
 
 
 def _fits_cell(rotations, cell):
