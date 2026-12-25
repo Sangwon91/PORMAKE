@@ -9,7 +9,9 @@ import pormake as pm
 from pormake.decomposer import DecompositionError
 from pormake.decomposer import proof as proof_module
 from pormake.decomposer.any_directions import build_any, net_of_blocks
+from pormake.nets.net import NetDescription, NetEdge, NetNode
 from pormake.rods_sheets.block_net import solve
+from pormake.rods_sheets.tests.test_build_periodic import same_bonds
 
 CRYSTALS = Path(__file__).parents[4] / "tests" / "data" / "core_mof_2019"
 
@@ -164,3 +166,68 @@ def test_a_rod_is_exchanged():
     np.testing.assert_allclose(
         built.atoms.cell.volume, parts.build().atoms.cell.volume, rtol=0.01
     )
+
+
+# Layers of rods (first) and linkers: the cell, the places and the edges.
+LAYERS = {
+    # Linkers with three ends, kgd.
+    "IYOQAQ": (
+        (3**0.5, 3**0.5, 1.0, 90.0, 90.0, 120.0),
+        [(0, 0, 0), (1 / 3, 2 / 3, 0), (2 / 3, 1 / 3, 0)],
+        [
+            (0, 1, (0, 0, 0)),
+            (0, 1, (0, -1, 0)),
+            (0, 1, (-1, -1, 0)),
+            (0, 2, (0, 0, 0)),
+            (0, 2, (-1, 0, 0)),
+            (0, 2, (-1, -1, 0)),
+        ],
+    ),
+    # Linkers with four ends, sql.
+    "DUDZOT": (
+        (1.0, 1.0, 1.0, 90.0, 90.0, 90.0),
+        [(0, 0, 0), (0.5, 0.5, 0)],
+        [(0, 1, (x, y, 0)) for x in (0, -1) for y in (0, -1)],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", LAYERS)
+def test_the_crystal_follows_from_blocks_and_net(name):
+    """Without the bonds, the builder finds which ends meet and how high."""
+    parts = pm.decompose(CRYSTALS / f"{name}.cif")
+    (rod,) = [u.block for u in parts.units if u.is_periodic]
+    (linker,) = [u.block for u in parts.units if not u.is_periodic]
+    cell, places, edges = LAYERS[name]
+    ends = [
+        (np.array(places[i]), np.array(places[j]) + image)
+        for i, j, image in edges
+    ]
+    degrees = np.bincount(np.array([edge[:2] for edge in edges]).ravel())
+    layer = pm.Topology.from_net(
+        NetDescription(
+            name=name,
+            space_group="P1",
+            cell=cell,
+            nodes=tuple(
+                NetNode(f"V{k}", int(degree), place)
+                for k, (degree, place) in enumerate(
+                    zip(degrees, places, strict=True)
+                )
+            ),
+            edges=tuple(
+                NetEdge(tuple((a + b) / 2), (tuple(a), tuple(b)))
+                for a, b in ends
+            ),
+            periodicity=2,
+        )
+    )
+    blocks = {0: rod} | dict.fromkeys(range(1, len(places)), linker)
+    built = pm.PeriodicBuilder().build_by_type(layer, blocks)
+
+    original = parts.frameworks[0].crystal.atoms
+    assert same_bonds(built.atoms, original)
+    assert built.atoms.cell.volume == pytest.approx(
+        original.cell.volume, rel=0.03
+    )
+    assert built.info["min_contact"] > 0.75
