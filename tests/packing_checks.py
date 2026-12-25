@@ -9,7 +9,6 @@ from pormake.contacts import CLASH_FRACTION, clash_radii
 from pormake.net import NetDescription, NetNode
 from pormake.net_identity import graph_from_topology
 from pormake.periodic_graph import PeriodicGraph, components
-from pormake.web.builds import list_owners
 
 HEXAGONAL = (120.0, "P6/mmm")
 TETRAGONAL = (90.0, "P4/mmm")
@@ -137,7 +136,7 @@ def assert_packed(before, after):
     # The description belongs to these atoms.
     net = after.info["topology"]
     assert net.check_validity()
-    assert len(list_owners(after)) == len(after.atoms)
+    assert len(after.atom_slots) == len(after.atoms)
     numbers, positions = placed_atoms(after)
     assert numbers.tolist() == after.atoms.numbers.tolist()
     moves = (positions - after.atoms.positions) @ np.linalg.inv(

@@ -7,8 +7,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-import numpy as np
-
 from ..builder import Builder
 from ..building_block import BuildingBlock
 from ..contacts import CLASH_FRACTION
@@ -296,13 +294,13 @@ def _describe_atoms(packed: Framework, framework: Framework) -> dict:
     n_slots = framework.info["topology"].n_slots
     owners = []
     if packed is framework:
-        owners = list_owners(framework)
+        owners = framework.atom_slots.tolist()
     elif (
         packed.info["topology"].n_slots
         == packed.info["packing"]["copies"] * n_slots
     ):
         # One copy after the other has all slots of the net.
-        owners = [slot % n_slots for slot in list_owners(packed)]
+        owners = (packed.atom_slots % n_slots).tolist()
     return {
         "n_atoms": len(packed.atoms),
         "mass": _total_mass(packed),
@@ -311,32 +309,6 @@ def _describe_atoms(packed: Framework, framework: Framework) -> dict:
         "owners": owners,
         "slots": _describe_slots(framework),
     }
-
-
-def list_owners(framework: Framework) -> list[int]:
-    """Return the slot that every atom of a structure belongs to.
-
-    Builders put the blocks of the nodes first in one case and go by the
-    number of the slot in the other.
-    """
-    info = framework.info
-    net, placed = info["topology"], info["located_bbs"]
-    if "junctions" in info:
-        slots = [*net.node_indices.tolist(), *net.edge_indices.tolist()]
-    else:
-        slots = range(net.n_slots)
-    owners = []
-    for i in slots:
-        block = placed[i]
-        # One edge between rods or sheets takes several linkers.
-        copies = block if isinstance(block, tuple) else [block]
-        n_atoms = sum(
-            np.count_nonzero(copy.atoms.numbers)
-            for copy in copies
-            if copy is not None
-        )
-        owners += [i] * n_atoms
-    return owners
 
 
 def _total_mass(framework: Framework) -> float:

@@ -113,7 +113,7 @@ class Framework:
         ``"S"`` for single).
     info : dict
         Build provenance: the (scaled) ``topology``, the list of
-        ``located_bbs``, the chosen ``permutations``, the scaler's
+        ``located_bbs`` (both are needed for :attr:`atom_slots`), the chosen ``permutations``, the scaler's
         ``relax_obj`` value, and the ``max_rmsd``/``mean_rmsd`` of the
         node placements. Used when writing CIF comments.
     wrap : bool, optional
@@ -241,6 +241,45 @@ class Framework:
         i, j = bonds.T
         wanted[i > j] *= -1
         return wanted
+
+    @property
+    def atom_slots(self):
+        """The slot that each atom belongs to, shape ``(n_atoms,)``.
+
+        They are slots of ``info["topology"]``, in the order of ``atoms``, so
+        ``info["located_bbs"][slot]`` is the block of an atom. A framework that
+        was built on a supercell has the slots of the supercell. In one made
+        with :func:`~pormake.packing.interpenetrate` or
+        :func:`~pormake.packing.stack_layers`, the net holds all copies, and
+        ``info["packing"]["copy_of_atom"]`` tells them apart.
+
+        Atoms may have been moved, relaxed or listed in another order since.
+
+        Raises
+        ------
+        ValueError
+            If the slots are not known: the framework was not made by a
+            builder, or atoms were added, removed, or moved far away.
+        """
+        # Packings are made of frameworks, so that module needs this one.
+        from .packing import _find_owners
+
+        if any(
+            self.info.get(key) is None for key in ("topology", "located_bbs")
+        ):
+            raise ValueError(
+                "nobody knows which slots the atoms belong to, because the "
+                "info of this framework has no topology or no located_bbs. "
+                "Frameworks that a builder returns have both"
+            )
+        owners = _find_owners(self)
+        if owners is None:
+            raise ValueError(
+                "nobody knows any more which slots the atoms belong to. Atoms "
+                "were added or removed, or moved too far from where the "
+                "builder put them"
+            )
+        return owners.slots
 
     def wrap(self):
         """Fold all atoms into the unit cell.

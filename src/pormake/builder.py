@@ -484,6 +484,11 @@ class Builder:
                 Vacancies without any atom do not count.
             ``settled``
                 Whether the blocks and the cell were moved in the end.
+            ``before_settling``
+                Dictionary with the ``topology`` and the ``located_bbs`` from
+                before that, in the same frame: the scaled net and the blocks
+                where they were put on it. Where a block replaces another one,
+                as a cap does, it holds the other one.
             ``strain``, ``strain_before``
                 What is wrong with an average bond between two blocks, in the
                 end and before anything settled. A gap of 0.1 angstrom or a
@@ -618,6 +623,7 @@ class Builder:
         loose_cell = draft.loose_cell
         # Objects with ideas of their own have the last word.
         may_settle = settle and optimize and type(self.scaler) is Scaler
+        before = {"topology": draft.net, "located_bbs": draft.located_bbs}
         draft = _settle(draft, edges, gap, topology.atoms.cell[:], may_settle)
         settled = draft.settled
         if settled.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
@@ -690,6 +696,7 @@ class Builder:
             "relax_obj": draft.relax_obj,
             "loose_cell": draft.loose_cell,
             "settled": settled.changed,
+            "before_settling": before,
             "strain": strain,
             "strain_before": settled.strain_before / n_joints,
             "settled_symmetry": settled.space_group or None,

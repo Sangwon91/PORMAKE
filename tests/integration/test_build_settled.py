@@ -64,6 +64,11 @@ def assert_identical(first, second):
     for key, value in first.info.items():
         if key in ("topology", "located_bbs", "permutations"):
             continue
+        if key == "before_settling":
+            nets = [info["topology"] for info in (value, second.info[key])]
+            positions = [net.atoms.positions for net in nets]
+            np.testing.assert_allclose(*positions, rtol=0, atol=1e-9)
+            continue
         other = second.info[key]
         if isinstance(value, (float, np.ndarray)):
             np.testing.assert_allclose(value, other, atol=1e-9, err_msg=key)
