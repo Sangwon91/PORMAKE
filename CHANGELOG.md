@@ -20,6 +20,13 @@ methods are the same as well. Please check these points:
   several cut bonds got only one `X`, and a metal cluster that is bonded directly to its
   own copy in the next cell got none for these bonds. PORMAKE cannot correct your files.
   *What to do:* extract these blocks again, and build again what you built from them.
+- **A framework can have several cells of the net.** The blocks of MOF-5 and others only
+  suit each other if neighbors alternate, which one cell of `pcu` cannot hold. `Builder` then
+  builds on a doubled cell as well and returns that structure if it is clearly less
+  strained: MOF-5 comes out with 424 atoms in Fm-3m, as in the crystal, and no longer with 53
+  atoms and rings that are twisted by 90°. `info["supercell"]` tells how many cells there
+  are. The slots of the net keep their numbers, and those of the other cells follow. *What to
+  do:* nothing, or pass `max_enlarged_atoms=0` to always keep the cell of the net.
 - **652 of the 867 bundled building blocks have changed, so cells have another size.**
   570 of them had the error described above. 58 others were drawn by hand with 1.54 Å for
   every bond, benzene rings and triple bonds included, which made cells up to 5 % too
@@ -195,9 +202,7 @@ methods are the same as well. Please check these points:
   list of the framework or of the CIF file, because simulation programs would take them for
   covalent bonds.
 - `info["max_joint_length"]`, the longest bond between two blocks, tells whether the blocks
-  suit the net. `info["better_supercell"]` names a larger cell that may allow a better
-  arrangement. This is an estimate: of 142 such hints, 99 led to a clearly better structure
-  and 24 to a worse one.
+  suit the net.
 - `info["loose_cell"]` tells whether the blocks leave the volume or the shape of the cell
   open.
 - The option `mirror` of `Builder.build`. By default a chiral node block without a
@@ -247,8 +252,7 @@ methods are the same as well. Please check these points:
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
   that runs on your own computer and needs no other package. Both build with rods and
   sheets, too: the page shows every arrangement that was found, and the command chooses one
-  with `--arrangement` and `--mirror`. Both suggest a larger cell where neighboring blocks
-  may arrange better in it. Programs that use the addresses of the page under `/api/` must
+  with `--arrangement` and `--mirror`. Programs that use the addresses of the page under `/api/` must
   send the header `X-Pormake: 1`.
 - The 3D view of this page shows nets, blocks and structures as if they existed: solid
   spheres and bonds with measured colors of metals, soft shadows and reflections, and path

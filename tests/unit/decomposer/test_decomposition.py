@@ -32,6 +32,7 @@ def build(net, nodes, linkers, **options):
         {t: database.get_bb(name) for t, name in nodes.items()},
         {t: database.get_bb(name) for t, name in linkers.items()},
         **options,
+        max_enlarged_atoms=0,
     )
 
 
@@ -346,7 +347,7 @@ def test_written_files_can_be_read_again(mof5, tmp_path):
     assert data["units"][0]["known_as"] == "N16"
     assert data["proof"][0][1]["max_displacement"] < 0.05
     blocks = [node, linker, linker, linker]
-    again = pm.Builder().build(topology, blocks)
+    again = pm.Builder().build(topology, blocks, max_enlarged_atoms=0)
     assert found(pm.decompose(again)) == {"N16": 1, "E14": 3}
 
 
@@ -388,6 +389,7 @@ def test_joints_of_several_bonds_are_built_again():
         database.get_topo("pcu"),
         {0: database.get_bb("N16")},
         {(0, 0): database.get_bb("E14")},
+        max_enlarged_atoms=0,
     )
     parts = pm.decompose(built.atoms, convention="ligand")
     assert {u.block.n_connection_points for u in parts.units} == {4, 12}

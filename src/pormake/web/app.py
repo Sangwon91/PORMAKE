@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from importlib.resources import files
 
+from ..builder import MAX_ENLARGED_ATOMS
 from ..building_block import BuildingBlock
 from ..database import Database
 from ..log import logger
@@ -1269,6 +1270,9 @@ def _read_selection(body: dict) -> Selection:
             optimize_orientation=_flag(body, "optimize_orientation", True),
             gap=_number(body, "gap", 3.4, 0.1, 100),
             settle=_flag(body, "settle", True),
+            max_enlarged_atoms=_integer(
+                body, "max_enlarged_atoms", MAX_ENLARGED_ATOMS, 0, 100_000
+            ),
         ),
         mirror=parse_mirror(str(body.get("mirror", "auto"))),
         defects=_read_defects(body),

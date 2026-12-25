@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from ..builder import Builder
+from ..builder import MAX_ENLARGED_ATOMS, Builder
 from ..building_block import BuildingBlock
 from ..contacts import CLASH_FRACTION
 from ..framework import Framework
@@ -30,6 +30,7 @@ from .selection import (
     Selection,
     iter_blocks,
     larger_cell,
+    write_cells,
 )
 
 
@@ -203,6 +204,12 @@ def _run_builder(
                     f"The build found no structure: {error}."
                 ) from error
         else:
+            options = selection.builder_options()
+            # A larger cell must not be in the way of the chosen packing.
+            options["max_enlarged_atoms"] = min(
+                options.get("max_enlarged_atoms", MAX_ENLARGED_ATOMS),
+                max_atoms // selection.packing.most_copies,
+            )
             frameworks = [
                 Builder().build(
                     topology,
@@ -210,7 +217,7 @@ def _run_builder(
                     permutations=selection.turns_without(
                         blocks.missing.slots if blocks.missing else ()
                     ),
-                    **selection.builder_options(),
+                    **options,
                 )
             ]
     # Together they are no larger than the largest single structure.
@@ -236,6 +243,9 @@ def _describe(
     with collect_warnings() as warnings:
         packed = selection.packing.apply(framework, max_atoms)
     result = describe_framework(packed, selection.title(), framework)
+    repeats = framework.info["supercell"]
+    result["cells"] = write_cells(selection.net, repeats)
+    result["is_enlarged"] = repeats != (1, 1, 1)
     result["larger_cell"] = larger_cell(
         selection.net, framework.info["better_supercell"]
     )
@@ -291,7 +301,8 @@ def _describe_atoms(packed: Framework, framework: Framework) -> dict:
     """Return what is in a cell, and on which slots of the chosen net.
 
     ``owners`` holds the slot of every atom, or nothing if the packing has
-    taken the cell apart.
+    taken the cell apart. If the builder took several cells of the net, their
+    slots follow one after the other.
     """
     n_slots = framework.info["topology"].n_slots
     owners = []

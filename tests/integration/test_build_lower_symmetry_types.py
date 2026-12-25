@@ -56,7 +56,7 @@ def test_pillars_differ_from_layers_in_a_tetragonal_net(pcu, database, builder):
     for i in lowered.edge_indices:
         if lowered.node_types[i] == pillar:
             bbs[i] = linker.copy()
-    mof = builder.build(lowered, bbs)
+    mof = builder.build(lowered, bbs, max_enlarged_atoms=0)
 
     found = Counter(mof.atoms.get_chemical_symbols())
     assert found == composition((1, node), (1, linker))

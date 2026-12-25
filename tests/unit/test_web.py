@@ -1341,12 +1341,19 @@ def test_warnings_of_the_builder_are_passed_on(client):
 @pytest.mark.parametrize(
     ("cells", "larger"), [("1", "2x2x2"), ("3x1x1", "6x2x2"), ("2", None)]
 )
-def test_larger_cell_is_recommended(client, cells, larger):
-    """The advice counts the cells of the net, as the page does."""
+def test_larger_cell_is_chosen_or_recommended(client, cells, larger):
+    """Both count the cells of the net, as the page does."""
     body = {"topology": "pcu", "nodes": {"0": "N16"}, "supercell": cells}
     [result] = client.post("/api/builds", body).lines
-    assert result["larger_cell"] == larger
+    assert result["is_enlarged"] == (larger is not None)
+    assert result["cells"] == (larger or "2x2x2")
+    assert result["larger_cell"] is None
     assert result["max_joint_length"] == pytest.approx(1.5, abs=0.2)
+    assert set(result["owners"]) <= {slot["slot"] for slot in result["slots"]}
+
+    [kept] = client.post("/api/builds", body | {"max_enlarged_atoms": 0}).lines
+    assert not kept["is_enlarged"]
+    assert kept["larger_cell"] == larger
 
 
 def test_poor_fit_is_put_into_words(client):
@@ -1592,7 +1599,7 @@ def test_contacts_are_told_when_the_builder_measures_them(
         for t, name in enumerate(["N10", "N409"])
     }
     framework = pormake.Builder().build_by_type(
-        database.get_topology("tbo"), blocks
+        database.get_topology("tbo"), blocks, max_enlarged_atoms=0
     )
     framework.info |= {"min_contact": 0.5, "mirrored": [0]}
     result = builds.describe_framework(framework, "title")
@@ -1722,10 +1729,10 @@ def test_large_crystals_are_not_taken_apart(client):
         (decompositions.rebuild, ({}, "ideal", 0)),
     ):
         answer = task(
-            "a.cif", mof_5["cif"], decompositions.Options(), 52, *arguments
+            "a.cif", mof_5["cif"], decompositions.Options(), 423, *arguments
         )
         answer = answer if isinstance(answer, dict) else next(answer)
-        assert "a.cif has 53 atoms" in answer["error"]
+        assert "a.cif has 424 atoms" in answer["error"]
         assert "--max-atoms" in answer["error"]
 
 
@@ -1737,9 +1744,9 @@ def test_exchange_for_large_blocks_is_limited(client):
         "a.cif",
         mof_5["cif"],
         decompositions.Options(),
-        53,
+        424,
         {"linker1": linker},
         "ideal",
         0,
     )
-    assert "about 83 atoms" in answer["error"]
+    assert "about 664 atoms" in answer["error"]

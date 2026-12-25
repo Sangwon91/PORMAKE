@@ -18,6 +18,7 @@ def build(net, nodes, linkers=None):
             database.get_topo(net),
             {t: database.get_bb(name) for t, name in nodes.items()},
             {t: database.get_bb(name) for t, name in (linkers or {}).items()},
+            max_enlarged_atoms=0,
         )
         .atoms
     )

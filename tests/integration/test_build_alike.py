@@ -290,7 +290,7 @@ def build_slots(builder, database, net, node, linkers):
         blocks[slot] = database.get_building_block(node)
     for slot, name in zip(net.edge_indices, linkers, strict=True):
         blocks[slot] = name and database.get_building_block(name)
-    return builder.build(net, blocks, settle=False)
+    return builder.build(net, blocks, settle=False, max_enlarged_atoms=0)
 
 
 @pytest.mark.parametrize(

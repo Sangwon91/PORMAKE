@@ -125,6 +125,7 @@ def test_result_does_not_depend_on_the_size_of_the_cell(
         topology=database.get_topo("pcu"),
         node_bbs={0: database.get_bb("N16")},
         edge_bbs={(0, 0): database.get_bb(linker)} if linker else None,
+        max_enlarged_atoms=0,
     )
     path = tmp_path / "mof.cif"
     (mof.atoms * repeats).write(path)

@@ -111,7 +111,7 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
 | `strain` | What is wrong with an average bond between two blocks, `strain_before` before they settled. A bend of 15 degrees or a gap of 0.1 Å counts 1. Above 4, the blocks do not suit the net |
 | `settled` | Whether the blocks moved off the slots of the net to fit better. See [example 13](#13-bent-linkers-zif-8) |
-| `better_supercell` | A larger cell that may allow a better arrangement, or `None`. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
+| `supercell` | How many cells of the net the framework has, `(1, 1, 1)` unless its blocks arrange better on several. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
 | `loose_cell` | `"volume"` or `"shape"` if the blocks leave this property of the cell open, else `None`. The real material may then have another cell |
 | `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this |
 
@@ -150,10 +150,10 @@ Then build. `-n` gives the block of a node type, `-e` the linker of an edge type
 
 ```bash
 pormake build tbo -n 0=N10 -n 1=N409 -o HKUST-1.cif
-pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 -o MOF-5.cif
+pormake build pcu -n 0=N16 -e 0-0=E14 -o MOF-5.cif
 ```
 
-If neighboring blocks may arrange better in a larger cell, the command says so and names the `--supercell` to try. This is an estimate, so compare both structures. `--no-settle` keeps all linkers on the straight lines of the net, see [example 13](#13-bent-linkers-zif-8).
+If the blocks arrange better on several cells of the net, as in MOF-5, they get them, and the command says so. `--max-enlarged-atoms 0` keeps the cell. `--no-settle` keeps all linkers on the straight lines of the net, see [example 13](#13-bent-linkers-zif-8).
 
 [Rods and sheets](#11-rods-and-sheets) work in the same way. For layers such as `hcb`, `pormake topology` lists the rods that fit, and for the net `stack` the sheets:
 
@@ -790,38 +790,29 @@ The cell is higher than the gap because the benzene rings are twisted against ea
 
 Connection points fix the axis of a linker, but not its rotation about the axis. Some nodes, such as the Zn<sub>4</sub>O cluster of MOF-5, also fit their slot in two ways. `Builder` chooses both so that flat groups next to each other have the angle they prefer: 0 degrees for a carboxylate on a benzene ring, and about 40 degrees for two benzene rings, whose hydrogen atoms would touch otherwise.
 
-In MOF-5, neighboring clusters are mirror images of each other. One cell of `pcu` has only one node and cannot hold this pattern. Then `info["better_supercell"]` names a larger cell to try:
+In MOF-5, neighboring clusters are mirror images of each other. One cell of `pcu` has only one node and cannot hold this pattern. You do not have to know this. `Builder` notices it, builds on several cells as well, and returns that structure if it is clearly better:
 
 ```python
 node_bbs = {0: database.get_bb("N16")}  # Zn4O(CO2)6
 edge_bbs = {(0, 0): database.get_bb("E14")}  # benzene ring
 
-small = builder.build_by_type(topology=pcu, node_bbs=node_bbs, edge_bbs=edge_bbs)
-print("largest twist: %.0f degrees" % small.info["max_twist"])
-print(small.info["better_supercell"])
-```
-
-```text
-largest twist: 90 degrees
-(2, 2, 2)
-```
-
-This is an estimate, so compare both structures. `None` means that no larger cell is expected to help.
-
-Multiplying a topology repeats its cell; `pcu * 2` is the same as `pcu * (2, 2, 2)`. With it, the clusters and rings are arranged as in the crystal, whose cell length is 25.82 Å ([COD 1516287](https://www.crystallography.net/cod/1516287.html)):
-
-```python
-MOF5 = builder.build_by_type(topology=pcu * 2, node_bbs=node_bbs, edge_bbs=edge_bbs)
+MOF5 = builder.build_by_type(topology=pcu, node_bbs=node_bbs, edge_bbs=edge_bbs)
 MOF5.write_cif("MOF-5.cif")
 
+print("cells of the net:", MOF5.info["supercell"])
 print("largest twist: %.0f degrees" % abs(MOF5.info["max_twist"]))
 print(MOF5.atoms.get_chemical_formula(), MOF5.atoms.cell.lengths().round(1))
 ```
 
 ```text
+cells of the net: (2, 2, 2)
 largest twist: 0 degrees
 C192H96O104Zn32 [25.9 25.9 25.9]
 ```
+
+The clusters and rings are arranged as in the crystal, whose cell length is 25.82 Å ([COD 1516287](https://www.crystallography.net/cod/1516287.html)). It is the same structure as on `pcu * 2`: multiplying a topology repeats its cell, and `pcu * 2` is short for `pcu * (2, 2, 2)`.
+
+A larger cell is taken up to 5000 atoms. `max_enlarged_atoms` changes this limit, and `max_enlarged_atoms=0` always keeps the cell of the net. If the limit prevents a larger cell, `info["better_supercell"]` names the one to try.
 
 A linker between single atoms can turn freely, and many turns are equally good. Then the net decides. Its symmetry makes linkers equivalent, and `Builder` turns these alike as far as the shape of the linker allows. 2-Methylimidazolate on `sod` gets the space group of ZIF-8 in this way (I-43m), see [below](#13-bent-linkers-zif-8). A linker with two different ends gets a regular order of its ends as well.
 
@@ -1023,14 +1014,14 @@ print(parts.summary())
 MOF-5, cut by the convention 'blocks'
 
 Building units
-  node1: C6O13Zn4 = N16, 6 connection points, 1 per cell
-  linker1: C6H4 = E14, 2 connection points, 3 per cell
+  node1: C6O13Zn4 = N16, 6 connection points, 8 per cell
+  linker1: C6H4 = E14, 2 connection points, 24 per cell
 
 Nets
   framework 1: pcu (proven), also called pcu-b, pcu-z, pcu-b3, pcu-b4, pcu-b3*
 
 Contents of the unit cell
-  framework: 1 C24H12O13Zn4
+  framework: 1 C192H96O104Zn32
 
 Proof
   This result was not verified, call verify().
@@ -1064,7 +1055,7 @@ parts.write("MOF-5")
 ```
 
 ```text
-[17.3 17.3 17.3]
+[34.7 34.7 34.7]
 ```
 
 `write` puts the blocks, the net and the summary into a folder. PORMAKE can read the blocks and the net again.
@@ -1083,7 +1074,7 @@ framework = pm.Builder().build_by_type(
 ```
 
 ```text
-pcu {0: Unit: node1 = N16, C6O13Zn4, 6 connection points, 1 per cell} {(0, 0): Unit: linker1 = E14, C6H4, 2 connection points, 3 per cell}
+pcu {0: Unit: node1 = N16, C6O13Zn4, 6 connection points, 8 per cell} {(0, 0): Unit: linker1 = E14, C6H4, 2 connection points, 24 per cell}
 ```
 
 If a crystal cannot be described that way, for example because two linkers join the same two nodes, this raises a `DecompositionError` with the reason. `parts.net.units_by_slot` gives the unit for each slot of `parts.net.topology` when units of one type differ.

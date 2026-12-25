@@ -81,6 +81,8 @@ def built(ask):
     def build(name):
         net, nodes, edges = BUILT[name]
         body = {"topology": net, "nodes": nodes, "edges": edges}
+        if net == "pcu":
+            body["max_enlarged_atoms"] = 0
         [result] = ask("/api/builds", body)
         text = result.get("cif") or result["arrangements"][0]["cif"]
         return {"filename": f"{name}.cif", "text": text}

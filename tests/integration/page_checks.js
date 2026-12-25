@@ -77,6 +77,7 @@ function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
 const describeResult = (title) => ({
   title, cif: CIF, formula: "C", n_atoms: 1, cell: [1, 1, 1, 90, 90, 90],
   warnings: [], mean_rmsd: 0, max_rmsd: 0, max_joint_length: 1.5, larger_cell: null,
+  cells: "1x1x1", is_enlarged: false,
   charge: null, relax_obj: 0, max_twist: null, mean_twist: null, owners: [], slots: [], packing: null,
   settled: false, settled_symmetry: null, joint_strain: 0, joint_strain_before: 0, folded: false,
 });
@@ -417,6 +418,25 @@ const CHECKS = {
     equal(second.body.supercell, "2x1x2", "the cell that is built");
     equal(location.search.includes("cells=2x1x2"), true, "the cell in the address");
     equal($("advice").hidden, true, "end of the advice");
+  },
+
+  async an_enlarged_cell_is_told() {
+    await open("one");
+    row("N1").click();
+    enter($("enlarge"), "0");
+    equal(lastCode().max_enlarged_atoms, 0, "the option in the code");
+    equal(location.search.includes("max_enlarged_atoms=0"), true, "the option in the address");
+    enter($("enlarge"), "");
+    equal("max_enlarged_atoms" in lastCode(), false, "the default again");
+    held = /builds/;
+    $("build").click();
+    const build = await requested(/builds/);
+    build.begin();
+    build.line({ ...describeResult("one-N1"), cells: "2x1x2", is_enlarged: true });
+    build.end();
+    await until(() => $("facts").textContent.includes("Cells of the net"), "the facts");
+    equal($("facts").textContent.includes("2 × 1 × 2, as the blocks arrange better there"), true, "the cells");
+    equal($("advice").hidden, true, "absence of advice");
   },
 
   async rods_are_offered_on_layers_only() {

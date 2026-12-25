@@ -59,6 +59,7 @@ ON_PAGE = {
     "Builder.build": "#build",
     "Builder.build(accuracy)": "#accuracy",
     "Builder.build(gap)": "#gap",
+    "Builder.build(max_enlarged_atoms)": "#enlarge",
     "Builder.build(mirror)": "#mirror",
     "Builder.build(optimize_orientation)": "#optimize",
     "Builder.build(permutations)": "#turn",

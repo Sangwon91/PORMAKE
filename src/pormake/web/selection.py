@@ -12,7 +12,7 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field, fields, replace
 from typing import NamedTuple
 
-from ..builder import Builder
+from ..builder import MAX_ENLARGED_ATOMS, Builder
 from ..building_block import BuildingBlock
 from ..periodic_block import PeriodicBlock
 from ..topology import Topology
@@ -59,6 +59,7 @@ class Options:
     optimize_orientation: bool = True
     gap: float = 3.4
     settle: bool = True
+    max_enlarged_atoms: int = MAX_ENLARGED_ATOMS
 
     def changed(self) -> dict:
         """Return the options that differ from the defaults."""
@@ -301,11 +302,16 @@ def larger_cell(net: Net, repeats: tuple[int, int, int] | None) -> str | None:
         What was built on.
     repeats : tuple of int or None
         ``info["better_supercell"]`` of the framework, which counts the cells
-        that were built.
+        that were asked for.
     """
     # Repeating a net with lowered symmetry changes its later steps.
     if repeats is None or net.symmetry:
         return None
+    return write_cells(net, repeats)
+
+
+def write_cells(net: Net, repeats: tuple[int, int, int]) -> str:
+    """Write how many cells of a net there are if it is repeated once more."""
     return "x".join(
         str(n * m) for n, m in zip(net.supercell, repeats, strict=True)
     )
@@ -528,9 +534,9 @@ def _check_periodic(
             )
     if selection.turns or selection.options.changed():
         raise SelectionError(
-            "Turns of single blocks, the accuracy, the orientation, the gap "
-            "and whether blocks settle can only be set for ordinary blocks, "
-            f"not for {kind}s."
+            "Turns of single blocks, the accuracy, the orientation, the gap, "
+            "whether blocks settle and how large a cell may become can only "
+            f"be set for ordinary blocks, not for {kind}s."
         )
     along = [n > 1 for n in selection.net.supercell]
     if kind == "rod" and along[2]:

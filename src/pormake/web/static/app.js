@@ -497,11 +497,18 @@ function drawBuildButton() {
   $("build-status").hidden = many;
 }
 
+// A slot and those that repeat it where the builder has enlarged the cell.
+function copiesOf(slot) {
+  if (state.view !== "framework" || !isCurrent()) return [slot];
+  const n = state.slotInfo.size;
+  return Array.from({ length: state.result.slots.length / n || 1 }, (_, cell) => slot + cell * n);
+}
+
 function markSlots() {
   const { place, view } = state;
   // Half of a structure with a line around it would be hard to look at.
   const all = view === "framework" ? [] : slotsOf(place);
-  const selected = place.index === undefined ? all : [place.index];
+  const selected = place.index === undefined ? all : copiesOf(place.index);
   const blocks = [...new Set(Object.values(state.slots))];
   // Colors that no type of nodes has, as far as there are enough.
   const first = state.net.node_types.length;
@@ -529,6 +536,7 @@ function drawOptions() {
   $("settle").disabled = !state.options.optimize_orientation;
   $("accuracy").value = state.options.accuracy;
   $("gap").value = state.options.gap;
+  $("enlarge").value = state.options.max_enlarged_atoms;
 }
 
 // To be called after every change of what is to be built.
@@ -1094,7 +1102,7 @@ function pick(hit) {
     if (state.view === "crystal") pickInCrystal(hit);
     return;
   }
-  const slot = hit?.slot;
+  const slot = state.view === "framework" ? hit?.slot % state.slotInfo.size : hit?.slot;
   if (!state.slotInfo.has(slot) || (state.view === "framework" && !isCurrent())) return;
   state.actions += 1;
   selectPlace(placeOfSlot(slot));
@@ -1330,6 +1338,9 @@ function drawShown() {
     Atoms: `${result.n_atoms.toLocaleString("en")} (${result.formula})`,
     Cell: `a ${a.toFixed(2)}, b ${b.toFixed(2)}, c ${c.toFixed(2)} Å; `
       + `α ${alpha.toFixed(1)}, β ${beta.toFixed(1)}, γ ${gamma.toFixed(1)}°`,
+    ...(result.is_enlarged ? {
+      "Cells of the net": `${result.cells.replaceAll("x", " × ")}, as the blocks arrange better there`,
+    } : {}),
     ...(shown === result ? {
       "RMSD of nodes": `${result.mean_rmsd.toFixed(3)} mean, ${result.max_rmsd.toFixed(3)} worst`,
       "Bonds between blocks": `at most ${result.max_joint_length.toFixed(2)} Å`,
@@ -1772,6 +1783,10 @@ function connectControls() {
     setOption("accuracy", within(1, 12, Math.round(Number($("accuracy").value)) || OPTIONS.accuracy));
   });
   $("gap").addEventListener("change", () => setOption("gap", within(0.1, 100, Number($("gap").value) || OPTIONS.gap)));
+  $("enlarge").addEventListener("change", () => {
+    const text = $("enlarge").value;
+    setOption("max_enlarged_atoms", text === "" ? OPTIONS.max_enlarged_atoms : within(0, 99999, Math.round(Number(text))));
+  });
   $("numbers").addEventListener("toggle", () => { if (state.result) drawNumbers(); });
   for (const link of document.querySelectorAll("[data-net]")) {
     link.addEventListener("click", () => {

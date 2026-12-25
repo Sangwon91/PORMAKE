@@ -18,6 +18,8 @@ NETS = DATA / "nets"
 def build(net, nodes, linker=None, repeats=None):
     """Build a draft with the same linker on all edges, without settling.
 
+    It has the cell that was asked for, even if a larger one is better.
+
     Parameters
     ----------
     net : str
@@ -50,6 +52,7 @@ def build(net, nodes, linker=None, repeats=None):
         {i: database.get_bb(nodes[i]) for i in types},
         linker and dict.fromkeys(edges, linker),
         settle=False,
+        max_enlarged_atoms=0,
     )
 
 
@@ -77,6 +80,7 @@ def on_all_edges(net, linker):
         {0: database.get_bb(node)},
         {(0, 0): database.get_bb(linker)},
         settle=False,
+        max_enlarged_atoms=0,
     )
 
 

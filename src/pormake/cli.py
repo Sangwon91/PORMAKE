@@ -108,6 +108,15 @@ def _make_parser() -> argparse.ArgumentParser:
         help="repeat the cell of the net first, such as 2 or 2x2x1",
     )
     build.add_argument(
+        "--max-enlarged-atoms",
+        metavar="N",
+        type=_seed,
+        default=5000,
+        help="repeat the cell as often as the blocks need it to arrange "
+        "clearly better, unless it gets more atoms than this; 0 never does "
+        "(default: %(default)s)",
+    )
+    build.add_argument(
         "--remove",
         metavar="SLOT,...",
         action="append",
@@ -521,7 +530,9 @@ def _build(args: argparse.Namespace) -> None:
             nets.Net(args.topology, nets.parse_supercell(args.supercell)),
             nodes=_split_pairs(args.node, s.parse_node_type),
             edges=_split_pairs(args.edge, s.parse_edge_type),
-            options=s.Options(settle=args.settle),
+            options=s.Options(
+                settle=args.settle, max_enlarged_atoms=args.max_enlarged_atoms
+            ),
             mirror=args.mirror,
             defects=_read_defects(args),
             packing=_read_packing(args),
@@ -576,6 +587,12 @@ def _build(args: argparse.Namespace) -> None:
     print(
         "  cell:  {:.2f} {:.2f} {:.2f} Å, {:.1f} {:.1f} {:.1f}°".format(*cell)
     )
+    repeats = framework.info.get("supercell", (1, 1, 1))
+    if repeats != (1, 1, 1):
+        print(
+            f"  built on {s.write_cells(selection.net, repeats)} cells of the "
+            "net, as the blocks arrange better there"
+        )
     if blocks.missing:
         _report_missing(blocks.missing)
     if selection.packing:

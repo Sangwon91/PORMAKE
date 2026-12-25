@@ -64,7 +64,7 @@ blocks of the database, so the difference to the crystal shows how good the bloc
 | Material | Net, nodes, linker | Cell length built | Cell length in the crystal |
 | --- | --- | --- | --- |
 | HKUST-1 | `tbo`, `N10` and `N409` | 26.41 | 26.34 (Chui et al., *Science* 1999, 283, 1148) |
-| MOF-5 | `pcu * 2`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
+| MOF-5 | `pcu`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
 | UiO-66 | `fcu`, `N419`, `E14` | 20.72 | 20.75 (COD 4512072) |
 | UiO-67 | `fcu`, `N419`, `E34` | 26.90 | 26.88 (COD 4512073) |
 | ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.10 (COD 7236367) |
@@ -85,7 +85,7 @@ database = pm.Database()
 builder = pm.Builder()
 
 framework = builder.build_by_type(
-    topology=database.get_topo("pcu") * 2,
+    topology=database.get_topo("pcu"),
     node_bbs={0: database.get_bb("N16")},
     edge_bbs={(0, 0): database.get_bb("E14")},
 )
@@ -224,8 +224,8 @@ graphics processor when it gets `--use-angle=metal`.
   without strain. In a survey of 114 random builds, most of which are no real materials, the
   strain fell in all that changed but HKUST-1, and no overlap grew; the only comparison with
   measurements are the crystals of the tests.
-- **That a hint about a larger cell is right.** It is an estimate. In a comparison of 95
-  hints, 72 led to a clearly better structure and 8 to a worse one.
+- **That every structure gets the cell it needs.** Whether a larger one is tried is an
+  estimate. It is taken only if the finished structure is clearly better, which is tested.
 - **That `Builder.build` leaves the blocks it is given unchanged.** It does, but
   only the topology is checked by a test.
 - **The look of the web page.** `tests/integration/test_web_page.py` runs its script in

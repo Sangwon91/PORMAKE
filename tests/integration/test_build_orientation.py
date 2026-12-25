@@ -317,7 +317,15 @@ MAX_RMSD_LOSS = 0.0175
 def test_everything_but_the_twist_stays_as_good(
     builder, database, net, nodes, linker
 ):
-    new = build(builder, database, net, nodes, linker, settle=False)
+    new = build(
+        builder,
+        database,
+        net,
+        nodes,
+        linker,
+        settle=False,
+        max_enlarged_atoms=0,
+    )
     old = build(
         builder, database, net, nodes, linker, optimize_orientation=False
     )
@@ -405,7 +413,7 @@ def test_no_structure_is_built_in_vain(database, monkeypatch):
         return scale(*args, **kwargs)
 
     monkeypatch.setattr(builder.scaler, "scale", count)
-    build(builder, database, "pcu", ["N16"], "E14")
+    build(builder, database, "pcu", ["N16"], "E14", max_enlarged_atoms=0)
     assert n_calls == 1
     build(builder, database, "pcu", ["N16"], "E14", 2)
     assert n_calls == 1 + 1
@@ -667,21 +675,77 @@ def test_orientations_of_a_custom_locator_are_kept(database):
         )
 
 
-class TestSupercellHint:
-    def test_single_cell_that_is_too_small(self, builder, database, caplog):
-        """It is advice and no warning, as nothing is wrong."""
+class TestLargerCell:
+    def test_blocks_that_must_alternate_get_the_cells_they_need(
+        self, builder, database, caplog
+    ):
+        """Nobody has to know that neighboring clusters of MOF-5 differ."""
         with caplog.at_level(logging.INFO):
             framework = build(builder, database, "pcu", ["N16"], "E14")
+        assert framework.info["supercell"] == (2, 2, 2)
+        assert framework.info["better_supercell"] is None
+        assert framework.info["max_twist"] < 1
+        assert len(framework.atoms) == 424
+        assert warnings(caplog) == []
+        assert "2x2x2 cells" in caplog.text
+
+    def test_it_is_the_structure_of_the_repeated_net(self, builder, database):
+        chosen = build(builder, database, "pcu", ["N577"], "E14")
+        repeats = chosen.info["supercell"]
+        asked_for = build(builder, database, "pcu", ["N577"], "E14", repeats)
+        assert asked_for.info["supercell"] == (1, 1, 1)
+        assert np.array_equal(chosen.atoms.positions, asked_for.atoms.positions)
+        assert chosen.info["mean_twist"] < 3
+
+    @pytest.mark.parametrize("most", [0, 423])
+    def test_the_cell_of_the_net_can_be_kept(
+        self, builder, database, most, caplog
+    ):
+        """It is advice and no warning, as nothing is wrong."""
+        with caplog.at_level(logging.INFO):
+            framework = build(
+                builder,
+                database,
+                "pcu",
+                ["N16"],
+                "E14",
+                max_enlarged_atoms=most,
+            )
+        assert framework.info["supercell"] == (1, 1, 1)
         assert framework.info["better_supercell"] == (2, 2, 2)
+        assert len(framework.atoms) == 53
         assert warnings(caplog) == []
         assert "`topology * (2, 2, 2)`" in caplog.records[-1].getMessage()
 
-    def test_hint_leads_to_a_better_structure(self, builder, database):
-        single = build(builder, database, "pcu", ["N577"], "E14")
-        repeats = single.info["better_supercell"]
-        larger = build(builder, database, "pcu", ["N577"], "E14", repeats)
-        assert larger.info["better_supercell"] is None
-        assert single.info["mean_twist"] > 30 > 3 > larger.info["mean_twist"]
+    def test_a_larger_cell_that_is_not_better_is_dropped(
+        self, builder, database, caplog
+    ):
+        """The estimate promises more than the finished structure keeps."""
+        blocks = "pth", ["N385", "N623"], "E157"
+        with caplog.at_level(logging.INFO):
+            framework = build(builder, database, *blocks)
+        alone = build(builder, database, *blocks, max_enlarged_atoms=0)
+        assert alone.info["better_supercell"] is not None
+        assert framework.info["better_supercell"] is None
+        assert framework.info["supercell"] == (1, 1, 1)
+        assert np.array_equal(framework.atoms.positions, alone.atoms.positions)
+        assert "cells" not in caplog.text
+
+    def test_choices_for_a_slot_hold_in_every_cell(self, builder, database):
+        """A given permutation and a missing linker are repeated."""
+        pcu = database.get_topo("pcu")
+        bbs = builder.make_bbs_by_type(
+            pcu, {0: database.get_bb("N16")}, {(0, 0): database.get_bb("E19")}
+        )
+        missing, turned, _ = map(int, pcu.edge_indices)
+        bbs = pormake.remove_linkers(pcu, bbs, [missing])
+        options = {"permutations": {turned: [1, 0]}}
+        alone = builder.build(pcu, bbs, max_enlarged_atoms=0, **options)
+        framework = builder.build(pcu, bbs, **options)
+        assert framework.info["supercell"] == (2, 2, 2)
+        assert len(framework.atoms) == 8 * len(alone.atoms)
+        orders = framework.info["permutations"][turned :: pcu.n_slots]
+        assert [list(order) for order in orders] == [[1, 0]] * 8
 
     @pytest.mark.parametrize(
         ("net", "nodes", "linker", "repeats"),
@@ -692,13 +756,14 @@ class TestSupercellHint:
             ("pcu", ["N197"], "E14", 1),
         ],
     )
-    def test_no_hint_without_need(
+    def test_the_cell_stays_without_need(
         self, builder, database, net, nodes, linker, repeats
     ):
         framework = build(builder, database, net, nodes, linker, repeats)
+        assert framework.info["supercell"] == (1, 1, 1)
         assert framework.info["better_supercell"] is None
 
-    def test_no_hint_without_optimization(self, builder, database):
+    def test_the_cell_stays_without_optimization(self, builder, database):
         framework = build(
             builder,
             database,
@@ -707,6 +772,7 @@ class TestSupercellHint:
             "E14",
             optimize_orientation=False,
         )
+        assert framework.info["supercell"] == (1, 1, 1)
         assert framework.info["better_supercell"] is None
 
 

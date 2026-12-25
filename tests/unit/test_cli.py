@@ -293,15 +293,21 @@ def test_ctrl_c_ends_quietly(monkeypatch, capsys):
     assert "interrupted" in capsys.readouterr().err
 
 
-def test_larger_cell_is_recommended_with_the_option_to_use(tmp_path, capsys):
+def test_a_larger_cell_is_chosen_or_recommended(tmp_path, capsys):
     """Neighboring blocks can only alternate where there are two of them."""
-    args = ["build", "pcu", "-n", "0=N16", "-o", str(tmp_path / "x.cif")]
+    path = tmp_path / "x.cif"
+    args = ["build", "pcu", "-n", "0=N16", "-o", str(path)]
     cli.main(args)
     out = capsys.readouterr().out
-    assert "--supercell 2x2x2" in out
+    assert "built on 2x2x2 cells of the net" in out
     assert "bonds between blocks: at most 1.50 Å" in out
+    larger = path.read_text()
     cli.main([*args, "--supercell", "2"])
-    assert "--supercell" not in capsys.readouterr().out
+    assert "cells of the net" not in capsys.readouterr().out
+    assert path.read_text() == larger
+    cli.main([*args, "--max-enlarged-atoms", "183"])
+    assert "--supercell 2x2x2" in capsys.readouterr().out
+    assert len(ase.io.read(path)) == 23
 
 
 # Rods and sheets

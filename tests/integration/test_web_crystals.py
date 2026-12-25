@@ -11,7 +11,12 @@ import pytest
 import pormake
 from pormake.periodic_block import find_bonds
 
-MOF_5 = {"topology": "pcu", "nodes": {"0": "N16"}, "edges": {"0-0": "E14"}}
+MOF_5 = {
+    "topology": "pcu",
+    "nodes": {"0": "N16"},
+    "edges": {"0-0": "E14"},
+    "max_enlarged_atoms": 0,
+}
 MOF_74 = {
     "topology": "hcb",
     "nodes": {"0": "Zn-MOF-74"},
@@ -111,6 +116,7 @@ def test_blocks_of_a_crystal_build_it_again(ask, mof_5):
             "cluster.xyz": cluster["text"],
             "linker.xyz": linker["text"],
         },
+        "max_enlarged_atoms": 0,
     }
     again = ask("/api/builds", own)
     assert again["n_atoms"] == 53

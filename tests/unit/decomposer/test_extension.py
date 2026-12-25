@@ -101,7 +101,7 @@ def test_points_of_built_frameworks(name, blocks, expected, points):
     database = pm.Database()
     blocks = {slot: database.get_bb(block) for slot, block in blocks.items()}
     crystal = pm.Builder().build_by_type(
-        database.get_topo(name), *split(blocks)
+        database.get_topo(name), *split(blocks), max_enlarged_atoms=0
     )
     net = pm.decompose(crystal).nets()["points-of-extension"]
     assert isinstance(net, ExtensionNet)
