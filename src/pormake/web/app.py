@@ -77,7 +77,12 @@ from .nets import (
 )
 from .packings import MAX_NETS, SLIP, Packing
 from .processes import Runner
-from .python_code import python_code, python_code_of_all, write_database
+from .python_code import (
+    are_bundled_periodic,
+    python_code,
+    python_code_of_all,
+    write_database,
+)
 from .selection import (
     BUILDER_MIRRORS,
     Options,
@@ -742,7 +747,7 @@ class Application:
         """Write the Python code for a selection, finished or not."""
         selection = _read_selection(body)
         _, opened, _ = self._open_net(body)
-        missing, facts = _find_missing(selection, opened.topology)
+        missing, facts = _find_missing(selection, opened.topology, body)
         selection = selection.without_idle(missing).numbered(_read_taken(body))
         code = python_code(
             selection,
@@ -816,7 +821,7 @@ class Application:
         first = combinations.first
         check_places(first, opened.topology)
         missing, _ = _find_missing(
-            combinations.with_most_linkers, opened.topology
+            combinations.with_most_linkers, opened.topology, body
         )
         combinations = combinations.without_idle(missing)
         names = {
@@ -847,7 +852,7 @@ class Application:
         _, opened, _ = self._open_net(body)
         check_places(combinations.first, opened.topology)
         missing, facts = _find_missing(
-            combinations.with_most_linkers, opened.topology
+            combinations.with_most_linkers, opened.topology, body
         )
         code = python_code_of_all(
             combinations.without_idle(missing),
@@ -907,17 +912,20 @@ class Application:
 
 
 def _find_missing(
-    selection: Selection, topology: Topology
+    selection: Selection, topology: Topology, body: dict
 ) -> tuple[Missing | None, dict]:
     """Find the slots that lose their block, and describe them for the page.
 
-    What is wrong with them is said right away, not only by a build.
+    What is wrong with them is said right away, not only by a build. The page
+    says in ``body`` whether files that it has not sent are rods or sheets.
     """
     if not selection.defects:
         return None, {}
     problem = {}
     empty = selection.empty_edges(topology)
-    missing = find_missing(selection.defects, topology, empty)
+    periodic = _flag(body, "periodic", False)
+    periodic = periodic or are_bundled_periodic(selection.nodes.values())
+    missing = find_missing(selection.defects, topology, empty, periodic)
     try:
         check_missing(missing, topology, empty, selection.net.supercell)
     except SelectionError as error:

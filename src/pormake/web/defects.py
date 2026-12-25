@@ -16,6 +16,7 @@ from ..assembly.capping import remove_linkers, remove_nodes
 from ..assembly.draws import draw_linkers, linkers_by_type
 from ..blocks.building_block import BuildingBlock
 from ..blocks.single_atoms import ELEMENTS
+from ..nets.repeats import find_all_layers
 from ..nets.topology import Topology
 from .blocks import Block, short_name
 from .messages import SelectionError
@@ -155,7 +156,10 @@ def parse_amount(text: str) -> str:
 
 
 def find_missing(
-    defects: Defects, topology: Topology, empty: Collection[int]
+    defects: Defects,
+    topology: Topology,
+    empty: Collection[int],
+    periodic: bool = False,
 ) -> Missing:
     """Find out which slots lose their block.
 
@@ -167,6 +171,9 @@ def find_missing(
         The net.
     empty : collection of int
         Edges without a linker, of which none can be drawn.
+    periodic : bool, optional
+        Whether the nodes are rods or sheets, which can only be taken out as a
+        whole, with all their periods.
 
     Raises
     ------
@@ -182,6 +189,9 @@ def find_missing(
     is_node = topology.node_types >= 0
     slots = sorted(set(defects.slots))
     nodes = [i for i in slots if is_node[i]]
+    if periodic and nodes:
+        nodes = find_all_layers(topology, nodes)
+        slots = sorted({*slots, *nodes})
     beside = {n.index for i in nodes for n in topology.neighbor_list[i]}
     taken = {*slots, *beside, *empty}
     pools = linkers_by_type(topology, defects.drawn, taken)
@@ -241,12 +251,16 @@ def check_missing(
     n = len(missing.nodes)
     if n == len(topology.node_indices):
         a, b, c = supercell
+        if topology.periodicity == 1:
+            c *= 2
+        else:
+            a *= 2
         every = "the only node" if n == 1 else f"all {n} nodes"
         raise SelectionError(
             f"This takes out {every} of {topology.name}, so nothing would be "
-            f"left. Use a larger cell, such as {2 * a}x{b}x{c}, in which "
+            f"left. Use a larger cell, such as {a}x{b}x{c}, in which "
             "other nodes stay.",
-            {"cells": [2 * a, b, c]},
+            {"cells": [a, b, c]},
         )
 
 

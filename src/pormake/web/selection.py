@@ -160,8 +160,15 @@ class Selection:
             options["mirror"] = MIRROR[self.mirror]
         return options
 
-    def find_missing(self, topology: Topology) -> Missing:
+    def find_missing(self, topology: Topology, periodic: bool) -> Missing:
         """Find the slots that lose their block, and check them.
+
+        Parameters
+        ----------
+        topology : Topology
+            The net.
+        periodic : bool
+            Whether its nodes are rods or sheets.
 
         Raises
         ------
@@ -169,7 +176,7 @@ class Selection:
             If there is nothing to take out, or if nothing would stay.
         """
         empty = self.empty_edges(topology)
-        missing = find_missing(self.defects, topology, empty)
+        missing = find_missing(self.defects, topology, empty, periodic)
         check_missing(missing, topology, empty, self.net.supercell)
         return missing
 
@@ -378,13 +385,8 @@ def resolve_blocks(
     edges = [place for place in edges if place.block is not None]
 
     if selection.defects:
-        if blocks.are_periodic:
-            raise SelectionError(
-                "Only ordinary blocks can be taken out, but no rods or "
-                "sheets, nor linkers between them."
-            )
         blocks = blocks._replace(
-            missing=selection.find_missing(topology),
+            missing=selection.find_missing(topology, blocks.are_periodic),
             cap=resolve_cap(selection.defects.cap, load),
         )
 
@@ -539,17 +541,6 @@ def _check_periodic(
             "whether blocks settle or are made symmetric, and how large a "
             f"cell may become can only be set for ordinary blocks, not for "
             f"{kind}s."
-        )
-    along = [n > 1 for n in selection.net.supercell]
-    if kind == "rod" and along[2]:
-        raise SelectionError(
-            "Rods already repeat along c, so only a and b can have more than "
-            "one cell, such as 2x2x1."
-        )
-    if kind == "sheet" and (along[0] or along[1]):
-        raise SelectionError(
-            "Sheets already repeat along a and b, so only c can have more "
-            "than one cell, such as 1x1x2."
         )
 
 

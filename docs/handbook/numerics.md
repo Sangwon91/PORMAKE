@@ -400,6 +400,7 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
+| `SAME_SLOT` | 1e-4 | `src/pormake/nets/repeats.py` | A net repeats within its cell if every slot, moved along, meets another one this closely (fraction of the cell) |
 | `MAX_STRAIN` | 0.02 | `src/pormake/rods_sheets/periodic_builder.py` | Blocks with different periods are stretched by at most 2 % to a common one |
 | `MAX_REPEATS` | 4 | `src/pormake/rods_sheets/periodic_builder.py` | Most periods of a block in that common period |
 | `MAX_GAP` | 0.5 | `src/pormake/rods_sheets/periodic_builder.py` | A joint with a larger gap is not a bond any more, and the build is refused |

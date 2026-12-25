@@ -93,6 +93,11 @@ class PeriodicBlock:
         Type of each bond.
     bond_vectors : numpy.ndarray of shape (n_bonds, 3)
         Vector from the first to the second atom of each bond.
+    replaces : PeriodicBlock or None
+        The rod or sheet that is missing where this one is put. The functions
+        of :mod:`pormake.assembly.capping` set it.
+    cap : BuildingBlock or None
+        What closes the ends that the missing block has left.
 
     Raises
     ------
@@ -100,6 +105,9 @@ class PeriodicBlock:
         If the file does not describe a rod or a sheet, or a connection
         point is not bonded to exactly one atom.
     """
+
+    replaces = None
+    cap = None
 
     def __init__(self, bb_file):
         """Read a block from an extended XYZ file."""
@@ -123,7 +131,9 @@ class PeriodicBlock:
         self._set(path.stem, atoms, bonds, bond_types)
 
     @classmethod
-    def from_atoms(cls, name, atoms, bonds=None, bond_types=None):
+    def from_atoms(
+        cls, name, atoms, bonds=None, bond_types=None, *, may_be_open=False
+    ):
         """Make a block from atoms instead of a file.
 
         Parameters
@@ -136,6 +146,9 @@ class PeriodicBlock:
             Bonded pairs. Found from the distances if omitted.
         bond_types : list of str, optional
             Type of each bond, single bonds if omitted.
+        may_be_open : bool, optional
+            Whether a connection point may have no atom. Such a block can only
+            take the place of a missing one.
 
         Returns
         -------
@@ -143,10 +156,10 @@ class PeriodicBlock:
             The block.
         """
         block = cls.__new__(cls)
-        block._set(name, atoms.copy(), bonds, bond_types)
+        block._set(name, atoms.copy(), bonds, bond_types, may_be_open)
         return block
 
-    def _set(self, name, atoms, bonds, bond_types):
+    def _set(self, name, atoms, bonds, bond_types, may_be_open=False):
         """Bring ``atoms`` into the standard orientation and find bonds."""
         self.name = name
         if tuple(atoms.pbc) not in (_ROD, _SHEET):
@@ -176,7 +189,8 @@ class PeriodicBlock:
         self.bond_types = list(bond_types or ["S"] * len(self.bonds))
         self.bond_vectors = _nearest_images(atoms, self.bonds)
         for point in self.connection_point_indices:
-            if (n := np.count_nonzero(self.bonds == point)) != 1:
+            n = np.count_nonzero(self.bonds == point)
+            if n != 1 and not (may_be_open and n == 0):
                 raise ValueError(
                     f"{name}: connection point {point} has {n} bonds, not 1"
                 )
@@ -193,8 +207,16 @@ class PeriodicBlock:
 
     @property
     def parts(self):
-        """numpy.ndarray of int: 0 for every atom, as a block is one part."""
-        return np.zeros(self.n_atoms, dtype=int)
+        """numpy.ndarray of int: 0 for every atom, as a block is one part.
+
+        Caps in the place of a missing block are one part each.
+        """
+        parts = np.zeros(self.n_atoms, dtype=int)
+        if self.cap is not None:
+            real = self.atoms.numbers > 0
+            size = np.count_nonzero(self.cap.atoms.numbers)
+            parts[real] = np.arange(np.count_nonzero(real)) // size
+        return parts
 
     @property
     def n_atoms(self):
@@ -210,6 +232,45 @@ class PeriodicBlock:
     def connection_points(self):
         """numpy.ndarray of shape (n, 3): Positions of the ``X`` atoms."""
         return self.atoms.positions[self.connection_point_indices]
+
+    @property
+    def anchors(self):
+        """Atom behind every connection point, -1 where there is none.
+
+        Only a block that takes the place of a missing one has ends without
+        an atom.
+
+        Returns
+        -------
+        numpy.ndarray of int, shape (n_connection_points,)
+            In the order of ``connection_point_indices``.
+        """
+        return self.find_anchors()[0]
+
+    @property
+    def open_ends(self):
+        """numpy.ndarray of int: Connection points without an atom."""
+        return np.flatnonzero(self.anchors < 0)
+
+    def find_anchors(self):
+        """Return the atom behind every connection point, and the way to it.
+
+        Returns
+        -------
+        anchors : numpy.ndarray of int, shape (n_connection_points,)
+            See :attr:`anchors`.
+        vectors : numpy.ndarray of shape (n_connection_points, 3)
+            From every connection point to its atom, which may lie in the next
+            period. Zero where there is none.
+        """
+        points = self.connection_point_indices
+        anchors = np.full(len(points), -1)
+        vectors = np.zeros((len(points), 3))
+        for pairs, sign in ((self.bonds, 1.0), (self.bonds[:, ::-1], -1.0)):
+            bond, k = np.nonzero(pairs[:, :1] == points)
+            anchors[k] = pairs[bond, 1]
+            vectors[k] = sign * self.bond_vectors[bond]
+        return anchors, vectors
 
     @property
     def stereocenters(self):
@@ -392,6 +453,7 @@ class PeriodicBlock:
 
         block = PeriodicBlock.__new__(PeriodicBlock)
         block.name = self.name
+        block.cap = self.cap
         block.atoms = atoms
         block.connection_point_indices = np.flatnonzero(atoms.symbols == "X")
         block.bonds = np.concatenate(bonds)
@@ -494,6 +556,29 @@ def periodic_block_names():
     return sorted(path.stem for path in BLOCK_DIR.glob("*.xyz"))
 
 
+def is_periodic_file(path):
+    """Return whether a building block file describes a rod or a sheet.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        A building block file in the XYZ format.
+
+    Returns
+    -------
+    bool
+        True if the header has a lattice and says that the block repeats along
+        some of its vectors, but not along all.
+    """
+    with Path(path).open(encoding="utf-8") as file:
+        next(file, "")
+        line = next(file, "")
+    if "Lattice=" not in line:
+        return False
+    pbc = key_val_str_to_dict(line).get("pbc", True)
+    return tuple(np.broadcast_to(pbc, 3).tolist()) in (_ROD, _SHEET)
+
+
 def load_periodic_block(name):
     """Load a bundled rod or sheet, or a linker that belongs to one.
 
@@ -518,10 +603,9 @@ def load_periodic_block(name):
             + ", ".join(periodic_block_names())
         )
     path = BLOCK_DIR / f"{name}.xyz"
-    with path.open(encoding="utf-8") as file:
-        next(file)
-        is_periodic = "Lattice=" in next(file)
-    return PeriodicBlock(path) if is_periodic else BuildingBlock(path)
+    if is_periodic_file(path):
+        return PeriodicBlock(path)
+    return BuildingBlock(path)
 
 
 def _find_bonds(atoms):

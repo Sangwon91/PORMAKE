@@ -89,12 +89,14 @@ const describeArrangement = (title, a, more = {}) => ({
   strain: 0, relax_obj: 0, max_twist: null, max_rmsd: 0, mean_rmsd: 0, overlaps: false, mirrored: [], warnings: [], ...more,
 });
 
-// Chance takes one edge, another one for every seed.
-const describeMissing = ({ removed = [], drawn = {}, seed }) => ({
-  slots: [...removed, ...Object.keys(drawn).map(() => 1 + seed)],
+// Chance takes one edge, another one for every seed. Both nodes of a cell are
+// periods of the same rod.
+const isNothingLeft = (removed, periodic) => text(removed) === "[0,1]" || (periodic && text(removed) === "[0]");
+const describeMissing = ({ removed = [], drawn = {}, seed, periodic }) => ({
+  slots: [...removed, ...(periodic && removed.includes(0) ? [1] : []), ...Object.keys(drawn).map(() => 1 + seed)],
   drawn: Object.fromEntries(Object.keys(drawn).map((type) => [type, [1, 3]])),
   notes: Object.values(drawn).filter((amount) => amount === "1%").map(() => "This takes nothing out."),
-  ...(removed.includes(0) && removed.includes(1) && removed.length === 2
+  ...(isNothingLeft(removed, periodic)
     ? { problem: "Nothing is left.", choices: { cells: [2, 1, 1] } } : {}),
 });
 
@@ -540,9 +542,8 @@ const CHECKS = {
     await until(() => $("net-facts").textContent.startsWith("layer:"), "the net");
     equal([chosenFor("node-0"), chosenFor("edge-0-0")].join(), "R6,K4", "the blocks");
     equal($("mirror").value, "forbid", "the choice for mirror images");
-    // Rods repeat along c anyway.
     const cells = [...document.querySelectorAll("#cells input")];
-    equal(cells.map((input) => input.value + input.disabled).join(), "2false,1false,1true", "the cells");
+    equal(cells.map((input) => input.value + input.disabled).join(), "2false,1false,3false", "the cells");
     equal(lastCode().arrangement, 2, "the arrangement");
     equal(lastCode().periodic, true, "the kind of the nodes");
   },
@@ -1232,6 +1233,17 @@ const CHECKS = {
     equal(text(lastCode().removed), "[0,1]", "what is out in one of the cells");
   },
 
+  async taking_out_the_only_rod_offers_a_second_one() {
+    await open("layer");
+    row("R3").click();
+    enter($("scope"), "0");
+    $("take-out").click();
+    await until(() => $("defects-problem").textContent === "Nothing is left.", "the problem");
+    $("defects-cells").click();
+    await until(() => $("net-facts").textContent.includes("4 nodes"), "the larger net");
+    equal(text(lastCode().removed), "[0]", "the rod that is still out");
+  },
+
   async defects_stay_when_cells_or_symmetry_change() {
     history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=0.3&drawn.0-0=20%25&drawn.-2=1&seed=5&cap=Li");
     window.dispatchEvent(new PopStateEvent("popstate"));
@@ -1291,7 +1303,9 @@ const CHECKS = {
     equal(text([lastCode().removed, lastCode().cap]), '[[2],"H"]', "what is out");
     await open("layer");
     row("R3").click();
-    equal($("defects").hidden, true, "absence of the choice for rods");
+    enter($("scope"), "0");
+    $("take-out").click();
+    equal(text([lastCode().removed, lastCode().periodic]), "[[0],true]", "a rod that is out");
   },
 
   async hydrogen_bonded_linkers_are_found() {

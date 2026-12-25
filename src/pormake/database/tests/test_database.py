@@ -10,6 +10,11 @@ import pytest
 from net_tools import DATA
 
 import pormake
+from pormake.blocks.periodic_block import (
+    load_periodic_block,
+    periodic_block_names,
+)
+from pormake.database import BuildingBlockNotFoundError
 from pormake.database.net_identity import graph_from_topology, identify
 from pormake.database.net_search import search
 from pormake.nets.net import (
@@ -512,3 +517,24 @@ def test_wrong_name_of_a_single_atom_lists_the_coordinations(database):
     # Names of another form still get similar ones.
     with pytest.raises(KeyError, match="Did you mean"):
         database.get_bb("N_tetrahedral-Zn")
+
+
+class TestEndlessBlocks:
+    """Rods, sheets and their linkers are found by name like other blocks."""
+
+    @pytest.mark.parametrize("name", periodic_block_names())
+    def test_bundled_ones(self, database, name):
+        block = database.get_bb(name)
+        assert type(block) is type(load_periodic_block(name))
+        assert block.atoms == load_periodic_block(name).atoms
+
+    def test_own_files(self, tmp_path):
+        """A rod in the folder of the user is recognized by its lattice."""
+        load_periodic_block("Al-MIL-53").write(tmp_path / "my-rod.xyz")
+        rod = pormake.Database(bb_dir=tmp_path).get_bb("my-rod")
+        assert isinstance(rod, pormake.PeriodicBlock)
+        assert rod.periodicity == 1
+
+    def test_misspelled_names(self, database):
+        with pytest.raises(BuildingBlockNotFoundError, match="Al-MIL-53"):
+            database.get_bb("Al-MIL53")

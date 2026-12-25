@@ -17,7 +17,9 @@
 | Symmetry operations | `src/pormake/nets/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
 
 `Database` finds the first two by file name. `load_periodic_block` in
-`src/pormake/blocks/periodic_block.py` finds the rods and sheets. The archive and the two name
+`src/pormake/blocks/periodic_block.py` finds the rods and sheets, and `Database.get_bb` asks it
+for names that are not among the ordinary blocks. In a folder of the user, a rod or sheet is
+recognised by the `Lattice` and `pbc` of its file. The archive and the two name
 lists next to the nets are not read by the package and are not in the wheel.
 
 `src/pormake/nets/space_groups.py` reads the operations. The symbols and the order of the

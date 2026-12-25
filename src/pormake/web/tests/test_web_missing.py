@@ -156,10 +156,82 @@ def test_code_removes_nodes_without_linkers_like_the_page(
     assert result["owners"].count(0) == 3
 
 
+MIL_53 = {
+    "topology": "sql",
+    "supercell": "2x1x2",
+    "nodes": {"0": "Al-MIL-53"},
+    "edges": {"0-0": "phenylene"},
+}
+
+
+@pytest.mark.parametrize(
+    ("changes", "lost"),
+    [
+        # A linker is C6H4, and a hydrogen atom closes each of its two ends.
+        ({"removed": [2]}, {"C": 6, "H": 2}),
+        ({"drawn": {"0-0": "25%"}, "seed": 5}, {"C": 12, "H": 4}),
+        # Two periods of Al2(OH)2(CO2)4 with three linkers each. There are
+        # two ends in each period where a linker was bonded to the other rod.
+        ({"removed": [0]}, {"Al": 4, "O": 20, "C": 44, "H": 24}),
+    ],
+    ids=["linker", "drawn", "rod"],
+)
+def test_rods_and_their_linkers_can_be_missing(
+    app, tmp_path, monkeypatch, changes, lost
+):
+    """The code builds what the page shows, and nothing else moves."""
+    whole = ask(app, "/api/builds", MIL_53)["arrangements"][0]
+    result = check_code_and_page(app, tmp_path, monkeypatch, MIL_53 | changes)
+    before, after = (
+        ase.io.read(io.StringIO(each["cif"]), format="cif").symbols
+        for each in (whole, result)
+    )
+    counts = {s: before.count(s) - after.count(s) for s in lost}
+    assert counts == lost
+    assert len(before) - len(after) == sum(lost.values())
+    assert result["cell"] == pytest.approx(whole["cell"], abs=0.01)
+
+
+def test_a_rod_is_missing_in_all_periods(app):
+    """The page marks the slots of the rod that nobody clicked."""
+    missing = ask(app, "/api/code", MIL_53 | {"removed": [0]})["missing"]
+    assert set(missing["slots"]) == {0, 3, 1, 2, 8, 4, 5, 11}
+    # A file of the user is not sent again, so the page tells what it is.
+    body = MIL_53 | {"nodes": {"0": "own.xyz"}, "removed": [0]}
+    for periodic, slots in [(True, {0, 3}), (False, {0})]:
+        body["periodic"] = periodic
+        missing = ask(app, "/api/code", body)["missing"]
+        assert {0, 3} & set(missing["slots"]) == slots
+
+
+@pytest.mark.parametrize(
+    ("body", "cells"),
+    [
+        (MIL_53 | {"supercell": "1x1x2"}, [2, 1, 2]),
+        (
+            {
+                "topology": "stack",
+                "supercell": "2x2x1",
+                "nodes": {"0": "Zn2-bdc2"},
+                "edges": {"0-0": "dabco"},
+            },
+            [2, 2, 2],
+        ),
+    ],
+    ids=["rods", "sheets"],
+)
+def test_more_rods_and_sheets_are_offered_and_not_longer_ones(app, body, cells):
+    """More periods of the only rod would not leave another one."""
+    answer = ask(app, "/api/builds", body | {"removed": [0]})
+    assert answer["choices"] == {"cells": cells}
+
+
 def check_code_and_page(app, tmp_path, monkeypatch, body):
     """Compare the structure of the page with that of its Python code."""
     result = ask(app, "/api/builds", body)
     assert "error" not in result, result
+    # Rods and sheets can have several arrangements. The code writes the first.
+    result |= result.get("arrangements", [{}])[0]
     monkeypatch.chdir(tmp_path)
     exec(compile(ask(app, "/api/code", body)["code"], "code", "exec"), {})
     [path] = tmp_path.glob("*.cif")

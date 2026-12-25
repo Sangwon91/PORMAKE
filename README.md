@@ -941,7 +941,7 @@ The metal oxide chains of MOF-74 and MIL-53 have no end. `PeriodicBuilder` treat
 ```python
 from pormake.blocks.periodic_block import periodic_block_names
 
-print(periodic_block_names())
+print(periodic_block_names())  # database.get_bb loads them as well
 
 periodic_builder = pm.PeriodicBuilder()
 MOF74 = periodic_builder.build_by_type(
@@ -1014,6 +1014,32 @@ C108H72O96Zr18 [20.72 20.72 20.72]
 ```
 
 Everything that is not next to a defect stays where it is in the whole structure. The last framework has the missing clusters that [Cliffe et al.](https://doi.org/10.1038/ncomms5176) found in UiO-66(Hf). For defects that are farther apart, start from a larger cell such as `fcu * 2`.
+
+[Rods and sheets](#11-rods-and-sheets) can have defects, too. Repeating a layer net along the rods makes them longer: `sql * (2, 1, 3)` has two rods next to each other, and three periods of each. So every linker between them has a slot of its own. A rod is always taken out as a whole, whichever of its slots you name.
+
+```python
+sql = database.get_topo("sql") * (2, 1, 3)
+bbs = builder.make_bbs_by_type(
+    topology=sql,
+    node_bbs={0: database.get_bb("Al-MIL-53")},
+    edge_bbs={(0, 0): database.get_bb("phenylene")},
+)
+MIL53 = periodic_builder.build(sql, bbs)
+no_linker = periodic_builder.build(sql, pm.remove_linkers(sql, bbs, 2))
+no_rod = periodic_builder.build(sql, pm.remove_nodes(sql, bbs, 0))
+
+for framework in (MIL53, no_linker, no_rod):
+    print(
+        framework.atoms.get_chemical_formula(),
+        framework.atoms.cell.lengths().round(2),
+    )
+```
+
+```text
+C96H60Al12O60 [21.35 11.18 19.89]
+C90H58Al12O60 [21.35 11.18 19.89]
+C30H24Al6O30 [21.35 11.18 19.89]
+```
 
 ### 13. Bent linkers: ZIF-8
 

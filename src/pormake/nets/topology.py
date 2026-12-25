@@ -809,7 +809,15 @@ class Topology:
         ----------
         m : int or sequence of int
             Repetition along the cell vectors, in any form ``ase.Atoms``
-            multiplication accepts (e.g. ``2`` or ``(2, 2, 1)``).
+            multiplication accepts (e.g. ``2`` or ``(2, 2, 1)``). For a layer
+            or a rod, only the directions in which it repeats need a number:
+            ``(2, 1)`` is the same as ``(2, 1, 1)`` for a layer. One number
+            for all directions also stacks as many layers on each other.
+
+        Raises
+        ------
+        ValueError
+            If the numbers are too many or too few, or not positive.
 
         Returns
         -------
@@ -818,7 +826,7 @@ class Topology:
             ``i`` of the unit cell at ``(a, b, c)`` has the index
             ``((a * m[1] + b) * m[2] + c) * n_slots + i``.
         """
-        repeats = np.array([m] * 3 if isinstance(m, int | np.integer) else m)
+        repeats = self._read_repeats(m)
         n = self.n_slots
         counts = [len(neighbors) for neighbors in self.neighbor_list]
         owners = np.repeat(np.arange(n), counts)
@@ -856,6 +864,21 @@ class Topology:
         supercell.neighbor_list = NeighborList(records)
         supercell.update_properties()
         return supercell
+
+    def _read_repeats(self, m):
+        """Return the three numbers by which a net is multiplied."""
+        repeats = [m] * 3 if isinstance(m, int | np.integer) else list(m)
+        if len(repeats) == self.periodicity == 2:
+            repeats = [*repeats, 1]
+        elif len(repeats) == self.periodicity == 1:
+            repeats = [1, 1, *repeats]
+        if len(repeats) != 3 or any(n != int(n) or n < 1 for n in repeats):
+            raise ValueError(
+                f"{self.name} repeats in {self.periodicity} direction(s), so "
+                f"it cannot be multiplied by {m!r}: give one positive whole "
+                "number, or one for each direction"
+            )
+        return np.array(repeats, dtype=int)
 
     def __rmul__(self, m):
         """Return a supercell, supporting ``m * topology`` ordering.

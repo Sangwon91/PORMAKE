@@ -27,6 +27,12 @@ The build is a search followed by a refinement:
    arrangements without overlap wins. Fuse the bonds into a
    :class:`~pormake.assembly.framework.Framework`.
 
+If the net and its blocks repeat within the cell, all this happens in the
+smallest cell (:mod:`~pormake.nets.repeats`). Each layer of a net stands for one
+period of the rods, so a net that is repeated across its layers gives longer
+rods, and one that is repeated within them more rods. Blocks that are missing are
+arranged as if they were there, and exchanged in the end.
+
 Blocks are symmetric, so many choices are equally good and only rounding
 errors tell them apart, which differ from one library for linear algebra to
 the next. All decisions therefore treat numbers as equal that nearly are, and
@@ -35,6 +41,7 @@ then follow a fixed order (:func:`~pormake.rods_sheets.periodic_joints.ranked`).
 Rods are parallel, and finite nodes cannot be mixed with periodic ones.
 """
 
+import copy
 import itertools
 import time
 from collections import defaultdict
@@ -50,6 +57,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from ..assembly.builder import Builder
+from ..assembly.capping import cap_ends, find_stand_ins
 from ..assembly.framework import Framework
 from ..assembly.twist import CLASH_WEIGHT, STRETCH_WEIGHT
 from ..blocks.periodic_block import (
@@ -62,6 +70,13 @@ from ..blocks.periodic_block import (
 from ..contacts import CLASH_FRACTION, clash_radii, has_room, number_parts
 from ..log import logger
 from ..nets.net import NetDescription, NetEdge, NetNode
+from ..nets.repeats import (
+    count_layers,
+    describe_repetition,
+    fold,
+    number_blocks,
+    read_edges,
+)
 from ..nets.topology import Topology
 from .periodic_joints import (
     BEND_LENGTH,
@@ -239,12 +254,17 @@ class PeriodicBuilder:
         topology : Topology
             A layer (``periodicity`` 2) for rods, a chain (``periodicity`` 1,
             see :func:`stack`) for sheets. Only its connectivity and the
-            approximate directions of its edges are used.
+            approximate directions of its edges are used. Repeat it to have
+            room for defects: ``topology * (2, 1, 3)`` has two rods for each
+            of the net and three periods of them. All periods need the same
+            blocks, except for what is missing.
         bbs : list
             Block of every slot: a ``PeriodicBlock`` for nodes; for edges a
             ``BuildingBlock``, or ``None`` to bond the nodes directly. A
             linker needs an even number of connection points, half of which
-            go to each side.
+            go to each side. Where the functions of
+            :mod:`pormake.assembly.capping` took something out, everything
+            else stays where it is in the whole framework.
         mirror : bool, optional
             Whether rods and sheets may be placed as their mirror images. By
             default, all but those with stereocenters may; a log message
@@ -265,10 +285,11 @@ class PeriodicBuilder:
             ``topology``
                 The net in its final geometry.
             ``located_bbs``
-                Per slot, the placed ``PeriodicBlock`` of a node, or a tuple
-                with the placed linkers of an edge.
+                Per slot, the placed ``PeriodicBlock`` of a node, which is one
+                period of it, or a tuple with the placed linkers of an edge.
             ``junctions``
-                A :class:`Junction` for each side of every new bond.
+                A :class:`Junction` for each side of every new bond. There are
+                none at open ends.
             ``max_gap``, ``max_bend``, ``max_twist``
                 Largest values among the junctions.
             ``min_contact``
@@ -324,8 +345,9 @@ class PeriodicBuilder:
             overlapping atoms come first, by how well the blocks fit: first
             those without gaps and bends, then by the bends and twists of all
             joints. One whose bonds were bent on purpose to make room comes
-            after all that fit as well without. The first is the result of
-            :meth:`build`. Mirror images are left out, and a linker with two
+            after all that fit as well without. If the net and its blocks
+            repeat within the cell, those that repeat in the same way come
+            before all others. The first is the result of :meth:`build`. Mirror images are left out, and a linker with two
             different ends is placed in one direction only.
 
         Raises
@@ -339,10 +361,13 @@ class PeriodicBuilder:
 
     def _frameworks(self, topology, bbs, mirror, wrap, only_best, seconds=None):
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
+        bbs, stand_ins = find_stand_ins(bbs)
         assembly = _Assembly(topology, bbs, mirror, seconds)
-        free, overlapping = assembly.arrangements()
+        free, overlapping = assembly.arrangements(every=not only_best)
         chosen = (free + overlapping)[: 1 if only_best else N_REFINED]
-        frameworks = [assembly.framework(found, wrap) for found in chosen]
+        frameworks = [
+            assembly.framework(found, wrap, stand_ins) for found in chosen
+        ]
         for doubt in find_doubts(frameworks[0]):
             logger.warning("%s", doubt)
         equal = [
@@ -468,7 +493,8 @@ class _Merged:
 
     ``vectors`` point from the first to the second atom of every bond, which
     tells which of its periodic images an atom is bonded to. ``owners`` numbers
-    the block of every atom, those on the nodes first. Every cap has its own.
+    the block of every atom. Every cap has its own. ``is_endless`` marks the
+    atoms of rods and sheets.
     """
 
     atoms: ase.Atoms
@@ -476,6 +502,7 @@ class _Merged:
     vectors: np.ndarray
     bond_types: list[str]
     owners: np.ndarray
+    is_endless: np.ndarray
 
     @cached_property
     def near(self):
@@ -590,19 +617,35 @@ class _Assembly:
         self.seconds = np.inf if seconds is None else seconds
         self.deadline = time.monotonic() + self.seconds
         self.topology = topology
-        self.linker_bbs = {int(e): bbs[e] for e in topology.edge_indices}
-        self.nodes = [int(i) for i in topology.node_indices]
         d = _check_blocks(topology, bbs)
 
         # Directions in which the blocks repeat, and those of the net.
         self.block_axes = [2] if d == 1 else [0, 1]
         self.net_axes = [k for k in range(3) if k not in self.block_axes]
+
+        # Each layer of the net stands for a period of the blocks. Only the
+        # first is arranged, and its slots stand for those of all.
+        task = describe_repetition(topology, number_blocks(bbs))
+        self.periods, layers = count_layers(task, self.block_axes)
+        self.counts = [1] * d
+        self.slots = {(i, 0): i for i in range(topology.n_slots)}
+        if layers is not None:
+            self.slots = {
+                (layers.originals[i], self._layer(step, self.periods)): i
+                for i, step in layers.cells.items()
+            }
+            task = task.only(layers.originals.values())
+        self.task = task
+        self.nodes = [
+            i for i in topology.node_indices.tolist() if i in task.slots
+        ]
+        edges = [e for e in read_edges(topology) if e[0] in task.slots]
+        self.linker_bbs = {e: bbs[e] for e, *_ in edges}
         self.blocks, self.strains = _with_common_period(
             {i: bbs[i] for i in self.nodes}
         )
         self.lattice = self.blocks[self.nodes[0]].lattice
-
-        self.edges, directions = _read_edges(topology, self.net_axes)
+        self.edges, self.directions = _with_directions(edges, self.net_axes)
         self.linkers = {
             e: Linker(NO_LINKER if bb is None else block_sites(bb))
             for e, bb in self.linker_bbs.items()
@@ -618,7 +661,23 @@ class _Assembly:
             centers = {i: bbs[i].stereocenters.tolist() for i in self.nodes}
             self.may_mirror = {i: not found for i, found in centers.items()}
             _report_unused_mirror_images(bbs, centers)
-        self.poses = {i: self._find_poses(i, directions[i]) for i in self.nodes}
+
+    @staticmethod
+    def _layer(step, counts):
+        """Return the number of a layer, or of many, from its place."""
+        return np.ravel_multi_index(
+            np.transpose(step % np.array(counts)), counts
+        )
+
+    @property
+    def steps(self):
+        """numpy.ndarray of int: Place of every layer that is built."""
+        return np.array(list(np.ndindex(*self.counts)))
+
+    @cached_property
+    def poses(self):
+        """dict: The orientations to try for the block of every node."""
+        return {i: self._find_poses(i, self.directions[i]) for i in self.nodes}
 
     def _check_time(self):
         """Stop the search if it took too long."""
@@ -863,7 +922,9 @@ class _Assembly:
                         queue.append(two)
         if len(placed) < len(self.nodes):
             raise PeriodicBuildError(
-                f"the net {self.topology.name} is not connected"
+                f"the net {self.topology.name} is not connected. If it is "
+                "repeated across its layers, each of them stands for one "
+                "period of the blocks, and all need the same blocks"
             )
 
     def _raise_unpaired(self, edges):
@@ -1083,6 +1144,78 @@ class _Assembly:
             **self._lay(poses, angles, shifts, self._cell(free), links)
         )
 
+    # Repeating.
+
+    @cached_property
+    def folding(self):
+        """Folding or None: How the net repeats within its cell, if it does."""
+        return fold(self.task, self.net_axes)
+
+    def _folded(self):
+        """Return the same task in the smallest cell of the net.
+
+        Slots keep their numbers, but only the first copy of each is left.
+        """
+        folding = self.folding
+        small = copy.copy(self)
+        for name in ("folding", "poses", "_turnable"):
+            small.__dict__.pop(name, None)
+        small.folding = None
+        small.nodes = [i for i in self.nodes if folding.originals[i] == i]
+        edges = []
+        for edge in self.edges:
+            if folding.originals[edge.slot] != edge.slot:
+                continue
+            i, j = edge.nodes
+            image = np.zeros(3, dtype=int)
+            image[self.net_axes] = (
+                edge.image[self.net_axes] @ folding.vectors
+                + folding.cells[j]
+                - folding.cells[i]
+            )
+            first, _ = edge.ends
+            ends = [folding.originals[k] for k in edge.nodes]
+            edges.append((edge.slot, *ends, image, self.directions[i][first]))
+        small.edges, small.directions = _with_directions(edges, self.net_axes)
+        slots = [edge.slot for edge in small.edges]
+        small.linkers = {e: self.linkers[e] for e in slots}
+        small.linker_bbs = {e: self.linker_bbs[e] for e in slots}
+        return small
+
+    def _unfolded(self, solution):
+        """Repeat an arrangement of the smallest cell over the whole net."""
+        folding, axes = self.folding, self.net_axes
+        free = folding.vectors @ solution.cell[axes]
+        # A cell vector may be exchanged for one that is a period further.
+        periods = nearest(free @ np.linalg.pinv(self.lattice))
+        cell = self._cell(free - periods @ self.lattice)
+        shifts = {
+            i: cell @ solution.cell[axes] for i, cell in folding.cells.items()
+        }
+        matrices, positions = {}, {}
+        for i in self.nodes:
+            original = folding.originals[i]
+            matrices[i] = solution.matrices[original]
+            positions[i] = solution.positions[original] + shifts[i]
+        links = {}
+        for edge in self.edges:
+            shift = shifts[edge.nodes[0]]
+            further = edge.image[axes] @ periods
+            links[edge.slot] = [
+                (
+                    link.moved(further),
+                    targets.moved(np.eye(3), shift),
+                    matrix,
+                    place + shift,
+                )
+                for link, targets, matrix, place in solution.links[
+                    folding.originals[edge.slot]
+                ]
+            ]
+        return self._solution(
+            cell=cell, matrices=matrices, positions=positions, links=links
+        )
+
     def _rows(self, start):
         """List what has to match at the joints, for the refinement.
 
@@ -1142,8 +1275,14 @@ class _Assembly:
 
     # Stage 5: the framework.
 
-    def arrangements(self):
+    def arrangements(self, every=True):
         """Return the arrangements without and with overlapping atoms.
+
+        Parameters
+        ----------
+        every : bool, optional
+            Whether to look for arrangements that repeat less often than the
+            net does although one that repeats as often has room.
 
         Returns
         -------
@@ -1155,6 +1294,32 @@ class _Assembly:
         PeriodicBuildError
             If the blocks do not fit together in any arrangement.
         """
+        if self.folding is None:
+            return self._own_arrangements()
+        free, overlapping = [], []
+        try:
+            free, overlapping = (
+                [self._unfolded(solution) for solution in found]
+                for found in self._folded()._own_arrangements()
+            )
+        except PeriodicBuildError:
+            self._check_time()
+        if free and not every:
+            return free, overlapping
+        try:
+            others = self._own_arrangements()
+        except PeriodicBuildError:
+            self._check_time()
+            if not free and not overlapping:
+                raise
+            others = [], []
+        return (
+            self.distinct(free + others[0]),
+            self.distinct(overlapping + others[1]),
+        )
+
+    def _own_arrangements(self):
+        """Do the work of :meth:`arrangements` in the cell as it is."""
         starts = self.search()
         if any(linker.has_offset for linker in self.linkers.values()):
             # What prefers to be coplanar may have no room there.
@@ -1258,30 +1423,39 @@ class _Assembly:
                 overlapping = [s for s in overlapping if s is not turned]
         return bent, overlapping
 
-    def framework(self, solution, wrap):
-        """Turn a refined arrangement into a framework."""
-        junctions = self._measure(solution)
+    def framework(self, solution, wrap, stand_ins):
+        """Turn a refined arrangement into a framework.
 
-        located = self._locate(solution)
-        merged = self._fuse(solution, located)
+        ``stand_ins`` maps slots to the blocks that take the place of those
+        which were arranged.
+        """
+        whole = copy.copy(self)
+        whole.counts = self.periods
+        located = whole._locate(solution, stand_ins)
+        junctions = whole._measure(solution, located)
+        merged = whole._fuse(solution, located)
         twists = [j.twist for j in junctions if not np.isnan(j.twist)]
         gaps = defaultdict(list)
         for junction in junctions:
             gaps[junction.edge].append(junction.gap)
         rmsds = [np.sqrt(np.mean(np.square(g))) for g in gaps.values()]
         info = {
-            "topology": self._final_net(solution),
+            "topology": whole._final_net(solution),
             "located_bbs": located,
             "junctions": junctions,
-            "max_gap": max(j.gap for j in junctions),
-            "max_bend": max(j.bend for j in junctions),
+            "max_gap": max((j.gap for j in junctions), default=0.0),
+            "max_bend": max((j.bend for j in junctions), default=0.0),
             "max_twist": max(twists) if twists else np.nan,
             "min_contact": self._closest(merged),
-            "mirrored": self._mirrored(solution),
-            "strains": self.strains,
-            "relax_obj": solution.misfit,
-            "max_rmsd": max(rmsds),
-            "mean_rmsd": float(np.mean(rmsds)),
+            "mirrored": whole._mirrored(solution),
+            "strains": {
+                self.slots[i, k]: self.strains[i]
+                for i in self.nodes
+                for k in range(len(whole.steps))
+            },
+            "relax_obj": solution.misfit * len(whole.steps),
+            "max_rmsd": max(rmsds, default=0.0),
+            "mean_rmsd": float(np.mean(rmsds or [0.0])),
         }
         return Framework(
             merged.atoms, merged.bonds, merged.bond_types, info, wrap=wrap
@@ -1290,10 +1464,13 @@ class _Assembly:
     def _mirrored(self, solution):
         """Return the nodes with a block that differs from the original."""
         return tuple(
-            i
-            for i in self.nodes
-            if np.linalg.det(solution.matrices[i]) < 0
-            and self.blocks[i].is_chiral
+            sorted(
+                self.slots[i, k]
+                for i in self.nodes
+                if np.linalg.det(solution.matrices[i]) < 0
+                and self.blocks[i].is_chiral
+                for k in range(len(self.steps))
+            )
         )
 
     def _without_overlap(self, solution):
@@ -1416,7 +1593,7 @@ class _Assembly:
         )
         owners = merged.owners
         beyond = cells != 0
-        beyond[np.ix_(owners[first] < len(self.nodes), self.block_axes)] = False
+        beyond[np.ix_(merged.is_endless[first], self.block_axes)] = False
         near = merged.near
         chosen = [
             k
@@ -1474,31 +1651,161 @@ class _Assembly:
             links=links,
         )
 
-    def _locate(self, solution):
-        """Return the placed block, or tuple of linkers, for every slot."""
+    def _locate(self, solution, stand_ins=None):
+        """Return the placed block, or tuple of linkers, for every slot.
+
+        Parameters
+        ----------
+        solution : _Solution
+            The arrangement of one layer.
+        stand_ins : dict, optional
+            Blocks by slot to put in the place of those that were arranged.
+        """
         located = [None] * self.topology.n_slots
+        shifts = self.steps @ self.lattice
         for i in self.nodes:
-            located[i] = self.blocks[i].transformed(
-                solution.matrices[i], solution.positions[i]
-            )
+            slots = [self.slots[i, k] for k in range(len(shifts))]
+            missing = [slot for slot in slots if slot in (stand_ins or {})]
+            if missing and missing != slots:
+                raise PeriodicBuildError(
+                    f"{self.blocks[i].name} goes through the node slots "
+                    f"{slots}, so it cannot be missing on {missing} only"
+                )
+            for slot, shift in zip(slots, shifts, strict=True):
+                place = solution.matrices[i], solution.positions[i] + shift
+                located[slot] = self.blocks[i].transformed(*place)
+                if missing:
+                    block = stand_ins[slot]
+                    repeats = np.rint(
+                        np.linalg.norm(self.lattice, axis=1)
+                        / np.linalg.norm(block.lattice, axis=1)
+                    )
+                    block = block.fitted(
+                        repeats.astype(int).tolist(), self.lattice
+                    ).transformed(*place)
+                    block.replaces, located[slot] = located[slot], block
+
         for edge in self.edges:
-            bb = self.linker_bbs[edge.slot]
-            if bb is None:
+            if (bb := self.linker_bbs[edge.slot]) is None:
                 continue
-            copies = []
-            for _, _, matrix, shift in solution.links[edge.slot]:
-                placed = bb.copy()
-                placed.atoms.set_positions(bb.atoms.positions @ matrix + shift)
-                copies.append(placed)
-            located[edge.slot] = tuple(copies)
+            for k, step in enumerate(shifts):
+                slot = self.slots[edge.slot, k]
+                copies = []
+                for link, _, matrix, shift in solution.links[edge.slot]:
+                    placed = bb.copy()
+                    placed.atoms.set_positions(
+                        bb.atoms.positions @ matrix + shift + step
+                    )
+                    copies.append(placed)
+                    if slot not in (stand_ins or {}):
+                        continue
+                    block = self._suited(stand_ins[slot], edge, link, located)
+                    copies[-1] = block.copy()
+                    copies[-1].atoms.set_positions(
+                        block.atoms.positions @ matrix + shift + step
+                    )
+                    copies[-1].replaces = placed
+                located[slot] = tuple(copies)
         return located
 
-    def _measure(self, solution):
-        """Return a junction for each side of every new bond."""
+    def _suited(self, block, edge, link, located):
+        """Return what is left of a missing linker, with its caps in place.
+
+        They belong where a neighbor is left. Which end of the linker that is
+        shows only when it is arranged.
+        """
+        q = self.linkers[edge.slot].size
+        points = link.first + link.second
+        closed = [
+            link.order[k]
+            for k in range(2 * q)
+            if points[k] not in located[edge.nodes[k // q]].open_ends
+        ]
+        if (
+            block.cap is None
+            or len(closed) == 2 * q
+            or len(closed) + len(block.open_ends) != 2 * q
+        ):
+            return block
+        return cap_ends(block.replaces, block.cap, closed)
+
+    def _layers_of(self, block, atoms, places):
+        """Return the layers in which some atoms of a rod or sheet lie.
+
+        Parameters
+        ----------
+        block : PeriodicBlock
+            The placed block in the first layer.
+        atoms : numpy.ndarray of int, shape (n,)
+            Indices of its atoms.
+        places : numpy.ndarray of shape (n, 3)
+            Where they are, up to whole periods from there.
+        """
+        apart = places - block.atoms.positions[atoms]
+        steps = np.rint(apart @ np.linalg.pinv(self.lattice)).astype(int)
+        return self._layer(steps, self.counts)
+
+    def _ends(self, edge, n, step, solution, located):
+        """Return the atoms that one linker is to be bonded to.
+
+        Parameters
+        ----------
+        edge : _Edge
+            The edge.
+        n : int
+            Which of its linkers in one layer.
+        step : int
+            The layer.
+
+        Returns
+        -------
+        own : tuple of numpy.ndarray
+            For every connection point, in the order of the link, its atom in
+            the linker, -1 at open ends, and where this atom is.
+        others : tuple of numpy.ndarray
+            The same for the blocks at the nodes, and the layers in which
+            their atoms lie in between.
+        """
+        link, targets, matrix, shift = solution.links[edge.slot][n]
+        linker = self.linkers[edge.slot]
+        points = link.first + link.second
+        shift_of_layer = self.steps[step] @ self.lattice
+        anchors, places = targets.anchors.copy(), targets.anchor_points
+        layers = np.zeros(len(points), dtype=int)
+        for end, node in enumerate(edge.nodes):
+            block = located[node]
+            mine = np.arange(len(points)) // linker.size == end
+            if block.replaces is not None:
+                mine_points = np.array(points)[mine]
+                atoms, vectors = block.find_anchors()
+                anchors[mine] = atoms[mine_points]
+                places[mine] = targets.points[mine] + vectors[mine_points]
+            # The second block may be the one of a cell further on, and the
+            # cell vectors need not be level.
+            image = end * edge.image @ solution.cell
+            layers[mine] = self._layers_of(
+                block, anchors[mine], places[mine] + shift_of_layer - image
+            )
+        places = places + shift_of_layer
+        if (blocks := located[self.slots[edge.slot, step]]) is None:
+            return (anchors[::-1], places[::-1]), (anchors, layers, places)
+        if blocks[n].replaces is None:
+            own = linker.sites.ordered(link.order).moved(matrix, shift)
+            own_places = own.anchor_points + shift_of_layer
+            return (own.anchors, own_places), (anchors, layers, places)
+        own = blocks[n].anchors[list(link.order)]
+        own_places = blocks[n].atoms.positions[own]
+        return (own, own_places), (anchors, layers, places)
+
+    def _measure(self, solution, located=None):
+        """Return a junction for each side of every new bond.
+
+        With the placed blocks, those at open ends are left out.
+        """
         junctions = []
         for edge in self.edges:
             linker = self.linkers[edge.slot]
-            q = linker.size
+            measured = []
             for link, targets, matrix, shift in solution.links[edge.slot]:
                 own = linker.sites.ordered(link.order).moved(matrix, shift)
                 points, directions = own.points, own.directions
@@ -1507,34 +1814,50 @@ class _Assembly:
                     points = targets.points[::-1]
                     directions = targets.directions[::-1]
                 gaps = np.linalg.norm(points - targets.points, axis=1)
-                bends = np.degrees(
-                    2
-                    * np.arcsin(
-                        np.clip(
-                            np.linalg.norm(
-                                directions + targets.directions, axis=1
-                            )
-                            / 2,
-                            0,
-                            1,
-                        )
-                    )
+                misses = np.linalg.norm(directions + targets.directions, axis=1)
+                bends = np.degrees(2 * np.arcsin(np.clip(misses / 2, 0, 1)))
+                measured.append(
+                    (gaps, bends, _twist_angles(linker, own, targets))
                 )
-                twists = _twist_angles(linker, own, targets)
-                points = link.first + link.second
-                for k in range(2 * q):
-                    node = edge.nodes[k // q]
-                    indices = self.blocks[node].connection_point_indices
-                    junctions.append(
-                        Junction(
-                            edge=edge.slot,
-                            node=node,
-                            connection_point=int(indices[points[k]]),
-                            gap=float(gaps[k]),
-                            bend=float(bends[k]),
-                            twist=float(twists[k]),
-                        )
-                    )
+            for step, n in itertools.product(
+                range(len(self.steps)), range(len(measured))
+            ):
+                junctions += self._junctions(
+                    edge, n, step, solution, located, measured[n]
+                )
+        return junctions
+
+    def _junctions(self, edge, n, step, solution, located, measured):
+        """Return the junctions of one linker, given how well they fit."""
+        link, targets, _, _ = solution.links[edge.slot][n]
+        q = self.linkers[edge.slot].size
+        is_bond = np.ones(2 * q, dtype=bool)
+        if located is not None:
+            (own, _), (others, _, _) = self._ends(
+                edge, n, step, solution, located
+            )
+            is_bond = (own >= 0) & (others >= 0)
+        points = link.first + link.second
+        junctions = []
+        for k in np.flatnonzero(is_bond).tolist():
+            node, layer = edge.nodes[k // q], 0
+            block = self.blocks[node] if located is None else located[node]
+            atom = int(block.connection_point_indices[points[k]])
+            if located is not None:
+                place = targets.points[k] + self.steps[step] @ self.lattice
+                place = place - (k // q) * edge.image @ solution.cell
+                [layer] = self._layers_of(block, [atom], [place])
+            gap, bend, twist = (float(values[k]) for values in measured)
+            junctions.append(
+                Junction(
+                    edge=self.slots[edge.slot, step],
+                    node=self.slots[node, int(layer)],
+                    connection_point=atom,
+                    gap=gap,
+                    bend=bend,
+                    twist=twist,
+                )
+            )
         return junctions
 
     def _refuse(self, solution):
@@ -1554,55 +1877,82 @@ class _Assembly:
             f"limits are {MAX_GAP} angstrom and {MAX_BEND:.0f} degrees"
         )
 
+    def _full_cell(self, solution):
+        """Return the unit cell with all layers that are built."""
+        cell = solution.cell.copy()
+        cell[self.block_axes] *= np.array(self.counts)[:, np.newaxis]
+        return cell
+
     def _fuse(self, solution, located):
         """Merge all blocks, replacing connection points by bonds."""
-        pieces = [located[i] for i in self.nodes]
-        offsets, total = {}, 0
-        for i, piece in zip(self.nodes, pieces, strict=True):
-            offsets[i] = total
-            total += piece.n_atoms
+        layers = range(len(self.steps))
+        pieces, offsets, total = [], {}, 0
+        for i in self.nodes:
+            offsets[i] = []
+            for k in layers:
+                pieces.append(located[self.slots[i, k]])
+                offsets[i].append(total)
+                total += pieces[-1].n_atoms
+            offsets[i] = np.array(offsets[i])
 
         fused, reaches = [], []
         for edge in self.edges:
-            placed = located[edge.slot]
-            linker = self.linkers[edge.slot]
-            q = linker.size
-            for n, (link, targets, matrix, shift) in enumerate(
-                solution.links[edge.slot]
+            q = self.linkers[edge.slot].size
+            for k, n in itertools.product(
+                layers, range(len(solution.links[edge.slot]))
             ):
-                start = targets.anchor_points
-                ends = [
-                    offsets[edge.nodes[k // q]] + targets.anchors[k]
-                    for k in range(2 * q)
+                placed = located[self.slots[edge.slot, k]]
+                (own, places), (others, their_layers, starts) = self._ends(
+                    edge, n, k, solution, located
+                )
+                is_bond = (own >= 0) & (others >= 0)
+                others = others + [
+                    offsets[edge.nodes[c // q]][layer]
+                    for c, layer in enumerate(their_layers)
                 ]
                 if placed is None:
-                    fused.append(tuple(ends))
-                    reaches.append(start[1:] - start[:1])
-                    continue
-                own = linker.sites.ordered(link.order).moved(matrix, shift)
-                fused += zip(ends, (own.anchors + total).tolist(), strict=True)
-                reaches.append(own.anchor_points - start)
-                pieces.append(placed[n])
-                total += placed[n].n_atoms
+                    # Both ends stand for the same bond.
+                    is_bond[1:] = False
+                    own = others[::-1]
+                else:
+                    own = own + total
+                    pieces.append(placed[n])
+                    total += placed[n].n_atoms
+                fused.append(np.column_stack([others, own])[is_bond])
+                reaches.append((places - starts)[is_bond])
 
-        atoms = ase.Atoms(cell=solution.cell, pbc=True)
+        atoms = ase.Atoms(cell=self._full_cell(solution), pbc=True)
         bonds, vectors, bond_types = [], [], []
-        for piece in pieces:
+        rods = [i for i in self.nodes for _ in layers]
+        for number, piece in enumerate(pieces):
             if isinstance(piece, PeriodicBlock):
                 own, types = piece.bonds, piece.bond_types
                 vectors.append(piece.bond_vectors)
+                first, second = own.T
+                rod = rods[number]
+                # The second atom may lie in the next period.
+                further = self._layers_of(
+                    located[rod],
+                    second,
+                    piece.atoms.positions[first] + piece.bond_vectors,
+                )
+                bonds.append(
+                    np.column_stack(
+                        [first + len(atoms), second + offsets[rod][further]]
+                    )
+                )
             else:
                 own, types = distinct_bonds(piece)
                 first, second = piece.atoms.positions[own.T]
                 vectors.append(second - first)
-            bonds.append(own + len(atoms))
+                bonds.append(own + len(atoms))
             bond_types += types
             part = piece.atoms.copy()
             part.info = {}
             atoms += part
-        bonds = np.vstack([*bonds, np.array(fused)])
+        bond_types += ["S"] * sum(map(len, fused))
+        bonds = np.vstack([*bonds, *fused])
         vectors = np.vstack([*vectors, *reaches])
-        bond_types += ["S"] * len(fused)
 
         # Every connection point has one bond, which the fused bonds replace.
         real = np.flatnonzero(atoms.numbers != 0)
@@ -1611,31 +1961,41 @@ class _Assembly:
         bonds = renumbered[bonds]
         kept = (bonds >= 0).all(axis=1)
         owners = number_parts(pieces)
+        is_endless = np.zeros(len(atoms), dtype=bool)
+        for i, starts in offsets.items():
+            if located[i].replaces is None:
+                # All periods of a rod or sheet are one part.
+                end = starts[0] + len(starts) * located[i].n_atoms
+                is_endless[starts[0] : end] = True
+                owners[starts[0] : end] = owners[starts[0]]
         return _Merged(
             atoms=atoms[real],
             bonds=bonds[kept],
             vectors=vectors[kept],
             bond_types=[t for t, k in zip(bond_types, kept, strict=True) if k],
             owners=owners[real],
+            is_endless=is_endless[real],
         )
 
     def _final_net(self, solution):
         """Return a copy of the net with its nodes on the blocks."""
         net = self.topology.copy()
         positions = net.atoms.positions.copy()
-        for i, position in solution.positions.items():
-            positions[i] = position
         records = [[] for _ in range(net.n_slots)]
-        for edge in self.edges:
-            i, j = edge.nodes
-            half = (
-                positions[j] + edge.image @ solution.cell - positions[i]
-            ) / 2
-            positions[edge.slot] = positions[i] + half
-            records[edge.slot] = [(i, -half), (j, half)]
-            records[i].append((edge.slot, half))
-            records[j].append((edge.slot, -half))
-        net.atoms.set_cell(solution.cell)
+        for k, shift in enumerate(self.steps @ self.lattice):
+            for i, position in solution.positions.items():
+                positions[self.slots[i, k]] = position + shift
+            for edge in self.edges:
+                e = self.slots[edge.slot, k]
+                i, j = (self.slots[node, k] for node in edge.nodes)
+                half = (
+                    positions[j] + edge.image @ solution.cell - positions[i]
+                ) / 2
+                positions[e] = positions[i] + half
+                records[e] = [(i, -half), (j, half)]
+                records[i].append((e, half))
+                records[j].append((e, -half))
+        net.atoms.set_cell(self._full_cell(solution))
         net.atoms.set_positions(positions)
         net.neighbor_list.set_data(records)
         return net
@@ -1971,27 +2331,26 @@ def _common_multiple(lengths, names):
     raise PeriodicBuildError(message)
 
 
-def _read_edges(topology, net_axes):
-    """Return the edges of a net and the directions at every node.
+def _with_directions(edges, net_axes):
+    """Number the ends of all edges at every node.
+
+    Parameters
+    ----------
+    edges : list of tuple
+        As :func:`~pormake.nets.repeats.read_edges` returns them.
+    net_axes : list of int
+        Directions in which the net repeats.
 
     Returns
     -------
     edges : list of _Edge
-        In the order of their slots.
+        In the same order.
     directions : dict
         For every node slot, one vector per edge end, which ``_Edge.ends``
         refers to. Components along the other axes are zero.
     """
-    positions = topology.atoms.positions
-    inverse = np.linalg.inv(topology.atoms.cell.array)
-    edges, directions = [], defaultdict(list)
-    for e in topology.edge_indices.tolist():
-        first, second = topology.neighbor_list[e]
-        i, j = int(first.index), int(second.index)
-        vector = second.distance_vector - first.distance_vector
-        image = np.rint(
-            (positions[i] + vector - positions[j]) @ inverse
-        ).astype(int)
+    numbered, directions = [], defaultdict(list)
+    for e, i, j, image, vector in edges:
         flat = np.zeros(3)
         flat[net_axes] = vector[net_axes]
         directions[i].append(flat)
@@ -1999,5 +2358,5 @@ def _read_edges(topology, net_axes):
         ends = (len(directions[i]) - 1, len(directions[j]) - 1)
         if i == j:
             ends = (len(directions[i]) - 2, len(directions[i]) - 1)
-        edges.append(_Edge(e, (i, j), image, ends))
-    return edges, {i: np.array(v) for i, v in directions.items()}
+        numbered.append(_Edge(e, (i, j), image, ends))
+    return numbered, {i: np.array(v) for i, v in directions.items()}
