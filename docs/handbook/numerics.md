@@ -199,7 +199,7 @@ the cell, until the strain of all joints is least. The strain has the weights of
 | `SAME_STRAIN` | 0.01 | `src/pormake/settling.py` | What errors in the shapes of the blocks can add to the strain of a joint without any: that of a gap of 0.01 ångström or a bend of 1.5 degrees. [Below](#which-of-two-arrangements-is-taken) is what follows from it. The given arrangement is kept if less than this is gained, so MOF-5 stays as it is |
 | `SAME_CELL` | 1e-3 | `src/pormake/settling.py` | A cell whose vectors are within this fraction of a symmetric one has the symmetry already |
 | `TURN_LIMITS` | 20, 5, 1 | `src/pormake/settling.py` | Largest turn (degrees) of a block when an arrangement is made symmetric. The first value that gives a symmetry is used, and the others as alternatives |
-| `MAX_ASYMMETRY` | 0.2 | `src/pormake/joint_symmetry.py` | A block has a symmetry if its connection points deviate by less than this (ångström). Paddle wheel `N409` is no exact square, and the cell of HKUST-1 is cubic nevertheless |
+| `MAX_ASYMMETRY` | 0.2 | `src/pormake/joint_symmetry.py` | A block has a symmetry if its connection points deviate by less than this (ångström). Paddle wheels from crystals are no exact squares, and the cell of HKUST-1 with such a one is cubic nevertheless |
 | `MAX_ATOM_SHIFT` | 0.6 | `src/pormake/joint_symmetry.py` | The same for its atoms |
 | `PART_TOLERANCES` | 0.2, 0.05, 0.01 | `src/pormake/joint_net.py` | Layers in one cell and nets that interpenetrate are not joined, so where they are is measured. They have a symmetry if every block is this close to the image of another one, in units of the distance between joined blocks. The first value that gives a group is used, and the parts are moved to where the symmetry is exact |
 | `SAME_LENGTH` | 1e-3 | `src/pormake/joint_net.py` | Lattice vectors of a net are equally short if they differ by less than this fraction. Of these, the net alone chooses the ones that all calculations use |
@@ -246,7 +246,8 @@ arrangement in Im-3m with a strain of 0.039. In I-43m, one of its subgroups, the
 from 29.15 to 28.48 ångström and the strain falls to 0.0015.
 
 Blocks that were cut from crystals are never quite symmetric, and a lopsided cell can absorb
-this. The first cell of HKUST-1 therefore looks better than the cubic one by 0.003 per joint.
+this. With a paddle wheel from a crystal, the first cell of HKUST-1 therefore looks better than the
+cubic one by 0.003 per joint.
 So the rule also holds for a symmetric arrangement against the given one, but only if the
 symmetric one is as good with blocks that are made exactly symmetric.
 
@@ -280,7 +281,7 @@ keep more, and several nets have to shrink to it before their strain is small.
 
 `info["strain"]` and `info["strain_before"]` are the values of this model per joint. They
 include what no arrangement avoids, such as hydrogen atoms that touch across a joint. A
-sound framework need not have 0: HKUST-1 has 0.46 and UiO-66 0.58. `max_rmsd`, `mean_rmsd`
+sound framework need not have 0: HKUST-1 has 0.44 and UiO-66 0.58. `max_rmsd`, `mean_rmsd`
 and `relax_obj` are those of the scaled net, before anything settled. After it, they would
 say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are 0.33
 ångström from the straight lines.

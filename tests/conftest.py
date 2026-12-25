@@ -24,8 +24,9 @@ def locator():
 def skewed_block():
     """Load a block whose connection points stand off the axis of their bonds.
 
-    These are three blocks of the database as they were up to 0.2.3. They pose
-    problems that the corrected ones no longer have.
+    These are blocks of the database as they were up to 0.2.3. They pose problems
+    that the corrected ones no longer have. ``N409`` is the paddle wheel as it was
+    cut from a crystal, which is no exact square.
     """
     folder = Path(__file__).parent / "data" / "skewed_blocks"
     return lambda name: pormake.BuildingBlock(folder / f"{name}.xyz")

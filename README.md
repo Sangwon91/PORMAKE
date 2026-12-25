@@ -96,7 +96,7 @@ print("largest RMSD: %.3f" % HKUST1.info["max_rmsd"])
 ```text
 624 C288H96Cu48O192
 [26.4 26.4 26.4 90.  90.  90. ]
-largest RMSD: 0.007
+largest RMSD: 0.005
 ```
 
 The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/10.1126/science.283.5405.1148)).

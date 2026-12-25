@@ -166,6 +166,13 @@ An `X` stands on the bond that will join the two blocks, at the covalent radius 
 atom: 0.75 ångström from a carbon atom, so that two of them make a bond of 1.50. It
 points away from the other bonds of the atom.
 
+Blocks from crystals are slightly irregular, and stay so: averaged over their point groups, they
+make structures more symmetric, but agree no better with crystals. Only the paddle wheel `N409`
+is averaged, because HKUST-1 and many examples are built with it. Its arms were 3.24 and 3.34
+ångström long, at 89 and 91 degrees, although all four are equal in HKUST-1 (3.25). Now it is an
+exact square, and no atom moved by more than 0.1 ångström. `BuildingBlock.find_symmetry` tells
+what other blocks would be.
+
 The blocks `N_tetrahedral_...`, `E_oxide` and `E_...imidazolate` are for zeolites and ZIFs.
 They were made from the mean bond lengths and angles of several crystals, which the comment
 line of each file names. Only their shape is given. The angle between two nodes, and so the

@@ -32,7 +32,7 @@ methods are the same as well. Please check these points:
 
   | Material | With the blocks of 0.2.3 (Å) | Now (Å) | Crystal (Å) |
   | --- | --- | --- | --- |
-  | HKUST-1 | 27.14 | 26.41 | 26.34 |
+  | HKUST-1 | 27.14 | 26.37 | 26.34 |
   | MOF-5 | 26.49 | 25.93 | 25.82 |
   | UiO-66 | 19.86, 21.33, 21.11 | 20.72 | 20.75 |
   | UiO-67 | 26.16, 27.99, 27.73 | 26.90 | 26.88 |
@@ -72,9 +72,8 @@ methods are the same as well. Please check these points:
   | ZIF-8 | 16.78 | 16.97 | 17.10 |
   | ZIF-7 | 23.77, 14.56 | 22.86, 15.70 | 22.99, 15.76 |
   | Faujasite, SiO₂ | 23.57 | 24.35 | 24.26 |
-  | HKUST-1 | 26.39, angles 90.3 to 91.2° | 26.41, angles 90° | 26.34, angles 90° |
 
-  The cells of MOF-5, IRMOF-10, UiO-66 and UiO-67 do not change. Of 114 structures with
+  The cells of HKUST-1, MOF-5, IRMOF-10, UiO-66 and UiO-67 do not change. Of 114 structures with
   blocks chosen at random among those that fit the nodes, 105 changed. The median of the new
   `info["strain"]` fell from 12.7 to 2.3, and atoms overlapped in 46 instead of 79. In none
   did an overlap appear or grow. Of 94 structures whose symmetry was measured, 6 gained
@@ -151,7 +150,7 @@ methods are the same as well. Please check these points:
   | `dia`, Zn, benzene | P1 | I4₁/amd |
   | `dia`, Zn, cyanide | P1 | F-43m |
   | `spn`, `N10` and `N16` | P1 | F-43m |
-  | `tbo`, `N10` and `N409`, benzene | P-1 | Pa-3 |
+  | `tbo`, `N10` and `N409`, benzene | P-1 | Fm-3 |
 
   In 87 builds with blocks chosen at random among those that fit, 40 gained symmetry and none
   lost any. The median number of different atoms fell from 212 to 73, and that of the strain
@@ -333,6 +332,7 @@ are below the table.
 | Blocks | What changed |
 | --- | --- |
 | 570, among them `N409` and `N419` | Position of the connection points |
+| `N409` | The paddle wheel of copper is an exact square. No atom moved by more than 0.1 Å. HKUST-1 has the space group Fm-3m of the crystal now, and had Pa-3 with the wheel as it was cut from a crystal |
 | 58, among them `E14`, `E34`, `E41` and `N10` | Bond lengths and connection points of drawn blocks |
 | 81 | Repeated bonds removed from the list; no atom moved |
 | `N514` | Position of the connection points, recovered from the symmetry of the molecule |

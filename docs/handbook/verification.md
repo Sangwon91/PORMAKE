@@ -63,7 +63,7 @@ blocks of the database, so the difference to the crystal shows how good the bloc
 
 | Material | Net, nodes, linker | Cell length built | Cell length in the crystal |
 | --- | --- | --- | --- |
-| HKUST-1 | `tbo`, `N10` and `N409` | 26.41 | 26.34 (Chui et al., *Science* 1999, 283, 1148) |
+| HKUST-1 | `tbo`, `N10` and `N409` | 26.37 | 26.34 (Chui et al., *Science* 1999, 283, 1148) |
 | MOF-5 | `pcu * 2`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
 | UiO-66 | `fcu`, `N419`, `E14` | 20.72 | 20.75 (COD 4512072) |
 | UiO-67 | `fcu`, `N419`, `E34` | 26.90 | 26.88 (COD 4512073) |
@@ -212,7 +212,7 @@ graphics processor when it gets `--use-angle=metal`.
 - **Whether a framework is chemically sensible** beyond the materials that are compared with
   crystals: MOF-5, HKUST-1, UiO-66, UiO-67, MOF-74, MIL-53, a pillared layer, several ZIFs
   and forms of silica. For the two UiO materials only the cell is compared, for HKUST-1 the
-  cell and the composition.
+  cell, the composition and the space group.
 - **All combinations of nets and blocks.** 2404 nets are loaded, but only a few
   dozen are built on.
 - **Slot numbers of all nets.** Only the 14 nets in `tests/data/slots.json` are

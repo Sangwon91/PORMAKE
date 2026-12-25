@@ -125,9 +125,7 @@ class TestLinkerRotation:
         ("net", "nodes", "linker", "repeats", "limit"),
         [
             ("pcu", ["N16"], "E14", 2, 0.5),
-            # Its paddle wheel comes from a crystal and is not quite square,
-            # which a cubic cell does not make up for.
-            (*HKUST1, None, 1, 7),
+            (*HKUST1, None, 1, 0.5),
             ("fcu", ["N419"], "E14", 1, 0.5),
             ("fcu", ["N419"], "E34", 1, 0.5),
         ],
@@ -825,13 +823,15 @@ class TestJoints:
         assert found == expected
 
     def test_flat_block_does_not_follow_a_node_out_of_its_plane(
-        self, builder, database
+        self, builder, database, skewed_block
     ):
         """The scaler moves the 3-connected nodes of tbo by 0.3 angstrom.
 
-        Their three neighbors stay in place, so the block must as well.
+        It does so for a paddle wheel that is no exact square. Their three
+        neighbors stay in place, so the block must as well.
         """
-        info = build(builder, database, *HKUST1, None, settle=False).info
+        nodes = ("N10", skewed_block("N409"))
+        info = build(builder, database, "tbo", nodes, None, settle=False).info
         assert 1.49 < info["max_joint_length"] < 1.53
         net = info["topology"]
         shifts = [

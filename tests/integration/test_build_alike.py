@@ -58,8 +58,8 @@ def symmetry(framework):
         ("cds", ["N_square_Cu"], "E14", "Cccm"),
         ("pts", ["N_square_Pt", "N_tetrahedral_Zn"], "E14", "P-42c"),
         ("fcu", ["N419"], "E14", "F-43m"),
-        # A mirror plane would need flat joints, which cost more.
-        ("tbo", ["N10", "N409"], "E14", "Pa-3"),
+        # The diagonal mirror planes would need flat joints, which cost more.
+        ("tbo", ["N10", "N409"], "E14", "Fm-3"),
     ],
 )
 def test_space_group(builder, database, net, nodes, linker, space_group):
@@ -133,7 +133,8 @@ def test_equally_good_nodes_are_compared_in_the_structure(builder, database):
     [
         ("spn", ["N10", "N16"], "F-43m"),
         ("pyr", ["N10", "N16"], "P2_13"),
-        ("tbo", ["N10", "N409"], "Pa-3"),
+        # The group of HKUST-1.
+        ("tbo", ["N10", "N409"], "Fm-3m"),
     ],
 )
 def test_clusters_that_fit_in_many_ways_are_put_alike(
