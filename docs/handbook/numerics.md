@@ -155,6 +155,20 @@ angle. All weights below are relative to the first term.
 | `MIN_GAIN_PER_EDGE` | 0.01 | `src/pormake/orientation.py` | Average improvement per edge worth building a structure for. Two planes 6 degrees apart cost 0.02 |
 | `MAX_SUPERCELL_NODES` | 2000 | `src/pormake/orientation.py` | Largest net for which a larger cell is considered; limits time |
 
+## Exact symmetry of blocks
+
+`src/pormake/block_symmetry.py` finds the operations that map the atoms of a block onto each other.
+Elements and bonds have to agree, and connection points are atoms like the others. It takes the
+largest set of operations that is a group and moves no atom farther than allowed, and averages the
+atoms over it.
+
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `MAX_SHIFT` | 0.1 | `src/pormake/block_symmetry.py` | How far (ångström) an atom may move by default. The paddle wheel `N409` as it was in version 0.2.3 needs 0.098. With this value, 73 of 656 bundled nodes and 73 of 235 linkers get more symmetry than they have. A biphenyl group that is twisted by 20 degrees keeps its twist |
+| `MIN_REACH`, `MIN_SINE` | 0.4, 0.3 | `src/pormake/block_symmetry.py` | Two atoms give the first guess of an operation. They have to be this far from the center, as a fraction of the size of the block, and the sine of the angle between them this large. Otherwise a small error of theirs turns the block by too much to find the images of the others |
+| `N_REFINEMENTS` | 4 | `src/pormake/block_symmetry.py` | How often a guess is improved with all atoms |
+| `CONVERGED`, `MAX_ROUNDS` | 1e-12, 200 | `src/pormake/block_symmetry.py` | The atoms are averaged until they stay in place (ångström) |
+
 ## Equivalent linkers and nodes
 
 `src/pormake/equivalence.py` and `src/pormake/regular_nodes.py` try the groups of operations

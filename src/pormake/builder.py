@@ -40,6 +40,7 @@ import ase
 import numpy as np
 
 from . import settling
+from .block_symmetry import MAX_SHIFT
 from .capping import cap_ends
 from .chirality import find_stereocenters
 from .choice import nearly
@@ -357,7 +358,7 @@ class Builder:
         **kwargs
             Forwarded to :meth:`build` (``permutations``, ``accuracy``,
             ``wrap``, ``optimize_orientation``, ``gap``, ``mirror``,
-            ``settle``).
+            ``settle``, ``symmetrize``).
 
         Returns
         -------
@@ -379,6 +380,7 @@ class Builder:
         gap=3.4,
         mirror=None,
         settle=True,
+        symmetrize=False,
     ):
         """Assemble a framework from a per-slot list of building blocks.
 
@@ -454,6 +456,16 @@ class Builder:
             scaler and blocks with open ends. Caps and vacancies made with
             :mod:`~pormake.capping` are no such blocks: they take their places
             in the settled structure.
+        symmetrize : bool or float, optional
+            Whether to build with blocks that have their point groups exactly,
+            see :meth:`~pormake.building_block.BuildingBlock.symmetrized`.
+            ``True`` moves an atom by up to 0.1 angstrom, a number is another
+            limit. Blocks from crystals are slightly irregular, and then a
+            framework cannot have the symmetry of its net. By default they
+            stay as they are, since they are often known better than that:
+            with exact ones, structures get more symmetry, but not less
+            strain. Caps and other blocks that replace a block are never
+            changed.
 
         Returns
         -------
@@ -499,9 +511,11 @@ class Builder:
                 is ``None`` if nothing settled, or if there was a symmetry but
                 spglib, which knows its name, is missing. It is not that of
                 the atoms, unless every block is as symmetric as its slot.
-                Blocks from crystals seldom are exactly: the cell of HKUST-1
-                settles in Fm-3m, and its atoms have no symmetry within 0.1
-                angstrom.
+                Blocks from crystals seldom are exactly, see ``symmetrize``.
+            ``symmetrized``
+                With ``symmetrize``, the name of every block with its point
+                group and how far (angstrom) the farthest atom was moved for
+                it. Empty otherwise.
             ``folded``
                 Whether the net had to be kept from folding up while the
                 blocks settled. Its volume means nothing then, and
@@ -538,9 +552,9 @@ class Builder:
         ------
         ValueError
             If a slot has no suitable building block or permutation, if
-            ``gap`` is not positive, if no block has an atom, or if a
-            permutation only fits the mirror image of a block and ``mirror``
-            is ``False``.
+            ``gap`` is not positive, if ``symmetrize`` is negative, if no
+            block has an atom, or if a permutation only fits the mirror image
+            of a block and ``mirror`` is ``False``.
         """
         if not gap > 0:
             raise ValueError(f"gap must be positive: {gap}")
@@ -554,6 +568,7 @@ class Builder:
         edges = resolve_edge_ends(topology)
         bbs, stand_ins = _find_stand_ins(bbs)
         bbs = _share_equal_blocks(bbs)
+        bbs, symmetrized = _symmetrize(bbs, symmetrize)
         gains = {id(bbs[i]): bbs[i] for i in topology.node_indices}
         gains = {key: mirror_gain(bb, mirror) for key, bb in gains.items()}
         _check_permutations(topology, bbs, given, gains, mirror)
@@ -688,6 +703,7 @@ class Builder:
             "located_bbs": draft.located_bbs,
             "permutations": draft.permutations,
             "mirrored": chiral,
+            "symmetrized": symmetrized,
             "relax_obj": draft.relax_obj,
             "loose_cell": draft.loose_cell,
             "settled": settled.changed,
@@ -1351,6 +1367,28 @@ def _share_equal_blocks(bbs):
             bb = known.setdefault((bb.name, *key), bb)
         shared.append(bb)
     return shared
+
+
+def _symmetrize(bbs, max_shift):
+    """Return blocks by slot with their symmetry made exact, and what was done.
+
+    Equal blocks are one object, before and after. ``max_shift`` is the option
+    ``symmetrize`` of :meth:`Builder.build`.
+    """
+    changed = {}
+    if not max_shift:
+        return bbs, changed
+    if max_shift is True:
+        max_shift = MAX_SHIFT
+    known = {}
+    for bb in bbs:
+        if bb is None or id(bb) in known:
+            continue
+        group = bb.find_symmetry(max_shift)
+        known[id(bb)] = copy = bb.copy()
+        copy.atoms.set_positions(group.positions)
+        changed[bb.name] = group.symbol, group.largest_shift
+    return [bb and known[id(bb)] for bb in bbs], changed
 
 
 def _list_fits(topology, bbs, given, gains):

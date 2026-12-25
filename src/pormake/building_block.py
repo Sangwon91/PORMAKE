@@ -16,6 +16,7 @@ import numpy as np
 from ase.data import covalent_radii
 from ase.neighborlist import natural_cutoffs
 
+from .block_symmetry import MAX_SHIFT, find_point_group
 from .local_structure import LocalStructure
 from .log import logger
 from .utils import (
@@ -179,6 +180,51 @@ class BuildingBlock:
         if self.cap is not None:
             _bb.cap = self.cap.make_chiral_building_block()
         return _bb
+
+    def find_symmetry(self, max_shift=MAX_SHIFT):
+        """Find the point group that this block has within a tolerance.
+
+        Blocks that were cut from crystals are seldom exactly symmetric. This
+        tells what they would be, and :meth:`symmetrized` makes them so.
+        Elements, bonds, hydrogen atoms and connection points all count.
+
+        Parameters
+        ----------
+        max_shift : float, optional
+            How far (angstrom) an atom may be from where it is in the exactly
+            symmetric block.
+
+        Returns
+        -------
+        PointGroup
+            Its ``symbol``, such as ``"D4h"``, the ``order``, the
+            ``largest_shift`` of an atom, and the averaged ``positions``.
+        """
+        return find_point_group(
+            self.atoms.numbers, self.atoms.positions, self.bonds, max_shift
+        )
+
+    def symmetrized(self, max_shift=MAX_SHIFT):
+        """Return a copy that has its point group exactly.
+
+        Every atom moves to the mean of its images under the operations that
+        :meth:`find_symmetry` finds with the same ``max_shift``, which also tells
+        how far the atoms move. This block stays as it is.
+
+        Parameters
+        ----------
+        max_shift : float, optional
+            How far (angstrom) an atom may move at most. If one would move
+            farther, fewer operations are used.
+
+        Returns
+        -------
+        BuildingBlock
+            The copy. Its atoms have the same order and bonds.
+        """
+        block = self.copy()
+        block.atoms.set_positions(self.find_symmetry(max_shift).positions)
+        return block
 
     def local_structure(self):
         """Build the ``LocalStructure`` of the connection points.
