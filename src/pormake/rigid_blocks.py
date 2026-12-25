@@ -121,6 +121,8 @@ STRAINS = np.array(
 
 _STRAIN_ROWS = STRAINS.reshape(6, 9)
 
+_UNIT = np.eye(3)
+
 # What each of them adds to the parts of a vector, for vectors as rows.
 _STRAINED = STRAINS.transpose(1, 2, 0).reshape(3, 18)
 
@@ -393,7 +395,7 @@ class _Moving:
         value = self.value / lengths[:, None]
 
         def changes():
-            across = np.eye(3) - value[:, :, None] * value[:, None, :]
+            across = _UNIT - value[:, :, None] * value[:, None, :]
             return self.through(across / lengths[:, None, None])
 
         return _Moving(value, changes)
@@ -443,7 +445,7 @@ class _Residuals:
             (m, r), blocks, motions = values.shape, [], []
             for first, derivative in changes():
                 if isinstance(derivative, float):
-                    derivative = np.tile(derivative * np.eye(3), (m, 1, 1))
+                    derivative = np.tile(derivative * _UNIT, (m, 1, 1))
                 blocks.append(derivative)
                 motions.append(first[:, None] + _STEPS[: derivative.shape[2]])
             blocks = np.concatenate(blocks, axis=2)
@@ -532,7 +534,7 @@ class RigidBlocks:
         ]
         self.placed = Arrangement(
             centers,
-            np.tile(np.eye(3), (self.n, 1, 1)),
+            np.tile(_UNIT, (self.n, 1, 1)),
             np.array(cell, dtype=float),
         )
         self._collect_atoms(centers)
@@ -1095,15 +1097,10 @@ class RigidBlocks:
             return wide[:4]
         positions, cell = self.positions(arrangement), arrangement.cell
         first, second, _, images = _touching_pairs(
-            positions, cell, self._radii + skin / 2
+            positions, cell, self._radii + skin / 2, once=True
         )
-        # Every pair is listed in both directions. Keep one.
-        half = np.flatnonzero(first <= second)
-        first, second, images = first[half], second[half], images[half]
         bodies = self.atoms.bodies
-        keep = bodies[first] != bodies[second]
-        order = images @ np.array([1 << 20, 1 << 10, 1])
-        keep |= (first < second) & (order != 0) | (order > 0)
+        keep = (bodies[first] != bodies[second]) | images.any(axis=1)
         codes = self._pair_codes(first, second, images)
         # Looking them up in a sorted list is faster than numpy.isin.
         places = np.searchsorted(self._near, codes)
@@ -1157,7 +1154,7 @@ class RigidBlocks:
         strain = np.linalg.solve(pairs.cell, arrangement.cell)
         moved = self.positions(arrangement) - pairs.positions @ strain
         moved -= moved.mean(axis=0)
-        stretch = np.linalg.norm(strain - np.eye(3))
+        stretch = np.linalg.norm(strain - _UNIT)
         reach = 2 * self._radii.max() + pairs.skin
         return 2 * _lengths(moved).max() + stretch * reach
 
@@ -1190,7 +1187,7 @@ class RigidBlocks:
         """
         centers, rotations, cell = arrangement
         shifts, turns = step[: 6 * self.n].reshape(2, self.n, 3)
-        strain = np.eye(3) + (step[-6:] @ _STRAIN_ROWS).reshape(3, 3)
+        strain = _UNIT + (step[-6:] @ _STRAIN_ROWS).reshape(3, 3)
         return Arrangement(
             centers @ strain + shifts,
             rotations @ _rotations(turns),
@@ -1467,7 +1464,7 @@ def _add_bends(rows, sums):
     def changes():
         cosines = np.sqrt(np.maximum(1 - squares / 4, 1e-12))
         slope = np.where(small, 1 / 12, (1 / cosines - scale) / safe**2)
-        matrices = scale[:, None, None] * np.eye(3) + slope[:, None, None] * (
+        matrices = scale[:, None, None] * _UNIT + slope[:, None, None] * (
             value[:, :, None] * value[:, None, :]
         )
         return sums.through(weight * matrices)
@@ -1542,7 +1539,7 @@ def _rotations(turns):
     angles = _lengths(turns)[:, None, None]
     cross = -_cross_matrix(turns)
     return (
-        np.eye(3)
+        _UNIT
         + np.sinc(angles / np.pi) * cross
         + 0.5 * np.sinc(angles / (2 * np.pi)) ** 2 * (cross @ cross)
     )
@@ -1586,7 +1583,8 @@ def _damped_solver(normal, gradient):
         dense = normal if isinstance(normal, np.ndarray) else normal.toarray()
 
         def solve(damping):
-            damped = dense + damping * np.eye(size)
+            damped = dense.copy()
+            damped.flat[:: size + 1] += damping
             # The checks of scipy.linalg.solve take longer than the solution.
             _, solution, failed = scipy.linalg.lapack.dposv(damped, gradient)
             return (

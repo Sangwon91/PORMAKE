@@ -589,7 +589,8 @@ def _is_closed(group, members):
     """Return whether the products of some elements are among them."""
     if len(members) in (1, group.order):
         return True
-    return bool(np.isin(_products(group, members, members), members).all())
+    # A table of all products takes hundreds of megabytes for a large group.
+    return len(_generated(group, members)) == len(members)
 
 
 def _subset_elements(group, members):

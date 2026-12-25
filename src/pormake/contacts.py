@@ -185,16 +185,28 @@ def _row_codes(rows):
     return rows @ strides
 
 
-def _touching_pairs(positions, cell, radii):
+def _touching_pairs(positions, cell, radii, once=False):
     """Return all pairs of overlapping spheres in a crystal.
 
     It does the same as ``ase.neighborlist.neighbor_list``, whose memory grows
     with the volume of the cell. Frameworks have much empty space.
 
+    Parameters
+    ----------
+    positions : numpy.ndarray of shape (n, 3)
+        Centers of the spheres.
+    cell : numpy.ndarray of shape (3, 3)
+        Lattice vectors as rows.
+    radii : numpy.ndarray of shape (n,)
+        Radii of the spheres.
+    once : bool, optional
+        Whether to list every pair in one direction only, which takes less
+        time.
+
     Returns
     -------
     first, second : numpy.ndarray of int
-        Every pair is listed in both directions.
+        Every pair is listed in both directions by default.
     distances : numpy.ndarray
         Distances between their centers.
     images : numpy.ndarray of int, shape (n, 3)
@@ -213,7 +225,12 @@ def _touching_pairs(positions, cell, radii):
     for axis, width in enumerate(margin):
         steps = np.arange(-np.ceil(width), np.ceil(width) + 1).astype(int)
         moved = fractional[copies, axis] + steps[:, None]
-        step, near = np.nonzero((moved >= -width) & (moved <= 1 + width))
+        inside = (moved >= -width) & (moved <= 1 + width)
+        if once:
+            # Of two opposite shifts, the first number that is not 0 is
+            # positive in one.
+            inside &= shifts.any(axis=1) | (steps[:, None] >= 0)
+        step, near = np.nonzero(inside)
         copies, shifts = copies[near], shifts[near]
         shifts[:, axis] = steps[step]
 
@@ -223,10 +240,14 @@ def _touching_pairs(positions, cell, radii):
         output_type="ndarray",
     )
     first, second, distances = pairs["i"], copies[pairs["j"]], pairs["v"]
-    images = shifts[pairs["j"]] + home[first] - home[second]
-    same = (first == second) & ~images.any(axis=1)
-    keep = (distances < radii[first] + radii[second]) & ~same
-    return first[keep], second[keep], distances[keep], images[keep]
+    shifted = shifts.any(axis=1)[pairs["j"]]
+    others = first < second if once else first != second
+    keep = np.flatnonzero(
+        (distances < radii[first] + radii[second]) & (shifted | others)
+    )
+    first, second = first[keep], second[keep]
+    images = shifts[pairs["j"][keep]] + home[first] - home[second]
+    return first, second, distances[keep], images
 
 
 def _pairs_within_two_bonds(bonds, images):
