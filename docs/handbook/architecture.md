@@ -60,6 +60,8 @@ from large to small, and keeps them for the nets that were used last. `regular_n
 the choice of node orientations first that the most operations keep, if it costs no more than
 the best one. When the nodes are placed, `equivalence.py` does the same for the twist of the
 linkers and the order of their ends: under a group, one linker decides how all its images lie.
+The operations have to keep the blocks, and not the types of slots that the source of the net
+gives: a file without a space group gives every node a type of its own.
 The linkers become as alike as their shape allows, for
 [a limited price](numerics.md#equivalent-linkers-and-nodes).
 

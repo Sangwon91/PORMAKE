@@ -295,6 +295,9 @@ methods are the same as well. Please check these points:
 - Errors of 1e-5 Å, by which computers differ in the scaled net, no longer choose between
   arrangements of linkers in crowded structures. Of 90 random structures, 5 changed with
   them before, and none does now.
+- Which places of a net are equivalent follows from the net and the blocks on it, not from the
+  file it came from. A net without a space group, such as one that another program wrote,
+  leads to structures with as much symmetry as the same net of RCSR.
 - `Locator.locate` is more than three times faster. With `settle=False`, a build takes as
   long as before in the median of the 58 structures above (0.20 s; 0.21 s with 0.2.3), but
   up to 2.5 s instead of 0.6 s where atoms overlap, because more arrangements are compared.

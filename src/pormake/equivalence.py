@@ -959,13 +959,55 @@ def max_energy(energy, n):
     return energy * (1 + MAX_EXCESS) + SAME_ENERGY * n
 
 
+def typed_by_blocks(topology, bbs):
+    """Return a net whose slots have the same type if their blocks may be equal.
+
+    Which slots are equivalent is up to the source of a net. One that lists
+    every node by itself gives each its own type, and hardly any operation is
+    left. What the operations have to keep are the blocks. Whether two of the
+    same atoms have the same shape is looked at later, when it is known how
+    they lie: linkers of one kind can be listed from either end.
+
+    Parameters
+    ----------
+    topology : Topology
+        The net before scaling. It is not modified.
+    bbs : list of BuildingBlock or None
+        Blocks by slot.
+
+    Returns
+    -------
+    Topology
+        The same net with other types.
+    """
+    net = topology.copy()
+    tags = np.empty(net.n_slots, dtype=int)
+    for slots, sign in ((net.node_indices, 1), (net.edge_indices, -1)):
+        types = {}
+        for slot in slots:
+            number = types.setdefault(_composition(bbs[slot]), len(types))
+            # Those of edges are negative.
+            tags[slot] = number if sign > 0 else -1 - number
+    net.atoms.set_tags(tags)
+    net.calculate_properties()
+    return net
+
+
+def _composition(bb):
+    """Return what equal blocks have in common. Hydrogen does not count."""
+    if bb is None:
+        return None
+    numbers = bb.atoms.numbers
+    return np.sort(numbers[numbers != 1]).tobytes()
+
+
 def arrange_linkers(topology, linkers, bbs, twists):
     """Arrange the linkers of a structure as regularly as their shape allows.
 
     Parameters
     ----------
     topology : Topology
-        The net before scaling.
+        The net before scaling, see :func:`typed_by_blocks`.
     linkers : Linkers
         The linkers in the structure.
     bbs : list of BuildingBlock or None

@@ -142,7 +142,10 @@ class NodeSymmetry:
             # Neither a translation nor an equal node makes a difference.
             keys = {}
             numbers = [
-                keys.setdefault((id(self._rotations[image]), g), len(keys))
+                keys.setdefault(
+                    (id(self._rotations[image]), id(self._bbs[image]), g),
+                    len(keys),
+                )
                 for image, g in zip(
                     images, turns // self._net.group.n_t, strict=True
                 )

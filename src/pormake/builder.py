@@ -52,7 +52,12 @@ from .contacts import (
     total_overlap,
 )
 from .edge_ends import list_joints, resolve_edge_ends
-from .equivalence import Linkers, arrange_linkers, max_energy
+from .equivalence import (
+    Linkers,
+    arrange_linkers,
+    max_energy,
+    typed_by_blocks,
+)
 from .fits import (
     MIN_MIRROR_GAIN,
     good_fits,
@@ -1067,7 +1072,7 @@ class Builder:
             bbs[edge.slot] = linkers.get(id(bbs[edge.slot]))
         fits = _list_fits(topology, bbs, given, gains)
         orientations = NodeOrientations(
-            topology, edges, bbs, permutations, fits
+            _typed_net(topology, bbs, given), edges, bbs, permutations, fits
         )
         mirror_images = {}
         drafts = {}
@@ -1722,6 +1727,16 @@ def _connect(net, edges, located_bbs, permutations, groups=None):
     }
 
 
+def _typed_net(topology, bbs, given):
+    """Return the net whose types tell which slots can be equivalent.
+
+    What the source of the net says about this must not matter. But whoever
+    gives the order of connection points describes one structure, such as a
+    crystal that was taken apart, and the types of its net belong to it.
+    """
+    return topology if given else typed_by_blocks(topology, bbs)
+
+
 def _turn_alike(topology, draft, edges, given):
     """Turn those linkers alike that symmetry makes equivalent."""
     # A linker between nodes of different types has the direction that was asked
@@ -1743,7 +1758,10 @@ def _turn_alike(topology, draft, edges, given):
         edges, draft.net.atoms.cell[:], bbs, draft.permutations, groups, fixed
     )
     arrangement = arrange_linkers(
-        topology, linkers, bbs, linkers.twists_of(draft.located_bbs)
+        _typed_net(topology, bbs, given),
+        linkers,
+        bbs,
+        linkers.twists_of(draft.located_bbs),
     )
     draft = _turn_methyls(draft, edges)
     if arrangement is None:

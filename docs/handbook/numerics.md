@@ -275,13 +275,23 @@ of a paddle wheel from a crystal are no exact square. So the arrangement that wa
 found is compared with its images under all operations of the net.
 
 The arrangements that the builder made on 32 nets, with bent and straight linkers, were each
-described in three ways. 31 settled to the same structure each time. The other one is `nbo` with paddle wheel `N409` and a single oxygen atom, which
-folds up: its strain is 0.23 or 0.27, and the volumes differ by 5 %.
+described in three ways. 31 settled to the same structure each time. The other one was `nbo` with a
+paddle wheel from a crystal and a single oxygen atom, which folds up: its strain was 0.23 or 0.27,
+and the volumes differed by 5 %. With the exact square `N409`, seven descriptions give one result.
 
-This is so for settling alone. The arrangement it starts from can depend on the names, too, because
-the builder has to choose between two ways to lay a paddle wheel into its slot that fit nearly equally
-well, and settling keeps that choice. Built from the start with other names, `nbo` with `N409` and
-`E6` has a volume between 17,261 and 18,073 Å³.
+The arrangement from which settling starts must not depend on the names either. The builder looks
+for the operations that keep the net and its blocks (`typed_by_blocks` in
+`src/pormake/equivalence.py`). It does not ask which slots the source calls equivalent. A file
+without a space group gives every node a type of its own, so hardly any operation was left, and
+linkers and paddle wheels lay in any way. Of 24 structures on well known nets, each described in
+four ways, 10 depended on the description before and 4 do now. Of 28 with random nodes and
+symmetric linkers, it was 12 and is 9. The types of the source count only if `permutations` are
+given, as for a crystal that was taken apart: such a net describes one structure.
+
+What is left has two reasons. Of several arrangements that are equally good within the tolerances,
+the first one is taken, and other names change the order. And in the last step, settling relaxes
+all blocks in the lattice that it was given, where a structure on a ridge can go down on either
+side: `nbo` with `N409` and `E6` has a volume between 26,731 and 27,740 Å³.
 
 If the blocks do not suit the net and no symmetry is left, there are more sides to try than
 `MAX_COMBINATIONS`, and it depends on the description which of them are. `ecf` with `N348` and `E198`
