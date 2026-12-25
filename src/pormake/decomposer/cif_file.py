@@ -163,7 +163,8 @@ def read_cif(path, block=None):
             blocks = list(parse_cif(io.BytesIO(data), reader="ase"))
     except Exception as error:
         raise DecompositionError(
-            f"{path.name} is not a CIF file that can be read: {error}"
+            f"{path.name} is not a CIF file that can be read: "
+            + _why_unreadable(data, error)
         ) from error
 
     notes = []
@@ -191,6 +192,19 @@ def read_cif(path, block=None):
     if len(operations) == 1 and len(operations[0][0]) == 1:
         bonds = _typed_bonds(chosen)
     return CifStructure(name, cell, sites, operations, bonds, skipped, notes)
+
+
+def _why_unreadable(data, error):
+    """Say what is wrong with a file that the parser does not understand."""
+    if not re.search(rb"^\s*data_", data, re.IGNORECASE | re.MULTILINE):
+        return (
+            "it has no line that begins with data_, as every crystal "
+            "structure in a CIF file does"
+        )
+    if isinstance(error, (RuntimeError, ValueError)) and str(error):
+        return str(error)
+    # The parser stumbled over something that it did not expect.
+    return "its lines do not follow the rules of the format"
 
 
 def _place_in_order(site):

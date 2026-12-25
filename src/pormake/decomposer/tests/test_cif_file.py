@@ -265,3 +265,25 @@ def test_atom_near_its_own_copy_is_one_atom(tmp_path):
     )
     # A shift below 0.1 Å is rounding, a larger one is worth a word.
     assert [w.split()[0] for w in crystal.warnings] == ["Zn2"]
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (
+            "# A project\n\nIt has *no* atoms.\n",
+            "no line that begins with data_",
+        ),
+        ("data_x\nthis is no tag\n", "this is no tag"),
+        ("data_x\n_tag\n;a text without an end\n", "rules of the format"),
+    ],
+)
+def test_a_file_of_another_format_is_refused_with_a_reason(
+    tmp_path, text, reason
+):
+    path = tmp_path / "README.md"
+    path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(DecompositionError, match=reason) as caught:
+        read_cif(path)
+    assert "README.md" in str(caught.value)
