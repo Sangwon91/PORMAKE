@@ -6,3 +6,6 @@ dist
 *.log
 *.pickle
 .ipynb_checkpoints
+.coverage*
+coverage.xml
+.venv

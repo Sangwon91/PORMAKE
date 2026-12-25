@@ -17,11 +17,13 @@ brute-forcing trial orientations (Euler-angle grid) to escape the local
 optima that a single permutation guess can fall into.
 """
 
+import functools
 import itertools
 
 import numpy as np
 import scipy
 
+from .fits import superimpose
 from .log import logger
 
 
@@ -49,7 +51,8 @@ def find_best_permutation(p, q):
         aligned, element-wise, with ``p``.
     """
     dist = p[:, np.newaxis] - q[np.newaxis, :]
-    dist = np.linalg.norm(dist, axis=-1)
+    # Rounding errors must not decide between equal distances.
+    dist = np.linalg.norm(dist, axis=-1).round(6)
 
     _, perm = scipy.optimize.linear_sum_assignment(dist)
 
@@ -59,12 +62,9 @@ def find_best_permutation(p, q):
 def find_best_orientation(p, q):
     """Find the rotation that best overlays ``q`` onto ``p``.
 
-    Wraps :func:`scipy.spatial.transform.Rotation.align_vectors`
-    (Kabsch algorithm) to obtain the rigid rotation minimizing the
-    squared distance between the already-paired point sets. The returned
-    error is converted from the root-"sum"-squared distance that SciPy
-    reports into a per-point root-mean-square deviation (RMSD), the
-    quantity the rest of the pipeline uses to compare fits.
+    This is the rigid rotation that minimizes the squared distance between
+    the already-paired point sets (Kabsch algorithm). Two points leave the
+    turn about their axis open; they are rotated as little as possible.
 
     Parameters
     ----------
@@ -77,15 +77,39 @@ def find_best_orientation(p, q):
     Returns
     -------
     U : numpy.ndarray
-        ``(3, 3)`` rotation matrix. It is transposed so that it can be
-        applied as ``positions @ U`` (right-multiplication of row
-        vectors) by the callers.
+        ``(3, 3)`` rotation matrix, to be applied as ``positions @ U``
+        (right-multiplication of row vectors).
     rmsd : float
         Per-point RMSD of the aligned configuration.
     """
-    # This function gives root "sum" squared distance...
-    U, rmsd = scipy.spatial.transform.Rotation.align_vectors(p, q)
-    return U.as_matrix().T, np.sqrt(np.square(rmsd) / len(p))
+    U, rmsd = superimpose(p, q)
+    return U, float(rmsd)
+
+
+@functools.lru_cache(maxsize=16)
+def _trial_rotations(n_slices):
+    """Return the rotations of an Euler-angle grid, in search order.
+
+    Every angle takes ``n_slices`` evenly spaced values. The order matters:
+    among orientations that fit equally well the first one found wins.
+    """
+    alpha = np.linspace(0, 360, n_slices)
+    beta = np.linspace(0, 180, n_slices)
+    gamma = np.linspace(0, 360, n_slices)
+    return [
+        scipy.spatial.transform.Rotation.from_euler(
+            "zxz", (-a, -b, -g), degrees=True
+        )
+        for a, b, g in itertools.product(alpha, beta, gamma)
+    ]
+
+
+def _rotate(bb, U):
+    """Return a copy of a building block rotated about its centroid."""
+    bb = bb.copy()
+    centroid = bb.centroid
+    bb.atoms.set_positions(np.dot(bb.atoms.positions - centroid, U) + centroid)
+    return bb
 
 
 class Locator:
@@ -138,49 +162,29 @@ class Locator:
         rmsd_val : float
             Per-point RMSD of the returned orientation.
         """
-        local0 = target
-        local1 = bb.local_structure()
-
         # p: target points, q: to be rotated points.
-        p_coord = local0.atoms.positions
+        p_coord = target.positions
+        q_coord = bb.local_structure().positions
 
-        # Serching best orientation over Euler angles.
-        n_points = p_coord.shape[0]
-        if n_points == 2:
-            n_slices = 1
-        elif n_points == 3:
-            n_slices = max_n_slices - 2
-        elif n_points == 4:
-            n_slices = max_n_slices - 1
-        else:
-            n_slices = max_n_slices
-
+        # Few points need few trial orientations.
+        reduction = {2: max_n_slices - 1, 3: 2, 4: 1}
+        n_slices = max_n_slices - reduction.get(len(p_coord), 0)
         logger.debug("n_slices: %d", n_slices)
 
-        alpha = np.linspace(0, 360, n_slices)
-        beta = np.linspace(0, 180, n_slices)
-        gamma = np.linspace(0, 360, n_slices)
-
         min_rmsd_val = 1e30
-        for a, b, g in itertools.product(alpha, beta, gamma):
-            # Copy atoms object for euler rotation.
-            atoms = local1.atoms.copy()
-            # Rotate.
-            atoms.euler_rotate(a, b, g, center=(0, 0, 0))
+        seen = set()
+        for rotation in _trial_rotations(n_slices):
+            # The trial orientation only serves to find a permutation, so a
+            # permutation that came up before cannot improve the fit.
+            q_perm = find_best_permutation(p_coord, rotation.apply(q_coord))
+            key = q_perm.tobytes()
+            if key in seen:
+                continue
+            seen.add(key)
 
-            # Reorder coordinates.
-            q_coord = atoms.positions
-            q_perm = find_best_permutation(p_coord, q_coord)
-
-            # Use this permutation of the euler angle. But do not used the
-            # Rotated atoms in order to get pure U.
-            q_coord = local1.atoms.positions[q_perm]
-
-            # Rotation matrix.
-            U, rmsd_val = find_best_orientation(p_coord, q_coord)
-
-            # Save best U and Euler angle.
-            if rmsd_val < min_rmsd_val:
+            U, rmsd_val = find_best_orientation(p_coord, q_coord[q_perm])
+            # The first of equal fits wins, not the one with less noise.
+            if rmsd_val < min_rmsd_val - 1e-6:
                 min_rmsd_val = rmsd_val
                 min_rmsd_U = U
                 min_perm = q_perm
@@ -189,24 +193,7 @@ class Locator:
             if min_rmsd_val < 1e-4:
                 break
 
-        # Load best vals.
-        U = min_rmsd_U
-        rmsd_val = min_rmsd_val
-
-        # Copy for ratation.
-        bb = bb.copy()
-
-        # Rotate using U from RMSD.
-        positions = bb.atoms.positions
-        centroid = bb.centroid
-
-        positions -= centroid
-        positions = np.dot(positions, U) + centroid
-
-        # Update position of atoms.
-        bb.atoms.set_positions(positions)
-
-        return bb, min_perm, rmsd_val
+        return _rotate(bb, min_rmsd_U), min_perm, min_rmsd_val
 
     def locate_with_permutation(self, target, bb, permutation):
         """Orient ``bb`` onto ``target`` using a known permutation.
@@ -236,36 +223,9 @@ class Locator:
         rmsd_val : float
             Per-point RMSD of the returned orientation.
         """
-        local0 = target
-        local1 = bb.local_structure()
-
-        # p: target points, q: to be rotated points.
-        # Atom types are neglected.
-        # p_atoms = np.array(local0.atoms.symbols)
-        p_coord = local0.atoms.positions
-
-        # Atom types are neglected.
-        # q_atoms = np.array(local1.atoms.symbols)
-        q_coord = local1.atoms.positions
-        # Permutation used here.
-        q_coord = q_coord[permutation]
-
-        # Rotation matrix.
-        U, rmsd_val = find_best_orientation(p_coord, q_coord)
-
-        bb = bb.copy()
-
-        # Rotate using U from RMSD.
-        positions = bb.atoms.positions
-        centroid = bb.centroid
-
-        positions -= centroid
-        positions = np.dot(positions, U) + centroid
-
-        # Update position of atoms.
-        bb.atoms.set_positions(positions)
-
-        return bb, rmsd_val
+        q_coord = bb.local_structure().positions[permutation]
+        U, rmsd_val = find_best_orientation(target.positions, q_coord)
+        return _rotate(bb, U), rmsd_val
 
     def calculate_rmsd(self, target, bb, max_n_slices=6):
         """Return only the best-fit RMSD of ``bb`` against ``target``.

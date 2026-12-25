@@ -13,133 +13,139 @@ full design spec when work on it begins. Shipped work is recorded in
 
 ---
 
-## 1. Edge linker rotation / orientation assignment
+## 1. Shifted stacking of layers
 
-**Status:** In progress (partial) · **Difficulty:** medium
+**Status:** Planned · **Difficulty:** low–medium
 
 **Motivation / Problem.**
-When an edge building block (a linker) is placed between two connection points,
-there is a residual rotational degree of freedom about the axis joining the two
-connection (`X`) points. PORMAKE currently leaves this rotation essentially
-arbitrary, so a linker can be inserted at any angle around that axis. For linkers
-that are not rotationally symmetric this yields twisted, unphysical geometries.
+Layers of covalent organic frameworks are often shifted against each other instead of
+lying right above each other. The shift changes the shape of the pores.
 
 **Current state.**
-This is the item previously listed in the README as *"an enhanced algorithm for
-improved placement of edge building blocks (considering symmetry)."* The
-[geonho42 fork](https://github.com/geonho42/PORMAKE) already tackles the random
-axial rotation for a class of cases and is a valuable starting point. It is not
-yet clear that a rule-based fix alone is complete across all topologies and
-linker symmetries.
+The option `gap` of `Builder.build` sets the distance between the atoms of neighboring
+layers. The next layer always lies right above. To shift it, the user has to change the
+cell after the build.
 
 **Proposed approach.**
-A two-stage scheme:
-1. **Rule-based initial assignment** — derive each edge's orientation from the
-   given topology (neighboring node orientations and local symmetry).
-2. **Post-optimization** — because the optimized structure differs from the
-   idealized input topology, a follow-up optimization refines the orientations on
-   the *relaxed* geometry rather than trusting the rule-based assignment alone.
+Let the user give the shift between layers next to the gap. A shift that alternates needs
+two layers in the cell.
 
 **Open questions.**
-- Which rules generalize across topologies versus need per-topology handling?
-- What is the objective for the post-optimization step (steric overlap, symmetry
-  agreement, an energy proxy)?
-- How does this interact with per-slot linker assignment (different linkers on
-  edges of the same type)?
+- The gap is measured between the outermost atoms. Layers with twisted rings can
+  interlock and come closer. Should the distance follow from the contacts instead?
+- Should common ways of stacking (AA, AB, shifted) have names?
 
 ---
 
-## 2. Energetically-correct MOF-5 (mirror-symmetric nodes)
+## 2. Search nets by their properties
 
-**Status:** Research · **Difficulty:** medium–high
+**Status:** Planned · **Difficulty:** low
 
 **Motivation / Problem.**
-The current recipe for MOF-5 is artificial. Built naively on the `pcu` net,
-MOF-5 has a single node type, so PORMAKE places one identical Zn₄O node building
-block into every node slot with the same orientation. In the real MOF-5 crystal,
-the Zn₄O clusters facing each other across a linker must be **mirror images** of
-one another; only then do the benzene-dicarboxylate linkers connect without
-twisting, which is the energetically favorable geometry. A single identical
-orientation forces the linkers into a strained, twisted arrangement.
+More than 4000 nets are available by name. A user who has a node with four connection
+points and one with three has no way to ask which nets take both.
+
+**Current state.**
+`Database.topology_list` and `Database.rcsr_topology_list` return names only. The
+coordination numbers are in the files of both sources, but a net has to be loaded to see
+them.
 
 **Proposed approach.**
-- Expand the `pcu` topology to a **2×2×2 supercell** so the eight nodes become
-  individually addressable slots.
-- Assign node orientations so that neighboring clusters are mirror-related (the
-  correct alternating pattern).
-- Because encoding that alternating pattern as an explicit rule is awkward, try a
-  **symmetry-breaking trick**: apply a small perturbation to each node's atomic
-  positions to gently break the exact symmetry, then run the existing orientation
-  optimization. The hope is that the optimizer relaxes into the correct
-  alternating, mirror-symmetric arrangement on its own.
+Provide a search by coordination numbers, number of node and edge types, and periodicity.
+Then compare the shape of the blocks with the nodes of the nets that remain, as
+`pormake topology` does for one net.
 
 **Open questions.**
-- What perturbation magnitude and scheme reliably break the symmetry without
-  landing in a wrong local minimum?
-- Does the orientation optimizer actually converge to the correct mirror pattern,
-  and how do we verify it (e.g. against the experimental MOF-5 structure)?
-- Should supercell expansion be exposed as a general utility, useful well beyond
-  MOF-5?
+- Reading all bundled nets takes about 15 seconds. Is a small index file worth keeping up
+  to date?
+- How should nets be ranked when several blocks have to fit at the same time?
 
 ---
 
-## 3. Topology symmetry-subgroup descent (toward P1)
+## 3. Better search for node orientations
 
-**Status:** Research · **Difficulty:** high
+**Status:** Research · **Difficulty:** medium
 
 **Motivation / Problem.**
-A topology's node and edge *types* are fixed by its symmetry: highly symmetric
-nets expose few distinct types, which limits how much can be varied when
-assigning building blocks. Many interesting structures — and the symmetry
-breaking needed for item 2 — require finer control than the parent symmetry
-allows.
+A node block often fits its slot in several ways that are equally good. PORMAKE
+chooses one per node so that neighboring groups have the angle they prefer and the net
+is strained least. How good a combination is, is only known after the structure has been
+built, so the choice relies on two simple estimates.
+
+**Current state.**
+The search in `src/pormake/orientation.py` tries all combinations up to 5000. Above, it
+grows a choice node by node and improves it, which can miss the best one. The best
+choice of each estimate is built, and the structure with the least strain is kept. When a
+larger cell may help, `info["better_supercell"]` names it. In a comparison, 72 of 95 such
+hints led to a clearly better structure and 8 to a worse one. Only cells that are doubled
+along one or more directions are tried, and the user has to build again.
 
 **Proposed approach.**
-Starting from a topology's space-group symmetry, descend through
-**group–subgroup relations** one maximal subgroup at a time, all the way down to
-**P1**. At each step, slots that were symmetry-equivalent split into inequivalent
-ones, generating **new node types and edge types**. Exposing this descent yields
-a systematic ladder of progressively lower-symmetry variants of a net, making it
-easy to design chimera-style structures (different building blocks on slots that
-were previously locked together).
+- Compare the heuristic with an exact search on nets of medium size, to learn how
+  often it misses the best choice and by how much.
+- Turn groups of nodes at once where single turns do not help.
 
 **Open questions.**
-- How are subgroup paths enumerated and selected (there can be many)?
-- How does the recomputed type information integrate with the existing
-  `Topology` data structures and `.describe()` output?
-- Relationship to item 2: MOF-5's alternating pattern is one concrete instance of
-  a symmetry-lowered net.
+- Should the larger cell be used automatically? It changes the slot numbers.
+- Which nets need a cell that is tripled instead of doubled?
 
 ---
 
-## 4. 1D / 2D linker-based construction
+## 4. Hosting the web page
+
+**Status:** Exploratory · **Difficulty:** medium
+
+**Motivation / Problem.**
+The web page runs on the computer of the user, who has to install Python first. A public
+address would let chemists try PORMAKE without any installation.
+
+**Current state.**
+`pormake web` serves one trusted user. It limits the number of builds and the size, memory
+and time of each, but not per visitor. It has no login, and everybody who can reach it can use its computing time
+([decision record 0005](./docs/adr/0005-python-api-first.md)).
+
+**Open questions.**
+- Who runs and pays for the server?
+- Which limits per visitor are needed, and what happens to uploaded building blocks?
+- Should the page offer rods and sheets first? Today they need Python.
+
+---
+
+## 5. Finite nodes together with rods or sheets
 
 **Status:** Exploratory · **Difficulty:** high
 
 **Motivation / Problem.**
-PORMAKE is built around 0D (point-like) nodes and linkers. Construction with
-**1D (rod / chain)** and **2D (sheet)** building blocks — e.g. rod-shaped
-secondary building units — is currently only possible in an ad-hoc way, with no
-systematic methodology yet.
+Frameworks can contain infinite metal oxide chains and finite nodes, such as linkers
+with three or four arms. Today a linker between rods has all its connection points on
+two rods.
 
 **Current state.**
-No explicit support. This is the least-developed direction.
+Every node of a net for `PeriodicBuilder` has to be a rod, or every node a sheet.
+Finite nodes are refused with an error.
 
 **Open questions.**
-- How should rod / sheet building blocks and their connection points be
-  represented? The `X`-point model assumes discrete connection points.
-- How far does the topology abstraction need to extend to describe periodic
-  rod / layer connectivity?
-- This entry intentionally records the direction only; it should get its own
-  brainstorming and design pass before any implementation.
+- A finite node repeats along the rods as often as the rods need it. How does the user
+  say how many copies one period holds?
+- Can `Builder` and `PeriodicBuilder` share one search, or does each keep its own?
 
 ---
 
-## 5. Simple web application
+## 6. Rods that are not parallel
 
-**Status:** Planned · **Difficulty:** medium
+**Status:** Exploratory · **Difficulty:** high
 
-A lightweight web application for generating porous materials interactively
-(carried over from the original roadmap). This is an engineering / tooling item
-rather than a research direction: expose topology and building-block selection
-and MOF construction through a browser front end.
+**Motivation / Problem.**
+Some MOFs contain rods that run in two or three directions and cross each other
+without touching. PORMAKE cannot describe them.
+
+**Current state.**
+`PeriodicBuilder` treats a rod as a node of a layer net. This works because all rods
+fill the same direction ([decision record 0004](./docs/adr/0004-periodic-blocks-as-nodes.md)).
+With rods in several directions, no direction is left out by all of them, so there is
+no such layer net.
+
+**Open questions.**
+- Which description covers crossed rods and stays simple for the user: rod packings,
+  or points of extension with a rigid rod as an additional condition?
+- Which published structures are suitable as a test?

@@ -1,0 +1,147 @@
+# Architecture and invariants
+
+> **At a glance**
+>
+> Readers turn files into descriptions, `Topology` turns a description into
+> slots, and `Builder` puts blocks on the slots. Each stage knows only the stages
+> before it. The invariants below hold this together, and each one names the test
+> that fails when it is broken.
+
+## From a name to a CIF file
+
+```text
+"tbo" ──> Database ──> bundled .cgd file ──> cgd.py ──────────┐
+              │                                               ├─> NetDescription
+              └──> rcsr.py: cache or download ─> rcsr_format ─┘        │
+                                                                       v
+                                                    connectivity.expand (checked)
+                                                                       │
+                                                                       v
+   "N10" ──> Database ──> .xyz file ──> BuildingBlock              Topology
+                                             │      (optional: * 2, lower_symmetry)
+                                             │                         │
+                                             └──────> Builder.build <──┘
+                                                          │
+             1. list fits     fits: all good rotations and permutations per node slot
+             2. choose        orientation, choice: the most promising combinations
+             3. assemble      Scaler: fit cell and nodes to the block sizes
+                              shift the nodes to close the gaps between blocks
+                              twist: lay linkers and turn them about their axes
+                              layers: set the distance of layers and rods
+                              fuse: drop X atoms, bond the atoms behind them
+             2. and 3. again on the net of the structure with the least strain,
+                              until nothing better comes out
+                                                          │
+                                                          v
+                                                      Framework ──> cif.py
+```
+
+Rods and sheets take a separate path. `PeriodicBuilder.build` in
+`src/pormake/periodic_builder.py` replaces the three stages of `Builder` with a
+search over block orientations and joints, followed by a least-squares
+refinement. It starts from the same `Topology` and ends in the same `Framework`.
+
+Stage 2 exists because the connection points of a node do not decide between
+orientations that fit equally well. It has two estimates of what a choice does to the
+net: one looks at the net as a whole, the other at every edge alone. Neither is always
+right, so up to three choices of each are built, and the finished structures are compared.
+If chiral blocks take part, the search is repeated without their mirror images, or with
+both hands when atoms overlap; no structure is built twice.
+With `optimize_orientation=False`, the `Locator` finds one fit per node, and the net is
+assembled once, without the shift of the nodes and the choice of the twist. A custom
+locator has the same effect, because it has the last word on how blocks are oriented. See
+[ADR 0003](../adr/0003-orientation-as-discrete-choice.md#decision).
+
+About two thirds of the time of a build go into stage 3, and nearly half of this into the
+scaler. How long it takes depends most on the number of structures: 8 on average and up
+to 25 in 240 random builds.
+
+## Modules
+
+A module may import modules from its own group and from the groups above it.
+
+| Group | Modules in `src/pormake/` | Responsibility |
+| --- | --- | --- |
+| 1. Base | `log.py`, `net.py`, `cif.py`, `contacts.py`, `edge_ends.py`, `neighbor_list.py`, `utils.py`, `local_structure.py`, `chirality.py` | Logging; the description of a net; writing CIF files; overlap of atoms; the two nodes of every edge; small helpers; directions around a slot; stereocentres |
+| 2. Readers | `cgd.py`, `rcsr_format.py` | Text to `NetDescription`. No symmetry, no slots |
+| 3. Net | `connectivity.py`, `topology.py`, `subgroups.py` | Description to a full cell with checked edges; slots and types; lower symmetry |
+| 4. Sources | `rcsr.py`, `building_block.py`, `periodic_block.py`, `database.py` | Download and cache; blocks; names to objects |
+| 5. Placement | `locator.py`, `fits.py`, `scaler.py`, `layers.py`, `twist.py`, `choice.py`, `orientation.py`, `periodic_joints.py` | One geometric question each |
+| 6. Assembly | `framework.py`, `builder.py`, `periodic_builder.py` | Run the stages and return a `Framework` |
+| 7. Clients | `cli.py`, `web/` | Pass the choices of a user to the Python API and show the result |
+
+The decomposer in `src/pormake/experimental/` stands alone and uses only
+`utils.py`.
+
+Three details of the dependencies matter in practice:
+
+- `subgroups.py` imports no other module of the package. It works on any object
+  that has the attributes of a `Topology`.
+- `utils.read_cgd` imports `Topology` inside the function. This is the only
+  dependency that points down the table, and it is kept for old scripts.
+- `src/pormake/__init__.py` loads the public classes on first use, so
+  `import pormake` is fast and starts nothing.
+
+`rcsr.py` is the only module that opens a network connection to another computer.
+`web/server.py` listens for the browser of the user.
+
+## Invariants
+
+> **Key point**
+>
+> Users depend on the first four rows directly. Breaking one of them changes the
+> results of existing scripts without an error message. Such a change needs the
+> agreement of the maintainer and an entry at the top of the changelog that says
+> what users have to do.
+
+| Invariant | Why | Protected by |
+| --- | --- | --- |
+| **Slot numbers are public.** Nodes come first, by node type, then edges by class, each in the order in which the space group generates them. | Scripts write `bbs[33] = block`. A new order puts the block elsewhere and reports nothing. | `tests/unit/test_topology.py::test_slots_are_those_of_earlier_releases` |
+| **Neighbours have a fixed order.** A node lists its edges by ascending slot number, an edge its two nodes in the order of the source. Every copy in a supercell keeps the order of the original slot. | `permutations` refer to positions in this list. | `tests/unit/test_topology.py::test_neighbors_are_listed_in_a_defined_order`, `tests/unit/test_topology.py::test_a_supercell_is_the_same_net` |
+| **A name means the net that RCSR publishes under it.** | Results are reported under this name in publications. | `tests/smoke/test_topology_samples.py::test_all_bundled_nets_are_those_of_rcsr` |
+| **The same input gives the same result.** Nothing is random; ties are broken by order. | Results in publications must be repeatable. | `tests/integration/test_build_orientation.py::TestInterface::test_builds_are_reproducible`, `tests/integration/test_build_periodic.py::test_two_builds_are_identical` |
+| **Edges are computed from symmetry and checked.** The expanded net must reproduce every coordination number and, where the source has them, multiplicities, coordination sequences and the number of interpenetrating nets. Otherwise it is refused. If the source leaves room for two answers, the user is asked. See [what this does not show](#what-the-check-of-a-net-does-not-show). | A wrong edge gives a structure that looks fine and is another material. | `tests/unit/test_connectivity.py::test_a_wrong_sequence_is_never_accepted`, `tests/unit/test_connectivity.py::test_contradictory_records_are_refused`, `tests/unit/test_connectivity.py::test_nets_that_sequences_cannot_tell_apart`, `tests/unit/test_connectivity.py::test_a_choice_between_numbers_of_copies_is_not_made_silently` |
+| **An edge is two nodes and a lattice image**, never a position or a distance. | Two edges can share a midpoint, and two nodes can be joined several times. | `tests/unit/test_topology.py::test_supercell_keeps_edges_that_cross_at_their_midpoints`, `tests/unit/test_edge_ends.py` |
+| **Bonds come from the slots, never from the orientation of the blocks.** Turning blocks changes neither the atoms nor the number of bonds of any atom, and makes the fit at most a little worse, by the limits in [numerics.md](numerics.md#placing-nodes-and-scaling). | Orientation is an improvement of the geometry. It must not change the material. | `tests/integration/test_build_orientation.py::test_everything_but_the_twist_stays_as_good` |
+| **A bond carries the lattice image it leads to**, from the slot to the CIF file. Folding atoms into the cell moves them by whole lattice vectors only. | The nearest copy of an atom is the wrong one when a bond is stretched, and a shifted atom changes bond lengths. | `tests/integration/test_build_orientation.py::TestJoints::test_bonds_lead_to_the_copies_that_the_net_joins`, `tests/unit/test_framework.py::test_wrap_changes_no_distance` |
+| **Input that cannot be right is an error; a poor fit is a warning.** A block needs one connection point per neighbour of its slot. Blocks that fit badly are built, and the log and `info` say how badly. | Users screen many combinations and sort them by the numbers in `info`. | `tests/unit/test_builder.py::test_node_block_must_have_one_connection_point_per_neighbor`, `tests/integration/test_build_orientation.py::TestJoints::test_long_joints_are_reported` |
+| **Permutations given by the user are never changed.** | They are the way to repeat or to control a build. | `tests/integration/test_build_orientation.py::TestInterface::test_given_permutations_are_respected`, `tests/integration/test_build_orientation.py::TestGivenPermutations::test_those_of_a_framework_reproduce_it` |
+| **Inputs stay unchanged.** Scaling, lowering the symmetry and building return new objects. | Users build many frameworks from one `Topology` and one block. | `tests/unit/test_scaler.py::test_scaling_keeps_connections_and_leaves_the_input_alone`, `tests/unit/test_subgroups.py::test_lowering_leaves_the_original_alone` |
+| **Importing the package writes no file.** Loading a net does not write into the package either. | Packages are often installed in read-only places and used by several processes at once. | `tests/unit/test_log.py::test_import_creates_no_file`, `tests/unit/test_database.py::test_loading_writes_nothing_into_topo_dir` |
+| **Only `rcsr.py` uses the network**, only when a net is neither bundled nor cached, and never when `PORMAKE_OFFLINE` is set. The request names only the library and its version. | Clusters have no network, and a library must not report on its users. | `tests/unit/test_rcsr.py::test_offline_client_never_opens_a_connection`, `tests/unit/test_rcsr.py::test_request_identifies_only_the_library_and_its_version`, `tests/unit/test_database.py::test_download_disabled_never_consults_rcsr` |
+| **The command and the web page hold no chemistry.** Everything they build, the Python API builds from the code they show. | Otherwise two versions of the science drift apart. | `tests/integration/test_web_build.py::test_python_code_builds_what_the_page_builds` |
+| **One module writes CIF files, and it writes all or nothing.** A failure raises and leaves an existing file alone. | A half-written file looks like a result. | `tests/unit/test_cif.py::test_inconsistent_input_raises_and_keeps_the_existing_file`, `tests/unit/test_framework.py::test_a_failed_write_raises_and_keeps_the_existing_file` |
+| **A download replaces the cached file only when it is complete.** | Several processes share the cache, and a cut-off file can hold thousands of good records. | `tests/unit/test_rcsr.py::test_failed_update_keeps_the_cached_file`, `tests/unit/test_rcsr.py::test_download_cut_off_after_many_good_records_is_rejected` |
+
+### What the check of a net does not show
+
+Published numbers describe which nodes are joined, not where they are. Two things
+stay unproved when a source leaves out the ends of its edges:
+
+- **Entanglement.** How woven strands or interpenetrating nets pass each other.
+- **The embedding.** Some nets can be drawn in several ways with the same symmetry,
+  the same nodes and the same sequences.
+
+In both cases PORMAKE takes the shorter edges. Rods are checked least, because RCSR
+publishes no sequences for them: only coordination numbers and, where the name tells
+it, the number of strands.
+
+## Trust boundaries
+
+Three inputs come from outside:
+
+- **Files from RCSR.** `rcsr.py` limits their size and checks that they are
+  complete. The second address has no HTTPS, so a file from there could have been
+  changed on the way; a warning says so. `rcsr_format.py` skips a damaged record with a warning and never
+  executes anything from it.
+- **Names.** `Database.get_topology` refuses names that contain a path, because a
+  name becomes part of a file name.
+- **Requests to the web page.** There is no login. Every request passes the host
+  and origin checks in `src/pormake/web/app.py` first, so that another web site
+  cannot use the browser of the user to reach the page. Requests to `/api/` also need
+  the header `X-Pormake: 1`, which a page of another site cannot send
+  (`tests/unit/test_web.py::test_requests_without_the_mark_of_the_page_are_refused`).
+  Uploaded blocks are limited in size, and their temporary file is removed as soon as
+  it is read. Each build runs in a process of its own. It is stopped when it needs too
+  much memory or time, and when the visitor leaves. Messages to the page name no
+  directories.

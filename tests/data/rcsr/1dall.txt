@@ -1,0 +1,112 @@
+start
+1		!serial number
+qaa		!symbol
+2		!number of names
+braid	! name
+Acta Cryst. A77, 130-137 (2021)
+1		Inumber of keyords
+weaving	!keyword
+p2/c		! 1-periodic group
+P12/c1	! 3-periodic group
+100.0 100.0 10.0 90.0 90.0 90.0	! a b c alph beta gamma
+1		! kinds of vertices
+V1 2 0.0353 0.0433 0.25	! vertex coord x y z
+2		! kinds of edges
+E1 0.0 0.0 0.5	!edge center x y z
+E2 0.0 0.0433 0.75	!edge centerx y z
+start
+4
+qab
+2
+rubber band
+Acta Cryst. A77, 130-137 (2021)
+1
+weaving
+p-4m2
+P-4m2
+100.0 100.0 10.0 90.0 90.0 90.0
+1
+V1 2 0.0733 0.0445 0.2962
+2 
+E1 0.0144 -0.0144 0.2962
+E2 0.0732 0.0 0.0
+start
+3
+qbb
+1
+4^4 triangular
+1
+uniform
+p-6m2
+P-6m2
+4.0 4.0 2.77 90.0 90.0 90.0
+1
+V1 4 0.4 0.0 0.0
+2 
+E1 0.4 0.0 0.5
+E2 0..2 0.2 0.0
+start
+28
+qca
+2
+4 thread weave
+Acta Cryst. A77, 130-137 (2021)
+1
+weaving
+p-42c
+P-42c
+100.0 100.0 10.0 90.0 90.0 90.0
+1
+V1 2 0.0237 0.0710 -0.1900
+2 
+E1 -0.0710 0.0 0.75
+E2 -0.0237 0.0 0.25
+start
+38
+qqs
+1
+circular knitting
+1
+weaving
+p6122
+P6122
+100.0 100.0 10.0 90.0 90.0 120.0
+2
+V1 2 -0.8283 0.0170 0.4209
+V2 2 -0.1563 -0.0940 0.4886
+2 
+E1 -0.0892 0.0782 -0.0833
+E2  -0.1413 -0.0386 0.4547
+start
+20
+qbj
+1
+6^3 nanotube (2,2) armchair
+1
+uniform
+p42/mcm
+P42/mcm
+4.0 4.0 2.615 90.0 90.0 120.0
+1
+V1 6 0.17 0.3 0.0
+2 
+E1 0.765 0.235 0.75
+E2 0.7 0.0 0.5
+start
+9
+qaf
+2
+5-strand braid
+Acta Cryst. A77, 130-137 (2021)
+1
+weaving
+p2/c
+P12/c1
+100.0 100.0 10.0 90.0 90.0 90.0
+1
+V1 2 0.0589 0.0722 0.0833
+2 
+E1 0.0 0.0 0.0
+E2 0.0 0.0722 0.25
+start
+-1

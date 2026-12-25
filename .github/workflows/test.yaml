@@ -6,26 +6,139 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # release.yml runs these checks before it publishes, and publishes the
+  # distributions that the build job below checked and uploaded.
+  workflow_call:
+    outputs:
+      dist-artifact-id:
+        description: The artifact with the distributions that the build job checked.
+        value: ${{ jobs.build.outputs.dist-artifact-id }}
+
+permissions:
+  contents: read
+
+# Only superseded pull request runs are cancelled. Every other run has a group
+# of its own, because a shared group drops all but the newest waiting run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # Dependencies are installed by an explicit `uv sync --locked` step only.
+  UV_NO_SYNC: "1"
+  # The tests run in parallel already. More threads for small matrices make them
+  # several times slower.
+  OPENBLAS_NUM_THREADS: "1"
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-suffix: lint
+      - run: uv sync --locked --only-group dev
+      - run: uv run ruff check --output-format=github
+      - run: uv run ruff format --check --diff
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Every job of a run can replace an artifact, and the other jobs run code of
+    # dependencies. The ID is only valid for what this job uploads.
+    outputs:
+      dist-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Without a cache: nothing an earlier run stored can reach a release.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: uv build
+      - name: Use the wheel in a clean environment, away from the sources
+        run: |
+          uv venv "$RUNNER_TEMP/wheel"
+          uv pip install --python "$RUNNER_TEMP/wheel" dist/*.whl
+          mkdir "$RUNNER_TEMP/empty"
+          cd "$RUNNER_TEMP/empty"
+          "$RUNNER_TEMP/wheel/bin/python" "$GITHUB_WORKSPACE/.github/scripts/check_wheel.py"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
+
   test:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14"]
         os: ["ubuntu-22.04", "macos-latest"]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      # One cell is enough; the suite covers the same lines everywhere.
+      COVERAGE: ${{ matrix.python-version == '3.12' && matrix.os == 'ubuntu-22.04' }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install uv and Python ${{ matrix.python-version }}
-        uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
+      - run: uv sync --locked
+      - if: env.COVERAGE != 'true'
+        run: uv run pytest -n auto
+      - if: env.COVERAGE == 'true'
+        run: uv run pytest -n auto --cov=pormake --cov-report=term
+      - name: Add the coverage table to the job summary
+        if: env.COVERAGE == 'true'
+        run: |
+          {
+            echo "### Coverage"
+            uv run coverage report --format=markdown
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Install dependencies
-        run: uv sync --dev
+  # Keeps the lower bounds in pyproject.toml true. The oldest versions have
+  # wheels for the oldest supported Python only.
+  lowest-dependencies:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-suffix: lowest
+      # Resolves again instead of using uv.lock, hence no --locked.
+      - run: uv sync --resolution lowest-direct
+      - run: uv run pytest -n auto
 
-      - name: Run tests
-        run: uv run pytest -n auto -v
+  # The one check to require in the branch protection of main. A skipped or
+  # cancelled job counts as a failure, which GitHub itself would not do.
+  all-checks:
+    if: always()
+    needs: [lint, build, test, lowest-dependencies]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require success from every job
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done

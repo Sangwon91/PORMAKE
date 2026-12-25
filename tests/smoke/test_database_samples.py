@@ -2,7 +2,6 @@ import pytest
 
 import pormake
 
-
 SAMPLE_BBS = [
     "N3",
     "N10",
@@ -29,7 +28,7 @@ SAMPLE_BBS = [
     "N103",  # CN 8 (largest BB group)
     "N401",  # CN 9
     "N104",  # CN 10
-    "N22",   # CN 24 (432 atoms)
+    "N22",  # CN 24 (432 atoms)
 ]
 
 

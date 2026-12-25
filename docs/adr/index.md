@@ -1,0 +1,22 @@
+# Decision records
+
+Each record explains one decision that had real alternatives and would be hard to
+take back: the situation, the decision, and what was not chosen. The
+[Handbook](../handbook/index.md) describes the result; the records say why.
+
+A record is not changed after it has been accepted. If a decision is replaced, a new
+record says so and the last two columns of this table point to it. This table is
+derived from the records; if they disagree, the record is right.
+
+| Record | Title | Decision in one line | Status in the record | What it changes in an earlier record | Replaced by |
+| --- | --- | --- | --- | --- | --- |
+| [0001](0001-connectivity-from-symmetry.md) | Compute the edges of a net from its symmetry and check them | Expand edges with their ends by the space group and compare with the published coordination numbers, sequences and number of nets | Proposed | — | — |
+| [0002](0002-rcsr-as-downloaded.md) | Download the RCSR files as they are and keep them | Fetch whole files on first use, cache them unchanged, update on request | Proposed | — | — |
+| [0003](0003-orientation-as-discrete-choice.md) | Choose orientations from a finite list on the relaxed net | Combine the equally good fits so that neighbouring groups have the angle they prefer | Proposed | — | — |
+| [0004](0004-periodic-blocks-as-nodes.md) | Treat rods and sheets as nodes of a net that repeats in fewer directions | A rod is a node of a layer, a sheet a node of a chain | Proposed | — | — |
+| [0005](0005-python-api-first.md) | Put the Python API first and serve a local web page without dependencies | Command and page are thin clients; the server is the standard library | Proposed | — | — |
+| [0006](0006-drop-jax.md) | Replace JAX with a gradient written by hand | NumPy gradient, checked against finite differences | Proposed | — | — |
+
+A proposed record takes effect when the owner merges it. The records list only
+alternatives that the design notes, commit messages or research notes of the project
+name.

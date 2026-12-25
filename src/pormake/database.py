@@ -4,24 +4,56 @@ This module exposes :class:`Database`, the lookup layer that lets users
 fetch reference nets and molecular fragments by name instead of dealing
 with raw ``.cgd``/``.xyz`` files. It is usually the first object a caller
 touches: the topologies and building blocks it returns are the inputs the
-:class:`~pormake.builder.Builder` assembles into a framework.
+:class:`~pormake.builder.Builder` assembles into a framework. Topologies that
+are not on disk come from RCSR through :mod:`pormake.rcsr`.
 """
-import pickle
+
+import threading
+import warnings
 from pathlib import Path
 
 from .building_block import BuildingBlock
 from .log import logger
+from .rcsr import (
+    RcsrClient,
+    RcsrError,
+    TopologyNotFoundError,
+    did_you_mean,
+)
 from .topology import Topology
+
+# Not part of the database, which could not be pickled with a lock.
+_CREATING_CLIENT = threading.Lock()
+
+
+class BuildingBlockNotFoundError(KeyError):
+    """No building block has the requested name."""
+
+    def __str__(self) -> str:
+        """Return the message; ``KeyError`` would return its ``repr``."""
+        return str(self.args[0])
+
+
+def _check_topology_name(name: str) -> None:
+    """Refuse names that would address a file outside the directory.
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is empty or contains a path.
+    """
+    # The colon would select a drive on Windows.
+    if not name or ".." in name or not set(name).isdisjoint("/\\:\0"):
+        raise ValueError(f"invalid topology name: {name!r}")
 
 
 class Database:
     """Load the bundled topology and building-block libraries by name.
 
     PORMAKE ships a ``database/`` directory containing abstract nets as
-    ``.cgd`` files (cached as ``.pickle`` for fast reloading) and
-    molecular building blocks as ``.xyz`` files. ``Database`` is the
-    central registry that resolves names to fully constructed
-    :class:`~pormake.topology.Topology` and
+    ``.cgd`` files and molecular building blocks as ``.xyz`` files.
+    ``Database`` is the central registry that resolves names to fully
+    constructed :class:`~pormake.topology.Topology` and
     :class:`~pormake.building_block.BuildingBlock` objects, so the rest
     of the assembly pipeline can request components by short name
     instead of file path.
@@ -33,11 +65,16 @@ class Database:
     Parameters
     ----------
     topo_dir : str or pathlib.Path, optional
-        Directory holding topology ``.cgd``/``.pickle`` files. If
-        ``None``, the bundled ``database/topologies`` directory is used.
+        Directory holding topology ``.cgd`` files. If ``None``, the bundled
+        ``database/topologies`` directory is used.
     bb_dir : str or pathlib.Path, optional
         Directory holding building-block ``.xyz`` files. If ``None``,
         the bundled ``database/bbs`` directory is used.
+    download : bool, optional
+        Whether :meth:`get_topology` may take a net that is not in
+        ``topo_dir`` from RCSR, downloading its data on first use. See
+        :class:`~pormake.rcsr.RcsrClient` for the cache and offline
+        settings.
 
     Attributes
     ----------
@@ -48,11 +85,11 @@ class Database:
 
     Raises
     ------
-    Exception
+    FileNotFoundError
         If either resolved directory does not exist.
     """
 
-    def __init__(self, topo_dir=None, bb_dir=None):
+    def __init__(self, topo_dir=None, bb_dir=None, download=True):
         """Resolve and validate the topology/building-block directories."""
         db_path = Path(__file__).parent / "database"
 
@@ -61,24 +98,29 @@ class Database:
             logger.debug("Default topology DB is loaded.")
         else:
             self.topo_dir = Path(topo_dir)
-            logger.debug('topo_dir type is changed to %s' % type(self.topo_dir))
+            logger.debug(f"topo_dir type is changed to {type(self.topo_dir)}")
 
         if bb_dir is None:
             self.bb_dir = db_path / "bbs"
             logger.debug("Default building block DB is loaded.")
         else:
             self.bb_dir = Path(bb_dir)
-            logger.debug('bb_dir type is changed to %s' % type(self.bb_dir))
+            logger.debug(f"bb_dir type is changed to {type(self.bb_dir)}")
 
-        if not self.topo_dir.exists():
-            message = "%s does not exist." % self.topo_dir
-            logger.error(message)
-            raise Exception(message)
+        for directory in (self.topo_dir, self.bb_dir):
+            if not directory.exists():
+                raise FileNotFoundError(f"{directory} does not exist.")
 
-        if not self.bb_dir.exists():
-            message = "%s does not exist." % self.bb_dir
-            logger.error(message)
-            raise Exception(message)
+        self.download = download
+        self._rcsr_client = None
+
+    @property
+    def _rcsr(self):
+        """RcsrClient: Created on first use, as most sessions need none."""
+        with _CREATING_CLIENT:
+            if self._rcsr_client is None:
+                self._rcsr_client = RcsrClient()
+            return self._rcsr_client
 
     def _get_topology_list(self):
         """Return the names of all topologies in ``topo_dir``.
@@ -86,14 +128,14 @@ class Database:
         Returns
         -------
         list of str
-            Stems (names without extension) of every ``.cgd`` file in
-            the topology directory.
+            Sorted stems (names without extension) of every ``.cgd`` file
+            in the topology directory.
         """
-        return [p.stem for p in self.topo_dir.glob("*.cgd")]
+        return sorted(p.stem for p in self.topo_dir.glob("*.cgd"))
 
     @property
     def topology_list(self):
-        """list of str: Names of all available topologies."""
+        """list of str: Names of the topologies in ``topo_dir``."""
         return self._get_topology_list()
 
     @property
@@ -107,10 +149,10 @@ class Database:
         Returns
         -------
         list of str
-            Stems (names without extension) of every ``.xyz`` file in
-            the building-block directory.
+            Sorted stems (names without extension) of every ``.xyz`` file
+            in the building-block directory.
         """
-        return [p.stem for p in self.bb_dir.glob("*.xyz")]
+        return sorted(p.stem for p in self.bb_dir.glob("*.xyz"))
 
     @property
     def building_block_list(self):
@@ -122,46 +164,49 @@ class Database:
         """list of str: Convenience alias for :attr:`building_block_list`."""
         return self._get_bb_list()
 
-    def serialize(self):
-        """Pre-pickle every bundled topology for fast later loading.
+    @property
+    def rcsr_topology_list(self):
+        """list of str: Names of the topologies available from RCSR.
 
-        Builds each topology from its ``.cgd`` file and writes a
-        matching ``.pickle`` next to it. Because parsing a ``.cgd`` net
-        is comparatively slow, pickling the libraries up front lets
-        :meth:`get_topology` reload them quickly on subsequent runs.
-        Topologies that fail to parse are skipped with a debug message.
+        Downloads the RCSR data that is not cached yet.
         """
-        print("Database serialization starts.")
-        n_topos = len(self.topo_list)
-        for i, name in enumerate(self.topo_list, start=1):
-            cgd_path = self.topo_dir / (name + ".cgd")
-            try:
-                topo = Topology(cgd_path)
-            except Exception as e:
-                logger.debug(f'Invalid topology {e}')
-                continue
+        return self._rcsr.names()
 
-            # Save pickle
-            pickle_path = self.topo_dir / (name + ".pickle")
-            with pickle_path.open("wb") as f:
-                pickle.dump(topo, f)
-            logger.debug("Pickle %s saved" % pickle_path)
+    def update_topologies(self):
+        """Download the RCSR data that changed since it was cached.
 
-            percent = i / n_topos * 100
-            print("\rProgress: %.1f %% (%d/%d)" % (percent, i, n_topos), end="")
+        Raises
+        ------
+        pormake.rcsr.RcsrError
+            If offline, or the data cannot be downloaded.
+        """
+        self._rcsr.update()
 
-    def get_topology(self, name):
-        """Load a topology by name, using the pickle cache when present.
+    def serialize(self):
+        """Do nothing; kept so that old scripts keep running.
 
-        Attempts to load the pre-pickled topology first; if no pickle
-        exists, the ``.cgd`` file is parsed into a
-        :class:`~pormake.topology.Topology` and the result is cached as
-        a ``.pickle`` for next time.
+        Topologies used to be pickled next to their ``.cgd`` files. Parsing
+        is fast enough now, and stale pickles were loaded silently.
+        """
+        warnings.warn(
+            "Database.serialize() does nothing and will be removed.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+
+    def get_topology(self, name, *, copies=None):
+        """Load a topology by name.
+
+        ``<name>.cgd`` in ``topo_dir`` is used if it exists, otherwise the
+        RCSR net of that name (unless ``download`` is false).
 
         Parameters
         ----------
         name : str
             Topology name without extension (e.g. ``"pcu"``).
+        copies : int, optional
+            Number of interpenetrating nets, for the few sources that fit
+            several and do not say which. The error message lists them.
 
         Returns
         -------
@@ -170,38 +215,53 @@ class Database:
 
         Raises
         ------
-        Exception
-            If the topology cannot be loaded from pickle or ``.cgd``.
+        ValueError
+            If ``name`` contains a path, or the net is malformed or does
+            not reproduce its declared connectivity.
+        pormake.rcsr.TopologyNotFoundError
+            If no net has that name. This is a ``KeyError``.
+        pormake.rcsr.RcsrError
+            If the RCSR data is needed but cannot be provided.
         """
-        # Add .cgd to the topology name.
-        pickle_path = self.topo_dir / (name + ".pickle")
+        _check_topology_name(name)
+        path = self.topo_dir / (name + ".cgd")
+        if path.is_file():
+            try:
+                return Topology(path, copies=copies)
+            except Exception as error:
+                error.add_note(f"While loading the topology file {path}")
+                raise
+
+        known = self.topology_list
+        place = f"in {self.topo_dir}"
+        if self.download:
+            try:
+                return self._get_rcsr_topology(name, copies)
+            except TopologyNotFoundError:
+                known += self._rcsr.names()
+                place += " or in RCSR"
+            except RcsrError as error:
+                # Without the RCSR names, a typo is the likelier cause.
+                if hint := did_you_mean(name, known):
+                    error.add_note(hint.strip())
+                raise
+        raise TopologyNotFoundError(
+            f"there is no topology {name!r} {place}.",
+            did_you_mean(name, known),
+        )
+
+    def _get_rcsr_topology(self, name, copies):
+        """Build the RCSR net called ``name``."""
+        net = self._rcsr.get(name)
         try:
-            with pickle_path.open("rb") as f:
-                topo = pickle.load(f)
-            logger.debug("Topology is loaded from pickle.")
-            return topo
-        except Exception as e:
-            # logger.exception(e)
-            logger.debug("No %s.pickle in DB. Try cgd format.", name)
+            return Topology.from_net(net, copies=copies)
+        except Exception as error:
+            error.add_note(f"While building the RCSR net {name!r}")
+            raise
 
-        cgd_path = self.topo_dir / (name + ".cgd")
-        try:
-            topo = Topology(cgd_path)
-        except Exception as e:
-            message = "Topology loading is failed: %s." % e
-            logger.error(message)
-            raise Exception(message)
-
-        # Save pickle
-        with pickle_path.open("wb") as f:
-            pickle.dump(topo, f)
-        logger.debug("Pickle %s saved" % pickle_path)
-
-        return topo
-
-    def get_topo(self, name):
+    def get_topo(self, name, *, copies=None):
         """Convenience alias for :meth:`get_topology`."""
-        return self.get_topology(name)
+        return self.get_topology(name, copies=copies)
 
     def get_building_block(self, name):
         """Load a building block by name from the ``.xyz`` library.
@@ -219,22 +279,25 @@ class Database:
 
         Raises
         ------
-        Exception
-            If the building block cannot be loaded.
+        BuildingBlockNotFoundError
+            If ``bb_dir`` has no such building block. This is a
+            ``KeyError``.
         """
         # Add .xyz to the building block name.
-        name = Path(name).stem + ".xyz"
+        stem = Path(name).stem
+        path = self.bb_dir / (stem + ".xyz")
 
-        path = self.bb_dir / name
+        if not path.is_file():
+            raise BuildingBlockNotFoundError(
+                f"there is no building block {stem!r} in {self.bb_dir}."
+                + did_you_mean(stem, self.bb_list)
+            )
 
         try:
-            bb = BuildingBlock(path)
-        except Exception as e:
-            message = "BuildingBlock loading is failed: %s." % e
-            logger.error(message)
-            raise Exception(message)
-
-        return bb
+            return BuildingBlock(path)
+        except Exception as error:
+            error.add_note(f"While loading the building block file {path}")
+            raise
 
     def get_bb(self, name):
         """Convenience alias for :meth:`get_building_block`."""

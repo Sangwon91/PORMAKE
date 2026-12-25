@@ -32,15 +32,90 @@ Database
     Loader for the bundled topology/building-block libraries.
 Locator
     Aligns building blocks onto topology slots by RMSD minimization.
+PeriodicBlock, PeriodicBuilder
+    Rods and sheets as building blocks, and their assembly.
 Scaler
     Rescales the topology cell to fit the chosen building blocks.
 Topology
     Abstract net of nodes and edge centers with connectivity.
+cut_blocks, load_periodic_block, stack
+    Make a rod or sheet from a crystal, load a bundled one, and arrange
+    sheets without connection points.
+log
+    Switches for the messages, such as ``log.disable_print()``.
+utils
+    Readers of block files and geometry helpers.
 """
 
-from .builder import Builder
-from .building_block import BuildingBlock
-from .database import Database
-from .locator import Locator
-from .scaler import Scaler
-from .topology import Topology
+import importlib
+from importlib.metadata import PackageNotFoundError, version
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import log, utils
+    from .builder import Builder
+    from .building_block import BuildingBlock
+    from .database import Database
+    from .locator import Locator
+    from .periodic_block import PeriodicBlock, cut_blocks, load_periodic_block
+    from .periodic_builder import PeriodicBuilder, stack
+    from .scaler import Scaler
+    from .topology import Topology
+
+try:
+    __version__ = version("pormake")
+except PackageNotFoundError:  # a source tree on sys.path, not installed
+    __version__ = "0+unknown"
+
+_MODULE_OF = {
+    "Builder": "builder",
+    "BuildingBlock": "building_block",
+    "Database": "database",
+    "Locator": "locator",
+    "PeriodicBlock": "periodic_block",
+    "PeriodicBuilder": "periodic_builder",
+    "Scaler": "scaler",
+    "Topology": "topology",
+    "cut_blocks": "periodic_block",
+    "load_periodic_block": "periodic_block",
+    "stack": "periodic_builder",
+}
+
+__all__ = [
+    "Builder",
+    "BuildingBlock",
+    "Database",
+    "Locator",
+    "PeriodicBlock",
+    "PeriodicBuilder",
+    "Scaler",
+    "Topology",
+    "cut_blocks",
+    "load_periodic_block",
+    # Scripts use this and ``utils`` after ``from pormake import *``.
+    "log",
+    "stack",
+    "utils",
+]
+
+
+def __getattr__(name):
+    """Import classes and submodules on first use, so that ``pormake --help`` is quick."""
+    if name in _MODULE_OF:
+        value = getattr(
+            importlib.import_module(f".{_MODULE_OF[name]}", __name__), name
+        )
+        globals()[name] = value
+        return value
+    if not name.startswith("_"):
+        try:
+            return importlib.import_module(f".{name}", __name__)
+        except ModuleNotFoundError as error:
+            if error.name != f"{__name__}.{name}":
+                raise
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    """List the public names, loaded or not."""
+    return sorted({*globals(), *__all__})

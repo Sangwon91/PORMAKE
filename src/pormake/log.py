@@ -1,91 +1,139 @@
-"""Configure PORMAKE's single shared logger.
+"""PORMAKE's logger and the switches that control its output.
 
-PORMAKE routes all of its diagnostics through one module-level
-``logger`` named ``"unique_logger"``. Centralizing on a single logger
-keeps the assembly pipeline's output consistent and lets callers toggle
-verbosity from one place. The logger sets ``propagate = False`` so its
-records do not bubble up to the root logger and collide with logging
-configured by other libraries.
+Every module logs through the ``pormake`` logger. Importing the package
+creates no file. ``INFO`` messages are printed with a ``>>>`` prefix so
+that scripts and notebooks see the progress of a build without any setup.
+:func:`disable_print` turns that off.
 
-Two handlers are attached. A :class:`logging.FileHandler` writes every
-level (``DEBUG`` and up) to ``runtime.log`` for a detailed trace, while
-a :class:`logging.StreamHandler` prints a simplified ``>>>``-prefixed
-message to the console at ``INFO`` and above. The helper functions in
-this module raise or lower each handler's threshold so users can quiet
-or restore console and file output independently at runtime.
+An application that prints log records itself (the root logger has a
+handler other than a file) receives them through its own handlers instead,
+so nothing appears twice. A file trace is written only after
+:func:`start_file_log` (or :func:`enable_file_print`).
 """
 
 import logging
+from pathlib import Path
 
-# Make a logger. Pormake uses a single logger.
-logger = logging.getLogger("unique_logger")
-# To prevent colloisions with loggers in other libraries.
-logger.propagate = False
-# Log all levels.
-logger.setLevel(logging.DEBUG)
+logger = logging.getLogger("pormake")
 
-# Setting for the file logs.
-file_log_handler = logging.FileHandler(filename="runtime.log", mode="w")
-file_log_handler.setLevel(logging.DEBUG)
 
-_format = (
-    "[%(asctime)s (%(levelname)s) " "%(filename)s:%(lineno)s] " "%(message)s"
-)
+def _application_does_not_print(record):
+    """Return whether the root logger has no handler that shows ``record``."""
+    silent = (logging.FileHandler, logging.NullHandler)
+    return all(isinstance(h, silent) for h in logging.getLogger().handlers)
 
-formatter = logging.Formatter(
-    fmt=_format,
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
-file_log_handler.setFormatter(formatter)
 
-# Setting for the console logs.
 console_log_handler = logging.StreamHandler()
 console_log_handler.setLevel(logging.INFO)
-# Simple formatter.
-formatter = logging.Formatter(fmt=">>> %(message)s")
-console_log_handler.setFormatter(formatter)
-
-# Add the handlers to the logger.
-logger.addHandler(file_log_handler)
+console_log_handler.setFormatter(logging.Formatter(fmt=">>> %(message)s"))
+console_log_handler.addFilter(_application_does_not_print)
 logger.addHandler(console_log_handler)
+
+#: Handler of the active file log. Without one, a handler that writes nothing:
+#: published scripts call ``log.file_log_handler.close()``.
+file_log_handler = logging.NullHandler()
+
+
+def _has_file_log():
+    """Return whether messages are being written to a file."""
+    return not isinstance(file_log_handler, logging.NullHandler)
+
+
+def _refresh_logger_level():
+    """Let through exactly what the most verbose pormake handler wants.
+
+    The logger level also limits what reaches an application's handlers,
+    so it is what makes :func:`disable_print` effective there. Warnings
+    always reach them.
+    """
+    level = min(console_log_handler.level, logging.WARNING)
+    if _has_file_log():
+        level = min(level, file_log_handler.level)
+    logger.setLevel(level)
+
+
+_refresh_logger_level()
 
 
 def disable_print():
-    """Silence console messages below the ``WARNING`` level.
+    """Print only warnings and errors on the console from now on.
 
-    Raises the console handler's threshold to ``WARNING`` so routine
-    ``INFO``/``DEBUG`` progress messages no longer print to the screen.
+    A warning means that a structure may not be usable, so even scripts that
+    build thousands of them should show it. To hide warnings as well, use
+    ``log.console_log_handler.setLevel(logging.ERROR)``.
     """
     console_log_handler.setLevel(logging.WARNING)
-    logger.warning("Console logs (under WARNING level) are disabled.")
+    _refresh_logger_level()
 
 
 def enable_print():
-    """Restore console messages at the ``INFO`` level and above.
-
-    Lowers the console handler's threshold back to ``INFO``, undoing a
-    previous :func:`disable_print` call.
-    """
+    """Print console messages of the ``INFO`` level and above again."""
     console_log_handler.setLevel(logging.INFO)
-    logger.warning("Console logs (under WARNING level) are enabled.")
+    _refresh_logger_level()
+    logger.warning("Console logs are enabled.")
+
+
+def start_file_log(path="runtime.log", level=logging.DEBUG):
+    """Append PORMAKE's messages to a file.
+
+    Only one file log is active at a time; calling this again closes the
+    previous one. PORMAKE's own console output keeps its level, but the
+    handlers of an application that configures :mod:`logging` see every
+    record the file gets, unless they set a level of their own.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path, optional
+        Log file. It is created if needed and never truncated.
+    level : int, optional
+        Lowest level written, ``logging.DEBUG`` by default.
+    """
+    global file_log_handler
+
+    handler = logging.FileHandler(Path(path), encoding="utf-8")
+    handler.setLevel(level)
+    handler.setFormatter(
+        logging.Formatter(
+            fmt="[%(asctime)s (%(levelname)s) %(filename)s:%(lineno)s] %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+
+    stop_file_log()
+    file_log_handler = handler
+    logger.addHandler(handler)
+    _refresh_logger_level()
+
+
+def stop_file_log():
+    """Close the active file log, if there is one."""
+    global file_log_handler
+
+    if not _has_file_log():
+        return
+    logger.removeHandler(file_log_handler)
+    file_log_handler.close()
+    file_log_handler = logging.NullHandler()
+    _refresh_logger_level()
 
 
 def disable_file_print():
-    """Silence file-log messages below the ``WARNING`` level.
-
-    Raises the file handler's threshold to ``WARNING`` so the
-    ``runtime.log`` file records only warnings and errors.
-    """
+    """Keep only warnings and errors in the active file log."""
+    if not _has_file_log():
+        return
     file_log_handler.setLevel(logging.WARNING)
-    logging.warning("File logs (under WARNING level) are disabled.")
+    _refresh_logger_level()
+    logger.warning("File logs (under WARNING level) are disabled.")
 
 
 def enable_file_print():
-    """Restore full ``DEBUG``-level logging to the file.
+    """Write every level to the file log.
 
-    Lowers the file handler's threshold back to ``DEBUG`` so every level
-    is written to ``runtime.log`` again, undoing
-    :func:`disable_file_print`.
+    Starts a log in ``runtime.log`` of the working directory when none is
+    active.
     """
+    if not _has_file_log():
+        start_file_log()
     file_log_handler.setLevel(logging.DEBUG)
-    logging.warning("File logs (all levels) are enabled.")
+    _refresh_logger_level()
+    logger.warning("File logs (all levels) are enabled.")

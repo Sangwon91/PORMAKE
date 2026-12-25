@@ -6,6 +6,7 @@ to neighbours) and a building block (its directions to connection points)
 are expressed as local structures so the :class:`~pormake.locator.Locator`
 can align one onto the other independently of size or absolute position.
 """
+
 import ase
 import ase.visualize
 import numpy as np
@@ -142,8 +143,5 @@ class LocalStructure:
             If ``True`` (default), add a helium atom at the origin to
             mark the centroid for reference.
         """
-        if show_origin:
-            atoms = self.atoms + ase.Atom("He")
-        else:
-            atoms = self.atoms
+        atoms = self.atoms + ase.Atom("He") if show_origin else self.atoms
         ase.visualize.view(atoms)

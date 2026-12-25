@@ -7,24 +7,18 @@ neighbours; the :class:`~pormake.locator.Locator` aligns those points to
 a slot's local structure and the :class:`~pormake.builder.Builder` fuses
 the placed blocks into a periodic framework.
 """
+
 import copy
 
 import ase
 import ase.visualize
 import numpy as np
-
-try:
-    from ase.utils import natural_cutoffs
-except Exception:
-    from ase.neighborlist import natural_cutoffs
+from ase.data import covalent_radii
+from ase.neighborlist import natural_cutoffs
 
 from .local_structure import LocalStructure
 from .log import logger
-from .utils import (  # covalent_neighbor_list,
-    METAL_LIKE,
-    read_budiling_block_xyz,
-    write_molecule_cif,
-)
+from .utils import METAL_LIKE, read_building_block_xyz, write_molecule_cif
 
 
 class BuildingBlock:
@@ -76,7 +70,7 @@ class BuildingBlock:
 
     def __init__(self, bb_file, local_structure_func=None):
         """Read a building block from an ``.xyz`` file."""
-        self.atoms = read_budiling_block_xyz(bb_file)
+        self.atoms = read_building_block_xyz(bb_file)
         self.name = self.atoms.info["name"]
         self.connection_point_indices = np.array(self.atoms.info["cpi"])
         self._bonds = self.atoms.info["bonds"]
@@ -135,9 +129,8 @@ class BuildingBlock:
             their original indices and using
             ``local_structure_func`` for normalization when provided.
         """
-        connection_points = self.atoms[self.connection_point_indices].positions
         return LocalStructure(
-            connection_points,
+            self.connection_points,
             self.connection_point_indices,
             normalization_func=self.local_structure_func,
         )
@@ -195,7 +188,44 @@ class BuildingBlock:
         numpy.ndarray of shape (n_connection_points, 3)
             Positions of the connection-point atoms.
         """
-        return self.atoms[self.connection_point_indices].positions
+        return self.atoms.positions[self.connection_point_indices]
+
+    @property
+    def attached_atoms(self):
+        """Atoms that the ``"X"`` connection points are attached to.
+
+        These are bonded to the neighboring blocks in place of the
+        connection points. If a connection point is close enough to several
+        atoms to be listed as bonded to each, it belongs to the one that is
+        nearest for its size: the hydrogen on a carbon atom is no candidate
+        although it may be a little closer.
+
+        Returns
+        -------
+        numpy.ndarray of int, shape (n_connection_points,)
+            Indices into ``atoms``, in the order of
+            ``connection_point_indices``.
+
+        Raises
+        ------
+        ValueError
+            If a connection point has no bond.
+        """
+        pairs = np.reshape(self.bonds, (-1, 2))
+        points, others = np.concatenate([pairs, pairs[:, ::-1]]).T
+        positions = self.atoms.positions
+        distances = np.linalg.norm(
+            positions[points] - positions[others], axis=1
+        )
+        distances /= covalent_radii[self.atoms.numbers[others]]
+
+        attached = []
+        for point in self.connection_point_indices:
+            mine = np.flatnonzero(points == point)
+            if not mine.size:
+                raise ValueError(f"X atom {point} of {self.name} has no bond")
+            attached.append(others[mine[np.argmin(distances[mine])]])
+        return np.array(attached)
 
     @property
     def n_connection_points(self):
@@ -269,14 +299,14 @@ class BuildingBlock:
 
         Raises
         ------
-        Exception
+        TypeError
             If ``v`` is neither a ``bool`` nor ``None``.
         """
         if isinstance(v, bool) or (v is None):
             logger.debug("New value is assigned for self._has_metal.")
             self._has_metal = v
         else:
-            raise Exception("Invalid value for has_metal.")
+            raise TypeError(f"has_metal must be a bool or None, not {v!r}.")
 
     @property
     def is_edge(self):
@@ -368,8 +398,7 @@ class BuildingBlock:
 
         # Check whether all atoms has bond or not.
         indices = set(np.array(self._bonds).reshape(-1))
-        # X_indices = set([a.index for a in self.atoms if a.symbol == "X"])
-        atom_indices = set([a.index for a in self.atoms])
+        atom_indices = {a.index for a in self.atoms}
 
         sub = list(atom_indices - indices)
 
@@ -380,7 +409,6 @@ class BuildingBlock:
                 self.name,
                 pair,
             )
-            # logger.warning("Make new bond for X.")
 
     def calculate_bonds(self):
         """Infer bonds from interatomic distances.
@@ -401,16 +429,7 @@ class BuildingBlock:
         norms = np.linalg.norm(diff, axis=-1)
         cutoffs = c[np.newaxis, :] + c[:, np.newaxis]
 
-        IJ = np.argwhere(norms < cutoffs)
-        I = IJ[:, 0]
-        J = IJ[:, 1]
-
-        indices = I < J
-
-        I = I[indices]
-        J = J[indices]
-
-        self._bonds = np.stack([I, J], axis=1)
+        self._bonds = np.argwhere(np.triu(norms < cutoffs, k=1))
         self._bond_types = ["S" for _ in self.bonds]
 
     def view(self, *args, **kwargs):
@@ -436,9 +455,7 @@ class BuildingBlock:
             The building block name and its number of connection
             points.
         """
-        msg = "BuildingBlock: {}, # of connection points: {}".format(
-            self.name, self.n_connection_points
-        )
+        msg = f"BuildingBlock: {self.name}, # of connection points: {self.n_connection_points}"
         return msg
 
     def write_cif(self, filename):

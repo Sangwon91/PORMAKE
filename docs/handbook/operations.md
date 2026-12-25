@@ -1,0 +1,118 @@
+# Working on the project
+
+> **At a glance**
+>
+> Branch from `main`, change, prove, describe the change in the changelog, open a
+> pull request. A release is a version number in a pull request and a tag on the
+> result.
+
+## Set up
+
+PORMAKE needs Python 3.12 or newer. The project is managed with
+[uv](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/Sangwon91/PORMAKE.git
+cd PORMAKE
+uv sync
+uvx pre-commit install
+```
+
+`uv sync` installs the exact versions in `uv.lock` together with the development
+tools. The last command lets ruff check every commit. Add `--group notebook` to
+`uv sync` to run the notebooks in `example/notebook/`.
+
+## Make a change
+
+1. Create a branch from `main`. Nothing is committed to `main` directly.
+2. Read the invariants in [architecture.md](architecture.md#invariants) that belong
+   to the files you will touch.
+3. Write a failing test, then the change.
+4. Run the checks in [verification.md](verification.md).
+5. Update the documentation: this Handbook if a statement in it is no longer true,
+   the README if users see something new, and
+   [CHANGELOG.md](../../CHANGELOG.md) under `Unreleased` for every change that users
+   can notice.
+6. Record a decision in `docs/adr/` if it was hard to make or would be hard to take
+   back.
+7. Open a pull request to `main`.
+
+### Where to make common changes
+
+| Goal | Place |
+| --- | --- |
+| Read nets from another file or database | A new reader, see [data-sources.md](data-sources.md#how-to-add-a-net-source) |
+| Correct a net of RCSR | `_ERRATA` in `src/pormake/rcsr_format.py` |
+| Add a net or building block | `src/pormake/database/`, see [data-sources.md](data-sources.md#how-to-add-or-correct-a-bundled-net) |
+| Change how a block is fitted to a slot | `src/pormake/locator.py`, or pass your own object to `Builder(locator=...)`. The builder then keeps the orientations it returns |
+| Change how the net is resized | `src/pormake/scaler.py`, or pass your own object to `Builder(scaler=...)` |
+| Change how linkers turn | `src/pormake/twist.py` |
+| Change how layers and rods of a net are spaced | `src/pormake/layers.py` |
+| Change how nodes are chosen | `src/pormake/orientation.py` |
+| Report another number about a build | `info` in `Builder.build` and its docstring |
+| Add an option to the command or web page | The Python API first, then `src/pormake/web/selection.py`, which both share |
+
+## Dependencies
+
+`pyproject.toml` lists the oldest version of each dependency that passes the tests.
+A job in the checks installs exactly these versions. Raise a lower bound only when
+the tests fail without it, and set an upper bound only for a proven conflict,
+because it blocks other packages of the user.
+
+A new dependency needs a strong reason, because every user has to install it. The
+scaler has its own gradient instead of using JAX
+([ADR 0006](../adr/0006-drop-jax.md#decision)), and the web page uses the standard
+library only ([ADR 0005](../adr/0005-python-api-first.md#decision)). `3Dmol.js`, which draws the structures, is a copy in
+`src/pormake/web/static/vendor/`, so that the page works without internet. It has the
+licence BSD-3-Clause and PORMAKE has MIT, so `license` in `pyproject.toml` is
+`MIT AND BSD-3-Clause`. Name the licence of any further copy there, and add its text to
+`license-files`.
+
+## Checks on GitHub
+
+`.github/workflows/test.yaml` runs for every pull request and for pushes to `main`
+and `dev`:
+
+| Job | What it shows |
+| --- | --- |
+| `lint` | `ruff check` and `ruff format --check` pass |
+| `build` | The wheel works in a clean environment, away from the sources |
+| `test` | The tests pass on Python 3.12, 3.13 and 3.14, on Ubuntu and macOS |
+| `lowest-dependencies` | The tests pass with the oldest allowed versions |
+| `all-checks` | All jobs above succeeded. Require this one in the branch rules, so that the list there never has to change |
+
+`.github/workflows/weekly.yaml` runs every Monday. It fetches the real RCSR files
+and runs the tests with the newest versions of all dependencies. A failure there
+usually means that the outside world has changed, not the code.
+
+## Release a version
+
+A version goes to PyPI when a tag is pushed. PyPI trusts this repository and the
+workflow file directly (OIDC), so there is no token to keep.
+
+1. In a pull request, set the version with `uv version X.Y.Z`. It changes
+   `pyproject.toml` and `uv.lock`. In `CHANGELOG.md`, turn `Unreleased` into
+   `## [X.Y.Z] - YYYY-MM-DD`, start a new empty `Unreleased` section, and add the
+   link at the end of the file.
+2. Merge it after the checks have passed.
+3. Tag the merge commit as `vX.Y.Z`, with the `v`, and push the tag.
+
+`.github/workflows/release.yml` then checks that the tag equals the version and that
+the changelog has a section for it, runs all checks again, uploads the files that
+the `build` job of these checks has made to PyPI, and creates a release on GitHub with the text of the changelog.
+
+You can test the changelog section before you tag:
+
+```bash
+python3 .github/scripts/changelog_section.py 0.2.3
+```
+
+> **Caution**
+>
+> Do not rename `release.yml` and do not add `environment:` to its jobs. PyPI
+> identifies the publisher by both, and publishing would fail. A version on PyPI
+> cannot be replaced; a mistake needs a new version number.
+
+The package contains neither `docs/` nor `.github/`. The wheel is about 2 MB.
+`Database` reads its files from the installed package, so a new kind of data file must
+be inside `src/pormake/` to reach the user.

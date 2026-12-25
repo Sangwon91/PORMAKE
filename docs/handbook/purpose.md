@@ -1,0 +1,78 @@
+# Purpose and scope
+
+> **At a glance**
+>
+> PORMAKE takes a net and molecular building blocks and returns a periodic
+> framework with atoms, bonds and a unit cell. It works with geometry only. It
+> does not compute energies.
+
+## What PORMAKE does
+
+A user chooses a net, such as `tbo`, and one building block for each kind of
+node and edge. PORMAKE scales the net to the size of the blocks, places the
+blocks on it, joins them, and returns a `Framework` that can be written as a CIF
+file. The typical results are metal-organic frameworks (MOFs) and covalent
+organic frameworks (COFs).
+
+The project serves two kinds of use:
+
+- **Scripts that build many structures.** They call the Python API, often for
+  thousands of combinations. For them, slot numbers, argument names and results
+  must stay the same from one release to the next.
+- **People who build one structure.** They use the README examples, the
+  `pormake` command or the local web page.
+
+The Python API is the primary interface. The command and the web page only pass
+the choices of the user to it.
+
+## What is out of scope
+
+- **Energies.** There is no force field, no charge calculation and no relaxation
+  of the atoms. Blocks are rigid. Relax the result with another program before
+  you compute properties from it.
+- **Judging stability.** PORMAKE reports how well blocks fit (`max_rmsd`,
+  `relax_obj`, `max_joint_length`, `max_twist`), not whether a material can be made.
+- **Hosting.** The web page has no login. It is meant for the computer it runs
+  on.
+- **Inventing nets.** Nets come from RCSR or from files of the user.
+
+## Sources of truth
+
+When two places say different things, the one in this table is right.
+
+| Fact | Source of truth | Everything else |
+| --- | --- | --- |
+| Which net a symbol stands for | RCSR | The bundled `.cgd` files, checked against `tests/data/td10.txt` |
+| Which nodes an edge joins | The symmetry of the net, checked against the coordination numbers, the coordination sequences and the number of interpenetrating nets that the source gives | Distances, used only to propose edges that a source leaves out |
+| Slot numbers of a net | The order in `Topology`, pinned by `tests/data/slots.json` | `describe()` and the examples |
+| The space group of a net description | The file it came from | `atoms.info["spacegroup"]` |
+| Which atoms are bonded in a result | `Framework.bonds` | Bonds that another program guesses from distances |
+| Public names and arguments | `src/pormake/__init__.py` and the docstrings | README, web page |
+| Version number | `pyproject.toml` | The git tag, checked by `.github/workflows/release.yml` |
+| What changed for users | [CHANGELOG.md](../../CHANGELOG.md) | Release notes on GitHub, copied from it |
+
+## Known limits
+
+These are limits of the current code, not mistakes in it. Plans to remove some
+of them are in the [roadmap](../../ROADMAP.md).
+
+| Limit | What a user sees | Where |
+| --- | --- | --- |
+| The scaler moves nodes and cell freely and does not keep the symmetry of the net | HKUST-1 comes out with cell angles between 90.3 and 91.2 degrees instead of 90 | `src/pormake/scaler.py` |
+| Layers and rods of a net are stacked right above each other | The distance between them is the `gap` of `Builder.build`. Other ways of stacking, such as shifted layers, have to be made by hand | `src/pormake/layers.py` |
+| Some nets can fold up without changing a length or an angle, so the blocks do not determine their volume | The net is held at about half of its regular volume, and a warning says so | `src/pormake/scaler.py` |
+| Node orientations are chosen with simple models of the net, and above 5000 combinations not all are tried | The structure with the least strain among up to 18 finished ones is taken. The result is reproducible, but it may not be the best one | `src/pormake/orientation.py` |
+| A better arrangement may need a larger cell | `info["better_supercell"]` and a log line name one; it is not used automatically. It is an estimate, and only doubled cells are tried | `src/pormake/orientation.py` |
+| A chiral node block without a stereocentre may be replaced by its mirror image: if that fits its slot better by an RMSD of 0.03 in the finished structure, or as a last resort if atoms overlap otherwise | `info["mirrored"]` lists these nodes, and `mirror=False` prevents it | `Builder.build` in `src/pormake/builder.py`, `mirror_gain` in `src/pormake/fits.py` |
+| All rods in one build are parallel, and finite nodes cannot be mixed with rods or sheets | `PeriodicBuildError` | `src/pormake/periodic_builder.py` |
+| Building blocks are rigid | Flexible frameworks such as MIL-53 get the ideal angles of their blocks. One cell length of MIL-53(Al) comes out 3.7 % too long | `src/pormake/periodic_builder.py` |
+| Rods and sheets often fit in several ways that are equally good | `PeriodicBuilder.build` returns one of them and says so in the log; `build_all` returns all that were found, at most 48 | `src/pormake/periodic_builder.py` |
+| A rod or sheet keeps its hand only if it has a stereocentre: a C, Si, P or S atom with four different groups. Groups that differ only in the metal atoms they hold do not count | Other blocks may be mirrored. `info["mirrored"]` lists them, and `mirror=False` prevents it | `PeriodicBlock.stereocenters` in `src/pormake/periodic_block.py` |
+| Bent linkers between rods or sheets are all turned by the same angle to avoid overlap. This bends their bonds to the blocks, so such an arrangement is returned only if it fits better than all that have room without | Some combinations still overlap, and a warning says so | `src/pormake/periodic_builder.py` |
+| The page takes rods and sheets only with periods of at least 1 Å, and shows at most 30,000 atoms in all arrangements together | A message says so; use Python for larger ones | `src/pormake/web/catalog.py`, `src/pormake/web/builds.py` |
+| 14 RCSR records contradict themselves and are refused: the nets `kpc-a`, `laf`, `qyc`, the layers `cmi-c*`, `cmt`, `hcb-c3**`, `hcb-c7*`, and the rods `qal`, `qbe-z`, `qca`, `qcb`, `qkb`, `qkt`, `qqs` | `NetConnectivityError` with the reason (RCSR data of 2026-12-24) | `src/pormake/connectivity.py` |
+| 12 RCSR records do not say how many separate nets they describe, and fit two answers: the layers `kgm-ww`, `sql-c**`, `sql-w12`, `sql-ww`, `sql-ww*`, `sql-ww**`, `wvs`, `wvx`, `zza`, `zzb`, `zzd`, and the rod `qaa` | `NetConnectivityError` that names both numbers. The user chooses one: `database.get_topo("sql-ww", copies=2)` | `src/pormake/connectivity.py` |
+| For woven and interpenetrating nets, nothing in the source tells how the parts are entangled | The net has the right connections, but strands may pass each other differently than in RCSR | `src/pormake/connectivity.py` |
+| Some bundled blocks come from disordered or poorly refined crystals | Bond lengths or hydrogen atoms in them are wrong, see [the list](data-sources.md#blocks-with-doubtful-geometry) | `src/pormake/database/bbs/` |
+| Windows is not tested | It may work; nobody checks it | `.github/workflows/test.yaml` |
+| The decomposer is experimental | Its functions may change in any release | `src/pormake/experimental/decomposer/` |

@@ -12,17 +12,82 @@ crystallography and simulation tools can read.
 """
 
 import copy
-import os
-import traceback
+import itertools
 from collections import defaultdict
-from pathlib import Path
 
-import ase
-import ase.neighborlist
 import ase.visualize
 import numpy as np
 
-from .log import logger
+from . import cif
+
+# Above this length (angstrom) a second image of a pair is no bond of its own.
+MAX_BOND_LENGTH = 3.5
+# Cell translations searched around the minimum image of a bonded pair.
+_IMAGE_OFFSETS = list(itertools.product(range(-2, 3), repeat=3))
+# Half of the last digit of a fractional coordinate in a CIF file. An atom
+# this close to the upper face would be written at 1 instead of 0.
+_FACE_TOLERANCE = 5e-6
+
+
+def _cells(atoms):
+    """Return the unit cell in which each atom lies, shape ``(n, 3)``."""
+    scaled = atoms.get_scaled_positions(wrap=False)
+    return np.floor(scaled + _FACE_TOLERANCE).astype(int)
+
+
+def _periodic_bonds(cell, fractional, pairs, types):
+    """Guess the lattice image of each bonded atom pair from distances.
+
+    Needed for bonds given as atom indices only. A pair listed several
+    times can be joined through different images (a net with one node per
+    cell is bonded to its own copies), so the entries of a pair take the
+    nearest images in turn. An image out of bonding range is not used:
+    some building blocks simply list a bond twice, and such an entry
+    repeats the nearest image.
+
+    Parameters
+    ----------
+    cell : numpy.ndarray
+        Cell vectors, shape ``(3, 3)``.
+    fractional : numpy.ndarray
+        Fractional coordinates that the images refer to.
+    pairs : sequence of tuple of int
+        Bonded atom indices.
+    types : sequence of str
+        Bond type of each pair.
+
+    Returns
+    -------
+    list of pormake.cif.Bond
+        One bond per pair, in the order of ``pairs``.
+    """
+    entries = defaultdict(list)
+    for n, (i, j) in enumerate(pairs):
+        entries[min(i, j), max(i, j)].append(n)
+
+    bonds = [None] * len(pairs)
+    for (i, j), members in entries.items():
+        delta = fractional[j] - fractional[i]
+        if i == j:
+            # An atom's own images s and -s describe the same bond.
+            images = np.array([s for s in _IMAGE_OFFSETS if s > (0, 0, 0)])
+        else:
+            images = np.array(_IMAGE_OFFSETS) - np.rint(delta).astype(int)
+        lengths = np.linalg.norm((delta + images) @ cell, axis=1)
+        # Rounding keeps the choice between equal images independent of noise.
+        order = np.argsort(lengths.round(6), kind="stable")
+        limit = max(MAX_BOND_LENGTH, 1.2 * lengths[order[0]])
+
+        for rank, n in enumerate(members):
+            k = order[rank] if rank < len(order) else order[0]
+            if lengths[k] > limit:
+                k = order[0]
+            a, b = (int(v) for v in pairs[n])
+            image = images[k] if a == i else -images[k]
+            bonds[n] = cif.Bond(
+                a, b, float(lengths[k]), tuple(image.tolist()), types[n]
+            )
+    return bonds
 
 
 class Framework:
@@ -52,8 +117,13 @@ class Framework:
         ``relax_obj`` value, and the ``max_rmsd``/``mean_rmsd`` of the
         node placements. Used when writing CIF comments.
     wrap : bool, optional
-        If ``True`` (default), fold atoms into the unit cell and nudge
-        them off the cell boundary via :meth:`wrap` on construction.
+        If ``True`` (default), fold atoms into the unit cell via
+        :meth:`wrap` on construction.
+    bond_images : array_like of int, shape (n_bonds, 3), optional
+        For each bond from atom ``i`` to atom ``j``, the lattice translation
+        of the copy of ``j`` it leads to, for ``atoms`` as given. Without
+        it the nearest copies are assumed when writing a CIF file, which is
+        wrong for a bond stretched beyond half of the cell.
 
     Attributes
     ----------
@@ -65,221 +135,203 @@ class Framework:
         A deep copy of the input bond type labels.
     info : dict
         A deep copy of the input build metadata.
+
+    Notes
+    -----
+    Atoms, bonds and bond types may be edited, for example to take over the
+    coordinates of a relaxation. See :attr:`bond_images` for how the bonds
+    find their periodic copies then.
     """
 
-    def __init__(self, atoms, bonds, bond_types, info, wrap=True):
+    # The bonds and, in fractional coordinates, the vectors between their atoms
+    # when the images were given. Frameworks pickled by version 0.2 lack them.
+    _imaged_bonds = None
+    _bond_vectors = None
+
+    def __init__(
+        self, atoms, bonds, bond_types, info, wrap=True, bond_images=None
+    ):
         """Store copies of the geometry, bonds, and metadata."""
         # Save data to attributes.
         self.atoms = atoms.copy()
         self.bonds = bonds.copy()
         self.bond_types = copy.deepcopy(bond_types)
         self.info = copy.deepcopy(info)
+        self.bond_images = bond_images
 
         if wrap:
             self.wrap()
 
-    def wrap(self):
-        """Fold atoms into the cell and off its boundary.
+    @property
+    def bond_images(self):
+        """Lattice translations of the bonds, shape ``(n_bonds, 3)``, or None.
 
-        Exists to keep every atom inside the unit cell and, critically,
-        to avoid fractional coordinates that sit exactly on a cell
-        boundary (0 or 1). Building blocks placed by the builder can land
-        slightly outside the cell or precisely on a face; many CIF
-        parsers and visualizers either reject or double-count atoms whose
-        fractional coordinates equal 0 or 1. This routine repeatedly
-        shifts coordinates back into the ``[0, 1)`` range and then nudges
-        any value within ``1e-3`` of a boundary inward (to ``0.0001`` or
-        ``0.9999``) so the emitted structure is numerically safe
-        downstream. Modifies ``self.atoms`` in place.
+        They belong to the current ``atoms`` and ``bonds``. Atoms may have been
+        moved, shifted together or folded into the cell by another program: a
+        bond keeps the copy with which its vector has changed least. A bond that
+        was added since the images were given leads to the nearest copy, and so
+        do all bonds after atoms were added or removed. Assign an array if that
+        is wrong. ``None`` means that no images were given.
         """
-        # Cleanup errors.
-        s = self.atoms.get_scaled_positions()
-        while (s >= 1.0).any() and (s < 0.0).any():
-            s = np.where(
-                s < 0.0,
-                s + np.ones_like(s),
-                s,
-            )
-            s = np.where(
-                s >= 1.0,
-                s - np.ones_like(s),
-                s,
-            )
+        if self._bond_vectors is None:
+            return None
+        return self._images(self.atoms.get_scaled_positions(wrap=False))
 
-        s[np.abs(s - 1) < 1e-3] = 0.9999
-        s[np.abs(s) < 1e-3] = 0.0001
+    @bond_images.setter
+    def bond_images(self, images):
+        if images is None:
+            self._imaged_bonds = self._bond_vectors = None
+            return
+        images = np.array(images, dtype=int).reshape(-1, 3)
+        if len(images) != len(self.bonds):
+            raise ValueError(
+                f"{len(images)} bond images were given for "
+                f"{len(self.bonds)} bonds"
+            )
+        fractional = self.atoms.get_scaled_positions(wrap=False)
+        i, j = np.reshape(self.bonds, (-1, 2)).T
+        self._imaged_bonds = np.reshape(self.bonds, (-1, 2)).copy()
+        self._bond_vectors = fractional[j] - fractional[i] + images
+        self._n_imaged_atoms = len(self.atoms)
 
-        self.atoms.set_scaled_positions(s)
+    def _images(self, fractional):
+        """Return the images of all bonds for given fractional coordinates."""
+        bonds = np.reshape(self.bonds, (-1, 2))
+        wanted = self._wanted_vectors(bonds)
+        i, j = bonds.T
+        images = np.rint(wanted - (fractional[j] - fractional[i]))
+        if len(unknown := np.flatnonzero(np.isnan(wanted[:, 0]))):
+            images[unknown] = [
+                bond.image
+                for bond in _periodic_bonds(
+                    self.atoms.cell.array,
+                    fractional,
+                    bonds[unknown],
+                    ["S"] * len(unknown),
+                )
+            ]
+        return images.astype(int)
+
+    def _wanted_vectors(self, bonds):
+        """Return the known vector of each bond, NaN for those without one.
+
+        A pair of atoms can be bonded through several images. If the number of
+        its bonds has changed, nobody knows which of them are left.
+        """
+        if (
+            self._bond_vectors is None
+            or len(self.atoms) != self._n_imaged_atoms
+        ):
+            return np.full((len(bonds), 3), np.nan)
+        if np.array_equal(bonds, self._imaged_bonds):
+            return self._bond_vectors
+
+        known, asked = defaultdict(list), defaultdict(list)
+        for (i, j), vector in zip(
+            self._imaged_bonds.tolist(), self._bond_vectors, strict=True
+        ):
+            known[min(i, j), max(i, j)].append(vector if i <= j else -vector)
+        for n, (i, j) in enumerate(bonds.tolist()):
+            asked[min(i, j), max(i, j)].append(n)
+
+        wanted = np.full((len(bonds), 3), np.nan)
+        for pair, members in asked.items():
+            if len(known[pair]) == len(members):
+                wanted[members] = known[pair]
+        i, j = bonds.T
+        wanted[i > j] *= -1
+        return wanted
+
+    def wrap(self):
+        """Fold all atoms into the unit cell.
+
+        Atoms move by whole lattice vectors only, so no distance changes.
+        An atom on a face ends up at the lower one: fractional coordinates
+        are at least 0 and less than 1, except that up to 5e-6 below 0 is
+        left alone as noise. Modifies ``atoms``, and ``bond_images`` follow.
+        """
+        self.atoms.positions -= _cells(self.atoms) @ self.atoms.cell.array
+
+    def _bonds_for_cif(self, fractional):
+        """Return the bonds between atoms at given fractional coordinates."""
+        if len(self.bond_types) != len(self.bonds):
+            raise ValueError(
+                f"{len(self.bond_types)} bond types were given for "
+                f"{len(self.bonds)} bonds"
+            )
+        cell = self.atoms.cell.array
+        if self._bond_vectors is None:
+            return _periodic_bonds(
+                cell, fractional, self.bonds, self.bond_types
+            )
+        images = self._images(fractional)
+        i, j = np.reshape(self.bonds, (-1, 2)).T
+        vectors = (fractional[j] + images - fractional[i]) @ cell
+        return [
+            cif.Bond(int(a), int(b), float(length), tuple(image), bond_type)
+            for a, b, length, image, bond_type in zip(
+                i,
+                j,
+                np.linalg.norm(vectors, axis=1),
+                images.tolist(),
+                self.bond_types,
+                strict=True,
+            )
+        ]
 
     def write_cif(self, filename):
-        """Write the framework to a CIF file.
+        """Write the framework to a P1 CIF file.
 
-        Public, fault-tolerant entry point for serialization. It
-        normalizes the path, appends a ``.cif`` suffix when missing, and
-        delegates the actual formatting to :meth:`_write_cif`. If writing
-        raises, the error is logged and the partially written, invalid
-        file is removed so no corrupt CIF is left behind.
+        The file records how the structure was built (topology, building
+        blocks, relaxation objective and RMSD statistics) in comments,
+        and every bond with the periodic image it reaches.
 
         Parameters
         ----------
         filename : str or pathlib.Path
             Destination path. A ``.cif`` suffix is added if absent.
+
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
+        ValueError
+            If the bonds are inconsistent with the atoms. An existing file
+            is left untouched.
         """
-        path = Path(filename).resolve()
-        if not path.parent.exists():
-            logger.error(f"Path {path} does not exist.")
+        path = cif.cif_path(filename)
+        fractional = self.atoms.get_scaled_positions(wrap=False)
+        fractional -= _cells(self.atoms)
+        cif.write_cif(
+            path,
+            name=path.stem,
+            cell=self.atoms.cell,
+            symbols=self.atoms.get_chemical_symbols(),
+            # Adding 0 turns -0.0 into 0.0.
+            fractional=fractional.round(5) + 0.0,
+            charges=self.atoms.get_initial_charges(),
+            bonds=self._bonds_for_cif(fractional),
+            comments=self._cif_comments(),
+        )
 
-        # Add suffix if not exists.
-        if path.suffix != ".cif":
-            path = path.with_suffix(".cif")
+    def _cif_comments(self):
+        """Describe the build for the comment block of the CIF file."""
+        topology = self.info["topology"]
+        located_bbs = self.info["located_bbs"]
 
-        try:
-            self._write_cif(path)
-        except Exception as e:
-            logger.error(e)
-            logger.error(
-                "CIF writing fails with error: %s",
-                traceback.format_exc(),
-            )
-            # Remove invalid cif file.
-            logger.error("Remove invalid CIF: %s", path)
-            os.remove(str(path))
-
-    def _write_cif(self, path):
-        """Emit the framework as a P1 CIF at ``path``.
-
-        Writes the full CIF document: provenance comments (topology,
-        building blocks, relaxation objective, RMSD statistics), the P1
-        symmetry block, cell lengths and angles, the atom-site loop with
-        fractional coordinates and partial charges, and a bond loop. For
-        bonds, a neighbor-list search recovers each pair's minimum-image
-        distance and the periodic image of the second atom; bonds that
-        cross a cell boundary are tagged with a ``1_pqr`` symmetry code
-        encoding that image so the periodic connectivity is preserved.
-
-        Parameters
-        ----------
-        path : pathlib.Path
-            Destination file path (already resolved and suffixed by
-            :meth:`write_cif`).
-        """
-        stem = path.stem.replace(" ", "_")
-
-        with path.open("w") as f:
-            # Write information comments.
-            _topology = self.info["topology"]
-            info_str = "# Generated by pormake.\n"
-            info_str += "# {}\n".format(_topology)
-            info_str += "# Building blocks:\n"
-            for i in _topology.node_indices:
-                t = _topology.node_types[i]
-                bb = self.info["located_bbs"][i]
-                info_str += "#     Node {}, Type {}, {}\n".format(i, t, bb)
-            for i in _topology.edge_indices:
-                t = tuple(_topology.edge_types[i])
-                bb = self.info["located_bbs"][i]
-                info_str += "#     Edge {}, Type {}, {}\n".format(i, t, bb)
-            f.write(info_str)
-            f.write(
-                "# Relax obj value: {:.3f}\n".format(self.info["relax_obj"])
-            )
-            f.write("# Max RMSD: {:.3f}\n".format(self.info["max_rmsd"]))
-            f.write("# Mean RMSD: {:.3f}\n".format(self.info["mean_rmsd"]))
-
-            f.write("data_{}\n".format(stem))
-
-            f.write("_symmetry_space_group_name_H-M    P1\n")
-            f.write("_symmetry_Int_Tables_number       1\n")
-            f.write("_symmetry_cell_setting            triclinic\n")
-
-            f.write("loop_\n")
-            f.write("_symmetry_equiv_pos_as_xyz\n")
-            f.write("'x, y, z'\n")
-
-            (
-                a,
-                b,
-                c,
-                alpha,
-                beta,
-                gamma,
-            ) = self.atoms.get_cell_lengths_and_angles()
-
-            f.write("_cell_length_a     {:.3f}\n".format(a))
-            f.write("_cell_length_b     {:.3f}\n".format(b))
-            f.write("_cell_length_c     {:.3f}\n".format(c))
-            f.write("_cell_angle_alpha  {:.3f}\n".format(alpha))
-            f.write("_cell_angle_beta   {:.3f}\n".format(beta))
-            f.write("_cell_angle_gamma  {:.3f}\n".format(gamma))
-
-            f.write("loop_\n")
-            f.write("_atom_site_label\n")
-            f.write("_atom_site_type_symbol\n")
-            f.write("_atom_site_fract_x\n")
-            f.write("_atom_site_fract_y\n")
-            f.write("_atom_site_fract_z\n")
-            f.write("_atom_type_partial_charge\n")
-
-            symbols = self.atoms.symbols
-            charges = self.atoms.get_initial_charges()
-            frac_coords = self.atoms.get_scaled_positions()
-            for i, (sym, pos, charge) in enumerate(zip(symbols, frac_coords, charges)):
-                label = "{}{}".format(sym, i)
-                f.write(
-                    "{} {} {:.5f} {:.5f} {:.5f} {:.5f}\n".format(label, sym, *pos, charge)
-                )
-
-            f.write("loop_\n")
-            f.write("_geom_bond_atom_site_label_1\n")
-            f.write("_geom_bond_atom_site_label_2\n")
-            f.write("_geom_bond_distance\n")
-            f.write("_geom_bond_site_symmetry_2\n")
-            f.write("_ccdc_geom_bond_type\n")  # ?????????
-
-            # Make bond type dict.
-            bond_type_dict = {}
-            for (i, j), t in zip(self.bonds, self.bond_types):
-                bond_type_dict[(i, j)] = t
-
-            # Get images and distances.
-            I, J, S, D = ase.neighborlist.neighbor_list(
-                "ijSd", self.atoms, cutoff=6.0
-            )
-            image_dict = {}
-            distance_dict = defaultdict(lambda: 1e30)
-            origin = np.array([5, 5, 5])
-            for i, j, s, d in zip(I, J, S, D):
-                # Take minimum image only.
-                if d < distance_dict[(i, j)]:
-                    image_dict[(i, j)] = origin + s
-                    distance_dict[(i, j)] = d
-
-            for bond in self.bonds:
-                i, j = bond
-
-                sym = self.atoms.symbols[i]
-                label_i = "{}{}".format(sym, i)
-
-                sym = self.atoms.symbols[j]
-                label_j = "{}{}".format(sym, j)
-
-                distance = distance_dict[(i, j)]
-                bond_type = bond_type_dict[(i, j)]
-
-                image = image_dict[(i, j)]
-
-                if (image == origin).all():
-                    f.write(
-                        "{} {} {:.3f} . {}\n".format(
-                            label_i, label_j, distance, bond_type
-                        )
-                    )
-                else:
-                    f.write(
-                        "{} {} {:.3f} 1_{}{}{} {}\n".format(
-                            label_i, label_j, distance, *image, bond_type
-                        )
-                    )
+        comments = ["Generated by pormake.", f"{topology}", "Building blocks:"]
+        for i in topology.node_indices:
+            t = topology.node_types[i]
+            comments.append(f"    Node {i}, Type {t}, {located_bbs[i]}")
+        for i in topology.edge_indices:
+            t = tuple(topology.edge_types[i])
+            comments.append(f"    Edge {i}, Type {t}, {located_bbs[i]}")
+        comments += [
+            f"Relax obj value: {self.info['relax_obj']:.3f}",
+            f"Max RMSD: {self.info['max_rmsd']:.3f}",
+            f"Mean RMSD: {self.info['mean_rmsd']:.3f}",
+        ]
+        return comments
 
     def view(self, *args, **kwargs):
         """Open the framework atoms in an ASE viewer.

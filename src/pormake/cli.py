@@ -1,0 +1,450 @@
+"""Command line of PORMAKE: ``pormake build``, ``topology`` and ``web``.
+
+A thin client of the Python API. Everything that needs the rest of the
+package is imported when a command runs, so that ``--help`` stays fast.
+"""
+
+import argparse
+import importlib.metadata
+import logging
+import sys
+import warnings
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+DEFAULT_PORT = 8357
+
+_EPILOG = """\
+examples:
+  pormake topology tbo
+  pormake build tbo --node 0=N10 --node 1=N409 -o HKUST-1.cif
+  pormake build tbo --node 0=N10 --node 1=N409 --edge 0-1=E41 -o MOF.cif
+  pormake build hcb --node 0=Zn-MOF-74 --edge 0-0=dobdc-ring -o MOF-74.cif
+  pormake web
+"""
+
+
+class _UsageError(Exception):
+    """A mistake that is reported in one line, without a traceback."""
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run a command and return the exit code.
+
+    Parameters
+    ----------
+    argv : sequence of str, optional
+        Arguments without the program name, from ``sys.argv`` by default.
+
+    Returns
+    -------
+    int
+        0 on success, 1 if the command failed. Arguments that cannot be
+        parsed end the program with 2, as usual for :mod:`argparse`.
+    """
+    args = _make_parser().parse_args(argv)
+    try:
+        args.run(args)
+    except _UsageError as error:
+        print(f"pormake: error: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("pormake: interrupted", file=sys.stderr)
+        return 130
+    return 0
+
+
+def _make_parser() -> argparse.ArgumentParser:
+    """Describe the commands and their options."""
+    parser = argparse.ArgumentParser(
+        prog="pormake",
+        description="Build porous materials by placing building blocks on "
+        "the nodes and edges of a net.",
+        epilog=_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--version", action=_VersionAction)
+    commands = parser.add_subparsers(required=True, metavar="COMMAND")
+
+    build = commands.add_parser(
+        "build",
+        help="build a structure and write it as CIF",
+        description="Build a structure and write it as CIF. A BLOCK is the "
+        "name of a building block in the database, of a bundled rod or sheet, "
+        "or a file ending in .xyz.",
+    )
+    build.add_argument(
+        "topology",
+        metavar="NET",
+        help="name of the net: a layer such as hcb for rods, stack for sheets",
+    )
+    build.add_argument(
+        "-n",
+        "--node",
+        metavar="TYPE=BLOCK",
+        action="append",
+        default=[],
+        help="building block for a node type, such as 0=N10; every node type "
+        "needs one",
+    )
+    build.add_argument(
+        "-e",
+        "--edge",
+        metavar="TYPE=BLOCK",
+        action="append",
+        default=[],
+        help="linker for an edge type, such as 0-1=E41; edges without one "
+        "join their nodes directly",
+    )
+    build.add_argument(
+        "-s",
+        "--supercell",
+        metavar="N",
+        default="1",
+        help="repeat the cell of the net first, such as 2 or 2x2x1",
+    )
+    build.add_argument(
+        "--mirror",
+        choices=["auto", "allow", "forbid"],
+        default="auto",
+        help="whether rods and sheets may be placed as their mirror images; "
+        "auto leaves those with stereocenters as they are (default: "
+        "%(default)s)",
+    )
+    build.add_argument(
+        "--arrangement",
+        metavar="N",
+        type=_position,
+        default=1,
+        help="which of the ways to join rods or sheets to write, counted "
+        "from the best (default: %(default)s)",
+    )
+    build.add_argument(
+        "-o",
+        "--output",
+        metavar="FILE",
+        required=True,
+        type=Path,
+        help="CIF file to write; an existing file is replaced",
+    )
+    build.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="show every step of the build",
+    )
+    build.set_defaults(run=_build)
+
+    topology = commands.add_parser(
+        "topology",
+        help="describe a net and the building blocks that fit it",
+        description="Describe a net and list, for each node type, the "
+        "building blocks that fit best.",
+    )
+    topology.add_argument("topology", metavar="NET", help="name of the net")
+    topology.add_argument(
+        "--fits",
+        metavar="N",
+        type=_count,
+        default=5,
+        help="number of building blocks to list per node type; 0 skips the "
+        "comparison, which can take a minute (default: %(default)s)",
+    )
+    topology.set_defaults(run=_describe)
+
+    web = commands.add_parser(
+        "web",
+        help="open the web page",
+        description="Serve the web page on this computer and open it in the "
+        "browser. Press Ctrl+C to stop.",
+    )
+    web.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="address to listen on. Anyone who can reach it can use the "
+        "page, as there is no login (default: %(default)s, this computer "
+        "only)",
+    )
+    web.add_argument(
+        "--port",
+        type=_port,
+        default=DEFAULT_PORT,
+        help="port to listen on (default: %(default)s)",
+    )
+    web.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="do not open the browser",
+    )
+    web.set_defaults(run=_serve)
+    return parser
+
+
+class _VersionAction(argparse.Action):
+    """Print the installed version; looked up only when asked for."""
+
+    def __init__(self, option_strings, dest):
+        super().__init__(
+            option_strings, dest, nargs=0, help="show the version and exit"
+        )
+
+    def __call__(self, parser, *args):
+        print(f"pormake {importlib.metadata.version('pormake')}")
+        parser.exit()
+
+
+def _count(text: str) -> int:
+    """Parse a number of building blocks."""
+    if not text.isdecimal():
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of blocks")
+    return int(text)
+
+
+def _position(text: str) -> int:
+    """Parse the place of an arrangement in the list."""
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number from 1")
+    return int(text)
+
+
+def _port(text: str) -> int:
+    """Parse a TCP port."""
+    if not text.isdecimal() or int(text) > 65535:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a port from 0 to 65535"
+        )
+    return int(text)
+
+
+def _explain(error: Exception) -> _UsageError:
+    """Turn a problem with the selection into a message for the terminal."""
+    from .web.selection import NetUnavailableError
+
+    if isinstance(error, NetUnavailableError):
+        return _UsageError(f"{error} Reason: {error.__cause__}")
+    return _UsageError(error)
+
+
+def _split_pairs(items: list[str], parse_type: Callable) -> dict:
+    """Read ``TYPE=BLOCK`` options into a dictionary."""
+    from .web.selection import SelectionError
+
+    pairs = {}
+    for item in items:
+        key, equals, block = item.partition("=")
+        if not (equals and block):
+            raise SelectionError(f"{item!r} does not have the form TYPE=BLOCK")
+        node_or_edge_type = parse_type(key)
+        if node_or_edge_type in pairs:
+            raise SelectionError(f"type {key} is given more than once")
+        pairs[node_or_edge_type] = block
+    return pairs
+
+
+def _show_only_warnings() -> None:
+    """Hide progress messages and warnings meant for developers."""
+    from .log import console_log_handler
+
+    console_log_handler.setLevel(logging.WARNING)
+    warnings.simplefilter("ignore")
+
+
+def _build(args: argparse.Namespace) -> None:
+    """Run ``pormake build``."""
+    # Checked first: a build can take minutes.
+    if not args.output.absolute().parent.is_dir():
+        raise _UsageError(f"there is no directory {args.output.parent}")
+    if args.output.is_dir():
+        raise _UsageError(f"{args.output} is a directory")
+
+    from .builder import Builder
+    from .cif import cif_path
+    from .database import Database
+    from .web import selection as s
+
+    if not args.verbose:
+        _show_only_warnings()
+
+    database = Database()
+    try:
+        selection = s.Selection(
+            topology=args.topology,
+            nodes=_split_pairs(args.node, s.parse_node_type),
+            edges=_split_pairs(args.edge, s.parse_edge_type),
+            supercell=s.parse_supercell(args.supercell),
+            mirror=args.mirror,
+        )
+        topology = s.load_topology(database, selection.topology)
+        node_bbs, edge_bbs = s.resolve_blocks(
+            selection, topology, lambda name: s.load_block(database, name)
+        )
+        periodic = s.is_periodic(node_bbs)
+        if args.arrangement > 1 and not periodic:
+            raise s.SelectionError(
+                "only rods and sheets can be joined in several arrangements"
+            )
+    except s.SelectionError as error:
+        raise _explain(error) from error
+
+    if selection.supercell != (1, 1, 1):
+        topology = topology * selection.supercell
+    if periodic:
+        frameworks = _arrange(topology, node_bbs, edge_bbs, selection.mirror)
+        if args.arrangement > len(frameworks):
+            raise _UsageError(
+                f"arrangement {args.arrangement} does not exist, as the "
+                f"builder found only {len(frameworks)}"
+            )
+        framework = frameworks[args.arrangement - 1]
+    else:
+        framework = Builder().build_by_type(topology, node_bbs, edge_bbs)
+    try:
+        framework.write_cif(args.output)
+    except OSError as error:
+        raise _UsageError(f"cannot write the CIF file: {error}") from error
+
+    cell = framework.atoms.cell.cellpar()
+    print(f"Wrote {cif_path(args.output)}")
+    print(
+        f"  atoms: {len(framework.atoms)} "
+        f"({framework.atoms.get_chemical_formula()})"
+    )
+    print(
+        "  cell:  {:.2f} {:.2f} {:.2f} Å, {:.1f} {:.1f} {:.1f}°".format(*cell)
+    )
+    if periodic:
+        _report_arrangement(framework, args.arrangement, len(frameworks))
+        return
+    worst = framework.info["max_rmsd"]
+    print(f"  RMSD:  {framework.info['mean_rmsd']:.3f} mean, {worst:.3f} max")
+    longest = framework.info["max_joint_length"]
+    print(f"  bonds between blocks: at most {longest:.2f} Å")
+    if larger := s.larger_cell(selection, framework.info["better_supercell"]):
+        print(
+            "  Neighboring blocks may arrange better in a larger cell. To "
+            f"compare, add\n  --supercell {larger}"
+        )
+    if worst > s.GOOD_FIT:
+        print(
+            f"pormake: warning: a node fits its block poorly (RMSD "
+            f"{worst:.2f}); above {s.GOOD_FIT} structures are often distorted",
+            file=sys.stderr,
+        )
+
+
+def _arrange(topology, node_bbs: dict, edge_bbs: dict, mirror: str) -> list:
+    """Join rods or sheets in every way that fits."""
+    from .builder import Builder
+    from .periodic_builder import PeriodicBuilder, PeriodicBuildError
+    from .web.selection import MIRROR
+
+    bbs = Builder().make_bbs_by_type(topology, node_bbs, edge_bbs)
+    try:
+        return PeriodicBuilder().build_all(topology, bbs, mirror=MIRROR[mirror])
+    except PeriodicBuildError as error:
+        raise _UsageError(error) from error
+
+
+def _report_arrangement(framework, number: int, n_found: int) -> None:
+    """Print how well rods or sheets fit together."""
+    from .periodic_builder import find_doubts
+
+    info = framework.info
+    print(
+        f"  fit:   gap {info['max_gap']:.2f} Å, bend {info['max_bend']:.1f}°, "
+        f"closest contact {100 * info['min_contact']:.0f}% of the van der "
+        "Waals distance"
+    )
+    mirrored = {info["located_bbs"][i].name for i in info["mirrored"]}
+    if mirrored:
+        print(f"  contains mirror images of {', '.join(sorted(mirrored))}")
+    if n_found > 1:
+        print(
+            f"  arrangement {number} of {n_found}, best first; choose with "
+            "--arrangement"
+        )
+    # The builder has already said what is wrong with the first one.
+    for doubt in find_doubts(framework) if number > 1 else []:
+        print(f"pormake: warning: {doubt}", file=sys.stderr)
+
+
+def _describe(args: argparse.Namespace) -> None:
+    """Run ``pormake topology``."""
+    from .database import Database
+    from .web import selection as s
+
+    _show_only_warnings()
+    database = Database()
+    try:
+        topology = s.load_topology(database, args.topology)
+    except s.SelectionError as error:
+        raise _explain(error) from error
+    topology.describe(file=sys.stdout)
+    if args.fits:
+        _print_fits(database, topology, args.fits)
+    if topology.periodicity < 3:
+        _print_periodic_blocks(topology)
+
+
+def _print_fits(database, topology, n_shown: int) -> None:
+    """List the ordinary building blocks that fit best."""
+    from .web import selection as s
+
+    print(f"\nBest fitting building blocks (RMSD, good below {s.GOOD_FIT})")
+    print("-" * 79, flush=True)
+    blocks = [
+        database.get_building_block(name)
+        for name in database.building_block_list
+    ]
+    for t, cn in s.node_coordination(topology).items():
+        fits = sorted(s.iter_fits(topology, t, blocks), key=lambda f: f[1])
+        print(f"Node type: {t}, CN: {cn}, {len(fits)} building blocks")
+        for name, rmsd in fits[:n_shown]:
+            print(f"  {name:<8} {rmsd:.3f}")
+        sys.stdout.flush()
+    n_linkers = sum(block.is_edge for block in blocks)
+    print(f"Edge types: any of {n_linkers} linkers, or none")
+
+
+def _print_periodic_blocks(topology) -> None:
+    """List the bundled rods or sheets that can go on the nodes."""
+    from .periodic_block import load_periodic_block, periodic_block_names
+    from .web import selection as s
+
+    kind = "rods" if topology.periodicity == 2 else "sheets"
+    print(f"\nBundled {kind}, for all nodes instead of building blocks")
+    print("-" * 79)
+    blocks = [load_periodic_block(name) for name in periodic_block_names()]
+    for t, cn in s.node_coordination(topology).items():
+        fitting = list(s.iter_periodic_fits(topology, t, blocks))
+        print(f"Node type: {t}, CN: {cn}, {len(fitting)} {kind}")
+        for block in fitting:
+            n = block.n_connection_points
+            periods = " x ".join(
+                f"{sum(x * x for x in vector) ** 0.5:.2f}"
+                for vector in block.lattice
+            )
+            share = "" if n % cn == 0 else ", an unequal share per edge"
+            print(
+                f"  {block.name:<14} {n} connection points per "
+                f"{periods} Å{share}"
+            )
+    linkers = [b.name for b in blocks if not s.is_periodic({0: b})]
+    print(
+        f"Edge types: {', '.join(linkers)}, none, or any building block\nwith "
+        "an even number of connection points"
+    )
+
+
+def _serve(args: argparse.Namespace) -> None:
+    """Run ``pormake web``."""
+    from .web.server import serve
+
+    _show_only_warnings()
+    try:
+        serve(args.host, args.port, open_browser=not args.no_browser)
+    except OSError as error:
+        raise _UsageError(
+            f"cannot listen on {args.host}, port {args.port}: "
+            f"{error.strerror or error}. Choose another port with --port."
+        ) from error

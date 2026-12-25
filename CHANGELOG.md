@@ -7,10 +7,304 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changes that affect existing scripts
+
+Apart from the eight nets below, slot numbers are the same as in 0.2.3, so
+`bbs[33] = block` still means the same slot. The names of the public classes and
+methods are the same as well. Please check these points:
+
+- **Building blocks that you extracted with the decomposer can be wrong.** In a crystal
+  whose cell angles are not all 90°, `pormake.experimental.decomposer` put the
+  connection points (`X`) in the wrong place; the other atoms are right. In the bundled
+  blocks, the error was 0.4 Å in the median and up to 1.2 Å. In any crystal, an atom with
+  several cut bonds got only one `X`, and a metal cluster that is bonded directly to its
+  own copy in the next cell got none for these bonds. PORMAKE cannot correct your files.
+  *What to do:* extract these blocks again, and build again what you built from them.
+- **652 of the 867 bundled building blocks have changed, so cells have another size.**
+  570 of them had the error described above. 58 others were drawn by hand with 1.54 Å for
+  every bond, benzene rings and triple bonds included, which made cells up to 5 % too
+  large. The names, and the indices of all atoms, are the same.
+  [Below](#corrected-building-blocks) is the full list. *What to do:* do not mix
+  structures of this version with older ones in one study. To repeat an old result, take the
+  old file from the repository, for example with
+  `git show v0.2.3:src/pormake/database/bbs/E14.xyz > E14.xyz`, and load it with
+  `BuildingBlock("E14.xyz")`, or give a folder of such files to `Database(bb_dir=...)`.
+
+  | Material | With the blocks of 0.2.3 (Å) | Now (Å) | Crystal (Å) |
+  | --- | --- | --- | --- |
+  | HKUST-1 | 27.14 | 26.39 | 26.34 |
+  | MOF-5 | 26.49 | 25.93 | 25.82 |
+  | UiO-66 | 19.86, 21.33, 21.11 | 20.72 | 20.75 |
+  | UiO-67 | 26.16, 27.99, 27.73 | 26.90 | 26.88 |
+
+  The crystals are cited in the [Handbook](./docs/handbook/verification.md#check-a-build-by-hand).
+- **Saved `permutations` no longer apply.** The order in which a node lists its
+  neighbors is now defined: by ascending slot number. Before, it came from an
+  unstable sort. *What to do:* build once without `permutations`, and save
+  `framework.info["permutations"]` again. A warning appears when a permutation
+  fits much worse than the best one.
+- **Structures have another geometry.** Linkers, and nodes that fit their slot in
+  several ways, are now turned so that neighboring groups have the angle they prefer: a
+  carboxylate lies in the plane of a benzene ring, and two rings are twisted by about
+  40°. Node blocks can lie slightly off the node positions of the net if that closes gaps
+  between blocks, but not if it pushes atoms into each other. Which atoms are bonded does
+  not change. *What to do:* nothing, or pass
+  `optimize_orientation=False` to `Builder.build` or `build_by_type` to keep the
+  orientation arbitrary and the nodes in place, as before.
+
+  58 structures were built with 0.2.3 and with this version. The longest bond between two
+  blocks fell from 1.70 to 1.56 Å in the median, and from 7.69 to 3.95 Å in the worst
+  structure. Atoms closer than half the sum of their van der Waals radii occur in 8
+  structures instead of 28, and no cell collapses any more (2 before). In 8 structures the
+  nodes fit slightly worse (`max_rmsd`), in 8 others better.
+- **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with
+  the wrong number of connection points, a missing node block, a linker for a type of edge
+  that the net does not have, or a permutation that is not an order of the connection
+  points. Before, such a linker was left out without an error, and the other cases failed
+  later or gave a wrong structure. *What to do:* correct the input that the message names.
+- **Eight names now mean another net:** `dnv`, `fnf`, `msx`, `pti`, `tfm`, `xay`,
+  `xbo` and `ydq`. The files did not describe the nets that RCSR publishes under
+  these names. *What to do:* do not use old results under these names. The old nets
+  of four files have another name in RCSR: use `dnc` for the old `dnv`, `dnf` for
+  `fnf`, `zbd` for `xbo`, and `ydq-a` for `ydq`; their slot numbers can differ. RCSR
+  does not list the other four.
+- **Five nets had wrong edges:** `hjm`, `sxt`, `ulf`, `yyz` and `dng-a`. Their names
+  and slots are the same, but edges joined the wrong nodes. *What to do:* build
+  structures on these nets again.
+- **Unknown names now lead to a download.** `Database.get_topology` asks RCSR for a
+  net that is not in the directory. *What to do:* nothing, or use
+  `Database(download=False)` or the environment variable `PORMAKE_OFFLINE=1` to
+  prevent any connection.
+- **A name that does not exist raises a subclass of `KeyError`**:
+  `TopologyNotFoundError` or `BuildingBlockNotFoundError`. Before, it was a plain
+  `Exception`. If a net is not bundled and RCSR cannot be reached, the error is a
+  `RcsrError`. *What to do:* nothing if you catch `Exception`.
+- **`write_cif` raises an error when it cannot write.** Before, it wrote a message
+  to the log and continued. A file that exists already is left alone. *What to do:*
+  catch the error if a script must continue.
+- **`write_cif` adds `.cif` to a name and never replaces a part of it.** `MOF-1.5` becomes
+  `MOF-1.5.cif`; before, it became `MOF-1.cif`. *What to do:* check scripts that read files
+  under the shortened name.
+- **`Builder.build` raises `TypeError` for an argument it does not know.** Before, a
+  misspelled argument was ignored. `accuracy`, `wrap` and `optimize_orientation` can
+  be given by name only.
+- **No `runtime.log` appears any more.** *What to do:* call
+  `pm.log.start_file_log("runtime.log")` if you want the file.
+- **Python 3.12 or newer is required** (0.2.3 accepted 3.10).
+
 ### Added
+
+- Every net of [RCSR](http://rcsr.net) by name, including layers such as `hcb` and
+  `sql`. The data files are downloaded on first use and kept in a cache directory,
+  which `PORMAKE_CACHE_DIR` changes. `Database.rcsr_topology_list` lists the names
+  and `Database.update_topologies()` fetches newer files. ([#27], [#29]) Of the 4041 nets
+  of RCSR, 14 contradict themselves and are refused with a reason.
+- The option `copies` of `Database.get_topology`, `Topology` and `Topology.from_net`: the
+  number of interpenetrating nets. 12 woven nets of RCSR need it, because their record fits
+  two numbers, for example `database.get_topo("sql-ww", copies=2)`.
+- `.cgd` files in everything that Systre accepts for crystals: synonyms of the keywords,
+  fractions, old and short space group symbols, node labels at both ends of an edge. If a
+  line starts with the label of a node, the label has to be quoted. A net without edges in
+  its file gets those between nearest neighbors, as in Systre. If the next neighbors are
+  nearly as close (within 2 %), PORMAKE refuses the file and asks for a list of the edges.
+  Coordination sequences in the file are compared with the net.
+- Layers and rods as topologies. `Topology.periodicity` tells in how many directions
+  a net repeats.
+- Orientation of linkers and nodes. MOF-5 on `pcu * 2`, built from blocks that were cut
+  from its crystal, agrees with this crystal within 0.03 Å for every atom. `info` of a
+  framework has the new entries `twist_residuals`, `max_twist` and `mean_twist`: how far
+  the angles are from the preferred ones.
+- `info["max_joint_length"]`, the longest bond between two blocks, tells whether the blocks
+  suit the net. `info["better_supercell"]` names a larger cell that may allow a better
+  arrangement. This is an estimate: of 142 such hints, 99 led to a clearly better structure
+  and 24 to a worse one.
+- `info["loose_cell"]` tells whether the blocks leave the volume or the shape of the cell
+  open.
+- The option `mirror` of `Builder.build`. By default a chiral node block without a
+  stereocenter is replaced by its mirror image if that fits clearly better, or if atoms
+  overlap otherwise. `info["mirrored"]` lists these nodes, and `mirror=False` prevents it.
+- The option `gap` of `Builder.build`: the distance between the atoms of neighboring layers
+  or rods, 3.4 Å by default.
+- Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up,
+  and cells without room for their atoms.
+- `pormake.subgroups`: `maximal_subgroups`, `lower_symmetry` and `to_p1` split node
+  and edge types by removing symmetry.
+- Symmetry classes of edges (negative numbers) as keys of `edge_bbs`, so that
+  different edges between the same node types can get different linkers. Keys like `(1, 0)`
+  now mean the same as `(0, 1)`; before, only the ascending order worked, and a linker under
+  the other one was left out.
+- Rods and sheets as building blocks: `PeriodicBlock`, `PeriodicBuilder`, and nine
+  blocks cut from published crystals of MOF-74, MIL-53 and pillared-layer MOFs.
+  `cut_blocks` makes others from a crystal; units that do not repeat become an ordinary
+  `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
+  where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
+  overlap otherwise. `pormake.periodic_builder.find_doubts` tells what speaks against an
+  arrangement.
+- `PeriodicBuilder.build_all` returns up to 48 arrangements of the same rods or sheets.
+  Those without overlapping atoms come first, then those that fit best. If bonds were bent
+  on purpose to make room, the arrangement comes after all that fit as well without.
+- Rounding errors do not decide between arrangements that fit equally well, so
+  `PeriodicBuilder` returns the same ones in the same order on every platform.
+- `info["min_contact"]`, the closest contact relative to the van der Waals radii. Atoms in
+  the same block do not count, but those in its periodic images do. Below about 0.75, atoms
+  overlap, and a warning says so.
+- The command `pormake` with `build` and `topology`, and `pormake web`, a web page
+  that runs on your own computer and needs no other package. Both build with rods and
+  sheets, too: the page shows every arrangement that was found, and the command chooses one
+  with `--arrangement` and `--mirror`. Both suggest a larger cell where neighboring blocks
+  may arrange better in it. Programs that use the addresses of the page under `/api/` must
+  send the header `X-Pormake: 1`.
+- `Topology.from_net` builds a topology from a description that is not in a file, and
+  `Topology.get_edge_ends` tells which nodes an edge joins.
+- `Framework.bond_images`: the cell in which the second atom of each bond lies. It stays
+  right when you edit `atoms` or `bonds`, for example when you copy relaxed coordinates
+  back into a framework and write it with `write_cif`.
+- `pm.log.start_file_log` and `pm.log.stop_file_log`.
+- Type information for type checkers (`py.typed`).
+- A [Handbook](./docs/handbook/index.md) for contributors and
+  [records of the main decisions](./docs/adr/index.md).
 - Documented per-slot linker assignment for edges in the README: edge slots that
   share an edge type are not locked together, so individual edge slots can be
   given different linkers. ([#57])
+
+### Changed
+
+- The edges of a net are computed from its symmetry and checked against the published
+  coordination numbers and sequences. Before, they were guessed from distances.
+- A build writes one line about its result to the log. The single steps are debug messages.
+- `pm.log.disable_print()` hides progress messages. Warnings and errors stay visible.
+- CIF files of nets list every edge once.
+- Topologies are read from their files every time, which is fast enough now. PORMAKE
+  neither reads nor writes `.pickle` files. A `Topology` that you pickled yourself with 0.2
+  can still be loaded; its attribute `net` is `None`.
+- The scaler uses its own gradient in double precision. Cell lengths can differ in
+  the last digits.
+- A build gives the same structure on every platform, however the blocks were turned in their
+  files.
+- `Locator.locate` is more than three times faster. A build takes as long as before in the
+  median of the 58 structures above (0.20 s; 0.21 s with 0.2.3), but up to 2.5 s instead
+  of 0.6 s where atoms overlap, because more arrangements are compared.
+- `Database.serialize()` does nothing except to show a `DeprecationWarning`.
+- The logger is called `pormake`; it was `unique_logger`.
+- `NeighborList` is created from given connections, not from atoms and a method name.
+- The license of the package is `MIT AND BSD-3-Clause`. PORMAKE itself is still under MIT;
+  the web page contains a copy of 3Dmol.js, which is under BSD-3-Clause.
+- The wheel is smaller, and neither figures nor documents are in the source archive.
+- Lower bounds of the dependencies: `numpy>=1.26`, `scipy>=1.11.2` and
+  `spglib>=2.7.0` are now listed because PORMAKE imports them directly.
+
+### Fixed
+
+- 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of
+  them, `llw-z` and `mhq`, had wrong coordinates in their files. ([#27])
+- CIF files lost bonds when two atoms were bonded through several cell boundaries, as
+  in small cells, and could not hold bonds longer than 6 Å.
+- `Framework.wrap`, and so every build, moved atoms near a face of the cell onto it, which
+  changed bonds by up to 0.15 Å in large cells.
+- `Topology.write_cif` failed for supercells, and for nets with more types than there
+  are chemical elements.
+- Importing PORMAKE no longer fails in a directory that is not writable.
+- Bonds that 81 building blocks listed twice appeared twice in CIF files.
+- `BuildingBlock` raises `TypeError` for an invalid `has_metal`.
+- `MOFDecomposer.connecting_bonds` failed when it was read first.
+- `read_building_block_xyz` is spelled correctly. The old name
+  `read_budiling_block_xyz` still works.
+
+### Removed
+
+- The dependency on JAX.
+- The extra `pormake[web]` with Streamlit. The web page is part of the package.
+- `pillow` and `soupsieve` as direct dependencies; PORMAKE does not import them.
+
+### Corrected building blocks
+
+Atoms keep their index in every block. Where hydrogen atoms were added, they come after
+all other atoms. A block can be in more than one row. The names of the three large groups
+are below the table.
+
+| Blocks | What changed |
+| --- | --- |
+| 570, among them `N409` and `N419` | Position of the connection points |
+| 58, among them `E14`, `E34`, `E41` and `N10` | Bond lengths and connection points of drawn blocks |
+| 81 | Repeated bonds removed from the list; no atom moved |
+| `N514` | Position of the connection points, recovered from the symmetry of the molecule |
+| `N484`, `N565`, `N684` | Bonds removed between atoms that are only close to each other |
+| `E97`, `N367`, `N468`, `N471`, `N498`, `N662` | Geometry of disordered molecules relaxed |
+| `E115`, `E116`, `E170`, `E213`, `E229`, `N403` | Missing hydrogen atoms added, so the composition changes |
+| `E18` | Bond length of cubane |
+| `N15` | Hydrogen atoms that overlapped |
+
+<details>
+<summary>All blocks with moved connection points (570)</summary>
+
+E49, E50, E52, E53, E54, E56, E58, E59, E60, E61, E63, E64, E65, E66, E68, E70, E71,
+E72, E73, E77, E78, E79, E80, E81, E83, E84, E85, E86, E87, E88, E90, E94, E95, E96,
+E97, E98, E102, E104, E105, E108, E110, E111, E112, E113, E114, E115, E118, E119, E120,
+E121, E123, E125, E126, E129, E130, E131, E132, E134, E137, E141, E142, E143, E145,
+E146, E147, E148, E150, E151, E152, E153, E154, E156, E157, E160, E162, E163, E165,
+E166, E169, E170, E172, E173, E174, E175, E176, E178, E181, E182, E183, E185, E186,
+E188, E189, E191, E192, E193, E194, E196, E197, E201, E202, E205, E206, E208, E209,
+E210, E212, E213, E215, E218, E219, E221, E222, E223, E224, E225, E226, E228, E229,
+E230, E233, E234, N6, N8, N28, N29, N31, N34, N35, N36, N37, N38, N40, N44, N47, N48,
+N49, N52, N53, N54, N55, N57, N58, N59, N62, N63, N65, N67, N68, N69, N70, N71, N77,
+N78, N79, N80, N81, N82, N84, N86, N87, N89, N90, N91, N92, N93, N94, N95, N96, N98,
+N99, N100, N101, N104, N105, N106, N107, N108, N109, N110, N111, N112, N116, N118, N119,
+N120, N122, N123, N124, N125, N127, N128, N130, N131, N133, N134, N135, N136, N139,
+N140, N142, N143, N144, N146, N147, N148, N149, N150, N151, N152, N153, N155, N156,
+N160, N162, N166, N167, N168, N169, N170, N171, N172, N173, N174, N175, N176, N177,
+N178, N182, N183, N184, N187, N188, N189, N191, N193, N194, N195, N196, N197, N198,
+N200, N201, N202, N203, N205, N208, N209, N210, N211, N213, N214, N216, N217, N218,
+N220, N222, N226, N227, N229, N231, N232, N235, N236, N237, N240, N241, N242, N243,
+N244, N250, N251, N254, N255, N256, N257, N258, N259, N261, N262, N263, N264, N265,
+N269, N270, N271, N274, N275, N277, N278, N279, N280, N283, N285, N286, N287, N288,
+N289, N290, N292, N293, N296, N297, N298, N301, N302, N303, N304, N306, N307, N308,
+N309, N310, N311, N312, N313, N314, N317, N318, N320, N323, N324, N325, N326, N327,
+N328, N329, N330, N331, N332, N334, N336, N339, N340, N341, N342, N343, N344, N346,
+N348, N350, N352, N355, N356, N357, N359, N360, N362, N363, N365, N367, N368, N369,
+N370, N372, N374, N375, N376, N377, N379, N380, N382, N385, N387, N388, N389, N393,
+N394, N395, N398, N399, N400, N401, N403, N404, N406, N407, N409, N410, N411, N413,
+N415, N416, N417, N418, N419, N420, N421, N423, N424, N425, N426, N427, N430, N432,
+N433, N434, N435, N437, N438, N439, N441, N442, N444, N445, N448, N450, N452, N454,
+N456, N457, N460, N465, N468, N469, N471, N472, N473, N474, N475, N477, N478, N479,
+N480, N482, N483, N484, N485, N486, N488, N489, N491, N492, N494, N498, N499, N500,
+N501, N503, N504, N505, N506, N512, N513, N515, N518, N519, N522, N524, N525, N526,
+N528, N529, N532, N533, N536, N538, N539, N542, N543, N545, N547, N548, N549, N551,
+N552, N553, N554, N555, N556, N557, N558, N561, N562, N565, N567, N569, N573, N574,
+N575, N578, N579, N581, N582, N585, N586, N588, N589, N590, N591, N592, N597, N598,
+N601, N602, N603, N604, N606, N607, N608, N610, N611, N613, N614, N615, N617, N618,
+N619, N621, N622, N624, N625, N627, N628, N629, N631, N632, N634, N635, N636, N637,
+N638, N641, N642, N644, N645, N646, N647, N648, N649, N650, N651, N652, N653, N654,
+N655, N657, N659, N662, N663, N664, N665, N666, N667, N668, N669, N673, N677, N678,
+N679, N680, N681, N684, N687, N688, N691, N692, N694, N696, N699, N701, N702, N704,
+N705, N706, N709, N712, N715, N717, N719.
+
+</details>
+
+<details>
+<summary>All drawn blocks with new bond lengths (58)</summary>
+
+E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11, E12, E13, E14, E15, E16, E17, E19, E20,
+E21, E22, E23, E24, E25, E26, E27, E28, E29, E30, E31, E32, E33, E34, E35, E36, E37,
+E38, E39, E40, E41, E42, E43, E44, E45, E47, N1, N3, N4, N5, N7, N10, N12, N19, N20,
+N23, N25, N535, N571.
+
+</details>
+
+<details>
+<summary>All blocks with repeated bonds (81)</summary>
+
+E6, E26, E42, E54, E77, E90, E91, E106, E125, E153, E170, E180, E198, E207, E232, N31,
+N34, N39, N44, N49, N53, N78, N81, N83, N90, N94, N98, N104, N127, N135, N143, N147,
+N149, N150, N157, N166, N178, N195, N200, N213, N260, N273, N311, N314, N330, N331,
+N335, N344, N357, N360, N363, N366, N381, N389, N395, N407, N412, N416, N426, N432,
+N454, N455, N535, N542, N556, N561, N562, N569, N576, N588, N602, N603, N630, N641,
+N648, N655, N692, N694, N708, N713, N715.
+
+</details>
+
+Thirteen blocks have a doubtful geometry and were left as they are, because their files do
+not tell the right one. The
+[Handbook](./docs/handbook/data-sources.md#blocks-with-doubtful-geometry) lists them.
 
 ## [0.2.3] - 2026-05-30
 
@@ -67,6 +361,8 @@ _Released on PyPI._
 [0.1.2]: https://pypi.org/project/pormake/0.1.2/
 [0.1.1]: https://pypi.org/project/pormake/0.1.1/
 [0.1.0]: https://pypi.org/project/pormake/0.1.0/
+[#27]: https://github.com/Sangwon91/PORMAKE/issues/27
+[#29]: https://github.com/Sangwon91/PORMAKE/issues/29
 [#36]: https://github.com/Sangwon91/PORMAKE/issues/36
 [#57]: https://github.com/Sangwon91/PORMAKE/pull/57
 [#58]: https://github.com/Sangwon91/PORMAKE/issues/58

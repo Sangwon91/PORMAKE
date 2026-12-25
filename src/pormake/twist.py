@@ -1,0 +1,1047 @@
+"""Turn linkers about their axis so that they fit their neighbors.
+
+A linker has two connection points. They fix its axis; the rotation about
+that axis, its *twist*, does not move them at all, so no fit of connection
+points can decide it. What decides it are the joints between the blocks, and
+two effects compete there:
+
+- The atoms next to a connection point usually lie in a plane (a carboxylate,
+  the edge of an aromatic ring). Two such groups joined by a single bond
+  prefer to be coplanar, because that keeps them conjugated.
+- The atoms on either side of the bond keep their distance. In biphenyl the
+  hydrogens next to the bond touch if the rings are coplanar.
+
+:func:`joint_energy` adds up both. A carboxylate on a benzene ring comes out
+coplanar with it, two benzene rings at an angle of about 40 degrees, and a
+ring between two chlorine atoms at a right angle to its neighbor, as in real
+molecules.
+
+Positions across the axis of a joint are written as complex numbers, so
+turning a group by ``phi`` multiplies them by ``exp(1j * phi)``. A plane
+containing the axis is described by the angle ``t`` of its normal. It has no
+front or back, so ``t`` and ``t`` + 180 degrees are the same plane, and the
+number ``exp(2j * t)`` captures exactly that. It is 0 for a group without a
+plane.
+"""
+
+from dataclasses import dataclass, replace
+
+import numpy as np
+from ase.data import vdw_radii
+from ase.neighborlist import primitive_neighbor_list
+
+from .contacts import DEFAULT_RADIUS, clash_radii, has_room
+
+# A group counts as planar when its bonds spread out of their best plane by
+# less than this fraction of their spread within it. Among the bundled blocks
+# this separates sp2 atoms from sp3 atoms and metal centers.
+MAX_OUT_OF_PLANE_SPREAD = 0.25
+
+# Bonds bent by less than this (degrees) continue a straight chain.
+MAX_CHAIN_BEND = 15.0
+
+# A linker is straight when no atom is farther than this (angstrom) from its
+# axis. It then has no twist of its own and passes on that of the next node.
+STRAIGHT_LINKER_RADIUS = 0.5
+
+# Weight of the squared overlap (angstrom) of van der Waals spheres across a
+# joint against the loss of conjugation, which is 1 - cos(2 * angle). With
+# this value, biphenyl is twisted by 42 degrees (44 are measured in the gas) and
+# benzoic acid is planar.
+CONTACT_WEIGHT = 2.0
+
+# Energies of joints are compared at these angles (degrees).
+TWIST_STEP = 3
+
+# Minima whose energies differ by less than this are equally good. Two planes at
+# right angles have an energy of 2.
+SAME_ENERGY = 0.3
+TWISTS = np.radians(np.arange(0, 360, TWIST_STEP))
+
+# Weights of the squared gap (angstrom) and bend (radians) of the bond between
+# two blocks. Force fields have about these ratios to the barrier of a
+# conjugated bond, which is 2 in the units used here.
+STRETCH_WEIGHT = 100.0
+BEND_WEIGHT = 15.0
+
+# Weight of the overlap between atoms of the whole structure against the
+# energy of the joints. It is so large that overlaps are always avoided first.
+CLASH_WEIGHT = 1000.0
+# Steps (degrees) of the scan for the best twist. It is refined in steps of 1.
+CLASH_SCAN_STEP = 5
+MAX_CLASH_SWEEPS = 5
+
+VDW_RADII = np.nan_to_num(vdw_radii, nan=DEFAULT_RADIUS)
+
+# No axis of a regular net is perpendicular or parallel to this direction.
+REFERENCE = np.array([1.0, np.sqrt(2.0), np.pi])
+
+# Both sides of a linker are alike if its atoms are balanced within this
+# (angstrom).
+SAME_SIDE = 1e-3
+
+
+@dataclass(frozen=True, slots=True)
+class Tips:
+    """What the neighbor across a joint sees of a block.
+
+    All arrays may have leading axes, for example for several orientations of
+    the block. Indexing applies to these. The last axis of all but ``planes``
+    runs over the atoms close to the joint.
+
+    Attributes
+    ----------
+    planes : numpy.ndarray of complex, shape (...)
+        Twist of the planar group at the connection point. The absolute value
+        is 1 if the plane contains the axis and decreases to 0 as it tilts
+        away, because its twist then loses its meaning.
+    depths : numpy.ndarray of shape (..., n)
+        How far the atoms lie behind the connection point.
+    offsets : numpy.ndarray of complex, shape (..., n)
+        Their positions across the axis.
+    bonds : numpy.ndarray of int, shape (..., n)
+        Number of bonds, 1 or 2, to the atom at the joint. 0 fills up the
+        array where a group has fewer atoms than others.
+    numbers : numpy.ndarray of int, shape (..., n)
+        Their atomic numbers.
+    """
+
+    planes: np.ndarray
+    depths: np.ndarray
+    offsets: np.ndarray
+    bonds: np.ndarray
+    numbers: np.ndarray
+
+    def __getitem__(self, index):
+        """Return some of the orientations, or add an axis to them."""
+        return Tips(
+            self.planes[index],
+            self.depths[index],
+            self.offsets[index],
+            self.bonds[index],
+            self.numbers[index],
+        )
+
+    def turned(self, twists):
+        """Return the tips turned about the axis by each of several angles."""
+        turns = np.exp(1j * np.asarray(twists))
+        return Tips(
+            self.planes[..., np.newaxis] * turns**2,
+            self.depths[..., np.newaxis, :],
+            self.offsets[..., np.newaxis, :] * turns[:, np.newaxis],
+            self.bonds[..., np.newaxis, :],
+            self.numbers[..., np.newaxis, :],
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Groups:
+    """The atoms around every connection point, in the frame of the block.
+
+    Attributes
+    ----------
+    normals : numpy.ndarray of shape (n_points, 3)
+        Result of :func:`connection_normals`.
+    vectors : numpy.ndarray of shape (n_points, n, 3)
+        From a connection point to the atoms at most two bonds from the one
+        it is attached to.
+    bonds, numbers : numpy.ndarray of int, shape (n_points, n)
+        See :class:`Tips`.
+    attached : list of int
+        The atom each connection point is attached to.
+    bonded : list of list of int
+        The atoms every atom of the block is bonded to.
+    corners : tuple of int
+        Three atoms that tell how the block is oriented.
+    frame : numpy.ndarray of shape (3, 3)
+        Axes defined by them, as rows.
+    is_straight : bool
+        Whether the block is a linker with all atoms on its axis.
+    """
+
+    normals: np.ndarray
+    vectors: np.ndarray
+    bonds: np.ndarray
+    numbers: np.ndarray
+    attached: list
+    bonded: list
+    corners: tuple
+    frame: np.ndarray
+    is_straight: bool
+
+    def moved(self, bb):
+        """Return the groups of a copy of the block that was turned or shifted.
+
+        This is much faster than :func:`connection_groups`.
+        """
+        frame = _frame_of(bb.atoms.positions, self.corners)
+        rotation = self.frame.T @ frame
+        return replace(
+            self,
+            normals=self.normals @ rotation,
+            vectors=self.vectors @ rotation,
+            frame=frame,
+        )
+
+    def tips(self, points, frame, side, rotations=None):
+        """Return what a neighbor sees of some connection points.
+
+        Parameters
+        ----------
+        points : int or numpy.ndarray of int, shape (...)
+            Which connection points.
+        frame : numpy.ndarray of shape (3, 3)
+            Result of :func:`axis_frame` for the axis of the joint, which is
+            the same for the blocks on both sides.
+        side : int
+            1 if the neighbor lies in the direction of the axis, else -1.
+        rotations : numpy.ndarray of shape (..., 3, 3), optional
+            How the block is oriented for each of the points, applied as
+            ``vectors @ rotation``. By default it stays as it is.
+
+        Returns
+        -------
+        Tips
+        """
+        normals = self.normals[points][..., np.newaxis, :]
+        vectors = self.vectors[points]
+        if rotations is not None:
+            normals, vectors = normals @ rotations, vectors @ rotations
+        along, right, up = frame
+        return Tips(
+            ((normals @ right + 1j * (normals @ up)) ** 2)[..., 0],
+            -side * (vectors @ along),
+            vectors @ right + 1j * (vectors @ up),
+            self.bonds[points],
+            self.numbers[points],
+        )
+
+
+def connection_groups(bb):
+    """Return the :class:`Groups` of a building block."""
+    bonded = _bonded(bb)
+    hidden = set(bb.connection_point_indices.tolist())
+
+    attached = bb.attached_atoms.tolist()
+    members = []
+    for atom in attached:
+        near = dict.fromkeys(bonded[atom], 1)
+        for k in bonded[atom]:
+            for m in bonded[k]:
+                near.setdefault(m, 2)
+        members.append(
+            [(k, n) for k, n in near.items() if k != atom and k not in hidden]
+        )
+
+    size = max(map(len, members))
+    filled = np.array(
+        [group + [(-1, 0)] * (size - len(group)) for group in members],
+        dtype=int,  # Not implied when a block consists of a single atom.
+    ).reshape(len(members), size, 2)
+    atoms, bonds = filled[..., 0], filled[..., 1]
+    corners = _find_corners(bb.atoms.positions)
+    return Groups(
+        connection_normals(bb),
+        bb.atoms.positions[atoms] - bb.connection_points[:, np.newaxis],
+        bonds,
+        bb.atoms.numbers[atoms],
+        attached,
+        bonded,
+        corners,
+        _frame_of(bb.atoms.positions, corners),
+        bb.is_edge and is_straight(bb),
+    )
+
+
+def _find_corners(positions):
+    """Return three atoms that span a large triangle, if there are any."""
+    first = 0
+    arms = positions - positions[first]
+    second = int(np.argmax(np.sum(arms**2, axis=1)))
+    heights = np.cross(arms, arms[second])
+    return first, second, int(np.argmax(np.sum(heights**2, axis=1)))
+
+
+def _frame_of(positions, corners):
+    """Return a frame, as rows, that turns with the atoms of a block.
+
+    If all atoms lie on a line, the frame only follows the line.
+    """
+    first, second, third = positions[list(corners)]
+    across = cross(second - first, third - first)
+    if across @ across < 1e-12:
+        return axis_frame(second - first)
+    axis, up = unit(second - first), unit(across)
+    return np.array([axis, cross(up, axis), up])
+
+
+def groups_by_slot(bbs):
+    """Return the groups of all blocks. Slots often share a block."""
+    blocks = {id(bb): bb for bb in bbs if bb is not None}
+    groups = {key: connection_groups(bb) for key, bb in blocks.items()}
+    return [None if bb is None else groups[id(bb)] for bb in bbs]
+
+
+def connection_normals(bb):
+    """Return the normal of the planar group at each connection point.
+
+    The group consists of the atom a connection point is attached to and the
+    neighbors of that atom. Straight chains such as an alkyne are followed
+    to their end first, since they are conjugated with what comes after.
+
+    Parameters
+    ----------
+    bb : BuildingBlock
+        Building block to analyze.
+
+    Returns
+    -------
+    numpy.ndarray of shape (n_connection_points, 3)
+        Unit normals in the frame of the block, in the order of
+        ``bb.connection_point_indices``. The sign is arbitrary. The row is
+        zero where the group is not planar, like a CH2 group or a metal.
+    """
+    bonded = _bonded(bb)
+    return np.array(
+        [
+            _group_normal(bb.atoms.positions, bonded, point, atom)
+            for point, atom in zip(
+                bb.connection_point_indices, bb.attached_atoms, strict=True
+            )
+        ]
+    )
+
+
+def _bonded(bb):
+    """Return, for every atom of a block, the atoms it is bonded to."""
+    bonded = [[] for _ in range(bb.n_atoms)]
+    for i, j in bb.bonds:
+        bonded[i].append(int(j))
+        bonded[j].append(int(i))
+    return bonded
+
+
+def _group_normal(positions, bonded, point, atom):
+    """Return the unit normal of the group next to a connection point.
+
+    ``atom`` is the one that ``point`` is attached to.
+    """
+    previous = point
+    others = [k for k in bonded[atom] if k != previous]
+    while others:
+        bonds = positions[[previous, *others]] - positions[atom]
+        bonds /= np.linalg.norm(bonds, axis=1, keepdims=True)
+        if len(others) == 1 and bonds[0] @ bonds[1] < -np.cos(
+            np.radians(MAX_CHAIN_BEND)
+        ):
+            previous, atom = atom, others[0]
+            others = [k for k in bonded[atom] if k != previous]
+            continue
+
+        spread, directions = np.linalg.eigh(bonds.T @ bonds)
+        if spread[0] > MAX_OUT_OF_PLANE_SPREAD * spread[1]:
+            break
+        return directions[:, 0]
+    return np.zeros(3)
+
+
+def joint_energy(first, second, gap=0.0):
+    """Return how uncomfortable the twist of a joint is.
+
+    Parameters
+    ----------
+    first, second : Tips
+        Both sides of the joint, seen along the same axis. Their leading axes
+        are broadcast against each other.
+    gap : float, optional
+        Length of a straight linker between the two connection points.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``1 - cos(2 * angle)`` for two planes at an angle, plus
+        ``CONTACT_WEIGHT`` times the squared overlap (angstrom) of van der
+        Waals spheres. Atoms up to three bonds apart are left out, and so are
+        hydrogen atoms next to N, O or F, which attract each other.
+    """
+    products = np.conj(first.planes) * second.planes
+    energy = np.abs(products) - np.real(products)
+
+    # Pairs of atoms take up the last two axes.
+    depths, radii, bonds, numbers = (
+        (a[..., np.newaxis], b[..., np.newaxis, :])
+        for a, b in (
+            (first.depths, second.depths),
+            (VDW_RADII[first.numbers], VDW_RADII[second.numbers]),
+            (first.bonds, second.bonds),
+            (first.numbers, second.numbers),
+        )
+    )
+    attract = [
+        (numbers[a] == 1) & (numbers[b] >= 7) & (numbers[b] <= 9)
+        for a, b in ((0, 1), (1, 0))
+    ]
+    counted = (
+        (bonds[0] > 0)
+        & (bonds[1] > 0)
+        & (bonds[0] + bonds[1] > 2)
+        & ~(attract[0] | attract[1])
+    )
+    limits = np.where(counted, radii[0] + radii[1], 0.0)
+    across = first.offsets[..., np.newaxis] - second.offsets[..., np.newaxis, :]
+    distances = np.sqrt(
+        (depths[0] + depths[1] + gap) ** 2 + across.real**2 + across.imag**2
+    )
+    contacts = np.maximum(limits - distances, 0.0) ** 2
+    return energy + CONTACT_WEIGHT * np.sum(contacts, axis=(-2, -1))
+
+
+def preferred_twist(energy):
+    """Return the first angle at which an energy is about as low as possible.
+
+    Turning to one side is often as good as turning to the other. Slight
+    distortions of a net must not decide between them, or else linkers that
+    are equivalent in the net would differ.
+
+    Parameters
+    ----------
+    energy : numpy.ndarray of shape (len(TWISTS),)
+        Its values at ``TWISTS``.
+    """
+    energy = energy.round(3)
+    is_minimum = (energy <= np.roll(energy, 1)) & (
+        energy <= np.roll(energy, -1)
+    )
+    is_low = energy <= energy.min() + SAME_ENERGY
+    best = int(np.argmax(is_minimum & is_low))
+    before, here, after = energy[[best - 1, best, (best + 1) % len(energy)]]
+    # The bottom of a parabola through the three points.
+    curvature = before - 2 * here + after
+    shift = (before - after) / (2 * curvature) if curvature > 1e-9 else 0.0
+    return TWISTS[best] + np.clip(shift, -0.5, 0.5) * TWISTS[1]
+
+
+def _coplanar_twist(first, second):
+    """Return the smallest turn of the second plane into the first one."""
+    turn = np.conj(second.planes) * first.planes
+    return np.angle(turn) / 2 if np.abs(turn) > 1e-6 else None
+
+
+def is_straight(bb):
+    """Return whether all atoms of a linker lie on its axis."""
+    first, second = bb.connection_points
+    offsets = np.cross(bb.atoms.positions - first, unit(second - first))
+    return np.linalg.norm(offsets, axis=1).max() < STRAIGHT_LINKER_RADIUS
+
+
+def stand_up(linker):
+    """Return a copy of a linker in a position that its atoms define.
+
+    Its axis runs along x and the plane in which most of it lies has a fixed
+    angle about the axis. So it does not matter how the linker lay in its file
+    when it is turned in steps.
+    """
+    along, across = _split(linker)
+    weights = linker.atoms.numbers / max(linker.atoms.numbers.sum(), 1)
+    spread, side = weights @ across**2, _heavier_side(linker)
+    turn = 0.0
+    if abs(spread) > SAME_SIDE:
+        turn = -np.angle(spread) / 2
+        if (side * np.exp(1j * turn)).real < 0:
+            turn += np.pi
+    elif abs(side) > SAME_SIDE:
+        turn = -np.angle(side)
+    across = across * np.exp(1j * turn)
+
+    linker = linker.copy()
+    linker.atoms.positions = np.column_stack(
+        [along, across.real, across.imag]
+    ) @ axis_frame([1, 0, 0])
+    return linker
+
+
+def _split(linker):
+    """Return how far atoms are along the axis of a linker, and across it.
+
+    The second number is complex, for the last two vectors of its frame.
+    """
+    first, second = linker.connection_points
+    body = linker.atoms.positions - linker.centroid
+    along, right, up = (body @ axis_frame(second - first).T).T
+    return along, right + 1j * up
+
+
+def _heavier_side(linker):
+    """Return in which direction most of a linker lies next to its axis.
+
+    The complex number is zero if both sides are alike.
+    """
+    along, across = _split(linker)
+    numbers = linker.atoms.numbers
+    # Atoms count more towards the second end, or else a linker with the same
+    # group on either side would have none.
+    weights = numbers * (1 + along / max(np.ptp(along), 1e-6))
+    return weights @ across / max(numbers.sum(), 1)
+
+
+@dataclass(frozen=True, slots=True)
+class _Rod:
+    """A linker mounted on its axis, free to turn about it.
+
+    Attributes
+    ----------
+    slot : int
+        Edge slot of the linker.
+    is_straight : bool
+        Whether all its atoms lie on the axis, so that turning it does nothing.
+    center : numpy.ndarray of shape (3,)
+        Midpoint of the edge.
+    frame : numpy.ndarray of shape (3, 3)
+        Axis of the edge and two directions across it, as rows.
+    body : numpy.ndarray of shape (n, 3)
+        Atoms of the untwisted linker relative to ``center``, in ``frame``.
+    joints : tuple
+        For both ends the :class:`Tips` of the node and of the untwisted
+        linker.
+    adjacent : list of tuple
+        A linker atom, a node slot, the lattice translation of the node and
+        one of its atoms, for all pairs of atoms at most two bonds apart.
+        Their distance says nothing.
+    side : complex
+        Where most of the untwisted linker lies next to its axis, along the
+        last two vectors of ``frame``.
+    """
+
+    slot: int
+    is_straight: bool
+    center: np.ndarray
+    frame: np.ndarray
+    body: np.ndarray
+    joints: tuple
+    adjacent: list
+    side: complex
+
+    def positions(self, twist):
+        """Return the atoms after turning the linker by an angle (radians)."""
+        cos, sin = np.cos(twist), np.sin(twist)
+        turn = np.array([[1, 0, 0], [0, cos, sin], [0, -sin, cos]])
+        return self.center + self.body @ turn @ self.frame
+
+    def energy(self, twists):
+        """Return the energy of both joints for an array of angles."""
+        return sum(
+            joint_energy(node, linker.turned(twists))
+            for node, linker in self.joints
+        )
+
+    def best_twist(self):
+        """Return the twist of lowest energy.
+
+        Twists to both sides are often equally good. The one is taken that
+        turns away from the plane of the first node in the same sense for
+        all parallel linkers. They also turn the same side to ``REFERENCE``,
+        however they lie in their files.
+        """
+        starts = [_coplanar_twist(*joint) for joint in self.joints]
+        start = next((twist for twist in starts if twist is not None), None)
+        if start is None:
+            start = -np.angle(self.side) if abs(self.side) > SAME_SIDE else 0
+        elif (self.side * np.exp(1j * start)).real < -SAME_SIDE:
+            # A plane is the same after half a turn, but the linker need not
+            # be.
+            start += np.pi
+        sense = 1 if self.frame[0] @ REFERENCE > 0 else -1
+        energy = self.energy(start + sense * TWISTS)
+        return start + sense * preferred_twist(energy)
+
+
+def lay_linkers(edges, cell, bbs, permutations, groups=None):
+    """Lay linkers between placed nodes and turn them to fit in.
+
+    Every linker gets the twist that suits the groups it is bonded to best,
+    see :func:`joint_energy`. Only if atoms then overlap elsewhere is it
+    turned further, as little as is needed to avoid that.
+
+    Parameters
+    ----------
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    cell : numpy.ndarray of shape (3, 3)
+        Unit cell of the framework.
+    bbs : list of BuildingBlock or None
+        Placed blocks in the node slots, linkers in the edge slots.
+    permutations : list
+        Connection-point permutations by slot.
+    groups : list of Groups or None, optional
+        The groups of ``bbs`` if they are known.
+
+    Returns
+    -------
+    dict
+        Maps every edge slot with a linker to its placed copy.
+    """
+    if groups is None:
+        groups = groups_by_slot(bbs)
+    rods = [
+        _mount(edge, cell, bbs, groups, permutations)
+        for edge in edges
+        if bbs[edge.slot] is not None
+    ]
+    twists = _avoid_clashes(rods, cell, bbs)
+
+    laid = {}
+    for rod, twist in zip(rods, twists, strict=True):
+        laid[rod.slot] = bbs[rod.slot].copy()
+        laid[rod.slot].atoms.set_positions(rod.positions(twist))
+    return laid
+
+
+def _mount(edge, cell, bbs, groups, permutations):
+    """Return the linker of an edge, ready to be turned about its axis."""
+    linker = bbs[edge.slot]
+    order = np.asarray(permutations[edge.slot])
+    first, second = linker.connection_points[order]
+    points = [
+        permutations[node][connection]
+        for node, connection in zip(edge.nodes, edge.connections, strict=True)
+    ]
+    start, stop = (
+        bbs[node].connection_points[point]
+        for node, point in zip(edge.nodes, points, strict=True)
+    )
+    stop = stop + np.array(edge.image) @ cell
+
+    joints, adjacent = [], []
+    own = groups[edge.slot]
+    frame, own_frame = axis_frame(stop - start), axis_frame(second - first)
+    for node, image, point, own_point, side in zip(
+        edge.nodes,
+        ((0, 0, 0), edge.image),
+        points,
+        order,
+        (1, -1),
+        strict=True,
+    ):
+        joints.append(
+            (
+                groups[node].tips(point, frame, side),
+                own.tips(own_point, own_frame, -side),
+            )
+        )
+        atom = groups[node].attached[point]
+        own_atom = own.attached[own_point]
+        near = (atom, *groups[node].bonded[atom])
+        adjacent += [(own_atom, node, image, k) for k in near]
+        adjacent += [(k, node, image, atom) for k in own.bonded[own_atom]]
+
+    return _Rod(
+        slot=edge.slot,
+        is_straight=own.is_straight,
+        center=(start + stop) / 2,
+        frame=frame,
+        body=(linker.atoms.positions - linker.centroid) @ own_frame.T,
+        joints=tuple(joints),
+        adjacent=adjacent,
+        side=_heavier_side(linker),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Crowd:
+    """The real atoms of all placed blocks, one block after the other.
+
+    Attributes
+    ----------
+    rows : dict
+        Maps the slot of a block to the slice of the arrays with its atoms.
+    atoms : dict
+        Maps the slot to the indices that these atoms have in the block.
+    radii : numpy.ndarray of shape (n,)
+        See :func:`~pormake.contacts.clash_radii`.
+    positions : numpy.ndarray of shape (n, 3)
+        Where the atoms currently are.
+    """
+
+    rows: dict
+    atoms: dict
+    radii: np.ndarray
+    positions: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class _Surroundings:
+    """The atoms that a linker might touch in the course of a turn.
+
+    Attributes
+    ----------
+    slots : set of int
+        The blocks they belong to.
+    rows : numpy.ndarray of int, shape (n,)
+        Their places in the :class:`_Crowd`.
+    shifts : numpy.ndarray of shape (n, 3)
+        Lattice translations (angstrom) of the copies that are close.
+    bonded : numpy.ndarray of int, shape (2, m)
+        Pairs of atoms that are at most two bonds apart: places among the
+        real atoms of the linker and in ``rows``.
+    """
+
+    slots: set
+    rows: np.ndarray
+    shifts: np.ndarray
+    bonded: np.ndarray
+
+
+def _avoid_clashes(rods, cell, bbs):
+    """Return a twist for every linker that keeps its atoms clear of others.
+
+    Linkers start with the best twist for their joints. Those that overlap
+    with a node or another linker are turned one by one, until nothing
+    improves any more. In a cell without room they stay as they are, since
+    everything overlaps there.
+    """
+    twists = [0.0 if rod.is_straight else rod.best_twist() for rod in rods]
+    turnable = [n for n, rod in enumerate(rods) if not rod.is_straight]
+    crowd = _gather(rods, twists, bbs)
+    if not turnable or not has_room(len(crowd.radii), cell):
+        return twists
+    surroundings = _find_surroundings(rods, crowd, cell)
+    turnable = [n for n in turnable if surroundings[n] is not None]
+
+    coarse = np.arange(0, 360, CLASH_SCAN_STEP)
+    fine = np.arange(1 - CLASH_SCAN_STEP, CLASH_SCAN_STEP)
+    trials = {n: twists[n] + np.radians(np.arange(360)) for n in turnable}
+    turns = dict.fromkeys(turnable, 0)
+    energies = {}
+
+    # A linker only needs another look after one beside it was turned.
+    can_turn = {rods[n].slot for n in turnable}
+    unsettled = set(can_turn)
+    for _ in range(MAX_CLASH_SWEEPS):
+        for n in turnable:
+            rod = rods[n]
+            if rod.slot not in unsettled:
+                continue
+            unsettled.remove(rod.slot)
+            clash = _clash_function(rod, crowd, surroundings[n])
+            now = clash(trials[n][turns[n]])
+            if now == 0:
+                continue
+            if n not in energies:
+                energies[n] = rod.energy(trials[n])
+            lowest = energies[n][turns[n]] + CLASH_WEIGHT * now
+            turn = 0
+            for steps in (coarse, fine):
+                tried = (turn + steps) % 360
+                costs = energies[n][tried]
+                costs = costs + CLASH_WEIGHT * clash(trials[n][tried])
+                # The first of equal ones, whatever the rounding errors.
+                best = int(np.argmax(costs <= costs.min() + 1e-3))
+                turn = tried[best]
+            if costs[best] < lowest - 1e-3:
+                turns[n] = turn
+                twists[n] = trials[n][turn]
+                crowd.positions[crowd.rows[rod.slot]] = rod.positions(
+                    twists[n]
+                )[crowd.atoms[rod.slot]]
+                unsettled |= can_turn & surroundings[n].slots
+        if not unsettled:
+            break
+    return twists
+
+
+def _gather(rods, twists, bbs):
+    """Return the real atoms of all blocks with linkers at given twists."""
+    placed = {
+        rod.slot: rod.positions(twist)
+        for rod, twist in zip(rods, twists, strict=True)
+    }
+    rows, atoms, radii, positions = {}, {}, [], []
+    n_atoms = 0
+    for slot, bb in enumerate(bbs):
+        if bb is not None:
+            real = np.flatnonzero(~(bb.atoms.symbols == "X"))
+            rows[slot] = slice(n_atoms, n_atoms + len(real))
+            n_atoms += len(real)
+            atoms[slot] = real
+            radii.append(clash_radii(bb.atoms.numbers[real]))
+            positions.append(placed.get(slot, bb.atoms.positions)[real])
+    return _Crowd(rows, atoms, np.concatenate(radii), np.concatenate(positions))
+
+
+def _find_surroundings(rods, crowd, cell):
+    """Return the :class:`_Surroundings` of every rod, or None without any."""
+    centers = {
+        slot: np.mean(crowd.positions[rows], axis=0)
+        for slot, rows in crowd.rows.items()
+    }
+    # Turning does not move the center of a linker.
+    centers |= {rod.slot: rod.center for rod in rods}
+    slots = list(centers)
+    reaches = [
+        np.max(
+            np.linalg.norm(crowd.positions[rows] - centers[slot], axis=1)
+            + crowd.radii[rows]
+        )
+        for slot, rows in crowd.rows.items()
+    ]
+    first, second, shifts = primitive_neighbor_list(
+        "ijS", (True,) * 3, cell, np.array(list(centers.values())), reaches
+    )
+    found = {slot: [] for slot in slots}
+    for i, j, shift in zip(first, second, shifts.tolist(), strict=True):
+        if i != j:
+            found[slots[i]].append((slots[j], tuple(shift)))
+    return [
+        _surround(rod, crowd, cell, found[rod.slot])
+        if found[rod.slot]
+        else None
+        for rod in rods
+    ]
+
+
+def _surround(rod, crowd, cell, near):
+    """Return the :class:`_Surroundings` of a rod.
+
+    ``near`` lists the slot and the lattice translation of all blocks close by.
+    """
+    shifts = np.array([shift for _, shift in near]) @ cell
+    sizes = [len(crowd.atoms[slot]) for slot, _ in near]
+    starts = dict(zip(near, np.cumsum([0, *sizes]).tolist(), strict=False))
+    own_atoms = crowd.atoms[rod.slot].tolist()
+    bonded = [
+        (own_atoms.index(own), starts[node, image] + int(place))
+        for own, node, image, atom in rod.adjacent
+        if own in own_atoms and (node, image) in starts
+        for place in np.flatnonzero(crowd.atoms[node] == atom)
+    ]
+    rows = np.arange(len(crowd.radii))
+    return _Surroundings(
+        {slot for slot, _ in near},
+        np.concatenate([rows[crowd.rows[slot]] for slot, _ in near]),
+        np.repeat(shifts, sizes, axis=0),
+        np.reshape(bonded, (-1, 2)).astype(int).T,
+    )
+
+
+def _clash_function(rod, crowd, around):
+    """Return a function from twists of a linker to its overlap with others.
+
+    On a full turn, most atoms never come near any other. Only the pairs that
+    do are kept, with the terms of their squared distance
+    ``base - 2 * (cosine * cos(twist) + sine * sin(twist))``.
+    """
+    own_radii = crowd.radii[crowd.rows[rod.slot]]
+    along, right, up = rod.body[crowd.atoms[rod.slot]].T[:, :, np.newaxis]
+    distance = np.hypot(right, up)
+
+    radii = crowd.radii[around.rows]
+    others = crowd.positions[around.rows] + around.shifts - rod.center
+    other_along, other_right, other_up = (others @ rod.frame.T).T
+    other_distance = np.hypot(other_right, other_up)
+    # Most atoms are outside of the cylinder in which the linker turns.
+    reach = own_radii.max() + radii
+    inside = (
+        (other_along > along.min() - reach)
+        & (other_along < along.max() + reach)
+        & (other_distance < distance.max() + reach)
+    )
+    radii, other_along, other_right, other_up, other_distance = (
+        values[inside]
+        for values in (
+            radii,
+            other_along,
+            other_right,
+            other_up,
+            other_distance,
+        )
+    )
+
+    limits = own_radii[:, np.newaxis] + radii
+    apart = (along - other_along) ** 2
+    close = apart + (distance - other_distance) ** 2 < limits**2
+    own, other = around.bonded[:, inside[around.bonded[1]]]
+    close[own, (np.cumsum(inside) - 1)[other]] = False
+
+    limits = limits[close]
+    base = (apart + distance**2 + other_distance**2)[close]
+    cosine = (right * other_right + up * other_up)[close]
+    sine = (right * other_up - up * other_right)[close]
+
+    def clash(twists):
+        """Return the overlap at each twist."""
+        twists = np.asarray(twists)[..., np.newaxis]
+        squares = base - 2 * (cosine * np.cos(twists) + sine * np.sin(twists))
+        distances = np.sqrt(np.maximum(squares, 0.0))
+        return np.sum(np.maximum(1 - distances / limits, 0.0) ** 2, axis=-1)
+
+    return clash
+
+
+@dataclass(frozen=True, slots=True)
+class JointReport:
+    """How well the blocks of a framework meet.
+
+    Attributes
+    ----------
+    residuals : numpy.ndarray of shape (n_slots, 2)
+        For both ends of every edge slot, the angle between the planes of the
+        two blocks minus the angle these groups prefer, as an absolute value
+        in degrees. Without a linker, or with a straight one, both ends hold
+        the value for the two nodes. NaN for node slots and where a plane is
+        missing.
+    strain : float
+        Sum over all joints of the energy above that of the preferred twist,
+        and of the squares of gaps and bends, with their weights.
+    """
+
+    residuals: np.ndarray
+    strain: float
+
+
+def measure_joints(topology, edges, bbs, permutations, groups=None):
+    """Measure how far all joints are from what the blocks prefer.
+
+    Parameters
+    ----------
+    topology : Topology
+        The scaled net the blocks were placed on.
+    edges : list of EdgeEnds
+        Ends of all edge slots.
+    bbs : list of BuildingBlock or None
+        Placed building blocks by slot.
+    permutations : list
+        Connection-point permutations by slot.
+    groups : list of Groups or None, optional
+        The groups of ``bbs`` if they are known.
+
+    Returns
+    -------
+    JointReport
+    """
+    cell = topology.atoms.cell[:]
+    if groups is None:
+        groups = groups_by_slot(bbs)
+    residuals = np.full((topology.n_slots, 2), np.nan)
+    strain = 0.0
+
+    def twist(first, second, gap=0.0):
+        """Return the residual of a joint and add its energy to the strain."""
+        nonlocal strain
+        residual, energy = _compare_with_preferred(first, second, gap)
+        strain += energy
+        return residual
+
+    def shape(first, second, shift):
+        """Add the gap and the bend between two connection points."""
+        nonlocal strain
+        (here, out), (there, back) = (
+            _hook(bbs[slot], groups[slot], point)
+            for slot, point in (first, second)
+        )
+        bend = np.arccos(np.clip(-out @ back, -1.0, 1.0))
+        strain += STRETCH_WEIGHT * np.sum((there + shift - here) ** 2)
+        strain += BEND_WEIGHT * bend**2
+
+    for edge in edges:
+        starts, stops = (
+            (node, permutations[node][connection])
+            for node, connection in zip(
+                edge.nodes, edge.connections, strict=True
+            )
+        )
+        shift = np.array(edge.image) @ cell
+        linker = bbs[edge.slot]
+        if linker is None:
+            axis = topology.neighbor_list[edge.slot][1].distance_vector
+            shape(starts, stops, shift)
+        else:
+            ends = [(edge.slot, point) for point in permutations[edge.slot]]
+            first, second = linker.connection_points[
+                np.asarray(permutations[edge.slot])
+            ]
+            axis = second - first
+            shape(starts, ends[0], 0.0)
+            shape(ends[1], stops, shift)
+
+        frame = axis_frame(axis)
+        nodes = [
+            groups[slot].tips(point, frame, side)
+            for (slot, point), side in ((starts, 1), (stops, -1))
+        ]
+        if linker is None:
+            residuals[edge.slot] = twist(*nodes)
+        elif groups[edge.slot].is_straight:
+            residuals[edge.slot] = twist(*nodes, np.linalg.norm(axis))
+        else:
+            residuals[edge.slot] = [
+                twist(node, groups[slot].tips(point, frame, side))
+                for node, (slot, point), side in zip(
+                    nodes, ends, (-1, 1), strict=True
+                )
+            ]
+    return JointReport(residuals, strain)
+
+
+def _compare_with_preferred(first, second, gap):
+    """Return how far a joint is from its preferred twist.
+
+    Returns
+    -------
+    residual : float
+        Difference (degrees) between the angle of the two planes and the
+        preferred one. NaN if a plane is missing.
+    energy : float
+        What the joint would gain by turning to the preferred twist.
+    """
+    start = _coplanar_twist(first, second)
+    twists = np.append((start or 0.0) + TWISTS, 0.0)
+    *scan, now = joint_energy(first, second.turned(twists), gap)
+    scan = np.array(scan)
+    # The scan may just miss the lowest energy, and nothing is better than that.
+    energy = max(float(now - scan.min()), 0.0)
+    if start is None:
+        return np.nan, energy
+    # Planes are the same after half a turn, and after a reflection.
+    angles = np.degrees([start, preferred_twist(scan)]) % 180
+    angles = np.minimum(angles, 180 - angles)
+    return abs(angles[0] - angles[1]), energy
+
+
+def _hook(bb, groups, point):
+    """Return a connection point and the direction of the bond through it."""
+    here = bb.connection_points[point]
+    return here, unit(here - bb.atoms.positions[groups.attached[point]])
+
+
+def axis_frame(axis):
+    """Return a right-handed frame, as rows, whose first vector is an axis.
+
+    The other two follow from a fixed direction in space, so parallel axes
+    get the same frame whatever the numerical noise in them.
+    """
+    axis = unit(axis)
+    up = cross(axis, REFERENCE)
+    if up @ up < 1e-6:
+        up = cross(axis, REFERENCE[::-1])
+    up = unit(up)
+    return np.array([axis, cross(up, axis), up])
+
+
+def unit(vectors):
+    """Return vectors scaled to length one."""
+    vectors = np.asarray(vectors, dtype=float)
+    return vectors / np.linalg.norm(vectors, axis=-1, keepdims=True)
+
+
+def cross(a, b):
+    """Return the cross product of two vectors.
+
+    Many times faster than :func:`numpy.cross` for a single pair.
+    """
+    return np.array(
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    )
