@@ -277,7 +277,7 @@ that leaves out only rule 1. One, zinc benzimidazolate on `rho`, ended with less
    cut from them are not quite. Of all arrangements within this limit, the most symmetric one is
    taken. ZIF-7 needs this: the best arrangement without its threefold axis has 0.21 per joint
    and the one with it 0.24. So does `nbo` with `N409` and `E14`: the search finds a rhombohedral
-   arrangement with 0.83, and nothing better came out of 150 random starts, but the cubic one with 1.00
+   arrangement with 0.83, and nothing better came out of 1200 random starts, but the cubic one with 1.00
    is taken. MOF-101 has the same net and a bromine atom more on its linker (COD 4114576). It is cubic
    with a volume of 10,087 Å³. The cubic arrangement has 10,291 Å³ and the other one 9,404 Å³.
 2. Of several that are equally symmetric, the one with the least strain is taken. One limit for
@@ -329,7 +329,7 @@ The last step of settling tries the lattice that it was given. The blocks keep t
 found for them meanwhile. Without it, a structure on a ridge went down on either side: `nbo` with
 `N409` and `E6` had a volume between 26,731 and 27,740 Å³ and a strain of 0.86, and its atoms had not
 the symmetry that `info["settled_symmetry"]` named. Now seven descriptions give 18,957 Å³ in R-3m
-with 0.72, the least that was found from 150 random starts, too.
+with 0.72, the least that was found from 1200 random starts, too.
 
 What is left has two reasons. Of several arrangements that are equally good within the tolerances,
 the first one is taken, and other names change the order. Most often, this happens before anything
