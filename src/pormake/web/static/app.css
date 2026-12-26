@@ -70,6 +70,7 @@ input, select, textarea, button, .button {
   color: var(--text);
   font: inherit;
 }
+select { height: 2rem; } /* Safari does not know its least height */
 button, .button { cursor: pointer; white-space: nowrap; }
 .button { display: inline-flex; align-items: center; text-decoration: none; }
 button:disabled, input:disabled { opacity: 0.5; cursor: default; }
@@ -296,6 +297,7 @@ pre {
   #blocks { max-height: 22rem; overflow-y: auto; }
   #viewer { height: 20rem; }
   input, select, textarea, button, .button { min-height: 2.5rem; }
+  select { height: 2.5rem; }
   #tagline { display: none; }
   #areas { order: 1; width: 100%; margin-top: 0.5rem; }
   #work-message { order: 2; }

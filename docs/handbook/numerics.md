@@ -316,6 +316,11 @@ that leaves out only rule 1. One, zinc benzimidazolate on `rho`, ended with less
    arrangement with 0.83, and nothing better came out of 1200 random starts, but the cubic one with 1.00
    is taken. MOF-101 has the same net and a bromine atom more on its linker (COD 4114576). It is cubic
    with a volume of 10,087 Å³. The cubic arrangement has 10,291 Å³ and the other one 9,404 Å³.
+   The search with a small group can lead to an arrangement with a larger one. So the symmetry
+   of the arrangement with the least strain is measured before it is compared. Without that, a
+   crystal on `dia` (`BIBBUL` in CoRE MOF 2019) came out with 0.170 in P2₁2₁2₁ and a cell that is
+   42 % off. The arrangement with 0.133 was found in P2₁ only, but has P2₁2₁2₁, too, and its cell
+   is within 1.7 % of the crystal.
 2. Of several that are equally symmetric, the one with the least strain is taken. One limit for
    both would be wrong: a single net of COF-300 has nearly the shape of the crystal at a strain of
    1.05, and larger cells of the same symmetry, which do not, at 1.09 and 1.26.

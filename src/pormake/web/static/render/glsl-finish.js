@@ -35,9 +35,9 @@ vec4 fetchHistory(vec2 place) {
   vec2 p0 = (middle - 1.0) / size;
   vec2 p3 = (middle + 2.0) / size;
   vec2 p12 = (middle + w2 / w12) / size;
-  vec4 sum = texture(uHistory, vec2(p12.x, p0.y)) * w12.x * w0.y + texture(uHistory, vec2(p0.x, p12.y)) * w0.x * w12.y
-    + texture(uHistory, p12) * w12.x * w12.y + texture(uHistory, vec2(p3.x, p12.y)) * w3.x * w12.y
-    + texture(uHistory, vec2(p12.x, p3.y)) * w12.x * w3.y;
+  vec4 sum = textureLod(uHistory, vec2(p12.x, p0.y), 0.0) * w12.x * w0.y + textureLod(uHistory, vec2(p0.x, p12.y), 0.0) * w0.x * w12.y
+    + textureLod(uHistory, p12, 0.0) * w12.x * w12.y + textureLod(uHistory, vec2(p3.x, p12.y), 0.0) * w3.x * w12.y
+    + textureLod(uHistory, vec2(p12.x, p3.y), 0.0) * w12.x * w3.y;
   float total = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
   return max(sum / total, 0.0);
 }
@@ -47,7 +47,7 @@ void main() {
   vec4 now = texelFetch(uColor, pixel, 0);
   vec2 place = gl_FragCoord.xy / uSize;
   if (uIsStill) {
-    result = mix(texture(uHistory, place), now, uShare);
+    result = mix(textureLod(uHistory, place, 0.0), now, uShare);
     return;
   }
   // The edges of a part move with the part and not with what is behind it.
@@ -144,8 +144,8 @@ out vec4 result;
 void main() {
   vec2 step = 1.0 / vec2(textureSize(uColor, 0));
   vec2 at = 2.0 * gl_FragCoord.xy * step;
-  vec4 sum = 0.5 * texture(uColor, at);
-  for (int i = 0; i < 4; i += 1) sum += 0.125 * texture(uColor, at + step * (2.0 * vec2(i & 1, i >> 1) - 1.0) * 1.5);
+  vec4 sum = 0.5 * textureLod(uColor, at, 0.0);
+  for (int i = 0; i < 4; i += 1) sum += 0.125 * textureLod(uColor, at + step * (2.0 * vec2(i & 1, i >> 1) - 1.0) * 1.5, 0.0);
   result = min(sum, 60.0);
 }`;
 export const BLOOM_UP = `${HEAD}
@@ -158,7 +158,7 @@ void main() {
   vec4 sum = vec4(0.0);
   for (int y = -1; y <= 1; y += 1) {
     for (int x = -1; x <= 1; x += 1) {
-      sum += float((2 - abs(x)) * (2 - abs(y))) / 16.0 * texture(uColor, at + step * vec2(x, y));
+      sum += float((2 - abs(x)) * (2 - abs(y))) / 16.0 * textureLod(uColor, at + step * vec2(x, y), 0.0);
     }
   }
   result = mix(texelFetch(uFiner, ivec2(gl_FragCoord.xy), 0), sum, 0.6);
@@ -236,10 +236,10 @@ float lineAt(vec2 at) {
 void main() {
   vec2 place = gl_FragCoord.xy / uSize;
   if (uIsForFile) place.y = 1.0 - place.y;
-  vec4 light = mix(texture(uFrom, place), texture(uColor, place), uMix);
+  vec4 light = mix(textureLod(uFrom, place, 0.0), textureLod(uColor, place, 0.0), uMix);
   if (uIsLinear) { result = light; return; }
   float alpha = light.a; // glare does not make anything see-through
-  light = mix(light, texture(uBloom, place), uGlare);
+  light = mix(light, textureLod(uBloom, place, 0.0), uGlare);
   vec3 c = uExposure * light.rgb / max(light.a, 1e-4);
   float peak = max(largest(c), 1e-6);
   float shown = film(peak);
@@ -262,4 +262,4 @@ export const COPY = `${HEAD}
 uniform sampler2D uColor;
 uniform vec2 uSize;
 out vec4 result;
-void main() { result = texture(uColor, gl_FragCoord.xy / uSize); }`;
+void main() { result = textureLod(uColor, gl_FragCoord.xy / uSize, 0.0); }`;

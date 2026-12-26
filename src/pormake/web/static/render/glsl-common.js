@@ -244,7 +244,7 @@ vec3 backdrop(vec3 w, vec2 place) {
 export const MATERIALS = `
 uniform sampler2D uAlbedo; // see albedo.js
 vec2 fetchAlbedo(float cosine, float roughness) {
-  return texture(uAlbedo, (vec2(cosine, roughness) * 31.0 + 0.5) / 32.0).rg;
+  return textureLod(uAlbedo, (vec2(cosine, roughness) * 31.0 + 0.5) / 32.0, 0.0).rg;
 }
 float normalReflectance(float index) { return square((index - 1.0) / (index + 1.0)); }
 
@@ -270,7 +270,7 @@ float visibility(float alpha, float nl, float nv) {
 }
 vec3 fresnel(vec3 f0, float cosine) {
   float grazing = min(1.0, 50.0 * f0.g);
-  return f0 + (grazing - f0) * pow(1.0 - cosine, 5.0);
+  return f0 + (grazing - f0) * pow(max(1.0 - cosine, 0.0), 5.0);
 }
 // The normal of a small mirror that is seen from v, as in albedo.js. The
 // surface lies in x and y.
