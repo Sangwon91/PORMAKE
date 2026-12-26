@@ -968,22 +968,24 @@ C24H6O18Zn6 [15.14 15.14  6.8 ] largest gap: 0.00
 C22H20N2O8Zn2 [10.94 10.94  9.62] largest gap: 0.00
 ```
 
-PORMAKE has 1,800 rods and 437 sheets from published crystals. `find_periodic_blocks` finds them by their elements, their number of connection points, and the net or linker that they have in crystals:
+PORMAKE has 1,704 rods and 407 sheets from published crystals. `find_periodic_blocks` finds them by their elements, their number of connection points, and the net or linker that they have in crystals:
 
 ```python
 import pormake as pm
 
 for entry in pm.find_periodic_blocks(kind="rod", metals="Fe", linker="E14")[:3]:
-    print(entry.name, entry.formula, entry.n_connection_points, entry.nets, entry.refcode)
+    print(entry.name, entry.formula, entry.n_connection_points, entry.nets, entry.source, entry.hydrogen)
 ```
 
 ```text
-R11 C4Fe2O10 4 ('sql',) POJTUE
-R52 C4H2Fe2O10 4 ('sql',) SADMUH
+R52 C4H2Fe2O10 4 ('sql',) SADMUH complete
+R11 C4Fe2O10 4 ('sql',) POJTUE incomplete
 R1006 C6H6Fe2N24 6 ('hxl',) ZARTAP02
 ```
 
-`database.get_bb("R1")` loads one by its name, like any other block. Each entry names the crystal that it was cut from (`refcode`, `doi`). They are from CoRE MOF 2019, where the solvent was removed, also from metal atoms.
+`database.get_bb("R1")` loads one by its name, like any other block. Each entry names the crystal that it was cut from (`source`, `doi`). They are from CoRE MOF 2019, where the solvent was removed, also from metal atoms.
+
+X-rays hardly see hydrogen, so some crystals lack it. `R11` and `R52` are the same rod, but only `R52` has the hydrogen on the oxygen atoms between the iron atoms. `hydrogen` tells which one is `"complete"`, if the charge of the metal atoms tells it, and `twins` names the others. The complete one comes first.
 
 Rods can fit together in several ways that are equally good. `build` returns one of them and says so on the screen; `build_all` returns all that were found.
 

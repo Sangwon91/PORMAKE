@@ -32,8 +32,11 @@ whose atoms only linkers hold together, such as a row of metal atoms.
   A name never changes and is never used again. New blocks get the next numbers, whatever their
   number of crystals. The nine blocks that were there keep their names.
 - **An index** has one line for each block: atoms, connection points, periods, nets, linkers, the number of
-  crystals, refcode and DOI. `find_periodic_blocks`, the command line, the page and the decomposer read
+  crystals, refcode, DOI and what is known about hydrogen. `find_periodic_blocks`, the command line, the page and the decomposer read
   it instead of the files.
+- **Wrong atoms** are looked for in each block by itself, because a crystal with a mistake gives blocks
+  with the same mistake, and passes the proof. The rules and what they miss are in
+  [Data sources](../handbook/data-sources.md#atoms-that-cannot-be).
 - **The source** is in every file, as the license of CoRE MOF 2019 (CC BY 4.0) asks.
 
 `.github/scripts/add_periodic_blocks.py` does this with the libraries of
