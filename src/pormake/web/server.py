@@ -49,6 +49,9 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
     """Answer every request in its own thread, so that builds block nobody."""
 
     daemon_threads = True
+    # Elsewhere this lets a page start again right after it was stopped. On
+    # Windows it lets two pages have the same port, and one of them no visitor.
+    allow_reuse_address = sys.platform != "win32"
 
     def __init__(self, host: str, port: int, app: Application) -> None:
         self.page = app
