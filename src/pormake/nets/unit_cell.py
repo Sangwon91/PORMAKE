@@ -320,11 +320,10 @@ def edge_orbit(
     """
     vertex_images = []
     offsets = []
-    for i, shift in zip(index, image, strict=True):
-        exact = vertices.positions[i] + shift
-        j, offset, _ = vertices.locate(
-            symmetry.images(exact), vertices.types[i]
-        )
+    for exact, node_type in zip(
+        vertices.positions[index] + image, vertices.types[index], strict=True
+    ):
+        j, offset, _ = vertices.locate(symmetry.images(exact), node_type)
         vertex_images.append(j)
         offsets.append(offset)
     ends = np.stack(vertex_images, axis=1)

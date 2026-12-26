@@ -359,15 +359,11 @@ def count_cosets(basis: NDArray[np.int64]) -> int:
     Only points in the span of the sublattice count. Their number is the
     greatest common divisor of all minors of the triangular basis.
     """
-    match len(basis):
-        case 0:
-            return 1
-        case 1:
-            minors = basis[0]
-        case 2:
-            minors = np.cross(*basis)
-        case _:
-            return int(basis.diagonal().prod())
+    if len(basis) == 0:
+        return 1
+    if len(basis) > 2:
+        return int(basis.diagonal().prod())
+    minors = basis[0] if len(basis) == 1 else np.cross(*basis)
     return int(np.gcd.reduce(minors))
 
 
@@ -477,12 +473,11 @@ def adjugate[Integer: (np.int64, np.object_)](
 
     Where the numbers may exceed 64 bits, the matrix holds Python integers.
     """
-    match len(matrix):
-        case 0 | 1:
-            return np.ones_like(matrix)
-        case 2:
-            (a, b), (c, d) = matrix
-            return np.array([[d, -b], [-c, a]], dtype=matrix.dtype)
+    if len(matrix) < 2:
+        return np.ones_like(matrix)
+    if len(matrix) == 2:
+        (a, b), (c, d) = matrix
+        return np.array([[d, -b], [-c, a]], dtype=matrix.dtype)
     x, y, z = matrix
     columns = [_cross(y, z), _cross(z, x), _cross(x, y)]
     return np.array(columns, dtype=matrix.dtype).T

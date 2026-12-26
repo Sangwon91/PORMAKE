@@ -7,6 +7,7 @@ file is only fetched again when :meth:`RcsrClient.update` is called.
 Programs without network or cache can hand over the files themselves.
 """
 
+import contextlib
 import difflib
 import hashlib
 import http.client
@@ -18,9 +19,10 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import override
 
 from ..platform.log import logger
 from .net import NetDescription, NetFormatError
@@ -86,6 +88,7 @@ class TopologyNotFoundError(KeyError):
         super().__init__(message + suggestion)
         self.suggestion = suggestion
 
+    @override
     def __str__(self) -> str:
         """Return the message; ``KeyError`` would return its ``repr``."""
         return str(self.args[0])
@@ -500,7 +503,8 @@ def _decode(content: bytes) -> str:
     # Some editors put a mark at the start, which would hide the first record.
     text = content.decode("utf-8-sig", errors="replace")
     # A file that was cut off can still hold thousands of good records.
-    if text.rstrip()[-20:].split()[-2:] != ["start", "-1"]:
+    last_words = text.rstrip()[-20:].split()[-2:]
+    if last_words != ["start", "-1"]:
         raise ValueError("not a complete RCSR data file (no end marker)")
     return text
 
@@ -517,8 +521,11 @@ def _read_given(
     ValueError
         If two of them are the same one of RCSR's files.
     """
-    if isinstance(files, str | os.PathLike):
-        files = [files]
+    match files:
+        case str() | os.PathLike():
+            files = [files]
+        case Iterable():
+            pass
     given = {}
     for file in files:
         # No path has several lines, and a download may have been empty.
@@ -546,42 +553,57 @@ def _read_given(
     return {f.name: given[f.name] for f in _DATA_FILES if f.name in given}
 
 
-class _QuickConnection(http.client.HTTPConnection):
-    """Mixin for a connection that waits longer for data than for a peer."""
+@contextlib.contextmanager
+def _connecting(connection: http.client.HTTPConnection) -> Generator[None]:
+    """Let a connection wait longer for data than for a peer.
 
-    def connect(self) -> None:
-        """Connect within ``CONNECT_SECONDS`` per address of the host."""
-        read_timeout, self.timeout = self.timeout, CONNECT_SECONDS
-        super().connect()
-        self.sock.settimeout(read_timeout)
+    It has ``CONNECT_SECONDS`` per address of the host to connect.
+    """
+    read_timeout, connection.timeout = connection.timeout, CONNECT_SECONDS
+    yield
+    connection.sock.settimeout(read_timeout)
 
 
-class _HTTPConnection(_QuickConnection, http.client.HTTPConnection):
+class _HTTPConnection(http.client.HTTPConnection):
     """Plain connection with two timeouts."""
 
+    @override
+    def connect(self) -> None:
+        """Connect within ``CONNECT_SECONDS`` per address of the host."""
+        with _connecting(self):
+            super().connect()
 
-class _HTTPSConnection(_QuickConnection, http.client.HTTPSConnection):
+
+class _HTTPSConnection(http.client.HTTPSConnection):
     """Encrypted connection with two timeouts."""
+
+    @override
+    def connect(self) -> None:
+        """Connect within ``CONNECT_SECONDS`` per address of the host."""
+        with _connecting(self):
+            super().connect()
 
 
 class _HTTPHandler(urllib.request.HTTPHandler):
     """Make :mod:`urllib` use the connection above."""
 
+    @override
     def http_open(
-        self, request: urllib.request.Request
+        self, req: urllib.request.Request
     ) -> http.client.HTTPResponse:
         """Open a plain connection."""
-        return self.do_open(_HTTPConnection, request)
+        return self.do_open(_HTTPConnection, req)
 
 
 class _HTTPSHandler(urllib.request.HTTPSHandler):
     """Make :mod:`urllib` use the connection above."""
 
+    @override
     def https_open(
-        self, request: urllib.request.Request
+        self, req: urllib.request.Request
     ) -> http.client.HTTPResponse:
         """Open an encrypted connection."""
-        return self.do_open(_HTTPSConnection, request)
+        return self.do_open(_HTTPSConnection, req)
 
 
 def _fetch(url: str, etag: str | None) -> tuple[bytes, str] | None:

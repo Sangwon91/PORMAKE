@@ -11,6 +11,7 @@ import ase
 import numpy as np
 from numpy.typing import NDArray
 
+from ..platform.ase_values import cell_of
 from ..platform.local_structure import LocalStructure, Normalization
 from .neighbor_list import NeighborList
 from .net import NetConnectivityError
@@ -24,9 +25,18 @@ class NetSlots:
     :meth:`update_properties` derives the others from them.
     """
 
-    atoms: ase.Atoms
-    neighbor_list: NeighborList
-    local_structure_func: Normalization | None
+    def __init__(
+        self,
+        atoms: ase.Atoms,
+        neighbor_list: NeighborList,
+        local_structure_func: Normalization | None,
+    ) -> None:
+        """Take over the slots and derive everything else."""
+        self.atoms = atoms
+        self.neighbor_list = neighbor_list
+        self.local_structure_func = local_structure_func
+        self._validate()
+        self.calculate_properties()
 
     def update_properties(self) -> None:
         """Validate the connectivity and refresh everything derived.
@@ -40,6 +50,11 @@ class NetSlots:
         NetConnectivityError
             If the neighbor list does not match ``atoms``.
         """
+        self._validate()
+        self.calculate_properties()
+
+    def _validate(self) -> None:
+        """Read the names, and refuse neighbors that do not match ``atoms``."""
         self.name: str = self.atoms.info["name"]
         self.spacegroup: str = self.atoms.info["spacegroup"]
         if not self.check_validity():
@@ -47,7 +62,6 @@ class NetSlots:
                 f"net {self.name}: the neighbor list does not match the "
                 "coordination numbers"
             )
-        self.calculate_properties()
 
     def check_coordination_numbers(self) -> bool:
         """Verify each slot's neighbor count matches its expected CN.
@@ -455,5 +469,5 @@ class NetSlots:
         ``vectors`` run between two slots through whichever images are
         neighbors, ``displacements`` between the same slots in the cell.
         """
-        shift = (vectors - displacements) @ np.linalg.inv(self.atoms.cell[:])
+        shift = (vectors - displacements) @ np.linalg.inv(cell_of(self.atoms))
         return np.rint(shift).astype(int)

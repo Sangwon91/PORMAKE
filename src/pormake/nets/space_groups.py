@@ -82,7 +82,7 @@ def symmetry_operations(
     """
     name = symbol
     # "R-3mH" is accepted as well.
-    if name.endswith(("H", "R")) and name[-2:-1] != ":":
+    if name.endswith(("H", "R")) and not name.endswith((":H", ":R")):
         name = f"{name[:-1]}:{name[-1]}"
     operations = _table().get(name.replace(" ", ""))
     if operations is None:
@@ -130,7 +130,7 @@ def _affine_matrix(operation: str) -> NDArray[np.float64]:
     for i, coordinate in enumerate(operation.split(",")):
         matrix[i] = 0.0
         for sign, axis, numerator, denominator in _TERM.findall(coordinate):
-            factor = -1.0 if sign == "-" else 1.0
+            factor = float(f"{sign}1")
             if axis:
                 matrix[i, "xyz".index(axis)] = factor
             else:
