@@ -352,7 +352,9 @@ methods are the same as well. Please check these points:
   You can choose the style, material and light, see coordination polyhedra, the pore
   surface and the largest sphere that fits, fly through the pores, measure distances
   and angles, and save pictures up to 4K (PNG), a film of a turn (MP4) and the model for
-  Blender or a phone (GLB). It needs a browser with WebGL2.
+  Blender or a phone (GLB). It needs a browser with WebGL2, and was tried in Chrome, in
+  Firefox and in WebKit, the engine of Safari. Where path tracing is not possible, the
+  picture at rest is the one in motion, and the page says so.
 - `Topology.from_net` builds a topology from a description that is not in a file, and
   `Topology.get_edge_ends` tells which nodes an edge joins.
 - `Framework.bond_images`: the cell in which the second atom of each bond lies. It stays
@@ -370,7 +372,8 @@ methods are the same as well. Please check these points:
   makes pictures without a view, and `destroy` gives everything back. The
   [Handbook](./docs/handbook/architecture.md#the-3d-view-for-other-pages) says what they can
   rely on. `onDraw` tells when there is a new picture to copy, and every drawn bond names its
-  two atoms.
+  two atoms. If the browser takes the graphics processor away, a view gets it back with a
+  new `canvas`.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - Type information for type checkers (`py.typed`). All functions for nets, building blocks
   and the database are annotated, and mypy checks that this is right.
