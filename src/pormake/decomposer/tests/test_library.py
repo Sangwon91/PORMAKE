@@ -316,8 +316,8 @@ def test_an_interruption_leaves_no_half_of_a_block(
 
     def stop_half_way(self, filename):
         write(self, filename)
-        text = Path(filename).read_text()
-        Path(filename).write_text(text[: len(text) // 2])
+        text = Path(filename).read_text(encoding="utf-8")
+        Path(filename).write_text(text[: len(text) // 2], encoding="utf-8")
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:

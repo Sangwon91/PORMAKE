@@ -206,7 +206,11 @@ def memory_of(pid: int) -> int:
     """
     if sys.platform == "linux":
         try:
-            pages = Path(f"/proc/{pid}/statm").read_text().split()[1]
+            pages = (
+                Path(f"/proc/{pid}/statm")
+                .read_text(encoding="utf-8")
+                .split()[1]
+            )
         except OSError:  # it has ended
             return 0
         return int(pages) * os.sysconf("SC_PAGE_SIZE")

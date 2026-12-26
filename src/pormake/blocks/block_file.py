@@ -37,7 +37,7 @@ def read_building_block_xyz(bb_file: str | Path) -> ase.Atoms:
     """
     name = Path(bb_file).stem
 
-    with Path(bb_file).open() as f:
+    with Path(bb_file).open(encoding="utf-8") as f:
         lines = f.readlines()
 
     n_atoms = int(lines[0])
