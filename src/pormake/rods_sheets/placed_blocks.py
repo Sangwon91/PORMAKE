@@ -63,6 +63,8 @@ class Meeting(NamedTuple):
         The layer in which that one lies.
     places : numpy.ndarray of shape (n, 3)
         Where it is.
+    elements : list of (str, str)
+        The element of the atom in the block, and of the one in the linker.
     """
 
     own: NDArray[np.int64]
@@ -70,6 +72,7 @@ class Meeting(NamedTuple):
     others: NDArray[np.int64]
     layers: NDArray[np.int64]
     places: NDArray[np.float64]
+    elements: list[tuple[str, str]]
 
 
 def locate(
@@ -222,6 +225,7 @@ def find_ends(
     shift_of_layer = task.steps[step] @ task.lattice
     anchors, places = targets.anchors.copy(), targets.anchor_points
     layers = np.zeros(len(points), dtype=int)
+    symbols = np.empty(len(points), dtype="U2")
     for end, node in enumerate(edge.nodes):
         block = located.nodes[node]
         mine = np.arange(len(points)) // linker.size == end
@@ -230,6 +234,7 @@ def find_ends(
             atoms, vectors = block.find_anchors()
             anchors[mine] = atoms[mine_points]
             places[mine] = targets.points[mine] + vectors[mine_points]
+        symbols[mine] = np.array(block.atoms.symbols)[anchors[mine]]
         # The second block may be the one of a cell further on, and the
         # cell vectors need not be level.
         image = end * edge.image @ solution.cell
@@ -239,11 +244,15 @@ def find_ends(
     places = places + shift_of_layer
     blocks = located.linkers.get(task.slots[edge.slot, step])
     if blocks is None:
-        return Meeting(anchors[::-1], places[::-1], anchors, layers, places)
-    if blocks[n].replaces is None:
-        sites = linker.sites.ordered(link.order).moved(matrix, shift)
-        own_places = sites.anchor_points + shift_of_layer
-        return Meeting(sites.anchors, own_places, anchors, layers, places)
-    own = blocks[n].anchors[list(link.order)]
-    own_places = blocks[n].atoms.positions[own]
-    return Meeting(own, own_places, anchors, layers, places)
+        own, own_places, facing = anchors[::-1], places[::-1], symbols[::-1]
+    else:
+        if blocks[n].replaces is None:
+            sites = linker.sites.ordered(link.order).moved(matrix, shift)
+            own = sites.anchors
+            own_places = sites.anchor_points + shift_of_layer
+        else:
+            own = blocks[n].anchors[list(link.order)]
+            own_places = blocks[n].atoms.positions[own]
+        facing = np.array(blocks[n].atoms.symbols)[own]
+    elements = list(zip(symbols.tolist(), facing.tolist(), strict=True))
+    return Meeting(own, own_places, anchors, layers, places, elements)

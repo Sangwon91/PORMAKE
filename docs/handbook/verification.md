@@ -76,6 +76,7 @@ without its tests. Every function needs annotations, private ones included.
 | Caps, open ends or the exchange of blocks | `src/pormake/assembly/tests/test_build_defects.py`, `src/pormake/assembly/tests/test_build_open_ends.py`, `src/pormake/assembly/tests/test_capping.py` | UiO-66, MOF-5, HKUST-1 and ZIF-8 with defects equal the whole structures within 1e-6 ångström, but for the slots beside a defect |
 | Which linkers chance takes out | `src/pormake/assembly/tests/test_draws.py`, `src/pormake/web/tests/test_web_defects.py`, `src/pormake/web/tests/test_web_missing.py` | As many are missing as reported, the draws of two types are independent, and the page, the command and the Python code leave out the same ones |
 | Rods and sheets | `src/pormake/rods_sheets/tests/test_build_periodic.py`, `src/pormake/blocks/tests/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
+| Bonds between rods, sheets and linkers | `src/pormake/rods_sheets/tests/test_joint_lengths.py` | Lengths of Zn–N, P–C, As–C and S–C bonds are those of crystals. No bond between a bundled block and carbon, nitrogen or oxygen has an unusual length. The ring of MOF-74 is the right way round for 11 rods |
 | Rods or sheets next to finite blocks, or rods in several directions | `src/pormake/rods_sheets/tests/test_block_net.py`, `src/pormake/rods_sheets/tests/test_mixed_nets.py`, `src/pormake/decomposer/tests/test_any_directions.py` | Cells of blocks made by hand are those that can be written down. MOF-74 on `etb` has the cell and the bonds of the crystal. Four crystals of CoRE MOF 2019 are built again from their bonds, and two of them follow from blocks and a layer net alone |
 | Longer rods, wider sheets, or what is missing there | `src/pormake/rods_sheets/tests/test_periodic_defects.py`, `src/pormake/nets/tests/test_repeats.py`, `src/pormake/web/tests/test_web_missing.py` | MOF-74, MIL-53 and pillared layers in larger cells are the same crystals with the same gaps. With a defect, exactly the atoms of the missing blocks are gone, the caps are there, and no other atom has moved |
 | Which folder uses which, or where a file is | `tests/test_folders.py` | Every dependency is listed with its reason, folders use only the modules that others declare, no class replaces a private part of a base class from another folder, no module depends on itself, and no file lies beside the folders |
@@ -143,8 +144,23 @@ choice of the twist and the settling. The number of atoms and bonds must be equa
 there by more than 0.01.
 
 For any other pair of blocks, look at `info["max_joint_length"]` first. Bonds between
-blocks are about 1.5 ångström long. Much longer ones mean that the blocks do not suit the
-net, even if `max_rmsd` is small.
+blocks are about 1.5 ångström long, or about 2.1 between a metal atom and a nitrogen atom.
+Much longer ones mean that the blocks do not suit the net, even if `max_rmsd` is small.
+
+Lengths of bonds between a bundled rod or sheet and a linker that it does not have in its
+crystal, next to those that are measured (most are checked by
+`src/pormake/rods_sheets/tests/test_joint_lengths.py`):
+
+| Bond | Blocks | PORMAKE (Å) | Measured (Å) |
+| --- | --- | --- | --- |
+| Zn–N | `Zn2-bdc2` with `E_pyrazine`, `E_bipyridine` | 2.08 | 2.08 in Zn2(bdc)2(dabco) |
+| P–C | All 109 blocks with such ends | 1.80 (1.75 to 1.92) | 1.80 |
+| As–C | `R423` with `E44` | 1.89 | 1.90 |
+| S–C | All 43 blocks with such ends | 1.77 (1.74 to 1.87) | 1.77 |
+| C–C | All 1,519 blocks with such ends | 1.50 (1.45 to 1.55) | 1.49 in CPO-27-Mg |
+| C–C, C–O | `R50` (Mg) with `dobdc-ring` | 1.53, 1.34 | 1.49, 1.34 in CPO-27-Mg |
+
+The crystals are in `tests/data/crystals`. The other values are the usual lengths for sp2 carbon.
 
 ## How many crystals come out right
 

@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -11,6 +11,7 @@ from ..assembly.twist import MAX_CHAIN_BEND, MAX_OUT_OF_PLANE_SPREAD, unit
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from .block_net import Block
+from .joint_lengths import Arm, arms_of
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,8 @@ class Sites:
         Index of the atom each ``X`` atom is bonded to.
     lengths : numpy.ndarray of shape (n,)
         Length of that bond.
+    arms : tuple of Arm
+        What decides how long a bond through each point is.
     """
 
     points: NDArray[np.float64]
@@ -37,6 +40,7 @@ class Sites:
     normals: NDArray[np.float64]
     anchors: NDArray[np.int64]
     lengths: NDArray[np.float64]
+    arms: tuple[Arm, ...]
 
     @property
     def anchor_points(self) -> NDArray[np.float64]:
@@ -49,12 +53,11 @@ class Sites:
         shift: NDArray[np.float64] | float = 0.0,
     ) -> "Sites":
         """Return the sites after a rotation or reflection and a shift."""
-        return Sites(
-            self.points @ matrix + shift,
-            self.directions @ matrix,
-            self.normals @ matrix,
-            self.anchors,
-            self.lengths,
+        return replace(
+            self,
+            points=self.points @ matrix + shift,
+            directions=self.directions @ matrix,
+            normals=self.normals @ matrix,
         )
 
     def ordered(self, order: Iterable[int]) -> "Sites":
@@ -66,6 +69,7 @@ class Sites:
             self.normals[order],
             self.anchors[order],
             self.lengths[order],
+            tuple(self.arms[k] for k in order),
         )
 
 
@@ -111,12 +115,20 @@ def block_sites(block: Block) -> Sites:
         lengths.append(np.linalg.norm(inward))
         directions.append(-unit(inward))
         normals.append(_group_normal(bonded, point))
+    held = np.array(anchors, dtype=int)
     return Sites(
         positions[block.connection_point_indices],
         np.array(directions).reshape(-1, 3),
         np.array(normals).reshape(-1, 3),
-        np.array(anchors, dtype=int),
+        held,
         np.array(lengths),
+        tuple(
+            arms_of(
+                block.atoms.numbers[held],
+                np.array(lengths),
+                isinstance(block, PeriodicBlock),
+            )
+        ),
     )
 
 

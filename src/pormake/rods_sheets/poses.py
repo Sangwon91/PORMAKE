@@ -208,6 +208,7 @@ def find_poses(
     lattice: ArrayLike,
     mirror: bool | None = None,
     weight: float = ALONG,
+    check: Callable[[], None] = lambda: None,
 ) -> list[Pose]:
     """Find the ways to put a rod or sheet into a place, the best one first.
 
@@ -227,6 +228,8 @@ def find_poses(
     weight : float, optional
         That of the squared distances along the block (per square angstrom)
         against those of the unit vectors.
+    check : callable, optional
+        Called again and again, to raise an error if the time is over.
 
     Returns
     -------
@@ -256,6 +259,7 @@ def find_poses(
         tuple[_Pairing, NDArray[np.float64], NDArray[np.int64]],
     ] = {}
     for matrix in _turns(block):
+        check()
         is_mirrored = bool(np.linalg.det(matrix) < 0)
         if is_mirrored and not mirror:
             continue
@@ -284,6 +288,7 @@ def find_poses(
                 found[key] = pairing, turn, whole
     poses = []
     for (is_mirrored, *_), (pairing, onto_place, whole) in found.items():
+        check()
         placed, turn = as_rotation(block, onto_place, whole)
         poses.append(
             Pose(

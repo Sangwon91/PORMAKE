@@ -1423,7 +1423,9 @@ function drawShown() {
     } : {}),
     ...(shown === result ? {
       "RMSD of nodes": `${result.mean_rmsd.toFixed(3)} mean, ${result.max_rmsd.toFixed(3)} worst`,
-      "Bonds between blocks": `at most ${result.max_joint_length.toFixed(2)} Å`,
+    } : {}),
+    "Bonds between blocks": `at most ${shown.max_joint_length.toFixed(2)} Å`,
+    ...(shown === result ? {
       "Strain per bond": describeStrain(result),
     } : {
       "Largest gap, bend": `${shown.max_gap.toFixed(2)} Å, ${shown.max_bend.toFixed(1)}°`,

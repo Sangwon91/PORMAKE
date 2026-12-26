@@ -31,6 +31,9 @@ TURN_STEP = 15
 BENT_TURN_STEP = 5
 # Closest contacts are equal within this (relative to the van der Waals radii).
 SAME_CONTACT = 0.01
+# Arrangements whose closest contacts are equal are crowded alike within this. It is
+# what one more contact at 90 % of the van der Waals radii adds.
+SAME_CROWDING = 0.01
 
 
 def without_overlap(task: ParallelTask, solution: Solution) -> Solution:
@@ -107,6 +110,19 @@ def find_contact(task: ParallelTask, solution: Solution) -> float:
     return closest(task, fuse(task, solution, locate(task, solution)))
 
 
+def _crowding(task: ParallelTask, solution: Solution) -> float:
+    """Return how many atoms are close to each other, and how close.
+
+    The closest contact is often one between a linker and the block that it is bonded
+    to, which all arrangements have. This counts the others, too.
+    """
+    merged = fuse(task, solution, locate(task, solution))
+    if not has_room(len(merged.atoms), merged.atoms.cell.array):
+        return np.inf
+    # Every pair is listed in both directions.
+    return 0.5 * float(np.sum((1.0 - contacts(task, merged, 1.0)) ** 2))
+
+
 def ranked_by_room(
     task: ParallelTask,
     solutions: Sequence[Solution],
@@ -114,13 +130,16 @@ def ranked_by_room(
 ) -> list[Solution]:
     """Sort arrangements as :func:`ranked` does, equal ones by their room.
 
-    Any of them would do if that is equal, too, but not a different one
-    each time, so the densest comes first.
+    Rods with phosphonates show what this is good for: all of one hand, or both
+    in turn as in the crystals of STA-12, fit equally well and have the same closest
+    contact, but the second has fewer others. Any of them would do if that is equal,
+    too, but not a different one each time, so the densest comes first.
     """
     return ranked(
         solutions,
         *criteria,
         (lambda solution: -find_contact(task, solution), SAME_CONTACT),
+        (lambda solution: _crowding(task, solution), SAME_CROWDING),
         (lambda solution: abs(np.linalg.det(solution.cell)), 1e-2),
     )
 
@@ -217,7 +236,7 @@ def _turned(
             LaidLink(
                 link,
                 targets,
-                *linker.turned(link.order, matrix, shift, signed),
+                *linker.turned(link.order, targets, matrix, shift, signed),
             )
             for link, targets, matrix, shift in links[edge.slot]
         ]

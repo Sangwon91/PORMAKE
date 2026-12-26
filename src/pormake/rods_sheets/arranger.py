@@ -14,7 +14,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..assembly.contacts import CLASH_FRACTION
-from ..assembly.twist import unit
+from ..assembly.twist import STRETCH_WEIGHT, unit
 from ..blocks.periodic_block import PeriodicBlock
 from .block_net import Block, PeriodicBuildError, Solution, solve
 from .mixed_arrangement import Arrangement, Origin
@@ -165,9 +165,9 @@ class Arranger(ABC):
         found: list[tuple[float, int, Draft, Wiring]] = []
         for draft in self.drafts():
             for wiring in draft.puzzle.solve():
-                found.append(
-                    (round(wiring.misfit, 3), len(found), draft, wiring)
-                )
+                # Rounded one by one, so that rounding is the same for equal ones.
+                misfit = round(wiring.misfit, 3) + round(wiring.strangeness, 3)
+                found.append((round(misfit, 3), len(found), draft, wiring))
         found.sort(key=lambda item: item[:2])
         solved: list[Arrangement] = []
         worst: Solution | None = None
@@ -410,7 +410,8 @@ def best_first(arrangements: list[Arrangement]) -> list[Arrangement]:
         range(len(arrangements)),
         key=lambda k: (
             (s := arrangements[k].solution).min_contact < CLASH_FRACTION,
-            round(s.strain / SAME_STRAIN),
+            round(s.strain / SAME_STRAIN)
+            + round(STRETCH_WEIGHT * s.strangeness / SAME_STRAIN),
             round(-s.min_contact / SAME_CONTACT),
             round(abs(np.linalg.det(s.cell))),
             k,

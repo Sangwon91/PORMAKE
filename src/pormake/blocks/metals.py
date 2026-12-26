@@ -1,5 +1,8 @@
 """The elements that count as metals when blocks are told apart."""
 
+import numpy as np
+from ase.data import atomic_numbers
+
 # Metal species.
 METAL_LIKE = [
     "Li",
@@ -88,3 +91,16 @@ METAL_LIKE = [
     "No",
     "Lr",
 ]
+
+# These form covalent bonds in the linkers of a framework, like the boron of a
+# boronic ester and the silicon of a silane, and are treated like carbon.
+_COVALENT = {"B", "Si", "As"}
+
+METALS = frozenset(
+    atomic_numbers[symbol] for symbol in METAL_LIKE if symbol not in _COVALENT
+)
+
+
+def is_metal(number: int | np.integer) -> bool:
+    """Return whether an atomic number belongs to a metal atom."""
+    return int(number) in METALS

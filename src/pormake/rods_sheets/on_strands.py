@@ -203,6 +203,7 @@ class OnStrands(Arranger):
             piece.lattice @ cell,
             self.may_mirror(block),
             ALONG if len(set(ends)) == len(ends) else SPREAD,
+            self.check,
         )[:N_POSES]
         turns, strand_nodes = [], []
         for k, pose in enumerate(poses):
