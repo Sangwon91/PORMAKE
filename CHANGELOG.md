@@ -253,6 +253,8 @@ methods are the same as well. Please check these points:
   overlap otherwise. `info["mirrored"]` lists these nodes, and `mirror=False` prevents it.
 - The option `gap` of `Builder.build`: the distance between the atoms of neighboring layers
   or rods, 3.4 Å by default.
+- A warning if a linker that ends in carbon is put on a metal atom, such as `E14` on
+  `N_octahedral_Fe`. Cyanide, carbonyl, alkynyl and carbene groups are known to bind there.
 - Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up,
   and cells without room for their atoms.
 - `pormake.nets.subgroups`: `maximal_subgroups`, `lower_symmetry` and `to_p1` split node

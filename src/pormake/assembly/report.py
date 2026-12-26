@@ -4,13 +4,15 @@ Blocks that fit badly are built all the same, so whoever reads the log or ``info
 learn how good the result is.
 """
 
-from collections.abc import Container
+from collections import defaultdict
+from collections.abc import Container, Sequence
 from typing import TypedDict
 
 import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.metals import is_metal
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .cells import Structure
@@ -110,6 +112,7 @@ def warn_of_doubts(
         _warn_poor_fits(topology, draft, suited)
         _warn_long_joints(topology, draft.joint_lengths)
         _warn_lonely_atoms(topology, draft)
+        _warn_carbon_on_metals(draft)
         if draft.contact < CLASH_FRACTION:
             logger.warning(
                 "Atoms overlap: the closest are at %.0f%% of their van "
@@ -244,6 +247,51 @@ def _warn_lonely_atoms(topology: Topology, draft: Draft) -> None:
             slot,
             open_slot,
         )
+
+
+def _warn_carbon_on_metals(draft: Draft) -> None:
+    """Tell the user about metal atoms that got a linker without a donor atom."""
+    symbols = draft.atoms.get_chemical_symbols()
+    neighbors: defaultdict[int, list[int]] = defaultdict(list)
+    for i, j in draft.bonds.tolist():
+        neighbors[i].append(j)
+        neighbors[j].append(i)
+    first, second = draft.bonds.reshape(-1, 2).T
+    joints = draft.bonds[draft.owners[first] != draft.owners[second]].tolist()
+    metals = [
+        symbols[metal]
+        for pair in joints
+        for metal, carbon in (pair, pair[::-1])
+        if is_metal(symbols[metal])
+        and symbols[carbon] == "C"
+        and not _binds_metals(carbon, symbols, neighbors)
+    ]
+    if metals:
+        logger.warning(
+            "%d bonds between building blocks join %s to carbon atoms that do "
+            "not bind metal atoms, unlike those of cyanide, carbonyl, alkynyl "
+            "and carbene groups. Choose linkers that end in nitrogen or oxygen, "
+            "such as E_pyrazine or E_bipyridine.",
+            len(metals),
+            ", ".join(sorted(set(metals))),
+        )
+
+
+def _binds_metals(
+    carbon: int, symbols: Sequence[str], neighbors: dict[int, list[int]]
+) -> bool:
+    """Tell whether carbon atoms like this one are known to bind metal atoms.
+
+    That of a cyanide, carbonyl or alkynyl group has one other neighbor. That of a
+    carbene lies between hetero atoms, one of them a nitrogen atom with three
+    bonds. In a triazine or tetrazine ring nitrogen has only two.
+    """
+    others = [i for i in neighbors[carbon] if not is_metal(symbols[i])]
+    if len(others) <= 1:
+        return True
+    return all(symbols[i] in ("N", "O", "S") for i in others) and any(
+        symbols[i] == "N" and len(neighbors[i]) == 3 for i in others
+    )
 
 
 def _warn_no_room(locator: Locator, topology: Topology, draft: Draft) -> None:
