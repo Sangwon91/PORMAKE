@@ -209,9 +209,10 @@ one: give the module or function that grows one task less.
 | `assembly/` | Puts blocks on a net and lets them settle; caps and vacancies | `platform`, `nets`, `blocks` |
 | `rods_sheets/` | The same with rods and sheets | `platform`, `nets`, `blocks`, `assembly` |
 | `packing/` | Stacks layers, and puts copies of a framework into each other | All above except `rods_sheets` |
-| `decomposer/` | Takes a crystal apart into blocks and a net | All above except `packing` |
+| `ranking/` | Tells which nets suit the shapes of blocks | `platform`, `nets`, `blocks`, `database`, `assembly` |
+| `decomposer/` | Takes a crystal apart into blocks and a net | All above except `packing` and `ranking` |
 | `web/` | The local page | All above |
-| `cli/` | The command `pormake` | `platform`, `nets`, `blocks`, `database`, `assembly`, `rods_sheets`, `web` |
+| `cli/` | The command `pormake` | `platform`, `nets`, `blocks`, `database`, `assembly`, `rods_sheets`, `ranking`, `web` |
 | `experimental/` | The older decomposer, for old scripts | `nets`, `blocks` |
 | `compat/` | What only scripts for version 0.2 need | `platform`, `nets`, `blocks` |
 
@@ -254,6 +255,7 @@ Inside a folder, a module imports only from the groups above it:
 | `packing/` | 1. Pieces | `pieces.py`, `surroundings.py`, `copying.py` | What bonds and blocks hold together; the room between a piece and copies of it; a `Framework` of moved copies |
 | | 2. Arrangements | `stacked_layers.py`, `interpenetration.py` | Which layer a structure has, and how it can be moved; where further nets have room |
 | | 3. Entrance | `packing.py` | The functions for the user |
+| `ranking/` | | `nets.py` | Compare the shapes of blocks with many nets, build the best, and sort them |
 | `cli/` | 1. Shared | `arguments.py`, `messages.py`, `build_report.py` | Values after an option; errors and warnings; what is printed about a structure |
 | | 2. Commands | `build.py`, `topology.py`, `nets.py`, `web.py` | The options of each command, and what it does |
 | | 3. Entrance | `program.py` | Find the command and run it |

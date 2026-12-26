@@ -10,7 +10,8 @@ from .messages import UsageError
 
 _EPILOG = """\
 examples:
-  pormake nets 3 4
+  pormake nets N10 N409
+  pormake nets N16 --linker E14
   pormake topology tbo
   pormake build tbo --node 0=N10 --node 1=N409 -o HKUST-1.cif
   pormake build tbo --node 0=N10 --node 1=N409 --edge 0-1=E41 -o MOF.cif

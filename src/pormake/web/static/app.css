@@ -87,6 +87,7 @@ select { width: 100%; }
 textarea { width: 100%; font: 12.5px/1.5 ui-monospace, monospace; }
 #net-text-form { margin: 0.5rem 0; }
 #find-nets form { margin-top: 0.5rem; }
+#blocks-wanted { width: 100%; margin-bottom: 0.5rem; }
 .names { display: flex; flex-wrap: wrap; gap: 0.2rem 0.7rem; }
 .choice-row { display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; margin: 0.5rem 0; }
 .choice-row label { flex: none; max-width: 60%; margin: 0; font-weight: 400; }

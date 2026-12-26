@@ -185,30 +185,77 @@ async function updateNets() {
 
 const MOST_NETS_SHOWN = 60;
 
-// Lists the nets that take blocks with the numbers of connection points in the field.
+const NOT_ALL_NETS = "Not all nets could be searched, such as the layers of RCSR. The terminal PORMAKE runs in tells the reason.";
+
+let search = new AbortController();
+
+// Lists the nets for what is in the fields: all of them for numbers of
+// connection points, and the best ones for building blocks.
 async function findNets() {
+  search.abort();
+  search = new AbortController();
+  const { signal } = search;
+  const blocks = namesIn($("blocks-wanted").value);
   $("found-nets").replaceChildren();
-  $("found-note").textContent = "Searching…";
   try {
-    const { nets, is_complete: isComplete } = await requestJson("/api/topologies/search", {
-      body: {
-        coordination_numbers: $("numbers-wanted").value.split(/[\s,;]+/).filter(Boolean).map(Number),
-        periodicity: Number($("wanted-periodicity").value) || null,
-      },
-    });
-    const shown = nets.slice(0, MOST_NETS_SHOWN);
-    $("found-note").textContent = [
-      nets.length ? `${plural(nets.length, "net")}, those with the fewest types of nodes and edges first.` : "There is no such net.",
-      nets.length > shown.length ? `The first ${shown.length}:` : "",
-      isComplete ? "" : "Not all nets could be searched, such as the layers of RCSR. The terminal PORMAKE runs in tells the reason.",
-    ].filter(Boolean).join(" ");
-    $("found-nets").replaceChildren(...shown.map((net) => makeNetLink(net.name, {
-      title: `${plural(net.coordination_numbers.length, "type")} of nodes with ${net.coordination_numbers.join(", ")} neighbors, `
-        + `${net.n_edge_types === null ? "" : `${plural(net.n_edge_types, "type")} of edges, `}repeats in ${plural(net.periodicity, "direction")}`,
-    })));
+    const find = blocks.every((name) => /^\d+$/.test(name)) ? listNets : rankNets;
+    await find(blocks, $("linker-wanted").value.trim(), Number($("wanted-periodicity").value) || null, signal);
   } catch (error) {
-    $("found-note").textContent = error.message;
+    if (!signal.aborted) $("found-note").textContent = error.message;
   }
+}
+
+// Names of files may have spaces, so commas separate them if there are any.
+function namesIn(text) {
+  if (state.uploads.has(text.trim())) return [text.trim()];
+  return text.split(/[,;]/.test(text) ? /[,;]/ : /\s/).map((name) => name.trim()).filter(Boolean);
+}
+
+async function listNets(numbers, linker, periodicity, signal) {
+  if (linker) throw new Error("With a linker, give the names of the blocks: only their shapes tell which nets suit it.");
+  $("found-note").textContent = "Searching…";
+  const { nets, is_complete: isComplete } = await requestJson("/api/topologies/search", {
+    body: { coordination_numbers: numbers.map(Number), periodicity }, signal,
+  });
+  signal.throwIfAborted();
+  const shown = nets.slice(0, MOST_NETS_SHOWN);
+  $("found-note").textContent = [
+    nets.length ? `${plural(nets.length, "net")}, those with the fewest types of nodes and edges first.` : "There is no such net.",
+    nets.length > shown.length ? `The first ${shown.length}:` : "",
+    isComplete ? "" : NOT_ALL_NETS,
+  ].filter(Boolean).join(" ");
+  $("found-nets").replaceChildren(...shown.map((net) => makeNetLink(net.name, {
+    title: `${plural(net.coordination_numbers.length, "type")} of nodes with ${net.coordination_numbers.join(", ")} neighbors, `
+      + `${net.n_edge_types === null ? "" : `${plural(net.n_edge_types, "type")} of edges, `}repeats in ${plural(net.periodicity, "direction")}`,
+  })));
+}
+
+// The server tells which file is missing.
+const isKnownFile = (name) => state.uploads.has(nameOf(name));
+
+async function rankNets(blocks, linker, periodicity, signal) {
+  $("found-note").textContent = "Trying many nets, which takes some minutes…";
+  const body = { blocks, linker, periodicity, uploads: filesOf([...blocks, linker].filter(isKnownFile)) };
+  let answer;
+  for await (const line of readLines(await request("/api/topologies/ranking", { body, signal }))) answer = line;
+  signal.throwIfAborted();
+  const { nets, is_complete: isComplete, error = "The server gave no answer." } = answer ?? {};
+  if (!nets) throw new Error(error);
+  $("found-note").textContent = [
+    nets.length ? "The best net comes first. The number is the strain of the structure, that is what is wrong with an average bond "
+      + "between two blocks. A net opens with the blocks on it." : "No net suits these blocks.",
+    isComplete ? "" : NOT_ALL_NETS,
+  ].filter(Boolean).join(" ");
+  $("found-nets").replaceChildren(...nets.map(({ name, strain, contact, overlaps, rmsd, nodes, edges }) => {
+    const textContent = `${name} ${strain.toFixed(2)}${overlaps ? ", atoms overlap" : ""}`;
+    const link = make("button", { type: "button", className: "link", textContent });
+    link.title = `RMSD ${rmsd.toFixed(2)}, closest atoms at ${Math.round(100 * contact)} % of the sum of their van der Waals radii`;
+    link.addEventListener("click", () => {
+      state.actions += 1;
+      openNet(newSpec(name), { nodes, edges: linker ? Object.fromEntries(edges.map((type) => [type, linker])) : {} });
+    });
+    return link;
+  }));
 }
 
 function makeNetLink(name, attributes) {
@@ -1853,7 +1900,7 @@ function connectControls() {
   $("net").addEventListener("input", (event) => {
     if (event.inputType === "insertReplacementText" || !event.inputType) $("net-form").requestSubmit();
   });
-  $("numbers-form").addEventListener("submit", (event) => {
+  $("blocks-form").addEventListener("submit", (event) => {
     event.preventDefault();
     findNets();
   });

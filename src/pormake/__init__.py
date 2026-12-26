@@ -58,6 +58,8 @@ interpenetrate, max_interpenetration
     have room.
 log
     Switches for the messages, such as ``log.disable_print()``.
+rank_nets
+    Find the nets that suit the shapes of building blocks.
 stack_layers
     Stack the layers of a finished framework in another way.
 utils
@@ -97,6 +99,7 @@ if TYPE_CHECKING:
         stack_layers,
     )
     from .platform import log
+    from .ranking.nets import rank_nets
     from .rods_sheets.periodic_builder import PeriodicBuilder, stack
 
 __version__ = _package_version()
@@ -124,6 +127,7 @@ _MODULE_OF = {
     "interpenetrate": "packing.packing",
     "load_periodic_block": "blocks.periodic_index",
     "max_interpenetration": "packing.packing",
+    "rank_nets": "ranking.nets",
     "remove_linkers": "assembly.capping",
     "remove_nodes": "assembly.capping",
     "single_atom": "blocks.single_atoms",
@@ -155,6 +159,7 @@ __all__ = [
     # Scripts use this and ``utils`` after ``from pormake import *``.
     "log",
     "max_interpenetration",
+    "rank_nets",
     "remove_linkers",
     "remove_nodes",
     "single_atom",

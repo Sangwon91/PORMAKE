@@ -124,7 +124,7 @@ PORMAKE reports each build on the screen. After `pm.log.disable_print()`, only w
 
 ## Command line and web page
 
-The `pormake` command does the same without Python. If you do not know the net yet, `pormake nets 3 4` lists those for blocks with 3 and 4 connection points. Then look at a net and at the building blocks that fit it:
+The `pormake` command does the same without Python. If you do not know the net yet, `pormake nets N10 N409` ranks the nets by how well they suit these blocks. This takes some minutes. `--linker E14` puts a linker between them. `pormake nets 3 4` lists all nets for blocks with 3 and 4 connection points at once. Then look at a net and at the building blocks that fit it:
 
 ```bash
 pormake topology tbo
@@ -182,7 +182,7 @@ pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 --interpenetrate 2 -o two-nets.cif
 
 Rods and sheets often fit together in several ways. The command writes the best one and tells how many it found; `--arrangement 2` writes the second one, and `--mirror forbid` keeps every rod as it is instead of using mirror images.
 
-`pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. You can add your own building blocks, rods and sheets as `.xyz` files. **Single atom of any element** puts one atom on a node, in each coordination that has the right number of neighbors, best fit first. If rods or sheets fit together in several ways, the page lists all that were found, and you can look at each and download it.
+`pormake web` opens a page in your browser where you choose a net and blocks, see the structure, and download the CIF file. It also shows the Python code for your selection. You can add your own building blocks, rods and sheets as `.xyz` files. **Find nets for your blocks** ranks the nets as `pormake nets` does. **Single atom of any element** puts one atom on a node, in each coordination that has the right number of neighbors, best fit first. If rods or sheets fit together in several ways, the page lists all that were found, and you can look at each and download it.
 
 On a layer or a chain, ordinary blocks can go next to rods or sheets, for a whole type of nodes or for single slots. On a net such as `etb`, a rod takes a strand of nodes and edges. If there are several strands, choose one under **Rods take**. If the page offers no rod, as on `pcu`, **Lower the symmetry** can set the edges apart that it needs.
 
@@ -577,6 +577,26 @@ NetSummary(name='tbo', coordination_numbers=(3, 4), n_edge_types=1, periodicity=
 ```
 
 Nets with the fewest types of nodes and edges come first. `periodicity=2` finds layers, and without this option the list has both. The nets of [RCSR](#7-any-net-of-rcsr-by-name) are searched as well.
+
+`rank_nets` compares the shapes of the blocks as well. It stretches the nets to the sizes of the blocks, builds the best ones, and sorts them by what is wrong with the structures. This takes some seconds to five minutes. A linker, if there is one, is the second argument:
+
+```python
+n16, e14 = database.get_bb("N16"), database.get_bb("E14")
+fits = pm.rank_nets(n16, e14, periodicity=3)
+for fit in fits[:3]:
+    print(fit.name, "strain %.2f, contact %.2f" % (fit.strain, fit.contact))
+
+best = fits[0]
+MOF = builder.build_by_type(best.topology, best.nodes, best.edges)
+```
+
+```text
+pcu strain 0.00, contact 0.87
+mhg strain 0.58, contact 0.76
+tfs strain 0.69, contact 0.78
+```
+
+MOF-5, which these blocks make, is on `pcu`. A net at the top can be built, but which one forms depends on the synthesis, too: often several nets suit the same blocks. Two blocks need two kinds of nodes. The copper paddle wheel and the linker of MOF-505 take turns on the nodes of `nbo`, so their net is `nbo-b`, where RCSR tells these nodes apart. If there is no such name for a net, [lower its symmetry](#10-more-freedom-by-lowering-the-symmetry) yourself.
 
 To rank many building blocks, compare them together. This gives the same numbers, about 4 to 10 times faster. Blocks with another number of connection points get `nan`.
 
