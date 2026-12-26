@@ -119,7 +119,7 @@ class BoundedWorker[Result]:
         assert process.pid is not None
         connection.send(arguments)
         deadline = time.monotonic() + self.seconds
-        while not connection.poll(_PAUSE):
+        while not has_message(connection, _PAUSE):
             if memory_of(process.pid) > self.gigabytes * 2**30:
                 self.close()
                 raise TaskError(f"stopped at {self.gigabytes:g} GB of memory")
@@ -128,7 +128,7 @@ class BoundedWorker[Result]:
                 raise TaskError(f"stopped after {self.seconds:g} seconds")
         try:
             succeeded, outcome = connection.recv()
-        except EOFError:
+        except (EOFError, ConnectionError):
             # Usually a library, or the system ran out of memory.
             process.join()
             code = process.exitcode
@@ -195,6 +195,29 @@ def _serve(connection: "Connection", task: Callable[..., object]) -> None:
         except Exception as error:
             outcome = False, f"{type(error).__name__}: {error}"
         connection.send(outcome)
+
+
+def has_message(connection: "Connection", seconds: float) -> bool:
+    """Wait for a message of another process, or for the end of that process.
+
+    Parameters
+    ----------
+    connection : multiprocessing.connection.Connection
+        Our end of the pipe.
+    seconds : float
+        How long to wait.
+
+    Returns
+    -------
+    bool
+        Also true if nobody is left to send one. To receive it then raises
+        ``EOFError`` or ``ConnectionError``.
+    """
+    try:
+        return connection.poll(seconds)
+    except ConnectionError:
+        # Windows says so if the process ended while nobody was waiting.
+        return True
 
 
 def _end_with_parent() -> None:

@@ -16,7 +16,7 @@ from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from typing import Any, Literal, overload
 
-from ..platform.bounded import memory_of
+from ..platform.bounded import has_message, memory_of
 from ..platform.log import console_log_handler, logger
 from .messages import BusyError, Failure
 
@@ -164,7 +164,7 @@ class Runner:
         run while a library holds its interpreter lock.
         """
         deadline = time.monotonic() + self._max_seconds
-        while not receiver.poll(_HEARTBEAT_SECONDS):
+        while not has_message(receiver, _HEARTBEAT_SECONDS):
             # A process that was started has a number.
             if process.pid and memory_of(process.pid) > self._max_bytes:
                 size = self._max_bytes / 2**30
@@ -184,7 +184,7 @@ def _receive(process: BaseProcess, receiver: Connection) -> Any:
     """Return what a task sent, or how it ended without a word."""
     try:
         return receiver.recv()
-    except EOFError:
+    except (EOFError, ConnectionError):
         # Usually a crash of a library, or the system ran out of memory.
         process.join()
         return Failure(f"crashed (exit code {process.exitcode})")
