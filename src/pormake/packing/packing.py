@@ -53,7 +53,14 @@ from numpy.typing import ArrayLike, NDArray
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.framework import Framework
 from ..platform.log import logger
-from .copying import CopyPacking, LayerPacking, Placement, assemble, whole
+from .copying import (
+    CopyPacking,
+    LayerPacking,
+    Placement,
+    assemble,
+    summarize_layers,
+    whole,
+)
 from .interpenetration import Nets, explain_no_room
 from .stacked_layers import (
     best_direction,
@@ -203,10 +210,9 @@ def stack_layers(
         + (start + k * spacing) * layer.normal
         for k in range(n)
     ]
-    summary = f"{name}, {n} layer{'s' * (n > 1)} per cell, {spacing:.2f} angstrom apart"
     packing: LayerPacking = {
         "kind": "layers",
-        "summary": summary,
+        "summary": summarize_layers(name, n, spacing),
         "stacking": name,
         "copies": n,
         "offsets": steps,

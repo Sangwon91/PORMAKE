@@ -32,10 +32,8 @@ from typing import cast
 import ase
 import numpy as np
 from ase.data import atomic_numbers, covalent_radii
-from numpy.typing import NDArray
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
-from scipy.spatial.distance import cdist
 
 from ..blocks.building_block import BuildingBlock, Caps, number_caps
 from ..blocks.metals import is_metal, needs_donor
@@ -43,27 +41,11 @@ from ..blocks.periodic_block import PeriodicBlock
 from ..nets.repeats import find_all_layers
 from ..nets.topology import Topology
 from ..platform.log import logger
+from .cap_places import place_caps, usual_radius
 from .edge_ends import Block, filled
-from .twist import REFERENCE, connection_normals, unit
-
-# Distances (angstrom) between a connection point and its atom in the blocks of
-# the database. Two of them add up to the usual length of a single bond: 1.50
-# for C-C, 1.08 for C-H, 0.99 for O-H. Others have their covalent radius.
-RADII = {"H": 0.33, "C": 0.75}
 
 # Atoms closer than this many times the sum of their covalent radii are bonded.
 BOND_SCALE = 1.2
-
-# A linker whose connection point is farther from its atom than usual by more than
-# this (angstrom) was cut in the middle of a longer bond, one to a metal atom.
-LONG_ARM = 0.1
-
-# Step (degrees) in which a cap that is not flat is turned about its bond.
-TURN_STEP = 10
-
-# Two turns of a cap are equally good if its atoms are as close to those of the
-# old block within this (angstrom).
-SAME_MISFIT = 1e-3
 
 # Atoms are bonded within a period if the bond agrees this well with their
 # distance (angstrom).
@@ -120,7 +102,8 @@ def cap_ends[Kind: Block](
         as a methyl group. For metal atoms there is the water molecule
         ``C_water`` in the database. If the block is planar, it takes the
         plane of the group that it replaces. It is turned about its bond to
-        where its atoms are closest to those of the old block.
+        where its atoms are closest to those of the old block and have room beside
+        the other caps.
     ends : iterable of int, optional
         Which connection points get a cap, counted from 0. The others become
         open ends, where nothing is bonded. By default all get one.
@@ -151,9 +134,9 @@ def cap_ends[Kind: Block](
             raise ValueError(
                 f"{linker.name} has the ends 0 to {n - 1}, but no {[*given]}"
             )
-    metal = None if metal_cap is None else _as_block(metal_cap).copy()
+    metal = None if metal_cap is None else as_block(metal_cap).copy()
     caps = Caps(
-        _as_block(cap).copy(),
+        as_block(cap).copy(),
         metal,
         tuple(metal is not None and end in metal_ends for end in ends),
     )
@@ -166,10 +149,13 @@ def cap_ends[Kind: Block](
     atoms = ase.Atoms(cell=original.atoms.cell, pbc=original.atoms.pbc)
     bonds, bond_types = [], []
     sizes = [np.count_nonzero(piece.atoms.numbers) for piece in caps.each]
-    for end, piece in zip(ends, caps.each, strict=True):
+    places = place_caps(
+        caps.each, whole, ends, original.atoms.cell.array[original.atoms.pbc]
+    )
+    for end, piece, positions in zip(ends, caps.each, places, strict=True):
         is_real = piece.atoms.numbers > 0
         placed = piece.atoms.copy()
-        placed.positions = _place(piece, whole, end)
+        placed.positions = positions
         # The connection points follow after the atoms of all caps.
         index = np.where(
             is_real, len(atoms) + np.cumsum(is_real) - 1, sum(sizes) + end
@@ -186,7 +172,7 @@ def cap_ends[Kind: Block](
     block: Block
     if isinstance(original, PeriodicBlock):
         block = PeriodicBlock.from_atoms(
-            what, atoms, bonds, bond_types, may_be_open=True
+            what, atoms, bonds, bond_types, may_be_open=True, as_it_lies=True
         )
         block.replaces = original.copy()
     else:
@@ -465,6 +451,11 @@ def _warn_of_hydrides(
             }
             if not is_gone(neighbor) and (found == ends or "C" not in missing):
                 metals |= found
+    warn_of_hydrides(metals)
+
+
+def warn_of_hydrides(metals: Collection[str]) -> None:
+    """Tell the user that hydrogen became the cap of some metals, if there are any."""
     if metals:
         logger.warning(
             "Hydrogen is no usual cap for %s, as it makes a hydride. Metal atoms "
@@ -472,6 +463,21 @@ def _warn_of_hydrides(
             "for metal atoms (metal_cap).",
             ", ".join(sorted(metals)),
         )
+
+
+def is_at_metal(symbol: str, block: Block, end: int) -> bool:
+    """Return whether an atom next to a block needs the cap for metal atoms.
+
+    Parameters
+    ----------
+    symbol : str
+        The element of the atom.
+    block : BuildingBlock or PeriodicBlock
+        The one that is, or was, bonded to it.
+    end : int
+        With which of its connection points.
+    """
+    return _is_metal_end(symbol, _end_atoms(block, [end]))
 
 
 def _end_atoms(block: Block, ends: Sequence[int] | None = None) -> set[str]:
@@ -709,7 +715,7 @@ def _cut_out(block: PeriodicBlock) -> BuildingBlock:
     )
 
 
-def _as_block(cap: str | BuildingBlock) -> BuildingBlock:
+def as_block(cap: str | BuildingBlock) -> BuildingBlock:
     """Return a cap as a building block with one connection point."""
     if isinstance(cap, BuildingBlock):
         if cap.n_connection_points != 1:
@@ -723,94 +729,8 @@ def _as_block(cap: str | BuildingBlock) -> BuildingBlock:
             f"{cap!r} is no chemical element. Give a building block with one "
             "connection point for a cap of several atoms"
         )
-    atoms = ase.Atoms([cap, "X"], [[_usual_radius(cap), 0, 0], [0, 0, 0]])
+    atoms = ase.Atoms([cap, "X"], [[usual_radius(cap), 0, 0], [0, 0, 0]])
     return BuildingBlock.from_atoms(atoms, cap, [(0, 1)])
-
-
-def _place(
-    cap: BuildingBlock, block: BuildingBlock, end: int
-) -> NDArray[np.float64]:
-    """Return the positions of a cap on one end of a block.
-
-    The bond fixes the axis of the cap. A flat cap in the plane of a flat group
-    can still be turned over, any other one by any angle. The place of the old
-    block was free, so the cap is turned to where its atoms lie closest to
-    those of the block. If several turns are equally good, the first one is
-    taken; the frames that they are counted from do not depend on rounding.
-
-    Blocks from crystals are cut in the middle of a bond. If that was one to a
-    metal atom, the cap has to be farther away as well, or its bond is too short.
-    """
-    [start], [normal] = _directions(cap), connection_normals(cap)
-    target = connection_normals(block)[end]
-    frame = _frame(start, normal)
-    axis, up, side = _frame(_directions(block)[end], target)
-    is_real = cap.atoms.numbers > 0
-    old = block.atoms.positions[block.atoms.numbers > 0]
-    body = (cap.atoms.positions - cap.connection_points[0]) @ frame.T
-    if (more := _extra_arm(block, end)) > LONG_ARM:
-        body[:, 0] += more
-
-    step = 180 if normal.any() and target.any() else TURN_STEP
-    placed, misfits = [], []
-    for angle in np.radians(np.arange(0, 360, step)):
-        turned = [
-            axis,
-            np.cos(angle) * up + np.sin(angle) * side,
-            np.cos(angle) * side - np.sin(angle) * up,
-        ]
-        placed.append(block.connection_points[end] + body @ turned)
-        distances = cdist(placed[-1][is_real], old)
-        misfits.append(np.sqrt(np.mean(distances.min(axis=1) ** 2)))
-    best: NDArray[np.float64] = placed[
-        np.argmax(misfits <= min(misfits) + SAME_MISFIT)
-    ]
-    return best
-
-
-def _extra_arm(block: BuildingBlock, end: int) -> float:
-    """Return how much farther than usual a connection point is from its atom."""
-    anchor = block.anchors[end]
-    if anchor < 0:
-        return 0.0
-    arm = np.linalg.norm(
-        block.atoms.positions[anchor] - block.connection_points[end]
-    )
-    return float(arm) - _usual_radius(block.atoms.symbols[anchor])
-
-
-def _usual_radius(symbol: str) -> float:
-    """Return the distance of an atom from its connection point in the database."""
-    return RADII.get(symbol, float(covalent_radii[atomic_numbers[symbol]]))
-
-
-def _directions(block: BuildingBlock) -> NDArray[np.float64]:
-    """Return the direction from every connection point into the block."""
-    anchors = block.anchors[:, np.newaxis]
-    points = block.connection_points
-    inner = np.where(
-        anchors >= 0, block.atoms.positions[anchors[:, 0]], block.centroid
-    )
-    return unit(inner - points)
-
-
-def _frame(
-    direction: NDArray[np.float64], normal: NDArray[np.float64]
-) -> NDArray[np.float64]:
-    """Return a right-handed frame, as rows, that starts with a direction.
-
-    The second row is as close to ``normal`` as possible, or to its opposite: a
-    plane has no front, and the sign that comes with it is one of rounding. If
-    the normal is parallel to the direction, or zero, an axis takes its place.
-    """
-    normal = normal - (normal @ direction) * direction
-    if np.linalg.norm(normal) < 0.5:
-        normal = np.eye(3)[np.argmin(np.abs(direction).round(6))]
-        normal = normal - (normal @ direction) * direction
-    normal = unit(normal)
-    if normal @ REFERENCE < 0:
-        normal = -normal
-    return np.array([direction, normal, np.cross(direction, normal)])
 
 
 def _name(caps: Caps) -> str:

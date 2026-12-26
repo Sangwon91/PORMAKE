@@ -52,6 +52,12 @@ class CopyPacking(_Packing):
     shifts: NDArray[np.float64]
 
 
+def summarize_layers(name: str, n: int, spacing: float) -> str:
+    """Return the one line about stacked layers that CIF files repeat."""
+    layers = "layer" if n == 1 else "layers"
+    return f"{name}, {n} {layers} per cell, {spacing:.2f} angstrom apart"
+
+
 @dataclass(frozen=True)
 class NetPart:
     """The slots of a net that belong to a unit.
@@ -111,10 +117,12 @@ def whole(framework: Framework) -> Unit:
         still = np.zeros((net.n_slots, 3), dtype=int)
         part = NetPart(net, np.arange(net.n_slots), still, still)
     owners = find_owners(framework)
-    cells = np.zeros((len(framework.atoms), 3), dtype=int)
+    n = len(framework.atoms)
     return Unit(
-        atoms=np.arange(len(framework.atoms)),
-        cells=cells if owners is None else owners.joined(framework, cells),
+        atoms=np.arange(n),
+        cells=np.zeros((n, 3), dtype=int)
+        if owners is None
+        else owners.as_placed(framework),
         basis=np.eye(3, dtype=int),
         owners=owners,
         part=part,
@@ -181,24 +189,48 @@ def assemble(
     images = np.vstack([sign * images for sign, _ in placements])
     bond_types = [framework.bond_types[k] for k in inside] * n_copies
 
-    info = _carry_info(framework, unit, placements, cell)
+    info = carry_info(framework, unit, placements, cell)
+    if unit.part is not None:
+        info["topology"] = _copy_net(framework, unit.part, placements, cell)
     if "min_contact" in framework.info and unit.owners is not None:
         info["min_contact"] = _closest_contact(
             atoms, bonds, images, unit, unit.owners, copy_of_atom, old
         )
-    owners, part = unit.owners, unit.part
-    if owners is not None and part is not None and "junctions" in info:
-        # Atoms are listed by slot as PeriodicBuilder does it.
-        ranks = np.argsort(slot_order(info))
-        slots = np.searchsorted(part.slots, owners.slots[unit.atoms])
-        slots = slots + len(part.slots) * np.arange(n_copies)[:, None]
-        order = np.argsort(ranks[slots.ravel()], kind="stable")
-        atoms, copy_of_atom = atoms[order], copy_of_atom[order]
-        bonds = np.argsort(order)[bonds]
-    info["packing"] = {**packing, "copy_of_atom": copy_of_atom}
+    order = order_atoms(unit, n_copies, info)
+    info["packing"] = {**packing, "copy_of_atom": copy_of_atom[order]}
     return Framework(
-        atoms, bonds, bond_types, info=info, wrap=True, bond_images=images
+        atoms[order],
+        np.argsort(order)[bonds],
+        bond_types,
+        info=info,
+        wrap=True,
+        bond_images=images,
     )
+
+
+def order_atoms(
+    unit: Unit, n_copies: int, info: dict[str, Any]
+) -> NDArray[np.int64]:
+    """Return the order in which a builder lists the atoms of several copies.
+
+    Parameters
+    ----------
+    unit : Unit
+        What was copied.
+    n_copies : int
+        How often. The atoms of the copies follow each other.
+    info : dict
+        That of the new framework.
+    """
+    owners, part = unit.owners, unit.part
+    if owners is None or part is None or "junctions" not in info:
+        return np.arange(len(unit.atoms) * n_copies)
+    # PeriodicBuilder lists the blocks of all nodes before those of the edges.
+    ranks = np.argsort(slot_order(info))
+    slots = np.searchsorted(part.slots, owners.slots[unit.atoms])
+    slots = slots + len(part.slots) * np.arange(n_copies)[:, None]
+    order: NDArray[np.int64] = np.argsort(ranks[slots.ravel()], kind="stable")
+    return order
 
 
 def _closest_contact(
@@ -259,13 +291,17 @@ _SAME_FOR_ALL = (
 )
 
 
-def _carry_info(
+def carry_info(
     framework: Framework,
     unit: Unit,
     placements: list[Placement],
     cell: NDArray[np.float64],
 ) -> dict[str, Any]:
-    """Return the entries of ``info`` that are known for the new structure."""
+    """Return the entries of ``info`` that are known for copies of a part.
+
+    The net and the closest contact are not among them, as they depend on more than
+    the copies. The parameters are those of :func:`assemble`.
+    """
     info = framework.info
     carried = {key: info[key] for key in _SAME_FOR_ALL if key in info}
     if unit.keeps_axes:
@@ -291,16 +327,11 @@ def _carry_by_slot(
     placements: list[Placement],
     cell: NDArray[np.float64],
 ) -> dict[str, Any]:
-    """Return the net and what ``info`` says about each of its slots."""
+    """Return what ``info`` says about each slot of the net."""
     info = framework.info
-    # The net follows the atoms, even if its cell was changed since it was built.
     net, slots, n = part.net, part.slots, len(part.slots)
-    old = framework.atoms.cell.array
-    change = np.linalg.inv(old) @ net.atoms.cell.array
-    placements = [Placement(sign, shift @ change) for sign, shift in placements]
-    carried: dict[str, Any] = {
-        "topology": _copy_net(part, placements, cell @ change)
-    }
+    placements = _in_net(framework, part, placements, cell)[0]
+    carried: dict[str, Any] = {}
 
     number = np.full(net.n_slots, -1)
     number[slots] = np.arange(n)
@@ -312,10 +343,9 @@ def _carry_by_slot(
             for sign, shift in placements
             for slot in slots
         ]
-    if info.get("permutations") is not None:
-        carried["permutations"] = [
-            info["permutations"][slot] for _ in copies for slot in slots
-        ]
+    for key in ("permutations", "units"):
+        if info.get(key) is not None:
+            carried[key] = [info[key][slot] for _ in copies for slot in slots]
     if "twist_residuals" in info:
         carried["twist_residuals"] = np.vstack(
             [np.asarray(info["twist_residuals"])[slots] for _ in copies]
@@ -374,10 +404,32 @@ def _count_mirrored(
     )
 
 
+def _in_net(
+    framework: Framework,
+    part: NetPart,
+    placements: list[Placement],
+    cell: NDArray[np.float64],
+) -> tuple[list[Placement], NDArray[np.float64]]:
+    """Return the placements and the new cell for the net and the placed blocks.
+
+    The net follows the atoms, even if their cell was changed since it was built.
+    """
+    old = framework.atoms.cell.array
+    change = np.linalg.inv(old) @ part.net.atoms.cell.array
+    return (
+        [Placement(sign, shift @ change) for sign, shift in placements],
+        cell @ change,
+    )
+
+
 def _copy_net(
-    part: NetPart, placements: list[Placement], cell: NDArray[np.float64]
+    framework: Framework,
+    part: NetPart,
+    placements: list[Placement],
+    cell: NDArray[np.float64],
 ) -> Topology:
     """Return a net of moved copies of some slots of another."""
+    placements, cell = _in_net(framework, part, placements, cell)
     net, slots, n = part.net, part.slots, len(part.slots)
     number = np.full(net.n_slots, -1)
     number[slots] = np.arange(n)
@@ -425,15 +477,28 @@ def _move_blocks(
     """Return moved copies of what lies on a slot."""
     if entry is None:
         return None
-    moved = []
-    for block in blocks_of(entry):
-        copy = block.copy()
-        copy.atoms.set_positions(sign * (block.atoms.positions + move) + shift)
-        if (
-            sign < 0
-            and isinstance(block, PeriodicBlock)
-            and isinstance(copy, PeriodicBlock)
-        ):
-            copy.bond_vectors = -block.bond_vectors
-        moved.append(copy)
+    moved = [_move(block, sign, move, shift) for block in blocks_of(entry)]
     return tuple(moved) if isinstance(entry, tuple) else moved[0]
+
+
+def _move(
+    block: BuildingBlock | PeriodicBlock,
+    sign: int,
+    move: NDArray[np.float64],
+    shift: NDArray[np.float64],
+) -> BuildingBlock | PeriodicBlock:
+    """Return a copy of a block that was moved by ``move`` before the inversion."""
+    copy, original = block.copy(), block.replaces
+    copy.atoms.set_positions(sign * (block.atoms.positions + move) + shift)
+    if isinstance(block, PeriodicBlock) and isinstance(copy, PeriodicBlock):
+        copy.bond_vectors = sign * block.bond_vectors
+    if original is not None:
+        # The block that is missing goes along with its caps.
+        other = _move(original, sign, move, shift)
+        if isinstance(copy, PeriodicBlock):
+            assert isinstance(other, PeriodicBlock)
+            copy.replaces = other
+        else:
+            assert isinstance(other, BuildingBlock)
+            copy.replaces = other
+    return copy

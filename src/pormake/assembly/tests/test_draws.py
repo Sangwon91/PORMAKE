@@ -1,14 +1,17 @@
 """Drawing linkers and nodes at random, as a script does it."""
 
+import functools
 import itertools
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from net_tools import DATA
 
 import pormake as pm
 from pormake.assembly.capping import remove_nodes
 from pormake.assembly.draws import draw_linkers, draw_nodes
+from pormake.assembly.framework_draws import draw_among_blocks, draw_blocks
 
 
 def net_of(sizes):
@@ -129,3 +132,147 @@ def test_the_last_node_is_never_drawn(tbo):
 def test_what_is_no_amount_of_nodes_is_refused(tbo):
     with pytest.raises(ValueError, match="no number of nodes"):
         draw_nodes(*tbo, {0: "some"})
+
+
+# --- Finished frameworks -----------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def crystal():
+    """Return a function that builds a published crystal from its parts."""
+
+    @functools.cache
+    def build(name, repeats=1):
+        path = DATA / "crystals" / f"{name}.cif"
+        return pm.make_supercell(pm.decompose(path).build(), repeats)
+
+    return build
+
+
+@pytest.fixture(scope="module")
+def built(database):
+    """Return UiO-66 on a net of eight cells, as a builder made it."""
+    net = database.get_topo("fcu") * 2
+    return pm.Builder().build_by_type(
+        net, {0: database.get_bb("N419")}, {(0, 0): database.get_bb("E14")}
+    )
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_framework_loses_the_same_blocks_as_its_net(built, seed):
+    """So nobody has to know in advance that there will be defects."""
+    net, bbs = built.info["topology"], built.info["located_bbs"]
+    assert draw_blocks(built, {"E14": "15%"}, seed=seed) == draw_linkers(
+        net, {(0, 0): "15%"}, seed=seed
+    )
+    assert draw_blocks(built, {"N419": 3}, seed=seed) == draw_nodes(
+        net, bbs, {0: 3}, seed=seed
+    )
+
+
+def test_a_name_may_stand_for_several_units(crystal):
+    """The more exact name goes first if both are asked for."""
+    framework = crystal("bio-MOF-1")
+    units = np.array(framework.info["units"], dtype=object)
+    assert np.count_nonzero(units == "linker1a") == 16
+    assert np.count_nonzero(units == "linker1b") == 8
+    assert len(draw_blocks(framework, {"linker1": "100%"})) == 24
+    assert set(units[draw_blocks(framework, {"linker1b": 8})]) == {"linker1b"}
+    drawn = draw_among_blocks(
+        framework, {"linker1": "50%", "linker1b": 3}, seed=1
+    )
+    assert drawn.pools == {"linker1b": 8, "linker1": 16}
+    assert [len(drawn.units[name]) for name in ("linker1", "linker1b")] == [
+        8,
+        3,
+    ]
+
+
+def test_a_rod_is_drawn_as_a_whole(crystal):
+    """It has a slot in every cell along its axis."""
+    framework = crystal("MIL-53-Cr", (2, 1, 3))
+    drawn = draw_among_blocks(framework, {"node1": "50%"}, seed=1)
+    [rod, *others] = drawn.units["node1"]
+    n_rods = drawn.pools["node1"]
+    assert len(others) == n_rods // 2 - 1
+    assert len(rod) * n_rods == framework.info["units"].count("node1")
+    left = pm.remove_blocks(framework, drawn.slots, None)
+    assert len(left.atoms) < len(framework.atoms)
+    # Asked for by any of its periods, the whole rod is spared.
+    spared = draw_among_blocks(
+        framework, {"node1": "100%"}, seed=1, without=rod[-1:]
+    )
+    assert spared.pools["node1"] == n_rods - 1
+    assert not set(rod) & set(spared.slots)
+
+
+def test_a_block_may_lie_on_nodes_and_on_edges(crystal):
+    """Between rods, a linker can be a node of the net."""
+    framework = crystal("Co-BDP", (2, 1, 1))
+    units = framework.info["units"]
+    edges = set(framework.info["topology"].edge_indices.tolist())
+    slots = [k for k, unit in enumerate(units) if unit == "linker1"]
+    assert set(slots) & edges
+    assert set(slots) - edges
+    assert draw_blocks(framework, {"linker1": "100%"}) == slots
+
+
+def test_linkers_are_drawn_from_what_the_nodes_leave(crystal):
+    framework = crystal("UiO-66")
+    net = framework.info["topology"]
+    drawn = draw_among_blocks(framework, {"linker1": "50%", "node1": 1}, seed=1)
+    [[node]] = drawn.units["node1"]
+    beside = {
+        int(n.index)
+        for n in net.neighbor_list[node]
+        if n.index in net.edge_indices
+    }
+    assert drawn.pools == {"node1": 4, "linker1": 24 - len(beside)}
+    linkers = {slot for [slot] in drawn.units["linker1"]}
+    assert len(linkers) == (24 - len(beside)) // 2
+    assert not linkers & beside
+
+
+@pytest.mark.parametrize("amount", [4, 100, "100%"])
+def test_a_node_is_left_in_a_framework(crystal, amount):
+    framework = crystal("UiO-66")
+    slots = draw_blocks(framework, {"node1": amount})
+    assert len(slots) == 3
+    pm.remove_blocks(framework, slots)
+    # Nor is one drawn that is the last because others are gone already.
+    left = pm.remove_blocks(framework, slots[:2])
+    assert len(draw_blocks(left, {"node1": amount})) == 1
+
+
+def test_what_is_missing_already_is_not_drawn(crystal):
+    framework = crystal("MOF-5")
+    first = draw_blocks(framework, {"linker1": "25%"})
+    assert len(first) == 6
+    left = pm.remove_blocks(framework, first)
+    second = draw_among_blocks(left, {"linker1": "100%"}, seed=1)
+    assert second.pools == {"linker1": 18}
+    assert not set(first) & set(second.slots)
+    assert not draw_blocks(framework, {"linker1": 0})
+
+
+@pytest.mark.parametrize(
+    ("amounts", "message"),
+    [
+        (
+            {"linker2": 1},
+            "There is no block 'linker2' in this framework, but linker1, node1",
+        ),
+        ({"linker1": "110%"}, "'110%' is no number of blocks"),
+        ({"linker1": -1}, "-1 is no number of blocks"),
+    ],
+)
+def test_what_cannot_be_drawn_from_a_framework(crystal, amounts, message):
+    with pytest.raises(ValueError, match=message):
+        draw_blocks(crystal("UiO-66"), amounts)
+
+
+def test_atoms_that_nobody_knows_cannot_be_drawn(crystal):
+    known = crystal("UiO-66")
+    stranger = pm.Framework(known.atoms, known.bonds, known.bond_types, {})
+    with pytest.raises(ValueError, match="slot"):
+        draw_blocks(stranger, {"linker1": 1})

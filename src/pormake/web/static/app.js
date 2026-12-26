@@ -2,7 +2,7 @@
 // needs chemistry.
 
 import {
-  connectCrystal, crystalCode, drawExamples as drawCrystals, pickInCrystal, restoreCrystal, shownCrystal,
+  connectCrystal, crystalCode, drawExamples as drawCrystals, pickInCrystal, pickInRebuilt, restoreCrystal, shownCrystal,
 } from "./crystal.js";
 import { connectDefects, countMissing, drawDefects, missingSlots } from "./defects.js";
 import { connectPacking, drawPacking, offerNets } from "./packing.js";
@@ -38,7 +38,7 @@ let repacking = { last: 0, running: 0 }; // builds that only pack in another way
 const periodsOf = ({ periods }) => `${periods.map((length) => length.toFixed(2)).join(" × ")} Å`;
 const range = (n) => Array.from({ length: n }, (_, i) => i);
 const makeOption = (value, textContent, selected = false) => make("option", { value, textContent, selected });
-const makeRowOf = (cells) => make("tr", {}, ...cells.map((textContent) => make("td", { textContent })));
+const makeRowOf = (cells) => make("tr", {}, ...cells.map((cell) => make("td", {}, cell ?? "")));
 
 // -------------------------------------------------------------------- net
 
@@ -1237,6 +1237,7 @@ function colorCopies() {
 function pick(hit) {
   if (state.area === "crystal") {
     if (state.view === "crystal") pickInCrystal(hit);
+    if (state.view === "framework") pickInRebuilt(hit?.slot, state.result.slots);
     return;
   }
   const slot = state.view === "framework" ? hit?.slot % state.slotInfo.size : hit?.slot;
@@ -1552,8 +1553,16 @@ function drawNumbers() {
     ...(result.kind ? { "Change of the periods": `at most ${(100 * shown.strain).toFixed(2)}%` } : {}),
   });
   $("slot-rows").replaceChildren(...result.slots.map(({ slot, type, block, unit, turn, twists }) => makeRowOf([
-    slot, type, (block ?? "none") + (unit && unit !== block ? ` for ${unit}` : ""), turn?.join(" ") ?? "", (twists ?? []).map((x) => (x === null ? "-" : x.toFixed(1))).join(", "),
+    makeSlot(slot), type, (block ?? "none") + (unit && unit !== block ? ` for ${unit}` : ""), turn?.join(" ") ?? "", (twists ?? []).map((x) => (x === null ? "-" : x.toFixed(1))).join(", "),
   ])));
+}
+
+// Does what a click on the block in the 3D view does.
+function makeSlot(slot) {
+  if (state.area !== "crystal") return slot;
+  const button = make("button", { type: "button", className: "link", textContent: slot, title: "Choose what is on this slot" });
+  button.addEventListener("click", () => pickInRebuilt(slot, state.result.slots));
+  return button;
 }
 
 const isCurrent = () => state.area !== "crystal" && state.result?.order === fingerprint(buildOrder());
@@ -1642,6 +1651,11 @@ function showRebuilt(result) {
   markOutdated();
   show("framework");
   revealIfNarrow("view");
+}
+
+async function addBlock(file) {
+  checkSize(file);
+  await useBlock(file.name, await file.text());
 }
 
 // What came out of one crystal is not to be taken for a part of the next one.
@@ -1872,10 +1886,7 @@ function connectControls() {
       if (state.place.index !== undefined) redrawPicker();
     },
     show: () => { if (state.view !== "net") show("net"); },
-    addBlock: async (file) => {
-      checkSize(file);
-      await useBlock(file.name, await file.text());
-    },
+    addBlock,
     useCells: (cells) => changeNet({ cells, symmetry: [] }),
   });
   connectPacking({ change: changePacking, isComplete });
@@ -1896,6 +1907,7 @@ function connectControls() {
     use: useBlock,
     blocks: () => [...[...state.uploads].map(([name, facts]) => ({ ...facts, name })), ...state.blocks.values()],
     filesOf,
+    addBlock,
     showResult: showRebuilt,
     forget: forgetCrystal,
     openInOne: openParts,

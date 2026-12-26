@@ -14,6 +14,7 @@ from . import decompositions
 from .answers import RequestError, bad_request
 from .batches import MAX_COMBINATIONS
 from .catalog import MAX_UPLOAD_BYTES
+from .changes import Changes
 from .combinations import Combinations, Place
 from .defects import MAX_SEED, Defects, parse_amount
 from .messages import SelectionError
@@ -234,6 +235,21 @@ def read_target(body: Body) -> tuple[str, int | None]:
     return net, read_integer(body, "framework", None, 0, 1000)
 
 
+def read_changes(body: Body) -> Changes:
+    """Read what happens to a crystal after it was built."""
+    drawn = _read_amounts(body)
+    if len(drawn) > decompositions.MAX_UNITS:
+        raise bad_request("drawn must be an object with a few entries.")
+    return Changes(
+        cells=parse_supercell(str(body.get("supercell", "1"))),
+        slots=_read_removed(body),
+        drawn={name: parse_amount(amount) for name, amount in drawn.items()},
+        seed=read_integer(body, "seed", 1, 0, MAX_SEED),
+        cap=read_text(body, "cap") if "cap" in body else "H",
+        metal_cap=read_text(body, "metal_cap") if "metal_cap" in body else "",
+    )
+
+
 def read_cuts(body: Body) -> list[tuple[int, int]]:
     """Return the pairs of atoms to separate, each once and in order."""
     cuts = body.get("cuts", [])
@@ -331,21 +347,31 @@ def read_endless(body: Body) -> list[str]:
     return names
 
 
-def _read_defects(body: Body) -> Defects:
-    """Read what is to be left out of a structure."""
+def _read_removed(body: Body) -> tuple[int, ...]:
+    """Read the slots that lose their block, each once and in order."""
     slots = body.get("removed", [])
     if not isinstance(slots, list) or not all(
         type(i) is int and 0 <= i < 1_000_000 for i in slots
     ):
         raise bad_request("removed must be a list of slots.")
+    return tuple(sorted(set(slots)))
+
+
+def _read_amounts(body: Body) -> dict[str, str]:
+    """Read how many blocks chance takes out, by what they are."""
     drawn = body.get("drawn", {})
     if not isinstance(drawn, dict):
         raise bad_request("drawn must be an object.")
+    return {name: read_text(drawn, name) for name in drawn}
+
+
+def _read_defects(body: Body) -> Defects:
+    """Read what is to be left out of a structure."""
     return Defects(
-        slots=tuple(sorted(set(slots))),
+        slots=_read_removed(body),
         drawn={
-            parse_place_type(t): parse_amount(read_text(drawn, t))
-            for t in drawn
+            parse_place_type(t): parse_amount(amount)
+            for t, amount in _read_amounts(body).items()
         },
         seed=read_integer(body, "seed", 1, 0, MAX_SEED),
         cap=read_text(body, "cap") if "cap" in body else "H",

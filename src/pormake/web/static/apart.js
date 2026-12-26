@@ -5,6 +5,10 @@
 // first one is enough to go on, so nothing waits for the others.
 
 import {
+  changesBlocks, changesOrder, chosenCells, connectChanges, describeChanges, drawChanges, forgetChanges, forgetSlots, hasChanges,
+  pickSlot,
+} from "./changes.js";
+import {
   $, capitalize, formula, make, plural, readLines, reportTo, request, requestJson, saveFile,
 } from "./common.js";
 import { sketchBlock } from "./sketch.js";
@@ -43,6 +47,7 @@ let archive = null; // all parts as a ZIP file
 let running = new AbortController();
 let building = new AbortController();
 const exchanged = new Map(); // name of a unit -> the block to take instead
+let builtFrom = ""; // what decides on the numbers of the slots in the last structure
 let wantsAll = true; // whether to build all frameworks, wherever that is possible
 
 // ---------------------------------------------------------------- options
@@ -70,6 +75,7 @@ export async function takeApart(crystal) {
   page.forget();
   parts = null;
   exchanged.clear();
+  forgetChanges();
   wantsAll = true;
   await run();
 }
@@ -289,6 +295,7 @@ function makeUnit(unit, number) {
     if (exchange.value) exchanged.set(unit.name, exchange.value);
     else exchanged.delete(unit.name);
     exchange.classList.toggle("changed", Boolean(exchange.value));
+    forgetSlots();
     drawGoingOn();
     page.changed();
   });
@@ -334,6 +341,13 @@ export function pickUnit(owner) {
   parts.units[number].radio.scrollIntoView({ block: "nearest" });
 }
 
+// A click on an atom of what was built from the crystal.
+export function pickBuilt(slot, slots) {
+  if (!parts) return;
+  const { unit, block } = slots.find((each) => each.slot === slot) ?? {};
+  pickSlot(slot, unit ?? block, builtFrom === slotOrder());
+}
+
 export function shownParts() {
   if (!parts) return null;
   const { cif, owners, kinds, is_whole: isWhole } = parts.structure;
@@ -375,14 +389,19 @@ function drawGoingOn() {
   const isRegular = $("rebuild-net").value === "ideal";
   $("rebuild-framework").options[0].disabled = isRegular;
   if (isRegular && n > 1 && chosenFramework() === null) $("rebuild-framework").value = "0";
-  $("rebuild").hidden = !exchanged.size;
+  drawChanges(parts.units);
+  $("rebuild").hidden = !exchanged.size && !hasChanges();
   $("found-status").textContent = "";
-  $("rebuild-hint").textContent = `${[...exchanged].map(([name, block]) => `${name} becomes ${block}`).join(", ")}.`;
+  const plan = [...[...exchanged].map(([name, block]) => `${name} becomes ${block}`), ...describeChanges()];
+  $("rebuild-hint").textContent = plan.length ? `${capitalize(plan.join(", "))}.` : "";
 }
 
 const exchangeOrder = () => ({
-  blocks: Object.fromEntries(exchanged), net: $("rebuild-net").value, framework: chosenFramework(),
+  blocks: Object.fromEntries(exchanged), net: $("rebuild-net").value, framework: chosenFramework(), ...changesOrder(),
 });
+
+// Slots have the same numbers as long as this does not change.
+const slotOrder = () => JSON.stringify([[...exchanged], $("rebuild-net").value, chosenFramework(), chosenCells()]);
 
 async function rebuild() {
   building = new AbortController();
@@ -393,8 +412,9 @@ async function rebuild() {
   if (hadFocus) $("rebuild-cancel").focus();
   $("found-status").textContent = "Building…";
   let status = "";
+  const slots = slotOrder();
   await reportTo("found-message", async () => {
-    const body = { ...file, ...chosenWays(), ...exchangeOrder(), uploads: page.filesOf([...exchanged.values()]) };
+    const body = { ...file, ...chosenWays(), ...exchangeOrder(), uploads: page.filesOf([...exchanged.values(), ...changesBlocks()]) };
     let result;
     for await (const line of readLines(await request("/api/decompositions/builds", { body, signal }))) result = line;
     if (!result) throw new Error("The build stopped without a result. The terminal may say why.");
@@ -402,6 +422,7 @@ async function rebuild() {
       throw new Error(result.error + (result.choices?.net ? " Take the shape of the net as in the crystal." : ""));
     }
     page.showResult({ ...result, kind: REPEATING[Math.max(...parts.units.map(({ periodicity }) => periodicity))] });
+    builtFrom = slots;
     status = `${result.title} is ready.`;
   });
   if (building.signal !== signal) return;
@@ -451,9 +472,18 @@ export function connectApart(callbacks) {
   $("to-one").addEventListener("click", openInOne);
   $("rebuild-start").addEventListener("click", rebuild);
   $("rebuild-cancel").addEventListener("click", () => building.abort());
+  connectChanges({
+    addBlock: page.addBlock,
+    drawn: drawGoingOn,
+    changed: () => {
+      drawGoingOn();
+      page.changed();
+    },
+  });
   for (const id of ["rebuild-net", "rebuild-framework"]) {
     $(id).addEventListener("change", () => {
       if (id === "rebuild-framework") wantsAll = chosenFramework() === null;
+      forgetSlots();
       drawGoingOn();
       page.changed();
     });

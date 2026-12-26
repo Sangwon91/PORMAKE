@@ -5,9 +5,18 @@ Overlapping atoms are looked for in the structure itself, because layers and net
 neighbors when they are stacked or put into each other.
 """
 
-import numpy as np
+from typing import NamedTuple
 
-from .contacts import CLASH_FRACTION, ClosePair, closest_pair
+import ase
+import numpy as np
+from numpy.typing import NDArray
+
+from .contacts import (
+    CLASH_FRACTION,
+    ClosePair,
+    closest_contact,
+    closest_pair,
+)
 from .framework import Framework, bond_images_of
 from .owners import Owners, blocks_of, find_owners
 
@@ -15,6 +24,16 @@ from .owners import Owners, blocks_of, find_owners
 # (angstrom) between the hydrogen atom and the one that it is not bonded to.
 _HYDROGEN_BONDED = frozenset({"N", "O", "F"})
 _MIN_HYDROGEN_BOND = 1.5
+
+
+class _Contacting(NamedTuple):
+    """What :func:`~pormake.assembly.contacts.closest_contact` asks for."""
+
+    atoms: ase.Atoms
+    bonds: NDArray[np.int64]
+    bond_images: NDArray[np.int64]
+    blocks: NDArray[np.int64]
+    lattices: dict[int, NDArray[np.float64]]
 
 
 def find_doubts(framework: Framework) -> list[str]:
@@ -53,11 +72,11 @@ def find_doubts(framework: Framework) -> list[str]:
     doubts = list(info["doubts"])
     # It is 0 if the cell has no room for the atoms, and one of the doubts says so.
     if 0 < info["min_contact"] < CLASH_FRACTION:
-        doubts.insert(0, _describe_overlap(framework))
+        doubts.insert(0, describe_overlap(framework))
     return doubts
 
 
-def _describe_overlap(framework: Framework) -> str:
+def describe_overlap(framework: Framework) -> str:
     """Say how close the closest atoms are, and which ones these are."""
     text = (
         f"Atoms overlap: the closest are at {100 * framework.info['min_contact']:.0f}% "
@@ -83,13 +102,32 @@ def _describe_overlap(framework: Framework) -> str:
     return text
 
 
+def measure_contact(framework: Framework) -> float:
+    """Return the closest contact, as ``info["min_contact"]`` has it.
+
+    Raises
+    ------
+    ValueError
+        If nobody knows which blocks the atoms belong to.
+    """
+    owners = find_owners(framework)
+    if owners is None:
+        raise ValueError("nobody knows which blocks the atoms belong to")
+    return closest_contact(*_with_whole_blocks(framework, owners))
+
+
 def _find_closest(framework: Framework, owners: Owners) -> ClosePair | None:
     """Find the two atoms that ``info["min_contact"]`` is about."""
+    return closest_pair(*_with_whole_blocks(framework, owners))
+
+
+def _with_whole_blocks(framework: Framework, owners: Owners) -> _Contacting:
+    """Return what the search for contacts asks for, with no block cut by the cell."""
     atoms = framework.atoms.copy()
     cells = owners.joined(framework, np.zeros((len(atoms), 3), dtype=int))
     atoms.positions += cells @ atoms.cell.array
     first, second = np.reshape(framework.bonds, (-1, 2)).astype(int).T
-    return closest_pair(
+    return _Contacting(
         atoms,
         framework.bonds,
         bond_images_of(framework) + cells[first] - cells[second],

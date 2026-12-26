@@ -17,11 +17,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..blocks.building_block import BuildingBlock
 from ..decomposer import DecompositionError, decompose
 from ..platform.cif import Bond
 from .blocks import Block, short_name
 from .builds import describe_alone
 from .catalog import block_files, block_structure, describe_block, net_cgd
+from .changes import Changes, change, write_caps, write_changes
 from .crystals import crystal_cif
 from .messages import Facts, SelectionError, allow_more, collect_warnings
 from .nets import format_edge_type
@@ -114,6 +116,8 @@ def rebuild(
     blocks: dict[str, Block],
     net: str,
     framework: int | None,
+    changes: Changes,
+    caps: tuple[str | BuildingBlock, str | BuildingBlock | None],
 ) -> Facts:
     """Build a crystal with other blocks in the place of some units.
 
@@ -127,6 +131,10 @@ def rebuild(
         See :meth:`pormake.decomposer.Design.build`.
     framework : int or None
         Which of several separate frameworks to build, counted from 0.
+    changes : Changes
+        How large its cell is to be, and what is left out.
+    caps : tuple
+        What ends get in place of a missing block, and those of metal atoms.
     """
     from ..decomposer import DecompositionError
 
@@ -143,8 +151,10 @@ def rebuild(
                 0 if framework is None and net == "ideal" else framework,
                 blocks,
                 max_atoms,
+                changes.n_cells,
             )
             built = design.build(net=net, framework=framework)
+            built, notes = change(built, changes, *caps)
     except SelectionError as error:
         return {"error": str(error), "choices": error.choices}
     except DecompositionError as error:
@@ -156,8 +166,8 @@ def rebuild(
     except (KeyError, ValueError) as error:
         return {"error": _sentence(str(error.args[0])), "choices": {}}
     names = [block.name for block in blocks.values()]
-    title = _title(filename, names)
-    return describe_alone(built, title, list(dict.fromkeys(warnings)))
+    title = _title(filename, [*names, *changes.describe()])
+    return describe_alone(built, title, [*dict.fromkeys(warnings), *notes])
 
 
 def decomposition_code(
@@ -166,17 +176,17 @@ def decomposition_code(
     blocks: dict[str, str],
     net: str,
     framework: int | None,
+    changes: Changes,
     database: str,
 ) -> str:
     """Write the script that does the same as the page.
 
     Parameters
     ----------
-    filename, options, net, framework
-        See :func:`rebuild`.
+    filename, options, net, framework, changes
+        See :func:`rebuild`. Without any changes and new blocks, nothing is built.
     blocks : dict of str to str
-        References to the new blocks by the names of the units. Without any,
-        nothing is built.
+        References to the new blocks by the names of the units.
     database : str
         The call that makes the database.
     """
@@ -189,31 +199,37 @@ def decomposition_code(
         "# The blocks, the net and the summary go into this folder.",
         f"parts.write({quote(f'{Path(filename).stem}-parts')})",
     ]
-    if not blocks:
+    if not (blocks or changes):
         return "\n".join(lines) + "\n"
     calls = {name: write_load(each) for name, each in blocks.items()}
-    if any(call.startswith("database.") for call in calls.values()):
+    caps = write_caps(changes)
+    loads = [*calls.values(), *caps.values()]
+    if any(call.startswith("database.") for call in loads):
         lines += ["", f"database = {database}"]
-    title = _title(filename, map(short_name, blocks.values()))
+    names = [*map(short_name, blocks.values()), *changes.describe()]
+    title = _title(filename, names)
     arguments = [f"net={quote(net)}"]
     # On the regular net, the first one is built unless another one is named.
     if framework is not None and (framework or net == "crystal"):
         arguments.append(f"framework={framework}")
-    return "\n".join(
-        [
-            *lines,
-            "",
+    lines.append("")
+    if blocks:
+        lines += [
             "# Exchange units of the crystal for other blocks.",
             "design = parts.replace(",
             "    {",
             *(f"        {quote(n)}: {call}," for n, call in calls.items()),
             "    }",
             ")",
-            f"framework = design.build({', '.join(arguments)})",
-            f"framework.write_cif({quote(f'{title}.cif')})",
-            "",
         ]
+    lines.append(
+        f"framework = {'design' if blocks else 'parts'}.build("
+        f"{', '.join(arguments)})"
     )
+    lines += [f"{name} = {call}" for name, call in caps.items()]
+    lines += write_changes(changes, caps)
+    lines.append(f"framework.write_cif({quote(f'{title}.cif')})")
+    return "\n".join(lines) + "\n"
 
 
 def _title(filename: str, blocks: Iterable[str]) -> str:
@@ -514,12 +530,13 @@ def _check_size(
     framework: int | None,
     blocks: dict[str, Block],
     max_atoms: int,
+    n_cells: int,
 ) -> None:
     """Refuse a structure that would keep the server busy for too long."""
     chosen = parts.frameworks
     if framework is not None:
         chosen = [chosen[framework]]
-    n_atoms = sum(
+    n_atoms = n_cells * sum(
         np.count_nonzero(blocks.get(unit.name, unit.block).atoms.numbers)
         for one in chosen
         for unit, _ in one.units

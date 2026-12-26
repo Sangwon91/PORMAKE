@@ -432,10 +432,14 @@ consist of several separate ones and names with `-b` whose plain name is found a
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
-| `RADII` | H 0.33, C 0.75 | `src/pormake/assembly/capping.py` | Distance of a cap from its connection point. Two of them add up to 1.08 for C–H, 0.99 for O–H and 1.50 for C–C. Other elements have their covalent radius |
+| `RADII` | H 0.33, C 0.75 | `src/pormake/assembly/cap_places.py` | Distance of a cap from its connection point. Two of them add up to 1.08 for C–H, 0.99 for O–H and 1.50 for C–C. Other elements have their covalent radius |
 | `BOND_SCALE` | 1.2 | `src/pormake/assembly/capping.py` | Two caps on one linker must not come closer than this many times the sum of their covalent radii |
-| `TURN_STEP` | 10 | `src/pormake/assembly/capping.py` | Step in which a cap that is not flat is turned about its bond, to find where its atoms are closest to those of the old block. A flat cap in the plane of a flat group has two positions only |
-| `SAME_MISFIT` | 1e-3 | `src/pormake/assembly/capping.py` | Turns whose distances to the atoms of the old block differ by less are equally good, and the first one is taken. Otherwise rounding would decide for symmetric caps |
+| `TURN_STEP` | 10 | `src/pormake/assembly/cap_places.py` | Step in which a cap that is not flat is turned about its bond, to find where its atoms are closest to those of the old block. A flat cap in the plane of a flat group has two positions only |
+| `SAME_MISFIT` | 1e-3 | `src/pormake/assembly/cap_places.py` | Turns whose distances to the atoms of the old block differ by less are equally good, and the first one is taken. Otherwise rounding would decide for symmetric caps |
+| `LONG_ARM` | 0.1 | `src/pormake/assembly/cap_places.py` | A connection point that is farther from its atom than usual by more (ångström) is the middle of a longer bond, one to a metal atom. A cap in place of the linker is then farther from the metal atom by the difference, or its bond would be too short. In a finished framework, a cap in place of the metal atom is closer to the linker by it |
+| `OUT_OF_PLANE` | 1e3 | `src/pormake/assembly/cap_places.py` | Added to the misfit (ångström) of a cap that leaves the plane it belongs into. No misfit is as large, so such a turn is taken only if there is no other |
+| `SAME_ROOM` | 1e-6 | `src/pormake/assembly/cap_places.py` | Caps have equal room if it differs by less |
+| `N_ROUNDS` | 5 | `src/pormake/assembly/cap_places.py` | Caps next to each other are turned again until none changes any more, but no more often than this many times the number of caps |
 | `SAME_PLACE` | 1e-6 | `src/pormake/blocks/building_block.py` | If the connection points of a block and of the one it replaces are farther apart, it was moved, and it is treated like any other block |
 
 ## Rods and sheets

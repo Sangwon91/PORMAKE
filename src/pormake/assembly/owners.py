@@ -5,7 +5,7 @@ afterwards, so they are compared with the blocks that were placed.
 """
 
 import itertools
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -63,16 +63,21 @@ class Owners:
         net. This differs from its place in the framework by lattice vectors, and
         by whatever the user has done to the atoms since.
     parts : numpy.ndarray of int, shape (n_atoms,)
-        A number for the block of each atom. Every cap has its own.
+        A number for the block of each atom. Every cap has its own, and all periods
+        of a rod or sheet share one.
     lattices : dict
         Maps the numbers of rods and sheets to the vectors along which they
         repeat, in fractions of the same cell.
+    order : numpy.ndarray of int, shape (n_atoms,)
+        The place of each atom in the list of the atoms of all blocks, as
+        :func:`placed_blocks` returns them.
     """
 
     slots: NDArray[np.int64]
     places: NDArray[np.float64]
     parts: NDArray[np.int64]
     lattices: dict[int, NDArray[np.float64]]
+    order: NDArray[np.int64]
 
     def joined(
         self, framework: Assembled, cells: NDArray[np.int64]
@@ -96,6 +101,24 @@ class Owners:
         ).astype(int)
         return joined
 
+    def as_placed(self, framework: Assembled) -> NDArray[np.int64]:
+        """Return the cells from which atoms lie in the block of their own slot.
+
+        Atoms that were folded into the cell may lie in the same block of another
+        cell. Whatever all atoms have been moved by does not count.
+
+        Parameters
+        ----------
+        framework : Framework
+
+        Returns
+        -------
+        numpy.ndarray of int, shape (n_atoms, 3)
+        """
+        moves = self.places - framework.atoms.get_scaled_positions(wrap=False)
+        moves = moves - moves[0] + np.rint(moves[0])
+        return self.joined(framework, np.rint(moves).astype(int))
+
 
 def slot_order(info: Mapping[str, Any]) -> NDArray[np.int64]:
     """Return the slots in the order in which a builder lists their atoms."""
@@ -104,6 +127,18 @@ def slot_order(info: Mapping[str, Any]) -> NDArray[np.int64]:
     if "junctions" in info:
         return np.concatenate([net.node_indices, net.edge_indices])
     return np.arange(net.n_slots)
+
+
+def placed_blocks(info: Mapping[str, Any]) -> list[tuple[int, Block]]:
+    """Return all blocks of a framework in the order in which their atoms are listed.
+
+    Each comes with its slot.
+    """
+    return [
+        (slot, block)
+        for slot in slot_order(info).tolist()
+        for block in blocks_of(info["located_bbs"][slot])
+    ]
 
 
 def find_owners(framework: Assembled) -> Owners | None:
@@ -119,13 +154,12 @@ def find_owners(framework: Assembled) -> Owners | None:
     if info.get("topology") is None or info.get("located_bbs") is None:
         return None
     owner, elements, positions, blocks = [], [], [], []
-    for slot in slot_order(info).tolist():
-        for block in blocks_of(info["located_bbs"][slot]):
-            blocks.append(block)
-            real = block.atoms.numbers != 0
-            elements.append(block.atoms.numbers[real])
-            positions.append(block.atoms.positions[real])
-            owner += [slot] * np.count_nonzero(real)
+    for slot, block in placed_blocks(info):
+        blocks.append(block)
+        real = block.atoms.numbers != 0
+        elements.append(block.atoms.numbers[real])
+        positions.append(block.atoms.positions[real])
+        owner += [slot] * np.count_nonzero(real)
     if len(owner) != len(framework.atoms) or not owner:
         return None
     slots, numbers = np.array(owner), np.concatenate(elements)
@@ -162,18 +196,80 @@ def find_owners(framework: Assembled) -> Owners | None:
             moves = moves - moves[first][group.ravel()]
             if _displacement(moves, cell) > MAX_DISPLACEMENT:
                 return None
-    parts = number_parts(blocks)
-    lattices = {
-        int(parts[start]): block.lattice @ inverse
-        for start, block in zip(
-            np.cumsum([0] + [block.n_atoms for block in blocks]),
-            blocks,
-            strict=False,
-        )
-        if isinstance(block, PeriodicBlock)
+    parts, lattices = _number_parts(blocks, info["topology"].atoms.cell.array)
+    return Owners(
+        slots[order],
+        places[order],
+        parts[order],
+        {part: rows @ inverse for part, rows in lattices.items()},
+        order,
+    )
+
+
+def _number_parts(
+    blocks: Sequence[Block], cell: NDArray[np.float64]
+) -> tuple[NDArray[np.int64], dict[int, NDArray[np.float64]]]:
+    """Number the parts of all blocks, and give the lattices of endless ones.
+
+    In a larger cell, a rod has several periods, each on a slot of its own.
+    """
+    numbers = number_parts(blocks)
+    ends = np.cumsum([0, *(block.n_atoms for block in blocks)])
+    lattices = {}
+    for period, first in _find_periods(blocks, cell).items():
+        block = blocks[period]
+        assert isinstance(block, PeriodicBlock)
+        numbers[ends[period] : ends[period + 1]] = numbers[ends[first]]
+        lattices[int(numbers[ends[first]])] = block.lattice
+    real = np.concatenate([block.atoms.numbers for block in blocks]) != 0
+    return numbers[real], lattices
+
+
+def _find_periods(
+    blocks: Sequence[Block], cell: NDArray[np.float64]
+) -> dict[int, int]:
+    """Tell which blocks are periods of the same rod or sheet.
+
+    Parameters
+    ----------
+    blocks : list
+        The placed blocks.
+    cell : numpy.ndarray of shape (3, 3)
+        The cell of the framework.
+
+    Returns
+    -------
+    dict
+        Maps every period of a rod or sheet to the first one of the same rod.
+        Those that are missing, and their caps, are left out.
+    """
+    starts = {
+        k: block.atoms.positions[0]
+        for k, block in enumerate(blocks)
+        if isinstance(block, PeriodicBlock) and block.replaces is None
     }
-    parts = parts[np.concatenate([b.atoms.numbers for b in blocks]) != 0]
-    return Owners(slots[order], places[order], parts[order], lattices)
+    if not starts:
+        return {}
+    numbers = np.array(list(starts))
+    places, inverse = np.array(list(starts.values())), np.linalg.inv(cell)
+    first: dict[int, int] = {}
+    for start in starts:
+        if start in first:
+            continue
+        first[start] = start
+        waiting = [start]
+        for k in waiting:
+            block = blocks[k]
+            assert isinstance(block, PeriodicBlock)
+            for row in block.lattice:
+                away = (places - starts[k] - row) @ inverse
+                away = (away - np.rint(away)) @ cell
+                following = np.linalg.norm(away, axis=1) < SAME_PLACE
+                for other in numbers[following].tolist():
+                    if other not in first:
+                        first[other] = start
+                        waiting.append(other)
+    return first
 
 
 def _displacement(

@@ -80,7 +80,10 @@ function drawOut() {
   $("cap-choice").hidden = $("metal-cap-choice").hidden = !(drawn.length || single.length);
 }
 
-function drawCaps() {
+const drawCaps = () => fillCaps($("cap"), $("metal-cap"), state);
+
+// Fills two lists with everything that can close an open end.
+export function fillCaps(forAll, forMetals, { cap, metalCap }) {
   const blocks = [...state.uploads.keys(), ...state.blocks.keys()].filter(isCap);
   const others = state.elements.filter((element) => !(element in USUAL));
   const makeGroup = (label, options) => make("optgroup", { label }, ...options);
@@ -89,10 +92,10 @@ function drawCaps() {
     ...(blocks.length ? [makeGroup("Blocks with one connection point", blocks.map((name) => choiceOf(name, name)))] : []),
     makeGroup("Other elements", others.map((element) => choiceOf(element, element))),
   ];
-  $("cap").replaceChildren(...makeChoices());
-  $("cap").value = state.cap;
-  $("metal-cap").replaceChildren(choiceOf("", "Same as cap"), ...makeChoices());
-  $("metal-cap").value = state.metalCap;
+  forAll.replaceChildren(...makeChoices());
+  forAll.value = cap;
+  forMetals.replaceChildren(choiceOf("", "Same as cap"), ...makeChoices());
+  forMetals.value = metalCap;
 }
 
 // Says at once what a build would refuse, and what was asked for in vain.
@@ -121,14 +124,18 @@ function change(act) {
   page.changed();
 }
 
-// Puts a file into the list of own blocks and closes the open ends with it.
-const addCap = (file) => reportTo("cap-message", async () => {
-  await page.addBlock(file);
+// Puts a file into the list of own blocks if it can close an open end.
+export async function addCapFile(file, addBlock) {
+  await addBlock(file);
   if (!isCap(file.name)) {
     const { connection_points: n, open_ends: open } = factsOf(file.name);
     throw new Error(open ? `No atom of ${file.name} is bonded to its connection point, so it cannot be a cap.`
       : `${file.name} has ${plural(n, "connection point")}, but a cap needs exactly 1 (an atom called X).`);
   }
+}
+
+const addCap = (file) => reportTo("cap-message", async () => {
+  await addCapFile(file, page.addBlock);
   change(() => { state.cap = file.name; });
 });
 

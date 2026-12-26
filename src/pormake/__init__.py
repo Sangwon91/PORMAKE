@@ -53,6 +53,9 @@ draw_linkers, draw_nodes
     Choose at random what to leave out.
 find_doubts
     Tell what speaks against a framework.
+make_supercell, draw_blocks, remove_blocks
+    Repeat the cell of a finished framework, choose some of its blocks, and leave
+    them out.
 interpenetrate, max_interpenetration
     Put copies of a finished framework into each other, and count how many
     have room.
@@ -80,9 +83,11 @@ if TYPE_CHECKING:
         remove_nodes,
         vacancy,
     )
+    from .assembly.defects import remove_blocks
     from .assembly.doubts import find_doubts
     from .assembly.draws import draw_linkers, draw_nodes
     from .assembly.framework import Framework
+    from .assembly.framework_draws import draw_blocks
     from .assembly.locator import Locator
     from .assembly.scaler import Scaler
     from .blocks.building_block import BuildingBlock
@@ -98,6 +103,7 @@ if TYPE_CHECKING:
         max_interpenetration,
         stack_layers,
     )
+    from .packing.supercells import make_supercell
     from .platform import log
     from .ranking.nets import rank_nets
     from .rods_sheets.periodic_builder import PeriodicBuilder, stack
@@ -120,14 +126,17 @@ _MODULE_OF = {
     "cap_ends": "assembly.capping",
     "cut_blocks": "blocks.periodic_block",
     "decompose": "decomposer",
+    "draw_blocks": "assembly.framework_draws",
     "draw_linkers": "assembly.draws",
     "draw_nodes": "assembly.draws",
     "find_doubts": "assembly.doubts",
     "find_periodic_blocks": "blocks.periodic_index",
     "interpenetrate": "packing.packing",
     "load_periodic_block": "blocks.periodic_index",
+    "make_supercell": "packing.supercells",
     "max_interpenetration": "packing.packing",
     "rank_nets": "ranking.nets",
+    "remove_blocks": "assembly.defects",
     "remove_linkers": "assembly.capping",
     "remove_nodes": "assembly.capping",
     "single_atom": "blocks.single_atoms",
@@ -150,6 +159,7 @@ __all__ = [
     "cap_ends",
     "cut_blocks",
     "decompose",
+    "draw_blocks",
     "draw_linkers",
     "draw_nodes",
     "find_doubts",
@@ -158,8 +168,10 @@ __all__ = [
     "load_periodic_block",
     # Scripts use this and ``utils`` after ``from pormake import *``.
     "log",
+    "make_supercell",
     "max_interpenetration",
     "rank_nets",
+    "remove_blocks",
     "remove_linkers",
     "remove_nodes",
     "single_atom",
