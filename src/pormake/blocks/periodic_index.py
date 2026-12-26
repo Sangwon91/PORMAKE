@@ -2,7 +2,8 @@
 
 There are many of them, and nobody knows them by name. The file ``index.tsv`` next to
 them has a line for each with its composition, its connection points and the crystals in
-which it was found. ``.github/scripts/add_periodic_blocks.py`` writes it.
+which it was found. The file ``removed.tsv`` says why some names are gone.
+``.github/scripts/add_periodic_blocks.py`` writes both.
 """
 
 import re
@@ -22,6 +23,7 @@ from .periodic_block import PeriodicBlock, is_periodic_file
 BLOCK_DIR = Path(__file__).parents[1] / "database" / "periodic_bbs"
 
 INDEX = BLOCK_DIR / "index.tsv"
+REMOVED = BLOCK_DIR / "removed.tsv"
 
 COLUMNS = (
     "name",
@@ -34,6 +36,9 @@ COLUMNS = (
     "crystals",
     "refcode",
     "doi",
+    "source",
+    "hydrogen",
+    "twins",
 )
 
 KINDS = ("linker", "rod", "sheet")
@@ -67,6 +72,16 @@ class PeriodicBlockEntry:
         Database, empty if it comes from elsewhere.
     doi : str
         Of the article about that crystal, empty if unknown.
+    source : str
+        Name of that crystal in the collection it comes from: a refcode, a number of the
+        Crystallography Open Database, or the name of the file from the article.
+    hydrogen : str
+        Empty for most blocks. If others have the same atoms apart from hydrogen,
+        ``"complete"``, ``"incomplete"`` or ``"unknown"``. The first two follow from the
+        charge that the metal atoms would have. Several can be complete: vanadium is in
+        some rods V(IV) with oxide, in others V(III) with hydroxide.
+    twins : tuple of str
+        Those others. One period of a block can be several of its twin.
     """
 
     name: str
@@ -79,6 +94,9 @@ class PeriodicBlockEntry:
     n_crystals: int
     refcode: str
     doi: str
+    source: str
+    hydrogen: str = ""
+    twins: tuple[str, ...] = ()
 
     @property
     def composition(self) -> dict[str, int]:
@@ -105,6 +123,20 @@ class PeriodicBlockEntry:
         counts[0] = self.n_connection_points
         return dict(+counts)
 
+    @property
+    def hydrogen_note(self) -> str:
+        """str: What to know about its hydrogen, empty if there is nothing to say."""
+        if self.hydrogen == "incomplete":
+            index = periodic_block_index()
+            right = [t for t in self.twins if index[t].hydrogen == "complete"]
+            return f"lacks the H atoms of {', '.join(right)}"
+        if self.hydrogen == "unknown":
+            others = ", ".join(self.twins)
+            return (
+                f"has other H atoms than {others}, nobody knows which are right"
+            )
+        return ""
+
     def load(self) -> PeriodicBlock | BuildingBlock:
         """Return the block itself.
 
@@ -114,6 +146,25 @@ class PeriodicBlockEntry:
             A finite linker is an ordinary ``BuildingBlock``.
         """
         return load_periodic_block(self.name)
+
+
+@dataclass(frozen=True)
+class RemovedBlock:
+    """Why a block does not come with PORMAKE any more.
+
+    Attributes
+    ----------
+    name : str
+        Its name, which no other block gets.
+    reason : str
+        What was wrong with it.
+    instead : str
+        The block that it should have been, empty if there is none.
+    """
+
+    name: str
+    reason: str
+    instead: str
 
 
 @lru_cache(maxsize=1)
@@ -130,9 +181,8 @@ def periodic_block_index() -> dict[str, PeriodicBlockEntry]:
         raise ValueError(f"{INDEX} has other columns than expected")
     entries = {}
     for line in lines:
-        name, kind, formula, points, periods, nets, linkers, n, *source = (
-            line.split("\t")
-        )
+        *start, refcode, doi, source, hydrogen, twins = line.split("\t")
+        name, kind, formula, points, periods, nets, linkers, n = start
         entries[name] = PeriodicBlockEntry(
             name,
             kind,
@@ -142,9 +192,35 @@ def periodic_block_index() -> dict[str, PeriodicBlockEntry]:
             tuple(nets.split()),
             tuple(linkers.split()),
             int(n),
-            *source,
+            refcode,
+            doi,
+            source,
+            hydrogen,
+            tuple(twins.split()),
         )
     return entries
+
+
+def removed_blocks() -> dict[str, RemovedBlock]:
+    """Return the blocks that were taken out because their atoms cannot be.
+
+    Returns
+    -------
+    dict
+        A :class:`RemovedBlock` by name.
+    """
+    _, *lines = REMOVED.read_text(encoding="utf-8").splitlines()
+    removed = (RemovedBlock(*line.split("\t")) for line in lines)
+    return {block.name: block for block in removed}
+
+
+def why_removed(name: str) -> str:
+    """Return a sentence about a block that was taken out, empty for other names."""
+    block = removed_blocks().get(name)
+    if block is None:
+        return ""
+    advice = f" Use {block.instead!r} instead." if block.instead else ""
+    return f"It was taken out because it was wrong: {block.reason}.{advice}"
 
 
 def periodic_block_names() -> list[str]:
@@ -177,13 +253,14 @@ def load_periodic_block(name: str) -> PeriodicBlock | BuildingBlock:
     Raises
     ------
     KeyError
-        If there is no such block.
+        If there is no such block. The message says why if it was taken out.
     """
     if name not in periodic_block_index():
-        raise KeyError(
-            f"no periodic block {name!r}, find_periodic_blocks lists those that "
-            "there are"
+        why = (
+            why_removed(name)
+            or "find_periodic_blocks lists those that there are."
         )
+        raise KeyError(f"There is no periodic block {name!r}. {why}")
     path = BLOCK_DIR / f"{name}.xyz"
     if is_periodic_file(path):
         return PeriodicBlock(path)
@@ -216,7 +293,8 @@ def find_periodic_blocks(
     Returns
     -------
     list of PeriodicBlockEntry
-        Those that occur in the most crystals first.
+        Those that occur in the most crystals first. If a block lacks hydrogen, the
+        complete one is in front of it, see :class:`PeriodicBlockEntry`.
 
     Raises
     ------
@@ -247,4 +325,15 @@ def find_periodic_blocks(
         and (net is None or net in entry.nets)
         and (linker is None or linker in entry.linkers)
     ]
-    return sorted(found, key=lambda entry: -entry.n_crystals)
+    # A block without its hydrogen lends its place to the most common complete one.
+    rank = {entry.name: entry.n_crystals for entry in found}
+    complete = {e.name: e for e in found if e.hydrogen == "complete"}
+    for entry in found:
+        twins = [complete[name] for name in entry.twins if name in complete]
+        if entry.hydrogen == "incomplete" and twins:
+            first = max(twins, key=lambda twin: twin.n_crystals).name
+            rank[first] = max(rank[first], entry.n_crystals)
+    return sorted(
+        found,
+        key=lambda entry: (-rank[entry.name], entry.hydrogen == "incomplete"),
+    )

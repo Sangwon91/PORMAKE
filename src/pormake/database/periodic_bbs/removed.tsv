@@ -1,0 +1,127 @@
+name	reason	instead
+R55	without 4 hydrogen atoms on P	R13
+R86	O-O of 1.58 Å	
+R201	without 2 hydrogen atoms on N	R204
+R206	C in the place of N in a cyanide	
+R207	without 8 hydrogen atoms on P	R32
+R236	O-O of 1.01 Å	
+R290	the bonds are too long to tell its hydrogen (C-N of 1.64 Å)	
+R295	F-F of 1.13 Å	
+R301	C with two neighbours that suits no group	
+R338	C with two neighbours that suits no group	
+R354	O-O of 1.55 Å	
+R357	C on a metal atom, 1.30 Å from C	
+R358	C on a metal atom, 1.36 Å from C; C on a metal atom, 1.33 Å from C; C on a metal atom, 1.27 Å from C	
+R375	O-O of 1.24 Å	
+R379	P with too many neighbours (HHOOO); H-P-O of 74°	
+R416	O-O of 0.93 Å	
+R447	C with two neighbours that suits no group	
+R587	without 2 hydrogen atoms on P	R13
+R596	without 6 hydrogen atoms on N, whose places are not certain	
+R598	O-O of 1.25 Å	
+R624	without 6 hydrogen atoms on N, whose places are not certain	
+R658	O with too many neighbours (HHH)	
+R664	O-O of 1.64 Å; O-O of 1.01 Å; O-O of 0.80 Å	
+R670	O with too many neighbours (HHH)	
+R675	C with two neighbours that suits no group	
+R676	C with two neighbours that suits no group	
+R682	N-Nd of 1.93 Å; O-O of 1.36 Å; O-O of 1.66 Å	
+R694	without 12 hydrogen atoms on C and N	R1025
+R700	O-O of 1.30 Å; O with too many neighbours (HHO)	
+R727	C with two neighbours that suits no group; N with metal atoms only	
+R732	without 24 hydrogen atoms on C, whose places are not certain	
+R754	C with two neighbours that suits no group	
+R789	O-O of 0.99 Å	
+R867	O-O of 0.96 Å	
+R872	O-O of 1.29 Å; O-O of 1.40 Å; O-O of 1.66 Å	
+R879	without 10 hydrogen atoms on C, whose places are not certain	
+R906	O-O of 1.07 Å; H-O-O of 55°	
+R939	O-O of 0.95 Å	
+R959	O-O of 1.11 Å	
+R974	O with too many neighbours (CHH)	
+R975	O with too many neighbours (CHH)	
+R976	O with too many neighbours (CHH)	
+R977	O with too many neighbours (CHH)	
+R978	O with too many neighbours (CHH)	
+R980	without hydrogen on C and N, and no number of them gives copper a usual charge	
+R992	K-K of 2.76 Å	
+R1020	without 6 hydrogen atoms on C	R1116
+R1023	O-O of 1.63 Å; O-O of 1.44 Å	
+R1046	C with two neighbours that suits no group	
+R1071	O-O of 1.39 Å; O-O of 1.57 Å; O-O of 1.34 Å	
+R1080	without 4 hydrogen atoms on P	R83
+R1084	O with too many neighbours (CHH)	
+R1085	without 18 hydrogen atoms on C, whose places are not certain	
+R1092	C-N of 0.99 Å; C with two neighbours that suits no group	
+R1109	C in the place of N in a cyanide	
+R1111	hydrogen on two places of each tetrazole ring, which has one	R1006
+R1117	C-C-H of 50°	R1116
+R1209	O-O of 0.90 Å	
+R1221	without 4 hydrogen atoms on P	R32
+R1254	O-O of 1.60 Å	
+R1267	O-O of 0.97 Å	
+R1271	C with two neighbours that suits no group	
+R1296	without 3 hydrogen atoms on C, whose places are not certain	
+R1298	C with three neighbours that suits no group	
+R1299	O-O of 1.01 Å	
+R1306	O-O of 1.51 Å; O-O of 1.33 Å	
+R1332	without 2 hydrogen atoms on N	R1352
+R1335	O-O of 1.10 Å	
+R1336	O-O of 1.59 Å	
+R1337	O-O of 1.57 Å	
+R1346	O-O of 0.82 Å	
+R1354	without 8 hydrogen atoms on C	R1445
+R1395	O-O of 0.86 Å; O-O of 0.85 Å; P with too many neighbours (HOOOOO)	
+R1408	Dy-O of 1.62 Å; O-O of 1.35 Å	
+R1504	O-O of 1.33 Å; O-O of 1.57 Å; O-O of 1.35 Å	
+R1505	C with three neighbours that suits no group	
+R1549	O-O of 1.47 Å	
+R1555	O-O of 1.21 Å	
+R1556	O-O of 1.01 Å; O with too many neighbours (HHO); H-O-O of 54°	
+R1584	O-O of 1.66 Å; O-O of 1.60 Å; P with too many neighbours (OOOOOOOO)	
+R1595	C in the place of N in a cyanide	
+R1608	Dy-O of 1.88 Å; Dy-O of 1.85 Å; O-O of 1.51 Å	
+R1634	O-O of 0.94 Å; O-O of 1.62 Å; O-O of 0.93 Å	
+R1654	O-O of 1.55 Å; C with two neighbours that suits no group	
+R1661	N-N of 0.92 Å	
+R1662	N-N of 0.94 Å	
+R1689	C in the place of N in a cyanide	
+R1696	Na-Zn of 2.05 Å	
+R1699	C with three neighbours that suits no group; O with too many neighbours (CCH); C-O-H of 72°	
+R1719	a sulfonate group without one of its O atoms	R1720
+R1722	O-O of 1.58 Å; O-O of 1.65 Å; O-O of 1.59 Å	
+R1723	O-O of 1.61 Å; O-O of 1.60 Å; B with too many neighbours (OOOOOOOO)	
+R1728	C with three neighbours that suits no group	
+R1762	Si with too many neighbours (OOOOOOOO); O-Si-O of 65°; O-Si-O of 72°	
+R1776	O-O of 0.80 Å	
+R1787	C with two neighbours that suits no group	
+S19	without 8 hydrogen atoms on C and N	S14
+S40	C in the place of N in a cyanide	
+S65	without 2 hydrogen atoms on N	S14
+S129	K-K of 2.84 Å	
+S161	O-O of 1.50 Å	
+S169	Cl-Cl of 1.36 Å	
+S188	O-O of 1.44 Å; O-O of 1.01 Å	
+S189	O-O of 0.90 Å; O-O of 1.31 Å	
+S192	C-C of 1.03 Å; C with two neighbours that suits no group	
+S193	C-C of 1.00 Å; C with two neighbours that suits no group	
+S209	Na-O of 1.66 Å; Na-Na of 2.12 Å; O-O of 1.54 Å	
+S268	without 6 hydrogen atoms on C, whose places are not certain	
+S291	C with two neighbours that suits no group	
+S295	C in the place of N in a cyanide	
+S296	C with three neighbours that suits no group; C with two neighbours that suits no group	
+S305	N-O of 0.89 Å	
+S327	O-O of 1.21 Å	
+S328	O-O of 1.31 Å	
+S329	C-C of 1.05 Å; C in the place of N in a cyanide	
+S338	C in the place of N in a cyanide	
+S344	C-C of 0.94 Å; C-C of 0.93 Å; C-C of 0.96 Å	
+S346	O-O of 1.66 Å; Si with too many neighbours (OOOOOOOO); O-Si-O of 66°	
+S364	O-O of 0.87 Å	
+S381	C-N of 1.00 Å; C in the place of N in a cyanide	
+S382	N with too many neighbours (CHHH); C-N-H of 36°	
+S390	O-O of 1.40 Å	
+S418	C with three neighbours that suits no group	
+S426	Si with too many neighbours (OOOOOOOO); O-Si-O of 72°; O-Si-O of 66°	
+S427	Si with too many neighbours (OOOOOOOO); O-Si-O of 71°; O-Si-O of 69°	
+S435	O-O of 1.51 Å	
