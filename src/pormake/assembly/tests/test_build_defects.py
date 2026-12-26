@@ -468,8 +468,11 @@ def test_zif8_settles_as_if_it_were_whole(database, builder, missing):
         assert framework.info["min_contact"] == pytest.approx(
             whole.info["min_contact"], abs=1e-3
         )
-    for key in ("settled", "strain", "strain_before", "settled_symmetry"):
+    for key in ("settled", "settled_symmetry"):
         assert framework.info[key] == whole.info[key]
+    # Rounding errors differ from one address in memory to the next.
+    for key in ("strain", "strain_before"):
+        assert framework.info[key] == pytest.approx(whole.info[key], abs=1e-9)
     assert framework.info["min_contact"] >= CLASH_FRACTION
     np.testing.assert_allclose(
         framework.atoms.cell[:], whole.atoms.cell[:], atol=1e-6
