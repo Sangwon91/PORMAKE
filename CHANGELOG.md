@@ -460,6 +460,9 @@ methods are the same as well. Please check these points:
   as in `llw-z`, or `qba` and `qbb` of RCSR.
 - `format_cgd` says which net has no cell or no end points of its edges, as many nets of RCSR.
   It failed with a `TypeError` that did not tell why.
+- The decomposer recognizes units whatever the order of their atoms. The cluster of UiO-66 was
+  taken for an unknown one in one of eight orders, because the comparison gave up. It takes
+  0.3 ms now instead of 100 ms.
 - `read_building_block_xyz` is spelled correctly. The old name
   `read_budiling_block_xyz` still works.
 
