@@ -261,8 +261,8 @@ methods are the same as well. Please check these points:
 - `info["loose_cell"]` tells whether the blocks leave the volume or the shape of the cell
   open.
 - The option `mirror` of `Builder.build`. By default a chiral node block without a
-  stereocenter is replaced by its mirror image if that fits clearly better, or if atoms
-  overlap otherwise. `info["mirrored"]` lists these nodes, and `mirror=False` prevents it.
+  stereocenter is replaced by its mirror image if that fits clearly better, or if the bonds
+  stay strained or atoms overlap otherwise. `info["mirrored"]` lists these nodes, and `mirror=False` prevents it.
 - The option `gap` of `Builder.build`: the distance between the atoms of neighboring layers
   or rods, 3.4 Å by default.
 - A warning if a linker that ends in carbon is put on a metal atom, such as `E14` on

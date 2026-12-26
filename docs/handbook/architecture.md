@@ -88,8 +88,9 @@ Stage 2 exists because the connection points of a node do not decide between
 orientations that fit equally well. It has two estimates of what a choice does to the
 net: one looks at the net as a whole, the other at every edge alone. Neither is always
 right, so up to three choices of each are built, and the finished structures are compared.
-If chiral blocks take part, the search is repeated without their mirror images, or with
-both hands when atoms overlap; no structure is built twice.
+If chiral blocks take part, the search is repeated without their mirror images. If strain or an
+overlap is left after the blocks settled, it is repeated with both hands. No structure is built
+twice.
 The stages up to here choose each block by its neighbours. Where several choices are equally
 good, equivalent places can get different ones, and the structure loses the symmetry that the
 blocks would allow. `net_symmetry.py` finds the operations of the net and the groups of them,

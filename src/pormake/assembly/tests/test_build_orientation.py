@@ -428,9 +428,9 @@ def test_mirror_images_of_an_achiral_block_are_used(builder, database):
     assert joint_dihedrals(framework).max() < 3
 
 
-def test_chiral_blocks_keep_their_hand(builder, database):
-    """The enantiomer of N93 would fit better, but it is another molecule."""
-    framework = build(builder, database, "dia", ("N93",), "E9")
+def test_chiral_blocks_keep_their_hand_on_request(builder, database):
+    """Its mirror image would fit better."""
+    framework = build(builder, database, "dia", ("N93",), "E9", mirror=False)
     block = database.get_bb("N93")
     shape = block.atoms.positions - block.centroid
     for i in framework.info["topology"].node_indices:

@@ -85,6 +85,32 @@ def test_equivalent_slots_may_be_filled_either_way_round(order):
     assert framework.info["strain"] < 1.1
 
 
+def test_both_hands_of_a_node_are_found_as_in_the_crystal():
+    """Four of the eight amines in DUT-64 are propellers of the other hand.
+
+    With one hand alone, neighboring rings are 68 degrees off the angle they prefer.
+    """
+    parts = taken_apart("DUT-64")
+    amine, copper = sorted(
+        (unit.block for unit in parts.nodes),
+        key=lambda block: block.n_connection_points,
+    )
+    info = (
+        pm.Builder()
+        .build_by_type(
+            pm.Database().get_topology("pto"),
+            {0: amine, 1: copper},
+            {(0, 1): None},
+        )
+        .info
+    )
+    crystal = parts.build().info
+    assert len(info["mirrored"]) == 4
+    assert abs(info["max_twist"]) < 5
+    assert abs(crystal["max_twist"]) < 5
+    assert info["strain"] == pytest.approx(crystal["strain"], abs=0.01)
+
+
 def test_parts_of_the_largest_crystal_are_complete():
     # 11,000 atoms. Building it again takes half a minute.
     proof = taken_apart("MIL-100-Fe").verify(seconds=0)

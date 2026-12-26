@@ -273,11 +273,10 @@ class TestChoices:
     def test_blocks_keep_their_hand(self, build):
         """N305 has four different arms."""
         settled, draft = (
-            build("dia", "N305", "E14", settle=choice)
+            build("dia", "N305", "E14", settle=choice, mirror=False)
             for choice in (True, False)
         )
         assert settled.info["settled"]
-        assert settled.info["mirrored"] == draft.info["mirrored"]
         for new, old in zip(
             settled.info["located_bbs"], draft.info["located_bbs"], strict=True
         ):

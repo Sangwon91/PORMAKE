@@ -327,8 +327,9 @@ class Builder:
             Whether node blocks may be placed as their mirror images. This
             matters for chiral blocks, the others equal their mirror images.
             By default a chiral block is mirrored only if the nodes fit
-            clearly better in the end, by an RMSD of 0.03, or if atoms overlap
-            otherwise, and never if it has a stereocenter. Log messages
+            clearly better in the end, by an RMSD of 0.03, or if the bonds
+            stay strained or atoms overlap otherwise, and never if it has a
+            stereocenter. Log messages
             tell about both. ``True`` allows the mirror image wherever it
             fits equally well, ``False`` forbids it. Linkers are never
             mirrored.
