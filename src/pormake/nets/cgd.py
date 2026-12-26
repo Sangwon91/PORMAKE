@@ -275,7 +275,7 @@ def format_cgd(net: NetDescription) -> str:
     return "\n".join([*lines, "END", ""])
 
 
-def _records(text: str, source: str) -> Iterator[_Record]:
+def _records(text: str, source: str) -> Iterator[_Record]:  # noqa: C901
     """Split the text into records, resolving keywords and continuations."""
     record: _Record | None = None
     current = ""

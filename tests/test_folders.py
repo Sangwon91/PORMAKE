@@ -81,6 +81,26 @@ USES = {
         "platform": "and write CIF files",
     },
 }
+# A module of more lines than this has more than one task.
+MAX_LINES = 1000
+# Modules that were longer already, and how many lines they may have. Lower the
+# number when a module gets shorter, and add none.
+LONG_MODULES = {
+    "assembly/equivalence.py": 1300,
+    "assembly/rigid_blocks.py": 1800,
+    "assembly/settling.py": 1400,
+    "assembly/twist.py": 1250,
+    "database/graph_isomorphism.py": 1200,
+    "decomposer/disorder.py": 1200,
+    "nets/connectivity.py": 1250,
+    "nets/topology.py": 1050,
+    "packing/packing.py": 1850,
+    "rods_sheets/mixed_nets.py": 1550,
+    "web/app.py": 1350,
+}
+# So much shorter than its number a listed module may be.
+SPARE_LINES = 100
+
 # These put the parts together.
 ENTRIES = {"__init__", "__main__"}
 
@@ -161,6 +181,36 @@ def test_only_the_entries_lie_loose_at_the_top():
 def test_all_folders_are_listed():
     folders = {path.parts[0] for path in _files() if len(path.parts) > 1}
     assert folders == set(USES)
+
+
+def _count_lines():
+    """Return the number of lines of every source file."""
+    return {
+        path.as_posix(): len((PACKAGE / path).read_text("utf-8").splitlines())
+        for path in _files()
+    }
+
+
+def test_no_module_gets_too_long():
+    """A module that does one thing is short enough to be read as a whole."""
+    wrong = {
+        f"{path} has {n} lines, not at most {limit}"
+        for path, n in _count_lines().items()
+        if n > (limit := LONG_MODULES.get(path, MAX_LINES))
+    }
+    assert not wrong
+
+
+def test_the_limits_of_long_modules_only_shrink():
+    """What was gained once must not be lost again."""
+    lines = _count_lines()
+    assert set(LONG_MODULES) <= set(lines)
+    wrong = {
+        f"{path} has only {lines[path]} lines, so lower or remove {limit}"
+        for path, limit in LONG_MODULES.items()
+        if lines[path] <= MAX_LINES or limit - lines[path] > SPARE_LINES
+    }
+    assert not wrong
 
 
 def test_folders_use_only_the_listed_ones():

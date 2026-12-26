@@ -406,7 +406,7 @@ class MOFDecomposer:
 
         return atoms
 
-    def _find_building_block_atom_indices(self):
+    def _find_building_block_atom_indices(self):  # noqa: C901
         """Partition the MOF atoms into building-block fragments.
 
         Core of the decomposition. Builds the covalent-bond graph,
