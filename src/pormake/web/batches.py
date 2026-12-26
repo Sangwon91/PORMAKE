@@ -103,7 +103,7 @@ def build_each(
             )
         except SelectionError as error:
             result = {"error": str(error)}
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - the others are still built
             result = {"error": f"The build failed: {error}"}
         text = json.dumps(result, allow_nan=False)
         _path_of(directory, number).write_text(
@@ -408,7 +408,7 @@ class Batches:
         reason = "The batch ended because of an error in PORMAKE."
         try:
             reason = self._build_all(batch, topology, blocks)
-        except Exception:
+        except Exception:  # noqa: BLE001 - the page goes on, the terminal shows it
             logger.exception("A batch of the web page failed")
         finally:
             batch.finish(reason)

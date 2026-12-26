@@ -192,7 +192,7 @@ def _serve(connection: "Connection", task: Callable[..., object]) -> None:
             return
         try:
             outcome = True, task(*arguments)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - it is sent to who asked
             outcome = False, f"{type(error).__name__}: {error}"
         connection.send(outcome)
 

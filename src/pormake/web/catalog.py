@@ -396,7 +396,7 @@ def _find_dense_lattice(text: str) -> str:
     """
     try:
         lattice = read_lattice(text)
-    except Exception:
+    except ValueError:
         return ""  # the reader explains what is wrong
     if lattice is None:
         return ""

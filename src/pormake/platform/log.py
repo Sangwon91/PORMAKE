@@ -93,7 +93,7 @@ def start_file_log(
     level : int, optional
         Lowest level written, ``logging.DEBUG`` by default.
     """
-    global file_log_handler
+    global file_log_handler  # noqa: PLW0603 - a program has one log
 
     handler = logging.FileHandler(Path(path), encoding="utf-8")
     handler.setLevel(level)
@@ -112,7 +112,7 @@ def start_file_log(
 
 def stop_file_log() -> None:
     """Close the active file log, if there is one."""
-    global file_log_handler
+    global file_log_handler  # noqa: PLW0603 - a program has one log
 
     if not _has_file_log():
         return

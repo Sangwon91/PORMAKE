@@ -72,8 +72,10 @@ format-check: ## Tell what is not formatted
 types: ## Compare the annotations with the code
 	uv run mypy
 
-architecture: ## Test which part may use which, and that the commands are these
-	$(PYTEST) tests/test_folders.py tests/test_outside_world.py tests/test_commands.py $(ARGS)
+architecture: ## Test which part may use which, and that the Handbook is true
+	$(PYTEST) tests/test_folders.py tests/test_libraries.py tests/test_outside_world.py \
+		tests/test_handbook.py tests/test_commands.py \
+		src/pormake/web/tests/test_page_modules.py $(ARGS)
 
 test: ## Run the tests that need no network (TESTS=folder PART=1/3 ARGS=options)
 	$(PYTEST) -n auto $(if $(PART),--part $(PART)) $(ARGS) $(TESTS)

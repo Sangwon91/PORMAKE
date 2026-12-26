@@ -226,7 +226,7 @@ def read_lattice(text: str) -> NDArray[np.float64] | None:
     try:
         entries = key_val_str_to_dict(header)
         lattice = np.asarray(entries["Lattice"], dtype=float).reshape(3, 3)
-    except Exception:
+    except Exception:  # noqa: BLE001 - ASE raises any, whatever is in the file
         raise ValueError("the lattice does not consist of 9 numbers") from None
     if not np.isfinite(lattice).all():
         raise ValueError("a number of the lattice is not finite")

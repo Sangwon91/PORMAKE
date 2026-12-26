@@ -4,7 +4,7 @@
 >
 > Thresholds are named constants at the top of the module that uses them. Lengths
 > are in ångström and angles in degrees. Change a value only together with a test
-> that shows why.
+> that shows why, and in this document. `tests/test_handbook.py` compares the two.
 
 ## Conventions
 
@@ -128,7 +128,7 @@ angle. All weights below are relative to the first term.
 | `CLASH_SCAN_STEP` | 5 | `src/pormake/assembly/laying_linkers.py` | Step of the angle when a linker has to turn away from other atoms |
 | `N_REFINEMENTS`, `REFINEMENT` | 6, 4 | `src/pormake/assembly/laying_linkers.py` | The best angle is refined so often, each time with a step that is smaller by this factor, down to 0.001 degrees. With steps of 1 degree, an error of 1e-6 in the net moved a linker by a whole step, and the next ones with it |
 | `STAY_WEIGHT` | 0.1 | `src/pormake/assembly/laying_linkers.py` | Weight of a squared turn (radian). It keeps a linker in its place where all angles are the same |
-| `SAME_TWIST` | 0.01 | `src/pormake/assembly/laying_linkers.py` | If a linker was turned by less (degree), its neighbours are not looked at again |
+| `SAME_TWIST` | `radians(0.01)` | `src/pormake/assembly/laying_linkers.py` | If a linker was turned by less, its neighbours are not looked at again |
 | `MAX_AT_ONCE` | 1,000,000 | `src/pormake/assembly/linker_states.py` | Up to this many distances are found at once, for several states of the linkers. It limits memory: a million take 16 MB. The result does not depend on it |
 | `NO_CLASH` | 1e-4 | `src/pormake/assembly/laying_linkers.py` | An overlap that costs less is none: two atoms that are too close by 0.001 ångström |
 | `MAX_CLASH_SWEEPS` | 5 | `src/pormake/assembly/laying_linkers.py` | How often all linkers are turned in this way, since one can get in the way of another |
@@ -228,7 +228,7 @@ because three methyl groups meet in each of its windows. Linkers that already di
 | `KIND_RADIUS` | 4 | `src/pormake/assembly/atom_symmetry.py` | Atoms can only be equal if the bonds around them are, up to so many away. This saves time. Equal blocks whose lists of bonds differ count as different |
 | `N_PROBES` | 8 | `src/pormake/assembly/atom_symmetry.py` | Atoms that are looked at before all others. It saves time and decides nothing |
 | `STEP` | 5 | `src/pormake/assembly/methyl_symmetry.py` | Degrees between the turns that are compared. Mirror planes ask for multiples of 30 |
-| `SMALL_STEPS` | up to 3 | `src/pormake/assembly/methyl_symmetry.py` | Turns (degrees, in steps of 1) that are tried from the best one, by groups that no mirror plane holds |
+| `SMALL_STEPS` | 0, 1, -1, 2, -2, 3, -3 | `src/pormake/assembly/methyl_symmetry.py` | Turns (degrees) that are tried from the best one, by groups that no mirror plane holds |
 | `MARGIN` | 0.005 | `src/pormake/assembly/methyl_symmetry.py` | Hydrogen atoms are kept apart by this fraction of the van der Waals distance more than needed. Otherwise many would lie at the limit, and rounding would decide whether they overlap |
 | `OTHER_BLOCK_WEIGHT` | 4 | `src/pormake/assembly/methyl_symmetry.py` | How much more an overlap counts between blocks than within one. `info["min_contact"]` only knows the first kind. With 1, neighbouring groups of one ring mesh at the cost of other blocks: the closest contact of `fcu` with `N419` and `E205` was 0.690, with 4 it is 0.732 |
 | `REPULSION_WEIGHT` | 0.01 | `src/pormake/assembly/methyl_symmetry.py` | Weight of the inverse twelfth power of the distance, as a fraction of the van der Waals distance. It chooses between turns without any overlap, and is too small to cause one |
@@ -263,7 +263,7 @@ derivative.
 | `PART_TOLERANCES` | 0.2, 0.05, 0.01 | `src/pormake/assembly/joint_net.py` | Layers in one cell and nets that interpenetrate are not joined, so where they are is measured. They have a symmetry if every block is this close to the image of another one, in units of the distance between joined blocks. The first value that gives a group is used, and the parts are moved to where the symmetry is exact |
 | `SAME_LENGTH` | 1e-3 | `src/pormake/assembly/joint_net.py` | Lattice vectors of a net are equally short if they differ by less than this fraction. Of these, the net alone chooses the ones that all calculations use |
 | `MAX_IMAGES` | 1,000,000 | `src/pormake/assembly/joint_symmetry.py` | Bound for the operations times the blocks of one net; limits memory |
-| `HINGE_WEIGHT` | `BEND_WEIGHT` / 12 | `src/pormake/assembly/rigid_blocks.py` | How strongly a single atom between two blocks, such as the oxygen of a zeolite, keeps its angle. Five silica crystals have 139 to 160 degrees there. Their cells change by less than 1 % for weights between 0.4 and 3 |
+| `HINGE_WEIGHT` | `BEND_WEIGHT / 12` | `src/pormake/assembly/rigid_blocks.py` | How strongly a single atom between two blocks, such as the oxygen of a zeolite, keeps its angle. Five silica crystals have 139 to 160 degrees there. Their cells change by less than 1 % for weights between 0.4 and 3 |
 | `MIN_BEND` | 15 | `src/pormake/assembly/rigid_blocks.py` | A linker is bent if its two bonds deviate from a straight line by more than this (degrees). Then the side to which it points is searched |
 | `MIN_STEP` | 0.5 | `src/pormake/assembly/rigid_blocks.py` | A linker is stepped if its two bonds are parallel but this far (ångström) beside each other. 46 of the bundled linkers are, all others have less than 0.25. Such a linker has a side, too, and COF-300 gets its space group only if it is searched |
 | `CLEARANCES` | 1.01, 1.02, 1.04, 1.08 | `src/pormake/assembly/settling.py` | If atoms overlap in the end, they are kept apart by these factors more than needed, one after the other. An arrangement with more overlap than before is never taken |
@@ -486,7 +486,7 @@ and crystals that are built again.
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
-| `PERIOD_WEIGHT` | 100 times `STRETCH_WEIGHT` | `src/pormake/assembly/rigid_blocks.py` | Weight of the difference between the period of a rod and the lattice vectors along which it runs. A joint that is stretched by 0.1 ångström changes a period by 0.001 ångström, which is less than any crystal tells |
+| `PERIOD_WEIGHT` | `100 * STRETCH_WEIGHT` | `src/pormake/assembly/rigid_blocks.py` | Weight of the difference between the period of a rod and the lattice vectors along which it runs. A joint that is stretched by 0.1 ångström changes a period by 0.001 ångström, which is less than any crystal tells |
 | `_ROUNDS` | 12 | `src/pormake/rods_sheets/block_net.py` | How often blocks are turned and joints closed before all is relaxed together. With 4 or 40 rounds, no arrangement of 79 crystals differed by 0.05 ångström |
 | `_ARM` | 0.5 | `src/pormake/rods_sheets/block_net.py` | Converts a bend into a length in these rounds, as `BEND_LENGTH` does |
 | `_PERIOD_FACTOR`, `_STAY_FACTOR` | 30, 1e-3 | `src/pormake/rods_sheets/block_net.py` | The same as `PERIOD_WEIGHT` in these rounds, and a slight wish to stay, which decides only what no joint does |
@@ -534,7 +534,7 @@ module. They are at the top of the modules, each with its reason.
 | `_MAX_COMBINATIONS` | 4096 | `common_symmetry.py` | Equally symmetric combinations that are all compared. Beyond it, one place after the other is improved |
 | `_FAR` | 12 | `disorder.py` | Of equally symmetric arrangements, the one is taken whose disordered atoms are least close to each other, up to this distance (angstrom). The 6 Å between two chlorine atoms of PCN-223 have to count |
 | `_MAX_BRANCHES` | 1000 | `valence.py` | The same for the double bonds of one ligand. Beyond it, the charge is unknown |
-| `MOST_NEIGHBORS` | 4 for C and N, 3 for O, 1 for H and F, 4 for heavier halogens | `positions.py` | Atoms with more neighbors sit next to several positions of a disordered part. Metal atoms do not count, and atoms next to boron may have more |
+| `MOST_NEIGHBORS` | H 1, B 4, C 4, N 4, O 3, F 1, Cl 4, Br 4, I 4 | `positions.py` | Atoms with more neighbors sit next to several positions of a disordered part. Metal atoms do not count, and atoms next to boron may have more |
 | `_ROUNDS` | 8 | `equal_parts.py` | Two parts are the same if their atoms have the same elements around them up to this many bonds away. Rings and small ligands are not larger |
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
 | `_MAX_OPERATIONS` | 192 | `cif_file.py` | No space group has more operations in its usual cell. A file with more is damaged and would only fill the memory |
@@ -542,7 +542,7 @@ module. They are at the top of the modules, each with its reason.
 | `_SINGLE_METAL_OXYGEN` | 1.9 | `contents.py` | An oxygen atom with a longer bond (angstrom) to its only metal atom can carry hydrogen that the file lacks. Double bonds, as in vanadyl and uranyl, have 1.6 to 1.8 Å, hydroxide and water about 1.9 and more |
 | `MAX_CHELATE_RING` | 7 | `ligands.py` | Atoms in the largest ring that one metal atom closes with a ligand |
 | `MAX_TIE_RING` | 8 | `ligands.py` | Atoms in the largest ring that ties two metal atoms together, that of two carboxylates |
-| `MOLECULAR_RINGS` | 20 to 6 | `ligands.py` | Largest ring that belongs to a molecule. Larger ones are pores. An 18-crown-6 has 18 atoms. The next value counts when the rings do not separate into molecules with the one before |
+| `MOLECULAR_RINGS` | 20, 16, 12, 10, 8, 6 | `ligands.py` | Largest ring that belongs to a molecule. Larger ones are pores. An 18-crown-6 has 18 atoms. The next value counts when the rings do not separate into molecules with the one before |
 | `_DETOUR` | 1.64 | `extension.py` | Two points of extension are neighbors unless the way over a third one, closer to both, is less than this many times as long. Values from 1.60 to 1.68 give the names in print for 12 frameworks |
 | `MAX_LENGTH`, `MIN_ANGLE` | 3.1, 140 | `hydrogen_bonds.py` | Strong and medium hydrogen bonds between N and O |
 | `SAME_SHAPE` | 0.3 | `units.py` | Copies of which some atom except hydrogen is farther from its counterpart have another shape and become a unit of their own. Wider limits give few units less, and a rod that is wrong by half an angstrom already makes other arrangements of the rods fit better than that of the crystal (MIL-68) |
