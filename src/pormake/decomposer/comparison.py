@@ -616,18 +616,10 @@ def _relations(rebuilt, crystal, coarse, effort, may_mirror):
             moved = ours @ matrix
             for point in theirs:
                 shift = point - moved[0]
-                misfit = 0.0
-                # A few atoms are enough to discard most of the shifts.
-                for some in (moved[:4], moved[4:]):
-                    if not len(some):
-                        continue
-                    gaps = (some + shift)[:, np.newaxis] - theirs
-                    gaps -= np.rint(gaps @ inverse) @ crystal.lattice
-                    nearest = np.sum(gaps**2, axis=-1).min(axis=1)
-                    if nearest.max() > coarse**2:
-                        break
-                    misfit += float(nearest.sum())
-                else:
+                misfit = _misfit(
+                    moved + shift, theirs, crystal.lattice, inverse, coarse
+                )
+                if misfit is not None:
                     trials.append((misfit, matrix, shift, common))
             n_shifts += len(theirs)
         if (
@@ -645,6 +637,26 @@ def _relations(rebuilt, crystal, coarse, effort, may_mirror):
             return
         yield matrix, shift, in_ours @ change, in_theirs
         n_left -= len(crystal.numbers) * round(abs(np.linalg.det(in_theirs)))
+
+
+def _misfit(ours, theirs, lattice, inverse, coarse):
+    """Return the sum of the squared distances to the nearest other atoms.
+
+    ``None`` if one of them is larger than ``coarse``. ``inverse`` is that of the
+    ``lattice``.
+    """
+    misfit = 0.0
+    # A few atoms are enough to discard most of the shifts.
+    for some in (ours[:4], ours[4:]):
+        if not len(some):
+            continue
+        gaps = some[:, np.newaxis] - theirs
+        gaps -= np.rint(gaps @ inverse) @ lattice
+        nearest = np.sum(gaps**2, axis=-1).min(axis=1)
+        if nearest.max() > coarse**2:
+            return None
+        misfit += float(nearest.sum())
+    return misfit
 
 
 def _landmarks(rebuilt, crystal):

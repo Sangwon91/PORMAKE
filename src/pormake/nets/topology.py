@@ -921,12 +921,15 @@ class Topology:
             """Join numbers into a comma-separated string."""
             return ", ".join([str(n) for n in nums])
 
-        def split_list(items, size):
-            """Chunk a list into sublists of at most ``size`` items."""
-            return [items[i : i + size] for i in range(0, len(items), size)]
-
         # Alias for print function.
         p = functools.partial(print, file=file)
+
+        def print_slots(indices):
+            """Print slot indices, ten on a line."""
+            start = "  slot indices: "
+            for i in range(0, len(indices), 10):
+                p(f"{start}{comma_numbers(indices[i : i + 10])}")
+                start = " " * len(start)
 
         p("=" * 79)
         p(f"Topology {self.name}")
@@ -947,10 +950,7 @@ class Topology:
         for t, cn in zip(self.unique_node_types, self.unique_cn, strict=True):
             p(f"Node type: {t}, CN: {cn}")
             indices = np.argwhere(self.node_types == t).reshape(-1).tolist()
-            split_indices = split_list(indices, 10)
-            p(f"  slot indices: {comma_numbers(split_indices[0])}")
-            for indices in split_indices[1:]:
-                p(f"                {comma_numbers(indices)}")
+            print_slots(indices)
         p("")
 
         p("-" * 79)
@@ -961,10 +961,7 @@ class Topology:
             condition = self.edge_types == t
             condition = np.all(condition, axis=1)
             indices = np.argwhere(condition).reshape(-1).tolist()
-            split_indices = split_list(indices, 10)
-            p(f"  slot indices: {comma_numbers(split_indices[0])}")
-            for indices in split_indices[1:]:
-                p(f"                {comma_numbers(indices)}")
+            print_slots(indices)
 
         if symmetry_edge_type:
             p("")
@@ -976,10 +973,7 @@ class Topology:
                 p(f"Edge type: {t}")
                 condition = self.node_types == t
                 indices = np.argwhere(condition).reshape(-1).tolist()
-                split_indices = split_list(indices, 10)
-                p(f"  slot indices: {comma_numbers(split_indices[0])}")
-                for indices in split_indices[1:]:
-                    p(f"                {comma_numbers(indices)}")
+                print_slots(indices)
 
         if slot_info:
             p("")
