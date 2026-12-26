@@ -1,5 +1,6 @@
 """Tasks in a process of their own, with limits."""
 
+import multiprocessing
 import os
 import subprocess
 import sys
@@ -45,8 +46,6 @@ def test_one_process_does_many_tasks():
     ],
 )
 def test_a_task_that_goes_wrong_does_not_stop_the_next(what, reason):
-    if what == "swell" and sys.platform not in ("linux", "darwin"):
-        pytest.skip("the memory is unknown here")
     seconds = 1.5 if what == "loop" else 30
     with BoundedWorker(work, seconds=seconds, gigabytes=0.3) as worker:
         with pytest.raises(TaskError, match=reason):
@@ -55,21 +54,31 @@ def test_a_task_that_goes_wrong_does_not_stop_the_next(what, reason):
         assert worker.run("next")[0] == "next"
 
 
-@pytest.mark.skipif(
-    sys.platform not in ("linux", "darwin"), reason="the memory is unknown"
-)
+def hold_memory(connection):
+    """Fill 200 MB, and keep them until something is sent."""
+    held = b"x" * 200_000_000
+    connection.send(len(held))
+    connection.recv()
+
+
 def test_memory_of_another_process_is_known():
-    """The limit depends on it, and the systems tell it in different ways."""
-    code = "x = b'x' * 200_000_000; print(1, flush=True); input()"
-    with subprocess.Popen(
-        [sys.executable, "-c", code],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as process:
-        process.stdout.readline()
+    """The limit depends on it, and the systems tell it in different ways.
+
+    A process of ``subprocess`` would not do. In a virtual environment on
+    Windows, it is a small program that starts Python in one of its own.
+    """
+    processes = multiprocessing.get_context("spawn")
+    here, there = processes.Pipe()
+    process = processes.Process(target=hold_memory, args=(there,))
+    process.start()
+    try:
+        assert here.poll(60)
         used = memory_of(process.pid)
-        process.communicate(b"\n")
-    assert 200_000_000 < used < 300_000_000
+    finally:
+        process.kill()
+        process.join()
+    # Python and what pytest imports take less than 150 MB.
+    assert 200_000_000 < used < 350_000_000
     assert memory_of(process.pid) == 0
 
 

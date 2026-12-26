@@ -37,7 +37,7 @@ def read_building_block_xyz(bb_file: str | Path) -> ase.Atoms:
     """
     name = Path(bb_file).stem
 
-    with Path(bb_file).open() as f:
+    with Path(bb_file).open(encoding="utf-8") as f:
         lines = f.readlines()
 
     n_atoms = int(lines[0])
@@ -129,4 +129,6 @@ def write_building_block_xyz(
         f"{i:4d} {j:4d} {t}"
         for (i, j), t in zip(bonds, bond_types, strict=True)
     ]
-    Path(filename).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    Path(filename).write_text(
+        "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
+    )

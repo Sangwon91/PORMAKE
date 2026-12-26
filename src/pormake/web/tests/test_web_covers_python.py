@@ -528,7 +528,9 @@ def test_every_option_of_python_is_accounted_for():
 
 def test_the_controls_exist(capsys):
     """What the page is said to offer is there."""
-    html = files("pormake.web").joinpath("static", "index.html").read_text()
+    html = (
+        files("pormake.web").joinpath("static", "index.html").read_text("utf-8")
+    )
     ids = set(re.findall(r'id="([^"]+)"', html))
     routes = {pattern for _, pattern, _ in Application().routes}
 

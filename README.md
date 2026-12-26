@@ -30,7 +30,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 
 ## Installation
 
-PORMAKE needs Python 3.12 or newer. It is tested on Linux and macOS.
+PORMAKE needs Python 3.12 or newer. It is tested on Linux, macOS and Windows.
 
 ### 1. Using PIP
 
@@ -763,7 +763,7 @@ Edge type: (0, 0)
 ===============================================================================
 ```
 
-The file is kept in `~/Library/Caches/pormake` on macOS and in `~/.cache/pormake` on Linux. You can control this with environment variables:
+The file is kept in `~/Library/Caches/pormake` on macOS, in `~/.cache/pormake` on Linux and in `%LOCALAPPDATA%\pormake` on Windows. You can control this with environment variables:
 
 | Variable | Effect |
 | --- | --- |

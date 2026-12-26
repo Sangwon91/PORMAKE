@@ -1,6 +1,7 @@
 import pickle
 import shutil
 import socket
+import sys
 import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -267,7 +268,19 @@ def test_topology_name_cannot_leave_topo_dir(topo_dir, built_from, name):
         database.get_topology(name)
 
 
-@pytest.mark.parametrize("name", ["lcw_component_3", "mtn-e-a", "srs-c**"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "lcw_component_3",
+        "mtn-e-a",
+        pytest.param(
+            "srs-c**",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="is no name of a file there"
+            ),
+        ),
+    ],
+)
 def test_names_with_punctuation_are_accepted(topo_dir, name):
     shutil.copy(topo_dir / "pcu.cgd", topo_dir / f"{name}.cgd")
     database = pormake.Database(topo_dir=topo_dir, download=False)

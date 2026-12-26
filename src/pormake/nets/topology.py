@@ -404,7 +404,7 @@ class Topology(NetSlots):
         path = Path(filename)
         if path.suffix.lower() != ".cgd":
             path = path.with_name(path.name + ".cgd")
-        path.write_text(format_cgd(net), encoding="utf-8")
+        path.write_text(format_cgd(net), encoding="utf-8", newline="\n")
 
     def __mul__(self, m: int | np.integer | Iterable[int]) -> Self:
         """Return a supercell of this net replicated along the cell axes.

@@ -869,7 +869,7 @@ def fingerprint(topology: Topology) -> _Fingerprint:
 @functools.cache
 def _index() -> dict[str, _Fingerprint]:
     """Read the fingerprints of the bundled nets by the keys of their files."""
-    rows = (line.split() for line in _INDEX.read_text().splitlines())
+    rows = (line.split() for line in _INDEX.read_text("utf-8").splitlines())
     return {
         key: (int(periodicity), sequences)
         for _, key, periodicity, sequences in rows

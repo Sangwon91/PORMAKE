@@ -374,7 +374,7 @@ def read_upload(filename: str, text: str) -> Block:
         raise SelectionError(f"{filename} cannot be used: {problem}")
     with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
         path = Path(directory) / "block.xyz"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         try:
             block = read_block_file(path)
         except SelectionError as error:

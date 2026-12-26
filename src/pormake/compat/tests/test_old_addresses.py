@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -110,7 +111,8 @@ print(json.dumps(said))
         assert name == spec_name == new
         assert origin == file
         stem = new.replace(".", "/")
-        assert file.endswith((f"{stem}.py", f"{stem}/__init__.py"))
+        path = Path(file).as_posix()
+        assert path.endswith((f"{stem}.py", f"{stem}/__init__.py"))
 
 
 def test_a_script_can_look_for_an_old_module_without_loading_it():

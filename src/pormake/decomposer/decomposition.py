@@ -652,9 +652,11 @@ class Decomposition:
             topology.write_cgd(files[-1])
         files.append(folder / "decomposition.json")
         text = json.dumps(self.as_dict(), indent=2, ensure_ascii=False)
-        files[-1].write_text(text + "\n", encoding="utf-8")
+        files[-1].write_text(text + "\n", encoding="utf-8", newline="\n")
         files.append(folder / "summary.txt")
-        files[-1].write_text(self.summary() + "\n", encoding="utf-8")
+        files[-1].write_text(
+            self.summary() + "\n", encoding="utf-8", newline="\n"
+        )
         return files
 
     def __repr__(self) -> str:

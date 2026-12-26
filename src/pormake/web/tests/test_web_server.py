@@ -16,9 +16,14 @@ ORDER = {
     "nodes": {"0": ["N16"]},
     "edges": {"0-0": [f"E{i}" for i in range(1, 30)]},
 }
-SIGNALS = [
-    name for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name)
-]
+# Windows ends a program at once instead of telling it, except by Ctrl+C, which would
+# end the tests, too, and Ctrl+Break, which can be for one group of programs.
+SIGNALS = (
+    {"SIGBREAK": "CTRL_BREAK_EVENT"}
+    if sys.platform == "win32"
+    else {name: name for name in ("SIGINT", "SIGTERM", "SIGHUP")}
+)
+OWN_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 
 
 @pytest.fixture
@@ -37,7 +42,6 @@ def heeded_signals():
         signal.signal(getattr(signal, name), handler)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="signals end it at once")
 @pytest.mark.parametrize("name", SIGNALS)
 @pytest.mark.usefixtures("heeded_signals")
 def test_nothing_is_left_on_the_disk(tmp_path, name):
@@ -47,6 +51,7 @@ def test_nothing_is_left_on_the_disk(tmp_path, name):
         stdout=subprocess.PIPE,
         text=True,
         env=os.environ | {"TMPDIR": str(tmp_path), "PORMAKE_OFFLINE": "1"},
+        creationflags=OWN_GROUP,
     )
     try:
         # A signal that comes before is that of a program that has no files.
@@ -61,7 +66,7 @@ def test_nothing_is_left_on_the_disk(tmp_path, name):
             assert time.monotonic() < deadline, "no structure was built"
             time.sleep(0.05)
 
-        process.send_signal(getattr(signal, name))
+        process.send_signal(getattr(signal, SIGNALS[name]))
         assert process.wait(timeout=60) == 0
         assert not list(tmp_path.glob("pormake-*"))
     finally:

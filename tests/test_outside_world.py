@@ -148,10 +148,42 @@ def draws_without_seed(source):
     return found
 
 
+def depends_on_the_system(source):
+    """Return the calls that read or write text in the way of the system.
+
+    Unless it is told, Python takes another encoding on Windows, and ends the lines
+    that it writes in another way.
+    """
+    wanted = {
+        "open": {"encoding"},
+        "read_text": {"encoding"},
+        "write_text": {"encoding", "newline"},
+    }
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        # A function of that name, unlike the method, is one of our own.
+        if not isinstance(node.func, ast.Attribute):
+            continue
+        name = node.func.attr
+        given = {keyword.arg for keyword in node.keywords}
+        if node.args and name == "read_text":
+            given.add("encoding")
+        # Bytes, or no file at all: the first argument is a mode with a "b", or no mode.
+        if node.args and name == "open":
+            mode = ast.unparse(node.args[0]).strip("'")
+            if "b" in mode or not set(mode) <= set("rwax+t"):
+                continue
+        if not wanted.get(name, set()) <= given:
+            found.append(ast.unparse(node))
+    return found
+
+
 def _sources():
     """Return the text of every module of the calculations, without the tests."""
     return {
-        str(path.relative_to(PACKAGE)): path.read_text("utf-8")
+        path.relative_to(PACKAGE).as_posix(): path.read_text("utf-8")
         for folder in FOLDERS
         for path in sorted((PACKAGE / folder).glob("*.py"))
     }
@@ -169,6 +201,16 @@ def test_random_numbers_can_be_drawn_again():
     found = {
         path: draws_without_seed(text) for path, text in _sources().items()
     }
+    assert not {path: calls for path, calls in found.items() if calls}
+
+
+def test_files_are_the_same_on_every_system():
+    found = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        inside = path.relative_to(PACKAGE)
+        if "tests" not in inside.parts:
+            found[inside] = depends_on_the_system(path.read_text("utf-8"))
+    assert len(found) > 100
     assert not {path: calls for path, calls in found.items() if calls}
 
 
@@ -200,3 +242,21 @@ def test_the_check_sees_what_it_should(source, kinds):
 )
 def test_the_check_sees_numbers_without_a_seed(source, n_found):
     assert len(draws_without_seed(source)) == n_found
+
+
+@pytest.mark.parametrize(
+    ("source", "n_found"),
+    [
+        ('path.read_text("utf-8")', 0),
+        ("path.read_text()", 1),
+        ('path.write_text(text, encoding="utf-8")', 1),
+        ('path.write_text(text, encoding="utf-8", newline="")', 0),
+        ("path.open()", 1),
+        ("path.open('w')", 1),
+        ("path.open('ab+')", 0),
+        ("path.open(encoding='utf-8')", 0),
+        ("webbrowser.open(url)", 0),
+    ],
+)
+def test_the_check_sees_what_depends_on_the_system(source, n_found):
+    assert len(depends_on_the_system(source)) == n_found

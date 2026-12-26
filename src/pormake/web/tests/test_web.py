@@ -11,6 +11,7 @@ import os
 import random
 import re
 import signal
+import sys
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -370,8 +371,10 @@ def test_code_uses_the_directories_of_the_user(own, path, monkeypatch):
     if many:
         nodes = {t: [name] for t, name in nodes.items()}
     code = own.post(path, {"topology": "mine", "nodes": nodes}).json["code"]
-    nets, blocks = (str(own.directory / d) for d in ("nets", "blocks"))
-    assert f'pm.Database(topo_dir="{nets}", bb_dir="{blocks}")' in code
+    nets, blocks = (
+        json.dumps(str(own.directory / d)) for d in ("nets", "blocks")
+    )
+    assert f"pm.Database(topo_dir={nets}, bb_dir={blocks})" in code
 
     monkeypatch.chdir(own.directory)
     exec(compile(code, "script", "exec"), {})
@@ -1254,9 +1257,14 @@ def swollen_build(*args):
     list(itertools.chain(numbers, waiting))
 
 
+# On Windows, a signal of another program is an exit code like any other.
+KILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+KILLED = 15 if sys.platform == "win32" else -9
+
+
 def crashing_build(*args):
     """Stand in for a build that the operating system ends."""
-    os.kill(os.getpid(), signal.SIGKILL)
+    os.kill(os.getpid(), KILL)
 
 
 def test_failed_build_is_reported_in_the_stream(client, monkeypatch):
@@ -1276,7 +1284,7 @@ def test_failed_build_is_reported_in_the_stream(client, monkeypatch):
             {"seconds": 0.2},
             "stopped after 0.2 seconds",
         ),
-        (crashing_build, {}, "exit code -9"),
+        (crashing_build, {}, f"exit code {KILLED}"),
     ],
 )
 def test_build_that_goes_wrong_is_stopped_and_explained(
