@@ -690,8 +690,11 @@ def _add_further_bonds(framework: Framework, slots: Sequence[Slot]) -> None:
             bonds += pairs
             images += [image] * len(pairs)
     if bonds:
+        before: NDArray[np.int64] | None = framework.bond_images
+        if before is None:
+            raise ValueError("The framework does not tell the images of bonds.")
         # A framework guesses the images of bonds that were added.
-        all_images = np.vstack([framework.bond_images, images])
+        all_images = np.vstack([before, np.array(images)])
         framework.bonds = np.vstack([framework.bonds, bonds])
         framework.bond_images = all_images
         framework.bond_types += ["S"] * len(bonds)

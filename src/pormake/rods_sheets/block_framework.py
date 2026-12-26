@@ -534,7 +534,7 @@ def merge(
         parts, lattices = _parts(solution, pieces, cells)
         contact = closest_contact(atoms, pairs, crossed, parts, lattices)
     info = _describe(solution, pieces, topology, met, contact, set(mirrored))
-    return Framework(atoms, pairs, types, info, wrap, crossed)
+    return Framework(atoms, pairs, types, dict(info), wrap, crossed)
 
 
 def _parts(

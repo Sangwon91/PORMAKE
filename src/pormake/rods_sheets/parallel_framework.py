@@ -61,7 +61,7 @@ def make_framework(
         "mean_rmsd": float(np.mean(rmsds or [0.0])),
     }
     return Framework(
-        merged.atoms, merged.bonds, merged.bond_types, info, wrap=wrap
+        merged.atoms, merged.bonds, merged.bond_types, dict(info), wrap=wrap
     )
 
 

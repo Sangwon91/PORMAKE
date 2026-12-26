@@ -647,7 +647,7 @@ def _finished(
     placed = model.placed_blocks(arrangement)
     strains = []
     for k, (block, rows) in enumerate(zip(placed, net.periods, strict=True)):
-        if not len(rows):
+        if not len(rows) or not isinstance(block, PeriodicBlock):
             strains.append(0.0)
             continue
         wanted = np.asarray(rows) @ cell

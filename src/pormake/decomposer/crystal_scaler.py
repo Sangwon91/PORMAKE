@@ -38,7 +38,7 @@ class CrystalScaler(Scaler):
     def __init__(
         self,
         blocks: Sequence[BuildingBlock | None],
-        permutations: Sequence[NDArray[np.integer] | None],
+        permutations: Sequence[NDArray[np.int64] | None],
         is_kept: Sequence[bool],
     ) -> None:
         """Store the blocks of the crystal."""
@@ -52,7 +52,7 @@ class CrystalScaler(Scaler):
         topology: Topology,
         edges: Sequence[EdgeEnds],
         bbs: Sequence[BuildingBlock | None],
-        perms: Sequence[NDArray[np.integer] | None],
+        perms: Sequence[NDArray[np.int64] | None],
     ) -> Any:
         """Return the edges as seen from their nodes, with their targets."""
         new = super().collect_spokes(topology, edges, bbs, perms)
