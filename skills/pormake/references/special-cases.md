@@ -1,0 +1,126 @@
+# Special cases
+
+Every part assumes:
+
+```python
+import pormake as pm
+
+database = pm.Database()
+builder = pm.Builder()
+```
+
+## Own blocks
+
+A block is an XYZ file with an `X` for each place where the molecule is joined. Three steps make one from a whole molecule:
+
+1. Take off what the molecule loses when it binds. For a carboxylate MOF this is the whole COOH group, with its carbon atom, because the metal block has it. An imidazole or a pyridine loses at most the hydrogen on nitrogen.
+2. Put an `X` where each of these groups was: on the line to the atom that is gone. The two blocks that meet each bring a part of the later bond, so the distance is the bond length minus the part of the other block. That is 0.75 Å from carbon that will be bonded to carbon. For single metal atoms (`N_tetrahedral_Zn` and others), which bring their whole radius, it is 0.71 Å from nitrogen and 0.66 Å from oxygen. Half of the metal-N bond is wrong there. Compare `max_joint_length` with the usual distance.
+3. List the bonds, with indices from 0 and the types `S`, `D`, `T` or `A` (aromatic).
+
+```python
+import ase
+
+linker = pm.BuildingBlock.from_atoms(
+    ase.Atoms(symbols, positions),  # with the X atoms
+    "my-linker",
+    bonds=[(0, 1), (0, 2), (1, 3)],
+    bond_types=["T", "S", "S"],
+)
+linker.write("my-linker.xyz")  # pm.BuildingBlock("my-linker.xyz") reads it again
+```
+
+Two `X` make a linker, three or more a node. Then count: the formula of the block plus what was taken off has to be the formula of the molecule.
+
+A node whose rings are all tilted in one direction, like the blades of a propeller, is chiral. PORMAKE uses its mirror image as well where that fits better, and `info["mirrored"]` lists the slots. It keeps the hand of a block with a stereocenter. A hand that a hindered axis fixes, as in binaphthyl, it does not see: pass `mirror=False` for one enantiomer.
+
+## Gaps
+
+`remove_linkers` and `remove_nodes` leave blocks out and close open ends with hydrogen. That suits blocks that end in carbon. Where a metal atom is left open, hydrogen makes a metal hydride (Zn-H in ZIF-8 or at a missing pillar): `metal_cap=database.get_bb("C_water")` puts water there and leaves the other ends to `cap`. Any block with one `X` will do, also as `cap`: an acetate instead of a formate is a methyl group there. Repeat the net first, so that there are enough places for a share. It is rounded to whole blocks.
+
+```python
+net = database.get_topo("fcu") * 2  # eight cells
+blocks = builder.make_bbs_by_type(
+    net, {0: database.get_bb("N419")}, {(0, 0): database.get_bb("E14")}
+)
+places = pm.draw_linkers(net, {(0, 0): "10%"}, seed=1)
+framework = builder.build(net, pm.remove_linkers(net, blocks, places))
+```
+
+`remove_nodes(net, blocks, slots)` takes numbers from `net.node_indices` or from `pm.draw_nodes(net, blocks, {0: "10%"}, seed=1)`, and the linkers around a node go with it. A removed linker leaves its carboxylates behind as formate, since they belong to the metal block. Defects in rods and sheets work in the same way: `sql * (2, 1, 3)` has two rods next to each other with three periods each, and a rod is always taken out as a whole. Report the seed and how many blocks are missing.
+
+## Layers
+
+Build the sheet on a flat net (`hcb`, `sql`, `kgm`, `hxl`), then stack it.
+
+```python
+layer = builder.build_by_type(
+    database.get_topo("hcb"), {0: database.get_bb("N19")}, {(0, 0): database.get_bb("E14")}
+)
+framework = pm.stack_layers(layer, "eclipsed")
+```
+
+The names are `eclipsed` (AA), `inclined` (slipped), `serrated` (zigzag), `staggered` (AB) and `abc` (ABC). `gap=3.4` in `build_by_type` sets the free height between sheets. PORMAKE does not know which stacking a material takes, so say which one you chose. Flat nets come from the internet at the first use.
+
+## Interpenetration
+
+```python
+most = pm.max_interpenetration(framework)
+print(most.copies, most.inverted)  # for how many nets there is room, and whether every second one has to be inverted
+double = pm.interpenetrate(framework, 2, inverted=most.inverted)
+```
+
+The first call tries inverted copies only if no shifted one has room. A `ValueError` says that a try found no room. Only copies that are shifted or inverted are tried. Nets that are woven into each other in another way, as in MOF-14, can exist although no room was found. Room is no proof either that the crystal is interpenetrated, so tell the user which form you built and that the other is possible.
+
+## Rods and sheets
+
+In MOF-74 and MIL-53 the metal atoms form chains without an end. No finite node can stand for one. `PeriodicBuilder` puts a rod on the node of the flat net that is seen along the rods, and a sheet on `pm.stack()`. Ordinary blocks can take the other nodes of such a net. On a net in three directions, such as `etb` for MOF-74, a rod takes the nodes and the edges that it runs along: `help(pormake.rods_sheets.mixed_nets.find_strands)`.
+
+```python
+for entry in pm.find_periodic_blocks(kind="rod", metals="Fe", linker="E14"):
+    print(entry.name, entry.formula, entry.nets, entry.linkers, entry.refcode, entry.doi)
+
+framework = pm.PeriodicBuilder().build_by_type(
+    database.get_topo("sql"),  # one of entry.nets
+    {0: database.get_bb("R52")},
+    {(0, 0): database.get_bb("E19")},
+)
+```
+
+`metals`, `linker`, `net` and `n_connection_points` narrow the list, which starts with the most common ones. The linker there is the one in the known crystal, and others that end in the same atoms often fit as well. The solvent of these crystals was removed, also from metal atoms. Hydrogen on bridging oxygen is missing in some of them. `entry.hydrogen_note` names the complete rod where one is known: `R11` is an iron rod of MIL-53 that lacks the OH hydrogens of `R52`. Where the note is empty, compare `entry.formula` with the known one. Units with a known name are `Zn-MOF-74` with `dobdc-ring` on `hcb`, `Al-MIL-53` with `E14` on `sql`, and the sheet `Zn2-bdc2` with the pillar `dabco` on `pm.stack()`. A search that finds nothing can run for more than a minute; `seconds=20` ends it with a `PeriodicBuildError`. `build_all(net, blocks)`, with `blocks` from `make_bbs_by_type(...)` of the same builder, returns all arrangements that were found, the best first.
+
+Pillars such as `dabco` and `E_bipyridine` stand on the zinc atoms of `Zn2-bdc2`. For a pillar with pyridine ends that is not in the package, take the sheet `Zn2-bdc2-py2`, which has the rings already, and only the part between them as the linker.
+
+## Bent linkers
+
+Imidazolates (`E_2-methylimidazolate` and others) and oxygen (`E_oxide`) join tetrahedral atoms such as `N_tetrahedral_Zn` and `N_tetrahedral_Si` on nets such as `sod`, `rho`, `dia` and `fau`. Leave `settle` at its default, because it relaxes the bent bonds. ZIF-8 is `sod` with `N_tetrahedral_Zn` and `E_2-methylimidazolate`.
+
+## Mixed blocks
+
+`make_bbs_by_type` returns a list with one block for each slot of the net. Change entries, then build from the list.
+
+```python
+net = database.get_topo("pcu") * 2
+blocks = builder.make_bbs_by_type(
+    net, {0: database.get_bb("N16")}, {(0, 0): database.get_bb("E14")}
+)
+for slot in net.edge_indices[::4]:
+    blocks[slot] = database.get_bb("E72")  # aminobenzene
+framework = builder.build(net, blocks)
+```
+
+Linkers of different length strain the structure. For an ordered arrangement of two metals or linkers, `pormake.nets.subgroups.lower_symmetry` splits a node or edge type.
+
+## Crystals
+
+```python
+parts = pm.decompose("known.cif")
+print(parts.summary(), parts.warnings)
+print(parts.verify().is_reproduced)  # built again from its parts and compared
+new = parts.replace({"E14": database.get_bb("E34")}).build()
+```
+
+`solvent="remove"`, `hydrogen="add"` (on carbon only) and `hydrogen_bonds=True` help with files from databases. If a file can be read in several ways, the error names the options.
+
+## Many structures
+
+Loop, and keep a structure only if `info` passes all limits of step 5 in the skill, `max_bend` included for rods and sheets. `pm.log.disable_print()` turns off progress messages. Use several processes with one `Database` each and set `OPENBLAS_NUM_THREADS=1`. Report how many were tried, kept and dropped, and why.
