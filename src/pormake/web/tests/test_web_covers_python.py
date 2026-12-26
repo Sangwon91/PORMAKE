@@ -335,6 +335,8 @@ NOT_NEEDED = {
     "BuildingBlock.set_centroid": "builders place the blocks",
     "BuildingBlock.symmetrized": _BY_OPTION,
     "BuildingBlock.symmetrized(max_shift)": _BY_OPTION,
+    "BuildingBlock.transformed": _PART_OF_BUILD,
+    "BuildingBlock.transformed(shift)": _PART_OF_BUILD,
     "Database(download)": "pormake web --offline forbids the same downloads",
     "Database.get_bb": _ANOTHER_NAME,
     "Database.get_topo": _ANOTHER_NAME,

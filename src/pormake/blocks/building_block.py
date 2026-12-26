@@ -12,7 +12,7 @@ import copy
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Self
+from typing import Any, Self, override
 
 import ase
 import ase.visualize
@@ -257,6 +257,31 @@ class BuildingBlock:
             block.atoms.set_positions(positions)
         return block
 
+    def transformed(
+        self,
+        matrix: NDArray[np.float64] | Sequence[Sequence[float]],
+        shift: ArrayLike = (0.0, 0.0, 0.0),
+    ) -> Self:
+        """Return the block after a rotation or reflection and a shift.
+
+        Parameters
+        ----------
+        matrix : array_like of shape (3, 3)
+            Orthogonal matrix, applied to row vectors from the right.
+        shift : array_like of shape (3,), optional
+            Translation applied afterwards.
+
+        Returns
+        -------
+        BuildingBlock
+            The moved block.
+        """
+        block = self.copy()
+        block.atoms.set_positions(
+            self.atoms.positions @ matrix + np.asarray(shift)
+        )
+        return block
+
     def local_structure(self) -> LocalStructure:
         """Build the ``LocalStructure`` of the connection points.
 
@@ -298,7 +323,7 @@ class BuildingBlock:
         # Move centroid to zero.
         positions = positions - self.centroid
         # Recentroid by given value.
-        positions = positions + centroid
+        positions = positions + np.asarray(centroid)
         self.atoms.set_positions(positions)
 
     @property
@@ -448,6 +473,16 @@ class BuildingBlock:
         return number_caps(self.atoms.numbers, self.caps)
 
     @property
+    def periodicity(self) -> int:
+        """int: 0, as the block ends on all sides. A rod has 1 and a sheet 2."""
+        return 0
+
+    @property
+    def lattice(self) -> NDArray[np.float64]:
+        """numpy.ndarray of shape (0, 3): No vectors, as nothing repeats."""
+        return np.zeros((0, 3))
+
+    @property
     def n_connection_points(self) -> int:
         """Number of connection points (the fragment's coordination).
 
@@ -503,8 +538,9 @@ class BuildingBlock:
             logger.debug("has_metal returns self._has_metal.")
             return self._has_metal
 
+    # The setter also takes None, with which the property is computed again.
     @has_metal.setter
-    def has_metal(self, v: bool | None) -> None:
+    def has_metal(self, v: bool | None) -> None:  # pyright: ignore[reportPropertyTypeMismatch]
         """Override the cached metal-presence flag.
 
         Lets callers force the classification (e.g. when the automatic
@@ -522,11 +558,11 @@ class BuildingBlock:
         TypeError
             If ``v`` is neither a ``bool`` nor ``None``.
         """
-        if isinstance(v, bool) or (v is None):
-            logger.debug("New value is assigned for self._has_metal.")
-            self._has_metal = v
-        else:
+        # A script without a type checker can give anything.
+        if type(v) not in (bool, type(None)):
             raise TypeError(f"has_metal must be a bool or None, not {v!r}.")
+        logger.debug("New value is assigned for self._has_metal.")
+        self._has_metal = v
 
     @property
     def is_edge(self) -> bool:
@@ -670,7 +706,7 @@ class BuildingBlock:
         self._bonds = np.argwhere(np.triu(close, k=1))
         self._bond_types = ["S" for _ in self.bonds]
 
-    def view(self, *args: object, **kwargs: object) -> None:
+    def view(self, *args: Any, **kwargs: Any) -> None:
         """Open the fragment in an interactive ASE viewer.
 
         Convenience wrapper for visual inspection of the atoms (e.g.
@@ -684,6 +720,7 @@ class BuildingBlock:
         """
         ase.visualize.view(self.atoms, *args, **kwargs)
 
+    @override
     def __repr__(self) -> str:
         """Return a one-line summary for debugging.
 

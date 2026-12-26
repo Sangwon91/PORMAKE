@@ -12,11 +12,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal, get_args
 
 from ase.data import atomic_numbers
 
 from .building_block import BuildingBlock
-from .metals import METAL_LIKE
+from .metals import METAL_LIKE, is_element
 from .periodic_block import PeriodicBlock, is_periodic_file
 
 # Bundled rods and sheets, and the linkers that belong to them.
@@ -41,7 +42,12 @@ COLUMNS = (
     "twins",
 )
 
-KINDS = ("linker", "rod", "sheet")
+type BlockKind = Literal["linker", "rod", "sheet"]
+KINDS: tuple[BlockKind, ...] = get_args(BlockKind.__value__)
+
+#: What the index says about the hydrogen of a block, see :class:`PeriodicBlockEntry`.
+type HydrogenNote = Literal["", "complete", "incomplete", "unknown"]
+HYDROGEN_NOTES: tuple[HydrogenNote, ...] = get_args(HydrogenNote.__value__)
 
 
 @dataclass(frozen=True)
@@ -85,7 +91,7 @@ class PeriodicBlockEntry:
     """
 
     name: str
-    kind: str
+    kind: BlockKind
     formula: str
     n_connection_points: int
     periods: tuple[float, ...]
@@ -95,7 +101,7 @@ class PeriodicBlockEntry:
     refcode: str
     doi: str
     source: str
-    hydrogen: str = ""
+    hydrogen: HydrogenNote = ""
     twins: tuple[str, ...] = ()
 
     @property
@@ -126,16 +132,21 @@ class PeriodicBlockEntry:
     @property
     def hydrogen_note(self) -> str:
         """str: What to know about its hydrogen, empty if there is nothing to say."""
-        if self.hydrogen == "incomplete":
-            index = periodic_block_index()
-            right = [t for t in self.twins if index[t].hydrogen == "complete"]
-            return f"lacks the H atoms of {', '.join(right)}"
-        if self.hydrogen == "unknown":
-            others = ", ".join(self.twins)
-            return (
-                f"has other H atoms than {others}, nobody knows which are right"
-            )
-        return ""
+        match self.hydrogen:
+            case "" | "complete":
+                return ""
+            case "incomplete":
+                index = periodic_block_index()
+                right = [
+                    t for t in self.twins if index[t].hydrogen == "complete"
+                ]
+                return f"lacks the H atoms of {', '.join(right)}"
+            case "unknown":
+                others = ", ".join(self.twins)
+                return (
+                    f"has other H atoms than {others}, nobody knows which are "
+                    "right"
+                )
 
     def load(self) -> PeriodicBlock | BuildingBlock:
         """Return the block itself.
@@ -183,6 +194,10 @@ def periodic_block_index() -> dict[str, PeriodicBlockEntry]:
     for line in lines:
         *start, refcode, doi, source, hydrogen, twins = line.split("\t")
         name, kind, formula, points, periods, nets, linkers, n = start
+        if kind not in KINDS or hydrogen not in HYDROGEN_NOTES:
+            raise ValueError(
+                f"{INDEX} has an unknown kind or note on hydrogen for {name}"
+            )
         entries[name] = PeriodicBlockEntry(
             name,
             kind,
@@ -269,7 +284,7 @@ def load_periodic_block(name: str) -> PeriodicBlock | BuildingBlock:
 
 def find_periodic_blocks(
     *,
-    kind: str | None = None,
+    kind: BlockKind | None = None,
     metals: str | Iterable[str] | None = None,
     n_connection_points: int | None = None,
     net: str | None = None,
@@ -312,9 +327,14 @@ def find_periodic_blocks(
         raise ValueError(
             f"kind has to be one of {', '.join(KINDS)}, not {kind!r}"
         )
-    metals = [metals] if isinstance(metals, str) else list(metals or ())
+    match metals:
+        case str():
+            metals = [metals]
+        case Iterable() | None:
+            pass
+    metals = list(metals or ())
     for symbol in metals:
-        if symbol not in atomic_numbers or symbol == "X":
+        if not is_element(symbol):
             raise ValueError(f"there is no element {symbol!r}")
     found = [
         entry
@@ -328,9 +348,9 @@ def find_periodic_blocks(
     # A block without its hydrogen lends its place to the most common complete one.
     rank = {entry.name: entry.n_crystals for entry in found}
     complete = {e.name: e for e in found if e.hydrogen == "complete"}
-    for entry in found:
+    for entry in [e for e in found if e.hydrogen == "incomplete"]:
         twins = [complete[name] for name in entry.twins if name in complete]
-        if entry.hydrogen == "incomplete" and twins:
+        if twins:
             first = max(twins, key=lambda twin: twin.n_crystals).name
             rank[first] = max(rank[first], entry.n_crystals)
     return sorted(

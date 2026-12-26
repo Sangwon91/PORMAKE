@@ -4,7 +4,6 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import ase
-import ase.io
 import numpy as np
 from numpy.typing import NDArray
 
