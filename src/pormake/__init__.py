@@ -144,7 +144,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name):
+def __getattr__(name: str) -> object:
     """Import classes and submodules on first use, so that ``pormake --help`` is quick."""
     if name in _MODULE_OF:
         value = getattr(
@@ -161,6 +161,6 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def __dir__():
+def __dir__() -> list[str]:
     """List the public names, loaded or not."""
     return sorted({*globals(), *__all__})

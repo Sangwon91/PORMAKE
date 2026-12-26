@@ -85,6 +85,7 @@ constraint-dependencies = [
 
 [dependency-groups]
 dev = [
+    "mypy>=2.5",
     # Only the tests use it, to read CIF files with another program.
     "pymatgen>=2024.5.1",
     "pytest>=8.0",
@@ -110,6 +111,43 @@ markers = [
 
 [tool.coverage.run]
 omit = ["*/tests/*"]
+
+[tool.mypy]
+files = ["src/pormake"]
+exclude = ['/tests/']
+python_version = "3.12"
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+warn_return_any = true
+warn_unused_ignores = true
+warn_unused_configs = true
+strict_equality = true
+
+# These folders are not checked yet. Annotate one, take it out, and never add
+# one: a new folder is checked from the start.
+[[tool.mypy.overrides]]
+module = [
+    "pormake.assembly.*",
+    "pormake.blocks.*",
+    "pormake.cli.*",
+    "pormake.compat.*",
+    "pormake.database.*",
+    "pormake.decomposer.*",
+    "pormake.experimental.*",
+    "pormake.nets.*",
+    "pormake.packing.*",
+    "pormake.platform.*",
+    "pormake.rods_sheets.*",
+    "pormake.web.*",
+]
+ignore_errors = true
+
+# SciPy comes without types, so all that it returns counts as Any.
+[[tool.mypy.overrides]]
+module = ["scipy.*"]
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 80
