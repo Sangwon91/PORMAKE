@@ -7,6 +7,7 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
+import numpy as np
 import pytest
 from net_tools import DATA
 
@@ -548,6 +549,12 @@ class TestFindTopologies:
     def test_what_makes_no_sense_is_refused(self, database, numbers, options):
         with pytest.raises(ValueError, match="must be"):
             database.find_topologies(numbers, **options)
+
+    def test_a_number_may_come_from_numpy(self, database):
+        found = database.find_topologies(np.int64(6))
+        assert found == database.find_topologies(6)
+        with pytest.raises(TypeError):
+            database.find_topologies(2.5)
 
 
 def test_wrong_name_of_a_single_atom_lists_the_coordinations(database):

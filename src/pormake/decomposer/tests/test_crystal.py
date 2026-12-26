@@ -191,3 +191,15 @@ def test_atoms_stay_where_they_are(framework):
 
     np.testing.assert_allclose(crystal.atoms.positions, atoms.positions)
     assert crystal.warnings == []
+
+
+@pytest.mark.parametrize("source", [None, 5, [ase.Atoms("H")]])
+def test_what_is_no_crystal_is_refused(source):
+    text = f"a crystal is read from .* not from {type(source).__name__}"
+    with pytest.raises(TypeError, match=text):
+        read_crystal(source)
+
+
+def test_a_wrong_choice_of_bonds_is_refused():
+    with pytest.raises(ValueError, match="bonds must be one of"):
+        read_crystal(ase.Atoms("H"), bonds="none")

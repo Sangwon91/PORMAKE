@@ -358,9 +358,20 @@ def test_net_under_every_convention(mof5):
     assert all(net.name == "pcu" for net in nets.values())
 
 
-def test_wrong_options_are_named(mof5):
-    with pytest.raises(ValueError, match="solvent must be one of"):
-        pm.decompose(mof5, solvent="drop")
+@pytest.mark.parametrize(
+    ("option", "possible"),
+    [
+        ("convention", "blocks, single-node, all-node, ligand"),
+        ("bonds", "auto, file, distances"),
+        ("solvent", "keep, remove"),
+        ("hydrogen", "report, add"),
+        ("ambiguous", "raise, accept"),
+    ],
+)
+def test_wrong_options_are_named(mof5, option, possible):
+    text = f"^{option} must be one of {possible}, not 'drop'$"
+    with pytest.raises(ValueError, match=text):
+        pm.decompose(mof5, **{option: "drop"})
 
 
 @pytest.mark.parametrize("whole", [np.eye(3, dtype=int), np.diag([2, 1, 1])])
