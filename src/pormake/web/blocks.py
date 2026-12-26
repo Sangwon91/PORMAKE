@@ -5,7 +5,6 @@ PORMAKE or of a file, which ends in ``.xyz``. :data:`MIRRORED` after it asks
 for the mirror image.
 """
 
-import functools
 import itertools
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from pathlib import Path
@@ -26,6 +25,7 @@ from ..blocks.periodic_block import (
     load_periodic_block,
     periodic_block_names,
 )
+from ..blocks.periodic_index import periodic_block_index
 from ..database import Database
 from ..nets.rcsr import did_you_mean
 from ..nets.topology import Topology
@@ -114,17 +114,8 @@ def is_endless(reference: str, files: Collection[str] = ()) -> bool:
     name, _ = split_reference(reference)
     if is_file(name):
         return name in files
-    return name in _bundled_endless()
-
-
-@functools.cache
-def _bundled_endless() -> frozenset[str]:
-    """Return the names of the rods and sheets that come with PORMAKE."""
-    return frozenset(
-        name
-        for name in periodic_block_names()
-        if isinstance(load_periodic_block(name), PeriodicBlock)
-    )
+    entry = periodic_block_index().get(name)
+    return entry is not None and entry.kind != "linker"
 
 
 def kind_of(block: PeriodicBlock) -> str:

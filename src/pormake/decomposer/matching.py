@@ -420,21 +420,18 @@ def _placements(a, b):
     if len(b.lattice):
         steps = itertools.product((0, 1, -1, 2, -2), repeat=len(b.lattice))
         images = np.array(list(steps)) @ b.lattice
+    lattices = _lattice_images(a.lattice, b.lattice)
     pools = [np.flatnonzero(np.array(b.colors) == a.colors[k]) for k in anchors]
     count = 0
     for first in b.positions[pools[0]]:
-        if len(anchors) == 1:
-            matrix = np.eye(3)
-            for hand in (matrix, -matrix):
-                yield hand, first - p[0] @ hand
-            continue
-        seconds = _at_distance(
-            b.positions[pools[1]], images, [(first, p[0])], p[1]
-        )
+        seconds = [None]
+        if len(anchors) > 1:
+            seconds = _at_distance(
+                b.positions[pools[1]], images, [(first, p[0])], p[1]
+            )
         for second in seconds:
-            if len(anchors) == 2:
-                thirds = [None]
-            else:
+            thirds = [None]
+            if len(anchors) > 2:
                 thirds = _at_distance(
                     b.positions[pools[2]],
                     images,
@@ -442,10 +439,15 @@ def _placements(a, b):
                     p[2],
                 )
             for third in thirds:
-                targets = [first, second] + ([] if third is None else [third])
-                for mirrored in (False, True):
-                    matrix, shift = fit(p, np.array(targets), mirrored=mirrored)
-                    if len(b.lattice) and not _maps_lattice(a, b, matrix):
+                targets = np.array([first, second, third][: len(anchors)])
+                for mirrored, lattice in itertools.product(
+                    (False, True), lattices
+                ):
+                    matrix, shift = _fit_with_lattice(
+                        p, targets, a.lattice, lattice, mirrored
+                    )
+                    misfit = p @ matrix + shift - targets
+                    if np.linalg.norm(misfit, axis=1).max() > _ANCHOR_TOLERANCE:
                         continue
                     yield matrix, shift
                     count += 1
@@ -453,12 +455,49 @@ def _placements(a, b):
                         return
 
 
-def _maps_lattice(a, b, matrix):
-    """Return whether a rotation maps the lattice of a unit onto another."""
-    moved = a.lattice @ matrix
-    misfit = to_nearest_image(moved, b.lattice)
-    lengths = np.linalg.norm(moved, axis=1)
-    return bool((np.linalg.norm(misfit, axis=1) < 0.15 * lengths).all())
+def _lattice_images(lattice, other):
+    """List the vectors of a lattice that those of another one can become.
+
+    Lengths and angles may differ by about 15 percent.
+    """
+    k = len(lattice)
+    if k == 0:
+        return [other]
+    if len(other) != k:
+        return []
+    lengths = np.linalg.norm(lattice, axis=1)
+    found = []
+    for steps in itertools.product((1, 0, -1), repeat=k * k):
+        steps = np.reshape(steps, (k, k))
+        if abs(round(np.linalg.det(steps))) != 1:
+            continue
+        image = steps @ other
+        misfit = (image @ image.T - lattice @ lattice.T) / np.outer(
+            lengths, lengths
+        )
+        if np.abs(misfit).max() < 0.3:
+            found.append(image)
+    return found
+
+
+def _fit_with_lattice(points, targets, lattice, image, mirrored):
+    """Lay a few atoms on others while the lattice falls on its image.
+
+    The atoms alone would tell the direction only roughly, as they are near each
+    other.
+    """
+    if not len(lattice):
+        return fit(points, targets, mirrored=mirrored)
+    start, goal = points.mean(axis=0), targets.mean(axis=0)
+    # So long that the atoms have no say in where the lattice goes.
+    weight = 1e3 / np.linalg.norm(lattice, axis=1, keepdims=True)
+    matrix, _ = fit(
+        np.vstack([points - start, weight * lattice]),
+        np.vstack([targets - goal, weight * image]),
+        mirrored=mirrored,
+        centered=False,
+    )
+    return matrix, goal - start @ matrix
 
 
 def _at_distance(candidates, images, known, point):
@@ -482,9 +521,9 @@ def _anchors(a):
     classes = Counter(a.colors)
     rarity = np.array([classes[color] for color in a.colors], dtype=float)
     positions = a.positions
-    spread = np.linalg.norm(positions - positions.mean(axis=0), axis=1)
     if len(a.lattice):
-        spread[:] = 0.0
+        return _anchors_of_periodic(positions, a.lattice, rarity)
+    spread = np.linalg.norm(positions - positions.mean(axis=0), axis=1)
     chosen = [int(np.lexsort([-spread.round(3), rarity])[0])]
     offsets = positions - positions[chosen[0]]
     for _ in range(2):
@@ -496,9 +535,25 @@ def _anchors(a):
         far = reach > min(1.0, 0.5 * reach.max() + 1e-3)
         if not far.any() or reach.max() < 0.3:
             break
-        # Rare colors first, and among them the farthest atom, or for units
-        # without an end the nearest one.
-        wanted = reach if len(a.lattice) else -reach
-        order = np.lexsort([wanted.round(3), rarity, ~far])
+        # Rare colors first, and among them the farthest atom.
+        order = np.lexsort([-reach.round(3), rarity, ~far])
         chosen.append(int(order[0]))
     return chosen
+
+
+def _anchors_of_periodic(positions, lattice, rarity):
+    """Choose one or two atoms that fix the orientation together with the lattice.
+
+    Two lattice vectors leave only the side open. One leaves a turn about itself
+    open, for which an atom far from this axis is needed.
+    """
+    first = int(rarity.argmin())
+    offsets = positions - positions[first]
+    across = offsets - offsets @ np.linalg.pinv(lattice) @ lattice
+    reach = np.linalg.norm(across, axis=1)
+    if len(lattice) == 2 or reach.max() < 0.3:
+        return [first]
+    # Among those of a rare color the nearest one, as periods can differ in length.
+    along = np.linalg.norm(offsets, axis=1).round(3)
+    order = np.lexsort([along, rarity, reach < 0.5 * reach.max()])
+    return [first, int(order[0])]

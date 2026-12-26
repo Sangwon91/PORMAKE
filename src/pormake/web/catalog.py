@@ -15,11 +15,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import (
-    PeriodicBlock,
-    load_periodic_block,
-    periodic_block_names,
-)
+from ..blocks.periodic_block import PeriodicBlock, load_periodic_block
+from ..blocks.periodic_index import PeriodicBlockEntry, periodic_block_index
 from ..blocks.single_atoms import (
     GEOMETRIES,
     explain,
@@ -198,7 +195,7 @@ class Catalog:
 
         The directory may be one of the user, in which anything can be.
         """
-        taken = periodic_block_names()
+        taken = periodic_block_index()
         blocks, problems = {}, []
         for name in self.database.building_block_list:
             if name in taken:
@@ -232,13 +229,6 @@ class Catalog:
         return self._read_blocks[1]
 
     @functools.cached_property
-    def periodic_blocks(self) -> dict[str, Block]:
-        """dict: The bundled rods and sheets and their linkers by name."""
-        return {
-            name: load_periodic_block(name) for name in periodic_block_names()
-        }
-
-    @functools.cached_property
     def _shapes(self) -> dict[str, BuildingBlock]:
         """dict: A single atom in every geometry, with a star as its element.
 
@@ -259,9 +249,10 @@ class Catalog:
         pormake.web.messages.UnknownNameError
             If there is no such block.
         """
-        for blocks in (self.blocks, self.periodic_blocks):
-            if name in blocks:
-                return blocks[name]
+        if name in self.blocks:
+            return self.blocks[name]
+        if name in periodic_block_index():
+            return _load_periodic_block(name)
         # A file that cannot be read keeps its name, as in Python.
         if name not in self.database.building_block_list:
             atom = from_name(name)
@@ -275,8 +266,12 @@ class Catalog:
     def describe_blocks(self) -> list[dict]:
         """Describe every bundled block; linkers for rods have a ``kind``."""
         described = [describe_block(block) for block in self.blocks.values()]
-        for block in self.periodic_blocks.values():
-            described.append({"kind": "linker"} | describe_block(block))
+        for name, entry in periodic_block_index().items():
+            described.append(
+                {"kind": "linker"} | describe_block(_load_periodic_block(name))
+                if entry.kind == "linker"
+                else describe_entry(entry)
+            )
         return described
 
     def iter_fits(
@@ -315,6 +310,12 @@ class Catalog:
                 yield {"name": block, "rmsd": _finite(rmsd)}
 
         return generate()
+
+
+@functools.lru_cache(maxsize=64)
+def _load_periodic_block(name: str) -> Block:
+    """Load a bundled rod or sheet, or a linker of one."""
+    return load_periodic_block(name)
 
 
 def read_upload(filename: str, text: str) -> Block:
@@ -418,6 +419,33 @@ USES = {
     "E_benzimidazolate": f"from benzimidazole, {_ZIF}",
     "E_oxide": f"bridging oxygen, {_SILICA}",
 }
+
+
+def describe_entry(entry: PeriodicBlockEntry) -> dict:
+    """Return the same facts of a bundled rod or sheet without its file.
+
+    There are too many to open all of them. ``nets`` and ``crystals`` say where it was
+    found, and ``source`` from which crystal it was cut.
+    """
+    where = [entry.refcode, entry.doi and f"doi:{entry.doi}"]
+    n = entry.n_crystals
+    found = " ".join(
+        [
+            *([f"in {n} crystal{'s' if n > 1 else ''}"] if n else []),
+            *([f"on {', '.join(entry.nets)}"] if entry.nets else []),
+            *([f"with {', '.join(entry.linkers)}"] if entry.linkers else []),
+        ]
+    )
+    return {
+        "name": entry.name,
+        "connection_points": entry.n_connection_points,
+        "formula": entry.formula,
+        "kind": entry.kind,
+        "periods": list(entry.periods),
+        "nets": list(entry.nets),
+        "crystals": n,
+        "source": ", ".join(filter(None, where)),
+    } | ({"note": found} if found else {})
 
 
 def describe_block(block: Block) -> dict:

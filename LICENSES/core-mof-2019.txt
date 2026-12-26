@@ -1,0 +1,18 @@
+The rods R1, R2, ... and sheets S1, S2, ... in pormake/database/periodic_bbs are from
+
+    Computation-Ready Experimental Metal-Organic Framework (CoRE MOF) 2019 Dataset,
+    version 1.1.0, by Yongchul G. Chung, Emmanuel Haldoupis, Benjamin J. Bucior,
+    Maciej Haranczyk, Seulchan Lee, Konstantinos D. Vogiatzis, Sanliang Ling,
+    Marija Milisavljevic, Hongda Zhang, Jeff S. Camp, Ben Slater, J. Ilja Siepmann,
+    David S. Sholl and Randall Q. Snurr, https://doi.org/10.5281/zenodo.3370144
+
+under the Creative Commons Attribution 4.0 International License, see CC-BY-4.0.txt or
+https://creativecommons.org/licenses/by/4.0/. PORMAKE changed the data: it cut these
+units out of the crystals, turned and moved them, and added connection points.
+
+Most DOIs of the articles about these crystals are from the file doi_refcode.json of
+
+    FAIR-MOFs: A Comprehensive Database for Accelerating the Discovery and Synthesis of
+    Metal-Organic Frameworks, by Dinga Wonanke, https://doi.org/10.5281/zenodo.13254307
+
+under the same license.

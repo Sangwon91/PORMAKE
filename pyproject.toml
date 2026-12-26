@@ -2,7 +2,7 @@
 name = "pormake"
 version = "0.3.0.dev0"
 description = "Python library for the construction of porous materials using topology and building blocks"
-license = "MIT"
+license = "MIT AND CC-BY-4.0"
 license-files = ["LICENSE.md", "LICENSES/*.txt"]
 readme = "README.md"
 authors = [

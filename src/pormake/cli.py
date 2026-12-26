@@ -28,6 +28,9 @@ examples:
   pormake web
 """
 
+# How many rods or sheets ``pormake topology`` lists for a node, if not asked for more.
+_MOST_LISTED = 20
+
 
 class _UsageError(Exception):
     """A mistake that is reported in one line, without a traceback."""
@@ -774,7 +777,7 @@ def _describe(args: argparse.Namespace) -> None:
     if args.fits:
         _print_fits(database, topology, args.fits)
     if topology.periodicity < 3:
-        _print_periodic_blocks(topology)
+        _print_periodic_blocks(topology, max(args.fits, _MOST_LISTED))
 
 
 def _print_fits(database, topology, n_shown: int) -> None:
@@ -801,31 +804,42 @@ def _print_fits(database, topology, n_shown: int) -> None:
     print(f"Edge types: any of {n_linkers} linkers, or none")
 
 
-def _print_periodic_blocks(topology) -> None:
+def _print_periodic_blocks(topology, n_shown: int) -> None:
     """List the bundled rods or sheets that can go on the nodes."""
-    from .blocks.periodic_block import load_periodic_block, periodic_block_names
-    from .web.blocks import is_periodic, iter_periodic_fits
+    from .blocks.periodic_index import find_periodic_blocks
     from .web.nets import node_coordination
 
-    kind = "rods" if topology.periodicity == 2 else "sheets"
-    print(f"\nBundled {kind}, for all nodes instead of building blocks")
+    kind = "rod" if topology.periodicity == 2 else "sheet"
+    print(f"\nBundled {kind}s, for all nodes instead of building blocks")
     print("-" * 79)
-    blocks = [load_periodic_block(name) for name in periodic_block_names()]
     for t, cn in node_coordination(topology).items():
-        fitting = list(iter_periodic_fits(topology, t, blocks))
-        print(f"Node type: {t}, CN: {cn}, {len(fitting)} {kind}")
-        for block in fitting:
-            n = block.n_connection_points
-            periods = " x ".join(
-                f"{sum(x * x for x in vector) ** 0.5:.2f}"
-                for vector in block.lattice
-            )
+        # Those that share their connection points equally come first.
+        fitting = sorted(
+            (
+                entry
+                for entry in find_periodic_blocks(kind=kind)
+                if entry.n_connection_points >= cn
+            ),
+            key=lambda entry: (
+                entry.n_connection_points % cn > 0,
+                topology.name not in entry.nets,
+            ),
+        )
+        print(f"Node type: {t}, CN: {cn}, {len(fitting)} {kind}s")
+        for entry in fitting[:n_shown]:
+            n = entry.n_connection_points
+            periods = " x ".join(f"{period:.2f}" for period in entry.periods)
             share = "" if n % cn == 0 else ", an unequal share per edge"
             print(
-                f"  {block.name:<14} {n} connection points per "
-                f"{periods} Å{share}"
+                f"  {entry.name:<14} {entry.formula:<22} {n} connection points "
+                f"per {periods} Å{share}"
             )
-    linkers = [b.name for b in blocks if not is_periodic({0: b})]
+        if len(fitting) > n_shown:
+            print(
+                f"  and {len(fitting) - n_shown} others, see "
+                "pormake.find_periodic_blocks in Python"
+            )
+    linkers = [entry.name for entry in find_periodic_blocks(kind="linker")]
     print(
         f"Edge types: {', '.join(linkers)}, none, or any building block\nwith "
         "an even number of connection points"

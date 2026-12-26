@@ -40,6 +40,7 @@ from pormake.web.app import (
     Application,
     Limits,
 )
+from pormake.web.catalog import describe_block
 from pormake.web.messages import SelectionError
 from pormake.web.nets import Net
 from pormake.web.selection import Blocks, Selection, resolve_blocks
@@ -302,7 +303,8 @@ def test_server_uses_the_given_database_and_limits(tmp_path):
     ) as httpd:
         client = Client(httpd.get_app())
     assert client.get("/api/building-blocks").json["blocks"] != []  # rods
-    assert "N10" not in client.get("/api/building-blocks").data.decode()
+    blocks = client.get("/api/building-blocks").json["blocks"]
+    assert "N10" not in {block["name"] for block in blocks}
 
 
 # Directories of the user
@@ -1426,13 +1428,25 @@ def test_rods_and_sheets_are_listed_with_their_periods(client):
     by_kind = {}
     for block in blocks:
         by_kind.setdefault(block.get("kind"), {})[block["name"]] = block
-    assert by_kind["rod"]["Zn-MOF-74"] == {
-        "name": "Zn-MOF-74",
-        "kind": "rod",
-        "connection_points": 6,
-        "formula": "C3O9Zn3",
-        "periods": [6.7962],
-    }
+    rod = by_kind["rod"]["Zn-MOF-74"]
+    assert (
+        rod.items()
+        >= {
+            "kind": "rod",
+            "connection_points": 6,
+            "formula": "C3O9Zn3",
+            "periods": [6.7962],
+            "nets": ["hcb"],
+            "source": "doi:10.1039/C4SC02064B",
+        }.items()
+    )
+    # The filter of the list finds words of the note.
+    assert rod["note"].startswith(f"in {rod['crystals']} crystals on hcb")
+    # The whole list says the same as the blocks do.
+    for name in ("Zn-MOF-74", "Zn2-bdc2", "R1", "S1"):
+        block = pormake.load_periodic_block(name)
+        listed = by_kind["rod"].get(name) or by_kind["sheet"][name]
+        assert listed.items() >= describe_block(block).items()
     assert by_kind["sheet"]["Zn2-bdc2"]["periods"] == [10.9399, 10.9399]
     assert list(by_kind["linker"]) == ["dabco", "dobdc-ring", "phenylene"]
 

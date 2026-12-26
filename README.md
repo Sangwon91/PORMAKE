@@ -941,10 +941,6 @@ You can lower the result again. `to_p1(net)` goes to the end at once, where ever
 The metal oxide chains of MOF-74 and MIL-53 have no end. `PeriodicBuilder` treats such a rod as a node of a *layer* net, because the rod fills the third direction itself: `hcb` for MOF-74 and `sql` for MIL-53. A sheet is a node of a simple chain, which `stack()` makes.
 
 ```python
-from pormake.blocks.periodic_block import periodic_block_names
-
-print(periodic_block_names())  # database.get_bb loads them as well
-
 periodic_builder = pm.PeriodicBuilder()
 MOF74 = periodic_builder.build_by_type(
     topology=hcb,
@@ -968,10 +964,26 @@ for framework in (MOF74, pillared):
 ```
 
 ```text
-['Al-MIL-53', 'Zn-IRMOF-74', 'Zn-MOF-74', 'Zn-dobpdc', 'Zn2-bdc2', 'Zn2-bdc2-py2', 'dabco', 'dobdc-ring', 'phenylene']
 C24H6O18Zn6 [15.14 15.14  6.8 ] largest gap: 0.00
 C22H20N2O8Zn2 [10.94 10.94  9.62] largest gap: 0.00
 ```
+
+PORMAKE has 1,800 rods and 437 sheets from published crystals. `find_periodic_blocks` finds them by their elements, their number of connection points, and the net or linker that they have in crystals:
+
+```python
+import pormake as pm
+
+for entry in pm.find_periodic_blocks(kind="rod", metals="Fe", linker="E14")[:3]:
+    print(entry.name, entry.formula, entry.n_connection_points, entry.nets, entry.refcode)
+```
+
+```text
+R11 C4Fe2O10 4 ('sql',) POJTUE
+R52 C4H2Fe2O10 4 ('sql',) SADMUH
+R1006 C6H6Fe2N24 6 ('hxl',) ZARTAP02
+```
+
+`database.get_bb("R1")` loads one by its name, like any other block. Each entry names the crystal that it was cut from (`refcode`, `doi`). They are from CoRE MOF 2019, where the solvent was removed, also from metal atoms.
 
 Rods can fit together in several ways that are equally good. `build` returns one of them and says so on the screen; `build_all` returns all that were found.
 
@@ -1241,6 +1253,8 @@ Nets: 2 pcu
   E14: 1 files
   E34: 1 files
 ```
+
+Reading many crystals takes hours. Several programs can each fill a library of their own, and `library.merge("other_blocks")` puts them together at the end.
 
 If another option would give an answer, the error has it in `options`, for example `{"ambiguous": "accept"}`, so that a script can pass it on.
 

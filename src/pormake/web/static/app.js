@@ -824,7 +824,11 @@ function sortRows() {
   const { place } = state;
   const measure = (name) => {
     if (hasShape(place, name)) return fitOf(place, name) ?? Infinity;
-    if (repeats(name)) return isUneven(place, name) ? 1 : 0;
+    if (repeats(name)) {
+      // Those of crystals with this net come first, and the common ones before the others.
+      const { nets = [], crystals = 0 } = factsOf(name);
+      return (isUneven(place, name) ? 2 : Number(!nets.includes(state.net.name))) - Math.min(crystals, 900) / 1000;
+    }
     // Those that fit only over several periods come last.
     const { length, connection_points: n } = factsOf(name);
     return isUneven(place, name) ? 2000 + n : (place.kind === "edge" && length) || 1000 + n;
@@ -1186,8 +1190,9 @@ function describeShownBlock() {
     return `${state.block}, ${formula || "no atoms"}${note}. Pink: the ${n} connection points.${open}${charge}`;
   }
   const copies = Array(facts.periods.length).fill(state.structure.repeats).join(" × ");
+  const from = facts.source ? ` From the crystal ${facts.source}.` : "";
   return `${state.block}, ${formula} per ${periodsOf(facts)}. A ${facts.kind} that goes on along the dashed bonds; `
-    + `${copies} periods are drawn. Pink: the ${n} connection points of each.${charge}`;
+    + `${copies} periods are drawn. Pink: the ${n} connection points of each.${charge}${from}`;
 }
 
 function drawBlockActions() {

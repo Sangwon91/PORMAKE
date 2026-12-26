@@ -40,15 +40,17 @@ def test_version_is_the_one_in_the_distribution_metadata():
 
 
 def test_metadata_names_the_license():
-    """The package contains nothing that is under another license.
+    """What is not from PORMAKE itself comes with its license.
 
     The table of space groups is from pymatgen, whose MIT license has another
-    copyright holder.
+    copyright holder. Most rods and sheets are from CoRE MOF 2019.
     """
     package = metadata("pormake")
-    assert package["License-Expression"] == "MIT"
+    assert package["License-Expression"] == "MIT AND CC-BY-4.0"
     assert package.get_all("License-File") == [
         "LICENSE.md",
+        "LICENSES/CC-BY-4.0.txt",
+        "LICENSES/core-mof-2019.txt",
         "LICENSES/pymatgen.txt",
     ]
 

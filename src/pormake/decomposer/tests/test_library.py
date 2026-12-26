@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from ase import Atoms
 
 import pormake as pm
 from pormake.decomposer import Library
@@ -70,6 +71,38 @@ def test_nothing_is_done_twice(library, cifs):
     assert again.summary() == library.summary()
     assert again.add(cifs) == {}
     assert (library.folder / "index.jsonl").read_text() == before
+
+
+def test_libraries_that_were_filled_at_the_same_time_become_one(
+    cifs, new_blocks, tmp_path
+):
+    """A block that both have found is there once, with the files of both."""
+    parts = []
+    for files in (
+        ("a.cif", new_blocks / "p.cif"),
+        (
+            *("b.cif", "d.cif"),
+            new_blocks / "f.cif",
+        ),
+    ):
+        parts.append(Library(tmp_path / str(len(parts))))
+        parts[-1].add([cifs / name for name in files], verify=False)
+    whole = Library(tmp_path / "whole")
+    assert whole.merge(parts[0]) == parts[0].entries
+    assert len(whole.merge(parts[1].folder)) == 3
+    assert whole.merge(parts[1]) == {}
+    assert len(whole.entries) == 5
+    assert {name: len(whole[name].files) for name in ("N16", "E14", "E34")} == {
+        "N16": 3,
+        "E14": 1,
+        "E34": 1,
+    }
+    (new,) = (block for block in whole.blocks if not block.is_bundled)
+    assert len(new.files) == 2
+    assert new.path.parent.parent == whole.folder
+    assert Library(whole.folder).summary() == whole.summary()
+    with pytest.raises(FileNotFoundError, match="no library"):
+        whole.merge(tmp_path / "nowhere")
 
 
 def test_interrupted_work_continues(library, cifs, tmp_path):
@@ -256,6 +289,24 @@ def test_wrong_options_are_refused_once(cifs, tmp_path, option, error, text):
         library.add(cifs, **option)
     assert not library.entries
     assert not library.folder.exists()
+
+
+def test_names_differ_in_more_than_upper_and_lower_case(tmp_path):
+    """Co-1.xyz and CO-1.xyz are one file on macOS and Windows."""
+    ends = [[-0.7, 0.0, 0.0], [1.9, 0.0, 0.0]]
+    metal = Atoms("CoX2", [[0.6, 0.0, 0.0], *ends])
+    linker = Atoms("COX2", [[0.0, 0.0, 0.0], [1.2, 0.0, 0.0], *ends])
+    blocks = [pm.BuildingBlock.from_atoms(a, "new") for a in (metal, linker)]
+    library = Library(tmp_path)
+
+    names = [library._keep(block, None)[0] for block in blocks]
+
+    assert len({name.lower() for name in names}) == 2
+    for name, block in zip(names, blocks, strict=True):
+        kept = Library(tmp_path)[name].block
+        assert kept.atoms.get_chemical_formula() == (
+            block.atoms.get_chemical_formula()
+        )
 
 
 def test_an_interruption_leaves_no_half_of_a_block(

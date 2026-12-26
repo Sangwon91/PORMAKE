@@ -68,6 +68,51 @@ def test_rods_and_sheets_are_laid_on_their_copies(name):
     assert superpose(shape, copy)[0].rmsd < 0.06
 
 
+# As different as the same rod in two crystals: atoms by up to 0.5 angstrom and
+# the period by two percent.
+@pytest.mark.parametrize("name", ["Zn-MOF-74", "Al-MIL-53", "Zn2-bdc2"])
+@pytest.mark.parametrize("mirrored", [False, True])
+def test_rods_and_sheets_of_other_crystals_are_laid_on_them(name, mirrored):
+    colors = Colors()
+    shape = colors.paint(shape_of_block(load_periodic_block(name)))
+    longer = Shape(
+        shape.numbers,
+        shape.positions * 1.02,
+        shape.bonds,
+        shape.lattice * 1.02,
+    )
+    copies = [
+        colors.paint(moved(longer, mirrored=mirrored, noise=0.15))
+        for _ in range(30)
+    ]
+
+    found = [superpose(shape, copy)[int(mirrored)] for copy in copies]
+
+    assert None not in found
+
+
+def test_a_chain_without_any_width_is_laid_on_its_copy():
+    # One atom for each period, so only the lattice has a direction.
+    colors = Colors()
+    lattice = np.array([[0.0, 0.0, 2.5]])
+    shape = Shape(np.array([29]), np.zeros((1, 3)), [], lattice)
+    copy = colors.paint(moved(shape))
+
+    assert superpose(colors.paint(shape), copy)[0].rmsd < 1e-6
+
+
+def test_a_rod_is_not_laid_on_a_sheet():
+    # Both have one atom for each period, and one of the periods is equal.
+    colors = Colors()
+    lattice = np.array([[2.5, 0.0, 0.0], [0.0, 2.5, 0.0]])
+    rod, sheet = (
+        colors.paint(Shape(np.array([29]), np.zeros((1, 3)), [], lattice[:k]))
+        for k in (1, 2)
+    )
+
+    assert superpose(rod, sheet) == superpose(sheet, rod) == (None, None)
+
+
 def test_chiral_unit_fits_its_mirror_image_only_when_mirrored():
     # A carbon atom with four different neighbors.
     corners = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])

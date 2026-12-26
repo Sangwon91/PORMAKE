@@ -33,6 +33,9 @@ with tempfile.TemporaryDirectory() as directory:
 for name in ("web/static/index.html", "database/periodic_bbs"):
     if not (package / name).exists():
         raise SystemExit(f"{name} is missing from the wheel")
+entries = pormake.find_periodic_blocks()
+if len(entries) < 1000 or entries[0].load().periodicity == 0:
+    raise SystemExit("the rods and sheets are missing from the wheel")
 older = pormake.Database(repaired=False).get_bb("N419")
 if older.n_atoms == database.get_bb("N419").n_atoms:
     raise SystemExit("the older building blocks are missing from the wheel")
@@ -40,5 +43,6 @@ if older.n_atoms == database.get_bb("N419").n_atoms:
 print(
     f"pormake {pormake.__version__}: {len(database.topo_list)} nets, "
     f"{len(database.bb_list)} building blocks, "
+    f"{len(entries)} rods and sheets, "
     f"HKUST-1 with {len(hkust1.atoms)} atoms"
 )

@@ -150,6 +150,8 @@ class Library:
         self.folder = Path(folder)
         self.entries = {}
         self._blocks = {}
+        # In lower case, since many file systems take Co-1 and CO-1 for the same.
+        self._taken = set()
         self._colors = Colors()
         self._by_signature = defaultdict(list)
         path = self.folder / _INDEX
@@ -314,6 +316,53 @@ class Library:
                 )
         return new
 
+    def merge(self, other):
+        """Take over what another library has found.
+
+        Several programs can each fill a library of their own at the same time, and
+        one of them takes the others in at the end. Equal blocks become one.
+
+        Parameters
+        ----------
+        other : Library, str or pathlib.Path
+            The other library or its folder, which does not change.
+
+        Returns
+        -------
+        dict
+            The new entries by file name. A file that has an entry here keeps it.
+            The ``distance`` of a unit whose block became one with another is an
+            upper limit.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the folder holds no library.
+        """
+        if not isinstance(other, Library):
+            if not (Path(other) / _INDEX).exists():
+                raise FileNotFoundError(f"there is no library in {other}")
+            other = Library(other)
+        new, places = {}, {}
+        for name, entry in other.entries.items():
+            if name in self.entries:
+                continue
+            units = []
+            for unit in entry.get("units", ()):
+                if unit["block"] not in places:
+                    known = other[unit["block"]]
+                    places[unit["block"]] = self._keep(
+                        known.block, known.name if known.is_bundled else None
+                    )
+                block, moved = places[unit["block"]]
+                distance = round(unit["distance"] + moved, 4)
+                units.append({**unit, "block": block, "distance": distance})
+            if units:
+                entry = {**entry, "units": units}
+            self._write(entry)
+            new[name] = entry
+        return new
+
     def summary(self):
         """Return the content as text.
 
@@ -382,6 +431,7 @@ class Library:
         """Make a block known, so that equal ones are found."""
         shape = self._colors.paint(block.shape)
         self._blocks[block.name] = block
+        self._taken.add(block.name.lower())
         self._by_signature[shape.signature].append(block)
 
     def _keep(self, block, known_as):
@@ -402,7 +452,7 @@ class Library:
             if placement is not None:
                 return known.name, round(float(placement.distances.max()), 4)
         text, number = formula(block.atoms.numbers), 1
-        while f"{text}-{number}" in self._blocks:
+        while f"{text}-{number}".lower() in self._taken:
             number += 1
         name = f"{text}-{number}"
         path = self.folder / _FOLDERS[type(block)] / f"{name}.xyz"

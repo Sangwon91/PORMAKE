@@ -13,7 +13,7 @@
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
 | Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 235 | XYZ with `X` atoms and a bond list |
 | Older files of 53 of them | `src/pormake/database/bbs_before_repair/` | 53 | The same, see [below](#blocks-that-lacked-atoms) |
-| Rods, sheets and their linkers | `src/pormake/database/periodic_bbs/` | 9 | The same, rods and sheets as extended XYZ with a lattice |
+| Rods, sheets and three linkers for them | `src/pormake/database/periodic_bbs/` | 1,800 rods, 437 sheets | The same, rods and sheets as extended XYZ with a lattice, and `index.tsv`, see [below](#rods-and-sheets-from-crystals) |
 | Symmetry operations | `src/pormake/nets/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
 
 `Database` finds the first two by file name. `load_periodic_block` in
@@ -186,6 +186,40 @@ Rods and sheets add `Lattice` and `pbc` in the comment line: `pbc="F F T"` is a 
 along the third lattice vector and `pbc="T T F"` a sheet along the first two. The
 docstring of `src/pormake/blocks/periodic_block.py` has the details. All bundled ones name
 the published crystal they were cut from in `source=`.
+
+## Rods and sheets from crystals
+
+`R1`, `R2` and so on are rods, `S1`, `S2` and so on sheets. A program cut them from the crystals of
+CoRE MOF 2019 in the version without solvent ("ASR", version 1.1.0,
+[doi:10.5281/zenodo.3370144](https://doi.org/10.5281/zenodo.3370144), CC BY 4.0). Each is from a crystal
+that PORMAKE has built again from its blocks, see
+[ADR 0013](../adr/0013-rods-from-public-crystals.md). 3,295 crystals with rods or sheets were read, and
+3,129 of them passed.
+
+`find_periodic_blocks` in `src/pormake/blocks/periodic_index.py` finds them by elements, connection points,
+net and linker. It reads `index.tsv`, never the blocks:
+
+| Column | Meaning |
+| --- | --- |
+| `name`, `kind` | `rod`, `sheet`, or `linker` for a finite block between them |
+| `formula`, `connection_points`, `periods` | For one period; the lengths in ångström |
+| `nets` | In which nets its copies are joined, the most common one first. Empty if these nets have no name in RCSR |
+| `linkers` | Which bundled linkers `E…` join it to others. Most crystals have linkers that are not bundled |
+| `crystals` | In how many crystals it was found. Measurements of one compound, whose refcodes differ in the digits, count once |
+| `refcode`, `doi` | The crystal that it was cut from, and the article about it. 323 have no DOI, because no open table has it |
+
+The DOIs are from the table of CoRE MOF 2019 and, for most crystals, from the file `doi_refcode.json` of
+FAIR-MOFs ([doi:10.5281/zenodo.13254307](https://doi.org/10.5281/zenodo.13254307), CC BY 4.0). Both licenses
+ask to name the source, so the header of every file does. Leave it there if you copy a block.
+
+Two things to know before you use one:
+
+- **Solvent is gone**, also water that was bonded to metal atoms. Such an atom has an open side.
+- **The names are for good.** Scripts of users have them. A block that turns out to be wrong is taken out, and its
+  name is not used again.
+
+To add blocks of other crystals, fill one or several `pormake.decomposer.Library` folders and run
+`.github/scripts/add_periodic_blocks.py` with them. It keeps all names and writes the index again.
 
 An `X` stands on the bond that will join the two blocks, at the covalent radius of its
 atom: 0.75 ångström from a carbon atom, so that two of them make a bond of 1.50. It
@@ -370,7 +404,8 @@ work offline or its slot numbers must be fixed.
 ## How to add a building block
 
 1. Put the `.xyz` file in `src/pormake/database/bbs/`, or in `periodic_bbs/` for a rod
-   or sheet. Use `N<number>` for nodes and `E<number>` for linkers.
+   or sheet. Use `N<number>` for nodes and `E<number>` for linkers. For a rod or sheet, run
+   `.github/scripts/add_periodic_blocks.py` afterwards, which writes the index.
 2. Write the bond list with the real bond types. Guessed bonds are all single.
 3. Put every `X` where the missing bond goes, see
    [above](#building-block-files). For a rod or sheet, `cut_blocks` in `src/pormake/blocks/periodic_block.py` makes the

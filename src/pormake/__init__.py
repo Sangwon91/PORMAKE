@@ -40,9 +40,9 @@ Topology
     Abstract net of nodes and edge centers with connectivity.
 cap_ends, vacancy, remove_linkers, remove_nodes
     Leave out linkers and clusters, and cap what they were bonded to.
-cut_blocks, load_periodic_block, stack
-    Make a rod or sheet from a crystal, load a bundled one, and arrange
-    sheets without connection points.
+cut_blocks, find_periodic_blocks, load_periodic_block, stack
+    Make a rod or sheet from a crystal, find and load bundled ones, and
+    arrange sheets without connection points.
 decompose
     Take a crystal apart into building blocks and their net.
 interpenetrate, max_interpenetration
@@ -77,6 +77,7 @@ if TYPE_CHECKING:
         cut_blocks,
         load_periodic_block,
     )
+    from .blocks.periodic_index import find_periodic_blocks
     from .blocks.single_atoms import single_atom
     from .database import Database
     from .decomposer import decompose
@@ -105,6 +106,7 @@ _MODULE_OF = {
     "cap_ends": "assembly.capping",
     "cut_blocks": "blocks.periodic_block",
     "decompose": "decomposer",
+    "find_periodic_blocks": "blocks.periodic_index",
     "interpenetrate": "packing.packing",
     "load_periodic_block": "blocks.periodic_block",
     "max_interpenetration": "packing.packing",
@@ -128,6 +130,7 @@ __all__ = [
     "cap_ends",
     "cut_blocks",
     "decompose",
+    "find_periodic_blocks",
     "interpenetrate",
     "load_periodic_block",
     # Scripts use this and ``utils`` after ``from pormake import *``.
