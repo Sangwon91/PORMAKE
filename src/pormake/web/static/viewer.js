@@ -172,6 +172,9 @@ export class Viewer {
    * is called before every frame, with the time since the last one but no more
    * than 0.1, so that nothing jumps after a pause. It may move parts or the
    * camera. Frames follow each other as long as something changes.
+   * `onDraw()` is called when `canvas` has a new picture, which not every frame
+   * brings. Only until it returns, the picture can be copied, for example with
+   * `drawImage`: browsers may empty the canvas after that.
    *
    * @type {(function(object|null): void)|null}
    */
@@ -182,6 +185,9 @@ export class Viewer {
 
   /** @type {(function(number): void)|null} */
   onFrame = null;
+
+  /** @type {(function(): void)|null} */
+  onDraw = null;
 
   // Everything that is added to the page or to other objects ends with this.
   #end = new AbortController();
@@ -260,7 +266,7 @@ export class Viewer {
     this.element.classList.remove("view-measuring");
     this.toolbar?.destroy();
     Object.assign(this, { content: null, scene: null, traced: null, toolbar: null });
-    Object.assign(this, { onPick: null, onRest: null, onFrame: null });
+    Object.assign(this, { onPick: null, onRest: null, onFrame: null, onDraw: null });
   }
 
   #demandAlive() {
@@ -885,7 +891,8 @@ export class Viewer {
    * Draws several frames of the picture at once, without waiting for the screen,
    * which shows the last one. The usual number finishes the picture, except for
    * path tracing. A page with many small views does not have to wait
-   * for a frame of the screen for each frame of each view.
+   * for a frame of the screen for each frame of each view. `onDraw` is called once,
+   * for the last picture.
    *
    * @param {number} [count]
    */
@@ -899,7 +906,7 @@ export class Viewer {
     this.lastTime = performance.now();
     for (let i = 0; i < count && (i === 0 || this.request); i += 1) {
       cancelAnimationFrame(this.request);
-      this.#frame(performance.now(), { isAtOnce: true });
+      this.#frame(performance.now(), { isAtOnce: true, isLast: i === count - 1 });
     }
   }
 
@@ -931,7 +938,7 @@ export class Viewer {
     this.request = requestAnimationFrame((time) => this.#frame(time));
   }
 
-  #frame(time, { isAtOnce = false } = {}) {
+  #frame(time, { isAtOnce = false, isLast = true } = {}) {
     this.request = null;
     const canDraw = () => this.scene && !document.hidden && !this.isLost && !this.exposure && this.canvas.width;
     if (!canDraw()) return;
@@ -953,6 +960,11 @@ export class Viewer {
       if (!canDraw()) return;
       this.ruler.draw(this.camera);
       isUnfinished = this.#draw(time);
+      if (this.isNew && (isLast || !(isUnfinished || this.isWanted))) {
+        this.isNew = false;
+        this.onDraw?.();
+        if (!canDraw()) return;
+      }
     } finally {
       this.isDrawing = false;
     }
@@ -989,6 +1001,7 @@ export class Viewer {
   // Light to the picture on the screen.
   #develop(light, options = {}) {
     this.isStale = false;
+    this.isNew = true; // for the page
     this.finish.develop(null, light, { exposure: this.studio.exposure, marks: this.marksOnPicture(), ...options });
   }
 

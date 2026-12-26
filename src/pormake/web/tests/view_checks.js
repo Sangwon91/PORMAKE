@@ -45,7 +45,7 @@ function addViewer(options = {}) {
 let shared = null;
 function theViewer(choices = {}) {
   shared ??= addViewer();
-  Object.assign(shared.viewer, { onPick: null, onRest: null, onFrame: null });
+  Object.assign(shared.viewer, { onPick: null, onRest: null, onFrame: null, onDraw: null });
   shared.viewer.choose({ quality: "fast", studio: "bright", ...choices });
   return shared.viewer;
 }
@@ -172,7 +172,7 @@ const CHECKS = {
     equal(Object.keys(theViewer().choices).sort(), [
       "depthOfField", "largestSphere", "material", "poreSurface", "quality", "studio", "style",
     ], "choices");
-    equal([theViewer().onPick, theViewer().onRest, theViewer().onFrame], [null, null, null], "what a page can set");
+    equal(["onPick", "onRest", "onFrame", "onDraw"].map((name) => theViewer()[name] === null), [true, true, true, true], "what a page can set");
   },
 
   async parts_are_found_where_they_are() {
@@ -314,6 +314,42 @@ const CHECKS = {
     const share = moving / edgesOf(look(viewer));
     equal(share > 0.9, true, `edges are ${share} as strong as in the finished picture`);
     shrink();
+  },
+
+  async a_page_can_copy_every_new_picture() {
+    const viewer = theViewer({ quality: "auto" });
+    const copy = new OffscreenCanvas(60, 40).getContext("2d", { willReadFrequently: true });
+    let [nFrames, nDrawn, nEmpty] = [0, 0, 0];
+    viewer.onFrame = () => { nFrames += 1; };
+    viewer.onDraw = () => {
+      nDrawn += 1;
+      copy.clearRect(0, 0, 60, 40);
+      copy.drawImage(viewer.canvas, 0, 0);
+      nEmpty += copy.getImageData(30, 20, 1, 1).data[3] === 0;
+    };
+    viewer.showParts(scene(), { turn: FROM_FRONT });
+    await rest(viewer, "traced");
+    equal([nDrawn > 24, nDrawn < nFrames, nEmpty], [true, true, 0], `${nDrawn} pictures in ${nFrames} frames, ${nEmpty} of them empty`);
+    const [drawn, frames] = [nDrawn, nFrames];
+    viewer.drawNow(1);
+    equal([nDrawn, nFrames], [drawn, frames + 1], "a frame with nothing new");
+    viewer.markSlots({ selected: [7] });
+    await rest(viewer, "marked");
+    equal(nDrawn, drawn + 1, "a line around something is a new picture");
+    viewer.markSlots({});
+    viewer.choose({ quality: "fast" });
+    nDrawn = 0;
+    viewer.drawNow(3);
+    equal(nDrawn, 1, "only the last one of several at once is seen");
+    viewer.drawNow();
+    equal(nDrawn, 2, "the finished one");
+    // The picture may be all that the page wanted.
+    const { element, viewer: other } = addViewer();
+    other.showParts(scene());
+    other.onDraw = () => other.destroy();
+    other.drawNow(3);
+    equal([other.isDestroyed, element.children.length], [true, 0], "ended by the page");
+    element.remove();
   },
 
   // Everything that a picture is made from, and the picture itself.

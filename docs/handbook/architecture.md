@@ -398,7 +398,7 @@ the CSS variables `--page`, `--text`, `--muted`, `--accent`, `--bad` and `--sele
 
 | Name | Use |
 | --- | --- |
-| `Viewer` | A view in an element. `showParts` shows a scene of one's own, `move` moves its parts, `showNet`, `showBlock` and `showStructure` show what the web app shows. `onPick`, `onFrame` and `onRest` tell the page what happens. `destroy` gives everything back |
+| `Viewer` | A view in an element. `showParts` shows a scene of one's own, `move` moves its parts, `showNet`, `showBlock` and `showStructure` show what the web app shows. `onPick`, `onFrame`, `onDraw` and `onRest` tell the page what happens. `destroy` gives everything back |
 | `Painter` | Pictures of scenes on canvases of the page. One painter needs one WebGL context for any number of pictures; browsers allow about 16 |
 | `moleculePart`, `crystalParts`, `cellPart` | A molecule, the blocks of a structure and the edges of a cell as parts |
 | `elementLook`, `typeColor` | The look of an element, and the color of a type of node or edge |
@@ -417,6 +417,13 @@ wrong and where, and then nothing has changed.
 
 `src/pormake/web/tests/view_checks.js` uses the view as such a page does. It fails when a public
 name is missing or new, or does not do what is written here. Add a check for each new name.
+
+A page that copies the picture, for example to a canvas of its own, does so in `onDraw`.
+Browsers may empty the canvas of the view after that, and not every frame draws a new picture:
+
+```js
+viewer.onDraw = () => context.drawImage(viewer.canvas, 0, 0);
+```
 
 A pointer finds what is up to 12 pixels away, and first what is closest: right under it, up to
 5 pixels away, and then the rest.

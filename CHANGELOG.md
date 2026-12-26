@@ -350,7 +350,7 @@ methods are the same as well. Please check these points:
 - Other web pages can use the 3D view: `Viewer` shows scenes whose parts move, `Painter`
   makes pictures without a view, and `destroy` gives everything back. The
   [Handbook](./docs/handbook/architecture.md#the-3d-view-for-other-pages) says what they can
-  rely on.
+  rely on. `onDraw` tells when there is a new picture to copy.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - Type information for type checkers (`py.typed`). All functions for nets, building blocks
   and the database are annotated, and mypy checks that this is right.
