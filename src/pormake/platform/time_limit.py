@@ -7,7 +7,7 @@ the whole call, and the search asks at every step whether it is over.
 
 import math
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -19,7 +19,7 @@ class TimeIsOver(TimeoutError):
 
 
 @contextmanager
-def until(deadline: float) -> Iterator[None]:
+def until(deadline: float) -> Generator[None]:
     """Give up searches that are not finished at a certain time.
 
     Parameters

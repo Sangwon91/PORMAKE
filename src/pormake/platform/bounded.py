@@ -14,15 +14,14 @@ import threading
 import time
 import types
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .log import console_log_handler
 
 if TYPE_CHECKING:
-    from multiprocessing.connection import Connection
     from multiprocessing.process import BaseProcess
 
 # Pause between two looks at the limits (seconds).
@@ -47,6 +46,23 @@ class _WindowsMemory(ctypes.Structure):
         # Includes what was swapped out.
         ("private", ctypes.c_size_t),
     )
+
+
+class Connection(Protocol):
+    """An end of a pipe to another process, which has a class of its own on Windows."""
+
+    def send(self, obj: Any, /) -> None:
+        """Send an object."""
+
+    def recv(self) -> Any:
+        """Wait for an object and return it."""
+
+    def poll(self, timeout: float | None = ..., /) -> bool:
+        """Wait for some seconds, and return whether there is an object."""
+        ...
+
+    def close(self) -> None:
+        """Close this end."""
 
 
 class TaskError(RuntimeError):
@@ -149,7 +165,7 @@ class BoundedWorker[Result]:
             self._connection.close()
             self._connection = None
 
-    def _start(self) -> "tuple[BaseProcess, Connection]":
+    def _start(self) -> tuple["BaseProcess", Connection]:
         """Start the process, and return it with the connection to it."""
         ours, theirs = _PROCESSES.Pipe()
         process = _PROCESSES.Process(
@@ -164,7 +180,7 @@ class BoundedWorker[Result]:
 
 
 @contextmanager
-def _script_hidden() -> Iterator[None]:
+def _script_hidden() -> Generator[None]:
     """Keep a new process from running the script of the user again.
 
     Python loads it in the new process in case the task is defined there. Without
@@ -178,7 +194,7 @@ def _script_hidden() -> Iterator[None]:
         sys.modules["__main__"] = script
 
 
-def _serve(connection: "Connection", task: Callable[..., object]) -> None:
+def _serve(connection: Connection, task: Callable[..., object]) -> None:
     """Do the tasks that arrive, in the new process."""
     # Ctrl+C in the terminal reaches this process, too. The other one ends it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -197,7 +213,7 @@ def _serve(connection: "Connection", task: Callable[..., object]) -> None:
         connection.send(outcome)
 
 
-def has_message(connection: "Connection", seconds: float) -> bool:
+def has_message(connection: Connection, seconds: float) -> bool:
     """Wait for a message of another process, or for the end of that process.
 
     Parameters

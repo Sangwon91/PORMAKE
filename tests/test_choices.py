@@ -25,6 +25,7 @@ FILES = sorted(
 # compared, and why it can be anything.
 OPEN_TEXTS: dict[str, dict[str, str]] = {
     # assembly
+    "assembly/doubts.py": {"symbols[hydrogen]": "any element"},
     # blocks
     # cli
     # database
@@ -32,6 +33,8 @@ OPEN_TEXTS: dict[str, dict[str, str]] = {
     # nets
     # packing
     # platform
+    "platform/bounded.py": {"sys.platform": "any operating system"},
+    "platform/cif.py": {"path.suffix.lower()": "the end of a file name"},
     # ranking
     # rods_sheets
     # web

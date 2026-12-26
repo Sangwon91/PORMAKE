@@ -14,14 +14,14 @@ so nothing appears twice. A file trace is written only after
 import contextlib
 import logging
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 
 logger = logging.getLogger("pormake")
 
 
-def _application_does_not_print(record: logging.LogRecord) -> bool:
-    """Return whether the root logger has no handler that shows ``record``."""
+def _application_does_not_print(_record: logging.LogRecord) -> bool:
+    """Return whether the root logger has no handler that shows records."""
     silent = (logging.FileHandler, logging.NullHandler)
     return all(isinstance(h, silent) for h in logging.getLogger().handlers)
 
@@ -154,7 +154,7 @@ def only_warnings() -> contextlib.AbstractContextManager[None]:
 
 
 @contextlib.contextmanager
-def only_messages_from(level: int) -> Iterator[None]:
+def only_messages_from(level: int) -> Generator[None]:
     """Drop the messages of this thread below a level for a while.
 
     Parameters
