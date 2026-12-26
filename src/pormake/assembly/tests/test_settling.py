@@ -215,6 +215,17 @@ def test_search_does_not_repeat_its_work(monkeypatch):
     assert n_strains < 1200
 
 
+def test_the_least_strain_does_not_lose_for_a_symmetry_that_it_has():
+    """The search finds the best arrangement only without the screw axis.
+
+    It has one all the same, like a worse arrangement that is found with it.
+    """
+    structure = joined_blocks(build("bbk", "N_tetrahedral_Zn", "E185"))
+    settled = settle(*structure)
+    assert settled.space_group == "P21"
+    assert settled.strain / len(structure[1]) < 6.5
+
+
 class TestRidge:
     @pytest.fixture(scope="class")
     def structure(self):
