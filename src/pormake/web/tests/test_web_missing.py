@@ -5,6 +5,7 @@ import json
 from wsgiref.util import setup_testing_defaults
 
 import ase.io
+import numpy as np
 import pytest
 
 from pormake import cli
@@ -112,7 +113,8 @@ END
     assert "Node type 1 has only one neighbor" in error
 
 
-def test_large_caps_count_for_the_size(app):
+@pytest.mark.parametrize("which", ["cap", "metal_cap"])
+def test_large_caps_count_for_the_size(app, which):
     """Many caps of a large molecule are no way around the limit."""
     rows = "\n".join(f"C 0 {i} 0" for i in range(900))
     big = f"901\n\n{rows}\nX -0.7 0 0\n900 0 S\n"
@@ -122,7 +124,7 @@ def test_large_caps_count_for_the_size(app):
         "nodes": {"0": "N16"},
         "edges": {"0-0": "E14"},
         "drawn": {"0-0": "50%"},
-        "cap": "big.xyz",
+        which: "big.xyz",
         "uploads": {"big.xyz": big},
     }
     assert "at most 30000" in ask(app, "/api/builds", body)["error"]
@@ -157,6 +159,48 @@ def test_water_is_a_cap_for_metal_atoms(app, tmp_path, monkeypatch):
     )
     assert "O" in ase.io.read(io.StringIO(result["cif"]), format="cif").symbols
     assert not any("C_water" in each for each in result["warnings"])
+
+
+#: Nodes that end in carbon next to nodes that are a metal atom.
+TWO_ENDS = {
+    "topology": "pts",
+    "nodes": {"0": "N_tetrahedral_Zn", "1": "N13"},
+    "edges": {"0-1": "E_dipyridylbenzene"},
+    "max_enlarged_atoms": 0,
+}
+
+
+def test_metal_atoms_have_a_cap_of_their_own(app, tmp_path, monkeypatch):
+    """The page, its code and the command line build the same structure."""
+    body = TWO_ENDS | {"removed": [6], "metal_cap": "C_water"}
+    result = check_code_and_page(app, tmp_path, monkeypatch, body)
+    atoms = ase.io.read(io.StringIO(result["cif"]), format="cif")
+    before = ase.io.read(
+        io.StringIO(ask(app, "/api/builds", TWO_ENDS)["cif"]), format="cif"
+    )
+    owners = np.array(result["owners"])
+    # Water with three atoms at the metal, and hydrogen at the other end.
+    assert sorted(atoms.symbols[owners == 6]) == ["H", "H", "H", "O"]
+    assert len(atoms) < len(before)
+    assert not any("C_water" in each for each in result["warnings"])
+
+    output = tmp_path / "out.cif"
+    args = ["build", "pts", "-n", "0=N_tetrahedral_Zn", "-n", "1=N13"]
+    args += ["-e", "0-1=E_dipyridylbenzene", "--max-enlarged-atoms", "0"]
+    args += ["--remove", "6", "--metal-cap", "C_water", "-o", str(output)]
+    assert cli.main(args) == 0
+    name = f"data_{result['title']}\n"
+    assert_same_file(
+        output.read_text(), result["cif"].replace(name, "data_out\n")
+    )
+
+
+def test_an_element_can_be_the_cap_of_metal_atoms(app, tmp_path, monkeypatch):
+    body = TWO_ENDS | {"removed": [6], "cap": "F", "metal_cap": "Cl"}
+    result = check_code_and_page(app, tmp_path, monkeypatch, body)
+    symbols = ase.io.read(io.StringIO(result["cif"]), format="cif").symbols
+    owners = np.array(result["owners"])
+    assert sorted(symbols[owners == 6]) == ["Cl", "F"]
 
 
 @pytest.mark.parametrize(

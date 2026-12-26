@@ -253,6 +253,8 @@ class Blocks(NamedTuple):
         What is taken out again.
     cap : str or BuildingBlock
         What closes the ends that this leaves.
+    metal_cap : str, BuildingBlock or None
+        What closes them at metal atoms, if that is something else.
     """
 
     nodes: dict[int, Block]
@@ -260,6 +262,7 @@ class Blocks(NamedTuple):
     slots: dict[int, Block | None]
     missing: Missing | None = None
     cap: str | BuildingBlock = "H"
+    metal_cap: str | BuildingBlock | None = None
 
     @property
     def are_periodic(self) -> bool:
@@ -273,7 +276,9 @@ class Blocks(NamedTuple):
         for i, block in self.slots.items():
             bbs[i] = None if block is None else block.copy()
         if self.missing:
-            bbs = take_out(bbs, topology, self.missing, self.cap)
+            bbs = take_out(
+                bbs, topology, self.missing, self.cap, self.metal_cap
+            )
         return bbs
 
 
@@ -413,6 +418,9 @@ def resolve_blocks(
         blocks = blocks._replace(
             missing=selection.find_missing(topology, endless),
             cap=resolve_cap(selection.defects.cap, load),
+            metal_cap=resolve_cap(selection.defects.metal_cap, load)
+            if selection.defects.metal_cap
+            else None,
         )
 
     if any(isinstance(p.block, PeriodicBlock) for p in [*nodes, *edges]):

@@ -234,6 +234,8 @@ def test_a_node_takes_its_linkers_along(pcu):
         (Defects((1,), cap="N16"), {}, "6 connection points, but a cap"),
         (Defects((1,), cap="Zn-MOF-74"), {}, "but a cap needs exactly 1"),
         (Defects((1,), cap="no.xyz"), {}, "no.xyz"),
+        (Defects((1,), metal_cap="N16"), {}, "6 connection points, but a cap"),
+        (Defects((1,), metal_cap="no.xyz"), {}, "no.xyz"),
     ],
 )
 def test_what_cannot_be_taken_out_is_explained(
@@ -269,6 +271,7 @@ def test_names_tell_what_is_missing():
             Defects((3, 5)),
             Defects((3,), {(0, 0): "10%"}, seed=7, cap="my cap.xyz"),
             Defects(drawn={(0, 0): "4"}, cap="F"),
+            Defects((3,), metal_cap="C_water"),
             Defects(drawn={(0, 1): "25%", (1, 1): "2", (0, 0): "25%"}),
             Defects(drawn={0: "25%", (0, 0): "25%"}),
         )
@@ -278,6 +281,7 @@ def test_names_tell_what_is_missing():
         "pcu-N16-E14-2x2x2-2-missing",
         "pcu-N16-E14-2x2x2-1-10pct-missing-seed-7-my_cap-caps",
         "pcu-N16-E14-2x2x2-4-missing-F-caps",
+        "pcu-N16-E14-2x2x2-1-missing-C_water-on-metals",
         "pcu-N16-E14-2x2x2-2-25pct-missing",
         "pcu-N16-E14-2x2x2-25pct-25pct-nodes-missing",
     ]

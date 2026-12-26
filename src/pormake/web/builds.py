@@ -61,8 +61,10 @@ def check_size(
             continue
         size = block.n_atoms
         if blocks.missing and i in blocks.missing.slots:
-            cap = blocks.cap
-            n_cap = cap.n_atoms - 1 if isinstance(cap, BuildingBlock) else 1
+            n_cap = max(
+                cap.n_atoms - 1 if isinstance(cap, BuildingBlock) else 1
+                for cap in (blocks.cap, blocks.metal_cap)
+            )
             size = block.n_connection_points * n_cap
         n_atoms += size * counts.get(i, 1)
     total = round(n_atoms * copies)

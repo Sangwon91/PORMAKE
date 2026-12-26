@@ -10,6 +10,7 @@ the placed blocks into a periodic framework.
 
 import copy
 from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Self
 
@@ -80,9 +81,9 @@ class BuildingBlock:
         comment line.
     connection_point_indices : numpy.ndarray
         Indices into ``atoms`` of the ``"X"`` connection points.
-    cap : BuildingBlock or None
+    caps : Caps or None
         If :mod:`pormake.assembly.capping` made this block, what sits on its ends. All
-        its atoms belong to copies of that block, one after the other.
+        its atoms belong to these caps, one after the other.
     local_structure_func : callable or None
         The normalization function forwarded to ``LocalStructure``.
     """
@@ -155,7 +156,7 @@ class BuildingBlock:
         self._has_metal: bool | None = None
         self.local_structure_func = local_structure_func
         self._replaces: BuildingBlock | None = None
-        self.cap: BuildingBlock | None = None
+        self.caps: Caps | None = None
 
         self.check_bonds()
 
@@ -192,8 +193,8 @@ class BuildingBlock:
         _bb.atoms.set_positions(-_bb.atoms.get_positions())
         if self.replaces is not None:
             _bb.replaces = self.replaces.make_chiral_building_block()
-        if self.cap is not None:
-            _bb.cap = self.cap.make_chiral_building_block()
+        if self.caps is not None:
+            _bb.caps = self.caps.mirrored()
         return _bb
 
     def find_symmetry(self, max_shift: float = MAX_SHIFT) -> PointGroup:
@@ -441,12 +442,7 @@ class BuildingBlock:
             The number of the cap that an atom belongs to, or 0 in a block that
             does not consist of caps. Connection points have 0, too.
         """
-        parts = np.zeros(self.n_atoms, dtype=int)
-        if self.cap is not None:
-            real = self.atoms.numbers > 0
-            size = np.count_nonzero(self.cap.atoms.numbers)
-            parts[real] = np.arange(np.count_nonzero(real)) // size
-        return parts
+        return number_caps(self.atoms.numbers, self.caps)
 
     @property
     def n_connection_points(self) -> int:
@@ -725,3 +721,69 @@ class BuildingBlock:
             Destination path for the CIF file.
         """
         write_molecule_cif(filename, self.atoms, self.bonds, self.bond_types)
+
+
+@dataclass(frozen=True, eq=False)
+class Caps:
+    """The caps that a block consists of.
+
+    All atoms of the block belong to copies of these two, one after the other in the
+    order of its connection points. Open ends have none.
+
+    Attributes
+    ----------
+    usual : BuildingBlock
+        The cap for all ends but those at metal atoms.
+    metal : BuildingBlock or None
+        The one for ends at metal atoms, ``None`` if ``usual`` is used there as well.
+    on_metal : tuple of bool
+        For every cap whether it is a copy of ``metal``.
+    """
+
+    usual: BuildingBlock
+    metal: BuildingBlock | None
+    on_metal: tuple[bool, ...]
+
+    @property
+    def each(self) -> list[BuildingBlock]:
+        """list of BuildingBlock: The cap on every end that has one."""
+        return [
+            self.metal if at_metal and self.metal is not None else self.usual
+            for at_metal in self.on_metal
+        ]
+
+    def mirrored(self) -> "Caps":
+        """Return the mirror images of the caps."""
+        return replace(
+            self,
+            usual=self.usual.make_chiral_building_block(),
+            metal=self.metal and self.metal.make_chiral_building_block(),
+        )
+
+    def repeated(self, copies: int) -> "Caps":
+        """Return the caps of several copies of the block as one."""
+        return replace(self, on_metal=self.on_metal * copies)
+
+
+def number_caps(
+    numbers: NDArray[np.int64], caps: Caps | None
+) -> NDArray[np.int64]:
+    """Return the number of the cap that every atom of a block belongs to.
+
+    Parameters
+    ----------
+    numbers : numpy.ndarray of int, shape (n_atoms,)
+        The atomic numbers of the block, 0 for its connection points.
+    caps : Caps or None
+        ``None`` for a block that does not consist of caps.
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (n_atoms,)
+        Connection points have 0, and all atoms of a block without caps, too.
+    """
+    parts = np.zeros(len(numbers), dtype=int)
+    if caps is not None:
+        sizes = [np.count_nonzero(cap.atoms.numbers) for cap in caps.each]
+        parts[numbers > 0] = np.repeat(np.arange(len(sizes)), sizes)
+    return parts

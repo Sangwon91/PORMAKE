@@ -307,7 +307,7 @@ def test_caps_of_several_atoms_are_told_apart(database, methyl):
 def test_caps_in_the_place_of_a_node_are_told_apart(tbo, builder):
     net, bbs = tbo
     capped = remove_nodes(net, bbs, net.node_indices[-1], "Br")
-    [block] = [bb for bb in capped if bb is not None and bb.cap]
+    [block] = [bb for bb in capped if bb is not None and bb.caps]
     bromine = block.atoms.positions[block.atoms.numbers == 35]
     distances = np.linalg.norm(bromine[:, None] - bromine, axis=2)
     closest = distances[np.triu_indices(len(bromine), 1)].min()
