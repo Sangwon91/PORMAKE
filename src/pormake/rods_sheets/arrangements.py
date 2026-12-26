@@ -1,0 +1,138 @@
+"""Find every arrangement of parallel rods or sheets on a net, the best first."""
+
+import numpy as np
+
+from ..assembly.contacts import CLASH_FRACTION
+from ..nets.repeats import fold
+from .block_net import PeriodicBuildError
+from .combining import search
+from .copies import distinct
+from .junctions import is_joined, measure, refuse
+from .layouts import SCORE_TOLERANCE
+from .making_room import (
+    find_contact,
+    make_room,
+    ranked_by_room,
+    without_overlap,
+)
+from .periodic_joints import SAME_MISFIT, ranked
+from .refinement import refine
+from .small_cell import fold_task, unfold
+
+
+def find_arrangements(task, every=True):
+    """Return the arrangements without and with overlapping atoms.
+
+    Parameters
+    ----------
+    task : ParallelTask
+        The net and its blocks.
+    every : bool, optional
+        Whether to look for arrangements that repeat less often than the
+        net does although one that repeats as often has room.
+
+    Returns
+    -------
+    free, overlapping : list of Solution
+        The best comes first.
+
+    Raises
+    ------
+    PeriodicBuildError
+        If the blocks do not fit together in any arrangement.
+    """
+    folding = fold(task.repetition, task.net_axes)
+    if folding is None:
+        return _own_arrangements(task)
+    free, overlapping = [], []
+    try:
+        free, overlapping = (
+            [unfold(task, folding, solution) for solution in found]
+            for found in _own_arrangements(fold_task(task, folding))
+        )
+    except PeriodicBuildError:
+        task.check_time()
+    if free and not every:
+        return free, overlapping
+    try:
+        others = _own_arrangements(task)
+    except PeriodicBuildError:
+        task.check_time()
+        if not free and not overlapping:
+            raise
+        others = [], []
+    return (
+        distinct(task, free + others[0]),
+        distinct(task, overlapping + others[1]),
+    )
+
+
+def _own_arrangements(task):
+    """Do the work of :func:`find_arrangements` in the cell as it is."""
+    starts = search(task)
+    if any(linker.has_offset for linker in task.linkers.values()):
+        # What prefers to be coplanar may have no room there.
+        starts += search(task, crosswise=True)
+    solutions = distinct(
+        task,
+        ranked(
+            [refine(task, start) for start in starts],
+            (lambda solution: solution.score, SAME_MISFIT),
+        ),
+    )
+    if not solutions:
+        raise PeriodicBuildError(
+            f"the blocks do not fit together on {task.topology.name}: "
+            f"the unit cell would be flat"
+        )
+    possible = [s for s in solutions if is_joined(measure(task, s))]
+    if not possible:
+        refuse(task, solutions[0])
+
+    free, tight = [], []
+    for solution in possible:
+        turned = without_overlap(task, solution)
+        if find_contact(task, turned) < CLASH_FRACTION:
+            tight.append((solution, turned))
+        else:
+            free.append(turned)
+    bent, overlapping = make_room(task, tight, vital=not free)
+    return _ordered(task, free, bent), overlapping
+
+
+def _ordered(task, free, bent):
+    """Rank all arrangements without overlap.
+
+    Those without gaps and bends come first. Among the others, twists
+    count as well. Bending joints on purpose has to pay: it often trades
+    bends for twists, so such an arrangement comes after all others whose
+    joints fit as well or whose score is as good.
+
+    Parameters
+    ----------
+    task : ParallelTask
+        The net and its blocks.
+    free, bent : list of Solution
+        Arrangements that have room as they are, and those whose joints
+        were bent to make room.
+    """
+    order = ranked_by_room(
+        task,
+        free,
+        (lambda solution: solution.misfit > SCORE_TOLERANCE, 0),
+        (lambda solution: solution.score, SCORE_TOLERANCE),
+    )
+    for option in ranked_by_room(
+        task,
+        bent,
+        (lambda solution: solution.misfit, SCORE_TOLERANCE),
+        (lambda solution: solution.score, SCORE_TOLERANCE),
+    ):
+        as_good = [
+            other.misfit <= option.misfit + SCORE_TOLERANCE
+            or other.score <= option.score + SCORE_TOLERANCE
+            for other in order
+        ]
+        last = max(np.flatnonzero(as_good), default=-1)
+        order.insert(last + 1, option)
+    return order

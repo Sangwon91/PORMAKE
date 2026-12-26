@@ -1,0 +1,214 @@
+"""Turn linkers where atoms would overlap otherwise.
+
+Straight linkers turn about their axes, which costs nothing. Turning a bent one bends
+its joints, so this is done only where nothing else helps.
+"""
+
+import numpy as np
+
+from ..assembly.contacts import CLASH_FRACTION, has_room
+from ..assembly.twist import CLASH_WEIGHT, STRETCH_WEIGHT
+from .fusing import closest, contacts, fuse
+from .junctions import is_joined, measure
+from .layouts import SCORE_TOLERANCE, make_solution
+from .parallel_task import grow
+from .periodic_joints import NO_LINKER, SAME_MISFIT, ranked
+from .placed_blocks import locate
+
+# Where atoms would overlap, straight linkers are turned out of the common
+# plane in steps of this (degrees).
+TURN_STEP = 15
+# Every degree by which a bent linker is turned bends its joints further. The
+# best angle is searched for in steps of this, and then to a degree.
+BENT_TURN_STEP = 5
+# Closest contacts are equal within this (relative to the van der Waals radii).
+SAME_CONTACT = 0.01
+
+
+def without_overlap(task, solution):
+    """Turn straight linkers about their axes where atoms overlap.
+
+    All turn by the same angle, so that rotations and inversions of the
+    crystal survive. It is the smallest that makes enough room, because
+    planar groups prefer to be coplanar, or else the one that makes most.
+    """
+    turning = [
+        slot for slot in _turnable(task) if task.linkers[slot].is_straight
+    ]
+    best, most_room = solution, find_contact(task, solution)
+    if not turning or most_room >= CLASH_FRACTION:
+        return best
+    for step in range(TURN_STEP, 90 + TURN_STEP, TURN_STEP):
+        roomy = []
+        for angle in (step, -step):
+            turned = _turned(task, solution, turning, angle)
+            # The ends of a linker are not exactly in line, so a turn may
+            # bend its bonds.
+            if not is_joined(measure(task, turned)):
+                continue
+            room = find_contact(task, turned)
+            if room >= CLASH_FRACTION:
+                roomy.append(turned)
+            elif room > most_room + 1e-6:
+                best, most_room = turned, room
+        if roomy:
+            return ranked_by_room(
+                task, roomy, (lambda option: option.score, SAME_MISFIT)
+            )[0]
+    return best
+
+
+def make_room(task, tight, vital):
+    """Bend the joints of arrangements that overlap otherwise.
+
+    Parameters
+    ----------
+    task : ParallelTask
+        The net and its blocks.
+    tight : list of tuple of Solution
+        Every arrangement before and after turning its straight linkers.
+    vital : bool
+        Whether all arrangements overlap. Bent joints must then be a gain
+        over the best of them, which may overlap by next to nothing.
+
+    Returns
+    -------
+    bent, overlapping : list of Solution
+        Those that are free of overlap now, and the others as they were.
+    """
+    overlapping = ranked_by_room(
+        task,
+        [turned for _, turned in tight],
+        (lambda turned: _strain(task, turned), SCORE_TOLERANCE),
+    )
+    limit = _strain(task, overlapping[0]) if vital else np.inf
+    bent = []
+    for solution, turned in tight:
+        found = _bent_to_fit(task, solution)
+        if found is not None and _strain(task, found) < limit:
+            bent.append(found)
+            overlapping = [s for s in overlapping if s is not turned]
+    return bent, overlapping
+
+
+def find_contact(task, solution):
+    """Return the closest contact, see :func:`closest`."""
+    task.check_time()
+    return closest(task, fuse(task, solution, locate(task, solution)))
+
+
+def ranked_by_room(task, solutions, *criteria):
+    """Sort arrangements as :func:`ranked` does, equal ones by their room.
+
+    Any of them would do if that is equal, too, but not a different one
+    each time, so the densest comes first.
+    """
+    return ranked(
+        solutions,
+        *criteria,
+        (lambda solution: -find_contact(task, solution), SAME_CONTACT),
+        (lambda solution: abs(np.linalg.det(solution.cell)), 1e-2),
+    )
+
+
+def _bent_to_fit(task, solution):
+    """Turn all linkers, bent ones too, until no atoms overlap.
+
+    A turn about the line between the ends of a bent linker bends its
+    joints, so the one with the smallest misfit is chosen.
+
+    Returns
+    -------
+    Solution or None
+        None if no turn makes enough room before the joints break. Then
+        nothing is gained by bending them.
+    """
+    if all(task.linkers[slot].is_straight for slot in _turnable(task)):
+        return None
+    for angles in (
+        range(-180, 180, BENT_TURN_STEP),
+        range(1 - BENT_TURN_STEP, BENT_TURN_STEP),
+    ):
+        turned = [
+            _turned(task, solution, _turnable(task), angle) for angle in angles
+        ]
+        roomy = []
+        for option in ranked(turned, (lambda s: s.misfit, SAME_MISFIT)):
+            if roomy and option.misfit > roomy[0].misfit + SAME_MISFIT:
+                break
+            if (
+                is_joined(measure(task, option))
+                and find_contact(task, option) >= CLASH_FRACTION
+            ):
+                roomy.append(option)
+        if not roomy:
+            return None
+        solution = ranked_by_room(
+            task, roomy, (lambda option: option.misfit, SAME_MISFIT)
+        )[0]
+    return solution
+
+
+def _strain(task, solution):
+    """Return the misfit and overlap on the scale of the finite builder."""
+    return STRETCH_WEIGHT * solution.misfit + CLASH_WEIGHT * _overlap(
+        task, solution
+    )
+
+
+def _overlap(task, solution):
+    """Return how much atoms overlap, 0 if the closest have room."""
+    merged = fuse(task, solution, locate(task, solution))
+    if not has_room(len(merged.atoms), merged.atoms.cell.array):
+        return np.inf
+    depths = 1.0 - contacts(task, merged, CLASH_FRACTION) / CLASH_FRACTION
+    # Every pair is listed in both directions.
+    return 0.5 * float(np.sum(depths**2))
+
+
+def _turnable(task):
+    """Return the edge slots of linkers with one point at each end.
+
+    Others cannot turn about a line through their connection points.
+    """
+    return [
+        slot
+        for slot, linker in task.linkers.items()
+        if linker.sites is not NO_LINKER and linker.size == 1
+    ]
+
+
+def _turned(task, solution, slots, angle):
+    """Return a solution with the linkers of some edges turned.
+
+    Around every node, all turn in the same sense if the net can be
+    divided into two kinds of nodes that are neighbors of each other only.
+    The angle is in degrees.
+    """
+    kinds = {}
+    for node, edges in grow(task):
+        others = [i for edge in edges for i in edge.nodes if i != node]
+        kinds[node] = 1 - kinds[others[0]] if others else 0
+
+    links = dict(solution.links)
+    for edge in task.edges:
+        if edge.slot not in slots:
+            continue
+        linker = task.linkers[edge.slot]
+        i, j = edge.nodes
+        signed = np.radians(-angle if kinds[i] > kinds[j] else angle)
+        links[edge.slot] = [
+            (
+                link,
+                targets,
+                *linker.turned(link.order, matrix, shift, signed),
+            )
+            for link, targets, matrix, shift in links[edge.slot]
+        ]
+    return make_solution(
+        task,
+        cell=solution.cell,
+        matrices=solution.matrices,
+        positions=solution.positions,
+        links=links,
+    )

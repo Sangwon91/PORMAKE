@@ -62,10 +62,7 @@ ALLOWED = {
     "database/net_search.py": {"files": "looks through a folder of nets"},
     "assembly/framework.py": {"windows": "shows itself on request"},
     "assembly/net_symmetry.py": {"processes": "guards a cache"},
-    "rods_sheets/mixed_nets.py": {"clock": "stops refining after a while"},
-    "rods_sheets/periodic_builder.py": {
-        "clock": "stops refining after a while"
-    },
+    "rods_sheets/given_time.py": {"clock": "stops refining after a while"},
     "decomposer/cif_file.py": {"files": "reads CIF files"},
     "decomposer/comparison.py": {"clock": "gives up a search after a while"},
     "decomposer/decomposition.py": {"files": "writes blocks and nets"},
