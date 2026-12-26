@@ -3,7 +3,7 @@
 The blocks keep their shape. Each of them can be shifted and turned, and the
 cell can be strained, which carries all blocks along. What is made small is
 the strain that :func:`pormake.assembly.twist.measure_joints` and
-:func:`pormake.contacts.total_overlap` measure, with the same weights: the
+:func:`pormake.assembly.contacts.total_overlap` measure, with the same weights: the
 squared gap and bend of every joint, the twist between planar groups, atoms
 that come too close across a joint, and overlap anywhere else.
 
@@ -42,13 +42,13 @@ import scipy.sparse.linalg
 
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
-from ..contacts import (
+from ..platform.time_limit import check_time
+from .contacts import (
     clash_radii,
     has_room,
     pairs_within_two_bonds,
     touching_pairs,
 )
-from ..time_limit import check_time
 from .twist import (
     BEND_WEIGHT,
     CLASH_WEIGHT,
@@ -1308,7 +1308,7 @@ class RigidBlocks:
         Raises
         ------
         TimeIsOver
-            If a limit was set with :func:`pormake.time_limit.until`.
+            If a limit was set with :func:`pormake.platform.time_limit.until`.
         """
         path = self.descend(arrangement, motions, steps)
         return path.arrangement, path.strains[-1]
@@ -1405,7 +1405,7 @@ class RigidBlocks:
         Raises
         ------
         TimeIsOver
-            If a limit was set with :func:`pormake.time_limit.until`.
+            If a limit was set with :func:`pormake.platform.time_limit.until`.
         """
         self.find_pairs(arrangement)
         motions = self._prepared(motions)

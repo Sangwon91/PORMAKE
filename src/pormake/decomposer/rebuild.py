@@ -19,7 +19,7 @@ from ..assembly.edge_ends import resolve_edge_ends
 from ..assembly.scaler import Scaler
 from ..blocks.building_block import BuildingBlock
 from ..database.net_identity import topology_from_graph
-from ..log import logger
+from ..platform.log import logger
 from .closing import Contact, close_contacts
 from .comparison import Periodic
 from .crystal_scaler import CrystalScaler

@@ -22,7 +22,7 @@ import itertools
 import re
 from collections.abc import Callable, Iterator
 
-from ..log import logger
+from ..platform.log import logger
 from .net import (
     NetDescription,
     NetEdge,

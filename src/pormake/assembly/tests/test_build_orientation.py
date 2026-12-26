@@ -849,7 +849,7 @@ class TestCollapsedCell:
         monkeypatch.setattr(
             "pormake.assembly.twist.primitive_neighbor_list", search
         )
-        monkeypatch.setattr("pormake.contacts.cKDTree", search)
+        monkeypatch.setattr("pormake.assembly.contacts.cKDTree", search)
         with caplog.at_level(logging.WARNING):
             framework = build(
                 pormake.Builder(scaler=Press()), database, *HKUST1, "E14"

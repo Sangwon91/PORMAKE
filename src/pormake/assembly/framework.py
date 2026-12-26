@@ -18,7 +18,7 @@ from collections import defaultdict
 import ase.visualize
 import numpy as np
 
-from .. import cif
+from ..platform import cif
 from .owners import find_owners
 
 # Above this length (angstrom) a second image of a pair is no bond of its own.
@@ -59,7 +59,7 @@ def _periodic_bonds(cell, fractional, pairs, types):
 
     Returns
     -------
-    list of pormake.cif.Bond
+    list of pormake.platform.cif.Bond
         One bond per pair, in the order of ``pairs``.
     """
     entries = defaultdict(list)

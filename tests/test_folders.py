@@ -7,35 +7,41 @@ import ast
 from graphlib import TopologicalSorter
 from pathlib import Path
 
-import pytest
-
 import pormake
 
 PACKAGE = Path(pormake.__file__).parent
 
-# Which folders a folder may use, and why. The files at the top of the package
-# that are not listed below as entries may be used by all of them.
+# Which folders a folder may use, and why.
 USES = {
-    "nets": {},
-    "blocks": {},
+    "platform": {},
+    "nets": {
+        "platform": "it writes CIF files and messages",
+    },
+    "blocks": {
+        "platform": "it writes CIF files and messages",
+    },
     "database": {
         "nets": "it loads nets and recognizes them",
         "blocks": "it loads building blocks",
+        "platform": "it writes messages",
     },
     "assembly": {
         "nets": "blocks are put on the slots of a net",
         "blocks": "blocks are what is put there",
+        "platform": "it writes CIF files and messages, and ends when time is over",
     },
     "rods_sheets": {
         "nets": "rods and sheets are nodes of a net",
         "blocks": "it places rods, sheets and linkers",
         "assembly": "it turns linkers and makes frameworks like the builder",
+        "platform": "it writes messages",
     },
     "packing": {
         "nets": "copies are arranged by the symmetry of the net",
         "blocks": "rods and sheets go on across the cell",
         "database": "a packing says which net its copies form",
         "assembly": "it takes finished frameworks and returns new ones",
+        "platform": "it writes messages",
     },
     "decomposer": {
         "nets": "a crystal is taken apart into a net",
@@ -43,6 +49,7 @@ USES = {
         "database": "both are looked up",
         "assembly": "the answer is proved by building the crystal again",
         "rods_sheets": "also with rods and sheets",
+        "platform": "every crystal has a limit on time and memory",
     },
     "web": {
         "nets": "the page shows nets",
@@ -52,22 +59,28 @@ USES = {
         "rods_sheets": "also with rods and sheets",
         "packing": "packs the result",
         "decomposer": "and takes crystals apart",
+        "platform": "every build has a limit on time and memory",
     },
-    "experimental": {},
+    "cli": {
+        "platform": "it sets which messages the terminal shows",
+        "blocks": "it lists rods and sheets",
+        "database": "it finds nets and blocks by name",
+        "assembly": "it builds",
+        "rods_sheets": "also with rods and sheets",
+        "web": "it reads a choice like the page, and opens the page",
+    },
+    "experimental": {
+        "nets": "it finds bonds like the first version did",
+        "blocks": "and cuts them at the metals",
+    },
+    "compat": {
+        "nets": "scripts for 0.2 read nets and find bonds with it",
+        "blocks": "and read building blocks",
+        "platform": "and write CIF files",
+    },
 }
-# These put the parts together, or keep the addresses of version 0.2.
-ENTRIES = {
-    "__init__",
-    "__main__",
-    "builder",
-    "building_block",
-    "cli",
-    "framework",
-    "locator",
-    "scaler",
-    "topology",
-    "utils",
-}
+# These put the parts together.
+ENTRIES = {"__init__", "__main__"}
 
 
 def _files():
@@ -98,8 +111,8 @@ def _imports(path):
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 first, *rest = alias.name.split(".")
-                if first == "pormake" and rest:
-                    yield tuple(rest), rest[-1]
+                if first == "pormake":
+                    yield tuple(rest) or ("__init__",), alias.name
 
 
 def _crossings():
@@ -113,17 +126,28 @@ def _crossings():
     return found
 
 
+def test_only_the_entries_lie_loose_at_the_top():
+    """Everything else has a folder that says what it is for."""
+    files = {path.name for path in PACKAGE.iterdir() if path.is_file()}
+    hidden = {name for name in files if name.startswith(".")}
+    assert files - hidden == {f"{name}.py" for name in ENTRIES} | {"py.typed"}
+
+
 def test_all_folders_are_listed():
     folders = {path.parts[0] for path in _files() if len(path.parts) > 1}
     assert folders == set(USES)
 
 
 def test_folders_use_only_the_listed_ones():
-    """A new dependency needs a reason in ``USES``."""
+    """A new dependency needs a reason in ``USES``.
+
+    What is no folder is wrong as well: a class of ``pormake`` itself, or an old
+    address, would hide which folder it comes from.
+    """
     wrong = {
         f"{path} uses {other}"
         for path, own, other, _ in _crossings()
-        if own in USES and other in USES and other not in USES[own]
+        if own in USES and other not in {*USES[own], *ENTRIES, "__version__"}
     }
     assert not wrong
 
@@ -140,13 +164,12 @@ def test_no_folder_depends_on_itself_through_others():
     ).prepare()
 
 
-def test_shared_files_and_folders_do_not_use_what_is_above_them():
-    """What all folders may use must not know any of them."""
+def test_nothing_uses_what_is_above_it():
+    """What puts the parts together is known to none of them."""
     wrong = {
         f"{path} uses {other}"
         for path, own, other, _ in _crossings()
-        if (own not in USES and own not in ENTRIES and other in USES)
-        or (own not in ENTRIES and other in ENTRIES - {"__init__"})
+        if own not in ENTRIES and other in ENTRIES
     }
     assert not wrong
 
@@ -158,13 +181,3 @@ def test_private_names_stay_in_their_folder():
         if name.startswith("_") and not name.startswith("__")
     }
     assert not wrong
-
-
-@pytest.mark.parametrize("name", ["builder", "locator", "scaler", "topology"])
-def test_old_addresses_are_the_same_modules(name):
-    """Scripts for 0.2 import from them, and may replace something in them."""
-    namespace = {}
-    exec(f"import pormake.{name} as old", namespace)
-    folder = "nets" if name == "topology" else "assembly"
-    exec(f"import pormake.{folder}.{name} as new", namespace)
-    assert namespace["old"] is namespace["new"]

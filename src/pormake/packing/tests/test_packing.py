@@ -10,8 +10,8 @@ import pytest
 from net_tools import HEXAGONAL, TETRAGONAL, layer_net
 
 import pormake as pm
+from pormake.assembly.contacts import CLASH_FRACTION, clash_radii
 from pormake.assembly.framework import Framework
-from pormake.contacts import CLASH_FRACTION, clash_radii
 
 from .packing_checks import (
     assert_packed,

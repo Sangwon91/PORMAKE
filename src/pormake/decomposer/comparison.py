@@ -18,7 +18,7 @@ from scipy.optimize import linear_sum_assignment
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from ..contacts import touching_pairs
+from ..assembly.contacts import touching_pairs
 from .bonding import BOND_SCALE
 from .graph import lattice_basis, reduce_cell
 

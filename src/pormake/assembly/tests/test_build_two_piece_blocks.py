@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import pormake
-from pormake.contacts import CLASH_FRACTION
+from pormake.assembly.contacts import CLASH_FRACTION
 from pormake.nets.net import NetDescription, NetNode
 
 CARBON, HYDROGEN = 0.76, 0.31  # Covalent radii in angstrom.

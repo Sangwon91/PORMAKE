@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ase.data import atomic_numbers
 
-from ..metals import METAL_LIKE
+from .metals import METAL_LIKE
 
 # Bundled rods and sheets, and the linkers that belong to them.
 BLOCK_DIR = Path(__file__).parents[1] / "database" / "periodic_bbs"

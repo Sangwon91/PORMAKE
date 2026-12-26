@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from pormake.neighbor_list import NeighborList
+from pormake.nets.neighbor_list import NeighborList
 
 ERROR = 1e-12
 

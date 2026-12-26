@@ -21,8 +21,8 @@ import networkx as nx
 import numpy as np
 from ase.geometry import find_mic
 
-from ...metals import METAL_LIKE
-from ...neighbor_list import covalent_neighbor_list
+from ...blocks.metals import METAL_LIKE
+from ...nets.neighbor_list import covalent_neighbor_list
 
 
 def hash_atoms(atoms: ase.Atoms, complexity: int = 6):

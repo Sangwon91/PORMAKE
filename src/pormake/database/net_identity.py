@@ -38,7 +38,6 @@ import ase.cell
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..log import only_warnings
 from ..nets.net import (
     AmbiguousNetError,
     NetConnectivityError,
@@ -56,6 +55,7 @@ from ..nets.periodic_graph import (
 )
 from ..nets.rcsr import RcsrError
 from ..nets.topology import Topology
+from ..platform.log import only_warnings
 from . import Database
 from .graph_isomorphism import (
     Isomorphism,

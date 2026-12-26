@@ -32,7 +32,7 @@ from ase.data import chemical_symbols, covalent_radii
 from scipy.optimize import linear_sum_assignment
 from scipy.sparse import csr_array
 
-from ..contacts import touching_pairs
+from ..assembly.contacts import touching_pairs
 from .common_symmetry import Place, arrange
 from .elements import BORON, CARBON, HYDROGEN, is_metal
 from .graph import add

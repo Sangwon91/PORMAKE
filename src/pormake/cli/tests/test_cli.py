@@ -3,6 +3,9 @@
 import os
 import re
 import shutil
+import subprocess
+import sys
+import warnings
 from pathlib import Path
 
 import ase.io
@@ -10,14 +13,18 @@ import pytest
 
 import pormake
 from pormake import cli
+from pormake.platform import log
 
 BBS = Path(pormake.__file__).parent / "database" / "bbs"
 
 
 @pytest.fixture(autouse=True)
-def quiet_settings_are_undone(monkeypatch):
-    """Undo the silencing of warnings that suits a process of its own."""
-    monkeypatch.setattr(cli, "_show_only_warnings", lambda: None)
+def quiet_settings_are_undone():
+    """Undo the silencing of messages that suits a process of its own."""
+    level = log.console_log_handler.level
+    with warnings.catch_warnings():
+        yield
+    log.console_log_handler.setLevel(level)
 
 
 def fail(capsys, *args):
@@ -454,3 +461,23 @@ def test_other_nets_do_not_mention_rods(capsys):
     """Nothing changes for nets in three dimensions."""
     cli.main(["topology", "srs", "--fits", "0"])
     assert "Bundled" not in capsys.readouterr().out
+
+
+def test_help_does_not_load_the_package():
+    """It is shown at once, and the web page or NumPy would take seconds."""
+    code = """
+import sys
+from pormake.cli import main
+try:
+    main(["build", "--help"])
+except SystemExit:
+    pass
+loaded = {name.partition(".")[0] for name in sys.modules}
+folders = {name.split(".")[1] for name in sys.modules if "pormake." in name}
+print(sorted(loaded & {"ase", "numpy", "scipy"}), sorted(folders))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "[] ['cli', 'compat']"

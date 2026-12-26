@@ -53,5 +53,7 @@ branches that were started before it are hard to merge.
 - The wheel leaves out the folders called `tests`.
 - What several folders use and none owns stays at the top: `cif.py`, `contacts.py`,
   `neighbor_list.py`, `local_structure.py`, `metals.py`, `log.py`, `bounded.py`, `time_limit.py`.
-  These modules may not import a folder.
-- `utils.py` has become a list of old addresses.
+  These modules may not import a folder. [Record 0014](0014-nothing-loose-at-the-top.md)
+  replaces this point.
+- `utils.py` has become a list of old addresses. Record 0014 replaces this point as well: the old
+  addresses are no longer files at the top.

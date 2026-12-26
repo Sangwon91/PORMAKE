@@ -13,9 +13,9 @@ import ase
 import ase.cell
 import numpy as np
 
+from ..assembly.contacts import closest_contact, number_parts
 from ..assembly.framework import Framework
 from ..assembly.rigid_blocks import bond_steps
-from ..contacts import closest_contact, number_parts
 from ..nets.net import plain_net
 from ..nets.periodic_graph import lattice_basis
 from ..nets.topology import Topology

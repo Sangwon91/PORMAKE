@@ -40,7 +40,7 @@
              6. exchange      blocks that only take the place of others: caps, vacancies
                                                           │
                                                           v
-                                                      Framework ──> cif.py
+                                                      Framework ──> platform/cif.py
 ```
 
 Rods and sheets take a separate path. `PeriodicBuilder.build` in
@@ -167,36 +167,42 @@ with a reason and fails for any other. See
 
 | Folder | What it does | May use |
 | --- | --- | --- |
-| `nets/` | Reads nets, finds their edges and slots, and lowers their symmetry | |
-| `blocks/` | Molecules, rods, sheets and single atoms as building blocks | |
-| `database/` | Gives nets and blocks by name, and names nets | `nets`, `blocks` |
-| `assembly/` | Puts blocks on a net and lets them settle; caps and vacancies | `nets`, `blocks` |
-| `rods_sheets/` | The same with rods and sheets | `nets`, `blocks`, `assembly` |
+| `platform/` | What knows nothing of nets and blocks: messages, limits, CIF files | |
+| `nets/` | Reads nets, finds their edges and slots, and lowers their symmetry | `platform` |
+| `blocks/` | Molecules, rods, sheets and single atoms as building blocks | `platform` |
+| `database/` | Gives nets and blocks by name, and names nets | All above |
+| `assembly/` | Puts blocks on a net and lets them settle; caps and vacancies | `platform`, `nets`, `blocks` |
+| `rods_sheets/` | The same with rods and sheets | `platform`, `nets`, `blocks`, `assembly` |
 | `packing/` | Stacks layers, and puts copies of a framework into each other | All above except `rods_sheets` |
 | `decomposer/` | Takes a crystal apart into blocks and a net | All above except `packing` |
 | `web/` | The local page | All above |
-| `experimental/` | The older decomposer, for old scripts | |
+| `cli/` | The command `pormake` | `platform`, `blocks`, `database`, `assembly`, `rods_sheets`, `web` |
+| `experimental/` | The older decomposer, for old scripts | `nets`, `blocks` |
+| `compat/` | What only scripts for version 0.2 need | `platform`, `nets`, `blocks` |
 
-What several folders use and none owns is at the top. These modules import no folder:
-`cif.py` writes CIF files, `contacts.py` finds atoms that overlap, `neighbor_list.py` lists
-neighbours and bonds, `local_structure.py` holds the directions around a slot, `metals.py`
-says what a metal is, `log.py` writes messages, and `bounded.py` and `time_limit.py` limit time
-and memory.
+Nothing else lies in `src/pormake/` but `__init__.py`, which offers the public names, and
+`__main__.py`, which starts the command. If several folders need a module, it goes to the nearest
+folder that all of them may use: `assembly/contacts.py` finds atoms that overlap,
+`blocks/metals.py` says what a metal is, and `nets/neighbor_list.py` lists neighbours and bonds. It
+goes to `platform/` only if it knows nothing of what PORMAKE is about. See
+[ADR 0014](../adr/0014-nothing-loose-at-the-top.md).
 
-`__init__.py` and `cli.py` put the folders together. `builder.py`, `building_block.py`,
-`framework.py`, `locator.py`, `scaler.py`, `topology.py` and `utils.py` are the addresses that
-scripts for version 0.2 use. Do not add code there.
+Scripts for version 0.2 import from addresses such as `pormake.builder`, where there is no file any
+more. `compat/old_addresses.py` has a table of them and leads each to the module at its new place, and
+`compat/utils.py` holds the helpers of `pormake.utils`. Do not add other code there. If a module moves
+that was in a release, enter its old address in the table.
 
 Inside a folder, a module imports only from the groups above it:
 
 | Folder | Group | Modules | Responsibility |
 | --- | --- | --- | --- |
-| `nets/` | 1. Description | `net.py`, `periodic_graph.py`, `space_groups.py` | What a net is; graphs that repeat; symmetry operations by symbol |
+| `platform/` | | `log.py`; `bounded.py`, `time_limit.py`; `cif.py`; `local_structure.py` | Messages; tasks with limits on time and memory; CIF files; the directions around a point, as slots and blocks have them |
+| `nets/` | 1. Description | `net.py`, `periodic_graph.py`, `space_groups.py`, `neighbor_list.py` | What a net is; graphs that repeat; symmetry operations by symbol; neighbours of slots, and bonds of atoms |
 | | 2. Readers | `cgd.py`, `rcsr_format.py`, `rcsr.py` | Text to `NetDescription`, without symmetry and slots; download and cache |
 | | 3. Slots | `connectivity.py`, `topology.py`, `operations.py`, `subgroups.py`, `repeats.py` | Description to a full cell with checked edges; slots and types; groups of symmetry operations; lower symmetry; the smallest cell and equal layers |
-| `blocks/` | | `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | Files; point groups; molecules; rods and sheets, and what is known about the bundled ones; nodes of one atom |
+| `blocks/` | | `metals.py`, `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | What a metal is; files; point groups; molecules; rods and sheets, and what is known about the bundled ones; nodes of one atom |
 | `database/` | | `__init__.py`; `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py`; `net_search.py` | Names to objects; which known net a graph is, with proof, and a `Topology` for any graph; which nets suit blocks with given numbers of connection points. No chemistry |
-| `assembly/` | 1. One block, one choice | `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `fits.py`, `locator.py`, `capping.py`, `draws.py` | Which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocentres; the angle between neighbours; good ways to place a node; what to leave out |
+| `assembly/` | 1. One block, one choice | `contacts.py`, `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `fits.py`, `locator.py`, `capping.py`, `draws.py` | Which atoms overlap; which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocentres; the angle between neighbours; good ways to place a node; what to leave out |
 | | 2. The net | `layers.py`, `scaler.py` | Cell and nodes for the sizes of the blocks |
 | | 3. Joints and symmetry | `rigid_blocks.py`, `joint_net.py`, `joint_symmetry.py`, `net_symmetry.py`, `atom_symmetry.py` | The strain between blocks; the operations that the joints or the net allow, or that placed atoms have |
 | | 4. All together | `regular_nodes.py`, `orientation.py`, `equivalence.py`, `methyl.py`, `methyl_symmetry.py` | Which of the good ways |
@@ -205,6 +211,9 @@ Inside a folder, a module imports only from the groups above it:
 | `rods_sheets/` | 1. Joints | `periodic_joints.py`, `block_net.py` | How rods and sheets meet linkers; the arrangement of least strain for blocks whose bonds are known |
 | | 2. One block, one choice | `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | One period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
 | | 3. Nets | `mixed_nets.py`, `periodic_builder.py` | Finite blocks next to rods and sheets, rods on strands; parallel rods or sheets alone, and the entrance for all |
+| `cli/` | 1. Shared | `arguments.py`, `messages.py`, `build_report.py` | Values after an option; errors and warnings; what is printed about a structure |
+| | 2. Commands | `build.py`, `topology.py`, `nets.py`, `web.py` | The options of each command, and what it does |
+| | 3. Entrance | `program.py` | Find the command and run it |
 
 Inside `src/pormake/decomposer/` the same rule holds, a module imports only from the
 groups above it:
@@ -219,7 +228,8 @@ groups above it:
 | 6. Entrance | `decomposition.py`, `library_index.py`, `library.py` | One crystal; many files |
 
 `src/pormake/__init__.py` loads the public classes on first use, so `import pormake` is
-fast and starts nothing. `subgroups.py` works on any object that has the attributes
+fast and starts nothing. The modules in `cli/` import the rest of the package only when a command
+runs, so that `pormake --help` is fast as well. `subgroups.py` works on any object that has the attributes
 of a `Topology`.
 
 `rcsr.py` is the only module that opens a network connection to another computer.
@@ -258,10 +268,11 @@ of a `Topology`.
 | **Cutting sees elements and bonds, never coordinates or names of materials.** | A rule for one material breaks another one. | Review |
 | **Permutations given by the user are never changed.** | They are the way to repeat or to control a build. | `src/pormake/assembly/tests/test_build_orientation.py::TestInterface::test_given_permutations_are_respected`, `src/pormake/assembly/tests/test_build_orientation.py::TestGivenPermutations::test_those_of_a_framework_reproduce_it` |
 | **Inputs stay unchanged.** Scaling, lowering the symmetry and building return new objects. | Users build many frameworks from one `Topology` and one block. | `src/pormake/assembly/tests/test_scaler.py::test_scaling_keeps_connections_and_leaves_the_input_alone`, `src/pormake/nets/tests/test_subgroups.py::test_lowering_leaves_the_original_alone` |
-| **Importing the package writes no file.** Loading a net does not write into the package either. | Packages are often installed in read-only places and used by several processes at once. | `tests/test_log.py::test_import_creates_no_file`, `src/pormake/database/tests/test_database.py::test_loading_writes_nothing_into_topo_dir` |
+| **Importing the package writes no file.** Loading a net does not write into the package either. | Packages are often installed in read-only places and used by several processes at once. | `src/pormake/platform/tests/test_log.py::test_import_creates_no_file`, `src/pormake/database/tests/test_database.py::test_loading_writes_nothing_into_topo_dir` |
 | **Only `rcsr.py` uses the network**, only when a net is neither bundled nor cached or when nets are searched for the first time, and never when `PORMAKE_OFFLINE` is set or the files of RCSR are given. The request names only the library and its version. | Clusters have no network, and a library must not report on its users. | `src/pormake/nets/tests/test_rcsr.py::test_offline_client_never_opens_a_connection`, `src/pormake/nets/tests/test_rcsr.py::test_request_identifies_only_the_library_and_its_version`, `src/pormake/database/tests/test_database.py::test_download_disabled_never_consults_rcsr`, `src/pormake/database/tests/test_database.py::TestGivenRcsrFiles` |
 | **The command and the web page hold no chemistry.** Everything they build, the Python API builds from the code they show. | Otherwise two versions of the science drift apart. | `src/pormake/web/tests/test_web_build.py::test_python_code_builds_what_the_page_builds`, `src/pormake/web/tests/test_web_code.py::test_code_gives_the_file_of_the_page`, `src/pormake/web/tests/test_web_decompositions.py::test_the_code_does_what_the_page_does` |
-| **One module writes CIF files, and it writes all or nothing.** A failure raises and leaves an existing file alone. | A half-written file looks like a result. | `tests/test_cif.py::test_inconsistent_input_raises_and_keeps_the_existing_file`, `src/pormake/assembly/tests/test_framework.py::test_a_failed_write_raises_and_keeps_the_existing_file` |
+| **One module writes CIF files, and it writes all or nothing.** A failure raises and leaves an existing file alone. | A half-written file looks like a result. | `src/pormake/platform/tests/test_cif.py::test_inconsistent_input_raises_and_keeps_the_existing_file`, `src/pormake/assembly/tests/test_framework.py::test_a_failed_write_raises_and_keeps_the_existing_file` |
+| **The addresses of version 0.2.3 work.** An old address gives the same module object as the new one. | Scripts for 0.2 are attached to publications. Some replace something in a module, or load pickled objects. | `src/pormake/compat/tests/test_old_addresses.py` |
 | **A download replaces the cached file only when it is complete.** | Several processes share the cache, and a cut-off file can hold thousands of good records. | `src/pormake/nets/tests/test_rcsr.py::test_failed_update_keeps_the_cached_file`, `src/pormake/nets/tests/test_rcsr.py::test_download_cut_off_after_many_good_records_is_rejected` |
 
 ### What the check of a net does not show

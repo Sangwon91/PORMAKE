@@ -23,9 +23,9 @@ from ..assembly.builder import MAX_ENLARGED_ATOMS
 from ..blocks.building_block import BuildingBlock
 from ..blocks.single_atoms import ELEMENTS, GEOMETRIES
 from ..database import Database
-from ..log import logger
 from ..nets.rcsr import RcsrDownloadError, RcsrError, RcsrOfflineError
 from ..nets.topology import Topology
+from ..platform.log import logger
 from . import builds, crystals, decompositions
 from .batches import MAX_COMBINATIONS, Batch, Batches
 from .blocks import (

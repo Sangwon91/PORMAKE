@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from pormake.bounded import BoundedWorker, TaskError, memory_of
+from pormake.platform.bounded import BoundedWorker, TaskError, memory_of
 
 
 def work(what):
@@ -78,7 +78,7 @@ def test_a_plain_script_can_use_it(tmp_path):
     script = tmp_path / "script.py"
     script.write_text(
         "import math\n"
-        "from pormake.bounded import BoundedWorker\n"
+        "from pormake.platform.bounded import BoundedWorker\n"
         "print('started')\n"
         "with BoundedWorker(math.sqrt, seconds=60, gigabytes=1) as worker:\n"
         "    print(worker.run(4.0))\n"

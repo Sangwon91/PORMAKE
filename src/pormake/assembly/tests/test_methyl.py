@@ -3,8 +3,8 @@ import numpy as np
 import pytest
 
 from pormake import BuildingBlock
+from pormake.assembly.contacts import CLASH_FRACTION
 from pormake.assembly.methyl import find_methyls, turn_methyls
-from pormake.contacts import CLASH_FRACTION
 
 CELL = 30 * np.eye(3)
 

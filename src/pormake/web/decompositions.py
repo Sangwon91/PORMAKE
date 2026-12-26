@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..cif import Bond
+from ..platform.cif import Bond
 from .blocks import Block, short_name
 from .builds import describe_alone
 from .catalog import block_files, block_structure, describe_block, net_cgd

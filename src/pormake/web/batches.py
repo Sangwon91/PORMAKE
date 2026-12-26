@@ -17,8 +17,8 @@ from pathlib import Path
 
 from ase.cell import Cell
 
-from ..log import logger
 from ..nets.topology import Topology
+from ..platform.log import logger
 from . import builds
 from .combinations import Combinations
 from .messages import BusyError, Failure, SelectionError

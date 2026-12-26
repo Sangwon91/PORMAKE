@@ -10,7 +10,7 @@ from ase.data import covalent_radii
 from ase.formula import Formula
 
 import pormake as pm
-from pormake.contacts import CLASH_FRACTION
+from pormake.assembly.contacts import CLASH_FRACTION
 
 #: Length of the cell of UiO-66, COD 4512072 at 100 K.
 UIO66 = 20.747

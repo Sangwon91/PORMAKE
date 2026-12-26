@@ -19,9 +19,10 @@ derived from the records; if they disagree, the record is right.
 | [0007](0007-own-3d-view.md) | Draw structures with a renderer of our own | WebGL2 without a library: ray-cast spheres and cylinders in motion, path tracing at rest | Proposed | — | — |
 | [0008](0008-drop-pymatgen.md) | Keep the space groups in a table instead of asking pymatgen | A text file with the operations of every setting, in the order of pymatgen, checked against spglib | Proposed | [0006](0006-drop-jax.md): pymatgen is no longer needed | — |
 | [0009](0009-larger-cells-without-asking.md) | Give a framework the cells that its blocks need | Build on a doubled cell as well where that promises a gain, and return the better structure | Proposed | 0003: a larger cell was only named | — |
-| [0010](0010-folders-by-feature.md) | Sort the package by what it does, with the tests inside | A folder for each feature, stages inside of the assembly, and a test for the dependencies | Proposed | — | — |
+| [0010](0010-folders-by-feature.md) | Sort the package by what it does, with the tests inside | A folder for each feature, stages inside of the assembly, and a test for the dependencies | Proposed | — | 0014, for the shared files at the top and for how the old addresses are kept |
 | [0012](0012-net-of-blocks.md) | Build frameworks with rods in any direction from a net of blocks | A graph in which every block has its own directions of repetition, solved like settling with the period as a condition | Proposed | [0004](0004-periodic-blocks-as-nodes.md): only parallel rods or sheets alone take the way described there | — |
 | [0013](0013-rods-from-public-crystals.md) | Bundle rods and sheets that a program cut from public crystals | All of CoRE MOF 2019 from which the crystal was built again, named by numbers and found with an index | Proposed | — | — |
+| [0014](0014-nothing-loose-at-the-top.md) | Leave nothing loose at the top of the package | Shared modules go to the folder that owns them or to `platform`, the command line to `cli`, and the addresses of 0.2.3 to one table in `compat` | Proposed | [0010](0010-folders-by-feature.md): shared files stayed at the top, and every old address was a file | — |
 
 A proposed record takes effect when the owner merges it. The records list only
 alternatives that the design notes, commit messages or research notes of the project

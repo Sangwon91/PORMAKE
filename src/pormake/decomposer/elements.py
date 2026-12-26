@@ -4,7 +4,7 @@ from collections import Counter
 
 from ase.data import atomic_numbers, chemical_symbols
 
-from ..metals import METAL_LIKE
+from ..blocks.metals import METAL_LIKE
 
 # These form covalent bonds in the linkers of a framework, like the boron of a
 # boronic ester and the silicon of a silane, and are treated like carbon.

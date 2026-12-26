@@ -224,7 +224,7 @@ methods are the same as well. Please check these points:
   of the neighbors. Everything that is not next to a defect stays where it is in the whole
   structure. `cap_ends` and `vacancy` make the single blocks. The command and the web page
   take out a number or a share of the linkers at random, always the same ones for the same
-  seed; `pormake.draws.draw_linkers` chooses them in Python.
+  seed; `pormake.assembly.draws.draw_linkers` chooses them in Python.
 - `interpenetrate` puts copies of a finished framework into each other, where they have the
   most room, and `max_interpenetration` tells how many fit. `stack_layers` stacks the layers
   of a 2D framework in another way: eclipsed, inclined, serrated, staggered or with an offset
@@ -252,7 +252,7 @@ methods are the same as well. Please check these points:
   or rods, 3.4 Å by default.
 - Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up,
   and cells without room for their atoms.
-- `pormake.subgroups`: `maximal_subgroups`, `lower_symmetry` and `to_p1` split node
+- `pormake.nets.subgroups`: `maximal_subgroups`, `lower_symmetry` and `to_p1` split node
   and edge types by removing symmetry.
 - Symmetry classes of edges (negative numbers) as keys of `edge_bbs`, so that
   different edges between the same node types can get different linkers. Keys like `(1, 0)`
@@ -263,8 +263,8 @@ methods are the same as well. Please check these points:
   `cut_blocks` makes others from a crystal; units that do not repeat become an ordinary
   `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
   where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
-  overlap otherwise. `pormake.periodic_builder.find_doubts` tells what speaks against an
-  arrangement.
+  overlap otherwise. `pormake.rods_sheets.periodic_builder.find_doubts` tells what speaks
+  against an arrangement.
 - Longer rods, larger sheets and defects in them. A layer net that is repeated across its layers,
   such as `sql * (2, 1, 3)`, has a layer for each period of the rods, so every linker has a
   slot of its own; a chain does the same for sheets along `a` and `b`. `remove_linkers`,
@@ -361,7 +361,10 @@ methods are the same as well. Please check these points:
 ### Changed
 
 - The modules are in folders by what they do, for example `pormake.nets.topology` and
-  `pormake.assembly.builder`. The addresses of version 0.2.3, such as `pormake.topology`, still work.
+  `pormake.assembly.builder`. Scripts for 0.2 need not change their imports: all addresses
+  of version 0.2.3, such as `pormake.topology` and `pormake.utils`, still work, also for pickled objects.
+  Only type checkers and editors no longer find them; there, use the new addresses or the names in
+  `pormake` itself.
 - The edges of a net are computed from its symmetry and checked against the published
   coordination numbers and sequences. Before, they were guessed from distances.
 - A build writes one line about its result to the log. The single steps are debug messages.

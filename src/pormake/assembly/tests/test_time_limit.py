@@ -8,7 +8,7 @@ import scipy.sparse
 import pormake as pm
 from pormake.assembly.joint_symmetry import Shapes, Symmetry
 from pormake.assembly.rigid_blocks import RigidBlocks
-from pormake.time_limit import TimeIsOver, check_time, until
+from pormake.platform.time_limit import TimeIsOver, check_time, until
 
 from .settling_tools import build, joined_blocks
 

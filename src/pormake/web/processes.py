@@ -16,8 +16,8 @@ from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from typing import Any
 
-from ..bounded import memory_of
-from ..log import console_log_handler, logger
+from ..platform.bounded import memory_of
+from ..platform.log import console_log_handler, logger
 from .messages import BusyError, Failure
 
 #: Pause between signs of life, at each of which the limits are checked. A

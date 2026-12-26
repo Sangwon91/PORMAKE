@@ -16,9 +16,9 @@ from net_tools import DATA, HEXAGONAL, layer_net
 from scipy.spatial import cKDTree
 
 import pormake as pm
+from pormake.assembly.contacts import CLASH_FRACTION
 from pormake.assembly.framework import Framework
 from pormake.blocks.periodic_block import load_periodic_block
-from pormake.contacts import CLASH_FRACTION
 from pormake.nets.periodic_graph import PeriodicGraph, components
 from pormake.rods_sheets.periodic_builder import PeriodicBuilder
 

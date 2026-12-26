@@ -6,7 +6,7 @@ import ase
 import ase.io
 import numpy as np
 
-from ..log import logger
+from ..platform.log import logger
 
 
 def read_building_block_xyz(bb_file):

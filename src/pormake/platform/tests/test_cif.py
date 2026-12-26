@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from pymatgen.core import Structure
 
-from pormake.cif import Bond, cif_path, write_cif
+from pormake.platform.cif import Bond, cif_path, write_cif
 
 CELL = [[8.0, 0.0, 0.0], [1.0, 9.0, 0.0], [0.0, 2.0, 10.0]]
 SYMBOLS = ["Zn", "O", "C"]

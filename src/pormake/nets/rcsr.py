@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..log import logger
+from ..platform.log import logger
 from .net import NetDescription, NetFormatError
 from .rcsr_format import find_periodicity, parse_layers, parse_nets, parse_rods
 

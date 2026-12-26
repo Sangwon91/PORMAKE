@@ -13,8 +13,8 @@ from net_tools import rcsr_nets, shell_sizes
 
 import pormake
 from pormake import Topology
-from pormake.neighbor_list import Neighbor
 from pormake.nets.cgd import read_cgd_nets
+from pormake.nets.neighbor_list import Neighbor
 from pormake.nets.net import NetConnectivityError, NetFormatError
 from pormake.nets.subgroups import lower_symmetry, maximal_subgroups
 from pormake.utils import read_cgd

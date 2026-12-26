@@ -39,8 +39,8 @@ from itertools import pairwise
 
 import numpy as np
 
-from ..contacts import has_room
-from ..time_limit import TimeIsOver, check_time, until
+from ..assembly.contacts import has_room
+from ..platform.time_limit import TimeIsOver, check_time, until
 from .any_directions import build_any
 from .comparison import (
     Effort,

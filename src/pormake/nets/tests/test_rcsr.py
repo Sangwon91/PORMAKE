@@ -19,9 +19,9 @@ from pathlib import Path
 import pytest
 
 import pormake
-from pormake.log import logger
 from pormake.nets import rcsr
 from pormake.nets.net import NetDescription
+from pormake.platform.log import logger
 
 
 def net_record(name):

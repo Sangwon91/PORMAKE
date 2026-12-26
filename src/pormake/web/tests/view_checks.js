@@ -514,9 +514,11 @@ const CHECKS = {
     equal(viewer.gpu.gl.isContextLost(), false, "a view that stays is still there");
     equal([workers.length > 0, workers.every(({ isEnded }) => isEnded)], [true, true], "workers");
     let nAlive = views.length;
-    for (let i = 0; i < 20 && nAlive; i += 1) {
+    // What the running code still has on its stack would count as used, so this waits
+    // for a collection between two tasks. A slow computer may need several.
+    for (const end = performance.now() + 20000; nAlive && performance.now() < end;) {
       await sleep(50);
-      window.gc();
+      await window.gc({ type: "major", execution: "async" });
       nAlive = views.filter((one) => one.deref()).length;
     }
     window.removeEventListener("unhandledrejection", note);

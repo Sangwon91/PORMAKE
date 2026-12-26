@@ -21,7 +21,6 @@ from ..blocks.periodic_block import (
     load_periodic_block,
     periodic_block_names,
 )
-from ..log import logger
 from ..nets.rcsr import (
     RcsrClient,
     RcsrError,
@@ -29,6 +28,7 @@ from ..nets.rcsr import (
     did_you_mean,
 )
 from ..nets.topology import Topology
+from ..platform.log import logger
 from .net_search import NetFiles, search
 
 # Not part of the database, which could not be pickled with a lock.

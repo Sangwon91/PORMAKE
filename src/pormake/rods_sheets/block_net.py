@@ -30,10 +30,10 @@ from functools import cached_property
 
 import numpy as np
 
+from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.rigid_blocks import Arrangement, RigidBlocks
 from ..assembly.twist import unit
 from ..blocks.periodic_block import PeriodicBlock
-from ..contacts import CLASH_FRACTION
 
 # Joints that fit worse than this are not bonds any more (angstrom, degrees).
 MAX_GAP = 0.5
@@ -341,7 +341,7 @@ def solve(net, cell, centers, turns=None):
     Raises
     ------
     TimeIsOver
-        If a limit was set with :func:`pormake.time_limit.until`.
+        If a limit was set with :func:`pormake.platform.time_limit.until`.
     """
     turns = [None] * len(net.blocks) if turns is None else turns
     start = _Start(net, np.array(cell, float), np.array(centers, float), turns)

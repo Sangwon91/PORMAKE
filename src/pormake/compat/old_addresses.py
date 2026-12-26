@@ -1,0 +1,60 @@
+"""Find the modules of version 0.2.3 under the addresses that they had there.
+
+Scripts import from these addresses, replace things in the modules, and load
+pickled objects that name them. So an old address has to give the module itself
+and not a copy.
+"""
+
+import importlib
+import sys
+from importlib.abc import Loader, MetaPathFinder
+from importlib.machinery import ModuleSpec
+
+NEW_ADDRESSES = {
+    "pormake.builder": "pormake.assembly.builder",
+    "pormake.building_block": "pormake.blocks.building_block",
+    "pormake.framework": "pormake.assembly.framework",
+    "pormake.local_structure": "pormake.platform.local_structure",
+    "pormake.locator": "pormake.assembly.locator",
+    "pormake.log": "pormake.platform.log",
+    "pormake.neighbor_list": "pormake.nets.neighbor_list",
+    "pormake.scaler": "pormake.assembly.scaler",
+    "pormake.topology": "pormake.nets.topology",
+    "pormake.utils": "pormake.compat.utils",
+}
+
+
+class _MovedModule(Loader):
+    """Put a module that exists elsewhere under the name that was asked for."""
+
+    def exec_module(self, module):
+        """Replace the empty module of the old name by the real one.
+
+        ``create_module`` cannot return the real one, because the import system
+        would write the old name into its ``__spec__``. It takes what it finds
+        in ``sys.modules`` afterwards as the result and leaves that alone.
+        """
+        old = module.__name__
+        sys.modules[old] = importlib.import_module(NEW_ADDRESSES[old])
+
+
+class OldAddresses(MetaPathFinder):
+    """Answer for the addresses in ``NEW_ADDRESSES`` and for no others."""
+
+    def find_spec(self, fullname, path=None, target=None):
+        """Return how to load an old address, or None if it is not one.
+
+        The module itself is not imported before somebody loads the address.
+        """
+        if fullname not in NEW_ADDRESSES:
+            return None
+        return ModuleSpec(fullname, _MovedModule())
+
+
+def install():
+    """Let ``import`` know the old addresses. Doing so again changes nothing.
+
+    They come last, so that no other import takes longer.
+    """
+    if OldAddresses not in map(type, sys.meta_path):
+        sys.meta_path.append(OldAddresses())

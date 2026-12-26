@@ -1,0 +1,76 @@
+"""The command ``pormake``: find out which command to run, and run it."""
+
+import argparse
+import importlib.metadata
+import sys
+from collections.abc import Sequence
+
+from . import build, nets, topology, web
+from .messages import UsageError
+
+_EPILOG = """\
+examples:
+  pormake nets 3 4
+  pormake topology tbo
+  pormake build tbo --node 0=N10 --node 1=N409 -o HKUST-1.cif
+  pormake build tbo --node 0=N10 --node 1=N409 --edge 0-1=E41 -o MOF.cif
+  pormake build pcu --node 0=N16 --edge 0-0=E14 -s 3 \\
+      --remove-linkers 0-0=10% -o MOF-5-defects.cif
+  pormake build hcb --node 0=Zn-MOF-74 --edge 0-0=dobdc-ring -o MOF-74.cif
+  pormake web
+"""
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run a command and return the exit code.
+
+    Parameters
+    ----------
+    argv : sequence of str, optional
+        Arguments without the program name, from ``sys.argv`` by default.
+
+    Returns
+    -------
+    int
+        0 on success, 1 if the command failed. Arguments that cannot be
+        parsed end the program with 2, as usual for :mod:`argparse`.
+    """
+    args = _make_parser().parse_args(argv)
+    try:
+        args.run(args)
+    except UsageError as error:
+        print(f"pormake: error: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("pormake: interrupted", file=sys.stderr)
+        return 130
+    return 0
+
+
+def _make_parser() -> argparse.ArgumentParser:
+    """Describe the commands and their options."""
+    parser = argparse.ArgumentParser(
+        prog="pormake",
+        description="Build porous materials by placing building blocks on "
+        "the nodes and edges of a net.",
+        epilog=_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--version", action=_VersionAction)
+    commands = parser.add_subparsers(required=True, metavar="COMMAND")
+    for command in (build, topology, nets, web):
+        command.add_to(commands)
+    return parser
+
+
+class _VersionAction(argparse.Action):
+    """Print the installed version; looked up only when asked for."""
+
+    def __init__(self, option_strings, dest):
+        super().__init__(
+            option_strings, dest, nargs=0, help="show the version and exit"
+        )
+
+    def __call__(self, parser, *args):
+        print(f"pormake {importlib.metadata.version('pormake')}")
+        parser.exit()

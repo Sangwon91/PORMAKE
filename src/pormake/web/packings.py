@@ -6,8 +6,8 @@ The functions that do it are those of :mod:`pormake.packing.packing`.
 
 from dataclasses import dataclass
 
+from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.framework import Framework
-from ..contacts import CLASH_FRACTION
 from ..packing.packing import (
     STACKINGS,
     interpenetrate,

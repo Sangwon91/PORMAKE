@@ -23,8 +23,8 @@ import itertools
 import numpy as np
 import scipy
 
-from ..local_structure import LocalStructure
-from ..log import logger
+from ..platform.local_structure import LocalStructure
+from ..platform.log import logger
 from .fits import superimpose
 
 # A fit this good ends the search.
