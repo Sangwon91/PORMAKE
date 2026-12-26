@@ -80,7 +80,11 @@ def assert_identical(first, second):
 
 class TestCells:
     def test_zif8_has_the_cell_of_the_crystal(self, build, zif8):
-        """COD 7236367: 17.099 angstrom, with 1.991 from metal to nitrogen."""
+        """Wong-Ng et al., Powder Diffr. 2011, 26, 234: 17.012 angstrom.
+
+        The length of the bond is that of COD 7236367, which has cobalt on half
+        of the metal sites.
+        """
         draft = build(
             "sod",
             "N_tetrahedral_Zn",
@@ -88,7 +92,7 @@ class TestCells:
             settle=False,
         )
         assert zif8.atoms.cell.cellpar() == pytest.approx(
-            [17.099] * 3 + [90.0] * 3, rel=0.01
+            [17.012] * 3 + [90.0] * 3, rel=0.01
         )
         assert zif8.info["max_joint_length"] == pytest.approx(1.991, abs=0.005)
         assert draft.info["max_joint_length"] < 1.95
