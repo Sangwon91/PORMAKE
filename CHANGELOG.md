@@ -222,7 +222,9 @@ methods are the same as well. Please check these points:
 - Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
   and caps (hydrogen, another element, or a block with one connection point) close the ends
   of the neighbors. The block `C_water` is a cap for metal atoms, 2.0 to 2.2 Å away from them, and
-  a warning says where hydrogen would make a hydride. Everything that is not next to a defect
+  a warning says where hydrogen would make a hydride. With `metal_cap`, ends at metal atoms get
+  another cap than all others in the same call, such as water there and hydrogen elsewhere. The
+  command has `--metal-cap` for this, and the web page **Cap at metal atoms**. Everything that is not next to a defect
   stays where it is in the whole structure. `cap_ends` and `vacancy` make the single blocks. The command and the web page
   take out a number or a share of the linkers or nodes at random, always the same ones for the
   same seed; `draw_linkers` and `draw_nodes` choose them in Python. Rods and sheets are drawn as

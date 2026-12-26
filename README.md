@@ -165,7 +165,7 @@ pormake build hcb -n 0=Zn-MOF-74 -e 0-0=dobdc-ring -o MOF-74.cif
 pormake build stack -n 0=Zn2-bdc2 -e 0-0=dabco -o pillared.cif
 ```
 
-Real crystals have defects. `--remove-linkers` leaves out some linkers at random, `--remove-nodes` some clusters, rods or sheets, and `--remove` single linkers or nodes by the number of their slot. Hydrogen, or what you give with `--cap`, closes the ends that this leaves. The same `--seed` always leaves out the same ones. A share that you give for several types of edges is rounded for all of them together. In Python, `pm.draw_linkers` and `pm.draw_nodes` choose the same ones:
+Real crystals have defects. `--remove-linkers` leaves out some linkers at random, `--remove-nodes` some clusters, rods or sheets, and `--remove` single linkers or nodes by the number of their slot. Hydrogen, or what you give with `--cap`, closes the ends that this leaves; `--metal-cap C_water` puts water on metal atoms instead. The same `--seed` always leaves out the same ones. A share that you give for several types of edges is rounded for all of them together. In Python, `pm.draw_linkers` and `pm.draw_nodes` choose the same ones:
 
 ```bash
 pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 --remove-linkers 0-0=10% --seed 1 -o defects.cif
@@ -1050,7 +1050,7 @@ If blocks do not fit, the error names the joint that is farthest from closing, a
 
 ### 12. Missing linkers and clusters
 
-`remove_linkers` and `remove_nodes` take the numbers of slots and leave their blocks out. A removed node takes its linkers along. Hydrogen atoms close the ends of the neighbors, so a carboxylate becomes a formate; `cap="F"`, or a building block with one connection point, puts something else there. Metal atoms bind water rather than hydrogen: use `cap=database.get_bb("C_water")` where a linker such as `E_bipyridine` was.
+`remove_linkers` and `remove_nodes` take the numbers of slots and leave their blocks out. A removed node takes its linkers along. Hydrogen atoms close the ends of the neighbors, so a carboxylate becomes a formate; `cap="F"`, or a building block with one connection point, puts something else there. Metal atoms bind water rather than hydrogen: with `metal_cap=database.get_bb("C_water")`, they get water where a linker such as `E_bipyridine` was, and all other atoms still get `cap`.
 
 ```python
 fcu = database.get_topo("fcu")
