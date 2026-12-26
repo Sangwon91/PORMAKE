@@ -10,7 +10,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.block_symmetry import MAX_SHIFT
-from ..blocks.building_block import BuildingBlock
+from ..blocks.building_block import BuildingBlock, refuse_defects
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.topology import Topology
 from ..platform.log import logger
@@ -113,6 +113,7 @@ def check_input(
                 f"numbers 0 to {n_neighbors - 1}, not {given[i].tolist()}"
             )
         finite.append(bb)
+    refuse_defects(finite)
     if not any(bb is not None and bb.atoms.numbers.any() for bb in finite):
         raise ValueError("No building block has an atom")
     return finite

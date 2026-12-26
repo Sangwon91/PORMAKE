@@ -208,6 +208,18 @@ def test_a_node_with_one_neighbor_is_refused(builder, database, tmp_path):
         builder.build_by_type(Topology(path), blocks)
 
 
+def test_a_linker_without_a_length_is_refused(builder, database):
+    """Both of its connection points are at the same place."""
+    atoms = Atoms("CX2", [(0, 0, 0), (1, 0, 0), (1, 0, 0)])
+    linker = BuildingBlock.from_atoms(atoms, "short")
+    with pytest.raises(ValueError, match=r"short cannot be used: .*center"):
+        builder.build_by_type(
+            database.get_topo("pcu"),
+            {0: single_atom("Zn", "octahedral")},
+            {(0, 0): linker},
+        )
+
+
 def test_every_node_needs_a_block(builder, database):
     topology, bbs = blocks_for(builder, database, "pcu", ["N16"])
     with pytest.raises(ValueError, match="No building block for node slot 0"):

@@ -5,6 +5,7 @@ import shutil
 
 import numpy as np
 import pytest
+from ase import Atoms
 from net_tools import DATA
 
 import pormake as pm
@@ -182,6 +183,14 @@ def test_blocks_that_cannot_be_used(database, nodes, linker, message):
     linker = linker and database.get_bb(linker)
     with pytest.raises(ValueError, match=message):
         pm.rank_nets([database.get_bb(node) for node in nodes], linker)
+
+
+def test_a_linker_without_a_length_is_refused(database):
+    """No net was to blame, but all of them would have been tried."""
+    atoms = Atoms("CX2", [(0, 0, 0), (1, 0, 0), (1, 0, 0)])
+    linker = pm.BuildingBlock.from_atoms(atoms, "short")
+    with pytest.raises(ValueError, match="short cannot be used"):
+        pm.rank_nets(database.get_bb("N16"), linker)
 
 
 class TestAlternation:

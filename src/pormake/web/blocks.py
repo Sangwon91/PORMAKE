@@ -20,7 +20,7 @@ from ..assembly.fits import good_fits, mirror_gain
 from ..assembly.locator import Locator
 from ..blocks import single_atoms
 from ..blocks.block_file import read_building_block_xyz
-from ..blocks.building_block import BuildingBlock
+from ..blocks.building_block import BuildingBlock, find_defect
 from ..blocks.periodic_block import PeriodicBlock
 from ..blocks.periodic_index import (
     load_periodic_block,
@@ -257,8 +257,8 @@ def _find_problem_in_file(atoms: ase.Atoms, n_declared: int) -> str:
 
 def _find_problem(block: BuildingBlock, lists_bonds: bool) -> str:
     """Return what makes an ordinary block unusable, or an empty string."""
-    if block.n_connection_points > 1 and (block.lengths < 1e-3).any():
-        return "a connection point lies at the center of all of them."
+    if defect := find_defect(block):
+        return defect
     # Nothing is bonded to an open end. Whoever wants that has to say so.
     if (block.atoms.numbers == 0).all() or lists_bonds:
         return ""
