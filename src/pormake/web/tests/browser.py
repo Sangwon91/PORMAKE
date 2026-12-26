@@ -32,13 +32,11 @@ BROWSER = OTHER or next(
                 "chromium",
                 "chromium-browser",
                 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "C:/Program Files/Google/Chrome/Application/chrome.exe",
             ],
         ),
     ),
     None,
-)
-needs_browser = pytest.mark.skipif(
-    not BROWSER, reason="needs Chrome or Chromium"
 )
 # What takes longer than this many seconds hangs. Slow computers that run other
 # tests at the same time need more than 20 s for some of the pictures.
@@ -56,6 +54,19 @@ QUIET = [
     ("network.captive-portal-service.enabled", "false"),
     ("network.connectivity-service.enabled", "false"),
 ]
+
+
+def in_one_browser(name):
+    """Mark tests that need the results of one browser.
+
+    They run in one process, and in one part if the tests are split. Every other
+    process would open the browser again and wait minutes for the same results.
+    """
+    needs_browser = pytest.mark.skipif(
+        not BROWSER, reason="needs Chrome or Chromium"
+    )
+    together = pytest.mark.xdist_group(f"browser: {name}")
+    return lambda test: needs_browser(together(test))
 
 
 class CheckedPage:

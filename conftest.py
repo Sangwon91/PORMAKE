@@ -23,11 +23,17 @@ def pytest_configure(config):
             raise pytest.UsageError(f"--part: {error}") from None
 
 
+def _group_of(test):
+    """Name the group of a test, which pytest-xdist runs in one process."""
+    mark = test.get_closest_marker("xdist_group")
+    return mark and mark.args[0]
+
+
 def pytest_collection_modifyitems(config, items):
     """Leave out the tests of the other parts."""
     part = config.getoption("--part")
     if part is not None:
-        chosen = take_part(items, part)
+        chosen = take_part(items, part, _group_of)
         kept = set(chosen)
         others = [test for test in items if test not in kept]
         config.hook.pytest_deselected(items=others)

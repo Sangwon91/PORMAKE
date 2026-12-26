@@ -6,7 +6,7 @@ server arrives, which decides whether the page mixes up what the user did.
 
 import pytest
 
-from .browser import NO_DRAWING, CheckedPage, needs_browser
+from .browser import NO_DRAWING, CheckedPage, in_one_browser
 
 PAGE = CheckedPage("page_checks.js")
 
@@ -17,7 +17,7 @@ def results(tmp_path_factory):
     return PAGE.run(tmp_path_factory.mktemp("browser"), NO_DRAWING)
 
 
-@needs_browser
+@in_one_browser("script of the page")
 @pytest.mark.parametrize("name", PAGE.names)
 def test_page(results, name):
     """The page behaves as the check of this name says."""

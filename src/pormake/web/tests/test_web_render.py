@@ -7,7 +7,7 @@
 
 import pytest
 
-from .browser import DRAWING, CheckedPage, needs_browser
+from .browser import DRAWING, CheckedPage, in_one_browser
 
 ALONE = b"""<!DOCTYPE html><title>Checks</title>
 <link rel="stylesheet" href="/static/viewer.css">
@@ -41,21 +41,21 @@ def results_of_contract(tmp_path_factory):
     return CONTRACT.run(folder, [*DRAWING, "--js-flags=--expose-gc"])
 
 
-@needs_browser
+@in_one_browser("contract")
 @pytest.mark.parametrize("name", CONTRACT.names)
 def test_contract(results_of_contract, name):
     """Other pages can rely on what the check of this name says."""
     assert results_of_contract.get(name, "no result") == "ok"
 
 
-@needs_browser
+@in_one_browser("view")
 @pytest.mark.parametrize("name", VIEW.names)
 def test_view(results_of_view, name):
     """The view draws what the check of this name says."""
     assert results_of_view.get(name, "no result") == "ok"
 
 
-@needs_browser
+@in_one_browser("page and view")
 @pytest.mark.parametrize("name", PAGE.names)
 def test_page_with_view(results_of_page, name):
     """The page and its view work together as this check says."""
