@@ -153,7 +153,11 @@ def rank_nets(
     >>> best = rank_nets([database.get_bb("N10"), database.get_bb("N409")])[0]
     >>> framework = Builder().build_by_type(best.topology, best.nodes, best.edges)
     """
-    blocks = [blocks] if isinstance(blocks, BuildingBlock) else list(blocks)
+    match blocks:
+        case BuildingBlock():
+            blocks = [blocks]
+        case Iterable():
+            blocks = list(blocks)
     check_blocks(blocks, linker)
     nets = _load(database or Database(), blocks, periodicity, max_slots)
     # The faults of the structures are what they are compared by.

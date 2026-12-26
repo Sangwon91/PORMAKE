@@ -590,7 +590,7 @@ def gather_crowd(
     n_atoms = 0
     for slot, bb in enumerate(bbs):
         if bb is not None:
-            real = np.flatnonzero(~(bb.atoms.symbols == "X"))
+            real = np.flatnonzero(bb.atoms.numbers)
             if not real.size:
                 continue
             rows[slot] = slice(n_atoms, n_atoms + len(real))
@@ -666,7 +666,7 @@ def _surround(
         {slot for slot, _ in near},
         np.concatenate([rows[crowd.rows[slot]] for slot, _ in near]),
         np.repeat(shifts, sizes, axis=0),
-        np.reshape(bonded, (-1, 2)).astype(int).T,
+        np.array(bonded, dtype=int).reshape(-1, 2).T,
     )
 
 
@@ -692,16 +692,9 @@ def _clash_function(rod: Rod, crowd: Crowd, around: Surroundings) -> Clash:
         & (other_along < along.max() + reach)
         & (other_distance < distance.max() + reach)
     )
-    radii, other_along, other_right, other_up, other_distance = (
-        values[inside]
-        for values in (
-            radii,
-            other_along,
-            other_right,
-            other_up,
-            other_distance,
-        )
-    )
+    radii, other_distance = radii[inside], other_distance[inside]
+    other_along = other_along[inside]
+    other_right, other_up = other_right[inside], other_up[inside]
 
     limits = own_radii[:, np.newaxis] + radii
     apart = (along - other_along) ** 2

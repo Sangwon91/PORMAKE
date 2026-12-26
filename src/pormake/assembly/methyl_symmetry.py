@@ -322,44 +322,40 @@ def _follow_symmetry(
     cell, first = placed.primitive()
     kept = np.flatnonzero(first == np.arange(len(first)))
     n_cells = len(first) // len(kept)
+    if n_cells == 1:
+        whole = _turn_by(placed.symmetry(atoms), placed, groups, around)
+        return whole.angles + _angles_from(groups, whole.starts)
     # The groups in the smallest cell, and which of these each group copies.
     own = np.flatnonzero(first[atoms] == atoms)
     copied = np.searchsorted(atoms[own], first[atoms])
-    if n_cells > 1:
-        smallest = PlacedAtoms(
-            (placed.x @ placed.cell)[kept], cell, placed.kinds[kept]
-        )
-        group = smallest.symmetry(np.searchsorted(kept, atoms[own]))
-        found = _turn_by(
-            group,
-            smallest,
-            groups.subset(own),
-            around.reduced(own, copied, groups.centers),
-        )
-        starts = found.starts[copied]
-        angles = found.angles[copied] + _angles_from(groups, starts)
-        if found.order == group.order and found.overlap <= SAME_COST:
-            return angles
+    smallest = PlacedAtoms(
+        (placed.x @ placed.cell)[kept], cell, placed.kinds[kept]
+    )
+    group = smallest.symmetry(np.searchsorted(kept, atoms[own]))
+    found = _turn_by(
+        group,
+        smallest,
+        groups.subset(own),
+        around.reduced(own, copied, groups.centers),
+    )
+    starts = found.starts[copied]
+    angles = found.angles[copied] + _angles_from(groups, starts)
+    if found.order == group.order and found.overlap <= SAME_COST:
+        return angles
     group = placed.symmetry(atoms)
-    if n_cells > 1 and group.order * len(atoms) > MAX_IMAGES:
+    if group.order * len(atoms) > MAX_IMAGES:
         return angles
     whole = _turn_by(group, placed, groups, around)
-    if n_cells > 1:
-        order, energy, overlap = (
-            n_cells * value
-            for value in (found.order, found.energy, found.overlap)
-        )
-        # More operations, fewer different atoms, less energy.
-        gains = order - whole.order, whole.different - found.different
-        if overlap <= nearly(whole.overlap) and (
-            gains > (0, 0)
-            or (gains == (0, 0) and energy <= nearly(whole.energy))
-        ):
-            return angles
-    result: NDArray[np.float64] = whole.angles + _angles_from(
-        groups, whole.starts
+    order, energy, overlap = (
+        n_cells * value for value in (found.order, found.energy, found.overlap)
     )
-    return result
+    # More operations, fewer different atoms, less energy.
+    gains = order - whole.order, whole.different - found.different
+    if overlap <= nearly(whole.overlap) and (
+        gains > (0, 0) or (gains == (0, 0) and energy <= nearly(whole.energy))
+    ):
+        return angles
+    return whole.angles + _angles_from(groups, whole.starts)
 
 
 class _Turned(NamedTuple):
@@ -411,9 +407,7 @@ def _turn_by(
     )
     images = _images_of(groups, group.slot_permutations, operations)
     m = len(groups.axes)
-    angles: NDArray[np.float64] = np.tile(
-        np.arange(N_STATES) * float(STEP), (m, 1)
-    )
+    angles = np.tile(np.arange(N_STATES, dtype=np.float64) * STEP, (m, 1))
 
     def coarse(
         states: NDArray[np.int64],
@@ -437,7 +431,7 @@ def _turn_by(
     def fine(
         states: NDArray[np.int64],
         hands: NDArray[np.float64],
-        turns: NDArray[np.float64],
+        _turns: NDArray[np.float64],
     ) -> NDArray[np.int64]:
         """Return the same for small turns."""
         return np.where(hands > 0, states, OPPOSITE[states])

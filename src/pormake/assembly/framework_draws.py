@@ -6,7 +6,7 @@
 
 import random
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from itertools import chain
 
 import numpy as np
@@ -141,14 +141,26 @@ def names_on(framework: Framework) -> list[list[str]]:
     for ``"linker1a"``.
     """
     located = framework.info["located_bbs"]
+    units: Sequence[str | Sequence[str] | None]
     units = framework.info.get("units") or [None] * len(located)
     names = []
     for entry, unit in zip(located, units, strict=True):
-        own = [unit] if isinstance(unit, str) else [*(unit or ())]
+        own = _names_of(unit)
         blocks = [(bb.replaces or bb).name for bb in blocks_of(entry)]
         families = [re.sub(r"(?<=[0-9])[a-z]+$", "", name) for name in own]
         names.append(list(dict.fromkeys([*own, *blocks, *families])))
     return names
+
+
+def _names_of(unit: str | Sequence[str] | None) -> list[str]:
+    """Return the names on one slot, where several linkers can lie."""
+    match unit:
+        case None:
+            return []
+        case str():
+            return [unit]
+        case Sequence():
+            return [*unit]
 
 
 def _sort_by_name(

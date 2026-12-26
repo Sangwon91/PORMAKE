@@ -18,6 +18,7 @@ from numpy.typing import NDArray
 
 from ..nets.operations import NetGroup, NetSlots, subgroups_of
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 from .group_elements import subset_elements
 
 # How many groups are listed at most.
@@ -66,7 +67,7 @@ class NetSymmetry:
         net = NetSlots(topology)
         self.group = NetGroup(net.symmetry(), net)
         self.is_small = self.group.order * topology.n_slots <= MAX_IMAGES
-        self._cell = topology.atoms.cell[:]
+        self._cell = cell_of(topology.atoms)
         self._lists: OrderedDict[tuple[bytes, bytes], _Listed] = OrderedDict()
         self._lock = Lock()
 
@@ -169,7 +170,7 @@ def symmetry_of(topology: Topology) -> NetSymmetry:
     key = tuple(
         np.asarray(part).tobytes()
         for part in (
-            atoms.cell[:],
+            cell_of(atoms),
             atoms.positions,
             topology.node_types,
             topology.edge_types,

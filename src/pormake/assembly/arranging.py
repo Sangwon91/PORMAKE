@@ -5,7 +5,7 @@ shows only in the whole structure, whose shape follows from the blocks.
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 
 import numpy as np
@@ -199,18 +199,23 @@ class _Trials:
 
     def search(self, orientations: NodeOrientations, net: Topology) -> Draft:
         """Return the best structure, starting with the shape of a net."""
-        states, before = None, None
-        for _ in range(MAX_ROUNDS):
-            for choices in orientations.choices(net, states):
-                self._try(choices)
-                states = find_best(self.drafts)
-                if self.drafts[states].strain < self.enough:
-                    break
-            best = self.drafts[find_best(self.drafts)]
-            if best is before or not best.has_room or best.strain < self.enough:
+        states = self._try_all(orientations.choices(net))
+        for _ in range(MAX_ROUNDS - 1):
+            best = self.drafts[states]
+            if not best.has_room or best.strain < self.enough:
                 break
-            before, net = best, best.net
-        return best
+            states = self._try_all(orientations.choices(best.net, states))
+            if self.drafts[states] is best:
+                break
+        return self.drafts[states]
+
+    def _try_all(self, groups: Iterable[list[NodeChoice]]) -> tuple[int, ...]:
+        """Build choices for several shapes of the net, and return the best so far."""
+        for choices in groups:
+            self._try(choices)
+            if self.drafts[find_best(self.drafts)].strain < self.enough:
+                break
+        return find_best(self.drafts)
 
     def _try(self, choices: list[NodeChoice]) -> None:
         """Build choices until it is clear that others will not help."""

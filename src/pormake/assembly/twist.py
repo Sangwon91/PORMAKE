@@ -39,6 +39,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 from .choice import SAME_COST
 from .contacts import DEFAULT_RADIUS
 from .edge_ends import BlockPoint, Blocks, EdgeEnds, Permutations, filled
@@ -569,7 +570,7 @@ def measure_joints(
     -------
     JointReport
     """
-    cell = topology.atoms.cell[:]
+    cell = cell_of(topology.atoms)
     if groups is None:
         groups = groups_by_slot(bbs)
     residuals = np.full((topology.n_slots, 2), np.nan)
@@ -624,10 +625,11 @@ def measure_joints(
         elif own.joins_nodes:
             residuals[edge.slot] = twist(near, far, np.linalg.norm(axis))
         else:
+            points = np.asarray(permutations[edge.slot])
             residuals[edge.slot] = [
                 twist(node, own.tips(point, frame, side))
                 for node, point, side in zip(
-                    (near, far), order, (-1, 1), strict=True
+                    (near, far), points, (-1, 1), strict=True
                 )
             ]
     return JointReport(residuals, strain)

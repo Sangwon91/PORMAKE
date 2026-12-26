@@ -41,7 +41,7 @@ def test_errors_of_the_scaled_net_move_no_atom(
         ).atoms
 
     expected = build()
-    resize = scaler._resize
+    resize = scaler.resize
     for seed in range(1, 5):
         rng = np.random.default_rng(seed)
 
@@ -51,7 +51,7 @@ def test_errors_of_the_scaled_net_move_no_atom(
             return resize(topology, edges, positions, cell)
 
         with monkeypatch.context() as patch:
-            patch.setattr(scaler, "_resize", disturb)
+            patch.setattr(scaler, "resize", disturb)
             found = build()
         moved = np.linalg.solve(
             expected.cell[:].T, (found.positions - expected.positions).T

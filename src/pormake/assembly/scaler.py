@@ -9,10 +9,10 @@ of the edges and the angles between them, and solves it with an analytic
 gradient driving SciPy's L-BFGS-B optimizer.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import combinations_with_replacement
-from typing import Literal, NamedTuple, overload
+from typing import TYPE_CHECKING, Literal, NamedTuple, overload
 
 import numpy as np
 import scipy.optimize
@@ -21,9 +21,23 @@ import scipy.sparse.linalg
 from numpy.typing import NDArray
 
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 from ..platform.log import logger
-from .edge_ends import Blocks, EdgeEnds, Permutations, filled, resolve_edge_ends
+from .edge_ends import (
+    Blocks,
+    EdgeEnds,
+    Permutations,
+    filled,
+    resize,
+    resolve_edge_ends,
+)
 from .layers import finite_axes
+
+if TYPE_CHECKING:
+    # The types of SciPy have no public name for this one.
+    from scipy.optimize._minimize import (
+        _MinimizeOptions,  # pyright: ignore[reportPrivateUsage]
+    )
 
 # Some nets can fold up without changing any length or angle, until nodes
 # that share no edge lie on top of each other. The nets of sound frameworks
@@ -41,7 +55,12 @@ SHAPE_WEIGHT = 0.01
 
 # The objective is almost flat along such changes of the shape, so it takes a
 # strict tolerance and a long memory to reach the same end from everywhere.
-SOLVER_OPTIONS = {"maxiter": 3000, "ftol": 1e-15, "gtol": 1e-8, "maxcor": 80}
+SOLVER_OPTIONS: "_MinimizeOptions" = {
+    "maxiter": 3000,
+    "ftol": 1e-15,
+    "gtol": 1e-8,
+    "maxcor": 80,
+}
 
 # Much more than rounding errors, much less than the changes by scaling.
 START_OFFSET = 1e-4
@@ -49,6 +68,28 @@ START_OFFSET = 1e-4
 # The blocks do not determine the cell if a strain of 10% raises the misfit by
 # less than 1% of this. For most nets it takes ten times as much.
 MIN_STIFFNESS = 0.2
+
+
+#: What building blocks can leave open of a cell.
+type LooseCell = Literal["volume", "shape"]
+
+
+class _ScalerResult(scipy.optimize.OptimizeResult):
+    """What the optimizer returns, and what the blocks leave open of the cell.
+
+    Attributes
+    ----------
+    x : numpy.ndarray
+        Scaled positions of all slots followed by the nine cell entries.
+    fun : float
+        The remaining misfit.
+    loose_cell : "volume", "shape" or None
+        What the building blocks do not determine of the cell.
+    """
+
+    x: NDArray[np.float64]
+    fun: float
+    loose_cell: LooseCell | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +196,7 @@ class Scaler:
         bbs: Blocks,
         perms: Permutations,
         return_result: Literal[True],
-    ) -> tuple[Topology, scipy.optimize.OptimizeResult]: ...
+    ) -> tuple[Topology, _ScalerResult]: ...
 
     def scale(
         self,
@@ -163,7 +204,7 @@ class Scaler:
         bbs: Blocks,
         perms: Permutations,
         return_result: bool = False,
-    ) -> Topology | tuple[Topology, scipy.optimize.OptimizeResult]:
+    ) -> Topology | tuple[Topology, _ScalerResult]:
         """Rescale a topology to match its assigned building blocks.
 
         Forms length/angle targets from the building blocks placed on
@@ -215,7 +256,7 @@ class Scaler:
         scaled = topology.atoms.get_scaled_positions(wrap=False)
         # Nets of crystals are in angstrom. From there the search can miss the
         # shape that it finds with edges of 1, which the nets of RCSR have.
-        cell = topology.atoms.cell[:]
+        cell = cell_of(topology.atoms)
         cell = cell / np.mean(_edge_lengths(scaled, cell, spokes))
         start = np.concatenate([scaled.reshape(-1), cell.reshape(-1)])
         goal = _Goal(pairs, targets / unit, weights)
@@ -254,7 +295,7 @@ class Scaler:
 
         scaled_positions = result.x[:-9].reshape(-1, 3)
         cell = result.x[-9:].reshape(3, 3) * np.sqrt(unit)
-        scaled_topology = _resize(topology, edges, scaled_positions, cell)
+        scaled_topology = resize(topology, edges, scaled_positions, cell)
 
         if return_result:
             return scaled_topology, result
@@ -463,7 +504,7 @@ def _minimize(
     regular: NDArray[np.float64],
     spokes: _Spokes,
     goal: _Goal,
-) -> scipy.optimize.OptimizeResult:
+) -> _ScalerResult:
     """Return the result of minimizing :func:`_objective`.
 
     A symmetric net can be on the ridge between two equal optima, where
@@ -482,13 +523,15 @@ def _minimize(
         value, gradient = _objective(x, min_volume, regular, spokes, goal)
         return value, gradient[free]
 
-    result = scipy.optimize.minimize(
+    found: scipy.optimize.OptimizeResult = scipy.optimize.minimize(
         objective,
         x0=x[free],
         jac=True,
         method="L-BFGS-B",
         options=SOLVER_OPTIONS,
     )
+    result = _ScalerResult()
+    result.update(found)
     x[free] = result.x
     result.x = x
     return result
@@ -531,7 +574,7 @@ def _cell_stiffness(
     traces = np.array(traces) / np.linalg.norm(traces)
 
     pair = np.arange(len(a))
-    by_position: scipy.sparse.csc_array = sum(
+    first_part, *other_parts = (
         sign
         * scipy.sparse.csc_array(
             (
@@ -546,6 +589,7 @@ def _cell_stiffness(
         for spoke, other in ((a, b), (b, a))
         for ends, sign in ((spokes.stop, 1.0), (spokes.start, -1.0))
     )
+    by_position = sum(other_parts, start=first_part)
     # A little stiffness against any movement keeps the equations solvable.
     diagonal = np.arange(s.size)
     normal = by_position.T @ by_position + scipy.sparse.csc_array(
@@ -556,8 +600,8 @@ def _cell_stiffness(
     stiffness = by_strain.T @ by_strain - coupling.T @ movement
     stiffness += 1e-9 * np.eye(len(stiffness))
     return (
-        np.linalg.eigvalsh(stiffness)[0],
-        1 / (traces @ np.linalg.solve(stiffness, traces)),
+        float(np.linalg.eigvalsh(stiffness)[0]),
+        float(1 / (traces @ np.linalg.solve(stiffness, traces))),
     )
 
 
@@ -594,36 +638,3 @@ def _edge_lengths(
     """Return the length of every spoke for given positions and cell."""
     fractional = scaled[spokes.stop] - scaled[spokes.start] + spokes.image
     return np.linalg.norm(fractional @ cell, axis=1)
-
-
-def _resize(
-    topology: Topology,
-    edges: Iterable[EdgeEnds],
-    scaled_positions: NDArray[np.float64],
-    cell: NDArray[np.float64],
-) -> Topology:
-    """Return a copy of a topology with new node positions and cell.
-
-    Edge slots are put back halfway between their nodes, and the neighbor
-    list keeps its order so that permutations found on the original
-    topology stay valid.
-    """
-    positions = scaled_positions @ cell
-    neighbors: list[list[tuple[int, NDArray[np.float64]]]] = [
-        [(0, np.zeros(3))] * len(topology.neighbor_list[slot])
-        for slot in range(topology.n_slots)
-    ]
-    for edge in edges:
-        i, j = edge.nodes
-        span = positions[j] - positions[i] + np.array(edge.image) @ cell
-
-        positions[edge.slot] = positions[i] + 0.5 * span
-        neighbors[edge.slot] = [(i, -0.5 * span), (j, 0.5 * span)]
-        neighbors[i][edge.connections[0]] = (edge.slot, 0.5 * span)
-        neighbors[j][edge.connections[1]] = (edge.slot, -0.5 * span)
-
-    scaled_topology = topology.copy()
-    scaled_topology.atoms.set_positions(positions)
-    scaled_topology.atoms.set_cell(cell)
-    scaled_topology.neighbor_list.set_data(neighbors)
-    return scaled_topology

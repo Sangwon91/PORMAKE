@@ -13,6 +13,7 @@ from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 from .edge_ends import Blocks
 
 # Heights closer than this (angstrom) are equal, so that rounding errors do not
@@ -53,7 +54,7 @@ def gather(topology: Topology) -> Topology:
     axes = finite_axes(topology)
     if not axes:
         return topology
-    cell = topology.atoms.cell[:]
+    cell = cell_of(topology.atoms)
     inverse = np.linalg.inv(cell)
 
     def whole_cells(vector: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -105,7 +106,7 @@ def pack(
     axes = finite_axes(net)
     if not axes:
         return
-    cell = net.atoms.cell[:]
+    cell = cell_of(net.atoms)
     repeating = np.delete(cell, axes, axis=0)
     # Layers and rods stand at right angles to the vectors that do not repeat.
     across = regular_cell[axes]

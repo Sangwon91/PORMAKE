@@ -17,7 +17,7 @@ turned against its neighbor by the same angle.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, override
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -184,6 +184,7 @@ class RestingBlocks(RigidBlocks):
         """
         self._held = _Held(arrangement, pieces, list(open_vectors))
 
+    @override
     def _rows(self, arrangement: Arrangement) -> Residuals:
         """Add the threads to all other interactions."""
         rows = super()._rows(arrangement)
@@ -196,6 +197,7 @@ class RestingBlocks(RigidBlocks):
         rest = np.logical_and.reduce([self.at_rest[e.bodies] for e in ends])
         return np.flatnonzero(rest)
 
+    @override
     def _collect_twists(self) -> None:
         """Take the twists of the crystal for the best ones."""
         super()._collect_twists()
@@ -236,6 +238,7 @@ class RestingBlocks(RigidBlocks):
         new = self.newcomers[body]
         return new is None or bool(new.is_same[point])
 
+    @override
     def _collect_hinge_twists(self) -> None:
         """Do the same around atoms with a soft angle."""
         super()._collect_hinge_twists()

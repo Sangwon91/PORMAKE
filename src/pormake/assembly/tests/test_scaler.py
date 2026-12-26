@@ -4,11 +4,10 @@ import numpy as np
 import pytest
 
 from pormake import Builder, Scaler, Topology
-from pormake.assembly.edge_ends import resolve_edge_ends
+from pormake.assembly.edge_ends import resize, resolve_edge_ends
 from pormake.assembly.scaler import (
     _collect_spokes,
     _pair_spokes,
-    _resize,
     _strain,
 )
 from pormake.nets.net import NetDescription, NetNode
@@ -117,7 +116,7 @@ def test_size_of_the_net_does_not_matter(hkust1, size):
     """Nets of crystals are in angstrom, those of RCSR have edges of 1."""
     topology, blocks, permutations = hkust1
     expected = Scaler().scale(topology, blocks, permutations)
-    resized = _resize(
+    resized = resize(
         topology,
         resolve_edge_ends(topology),
         topology.atoms.get_scaled_positions(wrap=False),

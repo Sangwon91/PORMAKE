@@ -121,7 +121,7 @@ class PlacedAtoms:
             if found is not None:
                 shifts, images = found
                 cell, _ = minkowski_reduce(primitive_basis(shifts) @ self.cell)
-                return PrimitiveCell(cell, images.min(axis=0))
+                return PrimitiveCell(np.asarray(cell), images.min(axis=0))
         return PrimitiveCell(self.cell, np.arange(len(self.x)))
 
     def equal_mirror_image(self, tolerance: float) -> bool:
