@@ -7,7 +7,7 @@ are those of :mod:`pormake.assembly.capping`.
 
 import re
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import chain
 from typing import NamedTuple
@@ -221,7 +221,7 @@ def _find_idle(
     A share of several small types may come from some of them only, which is
     as it should be.
     """
-    asked = defaultdict(list)
+    asked: defaultdict[str, list[EdgeType | int]] = defaultdict(list)
     for edge_type, amount in amounts.items():
         asked[amount].append(edge_type)
     return {
@@ -288,11 +288,11 @@ def _axis_to_others(topology: Topology, endless: Collection[int]) -> int:
 
 
 def take_out(
-    bbs: list,
+    bbs: Sequence[Block | None],
     topology: Topology,
     missing: Missing,
     cap: str | BuildingBlock,
-) -> list:
+) -> list[Block | None]:
     """Return the blocks by slot without those that are missing.
 
     Raises
@@ -302,16 +302,16 @@ def take_out(
     """
     try:
         linkers = [*missing.linkers, *chain(*missing.drawn.values())]
-        bbs = remove_linkers(topology, bbs, linkers, cap)
+        left: list[Block | None] = remove_linkers(topology, bbs, linkers, cap)
         if missing.nodes:
-            bbs = remove_nodes(topology, bbs, missing.nodes, cap)
-        return bbs
+            left = remove_nodes(topology, left, missing.nodes, cap)
+        return left
     except ValueError as error:
         raise SelectionError(f"This cannot be taken out. {error}.") from error
 
 
-def check_cap(reference: str, block: Block) -> None:
-    """Check a block that is to be a cap.
+def check_cap(reference: str, block: Block) -> BuildingBlock:
+    """Return a block that is to be a cap after checking it.
 
     Raises
     ------
@@ -328,3 +328,4 @@ def check_cap(reference: str, block: Block) -> None:
             f"{reference} cannot be a cap, as none of its atoms is bonded to "
             "its connection point."
         )
+    return block

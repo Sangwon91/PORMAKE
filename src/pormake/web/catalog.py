@@ -8,7 +8,7 @@ worst, two of them compute the same thing.
 import functools
 import io
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -40,6 +40,7 @@ from .blocks import (
     read_lattice,
 )
 from .messages import (
+    Facts,
     Failure,
     SelectionError,
     UnknownNameError,
@@ -77,7 +78,9 @@ class Catalog:
         Size of the largest net to open.
     """
 
-    def __init__(self, database: Database, runner: "Runner", max_slots: int):
+    def __init__(
+        self, database: Database, runner: "Runner", max_slots: int
+    ) -> None:
         """Keep the database; nothing is loaded yet."""
         self.database = database
         self._runner = runner
@@ -128,14 +131,20 @@ class Catalog:
             topology = nets.load_base(self.database, net)
         return OpenNet(topology, warnings=tuple(warnings))
 
-    def _run_apart(self, task, *arguments) -> OpenNet:
+    def _run_apart[*Arguments](
+        self,
+        task: Callable[[*Arguments, int], OpenNet | SelectionError],
+        *arguments: *Arguments,
+    ) -> OpenNet:
         """Open a net in a process with limits."""
         outcome = self._run(task, *arguments, self._max_slots)
         if isinstance(outcome, SelectionError):
             raise outcome
         return outcome
 
-    def _run(self, task, *arguments):
+    def _run[*Arguments, Result](
+        self, task: Callable[[*Arguments], Result], *arguments: *Arguments
+    ) -> Result:
         """Run a task about a net and explain why it did not end."""
         outcome = self._runner.run(task, *arguments)
         if isinstance(outcome, Failure):
@@ -147,7 +156,7 @@ class Catalog:
 
     def find_nets(
         self, coordination_numbers: list[int], periodicity: int | None
-    ) -> dict:
+    ) -> Facts:
         """List the nets whose nodes have these numbers of neighbors."""
         with collect_warnings() as warnings:
             found = self.database.find_topologies(
@@ -183,13 +192,15 @@ class Catalog:
             self._known_fits.cache_clear()
         return self.database.rcsr_topology_list
 
-    def describe_subgroups(self, net: Net, text: str | None) -> list[dict]:
+    def describe_subgroups(self, net: Net, text: str | None) -> list[Facts]:
         """List the next steps down in symmetry of a net."""
         topology = self.open_net(net, text).topology
         return self._run(nets.describe_subgroups, topology)
 
     @staticmethod
-    def _no_fits(net: Net, text: str | None, node_type: int) -> dict:
+    def _no_fits(
+        net: Net, text: str | None, node_type: int
+    ) -> dict[str, float]:
         """Start the store of the RMSDs known for a node type."""
         return {}
 
@@ -200,7 +211,8 @@ class Catalog:
         The directory may be one of the user, in which anything can be.
         """
         taken = periodic_block_index()
-        blocks, problems = {}, []
+        blocks: dict[str, BuildingBlock] = {}
+        problems = []
         for name in self.database.building_block_list:
             if name in taken:
                 problems.append(
@@ -267,7 +279,7 @@ class Catalog:
             f"{explain(name)}".strip()
         )
 
-    def describe_blocks(self) -> list[dict]:
+    def describe_blocks(self) -> list[Facts]:
         """Describe every bundled block; linkers for rods have a ``kind``."""
         described = [describe_block(block) for block in self.blocks.values()]
         for name, entry in periodic_block_index().items():
@@ -280,7 +292,7 @@ class Catalog:
 
     def iter_fits(
         self, net: Net, text: str | None, node_type: int
-    ) -> Iterator[dict]:
+    ) -> Iterator[Facts]:
         """Yield the RMSD of each block that has the right size.
 
         Single atoms come before the others, as ``N_octahedral_*`` for all
@@ -303,7 +315,7 @@ class Catalog:
         base_type = int(base.node_types[slot])
         known = self._known_fits(net.base, text, base_type)
 
-        def generate():
+        def generate() -> Iterator[Facts]:
             done = dict(known)
             for block, rmsd in done.items():
                 yield {"name": block, "rmsd": _finite(rmsd)}
@@ -425,13 +437,13 @@ USES = {
 }
 
 
-def describe_entry(entry: PeriodicBlockEntry) -> dict:
+def describe_entry(entry: PeriodicBlockEntry) -> Facts:
     """Return the same facts of a bundled rod or sheet without its file.
 
     There are too many to open all of them. ``nets`` and ``crystals`` say where it was
     found, and ``source`` from which crystal it was cut.
     """
-    where = [entry.refcode, entry.doi and f"doi:{entry.doi}"]
+    where = [entry.refcode, f"doi:{entry.doi}" if entry.doi else ""]
     n = entry.n_crystals
     found = " ".join(
         [
@@ -440,7 +452,7 @@ def describe_entry(entry: PeriodicBlockEntry) -> dict:
             *([f"with {', '.join(entry.linkers)}"] if entry.linkers else []),
         ]
     )
-    return {
+    facts: Facts = {
         "name": entry.name,
         "connection_points": entry.n_connection_points,
         "formula": entry.formula,
@@ -449,10 +461,13 @@ def describe_entry(entry: PeriodicBlockEntry) -> dict:
         "nets": list(entry.nets),
         "crystals": n,
         "source": ", ".join(filter(None, where)),
-    } | ({"note": found} if found else {})
+    }
+    if found:
+        facts["note"] = found
+    return facts
 
 
-def describe_block(block: Block) -> dict:
+def describe_block(block: Block) -> Facts:
     """Return the facts that help to choose a block.
 
     Rods and sheets have a ``kind`` and their periods, and all numbers are
@@ -460,7 +475,7 @@ def describe_block(block: Block) -> dict:
     """
     # Connection points, called X, have the atomic number 0.
     real_atoms = block.atoms[block.atoms.numbers != 0]
-    description = {
+    description: Facts = {
         "name": block.name,
         "connection_points": block.n_connection_points,
         "formula": real_atoms.get_chemical_formula(),
@@ -485,13 +500,13 @@ def describe_block(block: Block) -> dict:
     return description
 
 
-def block_structure(block: Block) -> dict:
+def block_structure(block: Block) -> Facts:
     """Return the atoms and bonds of a block for the 3D view.
 
     A rod or sheet is repeated a few times. ``open_bonds`` holds both ends of
     the bonds with which it goes on.
     """
-    structure = {"repeats": 1, "open_bonds": []}
+    structure: Facts = {"repeats": 1, "open_bonds": []}
     bonds = np.asarray(block.bonds, dtype=int).reshape(-1, 2)
     if isinstance(block, PeriodicBlock):
         repeats = 3

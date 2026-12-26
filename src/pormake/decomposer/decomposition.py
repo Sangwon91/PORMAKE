@@ -14,8 +14,8 @@ from pathlib import Path
 import numpy as np
 
 from ..database.net_identity import default_database
-from .contents import Inventory, take_stock, without
-from .crystal import read_crystal
+from .contents import Content, Inventory, take_stock, without
+from .crystal import Crystal, read_crystal
 from .cutting import find_cuts
 from .elements import HYDROGEN
 from .errors import DecompositionError
@@ -28,10 +28,10 @@ from .matching import Colors
 from .network import find_network
 from .options import CONVENTIONS, POINTS_OF_EXTENSION, check_options
 from .periods import with_shortest_periods
-from .proof import prove
+from .proof import Proof, prove
 from .recognition import recognize, recognize_without_hydrogen
 from .redesign import Design
-from .units import find_units, take_apart
+from .units import Unit, find_units, take_apart
 
 # Copies of a unit that differ by more than this (angstrom) are mentioned.
 _WORTH_MENTIONING = 0.1
@@ -317,14 +317,14 @@ class Decomposition:
         Without ``ambiguous="accept"`` there are none.
     """
 
-    crystal: object
+    crystal: Crystal
     convention: str
-    units: list
-    frameworks: list
-    contents: list
-    warnings: list
-    proof: object = field(default=None, repr=False)
-    doubts: list = field(default_factory=list)
+    units: list[Unit]
+    frameworks: list[FrameworkNet]
+    contents: list[Content]
+    warnings: list[str]
+    proof: Proof | None = field(default=None, repr=False)
+    doubts: list[str] = field(default_factory=list)
 
     @property
     def name(self):

@@ -12,6 +12,7 @@ from pathlib import Path
 import ase
 import numpy as np
 from ase.io.extxyz import key_val_str_to_dict
+from numpy.typing import NDArray
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
@@ -178,13 +179,14 @@ def read_block_file(path: Path) -> Block:
         if n_declared < 1:
             raise ValueError("the number of atoms must be positive")
         atoms = read_building_block_xyz(path)
+        block: Block
         problem = _find_problem_in_file(atoms, n_declared)
         if not problem and repeats:
-            block = PeriodicBlock(path)
-            problem = _find_loose_point(block)
+            block = rod = PeriodicBlock(path)
+            problem = _find_loose_point(rod)
         elif not problem:
-            block = BuildingBlock(path)
-            problem = _find_problem(block, atoms.info["bonds"] is not None)
+            block = molecule = BuildingBlock(path)
+            problem = _find_problem(molecule, atoms.info["bonds"] is not None)
     except Exception as error:
         detail = str(error) if isinstance(error, ValueError) else repr(error)
         detail = detail.removeprefix(f"{path.stem}: ")
@@ -203,7 +205,7 @@ def _header(text: str) -> str:
     return [*text.split("\n", 2), ""][1]
 
 
-def read_lattice(text: str) -> np.ndarray | None:
+def read_lattice(text: str) -> NDArray[np.float64] | None:
     """Return the vectors along which the block in a file repeats.
 
     Returns
@@ -233,7 +235,8 @@ def read_lattice(text: str) -> np.ndarray | None:
     if pbc not in ([False, False, True], [True, True, False]):
         raise ValueError("pbc is neither 'F F T' nor 'T T F'")
     # The extended XYZ format stores the lattice vectors as columns.
-    return lattice.T[pbc]
+    vectors: NDArray[np.float64] = lattice.T[pbc]
+    return vectors
 
 
 def _find_problem_in_file(atoms: ase.Atoms, n_declared: int) -> str:

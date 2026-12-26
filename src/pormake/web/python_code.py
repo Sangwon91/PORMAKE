@@ -49,21 +49,22 @@ def python_code(
     """
     endless = selection.find_endless(topology, endless_files)
 
-    def load(reference):
+    def load(reference: str | None) -> str:
         return write_load(reference, endless_files) if reference else "None"
 
     imports, lines = _write_net(selection.net, steps)
     lines += ["", "node_bbs = {"]
-    for t in node_coordination(topology):
-        if t in selection.nodes:
-            lines.append(f"    {t}: {load(selection.nodes[t])},")
+    for node_type in node_coordination(topology):
+        if node_type in selection.nodes:
+            call = load(selection.nodes[node_type])
+            lines.append(f"    {node_type}: {call},")
         else:
-            lines.append(f"    {t}: None,  # choose a building block")
+            lines.append(f"    {node_type}: None,  # choose a building block")
     lines.append("}")
     blocks = "topology, node_bbs"
-    edges = dict(selection.edges)
+    edges: dict[EdgeType | int, str | None] = {**selection.edges}
     if not (endless or selection.slots or missing):
-        edges |= _name_joined_nodes(selection, topology)
+        edges.update(_name_joined_nodes(selection, topology))
     if edges:
         lines.append("edge_bbs = {")
         for t in sorted(edges, key=edge_order):
@@ -205,7 +206,7 @@ def _write_blocks_by_slot(
     call that loads one.
     """
     # Every slot needs a block of its own, so the loops load them anew.
-    slots_of = defaultdict(list)
+    slots_of: defaultdict[str, list[int]] = defaultdict(list)
     for i in sorted(slots):
         slots_of[slots[i]].append(i)
     lines = []
@@ -322,7 +323,7 @@ def _write_missing(
     if defects.cap_block:
         cap = ", cap"
 
-    def remove(function, slots):
+    def remove(function: str, slots: list[int]) -> str:
         call = f"bbs = {function}(topology, bbs, "
         return f"{call}{wrap(slots, len(call) + len(cap))}{cap})"
 
@@ -354,7 +355,7 @@ def _write_missing(
     return "\n".join(lines).split("\n")
 
 
-def _write_net(net: Net, steps: Sequence[str]) -> tuple[list, list]:
+def _write_net(net: Net, steps: Sequence[str]) -> tuple[list[str], list[str]]:
     """Return the imports and the lines that make the net."""
     imports = []
     copies = "" if net.copies is None else f", copies={net.copies}"
@@ -394,14 +395,14 @@ def _write_net(net: Net, steps: Sequence[str]) -> tuple[list, list]:
 
 def _name_joined_nodes(
     selection: Selection, topology: Topology
-) -> dict[EdgeType, None]:
+) -> dict[EdgeType | int, None]:
     """Return the types of edges that join equal nodes without a linker.
 
     ``Builder.build_by_type`` warns of them unless they are given.
     """
     pairs = topology.edge_types.tolist()
     return {
-        tuple(pairs[i]): None
+        (pairs[i][0], pairs[i][1]): None
         for i in sorted(selection.empty_edges(topology))
         if pairs[i][0] == pairs[i][1]
         and int(topology.node_types[i]) not in selection.edges
@@ -460,7 +461,7 @@ def _build_periodic(
     ]
 
 
-def wrap(items: list, indent: int) -> str:
+def wrap(items: Sequence[object], indent: int) -> str:
     """Write a list over as many lines as it takes."""
     text = pprint.pformat(items, width=78 - indent, compact=True)
     return text.replace("\n", "\n" + " " * indent)

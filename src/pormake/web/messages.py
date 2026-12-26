@@ -8,6 +8,9 @@ from dataclasses import dataclass
 
 from ..platform.log import logger
 
+#: An object of JSON for the page, or a part of one. Its script knows what is in it.
+type Facts = dict[str, object]
+
 
 class SelectionError(ValueError):
     """The chosen net and building blocks cannot be used as asked.
@@ -25,7 +28,7 @@ class SelectionError(ValueError):
         As given; empty if no choice helps.
     """
 
-    def __init__(self, message: object, choices: dict | None = None):
+    def __init__(self, message: object, choices: Facts | None = None) -> None:
         """Keep the choices next to the message."""
         super().__init__(message)
         self.choices = choices or {}
@@ -71,7 +74,7 @@ class Failure:
 class _WarningCollector(logging.Handler):
     """Collect the warnings of the thread that creates it."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(logging.WARNING)
         self.messages: list[str] = []
         self._thread = threading.get_ident()

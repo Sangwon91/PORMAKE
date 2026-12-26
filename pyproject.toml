@@ -135,7 +135,6 @@ module = [
     "pormake.decomposer.*",
     "pormake.experimental.*",
     "pormake.packing.*",
-    "pormake.web.*",
 ]
 ignore_errors = true
 

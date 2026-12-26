@@ -10,7 +10,7 @@ import inspect
 import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field, fields, replace
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
 from ..blocks.building_block import BuildingBlock
@@ -64,8 +64,11 @@ class Options:
     max_enlarged_atoms: int = MAX_ENLARGED_ATOMS
     symmetrize: bool = False
 
-    def changed(self) -> dict:
-        """Return the options that differ from the defaults."""
+    def changed(self) -> dict[str, Any]:
+        """Return the options that differ from the defaults.
+
+        They are Any, as each is an argument with a type of its own.
+        """
         return {
             option.name: getattr(self, option.name)
             for option in fields(self)
@@ -155,7 +158,7 @@ class Selection:
             parts.append(self.packing.describe())
         return plain_text("-".join(parts))[:100]
 
-    def builder_options(self) -> dict:
+    def builder_options(self) -> dict[str, Any]:
         """Return the arguments of Builder.build that differ from its own."""
         options = self.options.changed()
         if self.mirror != "auto":
@@ -212,7 +215,9 @@ class Selection:
         references = self.references_by_slot(topology)
         return {i for i in topology.edge_indices.tolist() if not references[i]}
 
-    def turns_without(self, missing: Collection[int]) -> dict:
+    def turns_without(
+        self, missing: Collection[int]
+    ) -> dict[int, tuple[int, ...]]:
         """Return the turns of the slots that keep their block."""
         return {i: t for i, t in self.turns.items() if i not in missing}
 
@@ -251,7 +256,7 @@ class Blocks(NamedTuple):
     """
 
     nodes: dict[int, Block]
-    edges: dict[EdgeType | int, BuildingBlock | None]
+    edges: dict[EdgeType | int, Block | None]
     slots: dict[int, Block | None]
     missing: Missing | None = None
     cap: str | BuildingBlock = "H"
@@ -263,6 +268,7 @@ class Blocks(NamedTuple):
 
     def by_slot(self, topology: Topology) -> list[Block | None]:
         """Return the block of every slot, as the builders take them."""
+        bbs: list[Block | None]
         bbs = Builder().make_bbs_by_type(topology, self.nodes, self.edges)
         for i, block in self.slots.items():
             bbs[i] = None if block is None else block.copy()
@@ -276,7 +282,7 @@ def plain_text(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.+-]+", "_", text)
 
 
-def edge_order(edge_type: EdgeType | int) -> tuple:
+def edge_order(edge_type: EdgeType | int) -> tuple[int, ...]:
     """Sort types of edges before classes, and those from -1 downwards."""
     if isinstance(edge_type, int):
         return (1, -edge_type)
@@ -382,27 +388,15 @@ def resolve_blocks(
     check_places(selection, topology)
 
     @functools.cache
-    def resolve(reference):
-        return resolve_reference(reference, load) if reference else None
+    def resolve(reference: str) -> Block:
+        return resolve_reference(reference, load)
 
     blocks = Blocks(
         {t: resolve(selection.nodes[t]) for t in coordination},
-        {t: resolve(reference) for t, reference in selection.edges.items()},
-        {i: resolve(reference) for i, reference in selection.slots.items()},
+        {t: resolve(r) if r else None for t, r in selection.edges.items()},
+        {i: resolve(r) if r else None for i, r in selection.slots.items()},
     )
-    nodes, edges = [], []
-    for t, cn in coordination.items():
-        reference = selection.nodes[t]
-        nodes.append(_Place(f"node type {t}", reference, blocks.nodes[t], cn))
-    for t, reference in selection.edges.items():
-        name = f"edge type {format_edge_type(t)}"
-        edges.append(_Place(name, reference, blocks.edges[t], 2))
-    for i, reference in selection.slots.items():
-        t = int(topology.node_types[i])
-        places = edges if t < 0 else nodes
-        needed = 2 if t < 0 else coordination[t]
-        places.append(_Place(f"slot {i}", reference, blocks.slots[i], needed))
-    edges = [place for place in edges if place.block is not None]
+    nodes, edges = _list_places(selection, topology, blocks)
 
     if selection.defects:
         endless = [
@@ -440,6 +434,30 @@ def resolve_blocks(
     return blocks
 
 
+def _list_places(
+    selection: Selection, topology: Topology, blocks: Blocks
+) -> tuple[list[_Place], list[_Place]]:
+    """Return the places on nodes and those on edges that hold a block."""
+    coordination = node_coordination(topology)
+    nodes, edges = [], []
+    for t, cn in coordination.items():
+        reference = selection.nodes[t]
+        nodes.append(_Place(f"node type {t}", reference, blocks.nodes[t], cn))
+    for edge_type, reference in selection.edges.items():
+        name = f"edge type {format_edge_type(edge_type)}"
+        linker = blocks.edges[edge_type]
+        if linker is not None:
+            edges.append(_Place(name, reference, linker, 2))
+    for i, reference in selection.slots.items():
+        t = int(topology.node_types[i])
+        places = edges if t < 0 else nodes
+        needed = 2 if t < 0 else coordination[t]
+        block = blocks.slots[i]
+        if block is not None:
+            places.append(_Place(f"slot {i}", reference, block, needed))
+    return nodes, edges
+
+
 def resolve_cap(cap: str, load: BlockLoader) -> str | BuildingBlock:
     """Return the symbol of an element, or the block of a reference."""
     if cap in ELEMENTS:
@@ -453,8 +471,7 @@ def resolve_cap(cap: str, load: BlockLoader) -> str | BuildingBlock:
             f"{cap!r} is neither the symbol of an element, such as H, nor a "
             "building block."
         ) from error
-    check_cap(cap, block)
-    return block
+    return check_cap(cap, block)
 
 
 def check_places(selection: Selection, topology: Topology) -> None:
@@ -466,10 +483,10 @@ def check_places(selection: Selection, topology: Topology) -> None:
         If a type or slot does not exist, or a node has no block.
     """
     coordination = node_coordination(topology)
-    for t in selection.nodes:
-        if t not in coordination:
+    for node_type in selection.nodes:
+        if node_type not in coordination:
             raise SelectionError(
-                f"{topology.name} has no node type {t}. Its node types are "
+                f"{topology.name} has no node type {node_type}. Its node types are "
                 f"{', '.join(map(str, coordination))}."
             )
     edge_types = list_edge_types(topology)
@@ -520,10 +537,14 @@ def _check_periodic(
 
     Whether the connection points come out even is left to the builder.
     """
-    endless = [p for p in nodes if isinstance(p.block, PeriodicBlock)]
-    strands = [p for p in edges if isinstance(p.block, PeriodicBlock)]
-    for place in strands:
-        kind = kind_of(place.block)
+    endless = [
+        (p, p.block) for p in nodes if isinstance(p.block, PeriodicBlock)
+    ]
+    strands = [
+        (p, p.block) for p in edges if isinstance(p.block, PeriodicBlock)
+    ]
+    for place, block in strands:
+        kind = kind_of(block)
         if topology.periodicity != 3:
             raise SelectionError(
                 f"{place.reference} is a {kind}, which goes on the nodes of a "
@@ -534,13 +555,13 @@ def _check_periodic(
                 f"{place.reference} is a {kind}, which goes on edges only "
                 "together with the nodes at their ends."
             )
-    for place in endless:
-        _check_room(place, topology, bool(strands))
-    kind = kind_of(endless[0].block)
+    for place, block in endless:
+        _check_room(place, block, topology, bool(strands))
+    kind = kind_of(endless[0][1])
     if topology.periodicity == 3:
         for place in edges:
             n = place.block.n_connection_points
-            if place not in strands and n % 2:
+            if not isinstance(place.block, PeriodicBlock) and n % 2:
                 raise SelectionError(
                     f"{place.reference} has {n} connection points, but a "
                     f"linker on a net with {kind}s needs an even number, half "
@@ -555,12 +576,13 @@ def _check_periodic(
         )
 
 
-def _check_room(place: _Place, topology: Topology, is_marked: bool) -> None:
+def _check_room(
+    place: _Place, block: PeriodicBlock, topology: Topology, is_marked: bool
+) -> None:
     """Check that a rod or sheet can lie on a net.
 
     ``is_marked`` tells whether edges of the net hold rods or sheets.
     """
-    block = place.block
     kind = kind_of(block)
     if topology.periodicity == 3:
         if is_marked or list_strands(topology, block.periodicity):
@@ -600,9 +622,12 @@ def iter_blocks(
     return _iter_slots(topology, blocks.nodes, blocks.edges, blocks.slots)
 
 
-def _iter_slots(
-    topology: Topology, nodes: Mapping, edges: Mapping, slots: Mapping
-) -> Iterator[tuple[int, object]]:
+def _iter_slots[Choice](
+    topology: Topology,
+    nodes: Mapping[int, Choice],
+    edges: Mapping[EdgeType | int, Choice],
+    slots: Mapping[int, Choice],
+) -> Iterator[tuple[int, Choice | None]]:
     """Yield every slot with what was chosen for it or for its type."""
     pairs = topology.edge_types.tolist()
     for i, t in enumerate(topology.node_types.tolist()):
@@ -611,4 +636,5 @@ def _iter_slots(
         elif t >= 0:
             yield i, nodes.get(t)
         else:
-            yield i, edges.get(t, edges.get(tuple(pairs[i])))
+            first, second = pairs[i]
+            yield i, edges.get(t, edges.get((first, second)))

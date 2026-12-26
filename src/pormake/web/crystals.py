@@ -11,15 +11,16 @@ import warnings
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import TypedDict
 
 import ase
 import ase.io
 from ase.data import chemical_symbols, covalent_radii
 
 from ..blocks.periodic_block import cut_blocks, find_bonds
-from ..platform.cif import write_cif
+from ..platform.cif import Bond, write_cif
 from .catalog import block_files, block_structure, describe_block
-from .messages import SelectionError, collect_warnings
+from .messages import Facts, SelectionError, collect_warnings
 from .python_code import quote, wrap
 
 #: Larger crystals are no use on the page and take long to search for bonds.
@@ -30,7 +31,28 @@ _TOO_CLOSE = 0.6
 _MAX_KINDS = 60
 
 
-def read_crystal(name: str, text: str) -> dict | SelectionError:
+class _Kind(TypedDict):
+    """Bonds whose ends look the same.
+
+    Attributes
+    ----------
+    ends : list of str
+        The atom at each end, with those next to it.
+    pairs : list of list of int
+        The atoms of every bond.
+    n : int
+        How many there are.
+    length : float
+        Of the last one.
+    """
+
+    ends: list[str]
+    pairs: list[list[int]]
+    n: int
+    length: float
+
+
+def read_crystal(name: str, text: str) -> Facts | SelectionError:
     """Describe a crystal and all of its bonds.
 
     Bonds that look the same from both of their ends, however far one
@@ -44,12 +66,17 @@ def read_crystal(name: str, text: str) -> dict | SelectionError:
     pairs = [(bond.i, bond.j) for bond in bonds]
     labels = _label_atoms(crystal.numbers.tolist(), pairs)
     surroundings = _surroundings(crystal.numbers.tolist(), pairs)
-    kinds = {}
+    kinds: dict[tuple[tuple[str, int], ...], _Kind] = {}
     for bond in bonds:
         ends = sorted((surroundings[i], labels[i]) for i in (bond.i, bond.j))
         kind = kinds.setdefault(
             tuple(ends),
-            {"ends": [text for text, _ in ends], "pairs": [], "n": 0},
+            {
+                "ends": [text for text, _ in ends],
+                "pairs": [],
+                "n": 0,
+                "length": 0.0,
+            },
         )
         kind["n"] += 1
         kind["length"] = bond.length
@@ -73,7 +100,7 @@ def read_crystal(name: str, text: str) -> dict | SelectionError:
 
 def cut_crystal(
     name: str, text: str, cuts: Sequence[tuple[int, int]]
-) -> dict | SelectionError:
+) -> Facts | SelectionError:
     """Cut bonds of a crystal and describe the blocks that come out.
 
     Of units that are bonded in the same way, only the first is described.
@@ -91,10 +118,10 @@ def cut_crystal(
                 "directions. Choose more bonds to cut."
             )
         return SelectionError(f"The crystal cannot be cut: {error}")
-    first = {}
-    members = Counter()
+    first: dict[tuple[int, ...], int] = {}
+    members = Counter[tuple[int, ...]]()
     for number, unit in enumerate(units):
-        pairs = [tuple(map(int, pair)) for pair in unit.bonds]
+        pairs = [(int(i), int(j)) for i, j in unit.bonds]
         key = tuple(sorted(_label_atoms(unit.atoms.numbers.tolist(), pairs)))
         first.setdefault(key, number)
         members[key] += 1
@@ -156,7 +183,8 @@ def _parse(name: str, text: str) -> ase.Atoms:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            crystal = ase.io.read(io.StringIO(text), format="cif")
+            # One structure, unless a list of them is asked for.
+            crystal: ase.Atoms = ase.io.read(io.StringIO(text), format="cif")  # type: ignore[assignment]
     except Exception as error:  # the reader raises all kinds
         raise SelectionError(
             f"{name} is not a readable CIF file ({type(error).__name__}: "
@@ -178,7 +206,7 @@ def _label_atoms(numbers: list[int], pairs: list[tuple[int, int]]) -> list[int]:
     Every round takes the labels of the neighbors into account, until no
     more atoms are told apart.
     """
-    neighbors = [[] for _ in numbers]
+    neighbors: list[list[int]] = [[] for _ in numbers]
     for i, j in pairs:
         neighbors[i].append(j)
         neighbors[j].append(i)
@@ -200,7 +228,7 @@ def _surroundings(
     numbers: list[int], pairs: list[tuple[int, int]]
 ) -> list[str]:
     """Write every atom with the atoms next to it, such as ``C(CO2)``."""
-    neighbors = [Counter() for _ in numbers]
+    neighbors = [Counter[str]() for _ in numbers]
     for i, j in pairs:
         neighbors[i][chemical_symbols[numbers[j]]] += 1
         neighbors[j][chemical_symbols[numbers[i]]] += 1
@@ -216,7 +244,7 @@ def _surroundings(
     ]
 
 
-def _find_disorder(crystal: ase.Atoms, bonds: list) -> list[str]:
+def _find_disorder(crystal: ase.Atoms, bonds: list[Bond]) -> list[str]:
     """Say what suggests that not all atoms are there at the same time."""
     found = []
     occupancy = crystal.info.get("occupancy") or {}
@@ -243,7 +271,7 @@ def _find_disorder(crystal: ase.Atoms, bonds: list) -> list[str]:
     return found
 
 
-def crystal_cif(crystal: ase.Atoms, bonds: list) -> str:
+def crystal_cif(crystal: ase.Atoms, bonds: list[Bond]) -> str:
     """Return the crystal with its bonds as the 3D view reads it."""
     with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
         path = Path(directory) / "crystal.cif"

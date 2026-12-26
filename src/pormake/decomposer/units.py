@@ -279,7 +279,7 @@ class Unit:
 
     name: str
     kind: str
-    block: object
+    block: BuildingBlock | PeriodicBlock
     members: list
     count: int
     known_as: str | None = None

@@ -14,10 +14,11 @@ import ipaddress
 import json
 import re
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from importlib.resources import files
+from wsgiref.types import StartResponse, WSGIEnvironment
 
 from ..assembly.builder import MAX_ENLARGED_ATOMS
 from ..blocks.building_block import BuildingBlock
@@ -46,7 +47,7 @@ from .catalog import (
     net_file,
     read_upload,
 )
-from .combinations import Combinations
+from .combinations import Combinations, Place
 from .defects import (
     MAX_SEED,
     Defects,
@@ -59,6 +60,7 @@ from .identity import describe_identity, known_nets
 from .kept import Kept, key_of
 from .messages import (
     BusyError,
+    Facts,
     Failure,
     NetUnavailableError,
     SelectionError,
@@ -67,6 +69,7 @@ from .messages import (
 )
 from .nets import (
     MAX_SHEETS,
+    EdgeType,
     Net,
     OpenNet,
     describe_topology,
@@ -76,7 +79,7 @@ from .nets import (
     parse_symmetry,
 )
 from .packings import MAX_NETS, SLIP, Packing
-from .processes import Runner
+from .processes import Events, Runner
 from .python_code import (
     python_code,
     python_code_of_all,
@@ -84,6 +87,7 @@ from .python_code import (
 )
 from .selection import (
     BUILDER_MIRRORS,
+    Blocks,
     Options,
     Selection,
     check_places,
@@ -165,10 +169,15 @@ class Limits:
     seconds: float = 300
 
 
+#: The JSON object that came with a request. Anything can be in it, so its values
+#: are objects until somebody has looked at them.
+type Body = Mapping[str, object]
+
+
 class _RequestError(Exception):
     """A request that is answered with an error status and a sentence."""
 
-    def __init__(self, status: HTTPStatus, message: str):
+    def __init__(self, status: HTTPStatus, message: str) -> None:
         super().__init__(message)
         self.status = status
 
@@ -181,7 +190,7 @@ class _Response:
         body: bytes | Iterator[bytes],
         content_type: str = "application/json; charset=utf-8",
         status: HTTPStatus = HTTPStatus.OK,
-    ):
+    ) -> None:
         self.body = body
         self.content_type = content_type
         self.status = status
@@ -219,7 +228,7 @@ class Application:
         database: Database | None = None,
         hosts: Iterable[str] = (),
         limits: Limits | None = None,
-    ):
+    ) -> None:
         """Prepare the routes; nets are loaded on demand."""
         self._limits = limits = limits or Limits()
         database = database or Database()
@@ -297,7 +306,9 @@ class Application:
         """Stop the batches and remove their files. The rest needs no end."""
         self._batches.close()
 
-    def __call__(self, environ: dict, start_response: Callable):
+    def __call__(
+        self, environ: WSGIEnvironment, start_response: StartResponse
+    ) -> Iterable[bytes]:
         """Answer one request, as :pep:`3333` describes."""
         try:
             response = self._respond(environ)
@@ -310,12 +321,13 @@ class Application:
         except (NetUnavailableError, RcsrError) as error:
             # The reason names directories of this computer.
             logger.warning("%s", error.__cause__ or error)
+            problem = str(error)
             if isinstance(error, RcsrError):
-                error = "The data of RCSR is not available."
+                problem = "The data of RCSR is not available."
             response = _json_response(
                 {
-                    "error": f"{error} The terminal PORMAKE runs in shows the "
-                    "reason."
+                    "error": f"{problem} The terminal PORMAKE runs in shows "
+                    "the reason."
                 },
                 HTTPStatus.SERVICE_UNAVAILABLE,
             )
@@ -351,7 +363,7 @@ class Application:
             return [response.body]
         return response.body
 
-    def _respond(self, environ: dict) -> _Response:
+    def _respond(self, environ: WSGIEnvironment) -> _Response:
         """Check a request, find its handler and call it."""
         # WSGI passes the bytes of the path as Latin-1 characters.
         path = (
@@ -379,7 +391,7 @@ class Application:
             )
         raise _RequestError(HTTPStatus.NOT_FOUND, "There is nothing here.")
 
-    def _check_origin(self, environ: dict, path: str) -> None:
+    def _check_origin(self, environ: WSGIEnvironment, path: str) -> None:
         """Refuse requests that another web site may have caused.
 
         A site can point its own name at this address (DNS rebinding), which
@@ -451,22 +463,13 @@ class Application:
             names = self._catalog.database.rcsr_topology_list
         return _json_response({"names": names, "warnings": warnings})
 
-    def _find_nets(self, body: dict) -> _Response:
+    def _find_nets(self, body: Body) -> _Response:
         """List the nets for blocks with these numbers of connection points."""
-        numbers = body.get("coordination_numbers")
-        if (
-            not isinstance(numbers, list)
-            or not 0 < len(numbers) <= _MAX_SEARCHED_NUMBERS
-            or not all(type(n) is int and n > 0 for n in numbers)
-        ):
-            raise SelectionError(
-                "Give the numbers of connection points of your blocks, such "
-                "as 6 or 3 4."
-            )
+        numbers = _read_coordination(body)
         periodicity = _integer(body, "periodicity", None, 1, 3)
         return _json_response(self._catalog.find_nets(numbers, periodicity))
 
-    def _update_topologies(self, body: dict) -> _Response:
+    def _update_topologies(self, body: Body) -> _Response:
         """Download what changed at RCSR and list its nets."""
         if not self._updating.acquire(blocking=False):
             raise _RequestError(
@@ -496,25 +499,25 @@ class Application:
             self._updating.release()
         return _json_response({"names": names, "warnings": warnings})
 
-    def _open_net(self, body: dict) -> tuple[Net, OpenNet, str | None]:
+    def _open_net(self, body: Body) -> tuple[Net, OpenNet, str | None]:
         """Open the net that a request is about."""
         net = _read_net(body)
         text = _uploads(body).get(net.name) if net.is_file else None
         return net, self._catalog.open_net(net, text), text
 
-    def _topology(self, body: dict) -> _Response:
+    def _topology(self, body: Body) -> _Response:
         """Describe a net."""
         _, opened, _ = self._open_net(body)
         return _json_response(describe_topology(opened))
 
-    def _subgroups(self, body: dict) -> _Response:
+    def _subgroups(self, body: Body) -> _Response:
         """List the ways to lower the symmetry of a net by one step."""
         net, _, text = self._open_net(body)
         return _json_response(
             {"subgroups": self._catalog.describe_subgroups(net, text)}
         )
 
-    def _identity(self, body: dict) -> _Response:
+    def _identity(self, body: Body) -> _Response:
         """Say which known net a net is, as the last line of a stream.
 
         The stream ends the comparison when the visitor leaves.
@@ -532,7 +535,7 @@ class Application:
             },
         )
 
-    def _net_file(self, body: dict) -> _Response:
+    def _net_file(self, body: Body) -> _Response:
         """Write a net as CIF, or as CGD, which has no options."""
         file_format = body.get("format", "cif")
         if file_format not in ("cif", "cgd"):
@@ -547,7 +550,7 @@ class Application:
             {"cif": net_file(opened.topology, with_edges, scale)}
         )
 
-    def _fits(self, body: dict) -> _Response:
+    def _fits(self, body: Body) -> _Response:
         """Stream one line of JSON per building block, as they are compared."""
         node_type = parse_node_type(_text(body, "node_type"))
         net, _, text = self._open_net(body)
@@ -558,7 +561,7 @@ class Application:
                 "Too many comparisons are running. Try again in a moment.",
             )
 
-        def lines():
+        def lines() -> Iterator[bytes]:
             try:
                 yield b"\n"
                 for fit in fits:
@@ -588,13 +591,13 @@ class Application:
         """Return the atoms and bonds of a building block."""
         return _json_response(block_structure(self._catalog.block(name)))
 
-    def _check_upload(self, body: dict) -> _Response:
+    def _check_upload(self, body: Body) -> _Response:
         """Describe an uploaded block and how it fits a net.
 
         The file is not kept. The page sends it again with each build.
         """
         block = read_upload(_text(body, "filename"), _text(body, "text"))
-        fits = {}
+        fits: dict[int, float] = {}
         if "topology" in body:
             _, opened, _ = self._open_net(body)
             fits = _compare(opened.topology, block)
@@ -605,7 +608,7 @@ class Application:
     def _load_block(self, uploads: dict[str, str]) -> Callable[[str], Block]:
         """Return the function that loads a block by its name."""
 
-        def load(name):
+        def load(name: str) -> Block:
             if not is_file(name):
                 return self._catalog.block(name)
             if name not in uploads:
@@ -616,13 +619,13 @@ class Application:
 
         return load
 
-    def _block_files(self, body: dict) -> _Response:
+    def _block_files(self, body: Body) -> _Response:
         """Write a block, or its mirror image, in the formats there are."""
         load = self._load_block(_uploads(body))
         block = resolve_reference(_text(body, "block"), load)
         return _json_response(block_files(block))
 
-    def _turns(self, body: dict) -> _Response:
+    def _turns(self, body: Body) -> _Response:
         """List the ways to put a block on a slot, and compare the fit."""
         slot = parse_slot(_text(body, "slot"))
         load = self._load_block(_uploads(body))
@@ -637,7 +640,12 @@ class Application:
             raise SelectionError(f"The block does not go on slot {slot}.")
         return _json_response({"turns": find_turns(topology, slot, block)})
 
-    def _run_crystal(self, task: Callable, body: dict, *arguments) -> dict:
+    def _run_crystal[*Arguments](
+        self,
+        task: Callable[[str, str, *Arguments], Facts | SelectionError],
+        body: Body,
+        *arguments: *Arguments,
+    ) -> Facts:
         """Run a task about an uploaded crystal in a process of its own."""
         name, text = _read_crystal_name(body), _text(body, "text")
         outcome = self._crystals.run(task, name, text, *arguments)
@@ -650,18 +658,18 @@ class Application:
             raise outcome
         return outcome
 
-    def _crystal(self, body: dict) -> _Response:
+    def _crystal(self, body: Body) -> _Response:
         """Describe a crystal and its bonds."""
         return _json_response(self._run_crystal(crystals.read_crystal, body))
 
-    def _cut_crystal(self, body: dict) -> _Response:
+    def _cut_crystal(self, body: Body) -> _Response:
         """Cut bonds of a crystal and return the blocks."""
         cuts = _read_cuts(body)
         return _json_response(
             self._run_crystal(crystals.cut_crystal, body, cuts)
         )
 
-    def _crystal_code(self, body: dict) -> _Response:
+    def _crystal_code(self, body: Body) -> _Response:
         """Write the Python code that cuts a crystal and saves blocks."""
         names = body.get("names", {})
         if not isinstance(names, dict):
@@ -673,7 +681,7 @@ class Application:
         )
         return _json_response({"code": code})
 
-    def _take_apart(self, body: dict) -> _Response:
+    def _take_apart(self, body: Body) -> _Response:
         """Find blocks and net of a crystal, and stream what is known.
 
         One line has the parts, the next one the proof, and the last one what
@@ -688,41 +696,56 @@ class Application:
             0,
             decompositions.MAX_SECONDS,
         )
-        return self._run_decomposition(
-            decompositions.take_apart,
+        return self._answer_about(
             body,
-            min(asked, most),
-            most,
-            in_parts=True,
+            lambda name, text, options, max_atoms: self._decompositions.start(
+                decompositions.take_apart,
+                name,
+                text,
+                options,
+                max_atoms,
+                min(asked, most),
+                most,
+                in_parts=True,
+            ),
         )
 
-    def _rebuild(self, body: dict) -> _Response:
+    def _rebuild(self, body: Body) -> _Response:
         """Build a crystal from its parts, some of them exchanged."""
         load = self._load_block(_uploads(body))
         blocks = {
             name: resolve_reference(reference, load)
             for name, reference in _read_exchange(body).items()
         }
-        return self._run_decomposition(
-            decompositions.rebuild, body, blocks, *_read_target(body)
-        )
-
-    def _run_decomposition(
-        self, task: Callable, body: dict, *arguments, in_parts: bool = False
-    ) -> _Response:
-        """Stream what a task finds out about an uploaded crystal."""
-        name, text = _read_crystal_name(body), _text(body, "text")
-        options = _read_ways(body)
-        try:
-            events = self._decompositions.start(
-                task,
+        net, framework = _read_target(body)
+        return self._answer_about(
+            body,
+            lambda name, text, options, max_atoms: self._decompositions.start(
+                decompositions.rebuild,
                 name,
                 text,
                 options,
-                self._limits.atoms,
-                *arguments,
-                in_parts=in_parts,
-            )
+                max_atoms,
+                blocks,
+                net,
+                framework,
+            ),
+        )
+
+    def _answer_about(
+        self,
+        body: Body,
+        start: Callable[[str, str, decompositions.Options, int], Events[Facts]],
+    ) -> _Response:
+        """Stream what a task finds out about an uploaded crystal.
+
+        ``start`` starts it with the name and the text of the file, the options, and
+        the largest number of atoms.
+        """
+        name, text = _read_crystal_name(body), _text(body, "text")
+        options = _read_ways(body)
+        try:
+            events = start(name, text, options, self._limits.atoms)
         except BusyError:
             raise _RequestError(
                 HTTPStatus.SERVICE_UNAVAILABLE,
@@ -731,7 +754,7 @@ class Application:
             ) from None
         return _stream(events, _explain_stop)
 
-    def _decomposition_code(self, body: dict) -> _Response:
+    def _decomposition_code(self, body: Body) -> _Response:
         """Write the Python code that takes a crystal apart."""
         code = decompositions.decomposition_code(
             _read_crystal_name(body),
@@ -742,7 +765,7 @@ class Application:
         )
         return _json_response({"code": code})
 
-    def _code(self, body: dict) -> _Response:
+    def _code(self, body: Body) -> _Response:
         """Write the Python code for a selection, finished or not."""
         selection = _read_selection(body)
         _, opened, _ = self._open_net(body)
@@ -759,7 +782,7 @@ class Application:
         )
         return _json_response({"code": code} | facts)
 
-    def _build(self, body: dict) -> _Response:
+    def _build(self, body: Body) -> _Response:
         """Build a structure and stream the result.
 
         Blank lines show that the build is running. The last line is the
@@ -767,7 +790,7 @@ class Application:
         """
         return self._run_build(builds.build_or_pack, body)
 
-    def _count_room(self, body: dict) -> _Response:
+    def _count_room(self, body: Body) -> _Response:
         """Tell how many nets like the chosen structure have room.
 
         The answer is a stream like that of a build.
@@ -776,7 +799,14 @@ class Application:
         only_one = {**body, "nets": 1, "inverted": False}
         return self._run_build(builds.count_room, only_one, arrangement)
 
-    def _run_build(self, task: Callable, body: dict, *arguments) -> _Response:
+    def _run_build[*Arguments](
+        self,
+        task: Callable[
+            [Selection, Topology, Blocks, int, bytes | None, *Arguments], Facts
+        ],
+        body: Body,
+        *arguments: *Arguments,
+    ) -> _Response:
         """Stream what a task finds out about the structure of a request."""
         selection = _read_selection(body)
         load = self._load_block(_uploads(body))
@@ -809,7 +839,7 @@ class Application:
             events, _explain_failure, lambda built: self._kept.put(key, built)
         )
 
-    def _start_batch(self, body: dict) -> _Response:
+    def _start_batch(self, body: Body) -> _Response:
         """Build every combination of some blocks, whoever is looking."""
         combinations = _read_combinations(body)
         load = self._load_block(_uploads(body))
@@ -844,7 +874,7 @@ class Application:
             ) from None
         return _json_response({"id": batch.id})
 
-    def _batch_code(self, body: dict) -> _Response:
+    def _batch_code(self, body: Body) -> _Response:
         """Write the Python code for many combinations."""
         combinations = _read_combinations(body)
         _, opened, _ = self._open_net(body)
@@ -877,14 +907,14 @@ class Application:
         """Stream what comes out of a batch, from its start."""
         batch = self._batch(batch_id)
 
-        def lines():
+        def lines() -> Iterator[bytes]:
             yield b"\n"
             for event in batch.watch():
                 yield b"\n" if event is None else _to_json(event) + b"\n"
 
         return _Response(_started(lines()), "application/x-ndjson")
 
-    def _stop_batch(self, body: dict, batch_id: str) -> _Response:
+    def _stop_batch(self, body: Body, batch_id: str) -> _Response:
         """End a batch; what is finished stays."""
         self._batch(batch_id).is_stopping = True
         return _json_response({})
@@ -898,27 +928,27 @@ class Application:
             )
         return _json_response(result)
 
-    def _batch_table(self, body: dict, batch_id: str) -> _Response:
+    def _batch_table(self, body: Body, batch_id: str) -> _Response:
         """Write the numbers of structures as comma-separated values."""
         table = self._batch(batch_id).table(_numbers(body))
         return _json_response({"csv": table})
 
-    def _batch_files(self, body: dict, batch_id: str) -> _Response:
+    def _batch_files(self, body: Body, batch_id: str) -> _Response:
         """Stream a ZIP file with structures and their numbers."""
         parts = self._batch(batch_id).archive(_numbers(body))
         return _Response(parts, "application/zip")
 
 
 def _find_missing(
-    selection: Selection, topology: Topology, body: dict
-) -> tuple[Missing | None, dict]:
+    selection: Selection, topology: Topology, body: Body
+) -> tuple[Missing | None, Facts]:
     """Find the slots that lose their block, and describe them for the page.
 
     What is wrong with them is said right away, not only by a build.
     """
     if not selection.defects:
         return None, {}
-    problem = {}
+    problem: Facts = {}
     empty = selection.empty_edges(topology)
     endless = selection.find_endless(topology, _read_endless(body))
     missing = find_missing(selection.defects, topology, empty, endless)
@@ -932,7 +962,7 @@ def _find_missing(
         format_edge_type(t): [len(slots), missing.pools[t]]
         for t, slots in missing.drawn.items()
     }
-    facts = {
+    facts: Facts = {
         "slots": sorted(missing.slots),
         "drawn": drawn,
         "notes": missing.notes,
@@ -940,7 +970,7 @@ def _find_missing(
     return missing, {"missing": facts | problem}
 
 
-def _explain_failure(failure: Failure) -> dict:
+def _explain_failure(failure: Failure) -> Facts:
     """Make the last line of a build that brought no result."""
     if failure.what.startswith("failed"):
         return {"error": f"The build {failure.what}"}
@@ -950,7 +980,7 @@ def _explain_failure(failure: Failure) -> dict:
     }
 
 
-def _explain_stop(failure: Failure) -> dict:
+def _explain_stop(failure: Failure) -> Facts:
     """Make the last line of a crystal that was not taken apart."""
     if failure.what.startswith("failed"):
         return {"error": "This crystal cannot be read. The file is damaged."}
@@ -970,8 +1000,8 @@ def _compare(topology: Topology, block: Block) -> dict[int, float]:
 
 
 def _stream(
-    events: Iterator,
-    explain: Callable[[Failure], dict],
+    events: Events[Facts],
+    explain: Callable[[Failure], Facts],
     keep: Callable[[bytes], None] | None = None,
 ) -> _Response:
     """Answer with the events of a task as JSON lines.
@@ -981,15 +1011,19 @@ def _stream(
     the visitor.
     """
 
-    def lines():
+    def lines() -> Iterator[bytes]:
         try:
             yield b"\n"
             for event in events:
                 if isinstance(event, Failure):
                     event = explain(event)
-                if keep and event and "kept" in event:
-                    keep(event.pop("kept"))
-                yield b"\n" if event is None else _to_json(event) + b"\n"
+                if event is None:
+                    yield b"\n"
+                    continue
+                kept = event.pop("kept", None) if keep else None
+                if keep and isinstance(kept, bytes):
+                    keep(kept)
+                yield _to_json(event) + b"\n"
         finally:
             events.close()
 
@@ -1016,7 +1050,7 @@ def _bad_request(message: str) -> _RequestError:
     return _RequestError(HTTPStatus.BAD_REQUEST, message)
 
 
-def _read_json(environ: dict) -> dict:
+def _read_json(environ: WSGIEnvironment) -> Body:
     """Read the JSON object in the body of a request."""
     # Other sites cannot send this type without asking first, which fails.
     content_type = environ.get("CONTENT_TYPE", "").split(";")[0].strip()
@@ -1049,7 +1083,7 @@ def _read_json(environ: dict) -> dict:
     return body
 
 
-def _text(body: dict, key: str) -> str:
+def _text(body: Body, key: str) -> str:
     """Return a string of the body."""
     value = body.get(key)
     if not isinstance(value, str):
@@ -1061,7 +1095,7 @@ def _text(body: dict, key: str) -> str:
     return value
 
 
-def _uploads(body: dict) -> dict[str, str]:
+def _uploads(body: Body) -> dict[str, str]:
     """Return the files that came with a request by their names."""
     uploads = body.get("uploads", {})
     if not isinstance(uploads, dict):
@@ -1069,27 +1103,35 @@ def _uploads(body: dict) -> dict[str, str]:
     return {name: _text(uploads, name) for name in uploads}
 
 
-def _integer(body: dict, key: str, default, low: int, high: int):
+def _integer[Default: int | None](
+    body: Body, key: str, default: Default, low: int, high: int
+) -> int | Default:
     """Return a whole number within bounds, or the default without one."""
     value = body.get(key, default)
     if value is default:
-        return value
+        return default
     if type(value) is not int or not low <= value <= high:
         raise _bad_request(f"{key} must be a whole number, {low} to {high}.")
     return value
 
 
-def _number(body: dict, key: str, default, low: float, high: float):
+def _number[Default: float | None](
+    body: Body, key: str, default: Default, low: float, high: float
+) -> float | Default:
     """Return a number within bounds, or the default without one."""
     value = body.get(key, default)
     if value is default:
-        return value
-    if type(value) not in (int, float) or not low <= value <= high:
+        return default
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not low <= value <= high
+    ):
         raise _bad_request(f"{key} must be a number from {low} to {high}.")
     return float(value)
 
 
-def _flag(body: dict, key: str, default: bool) -> bool:
+def _flag(body: Body, key: str, default: bool) -> bool:
     """Return a yes or no of the body."""
     value = body.get(key, default)
     if not isinstance(value, bool):
@@ -1097,7 +1139,7 @@ def _flag(body: dict, key: str, default: bool) -> bool:
     return value
 
 
-def _read_net(body: dict) -> Net:
+def _read_net(body: Body) -> Net:
     """Read which net a request is about."""
     net = Net(
         name=_text(body, "topology"),
@@ -1115,6 +1157,21 @@ def _read_net(body: dict) -> Net:
     return net
 
 
+def _read_coordination(body: Body) -> list[int]:
+    """Read numbers of connection points to find nets for."""
+    numbers = body.get("coordination_numbers")
+    if (
+        not isinstance(numbers, list)
+        or not 0 < len(numbers) <= _MAX_SEARCHED_NUMBERS
+        or not all(type(n) is int and n > 0 for n in numbers)
+    ):
+        raise SelectionError(
+            "Give the numbers of connection points of your blocks, such as 6 "
+            "or 3 4."
+        )
+    return numbers
+
+
 def _is_file_name(name: str) -> bool:
     """Tell whether a name is one that a file on any system can have."""
     return (
@@ -1124,7 +1181,7 @@ def _is_file_name(name: str) -> bool:
     )
 
 
-def _read_crystal_name(body: dict) -> str:
+def _read_crystal_name(body: Body) -> str:
     """Return the name of the file that a crystal comes from."""
     name = _text(body, "filename")
     if not (_is_file_name(name) and name.lower().endswith(".cif")):
@@ -1135,24 +1192,27 @@ def _read_crystal_name(body: dict) -> str:
     return name
 
 
-def _read_ways(body: dict) -> decompositions.Options:
+def _read_ways(body: Body) -> decompositions.Options:
     """Return how a crystal is to be taken apart."""
-    chosen = {
-        name: body.get(name, values[0])
-        for name, values in decompositions.CHOICES.items()
-    }
-    for name, value in chosen.items():
-        if value not in decompositions.CHOICES[name]:
-            raise _bad_request(
-                f"{name} must be one of "
-                f"{', '.join(decompositions.CHOICES[name])}."
-            )
+
+    def choose(name: str) -> str:
+        choices = decompositions.CHOICES[name]
+        value = body.get(name, choices[0])
+        for choice in choices:
+            if choice == value:
+                return choice
+        raise _bad_request(f"{name} must be one of {', '.join(choices)}.")
+
     return decompositions.Options(
-        **chosen, hydrogen_bonds=_flag(body, "hydrogen_bonds", False)
+        convention=choose("convention"),
+        solvent=choose("solvent"),
+        hydrogen=choose("hydrogen"),
+        ambiguous=choose("ambiguous"),
+        hydrogen_bonds=_flag(body, "hydrogen_bonds", False),
     )
 
 
-def _read_exchange(body: dict) -> dict[str, str]:
+def _read_exchange(body: Body) -> dict[str, str]:
     """Return the new blocks by the names of the units they replace."""
     blocks = body.get("blocks", {})
     if not isinstance(blocks, dict) or len(blocks) > decompositions.MAX_UNITS:
@@ -1160,15 +1220,15 @@ def _read_exchange(body: dict) -> dict[str, str]:
     return {unit: _text(blocks, unit) for unit in blocks}
 
 
-def _read_target(body: dict) -> tuple[str, int]:
+def _read_target(body: Body) -> tuple[str, int]:
     """Return the shape of the net and the framework to build."""
     net = body.get("net", "crystal")
-    if net not in ("ideal", "crystal"):
+    if not isinstance(net, str) or net not in ("ideal", "crystal"):
         raise _bad_request("net must be ideal or crystal.")
     return net, _integer(body, "framework", 0, 0, 1000)
 
 
-def _read_cuts(body: dict) -> list[tuple[int, int]]:
+def _read_cuts(body: Body) -> list[tuple[int, int]]:
     """Return the pairs of atoms to separate, each once and in order."""
     cuts = body.get("cuts", [])
     if not isinstance(cuts, list) or not all(
@@ -1181,7 +1241,7 @@ def _read_cuts(body: dict) -> list[tuple[int, int]]:
     return sorted({(min(pair), max(pair)) for pair in cuts})
 
 
-def _numbers(body: dict) -> list[int] | None:
+def _numbers(body: Body) -> list[int] | None:
     """Return the structures that a request is about, ``None`` for all."""
     numbers = body.get("numbers")
     if numbers is None:
@@ -1193,14 +1253,12 @@ def _numbers(body: dict) -> list[int] | None:
     return list(dict.fromkeys(numbers))
 
 
-def _read_combinations(body: dict) -> Combinations:
+def _read_combinations(body: Body) -> Combinations:
     """Read a selection that has a list of blocks for every place."""
-    groups = {}
-    for name, parse in (
-        ("nodes", parse_node_type),
-        ("edges", parse_edge_type),
-        ("slots", parse_slot),
-    ):
+
+    def read[Key](
+        name: str, parse: Callable[[str], Key]
+    ) -> dict[Key, tuple[str, ...]]:
         group = body.get(name, {})
         if not isinstance(group, dict) or not all(
             isinstance(blocks, list)
@@ -1209,14 +1267,21 @@ def _read_combinations(body: dict) -> Combinations:
             for blocks in group.values()
         ):
             raise _bad_request(f"{name} must be an object of lists of names.")
-        groups[name] = {
+        return {
             parse(key): tuple(dict.fromkeys(blocks))
             for key, blocks in group.items()
         }
+
+    nodes = read("nodes", parse_node_type)
+    edges = read("edges", parse_edge_type)
+    slots = read("slots", parse_slot)
+    groups = ("nodes", "edges", "slots")
     combinations = Combinations(
         _read_selection({k: v for k, v in body.items() if k not in groups}),
-        **groups,
-        follows=_read_follows(body, groups["nodes"]),
+        nodes=nodes,
+        edges=edges,
+        slots=slots,
+        follows=_read_follows(body, nodes),
     )
     n = len(combinations)
     if n > MAX_COMBINATIONS:
@@ -1227,13 +1292,17 @@ def _read_combinations(body: dict) -> Combinations:
     return combinations
 
 
-def _read_follows(body: dict, nodes: dict) -> dict:
+def _read_follows(body: Body, nodes: Collection[int]) -> dict[Place, int]:
     """Read which places share the rod or sheet of a node type."""
     follows = body.get("follows", {})
     if not isinstance(follows, dict):
         raise _bad_request("follows must be an object.")
-    found = {}
-    for name, parse in (("nodes", parse_node_type), ("edges", parse_edge_type)):
+    found: dict[Place, int] = {}
+    readers: list[tuple[str, Callable[[str], EdgeType | int]]] = [
+        ("nodes", parse_node_type),
+        ("edges", parse_edge_type),
+    ]
+    for name, parse in readers:
         group = follows.get(name, {})
         if not isinstance(group, dict) or not all(
             type(t) is int and t in nodes for t in group.values()
@@ -1243,7 +1312,7 @@ def _read_follows(body: dict, nodes: dict) -> dict:
     return found
 
 
-def _read_endless(body: dict) -> list[str]:
+def _read_endless(body: Body) -> list[str]:
     """Read which files hold rods or sheets.
 
     Files are not always sent, so only the page knows what is in them.
@@ -1256,7 +1325,7 @@ def _read_endless(body: dict) -> list[str]:
     return names
 
 
-def _read_defects(body: dict) -> Defects:
+def _read_defects(body: Body) -> Defects:
     """Read what is to be left out of a structure."""
     slots = body.get("removed", [])
     if not isinstance(slots, list) or not all(
@@ -1276,7 +1345,7 @@ def _read_defects(body: dict) -> Defects:
     )
 
 
-def _read_packing(body: dict) -> Packing:
+def _read_packing(body: Body) -> Packing:
     """Read how the pieces of a structure are to be packed."""
     return Packing(
         stacking=_text(body, "stacking") if "stacking" in body else "",
@@ -1288,7 +1357,7 @@ def _read_packing(body: dict) -> Packing:
     )
 
 
-def _read_taken(body: dict) -> set[str]:
+def _read_taken(body: Body) -> set[str]:
     """Read the titles that belong to other structures."""
     taken = body.get("taken", [])
     if not isinstance(taken, list) or not all(
@@ -1298,10 +1367,12 @@ def _read_taken(body: dict) -> set[str]:
     return set(taken)
 
 
-def _read_selection(body: dict) -> Selection:
+def _read_selection(body: Body) -> Selection:
     """Read a selection the way the page writes it."""
 
-    def blocks(key, parse_type):
+    def blocks[Key](
+        key: str, parse_type: Callable[[str], Key]
+    ) -> dict[Key, str]:
         group = body.get(key, {})
         if not isinstance(group, dict):
             raise _bad_request(f"{key} must be an object.")

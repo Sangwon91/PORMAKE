@@ -11,10 +11,10 @@ import signal
 import threading
 import time
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
-from typing import Any
+from typing import Any, Literal, overload
 
 from ..platform.bounded import memory_of
 from ..platform.log import console_log_handler, logger
@@ -26,6 +26,11 @@ _HEARTBEAT_SECONDS = 0.1
 
 # Copying this process instead would copy its threads' locks as they are.
 _PROCESSES = multiprocessing.get_context("spawn")
+
+
+# What a task sends has no type here: it comes out of a pipe. That is why it is
+# Any in this module. :meth:`Runner.start` says that it is what the task returns.
+type Events[Result] = Generator[Result | Failure | None, None, None]
 
 
 class _End:
@@ -52,16 +57,35 @@ class Runner:
         max_bytes: float,
         max_seconds: float,
         patience: float = 1.5,
-    ):
+    ) -> None:
         """Start with all places free."""
         self._patience = patience
         self._places = threading.BoundedSemaphore(places)
         self._max_bytes = max_bytes
         self._max_seconds = max_seconds
 
+    @overload
+    def start[*Arguments, Result](
+        self,
+        task: Callable[[*Arguments], Result],
+        *arguments: *Arguments,
+        in_parts: Literal[False] = False,
+    ) -> Events[Result]: ...
+
+    @overload
+    def start[*Arguments, Result](
+        self,
+        task: Callable[[*Arguments], Iterator[Result]],
+        *arguments: *Arguments,
+        in_parts: Literal[True],
+    ) -> Events[Result]: ...
+
     def start(
-        self, task: Callable, *arguments: Any, in_parts: bool = False
-    ) -> Iterator:
+        self,
+        task: Callable[..., object],
+        *arguments: object,
+        in_parts: bool = False,
+    ) -> Events[Any]:
         """Start a task and return its events.
 
         Parameters
@@ -104,14 +128,18 @@ class Runner:
         next(events)
         return events
 
-    def run(self, task: Callable, *arguments: Any) -> Any:
+    def run[*Arguments, Result](
+        self, task: Callable[[*Arguments], Result], *arguments: *Arguments
+    ) -> Result | Failure:
         """Run a task to its end and return what :meth:`start` yields last."""
-        *_, outcome = self.start(task, *arguments)
+        events: Iterator[Any] = self.start(task, *arguments)
+        *_, last = events
+        outcome: Result | Failure = last
         return outcome
 
     def _watch(
         self, process: BaseProcess, receiver: Connection, in_parts: bool
-    ) -> Iterator:
+    ) -> Events[Any]:
         """Yield signs of life, and parts, until the task ends."""
         try:
             yield None
@@ -127,7 +155,9 @@ class Runner:
         if not isinstance(outcome, _End):
             yield outcome
 
-    def _await(self, process: BaseProcess, receiver: Connection) -> Iterator:
+    def _await(
+        self, process: BaseProcess, receiver: Connection
+    ) -> Generator[None, None, Any]:
         """Yield signs of life until the task sends something; return it.
 
         The limits are enforced from here, because no thread of the task can
@@ -135,7 +165,8 @@ class Runner:
         """
         deadline = time.monotonic() + self._max_seconds
         while not receiver.poll(_HEARTBEAT_SECONDS):
-            if memory_of(process.pid) > self._max_bytes:
+            # A process that was started has a number.
+            if process.pid and memory_of(process.pid) > self._max_bytes:
                 size = self._max_bytes / 2**30
                 return Failure(
                     f"was stopped at {size:.3g} GB of memory", "--max-memory"
@@ -159,7 +190,11 @@ def _receive(process: BaseProcess, receiver: Connection) -> Any:
         return Failure(f"crashed (exit code {process.exitcode})")
 
 
-def _work(sender: Connection, task: Callable, arguments: tuple) -> None:
+def _work(
+    sender: Connection,
+    task: Callable[..., object],
+    arguments: tuple[object, ...],
+) -> None:
     """Run ``task`` in this new process and send what comes out of it."""
     # Ctrl+C in the terminal reaches this process, too. The page ends it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -180,5 +215,6 @@ def _work(sender: Connection, task: Callable, arguments: tuple) -> None:
 
 def _end_with_page() -> None:
     """End this process when the page is gone, however that ended."""
-    multiprocessing.parent_process().join()
-    os._exit(0)
+    if page := multiprocessing.parent_process():
+        page.join()
+        os._exit(0)

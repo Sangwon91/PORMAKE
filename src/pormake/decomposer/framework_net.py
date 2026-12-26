@@ -6,7 +6,9 @@ from functools import cached_property
 
 from ..database.net_identity import identify
 from .blocks_by_type import choose_by_type, units_on_net
+from .crystal import Crystal
 from .errors import DecompositionError
+from .network import Network
 from .rebuild import (
     ideal_net,
     net_of_crystal,
@@ -90,8 +92,8 @@ class FrameworkNet(NamedNet):
         Known nets.
     """
 
-    crystal: object
-    network: object
+    crystal: Crystal
+    network: Network
     units: list
     copies: int
     database: object = field(repr=False)

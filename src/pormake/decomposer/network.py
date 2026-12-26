@@ -14,6 +14,7 @@ import numpy as np
 
 from ..nets.periodic_graph import PeriodicGraph
 from .graph import HOME, add, subtract
+from .units import Part
 
 
 @dataclass(frozen=True, eq=False)
@@ -72,7 +73,7 @@ class Network:
         layers only the first one or two rows are translations of it.
     """
 
-    part: object
+    part: Part
     vertices: list
     edges: list
     basis: np.ndarray
