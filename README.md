@@ -24,6 +24,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Command line and web page](#command-line-and-web-page)
+- [With an AI agent](#with-an-ai-agent)
 - [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [bent linkers](#13-bent-linkers-zif-8) · [taking a crystal apart](#14-taking-a-crystal-apart) · [partial charges](#15-partial-charges) · [exact symmetry](#16-blocks-with-exact-symmetry)
 - [How to cite](#how-to-cite)
 - [Contributions](#contributions)
@@ -217,6 +218,17 @@ pormake web --nets my-nets --building-blocks my-blocks --max-atoms 60000 --max-m
 ```
 
 With `--offline`, the page never downloads nets from RCSR.
+
+## With an AI agent
+
+Agents such as Claude Code and Codex may know only an old version of PORMAKE, and the names of the building blocks tell them nothing. The folder [`skills/pormake`](./skills/pormake/SKILL.md) is a skill that explains how to choose blocks, build, and check the result. Copy it to where your agent looks for skills, such as `.claude/skills/` or `.agents/skills/` in your project:
+
+```bash
+git clone --depth 1 https://github.com/Sangwon91/PORMAKE.git
+mkdir -p .claude/skills && cp -R PORMAKE/skills/pormake .claude/skills/
+```
+
+Then ask for what you need, for example "Build UiO-66 with an amino group on every linker and a tenth of the linkers missing".
 
 ## Examples
 
