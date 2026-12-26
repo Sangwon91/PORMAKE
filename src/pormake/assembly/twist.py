@@ -74,6 +74,9 @@ SAME_ENERGY = 0.3
 SAME_BEND = 0.05
 TWISTS = np.radians(np.arange(0, 360, TWIST_STEP))
 
+# The components of a vector that follow each one, and those before it.
+_NEXT, _LAST = [1, 2, 0], [2, 0, 1]
+
 # Weights of the squared gap (angstrom) and bend (radians) of the bond between
 # two blocks. Force fields have about these ratios to the barrier of a
 # conjugated bond, which is 2 in the units used here.
@@ -246,7 +249,8 @@ class Groups:
 def connection_groups(bb: BuildingBlock) -> Groups:
     """Return the :class:`Groups` of a building block."""
     bonded = _bonded(bb)
-    hidden = set(bb.connection_point_indices.tolist())
+    points = bb.connection_point_indices.tolist()
+    hidden = set(points)
 
     attached = bb.anchors.tolist()
     members = []
@@ -268,7 +272,7 @@ def connection_groups(bb: BuildingBlock) -> Groups:
     corners = _find_corners(bb.atoms.positions)
     straight = bb.is_edge and is_straight(bb)
     return Groups(
-        connection_normals(bb),
+        _normals(bb.atoms.positions, bonded, points, attached),
         bb.atoms.positions[atoms] - bb.connection_points[:, np.newaxis],
         bonds,
         bb.atoms.numbers[atoms],
@@ -298,7 +302,7 @@ def _find_corners(positions: NDArray[np.float64]) -> tuple[int, int, int]:
     first = 0
     arms = positions - positions[first]
     second = int(np.argmax(np.sum(arms**2, axis=1)))
-    heights = np.cross(arms, arms[second])
+    heights = cross_rows(arms, arms[second])
     return first, second, int(np.argmax(np.sum(heights**2, axis=1)))
 
 
@@ -344,15 +348,27 @@ def connection_normals(bb: BuildingBlock) -> NDArray[np.float64]:
         zero where the group is not planar, like a CH2 group or a metal, and
         at open ends.
     """
-    bonded = _bonded(bb)
+    return _normals(
+        bb.atoms.positions,
+        _bonded(bb),
+        bb.connection_point_indices.tolist(),
+        bb.anchors.tolist(),
+    )
+
+
+def _normals(
+    positions: NDArray[np.float64],
+    bonded: list[list[int]],
+    points: list[int],
+    attached: list[int],
+) -> NDArray[np.float64]:
+    """Return the normals next to connection points and the atoms behind them."""
     return np.array(
         [
             np.zeros(3)
             if atom < 0
-            else _group_normal(bb.atoms.positions, bonded, point, atom)
-            for point, atom in zip(
-                bb.connection_point_indices, bb.anchors, strict=True
-            )
+            else _group_normal(positions, bonded, point, atom)
+            for point, atom in zip(points, attached, strict=True)
         ]
     )
 
@@ -501,11 +517,9 @@ def coplanar_twist(first: Tips, second: Tips) -> float | None:
 def is_straight(bb: BuildingBlock) -> bool:
     """Return whether all atoms of a linker lie on its axis."""
     first, second = bb.connection_points
-    offsets = np.cross(bb.atoms.positions - first, unit(second - first))
-    straight: bool = (
-        np.linalg.norm(offsets, axis=1).max() < STRAIGHT_LINKER_RADIUS
-    )
-    return straight
+    offsets = cross_rows(bb.atoms.positions - first, unit(second - first))
+    farthest = np.linalg.norm(offsets, axis=1).max()
+    return bool(farthest < STRAIGHT_LINKER_RADIUS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -681,10 +695,19 @@ def axis_frame(axis: ArrayLike) -> NDArray[np.float64]:
 def unit(vectors: ArrayLike) -> NDArray[np.float64]:
     """Return vectors scaled to length one."""
     vectors = np.asarray(vectors, dtype=float)
-    scaled: NDArray[np.float64] = vectors / np.linalg.norm(
-        vectors, axis=-1, keepdims=True
-    )
+    # Several times faster than numpy.linalg.norm for a single vector.
+    squares = np.add.reduce(vectors * vectors, axis=-1, keepdims=True)
+    scaled: NDArray[np.float64] = vectors / np.sqrt(squares)
     return scaled
+
+
+def cross_rows(
+    first: NDArray[np.float64], second: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Return cross products, much faster than NumPy for short lists."""
+    a, b = first[..., _NEXT], second[..., _NEXT]
+    c, d = first[..., _LAST], second[..., _LAST]
+    return a * d - c * b
 
 
 def cross(

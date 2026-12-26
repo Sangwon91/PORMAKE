@@ -15,6 +15,8 @@
 - Integers that number pairs or places are made with 64 bits, `np.int64`. The default integer
   of NumPy has 32 bits in web browsers (Pyodide), where the number of a pair of atoms
   overflowed without an error. Overlaps went unnoticed, and blocks settled elsewhere.
+- NumPy has no fast linear algebra in web browsers, but SciPy has: a product of two full
+  matrices takes ten times as long there with `@` as with `scipy.linalg.blas`.
 - No result depends on `hash()`. Python has other hashes in a browser, in another order, so
   that a choice among equal atoms by their hashes was another one there. Name what is equal
   by its content or by a number from a dictionary.
@@ -125,6 +127,7 @@ angle. All weights below are relative to the first term.
 | `N_REFINEMENTS`, `REFINEMENT` | 6, 4 | `src/pormake/assembly/laying_linkers.py` | The best angle is refined so often, each time with a step that is smaller by this factor, down to 0.001 degrees. With steps of 1 degree, an error of 1e-6 in the net moved a linker by a whole step, and the next ones with it |
 | `STAY_WEIGHT` | 0.1 | `src/pormake/assembly/laying_linkers.py` | Weight of a squared turn (radian). It keeps a linker in its place where all angles are the same |
 | `SAME_TWIST` | 0.01 | `src/pormake/assembly/laying_linkers.py` | If a linker was turned by less (degree), its neighbours are not looked at again |
+| `MAX_AT_ONCE` | 1,000,000 | `src/pormake/assembly/linker_states.py` | Up to this many distances are found at once, for several states of the linkers. It limits memory: a million take 16 MB. The result does not depend on it |
 | `NO_CLASH` | 1e-4 | `src/pormake/assembly/laying_linkers.py` | An overlap that costs less is none: two atoms that are too close by 0.001 ångström |
 | `MAX_CLASH_SWEEPS` | 5 | `src/pormake/assembly/laying_linkers.py` | How often all linkers are turned in this way, since one can get in the way of another |
 | `MAX_OUT_OF_PLANE_SPREAD` | 0.25 | `src/pormake/assembly/twist.py` | A group is planar below this ratio. It separates sp2 atoms from sp3 atoms and metal centres in the bundled blocks |
@@ -264,7 +267,7 @@ derivative.
 | `NO_HINDRANCE`, `STEADY` | 0.1, 1e-3 | `src/pormake/assembly/leaning_linkers.py` | A start is only relaxed with contacts from the beginning if they matter: if they add more than this fraction of `SAME_STRAIN`, or if one of the last two steps still lowered the strain by more than the second fraction. With 1 instead of 0.1, a better arrangement of `acs` with `N481` and `E139` was missed, and with 0.01 instead of 1e-3 one of `qtz` with `N32` and `E142` |
 | `SAME_WAY` | 1e-4 | `src/pormake/assembly/leaning_linkers.py` | Two starts have led to the same place if their strains, with and without contacts, differ by less than this fraction |
 | `CONVERGED` | 1e-10 | `src/pormake/assembly/relaxation.py` | A search for a minimum ends when a step lowers the strain by less than this fraction, or could not lower it by more |
-| `NEARLY_CONVERGED` | 1e-6 | `src/pormake/assembly/relaxation.py` | A search that is one of many ends when two steps lower the strain by less than this fraction. With 1e-5, 39 searches ended before the strain fell again; with 1e-6 three did, and none of them would have led to the best arrangement |
+| `NEARLY_CONVERGED` | 1e-6 | `src/pormake/assembly/relaxation.py` | A search that is one of many ends when two steps lower the strain by less than this fraction. With 1e-5, 39 searches ended before the strain fell again; with 1e-6 three did, and none of them would have led to the best arrangement. As long as it has more strain than the best arrangement so far, it also ends when a step could not lower the strain by more than this fraction |
 | `PACE_STEPS`, `MAX_PACES` | 10, 20 | `src/pormake/assembly/relaxation.py` | It also ends if it would need more than 20 times as many steps as the last 10 to become as good as the best arrangement so far. Strain can fall slowly at first and fast later: with 10 instead of 20, better arrangements of `qtz` and `ana` were missed |
 | `SKIN`, `WIDE_SKIN` | 0.8, 3.0 | `src/pormake/assembly/atom_pairs.py` | How far (ångström) beyond their contact atoms are listed. A list is used until distances can have changed by this much, so it never misses an overlap. The short list is taken from the long one while that holds |
 | `SMALL_DRIFT` | 0.8 | `src/pormake/assembly/atom_pairs.py` | The long list is only made once distances change by less than this (ångström) from one short list to the next; limits time |
@@ -284,18 +287,20 @@ derivative.
 
 ### What the search leaves out
 
-Most of the time goes into the starts of the search: ZIF-7 has 122 of them in 20 groups. Four
+Most of the time goes into the starts of the search: ZIF-7 has 122 of them in 20 groups. Five
 rules leave out work that is not needed for the result.
 
 1. A start that a larger group or an operation of the net has led to is known.
 2. Without contacts, many starts of a group come together at the same place. The way from there,
    with contacts, is followed once.
-3. If contacts add nothing at that place, the start is not relaxed a second time with contacts from
-   the beginning.
-4. A search ends when little changes any more, or when it falls too slowly to become as good as the
+3. If contacts add nothing where the first steps with contacts lead from that place, the start is not
+   relaxed a second time with contacts from the beginning.
+4. A start is given up if it comes to rest without contacts and still has more strain than the best
+   arrangement so far. Contacts can only add to that.
+5. A search ends when little changes any more, or when it falls too slowly to become as good as the
    best arrangement so far. The one that is taken in the end is relaxed exactly.
 
-The limits of rules 3 and 4 were set with the steps of all 1703 starts of 112 structures: test cases,
+The limits of rules 3 and 5 were set with the steps of all 1703 starts of 112 structures: test cases,
 zeolites, ZIFs and random blocks on random nets. With these values no better arrangement was missed.
 None of the 112 structures ended with more strain, less symmetry or closer atoms than with a search
 that leaves out only rule 1. One, zinc benzimidazolate on `rho`, ended with less strain.

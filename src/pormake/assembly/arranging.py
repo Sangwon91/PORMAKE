@@ -97,11 +97,12 @@ def arrange_nodes(
 
 def _stand_linkers_up(task: Task) -> list[BuildingBlock | None]:
     """Return the blocks by slot with the linkers along one axis."""
-    linkers = {
-        id(bb): stand_up(bb)
+    different = {
+        id(bb): bb
         for edge in task.edges
         if (bb := task.bbs[edge.slot]) is not None
     }
+    linkers = {key: stand_up(bb) for key, bb in different.items()}
     # The same block may be a node elsewhere.
     bbs = list(task.bbs)
     for edge in task.edges:
