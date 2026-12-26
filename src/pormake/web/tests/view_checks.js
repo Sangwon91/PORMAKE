@@ -178,6 +178,7 @@ const CHECKS = {
   async parts_are_found_where_they_are() {
     const viewer = theViewer();
     viewer.showParts(scene(), { turn: FROM_FRONT, description: "Three balls." });
+    const shrink = enlarge(viewer);
     equal([viewer.kind, viewer.canvas.getAttribute("aria-label")], ["parts", "Three balls."], "what is shown");
     near(viewer.camera.turn, FROM_FRONT, 1e-12, "turn");
     equal(pickAt(viewer, [-3, 0, 0]), { kind: "sphere", part: "left", index: 0 }, "a ball");
@@ -195,11 +196,13 @@ const CHECKS = {
     viewer.markSlots({ selected: [7] });
     equal(viewer.scene.sources.filter((_, i) => viewer.scene.primitives[12 * i + 11]).length, 1, "parts have slots");
     viewer.markSlots({});
+    shrink();
   },
 
   async parts_move_one_by_one() {
     const viewer = theViewer();
     viewer.showParts(scene(), { turn: FROM_FRONT });
+    const shrink = enlarge(viewer);
     const quarter = turnAbout([0, 0, 1], Math.PI / 2);
     // From (3, 0, 0) about the origin to (0, 3, 0), and 5 down.
     viewer.move([{ part: "right", turn: quarter, shift: [0, -5, 0] }]);
@@ -218,11 +221,14 @@ const CHECKS = {
     viewer.fit();
     equal(pickAt(viewer, [-8, 4, 0])?.kind, "axis", "a cylinder does, too");
     near(combineTurns(quarter, quarter), turnAbout([0, 0, 1], Math.PI), 1e-12, "two turns after each other");
+    shrink();
   },
 
   async what_is_hidden_is_not_there() {
     const viewer = theViewer();
     viewer.showParts(scene(), { turn: FROM_FRONT });
+    const shrink = enlarge(viewer);
+    viewer.fit();
     const { distance } = viewer.camera;
     viewer.move([{ part: 2, spheres: [{ index: 0, radius: 0 }], cylinders: [{ index: 0, radius: 0 }], shift: [0, -4, -2] }]);
     viewer.move([{ part: "right", spheres: [{ index: 0, radius: 0 }] }]);
@@ -232,6 +238,23 @@ const CHECKS = {
     viewer.move([{ part: "right", spheres: [{ index: 0, radius: 1 }] }]);
     viewer.fit();
     equal([[3, 0, 0], [0, 0, 0]].map((point) => pickAt(viewer, point)?.part), ["right", "left"], "there again");
+    shrink();
+  },
+
+  // Atoms are a few pixels wide in a large crystal, and fingers are wider.
+  async a_pointer_reaches_what_is_close() {
+    const viewer = theViewer();
+    const ball = (name, center, radius) => ({ name, spheres: [{ center, radius, look: RED }] });
+    viewer.showParts([ball("small", [0, 0, 0], 0.1), ball("front", [0.85, 0, 3], 0.1), ball("far", [-20, 0, 0], 1), ball("other", [20, 0, 0], 1)], { turn: FROM_FRONT });
+    const shrink = enlarge(viewer);
+    viewer.look({ target: [0, 0, 0], distance: 30, elevation: 0 });
+    const [[x, y], [frontX]] = [[0, 0, 0], [0.85, 0, 3]].map((point) => placeOf(viewer, point));
+    const partAt = (...place) => viewer.pick(...place)?.part ?? null;
+    equal([partAt(x, y), partAt(x - 11, y), partAt(x, y + 11), partAt(x - 15, y)], ["small", "small", "small", null], "0, 11 and 15 pixels away");
+    // Beside the small one, with the other one in front of it but further from the pointer.
+    equal(frontX - x > 8 && frontX - x < 15, true, `${frontX - x} pixels between the two`);
+    equal([partAt(x + 3, y), partAt(frontX, y)], ["small", "front"], "what is closer to the pointer comes first");
+    shrink();
   },
 
   // With a clock of its own, so that this computer can be fast or slow.

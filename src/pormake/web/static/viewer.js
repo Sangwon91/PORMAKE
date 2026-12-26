@@ -122,8 +122,9 @@ const QUALITIES = {
 
 // Width of the line around what is selected, in pixels of the page.
 const MARK_WIDTH = 2;
-// Pixels beside a thin bond where a click still means it.
-const NEAR = 5;
+// Pixels around a pointer in which things are looked for, one circle after the
+// other. What is right under it comes first, then what is close to it.
+const REACHES = [0, 5, 12];
 // Radius in angstrom that a way through the pores needs for the camera.
 const LEAST_PASSAGE = 0.8;
 
@@ -831,8 +832,8 @@ export class Viewer {
   // -------------------------------------------------------------- pointer
 
   /**
-   * What is at a point of the page, such as that of a pointer event, or null. It
-   * is the same as `onPick` would get.
+   * What is at a point of the page, such as that of a pointer event, or up to 12
+   * pixels beside it, or null. It is the same as `onPick` would get.
    *
    * @param {number} clientX
    * @param {number} clientY
@@ -849,8 +850,11 @@ export class Viewer {
   #find(x, y, isWanted) {
     if (!this.scene) return null;
     const { origin, direction } = this.camera.ray(x, y);
-    const find = (spread) => this.scene.pick(origin, direction, (source) => source && isWanted(source), spread);
-    const hit = find(0) ?? find((2 * NEAR * this.camera.tan) / this.element.clientHeight);
+    let hit = null;
+    for (const reach of REACHES) {
+      const spread = (2 * reach * this.camera.tan) / this.element.clientHeight;
+      hit ??= this.scene.pick(origin, direction, (source) => source && isWanted(source), spread);
+    }
     return hit && { source: this.scene.sources[hit.id], position: [...this.scene.primitives.subarray(12 * hit.id, 12 * hit.id + 3)] };
   }
 

@@ -418,6 +418,9 @@ wrong and where, and then nothing has changed.
 `src/pormake/web/tests/view_checks.js` uses the view as such a page does. It fails when a public
 name is missing or new, or does not do what is written here. Add a check for each new name.
 
+A pointer finds what is up to 12 pixels away, and first what is closest: right under it, up to
+5 pixels away, and then the rest.
+
 Two choices suit pages with many or small pictures. The quality `sharp` draws all pixels
 while something moves and traces no rays, and `drawNow` draws all frames that a picture
 needs at once, instead of one with each frame of the screen.

@@ -328,7 +328,8 @@ methods are the same as well. Please check these points:
   spheres and bonds with measured colors of metals, soft shadows and reflections, and path
   tracing as soon as the picture rests. Blocks on the faces of the cell are drawn whole,
   hydrogen bonds as dashed lines, and layers or nets can each have a color of their own.
-  In motion it is as sharp as the computer has time for.
+  In motion it is as sharp as the computer has time for. A click finds atoms and bonds up to
+  12 pixels away.
   You can choose the style, material and light, see coordination polyhedra, the pore
   surface and the largest sphere that fits, fly through the pores, measure distances
   and angles, and save pictures up to 4K (PNG), a film of a turn (MP4) and the model for
