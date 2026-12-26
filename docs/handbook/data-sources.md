@@ -49,7 +49,7 @@ a `KeyError`. If RCSR is needed but cannot be reached, the error is a
 `Database.find_topologies(coordination_numbers)` searches the same places, but does not need
 RCSR: without a network, it warns and searches the files at hand. It reads descriptions, and
 builds a `Topology` only for rods and for records that list no edges, to leave out those that
-contradict themselves. Six bundled nets are there twice, with an old name and with that of RCSR, and nine more
+contradict themselves. `rank_nets` in `src/pormake/ranking/nets.py` starts from this list. Six bundled nets are there twice, with an old name and with that of RCSR, and nine more
 as soon as RCSR is at hand (`RCSR_NAMES` in `src/pormake/database/net_search.py`). Both names load, but the search gives
 only the one of RCSR. Three nets are listed although they do not load, because finding
 out would take a second or more for each search: `kpc-a`, `laf` and `qyc`.

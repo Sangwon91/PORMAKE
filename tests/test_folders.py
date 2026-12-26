@@ -45,6 +45,13 @@ USES = {
         "assembly": "it takes finished frameworks and returns new ones",
         "platform": "it writes messages",
     },
+    "ranking": {
+        "nets": "it compares nets",
+        "blocks": "with the shapes of blocks",
+        "database": "it finds the nets that are possible",
+        "assembly": "only a structure tells whether a net suits the blocks",
+        "platform": "it writes no messages about the structures it tries",
+    },
     "decomposer": {
         "nets": "a crystal is taken apart into a net",
         "blocks": "and into building blocks",
@@ -60,6 +67,7 @@ USES = {
         "assembly": "builds with them",
         "rods_sheets": "also with rods and sheets",
         "packing": "packs the result",
+        "ranking": "finds the best nets for blocks",
         "decomposer": "and takes crystals apart",
         "platform": "every build has a limit on time and memory",
     },
@@ -70,6 +78,7 @@ USES = {
         "database": "it finds nets and blocks by name",
         "assembly": "it builds",
         "rods_sheets": "also with rods and sheets",
+        "ranking": "it lists the best nets for blocks",
         "web": "it reads a choice like the page, and opens the page",
     },
     "experimental": {

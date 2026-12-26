@@ -109,6 +109,36 @@ def test_disable_print_keeps_warnings_for_the_application(tmp_path):
     assert stderr == "app flat cell\n"
 
 
+def test_less_can_be_said_for_a_while(tmp_path):
+    """Other threads, and what comes afterwards, are not affected."""
+    stderr = run(
+        """
+        import threading
+
+        def report():
+            log.logger.info("another thread")
+
+        with log.only_messages_from(logging.ERROR):
+            log.logger.info("progress")
+            log.logger.warning("flat cell")
+            log.logger.error("no cell")
+            thread = threading.Thread(target=report)
+            thread.start()
+            thread.join()
+            with log.only_warnings():
+                log.logger.warning("still flat")
+        log.logger.info("again")
+        """,
+        tmp_path,
+    )
+
+    assert stderr.split(">>> ")[1:] == [
+        "no cell\n",
+        "another thread\n",
+        "again\n",
+    ]
+
+
 def test_scripts_may_close_the_file_handler_that_is_not_there(tmp_path):
     """Published packages do so on import, when every import made a log."""
     run(

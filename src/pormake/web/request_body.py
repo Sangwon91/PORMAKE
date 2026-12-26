@@ -163,6 +163,21 @@ def read_coordination(body: Body) -> list[int]:
     return numbers
 
 
+def read_wanted_blocks(body: Body) -> tuple[list[str], str]:
+    """Read the blocks to find nets for, and the linker, or ``""``."""
+    names = body.get("blocks")
+    if (
+        not isinstance(names, list)
+        or not 0 < len(names) <= _MAX_SEARCHED_NUMBERS
+        or not all(isinstance(name, str) and name for name in names)
+    ):
+        raise SelectionError(
+            "Give the names of your blocks, such as N16 or N10 N409."
+        )
+    linker = read_text(body, "linker") if body.get("linker") else ""
+    return list(dict.fromkeys(names)), linker
+
+
 def _is_file_name(name: str) -> bool:
     """Tell whether a name is one that a file on any system can have."""
     return (

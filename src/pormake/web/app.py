@@ -16,7 +16,6 @@ import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from http import HTTPStatus
-from importlib.resources import files
 from wsgiref.types import StartResponse, WSGIEnvironment
 
 from ..blocks.building_block import BuildingBlock
@@ -35,6 +34,7 @@ from .answers import (
     stream,
     to_json,
 )
+from .assets import PAGE, STATIC_FILES, read_asset
 from .batches import Batch, Batches
 from .blocks import (
     Block,
@@ -74,6 +74,7 @@ from .nets import (
 )
 from .processes import Events, Runner
 from .python_code import python_code, python_code_of_all, write_database
+from .rankings import check_wanted, rank
 from .request_body import (
     Body,
     read_combinations,
@@ -93,6 +94,7 @@ from .request_body import (
     read_target,
     read_text,
     read_uploads,
+    read_wanted_blocks,
     read_ways,
 )
 from .selection import (
@@ -107,6 +109,12 @@ from .selection import (
 
 MAX_CONCURRENT_COMPARISONS = 4
 
+MAX_CONCURRENT_RANKINGS = 2
+
+#: How many times longer than a build the search for nets may take, as it builds
+#: many structures.
+RANKING_BUILDS = 4
+
 MAX_CONCURRENT_BUILDS = 2
 
 MAX_CONCURRENT_DECOMPOSITIONS = 2
@@ -116,29 +124,6 @@ MAX_CONCURRENT_DECOMPOSITIONS = 2
 MAX_CONCURRENT_NETS = 3
 
 _NET_PATIENCE = 20
-
-#: The only files served, with their content types.
-STATIC_FILES = {
-    "app.css": "text/css; charset=utf-8",
-    "app.js": "text/javascript; charset=utf-8",
-    "viewer.css": "text/css; charset=utf-8",
-    "crystal.js": "text/javascript; charset=utf-8",
-    "apart.js": "text/javascript; charset=utf-8",
-    "sketch.js": "text/javascript; charset=utf-8",
-    "many.js": "text/javascript; charset=utf-8",
-    "choices.js": "text/javascript; charset=utf-8",
-    "work.js": "text/javascript; charset=utf-8",
-    "defects.js": "text/javascript; charset=utf-8",
-    "packing.js": "text/javascript; charset=utf-8",
-    "common.js": "text/javascript; charset=utf-8",
-    "viewer.js": "text/javascript; charset=utf-8",
-    "icon.svg": "image/svg+xml",
-    **{
-        f"render/{file.name}": "text/javascript; charset=utf-8"
-        for file in files(__package__).joinpath("static", "render").iterdir()
-        if file.name.endswith(".js")
-    },
-}
 
 _SECURITY_HEADERS = [
     (
@@ -226,6 +211,11 @@ class Application:
             limits.seconds,
             patience=_NET_PATIENCE,
         )
+        self._rankings = Runner(
+            MAX_CONCURRENT_RANKINGS,
+            limits.bytes,
+            RANKING_BUILDS * limits.seconds,
+        )
         self._builds = Runner(
             MAX_CONCURRENT_BUILDS, limits.bytes, limits.seconds
         )
@@ -243,6 +233,7 @@ class Application:
             ("POST", r"/api/rcsr-topologies", self._update_topologies),
             ("POST", r"/api/topologies", self._topology),
             ("POST", r"/api/topologies/search", self._find_nets),
+            ("POST", r"/api/topologies/ranking", self._rank_nets),
             ("POST", r"/api/topologies/fits", self._fits),
             ("POST", r"/api/topologies/subgroups", self._subgroups),
             ("POST", r"/api/topologies/file", self._net_file),
@@ -413,13 +404,13 @@ class Application:
 
     def _index(self) -> Response:
         """Serve the page."""
-        return Response(_read_asset("index.html"), "text/html; charset=utf-8")
+        return Response(read_asset(PAGE), "text/html; charset=utf-8")
 
     def _static(self, name: str) -> Response:
         """Serve a file that belongs to the page."""
         if name not in STATIC_FILES:
             raise RequestError(HTTPStatus.NOT_FOUND, "There is no such file.")
-        return Response(_read_asset(name), STATIC_FILES[name])
+        return Response(read_asset(name), STATIC_FILES[name])
 
     def _topologies(self) -> Response:
         """List the nets that come with PORMAKE."""
@@ -436,6 +427,38 @@ class Application:
         numbers = read_coordination(body)
         periodicity = read_integer(body, "periodicity", None, 1, 3)
         return json_response(self._catalog.find_nets(numbers, periodicity))
+
+    def _rank_nets(self, body: Body) -> Response:
+        """List the best nets for some blocks, as the last line of a stream.
+
+        The stream ends the search when the visitor leaves.
+        """
+        names, linker_name = read_wanted_blocks(body)
+        periodicity = read_integer(body, "periodicity", None, 1, 3)
+        load = self._load_block(read_uploads(body))
+        blocks, linker = check_wanted(
+            {name: resolve_reference(name, load) for name in names},
+            resolve_reference(linker_name, load) if linker_name else None,
+        )
+        try:
+            events = self._rankings.start(
+                rank,
+                blocks,
+                linker,
+                known_nets(self._catalog.database),
+                periodicity,
+            )
+        except BusyError:
+            raise RequestError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "Nets are being tried for others. Try again when that is done.",
+            ) from None
+        return stream(
+            events,
+            lambda failure: {
+                "error": f"The search {failure.what}.{failure.advice}"
+            },
+        )
 
     def _update_topologies(self, body: Body) -> Response:
         """Download what changed at RCSR and list its nets."""
@@ -967,8 +990,3 @@ def _compare(topology: Topology, block: Block) -> dict[int, float]:
         for t in node_coordination(topology)
         for _, rmsd in iter_fits(topology, t, [block])
     }
-
-
-def _read_asset(name: str) -> bytes:
-    """Read a file of the page from the installed package."""
-    return files(__package__).joinpath("static", *name.split("/")).read_bytes()

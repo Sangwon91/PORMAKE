@@ -70,6 +70,7 @@ without its tests. Every function needs annotations, private ones included.
 | How equivalent linkers or nodes are made alike | `src/pormake/assembly/tests/test_build_alike.py`, `src/pormake/assembly/tests/test_equivalence.py`, `src/pormake/assembly/tests/test_regular_nodes.py`, `src/pormake/assembly/tests/test_net_symmetry.py`, `src/pormake/assembly/tests/test_methyl.py`, `src/pormake/assembly/tests/test_build_descriptions.py` | spglib, which knows neither net nor blocks, finds the listed space groups in the finished atoms; the drawing of a linker makes no difference; permutations of the user and directions between different nodes stay; nothing gets more strain without a gain in symmetry; a net without space group and with other lattice vectors gives the same structures |
 | How methyl groups turn | `src/pormake/assembly/tests/test_methyl.py`, `src/pormake/assembly/tests/test_methyl_symmetry.py`, `src/pormake/assembly/tests/test_atom_symmetry.py`, `src/pormake/assembly/tests/test_build_methyls.py` | spglib finds the listed space groups with all hydrogen atoms, I-43m for ZIF-8; no other atom moves; the drawing of a group, errors of 1e-5 ångström and the description of the net make no difference; crowded groups come no closer. Compare `info["min_contact"]` of some crowded structures before and after a change |
 | The exact symmetry of blocks | `src/pormake/blocks/tests/test_block_symmetry.py`, `src/pormake/assembly/tests/test_build_symmetrized.py`, `src/pormake/assembly/tests/test_build_hkust1.py` | Molecules drawn with 25 point groups are recognised with errors of 0.02 ångström and come out closer to the drawing; twisted rings keep their twist; HKUST-1 has the space group Fm-3m of the crystal within 0.001 ångström |
+| Which nets suit blocks | `src/pormake/ranking/tests/test_nets.py`, then the crystals [below](#check-the-ranking-of-nets) | The net of the crystal is at the top for HKUST-1, MOF-5, UiO-66 and ZIF-8, and stays near it for the others |
 | Nodes of one atom | `src/pormake/blocks/tests/test_single_atoms.py` | The angles are those of the ideal polyhedra, the bonds are as long as the sums of the radii by Shannon within 0.06 ångström, and a file of the same name comes first |
 | Fitting or orientation of blocks | `src/pormake/assembly/tests/test_orientation.py`, `src/pormake/assembly/tests/test_build_mof5.py`, `src/pormake/assembly/tests/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms and bonds of the other builds stay the same, and their fit gets worse by no more than the limits in [numerics.md](numerics.md#placing-nodes-and-scaling) |
 | How blocks settle, or a weight of the strain | `src/pormake/assembly/tests/test_settling.py`, `src/pormake/assembly/tests/test_rigid_blocks.py`, `src/pormake/assembly/tests/test_joint_net.py`, `src/pormake/assembly/tests/test_strands.py`, `src/pormake/assembly/tests/test_settled_crystals.py`, `src/pormake/assembly/tests/test_build_settled.py` | ZIFs, zeolites and quartz have the cells, bonds and angles of their crystals [below](#check-a-build-by-hand); HKUST-1 is cubic from every start; MOF-5 and UiO-66 stay as they are; two versions of NumPy with another BLAS give the same cells; a disturbance of 1e-9, another order of the operations or other names of the lattice vectors change nothing. After a change of the search, compare some nets in Pyodide as well, whose default integers have 32 bits |
@@ -223,6 +224,32 @@ was corrected, and it is counted here.
 
 These shares are for crystals that were taken apart. The 942 of 11,660 that `decompose` refuses are not
 among them.
+
+## Check the ranking of nets
+
+Take a crystal of `tests/data/crystals` apart and rank the nets for its blocks. Its own net should be
+near the top. This needs the nets of RCSR and takes 10 seconds to 5 minutes for each:
+
+```python
+import pormake as pm
+
+parts = pm.decompose("tests/data/crystals/HKUST-1.cif", ambiguous="accept")
+nodes = [unit.block for unit in parts.nodes]
+linkers = [unit.block for unit in parts.linkers]  # none or one, or there is nothing to rank
+names = [fit.name for fit in pm.rank_nets(nodes, *linkers)]
+print(parts.net.name, names.index(parts.net.name) + 1)
+```
+
+| Place of the own net | Crystals |
+| --- | --- |
+| 1 | Cd-CN2, COF-300, COF-320, DUT-64, HKUST-1, MIL-88B-4CH3, MOF-177-NH2, MOF-5, MOF-801, PCN-223, PCN-225, qtz-Zn-mIm2, SCU-100, soc-MOF-Fe, UiO-66, UiO-67, ZIF-8, Zn-bdc-dmf |
+| 2 | MOF-808, after `spn-z` |
+| 3 | NU-1000, after `scu`, which is the net of NU-901 from the same blocks, and `sqc` |
+| 6 | DUT-148. The two nodes of `nbo-b` are equivalent, but the strain is 8.6 with the blocks one way round and 1.0 the other way: the builder does not always find the best orientations |
+| 10 | DMA-Zn-formate. One cell of `pcu` has a strain of 3.0; with 2 × 2 × 2 cells, where the bent linkers can point in different directions, it is 0.0 |
+
+MIL-100 is too large to try. The other crystals there have rods, several linkers, or linkers with
+more than two ends, and cannot be ranked.
 
 ## Check all nets of RCSR
 

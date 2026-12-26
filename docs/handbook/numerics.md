@@ -401,6 +401,29 @@ and `relax_obj` are those of the scaled net, before anything settled. After it, 
 say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are 0.33
 ångström from the straight lines.
 
+## Which nets suit blocks
+
+`rank_nets` tries nets in three steps, see `src/pormake/ranking/nets.py`. All constants are there.
+
+| Constant | Value | Meaning and reason |
+| --- | --- | --- |
+| `max_slots` | 200 | Nets with more nodes and edges in a cell are left out. Building one takes 5 to 15 seconds with a linker of 30 atoms |
+| `n_stretched` | 100 | So many nets are stretched, those that fit best as RCSR draws them. For the 22 crystals of the [check](verification.md#check-the-ranking-of-nets), the right one is among the first 8 |
+| `n_built` | 20 | So many of these are built, those that fit best after they were stretched. For the same crystals, the right one is among the first 11 |
+| `_SAME_RMSD` | 0.01 | Nets whose RMSD differs by less are equal, and the simpler one comes first |
+| `_SAME_STRAIN` | 0.1 | The same for the strain: a gap of 0.03 ångström at every bond. Values of 0.5 and 1 give the crystals below the same places within two |
+| `_SAME_CONTACT` | 0.1 | The same for the closest contact, which decides between equal strains |
+| `_MAX_CHOICES` | 1000 | Three or more blocks can take turns in many ways on the types of nodes. No more ways than these are compared |
+
+Nets whose edges are all equivalent are stretched and built in any case. For given numbers of connection
+points there are 5 to 40, and many materials are on one. The net of soc-MOF shows why the RMSD is not
+enough: `soc` is drawn with square nodes, the linker is a rectangle, and it is only the 11th of 88. Once
+the blocks have settled, it has the least strain of all.
+
+Some nets are not tried. Different blocks must alternate, so a net is left out if that is impossible on
+it: `tfz` came first for copper paddle wheels and BTC, with paddle wheels bonded to each other. Nets that
+consist of several separate ones and names with `-b` whose plain name is found are left out, too.
+
 ## Caps and open ends
 
 | Constant | Value | Place | Meaning and reason |
@@ -597,6 +620,8 @@ They have no scientific meaning.
 | `DOWNLOAD_SECONDS` | 600 | `src/pormake/nets/rcsr.py` | Time for a whole file |
 | `RETRY_SECONDS` | 300 | `src/pormake/nets/rcsr.py` | A failed download is not repeated for this long, so that a script without network does not wait again for every name |
 | `MAX_CONCURRENT_BUILDS` | 2 | `src/pormake/web/app.py` | Builds at the same time |
+| `MAX_CONCURRENT_RANKINGS` | 2 | `src/pormake/web/app.py` | Searches for nets at the same time. They have the memory limit of builds, but do not take their places: a build should not wait for minutes |
+| `RANKING_BUILDS` | 4 | `src/pormake/web/app.py` | A search for nets builds up to 20 structures, and may take this many times as long as one build |
 | `Limits.slots` | 5000 | `src/pormake/web/app.py` | Largest net that is built |
 | `Limits.atoms` | 30000 | `src/pormake/web/app.py` | Largest framework |
 | `Limits.seconds` | 300 | `src/pormake/web/app.py` | A build is stopped after this. The largest allowed ones take about 10 seconds |

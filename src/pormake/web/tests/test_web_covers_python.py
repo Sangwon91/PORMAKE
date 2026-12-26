@@ -27,6 +27,7 @@ FOLDERS = (
     "assembly",
     "rods_sheets",
     "packing",
+    "ranking",
 )
 
 #: Modules that nobody has to import to build a structure.
@@ -248,6 +249,10 @@ ON_PAGE = {
     "parse_cgd": "#net-text",
     "periodic_block_names": "#blocks",
     "single_atom": "#atom",
+    "rank_nets": "#find-nets",
+    "rank_nets(linker)": "#linker-wanted",
+    "rank_nets(periodicity)": "#wanted-periodicity",
+    "NetFit": "#found-nets",
     "read_cgd_nets": "#net-file",
     "draw_linkers": "#draw",
     "draw_linkers(seed)": "#seed",
@@ -278,6 +283,7 @@ _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _BY_OPTION = "an option of the page does it for all blocks of a structure"
 _WHY_REMOVED = "the error about an unknown name says why a block is gone"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
+_HOW_MANY_NETS = "more of them would take the page minutes"
 _COLLECTS = "goes through many files for hours, in a folder that it keeps"
 _OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
 _WITHOUT_NETWORK = "for programs without network; the page downloads the files"
@@ -289,6 +295,11 @@ NOT_NEEDED = {
     "build_on_net(seconds)": "PeriodicBuilder calls it",
     "build_on_net(wrap)": "PeriodicBuilder calls it",
     "is_mixed": "PeriodicBuilder calls it",
+    "check_blocks": "rank_nets calls it",
+    "rank_nets(database)": "the page has one database",
+    "rank_nets(max_slots)": _HOW_MANY_NETS,
+    "rank_nets(n_built)": _HOW_MANY_NETS,
+    "rank_nets(n_stretched)": _HOW_MANY_NETS,
     "default_database": "nets are named with it unless another one is given",
     "Builder": "the page has one",
     "Builder(locator)": _OWN_OBJECTS,

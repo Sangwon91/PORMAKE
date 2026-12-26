@@ -13,32 +13,7 @@ full design spec when work on it begins. Shipped work is recorded in
 
 ---
 
-## 1. Rank nets for several blocks
-
-**Status:** Planned · **Difficulty:** low
-
-**Motivation / Problem.**
-`Database.find_topologies` finds the nets whose nodes have as many neighbors as the blocks
-have connection points. For blocks with three and four of them, these are more than 400
-nets. Which of them suit the shapes of the blocks is left to the user.
-
-**Current state.**
-`Locator.calculate_rmsds` compares many blocks with a few nodes, and the web page ranks the
-blocks for a net. Nothing ranks the nets for blocks.
-
-**Proposed approach.**
-Load the nets that were found, compare each kind of node with each block, and give every
-net the best assignment and its largest RMSD.
-
-**Open questions.**
-- Building one net takes some milliseconds, so 500 of them take seconds. Is it worth
-  keeping the shapes of all nodes in a file?
-- The RMSD does not tell how much the net has to be strained. Would the misfit of the
-  scaled net be a better measure?
-
----
-
-## 2. Better search for node orientations
+## 1. Better search for node orientations
 
 **Status:** Research · **Difficulty:** medium
 
@@ -65,7 +40,7 @@ cells that are doubled along one or more directions are tried.
 
 ---
 
-## 3. Hosting the web page
+## 2. Hosting the web page
 
 **Status:** Exploratory · **Difficulty:** medium
 
@@ -81,45 +56,3 @@ and time of each, but not per visitor. It has no login, and everybody who can re
 **Open questions.**
 - Who runs and pays for the server?
 - Which limits per visitor are needed, and what happens to uploaded building blocks?
-- Should the page offer rods and sheets first? Today they need Python.
-
----
-
-## 4. Finite nodes together with rods or sheets
-
-**Status:** Exploratory · **Difficulty:** high
-
-**Motivation / Problem.**
-Frameworks can contain infinite metal oxide chains and finite nodes, such as linkers
-with three or four arms. Today a linker between rods has all its connection points on
-two rods.
-
-**Current state.**
-Every node of a net for `PeriodicBuilder` has to be a rod, or every node a sheet.
-Finite nodes are refused with an error.
-
-**Open questions.**
-- A finite node repeats along the rods as often as the rods need it. How does the user
-  say how many copies one period holds?
-- Can `Builder` and `PeriodicBuilder` share one search, or does each keep its own?
-
----
-
-## 5. Rods that are not parallel
-
-**Status:** Exploratory · **Difficulty:** high
-
-**Motivation / Problem.**
-Some MOFs contain rods that run in two or three directions and cross each other
-without touching. PORMAKE cannot describe them.
-
-**Current state.**
-`PeriodicBuilder` treats a rod as a node of a layer net. This works because all rods
-fill the same direction ([decision record 0004](./docs/adr/0004-periodic-blocks-as-nodes.md)).
-With rods in several directions, no direction is left out by all of them, so there is
-no such layer net.
-
-**Open questions.**
-- Which description covers crossed rods and stays simple for the user: rod packings,
-  or points of extension with a rigid rod as an additional condition?
-- Which published structures are suitable as a test?

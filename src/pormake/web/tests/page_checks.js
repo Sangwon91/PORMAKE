@@ -140,6 +140,15 @@ function normalAnswer({ path, body }) {
     const nets = body.coordination_numbers.length === 2 ? ["two", "three"] : [];
     return { nets: nets.map((name) => ({ name, coordination_numbers: [3, 4], n_edge_types: 1, periodicity: 3 })), is_complete: false };
   }
+  if (path.startsWith("/api/topologies/ranking")) {
+    if (body.blocks.includes("N9")) return [{ error: "The search failed." }];
+    return [{
+      nets: [["two", 0.04], ["one", 1.5]].map(([name, strain]) => ({
+        name, strain, contact: 0.876, overlaps: name === "one", rmsd: 0.1, nodes: { 0: body.blocks.at(-1) }, edges: ["0-0"],
+      })),
+      is_complete: true,
+    }];
+  }
   if (path === "/api/building-blocks" && !body) {
     return {
       blocks: [...Object.entries(FACTS).map(([name, n]) => describe(name, n)), ...SPECIAL],
@@ -794,16 +803,42 @@ const CHECKS = {
   },
 
   async net_is_found_by_the_connection_points_of_blocks() {
-    $("numbers-wanted").value = "3, 4";
-    $("numbers-form").requestSubmit();
+    $("blocks-wanted").value = "3, 4";
+    $("blocks-form").requestSubmit();
     await until(() => $("found-nets").childElementCount, "the nets");
     equal($("found-note").textContent.startsWith("2 nets,"), true, "how many there are");
     equal($("found-note").textContent.includes("Not all nets could be searched"), true, "what is missing");
     $("found-nets").firstElementChild.click();
     await until(() => $("net-facts").textContent.startsWith("two:"), "the net");
-    $("numbers-wanted").value = "7";
-    $("numbers-form").requestSubmit();
+    $("blocks-wanted").value = "7";
+    $("blocks-form").requestSubmit();
     await until(() => $("found-note").textContent.startsWith("There is no such net."), "the answer");
+    equal($("found-nets").childElementCount, 0, "no nets");
+    $("linker-wanted").value = "L1";
+    $("blocks-form").requestSubmit();
+    await until(() => $("found-note").textContent.startsWith("With a linker, give the names"), "the advice");
+  },
+
+  async best_nets_for_blocks_open_with_them() {
+    await open("one");
+    upload("my node.xyz");
+    await until(() => sessionStorage.getItem("uploads")?.includes("my node.xyz"), "the file");
+    $("blocks-wanted").value = "N1, my node.xyz";
+    $("linker-wanted").value = "L1";
+    $("blocks-form").requestSubmit();
+    await until(() => $("found-nets").childElementCount, "the nets");
+    const { body } = requests.findLast(({ path }) => path.startsWith("/api/topologies/ranking"));
+    equal(text([body.blocks, body.linker, body.periodicity]), '[["N1","my node.xyz"],"L1",null]', "what was asked for");
+    equal(text(Object.keys(body.uploads)), '["my node.xyz"]', "the files");
+    equal(text([...$("found-nets").children].map((net) => net.textContent)), '["two 0.04","one 1.50, atoms overlap"]', "the nets");
+    equal($("found-nets").firstElementChild.title.includes("88 %"), true, "how close the atoms are");
+    $("found-nets").firstElementChild.click();
+    await until(() => $("net-facts").textContent.startsWith("two:"), "the net");
+    await until(() => lastCode()?.topology === "two", "the choice");
+    equal(text([lastCode().nodes, lastCode().edges]), '[{"0":"my node.xyz"},{"0-0":"L1"}]', "the blocks");
+    $("blocks-wanted").value = "N9 N1";
+    $("blocks-form").requestSubmit();
+    await until(() => $("found-note").textContent === "The search failed.", "the reason");
     equal($("found-nets").childElementCount, 0, "no nets");
   },
 

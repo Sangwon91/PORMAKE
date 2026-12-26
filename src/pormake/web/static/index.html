@@ -50,11 +50,12 @@
       </form>
       <details id="find-nets">
         <summary>Find nets for your blocks</summary>
-        <form id="numbers-form">
-          <label for="numbers-wanted">Connection points of the blocks on the nodes</label>
+        <form id="blocks-form">
+          <label for="blocks-wanted">Building blocks on the nodes, or how many connection points they have</label>
+          <input id="blocks-wanted" autocomplete="off" spellcheck="false" placeholder="Such as N10 N409, or 3 4" required>
+          <label for="linker-wanted">Linker on the edges, if there is one</label>
           <div class="row">
-            <input id="numbers-wanted" autocomplete="off" inputmode="numeric" placeholder="Such as 6, or 3 4 for two kinds"
-                   required>
+            <input id="linker-wanted" autocomplete="off" spellcheck="false" placeholder="Such as E14 or a file you added">
             <button type="submit">Find</button>
           </div>
           <div class="choice-row">
