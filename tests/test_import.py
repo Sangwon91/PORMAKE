@@ -90,7 +90,8 @@ def test_a_web_browser_can_build():
     pymatgen would work, but takes longer to load than everything else.
 
     Pages that run PORMAKE there use the parts of ``pormake web`` that turn a
-    selection into a structure, into Python code and into lists of blocks.
+    selection into a structure, into Python code and into lists of blocks, and
+    those that lower the symmetry of a net.
     """
     code = """
 import sys
@@ -105,10 +106,19 @@ node, linker = map(
 zif8 = pormake.Builder().build_by_type(
     database.get_topology("sod"), {0: node}, {(0, 0): linker}
 )
+from pormake.web import nets
+pcu = database.get_topology("pcu")
+checkerboard = nets.Net("pcu", supercell=(2, 2, 2), symmetry=(0,))
+print(nets.describe_subgroups(pcu * 2)[0]["space_group"])
+print(nets.take_steps(pcu, checkerboard).topology.spacegroup)
+print(zif8.info["settled_symmetry"])
 print(zif8.atoms.cell.lengths()[0])
 """
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
-    assert float(result.stdout.split()[-1]) == pytest.approx(16.967, abs=1e-3)
+    *names, length = result.stdout.split()[-4:]
+    # The crystal of ZIF-8 is in I-43m as well.
+    assert names == ["Fm-3m", "Fm-3m", "I-43m"]
+    assert float(length) == pytest.approx(16.967, abs=1e-3)

@@ -440,34 +440,6 @@ def _permutations(
     return found
 
 
-def name_space_group(
-    cell: NDArray[np.float64], operations: Operations
-) -> tuple[str, int]:
-    """Return the symbol and number of the group with these operations.
-
-    The type is derived from the operations themselves. Analysing the typed
-    net instead would report a supergroup whenever slots happen to be more
-    symmetric than the subgroup.
-    """
-    # Nothing else needs spglib, which does not exist for web browsers (Pyodide).
-    import spglib
-
-    # One operation per rotation is left in the primitive cell. In a supercell
-    # with many translations spglib can fail to reduce them itself.
-    basis = primitive_basis(operations.translations)
-    to_primitive = np.linalg.inv(basis.T)
-    found = spglib.get_spacegroup_type_from_symmetry(
-        np.rint(to_primitive @ operations.rotations @ basis.T).astype(int),
-        operations.offsets @ to_primitive.T,
-        lattice=basis @ cell,
-        symprec=_TOLERANCE,
-    )
-    if found is None:
-        raise RuntimeError("spglib does not recognise the symmetry group.")
-    # The net databases write P63/mmc where spglib writes P6_3/mmc.
-    return found.international_short.replace("_", ""), found.number
-
-
 def primitive_basis(translations: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return a basis (rows) of the lattice of translations and whole cells."""
     n = len(translations)

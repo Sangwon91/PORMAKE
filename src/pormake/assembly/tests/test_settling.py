@@ -563,12 +563,12 @@ class TestSymmetry:
         symmetry = Symmetry(model)
         assert symmetry.symbol(symmetry.full.members) == symbol
 
-    def test_only_the_identity_has_a_name_without_spglib(self, monkeypatch):
+    def test_names_do_not_need_spglib(self, monkeypatch):
         """There is no spglib for web browsers."""
         monkeypatch.setitem(sys.modules, "spglib", None)
         symmetry = Symmetry(RigidBlocks(*joined_blocks(build(*QUARTZ))))
         assert symmetry.symbol(symmetry.full.members[:1]) == "P1"
-        assert symmetry.symbol(symmetry.full.members) == ""
+        assert symmetry.symbol(symmetry.full.members) == "P6222"
 
     def test_different_blocks_are_not_equivalent(self):
         blocks, joints, cell = joined_blocks(build(*QUARTZ))

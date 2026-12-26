@@ -38,8 +38,8 @@ dependencies = [
     "networkx>=3.1",
     "numpy>=1.26",
     "scipy>=1.11.2",
-    # Older versions misidentify subgroups, e.g. R-3m as P-1. There is none for
-    # web browsers (Pyodide), where only lowering the symmetry needs it.
+    # Only the decomposer needs it, and there is none for web browsers (Pyodide).
+    # Older versions misidentify subgroups in the tests, e.g. R-3m as P-1.
     "spglib>=2.7.0; sys_platform != 'emscripten'",
 ]
 

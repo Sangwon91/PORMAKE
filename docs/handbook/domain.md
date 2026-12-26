@@ -66,6 +66,8 @@ from 0, symmetry edge classes as negative numbers.
 **Lowering the symmetry** of a net (`src/pormake/nets/subgroups.py`) removes symmetry
 operations but no slots. Slots that were equivalent become independent, so one
 type splits into several. In P1 every slot has its own type.
+`src/pormake/nets/group_names.py` finds the symbol of what is left from the operations
+alone.
 
 ## Lattice image
 
