@@ -731,6 +731,41 @@ const CHECKS = {
     await rest("after all of it");
   },
 
+  // Without a clock in the graphics processor, all there is to see is when the
+  // browser says that it is done, and that comes late.
+  async work_is_measured_without_the_delay_of_the_browser() {
+    const { constructor: Timer } = gpu.timer;
+    const done = new Map(); // when each fence is passed
+    let [now, free] = [0, 0];
+    const fake = {
+      getExtension: () => null,
+      fenceSync: () => { const fence = {}; done.set(fence, Math.max(now, free) + 6); return fence; },
+      flush: () => {},
+      deleteSync: () => {},
+      clientWaitSync: (fence) => (done.get(fence) <= now ? 1 : fake.TIMEOUT_EXPIRED),
+      TIMEOUT_EXPIRED: 2, WAIT_FAILED: 3,
+    };
+    const { now: clock } = performance;
+    performance.now = () => now;
+    try {
+      const timer = new Timer(fake);
+      const times = [];
+      for (const work of [2, 2, 9, 0]) {
+        timer.measure(() => { free = Math.max(now, free) + work; }, (time) => times.push(time));
+        for (let i = 0; i < 40; i += 1) {
+          now += 0.5;
+          timer.poll();
+        }
+      }
+      timer.stop();
+      near(times[0], 2, 0.01, "short work");
+      near(times[2], 9, 0.01, "long work");
+      equal(times[3] > 0, true, "work always takes some time");
+    } finally {
+      performance.now = clock;
+    }
+  },
+
   async structures_show_enough_cells() {
     const { viewer } = theViewer();
     const owners = [0, 1, 1, 2, 2];
