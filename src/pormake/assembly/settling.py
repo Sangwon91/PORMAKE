@@ -51,7 +51,7 @@ Choice
     place of a symmetry in the net better than another, so all are compared.
     If the best one nearly has more symmetry than it was relaxed with, it is
     relaxed with that, too, so that it does not matter which groups were
-    tried. The given arrangement is kept if the gain over it is that small,
+    tried. So is the one with the least strain. The given arrangement is kept if the gain over it is that small,
     unless its cell or the turns of its linkers are not as symmetric. A block
     that is not quite symmetric itself, like a paddle wheel from a crystal,
     strains a lopsided cell a little less than the symmetric one, which says
@@ -609,10 +609,12 @@ def _settle_as_placed(given: Given, freely: bool) -> list[Candidate]:
 def _with_hidden_symmetry(
     given: Given, candidates: list[Candidate], same: float
 ) -> list[Candidate]:
-    """Relax the best candidate with more symmetry if it nearly has that.
+    """Relax the best candidates with more symmetry if they nearly have that.
 
     A symmetry may only show once the worst strain is gone. It may also have
-    been left out of the search, which cannot try all groups.
+    been left out of the search, which cannot try all groups, or have led to
+    another arrangement there. So the candidate with the least strain is looked
+    at as well: it must not lose to a worse one for a symmetry that it has.
 
     Parameters
     ----------
@@ -627,19 +629,27 @@ def _with_hidden_symmetry(
     -------
     list of Candidate
     """
-    n_operations = len(given.action.bodies)
-    if not candidates or n_operations == 1:
+    if not candidates:
         return []
     best = choose_candidate(candidates, same)
-    if best.order == n_operations:
+    least = min(candidates, key=lambda c: c.strain)
+    found = _with_more_symmetry(given, best)
+    if least.strain < best.strain - same:
+        found += _with_more_symmetry(given, least)
+    return found
+
+
+def _with_more_symmetry(given: Given, candidate: Candidate) -> list[Candidate]:
+    """Relax a candidate with each larger group that it nearly has."""
+    if candidate.order == len(given.action.bodies):
         return []
-    symmetry, arrangement = given.symmetry, best.arrangement
+    symmetry, arrangement = given.symmetry, candidate.arrangement
     action = symmetry.action(symmetry.full.members, arrangement.cell)
     found = _near_symmetries(
         symmetry, given.shapes.compare(action, arrangement, NEARLY_EXACT)
     )
     return _settle_from(
-        given, arrangement, [m for m in found if len(m) > best.order]
+        given, arrangement, [m for m in found if len(m) > candidate.order]
     )
 
 
