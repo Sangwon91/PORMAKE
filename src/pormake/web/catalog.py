@@ -18,8 +18,10 @@ from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..blocks.periodic_index import (
     PeriodicBlockEntry,
+    find_periodic_blocks,
     load_periodic_block,
     periodic_block_index,
+    why_removed,
 )
 from ..blocks.single_atoms import (
     GEOMETRIES,
@@ -276,17 +278,19 @@ class Catalog:
                 return atom
         raise UnknownNameError(
             f"There is no building block called {name!r}. "
-            f"{explain(name)}".strip()
+            f"{why_removed(name) or explain(name)}".strip()
         )
 
     def describe_blocks(self) -> list[Facts]:
         """Describe every bundled block; linkers for rods have a ``kind``."""
         described = [describe_block(block) for block in self.blocks.values()]
-        for name, entry in periodic_block_index().items():
+        for order, entry in enumerate(find_periodic_blocks()):
+            described.append(describe_entry(entry) | {"order": order})
+        for entry in find_periodic_blocks(kind="linker"):
+            block = _load_periodic_block(entry.name)
             described.append(
-                {"kind": "linker"} | describe_block(_load_periodic_block(name))
-                if entry.kind == "linker"
-                else describe_entry(entry)
+                {"kind": "linker", "source": _source_of(entry)}
+                | describe_block(block)
             )
         return described
 
@@ -437,13 +441,17 @@ USES = {
 }
 
 
+def _source_of(entry: PeriodicBlockEntry) -> str:
+    """Return the crystal and the article that a rod, sheet or linker is from."""
+    return entry.source + (f", doi:{entry.doi}" if entry.doi else "")
+
+
 def describe_entry(entry: PeriodicBlockEntry) -> Facts:
     """Return the same facts of a bundled rod or sheet without its file.
 
     There are too many to open all of them. ``nets`` and ``crystals`` say where it was
     found, and ``source`` from which crystal it was cut.
     """
-    where = [entry.refcode, f"doi:{entry.doi}" if entry.doi else ""]
     n = entry.n_crystals
     found = " ".join(
         [
@@ -460,10 +468,12 @@ def describe_entry(entry: PeriodicBlockEntry) -> Facts:
         "periods": list(entry.periods),
         "nets": list(entry.nets),
         "crystals": n,
-        "source": ", ".join(filter(None, where)),
+        "source": _source_of(entry),
     }
-    if found:
-        facts["note"] = found
+    if entry.hydrogen_note:
+        facts["hydrogen"] = entry.hydrogen_note
+    if note := "; ".join(filter(None, [found, entry.hydrogen_note])):
+        facts["note"] = note
     return facts
 
 
