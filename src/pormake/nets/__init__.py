@@ -10,6 +10,7 @@ __all__ = [
     "periodic_graph",
     "rcsr",
     "repeats",
+    "space_groups",
     "subgroups",
     "topology",
 ]

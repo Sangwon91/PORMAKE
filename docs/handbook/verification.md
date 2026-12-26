@@ -61,7 +61,8 @@ without its tests. Every function needs annotations, private ones included.
 | You changed | Look at | It is right when |
 | --- | --- | --- |
 | How nets are read or expanded | `src/pormake/nets/tests/test_topology_samples.py`, `src/pormake/nets/tests/test_connectivity.py`, `src/pormake/nets/tests/test_expanded_net.py`, `src/pormake/nets/tests/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
-| The table of symmetry operations | `src/pormake/nets/tests/test_space_groups.py`, and `test_slots_of_all_bundled_nets` in `src/pormake/nets/tests/test_topology_samples.py` | spglib has the same operations for all 530 settings that it knows, every line is a group, and no slot moves |
+| The tables of symmetry operations and of their names | `src/pormake/nets/tests/test_space_groups.py`, and `test_slots_of_all_bundled_nets` in `src/pormake/nets/tests/test_topology_samples.py` | spglib has the same operations and Hall symbols for all 530 settings that it knows, every line is a group, every letter of an orthorhombic symbol is a plane of the group, and no slot moves |
+| How the symmetry of a CIF file is read | `src/pormake/decomposer/tests/test_cif_file.py` | Every name that spglib has leads to its setting, and names that look alike do not get mixed up |
 | The RCSR reader or a correction | `src/pormake/nets/tests/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
 | Download or cache | `src/pormake/nets/tests/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
 | The scaler | `src/pormake/assembly/tests/` | The gradient agrees with finite differences; `relax_obj` of the integration builds does not grow; nets that can fold up stay open |

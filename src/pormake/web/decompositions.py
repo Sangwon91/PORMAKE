@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..decomposer import DecompositionError, decompose
 from ..platform.cif import Bond
 from .blocks import Block, short_name
 from .builds import describe_alone
@@ -231,9 +232,6 @@ def _decompose(
     pormake.web.messages.SelectionError
         If there is no answer, with the reason.
     """
-    # Reading needs spglib, which other users of this package do without.
-    from ..decomposer import DecompositionError, decompose
-
     with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
         # The name of the file comes from outside, so it names no path.
         path = Path(directory) / "crystal.cif"

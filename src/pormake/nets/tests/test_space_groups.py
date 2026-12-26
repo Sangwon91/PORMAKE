@@ -10,7 +10,11 @@ import spglib
 
 from pormake.nets.connectivity import expand
 from pormake.nets.net import NetConnectivityError, NetDescription, NetNode
-from pormake.nets.space_groups import _table, symmetry_operations
+from pormake.nets.space_groups import (
+    _table,
+    space_group_settings,
+    symmetry_operations,
+)
 
 # Where spglib writes a newer symbol than most sources: "e" for two glides.
 OLDER_SYMBOL = {
@@ -81,6 +85,65 @@ def test_every_line_of_the_table_is_a_group():
         known = (rows[:, :9] + 1) @ digits * 24**3 + shifts @ weights
         found = (products.reshape(*products.shape[:2], 9) + 1) @ digits
         assert np.isin(found * 24**3 + moved @ weights, known).all(), symbol
+
+
+def test_the_settings_of_spglib_have_the_same_hall_symbols():
+    """A Hall symbol tells all operations, so equal ones prove the rows right."""
+    settings = {s.hall_symbol: s for s in space_group_settings()}
+    assert len(settings) == len(space_group_settings())
+    found = set()
+    for hall_number in range(1, 531):
+        kind = spglib.get_spacegroup_type(hall_number)
+        setting = settings[kind.hall_symbol]
+        found.add(setting)
+        assert setting.number == kind.number
+        assert setting.is_usual
+        theirs = spglib.get_symmetry_from_database(hall_number)
+        ours = symmetry_operations(setting.symbol)
+        assert as_set(whole_numbers(*ours)) == as_set(
+            whole_numbers(theirs["rotations"], theirs["translations"])
+        ), setting
+    assert found == {s for s in space_group_settings() if s.is_usual}
+
+
+def glides(setting, axis):
+    """Return the moves of all planes across an axis, in halves of the cell."""
+    rotations, shifts = symmetry_operations(setting.symbol)
+    mirror = np.eye(3)
+    mirror[axis, axis] = -1
+    is_plane = (rotations == mirror).all(axis=(1, 2))
+    moves = np.delete(shifts[is_plane], axis, axis=1) * 2 % 2
+    return {tuple(move) for move in moves.tolist()}
+
+
+def test_every_letter_of_an_orthorhombic_symbol_is_a_plane():
+    """Several editions of the International Tables have different letters."""
+    counted = 0
+    for setting in space_group_settings():
+        if not 25 <= setting.number <= 74 or not setting.is_usual:
+            continue
+        for name in setting.names:
+            # pymatgen has C2eb for C2ce, whose other planes have a glide along b.
+            if "/" in name or name == "C2eb":
+                continue
+            for axis, letter in enumerate(name[1:].replace("21", "2")):
+                others = [k for k in range(3) if k != axis]
+                along = {
+                    "abc"[k]: tuple(float(k == other) for other in others)
+                    for k in others
+                }
+                known = glides(setting, axis)
+                if letter == "2":
+                    assert not known, (setting, name)
+                elif letter == "e":
+                    assert set(along.values()) <= known, (setting, name)
+                elif letter == "d":
+                    assert (0.5, 0.5) in known, (setting, name)
+                else:
+                    wanted = {"m": (0.0, 0.0), "n": (1.0, 1.0), **along}
+                    assert wanted[letter] in known, (setting, name)
+                counted += 1
+    assert counted > 600
 
 
 @pytest.mark.parametrize(

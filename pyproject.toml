@@ -38,9 +38,6 @@ dependencies = [
     "networkx>=3.1",
     "numpy>=1.26",
     "scipy>=1.11.2",
-    # Only the decomposer needs it, and there is none for web browsers (Pyodide).
-    # Older versions misidentify subgroups in the tests, e.g. R-3m as P-1.
-    "spglib>=2.7.0; sys_platform != 'emscripten'",
 ]
 
 [project.scripts]
@@ -92,6 +89,9 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-xdist>=3.5",
     "ruff>=0.17.8",
+    # Only the tests use it, for a second opinion on symmetry. Older versions
+    # misidentify subgroups, e.g. R-3m as P-1.
+    "spglib>=2.7.0",
 ]
 # Opt in with `uv sync --group notebook` to run the example notebooks.
 notebook = [

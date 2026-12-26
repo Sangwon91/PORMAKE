@@ -1,0 +1,757 @@
+# The settings of the space groups, one per line: the number of the group, its Hall
+# symbol, and its Hermann-Mauguin symbols, with tabs between the three. The first of the
+# symbols is in space_groups.txt, too. Settings that are not in the International Tables
+# come last, with this symbol only. From pymatgen (MIT license, see
+# LICENSES/pymatgen.txt). Written by .github/scripts/list_space_groups.py.
+1	P 1	P1
+2	-P 1	P-1
+3	P 2y	P121 P2
+3	P 2	P112 P2
+3	P 2x	P211 P2
+4	P 2yb	P1211 P21
+4	P 2c	P1121 P21
+4	P 2xa	P2111 P21
+5	C 2y	C121 C2
+5	A 2y	A121 A2 C2
+5	I 2y	I121 C2 I2
+5	A 2	A112 A2 C2
+5	B 2	B112 B2 C2
+5	I 2	I112 C2 I2
+5	B 2x	B211 B2 C2
+5	C 2x	C211 C2
+5	I 2x	I211 C2 I2
+6	P -2y	P1m1 Pm
+6	P -2	P11m Pm
+6	P -2x	Pm11 Pm
+7	P -2yc	P1c1 Pc
+7	P -2yac	P1n1 Pc Pn
+7	P -2ya	P1a1 Pa Pc
+7	P -2a	P11a Pa Pc
+7	P -2ab	P11n Pc Pn
+7	P -2b	P11b Pb Pc
+7	P -2xb	Pb11 Pb Pc
+7	P -2xbc	Pn11 Pc Pn
+7	P -2xc	Pc11 Pc
+8	C -2y	C1m1 Cm
+8	A -2y	A1m1 Am Cm
+8	I -2y	I1m1 Cm Im
+8	A -2	A11m Am Cm
+8	B -2	B11m Bm Cm
+8	I -2	I11m Cm Im
+8	B -2x	Bm11 Bm Cm
+8	C -2x	Cm11 Cm
+8	I -2x	Im11 Cm Im
+9	C -2yc	C1c1 Cc
+9	A -2yab	A1n1 An Cc
+9	I -2ya	I1a1 Cc Ia
+9	A -2ya	A1a1 Aa Cc
+9	C -2yac	C1n1 Cc Cn
+9	I -2yc	I1c1 Cc Ic
+9	A -2a	A11a Aa Cc
+9	B -2ab	B11n Bn Cc
+9	I -2b	I11b Cc Ib
+9	B -2b	B11b Bb Cc
+9	A -2ab	A11n An Cc
+9	I -2a	I11a Cc Ia
+9	B -2xb	Bb11 Bb Cc
+9	C -2xac	Cn11 Cc Cn
+9	I -2xc	Ic11 Cc Ic
+9	C -2xc	Cc11 Cc
+9	B -2xab	Bn11 Bn Cc
+9	I -2xb	Ib11 Cc Ib
+10	-P 2y	P12/m1 P2/m
+10	-P 2	P112/m P2/m
+10	-P 2x	P2/m11 P2/m
+11	-P 2yb	P121/m1 P21/m
+11	-P 2c	P1121/m P21/m
+11	-P 2xa	P21/m11 P21/m
+12	-C 2y	C12/m1 C2/m
+12	-A 2y	A12/m1 A2/m C2/m
+12	-I 2y	I12/m1 C2/m I2/m
+12	-A 2	A112/m A2/m C2/m
+12	-B 2	B112/m B2/m C2/m
+12	-I 2	I112/m C2/m I2/m
+12	-B 2x	B2/m11 B2/m C2/m
+12	-C 2x	C2/m11 C2/m
+12	-I 2x	I2/m11 C2/m I2/m
+13	-P 2yc	P12/c1 P2/c
+13	-P 2yac	P12/n1 P2/c P2/n
+13	-P 2ya	P12/a1 P2/a P2/c
+13	-P 2a	P112/a P2/a P2/c
+13	-P 2ab	P112/n P2/c P2/n
+13	-P 2b	P112/b P2/b P2/c
+13	-P 2xb	P2/b11 P2/b P2/c
+13	-P 2xbc	P2/n11 P2/c P2/n
+13	-P 2xc	P2/c11 P2/c
+14	-P 2ybc	P121/c1 P21/c
+14	-P 2yn	P121/n1 P21/c P21/n
+14	-P 2yab	P121/a1 P21/a P21/c
+14	-P 2ac	P1121/a P21/a P21/c
+14	-P 2n	P1121/n P21/c P21/n
+14	-P 2bc	P1121/b P21/b P21/c
+14	-P 2xab	P21/b11 P21/b P21/c
+14	-P 2xn	P21/n11 P21/c P21/n
+14	-P 2xac	P21/c11 P21/c
+15	-C 2yc	C12/c1 C2/c
+15	-A 2yab	A12/n1 A2/n C2/c
+15	-I 2ya	I12/a1 C2/c I2/a
+15	-A 2ya	A12/a1 A2/a C2/c
+15	-C 2yac	C12/n1 C2/c C2/n
+15	-I 2yc	I12/c1 C2/c I2/c
+15	-A 2a	A112/a A2/a C2/c
+15	-B 2ab	B112/n B2/n C2/c
+15	-I 2b	I112/b C2/c I2/b
+15	-B 2b	B112/b B2/b C2/c
+15	-A 2ab	A112/n A2/n C2/c
+15	-I 2a	I112/a C2/c I2/a
+15	-B 2xb	B2/b11 B2/b C2/c
+15	-C 2xac	C2/n11 C2/c C2/n
+15	-I 2xc	I2/c11 C2/c I2/c
+15	-C 2xc	C2/c11 C2/c
+15	-B 2xab	B2/n11 B2/n C2/c
+15	-I 2xb	I2/b11 C2/c I2/b
+16	P 2 2	P222
+17	P 2c 2	P2221
+17	P 2a 2a	P2122
+17	P 2 2b	P2212
+18	P 2 2ab	P21212
+18	P 2bc 2	P22121
+18	P 2ac 2ac	P21221
+19	P 2ac 2ab	P212121
+20	C 2c 2	C2221
+20	A 2a 2a	A2122
+20	B 2 2b	B2212
+21	C 2 2	C222
+21	A 2 2	A222
+21	B 2 2	B222
+22	F 2 2	F222
+23	I 2 2	I222
+24	I 2b 2c	I212121
+25	P 2 -2	Pmm2
+25	P -2 2	P2mm
+25	P -2 -2	Pm2m
+26	P 2c -2	Pmc21
+26	P 2c -2c	Pcm21
+26	P -2a 2a	P21ma
+26	P -2 2a	P21am
+26	P -2 -2b	Pb21m
+26	P -2b -2	Pm21b
+27	P 2 -2c	Pcc2
+27	P -2a 2	P2aa
+27	P -2b -2b	Pb2b
+28	P 2 -2a	Pma2
+28	P 2 -2b	Pbm2
+28	P -2b 2	P2mb
+28	P -2c 2	P2cm
+28	P -2c -2c	Pc2m
+28	P -2a -2a	Pm2a
+29	P 2c -2ac	Pca21
+29	P 2c -2b	Pbc21
+29	P -2b 2a	P21ab
+29	P -2ac 2a	P21ca
+29	P -2bc -2c	Pc21b
+29	P -2a -2ab	Pb21a
+30	P 2 -2bc	Pnc2
+30	P 2 -2ac	Pcn2
+30	P -2ac 2	P2na
+30	P -2ab 2	P2an
+30	P -2ab -2ab	Pb2n
+30	P -2bc -2bc	Pn2b
+31	P 2ac -2	Pmn21
+31	P 2bc -2bc	Pnm21
+31	P -2ab 2ab	P21mn
+31	P -2 2ac	P21nm
+31	P -2 -2bc	Pn21m
+31	P -2ab -2	Pm21n
+32	P 2 -2ab	Pba2
+32	P -2bc 2	P2cb
+32	P -2ac -2ac	Pc2a
+33	P 2c -2n	Pna21
+33	P 2c -2ab	Pbn21
+33	P -2bc 2a	P21nb
+33	P -2n 2a	P21cn
+33	P -2n -2ac	Pc21n
+33	P -2ac -2n	Pn21a
+34	P 2 -2n	Pnn2
+34	P -2n 2	P2nn
+34	P -2n -2n	Pn2n
+35	C 2 -2	Cmm2
+35	A -2 2	A2mm
+35	B -2 -2	Bm2m
+36	C 2c -2	Cmc21
+36	C 2c -2c	Ccm21
+36	A -2a 2a	A21ma
+36	A -2 2a	A21am
+36	B -2 -2b	Bb21m
+36	B -2b -2	Bm21b
+37	C 2 -2c	Ccc2
+37	A -2a 2	A2aa
+37	B -2b -2b	Bb2b
+38	A 2 -2	Amm2
+38	B 2 -2	Bmm2
+38	B -2 2	B2mm
+38	C -2 2	C2mm
+38	C -2 -2	Cm2m
+38	A -2 -2	Am2m
+39	A 2 -2b	Aem2 Abm2
+39	B 2 -2a	Bme2 Bma2
+39	B -2a 2	B2em B2cm
+39	C -2a 2	C2me C2mb
+39	C -2a -2a	Cm2e Cm2a
+39	A -2b -2b	Ae2m Ac2m
+40	A 2 -2a	Ama2
+40	B 2 -2b	Bbm2
+40	B -2b 2	B2mb
+40	C -2c 2	C2cm
+40	C -2c -2c	Cc2m
+40	A -2a -2a	Am2a
+41	A 2 -2ab	Aea2 Aba2
+41	B 2 -2ab	Bbe2 Bba2
+41	B -2ab 2	B2eb B2cb
+41	C -2ac 2	C2eb C2cb C2ce
+41	C -2ac -2ac	Cc2e Cc2a
+41	A -2ab -2ab	Ae2a Ac2a
+42	F 2 -2	Fmm2
+42	F -2 2	F2mm
+42	F -2 -2	Fm2m
+43	F 2 -2d	Fdd2
+43	F -2d 2	F2dd
+43	F -2d -2d	Fd2d
+44	I 2 -2	Imm2
+44	I -2 2	I2mm
+44	I -2 -2	Im2m
+45	I 2 -2c	Iba2
+45	I -2a 2	I2cb
+45	I -2b -2b	Ic2a
+46	I 2 -2a	Ima2
+46	I 2 -2b	Ibm2
+46	I -2b 2	I2mb
+46	I -2c 2	I2cm
+46	I -2c -2c	Ic2m
+46	I -2a -2a	Im2a
+47	-P 2 2	Pmmm P2/m2/m2/m
+48	P 2 2 -1n	Pnnn:1 P2/n2/n2/n
+48	-P 2ab 2bc	Pnnn:2 P2/n2/n2/n
+49	-P 2 2c	Pccm P2/c2/c2/m
+49	-P 2a 2	Pmaa
+49	-P 2b 2b	Pbmb
+50	P 2 2 -1ab	Pban:1 P2/b2/a2/n
+50	-P 2ab 2b	Pban:2 P2/b2/a2/n
+50	P 2 2 -1bc	Pncb:1
+50	-P 2b 2bc	Pncb:2
+50	P 2 2 -1ac	Pcna:1
+50	-P 2a 2c	Pcna:2
+51	-P 2a 2a	Pmma P21/m2/m2/a
+51	-P 2b 2	Pmmb
+51	-P 2 2b	Pbmm
+51	-P 2c 2c	Pcmm
+51	-P 2c 2	Pmcm
+51	-P 2 2a	Pmam
+52	-P 2a 2bc	Pnna P2/n21/n2/a
+52	-P 2b 2n	Pnnb
+52	-P 2n 2b	Pbnn
+52	-P 2ab 2c	Pcnn
+52	-P 2ab 2n	Pncn
+52	-P 2n 2bc	Pnan
+53	-P 2ac 2	Pmna P2/m2/n21/a
+53	-P 2bc 2bc	Pnmb
+53	-P 2ab 2ab	Pbmn
+53	-P 2 2ac	Pcnm
+53	-P 2 2bc	Pncm
+53	-P 2ab 2	Pman
+54	-P 2a 2ac	Pcca P21/c2/c2/a
+54	-P 2b 2c	Pccb
+54	-P 2a 2b	Pbaa
+54	-P 2ac 2c	Pcaa
+54	-P 2bc 2b	Pbcb
+54	-P 2b 2ab	Pbab
+55	-P 2 2ab	Pbam P21/b21/a2/m
+55	-P 2bc 2	Pmcb
+55	-P 2ac 2ac	Pcma
+56	-P 2ab 2ac	Pccn P21/c21/c2/n
+56	-P 2ac 2bc	Pnaa
+56	-P 2bc 2ab	Pbnb
+57	-P 2c 2b	Pbcm P2/b21/c21/m
+57	-P 2c 2ac	Pcam
+57	-P 2ac 2a	Pmca
+57	-P 2b 2a	Pmab
+57	-P 2a 2ab	Pbma
+57	-P 2bc 2c	Pcmb
+58	-P 2 2n	Pnnm P21/n21/n2/m
+58	-P 2n 2	Pmnn
+58	-P 2n 2n	Pnmn
+59	P 2 2ab -1ab	Pmmn:1 P21/m21/m2/n
+59	-P 2ab 2a	Pmmn:2 P21/m21/m2/n
+59	P 2bc 2 -1bc	Pnmm:1
+59	-P 2c 2bc	Pnmm:2
+59	P 2ac 2ac -1ac	Pmnm:1
+59	-P 2c 2a	Pmnm:2
+60	-P 2n 2ab	Pbcn P21/b2/c21/n
+60	-P 2n 2c	Pcan
+60	-P 2a 2n	Pnca
+60	-P 2bc 2n	Pnab
+60	-P 2ac 2b	Pbna
+60	-P 2b 2ac	Pcnb
+61	-P 2ac 2ab	Pbca P21/b21/c21/a
+61	-P 2bc 2ac	Pcab
+62	-P 2ac 2n	Pnma P21/n21/m21/a
+62	-P 2bc 2a	Pmnb
+62	-P 2c 2ab	Pbnm
+62	-P 2n 2ac	Pcmn
+62	-P 2n 2a	Pmcn
+62	-P 2c 2n	Pnam
+63	-C 2c 2	Cmcm C2/m2/c21/m
+63	-C 2c 2c	Ccmm
+63	-A 2a 2a	Amma
+63	-A 2 2a	Amam
+63	-B 2 2b	Bbmm
+63	-B 2b 2	Bmmb
+64	-C 2ac 2	Cmce C2/m2/c21/e Cmca
+64	-C 2ac 2ac	Ccme Ccmb
+64	-A 2ab 2ab	Aema Abma
+64	-A 2 2ab	Aeam Acam
+64	-B 2 2ab	Bbem Bbcm
+64	-B 2ab 2	Bmeb Bmab
+65	-C 2 2	Cmmm C2/m2/m2/m
+65	-A 2 2	Ammm
+65	-B 2 2	Bmmm
+66	-C 2 2c	Cccm C2/c2/c2/m
+66	-A 2a 2	Amaa
+66	-B 2b 2b	Bbmb
+67	-C 2a 2	Cmma C2/m2/m2/e Cmmb Cmme
+67	-C 2a 2a	Cmmb C2/m2/m2/e Cmma Cmme
+67	-A 2b 2b	Abmm Acmm Aemm
+67	-A 2 2b	Acmm Abmm Aemm
+67	-B 2 2a	Bmcm Bmam Bmem
+67	-B 2a 2	Bmam Bmcm Bmem
+68	C 2 2 -1ac	Ccce:1 C2/c2/c2/e Ccca Cccb
+68	-C 2a 2ac	Ccca:2 C2/c2/c2/e Cccb Ccce
+68	-C 2a 2c	Cccb:2 C2/c2/c2/e Ccca Ccce
+68	A 2 2 -1ab	Aeaa:1 Abaa Acaa
+68	-A 2a 2b	Abaa:2 Acaa Aeaa
+68	-A 2ab 2b	Acaa:2 Abaa Aeaa
+68	B 2 2 -1ab	Bbeb:1 Bbab Bbcb
+68	-B 2ab 2b	Bbcb:2 Bbab Bbeb
+68	-B 2b 2ab	Bbab:2 Bbcb Bbeb
+69	-F 2 2	Fmmm F2/m2/m2/m
+70	F 2 2 -1d	Fddd:1 F2/d2/d2/d
+70	-F 2uv 2vw	Fddd:2 F2/d2/d2/d
+71	-I 2 2	Immm I2/m2/m2/m
+72	-I 2 2c	Ibam I2/b2/a2/m
+72	-I 2a 2	Imcb
+72	-I 2b 2b	Icma
+73	-I 2b 2c	Ibca I21/b21/c21/a
+73	-I 2a 2b	Icab
+74	-I 2b 2	Imma I21/m21/m21/a
+74	-I 2a 2a	Immb
+74	-I 2c 2c	Ibmm
+74	-I 2 2b	Icmm
+74	-I 2 2a	Imcm
+74	-I 2c 2	Imam
+75	P 4	P4
+76	P 4w	P41
+77	P 4c	P42
+78	P 4cw	P43
+79	I 4	I4
+80	I 4bw	I41
+81	P -4	P-4
+82	I -4	I-4
+83	-P 4	P4/m
+84	-P 4c	P42/m
+85	P 4ab -1ab	P4/n:1
+85	-P 4a	P4/n:2
+86	P 4n -1n	P42/n:1
+86	-P 4bc	P42/n:2
+87	-I 4	I4/m
+88	I 4bw -1bw	I41/a:1
+88	-I 4ad	I41/a:2
+89	P 4 2	P422
+90	P 4ab 2ab	P4212
+91	P 4w 2c	P4122
+92	P 4abw 2nw	P41212
+93	P 4c 2	P4222
+94	P 4n 2n	P42212
+95	P 4cw 2c	P4322
+96	P 4nw 2abw	P43212
+97	I 4 2	I422
+98	I 4bw 2bw	I4122
+99	P 4 -2	P4mm
+100	P 4 -2ab	P4bm
+101	P 4c -2c	P42cm
+102	P 4n -2n	P42nm
+103	P 4 -2c	P4cc
+104	P 4 -2n	P4nc
+105	P 4c -2	P42mc
+106	P 4c -2ab	P42bc
+107	I 4 -2	I4mm
+108	I 4 -2c	I4cm
+109	I 4bw -2	I41md
+110	I 4bw -2c	I41cd
+111	P -4 2	P-42m
+112	P -4 2c	P-42c
+113	P -4 2ab	P-421m
+114	P -4 2n	P-421c
+115	P -4 -2	P-4m2
+116	P -4 -2c	P-4c2
+117	P -4 -2ab	P-4b2
+118	P -4 -2n	P-4n2
+119	I -4 -2	I-4m2
+120	I -4 -2c	I-4c2
+121	I -4 2	I-42m
+122	I -4 2bw	I-42d
+123	-P 4 2	P4/mmm P4/m2/m2/m
+124	-P 4 2c	P4/mcc P4/m2/c2/c
+125	P 4 2 -1ab	P4/nbm:1 P4/n2/b2/m
+125	-P 4a 2b	P4/nbm:2 P4/n2/b2/m
+126	P 4 2 -1n	P4/nnc:1 P4/n2/n2/c
+126	-P 4a 2bc	P4/nnc:2 P4/n2/n2/c
+127	-P 4 2ab	P4/mbm P4/m21/b2/m
+128	-P 4 2n	P4/mnc P4/m21/n2/c
+129	P 4ab 2ab -1ab	P4/nmm:1 P4/n21/m2/m
+129	-P 4a 2a	P4/nmm:2 P4/n21/m2/m
+130	P 4ab 2n -1ab	P4/ncc:1 P4/n21/c2/c
+130	-P 4a 2ac	P4/ncc:2 P4/n21/c2/c
+131	-P 4c 2	P42/mmc P42/m2/m2/c
+132	-P 4c 2c	P42/mcm P42/m2/c2/m
+133	P 4n 2c -1n	P42/nbc:1 P42/n2/b2/c
+133	-P 4ac 2b	P42/nbc:2 P42/n2/b2/c
+134	P 4n 2 -1n	P42/nnm:1 P42/n2/n2/m
+134	-P 4ac 2bc	P42/nnm:2 P42/n2/n2/m
+135	-P 4c 2ab	P42/mbc P42/m21/b2/c
+136	-P 4n 2n	P42/mnm P42/m21/n2/m
+137	P 4n 2n -1n	P42/nmc:1 P42/n21/m2/c
+137	-P 4ac 2a	P42/nmc:2 P42/n21/m2/c
+138	P 4n 2ab -1n	P42/ncm:1 P42/n21/c2/m
+138	-P 4ac 2ac	P42/ncm:2 P42/n21/c2/m
+139	-I 4 2	I4/mmm I4/m2/m2/m
+140	-I 4 2c	I4/mcm I4/m2/c2/m
+141	I 4bw 2bw -1bw	I41/amd:1 I41/a2/m2/d
+141	-I 4bd 2	I41/amd:2 I41/a2/m2/d
+142	I 4bw 2aw -1bw	I41/acd:1 I41/a2/c2/d
+142	-I 4bd 2c	I41/acd:2 I41/a2/c2/d
+143	P 3	P3
+144	P 31	P31
+145	P 32	P32
+146	R 3	R3:H
+146	P 3*	R3:R
+147	-P 3	P-3
+148	-R 3	R-3:H
+148	-P 3*	R-3:R
+149	P 3 2	P312
+150	P 3 2"	P321
+151	P 31 2 (0 0 4)	P3112
+152	P 31 2"	P3121
+153	P 32 2 (0 0 2)	P3212
+154	P 32 2"	P3221
+155	R 3 2"	R32:H
+155	P 3* 2	R32:R
+156	P 3 -2"	P3m1
+157	P 3 -2	P31m
+158	P 3 -2"c	P3c1
+159	P 3 -2c	P31c
+160	R 3 -2"	R3m:H
+160	P 3* -2	R3m:R
+161	R 3 -2"c	R3c:H
+161	P 3* -2n	R3c:R
+162	-P 3 2	P-31m P-312/m P-3m
+163	-P 3 2c	P-31c P-312/c P-3c
+164	-P 3 2"	P-3m1 P-32/m1 P-3m
+165	-P 3 2"c	P-3c1 P-32/c1 P-3c
+166	-R 3 2"	R-3m:H R-32/m
+166	-P 3* 2	R-3m:R R-32/m
+167	-R 3 2"c	R-3c:H R-32/c
+167	-P 3* 2n	R-3c:R R-32/c
+168	P 6	P6
+169	P 61	P61
+170	P 65	P65
+171	P 62	P62
+172	P 64	P64
+173	P 6c	P63
+174	P -6	P-6
+175	-P 6	P6/m
+176	-P 6c	P63/m
+177	P 6 2	P622
+178	P 61 2 (0 0 5)	P6122
+179	P 65 2 (0 0 1)	P6522
+180	P 62 2 (0 0 4)	P6222
+181	P 64 2 (0 0 2)	P6422
+182	P 6c 2c	P6322
+183	P 6 -2	P6mm
+184	P 6 -2c	P6cc
+185	P 6c -2	P63cm
+186	P 6c -2c	P63mc
+187	P -6 2	P-6m2
+188	P -6c 2	P-6c2
+189	P -6 -2	P-62m
+190	P -6c -2c	P-62c
+191	-P 6 2	P6/mmm P6/m2/m2/m
+192	-P 6 2c	P6/mcc P6/m2/c2/c
+193	-P 6c 2	P63/mcm P63/m2/c2/m
+194	-P 6c 2c	P63/mmc P63/m2/m2/c
+195	P 2 2 3	P23
+196	F 2 2 3	F23
+197	I 2 2 3	I23
+198	P 2ac 2ab 3	P213
+199	I 2b 2c 3	I213
+200	-P 2 2 3	Pm-3 P2/m-3 P2/m3 Pm3
+201	P 2 2 3 -1n	Pn-3:1 P2/n-3 P2/n3 Pn3
+201	-P 2ab 2bc 3	Pn-3:2 P2/n-3 P2/n3 Pn3
+202	-F 2 2 3	Fm-3 F2/m-3 F2/m3 Fm3
+203	F 2 2 3 -1d	Fd-3:1 F2/d-3 F2/d3 Fd3
+203	-F 2uv 2vw 3	Fd-3:2 F2/d-3 F2/d3 Fd3
+204	-I 2 2 3	Im-3 I2/m-3 I2/m3 Im3
+205	-P 2ac 2ab 3	Pa-3 P21/a-3 P21/a3 Pa3
+206	-I 2b 2c 3	Ia-3 I21/a-3 I21/a3 Ia3
+207	P 4 2 3	P432
+208	P 4n 2 3	P4232
+209	F 4 2 3	F432
+210	F 4d 2 3	F4132
+211	I 4 2 3	I432
+212	P 4acd 2ab 3	P4332
+213	P 4bd 2ab 3	P4132
+214	I 4bd 2c 3	I4132
+215	P -4 2 3	P-43m
+216	F -4 2 3	F-43m
+217	I -4 2 3	I-43m
+218	P -4n 2 3	P-43n
+219	F -4a 2 3	F-43c
+220	I -4bd 2c 3	I-43d
+221	-P 4 2 3	Pm-3m P4/m-32/m P4/m32/m Pm3m
+222	P 4 2 3 -1n	Pn-3n:1 P4/n-32/n P4/n32/n Pn3n
+222	-P 4a 2bc 3	Pn-3n:2 P4/n-32/n P4/n32/n Pn3n
+223	-P 4n 2 3	Pm-3n P42/m-32/n P42/m32/n Pm3n
+224	P 4n 2 3 -1n	Pn-3m:1 P42/n-32/m P42/n32/m Pn3m
+224	-P 4bc 2bc 3	Pn-3m:2 P42/n-32/m P42/n32/m Pn3m
+225	-F 4 2 3	Fm-3m F4/m-32/m F4/m32/m Fm3m
+226	-F 4a 2 3	Fm-3c F4/m-32/c F4/m32/c Fm3c
+227	F 4d 2 3 -1d	Fd-3m:1 F41/d-32/m F41/d32/m Fd3m
+227	-F 4vw 2vw 3	Fd-3m:2 F41/d-32/m F41/d32/m Fd3m
+228	F 4d 2 3 -1ad	Fd-3c:1 F41/d-32/c F41/d32/c Fd3c
+228	-F 4ud 2vw 3	Fd-3c:2 F41/d-32/c F41/d32/c Fd3c
+229	-I 4 2 3	Im-3m I4/m-32/m I4/m32/m Im3m
+230	-I 4bd 2c 3	Ia-3d I41/a-32/d I41/a32/d Ia3d
+1	P 1 (1/2*x+1/2*y,1/2*x-1/2*y,-z)	C1
+2	-P 1 (-x,-1/2*y+1/2*z,1/2*y+1/2*z)	A-1
+2	-P 1 (-1/2*x+1/2*z,-y,1/2*x+1/2*z)	B-1
+2	-P 1 (-1/2*x+1/2*y+1/2*z,1/2*x-1/2*y+1/2*z,1/2*x+1/2*y-1/2*z)	I-1
+15	-C 2yc (x+y-16/3*z,-x+y+16/3*z,1/3*z)	R12/c1
+19	P 2ac 2ab (x,y,z+1/4)	P212121(originshiftx,y,z+1/4)
+4	P 2yb (1/2*x,y,-1/2*x+z)	B1211
+2	-P 1 (1/2*x+1/2*y,1/2*x-1/2*y,-z)	C-1
+11	-P 2yb (1/2*x,y,-1/2*x+z)	B121/m1
+1	P 1 (-x,-1/2*y+1/2*z,1/2*y+1/2*z)	P1(-a,-b+c,b+c)
+1	P 1 (-1/2*x+1/2*z,-y,1/2*x+1/2*z)	P1(-a+c,-b,a+c)
+1	P 1 (-1/2*x+1/2*y+1/2*z,1/2*x-1/2*y+1/2*z,1/2*x+1/2*y-1/2*z)	P1(b+c,a+c,a+b)
+1	P 1 (1/2*y+1/2*z,1/2*x+1/2*z,1/2*x+1/2*y)	P1(-a+b+c,a-b+c,a+b-c)
+2	-P 1 (1/2*y+1/2*z,1/2*x+1/2*z,1/2*x+1/2*y)	P-1(-a+b+c,a-b+c,a+b-c)
+3	P 2y (1/2*x,y,-1/2*x+z)	P121(2*a+c,b,c)
+5	C 2y (x-1/2*z,y,1/2*z)	C121(a,b,a+2*c)
+3	P 2y (-1/2*x+z,1/2*x,y)	P121(c,2*a+c,b)
+5	C 2y (1/2*z,x-1/2*z,y)	C121(a+2*c,a,b)
+5	C 2y (z,y+1/4,-x-1/4)	C121(c-1/4,b-1/4,-a)
+5	C 2y (x+1/4,y+1/4,z)	C121(a-1/4,b-1/4,c)
+5	C 2y (x+1/4,y+1/4,-x+z-1/4)	C121(a+c-1/4,b-1/4,c)
+5	C 2y (x-1/2*z+1/4,y+1/4,1/2*z)	C121(a-1/4,b-1/4,a+2*c)
+5	C 2y (z,x+1/4,y+1/4)	C121(c-1/4,a-1/4,b)
+5	C 2y (-x-1/4,z,y+1/4)	C121(-a-1/4,c-1/4,b)
+4	P 2yb (-1/2*x+z,1/2*x,y)	P1211(c,2*a+c,b)
+5	C 2y (-x+z-1/4,x+1/4,y+1/4)	C121(c-1/4,a+c-1/4,b)
+5	C 2y (1/2*z,x-1/2*z+1/4,y+1/4)	C121(a+2*c-1/4,a-1/4,b)
+6	P -2y (1/2*x,y,-1/2*x+z)	P1m1(2*a+c,b,c)
+8	C -2y (x-1/2*z,y,1/2*z)	C1m1(a,b,a+2*c)
+6	P -2y (-1/2*x+z,1/2*x,y)	P1m1(c,2*a+c,b)
+8	C -2y (1/2*z,x-1/2*z,y)	C1m1(a+2*c,a,b)
+6	P -2y (y,-1/2*x+z,1/2*x)	P1m1(b,c,2*a+c)
+8	C -2y (y,1/2*z,x-1/2*z)	C1m1(b,a+2*c,a)
+8	C -2y (z,y+1/4,-x-1/4)	C1m1(c-1/4,b-1/4,-a)
+7	P -2yc (1/2*x,y,-1/2*x+z)	P1c1(2*a+c,b,c)
+8	C -2y (x-1/2*z+1/4,y+1/4,1/2*z)	C1m1(a-1/4,b-1/4,a+2*c)
+8	C -2y (x+1/4,y+1/4,-x+z-1/4)	C1m1(a+c-1/4,b-1/4,c)
+8	C -2y (x+1/4,y+1/4,z)	C1m1(a-1/4,b-1/4,c)
+8	C -2y (-x-1/4,z,y+1/4)	C1m1(-a-1/4,c-1/4,b)
+7	P -2yc (-1/2*x+z,1/2*x,y)	P1c1(c,2*a+c,b)
+8	C -2y (1/2*z,x-1/2*z+1/4,y+1/4)	C1m1(a+2*c-1/4,a-1/4,b)
+8	C -2y (-x+z-1/4,x+1/4,y+1/4)	C1m1(c-1/4,a+c-1/4,b)
+8	C -2y (z,x+1/4,y+1/4)	C1m1(c-1/4,a-1/4,b)
+7	P -2yc (y,-1/2*x+z,1/2*x)	P1c1(b,c,2*a+c)
+8	C -2y (y+1/4,-x-1/4,z)	C1m1(b-1/4,-a-1/4,c)
+8	C -2y (y+1/4,1/2*z,x-1/2*z+1/4)	C1m1(b-1/4,a+2*c-1/4,a)
+8	C -2y (y+1/4,-x+z-1/4,x+1/4)	C1m1(b-1/4,c-1/4,a+c)
+8	C -2y (y+1/4,z,x+1/4)	C1m1(b-1/4,c-1/4,a)
+10	-P 2y (1/2*x,y,-1/2*x+z)	P12/m1(2*a+c,b,c)
+12	-C 2y (x-1/2*z,y,1/2*z)	C12/m1(a,b,a+2*c)
+10	-P 2y (-1/2*x+z,1/2*x,y)	P12/m1(c,2*a+c,b)
+12	-C 2y (1/2*z,x-1/2*z,y)	C12/m1(a+2*c,a,b)
+10	-P 2y (y,-1/2*x+z,1/2*x)	P12/m1(b,c,2*a+c)
+12	-C 2y (y,1/2*z,x-1/2*z)	C12/m1(b,a+2*c,a)
+12	-C 2y (z,y-1/4,-x-1/4)	C12/m1(c-1/4,b+1/4,-a)
+12	-C 2y (x+1/4,y-1/4,z)	C12/m1(a-1/4,b+1/4,c)
+12	-C 2y (x+1/4,y-1/4,-x+z-1/4)	C12/m1(a+c-1/4,b+1/4,c)
+12	-C 2y (x-1/2*z+1/4,y-1/4,1/2*z)	C12/m1(a-1/4,b+1/4,a+2*c)
+12	-C 2y (z,x+1/4,y-1/4)	C12/m1(c-1/4,a+1/4,b)
+12	-C 2y (-x-1/4,z,y-1/4)	C12/m1(-a-1/4,c+1/4,b)
+11	-P 2yb (-1/2*x+z,1/2*x,y)	P121/m1(c,2*a+c,b)
+12	-C 2y (-x+z-1/4,x+1/4,y-1/4)	C12/m1(c-1/4,a+c+1/4,b)
+12	-C 2y (1/2*z,x-1/2*z+1/4,y-1/4)	C12/m1(a+2*c-1/4,a+1/4,b)
+11	-P 2yb (y,-1/2*x+z,1/2*x)	P121/m1(b,c,2*a+c)
+12	-C 2y (y-1/4,z,x+1/4)	C12/m1(b-1/4,c+1/4,a)
+12	-C 2y (y-1/4,-x-1/4,z)	C12/m1(b-1/4,-a+1/4,c)
+12	-C 2y (y-1/4,-x+z-1/4,x+1/4)	C12/m1(b-1/4,c+1/4,a+c)
+12	-C 2y (y-1/4,1/2*z,x-1/2*z+1/4)	C12/m1(b-1/4,a+2*c+1/4,a)
+13	-P 2yc (1/2*x,y,-1/2*x+z)	P12/c1(2*a+c,b,c)
+13	-P 2yc (-1/2*x+z,1/2*x,y)	P12/c1(c,2*a+c,b)
+13	-P 2yc (y,-1/2*x+z,1/2*x)	P12/c1(b,c,2*a+c)
+14	-P 2ybc (1/2*x,y,-1/2*x+z)	P121/c1(2*a+c,b,c)
+14	-P 2ybc (-1/2*x+z,1/2*x,y)	P121/c1(c,2*a+c,b)
+14	-P 2ybc (y,-1/2*x+z,1/2*x)	P121/c1(b,c,2*a+c)
+38	A 2 -2 (x,y-1/4,z+1/4)	Amm2(a,b+1/4,c-1/4)
+39	A 2 -2b (y-1/4,-x,z+1/4)	Aem2(b,-a+1/4,c-1/4)
+46	I 2 -2a (x+1/4,y+1/4,z-1/4)	Ima2(a-1/4,b-1/4,c+1/4)
+42	F 2 -2 (x,y+1/4,z+1/4)	Fmm2(a,b-1/4,c-1/4)
+39	A 2 -2b (x,y-1/4,z+1/4)	Aem2(a,b+1/4,c-1/4)
+38	A 2 -2 (y-1/4,-x,z+1/4)	Amm2(b,-a+1/4,c-1/4)
+46	I 2 -2a (y+1/4,-x-1/4,z-1/4)	Ima2(b-1/4,-a-1/4,c+1/4)
+42	F 2 -2 (x-1/4,y,z-1/4)	Fmm2(a+1/4,b,c+1/4)
+39	A 2 -2b (-x,z+1/4,y-1/4)	Aem2(-a,c+1/4,b-1/4)
+38	A 2 -2 (y-1/4,z+1/4,x)	Amm2(b,c+1/4,a-1/4)
+46	I 2 -2a (y+1/4,z-1/4,x+1/4)	Ima2(b-1/4,c-1/4,a+1/4)
+42	F 2 -2 (y+1/4,z+1/4,x)	Fmm2(b,c-1/4,a-1/4)
+38	A 2 -2 (-x,z+1/4,y-1/4)	Amm2(-a,c+1/4,b-1/4)
+39	A 2 -2b (y-1/4,z+1/4,x)	Aem2(b,c+1/4,a-1/4)
+46	I 2 -2a (-x-1/4,z-1/4,y+1/4)	Ima2(-a-1/4,c-1/4,b+1/4)
+42	F 2 -2 (y,z-1/4,x-1/4)	Fmm2(b+1/4,c,a+1/4)
+42	F 2 -2 (x-1/4,y-1/4,z+1/2)	Fmm2(a+1/4,b+1/4,c+1/2)
+42	F 2 -2 (y-1/4,z+1/2,x-1/4)	Fmm2(b+1/4,c+1/4,a+1/2)
+35	C 2 -2 (x+1/4,y+1/4,z)	Cmm2(a-1/4,b-1/4,c)
+35	C 2 -2 (y+1/4,z,x+1/4)	Cmm2(b-1/4,c-1/4,a)
+41	A 2 -2ab (x,y-1/4,z+1/4)	Aea2(a,b+1/4,c-1/4)
+36	C 2c -2 (y+1/4,-x-1/4,z)	Cmc21(b-1/4,-a-1/4,c)
+45	I 2 -2c (x+1/4,y+1/4,z-1/4)	Iba2(a-1/4,b-1/4,c+1/4)
+41	A 2 -2ab (y-1/4,-x,z+1/4)	Aea2(b,-a+1/4,c-1/4)
+36	C 2c -2 (x+1/4,y+1/4,z)	Cmc21(a-1/4,b-1/4,c)
+36	C 2c -2 (-x-1/4,z,y+1/4)	Cmc21(-a-1/4,c-1/4,b)
+41	A 2 -2ab (y-1/4,z+1/4,x)	Aea2(b,c+1/4,a-1/4)
+45	I 2 -2c (y+1/4,z-1/4,x+1/4)	Iba2(b-1/4,c-1/4,a+1/4)
+41	A 2 -2ab (-x,z+1/4,y-1/4)	Aea2(-a,c+1/4,b-1/4)
+36	C 2c -2 (y+1/4,z,x+1/4)	Cmc21(b-1/4,c-1/4,a)
+37	C 2 -2c (x+1/4,y+1/4,z)	Ccc2(a-1/4,b-1/4,c)
+37	C 2 -2c (y+1/4,z,x+1/4)	Ccc2(b-1/4,c-1/4,a)
+40	A 2 -2a (x-1/4,y-1/4,z+1/4)	Ama2(a+1/4,b+1/4,c-1/4)
+36	C 2c -2 (x,y-1/4,z)	Cmc21(a,b+1/4,c)
+44	I 2 -2 (x,y+1/4,z)	Imm2(a,b-1/4,c)
+40	A 2 -2a (y-1/4,-x+1/4,z+1/4)	Ama2(b+1/4,-a+1/4,c-1/4)
+36	C 2c -2 (y-1/4,-x,z)	Cmc21(b,-a+1/4,c)
+44	I 2 -2 (x+1/4,y,z-1/4)	Imm2(a-1/4,b,c+1/4)
+36	C 2c -2 (y-1/4,z,x)	Cmc21(b,c+1/4,a)
+40	A 2 -2a (y-1/4,z+1/4,x-1/4)	Ama2(b+1/4,c+1/4,a-1/4)
+44	I 2 -2 (y+1/4,z,x)	Imm2(b,c-1/4,a)
+40	A 2 -2a (-x+1/4,z+1/4,y-1/4)	Ama2(-a+1/4,c+1/4,b-1/4)
+36	C 2c -2 (-x,z,y-1/4)	Cmc21(-a,c+1/4,b)
+44	I 2 -2 (y,z-1/4,x+1/4)	Imm2(b-1/4,c,a+1/4)
+40	A 2 -2a (x,y-1/4,z+1/4)	Ama2(a,b+1/4,c-1/4)
+40	A 2 -2a (y-1/4,-x,z+1/4)	Ama2(b,-a+1/4,c-1/4)
+40	A 2 -2a (y-1/4,z+1/4,x)	Ama2(b,c+1/4,a-1/4)
+40	A 2 -2a (-x,z+1/4,y-1/4)	Ama2(-a,c+1/4,b-1/4)
+66	-C 2 2c (z+1/4,x,y)	Cccm(c,a,b-1/4)
+66	-C 2 2c (y,z+1/4,x)	Cccm(b,c,a-1/4)
+66	-C 2 2c (x,y,z+1/4)	Cccm(a,b,c-1/4)
+69	-F 2 2 (x+1/4,y+1/4,z+1/4)	Fmmm(a-1/4,b-1/4,c-1/4)
+66	-C 2 2c (z,x+1/4,y+1/4)	Cccm(c-1/4,a-1/4,b)
+66	-C 2 2c (y+1/4,z,x+1/4)	Cccm(b-1/4,c-1/4,a)
+66	-C 2 2c (x+1/4,y+1/4,z)	Cccm(a-1/4,b-1/4,c)
+71	-I 2 2 (x-1/4,y+1/4,z-1/4)	Immm(a+1/4,b-1/4,c+1/4)
+69	-F 2 2 (x-1/4,y-1/4,z)	Fmmm(a+1/4,b+1/4,c)
+69	-F 2 2 (x+1/2,y-1/4,z-1/4)	Fmmm(a+1/2,b+1/4,c+1/4)
+69	-F 2 2 (x+1/4,y+1/2,z-1/4)	Fmmm(a-1/4,b+1/2,c+1/4)
+72	-I 2 2c (x,y,z-1/4)	Ibam(a,b,c+1/4)
+65	-C 2 2 (x+1/4,y+1/4,z)	Cmmm(a-1/4,b-1/4,c)
+72	-I 2 2c (x-1/4,y+1/4,z-1/4)	Ibam(a+1/4,b-1/4,c+1/4)
+72	-I 2 2c (z-1/4,x,y)	Ibam(c,a,b+1/4)
+65	-C 2 2 (z,x+1/4,y+1/4)	Cmmm(c-1/4,a-1/4,b)
+72	-I 2 2c (z-1/4,x-1/4,y+1/4)	Ibam(c+1/4,a-1/4,b+1/4)
+72	-I 2 2c (y,z-1/4,x)	Ibam(b,c,a+1/4)
+65	-C 2 2 (y+1/4,z,x+1/4)	Cmmm(b-1/4,c-1/4,a)
+72	-I 2 2c (y+1/4,z-1/4,x-1/4)	Ibam(b+1/4,c-1/4,a+1/4)
+63	-C 2c 2 (y+1/4,z,x+1/4)	Cmcm(b-1/4,c-1/4,a)
+63	-C 2c 2 (z,y+1/4,-x-1/4)	Cmcm(c-1/4,b-1/4,-a)
+63	-C 2c 2 (x+1/4,y+1/4,z)	Cmcm(a-1/4,b-1/4,c)
+63	-C 2c 2 (-x-1/4,z,y+1/4)	Cmcm(-a-1/4,c-1/4,b)
+63	-C 2c 2 (z,x+1/4,y+1/4)	Cmcm(c-1/4,a-1/4,b)
+63	-C 2c 2 (y+1/4,-x-1/4,z)	Cmcm(b-1/4,-a-1/4,c)
+64	-C 2ac 2 (z,x+1/4,y+1/4)	Cmce(c-1/4,a-1/4,b)
+64	-C 2ac 2 (-x-1/4,z,y+1/4)	Cmce(-a-1/4,c-1/4,b)
+64	-C 2ac 2 (y+1/4,z,x+1/4)	Cmce(b-1/4,c-1/4,a)
+64	-C 2ac 2 (y+1/4,-x-1/4,z)	Cmce(b-1/4,-a-1/4,c)
+64	-C 2ac 2 (x+1/4,y+1/4,z)	Cmce(a-1/4,b-1/4,c)
+64	-C 2ac 2 (z,y+1/4,-x-1/4)	Cmce(c-1/4,b-1/4,-a)
+63	-C 2c 2 (z-1/4,x+1/2,y+1/4)	Cmcm(c+1/2,a-1/4,b+1/4)
+63	-C 2c 2 (-x+1/2,z-1/4,y+1/4)	Cmcm(-a+1/2,c-1/4,b+1/4)
+71	-I 2 2 (x,y,z+1/4)	Immm(a,b,c-1/4)
+63	-C 2c 2 (y+1/4,z-1/4,x+1/2)	Cmcm(b+1/2,c-1/4,a+1/4)
+63	-C 2c 2 (y+1/4,-x+1/2,z-1/4)	Cmcm(b+1/2,-a-1/4,c+1/4)
+71	-I 2 2 (x+1/4,y,z)	Immm(a-1/4,b,c)
+63	-C 2c 2 (z-1/4,y+1/4,-x+1/2)	Cmcm(c+1/2,b-1/4,-a+1/4)
+63	-C 2c 2 (x+1/2,y+1/4,z-1/4)	Cmcm(a+1/2,b-1/4,c+1/4)
+71	-I 2 2 (x,y+1/4,z)	Immm(a,b-1/4,c)
+87	-I 4 (1/2*x+1/2*y,-1/2*x+1/2*y,z)	I4/m(a+b,-a+b,c)
+83	-P 4 (1/2*x+1/2*y,-1/2*x+1/2*y,z)	P4/m(a+b,-a+b,c)
+87	-I 4 (1/2*x+1/2*y-1/4,-1/2*x+1/2*y+1/4,z)	I4/m(a+b+1/2,-a+b,c)
+84	-P 4c (1/2*x+1/2*y,-1/2*x+1/2*y,z)	P42/m(a+b,-a+b,c)
+87	-I 4 (x+1/2,y,z)	I4/m(a+1/2,b,c)
+87	-I 4 (x+1/2,y,z+1/4)	I4/m(a+1/2,b,c-1/4)
+83	-P 4 (1/2*x+1/2*y-1/4,-1/2*x+1/2*y-1/4,z)	P4/m(a+b,-a+b+1/2,c)
+87	-I 4 (x+1/4,y+1/4,z-1/4)	I4/m(a-1/4,b-1/4,c+1/4)
+87	-I 4 (1/2*x+1/2*y-1/4,-1/2*x+1/2*y+1/4,z+1/4)	I4/m(a+b+1/2,-a+b,c-1/4)
+84	-P 4c (1/2*x+1/2*y,-1/2*x+1/2*y,z+1/4)	P42/m(a+b,-a+b,c-1/4)
+84	-P 4c (1/2*x+1/2*y-1/4,-1/2*x+1/2*y-1/4,z)	P42/m(a+b,-a+b+1/2,c)
+139	-I 4 2 (1/2*x+1/2*y,-1/2*x+1/2*y,z)	I4/mmm(a+b,-a+b,c)
+123	-P 4 2 (1/2*x+1/2*y,-1/2*x+1/2*y,z)	P4/mmm(a+b,-a+b,c)
+140	-I 4 2c (1/2*x+1/2*y,-1/2*x+1/2*y,z)	I4/mcm(a+b,-a+b,c)
+124	-P 4 2c (1/2*x+1/2*y,-1/2*x+1/2*y,z)	P4/mcc(a+b,-a+b,c)
+140	-I 4 2c (x,y,z-1/4)	I4/mcm(a,b,c+1/4)
+139	-I 4 2 (1/2*x+1/2*y-1/4,-1/2*x+1/2*y+1/4,z)	I4/mmm(a+b+1/2,-a+b,c)
+123	-P 4 2 (1/2*x+1/2*y-1/4,-1/2*x+1/2*y-1/4,z)	P4/mmm(a+b,-a+b+1/2,c)
+140	-I 4 2c (x+1/4,y+1/4,z-1/4)	I4/mcm(a-1/4,b-1/4,c+1/4)
+140	-I 4 2c (1/2*x+1/2*y,-1/2*x+1/2*y,z-1/4)	I4/mcm(a+b,-a+b,c+1/4)
+124	-P 4 2c (1/2*x+1/2*y,-1/2*x+1/2*y,z-1/4)	P4/mcc(a+b,-a+b,c+1/4)
+140	-I 4 2c (1/2*x+1/2*y-1/4,-1/2*x+1/2*y+1/4,z)	I4/mcm(a+b+1/2,-a+b,c)
+124	-P 4 2c (1/2*x+1/2*y-1/4,-1/2*x+1/2*y-1/4,z)	P4/mcc(a+b,-a+b+1/2,c)
+139	-I 4 2 (x+1/4,y+1/4,z-1/4)	I4/mmm(a-1/4,b-1/4,c+1/4)
+139	-I 4 2 (x+1/2,y,z+1/4)	I4/mmm(a+1/2,b,c-1/4)
+140	-I 4 2c (x+1/2,y,z-1/4)	I4/mcm(a+1/2,b,c+1/4)
+132	-P 4c 2c (1/2*x+1/2*y,-1/2*x+1/2*y,z)	P42/mcm(a+b,-a+b,c)
+139	-I 4 2 (x+1/2,y,z)	I4/mmm(a+1/2,b,c)
+131	-P 4c 2 (1/2*x+1/2*y,-1/2*x+1/2*y,z)	P42/mmc(a+b,-a+b,c)
+140	-I 4 2c (x+1/2,y,z)	I4/mcm(a+1/2,b,c)
+140	-I 4 2c (1/2*x+1/2*y-1/4,-1/2*x+1/2*y+1/4,z-1/4)	I4/mcm(a+b+1/2,-a+b,c+1/4)
+132	-P 4c 2c (1/2*x+1/2*y,-1/2*x+1/2*y,z-1/4)	P42/mcm(a+b,-a+b,c+1/4)
+132	-P 4c 2c (1/2*x+1/2*y-1/4,-1/2*x+1/2*y-1/4,z)	P42/mcm(a+b,-a+b+1/2,c)
+140	-I 4 2c (x-1/4,y+1/4,z-1/4)	I4/mcm(a+1/4,b-1/4,c+1/4)
+139	-I 4 2 (1/2*x+1/2*y-1/4,-1/2*x+1/2*y+1/4,z+1/4)	I4/mmm(a+b+1/2,-a+b,c-1/4)
+131	-P 4c 2 (1/2*x+1/2*y,-1/2*x+1/2*y,z+1/4)	P42/mmc(a+b,-a+b,c-1/4)
+131	-P 4c 2 (1/2*x+1/2*y-1/4,-1/2*x+1/2*y-1/4,z)	P42/mmc(a+b,-a+b+1/2,c)
+139	-I 4 2 (x-1/4,y+1/4,z-1/4)	I4/mmm(a+1/4,b-1/4,c+1/4)
+175	-P 6 (1/2*x,1/2*y,1/2*z)	P6/m(2*a,2*b,2*c)
+175	-P 6 (1/2*x,1/2*y,z)	P6/m(2*a,2*b,c)
+176	-P 6c (1/2*x,1/2*y,z)	P63/m(2*a,2*b,c)
+191	-P 6 2 (1/2*x,1/2*y,1/2*z)	P6/mmm(2*a,2*b,2*c)
+191	-P 6 2 (1/2*x,1/2*y,z)	P6/mmm(2*a,2*b,c)
+192	-P 6 2c (1/2*x,1/2*y,z)	P6/mcc(2*a,2*b,c)
+193	-P 6c 2 (1/2*x,1/2*y,z)	P63/mcm(2*a,2*b,c)
+194	-P 6c 2c (1/2*x,1/2*y,z)	P63/mmc(2*a,2*b,c)
+202	-F 2 2 3 (x+1/4,y+1/4,z+1/4)	Fm-3(a-1/4,b-1/4,c-1/4)
+204	-I 2 2 3 (x+1/4,y+1/4,z+1/4)	Im-3(a-1/4,b-1/4,c-1/4)
+226	-F 4a 2 3 (x-1/4,y-1/4,z-1/4)	Fm-3c(a+1/4,b+1/4,c+1/4)
+229	-I 4 2 3 (x+1/4,y+1/4,z+1/4)	Im-3m(a-1/4,b-1/4,c-1/4)
+225	-F 4 2 3 (x+1/4,y+1/4,z+1/4)	Fm-3m(a-1/4,b-1/4,c-1/4)
+100	P 4 -2ab (x,y,1/2*z)	P4bm(a,b,2*c)
+9	C -2yc (1/2*x,y,-1/2*x+z)	C1c1(2*a+c,b,c)
+26	P 2c -2 (1/2*x,y,z)	Pmc21(2*a,b,c)
+35	C 2 -2 (1/2*z,x,y)	Cmm2(2*c,a,b)
+14	-P 2ybc (-1/4*x+1/2*z,1/2*x,y)	P121/c1(2*c,2*a+c,b)
+51	-P 2a 2a (1/2*y,z,x)	Pmma(2*b,c,a)
+51	-P 2a 2a (1/2*y,z+1/3,x-1/4)	Pmma(2*b+1/4,c,a-1/3)
+13	-P 2yc (x,1/2*y,z)	P12/c1(a,2*b,c)
+47	-P 2 2 (1/2*x,1/2*y,z)	Pmmm(2*a,2*b,c)
+4	P 2yb (x+1/4,y,z)	P1211(a-1/4,b,c)
+62	-P 2ac 2n (z,x,y+1/4)	Pnma(c,a-1/4,b)

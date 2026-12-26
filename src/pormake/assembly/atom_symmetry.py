@@ -124,6 +124,41 @@ class PlacedAtoms:
                 return PrimitiveCell(cell, images.min(axis=0))
         return PrimitiveCell(self.cell, np.arange(len(self.x)))
 
+    def equal_mirror_image(self, tolerance: float) -> bool:
+        """Return whether the atoms can be laid on their mirror image.
+
+        Parameters
+        ----------
+        tolerance : float
+            How far (angstrom) an atom of one may be from that of the other.
+
+        Returns
+        -------
+        bool
+            Whether an operation that mirrors maps the atoms onto each other. If
+            not, they are chiral.
+        """
+        cell, first = self.primitive()
+        own = np.unique(first)
+        # A larger cell can lack symmetry that the crystal has.
+        atoms = PlacedAtoms((self.x @ self.cell)[own], cell, self.kinds[own])
+        everything = np.arange(len(own))
+        for rotation in lattice_rotations(cell, tolerance):
+            if np.linalg.det(rotation) > 0:
+                continue
+            for offset in atoms._offsets(
+                rotation, atoms._rarest[0], atoms._rarest, 2 * tolerance
+            ):
+                # One atom gives the offset, and it can be off itself.
+                match = atoms._match(
+                    rotation, offset, everything, 2 * tolerance
+                )
+                if match is not None and atoms._match(
+                    rotation, offset - match[1], everything, tolerance
+                ):
+                    return True
+        return False
+
     def symmetry(self, chosen: NDArray[np.int64]) -> NetGroup:
         """Return the group of all operations and what they do to some atoms.
 

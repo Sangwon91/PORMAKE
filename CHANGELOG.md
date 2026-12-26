@@ -345,7 +345,7 @@ methods are the same as well. Please check these points:
   `parts.net.blocks_by_type` gives a known net with the units for its types, to go on with
   `Builder.build_by_type`. Tests compare the nets and units of 35 crystals with the publications.
   The web page does the same under "Crystal to blocks", where a crystal can also be cut by
-  hand.
+  hand. It works in a web browser (Pyodide), too.
 - `build`, `replace` and `verify` of a crystal that was taken apart work for all rods and sheets, whatever
   is between them and in whichever directions they run. Of 410 such crystals of CoRE MOF 2019 that were
   not used in the development, 407 are built with the right bonds, and 378 with all atoms but hydrogen
@@ -448,8 +448,8 @@ methods are the same as well. Please check these points:
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name.
 - The wheel is smaller, and neither figures nor documents are in the source archive.
-- Lower bounds of the dependencies: `numpy>=1.26`, `scipy>=1.11.2` and
-  `spglib>=2.7.0` are now listed because PORMAKE imports them directly.
+- Lower bounds of the dependencies: `numpy>=1.26` and `scipy>=1.11.2` are now listed
+  because PORMAKE imports them directly.
 
 ### Fixed
 
@@ -487,8 +487,9 @@ methods are the same as well. Please check these points:
 - The dependency on JAX.
 - The dependency on pymatgen, which was used only for the symmetry operations of the space
   groups. They are in a table of the package now, in the same order, so all nets are the same
-  to the last digit. A new environment holds 17 packages instead of 41, and 199 MB instead
-  of 363 MB; a web browser (Pyodide) loads 32 MB instead of 61 MB. If your own script imports pymatgen, install it yourself. ([#36])
+  to the last digit. A new environment holds 15 packages instead of 41, and 216 MB instead
+  of 363 MB; a web browser (Pyodide) loads 32 MB instead of 61 MB. If your own script imports
+  pymatgen or spglib, which came with it, install it yourself. ([#36])
 - The extra `pormake[web]` with Streamlit. The web page is part of the package.
 - `pillow` and `soupsieve` as direct dependencies; PORMAKE does not import them.
 

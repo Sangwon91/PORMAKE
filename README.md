@@ -1343,7 +1343,7 @@ Building block files can hold partial charges, which are written to the CIF file
 
 ### 16. Blocks with exact symmetry
 
-Many building blocks were cut from crystals, where atoms are known to some hundredths of an ångström. Such a paddle wheel is no exact square, and then a framework cannot have the full symmetry of its net. `find_symmetry` tells which point group a block has within a tolerance, and how far the farthest atom is from where it should be. With `symmetrize=True`, `Builder` uses exact copies of all blocks:
+Many building blocks were cut from crystals, where atoms are known to some hundredths of an ångström. Such a paddle wheel is no exact square, and then a framework cannot have the full symmetry of its net. `find_symmetry` tells which point group a block has within a tolerance, and how far the farthest atom is from where it should be. With `symmetrize=True`, `Builder` uses exact copies of all blocks. This example asks another program, `pip install spglib`, for the space group:
 
 ```python
 import spglib

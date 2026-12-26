@@ -2296,7 +2296,6 @@ dependencies = [
     { name = "networkx" },
     { name = "numpy" },
     { name = "scipy" },
-    { name = "spglib", marker = "sys_platform != 'emscripten'" },
 ]
 
 [package.dev-dependencies]
@@ -2307,6 +2306,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "spglib" },
 ]
 notebook = [
     { name = "notebook" },
@@ -2318,7 +2318,6 @@ requires-dist = [
     { name = "networkx", specifier = ">=3.1" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "scipy", specifier = ">=1.11.2" },
-    { name = "spglib", marker = "sys_platform != 'emscripten'", specifier = ">=2.7.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -2329,6 +2328,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=5.0" },
     { name = "pytest-xdist", specifier = ">=3.5" },
     { name = "ruff", specifier = ">=0.17.8" },
+    { name = "spglib", specifier = ">=2.7.0" },
 ]
 notebook = [{ name = "notebook", specifier = ">=7.3.2" }]
 

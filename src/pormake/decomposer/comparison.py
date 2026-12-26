@@ -13,13 +13,13 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-import spglib
 from ase.data import chemical_symbols, covalent_radii
 from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import linear_sum_assignment
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from ..assembly.atom_symmetry import PlacedAtoms
 from ..assembly.contacts import touching_pairs
 from .bonding import BOND_SCALE
 from .graph import Cell, lattice_basis, reduce_cell
@@ -292,13 +292,12 @@ def equals_mirror_image(structure: Periodic) -> bool:
         operation the structure is chiral.
     """
     is_heavy = structure.numbers != 1
-    fractional = structure.positions[is_heavy] @ np.linalg.inv(structure.cell)
-    cell = (structure.cell, fractional, structure.numbers[is_heavy])
-    # Its types name sequences only, but it makes arrays of them.
-    found = spglib.get_symmetry(cell, symprec=_SYMMETRY_ERROR)  # type: ignore[arg-type]
-    return found is not None and bool(
-        (np.linalg.det(found["rotations"]) < 0).any()
+    atoms = PlacedAtoms(
+        structure.positions[is_heavy],
+        structure.cell,
+        structure.numbers[is_heavy],
     )
+    return atoms.equal_mirror_image(_SYMMETRY_ERROR)
 
 
 def compare(
