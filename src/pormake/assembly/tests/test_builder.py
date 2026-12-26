@@ -5,10 +5,13 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from ase import Atoms
 
 from pormake.assembly.build_input import share_equal_blocks
 from pormake.assembly.draft import find_best
+from pormake.blocks.building_block import BuildingBlock
 from pormake.blocks.periodic_index import load_periodic_block
+from pormake.blocks.single_atoms import single_atom
 from pormake.nets.net import NetDescription, NetNode
 from pormake.nets.subgroups import to_p1
 from pormake.nets.topology import Topology
@@ -185,6 +188,36 @@ def test_linker_must_have_two_connection_points(builder, database):
     topology, bbs = blocks_for(builder, database, "pcu", ["N16"], "N10")
     with pytest.raises(ValueError, match=r"N10 has 3 .* 2 neighbors"):
         builder.build(topology, bbs)
+
+
+def test_a_node_with_one_neighbor_is_refused(builder, database, tmp_path):
+    """Nothing turns its block. NumPy said that something did not converge."""
+    path = tmp_path / "capped.cgd"
+    path.write_text(
+        "CRYSTAL\nNAME capped\nGROUP P4mm\nCELL 1 1 3 90 90 90\n"
+        "NODE 1 5 0 0 0\nNODE 2 1 0 0 0.3333\nEDGE 1 1 0 0\nEDGE 1 2\nEND\n"
+    )
+    atoms = Atoms(
+        "XCH3", [[0, 0, 0], [0.8, 0, 0], [1, 1, 0], [1, 0, 1], [1, 0, -1]]
+    )
+    blocks = {
+        0: single_atom("Zn", "square_pyramidal"),
+        1: BuildingBlock.from_atoms(atoms, "methyl"),
+    }
+    with pytest.raises(ValueError, match=r"one neighbor only.*block of its"):
+        builder.build_by_type(Topology(path), blocks)
+
+
+def test_a_linker_without_a_length_is_refused(builder, database):
+    """Both of its connection points are at the same place."""
+    atoms = Atoms("CX2", [(0, 0, 0), (1, 0, 0), (1, 0, 0)])
+    linker = BuildingBlock.from_atoms(atoms, "short")
+    with pytest.raises(ValueError, match=r"short cannot be used: .*center"):
+        builder.build_by_type(
+            database.get_topo("pcu"),
+            {0: single_atom("Zn", "octahedral")},
+            {(0, 0): linker},
+        )
 
 
 def test_every_node_needs_a_block(builder, database):

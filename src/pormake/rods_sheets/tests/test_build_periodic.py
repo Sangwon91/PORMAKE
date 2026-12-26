@@ -1117,6 +1117,14 @@ def test_blocks_have_to_repeat_where_the_net_does_not(hcb, database):
         build(hcb, database.get_bb("N10"))
 
 
+def test_a_linker_without_a_length_is_refused(hcb):
+    """Both of its connection points are at the same place."""
+    atoms = ase.Atoms("CX2", [(0, 0, 0), (1, 0, 0), (1, 0, 0)])
+    linker = BuildingBlock.from_atoms(atoms, "short")
+    with pytest.raises(ValueError, match=r"short cannot be used: .*center"):
+        build(hcb, load("Zn-MOF-74"), linker)
+
+
 def test_rods_and_sheets_on_the_edges_of_a_layer_are_refused(sql):
     """An edge between two rods is for finite linkers."""
     for name in ("Al-MIL-53", "Zn2-bdc2"):

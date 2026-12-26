@@ -10,7 +10,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.block_symmetry import MAX_SHIFT
-from ..blocks.building_block import BuildingBlock
+from ..blocks.building_block import BuildingBlock, refuse_defects
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.topology import Topology
 from ..platform.log import logger
@@ -100,12 +100,20 @@ def check_input(
                 f"but {kind} slot {i} (type {topology.node_types[i]}) of "
                 f"{topology.name} has {n_neighbors} neighbors"
             )
+        if n_neighbors == 1:
+            raise ValueError(
+                f"Node slot {i} (type {topology.node_types[i]}) of "
+                f"{topology.name} has one neighbor only, so nothing says how a "
+                "block lies there. Leave the node out of the net, and add what "
+                "ends there to the block of its neighbor"
+            )
         if i in given and sorted(given[i].tolist()) != [*range(n_neighbors)]:
             raise ValueError(
                 f"The permutation for slot {i} must be an order of the "
                 f"numbers 0 to {n_neighbors - 1}, not {given[i].tolist()}"
             )
         finite.append(bb)
+    refuse_defects(finite)
     if not any(bb is not None and bb.atoms.numbers.any() for bb in finite):
         raise ValueError("No building block has an atom")
     return finite

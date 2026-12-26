@@ -462,6 +462,12 @@ methods are the same as well. Please check these points:
   It failed with a `TypeError` that did not tell why.
 - `read_building_block_xyz` is spelled correctly. The old name
   `read_budiling_block_xyz` still works.
+- A net with a node that has one neighbor stopped the build with "SVD did not converge". The
+  error now names the node and says what to do: such an end belongs to the block of its neighbor.
+- Blocks that have no directions, because connection points or bonded atoms lie at the same
+  place or a coordinate is not a number, stopped the build with "Eigenvalues did not converge"
+  or "matrix contains invalid numeric entries". The error now names the block and the atoms. The
+  page refuses files with such blocks when they are uploaded.
 
 ### Removed
 

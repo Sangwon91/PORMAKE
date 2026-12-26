@@ -297,6 +297,8 @@ NOT_NEEDED = {
     "build_on_net(wrap)": "PeriodicBuilder calls it",
     "is_mixed": "PeriodicBuilder calls it",
     "check_blocks": "rank_nets calls it",
+    "find_defect": _CHECK,
+    "refuse_defects": _CHECK,
     "rank_nets(database)": "the page has one database",
     "rank_nets(max_slots)": _HOW_MANY_NETS,
     "rank_nets(n_built)": _HOW_MANY_NETS,
