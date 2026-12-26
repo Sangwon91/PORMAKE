@@ -10,11 +10,9 @@ from net_tools import DATA, disguised, rcsr_nets, skewed
 
 import pormake
 from pormake.database import net_identity
-from pormake.database.graph_isomorphism import (
-    SearchLimitError,
-    isomorphisms,
-    match_edges,
-)
+from pormake.database.edge_matching import match_edges
+from pormake.database.equilibrium import SearchLimitError
+from pormake.database.graph_isomorphism import isomorphisms
 from pormake.database.net_identity import (
     Certainty,
     PeriodicGraph,

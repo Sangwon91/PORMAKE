@@ -59,13 +59,9 @@ from ..nets.rcsr import RcsrError
 from ..nets.topology import Topology
 from ..platform.log import only_warnings
 from . import Database
-from .graph_isomorphism import (
-    Isomorphism,
-    SearchLimitError,
-    edge_rows,
-    isomorphisms,
-    match_edges,
-)
+from .edge_matching import Isomorphism, edge_rows, match_edges
+from .equilibrium import SearchLimitError
+from .graph_isomorphism import isomorphisms
 from .graph_placement import in_cell, place, standard_cell
 
 __all__ = [

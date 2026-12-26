@@ -90,7 +90,6 @@ LONG_MODULES = {
     "assembly/rigid_blocks.py": 1800,
     "assembly/settling.py": 1400,
     "assembly/twist.py": 1250,
-    "database/graph_isomorphism.py": 1250,
     "nets/connectivity.py": 1300,
     "nets/topology.py": 1100,
     "packing/packing.py": 1850,

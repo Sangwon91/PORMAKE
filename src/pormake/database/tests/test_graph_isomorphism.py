@@ -6,11 +6,9 @@ import numpy as np
 import pytest
 from net_tools import disguised, graph_of, rcsr_nets
 
-from pormake.database.graph_isomorphism import (
-    SearchLimitError,
-    isomorphisms,
-    match_edges,
-)
+from pormake.database.edge_matching import match_edges
+from pormake.database.equilibrium import SearchLimitError
+from pormake.database.graph_isomorphism import isomorphisms
 from pormake.nets.connectivity import expand
 from pormake.nets.periodic_graph import PeriodicGraph, components
 
