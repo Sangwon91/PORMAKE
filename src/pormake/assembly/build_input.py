@@ -100,6 +100,13 @@ def check_input(
                 f"but {kind} slot {i} (type {topology.node_types[i]}) of "
                 f"{topology.name} has {n_neighbors} neighbors"
             )
+        if n_neighbors == 1:
+            raise ValueError(
+                f"Node slot {i} (type {topology.node_types[i]}) of "
+                f"{topology.name} has one neighbor only, so nothing says how a "
+                "block lies there. Leave the node out of the net, and add what "
+                "ends there to the block of its neighbor"
+            )
         if i in given and sorted(given[i].tolist()) != [*range(n_neighbors)]:
             raise ValueError(
                 f"The permutation for slot {i} must be an order of the "
