@@ -1,5 +1,6 @@
 """Frameworks from rods and sheets, compared with published crystals."""
 
+import re
 from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
@@ -15,7 +16,7 @@ from ase.geometry import cell_to_cellpar
 from ase.spacegroup import crystal
 from scipy.spatial.transform import Rotation
 
-from pormake import BuildingBlock, Database, Topology
+from pormake import BuildingBlock, Database, Topology, find_doubts
 from pormake.assembly.capping import cap_ends
 from pormake.blocks.periodic_block import PeriodicBlock, cut_blocks
 from pormake.blocks.periodic_index import load_periodic_block as load
@@ -27,7 +28,6 @@ from pormake.rods_sheets.parallel_task import make_task
 from pormake.rods_sheets.periodic_builder import (
     PeriodicBuilder,
     PeriodicBuildError,
-    find_doubts,
     stack,
 )
 
@@ -586,7 +586,11 @@ def test_arrangements_without_overlap_come_first(hcb, database, linker):
     assert not overlaps[0]
     assert overlaps[-1]
     # The builder logs only what is wrong with the first.
-    assert "Atoms overlap" in "".join(find_doubts(frameworks[-1]))
+    text = "".join(find_doubts(frameworks[-1]))
+    assert "Atoms overlap" in text
+    first, second = map(int, re.findall(r"atoms (\d+) and (\d+)", text)[0])
+    distance = frameworks[-1].atoms.get_distance(first, second, mic=True)
+    assert f"{distance:.2f} angstrom apart" in text
     assert "Atoms overlap" not in "".join(find_doubts(frameworks[0]))
     first = PeriodicBuilder().build(hcb, bbs)
     np.testing.assert_allclose(first.atoms.cell, frameworks[0].atoms.cell)

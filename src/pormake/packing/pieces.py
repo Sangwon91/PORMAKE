@@ -1,22 +1,14 @@
 """Take a framework apart into what its bonds and blocks hold together."""
 
 import numpy as np
-from numpy.typing import NDArray
 
-from ..assembly.framework import Framework
+from ..assembly.framework import Framework, bond_images_of
 from ..assembly.owners import Owners
 from ..nets.periodic_graph import Component, PeriodicGraph, components
 
 # Layers of one cell are equal if a translation brings every atom this close to
 # one of the other layer (angstrom).
 SAME_LAYER = 0.1
-
-
-def bond_images_of(framework: Framework) -> NDArray[np.int64]:
-    """Return the images of all bonds, guessed if none were given."""
-    fractional = framework.atoms.get_scaled_positions(wrap=False)
-    images: NDArray[np.int64] = framework._images(fractional)
-    return images
 
 
 def find_pieces(framework: Framework, owners: Owners | None) -> list[Component]:

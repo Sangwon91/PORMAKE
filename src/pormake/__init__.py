@@ -52,7 +52,7 @@ decompose
 draw_linkers, draw_nodes
     Choose at random what to leave out.
 find_doubts
-    Tell what speaks against a framework of rods or sheets.
+    Tell what speaks against a framework.
 interpenetrate, max_interpenetration
     Put copies of a finished framework into each other, and count how many
     have room.
@@ -80,6 +80,7 @@ if TYPE_CHECKING:
         remove_nodes,
         vacancy,
     )
+    from .assembly.doubts import find_doubts
     from .assembly.draws import draw_linkers, draw_nodes
     from .assembly.framework import Framework
     from .assembly.locator import Locator
@@ -99,11 +100,7 @@ if TYPE_CHECKING:
     )
     from .platform import log
     from .ranking.nets import rank_nets
-    from .rods_sheets.periodic_builder import (
-        PeriodicBuilder,
-        find_doubts,
-        stack,
-    )
+    from .rods_sheets.periodic_builder import PeriodicBuilder, stack
 
 __version__ = _package_version()
 
@@ -125,7 +122,7 @@ _MODULE_OF = {
     "decompose": "decomposer",
     "draw_linkers": "assembly.draws",
     "draw_nodes": "assembly.draws",
-    "find_doubts": "rods_sheets.periodic_builder",
+    "find_doubts": "assembly.doubts",
     "find_periodic_blocks": "blocks.periodic_index",
     "interpenetrate": "packing.packing",
     "load_periodic_block": "blocks.periodic_index",

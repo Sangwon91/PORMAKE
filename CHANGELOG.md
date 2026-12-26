@@ -278,7 +278,10 @@ methods are the same as well. Please check these points:
   `cut_blocks` makes others from a crystal; units that do not repeat become an ordinary
   `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
   where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
-  overlap otherwise. `find_doubts` tells what speaks against an arrangement.
+  overlap otherwise.
+- `find_doubts(framework)` lists in words what speaks against a structure, the same as the
+  warnings. If atoms overlap, it names the two that are closest, and says if these can be a
+  hydrogen bond. For `Builder`, `info["doubts"]` has the rest.
 - `Framework`, `Decomposition`, `draw_linkers`, `draw_nodes` and `find_doubts` belong to the public
   names of `pormake`, and the Python code that the web page writes uses the public names. The longer
   addresses still work.

@@ -1,0 +1,81 @@
+"""What speaks against a structure is said in words that lead to the cause."""
+
+import logging
+import re
+
+import ase
+import pytest
+from ase.data import vdw_radii
+from net_tools import HEXAGONAL, layer_net
+
+import pormake as pm
+
+
+@pytest.fixture
+def build(database, builder, caplog, monkeypatch):
+    """Return a function that builds a net with one kind of node and of linker."""
+    monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
+
+    def build(net, node, linker, **options):
+        return builder.build_by_type(
+            database.get_topo(net) if isinstance(net, str) else net,
+            {0: database.get_bb(node)},
+            {(0, 0): database.get_bb(linker)},
+            **options,
+        )
+
+    return build
+
+
+def closest_of(framework, text):
+    """Return the atoms that a text names, after a look at what it says of them."""
+    first, second = map(int, re.findall(r"atoms (\d+) and (\d+)", text)[0])
+    distance = framework.atoms.get_distance(first, second, mic=True)
+    assert f"{distance:.2f} angstrom apart" in text
+    radii = vdw_radii[framework.atoms.numbers[[first, second]]].sum()
+    assert framework.info["min_contact"] == pytest.approx(
+        distance / radii, abs=1e-4
+    )
+    return first, second
+
+
+def test_nothing_is_wrong_with_mof_5(build):
+    assert pm.find_doubts(build("pcu", "N16", "E14")) == []
+
+
+def test_closest_atoms_are_named(build, caplog):
+    """Isophthalate is bent, so that it cannot join the clusters of MOF-5 straight."""
+    framework = build("pcu", "N16", "E92")
+    overlap, strain = pm.find_doubts(framework)
+    first, second = closest_of(framework, overlap)
+    symbols = framework.atoms.symbols
+    assert f"{symbols[first]} of N16 and {symbols[second]} of E92" in overlap
+    assert "hydrogen bond" not in overlap
+    assert "strained" in strain
+    for text in (overlap, strain):
+        assert text in caplog.text
+
+
+def test_hydrogen_bond_is_recognized(build):
+    """In UiO-66-NH2 the amino group points at the carboxylate beside it."""
+    framework = build("fcu", "N419", "E72")
+    (overlap,) = pm.find_doubts(framework)
+    pair = closest_of(framework, overlap)
+    assert sorted(framework.atoms.symbols[list(pair)]) == ["H", "O"]
+    assert "It can be a hydrogen bond" in overlap
+
+
+def test_atom_can_be_close_to_its_own_image(build):
+    """Layers lie on each other in a cell that is only two angstrom high."""
+    hcb = layer_net("hcb", HEXAGONAL, 3**0.5, 3, (1 / 3, 2 / 3, 0.0))
+    framework = build(hcb, "N19", "E14", gap=2.0)
+    text = pm.find_doubts(framework)[0]
+    assert "and its own image in another cell, 2.00 angstrom apart" in text
+
+
+def test_framework_of_unknown_origin_is_refused():
+    framework = pm.Framework(
+        ase.Atoms("H", cell=[9, 9, 9], pbc=True), [], [], {}
+    )
+    with pytest.raises(ValueError, match="does not come from a builder"):
+        pm.find_doubts(framework)

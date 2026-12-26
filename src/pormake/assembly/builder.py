@@ -55,6 +55,7 @@ from .build_input import (
 )
 from .capping import find_stand_ins
 from .cells import place_blocks, repeat
+from .doubts import find_doubts
 from .edge_ends import Block
 from .exchange import exchange
 
@@ -64,7 +65,7 @@ from .fits import mirror_gain
 from .framework import Framework
 from .layers import gather
 from .locator import Locator
-from .report import describe, report_mirrored, warn_of_doubts
+from .report import describe, describe_doubts, report_mirrored
 from .scaler import Scaler
 from .task import Options, make_task
 from .typed_blocks import (
@@ -449,6 +450,9 @@ class Builder:
                 custom one, or a block has open ends. Otherwise ``None``. To
                 try it, build on ``topology * repeats``. This is an estimate
                 and does not mean that anything is wrong with the structure.
+            ``doubts``
+                What speaks against the structure, in words, apart from atoms that
+                overlap. :func:`pormake.find_doubts` returns both.
 
         Raises
         ------
@@ -512,8 +516,14 @@ class Builder:
             draft = exchange(task, draft, stand_ins)
 
         mirrored = report_mirrored(task.bbs, draft)
-        warn_of_doubts(structure, draft, suited)
-        info = describe(structure, draft, blocks_before, mirrored, symmetrized)
+        info = describe(
+            structure,
+            draft,
+            blocks_before,
+            mirrored,
+            symmetrized,
+            describe_doubts(structure, draft, suited),
+        )
         framework = Framework(
             draft.atoms,
             draft.bonds,
@@ -522,6 +532,8 @@ class Builder:
             wrap=wrap,
             bond_images=draft.bond_images,
         )
+        for doubt in find_doubts(framework):
+            logger.warning("%s", doubt)
         logger.info(
             "Built %s with %d atoms per cell. RMSD of the nodes: at most "
             "%.3f, %.3f on average. Misfit of the net: %.3f. Longest joint: "

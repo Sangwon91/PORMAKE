@@ -157,7 +157,7 @@ def _report_arrangement(
     framework: "Framework", number: int, n_found: int
 ) -> None:
     """Print how well rods or sheets fit together."""
-    from ..rods_sheets.periodic_builder import find_doubts
+    from ..assembly.doubts import find_doubts
 
     info = framework.info
     print(

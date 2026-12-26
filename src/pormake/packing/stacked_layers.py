@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 from scipy.spatial import Voronoi, cKDTree
 
 from ..assembly.contacts import CLASH_FRACTION
-from ..assembly.framework import Framework
+from ..assembly.framework import Framework, bond_images_of
 from ..assembly.owners import (
     Owners,
     blocks_of,
@@ -25,7 +25,7 @@ from ..database.net_identity import graph_from_topology
 from ..nets.periodic_graph import Component, components
 from ..nets.topology import Topology
 from .copying import NetPart, Unit
-from .pieces import DIRECTIONS, SAME_LAYER, bond_images_of, find_pieces
+from .pieces import DIRECTIONS, SAME_LAYER, find_pieces
 from .surroundings import SAME_CONTACT, Surroundings, centered, simplest
 
 # Directions of a slip that are compared, first in steps of this (degrees) and
