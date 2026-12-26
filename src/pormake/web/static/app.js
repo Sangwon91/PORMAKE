@@ -1843,6 +1843,12 @@ function connectControls() {
     state.actions += 1;
     openNet(newSpec(name));
   });
+  // While Safari shows suggestions, the first Enter only closes them.
+  $("net").addEventListener("keydown", ({ key, isComposing }) => {
+    if (key !== "Enter" || isComposing) return;
+    const wait = setTimeout(() => $("net-form").requestSubmit(), 150);
+    $("net-form").addEventListener("submit", () => clearTimeout(wait), { once: true });
+  });
   // Choosing a suggestion opens it without a further click.
   $("net").addEventListener("input", (event) => {
     if (event.inputType === "insertReplacementText" || !event.inputType) $("net-form").requestSubmit();
@@ -1915,7 +1921,9 @@ async function start() {
     viewer = new Viewer($("viewer"), { tools: $("view-tools") });
     viewer.onPick = pick;
   } catch (error) {
-    $("caption").textContent = error.message;
+    // Not where the captions of what is shown appear.
+    const note = Object.assign(document.createElement("p"), { className: "view-note view-bad", textContent: error.message });
+    $("view-tools").replaceChildren(note);
   }
   connectControls();
   drawAreas();

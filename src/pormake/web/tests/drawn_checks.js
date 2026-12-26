@@ -86,6 +86,12 @@ const CHECKS = {
     if (change < 0.03) throw new Error(`only ${change} of the picture changed`);
   },
 
+  // Safari ignores the least height of a list.
+  async lists_of_the_view_are_as_high_as_its_buttons() {
+    const [list] = [...document.querySelectorAll(".view-tools select")].filter((node) => node.offsetHeight);
+    equal(list.offsetHeight, document.querySelector(".view-tools button").offsetHeight, "height");
+  },
+
   async click_in_a_structure_selects_one_slot() {
     const before = $("scope").value;
     await clickUntil(() => !["", before].includes($("scope").value), "met another slot");
