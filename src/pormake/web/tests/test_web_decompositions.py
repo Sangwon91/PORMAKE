@@ -345,6 +345,26 @@ def test_changes_that_nobody_can_read_are_refused(ask, built, change):
 
 
 @pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"net": "upright"}, "net must be ideal or crystal."),
+        ({"net": ["ideal"]}, "net must be ideal or crystal."),
+        (
+            {"convention": "single"},
+            "convention must be one of blocks, single-node, all-node, ligand.",
+        ),
+        ({"solvent": 1}, "solvent must be one of keep, remove."),
+        ({"hydrogen": ""}, "hydrogen must be one of report, add."),
+        ({"ambiguous": None}, "ambiguous must be one of raise, accept."),
+    ],
+)
+def test_words_that_do_not_exist_are_refused(ask, built, change, message):
+    """They are named here, as nothing after this looks at them again."""
+    [answer] = ask("/api/decompositions/builds", built("MOF-5") | change)
+    assert answer["error"] == message
+
+
+@pytest.mark.parametrize(
     ("name", "body"),
     [
         ("MOF-5", {}),

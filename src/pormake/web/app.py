@@ -19,6 +19,7 @@ from http import HTTPStatus
 from wsgiref.types import StartResponse, WSGIEnvironment
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..blocks.single_atoms import ELEMENTS, GEOMETRIES
 from ..database import Database
 from ..nets.rcsr import RcsrDownloadError, RcsrError, RcsrOfflineError
@@ -29,7 +30,6 @@ from .answers import (
     RequestError,
     Response,
     Route,
-    bad_request,
     json_response,
     started,
     stream,
@@ -38,7 +38,6 @@ from .answers import (
 from .assets import PAGE, STATIC_FILES, read_asset
 from .batches import Batch, Batches
 from .blocks import (
-    Block,
     find_turns,
     is_file,
     iter_fits,
@@ -86,6 +85,7 @@ from .request_body import (
     read_integer,
     read_json,
     read_net,
+    read_net_format,
     read_number,
     read_numbers,
     read_selection,
@@ -327,13 +327,15 @@ class Application:
         method = environ["REQUEST_METHOD"]
         allowed = set()
         for route_method, pattern, handler in self.routes:
-            if match := re.fullmatch(pattern, path):
+            if found := re.fullmatch(pattern, path):
                 if route_method != method:
                     allowed.add(route_method)
-                elif method == "POST":
-                    return handler(read_json(environ), *match.groups())
-                else:
-                    return handler(*match.groups())
+                    continue
+                match route_method:
+                    case "POST":
+                        return handler(read_json(environ), *found.groups())
+                    case "GET":
+                        return handler(*found.groups())
         if allowed:
             raise RequestError(
                 HTTPStatus.METHOD_NOT_ALLOWED,
@@ -451,7 +453,7 @@ class Application:
             },
         )
 
-    def _update_topologies(self, body: Body) -> Response:
+    def _update_topologies(self, _body: Body) -> Response:
         """Download what changed at RCSR and list its nets."""
         if not self._updating.acquire(blocking=False):
             raise RequestError(
@@ -519,18 +521,17 @@ class Application:
 
     def _net_file(self, body: Body) -> Response:
         """Write a net as CIF, or as CGD, which has no options."""
-        file_format = body.get("format", "cif")
-        if file_format not in ("cif", "cgd"):
-            raise bad_request("format must be cif or cgd.")
-        if file_format == "cgd":
-            _, opened, _ = self._open_net(body)
-            return json_response({"cgd": net_cgd(opened.topology)})
-        scale = read_number(body, "scale", 1.0, 0.001, 1000)
-        with_edges = read_flag(body, "edge_atoms", False)
-        _, opened, _ = self._open_net(body)
-        return json_response(
-            {"cif": net_file(opened.topology, with_edges, scale)}
-        )
+        match read_net_format(body):
+            case "cgd":
+                _, opened, _ = self._open_net(body)
+                return json_response({"cgd": net_cgd(opened.topology)})
+            case "cif":
+                scale = read_number(body, "scale", 1.0, 0.001, 1000)
+                with_edges = read_flag(body, "edge_atoms", False)
+                _, opened, _ = self._open_net(body)
+                return json_response(
+                    {"cif": net_file(opened.topology, with_edges, scale)}
+                )
 
     def _fits(self, body: Body) -> Response:
         """Stream one line of JSON per building block, as they are compared."""
@@ -616,13 +617,15 @@ class Application:
         block = resolve_reference(read_text(body, "block"), load)
         _, opened, _ = self._open_net(body)
         topology = opened.topology
-        if not (
-            slot < topology.n_slots
-            and isinstance(block, BuildingBlock)
-            and block.n_connection_points == len(topology.neighbor_list[slot])
-        ):
-            raise SelectionError(f"The block does not go on slot {slot}.")
-        return json_response({"turns": find_turns(topology, slot, block)})
+        n_needed = None
+        if slot < topology.n_slots:
+            n_needed = len(topology.neighbor_list[slot])
+        match block:
+            case BuildingBlock() if block.n_connection_points == n_needed:
+                turns = find_turns(topology, slot, block)
+                return json_response({"turns": turns})
+            case BuildingBlock() | PeriodicBlock():
+                raise SelectionError(f"The block does not go on slot {slot}.")
 
     def _code(self, body: Body) -> Response:
         """Write the Python code for a selection, finished or not."""
@@ -773,7 +776,7 @@ class Application:
 
         return Response(started(lines()), "application/x-ndjson")
 
-    def _stop_batch(self, body: Body, batch_id: str) -> Response:
+    def _stop_batch(self, _body: Body, batch_id: str) -> Response:
         """End a batch; what is finished stays."""
         self._batch(batch_id).is_stopping = True
         return json_response({})

@@ -7,19 +7,21 @@ import json
 import re
 from collections.abc import Callable, Collection, Mapping
 from http import HTTPStatus
+from typing import get_args
 from wsgiref.types import WSGIEnvironment
 
 from ..assembly.builder import MAX_ENLARGED_ATOMS
+from ..decomposer import StartingNet
 from . import decompositions
 from .answers import RequestError, bad_request
 from .batches import MAX_COMBINATIONS
-from .catalog import MAX_UPLOAD_BYTES
+from .catalog import MAX_UPLOAD_BYTES, NET_FORMATS, NetFormat
 from .changes import Changes
-from .combinations import Combinations, Place
-from .defects import MAX_SEED, Defects, parse_amount
+from .combinations import GROUPS, Combinations, Group, Place
+from .defects import MAX_SEED, USUAL_CAP, Defects, parse_amount
 from .messages import SelectionError
 from .nets import MAX_SHEETS, EdgeType, Net, parse_supercell, parse_symmetry
-from .packings import MAX_NETS, SLIP, Packing
+from .packings import MAX_NETS, SLIP, Packing, parse_stacking
 from .selection import (
     Options,
     Selection,
@@ -131,6 +133,22 @@ def read_flag(body: Body, key: str, default: bool) -> bool:
     return value
 
 
+def _find_word[Word: str](
+    value: object, words: tuple[Word, ...]
+) -> Word | None:
+    """Return the one of some words that a value is, ``None`` for any other."""
+    return next((word for word in words if word == value), None)
+
+
+def read_net_format(body: Body) -> NetFormat:
+    """Return the format in which a net is to be written."""
+    found: NetFormat | None
+    found = _find_word(body.get("format", "cif"), NET_FORMATS)
+    if found is None:
+        raise bad_request("format must be cif or cgd.")
+    return found
+
+
 def read_net(body: Body) -> Net:
     """Read which net a request is about."""
     net = Net(
@@ -202,19 +220,17 @@ def read_crystal_name(body: Body) -> str:
 def read_ways(body: Body) -> decompositions.Options:
     """Return how a crystal is to be taken apart."""
 
-    def choose(name: str) -> str:
-        choices = decompositions.CHOICES[name]
-        value = body.get(name, choices[0])
-        for choice in choices:
-            if choice == value:
-                return choice
-        raise bad_request(f"{name} must be one of {', '.join(choices)}.")
+    def choose[Word: str](name: str, words: tuple[Word, ...]) -> Word:
+        found = _find_word(body.get(name, words[0]), words)
+        if found is None:
+            raise bad_request(f"{name} must be one of {', '.join(words)}.")
+        return found
 
     return decompositions.Options(
-        convention=choose("convention"),
-        solvent=choose("solvent"),
-        hydrogen=choose("hydrogen"),
-        ambiguous=choose("ambiguous"),
+        convention=choose("convention", decompositions.CONVENTIONS),
+        solvent=choose("solvent", decompositions.SOLVENTS),
+        hydrogen=choose("hydrogen", decompositions.HYDROGENS),
+        ambiguous=choose("ambiguous", decompositions.AMBIGUOUS),
         hydrogen_bonds=read_flag(body, "hydrogen_bonds", False),
     )
 
@@ -227,10 +243,12 @@ def read_exchange(body: Body) -> dict[str, str]:
     return {unit: read_text(blocks, unit) for unit in blocks}
 
 
-def read_target(body: Body) -> tuple[str, int | None]:
+def read_target(body: Body) -> tuple[StartingNet, int | None]:
     """Return the shape of the net and the framework to build, ``None`` for all."""
-    net = body.get("net", "crystal")
-    if not isinstance(net, str) or net not in ("ideal", "crystal"):
+    nets: tuple[StartingNet, ...] = get_args(StartingNet.__value__)
+    net: StartingNet | None
+    net = _find_word(body.get("net", "crystal"), nets)
+    if net is None:
         raise bad_request("net must be ideal or crystal.")
     return net, read_integer(body, "framework", None, 0, 1000)
 
@@ -245,7 +263,7 @@ def read_changes(body: Body) -> Changes:
         slots=_read_removed(body),
         drawn={name: parse_amount(amount) for name, amount in drawn.items()},
         seed=read_integer(body, "seed", 1, 0, MAX_SEED),
-        cap=read_text(body, "cap") if "cap" in body else "H",
+        cap=read_text(body, "cap") if "cap" in body else USUAL_CAP,
         metal_cap=read_text(body, "metal_cap") if "metal_cap" in body else "",
     )
 
@@ -297,9 +315,8 @@ def read_combinations(body: Body) -> Combinations:
     nodes = read("nodes", parse_node_type)
     edges = read("edges", parse_edge_type)
     slots = read("slots", parse_slot)
-    groups = ("nodes", "edges", "slots")
     combinations = Combinations(
-        read_selection({k: v for k, v in body.items() if k not in groups}),
+        read_selection({k: v for k, v in body.items() if k not in GROUPS}),
         nodes=nodes,
         edges=edges,
         slots=slots,
@@ -320,7 +337,7 @@ def read_follows(body: Body, nodes: Collection[int]) -> dict[Place, int]:
     if not isinstance(follows, dict):
         raise bad_request("follows must be an object.")
     found: dict[Place, int] = {}
-    readers: list[tuple[str, Callable[[str], EdgeType | int]]] = [
+    readers: list[tuple[Group, Callable[[str], EdgeType | int]]] = [
         ("nodes", parse_node_type),
         ("edges", parse_edge_type),
     ]
@@ -374,20 +391,21 @@ def _read_defects(body: Body) -> Defects:
             for t, amount in _read_amounts(body).items()
         },
         seed=read_integer(body, "seed", 1, 0, MAX_SEED),
-        cap=read_text(body, "cap") if "cap" in body else "H",
+        cap=read_text(body, "cap") if "cap" in body else USUAL_CAP,
         metal_cap=read_text(body, "metal_cap") if "metal_cap" in body else "",
     )
 
 
 def _read_packing(body: Body) -> Packing:
     """Read how the pieces of a structure are to be packed."""
+    stacking = read_text(body, "stacking") if "stacking" in body else ""
     return Packing(
-        stacking=read_text(body, "stacking") if "stacking" in body else "",
         slip=read_number(body, "slip", SLIP, 0, 100),
         direction=read_number(body, "direction", None, -360, 360),
         spacing=read_number(body, "spacing", None, 0.1, 1000),
         nets=read_integer(body, "nets", 1, 1, MAX_NETS),
         inverted=read_flag(body, "inverted", False),
+        stacking=parse_stacking(stacking),
     )
 
 

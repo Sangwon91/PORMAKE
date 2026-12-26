@@ -38,6 +38,12 @@ OPEN_TEXTS: dict[str, dict[str, str]] = {
     # ranking
     # rods_sheets
     # web
+    "web/app.py": {
+        "site": "a browser says in its own words who caused a request",
+    },
+    "web/request_body.py": {
+        "content_type.lower()": "whoever asks says what the body is",
+    },
 }
 
 # Modules in which a ``match`` has a last case for everything else, and why there is
@@ -56,6 +62,7 @@ OPEN_MATCHES: dict[str, str] = {
     # ranking
     # rods_sheets
     # web
+    "web/processes.py": "a task sends whatever its function returns",
 }
 
 

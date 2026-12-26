@@ -3,7 +3,7 @@
 import math
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ..assembly.framework import Framework
@@ -80,6 +80,8 @@ def print_report(
 
 def _report_packing(framework: "Framework") -> None:
     """Print how the structure was packed."""
+    from ..web.packings import name_pieces
+
     packing = framework.info["packing"]
     print(f"  packing: {packing['summary']}")
     if packing.get("slip"):
@@ -88,9 +90,8 @@ def _report_packing(framework: "Framework") -> None:
             f"{packing['direction']:.0f}° from a"
         )
     if packing["room"] < math.inf:
-        pieces = "layers" if packing["kind"] == "layers" else "nets"
         print(
-            f"  closest atoms of different {pieces}: "
+            f"  closest atoms of different {name_pieces(packing['kind'])}: "
             f"{100 * packing['room']:.0f}% of the van der Waals distance"
         )
 
@@ -122,7 +123,7 @@ def _describe_contact(framework: "Framework") -> str:
     return f"closest contact {100 * contact:.0f}% of the van der Waals distance"
 
 
-def _report_settled(info: dict) -> None:
+def _report_settled(info: dict[str, Any]) -> None:
     """Print what the blocks gained when they settled, if they did."""
     if info["settled"]:
         print(
@@ -131,7 +132,7 @@ def _report_settled(info: dict) -> None:
         )
 
 
-def _report_symmetrized(info: dict) -> None:
+def _report_symmetrized(info: dict[str, Any]) -> None:
     """Print the point groups of blocks that were made symmetric, if any."""
     for name, (group, shift) in sorted(info["symmetrized"].items()):
         print(

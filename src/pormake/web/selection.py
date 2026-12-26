@@ -10,15 +10,15 @@ import inspect
 import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field, fields, replace
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple, get_args
 
 from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
+from ..blocks.single_atoms import ELEMENTS
 from ..nets.topology import Topology
 from ..rods_sheets.mixed_nets import list_strands
 from .blocks import (
-    Block,
     BlockLoader,
     is_endless,
     is_file,
@@ -28,7 +28,7 @@ from .blocks import (
     short_name,
 )
 from .defects import (
-    ELEMENTS,
+    USUAL_CAP,
     Defects,
     Missing,
     check_cap,
@@ -47,8 +47,9 @@ from .nets import (
 )
 from .packings import Packing
 
-#: Whether rods and sheets may be mirrored, as the builder takes it.
-MIRROR = {"auto": None, "allow": True, "forbid": False}
+#: Whether blocks may be placed as their mirror images.
+type Mirror = Literal["auto", "allow", "forbid"]
+MIRRORS: tuple[Mirror, ...] = get_args(Mirror.__value__)
 #: The options of Builder that PeriodicBuilder has as well.
 RODS_OPTIONS = frozenset({"max_enlarged_atoms"})
 #: Whether Builder leaves the same choice for ordinary blocks.
@@ -105,8 +106,8 @@ class Selection:
         takes them in ``permutations``.
     options : Options
         Options of the builder for ordinary blocks.
-    mirror : str
-        One of :data:`MIRROR`.
+    mirror : Mirror
+        One of :data:`MIRRORS`.
     defects : Defects
         What is left out in the end.
     packing : Packing
@@ -123,11 +124,22 @@ class Selection:
     slots: Mapping[int, str] = field(default_factory=dict)
     turns: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
     options: Options = field(default_factory=Options)
-    mirror: str = "auto"
+    mirror: Mirror = "auto"
     defects: Defects = field(default_factory=Defects)
     packing: Packing = field(default_factory=Packing)
     number: int = 1
     name: str = ""
+
+    @property
+    def may_mirror(self) -> bool | None:
+        """bool or None: The same as the builders take it."""
+        match self.mirror:
+            case "auto":
+                return None
+            case "allow":
+                return True
+            case "forbid":
+                return False
 
     def title(self, arrangement: int = 1) -> str:
         """Return a short name for the structure, usable as a file name.
@@ -155,7 +167,7 @@ class Selection:
         parts = [name, *dict.fromkeys(blocks)]
         if self.net.supercell != (1, 1, 1):
             parts.append("x".join(map(str, self.net.supercell)))
-        if self.mirror != "auto":
+        if self.may_mirror is not None:
             parts.append(f"{self.mirror}-mirror")
         if missing := self.defects.describe():
             parts.append(missing)
@@ -166,8 +178,8 @@ class Selection:
     def builder_options(self) -> dict[str, Any]:
         """Return the arguments of Builder.build that differ from its own."""
         options = self.options.changed()
-        if self.mirror != "auto":
-            options["mirror"] = MIRROR[self.mirror]
+        if self.may_mirror is not None:
+            options["mirror"] = self.may_mirror
         return options
 
     def rods_options(self) -> dict[str, Any]:
@@ -275,7 +287,7 @@ class Blocks(NamedTuple):
     edges: dict[EdgeType | int, Block | None]
     slots: dict[int, Block | None]
     missing: Missing | None = None
-    cap: str | BuildingBlock = "H"
+    cap: str | BuildingBlock = USUAL_CAP
     metal_cap: str | BuildingBlock | None = None
 
     @property
@@ -303,9 +315,11 @@ def plain_text(text: str) -> str:
 
 def edge_order(edge_type: EdgeType | int) -> tuple[int, ...]:
     """Sort types of edges before classes, and those from -1 downwards."""
-    if isinstance(edge_type, int):
-        return (1, -edge_type)
-    return (0, *edge_type)
+    match edge_type:
+        case int():
+            return (1, -edge_type)
+        case (first, second):
+            return (0, first, second)
 
 
 def parse_node_type(text: str) -> int:
@@ -342,14 +356,14 @@ def parse_slot(text: str) -> int:
     return int(text)
 
 
-def parse_mirror(text: str) -> str:
+def parse_mirror(text: str) -> Mirror:
     """Read the choice for mirror images."""
-    if text not in MIRROR:
-        raise SelectionError(
-            f"{text!r} is not a choice for mirror images. It must be one of "
-            f"{', '.join(MIRROR)}."
-        )
-    return text
+    if text in MIRRORS:
+        return text
+    raise SelectionError(
+        f"{text!r} is not a choice for mirror images. It must be one of "
+        f"{', '.join(MIRRORS)}."
+    )
 
 
 def larger_cell(net: Net, repeats: tuple[int, int, int] | None) -> str | None:
@@ -441,7 +455,7 @@ def resolve_blocks(
         _check_periodic(selection, topology, nodes, edges)
         return blocks
 
-    if selection.mirror != "auto" and not BUILDER_MIRRORS:
+    if selection.may_mirror is not None and not BUILDER_MIRRORS:
         raise SelectionError(
             "Only rods and sheets come with a choice for mirror images."
         )
@@ -587,9 +601,10 @@ def _check_periodic(
         _check_room(place, block, topology, bool(strands))
     kind = kind_of(endless[0][1])
     if topology.periodicity == 3:
-        for place in edges:
+        linkers = [p for p in edges if isinstance(p.block, BuildingBlock)]
+        for place in linkers:
             n = place.block.n_connection_points
-            if not isinstance(place.block, PeriodicBlock) and n % 2:
+            if n % 2:
                 raise SelectionError(
                     f"{place.reference} has {n} connection points, but a "
                     f"linker on a net with {kind}s needs an even number, half "
