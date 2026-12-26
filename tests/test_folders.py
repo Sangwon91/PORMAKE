@@ -89,8 +89,6 @@ MAX_LINES = 1000
 LONG_MODULES = {
     "database/graph_isomorphism.py": 1250,
     "decomposer/disorder.py": 1200,
-    "nets/connectivity.py": 1300,
-    "nets/topology.py": 1100,
     "rods_sheets/mixed_nets.py": 1550,
     "web/app.py": 1350,
 }

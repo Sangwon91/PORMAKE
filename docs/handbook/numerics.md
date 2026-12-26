@@ -32,19 +32,19 @@
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
-| `_TOLERANCE` | 2e-3 | `src/pormake/nets/connectivity.py` | Fractional coordinates closer than this are the same point. Sources print four or five decimals |
-| `_UNIT_TOLERANCE` | 2e-3 | `src/pormake/nets/connectivity.py` | An edge whose length differs from 1 by less than this has unit length. RCSR scales its nets to such edges, so they are preferred when several edges share a centre |
-| `_FAR` | 100 | `src/pormake/nets/connectivity.py` | The end of an edge that lies more than this many cells away is a typing error and is refused |
-| `_RIVAL_MARGIN` | 1.2 | `src/pormake/nets/connectivity.py` | Applies when a source does not give both the coordination sequences and the number of copies. Another net that fits must then need edges this much longer, or the record is refused as ambiguous |
-| `_LENGTH_TOLERANCE` | 1.02 | `src/pormake/nets/connectivity.py` | Allowance for rounding when edge lengths are compared |
-| `_MAX_SHELLS` | 10 | `src/pormake/nets/connectivity.py` | Shells of a coordination sequence that are compared. RCSR publishes ten, and Systre compares as many |
-| `_REACH` | 2 | `src/pormake/nets/connectivity.py` | Neighbours are looked for in this many cells in every direction |
-| `_MAX_NEIGHBORS` | 200 | `src/pormake/nets/connectivity.py` | Vertices looked at around each vertex when edges are missing. This and the next five values limit the time of the search, which gives up beyond them |
-| `_MAX_OPTIONS` | 12 | `src/pormake/nets/connectivity.py` | Candidates per edge centre |
-| `_MAX_OPTIONS_BY_DISTANCE` | 60 | `src/pormake/nets/connectivity.py` | Candidates when the source has no edge centres |
-| `_MAX_PICKS` | 20_000 | `src/pormake/nets/connectivity.py` | Combinations looked at per choice |
-| `_MAX_STEPS` | 100_000 | `src/pormake/nets/connectivity.py` | Steps of one search. A record that needs more is refused. Without this limit, the search did not end for nets with low symmetry and many neighbours |
-| `_MAX_CHOICES` | 100 | `src/pormake/nets/connectivity.py` | Complete nets compared with the published sequences |
+| `SAME_POINT` | 2e-3 | `src/pormake/nets/unit_cell.py` | Fractional coordinates closer than this are the same point. Sources print four or five decimals |
+| `_UNIT_TOLERANCE` | 2e-3 | `src/pormake/nets/missing_edges.py` | An edge whose length differs from 1 by less than this has unit length. RCSR scales its nets to such edges, so they are preferred when several edges share a centre |
+| `_FAR` | 100 | `src/pormake/nets/unit_cell.py` | The end of an edge that lies more than this many cells away is a typing error and is refused |
+| `_RIVAL_MARGIN` | 1.2 | `src/pormake/nets/missing_edges.py` | Applies when a source does not give both the coordination sequences and the number of copies. Another net that fits must then need edges this much longer, or the record is refused as ambiguous |
+| `_LENGTH_TOLERANCE` | 1.02 | `src/pormake/nets/missing_edges.py` | Allowance for rounding when edge lengths are compared |
+| `_MAX_SHELLS` | 10 | `src/pormake/nets/expanded_net.py` | Shells of a coordination sequence that are compared. RCSR publishes ten, and Systre compares as many |
+| `_REACH` | 2 | `src/pormake/nets/missing_edges.py` | Neighbours are looked for in this many cells in every direction |
+| `_MAX_NEIGHBORS` | 200 | `src/pormake/nets/missing_edges.py` | Vertices looked at around each vertex when edges are missing. This and the next five values limit the time of the search, which gives up beyond them |
+| `_MAX_OPTIONS` | 12 | `src/pormake/nets/missing_edges.py` | Candidates per edge centre |
+| `_MAX_OPTIONS_BY_DISTANCE` | 60 | `src/pormake/nets/missing_edges.py` | Candidates when the source has no edge centres |
+| `_MAX_PICKS` | 20_000 | `src/pormake/nets/missing_edges.py` | Combinations looked at per choice |
+| `_MAX_STEPS` | 100_000 | `src/pormake/nets/missing_edges.py` | Steps of one search. A record that needs more is refused. Without this limit, the search did not end for nets with low symmetry and many neighbours |
+| `_MAX_CHOICES` | 100 | `src/pormake/nets/missing_edges.py` | Complete nets compared with the published sequences |
 | `SPACING` | 10.0 | `src/pormake/nets/net.py` | Cell length in the directions in which a layer or rod does not repeat. RCSR uses the same value for layers |
 | `_TOLERANCE` | 2e-2 | `src/pormake/nets/subgroups.py` | Largest mismatch of a symmetry operation, in units of the mean edge length |
 

@@ -61,7 +61,7 @@ In a checked folder, every function needs annotations, private ones included.
 
 | You changed | Look at | It is right when |
 | --- | --- | --- |
-| How nets are read or expanded | `src/pormake/nets/tests/test_topology_samples.py`, `src/pormake/nets/tests/test_connectivity.py`, `src/pormake/nets/tests/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
+| How nets are read or expanded | `src/pormake/nets/tests/test_topology_samples.py`, `src/pormake/nets/tests/test_connectivity.py`, `src/pormake/nets/tests/test_expanded_net.py`, `src/pormake/nets/tests/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
 | The table of symmetry operations | `src/pormake/nets/tests/test_space_groups.py`, and `test_slots_of_all_bundled_nets` in `src/pormake/nets/tests/test_topology_samples.py` | spglib has the same operations for all 530 settings that it knows, every line is a group, and no slot moves |
 | The RCSR reader or a correction | `src/pormake/nets/tests/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
 | Download or cache | `src/pormake/nets/tests/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
@@ -204,8 +204,8 @@ among them.
 ## Check all nets of RCSR
 
 No test loads all nets of RCSR, because the data is not part of the repository. Do
-it by hand after a change of the reader or of `src/pormake/nets/connectivity.py`. It
-downloads 5 MB on first use and takes about a minute:
+it by hand after a change of the reader or of `src/pormake/nets/connectivity.py` and the
+modules that it uses. It downloads 5 MB on first use and takes about a minute:
 
 ```python
 import pormake as pm

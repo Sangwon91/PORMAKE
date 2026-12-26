@@ -9,11 +9,8 @@ from net_tools import DATA
 
 import pormake
 from pormake.nets.cgd import read_cgd_nets
-from pormake.nets.connectivity import (
-    ExpandedNet,
-    coordination_sequences,
-    expand,
-)
+from pormake.nets.connectivity import expand
+from pormake.nets.expanded_net import ExpandedNet, coordination_sequences
 
 TD10 = DATA / "td10.txt"
 SLOT_HASHES = Path(__file__).with_name("data") / "slot_hashes.txt"
