@@ -77,6 +77,7 @@ INTERNAL_MODULES = {
     "strands": "keeps nets linked as they are for settling",
     "twist": "turns linkers for Builder",
     "web": "the page itself",
+    "version": "knows the version of the package for the command and Library",
 }
 
 #: What the page offers: the id of a control, a part of its interface, or an
