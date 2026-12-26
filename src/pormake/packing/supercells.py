@@ -7,7 +7,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..assembly.framework import Framework, bond_images_of
+from ..platform.ase_values import cell_of
 from .copying import Placement, carry_info, order_atoms, summarize_layers, whole
+from .packing import PackingKind
 
 
 def make_supercell(
@@ -41,7 +43,7 @@ def make_supercell(
         If the numbers are not three whole ones above 0.
     """
     numbers = _read(repeats)
-    old = framework.atoms.cell.array
+    old = cell_of(framework.atoms)
     steps = np.array([*np.ndindex(*numbers.tolist())])
     unit, n = whole(framework), len(framework.atoms)
     placements = [Placement(1, shift) for shift in steps @ old]
@@ -95,7 +97,11 @@ def make_supercell(
 
 def _read(repeats: int | Iterable[int]) -> NDArray[np.int64]:
     """Return three whole numbers above 0."""
-    given = np.array([*repeats] if isinstance(repeats, Iterable) else repeats)
+    match repeats:
+        case Iterable():
+            given = np.array([*repeats])
+        case _:
+            given = np.array(repeats)
     if (
         given.shape not in ((), (3,))
         or given.dtype.kind not in "iu"
@@ -115,10 +121,13 @@ def _join_layers(framework: Framework) -> NDArray[np.int64]:
     been folded to both ends of the cell.
     """
     packing = framework.info["packing"]
+    kind: PackingKind = packing["kind"]
     cells = np.zeros((len(framework.atoms), 3), dtype=int)
-    if packing["kind"] != "layers":
-        return cells
-    heights = framework.atoms.get_scaled_positions(wrap=False)[:, 2]
+    match kind:
+        case "interpenetration":
+            return cells
+        case "layers":
+            heights = framework.atoms.get_scaled_positions(wrap=False)[:, 2]
     copies = [packing["copy_of_atom"] == k for k in range(packing["copies"])]
     middles = np.array(
         [np.angle(np.exp(2j * np.pi * heights[own]).mean()) for own in copies]
@@ -154,17 +163,19 @@ def _repeat_packing(
     """
     copies = np.tile(packing["copy_of_atom"], (len(steps), 1))
     result = dict(packing)
-    if packing["kind"] == "layers":
-        copies = copies + packing["copies"] * steps[:, 2:]
-        n = packing["copies"] * int(repeats[2])
-        result |= {
-            "copies": n,
-            "offsets": np.tile(packing["offsets"], (repeats[2], 1))
-            / repeats[:2],
-            "summary": summarize_layers(
-                packing["stacking"], n, packing["spacing"]
-            ),
-        }
-    else:
-        result["shifts"] = np.reshape(packing["shifts"], (-1, 3)) / repeats
+    kind: PackingKind = packing["kind"]
+    match kind:
+        case "layers":
+            copies = copies + packing["copies"] * steps[:, 2:]
+            n = packing["copies"] * int(repeats[2])
+            result |= {
+                "copies": n,
+                "offsets": np.tile(packing["offsets"], (repeats[2], 1))
+                / repeats[:2],
+                "summary": summarize_layers(
+                    packing["stacking"], n, packing["spacing"]
+                ),
+            }
+        case "interpenetration":
+            result["shifts"] = np.reshape(packing["shifts"], (-1, 3)) / repeats
     return {**result, "copy_of_atom": copies.ravel()[order]}

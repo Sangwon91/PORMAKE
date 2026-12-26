@@ -31,6 +31,9 @@ OPEN_TEXTS: dict[str, dict[str, str]] = {
     # decomposer
     # nets
     # packing
+    "packing/supercells.py": {
+        "given.dtype.kind": "NumPy has a letter for every kind of values",
+    },
     # platform
     # ranking
     # rods_sheets
@@ -47,6 +50,8 @@ OPEN_MATCHES: dict[str, str] = {
     # decomposer
     # nets
     # packing
+    "packing/packing.py": "offsets come as anything that NumPy makes an array of",
+    "packing/supercells.py": "whatever is no number is refused with a sentence",
     # platform
     # ranking
     # rods_sheets

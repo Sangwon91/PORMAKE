@@ -24,6 +24,7 @@ from ..assembly.owners import (
 from ..database.net_identity import graph_from_topology
 from ..nets.periodic_graph import Component, components
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 from .copying import NetPart, Unit
 from .pieces import DIRECTIONS, SAME_LAYER, find_pieces
 from .surroundings import SAME_CONTACT, Surroundings, centered, simplest
@@ -154,9 +155,9 @@ def find_layer(framework: Framework) -> Layer:
             "through each other, so they cannot be stacked"
         )
 
-    cell = framework.atoms.cell.array
-    basis = _layer_basis(normals.pop(), cell)
-    cell = basis @ cell
+    given = cell_of(framework.atoms)
+    basis = _layer_basis(normals.pop(), given)
+    cell = basis @ given
     plane = cell[:2]
     normal = np.cross(*plane)
     normal /= np.linalg.norm(normal) * np.sign(normal @ cell[2])
@@ -173,7 +174,7 @@ def find_layer(framework: Framework) -> Layer:
     standing = []
     for piece in pieces:
         own = piece.vertices
-        heights = (fractional[own] + cells[own]) @ framework.atoms.cell.array
+        heights = (fractional[own] + cells[own]) @ given
         heights = heights @ normal
         down = math.floor(heights.mean() / period + 1e-6)
         cells[own] -= down * basis[2]
@@ -184,7 +185,7 @@ def find_layer(framework: Framework) -> Layer:
     standing.sort(key=lambda entry: entry[:3])
     standing = _cut_between(standing, period, cells, basis[2])
 
-    positions = (fractional + cells) @ framework.atoms.cell.array
+    positions = (fractional + cells) @ given
     layers = [entry.piece for entry in standing]
     net: Topology | None = framework.info.get("topology")
     if net is None or owners is not None:
@@ -545,7 +546,7 @@ def pore_offset(
 
 def _pore_centers(layer: Layer) -> NDArray[np.float64]:
     """Return the points of the plane that are farthest from all atoms."""
-    first = layer.plane[0] / np.linalg.norm(layer.plane[0])
+    first: NDArray[np.float64] = layer.plane[0] / np.linalg.norm(layer.plane[0])
     axes = np.array([first, np.cross(layer.normal, first)])
     plane = layer.plane @ axes.T
     points = layer.around.home @ axes.T
