@@ -12,6 +12,7 @@ the right one, and whoever uses this has to say so.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -19,6 +20,7 @@ from numpy.typing import ArrayLike, NDArray
 from ..assembly.fits import good_fits, mirror_gain
 from ..assembly.framework import Framework
 from ..blocks.periodic_block import Block
+from ..platform.ase_values import cell_of
 from ..rods_sheets.block_framework import framework_of, net_of_slots, slots_of
 from ..rods_sheets.block_net import (
     BlockNet,
@@ -45,6 +47,9 @@ from .units import (
     periodic,
     shape_of,
 )
+
+#: Where the search for an arrangement begins, see :func:`build_any`.
+type Start = Literal["bonds", "places", "crystal"]
 
 
 @dataclass(frozen=True, eq=False)
@@ -112,7 +117,7 @@ def net_of_blocks(
         )
     chosen = replacements or {}
     part = network.part
-    cell = crystal.atoms.cell.array
+    cell = cell_of(crystal.atoms)
     to_framework = np.linalg.inv(network.basis)
     found = [
         _block_at(crystal, fragment, unit, member, chosen.get(unit.name))
@@ -303,7 +308,7 @@ def build_any(
     units: Sequence[UnitCopy],
     replacements: Mapping[str, Block] | None = None,
     *,
-    start: str = "bonds",
+    start: Start = "bonds",
     wrap: bool = False,
 ) -> tuple[Framework, NDArray[np.int64]]:
     """Build a framework from its units, whichever way these repeat.
@@ -312,7 +317,7 @@ def build_any(
     ----------
     crystal, network, units, replacements
         See :func:`net_of_blocks`.
-    start : str, optional
+    start : {"bonds", "places", "crystal"}, optional
         Where the search for the arrangement of least strain begins. ``"bonds"``
         takes nothing from the crystal but what is joined to what, see
         :func:`~pormake.rods_sheets.block_net.regular_start`. ``"places"`` takes the
@@ -337,18 +342,19 @@ def build_any(
         If the blocks do not fit together, with the reason.
     """
     placed = net_of_blocks(crystal, network, units, replacements)
-    cell, centers = placed.cell, placed.centers
     try:
-        if start == "bonds":
-            cell, centers = regular_start(placed.net)
-            if np.linalg.det(placed.cell) < 0:
-                cell, centers = -cell, -centers
-        solution = solve(
-            placed.net,
-            cell,
-            centers,
-            placed.turns if start == "crystal" else None,
-        )
+        match start:
+            case "bonds":
+                cell, centers = regular_start(placed.net)
+                if np.linalg.det(placed.cell) < 0:
+                    cell, centers = -cell, -centers
+                turns = None
+            case "places":
+                cell, centers, turns = placed.cell, placed.centers, None
+            case "crystal":
+                cell, centers = placed.cell, placed.centers
+                turns = placed.turns
+        solution = solve(placed.net, cell, centers, turns)
         solution.check("the net of the crystal")
     except PeriodicBuildError as error:
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error

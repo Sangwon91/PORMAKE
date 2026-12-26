@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from ..platform.ase_values import cell_of
 from .comparison import Comparison
 from .crystal import Crystal
 from .framework_net import FrameworkNet
@@ -126,7 +127,7 @@ def find_movements(
     """
     network = framework.network
     piece = network.part.piece
-    cell = crystal.atoms.cell.array
+    cell = cell_of(crystal.atoms)
     inverse = np.linalg.inv(network.basis)
     index = {int(i): k for k, i in enumerate(order)}
     is_solid = ~find_free_hydrogen(crystal)
@@ -161,11 +162,7 @@ def find_movements(
                 moved = (moved[0], *_movement(before, own)[1:])
             lattice = (network.basis @ cell)[: network.rank]
             own = own + _nearest_period(before - own, lattice)
-        if (
-            own is not None
-            and unit.kind == "linker"
-            and len(joints[number]) == 2
-        ):
+        if own is not None and not unit.is_node and len(joints[number]) == 2:
             axis = [ends[joint].mean(axis=0) for joint in joints[number]]
             rest = _shorter(rest, _without_twist(before, own, np.array(axis)))
         rests.append(rest[crystal.atoms.numbers[atoms][solid] != 1])

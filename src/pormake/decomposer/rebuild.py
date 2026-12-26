@@ -8,7 +8,7 @@ the crystal by what these copies and the net do not say. It is built by
 
 import logging
 from collections import defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -25,6 +25,7 @@ from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block
 from ..database.net_identity import Correspondence, topology_from_graph
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 from ..platform.log import logger
 from .closing import Contact, close_contacts
 from .comparison import Periodic
@@ -50,10 +51,10 @@ _SPACING = 20.0
 
 
 @contextmanager
-def without_messages() -> Iterator[None]:
+def without_messages() -> Generator[None]:
     """Hold back what PORMAKE prints about a build that somebody else judges."""
 
-    def stop(record: logging.LogRecord) -> bool:
+    def stop(_record: logging.LogRecord) -> bool:
         return False
 
     logger.addFilter(stop)
@@ -245,7 +246,7 @@ def _with_joined_points(
     # Atoms that only hold a further bond look as if they had none.
     with without_messages():
         merged = BuildingBlock.from_atoms(
-            merged_atoms, block.name, bonds, types
+            merged_atoms, block.name, np.array(bonds, dtype=int), types
         )
     return merged, holders
 
@@ -319,7 +320,7 @@ def place_vertices(
         shape = shape_of(crystal, network.part.fragments[fragment])
         ends = shape.positions[shape.numbers == 0]
         centers.append(np.mean([ends[j].mean(axis=0) for j in joints], axis=0))
-    cell = network.basis @ crystal.atoms.cell.array
+    cell = network.basis @ cell_of(crystal.atoms)
     if network.rank == 2:
         normal = np.cross(cell[0], cell[1])
         cell[2] = _SPACING * normal / np.linalg.norm(normal)
@@ -431,7 +432,7 @@ def crystal_of(
     atoms : numpy.ndarray of int
         Their numbers in the crystal.
     """
-    cell = crystal.atoms.cell.array
+    cell = cell_of(crystal.atoms)
     atoms = np.array(sorted(network.part.piece.cells))
     cells = np.array([network.part.piece.cells[i] for i in atoms.tolist()])
     return Periodic(
@@ -627,7 +628,7 @@ def _close_wide_joints(framework: Framework, slots: Sequence[Slot]) -> None:
         bodies.append(np.vstack(joints))
         ranges.append([list(range(*pair)) for pair in pairwise(stops)])
 
-    cell, contacts = framework.atoms.cell[:], []
+    cell, contacts = cell_of(framework.atoms), []
     for edge in resolve_edge_ends(framework.info["topology"]):
         (first, second), (a, b) = edge.nodes, edge.connections
         image = np.array(edge.image) @ cell
@@ -695,7 +696,7 @@ def _add_further_bonds(framework: Framework, slots: Sequence[Slot]) -> None:
             raise ValueError("The framework does not tell the images of bonds.")
         # A framework guesses the images of bonds that were added.
         all_images = np.vstack([before, np.array(images)])
-        framework.bonds = np.vstack([framework.bonds, bonds])
+        framework.bonds = np.vstack([framework.bonds, np.array(bonds)])
         framework.bond_images = all_images
         framework.bond_types += ["S"] * len(bonds)
 
@@ -721,5 +722,5 @@ def as_periodic(
     """
     taken = slice(None) if chosen is None else chosen
     return Periodic(
-        atoms.numbers[taken], atoms.positions[taken], atoms.cell[:rank]
+        atoms.numbers[taken], atoms.positions[taken], cell_of(atoms)[:rank]
     )

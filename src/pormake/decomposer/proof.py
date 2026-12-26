@@ -34,14 +34,16 @@ how far it moved and turned.
 
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from typing import Final, Literal, override
 
 import numpy as np
 from numpy.typing import NDArray
 
 from ..assembly.contacts import has_room
 from ..assembly.framework import Framework
+from ..platform.ase_values import cell_of
 from ..platform.time_limit import TimeIsOver, check_time, until
 from .any_directions import build_any
 from .comparison import (
@@ -76,8 +78,15 @@ REPRODUCED = 0.5
 # closer by less than this (angstrom, root mean square).
 _AS_GOOD = 0.05
 
+#: The checks that build the framework again.
+type BuildKind = Literal["own net", "ideal net", "ideal net, blocks settled"]
+#: All checks, see above.
+type CheckKind = Literal["parts", "net"] | BuildKind
+#: What a build of rods and sheets took from the crystal, see :class:`Check`.
+type ProofStart = Literal["", "bonds", "places", "net"]
+
 # Kind of the check that lets the blocks settle.
-SETTLED = "ideal net, blocks settled"
+SETTLED: Final = "ideal net, blocks settled"
 
 
 @dataclass(frozen=True, eq=False)
@@ -125,7 +134,7 @@ class Check:
         blocks and checks.
     """
 
-    kind: str
+    kind: CheckKind
     net: str = ""
     reason: str = ""
     max_displacement: float = np.nan
@@ -139,7 +148,7 @@ class Check:
     n_arrangements: int = 1
     is_mirrored: bool = False
     is_cut: bool = False
-    start: str = ""
+    start: ProofStart = ""
 
     @property
     def is_reproduced(self) -> bool:
@@ -150,55 +159,87 @@ class Check:
 
     def explain(self) -> str:
         """Return the result in one or two sentences."""
-        what = {
-            "parts": "Blocks laid back into the crystal",
-            "net": "Net compared with the bonds between the blocks",
-            "own net": "Built on the net of the crystal",
-            "ideal net": f"Built on the ideal net {self.net}".rstrip(),
-            SETTLED: " ".join(f"Built on the ideal net {self.net}".split())
-            + ", with the blocks settled to where the bonds between them fit "
-            "best",
-        }[self.kind]
-        if self.reason:
-            nothing = "" if self.kind in ("parts", "net") else "no result, "
-            return f"{what}: {nothing}{self.reason}."
-        if self.kind == "net":
-            text = f"{what}: every edge is there"
-            if not np.isnan(self.max_displacement):
-                text += (
-                    ", and connection points that meet are at most "
-                    f"{self.max_displacement:.2f} Å apart"
+        match self.kind:
+            case "parts":
+                what = "Blocks laid back into the crystal"
+                if self.reason:
+                    return f"{what}: {self.reason}."
+                return f"{what}: {self._distances()}."
+            case "net":
+                what = "Net compared with the bonds between the blocks"
+                if self.reason:
+                    return f"{what}: {self.reason}."
+                return f"{what}: {self._describe_net()}."
+            case "own net":
+                return self._explain_build("Built on the net of the crystal")
+            case "ideal net":
+                return self._explain_build(
+                    f"Built on the ideal net {self.net}".rstrip()
                 )
-            return text + (f". It is {self.net}." if self.net else ".")
-        text = (
-            f"{what}: atoms are at most {self.max_displacement:.2f} Å from "
+            case "ideal net, blocks settled":
+                what = " ".join(f"Built on the ideal net {self.net}".split())
+                framework = self.framework
+                has_stayed = (
+                    framework is not None and not framework.info["settled"]
+                )
+                return self._explain_build(
+                    f"{what}, with the blocks settled to where the bonds "
+                    "between them fit best",
+                    " They did not have to move." if has_stayed else "",
+                )
+
+    def _describe_net(self) -> str:
+        """Say how well the net agrees with the bonds."""
+        text = "every edge is there"
+        if not np.isnan(self.max_displacement):
+            text += (
+                ", and connection points that meet are at most "
+                f"{self.max_displacement:.2f} Å apart"
+            )
+        return text + (f". It is {self.net}" if self.net else "")
+
+    def _distances(self) -> str:
+        """Say how far the atoms are from their places."""
+        return (
+            f"atoms are at most {self.max_displacement:.2f} Å from "
             f"their places ({self.max_heavy_displacement:.2f} Å without "
             f"hydrogen, {self.rms_displacement:.2f} Å root mean square)"
         )
-        if self.kind == "parts":
-            return text + "."
+
+    def _describe_start(self) -> str:
+        """Say what the build took from the crystal, if that has to be said."""
+        match self.start:
+            case "":
+                return ""
+            case "bonds":
+                return (
+                    " Only the bonds between the blocks were taken from the "
+                    "crystal. Cell, places and turns follow from them."
+                )
+            case "places":
+                return (
+                    " The start was the crystal: its cell and the places of "
+                    "the blocks. This shows that the blocks fit together there, "
+                    "but not that PORMAKE would find this arrangement by itself."
+                )
+            case "net":
+                return (
+                    " The search for the bonds between the blocks began with "
+                    "the net as it lies in the crystal."
+                )
+
+    def _explain_build(self, what: str, remark: str = "") -> str:
+        """Return the result of a check that built the framework again."""
+        if self.reason:
+            return f"{what}: no result, {self.reason}."
+        text = f"{what}: {self._distances()}"
         text += f", lengths change by up to {100 * self.cell_change:.1f} %."
         if self.is_mirrored:
             text += (
                 " This holds for the mirror image of the crystal. No way was "
                 "found to lay the structure on the crystal itself."
             )
-        text += {
-            "": "",
-            "bonds": " Only the bonds between the blocks were taken from the "
-            "crystal. Cell, places and turns follow from them.",
-            "places": " The start was the crystal: its cell and the places of "
-            "the blocks. This shows that the blocks fit together there, but "
-            "not that PORMAKE would find this arrangement by itself.",
-            "net": " The search for the bonds between the blocks began with the "
-            "net as it lies in the crystal.",
-        }[self.start]
-        if (
-            self.kind == SETTLED
-            and self.framework is not None
-            and not self.framework.info["settled"]
-        ):
-            text += " They did not have to move."
+        text += self._describe_start() + remark
         if self.n_arrangements > 1:
             text += (
                 f" This is the best of {self.n_arrangements} arrangements that "
@@ -242,7 +283,7 @@ class Proof:
         """bool: Whether a search was given up, so more time could help."""
         return any(check.is_cut for checks in self.checks for check in checks)
 
-    def worst(self, kind: str) -> Check:
+    def worst(self, kind: CheckKind) -> Check:
         """Return the worst check of one kind among all frameworks.
 
         Parameters
@@ -338,8 +379,11 @@ class Proof:
                 ", and PORMAKE builds the crystal from them, with all "
                 f"atoms except hydrogen within {REPRODUCED} Å."
             )
-            if own.start == "places":
-                text += " It had to start from the places in the crystal."
+            match own.start:
+                case "places":
+                    text += " It had to start from the places in the crystal."
+                case "" | "bonds" | "net":
+                    pass
         elif own.is_mirrored:
             text += (
                 ". What PORMAKE builds from them is the mirror image of the "
@@ -367,6 +411,7 @@ class Proof:
             )
         return text
 
+    @override
     def __str__(self) -> str:
         """Return the outcome, and then the checks of every framework."""
         lines = [self.conclusion]
@@ -384,6 +429,7 @@ class Proof:
             lines += texts
         return "\n".join(lines)
 
+    @override
     def __repr__(self) -> str:
         """Return the main numbers."""
         own = self.worst("own net")
@@ -415,11 +461,7 @@ def prove(frameworks: Sequence[FrameworkNet], seconds: float = 60.0) -> Proof:
     """
     deadline = time.monotonic() + seconds
     checks = [_check_parts_and_net(framework) for framework in frameworks]
-    for kind, check in (
-        ("own net", _check_own_net),
-        ("ideal net", _check_ideal_net),
-        (SETTLED, _check_settled),
-    ):
+    for kind, check in _BUILDS:
         for framework, found in zip(frameworks, checks, strict=True):
             try:
                 with until(deadline):
@@ -479,7 +521,10 @@ def _check_own_net(
 
 
 def _check_rods(
-    kind: str, crystal: Crystal, framework: FrameworkNet, deadline: float
+    kind: BuildKind,
+    crystal: Crystal,
+    framework: FrameworkNet,
+    deadline: float,
 ) -> Check:
     """Build a framework of rods or sheets.
 
@@ -524,10 +569,10 @@ def _check_rods(
 
 
 def _check_bonds(
-    kind: str,
+    kind: BuildKind,
     crystal: Crystal,
     framework: FrameworkNet,
-    start: str,
+    start: Literal["bonds", "places"],
     deadline: float,
 ) -> Check:
     """Build a framework of rods or sheets whose bonds are known."""
@@ -560,8 +605,18 @@ def _check_settled(
     return _check_net(SETTLED, name, crystal, framework, deadline)
 
 
+# The checks that build, in this order.
+_BUILDS: tuple[
+    tuple[BuildKind, Callable[[Crystal, FrameworkNet, float], Check]], ...
+] = (
+    ("own net", _check_own_net),
+    ("ideal net", _check_ideal_net),
+    (SETTLED, _check_settled),
+)
+
+
 def _check_net(
-    kind: str,
+    kind: BuildKind,
     name: str,
     crystal: Crystal,
     framework: FrameworkNet,
@@ -578,13 +633,14 @@ def _check_net(
         check_time()
     network = framework.network
     try:
-        topology = (
-            framework.topology
-            if kind == "own net"
-            else framework.ideal_topology
-        )
+        match kind:
+            case "own net":
+                topology = framework.topology
+            case "ideal net" | "ideal net, blocks settled":
+                topology = framework.ideal_topology
         slots = fill_slots(crystal, with_single_edges(network), framework.units)
-        if kind == SETTLED and any(slot.holders for slot in slots):
+        settles = kind == SETTLED
+        if settles and any(slot.holders for slot in slots):
             raise DecompositionError(
                 "blocks that are joined by several bonds at a time do not settle"
             )
@@ -593,7 +649,7 @@ def _check_net(
             topology,
             slots,
             keep_cell=kind == "own net",
-            settle=kind == SETTLED,
+            settle=settles,
         )
     except DecompositionError as error:
         return Check(kind, name, str(error))
@@ -601,7 +657,7 @@ def _check_net(
 
 
 def _judge_known(
-    kind: str,
+    kind: BuildKind,
     name: str,
     crystal: Crystal,
     framework: FrameworkNet,
@@ -670,7 +726,7 @@ def _interchangeable(
 
 
 def _judge(
-    kind: str,
+    kind: BuildKind,
     net: str,
     crystal: Crystal,
     framework: FrameworkNet,
@@ -742,7 +798,7 @@ def _closest(
     for whole in built:
         # Blocks can also meet in a cell that is almost flat. All its atoms
         # touch each other, and listing these contacts takes forever.
-        if not has_room(len(whole.atoms), whole.atoms.cell[:]):
+        if not has_room(len(whole.atoms), cell_of(whole.atoms)):
             continue
         ours = as_periodic(whole.atoms, len(target.lattice))
         result = compare(
@@ -756,7 +812,7 @@ def _closest(
 
 
 def _describe(
-    kind: str,
+    kind: BuildKind,
     net: str,
     crystal: Crystal,
     framework: FrameworkNet,
