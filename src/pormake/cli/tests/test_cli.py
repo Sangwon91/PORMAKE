@@ -173,6 +173,58 @@ def test_nets_are_listed_by_connection_points(capsys):
     assert capsys.readouterr().out == "0 nets whose nodes have 47 neighbors\n"
 
 
+@pytest.fixture
+def few_nets(tmp_path, monkeypatch):
+    """Let the commands know three nets only."""
+    known = pormake.Database()
+    folder = tmp_path / "nets"
+    folder.mkdir()
+    for name in ("pcu", "acs", "tbo"):
+        shutil.copy(known.topo_dir / f"{name}.cgd", folder)
+    database = pormake.Database(topo_dir=folder, download=False)
+    monkeypatch.setattr("pormake.database.Database", lambda: database)
+
+
+def test_nets_are_ranked_for_blocks(few_nets, capsys, monkeypatch, tmp_path):
+    """The command that it ends with builds what it promises."""
+    assert cli.main(["nets", "N16", "--linker", "E14"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "N16 joined by E14" in lines[0]
+    assert [line.split()[0] for line in lines[2:4]] == ["pcu", "acs"]
+    strain, contact, rmsd, blocks = lines[2].split()[1:]
+    assert (strain, rmsd, blocks) == ("0.00", "0.00", "0=N16")
+    assert contact.endswith("%")
+    program, *command = lines[-1].split()
+    assert program == "pormake"
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(command) == 0
+    assert (tmp_path / "pcu.cif").is_file()
+
+
+def test_nets_name_the_file_of_a_block(few_nets, capsys, tmp_path):
+    path = tmp_path / "wheel.xyz"
+    pormake.Database().get_bb("N409").write(path)
+    assert cli.main(["nets", "N10", str(path)]) == 0
+    assert f"-n 0=N10 -n 1={path} -o tbo.cif" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["N16", "3"], "the names of all blocks, or the number"),
+        (["6", "--linker", "E14"], "--linker needs the names"),
+        (["0"], "'0' is not a number from 1"),
+        (["E14"], "E14 is a linker"),
+        (["N16", "--linker", "N10"], "N10 is no linker"),
+        (["Zn-MOF-74"], "is a rod or a sheet"),
+        (["N9999"], "no building block called 'N9999'"),
+        (["N419"], "there is no net"),
+    ],
+)
+def test_nets_explain_mistakes(few_nets, capsys, args, message):
+    assert message in fail(capsys, "nets", *args)
+
+
 def test_poor_fit_of_a_node_is_told(tmp_path, caplog):
     """The builder says it, and the command shows its warnings."""
     args = ["build", "pcu", "-n", "0=N198", "-o", str(tmp_path / "out.cif")]

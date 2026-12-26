@@ -10,6 +10,7 @@ import multiprocessing
 import os
 import random
 import re
+import shutil
 import signal
 import sys
 import time
@@ -35,7 +36,8 @@ from pormake.web import (
     selection,
     server,
 )
-from pormake.web.app import STATIC_FILES, Application, Limits
+from pormake.web.app import Application, Limits
+from pormake.web.assets import STATIC_FILES
 from pormake.web.catalog import describe_block
 from pormake.web.messages import SelectionError
 from pormake.web.nets import Net
@@ -477,7 +479,7 @@ def test_host_name_is_accepted_when_it_was_asked_for(database):
 def test_requests_of_other_sites_are_refused_everywhere(client, marks):
     """No other site can use the interface through a visitor's browser."""
     routes = [r for r in concrete_paths(client.app) if "/api/" in r[1]]
-    assert len(routes) == 30
+    assert len(routes) == 31
     for method, path in routes:
         answer = client.request(method, path, **marks)
         assert_refused(answer, 403, "other web sites")
@@ -1413,6 +1415,58 @@ def test_nets_are_found_by_the_connection_points_of_blocks(client):
     for numbers in ([], [0], ["3"], [2.5], [True], [3] * 99, 3, None):
         answer = client.post(address, {"coordination_numbers": numbers})
         assert answer.status == 400, numbers
+
+
+@pytest.fixture
+def few_nets(tmp_path):
+    """Serve a page that knows three nets only."""
+    known = pormake.Database()
+    folder = tmp_path / "nets"
+    folder.mkdir()
+    for name in ("pcu", "acs", "tbo"):
+        shutil.copy(known.topo_dir / f"{name}.cgd", folder)
+    return Client(Application(pormake.Database(topo_dir=folder)))
+
+
+def test_nets_are_ranked_for_blocks(few_nets):
+    """A file counts as a block, and the answer says where each one goes."""
+    address = "/api/topologies/ranking"
+    wheel = (pormake.Database().bb_dir / "N409.xyz").read_text("utf-8")
+    body = {"blocks": ["my.xyz", "N10"], "uploads": {"my.xyz": wheel}}
+    (answer,) = few_nets.post(address, body).lines
+    (net,) = answer["nets"]
+    assert net["name"] == "tbo"
+    assert net["nodes"] == {"0": "N10", "1": "my.xyz"}
+    assert net["edges"] == ["0-1"]
+    assert 0 <= net["strain"] < 1 < 0.1 + net["contact"] + 0.2
+    # The nets of RCSR are missing here, which the page has to say.
+    assert answer["is_complete"] is False
+
+    body = {"blocks": ["N16"], "linker": "E14", "periodicity": 3}
+    (answer,) = few_nets.post(address, body).lines
+    assert [net["name"] for net in answer["nets"]] == ["pcu", "acs"]
+    (answer,) = few_nets.post(address, body | {"periodicity": 2}).lines
+    assert answer["nets"] == []
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({}, "names of your blocks"),
+        ({"blocks": []}, "names of your blocks"),
+        ({"blocks": [3]}, "names of your blocks"),
+        ({"blocks": ["N9999"]}, "no building block called 'N9999'"),
+        ({"blocks": ["my.xyz"]}, "was not sent"),
+        ({"blocks": ["E14"]}, "E14 is a linker"),
+        ({"blocks": ["Zn-MOF-74"]}, "Zn-MOF-74 is a rod"),
+        ({"blocks": ["N16"], "linker": "N10"}, "N10 is no linker"),
+        ({"blocks": ["N16"], "linker": "Zn-MOF-74"}, "does not go on an edge"),
+    ],
+)
+def test_nets_cannot_be_ranked_for_everything(client, body, message):
+    answer = client.post("/api/topologies/ranking", body)
+    assert answer.status in (400, 404)
+    assert message in answer.json["error"]
 
 
 # Rods and sheets

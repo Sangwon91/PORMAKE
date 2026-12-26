@@ -21,6 +21,7 @@ FOLDERS = (
     "assembly",
     "rods_sheets",
     "packing",
+    "ranking",
     "decomposer",
 )
 

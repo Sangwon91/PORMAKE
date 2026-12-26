@@ -144,17 +144,29 @@ def enable_file_print() -> None:
     logger.warning("File logs (all levels) are enabled.")
 
 
-@contextlib.contextmanager
-def only_warnings() -> Iterator[None]:
+def only_warnings() -> contextlib.AbstractContextManager[None]:
     """Drop progress messages of this thread for a while.
 
     Loading a net tells what was corrected in its source, which nobody wants
     to know of nets that were not asked for. Warnings stay.
     """
+    return only_messages_from(logging.WARNING)
+
+
+@contextlib.contextmanager
+def only_messages_from(level: int) -> Iterator[None]:
+    """Drop the messages of this thread below a level for a while.
+
+    Parameters
+    ----------
+    level : int
+        The lowest that stays, such as ``logging.ERROR`` where structures are only
+        built to be compared, and their faults are what is compared.
+    """
     thread = threading.get_ident()
 
     def matters(record: logging.LogRecord) -> bool:
-        return record.thread != thread or record.levelno >= logging.WARNING
+        return record.thread != thread or record.levelno >= level
 
     logger.addFilter(matters)
     try:
