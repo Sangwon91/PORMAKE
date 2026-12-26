@@ -217,7 +217,8 @@ def memory_of(pid: int) -> int:
     Returns
     -------
     int
-        0 if it is unknown or the process has ended.
+        0 if it is unknown or the process has ended. On Windows, an ended
+        process has some kilobytes until its parent lets go of it.
     """
     if sys.platform == "linux":
         try:
