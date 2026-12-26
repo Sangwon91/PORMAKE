@@ -252,6 +252,10 @@ export class Controls {
     on("pointerup", (event) => this.#up(event));
     on("pointercancel", (event) => this.#up(event, true));
     on("wheel", (event) => this.#wheel(event), { passive: false });
+    // Safari on a Mac tells of two fingers on the trackpad only by these, and
+    // else enlarges the whole page. On a touch screen, the pointers tell it.
+    on("gesturestart", (event) => this.#gesture(event), { passive: false });
+    on("gesturechange", (event) => this.#gesture(event), { passive: false });
     on("dblclick", (event) => actions.centered(...this.#place(event)));
     on("contextmenu", (event) => event.preventDefault());
     on("keydown", (event) => this.#key(event));
@@ -307,6 +311,17 @@ export class Controls {
     this.camera.panBy((c.x + d.x - a.x - b.x) / height, -(c.y + d.y - a.y - b.y) / height);
   }
 
+  #gesture(event) {
+    event.preventDefault();
+    const { scale = 1, rotation = 0 } = event;
+    const last = event.type === "gesturestart" || !this.gesture ? { scale: 1, rotation: 0 } : this.gesture;
+    this.gesture = { scale, rotation };
+    if (this.pointers.size) return;
+    this.camera.scaleBy(scale / last.scale, this.limits);
+    this.camera.rollBy(((last.rotation - rotation) * Math.PI) / 180);
+    this.actions.moved();
+  }
+
   #up(event, isCanceled = false) {
     const isKnown = this.pointers.delete(event.pointerId);
     this.camera.isHeld = this.pointers.size > 0;
@@ -322,8 +337,9 @@ export class Controls {
 
   #wheel(event) {
     event.preventDefault();
-    const lines = event.deltaMode === 1 ? 30 : 1;
-    this.camera.zoomBy(Math.exp(clamp(-event.deltaY * lines, -240, 240) * (event.ctrlKey ? 0.01 : 0.0022)), this.limits);
+    // In pixels, lines or pages.
+    const unit = [1, 30, 240][event.deltaMode];
+    this.camera.zoomBy(Math.exp(clamp(-event.deltaY * unit, -240, 240) * (event.ctrlKey ? 0.01 : 0.0022)), this.limits);
     this.actions.moved();
   }
 

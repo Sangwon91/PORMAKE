@@ -249,6 +249,35 @@ const text = (value) => JSON.stringify(value);
 const options = (id) => [...$(id).options].map(({ textContent }) => textContent);
 
 const CHECKS = {
+  // While Safari shows suggestions, Enter closes them and sends nothing.
+  async enter_opens_the_net_even_if_the_browser_does_nothing() {
+    const press = () => $("net").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    $("net").value = "one";
+    press();
+    await until(() => $("net-facts").textContent.startsWith("one:"), "net one");
+    const count = () => requests.filter((r) => /topologies\/two$/.test(r.path)).length;
+    $("net").value = "two";
+    press();
+    $("net-form").requestSubmit(); // as other browsers do at once
+    await until(() => $("net-facts").textContent.startsWith("two:"), "net two");
+    await sleep(300);
+    equal(count(), 1, "requests for the net");
+  },
+
+  // Safari ignores the least height of a list.
+  async lists_are_as_high_as_buttons() {
+    await open("one");
+    const lists = [...document.querySelectorAll("select")].filter((list) => list.offsetHeight);
+    equal(lists.length > 2, true, "lists on the page");
+    for (const list of lists) equal(list.offsetHeight, $("net-form").querySelector("button").offsetHeight, `height of ${list.id}`);
+  },
+
+  async page_without_a_view_says_why() {
+    await open("one");
+    equal($("view-tools").textContent, "The browser cannot show 3D graphics (WebGL2 is off).", "what is below the view");
+    equal($("caption").textContent.startsWith("Net one"), true, "the caption");
+  },
+
   async comparison_ends_when_a_linker_is_chosen() {
     held = /fits/;
     await open("one");
@@ -1588,6 +1617,11 @@ const CHECKS = {
   },
 };
 
+// The script of the page comes after this one, and makes the view.
+if (Object.keys(CHECKS)[Number(sessionStorage.getItem("done"))] === "page_without_a_view_says_why") {
+  HTMLCanvasElement.prototype.getContext = () => null;
+}
+
 // One check for each load of the page.
 window.addEventListener("load", async () => {
   const names = Object.keys(CHECKS);
@@ -1603,6 +1637,8 @@ window.addEventListener("load", async () => {
   } catch (error) {
     result = error.message;
   }
+  // Firefox keeps the views of pages that are gone in memory for a while.
+  document.querySelector("#viewer canvas")?.getContext("webgl2")?.getExtension("WEBGL_lose_context").loseContext();
   sessionStorage.clear(); // uploads
   localStorage.clear(); // the last batch
   sessionStorage.setItem("done", done + 1);

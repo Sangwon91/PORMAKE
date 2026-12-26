@@ -427,6 +427,12 @@ Browsers may empty the canvas of the view after that, and not every frame draws 
 viewer.onDraw = () => context.drawImage(viewer.canvas, 0, 0);
 ```
 
+Ask for `viewer.canvas` each time. Browsers give about 16 views a graphics processor and take it
+from the oldest one for a further view, and WebKit counts views that were destroyed, too. A
+view that lost it asks again after 2 seconds, then after 4 and so on, or at once when it is
+clicked, and that takes a new canvas. `viewer.message()` says when it is lost, and when the
+browser cannot trace rays; the controls below the view show it.
+
 Every bond that `moleculePart` and `crystalParts` draw names its atoms, as there are not as
 many cylinders as bonds: atoms that overlap have none between them.
 

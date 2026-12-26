@@ -695,6 +695,147 @@ const CHECKS = {
     await rest("after the loss of the context");
   },
 
+  // WebKit takes the graphics processor from a view that did nothing wrong, and
+  // never gives it back.
+  async view_gets_a_new_canvas_when_the_old_one_is_lost_for_good() {
+    const { element, tools, viewer, rest } = theViewer();
+    viewer.showBlock(MOLECULE);
+    await rest("block");
+    const { canvas } = viewer;
+    viewer.gpu.gl.getExtension("WEBGL_lose_context").loseContext();
+    await sleep(100);
+    equal(tools.querySelector(".view-note").textContent, viewer.message(), "the note");
+    equal(/took the graphics processor/.test(viewer.message()), true, "the message says it");
+    await rest("without the old canvas");
+    equal([...element.querySelectorAll("canvas")].includes(viewer.canvas), true, "the canvas in the page");
+    equal(viewer.canvas === canvas, false, "the old canvas");
+    equal(viewer.canvas.getAttribute("aria-label"), canvas.getAttribute("aria-label"), "description");
+    equal(`${viewer.canvas.width} ${viewer.canvas.height}`, `${canvas.width} ${canvas.height}`, "size");
+    equal(viewer.message(), "", "message");
+  },
+
+  async view_without_path_tracing_says_so_and_still_draws() {
+    const { viewer, rest } = theViewer();
+    const { link } = PathTracer.prototype;
+    PathTracer.prototype.link = () => { throw new Error("This program is too long."); };
+    viewer.path = undefined;
+    try {
+      viewer.choose({ quality: "auto" });
+      viewer.showBlock(MOLECULE);
+      await rest("without path tracing");
+      equal(/cannot trace rays/.test(viewer.message()), true, `"${viewer.message()}" says it`);
+      const picture = await viewer.picture({ width: 32, height: 32 });
+      equal(picture.type, "image/png", "a picture");
+    } finally {
+      PathTracer.prototype.link = link;
+      viewer.path = undefined;
+    }
+  },
+
+  async view_that_cannot_draw_says_so() {
+    const { viewer } = theViewer();
+    viewer.showBlock(MOLECULE);
+    const { raster } = viewer;
+    raster.render = () => { throw new Error("No such format."); };
+    let message = "";
+    try {
+      viewer.drawNow(1);
+    } catch (error) {
+      ({ message } = error);
+    }
+    delete raster.render;
+    equal(message, "No such format.", "the error for the console");
+    equal(viewer.message(), "The browser cannot draw the 3D view. No such format.", "the message");
+    viewer.trouble = "";
+  },
+
+  // Without a clock in the graphics processor, all there is to see is when the
+  // browser says that it is done, and that comes late.
+  async work_is_measured_without_the_delay_of_the_browser() {
+    const { constructor: Timer } = gpu.timer;
+    const done = new Map(); // when each fence is passed
+    let [now, free] = [0, 0];
+    const fake = {
+      getExtension: () => null,
+      fenceSync: () => { const fence = {}; done.set(fence, Math.max(now, free) + 6); return fence; },
+      flush: () => {},
+      deleteSync: () => {},
+      clientWaitSync: (fence) => (done.get(fence) <= now ? 1 : fake.TIMEOUT_EXPIRED),
+      TIMEOUT_EXPIRED: 2, WAIT_FAILED: 3,
+    };
+    const { now: clock } = performance;
+    performance.now = () => now;
+    try {
+      const timer = new Timer(fake);
+      const times = [];
+      for (const work of [2, 2, 9, 0]) {
+        timer.measure(() => { free = Math.max(now, free) + work; }, (time) => times.push(time));
+        for (let i = 0; i < 40; i += 1) {
+          now += 0.5;
+          timer.poll();
+        }
+      }
+      timer.stop();
+      near(times[0], 2, 0.01, "short work");
+      near(times[2], 9, 0.01, "long work");
+      equal(times[3] > 0, true, "work always takes some time");
+    } finally {
+      performance.now = clock;
+    }
+  },
+
+  // A level that depends on the pixels beside this one is not known in a loop, and
+  // compilers for Direct3D unroll the loop for it. All textures have one level.
+  async shaders_name_the_level_of_every_texture() {
+    for (const name of ["common", "finish", "path", "raster"]) {
+      const shader = await (await fetch(`/static/render/glsl-${name}.js`)).text();
+      equal(shader.match(/\btexture\(.*/)?.[0] ?? "", "", `glsl-${name}.js`);
+    }
+  },
+
+  async wheel_and_trackpad_change_the_distance() {
+    const { element, viewer, rest } = theViewer();
+    viewer.showBlock(MOLECULE);
+    await rest("block");
+    const wheel = (options) => {
+      const { distance } = viewer.camera;
+      element.dispatchEvent(new WheelEvent("wheel", { cancelable: true, ...options }));
+      const factor = distance / (viewer.camera.goal?.distance ?? viewer.camera.distance);
+      viewer.camera.jump({ distance });
+      return factor;
+    };
+    near(wheel({ deltaY: -100 }), Math.exp(0.22), 1e-6, "pixels");
+    near(wheel({ deltaY: -3, deltaMode: 1 }), Math.exp(0.198), 1e-6, "lines");
+    near(wheel({ deltaY: -1, deltaMode: 2 }), Math.exp(0.528), 1e-6, "pages");
+    // Two fingers on a trackpad, as Safari on a Mac tells it.
+    const { distance } = viewer.camera;
+    const steps = [["gesturestart", 1], ["gesturechange", 1.5], ["gesturechange", 2], ["gestureend", 2], ["gesturestart", 1], ["gesturechange", 0.5]];
+    for (const [type, scale] of steps) {
+      const event = Object.assign(new Event(type, { cancelable: true }), { scale, rotation: 0 });
+      element.dispatchEvent(event);
+      if (type !== "gestureend") equal(event.defaultPrevented, true, `${type}: the page stays as it is`);
+      if (scale === 2) near(viewer.camera.distance, distance / 2, 1e-6, "twice as near");
+    }
+    near(viewer.camera.distance, distance, 1e-6, "and back again");
+    await rest("after all of it");
+  },
+
+  async picture_is_as_sharp_as_the_screen_when_the_page_is_enlarged() {
+    const { viewer, rest } = theViewer();
+    viewer.showBlock(MOLECULE);
+    await rest("block");
+    const { width } = viewer.canvas;
+    const usual = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    Object.defineProperty(window, "devicePixelRatio", { value: 2 * window.devicePixelRatio, configurable: true });
+    window.dispatchEvent(new Event("resize"));
+    const larger = viewer.canvas.width;
+    Object.defineProperty(window, "devicePixelRatio", usual);
+    window.dispatchEvent(new Event("resize"));
+    equal(larger, 2 * width, "pixels");
+    equal(viewer.canvas.width, width, "pixels as before");
+    await rest("block again");
+  },
+
   async structures_show_enough_cells() {
     const { viewer } = theViewer();
     const owners = [0, 1, 1, 2, 2];
@@ -762,7 +903,8 @@ const CHECKS = {
     const bluer = (a, b) => Array.from({ length: a.length / 4 }, (_, i) => a[4 * i + 2] - a[4 * i] - b[4 * i + 2] + b[4 * i]);
     const blue = bluer(marked, plain);
     const [strong, weak] = [blue.filter((v) => v > 160).length, blue.filter((v) => v > 20 && v < 160).length];
-    equal(strong > 60 && weak > 0.15 * strong, true, `pixels of the line: ${strong} full, ${weak} at its sides`);
+    // Its sides are one pixel wide on every screen, and it is wider if there are more of them.
+    equal(strong > 60 && weak > (0.15 / window.devicePixelRatio) * strong, true, `pixels of the line: ${strong} full, ${weak} at its sides`);
     // Each frame takes its samples at other places in the pixels. The line stays
     // where it is, or it would tremble.
     const { width } = viewer.raster.screens;
@@ -1038,7 +1180,7 @@ for (const [name, check] of Object.entries(CHECKS)) {
     const error = gpu.gl.getError();
     if (error) result = `WebGL error ${error}`;
   } catch (error) {
-    result = error.stack;
+    result = `${error.message}\n${error.stack}`; // not every browser has both in one
   }
   console.log(name, (performance.now() - started).toFixed(0), result);
   await fetch("/results", { method: "POST", body: JSON.stringify([name, result]) });

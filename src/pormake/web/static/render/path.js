@@ -22,6 +22,11 @@ export class PathTracer {
     return Object.values(this.programs).every((program) => program.isReady);
   }
 
+  // Fails if the browser cannot run one of the programs.
+  link() {
+    for (const program of Object.values(this.programs)) program.link();
+  }
+
   // Starts a new picture. `uniforms` holds camera, studio and scene.
   // `noise` is what may be left at the end, relative to the brightness.
   // It is judged for the first time after `check` samples.

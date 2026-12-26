@@ -35,7 +35,7 @@
 .view-bar + .view-bar { margin-top: 0.35rem; }
 .view-tools label { display: inline-flex; gap: 0.35rem; align-items: center; margin: 0; font-weight: 400; }
 .view-choice { color: var(--muted); }
-.view-tools select { width: auto; min-height: 1.8rem; padding: 0.1rem 0.3rem; }
+.view-tools select { width: auto; height: 1.8rem; min-height: 1.8rem; padding: 0.1rem 0.3rem; }
 .view-tools button { min-height: 1.8rem; padding: 0.1rem 0.6rem; }
 .view-tools button[aria-pressed="true"], .view-tools button[aria-expanded="true"] {
   border-color: var(--accent);
@@ -48,5 +48,6 @@
 
 @media (max-width: 1023px) {
   .view-tools select, .view-tools button { min-height: 2.5rem; font-size: 16px; }
+  .view-tools select { height: 2.5rem; }
   .view-check { min-height: 2rem; }
 }

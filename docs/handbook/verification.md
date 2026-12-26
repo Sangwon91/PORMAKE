@@ -292,6 +292,30 @@ destroyed. The other tests of the page draw nothing, because that would take min
 well: numbers find lost light, but not an ugly picture. On a Mac, Chrome draws with the
 graphics processor when it gets `--use-angle=metal`.
 
+The same checks run in another browser if `PORMAKE_TEST_BROWSER` names its program: Firefox, or
+the `pw_run.sh` of the WebKit that Playwright downloads. WebKit is the engine of Safari, and
+no test needs Playwright itself. Do this after a change of the view or of the script of the
+page. Both browsers draw with the graphics processor, so all checks take less than two
+minutes in each.
+
+```bash
+npx playwright install webkit firefox   # says where it puts them
+export PORMAKE_TEST_BROWSER=~/Library/Caches/ms-playwright/webkit-2405/pw_run.sh
+uv run pytest src/pormake/web/tests/test_web_page.py src/pormake/web/tests/test_web_render.py
+```
+
+What was seen in which browser, on 2026-12-26 on an Apple M4 with macOS 26.5.1:
+
+| Browser | Checks | By eye |
+| --- | --- | --- |
+| Chrome 159.0.8154.113 | all, with the software renderer and with the graphics processor | all of the page |
+| WebKit 27.2, build 2405 of Playwright | all | the same, no difference in the pictures |
+| Firefox 162.0, build 1586 of Playwright | all | the same, no difference in the pictures |
+
+"All of the page" is: nets, blocks, structures with up to 4992 atoms, rods, sheets and layers,
+turning, zooming, picking, measuring, every style, material, light and quality, pores and
+the flight, all files that can be saved, light and dark, and a window 390 pixels wide.
+
 ## What the tests do not show
 
 - **Whether a framework is chemically sensible** beyond the materials that are compared with
@@ -315,8 +339,13 @@ graphics processor when it gets `--use-angle=metal`.
 - **The look of the web page.** `src/pormake/web/tests/test_web_page.py` runs its script in
   Chrome or Chromium and checks that answers reach the right place, and the checks of the
   3D view know nothing of beauty. Without one of these browsers, these tests are skipped.
-- **The 3D view in other browsers and on other graphics processors.** It was looked at in
-  Chrome on an Apple M4 only. How many pixels it draws in motion is tested with a clock that
-  the test sets, not on slow computers.
+- **The 3D view in Safari itself and on other graphics processors.** GitHub runs the checks
+  in Chrome only. [Firefox and WebKit](#check-the-3d-view) were tried by hand on an Apple M4,
+  but not Safari, whose own parts Playwright does not have: two fingers on a trackpad
+  are tested with events that the test makes, and iPhones and iPads were not tried.
+  How many pixels the view draws in motion is tested with a clock that the test sets, not on slow
+  computers.
 - **Speed.** No test fails when a build becomes slower.
-- **Windows.**
+- **Windows.** Browsers there translate the shaders for Direct3D 11, which can take much
+  longer to compile them, and ends work that takes longer than 2 seconds. The code avoids
+  what is known to be a problem, but nobody has tried it.

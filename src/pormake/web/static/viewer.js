@@ -127,6 +127,10 @@ const MARK_WIDTH = 3;
 const REACHES = [0, 5, 12];
 // Radius in angstrom that a way through the pores needs for the camera.
 const LEAST_PASSAGE = 0.8;
+// Milliseconds until a view asks again for a graphics processor that the browser
+// took away. Every further time takes twice as long, or views would take it from
+// each other all the time on a page that has too many of them.
+const ASK_AGAIN = 2000;
 
 const NO_MARKS = { selected: [], used: new Map(), missing: new Set() };
 
@@ -202,9 +206,9 @@ export class Viewer {
    */
   constructor(element, { tools = null, ...choices } = {}) {
     this.element = element;
-    this.canvas = document.createElement("canvas");
-    this.canvas.className = "view-canvas";
-    this.canvas.setAttribute("role", "img");
+    /** The picture. It is another element after the browser lost the first one. */
+    this.canvas = this.#makeCanvas();
+    this.wait = ASK_AGAIN;
     this.choices = { ...CHOICES, ...readChoices(choices) };
     this.marks = NO_MARKS;
     this.dark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -225,20 +229,15 @@ export class Viewer {
     });
     const { signal } = this.#end;
     this.dark.addEventListener("change", () => this.choose({}), { signal });
-    this.canvas.addEventListener("webglcontextlost", (event) => {
-      event.preventDefault(); // or it is never given back
-      cancelAnimationFrame(this.request);
-      this.request = null;
-      this.isLost = true;
-    }, { signal });
-    this.canvas.addEventListener("webglcontextrestored", () => {
-      this.isLost = false;
-      this.#start();
-      if (this.scene) this.#useScene(this.scene);
-    }, { signal });
     this.observer = new ResizeObserver(() => this.#resize());
     this.observer.observe(element);
-    document.addEventListener("visibilitychange", () => this.#go(), { signal });
+    // The size stays the same when the page is enlarged or gets to another screen.
+    window.addEventListener("resize", () => this.#resize(), { signal });
+    document.addEventListener("visibilitychange", () => (this.isLost ? this.#askAgain() : this.#go()), { signal });
+    element.addEventListener("pointerdown", () => {
+      this.wait = ASK_AGAIN;
+      this.#askAgain();
+    }, { signal });
     element.addEventListener("keydown", ({ key }) => { if (key === "Escape") this.#escape(); }, { signal });
     this.toolbar = tools && new Tools(tools, this);
     this.#resize();
@@ -257,6 +256,7 @@ export class Viewer {
     this.observer.disconnect();
     cancelAnimationFrame(this.request);
     this.request = null;
+    clearTimeout(this.asking);
     this.exposure?.abort(error);
     this.path?.stop();
     this.#background.stop(error);
@@ -284,10 +284,15 @@ export class Viewer {
 
   // What the controls say about the view.
   message() {
+    if (this.isLost) return "The browser took the graphics processor away from this view. Click it to get the picture back.";
+    if (this.trouble) return `The browser cannot draw the 3D view. ${this.trouble}`;
     if (this.isFlying) return "The wheel moves on or back, dragging looks around, Escape ends the flight.";
     if (this.isMeasuring) return this.ruler.describe();
     const { crystal, pores, passage, isSearching } = this.content ?? {};
-    if (!crystal || !(this.choices.poreSurface || this.choices.largestSphere)) return "";
+    if (!crystal || !(this.choices.poreSurface || this.choices.largestSphere)) {
+      const isPlain = this.path === null && QUALITIES[this.choices.quality].isTraced;
+      return isPlain ? "This browser cannot trace rays here, so the picture at rest is no better than the one in motion." : "";
+    }
     if (isSearching && !pores) return "Looking for the pores…";
     if (!pores?.sphere) return "";
     const across = `The largest sphere that fits is ${(2 * pores.sphere.radius).toFixed(1)} Å across`;
@@ -296,9 +301,66 @@ export class Viewer {
     return `${across}. The widest way through has a narrowest place of ${(2 * passage.narrowest).toFixed(1)} Å.`;
   }
 
+  #makeCanvas() {
+    const { signal } = this.#end;
+    const canvas = document.createElement("canvas");
+    canvas.className = "view-canvas";
+    canvas.setAttribute("role", "img");
+    canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault(); // or it is never given back
+      if (canvas !== this.canvas) return;
+      cancelAnimationFrame(this.request);
+      this.request = null;
+      this.isLost = true;
+      this.toolbar?.update();
+      this.#askLater();
+    }, { signal });
+    canvas.addEventListener("webglcontextrestored", () => {
+      if (canvas !== this.canvas) return;
+      this.#start();
+      this.#resume();
+    }, { signal });
+    return canvas;
+  }
+
+  #askLater() {
+    clearTimeout(this.asking);
+    this.asking = setTimeout(() => this.#askAgain(), this.wait);
+    this.wait *= 2;
+  }
+
+  // Browsers give only some views a graphics processor and take it from the
+  // oldest, WebKit even for views that are gone. They never give that back, but
+  // a new canvas gets one. A page that is hidden waits until it is seen.
+  #askAgain() {
+    if (!this.isLost || document.hidden) return;
+    const old = this.canvas;
+    const { width, height } = old;
+    this.canvas = Object.assign(this.#makeCanvas(), { width, height });
+    this.canvas.setAttribute("aria-label", old.getAttribute("aria-label") ?? "");
+    try {
+      this.#start();
+    } catch {
+      this.canvas = old;
+      this.#askLater();
+      return;
+    }
+    old.replaceWith(this.canvas);
+    this.#resume();
+  }
+
+  #resume() {
+    clearTimeout(this.asking);
+    this.isLost = false;
+    this.#resize();
+    if (this.scene) this.#useScene(this.scene);
+    else this.toolbar?.update();
+  }
+
   // Sets up everything that lives in the graphics processor.
   #start() {
     this.gpu = new Gpu(this.canvas);
+    this.trouble = "";
     this.raster = new Raster(this.gpu);
     this.finish = new Finish(this.gpu);
     this.path = undefined;
@@ -311,6 +373,19 @@ export class Viewer {
   // null where path tracing is not possible.
   #preparePath() {
     if (this.path === undefined) this.path = this.gpu.hasFloatTargets ? new PathTracer(this.gpu) : null;
+  }
+
+  // Whether rays can be traced, as far as the programs for it tell. If a browser
+  // cannot run them, the picture for motion has to do.
+  #canTrace() {
+    try {
+      this.path?.link();
+    } catch (error) {
+      console.warn(error.message);
+      this.path = null;
+      this.toolbar?.update();
+    }
+    return Boolean(this.path);
   }
 
   #setStudio() {
@@ -594,9 +669,9 @@ export class Viewer {
   } = {}) {
     return this.#expose({ width, height, signal }, async (exposure) => {
       this.#preparePath();
+      const isTraced = this.#canTrace() && !this.isFlying;
       const { gpu, raster, path, finish, scene } = this;
       const studio = transparent ? makeStudio("transparent") : this.studio;
-      const isTraced = path && !this.isFlying;
       if (isTraced && !raster.tree) {
         const tree = await this.#background.compute("tree", scene.solids());
         exposure.throwIfAborted();
@@ -678,6 +753,7 @@ export class Viewer {
   #show(content) {
     this.#demandAlive();
     const scene = content.make(); // before anything changes, as it may fail
+    this.#askAgain();
     this.#land();
     this.ruler.clear();
     this.content = content;
@@ -959,7 +1035,13 @@ export class Viewer {
       this.onFrame?.(seconds);
       if (!canDraw()) return;
       this.ruler.draw(this.camera);
-      isUnfinished = this.#draw(time);
+      try {
+        isUnfinished = this.#draw(time);
+      } catch (error) {
+        this.trouble = error.message;
+        this.toolbar?.update();
+        throw error;
+      }
       if (this.isNew && (isLast || !(isUnfinished || this.isWanted))) {
         this.isNew = false;
         this.onDraw?.();
@@ -990,6 +1072,7 @@ export class Viewer {
     const quality = QUALITIES[this.choices.quality];
     if (!this.#isTraced || !this.raster.tree) return false;
     if (!this.path.isReady) return true;
+    if (!this.#canTrace()) return false;
     if (this.path.isDone && this.share >= 1 && this.traced) {
       if (this.isStale) this.#develop(this.traced);
       return false;
