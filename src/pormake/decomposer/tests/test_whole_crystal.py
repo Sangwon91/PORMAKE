@@ -255,6 +255,31 @@ def test_staggered_layers_stay_above_the_pores(flat_layers, database):
     assert (np.rint(thirds) % 3).any()
 
 
+def test_a_layer_of_rods_is_built(database):
+    """Without the linkers of one direction, the rods of MIL-47 make up layers."""
+    framework = taken_apart("MIL-47-V").frameworks[0]
+    fragments = framework.network.part.fragments
+    lost = next(
+        fragment.atoms
+        for fragment, (unit, _) in zip(fragments, framework.units, strict=True)
+        if not unit.is_periodic
+    )
+    whole = [atom for fragment in fragments for atom in fragment.atoms]
+    atoms = framework.crystal.atoms[np.setdiff1d(whole, lost)]
+    parts = pm.decompose(atoms, ambiguous="accept")
+    built = parts.build()
+    assert built.info["topology"].periodicity == 2
+    assert farthest_from_crystal(built, parts) < 1e-3
+
+    longer = parts.replace({"linker1": database.get_bb("E34")}).build()
+    (area, _, distance), (wider, _, same) = map(between_layers, (built, longer))
+    assert wider > 1.3 * area
+    assert same == pytest.approx(distance, abs=0.01)
+    # The rods still have the period of the crystal.
+    period = built.atoms.cell.lengths().min()
+    assert longer.atoms.cell.lengths().min() == pytest.approx(period, abs=0.01)
+
+
 def test_every_slot_says_whose_place_it_is(database):
     parts = taken_apart("Zn2-bdc2-dabco")
     longer, shorter = database.get_bb("E14"), database.get_bb("E1")

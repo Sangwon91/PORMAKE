@@ -1250,8 +1250,28 @@ parts.write("MOF-5")
 ```
 
 ```text
-[34.7 34.7 34.7]
+[34.6 34.6 34.6]
 ```
+
+The new material is the crystal with other blocks in it. Every unit that stays keeps its shape and its turn, interpenetrating nets keep their places in each other, and layers keep their distance. Nothing moves that a new block does not push or pull, so `parts.build()` without an exchange gives the crystal itself, without what was in its pores. With the linker of UiO-67 in UiO-66, the cell gets 26.84 Å long; that of the published UiO-67 is 26.83 Å.
+
+`info["units"]` of the result tells for every slot whose place it is. If a crystal has several nets, `build(framework=0)` builds the first one alone, which often has room for a linker that all of them together have not:
+
+```python
+new = pm.decompose("COF-300.cif").replace({"linker1": database.get_bb("E14")})
+seven_nets, one_net = new.build(), new.build(framework=0)
+for framework in (seven_nets, one_net):
+    print(round(framework.info["min_contact"], 2), sorted(set(framework.info["units"])))
+```
+
+```text
+0.69 ['linker1', 'node1']
+0.88 ['linker1', 'node1']
+```
+
+Here the seven nets of COF-300 come too close to each other with the shorter linker, and a warning says so.
+
+`build(net="ideal")` leaves the crystal aside and puts the blocks on the regular net.
 
 `write` puts the blocks, the net and the summary into a folder. PORMAKE can read the blocks and the net again.
 
