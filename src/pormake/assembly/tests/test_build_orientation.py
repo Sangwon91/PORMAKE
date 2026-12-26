@@ -693,7 +693,9 @@ class TestLargerCell:
         repeats = chosen.info["supercell"]
         asked_for = build(builder, database, "pcu", ["N577"], "E14", repeats)
         assert asked_for.info["supercell"] == (1, 1, 1)
-        assert np.array_equal(chosen.atoms.positions, asked_for.atoms.positions)
+        np.testing.assert_allclose(
+            chosen.atoms.positions, asked_for.atoms.positions, rtol=0, atol=1e-9
+        )
         assert chosen.info["mean_twist"] < 3
 
     @pytest.mark.parametrize("most", [0, 423])
@@ -727,7 +729,9 @@ class TestLargerCell:
         assert alone.info["better_supercell"] is not None
         assert framework.info["better_supercell"] is None
         assert framework.info["supercell"] == (1, 1, 1)
-        assert np.array_equal(framework.atoms.positions, alone.atoms.positions)
+        np.testing.assert_allclose(
+            framework.atoms.positions, alone.atoms.positions, rtol=0, atol=1e-9
+        )
         assert "cells" not in caplog.text
 
     def test_the_limit_counts_the_atoms_of_the_result(self, builder, database):

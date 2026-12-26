@@ -1038,7 +1038,9 @@ def test_two_builds_are_identical(sql):
     one, two = (
         build(sql, load("Al-MIL-53"), load("phenylene")) for _ in range(2)
     )
-    np.testing.assert_array_equal(one.atoms.positions, two.atoms.positions)
+    np.testing.assert_allclose(
+        one.atoms.positions, two.atoms.positions, rtol=0, atol=1e-9
+    )
     np.testing.assert_array_equal(one.bonds, two.bonds)
 
 

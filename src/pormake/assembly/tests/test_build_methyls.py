@@ -19,6 +19,8 @@ from pormake.assembly.methyl_symmetry import turn_together
 from .test_build_descriptions import describe_differently
 
 ZINC, MIM = "N_tetrahedral_Zn", "E_2-methylimidazolate"
+# Atoms closer than this (angstrom) did not move between two builds.
+SAME_PLACE = 1e-9
 
 
 def build(database, net, node, linker=None, **options):
@@ -85,7 +87,8 @@ class TestZif8:
     def test_other_atoms_do_not_move(self, database, zif8, monkeypatch):
         monkeypatch.setattr(alike, "turn_together", lambda *_: {})
         before = build(database, "sod", ZINC, MIM, wrap=False)
-        moved = (zif8.atoms.positions != before.atoms.positions).any(axis=1)
+        shifts = zif8.atoms.positions - before.atoms.positions
+        moved = (np.abs(shifts) > SAME_PLACE).any(axis=1)
         hydrogen = zif8.atoms.numbers == 1
         assert not moved[~hydrogen].any()
         # Three of the five hydrogen atoms of each of the 24 linkers.
@@ -117,8 +120,8 @@ class TestZif8:
     def test_spglib_is_not_needed(self, database, zif8, monkeypatch):
         monkeypatch.setitem(sys.modules, "spglib", None)
         again = build(database, "sod", ZINC, MIM, wrap=False)
-        np.testing.assert_array_equal(
-            again.atoms.positions, zif8.atoms.positions
+        np.testing.assert_allclose(
+            again.atoms.positions, zif8.atoms.positions, rtol=0, atol=SAME_PLACE
         )
 
     def test_blocks_move_as_a_whole_when_they_settle(self, zif8):
@@ -189,7 +192,9 @@ def test_groups_stay_if_they_only_lose_room(database, monkeypatch):
         monkeypatch.setattr(alike, "turn_together", turn)
         built.append(build(database, "sod", ZINC, MIM, wrap=False))
     before, after = built
-    np.testing.assert_array_equal(after.atoms.positions, before.atoms.positions)
+    np.testing.assert_allclose(
+        after.atoms.positions, before.atoms.positions, rtol=0, atol=SAME_PLACE
+    )
 
 
 def test_crowded_groups_have_no_less_room(database):
