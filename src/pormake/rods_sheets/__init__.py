@@ -4,6 +4,7 @@
 __all__ = [
     "block_framework",
     "block_net",
+    "changed_net",
     "common_period",
     "mixed_nets",
     "periodic_builder",

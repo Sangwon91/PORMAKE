@@ -10,6 +10,7 @@ from .errors import DecompositionError
 from .framework_net import FrameworkNet
 from .rebuild import build_from_slots, fill_slots, with_single_edges
 from .units import Unit
+from .whole_crystal import build_in_crystal
 
 
 def _check_exchange(unit: Unit, block: Block) -> None:
@@ -44,7 +45,7 @@ class BuildOptions(TypedDict, total=False):
     """The options of :meth:`Design.build`."""
 
     net: str
-    framework: int
+    framework: int | None
 
 
 class Design:
@@ -100,23 +101,32 @@ class Design:
                 chosen[unit.name] = block
         return Design(self.decomposition, chosen)
 
-    def build(self, *, net: str = "crystal", framework: int = 0) -> Framework:
+    def build(
+        self, *, net: str = "crystal", framework: int | None = None
+    ) -> Framework:
         """Build the structure.
 
         Parameters
         ----------
         net : {"crystal", "ideal"}, optional
-            Whether to start from the net as it is in the crystal, with the
-            blocks as they are oriented there, or from the regular geometry of
-            the net it is named after.
+            Whether to change the crystal, or to build on the regular geometry of
+            the net that it is named after. In the crystal every unit that is not
+            exchanged keeps its shape and its turn, and moves only as far as the
+            new ones ask for. Without any exchange, the result is the crystal
+            without what was in its pores.
         framework : int, optional
-            Which one to build if the crystal has several separate frameworks.
-            How they interpenetrate does not follow from the parts.
+            Which one to build if the crystal has several separate frameworks, in
+            the smallest cell that it has alone. By default, all are built where
+            they are in the crystal. How they lie in each other does not follow
+            from the parts, so on the regular net this is always one of them, the
+            first by default.
 
         Returns
         -------
         Framework
-            The new structure, scaled to its blocks. It is not relaxed.
+            The new structure. It is not relaxed. ``info["units"]`` has the name of
+            the unit whose place it is for every slot, or a tuple of names if there
+            are several between two nodes, and ``None`` if there is none.
 
         Raises
         ------
@@ -125,7 +135,18 @@ class Design:
         """
         if net not in ("crystal", "ideal"):
             raise ValueError(f"net must be 'crystal' or 'ideal', not {net!r}")
-        chosen = self.decomposition.frameworks[framework]
+        frameworks = self.decomposition.frameworks
+        if net == "crystal":
+            chosen = (
+                frameworks if framework is None else [frameworks[framework]]
+            )
+            return build_in_crystal(
+                chosen, self.blocks, is_whole=framework is None
+            )
+        return self._build_ideal(frameworks[framework or 0])
+
+    def _build_ideal(self, chosen: FrameworkNet) -> Framework:
+        """Build one framework on the regular geometry of its net."""
         crystal, network, units = chosen.crystal, chosen.network, chosen.units
         if chosen.has_rods:
             # The regular geometry of a net says nothing about rods and sheets.
@@ -139,14 +160,13 @@ class Design:
             )[0]
         if network.rank < 2:
             raise DecompositionError(
-                "PORMAKE builds layers and frameworks, and this is a chain"
+                "PORMAKE builds layers and frameworks on a regular net, and this "
+                "is a chain"
             )
-        ideal = net == "ideal"
-        topology = chosen.ideal_topology if ideal else chosen.topology
+        topology = chosen.ideal_topology
         network = with_single_edges(network)
         slots = fill_slots(crystal, network, units, self.blocks)
-        originals = None if ideal else fill_slots(crystal, network, units)
-        return build_from_slots(topology, slots, originals)
+        return build_from_slots(topology, slots)
 
     def __repr__(self) -> str:
         """Return what is exchanged."""

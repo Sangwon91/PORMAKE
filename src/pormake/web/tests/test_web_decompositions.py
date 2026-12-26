@@ -171,8 +171,30 @@ def test_exchanging_a_linker_builds_the_longer_framework(ask, built, net):
     body = built("MOF-5") | {"blocks": {"linker1": "E34"}, "net": net}
     [result] = ask("/api/decompositions/builds", body)
     assert result["title"] == "MOF-5-E34"
-    assert result["cell"][:3] == pytest.approx([17.25] * 3, abs=0.1)
+    # What the crystal says about the joints is shown like the joints of rods.
+    [shown] = result["arrangements"] if net == "crystal" else [result]
+    assert shown["cell"][:3] == pytest.approx([17.25] * 3, abs=0.1)
     assert len(result["owners"]) == result["n_atoms"]
+
+
+def test_the_page_says_whose_place_a_block_has(ask, built):
+    """Both names are in the table of the slots."""
+    body = built("MOF-5") | {"blocks": {"linker1": "E34"}}
+    [result] = ask("/api/decompositions/builds", body)
+    named = {(slot["block"], slot["unit"]) for slot in result["slots"]}
+    assert named == {("node1", "node1"), ("E34", "linker1")}
+
+
+def test_one_of_several_frameworks_is_built_alone(ask, built):
+    """Without a number, all stay where they are."""
+    body = built("MOF-5") | {"blocks": {"linker1": "E34"}}
+    [everything] = ask("/api/decompositions/builds", body)
+    [first] = ask("/api/decompositions/builds", body | {"framework": 0})
+    assert everything["n_atoms"] == first["n_atoms"]
+    [code] = ask("/api/decompositions/code", body | {"framework": 0})
+    assert 'build(net="crystal", framework=0)' in code["code"]
+    [code] = ask("/api/decompositions/code", body)
+    assert 'build(net="crystal")' in code["code"]
 
 
 def test_rods_are_built_again(ask, built):

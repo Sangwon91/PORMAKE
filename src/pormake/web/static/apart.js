@@ -347,7 +347,9 @@ export function shownParts() {
 
 // ---------------------------------------------------------------- going on
 
-const needsNet = () => parts.nets[Number($("rebuild-framework").value)];
+// Without a number, all frameworks are built.
+const chosenFramework = () => ($("rebuild-framework").value ? Number($("rebuild-framework").value) : null);
+const needsNet = () => parts.nets[chosenFramework() ?? 0];
 
 function drawGoingOn() {
   const { selection, nets, n_frameworks: n } = parts;
@@ -355,21 +357,28 @@ function drawGoingOn() {
   $("to-one").disabled = Boolean(selection.problem);
   $("to-one-hint").textContent = selection.problem ? `Not possible for this crystal. ${selection.problem}`
     : [selection.note, n > 1 ? `The crystal has ${n} separate frameworks, and this opens one of them.` : ""].filter(Boolean).join(" ");
-  $("rebuild-framework-choice").hidden = nets.length < 2;
-  if ($("rebuild-framework").childElementCount !== nets.length) {
-    $("rebuild-framework").replaceChildren(...nets.map((_, i) => make("option", { value: i, textContent: `${i + 1} of ${nets.length}` })));
+  $("rebuild-framework-choice").hidden = n < 2;
+  if ($("rebuild-framework").childElementCount !== nets.length + 1) {
+    $("rebuild-framework").replaceChildren(
+      make("option", { value: "", textContent: "all, where they are in the crystal" }),
+      ...nets.map((_, i) => make("option", { value: i, textContent: nets.length > 1 ? `only number ${i + 1}` : "only one" })),
+    );
   }
   // Rods take only the connections from a net, and no name means no regular shape.
   const [, regular] = $("rebuild-net").options;
   regular.disabled = !needsNet().names.length || parts.units.some(isRepeating);
   if (regular.disabled) $("rebuild-net").value = "crystal";
+  // How they lie in each other does not follow from a regular net.
+  const isRegular = $("rebuild-net").value === "ideal";
+  $("rebuild-framework").options[0].disabled = isRegular;
+  if (isRegular && n > 1 && chosenFramework() === null) $("rebuild-framework").value = "0";
   $("rebuild").hidden = !exchanged.size;
   $("found-status").textContent = "";
   $("rebuild-hint").textContent = `${[...exchanged].map(([name, block]) => `${name} becomes ${block}`).join(", ")}.`;
 }
 
 const exchangeOrder = () => ({
-  blocks: Object.fromEntries(exchanged), net: $("rebuild-net").value, framework: Number($("rebuild-framework").value),
+  blocks: Object.fromEntries(exchanged), net: $("rebuild-net").value, framework: chosenFramework(),
 });
 
 async function rebuild() {

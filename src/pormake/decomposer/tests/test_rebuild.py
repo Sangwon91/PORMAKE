@@ -191,4 +191,4 @@ def test_only_new_materials_settle(zif8):
     database, parts = pm.Database(), zif8
     other = parts.replace({"linker1": database.get_bb("E_imidazolate")})
     assert other.build(net="ideal").info["settled"]
-    assert not other.build().info["settled"]
+    assert parts.build().info["strain"] == 0

@@ -16,6 +16,7 @@ __all__ = [
     "framework",
     "locator",
     "owners",
+    "resting_blocks",
     "rigid_blocks",
     "scaler",
     "twist",

@@ -401,44 +401,85 @@ def solve(
         If a limit was set with :func:`pormake.platform.time_limit.until`.
     """
     turns = [None] * len(net.blocks) if turns is None else turns
-    given, moves = net, _find_moves(net)
-    if any(move.any() for move in moves):
-        blocks = [
-            _reaching(block, move)
-            for block, move in zip(net.blocks, moves, strict=True)
-        ]
-        net = BlockNet(blocks, net.periods, net.joints)
-    start = _Start(net, np.array(cell, float), np.array(centers, float), turns)
-    model = RigidBlocks(net.blocks, net.joints, start.cell, net.periods)
+    moves = find_moves(net)
+    reaching = with_moved_points(net, moves)
+    start = Start(
+        reaching, np.array(cell, float), np.array(centers, float), turns
+    )
+    model = RigidBlocks(
+        reaching.blocks, net.joints, start.cell, reaching.periods
+    )
+    return relax(
+        net,
+        moves,
+        model,
+        Arrangement(start.centers, start.turns, start.cell),
+        [k for k, turn in enumerate(turns) if turn is None],
+    )
+
+
+def relax(
+    net: BlockNet,
+    moves: list[NDArray[np.float64]],
+    model: RigidBlocks,
+    start: Arrangement,
+    loose: list[int],
+) -> Solution:
+    """Find the arrangement of least strain next to one with closed joints.
+
+    Parameters
+    ----------
+    net : BlockNet
+        The blocks as they were given.
+    moves : list of numpy.ndarray
+        Result of :func:`find_moves`.
+    model : RigidBlocks
+        The blocks with their connection points moved by that.
+    start : Arrangement
+        Where they are at first.
+    loose : list of int
+        The blocks of which every turn is tried if they have two neighbors.
+
+    Returns
+    -------
+    Solution
+        For the blocks of ``net``.
+    """
     model.min_volume = 0.5 * abs(np.linalg.det(start.cell))
     model.clearance = 0.0
-    arrangement, _ = model.relax(
-        Arrangement(start.centers, start.turns, start.cell)
-    )
+    arrangement, _ = model.relax(start)
     model.clearance = 1.0
-    arrangement = _lay_linkers(
-        model, arrangement, [k for k, turn in enumerate(turns) if turn is None]
-    )
+    arrangement = _lay_linkers(model, arrangement, loose)
     arrangement, strain = model.relax(arrangement)
     arrangement = model.lay_hinges(arrangement)
-    solution = _finished(net, model, arrangement, strain)
-    if net is given:
-        return solution
-    blocks = [
-        _reaching(block, -move)
-        for block, move in zip(solution.blocks, moves, strict=True)
-    ]
-    return replace(solution, net=given, blocks=blocks)
+    return finish(net, moves, model, arrangement, strain)
 
 
-def _find_moves(net: BlockNet) -> list[NDArray[np.float64]]:
+def find_moves(
+    net: BlockNet, cut: Collection[int] = ()
+) -> list[NDArray[np.float64]]:
     """Return how far out each connection point of all blocks has to be.
 
     A finite block takes all of it at a joint with a rod or sheet, and two rods share
     it.
+
+    Parameters
+    ----------
+    net : BlockNet
+        The blocks and what is joined to what.
+    cut : collection of int, optional
+        Finite blocks whose connection points are in the middle of the bonds that
+        were cut in a crystal, as those of rods and sheets are.
+
+    Returns
+    -------
+    list of numpy.ndarray of shape (k,)
+        For every block one number (angstrom) for each connection point.
     """
     moves = [np.zeros(block.n_connection_points) for block in net.blocks]
     arms = [find_arms(block) for block in net.blocks]
+    for k in cut:
+        arms[k] = [arm._replace(is_cut=True) for arm in arms[k]]
     for a, p, b, q, *_ in np.asarray(net.joints).tolist():
         step = extension(arms[a][p], arms[b][q])
         both = arms[a][p].is_cut and arms[b][q].is_cut
@@ -448,6 +489,19 @@ def _find_moves(net: BlockNet) -> list[NDArray[np.float64]]:
             elif not arms[body][point].is_cut:
                 moves[body][point] = step
     return moves
+
+
+def with_moved_points(
+    net: BlockNet, moves: list[NDArray[np.float64]]
+) -> BlockNet:
+    """Return a net whose connection points are moved along their bonds."""
+    if not any(move.any() for move in moves):
+        return net
+    blocks = [
+        _reaching(block, move)
+        for block, move in zip(net.blocks, moves, strict=True)
+    ]
+    return BlockNet(blocks, net.periods, net.joints)
 
 
 def _reaching(block: Block, moves: NDArray[np.float64]) -> Block:
@@ -469,7 +523,7 @@ def _reaching(block: Block, moves: NDArray[np.float64]) -> Block:
     return moved
 
 
-class _Start:
+class Start:
     """Blocks that are turned and moved one after the other.
 
     Attributes
@@ -516,6 +570,13 @@ class _Start:
             for body in range(n):
                 self._turn_to_partners(body)
         self._close()
+
+    def wanted(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Return the places and the cell to take where the joints leave a choice.
+
+        By default everything stays where it is.
+        """
+        return self.centers, self.cell
 
     def _axes(
         self, body: int
@@ -611,7 +672,7 @@ class _Start:
                 rows.append(_PERIOD_FACTOR * row)
                 targets.append(_PERIOD_FACTOR * vector @ self.turns[body])
         rows.extend(_STAY_FACTOR * np.eye(n + 3))
-        targets.extend(_STAY_FACTOR * np.vstack([self.centers, self.cell]))
+        targets.extend(_STAY_FACTOR * np.vstack(self.wanted()))
         found = np.linalg.lstsq(np.array(rows), np.array(targets), rcond=None)[
             0
         ]
@@ -713,10 +774,25 @@ def _lay_linkers(
     return arrangement
 
 
-def _finished(
-    net: BlockNet, model: RigidBlocks, arrangement: Arrangement, strain: float
+def finish(
+    net: BlockNet,
+    moves: list[NDArray[np.float64]],
+    model: RigidBlocks,
+    arrangement: Arrangement,
+    strain: float,
 ) -> Solution:
-    """Return the solution with rods and sheets that repeat exactly."""
+    """Return the solution with rods and sheets that repeat exactly.
+
+    Parameters
+    ----------
+    net, moves, model
+        See :func:`relax`.
+    arrangement : Arrangement
+        Where the blocks are.
+    strain : float
+        What is left of it.
+    """
+    given, net = net, with_moved_points(net, moves)
     cell = arrangement.cell
     placed = model.placed_blocks(arrangement)
     strains = []
@@ -735,7 +811,11 @@ def _finished(
         )
     gaps, bends = _measure(net, placed, cell)
     contact = min(1.0, model.closest(arrangement) * CLASH_FRACTION)
-    return Solution(net, cell, placed, strain, strains, contact, gaps, bends)
+    placed = [
+        _reaching(block, -move)
+        for block, move in zip(placed, moves, strict=True)
+    ]
+    return Solution(given, cell, placed, strain, strains, contact, gaps, bends)
 
 
 def _measure(

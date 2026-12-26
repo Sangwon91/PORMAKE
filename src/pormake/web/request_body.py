@@ -226,12 +226,12 @@ def read_exchange(body: Body) -> dict[str, str]:
     return {unit: read_text(blocks, unit) for unit in blocks}
 
 
-def read_target(body: Body) -> tuple[str, int]:
-    """Return the shape of the net and the framework to build."""
+def read_target(body: Body) -> tuple[str, int | None]:
+    """Return the shape of the net and the framework to build, ``None`` for all."""
     net = body.get("net", "crystal")
     if not isinstance(net, str) or net not in ("ideal", "crystal"):
         raise bad_request("net must be ideal or crystal.")
-    return net, read_integer(body, "framework", 0, 0, 1000)
+    return net, read_integer(body, "framework", None, 0, 1000)
 
 
 def read_cuts(body: Body) -> list[tuple[int, int]]:

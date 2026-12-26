@@ -1276,7 +1276,8 @@ const CHECKS = {
     held = /builds$/;
     $("rebuild-start").click();
     const { body, begin, line, end } = await requested(/decompositions.builds$/);
-    equal(text([body.blocks, body.net, body.framework]), '[{"linker1":"L2"},"crystal",0]', "the order");
+    equal(text([body.blocks, body.net, body.framework]), '[{"linker1":"L2"},"crystal",null]', "the order");
+    equal($("rebuild-framework-choice").hidden, true, "that there is only one framework");
     begin();
     line(describeResult("ring-L2"));
     end();

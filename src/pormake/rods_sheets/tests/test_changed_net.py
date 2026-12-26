@@ -1,0 +1,137 @@
+"""Where the blocks of a crystal go if its cell changes."""
+
+import numpy as np
+import pytest
+
+from pormake.assembly.resting_blocks import compare_ends
+from pormake.rods_sheets.block_net import BlockNet
+from pormake.rods_sheets.changed_net import Places, change
+
+from .test_block_net import HALF, star
+
+STILL = np.zeros((0, 3), dtype=int)
+# How far apart the middles of two crosses are that are joined.
+RADIUS = 5.0
+SPAN = 2 * (RADIUS + HALF)
+
+
+def layers(heights, offsets, cell):
+    """Return square layers of crosses, one per height, at some offsets."""
+    blocks, joints, centers = [], [], []
+    for k, (height, offset) in enumerate(zip(heights, offsets, strict=True)):
+        cross = star(4, RADIUS)
+        center = np.array([*offset, height])
+        cross.atoms.positions += center
+        blocks.append(cross)
+        centers.append(center)
+        # The arms point along x, y, -x and -y.
+        joints += [(k, 0, k, 2, 1, 0, 0), (k, 1, k, 3, 0, 1, 0)]
+    net = BlockNet(blocks, [STILL] * len(blocks), np.array(joints))
+    return Places(net, np.array(cell), np.array(centers), 2)
+
+
+def test_a_wide_offset_of_layers_grows_and_a_slip_does_not():
+    """The third vector leads to the layer after the last one."""
+    places = layers(
+        [0.0, 3.4],
+        [(0.0, 0.0), (SPAN / 2, SPAN / 2)],
+        [[SPAN, 0, 0], [0, SPAN, 0], [1.2, 0, 6.8]],
+    )
+    larger = np.diag([2 * SPAN, 2 * SPAN, 1.0])
+    centers, cell = places.follow(larger)
+
+    # Half of a cell away before and after. Only then comes the slip of 1.2, which is a
+    # part of the way from the second layer to the next one.
+    np.testing.assert_allclose(centers[1] - centers[0], [SPAN, SPAN, 3.4])
+    np.testing.assert_allclose(cell[:2], larger[:2])
+    assert cell[2, 2] == pytest.approx(6.8)
+
+
+def test_layers_with_a_slip_keep_it():
+    places = layers(
+        [0.0], [(0.0, 0.0)], [[SPAN, 0, 0], [0, SPAN, 0], [1.2, 0, 3.4]]
+    )
+    _, cell = places.follow(np.diag([2 * SPAN, 2 * SPAN, 1.0]))
+    np.testing.assert_allclose(cell[2], [1.2, 0, 3.4])
+
+
+def test_layers_that_turn_take_everything_along():
+    """The joints say nothing about how the cell lies in space."""
+    places = layers(
+        [0.0, 3.4],
+        [(0.0, 0.0), (1.0, 0.3)],
+        [[SPAN, 0, 0], [0, SPAN, 0], [1.2, 0, 6.8]],
+    )
+    before = places.follow(np.array(places.cell))
+    angle = 0.3
+    turn = np.array(
+        [
+            [np.cos(angle), 0, np.sin(angle)],
+            [0, 1, 0],
+            [-np.sin(angle), 0, np.cos(angle)],
+        ]
+    )
+    after = places.follow(places.cell @ turn)
+    for still, turned in zip(before, after, strict=True):
+        still, turned = still - before[0][0], turned - after[0][0]
+        np.testing.assert_allclose(
+            still @ still.T, turned @ turned.T, atol=1e-9
+        )
+    np.testing.assert_allclose(before[1] @ turn, after[1], atol=1e-9)
+
+
+def test_a_chain_grows_along_itself_only():
+    ends = star(2, RADIUS)
+    net = BlockNet([ends], [STILL], np.array([(0, 0, 0, 1, 0, 0, 1)]))
+    # The chain is along x, the last vector of the cell.
+    cell = np.array([[0, 9.0, 0], [0, 0, 8.0], [SPAN, 0, 0]])
+    places = Places(net, cell, np.zeros((1, 3)), 1)
+    _, found = places.follow(cell * np.array([[1], [1], [1.5]]))
+    np.testing.assert_allclose(
+        found, [[0, 9, 0], [0, 0, 8], [1.5 * SPAN, 0, 0]]
+    )
+
+
+def test_nets_in_each_other_keep_their_fractions():
+    places = layers(
+        [0.0, 3.0], [(0, 0), (1.0, 2.0)], np.diag([SPAN, SPAN, 7.0])
+    )
+    places = Places(places.net, places.cell, places.centers, 3)
+    larger = np.diag([2 * SPAN, 1.5 * SPAN, 14.0])
+    centers, cell = places.follow(larger)
+    np.testing.assert_allclose(centers[1], [2.0, 3.0, 6.0])
+    # As large as the new one, with the shape of the old one.
+    np.testing.assert_allclose(
+        cell / cell[0, 0], places.cell / SPAN, atol=1e-12
+    )
+
+
+def test_only_the_new_block_pushes():
+    """A cross with longer arms widens its layer, and the other layer follows."""
+    places = layers(
+        [0.0, 3.4], [(0.0, 0.0), (0.5, 0.0)], np.diag([SPAN, SPAN, 6.8])
+    )
+    old = places.net.blocks[0]
+    longer = star(4, RADIUS + 0.5)
+    net = BlockNet([longer, longer], places.net.periods, places.net.joints)
+    still = np.eye(3)
+    newcomer = compare_ends(longer, old, np.arange(4), still)
+    solution = change(
+        Places(net, places.cell, places.centers, 2), [newcomer, newcomer]
+    )
+
+    assert solution.gaps.max() < 1e-3
+    np.testing.assert_allclose(
+        solution.cell, np.diag([SPAN + 1, SPAN + 1, 6.8]), atol=0.02
+    )
+
+
+def test_nothing_moves_without_a_new_block():
+    places = layers(
+        [0.0], [(0.3, 0.1)], [[SPAN, 0, 0], [0, SPAN, 0], [1, 0, 3]]
+    )
+    solution = change(places, [None])
+    np.testing.assert_allclose(solution.cell, places.cell, atol=1e-12)
+    np.testing.assert_allclose(
+        solution.blocks[0].atoms.positions, places.net.blocks[0].atoms.positions
+    )

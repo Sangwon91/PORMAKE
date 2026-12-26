@@ -112,7 +112,7 @@ def test_layers_without_metal_atoms(disguise, layer, net):
     assert parts.verify().without_twist < 0.1
 
 
-def test_chains_have_no_net_to_build_on():
+def test_chains_have_no_regular_net_but_are_built_as_they_are():
     atoms = terephthalate((0, 0, 0), (1, 0, 0), (0, 1, 0))
     atoms += ase.Atoms("Zn", [(0, 0, 0)])
     atoms.set_cell([SPAN, 12, 12])
@@ -127,7 +127,17 @@ def test_chains_have_no_net_to_build_on():
     for kind in ("own net", "ideal net", "ideal net, blocks settled"):
         assert "it is a chain" in proof.worst(kind).reason
     with pytest.raises(DecompositionError, match="this is a chain"):
-        parts.build()
+        parts.build(net="ideal")
+    built = parts.build()
+    # As in every chain that PORMAKE has, the last vector is the one along it.
+    along = np.roll(atoms.cell[:], -1, axis=0)
+    np.testing.assert_allclose(built.atoms.cell[:], along, atol=1e-6)
+    assert built.info["topology"].periodicity == 1
+    longer = parts.replace({"linker1": pm.Database().get_bb("E34")}).build()
+    # A chain grows along itself only.
+    grown = longer.atoms.cell.lengths() / built.atoms.cell.lengths()
+    assert grown[2] > 1.3
+    np.testing.assert_allclose(grown[:2], 1, atol=1e-6)
 
 
 def crossed_rods():
