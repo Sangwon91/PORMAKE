@@ -49,6 +49,7 @@ tools. The last command lets ruff check every commit. Add `--group notebook` to
 | Change how one linker turns to suit its neighbours | `src/pormake/assembly/twist.py`, and `src/pormake/assembly/laying_linkers.py` where atoms overlap |
 | Change how equivalent linkers are made alike | `src/pormake/assembly/equivalence.py`; for nodes `src/pormake/assembly/regular_nodes.py` |
 | Add a coordination for nodes of one atom | `GEOMETRIES` in `src/pormake/blocks/single_atoms.py` |
+| Change how long the bonds of a metal are | `src/pormake/blocks/metal_bonds.py`, see [data-sources.md](data-sources.md#nodes-of-one-atom) |
 | Change how layers and rods of a net are spaced | `src/pormake/assembly/layers.py` |
 | Change how nodes are chosen | `src/pormake/assembly/orientation.py`; which choices are built and compared: `src/pormake/assembly/arranging.py` |
 | Add a stage to a build | A module of its own, called by `Builder.build` or `src/pormake/assembly/cells.py`; for rods and sheets by `src/pormake/rods_sheets/arrangements.py` |

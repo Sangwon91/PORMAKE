@@ -204,8 +204,9 @@ methods are the same as well. Please check these points:
   but the strain fell in 6 and rose in 9, and structures of known materials did not come
   closer to their crystals.
 - Nodes of one atom for any element, by name: `N_octahedral_Fe`, `N_square_Cu`. There are 14
-  coordinations with 2 to 12 neighbors. `pormake.single_atom` makes them with another distance
-  of the connection points. The web page offers them under **Single atom of any element**.
+  coordinations with 2 to 12 neighbors. The bonds of 46 metals are as long as in crystals.
+  `pormake.single_atom` makes such nodes with another distance of the connection points. The
+  web page offers them under **Single atom of any element**.
 - The option `settle` of `Builder.build` and `build_by_type`, on by default, and
   `--no-settle` of `pormake build`: blocks and cell move until the bonds between blocks are
   as good as they can be, see [above](#changes-that-affect-existing-scripts). New entries of
@@ -221,8 +222,8 @@ methods are the same as well. Please check these points:
   ZIF-71. They come from PORMAKE_v2 by geonho42.
 - Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
   and caps (hydrogen, another element, or a block with one connection point) close the ends of
-  the neighbors. The block `C_water` is a cap for metal atoms, 2.0 to 2.2 Å away from them,
-  and a warning says where hydrogen would make a hydride. With `metal_cap`, ends at metal
+  the neighbors. The block `C_water` is a cap for metal atoms, as far from them as in
+  crystals, and a warning says where hydrogen would make a hydride. With `metal_cap`, ends at metal
   atoms get another cap than all others in the same call, such as water there and hydrogen
   elsewhere. The command has `--metal-cap` for this, and the web page **Cap at metal atoms**.
   Everything that is not next to a defect stays where it is in the whole structure. `cap_ends`
