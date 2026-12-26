@@ -16,18 +16,13 @@ from numpy.typing import NDArray
 from ..assembly.contacts import closest_contact
 from ..assembly.fits import is_achiral
 from ..assembly.framework import Framework
-from ..assembly.owners import (
-    Owners,
-    Placed,
-    blocks_of,
-    find_owners,
-    slot_order,
-)
+from ..assembly.owners import Owners, Placed, blocks_of, find_owners, slot_order
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.neighbor_list import NeighborList
 from ..nets.subgroups import INFO_KEY as _SYMMETRY_KEY
 from ..nets.topology import Topology
+from .pieces import bond_images_of
 
 
 class _Packing(TypedDict):
@@ -56,13 +51,6 @@ class CopyPacking(_Packing):
 
     inverted: bool
     shifts: NDArray[np.float64]
-
-
-def bond_images_of(framework: Framework) -> NDArray[np.int64]:
-    """Return the images of all bonds, guessed if none were given."""
-    fractional = framework.atoms.get_scaled_positions(wrap=False)
-    images: NDArray[np.int64] = framework._images(fractional)
-    return images
 
 
 @dataclass(frozen=True)

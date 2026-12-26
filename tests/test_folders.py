@@ -95,7 +95,6 @@ LONG_MODULES = {
     "decomposer/disorder.py": 1200,
     "nets/connectivity.py": 1300,
     "nets/topology.py": 1100,
-    "packing/packing.py": 1700,
     "rods_sheets/mixed_nets.py": 1550,
     "web/app.py": 1350,
 }
