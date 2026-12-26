@@ -425,6 +425,17 @@ Browsers may empty the canvas of the view after that, and not every frame draws 
 viewer.onDraw = () => context.drawImage(viewer.canvas, 0, 0);
 ```
 
+Every bond that `moleculePart` and `crystalParts` draw names its atoms, as there are not as
+many cylinders as bonds: atoms that overlap have none between them.
+
+```js
+for (const { cylinders } of parts) {
+  for (const { source, between } of cylinders) {
+    if (source?.kind === "bond") console.log(source.atoms, between);
+  }
+}
+```
+
 A pointer finds what is up to 12 pixels away, and first what is closest: right under it, up to
 5 pixels away, and then the rest.
 

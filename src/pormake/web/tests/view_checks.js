@@ -556,6 +556,33 @@ const CHECKS = {
     equal(elementLook("O", { color: "#0000ff" }).color[2] > 0.7, true, "another color");
   },
 
+  // Atoms that overlap have no rod between them, so rods are not as many as bonds.
+  async every_rod_names_its_atoms() {
+    const isBond = ({ source }) => source?.kind === "bond";
+    const crowded = {
+      atoms: [["C", 0, 0, 0], ["C", 0, 0, 0], ["Zr", 1.5, 0, 0], ["O", 1.6, 0.2, 0], ["O", 3.6, 0, 0], ["H", 0, 1, 0]],
+      bonds: [[0, 1], [2, 0], [2, 3], [4, 2], [1, 5]],
+    };
+    const { spheres, cylinders } = moleculePart(crowded);
+    const rods = cylinders.filter(isBond);
+    equal(rods.map(({ source }) => source.atoms), [[2, 0], [4, 2], [1, 5]], "the atoms, as in the bonds");
+    equal(rods.map(({ between }) => between), [[2, 0], [4, 2], [1, 5]], "their spheres");
+    equal(spheres.length, crowded.atoms.length, "one sphere for each atom");
+    const { parts } = crystalParts(CIF, { owners: [0, 1, 1, 2, 2] });
+    const { atoms, bonds } = readCif(CIF);
+    const all = parts.flatMap((part) => part.cylinders.filter(isBond).map((rod) => ({ part, ...rod })));
+    equal(all.length > bonds.length, true, "copies at the edges of the cell");
+    for (const { part, between, source } of all) {
+      const ends = between.map((end) => (Array.isArray(end) ? parts[end[0]].spheres[end[1]] : part.spheres[end]));
+      equal(ends.map((end) => end.source.index), source.atoms, "numbers in the CIF");
+      // The second atom is `image` cells away from its place in the CIF, seen from the first one.
+      const way = ends[1].center.map((v, k) => (v - ends[0].center[k]) / [7, 7, 9][k]);
+      const [from, to] = source.atoms.map((i) => atoms[i].fraction);
+      near(way, to.map((v, k) => v + source.image[k] - from[k]), 1e-6, "the cell of the second atom");
+      equal(bonds.some(([i, j, image]) => `${i} ${j} ${image}` === `${source.atoms[0]} ${source.atoms[1]} ${source.image}`), true, "a bond of the CIF");
+    }
+  },
+
   async pictures_can_be_painted_without_a_view() {
     const painter = new Painter();
     const [one, two, again, empty] = await Promise.all([

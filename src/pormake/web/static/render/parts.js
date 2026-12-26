@@ -83,6 +83,11 @@ function describe({ spheres, cylinders, meshes, looks: numbers }, names, place) 
  * A click on an atom reports `{ kind: "atom", part, index, element }`, one on a
  * bond `{ kind: "bond", part, index, atoms }`. Sphere i of the part is atom i.
  *
+ * Cylinder `index` is not bond `index`: atoms that overlap have no cylinder between
+ * them, and the dashes of hydrogen bonds and the edges of polyhedra are cylinders,
+ * too. Those of bonds have a `source` of the kind "bond", whose `atoms` are the two
+ * numbers in `bonds`.
+ *
  * @param {{atoms: Array, bonds?: Array}} molecule atoms as `[symbol, x, y, z]`
  *   and bonds as `[i, j]`; the symbol "X" stands for a connection point.
  * @param {object} [options]
@@ -119,7 +124,13 @@ export function moleculePart({ atoms, bonds = [] }, { name = "molecule", style =
  * The parts are numbered from 0 and also hold `slot`, that of the block, and
  * `center`, the middle of its atoms. Blocks at the edge of the cell are drawn on
  * both sides, so several parts can have the same slot. A click on an atom reports
- * `{ kind: "atom", part, slot, index, element }` with its number in the CIF.
+ * `{ kind: "atom", part, slot, index, element }` with its number in the CIF, one on
+ * a bond `{ kind: "bond", part, slot, index, atoms, image }`.
+ *
+ * The cylinder of a bond has the same in its `source`: `atoms` are the numbers of its
+ * two atoms in the CIF, `image` tells how many cells away the second one is, and
+ * `slot` is null between two blocks. Its `between` names the two spheres. A bond has a
+ * cylinder for each copy that is drawn, and none if its atoms overlap.
  *
  * @param {string} cif as PORMAKE writes it, with bonds
  * @param {object} [options]
