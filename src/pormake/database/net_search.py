@@ -17,6 +17,27 @@ from ..nets.net import AmbiguousNetError, NetDescription
 from ..nets.topology import Topology
 from ..platform.log import logger, only_warnings
 
+# Bundled nets whose names RCSR does not use (December 2026), and the names of the same
+# nets in RCSR. Scripts load them by both. src/pormake/database/net_identity.py proves
+# that they are the same. RCSR does not have elv at all.
+RCSR_NAMES = {
+    "ast-a": "ats-a",
+    "bph": "raa",
+    "cua-d": "cal-d",
+    "cuz": "eye",
+    "dnadnj-a": "dna",
+    "fff-a": "tfy-a",
+    "ftee-a": "tee-a",
+    "lcw_component_3": "qka",
+    "mhq": "mhq-z",
+    "nia-a-d": "nia-d-a",
+    "pry": "pyr",
+    "raf": "raa",
+    "rag": "rab",
+    "test-": "dnb",
+    "twf-t": "ftw-t",
+}
+
 
 @dataclass(frozen=True)
 class NetSummary:
@@ -115,7 +136,17 @@ def search(
             found.append(
                 NetSummary(name, by_type, n_edge_types, net.periodicity)
             )
-    return sorted(found, key=_complexity)
+    numbers_of = {net.name: sorted(net.coordination_numbers) for net in found}
+    return sorted(
+        # A file with an old name can also be a net of the user.
+        (
+            net
+            for net in found
+            if numbers_of.get(RCSR_NAMES.get(net.name, ""))
+            != numbers_of[net.name]
+        ),
+        key=_complexity,
+    )
 
 
 def _complexity(net: NetSummary) -> tuple[bool, bool, int, int, str]:

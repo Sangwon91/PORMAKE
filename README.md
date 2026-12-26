@@ -566,11 +566,11 @@ If you have building blocks and look for a net, ask for the nets whose nodes hav
 ```python
 nets = database.find_topologies([3, 4], periodicity=3)
 print(len(nets), "nets, such as", [net.name for net in nets[:5]])
-print(nets[4])
+print(nets[3])
 ```
 
 ```text
-428 nets, such as ['bor', 'ctn', 'mhq', 'pto', 'tbo']
+425 nets, such as ['bor', 'ctn', 'pto', 'tbo', 'dmd']
 NetSummary(name='tbo', coordination_numbers=(3, 4), n_edge_types=1, periodicity=3)
 ```
 
@@ -968,7 +968,7 @@ C24H6O18Zn6 [15.14 15.14  6.8 ] largest gap: 0.00
 C22H20N2O8Zn2 [10.94 10.94  9.62] largest gap: 0.00
 ```
 
-PORMAKE has 1,704 rods and 407 sheets from published crystals. `find_periodic_blocks` finds them by their elements, their number of connection points, and the net or linker that they have in crystals:
+PORMAKE has 1,695 rods and 406 sheets from published crystals. `find_periodic_blocks` finds them by their elements, their number of connection points, and the net or linker that they have in crystals:
 
 ```python
 import pormake as pm

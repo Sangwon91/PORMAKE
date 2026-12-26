@@ -1,5 +1,6 @@
 """The rules of .github/scripts for the rods and sheets that come with PORMAKE."""
 
+import re
 import sys
 from pathlib import Path
 
@@ -33,12 +34,15 @@ def blocks():
     return {name: load_periodic_block(name) for name in index}
 
 
-def changed(block, *, without=(), swap=None, more=()):
-    """Return a block without some atoms, with another element, or with more atoms.
+def changed(block, *, without=(), swap=None, more=(), moved=None):
+    """Return a block without some atoms, or with other, more or moved atoms.
 
-    ``more`` has a symbol, a position and the atom that it is bonded to for each.
+    ``more`` has a symbol, a position and the atom that it is bonded to for each, and
+    ``moved`` the new position by atom.
     """
     atoms, bonds = block.atoms.copy(), block.bonds.tolist()
+    for atom, position in (moved or {}).items():
+        atoms.positions[atom] = position
     for atom, symbol in (swap or {}).items():
         atoms[atom].symbol = symbol
     for symbol, position, owner in more:
@@ -102,6 +106,89 @@ def test_carbon_in_the_place_of_oxygen_is_seen():
     }
     judge = Judge(changed(rod, swap=dict.fromkeys(on_carbon, "C")))
     assert judge.faults[0].startswith("C on a metal atom")
+
+
+def carboxylate():
+    """Return the rod of MIL-53, a carbon atom of it, its oxygen atoms and what is behind."""
+    rod = pm.load_periodic_block("Al-MIL-53")
+    symbols = rod.atoms.get_chemical_symbols()
+    carbon = symbols.index("C")
+    near = {"O": [], "X": []}
+    for (i, j), vector in zip(
+        rod.bonds.tolist(), rod.bond_vectors, strict=True
+    ):
+        if carbon in (i, j):
+            other = j if i == carbon else i
+            near[symbols[other]].append(
+                (other, vector * (1 if i == carbon else -1))
+            )
+    return rod, carbon, near["O"]
+
+
+@pytest.mark.parametrize(
+    ("factor", "fault"), [(0.8, "C-O of 1.01 Å"), (1.2, "C-O of 1.52 Å")]
+)
+def test_a_carboxylate_with_impossible_bonds_is_seen(factor, fault):
+    """In R913 and R1234, C-O is 1.01 and 1.04 angstrom, shorter than in carbon monoxide."""
+    rod, _, ((oxygen, vector), _) = carboxylate()
+    assert np.linalg.norm(vector) == pytest.approx(1.27, abs=0.01)
+    place = rod.atoms.positions[oxygen] + (factor - 1) * vector
+    judge = Judge(changed(rod, moved={oxygen: place}))
+    assert judge.faults == [fault]
+
+
+def test_a_carboxylate_a_little_off_is_right():
+    """The atoms are there, and their places are for a calculation to correct."""
+    rod, _, ((oxygen, vector), _) = carboxylate()
+    place = rod.atoms.positions[oxygen] - 0.12 * vector
+    assert Judge(changed(rod, moved={oxygen: place})).faults == []
+
+
+def test_a_straight_carboxylate_is_seen():
+    """In R603, one has an angle of 166 degrees."""
+    rod, _, ((oxygen, first), (_, second)) = carboxylate()
+    away = -second / np.linalg.norm(second) + 0.2 * first
+    away *= np.linalg.norm(first) / np.linalg.norm(away)
+    place = rod.atoms.positions[oxygen] - first + away
+    faults = Judge(changed(rod, moved={oxygen: place})).faults
+    assert any(re.fullmatch(r"O-C-O of 1[67]\d°", fault) for fault in faults)
+
+
+def test_two_carboxylates_with_one_oxygen_atom_are_seen(blocks):
+    """In R1735, two that lie on each other had become a ring of C, C and O."""
+    rod, carbon, ((oxygen, vector), _) = carboxylate()
+    side = np.cross(vector, [0, 0, 1.0])
+    side *= 1.3 / np.linalg.norm(side)
+    place = rod.atoms.positions[carbon] + vector / 2 + side * 0.87
+    block = changed(rod, more=[("C", place, carbon)])
+    bonds = [*block.bonds.tolist(), (oxygen, len(block.atoms) - 1)]
+    block = PeriodicBlock.from_atoms("ring", block.atoms, bonds)
+    assert "ring of C, C and O with a bond of 1.27 Å" in Judge(block).faults
+    # Cyclopropane has the bonds that it should have.
+    assert Judge(blocks["S403"]).faults == []
+
+
+def test_aromatic_ch_that_is_not_flat_is_seen(blocks):
+    """In S84, two places of a pyridine ring had become one ring that is folded."""
+    block = blocks["R1445"]
+    symbols = block.atoms.get_chemical_symbols()
+    carbon, hydrogen = next(
+        (i, j) if symbols[j] == "H" else (j, i)
+        for i, j in block.bonds.tolist()
+        if sorted((symbols[i], symbols[j])) == ["C", "H"]
+    )
+    first, second = (
+        vector * (1 if i == carbon else -1)
+        for (i, j), vector in zip(
+            block.bonds.tolist(), block.bond_vectors, strict=True
+        )
+        if carbon in (i, j) and hydrogen not in (i, j)
+    )
+    normal = np.cross(first, second)
+    normal *= 0.9 / np.linalg.norm(normal)
+    place = block.atoms.positions[hydrogen] + normal
+    judge = Judge(changed(block, moved={hydrogen: place}))
+    assert judge.faults == ["CH next to a double bond that is not flat"]
 
 
 # CH2 with NH2, CH2 alone, aromatic rings, and phosphite.

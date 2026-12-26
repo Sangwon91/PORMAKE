@@ -158,7 +158,7 @@ crystal, next to those that are measured (most are checked by
 | P–C | All 109 blocks with such ends | 1.80 (1.75 to 1.92) | 1.80 |
 | As–C | `R423` with `E44` | 1.89 | 1.90 |
 | S–C | All 43 blocks with such ends | 1.77 (1.74 to 1.87) | 1.77 |
-| C–C | All 1,519 blocks with such ends | 1.50 (1.45 to 1.55) | 1.49 in CPO-27-Mg |
+| C–C | All 1,509 blocks with such ends | 1.50 (1.45 to 1.55) | 1.49 in CPO-27-Mg |
 | C–C, C–O | `R50` (Mg) with `dobdc-ring` | 1.53, 1.34 | 1.49, 1.34 in CPO-27-Mg |
 
 The crystals are in `tests/data/crystals`. The other values are the usual lengths for sp2 carbon.

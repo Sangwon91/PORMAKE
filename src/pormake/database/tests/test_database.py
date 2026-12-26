@@ -12,7 +12,11 @@ from net_tools import DATA
 import pormake
 from pormake.blocks.periodic_index import load_periodic_block
 from pormake.database import BuildingBlockNotFoundError
-from pormake.database.net_identity import graph_from_topology, identify
+from pormake.database.net_identity import (
+    graph_from_topology,
+    identify,
+    is_net,
+)
 from pormake.database.net_search import search
 from pormake.nets.net import (
     NetConnectivityError,
@@ -28,6 +32,16 @@ from pormake.nets.rcsr import (
 
 # Records of RCSR, in files that are complete but short.
 RCSR = DATA / "rcsr"
+
+# Bundled nets with a name that RCSR does not use, next to the one that it uses.
+BUNDLED_TWICE = [
+    ("bph", "raa"),
+    ("cuz", "eye"),
+    ("fff-a", "tfy-a"),
+    ("pry", "pyr"),
+    ("raf", "raa"),
+    ("rag", "rab"),
+]
 
 # A minimal layer record: enough for the lookup, which never builds it here.
 HCB = """start
@@ -457,6 +471,26 @@ class TestFindTopologies:
         assert self.names(database, 3, periodicity=2) == ["hcb"]
         assert self.names(database, 3, periodicity=3) == []
         assert "pcu" in self.names(database, 6)
+
+    @pytest.mark.parametrize(("old", "name"), BUNDLED_TWICE)
+    def test_a_net_with_two_names_is_found_once(self, database, old, name):
+        """Scripts load it by both, but who looks for a net needs only one."""
+        net = database.get_topology(old)
+        assert is_net(graph_from_topology(net), name, database)
+        found = self.names(database, net.unique_cn.tolist())
+        assert name in found
+        assert old not in found
+
+    def test_an_old_name_stays_where_the_other_is_missing(self, database):
+        """RCSR has it as mhq-z, which does not come with PORMAKE."""
+        assert "mhq" in self.names(database, [3, 4])
+
+    def test_a_net_of_ones_own_keeps_an_old_name(self, database, topo_dir):
+        """Only its name is that of a net with two names."""
+        shutil.copy(database.topo_dir / "raa.cgd", topo_dir)
+        text = (topo_dir / "pcu.cgd").read_text()
+        (topo_dir / "raf.cgd").write_text(text.replace("pcu", "raf"))
+        assert "raf" in self.names(pormake.Database(topo_dir=topo_dir), 6)
 
     def test_a_warning_tells_what_was_not_searched(self, database, caplog):
         """Without network, layers would seem not to exist."""
