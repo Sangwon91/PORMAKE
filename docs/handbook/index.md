@@ -47,6 +47,7 @@ your change.
 | `src/pormake/experimental/` | The older MOF decomposer, kept for old scripts | It stops working | The author of the change |
 | `src/pormake/*/tests/`, `tests/` | The tests of each folder; those of the package as a whole, and what tests share | Any change of behaviour | The author of the change |
 | `tests/data/`, `src/pormake/*/tests/data/` | Reference data that did not come from this code | The reference itself is shown to be wrong | The author, with the source in the commit message |
+| `skills/pormake/` | What AI agents have to know to use PORMAKE | A name, an option or a number that it mentions changes, or an agent went wrong | The author of the change |
 | `.github/` | Checks, weekly jobs, release | The checks or the release process change | The maintainer |
 | `docs/adr/` | Why large decisions were made | A decision is made or replaced | The maintainer accepts by merging |
 | `docs/superpowers/specs/` | Design notes of finished and running work | The design they describe changes | The author of the design |
