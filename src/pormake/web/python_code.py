@@ -75,7 +75,6 @@ def python_code(
     by_slot = _write_blocks_by_slot(selection.slots, load)
 
     if missing:
-        imports = _imports_for(missing) + imports
         by_slot += _write_cap(selection)
         by_slot += _write_missing(
             selection, missing, strand_edges(topology, endless)
@@ -128,7 +127,6 @@ def python_code_of_all(
     if endless:
         lines.append("periodic_builder = pm.PeriodicBuilder()")
     if missing:
-        imports = _imports_for(missing) + imports
         lines += _write_cap(selection)
         turns = selection.turns_without(missing.slots)
         selection = replace(selection, turns=turns)
@@ -288,23 +286,6 @@ def _write_turns(selection: Selection) -> list[str]:
     ]
 
 
-def _imports_for(missing: Missing) -> list[str]:
-    """Return the imports that taking something out needs."""
-    functions = []
-    if missing.linkers or missing.drawn:
-        functions.append("remove_linkers")
-    if missing.nodes:
-        functions.append("remove_nodes")
-    return [
-        f"from pormake.assembly.capping import {', '.join(functions)}",
-        *(
-            ["from pormake.assembly.draws import draw_linkers"]
-            if missing.drawn
-            else []
-        ),
-    ]
-
-
 def _write_cap(selection: Selection) -> list[str]:
     """Return the line that loads the cap, if that is a block."""
     reference = selection.defects.cap_block
@@ -329,7 +310,7 @@ def _write_missing(
 
     lines = []
     if missing.linkers:
-        lines.append(remove("remove_linkers", missing.linkers))
+        lines.append(remove("pm.remove_linkers", missing.linkers))
     if missing.drawn:
         # Those that go anyway are not drawn, nor are empty edges and rods.
         gone = sorted({*missing.linkers, *missing.beside, *on_strands})
@@ -345,13 +326,13 @@ def _write_missing(
                 for amount in [defects.drawn[t]]
             ),
             "}",
-            "linkers = draw_linkers(",
+            "linkers = pm.draw_linkers(",
             f"    topology, amounts, seed={defects.seed}, without=without",
             ")",
-            f"bbs = remove_linkers(topology, bbs, linkers{cap})",
+            f"bbs = pm.remove_linkers(topology, bbs, linkers{cap})",
         ]
     if missing.nodes:
-        lines.append(remove("remove_nodes", missing.nodes))
+        lines.append(remove("pm.remove_nodes", missing.nodes))
     return "\n".join(lines).split("\n")
 
 

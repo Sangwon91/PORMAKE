@@ -30,6 +30,10 @@ BuildingBlock
     Molecular fragment with marked connection points.
 Database
     Loader for the bundled topology/building-block libraries.
+Decomposition
+    The parts of a crystal, which :func:`decompose` returns.
+Framework
+    A finished structure, which the builders return.
 Locator
     Aligns building blocks onto topology slots by RMSD minimization.
 PeriodicBlock, PeriodicBuilder
@@ -45,6 +49,10 @@ cut_blocks, find_periodic_blocks, load_periodic_block, stack
     arrange sheets without connection points.
 decompose
     Take a crystal apart into building blocks and their net.
+draw_linkers
+    Choose at random what to leave out.
+find_doubts
+    Tell what speaks against a framework of rods or sheets.
 interpenetrate, max_interpenetration
     Put copies of a finished framework into each other, and count how many
     have room.
@@ -70,6 +78,8 @@ if TYPE_CHECKING:
         remove_nodes,
         vacancy,
     )
+    from .assembly.draws import draw_linkers
+    from .assembly.framework import Framework
     from .assembly.locator import Locator
     from .assembly.scaler import Scaler
     from .blocks.building_block import BuildingBlock
@@ -78,7 +88,7 @@ if TYPE_CHECKING:
     from .blocks.single_atoms import single_atom
     from .compat import utils
     from .database import Database
-    from .decomposer import decompose
+    from .decomposer import Decomposition, decompose
     from .nets.topology import Topology
     from .packing.packing import (
         interpenetrate,
@@ -86,7 +96,11 @@ if TYPE_CHECKING:
         stack_layers,
     )
     from .platform import log
-    from .rods_sheets.periodic_builder import PeriodicBuilder, stack
+    from .rods_sheets.periodic_builder import (
+        PeriodicBuilder,
+        find_doubts,
+        stack,
+    )
 
 __version__ = _package_version()
 
@@ -96,6 +110,8 @@ _MODULE_OF = {
     "Builder": "assembly.builder",
     "BuildingBlock": "blocks.building_block",
     "Database": "database",
+    "Decomposition": "decomposer",
+    "Framework": "assembly.framework",
     "Locator": "assembly.locator",
     "PeriodicBlock": "blocks.periodic_block",
     "PeriodicBuilder": "rods_sheets.periodic_builder",
@@ -104,6 +120,8 @@ _MODULE_OF = {
     "cap_ends": "assembly.capping",
     "cut_blocks": "blocks.periodic_block",
     "decompose": "decomposer",
+    "draw_linkers": "assembly.draws",
+    "find_doubts": "rods_sheets.periodic_builder",
     "find_periodic_blocks": "blocks.periodic_index",
     "interpenetrate": "packing.packing",
     "load_periodic_block": "blocks.periodic_index",
@@ -120,6 +138,8 @@ __all__ = [
     "Builder",
     "BuildingBlock",
     "Database",
+    "Decomposition",
+    "Framework",
     "Locator",
     "PeriodicBlock",
     "PeriodicBuilder",
@@ -128,6 +148,8 @@ __all__ = [
     "cap_ends",
     "cut_blocks",
     "decompose",
+    "draw_linkers",
+    "find_doubts",
     "find_periodic_blocks",
     "interpenetrate",
     "load_periodic_block",

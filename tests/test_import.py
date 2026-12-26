@@ -65,6 +65,17 @@ def test_every_public_name_can_be_loaded(name):
     assert getattr(pormake, name) is not None
 
 
+def test_importing_the_package_loads_nothing_large():
+    """``pormake --help`` and ``import pormake`` stay quick."""
+    code = "import pormake, sys; print(*sys.modules)"
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    loaded = set(result.stdout.split())
+    assert loaded.isdisjoint({"numpy", "scipy", "ase", "pormake.assembly"})
+
+
 def test_star_import_brings_the_modules_that_scripts_use():
     """Scripts call ``log.disable_print()`` after ``from pormake import *``."""
     names = {}

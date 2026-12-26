@@ -164,12 +164,12 @@ def crystal_code(
     lines = [
         "import ase.io",
         "",
-        "from pormake.blocks.periodic_block import cut_blocks",
+        "import pormake as pm",
         "",
         f"crystal = ase.io.read({quote(filename)})",
         "# Pairs of bonded atoms to separate, counted from 0.",
         f"cuts = {pairs}",
-        "blocks = cut_blocks(crystal, cuts)",
+        "blocks = pm.cut_blocks(crystal, cuts)",
         *(
             f"blocks[{number}].write({quote(name)})"
             for number, name in sorted(names.items())

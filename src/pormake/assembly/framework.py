@@ -102,7 +102,9 @@ def _periodic_bonds(
 class Framework:
     """Hold a fully assembled periodic framework and write it to CIF.
 
-    Bundles the geometry, bonding, and build metadata produced at the
+    :meth:`pormake.Builder.build` and :meth:`pormake.PeriodicBuilder.build` return
+    one, and :func:`pormake.interpenetrate` and :func:`pormake.stack_layers` make
+    another from it. Bundles the geometry, bonding, and build metadata produced at the
     end of an assembly run into one object so the result can be
     inspected, visualized, and serialized. Bonds are tracked explicitly
     (rather than re-derived from distances) because the builder knows
@@ -150,6 +152,13 @@ class Framework:
     Atoms, bonds and bond types may be edited, for example to take over the
     coordinates of a relaxation. See :attr:`bond_images` for how the bonds
     find their periodic copies then.
+
+    Examples
+    --------
+    >>> framework = pm.Builder().build(topology, bbs)
+    >>> framework.atoms.get_chemical_formula()
+    >>> framework.info["max_rmsd"]
+    >>> framework.write_cif("framework.cif")
     """
 
     # The bonds and, in fractional coordinates, the vectors between their atoms

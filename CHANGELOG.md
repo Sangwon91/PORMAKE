@@ -224,7 +224,7 @@ methods are the same as well. Please check these points:
   of the neighbors. Everything that is not next to a defect stays where it is in the whole
   structure. `cap_ends` and `vacancy` make the single blocks. The command and the web page
   take out a number or a share of the linkers at random, always the same ones for the same
-  seed; `pormake.assembly.draws.draw_linkers` chooses them in Python.
+  seed; `draw_linkers` chooses them in Python.
 - `interpenetrate` puts copies of a finished framework into each other, where they have the
   most room. `max_interpenetration` tells how many fit, whether every second one has to be
   inverted for that, as on `lon`, and how much room they have. `stack_layers` stacks the layers
@@ -264,8 +264,10 @@ methods are the same as well. Please check these points:
   `cut_blocks` makes others from a crystal; units that do not repeat become an ordinary
   `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
   where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
-  overlap otherwise. `pormake.rods_sheets.periodic_builder.find_doubts` tells what speaks
-  against an arrangement.
+  overlap otherwise. `find_doubts` tells what speaks against an arrangement.
+- `Framework`, `Decomposition`, `draw_linkers` and `find_doubts` belong to the public names of
+  `pormake`, and the Python code that the web page writes uses the public names. The longer
+  addresses still work.
 - Longer rods, larger sheets and defects in them. A layer net that is repeated across its layers,
   such as `sql * (2, 1, 3)`, has a layer for each period of the rods, so every linker has a
   slot of its own; a chain does the same for sheets along `a` and `b`. `remove_linkers`,

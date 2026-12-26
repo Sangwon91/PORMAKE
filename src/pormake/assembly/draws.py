@@ -59,6 +59,11 @@ def draw_linkers(
 ) -> list[int]:
     """Draw linkers at random and return their slots.
 
+    For example, a tenth of the linkers between nodes of type 0 is left out::
+
+        linkers = pm.draw_linkers(topology, {(0, 0): "10%"})
+        bbs = pm.remove_linkers(topology, bbs, linkers)
+
     Every linker gets a number by chance, which depends on nothing but the
     seed and its slot. The lowest numbers of each type are drawn. So the draws
     of two types have nothing to do with each other, and neither the order of
