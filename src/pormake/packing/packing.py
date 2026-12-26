@@ -47,19 +47,20 @@ with these entries:
 import dataclasses
 import itertools
 import math
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
+from typing import NamedTuple
 
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import linprog
 from scipy.spatial import Voronoi, cKDTree
 
 from ..assembly.contacts import (
     CLASH_FRACTION,
     clash_radii,
-    closest_contact,
 )
-from ..assembly.fits import is_achiral
 from ..assembly.framework import Framework
 from ..assembly.owners import (
     Owners,
@@ -67,64 +68,105 @@ from ..assembly.owners import (
     find_owners,
     find_translations,
     images_around,
-    slot_order,
 )
-from ..blocks.periodic_block import PeriodicBlock
 from ..database.net_identity import graph_from_topology
-from ..nets.neighbor_list import NeighborList
 from ..nets.periodic_graph import (
+    Component,
     PeriodicGraph,
     components,
     lattice_basis,
     reduce_modulo,
 )
-from ..nets.subgroups import INFO_KEY as _SYMMETRY_KEY
+from ..nets.topology import Topology
 from ..platform.log import logger
+from .copying import (
+    CopyPacking,
+    LayerPacking,
+    NetPart,
+    Placement,
+    Unit,
+    assemble,
+    bond_images_of,
+    whole,
+)
 
 STACKINGS = ("eclipsed", "inclined", "serrated", "staggered", "abc")
+
 
 # Arrangements are equally good if their room differs by less than this, or
 # their contact by less than this fraction. Both are well above the noise in the
 # coordinates of a built framework. Among equal ones a fixed rule decides.
 SAME_ROOM = 2e-3
+
+
 SAME_CONTACT = 1e-2
+
 
 # Contact of two layers: the sum of (radii / distance) to this power over all
 # pairs of atoms that are closer than this (angstrom).
 CONTACT_POWER = 12
+
+
 CONTACT_REACH = 9.0
+
+
 # Directions of a slip that are compared, first in steps of this (degrees) and
 # then, around the best one, in steps of 1.
 DIRECTION_STEP = 5
 
+
 # Layers of one cell are equal if a translation brings every atom this close to
 # one of the other layer (angstrom).
 SAME_LAYER = 0.1
+
+
 # Slots of a net are equivalent by translation if they match within this fraction
 # of the shortest edge. Scaling and turning blocks deforms a net a little.
 SAME_NET = 0.1
+
+
 # The net describes a relaxed framework if no cell vector has changed by more.
 MAX_CELL_CHANGE = 0.15
 
+
 # Atoms with which arrangements are compared before all atoms are.
 _SAMPLE_SIZES = (1, 4, 12, 48)
+
+
 # Translations compared at most for one number of copies.
 _MAX_TRANSLATIONS = 200_000
+
+
 # Points at which the space that one copy fills is measured.
 _N_POINTS = 20_000
+
+
 # For the search of inverted copies: how many families of translations are tried,
 # points of the first grid, places kept after a comparison with so many atoms,
 # places from which a better one is looked for, and pairs of atoms regarded there.
 _N_FAMILIES = 3
+
+
 _N_GRID = 5000
+
+
 _PLACES_KEPT = {12: 1500, 48: 80}
+
+
 _N_STARTS = 8
+
+
 _N_PAIRS = 300
 
 
 def stack_layers(
-    framework, stacking, *, slip=1.7, direction=None, spacing=None
-):
+    framework: Framework,
+    stacking: str | ArrayLike,
+    *,
+    slip: float = 1.7,
+    direction: float | None = None,
+    spacing: float | None = None,
+) -> Framework:
     """Stack the layers of a two-dimensional framework in another way.
 
     =============  =================  ========================================
@@ -202,15 +244,16 @@ def stack_layers(
 
     layer = _find_layer(framework)
     spacing = layer.spacing if spacing is None else float(spacing)
-    slipped = stacking in ("inclined", "serrated") if steps is None else False
+    angle: float | None = None
     if steps is None:
         if stacking == "eclipsed":
             steps = np.zeros((1, 2))
-        elif slipped:
+        elif stacking in ("inclined", "serrated"):
             signs = [1] if stacking == "inclined" else [1, -1]
             if direction is None:
                 direction = _best_direction(layer, slip, signs, spacing)
-            steps = np.outer(signs, layer.slipped(slip, direction))
+            angle = float(direction)
+            steps = np.outer(signs, layer.slipped(slip, angle))
         else:
             signs = [1] if stacking == "abc" else [1, -1]
             steps = np.outer(signs, _pore_offset(layer, signs, spacing))
@@ -234,25 +277,35 @@ def stack_layers(
         for k in range(n)
     ]
     summary = f"{name}, {n} layer{'s' * (n > 1)} per cell, {spacing:.2f} angstrom apart"
-    packing = {
+    packing: LayerPacking = {
         "kind": "layers",
         "summary": summary,
         "stacking": name,
         "copies": n,
         "offsets": steps,
         "spacing": spacing,
-        "slip": float(slip) if slipped else None,
-        "direction": float(direction) if slipped else None,
+        "slip": None if angle is None else float(slip),
+        "direction": angle,
         "room": room,
     }
     if room < CLASH_FRACTION:
         logger.warning("%s", _explain_overlap(layer, steps, spacing, room))
-    return _assemble(
-        framework, layer.unit, [(1, s) for s in shifts], cell, packing
+    return assemble(
+        framework,
+        layer.unit,
+        [Placement(1, s) for s in shifts],
+        cell,
+        packing,
     )
 
 
-def interpenetrate(framework, copies=2, *, shift=None, inverted=False):
+def interpenetrate(
+    framework: Framework,
+    copies: int = 2,
+    *,
+    shift: ArrayLike | None = None,
+    inverted: bool = False,
+) -> Framework:
     """Put several copies of a three-dimensional framework into each other.
 
     Without ``shift``, one translation relates each copy to the next. All those are
@@ -325,7 +378,7 @@ def interpenetrate(framework, copies=2, *, shift=None, inverted=False):
         summary = "1 copy"
     elif inverted:
         summary += ", every second one inverted"
-    packing = {
+    packing: CopyPacking = {
         "kind": "interpenetration",
         "summary": summary,
         "copies": copies,
@@ -333,11 +386,14 @@ def interpenetrate(framework, copies=2, *, shift=None, inverted=False):
         "shifts": shifts[1:],
         "room": room,
     }
-    placements = list(zip(signs, shifts @ cell, strict=True))
-    return _assemble(framework, _whole(framework), placements, cell, packing)
+    placements = [
+        Placement(sign, vector)
+        for sign, vector in zip(signs, shifts @ cell, strict=True)
+    ]
+    return assemble(framework, whole(framework), placements, cell, packing)
 
 
-def max_interpenetration(framework, limit=20):
+def max_interpenetration(framework: Framework, limit: int = 20) -> int:
     """Return how many copies of a framework have room in each other.
 
     Parameters
@@ -369,17 +425,14 @@ def max_interpenetration(framework, limit=20):
     return _Nets(framework).largest(limit)
 
 
-# --- What the user gave ------------------------------------------------------
-
-
-def _count(value, name):
+def _count(value: float, name: str) -> int:
     """Return a positive integer."""
     if isinstance(value, bool) or value != int(value) or value < 1:
         raise ValueError(f"{name} must be a positive integer, not {value!r}")
     return int(value)
 
 
-def _given_steps(stacking):
+def _given_steps(stacking: str | ArrayLike) -> NDArray[np.float64] | None:
     """Return the offsets that the user listed, ``None`` for a name."""
     if isinstance(stacking, str):
         if stacking not in STACKINGS:
@@ -400,13 +453,14 @@ def _given_steps(stacking):
     return steps
 
 
-def _given_shifts(shift, copies):
+def _given_shifts(shift: ArrayLike, copies: int) -> NDArray[np.float64]:
     """Return the position of every copy, the first one at 0."""
     shift = np.array(shift, dtype=float)
     if not np.isfinite(shift).all():
         raise ValueError("shift must consist of finite numbers")
     if shift.shape == (3,):
-        return np.arange(copies)[:, np.newaxis] * shift
+        multiples: NDArray[np.float64] = np.arange(copies)[:, None] * shift
+        return multiples
     if shift.size == 0 and copies == 1:
         return np.zeros((1, 3))
     if shift.shape != (copies - 1, 3):
@@ -418,22 +472,15 @@ def _given_shifts(shift, copies):
     return np.vstack([np.zeros(3), shift])
 
 
-# --- Atoms, blocks and connected pieces --------------------------------------
-
-
-def _bond_images(framework):
-    """Return the images of all bonds, guessed if none were given."""
-    fractional = framework.atoms.get_scaled_positions(wrap=False)
-    return framework._images(fractional)
-
-
-def _find_pieces(framework, owners):
+def _find_pieces(
+    framework: Framework, owners: Owners | None
+) -> list[Component]:
     """Take a framework apart into what its bonds and blocks hold together.
 
     A block is one piece even where no bond is listed, for example between two
     parts that a hydrogen bond joins.
     """
-    images = _bond_images(framework)
+    images = bond_images_of(framework)
     bonds = np.reshape(framework.bonds, (-1, 2)).astype(int)
     if owners is not None:
         _, first, group = np.unique(
@@ -457,9 +504,6 @@ _DIRECTIONS = {
 }
 
 
-# --- Room between pieces -----------------------------------------------------
-
-
 class _Surroundings:
     """The atoms of a piece with all its images, asked for its nearest atoms.
 
@@ -473,7 +517,12 @@ class _Surroundings:
         The vectors along which the piece repeats.
     """
 
-    def __init__(self, numbers, positions, lattice):
+    def __init__(
+        self,
+        numbers: NDArray[np.int64],
+        positions: NDArray[np.float64],
+        lattice: NDArray[np.float64],
+    ) -> None:
         self.positions = positions
         self.radii = clash_radii(numbers) / CLASH_FRACTION
         self.lattice = lattice
@@ -485,11 +534,11 @@ class _Surroundings:
         self.reach = np.linalg.norm(edges) / 2 + 1e-6
         self.trees = self._trees(self.reach)
 
-    def _folded(self, points):
+    def _folded(self, points: NDArray[np.float64]) -> NDArray[np.float64]:
         """Move points into the cell."""
         return points - np.floor(points @ self.inverse) @ self.lattice
 
-    def _trees(self, margin):
+    def _trees(self, margin: float) -> list[tuple[float, cKDTree]]:
         """Return a search tree for the atoms of every radius."""
         trees = []
         for radius in np.unique(self.radii):
@@ -499,7 +548,12 @@ class _Surroundings:
             trees.append((float(radius), cKDTree(points)))
         return trees
 
-    def ratios(self, points, radii, limit=np.inf):
+    def ratios(
+        self,
+        points: NDArray[np.float64],
+        radii: NDArray[np.float64],
+        limit: float = np.inf,
+    ) -> NDArray[np.float64]:
         """Return the distance of points to the nearest atoms over the radii.
 
         It is infinite where it exceeds ``limit``, which saves time.
@@ -512,7 +566,13 @@ class _Surroundings:
             np.minimum(best, distances / (radii + radius), out=best)
         return best
 
-    def room(self, shifts, atoms=None, sign=1, limit=np.inf):
+    def room(
+        self,
+        shifts: NDArray[np.float64],
+        atoms: NDArray[np.int64] | None = None,
+        sign: int = 1,
+        limit: float = np.inf,
+    ) -> NDArray[np.float64]:
         """Return the room between the piece and moved copies of it.
 
         Parameters
@@ -530,8 +590,8 @@ class _Surroundings:
         -------
         numpy.ndarray of shape (m,)
         """
-        atoms = slice(None) if atoms is None else atoms
-        own, radii = sign * self.positions[atoms], self.radii[atoms]
+        chosen = slice(None) if atoms is None else atoms
+        own, radii = sign * self.positions[chosen], self.radii[chosen]
         at_once = max(1, 200_000 // len(own))
         rooms = [np.empty(0)]
         for k in range(0, len(shifts), at_once):
@@ -541,7 +601,7 @@ class _Surroundings:
             rooms.append(ratios.reshape(len(part), -1).min(axis=1))
         return np.concatenate(rooms)
 
-    def samples(self):
+    def samples(self) -> Iterator[NDArray[np.int64]]:
         """Yield a few atoms, then more, to sort out what has no room."""
         n = len(self.positions)
         for size in _SAMPLE_SIZES:
@@ -549,13 +609,13 @@ class _Surroundings:
                 yield np.linspace(0, n - 1, size).astype(int)
 
     @cached_property
-    def _all(self):
+    def _all(self) -> tuple[cKDTree, NDArray[np.float64]]:
         """Tree of all atoms, whatever their radius, and the radii."""
         indices, cells = images_around(self.home, self.lattice, CONTACT_REACH)
         points = self.home[indices] + cells @ self.lattice
         return cKDTree(points), self.radii[indices]
 
-    def contact(self, shift):
+    def contact(self, shift: NDArray[np.float64]) -> float:
         """Return how much a moved copy presses against the piece.
 
         It grows steeply when atoms come closer and says more than the room, which
@@ -569,7 +629,12 @@ class _Surroundings:
         sums = self.radii[pairs["i"]] + radii[pairs["j"]]
         return float(np.sum((sums / distances) ** CONTACT_POWER))
 
-    def pushes(self, points, radii, limit):
+    def pushes(
+        self,
+        points: NDArray[np.float64],
+        radii: NDArray[np.float64],
+        limit: float,
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Return the vectors to points from all atoms that are close to them.
 
         Returns
@@ -595,12 +660,12 @@ class _Surroundings:
         return np.vstack(vectors), np.concatenate(sums)
 
 
-def _centered(fractions):
+def _centered(fractions: NDArray[np.float64]) -> NDArray[np.float64]:
     """Move fractions by integers to -0.5 < x <= 0.5, 0.5 +- noise to 0.5."""
     return fractions - np.ceil(fractions - 0.5 - 1e-6)
 
 
-def _simplest(fractions):
+def _simplest(fractions: ArrayLike) -> int:
     """Return the index of the vector that a fixed rule prefers.
 
     It is the one with the smallest components, and among those the one that goes
@@ -614,69 +679,13 @@ def _simplest(fractions):
     return int(np.lexsort([*-keys.T[::-1], size])[0])
 
 
-# --- Layers ------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _Unit:
-    """The part of a framework that is copied, in one piece.
-
-    Attributes
-    ----------
-    atoms : numpy.ndarray of int, shape (n,)
-        Indices of its atoms.
-    cells : numpy.ndarray of int, shape (n_all_atoms, 3)
-        The cell from which each atom is taken.
-    basis : numpy.ndarray of int, shape (3, 3)
-        Cell vectors of the result in terms of the given ones, except that the
-        third may be replaced by any other if no bond of the unit follows it.
-    owners : Owners or None
-        See there.
-    slots : numpy.ndarray of int, or None
-        Slots of the net that belong to it. ``None`` if nobody can tell.
-    slot_cells, block_cells : numpy.ndarray of int, shape (n_all_slots, 3)
-        The cells from which slots and their blocks are taken.
-    """
-
-    atoms: np.ndarray
-    cells: np.ndarray
-    basis: np.ndarray
-    owners: Owners | None
-    slots: np.ndarray | None
-    slot_cells: np.ndarray | None
-    block_cells: np.ndarray | None
-
-    @property
-    def keeps_axes(self):
-        """Whether the cell vectors have not been exchanged."""
-        return bool((self.basis == np.eye(3)).all())
-
-
-def _whole(framework):
-    """Return a framework as a unit, with every block in one piece."""
-    net = framework.info.get("topology")
-    n_slots = 0 if net is None else net.n_slots
-    still = np.zeros((n_slots, 3), dtype=int)
-    owners = find_owners(framework)
-    cells = np.zeros((len(framework.atoms), 3), dtype=int)
-    return _Unit(
-        atoms=np.arange(len(framework.atoms)),
-        cells=cells if owners is None else owners.joined(framework, cells),
-        basis=np.eye(3, dtype=int),
-        owners=owners,
-        slots=None if net is None else np.arange(n_slots),
-        slot_cells=still,
-        block_cells=still,
-    )
-
-
 @dataclass(frozen=True)
 class _Layer:
     """One layer, or several that are stacked together.
 
     Attributes
     ----------
-    unit : _Unit
+    unit : Unit
         What belongs to it.
     around : _Surroundings
         Its atoms, repeated in the plane.
@@ -690,61 +699,77 @@ class _Layer:
         Positions of the nodes with the most connections.
     """
 
-    unit: _Unit
+    unit: Unit
     around: _Surroundings
-    plane: np.ndarray
-    normal: np.ndarray
+    plane: NDArray[np.float64]
+    normal: NDArray[np.float64]
     spacing: float
-    nodes: np.ndarray
+    nodes: NDArray[np.float64]
 
     @cached_property
-    def heights(self):
+    def heights(self) -> NDArray[np.float64]:
         """Heights of the atoms."""
         return self.around.positions @ self.normal
 
     @property
-    def bottom(self):
+    def bottom(self) -> float:
         """Height of the lowest atom."""
         return float(self.heights.min())
 
     @property
-    def top(self):
+    def top(self) -> float:
         """Height of the highest atom."""
         return float(self.heights.max())
 
-    def slipped(self, slip, direction):
+    def slipped(self, slip: float, direction: float) -> NDArray[np.float64]:
         """Return a slip in fractions of the repeating vectors."""
         first = self.plane[0] / np.linalg.norm(self.plane[0])
         second = np.cross(np.cross(*self.plane), first)
         second /= np.linalg.norm(second)
         angle = math.radians(direction)
         vector = math.cos(angle) * first + math.sin(angle) * second
-        return slip * vector @ np.linalg.pinv(self.plane)
+        fractions: NDArray[np.float64] = (
+            slip * vector @ np.linalg.pinv(self.plane)
+        )
+        return fractions
 
-    def contact(self, steps, spacing):
+    def contact(self, steps: NDArray[np.float64], spacing: float) -> float:
         """Return the contact of neighboring layers, summed over the steps."""
         return sum(
             self.around.contact(step @ self.plane + spacing * self.normal)
             for step in steps
         )
 
-    def room(self, steps, spacing):
+    def room(self, steps: NDArray[np.float64], spacing: float) -> float:
         """Return the room between all layers of a stack."""
         best = np.inf
         largest = 2 * self.around.radii.max()
-        for m in itertools.count(1):
-            gap = m * spacing - (self.top - self.bottom)
-            if gap > best * largest:
-                return best
+        m = 1
+        # Layers farther away than this cannot be closer.
+        while m * spacing - (self.top - self.bottom) <= best * largest:
             shifts = [
                 sum(steps[(k + i) % len(steps)] for i in range(m)) @ self.plane
                 + m * spacing * self.normal
                 for k in range(len(steps))
             ]
             best = min(best, float(self.around.room(np.array(shifts)).min()))
+            m += 1
+        return best
 
 
-def _find_layer(framework):
+class _Standing(NamedTuple):
+    """How high a piece stands in the period of the layers.
+
+    Those of a list are sorted by their mean height.
+    """
+
+    mean: float
+    low: float
+    high: float
+    piece: Component
+
+
+def _find_layer(framework: Framework) -> _Layer:
     """Find the layer that repeats in a two-dimensional framework.
 
     Raises
@@ -791,7 +816,7 @@ def _find_layer(framework):
         # The bonds lead to an atom on several ways, and to several images.
         cells = owners.joined(framework, cells)
     fractional = framework.atoms.get_scaled_positions(wrap=False)
-    lowest = []
+    standing = []
     for piece in pieces:
         own = piece.vertices
         heights = (fractional[own] + cells[own]) @ framework.atoms.cell.array
@@ -799,13 +824,15 @@ def _find_layer(framework):
         down = math.floor(heights.mean() / period + 1e-6)
         cells[own] -= down * basis[2]
         heights -= down * period
-        lowest.append((heights.mean(), heights.min(), heights.max(), piece))
-    lowest.sort(key=lambda entry: entry[:3])
-    lowest = _cut_between(lowest, period, cells, basis[2])
+        standing.append(
+            _Standing(heights.mean(), heights.min(), heights.max(), piece)
+        )
+    standing.sort(key=lambda entry: entry[:3])
+    standing = _cut_between(standing, period, cells, basis[2])
 
     positions = (fractional + cells) @ framework.atoms.cell.array
-    layers = [entry[3] for entry in lowest]
-    net = framework.info.get("topology")
+    layers = [entry.piece for entry in standing]
+    net: Topology | None = framework.info.get("topology")
     if net is None or owners is not None:
         spacing = _spacing_of_equal(
             framework, layers, cells, positions, basis, plane, normal, period
@@ -827,14 +854,16 @@ def _find_layer(framework):
     )
 
 
-def _primitive(vector):
+def _primitive(vector: NDArray[np.int64]) -> tuple[int, ...]:
     """Return the shortest integer vector along a line, one of the two."""
     vector = vector // np.gcd.reduce(vector)
     first = vector[np.flatnonzero(vector)[0]]
     return tuple((vector * np.sign(first)).tolist())
 
 
-def _layer_basis(normal, cell):
+def _layer_basis(
+    normal: tuple[int, ...], cell: NDArray[np.float64]
+) -> NDArray[np.int64]:
     """Choose cell vectors, two of which lie in the layers.
 
     Parameters
@@ -873,39 +902,52 @@ def _layer_basis(normal, cell):
     return np.array([first, second, third])
 
 
-def _primitive_pair(first, second, normal):
+def _primitive_pair(
+    first: NDArray[np.int64], second: NDArray[np.int64], normal: tuple[int, ...]
+) -> bool:
     """Return whether two vectors generate all lattice points of a plane."""
     product = np.cross(first, second)
     return bool((np.abs(product) == np.abs(normal)).all() and product.any())
 
 
-def _cut_between(entries, period, cells, up):
+def _cut_between(
+    entries: list[_Standing],
+    period: float,
+    cells: NDArray[np.int64],
+    up: NDArray[np.int64],
+) -> list[_Standing]:
     """Begin the period above the widest gap between two pieces.
 
-    ``entries`` holds the mean, lowest and highest height of every piece and the
-    piece, by height. ``cells`` is changed when pieces move up by a period.
+    ``cells`` is changed when pieces move up by a period.
     """
     n = len(entries)
     if n == 1:
         return entries
     gaps = [
-        entries[(k + 1) % n][1] + period * (k + 1 == n) - entries[k][2]
+        entries[(k + 1) % n].low + period * (k + 1 == n) - entries[k].high
         for k in range(n)
     ]
     # Cut at the end of the period unless another gap is clearly wider.
     widest = max(range(n), key=lambda k: (gaps[k] > max(gaps) - 0.01, k))
     moved = entries[: widest + 1] if widest < n - 1 else []
-    for *_, piece in moved:
-        cells[piece.vertices] += up
+    for entry in moved:
+        cells[entry.piece.vertices] += up
     return entries[len(moved) :] + [
-        (mean + period, low + period, high + period, piece)
+        _Standing(mean + period, low + period, high + period, piece)
         for mean, low, high, piece in moved
     ]
 
 
 def _spacing_of_equal(
-    framework, layers, cells, positions, basis, plane, normal, period
-):
+    framework: Framework,
+    layers: list[Component],
+    cells: NDArray[np.int64],
+    positions: NDArray[np.float64],
+    basis: NDArray[np.int64],
+    plane: NDArray[np.float64],
+    normal: NDArray[np.float64],
+    period: float,
+) -> float | None:
     """Return the spacing of layers that differ by translations only.
 
     Returns
@@ -947,11 +989,16 @@ def _spacing_of_equal(
     return spacing
 
 
-def _bond_rows(framework, layer, cells, basis):
+def _bond_rows(
+    framework: Framework,
+    layer: Component,
+    cells: NDArray[np.int64],
+    basis: NDArray[np.int64],
+) -> NDArray[np.int64]:
     """Return the bonds of a layer: two atoms, numbered in it, and an image."""
     bonds = np.reshape(framework.bonds, (-1, 2)).astype(int)
     inside = np.isin(bonds[:, 0], layer.vertices)
-    images = _bond_images(framework)[inside]
+    images = bond_images_of(framework)[inside]
     bonds = bonds[inside]
     i, j = bonds.T
     images = images + cells[i] - cells[j]
@@ -960,7 +1007,7 @@ def _bond_rows(framework, layer, cells, basis):
     return _sorted_ends(np.hstack([ends, images]))
 
 
-def _sorted_ends(rows):
+def _sorted_ends(rows: NDArray[np.int64]) -> NDArray[np.int64]:
     """Read every bond from the end that comes first."""
     backward = np.hstack([rows[:, 1::-1], -rows[:, 2:]])
     swap = [
@@ -970,7 +1017,11 @@ def _sorted_ends(rows):
     return np.where(np.reshape(swap, (-1, 1)), backward, rows)
 
 
-def _moved_rows(rows, partners, images):
+def _moved_rows(
+    rows: NDArray[np.int64],
+    partners: NDArray[np.int64],
+    images: NDArray[np.int64],
+) -> set[tuple[int, ...]]:
     """Return the bonds between the partners of bonded atoms.
 
     ``images`` are cells along the two repeating vectors, and those of the bonds
@@ -982,11 +1033,18 @@ def _moved_rows(rows, partners, images):
     return {*map(tuple, _sorted_ends(moved).tolist())}
 
 
-def _with_slots(framework, atoms, cells, basis, owners, n_pieces):
+def _with_slots(
+    framework: Framework,
+    atoms: NDArray[np.int64],
+    cells: NDArray[np.int64],
+    basis: NDArray[np.int64],
+    owners: Owners | None,
+    n_pieces: int,
+) -> Unit:
     """Find the slots of a layer, and the cells that put them together."""
     info = framework.info
-    net = info.get("topology")
-    unit = _Unit(atoms, cells, basis, owners, None, None, None)
+    net: Topology | None = info.get("topology")
+    unit = Unit(atoms, cells, basis, owners, None)
     if net is None or (owners is None and n_pieces > 1):
         return unit
     cell = net.atoms.cell.array
@@ -995,10 +1053,10 @@ def _with_slots(framework, atoms, cells, basis, owners, n_pieces):
     # Put each part of the net together.
     parts, slot_cells = [], np.zeros((net.n_slots, 3), dtype=int)
     fractional = net.atoms.positions @ inverse
-    for part in components(graph_from_topology(net)):
-        nodes = net.node_indices[part.vertices]
-        edges = net.edge_indices[part.edges]
-        slot_cells[nodes] = part.cells
+    for piece in components(graph_from_topology(net)):
+        nodes = net.node_indices[piece.vertices]
+        edges = net.edge_indices[piece.edges]
+        slot_cells[nodes] = piece.cells
         for edge in edges:
             end = net.neighbor_list[edge][0]
             place = fractional[end.index] + slot_cells[end.index]
@@ -1043,22 +1101,23 @@ def _with_slots(framework, atoms, cells, basis, owners, n_pieces):
             - fractional[node]
             - slot_cells[node]
         ).astype(int)
+    slots = np.sort(np.concatenate(kept))
     return dataclasses.replace(
-        unit,
-        slots=np.sort(np.concatenate(kept)),
-        slot_cells=slot_cells,
-        block_cells=block_cells,
+        unit, part=NetPart(net, slots, slot_cells, block_cells)
     )
 
 
-def _node_positions(framework, unit, positions):
+def _node_positions(
+    framework: Framework, unit: Unit, positions: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return where the nodes with the most connections are in a layer."""
-    net, owners = framework.info.get("topology"), unit.owners
-    if owners is None or unit.slots is None:
+    part, owners = unit.part, unit.owners
+    if owners is None or part is None:
         return np.empty((0, 3))
+    net = part.net
     degrees = {
         int(slot): len(net.neighbor_list[slot])
-        for slot in unit.slots
+        for slot in part.slots
         if slot in net.node_indices
     }
     most = max(degrees.values())
@@ -1080,10 +1139,12 @@ def _node_positions(framework, unit, positions):
     return np.array(nodes).reshape(-1, 3)
 
 
-def _best_direction(layer, slip, signs, spacing):
+def _best_direction(
+    layer: _Layer, slip: float, signs: list[int], spacing: float
+) -> int:
     """Return the direction of a slip with the least contact, in degrees."""
 
-    def best(angles):
+    def best(angles: Sequence[int]) -> int:
         contacts = np.array(
             [
                 layer.contact(
@@ -1101,7 +1162,9 @@ def _best_direction(layer, slip, signs, spacing):
     return best([coarse + step for step in near]) % 360
 
 
-def _pore_offset(layer, signs, spacing):
+def _pore_offset(
+    layer: _Layer, signs: list[int], spacing: float
+) -> NDArray[np.float64]:
     """Return the offset that puts a node above the middle of a pore."""
     if not len(layer.nodes):
         raise ValueError(
@@ -1120,13 +1183,13 @@ def _pore_offset(layer, signs, spacing):
         [layer.contact(np.outer(signs, offset), spacing) for offset in offsets]
     )
     limit = contacts.min() * (1 + SAME_CONTACT)
-    offsets = np.array(offsets)[contacts <= limit]
-    offset = offsets[_simplest(offsets)]
+    best = np.array(offsets)[contacts <= limit]
+    offset: NDArray[np.float64] = best[_simplest(best)]
     # Fractions from 0 to 1 are what papers use. Noise must not turn 0 into 1.
     return offset - np.floor(offset + 1e-3)
 
 
-def _pore_centers(layer):
+def _pore_centers(layer: _Layer) -> NDArray[np.float64]:
     """Return the points of the plane that are farthest from all atoms."""
     first = layer.plane[0] / np.linalg.norm(layer.plane[0])
     axes = np.array([first, np.cross(layer.normal, first)])
@@ -1142,10 +1205,15 @@ def _pore_centers(layer):
     inside = np.all((fractional > -0.01) & (fractional < 1.01), axis=1)
     vertices = vertices[inside]
     distances, _ = cKDTree(crowd).query(vertices)
-    return vertices[distances > distances.max() - 0.02] @ axes
+    centers: NDArray[np.float64] = (
+        vertices[distances > distances.max() - 0.02] @ axes
+    )
+    return centers
 
 
-def _explain_overlap(layer, steps, spacing, room):
+def _explain_overlap(
+    layer: _Layer, steps: NDArray[np.float64], spacing: float, room: float
+) -> str:
     """Say that layers overlap and what would give them room."""
     text = (
         "The layers overlap: atoms of different ones come as close as "
@@ -1159,9 +1227,6 @@ def _explain_overlap(layer, steps, spacing, room):
     return text
 
 
-# --- Interpenetration --------------------------------------------------------
-
-
 class _Nets:
     """Copies of a three-dimensional framework and the room between them.
 
@@ -1171,7 +1236,7 @@ class _Nets:
         If the framework does not repeat in three directions.
     """
 
-    def __init__(self, framework):
+    def __init__(self, framework: Framework) -> None:
         owners = find_owners(framework)
         found = [p.periodicity for p in _find_pieces(framework, owners)]
         # Molecules in the pores go along with their framework.
@@ -1193,7 +1258,7 @@ class _Nets:
         )
 
     @cached_property
-    def lattice(self):
+    def lattice(self) -> tuple[NDArray[np.int64], int]:
         """Translations of the net, which can be finer than the cell.
 
         Neighboring nodes of MOF-5 are mirror images, so its atoms repeat after
@@ -1224,7 +1289,9 @@ class _Nets:
         vectors = [row * (denominator // order) for row, order in rows]
         return lattice_basis(np.vstack(vectors)), denominator
 
-    def _sites(self):
+    def _sites(
+        self,
+    ) -> tuple[NDArray[np.int64], NDArray[np.float64], float, bool]:
         """Return what tells the translations: the net, or else the atoms.
 
         Returns
@@ -1234,7 +1301,7 @@ class _Nets:
         known : bool
             Whether these are the slots of the net.
         """
-        net = self.framework.info.get("topology")
+        net: Topology | None = self.framework.info.get("topology")
         if net is not None and net.periodicity == 3:
             change = np.linalg.inv(self.cell) @ net.atoms.cell.array
             # Turning the whole crystal is no change of its cell.
@@ -1249,14 +1316,14 @@ class _Nets:
         atoms = self.framework.atoms
         return atoms.numbers, atoms.positions, SAME_LAYER, False
 
-    def largest(self, limit):
+    def largest(self, limit: int) -> int:
         """Return the largest number of copies with room, at most ``limit``."""
         for copies in range(min(limit, self._most()), 1, -1):
             if self._translations(copies, any_one=True) is not None:
                 return copies
         return 1
 
-    def _most(self):
+    def _most(self) -> int:
         """Return a number of copies that certainly has no more room.
 
         Copies have room if spheres around their atoms do not overlap. So each
@@ -1269,14 +1336,14 @@ class _Nets:
         # The points are too few to know this volume exactly.
         return int(1.05 / max(filled, 1e-3))
 
-    def _grid(self, spacing):
+    def _grid(self, spacing: float) -> NDArray[np.float64]:
         """Return fractional coordinates of evenly spaced points."""
         lengths = np.linalg.norm(self.cell, axis=1)
         counts = np.maximum(np.ceil(lengths / spacing).astype(int), 1)
         axes = [np.arange(n) / n for n in counts]
         return np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
 
-    def room(self, shifts, inverted):
+    def room(self, shifts: NDArray[np.float64], inverted: bool) -> float:
         """Return the room between copies at given fractional positions."""
         rooms = [np.inf]
         for (i, first), (j, second) in itertools.combinations(
@@ -1291,7 +1358,9 @@ class _Nets:
             )
         return float(min(rooms))
 
-    def arrange(self, copies, inverted):
+    def arrange(
+        self, copies: int, inverted: bool
+    ) -> tuple[NDArray[np.float64], float] | None:
         """Find the positions of copies with the most room.
 
         Returns
@@ -1312,7 +1381,9 @@ class _Nets:
             return np.arange(copies)[:, None] * vector, float(rooms[chosen])
         return self._arrange_inverted(copies)
 
-    def _translations(self, copies, any_one=False, wanted=1):
+    def _translations(
+        self, copies: int, any_one: bool = False, wanted: int = 1
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]] | None:
         """Compare all translations that relate ``copies`` nets in a circle.
 
         Parameters
@@ -1347,9 +1418,10 @@ class _Nets:
         ).reshape(-1, 3)
         strides = np.array([sizes[1] * sizes[2], sizes[2], 1])
 
-        def index(steps):
+        def index(steps: NDArray[np.int64]) -> NDArray[np.int64]:
             """Return the row of steps in ``numbers``, whatever the cell."""
-            return reduce_modulo(steps, basis)[0] @ strides
+            rows: NDArray[np.int64] = reduce_modulo(steps, basis)[0] @ strides
+            return rows
 
         vectors = numbers @ fine / scale
         multiples = np.array([index(k * numbers) for k in range(1, copies)])
@@ -1363,7 +1435,9 @@ class _Nets:
         exact = np.zeros(len(numbers), dtype=bool)
         exact[0] = True
 
-        def measure(rows, atoms=None):
+        def measure(
+            rows: NDArray[np.int64], atoms: NDArray[np.int64] | None = None
+        ) -> None:
             """Compare atoms of copies moved by some of the vectors."""
             rooms = self.around.room(vectors[rows] @ self.cell, atoms)
             bounds[rows] = np.minimum(bounds[rows], rooms)
@@ -1402,7 +1476,9 @@ class _Nets:
             return None
         return vectors[good], rooms[good]
 
-    def _arrange_inverted(self, copies):
+    def _arrange_inverted(
+        self, copies: int
+    ) -> tuple[NDArray[np.float64], float] | None:
         """Find the positions if every second copy is inverted."""
         n_even, n_odd = (copies + 1) // 2, copies // 2
         families = [(np.zeros(3), np.inf)]
@@ -1436,15 +1512,17 @@ class _Nets:
         best = np.flatnonzero(rooms >= rooms.max() - SAME_ROOM)
         # Families come in a fixed order.
         step = results[best[0]][1]
-        best = [k for k in best if results[k][1] is step]
-        chosen = best[_simplest([results[k][2] for k in best])]
+        same = [k for k in best if results[k][1] is step]
+        chosen = same[_simplest([results[k][2] for k in same])]
         place = _centered(results[chosen][2])
         shifts = np.array(
             [k // 2 * step + (place if k % 2 else 0) for k in range(copies)]
         )
         return shifts, float(rooms[chosen])
 
-    def _inverted_places(self, between):
+    def _inverted_places(
+        self, between: NDArray[np.float64]
+    ) -> list[tuple[NDArray[np.float64], float]]:
         """Search the best positions of an inverted copy.
 
         Parameters
@@ -1465,14 +1543,16 @@ class _Nets:
         smallest = 2 * self.around.radii.min()
         slack = spacing * math.sqrt(3) / 2 / smallest
 
-        def measure(places, atoms=None):
-            return np.min(
+        def measure(
+            places: NDArray[np.float64], atoms: NDArray[np.int64] | None = None
+        ) -> NDArray[np.float64]:
+            rooms: NDArray[np.float64] = np.array(
                 [
                     self.around.room((places + step) @ self.cell, atoms, -1)
                     for step in between
-                ],
-                axis=0,
-            )
+                ]
+            ).min(axis=0)
+            return rooms
 
         needed = CLASH_FRACTION - slack
         for sample in self.around.samples():
@@ -1489,7 +1569,7 @@ class _Nets:
                 places = places[np.argsort(-rooms, kind="stable")[:kept]]
         rooms = measure(places)
         places, rooms = places[rooms >= needed], rooms[rooms >= needed]
-        starts = []
+        starts: list[NDArray[np.float64]] = []
         for k in np.argsort(-rooms.round(3), kind="stable"):
             offsets = _centered(places[k] - np.reshape(starts, (-1, 3)))
             apart = np.linalg.norm(offsets @ self.cell, axis=1)
@@ -1497,7 +1577,9 @@ class _Nets:
                 starts.append(places[k])
         return [self._climb(start, between) for start in starts]
 
-    def _climb(self, place, between):
+    def _climb(
+        self, place: NDArray[np.float64], between: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], float]:
         """Move an inverted copy until it has the most room nearby."""
         own = -self.around.positions
         radii = np.tile(self.around.radii, len(between))
@@ -1539,7 +1621,7 @@ class _Nets:
         return position @ np.linalg.inv(self.cell), room
 
 
-def _explain_no_room(nets, copies, inverted):
+def _explain_no_room(nets: _Nets, copies: int, inverted: bool) -> str:
     """Say that copies overlap and how many would not."""
     most = nets.largest(20)
     text = f"there is no room for {copies} copies of this framework"
@@ -1562,257 +1644,3 @@ def _explain_no_room(nets, copies, inverted):
         f"{text} Longer linkers often make more room, and shift=(x, y, z) puts the "
         "copies where you want them even if they overlap."
     )
-
-
-# --- The result --------------------------------------------------------------
-
-
-def _assemble(framework, unit, placements, cell, packing):
-    """Make a framework of moved copies of a part of another one.
-
-    Parameters
-    ----------
-    framework : Framework
-        The given framework.
-    unit : _Unit
-        What is copied.
-    placements : list of (int, numpy.ndarray)
-        For each copy 1, or -1 to invert it through the origin, and the Cartesian
-        vector by which it is moved afterwards.
-    cell : numpy.ndarray of shape (3, 3)
-        The new cell.
-    packing : dict
-        What to tell about it.
-    """
-    old = framework.atoms.cell.array
-    n, n_copies = len(unit.atoms), len(placements)
-    positions = framework.atoms.positions + unit.cells @ old
-    bonds = np.reshape(framework.bonds, (-1, 2)).astype(int)
-    inside = np.flatnonzero(np.isin(bonds[:, 0], unit.atoms))
-    i, j = bonds[inside].T
-    images = _bond_images(framework)[inside] + unit.cells[i] - unit.cells[j]
-    images = np.rint(images @ np.linalg.inv(unit.basis)).astype(int)
-    bonds = np.searchsorted(unit.atoms, bonds[inside])
-
-    atoms = framework.atoms.copy()
-    # A constraint names atoms by numbers that have changed.
-    atoms.set_constraint()
-    atoms = atoms[np.tile(unit.atoms, n_copies)]
-    atoms.set_cell(cell)
-    atoms.set_positions(
-        np.vstack([sign * positions[unit.atoms] + s for sign, s in placements])
-    )
-    copy_of_atom = np.repeat(np.arange(n_copies), n)
-    bonds = np.vstack([bonds + k * n for k in range(n_copies)])
-    images = np.vstack([sign * images for sign, _ in placements])
-    bond_types = [framework.bond_types[k] for k in inside] * n_copies
-
-    info = _carry_info(framework, unit, placements, cell)
-    if "min_contact" in framework.info and unit.owners is not None:
-        info["min_contact"] = _closest_contact(
-            atoms, bonds, images, unit, copy_of_atom, old
-        )
-    if unit.owners is not None and "junctions" in info:
-        # Atoms are listed by slot as PeriodicBuilder does it.
-        ranks = np.argsort(slot_order(info))
-        slots = np.searchsorted(unit.slots, unit.owners.slots[unit.atoms])
-        slots = slots + len(unit.slots) * np.arange(n_copies)[:, None]
-        order = np.argsort(ranks[slots.ravel()], kind="stable")
-        atoms, copy_of_atom = atoms[order], copy_of_atom[order]
-        bonds = np.argsort(order)[bonds]
-    info["packing"] = {**packing, "copy_of_atom": copy_of_atom}
-    return Framework(
-        atoms, bonds, bond_types, info=info, wrap=True, bond_images=images
-    )
-
-
-def _closest_contact(atoms, bonds, images, unit, copy_of_atom, old):
-    """Return the closest contact between the blocks of a new structure.
-
-    That of the given one does not tell: its layers had other neighbors.
-
-    Parameters
-    ----------
-    atoms, bonds, images
-        The structure, with every block in one piece.
-    unit : _Unit
-        What was copied, with its owners.
-    copy_of_atom : numpy.ndarray of int
-        The number of the copy.
-    old : numpy.ndarray of shape (3, 3)
-        The given cell.
-    """
-    owners = unit.owners
-    n = owners.parts.max() + 1
-    parts = np.tile(owners.parts[unit.atoms], copy_of_atom[-1] + 1)
-    lattices = {
-        part + k * n: lattice @ old
-        for k in range(copy_of_atom[-1] + 1)
-        for part, lattice in owners.lattices.items()
-    }
-    return closest_contact(
-        atoms, bonds, images, parts + n * copy_of_atom, lattices
-    )
-
-
-# Entries of ``info`` that hold for every copy and so for all of them.
-_SAME_FOR_ALL = (
-    "max_rmsd",
-    "mean_rmsd",
-    "max_joint_length",
-    "max_twist",
-    "mean_twist",
-    "max_gap",
-    "max_bend",
-    "settled",
-    "strain",
-    "strain_before",
-    "settled_symmetry",
-    "symmetrized",
-    "folded",
-)
-
-
-def _carry_info(framework, unit, placements, cell):
-    """Return the entries of ``info`` that are known for the new structure."""
-    info = framework.info
-    carried = {key: info[key] for key in _SAME_FOR_ALL if key in info}
-    if unit.keeps_axes:
-        for key in ("supercell", "better_supercell"):
-            if key in info:
-                carried[key] = info[key]
-    net = info.get("topology")
-    n_slots = 0 if unit.slots is None else len(unit.slots) * len(placements)
-    if "relax_obj" in info:
-        # Builder returns an average over the net, PeriodicBuilder a sum.
-        share = n_slots / net.n_slots if "junctions" in info and n_slots else 1
-        carried["relax_obj"] = info["relax_obj"] * share
-    if not n_slots:
-        return carried
-
-    # The net follows the atoms, even if its cell was changed since it was built.
-    old = framework.atoms.cell.array
-    change = np.linalg.inv(old) @ net.atoms.cell.array
-    placements = [(sign, shift @ change) for sign, shift in placements]
-    carried["topology"] = _copy_net(net, unit, placements, cell @ change)
-
-    slots, n = unit.slots, len(unit.slots)
-    number = np.full(net.n_slots, -1)
-    number[slots] = np.arange(n)
-    copies = range(len(placements))
-    if info.get("located_bbs") is not None:
-        moves = unit.block_cells @ net.atoms.cell.array
-        carried["located_bbs"] = [
-            _move_blocks(info["located_bbs"][slot], sign, moves[slot], shift)
-            for sign, shift in placements
-            for slot in slots
-        ]
-    if info.get("permutations") is not None:
-        carried["permutations"] = [
-            info["permutations"][slot] for _ in copies for slot in slots
-        ]
-    if "twist_residuals" in info:
-        carried["twist_residuals"] = np.vstack(
-            [np.asarray(info["twist_residuals"])[slots] for _ in copies]
-        )
-    if "junctions" in info:
-        carried["junctions"] = [
-            dataclasses.replace(
-                junction,
-                edge=int(number[junction.edge]) + k * n,
-                node=int(number[junction.node]) + k * n,
-            )
-            for k in copies
-            for junction in info["junctions"]
-            if number[junction.edge] >= 0
-        ]
-    if "strains" in info:
-        carried["strains"] = {
-            int(number[slot]) + k * n: strain
-            for k in copies
-            for slot, strain in info["strains"].items()
-            if number[slot] >= 0
-        }
-    if "mirrored" in info:
-        carried["mirrored"] = _count_mirrored(info, placements, number, n)
-    return carried
-
-
-def _is_chiral(block):
-    """Return whether a block of any kind differs from its mirror image."""
-    if isinstance(block, PeriodicBlock):
-        return block.is_chiral
-    return not is_achiral(block)
-
-
-def _count_mirrored(info, placements, number, n):
-    """Return the slots with mirror images of chiral blocks."""
-    straight = {int(slot) for slot in info["mirrored"]}
-    inverted = straight
-    if any(sign < 0 for sign, _ in placements):
-        # Inversion turns the others into mirror images, and these back.
-        inverted = {
-            int(slot)
-            for slot in info["topology"].node_indices
-            if _is_chiral(info["located_bbs"][slot])
-        } - straight
-    return tuple(
-        int(number[slot]) + k * n
-        for k, (sign, _) in enumerate(placements)
-        for slot in sorted(straight if sign > 0 else inverted)
-        if number[slot] >= 0
-    )
-
-
-def _copy_net(net, unit, placements, cell):
-    """Return a net of moved copies of some slots of another."""
-    slots, n = unit.slots, len(unit.slots)
-    number = np.full(net.n_slots, -1)
-    number[slots] = np.arange(n)
-    positions = net.atoms.positions + unit.slot_cells @ net.atoms.cell.array
-
-    packed = net.copy()
-    packed.atoms = packed.atoms[np.tile(slots, len(placements))]
-    packed.atoms.set_cell(cell)
-    packed.atoms.set_positions(
-        np.vstack([sign * positions[slots] + s for sign, s in placements])
-    )
-    packed.neighbor_list = NeighborList(
-        [
-            [
-                (
-                    int(number[neighbor.index]) + k * n,
-                    sign * np.asarray(neighbor.distance_vector),
-                )
-                for neighbor in net.neighbor_list[slot]
-            ]
-            for k, (sign, _) in enumerate(placements)
-            for slot in slots
-        ]
-    )
-    coordination = net.atoms.info["cn"]
-    packed.atoms.info["cn"] = [
-        coordination[slot] for _ in placements for slot in slots
-    ]
-    if len(packed.atoms) != net.n_slots or not np.allclose(
-        cell, net.atoms.cell.array, atol=1e-6
-    ):
-        # The symmetry of a single net is not that of the packing.
-        packed.atoms.info["spacegroup"] = "P1"
-        packed.atoms.info.pop(_SYMMETRY_KEY, None)
-    packed.update_properties()
-    return packed
-
-
-def _move_blocks(entry, sign, move, shift):
-    """Return moved copies of what lies on a slot."""
-    if entry is None:
-        return None
-    moved = []
-    for block in blocks_of(entry):
-        copy = block.copy()
-        copy.atoms.set_positions(sign * (block.atoms.positions + move) + shift)
-        if sign < 0 and hasattr(block, "bond_vectors"):
-            copy.bond_vectors = -block.bond_vectors
-        moved.append(copy)
-    return tuple(moved) if isinstance(entry, tuple) else moved[0]

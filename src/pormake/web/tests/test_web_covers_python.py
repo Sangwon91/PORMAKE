@@ -90,6 +90,7 @@ INTERNAL_MODULES = {
     "cells": "tries larger cells for Builder",
     "exchange": "puts caps and vacancies in place for Builder",
     "report": "writes the info and the warnings of Builder",
+    "copying": "copies pieces of a framework for packing",
     "given_time": "ends the search of PeriodicBuilder in time",
     "parallel_task": "prepares parallel rods and sheets for PeriodicBuilder",
     "layouts": "places rods and sheets in a cell for PeriodicBuilder",
