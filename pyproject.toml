@@ -131,7 +131,6 @@ strict_equality = true
 module = [
     "pormake.assembly.*",
     "pormake.cli.*",
-    "pormake.compat.*",
     "pormake.decomposer.*",
     "pormake.experimental.*",
     "pormake.packing.*",

@@ -7,8 +7,10 @@ and not a copy.
 
 import importlib
 import sys
+from collections.abc import Sequence
 from importlib.abc import Loader, MetaPathFinder
 from importlib.machinery import ModuleSpec
+from types import ModuleType
 
 NEW_ADDRESSES = {
     "pormake.builder": "pormake.assembly.builder",
@@ -27,7 +29,7 @@ NEW_ADDRESSES = {
 class _MovedModule(Loader):
     """Put a module that exists elsewhere under the name that was asked for."""
 
-    def exec_module(self, module):
+    def exec_module(self, module: ModuleType) -> None:
         """Replace the empty module of the old name by the real one.
 
         ``create_module`` cannot return the real one, because the import system
@@ -41,7 +43,12 @@ class _MovedModule(Loader):
 class OldAddresses(MetaPathFinder):
     """Answer for the addresses in ``NEW_ADDRESSES`` and for no others."""
 
-    def find_spec(self, fullname, path=None, target=None):
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None = None,
+        target: ModuleType | None = None,
+    ) -> ModuleSpec | None:
         """Return how to load an old address, or None if it is not one.
 
         The module itself is not imported before somebody loads the address.
@@ -51,7 +58,7 @@ class OldAddresses(MetaPathFinder):
         return ModuleSpec(fullname, _MovedModule())
 
 
-def install():
+def install() -> None:
     """Let ``import`` know the old addresses. Doing so again changes nothing.
 
     They come last, so that no other import takes longer.
