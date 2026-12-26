@@ -104,7 +104,7 @@ blocks of the database, so the difference to the crystal shows how good the bloc
 | MOF-5 | `pcu`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
 | UiO-66 | `fcu`, `N419`, `E14` | 20.72 | 20.75 (COD 4512072) |
 | UiO-67 | `fcu`, `N419`, `E34` | 26.90 | 26.88 (COD 4512073) |
-| ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.10 (COD 7236367) |
+| ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.01 (Wong-Ng et al., *Powder Diffr.* 2011, 26, 234) |
 | ZIF-7 | `sod`, `N_tetrahedral_Zn`, `E_benzimidazolate` | *a* 22.86, *c* 15.70 | 22.99, 15.76 (COD 4121899) |
 | Co(nIm)₂ | `rho`, `N_tetrahedral_Co`, `E_2-nitroimidazolate` | 29.18 | 29.03 (COD 7108644) |
 | Faujasite, SiO₂ | `fau`, `N_tetrahedral_Si`, `E_oxide` | 24.35 | 24.26 (COD 7224240) |

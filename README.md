@@ -1130,7 +1130,7 @@ cell: 16.97, Zn-N: 1.99, strain: 0.00
 I-43m
 ```
 
-The crystal has a cell length of 17.10 Å, a Zn–N bond of 1.99 Å and the space group I-43m ([COD 7236367](https://www.crystallography.net/cod/7236367.html)). Blocks that fit already stay where they are, such as those of MOF-5 and UiO-66.
+The crystal has a cell length of 17.01 Å and the space group I-43m ([Wong-Ng et al., *Powder Diffr.* 2011, 26, 234](https://doi.org/10.1154/1.3625701)). A crystal with cobalt on half of the metal sites has 17.10 Å, with 1.99 Å from metal to nitrogen ([COD 7236367](https://www.crystallography.net/cod/7236367.html)). Blocks that fit already stay where they are, such as those of MOF-5 and UiO-66.
 
 `N_tetrahedral_Zn` is one zinc atom. The same name with another element or coordination works too, although no such file exists: `N_octahedral_Fe`, `N_square_Cu`, `N_trigonal_prismatic_Mo`. The connection points are at the covalent radius of the atom; `pm.single_atom("Zr", "cubic", arm=1.2)` sets another distance. A wrong name raises an error that lists the 14 coordinations.
 

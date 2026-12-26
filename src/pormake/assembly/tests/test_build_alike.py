@@ -255,8 +255,8 @@ def test_settled_zif8_keeps_the_symmetry(builder, database):
     )
     assert symmetry(framework)[0] == "I-43m"
     assert framework.info["min_contact"] > 0.75
-    # COD 7236367
-    assert framework.atoms.cell.cellpar()[0] == pytest.approx(16.97, rel=0.01)
+    # Wong-Ng et al., Powder Diffr. 2011, 26, 234
+    assert framework.atoms.cell.cellpar()[0] == pytest.approx(17.01, rel=0.01)
 
 
 @pytest.mark.parametrize(

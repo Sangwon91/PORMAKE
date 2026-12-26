@@ -34,7 +34,8 @@ class Crystal(NamedTuple):
 
 CRYSTALS = {
     # COD 4118891 and 7236367, both with an R value below 0.03. The second
-    # one has cobalt on half of the metal sites.
+    # one has cobalt on half of the metal sites. With zinc alone, the cell is
+    # 17.012 long (Wong-Ng et al., Powder Diffr. 2011, 26, 234).
     "sod-imidazolate": Crystal(
         ("sod", ZINC, "E_imidazolate"), (16.830,) * 3, 1.977, (109.0, 110.4)
     ),

@@ -87,7 +87,7 @@ methods are the same as well. Please check these points:
 
   | Material | On the lines (Å) | Settled (Å) | Crystal (Å) |
   | --- | --- | --- | --- |
-  | ZIF-8 | 16.78 | 16.97 | 17.10 |
+  | ZIF-8 | 16.78 | 16.97 | 17.01 |
   | ZIF-7 | 23.77, 14.56 | 22.86, 15.70 | 22.99, 15.76 |
   | Faujasite, SiO₂ | 23.57 | 24.35 | 24.26 |
 
