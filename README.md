@@ -1048,7 +1048,7 @@ If blocks do not fit, the error names the joint that is farthest from closing, a
 
 ### 12. Missing linkers and clusters
 
-`remove_linkers` and `remove_nodes` take the numbers of slots and leave their blocks out. A removed node takes its linkers along. Hydrogen atoms close the ends of the neighbors, so a carboxylate becomes a formate; `cap="F"`, or a building block with one connection point, puts something else there.
+`remove_linkers` and `remove_nodes` take the numbers of slots and leave their blocks out. A removed node takes its linkers along. Hydrogen atoms close the ends of the neighbors, so a carboxylate becomes a formate; `cap="F"`, or a building block with one connection point, puts something else there. Metal atoms bind water rather than hydrogen: use `cap=database.get_bb("C_water")` where a linker such as `E_bipyridine` or `dabco` was.
 
 ```python
 fcu = database.get_topo("fcu")

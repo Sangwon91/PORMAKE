@@ -104,7 +104,8 @@ def add_to(commands: arguments.Commands) -> None:
         metavar="CAP",
         default="H",
         help="what closes the open ends: an element, or a BLOCK with one "
-        "connection point (default: %(default)s)",
+        "connection point, such as C_water for metal atoms (default: "
+        "%(default)s)",
     )
     packing = build.add_argument_group(
         "packing",

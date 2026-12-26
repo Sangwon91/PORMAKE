@@ -88,3 +88,12 @@ METAL_LIKE = [
     "No",
     "Lr",
 ]
+
+#: Elements among them that form ordinary covalent bonds with carbon and hydrogen,
+#: as in silanes, boronic acids and tetraphenyltin.
+_COVALENT = {"B", "Si", "Ge", "As", "Sb", "Te", "Sn", "Pb", "Bi", "Po", "Hg"}
+
+
+def is_metal(symbol: str) -> bool:
+    """Tell whether an atom is a metal ion that needs a donor atom, such as Zn."""
+    return symbol in METAL_LIKE and symbol not in _COVALENT

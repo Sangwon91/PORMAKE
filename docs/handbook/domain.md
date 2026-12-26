@@ -160,6 +160,14 @@ block is replaced by one with the same connection points and hardly any atoms. A
 atom or a small group, takes the place of the bond where the neighbour is still there.
 Where the neighbour is missing too, the end is open.
 
+Hydrogen is the usual cap. It suits carbon, nitrogen and oxygen, so a carboxylate becomes a
+formate. On a metal atom it would be a hydride, and a warning says so. Metal atoms without
+a linker mostly bind water, for which there is the block `C_water`. Where a linker was cut out
+of a crystal in the middle of its bond to a metal, as `dabco` was, the cap keeps the longer
+distance. Two water molecules have no room in the place of a linker as short as
+`E_imidazolate`, which is refused, and little in that of `E_pyrazine` or `dabco`, where a
+warning tells of the overlap. The metal atoms do not move to make room.
+
 Such a block remembers the one it `replaces`. `Builder` arranges the whole structure
 without defects and exchanges these blocks at the end. So a defect moves nothing but the caps.
 Permutations given by the user say how the original linker lies, and the cap goes to

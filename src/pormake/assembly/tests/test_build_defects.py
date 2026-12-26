@@ -453,11 +453,12 @@ def test_zif8_settles_as_if_it_were_whole(database, builder, missing):
     assert whole.info["settled"] and whole.info["strain"] < 1e-3
     if missing == "linker":
         touched = {int(net.edge_indices[3])}
-        bbs = pm.remove_linkers(net, bbs, touched)
+        # There is no room for water on both zinc atoms.
+        bbs = pm.remove_linkers(net, bbs, touched, "F")
     else:
         gone = int(net.node_indices[0])
         touched = {gone} | beside(net, gone)
-        cap = "H"
+        cap = database.get_bb("C_water")
         if missing == "zinc only":
             linker = database.get_bb("E_2-methylimidazolate")
             cap = half(linker, "imidazolate", close=False)
@@ -496,7 +497,7 @@ def test_blocks_with_open_ends_do_not_settle(database, builder):
         and pm.BuildingBlock.from_atoms(
             block.atoms, block.name, block.bonds, block.bond_types
         )
-        for block in pm.remove_nodes(net, bbs, gone)
+        for block in pm.remove_nodes(net, bbs, gone, "F")
     ]
     info = build(builder, net, bbs).info
     assert not info["settled"] and not info["folded"]

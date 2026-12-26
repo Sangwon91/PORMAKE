@@ -35,9 +35,11 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import cdist
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.metals import is_metal
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.repeats import find_all_layers
 from ..nets.topology import Topology
+from ..platform.log import logger
 from .edge_ends import Block, filled
 from .twist import REFERENCE, connection_normals, unit
 
@@ -48,6 +50,10 @@ RADII = {"H": 0.33, "C": 0.75}
 
 # Atoms closer than this many times the sum of their covalent radii are bonded.
 BOND_SCALE = 1.2
+
+# A linker whose connection point is farther from its atom than usual by more than
+# this (angstrom) was cut in the middle of a longer bond, one to a metal atom.
+LONG_ARM = 0.1
 
 # Step (degrees) in which a cap that is not flat is turned about its bond.
 TURN_STEP = 10
@@ -106,7 +112,8 @@ def cap_ends[Kind: Block](
         The block to be replaced, usually a linker. A node works as well.
     cap : str or BuildingBlock, optional
         Symbol of an atom, or a building block with one connection point, such
-        as a methyl group or a water molecule. If it is planar, it takes the
+        as a methyl group. For metal atoms there is the water molecule
+        ``C_water`` in the database. If the block is planar, it takes the
         plane of the group that it replaces. It is turned about its bond to
         where its atoms are closest to those of the old block.
     ends : iterable of int, optional
@@ -232,6 +239,7 @@ def remove_linkers[Kind: Block](
                 "bonded to each other, and there is no linker to remove"
             )
         _cap_towards_neighbors(topology, result, slot, cap)
+    _warn_of_hydrides(topology, bbs, result)
     return result
 
 
@@ -328,7 +336,52 @@ def remove_nodes[Kind: Block](
                 result[edge] = vacancy(linker)
             elif linker is not None:
                 _cap_towards_neighbors(topology, result, edge, cap)
+    _warn_of_hydrides(topology, bbs, result)
     return result
+
+
+def _warn_of_hydrides(
+    topology: Topology,
+    before: Sequence[Block | None],
+    after: Sequence[Block | None],
+) -> None:
+    """Tell the user where new caps would bind a metal atom with hydrogen.
+
+    A node can have ends of several kinds. Which one gets the cap is not known
+    before the build, but an end that had carbon in the middle of a linker is most
+    likely carbon itself.
+    """
+    empty = {i for i in topology.edge_indices.tolist() if after[i] is None}
+    metals = set[str]()
+    for slot, (old, new) in enumerate(zip(before, after, strict=True)):
+        if new is None or new is old or new.cap is None or new.replaces is None:
+            continue
+        if "H" not in _end_atoms(new):
+            continue
+        beside = (
+            _beyond(topology, slot, empty)
+            if topology.node_types[slot] >= 0
+            else topology.get_edge_ends(slot)[:2]
+        )
+        for node in beside:
+            neighbor = filled(after, node)
+            ends = _end_atoms(neighbor)
+            found = {symbol for symbol in ends if is_metal(symbol)}
+            if not is_gone(neighbor) and (
+                found == ends or "C" not in _end_atoms(new.replaces)
+            ):
+                metals |= found
+    if metals:
+        logger.warning(
+            "Hydrogen is no usual cap for %s, as it makes a hydride. Metal atoms "
+            "without a linker mostly bind water: use the block C_water as the cap.",
+            ", ".join(sorted(metals)),
+        )
+
+
+def _end_atoms(block: Block) -> set[str]:
+    """Return the elements of the atoms at the connection points of a block."""
+    return {block.atoms.symbols[i] for i in block.anchors if i >= 0}
 
 
 def whole_rods(
@@ -546,8 +599,7 @@ def _as_block(cap: str | BuildingBlock) -> BuildingBlock:
             f"{cap!r} is no chemical element. Give a building block with one "
             "connection point for a cap of several atoms"
         )
-    radius = RADII.get(cap, covalent_radii[atomic_numbers[cap]])
-    atoms = ase.Atoms([cap, "X"], [[radius, 0, 0], [0, 0, 0]])
+    atoms = ase.Atoms([cap, "X"], [[_usual_radius(cap), 0, 0], [0, 0, 0]])
     return BuildingBlock.from_atoms(atoms, cap, [(0, 1)])
 
 
@@ -561,6 +613,9 @@ def _place(
     block was free, so the cap is turned to where its atoms lie closest to
     those of the block. If several turns are equally good, the first one is
     taken; the frames that they are counted from do not depend on rounding.
+
+    Blocks from crystals are cut in the middle of a bond. If that was one to a
+    metal atom, the cap has to be farther away as well, or its bond is too short.
     """
     [start], [normal] = _directions(cap), connection_normals(cap)
     target = connection_normals(block)[end]
@@ -569,6 +624,8 @@ def _place(
     is_real = cap.atoms.numbers > 0
     old = block.atoms.positions[block.atoms.numbers > 0]
     body = (cap.atoms.positions - cap.connection_points[0]) @ frame.T
+    if (more := _extra_arm(block, end)) > LONG_ARM:
+        body[:, 0] += more
 
     step = 180 if normal.any() and target.any() else TURN_STEP
     placed, misfits = [], []
@@ -585,6 +642,22 @@ def _place(
         np.argmax(misfits <= min(misfits) + SAME_MISFIT)
     ]
     return best
+
+
+def _extra_arm(block: BuildingBlock, end: int) -> float:
+    """Return how much farther than usual a connection point is from its atom."""
+    anchor = block.anchors[end]
+    if anchor < 0:
+        return 0.0
+    arm = np.linalg.norm(
+        block.atoms.positions[anchor] - block.connection_points[end]
+    )
+    return float(arm) - _usual_radius(block.atoms.symbols[anchor])
+
+
+def _usual_radius(symbol: str) -> float:
+    """Return the distance of an atom from its connection point in the database."""
+    return RADII.get(symbol, float(covalent_radii[atomic_numbers[symbol]]))
 
 
 def _directions(block: BuildingBlock) -> NDArray[np.float64]:

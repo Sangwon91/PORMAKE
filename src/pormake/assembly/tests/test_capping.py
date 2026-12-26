@@ -552,6 +552,61 @@ def test_functions_are_public():
         assert getattr(pm, name) is getattr(pm.assembly.capping, name)
 
 
+@pytest.fixture
+def messages(caplog, monkeypatch):
+    """Return a function that lists the warnings so far."""
+    monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
+    caplog.set_level(logging.WARNING, logger="pormake")
+    return lambda: [record.getMessage() for record in caplog.records]
+
+
+def on_one_atom(database, metal, linker="E_bipyridine"):
+    """Return a net of single metal atoms, and its blocks."""
+    net = database.get_topo("pcu") * (2, 1, 1)
+    node, edge = map(database.get_bb, (f"N_octahedral_{metal}", linker))
+    return net, pm.Builder().make_bbs_by_type(net, {0: node}, {(0, 0): edge})
+
+
+@pytest.mark.parametrize("metal", ["Zn", "Cu", "Co", "Ni", "Mg", "Fe"])
+def test_water_caps_a_metal_atom(database, builder, messages, metal):
+    """Crystals have 2.0 to 2.2 A between these metal atoms and water."""
+    net, bbs = on_one_atom(database, metal)
+    slot = int(net.edge_indices[0])
+    water = database.get_bb("C_water")
+    framework = builder.build(net, remove_linkers(net, bbs, slot, water))
+    symbols = framework.atoms.symbols
+    lengths = [
+        framework.atoms.get_distance(i, j, mic=True)
+        for i, j in framework.bonds.tolist()
+        if {symbols[i], symbols[j]} == {metal, "O"}
+    ]
+    assert len(lengths) == 2
+    assert 1.99 < min(lengths) <= max(lengths) < 2.2
+    assert not any("hydride" in message for message in messages())
+
+
+def test_hydrogen_on_a_metal_atom_is_reported(database, messages):
+    net, bbs = on_one_atom(database, "Fe")
+    remove_linkers(net, bbs, int(net.edge_indices[0]))
+    [message] = messages()
+    assert "no usual cap for Fe" in message
+    assert "C_water" in message
+    remove_nodes(net, bbs, int(net.node_indices[0]))
+    assert messages() == [message] * 2
+    remove_linkers(net, bbs, int(net.edge_indices[0]), "Cl")
+    assert len(messages()) == 2
+
+
+def test_hydrogen_on_other_atoms_is_not_reported(database, fcu, messages):
+    """Zirconium atoms are inside of the cluster, and silicon likes hydrogen."""
+    net, bbs = fcu
+    remove_linkers(net, bbs, int(net.edge_indices[0]))
+    remove_nodes(net, bbs, 0)
+    net, bbs = on_one_atom(database, "Si", "E14")
+    remove_linkers(net, bbs, int(net.edge_indices[0]))
+    assert messages() == []
+
+
 def test_slots_can_be_a_set(fcu):
     net, bbs = fcu
     by_set, by_list = (

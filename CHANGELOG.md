@@ -221,8 +221,9 @@ methods are the same as well. Please check these points:
   ZIF-71. They come from PORMAKE_v2 by geonho42.
 - Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
   and caps (hydrogen, another element, or a block with one connection point) close the ends
-  of the neighbors. Everything that is not next to a defect stays where it is in the whole
-  structure. `cap_ends` and `vacancy` make the single blocks. The command and the web page
+  of the neighbors. The block `C_water` is a cap for metal atoms, 2.0 to 2.2 Å away from them, and
+  a warning says where hydrogen would make a hydride. Everything that is not next to a defect
+  stays where it is in the whole structure. `cap_ends` and `vacancy` make the single blocks. The command and the web page
   take out a number or a share of the linkers or nodes at random, always the same ones for the
   same seed; `draw_linkers` and `draw_nodes` choose them in Python. Rods and sheets are drawn as
   a whole, and only nodes that can be left out together.

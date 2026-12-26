@@ -264,6 +264,25 @@ def test_a_missing_sheet_leaves_caps_on_the_pillars_places():
     assert framework.atoms.cell.array == pytest.approx(whole.atoms.cell.array)
 
 
+def test_water_caps_the_metal_atoms_of_a_sheet(database):
+    """The pillar was cut in the middle of its bond to zinc, 1.04 A from N."""
+    net = stack(3)
+    bbs = blocks(net, load("Zn2-bdc2"), load("dabco"))
+    slot, water = int(net.edge_indices[0]), database.get_bb("C_water")
+    framework = PeriodicBuilder().build(
+        net, remove_linkers(net, bbs, slot, water)
+    )
+    atoms, owners = framework.atoms, framework.atom_slots
+    lengths = [
+        atoms.get_distance(i, j, mic=True)
+        for i, j in framework.bonds.tolist()
+        if atoms.symbols[[i, j]].get_chemical_formula() in ("OZn", "ZnO")
+        and slot in (owners[i], owners[j])
+    ]
+    assert len(lengths) == 2
+    assert 2.0 < min(lengths) <= max(lengths) < 2.2
+
+
 def test_a_rod_and_a_linker_can_both_be_missing(sql):  # noqa: F811
     """Caps that were on a linker to the removed rod turn into open ends."""
     net = sql * (3, 1, 2)

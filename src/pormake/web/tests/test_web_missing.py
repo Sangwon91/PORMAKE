@@ -143,6 +143,22 @@ def test_code_removes_nodes_like_the_page(app, tmp_path, monkeypatch, changes):
     assert changes["removed"][0] not in result["owners"]
 
 
+def test_water_is_a_cap_for_metal_atoms(app, tmp_path, monkeypatch):
+    """The page says so, once, if there is hydrogen instead."""
+    body = PCU | {
+        "nodes": {"0": "N_octahedral_Zn"},
+        "edges": {"0-0": "E_bipyridine"},
+        "removed": [1, 4],
+    }
+    found = ask(app, "/api/builds", body)["warnings"]
+    assert sum("use the block C_water" in each for each in found) == 1
+    result = check_code_and_page(
+        app, tmp_path, monkeypatch, body | {"cap": "C_water"}
+    )
+    assert "O" in ase.io.read(io.StringIO(result["cif"]), format="cif").symbols
+    assert not any("C_water" in each for each in result["warnings"])
+
+
 @pytest.mark.parametrize(
     "changes",
     [
