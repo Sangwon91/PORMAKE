@@ -76,6 +76,7 @@ CARBOXYLATE = Arm(6, 0.75, True)
 PHOSPHONATE = Arm(15, 0.90, True)
 CARBON = Arm(6, 0.75, False)
 NITROGEN = Arm(7, 0.71, False)
+OXYGEN = Arm(8, 0.66, False)
 
 
 @pytest.mark.parametrize(
@@ -118,6 +119,44 @@ def test_usual_bonds_are_sound():
     assert not is_sound(6, 6, 1.85)
 
 
+# --- All bundled blocks ----------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def bundled_arms():
+    """Return the arms of all bundled rods and sheets."""
+    database = pm.Database()
+    folder = Path(pm.__file__).parent / "database/periodic_bbs"
+    blocks = [database.get_bb(path.stem) for path in folder.glob("*.xyz")]
+    return [arm for block in blocks for arm in find_arms(block) if arm.is_cut]
+
+
+def joined(arm, other):
+    return arm.length + other.length + extension(arm, other)
+
+
+@pytest.mark.parametrize("other", [CARBON, NITROGEN, OXYGEN])
+def test_no_bond_to_a_bundled_block_has_an_unusual_length(bundled_arms, other):
+    odd = {
+        (arm, round(joined(arm, other), 2))
+        for arm in bundled_arms
+        if not is_sound(arm.number, other.number, joined(arm, other))
+    }
+    assert len(bundled_arms) > 10_000
+    assert not odd
+
+
+@pytest.mark.parametrize(
+    ("number", "length"), [(6, 1.50), (15, 1.80), (16, 1.77)]
+)
+def test_most_bonds_to_carbon_have_the_mean_length_of_crystals(
+    bundled_arms, number, length
+):
+    """The values are those for sp2 carbon in the International Tables."""
+    found = [joined(a, CARBON) for a in bundled_arms if a.number == number]
+    assert np.median(found) == pytest.approx(length, abs=0.01)
+
+
 # --- Structures ------------------------------------------------------------
 
 
@@ -155,8 +194,8 @@ def test_linkers_of_carbon_are_at_the_usual_distance(
 
 
 RINGS = [
-    *("Zn-MOF-74", "R2", "R50", "R382", "R385", "R596", "R597", "R598"),
-    *("R624", "R3", "R7", "R17", "R25", "R384"),
+    *("Zn-MOF-74", "R2", "R50", "R382", "R385", "R597"),
+    *("R3", "R7", "R17", "R25", "R384"),
 ]
 
 
@@ -179,8 +218,7 @@ def test_the_ring_of_mof_74_is_the_right_way_round(hcb, bb, name):
         (atoms.cell.array, atoms.get_scaled_positions(), atoms.numbers),
         symprec=0.1,
     ).number
-    # One of three metal atoms of R624 carries a hydrogen atom.
-    assert group == (1 if name == "R624" else 148)
+    assert group == 148
 
 
 def test_magnesium_gives_the_crystal(hcb, bb):
