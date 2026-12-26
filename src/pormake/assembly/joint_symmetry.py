@@ -25,7 +25,8 @@ import numpy as np
 import scipy.sparse
 from numpy.typing import NDArray
 
-from ..nets.operations import IDENTITY, NetGroup, name_space_group, subgroups_of
+from ..nets.group_names import name_space_group
+from ..nets.operations import IDENTITY, NetGroup, subgroups_of
 from .block_images import Action, Comparison, Shapes, best_rotations
 from .group_elements import (
     inverse_of,
@@ -362,23 +363,14 @@ class Symmetry:
         return found
 
     def symbol(self, members: NDArray[np.int64]) -> str:
-        """Return the symbol of the group with the given elements.
-
-        It is empty where there is no spglib, as in web browsers, but for
-        the group of the identity alone.
-        """
+        """Return the symbol of the group with the given elements."""
         if self.full.group is None or len(members) == 1:
             return "P1"
         members = np.sort(members)
         key = members.tobytes()
         if key not in self._symbols:
             operations = self.full.group.subset(members)
-            try:
-                self._symbols[key] = name_space_group(self.lattice, operations)[
-                    0
-                ]
-            except ModuleNotFoundError:
-                self._symbols[key] = ""
+            self._symbols[key], _ = name_space_group(self.lattice, operations)
         return self._symbols[key]
 
 

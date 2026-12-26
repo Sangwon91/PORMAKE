@@ -46,7 +46,8 @@
 | `_MAX_STEPS` | 100_000 | `src/pormake/nets/missing_edges.py` | Steps of one search. A record that needs more is refused. Without this limit, the search did not end for nets with low symmetry and many neighbours |
 | `_MAX_CHOICES` | 100 | `src/pormake/nets/missing_edges.py` | Complete nets compared with the published sequences |
 | `SPACING` | 10.0 | `src/pormake/nets/net.py` | Cell length in the directions in which a layer or rod does not repeat. RCSR uses the same value for layers |
-| `_TOLERANCE` | 2e-2 | `src/pormake/nets/subgroups.py` | Largest mismatch of a symmetry operation, in units of the mean edge length |
+| `_TOLERANCE` | 2e-2 | `src/pormake/nets/operations.py` | Largest mismatch of a symmetry operation, in units of the mean edge length |
+| `_LARGEST_ERROR` | 0.25 | `src/pormake/nets/group_names.py` | How far the product of two operations may be from a third one and a lattice vector, in edges of the primitive cell. The vector is then clear, and everything after it is exact, so this value cannot choose between two names |
 
 `Topology.check_edge_zerosum` accepts an edge whose two half vectors cancel within
 1e-3.
