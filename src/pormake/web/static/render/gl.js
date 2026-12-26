@@ -34,7 +34,9 @@ export class Program {
       || gl.getProgramParameter(this.program, parallel.COMPLETION_STATUS_KHR);
   }
 
-  #link() {
+  // Waits for the compiler, and fails if the program cannot be used.
+  link() {
+    if (this.uniforms) return;
     const { gl } = this.gpu;
     if (!gl.getProgramParameter(this.program, gl.LINK_STATUS) && !gl.isContextLost()) {
       const logs = this.shaders.map((shader) => gl.getShaderInfoLog(shader)).join("\n");
@@ -55,7 +57,7 @@ export class Program {
   // Makes this the current program. Values for uniforms that the compiler has
   // removed are ignored.
   use(values = {}) {
-    if (!this.uniforms) this.#link();
+    this.link();
     this.gpu.gl.useProgram(this.program);
     this.set(values);
     return this;
@@ -115,9 +117,11 @@ export class Gpu {
     if (!this.hasFloatTargets && !gl.getExtension("EXT_color_buffer_half_float")) {
       throw new Error("The graphics processor cannot compute with enough precision for the 3D view.");
     }
-    // Without a graphics processor, less has to be enough.
-    const info = gl.getExtension("WEBGL_debug_renderer_info");
-    this.isSlow = /swiftshader|llvmpipe|software/i.test(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "");
+    // Without a graphics processor, less has to be enough. Firefox names it at
+    // once, and warns of the extension that the others need.
+    const name = gl.getParameter(gl.RENDERER);
+    const info = /^webkit webgl$/i.test(name) && gl.getExtension("WEBGL_debug_renderer_info");
+    this.isSlow = /swiftshader|llvmpipe|software|basic render/i.test(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : name);
     this.parallel = gl.getExtension("KHR_parallel_shader_compile");
     this.maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     this.vertexArray = gl.createVertexArray();

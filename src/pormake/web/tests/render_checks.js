@@ -695,6 +695,95 @@ const CHECKS = {
     await rest("after the loss of the context");
   },
 
+  // WebKit takes the graphics processor from a view that did nothing wrong, and
+  // never gives it back.
+  async view_gets_a_new_canvas_when_the_old_one_is_lost_for_good() {
+    const { element, tools, viewer, rest } = theViewer();
+    viewer.showBlock(MOLECULE);
+    await rest("block");
+    const { canvas } = viewer;
+    viewer.gpu.gl.getExtension("WEBGL_lose_context").loseContext();
+    await sleep(100);
+    equal(tools.querySelector(".view-note").textContent, viewer.message(), "the note");
+    equal(/took the graphics processor/.test(viewer.message()), true, "the message says it");
+    await rest("without the old canvas");
+    equal([...element.querySelectorAll("canvas")].includes(viewer.canvas), true, "the canvas in the page");
+    equal(viewer.canvas === canvas, false, "the old canvas");
+    equal(viewer.canvas.getAttribute("aria-label"), canvas.getAttribute("aria-label"), "description");
+    equal(`${viewer.canvas.width} ${viewer.canvas.height}`, `${canvas.width} ${canvas.height}`, "size");
+    equal(viewer.message(), "", "message");
+  },
+
+  async view_without_path_tracing_says_so_and_still_draws() {
+    const { viewer, rest } = theViewer();
+    const { link } = PathTracer.prototype;
+    PathTracer.prototype.link = () => { throw new Error("This program is too long."); };
+    viewer.path = undefined;
+    try {
+      viewer.choose({ quality: "auto" });
+      viewer.showBlock(MOLECULE);
+      await rest("without path tracing");
+      equal(/cannot trace rays/.test(viewer.message()), true, `"${viewer.message()}" says it`);
+      const picture = await viewer.picture({ width: 32, height: 32 });
+      equal(picture.type, "image/png", "a picture");
+    } finally {
+      PathTracer.prototype.link = link;
+      viewer.path = undefined;
+    }
+  },
+
+  async view_that_cannot_draw_says_so() {
+    const { viewer } = theViewer();
+    viewer.showBlock(MOLECULE);
+    const { raster } = viewer;
+    raster.render = () => { throw new Error("No such format."); };
+    let message = "";
+    try {
+      viewer.drawNow(1);
+    } catch (error) {
+      ({ message } = error);
+    }
+    delete raster.render;
+    equal(message, "No such format.", "the error for the console");
+    equal(viewer.message(), "The browser cannot draw the 3D view. No such format.", "the message");
+    viewer.trouble = "";
+  },
+
+  // Without a clock in the graphics processor, all there is to see is when the
+  // browser says that it is done, and that comes late.
+  async work_is_measured_without_the_delay_of_the_browser() {
+    const { constructor: Timer } = gpu.timer;
+    const done = new Map(); // when each fence is passed
+    let [now, free] = [0, 0];
+    const fake = {
+      getExtension: () => null,
+      fenceSync: () => { const fence = {}; done.set(fence, Math.max(now, free) + 6); return fence; },
+      flush: () => {},
+      deleteSync: () => {},
+      clientWaitSync: (fence) => (done.get(fence) <= now ? 1 : fake.TIMEOUT_EXPIRED),
+      TIMEOUT_EXPIRED: 2, WAIT_FAILED: 3,
+    };
+    const { now: clock } = performance;
+    performance.now = () => now;
+    try {
+      const timer = new Timer(fake);
+      const times = [];
+      for (const work of [2, 2, 9, 0]) {
+        timer.measure(() => { free = Math.max(now, free) + work; }, (time) => times.push(time));
+        for (let i = 0; i < 40; i += 1) {
+          now += 0.5;
+          timer.poll();
+        }
+      }
+      timer.stop();
+      near(times[0], 2, 0.01, "short work");
+      near(times[2], 9, 0.01, "long work");
+      equal(times[3] > 0, true, "work always takes some time");
+    } finally {
+      performance.now = clock;
+    }
+  },
+
   // A level that depends on the pixels beside this one is not known in a loop, and
   // compilers for Direct3D unroll the loop for it. All textures have one level.
   async shaders_name_the_level_of_every_texture() {
@@ -731,39 +820,20 @@ const CHECKS = {
     await rest("after all of it");
   },
 
-  // Without a clock in the graphics processor, all there is to see is when the
-  // browser says that it is done, and that comes late.
-  async work_is_measured_without_the_delay_of_the_browser() {
-    const { constructor: Timer } = gpu.timer;
-    const done = new Map(); // when each fence is passed
-    let [now, free] = [0, 0];
-    const fake = {
-      getExtension: () => null,
-      fenceSync: () => { const fence = {}; done.set(fence, Math.max(now, free) + 6); return fence; },
-      flush: () => {},
-      deleteSync: () => {},
-      clientWaitSync: (fence) => (done.get(fence) <= now ? 1 : fake.TIMEOUT_EXPIRED),
-      TIMEOUT_EXPIRED: 2, WAIT_FAILED: 3,
-    };
-    const { now: clock } = performance;
-    performance.now = () => now;
-    try {
-      const timer = new Timer(fake);
-      const times = [];
-      for (const work of [2, 2, 9, 0]) {
-        timer.measure(() => { free = Math.max(now, free) + work; }, (time) => times.push(time));
-        for (let i = 0; i < 40; i += 1) {
-          now += 0.5;
-          timer.poll();
-        }
-      }
-      timer.stop();
-      near(times[0], 2, 0.01, "short work");
-      near(times[2], 9, 0.01, "long work");
-      equal(times[3] > 0, true, "work always takes some time");
-    } finally {
-      performance.now = clock;
-    }
+  async picture_is_as_sharp_as_the_screen_when_the_page_is_enlarged() {
+    const { viewer, rest } = theViewer();
+    viewer.showBlock(MOLECULE);
+    await rest("block");
+    const { width } = viewer.canvas;
+    const usual = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    Object.defineProperty(window, "devicePixelRatio", { value: 2 * window.devicePixelRatio, configurable: true });
+    window.dispatchEvent(new Event("resize"));
+    const larger = viewer.canvas.width;
+    Object.defineProperty(window, "devicePixelRatio", usual);
+    window.dispatchEvent(new Event("resize"));
+    equal(larger, 2 * width, "pixels");
+    equal(viewer.canvas.width, width, "pixels as before");
+    await rest("block again");
   },
 
   async structures_show_enough_cells() {
