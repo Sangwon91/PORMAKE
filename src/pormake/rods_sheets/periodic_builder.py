@@ -118,6 +118,7 @@ class _Options(TypedDict, total=False):
 
     mirror: bool | None
     wrap: bool
+    seconds: float | None
 
 
 class PeriodicBuilder:
@@ -165,6 +166,7 @@ class PeriodicBuilder:
         *,
         mirror: bool | None = None,
         wrap: bool = True,
+        seconds: float | None = None,
     ) -> Framework:
         """Build a framework from a block for every slot of the net.
 
@@ -200,6 +202,9 @@ class PeriodicBuilder:
             Linkers are never mirrored.
         wrap : bool, optional
             Whether to move all atoms into the unit cell.
+        seconds : float, optional
+            Longest time for the search, unlimited by default. That for an
+            arrangement that does not exist can take minutes.
 
         Returns
         -------
@@ -251,9 +256,11 @@ class PeriodicBuilder:
         PeriodicBuildError
             If the blocks do not suit the net, have no common period, leave
             connection points unpaired or cannot be joined without large
-            gaps or bends.
+            gaps or bends. Also if the time is over.
         """
-        return self._frameworks(topology, bbs, mirror, wrap, only_best=True)[0]
+        return self._frameworks(
+            topology, bbs, mirror, wrap, only_best=True, seconds=seconds
+        )[0]
 
     def build_all(
         self,
@@ -306,7 +313,7 @@ class PeriodicBuilder:
         mirror: bool | None,
         wrap: bool,
         only_best: bool,
-        seconds: float | None = None,
+        seconds: float | None,
     ) -> list[Framework]:
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
         frameworks: list[Framework]

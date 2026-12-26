@@ -10,6 +10,7 @@ import spglib
 from ase.neighborlist import neighbor_list
 
 import pormake as pm
+from pormake.rods_sheets.block_net import PeriodicBuildError
 from pormake.rods_sheets.joint_lengths import (
     Arm,
     extension,
@@ -22,12 +23,14 @@ from pormake.rods_sheets.periodic_builder import (
     find_doubts,
     stack,
 )
+from pormake.rods_sheets.poses import find_poses
+from pormake.rods_sheets.tests.test_block_net import rod, star
 from pormake.rods_sheets.tests.test_build_periodic import (
     HEXAGONAL,
     TETRAGONAL,
     layer,
 )
-from pormake.rods_sheets.tests.test_mixed_nets import net
+from pormake.rods_sheets.tests.test_mixed_nets import blocks_on, honeycomb, net
 
 CRYSTALS = Path(__file__).parents[4] / "tests/data/crystals"
 
@@ -251,3 +254,34 @@ def test_an_unusual_length_is_named(bb):
     (doubt,) = find_doubts(built)
     assert "N-Zn measures 1.40 angstrom" in doubt
     assert "about 1.93" in doubt
+
+
+# --- Limited time ----------------------------------------------------------
+
+
+def test_both_ways_to_build_can_be_limited_in_time(hcb, bb):
+    builder = PeriodicBuilder()
+    zinc, ring = bb("Zn-MOF-74"), bb("dobdc-ring")
+    with pytest.raises(PeriodicBuildError, match="given up after 0 s"):
+        builder.build(hcb, on(hcb, zinc, ring), seconds=0.0)
+    with pytest.raises(PeriodicBuildError, match="given up after 0 s"):
+        builder.build_by_type(hcb, {0: zinc}, {(0, 0): ring}, seconds=0.0)
+    with pytest.raises(PeriodicBuildError, match="given up after 0 s"):
+        builder.build(
+            honeycomb(),
+            blocks_on(honeycomb(), {0: rod(3), 1: star(3)}),
+            seconds=0.0,
+        )
+    assert builder.build(hcb, on(hcb, zinc, ring), seconds=100.0).info
+
+
+def test_turning_a_rod_can_be_ended(bb):
+    """It takes most of the time on nets like fgl."""
+
+    def check():
+        raise PeriodicBuildError("over")
+
+    zinc = bb("Zn-MOF-74")
+    points = zinc.connection_points
+    with pytest.raises(PeriodicBuildError, match="over"):
+        find_poses(zinc, points, points, zinc.lattice, check=check)

@@ -265,6 +265,7 @@ _PART_OF_BUILD = "a step of the build, which the page runs as a whole"
 _PART_OF_SEARCH = "a step of Database.find_topologies"
 _ANOTHER_NAME = "an older name for the same thing"
 _CHECK = "a check that loading or building runs by itself"
+_HAS_A_LIMIT = "the page stops a build that takes too long by itself"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _BY_OPTION = "an option of the page does it for all blocks of a structure"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
@@ -337,9 +338,8 @@ NOT_NEEDED = {
     "PeriodicBlock.transformed(shift)": _PART_OF_BUILD,
     "PeriodicBuilder": "the page has one",
     "PeriodicBuilder.build(wrap)": _WRAPPED,
-    "PeriodicBuilder.build_all(seconds)": (
-        "the page stops a build that takes too long by itself"
-    ),
+    "PeriodicBuilder.build(seconds)": _HAS_A_LIMIT,
+    "PeriodicBuilder.build_all(seconds)": _HAS_A_LIMIT,
     "PeriodicBuilder.build_all(wrap)": _WRAPPED,
     "from_name": "Database.get_building_block calls it",
     "single_atom(arm)": "an added file can have any distance",
