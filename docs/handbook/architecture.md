@@ -345,13 +345,17 @@ it, the number of strands.
 | What do other pages use? | `own.js` (scenes whose parts move), `parts.js` (molecules and structures as parts), `painter.js` (pictures without a view), `check.js` (says what is wrong with an argument) |
 | What runs beside the page? | `background.js`, `worker.js` |
 
-Five rules hold it together:
+Six rules hold it together:
 
 - **Nothing is drawn when nothing changes.** `Viewer.#go` starts the frames, and they end
   when the picture is finished.
 - **The computer stays usable.** The view measures how long its work takes and does less at
   once if needed: fewer pixels in motion, smaller steps at rest. Long calculations on the
   processor run in `worker.js`.
+- **Motion is as sharp as there is time for.** All pixels are tried again when frames are
+  smooth, and one late frame changes nothing. There are fewer pixels than an ordinary screen
+  has only if frames take more than 60 ms. The time between frames decides, not the clock of
+  the graphics processor, which told 60 ms of frames that came every 17 ms.
 - **Both pictures have the same light.** A material or lamp that changes in one of them
   changes in the other, or the picture jumps when it comes to rest.
 - **The model turns, the studio does not.** The camera, the lamps and the table stay where
@@ -394,7 +398,7 @@ the CSS variables `--page`, `--text`, `--muted`, `--accent`, `--bad` and `--sele
 
 | Name | Use |
 | --- | --- |
-| `Viewer` | A view in an element. `showParts` shows a scene of one's own, `move` moves its parts, `showNet`, `showBlock` and `showStructure` show what the web app shows. `onPick`, `onFrame` and `onRest` tell the page what happens. `destroy` gives everything back |
+| `Viewer` | A view in an element. `showParts` shows a scene of one's own, `move` moves its parts, `showNet`, `showBlock` and `showStructure` show what the web app shows. `onPick`, `onFrame`, `onDraw` and `onRest` tell the page what happens. `destroy` gives everything back |
 | `Painter` | Pictures of scenes on canvases of the page. One painter needs one WebGL context for any number of pictures; browsers allow about 16 |
 | `moleculePart`, `crystalParts`, `cellPart` | A molecule, the blocks of a structure and the edges of a cell as parts |
 | `elementLook`, `typeColor` | The look of an element, and the color of a type of node or edge |
@@ -413,6 +417,27 @@ wrong and where, and then nothing has changed.
 
 `src/pormake/web/tests/view_checks.js` uses the view as such a page does. It fails when a public
 name is missing or new, or does not do what is written here. Add a check for each new name.
+
+A page that copies the picture, for example to a canvas of its own, does so in `onDraw`.
+Browsers may empty the canvas of the view after that, and not every frame draws a new picture:
+
+```js
+viewer.onDraw = () => context.drawImage(viewer.canvas, 0, 0);
+```
+
+Every bond that `moleculePart` and `crystalParts` draw names its atoms, as there are not as
+many cylinders as bonds: atoms that overlap have none between them.
+
+```js
+for (const { cylinders } of parts) {
+  for (const { source, between } of cylinders) {
+    if (source?.kind === "bond") console.log(source.atoms, between);
+  }
+}
+```
+
+A pointer finds what is up to 12 pixels away, and first what is closest: right under it, up to
+5 pixels away, and then the rest.
 
 Two choices suit pages with many or small pictures. The quality `sharp` draws all pixels
 while something moves and traces no rays, and `drawNow` draws all frames that a picture
