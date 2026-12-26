@@ -7,11 +7,18 @@ are expressed as local structures so the :class:`~pormake.assembly.locator.Locat
 can align one onto the other independently of size or absolute position.
 """
 
+from collections.abc import Callable
+from pathlib import Path
+
 import ase
 import ase.visualize
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 
 from .cif import write_molecule_cif
+
+# What makes the directions of a slot or a block out of its positions.
+type Normalization = Callable[[ArrayLike], ArrayLike]
 
 
 class LocalStructure:
@@ -55,7 +62,12 @@ class LocalStructure:
         The original indices, aligned with ``atoms``.
     """
 
-    def __init__(self, positions, indices, normalization_func=None):
+    def __init__(
+        self,
+        positions: ArrayLike,
+        indices: ArrayLike,
+        normalization_func: Normalization | None = None,
+    ) -> None:
         """Build a local structure from a set of positions."""
         # Normalize before using.
         if normalization_func is not None:
@@ -67,7 +79,7 @@ class LocalStructure:
         self.indices = np.array(indices, dtype=np.int32)
 
     @property
-    def positions(self):
+    def positions(self) -> NDArray[np.float64]:
         """Normalized direction vectors of the slot.
 
         These are the values the ``Locator`` rotates and permutes when
@@ -78,9 +90,10 @@ class LocalStructure:
         numpy.ndarray of shape (n, 3)
             The unit direction vectors stored in ``atoms``.
         """
-        return self.atoms.positions
+        positions: NDArray[np.float64] = self.atoms.positions
+        return positions
 
-    def normalize_positions(self, positions):
+    def normalize_positions(self, positions: ArrayLike) -> NDArray[np.float64]:
         """Convert positions to unit directions from their centroid.
 
         Centers the positions on their centroid and rescales each one
@@ -101,19 +114,20 @@ class LocalStructure:
             toward each input position.
         """
         # Calculate centroid.
-        centroid = np.mean(positions, axis=0)
+        points: NDArray[np.float64] = np.asarray(positions)
+        centroid = np.mean(points, axis=0)
 
         # Calculate norms of the connection points.
-        positions = positions - centroid
-        distances = np.linalg.norm(positions, axis=1)
+        points = points - centroid
+        distances = np.linalg.norm(points, axis=1)
 
         # Normalize norm of connection points.
-        positions = positions / distances[:, np.newaxis]
+        points = points / distances[:, np.newaxis]
 
         # Warning: the centroid of positions are not the zero.
-        return positions
+        return points
 
-    def write_cif(self, filename):
+    def write_cif(self, filename: str | Path) -> None:
         """Write the local structure to a CIF file.
 
         Prepends a helium atom at the origin to mark the centroid and
@@ -122,7 +136,7 @@ class LocalStructure:
 
         Parameters
         ----------
-        filename : str
+        filename : str or pathlib.Path
             Destination path for the CIF file.
         """
         atoms = ase.Atoms("He") + self.atoms
@@ -131,7 +145,7 @@ class LocalStructure:
 
         write_molecule_cif(filename, atoms, bonds, bond_types)
 
-    def view(self, show_origin=True):
+    def view(self, show_origin: bool = True) -> None:
         """Open the local structure in an interactive ASE viewer.
 
         Convenience helper for visually checking the direction vectors

@@ -14,10 +14,16 @@ import threading
 import time
 import types
 import warnings
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .log import console_log_handler
+
+if TYPE_CHECKING:
+    from multiprocessing.connection import Connection
+    from multiprocessing.process import BaseProcess
 
 # Pause between two looks at the limits (seconds).
 _PAUSE = 0.1
@@ -30,7 +36,7 @@ class TaskError(RuntimeError):
     """A task gave no result. The message says why."""
 
 
-class BoundedWorker:
+class BoundedWorker[Result]:
     """A process that does one task after another, each within limits.
 
     A task that exceeds a limit is stopped, and the next one gets a new process.
@@ -48,23 +54,29 @@ class BoundedWorker:
         and macOS.
     """
 
-    def __init__(self, task, *, seconds, gigabytes):
+    def __init__(
+        self,
+        task: Callable[..., Result],
+        *,
+        seconds: float,
+        gigabytes: float,
+    ) -> None:
         """Remember the limits. The process starts with the first task."""
         self.task = task
         self.seconds = seconds
         self.gigabytes = gigabytes
-        self._process = None
-        self._connection = None
+        self._process: BaseProcess | None = None
+        self._connection: Connection | None = None
 
-    def __enter__(self):
+    def __enter__(self) -> "BoundedWorker[Result]":
         """Return the worker itself."""
         return self
 
-    def __exit__(self, *exception):
+    def __exit__(self, *exception: object) -> None:
         """End the process."""
         self.close()
 
-    def run(self, *arguments):
+    def run(self, *arguments: object) -> Result:
         """Do the task and wait for its result.
 
         Parameters
@@ -82,52 +94,60 @@ class BoundedWorker:
         TaskError
             If the function raised an error, exceeded a limit or crashed.
         """
-        if self._process is None or not self._process.is_alive():
+        process, connection = self._process, self._connection
+        if process is None or connection is None or not process.is_alive():
             self.close()
-            self._start()
-        self._connection.send(arguments)
+            process, connection = self._start()
+        # A process that was started has a number.
+        assert process.pid is not None
+        connection.send(arguments)
         deadline = time.monotonic() + self.seconds
-        while not self._connection.poll(_PAUSE):
-            if memory_of(self._process.pid) > self.gigabytes * 2**30:
+        while not connection.poll(_PAUSE):
+            if memory_of(process.pid) > self.gigabytes * 2**30:
                 self.close()
                 raise TaskError(f"stopped at {self.gigabytes:g} GB of memory")
             if time.monotonic() > deadline:
                 self.close()
                 raise TaskError(f"stopped after {self.seconds:g} seconds")
         try:
-            succeeded, outcome = self._connection.recv()
+            succeeded, outcome = connection.recv()
         except EOFError:
             # Usually a library, or the system ran out of memory.
-            self._process.join()
-            code = self._process.exitcode
+            process.join()
+            code = process.exitcode
             self.close()
             raise TaskError(f"crashed (exit code {code})") from None
         if not succeeded:
             raise TaskError(outcome)
-        return outcome
+        result: Result = outcome
+        return result
 
-    def close(self):
+    def close(self) -> None:
         """End the process. A further task starts a new one."""
         if self._process is not None:
             self._process.kill()
             self._process.join()
+            self._process = None
+        if self._connection is not None:
             self._connection.close()
-            self._process = self._connection = None
+            self._connection = None
 
-    def _start(self):
-        """Start the process."""
-        self._connection, theirs = _PROCESSES.Pipe()
-        self._process = _PROCESSES.Process(
+    def _start(self) -> "tuple[BaseProcess, Connection]":
+        """Start the process, and return it with the connection to it."""
+        ours, theirs = _PROCESSES.Pipe()
+        process = _PROCESSES.Process(
             target=_serve, args=(theirs, self.task), daemon=True
         )
+        self._process, self._connection = process, ours
         with _script_hidden():
-            self._process.start()
+            process.start()
         # The process now holds the only one, so its end is noticed.
         theirs.close()
+        return process, ours
 
 
 @contextmanager
-def _script_hidden():
+def _script_hidden() -> Iterator[None]:
     """Keep a new process from running the script of the user again.
 
     Python loads it in the new process in case the task is defined there. Without
@@ -141,7 +161,7 @@ def _script_hidden():
         sys.modules["__main__"] = script
 
 
-def _serve(connection, task):
+def _serve(connection: "Connection", task: Callable[..., object]) -> None:
     """Do the tasks that arrive, in the new process."""
     # Ctrl+C in the terminal reaches this process, too. The other one ends it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -160,13 +180,16 @@ def _serve(connection, task):
         connection.send(outcome)
 
 
-def _end_with_parent():
+def _end_with_parent() -> None:
     """End this process when the other one is gone, however that ended."""
-    multiprocessing.parent_process().join()
+    parent = multiprocessing.parent_process()
+    # Only the process of the program itself has none.
+    assert parent is not None
+    parent.join()
     os._exit(0)
 
 
-def memory_of(pid):
+def memory_of(pid: int) -> int:
     """Return the bytes of memory that a process occupies.
 
     Only Linux and macOS tell it without a further package.
