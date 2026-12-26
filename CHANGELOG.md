@@ -280,6 +280,10 @@ methods are the same as well. Please check these points:
   tells their nodes as well. Defects and repeated nets work there, too. Blocks that do not fit
   are refused, and the error names the joint that is farthest from closing. The web page does all
   of this: it offers the strands of a net, and only blocks whose connection points can match.
+- 1,796 rods and 435 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each is
+  from a crystal that PORMAKE has built again from its blocks, and names it. `find_periodic_blocks`
+  finds them by their elements, connection points, net or linker; the command `pormake topology` and the page
+  list those that fit on a net, and `decompose` recognizes them in crystals.
 - `Database.get_bb` loads the bundled rods, sheets and their linkers by name, and rods and
   sheets from the folder of your own blocks.
 - Layers can be multiplied by two numbers, `hcb * (2, 1)`, and chains by one, `chain * (2,)`.
@@ -313,7 +317,8 @@ methods are the same as well. Please check these points:
   says so if it had to start from the places in the crystal (`Check.start`), as does the web page.
 - `pormake.decomposer.Library` does this for many files, with limits on time and memory for
   each, and collects their distinct blocks. Files that were read by another version of
-  PORMAKE are read again when they are added.
+  PORMAKE are read again when they are added. `Library.merge` puts libraries together that
+  several programs have filled at the same time.
 - The command `pormake` with `build` and `topology`, and `pormake web`, a web page
   that runs on your own computer and needs no other package. Both build with rods and
   sheets, too: the page shows every arrangement that was found, and the command chooses one

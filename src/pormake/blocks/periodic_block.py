@@ -40,9 +40,7 @@ from ..cif import Bond
 from ..metals import METAL_LIKE
 from .block_file import read_building_block_xyz, write_building_block_xyz
 from .building_block import BuildingBlock
-
-# Bundled rods and sheets, and the linkers that belong to them.
-BLOCK_DIR = Path(__file__).parents[1] / "database" / "periodic_bbs"
+from .periodic_index import BLOCK_DIR, periodic_block_index
 
 # Atoms closer than this multiple of their covalent radii are bonded, unless
 # the bonds are given.
@@ -551,9 +549,12 @@ def periodic_block_names():
     Returns
     -------
     list of str
-        Names to use with :func:`load_periodic_block`.
+        Names to use with :func:`load_periodic_block`. ``R`` and a number is a rod,
+        ``S`` and a number a sheet;
+        :func:`~pormake.blocks.periodic_index.find_periodic_blocks` says what they
+        are made of.
     """
-    return sorted(path.stem for path in BLOCK_DIR.glob("*.xyz"))
+    return list(periodic_block_index())
 
 
 def is_periodic_file(path):
@@ -597,10 +598,10 @@ def load_periodic_block(name):
     KeyError
         If there is no such block.
     """
-    if name not in periodic_block_names():
+    if name not in periodic_block_index():
         raise KeyError(
-            f"no periodic block {name!r}, there are "
-            + ", ".join(periodic_block_names())
+            f"no periodic block {name!r}, find_periodic_blocks lists those that "
+            "there are"
         )
     path = BLOCK_DIR / f"{name}.xyz"
     if is_periodic_file(path):

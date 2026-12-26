@@ -13,11 +13,8 @@ from functools import lru_cache
 import numpy as np
 
 from ..blocks.block_file import read_building_block_xyz
-from ..blocks.periodic_block import (
-    PeriodicBlock,
-    load_periodic_block,
-    periodic_block_names,
-)
+from ..blocks.periodic_block import PeriodicBlock, load_periodic_block
+from ..blocks.periodic_index import periodic_block_index
 from ..database import Database
 from .bonding import find_bonds
 from .elements import HYDROGEN
@@ -99,7 +96,12 @@ def shape_of_block(block):
 
 def _composition(numbers, lattice_rank=0):
     """Return a key that equal blocks share: their elements and rank."""
-    return lattice_rank, tuple(sorted(Counter(map(int, numbers)).items()))
+    return _key(Counter(map(int, numbers)), lattice_rank)
+
+
+def _key(counts, lattice_rank):
+    """Return the same from the number of atoms of each element."""
+    return lattice_rank, tuple(sorted(counts.items()))
 
 
 @lru_cache(maxsize=1)
@@ -110,10 +112,8 @@ def _bundled():
     for name in database.bb_list:
         atoms = read_building_block_xyz(database.bb_dir / f"{name}.xyz")
         names[_composition(atoms.numbers)].append(name)
-    for name in periodic_block_names():
-        block = load_periodic_block(name)
-        rank = block.periodicity if isinstance(block, PeriodicBlock) else 0
-        names[_composition(block.atoms.numbers, rank)].append(name)
+    for name, entry in periodic_block_index().items():
+        names[_key(entry.atom_counts, len(entry.periods))].append(name)
     return dict(names)
 
 
@@ -140,7 +140,7 @@ def _load_as_listed(name):
 
 def _block(name):
     """Return a bundled block."""
-    if name in periodic_block_names():
+    if name in periodic_block_index():
         return load_periodic_block(name)
     return Database(download=False).get_bb(name)
 
@@ -174,7 +174,7 @@ def recognize(shape, colors, *, with_rods=False):
             continue
         rmsd, match = _judge(name, shape, other)
         rank = ("same", "mirrored", None).index(match.form)
-        found.append((rank, rmsd, name in periodic_block_names(), match))
+        found.append((rank, rmsd, name in periodic_block_index(), match))
     # Among twins, the name from the main collection comes first. Between rods it has to
     # fit equally well, because the others are made for this place.
     tolerance = 0.0 if with_rods else _SAME_FIT

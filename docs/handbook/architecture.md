@@ -194,7 +194,7 @@ Inside a folder, a module imports only from the groups above it:
 | `nets/` | 1. Description | `net.py`, `periodic_graph.py`, `space_groups.py` | What a net is; graphs that repeat; symmetry operations by symbol |
 | | 2. Readers | `cgd.py`, `rcsr_format.py`, `rcsr.py` | Text to `NetDescription`, without symmetry and slots; download and cache |
 | | 3. Slots | `connectivity.py`, `topology.py`, `operations.py`, `subgroups.py`, `repeats.py` | Description to a full cell with checked edges; slots and types; groups of symmetry operations; lower symmetry; the smallest cell and equal layers |
-| `blocks/` | | `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `single_atoms.py` | Files; point groups; molecules; rods and sheets; nodes of one atom |
+| `blocks/` | | `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | Files; point groups; molecules; rods and sheets, and what is known about the bundled ones; nodes of one atom |
 | `database/` | | `__init__.py`; `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py`; `net_search.py` | Names to objects; which known net a graph is, with proof, and a `Topology` for any graph; which nets suit blocks with given numbers of connection points. No chemistry |
 | `assembly/` | 1. One block, one choice | `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `fits.py`, `locator.py`, `capping.py`, `draws.py` | Which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocentres; the angle between neighbours; good ways to place a node; what to leave out |
 | | 2. The net | `layers.py`, `scaler.py` | Cell and nodes for the sizes of the blocks |

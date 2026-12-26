@@ -11,7 +11,6 @@ from pormake.blocks.periodic_block import (
     PeriodicBlock,
     cut_blocks,
     load_periodic_block,
-    periodic_block_names,
 )
 from pormake.rods_sheets.periodic_builder import stack
 
@@ -25,6 +24,12 @@ O  0.0 0.0 2.0
 X  1.0 0.0 0.0
 X -1.0 0.0 0.0
 """
+
+# These were cut before there was a program for it, unlike R1, S1 and so on.
+_MADE_BY_HAND = [
+    *("Al-MIL-53", "Zn-IRMOF-74", "Zn-MOF-74", "Zn-dobpdc", "Zn2-bdc2"),
+    *("Zn2-bdc2-py2", "dabco", "dobdc-ring", "phenylene"),
+]
 
 
 def write(path, text):
@@ -105,7 +110,7 @@ def test_partial_charges_are_written(tmp_path):
     )
 
 
-@pytest.mark.parametrize("name", periodic_block_names())
+@pytest.mark.parametrize("name", _MADE_BY_HAND)
 def test_every_bundled_block_loads_and_names_its_source(name):
     """Bonds found from distances agree with those listed in the files."""
     block = load_periodic_block(name)
@@ -118,9 +123,9 @@ def test_every_bundled_block_loads_and_names_its_source(name):
     )
 
 
-def test_an_unknown_name_lists_the_bundled_blocks():
-    """The error tells which names there are."""
-    with pytest.raises(KeyError, match="Zn-MOF-74"):
+def test_an_unknown_name_says_how_to_find_others():
+    """There are too many names for a message."""
+    with pytest.raises(KeyError, match="find_periodic_blocks"):
         load_periodic_block("MOF-74")
 
 

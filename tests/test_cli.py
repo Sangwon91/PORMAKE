@@ -1,6 +1,7 @@
 """The command line, run in this process."""
 
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -431,19 +432,22 @@ def test_impossible_rods_are_explained(
 @pytest.mark.parametrize(
     ("net", "listed", "missing"),
     [
-        ("hcb", "Zn-MOF-74      6 connection points per 6.80 Å", "Zn2-bdc2"),
-        ("sql", "Al-MIL-53      4 connection points per 6.63 Å", "Zn-dobpdc"),
-        ("stack", "Zn2-bdc2       2 connection points per 10.94", "Zn-MOF-74"),
+        ("hcb", r"Zn-MOF-74 +C3O9Zn3 +6 connection points per 6\.80 Å", "S"),
+        ("sql", r"Al-MIL-53 +C4H2Al2O10 +4 connection points per 6\.63 Å", "S"),
+        ("stack", r"S1 +\w+ +\d+ connection points per [\d.]+ x [\d.]+ Å", "R"),
     ],
 )
 def test_topology_lists_the_rods_and_sheets_that_fit(
     layers, net, listed, missing, capsys
 ):
-    """They are listed for the nets whose nodes can hold them."""
+    """Those that are in many crystals come first, and the others are counted."""
     assert cli.main(["topology", net, "--fits", "0"]) == 0
     out = capsys.readouterr().out
-    assert listed in out
-    assert missing not in out
+    assert re.search(rf"^  {listed}$", out, re.MULTILINE)
+    assert not re.search(rf"^  {missing}\d+ ", out, re.MULTILINE)
+    assert re.search(
+        r"^  and \d+ others, see pormake\.find_", out, re.MULTILINE
+    )
 
 
 def test_other_nets_do_not_mention_rods(capsys):

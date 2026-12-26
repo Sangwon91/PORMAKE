@@ -12,7 +12,6 @@ from net_tools import DATA
 import pormake
 from pormake.blocks.periodic_block import (
     load_periodic_block,
-    periodic_block_names,
 )
 from pormake.database import BuildingBlockNotFoundError
 from pormake.database.net_identity import graph_from_topology, identify
@@ -522,7 +521,7 @@ def test_wrong_name_of_a_single_atom_lists_the_coordinations(database):
 class TestEndlessBlocks:
     """Rods, sheets and their linkers are found by name like other blocks."""
 
-    @pytest.mark.parametrize("name", periodic_block_names())
+    @pytest.mark.parametrize("name", ["Zn-MOF-74", "Zn2-bdc2", "dabco", "R1"])
     def test_bundled_ones(self, database, name):
         block = database.get_bb(name)
         assert type(block) is type(load_periodic_block(name))

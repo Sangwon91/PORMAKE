@@ -68,11 +68,13 @@ scaler has its own gradient instead of using JAX
 ([ADR 0006](../adr/0006-drop-jax.md#decision)), the space groups are in a table instead of
 coming from pymatgen ([ADR 0008](../adr/0008-drop-pymatgen.md#decision)), and the web page uses the standard
 library only ([ADR 0005](../adr/0005-python-api-first.md#decision)). The page uses no
-JavaScript library either, so that it works without internet and the package is under MIT
-alone ([ADR 0007](../adr/0007-own-3d-view.md#decision)). If you ever put a copy of
+JavaScript library either, so that it works without internet
+([ADR 0007](../adr/0007-own-3d-view.md#decision)). If you ever put a copy of
 something else into the package, name its licence in `license` and add its text to
 `license-files` in `pyproject.toml`. The table of space groups comes from pymatgen, which is
-under MIT too; its text is in `LICENSES/`.
+under MIT too, and most rods and sheets from CoRE MOF 2019, which is under CC BY 4.0
+([data sources](data-sources.md#rods-and-sheets-from-crystals)). Both texts are in `LICENSES/`.
+All code is under MIT.
 
 `networkx` is used only by the older decomposer in `src/pormake/experimental/`. It stays
 because old scripts may need it, and its 8 MB have no dependencies of their own. pymatgen is
