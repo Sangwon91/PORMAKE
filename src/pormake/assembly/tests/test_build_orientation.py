@@ -7,6 +7,7 @@ functions that choose the orientations.
 import logging
 from collections import Counter
 
+import ase
 import ase.geometry
 import numpy as np
 import pytest
@@ -812,6 +813,69 @@ class TestLargerCell:
         framework = build(builder, database, net, nodes, linker, repeats)
         assert framework.info["supercell"] == (1, 1, 1)
         assert framework.info["better_supercell"] is None
+
+    @pytest.mark.parametrize("most", [5000, 0])
+    def test_bent_linkers_get_neighbors_that_are_turned(
+        self, builder, database, most
+    ):
+        """Dimethylammonium zinc formate has 6.01 angstrom between its zinc atoms.
+
+        The crystal is that of 10.1039/c2dt12300b. The bonds of a formate are far from
+        parallel, and those of a zinc atom to opposite neighbors are. One cell of ``pcu``
+        has only one zinc atom, which is bonded to its own images.
+        """
+        formate = pormake.BuildingBlock.from_atoms(
+            ase.Atoms(
+                "CHOOXX",
+                [
+                    (0.0, 0.0, 0.0),
+                    (0.0, 1.05, 0.0),
+                    (1.108, -0.565, 0.0),
+                    (-1.108, -0.565, 0.0),
+                    (1.704, -0.275, 0.0),
+                    (-1.704, -0.275, 0.0),
+                ],
+            ),
+            "formate",
+            bonds=[(0, 1), (0, 2), (0, 3), (2, 4), (3, 5)],
+        )
+        framework = builder.build_by_type(
+            database.get_topo("pcu"),
+            {0: database.get_bb("N_octahedral_Zn")},
+            {(0, 0): formate},
+            max_enlarged_atoms=most,
+        )
+        info = framework.info
+        if not most:
+            assert info["strain"] > 2
+            assert info["better_supercell"] == (2, 2, 2)
+            return
+        assert info["supercell"] == (2, 2, 2)
+        assert info["better_supercell"] is None
+        assert info["strain"] < 0.1
+        zinc = np.flatnonzero(framework.atoms.numbers == 30)
+        nearest = framework.atoms.get_distances(zinc[0], zinc[1:], mic=True)
+        assert sorted(nearest)[:3] == pytest.approx([6.01] * 3, abs=0.1)
+
+    def test_what_counts_is_the_strain_after_the_blocks_settled(
+        self, builder, database
+    ):
+        """The arrangement with a strain of 18.5 before that is left with 9.6.
+
+        Another one starts with 22.2.
+        """
+        framework = build(
+            builder, database, "bcu", ["N337"], "E14", mirror=False
+        )
+        assert framework.info["strain_before"] > 20
+        assert framework.info["strain"] < 6
+
+    def test_errors_of_the_blocks_are_no_reason_for_another_arrangement(
+        self, builder, database
+    ):
+        """Another one has a strain of 0.93 instead of 1.09, but less symmetry."""
+        info = build(builder, database, "pcu-h", ["N610"], None).info
+        assert info["settled_symmetry"] == "R32"
 
     def test_the_cell_stays_without_optimization(self, builder, database):
         framework = build(

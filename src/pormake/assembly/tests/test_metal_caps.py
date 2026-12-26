@@ -114,11 +114,15 @@ def build_both(net, bbs, changed, **options):
         for i, (a, b) in enumerate(zip(bbs, changed, strict=True))
         if a is not b
     }
-    # Nothing else has moved, not even by rounding.
+    # Nothing else has moved. The same calculation can end in other last digits.
     left, before = (
         f.atoms[~np.isin(f.atom_slots, list(slots))] for f in (framework, whole)
     )
-    assert left == before
+    assert np.array_equal(left.numbers, before.numbers)
+    for part in ("positions", "cell"):
+        np.testing.assert_allclose(
+            getattr(left, part)[:], getattr(before, part)[:], rtol=0, atol=1e-6
+        )
     caps = find_caps(framework, slots)
     for (atom, cap), _ in caps:
         assert (cap == "O") == needs_donor(atom)

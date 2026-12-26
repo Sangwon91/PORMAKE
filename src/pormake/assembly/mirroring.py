@@ -34,10 +34,13 @@ class Found(NamedTuple):
         The structure.
     orientations : NodeOrientations or None
         Those that the nodes could have, ``None`` if the locator decided.
+    built : dict
+        See :func:`~pormake.assembly.arranging.arrange_nodes`.
     """
 
     draft: Draft
     orientations: NodeOrientations | None
+    built: Built
 
 
 def choose_hands(task: Task) -> Found:
@@ -85,11 +88,13 @@ def _find_draft(
         return Found(
             *arrange_nodes(
                 task, gains, built, task.topology if net is None else net
-            )
+            ),
+            built,
         )
     blocks, orders, mirrored = locate_nodes(task, gains)
     orders = turn_to_open_ends(task.edges, blocks, orders, task.given)
-    return Found(assemble(task, blocks, orders, mirrored, align=False), None)
+    draft = assemble(task, blocks, orders, mirrored, align=False)
+    return Found(draft, None, built)
 
 
 def _prefer_own_hand(task: Task, found: Found, built: Built) -> Found:

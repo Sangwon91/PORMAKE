@@ -29,6 +29,7 @@ how they look on the net and not on how the block was drawn. So a block that is
 turned, or whose atoms are numbered differently, gives the same structure.
 """
 
+import math
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
@@ -204,6 +205,15 @@ class NodeOrientations:
             )
             seen.update(states for states, _ in found)
         return choices
+
+    def list_choices(self, most: int) -> list[NodeChoice]:
+        """Return every choice there is, or none if these are too many."""
+        if math.prod(self._sizes) > most:
+            return []
+        return [
+            self._choice(states, False)
+            for states in product(*map(range, self._sizes))
+        ]
 
     @cached_property
     def _symmetry(self) -> NodeSymmetry:

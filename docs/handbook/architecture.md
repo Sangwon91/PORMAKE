@@ -36,6 +36,7 @@
                               makes equivalent; methyl: make room for hydrogen
              4. settle        settling: move and turn all blocks together with the cell
                               until the bonds between them are least strained
+                              if strain is left: other choices of step 2 settle, too
              5. methyl groups methyl_symmetry: turn them by the symmetry of all other atoms
              6. exchange      blocks that only take the place of others: caps, vacancies
                                                           │
@@ -44,8 +45,8 @@
 ```
 
 `builder.py` only runs the stages. `cells.py` calls those that belong to one net: `mirroring.py` with
-`arranging.py` for 1 to 3, then `alike.py`, and `settled_draft.py` for 4. It repeats them on a larger cell if
-that promises more. What passes from one stage to the next is a `Task`, which does not change, and a
+`arranging.py` for 1 to 3, then `alike.py`, and `settled_draft.py` for 4. If strain is left, it lets a
+few other arrangements settle, and it repeats all this on a larger cell if that promises more. What passes from one stage to the next is a `Task`, which does not change, and a
 `Draft`, a structure that is finished as far as it goes and knows its strain.
 
 Rods and sheets take a separate path. `PeriodicBuilder.build` in
