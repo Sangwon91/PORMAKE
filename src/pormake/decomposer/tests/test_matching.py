@@ -1,5 +1,8 @@
 """Units are compared by their bonds, and laid on top of each other."""
 
+import itertools
+
+import networkx as nx
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -138,6 +141,48 @@ def test_bonds_between_metal_atoms_do_not_count(database):
 
     assert len(without) < len(shape.bonds)
     assert colors.paint(shape).signature == colors.paint(other).signature
+
+
+# The cluster of UiO-66, a cage of 12 paddle wheels, a rod with zinc and gadolinium, and
+# a sheet with cyanide. In all of these a wrong choice can go unnoticed for long.
+@pytest.mark.parametrize("name", ["N419", "N22", "R1767", "S288"])
+def test_the_order_of_the_atoms_does_not_matter(database, name):
+    """Copies of UiO-66 were taken for something else in one of eight orders."""
+    load = database.get_bb if name[0] == "N" else load_periodic_block
+    colors = Colors()
+    shape = colors.paint(shape_of_block(load(name)))
+    for _ in range(20):
+        copy = colors.paint(moved(shape))
+        match = isomorphism(shape, copy, max_steps=40 * len(shape.numbers))
+        assert match is not None
+        for i, near in enumerate(shape.neighbors):
+            assert sorted(match[j] for j in near) == sorted(
+                copy.neighbors[match[i]]
+            )
+
+
+def test_graphs_that_look_alike_are_told_apart():
+    """Atoms with three neighbors each all have the same color. NetworkX agrees."""
+    seen = set()
+    for size, seed in itertools.product((6, 8, 10), range(12)):
+        graphs = [nx.random_regular_graph(3, size, seed=k) for k in (seed, 1)]
+        colors = Colors()
+        shapes = [
+            colors.paint(
+                Shape(
+                    np.full(size, 6),
+                    np.zeros((size, 3)),
+                    list(graph.edges),
+                    np.zeros((0, 3)),
+                )
+            )
+            for graph in graphs
+        ]
+        assert shapes[0].signature == shapes[1].signature
+        same = isomorphism(*shapes) is not None
+        assert same == nx.is_isomorphic(*graphs)
+        seen.add(same)
+    assert seen == {True, False}
 
 
 def test_same_formula_with_other_bonds_is_not_the_same():
