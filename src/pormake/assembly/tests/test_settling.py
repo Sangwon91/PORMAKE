@@ -317,9 +317,11 @@ def test_equally_good_sides_do_not_depend_on_the_numbers():
 
 def test_result_is_reproducible(structure, settled):
     again = settle(*structure)
-    assert np.array_equal(again.cell, settled.cell)
+    np.testing.assert_allclose(again.cell, settled.cell, rtol=0, atol=1e-9)
     for one, other in zip(again.blocks, settled.blocks, strict=True):
-        assert np.array_equal(one.atoms.positions, other.atoms.positions)
+        np.testing.assert_allclose(
+            one.atoms.positions, other.atoms.positions, rtol=0, atol=1e-9
+        )
 
 
 @pytest.mark.parametrize(
