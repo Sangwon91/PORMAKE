@@ -12,7 +12,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import linprog
 from scipy.sparse import coo_matrix, diags
-from scipy.sparse.linalg import cg
+from scipy.sparse.csgraph import connected_components
+from scipy.sparse.linalg import splu
 
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.framework import Framework
@@ -482,7 +483,7 @@ def _steps_to_even(net: Topology) -> NDArray[np.float64]:
     Returns
     -------
     numpy.ndarray of shape (n_slots, 3)
-        In angstrom. Each connected part of the net stays where it is.
+        In angstrom. Each connected part of the net stays where it is on average.
     """
     counts = [len(neighbors) for neighbors in net.neighbor_list]
     starts = np.repeat(np.arange(net.n_slots), counts)
@@ -491,10 +492,15 @@ def _steps_to_even(net: Topology) -> NDArray[np.float64]:
     pulls = np.zeros((net.n_slots, 3))
     np.add.at(pulls, starts, [n.distance_vector for n in around])
     joined = coo_matrix((np.ones(len(starts)), (starts, stops)))
-    laplacian = diags([np.array(counts, dtype=float)], [0]) - joined
-    return np.column_stack(
-        [cg(laplacian, pull, rtol=1e-9, atol=1e-6)[0] for pull in pulls.T]
-    )
+    n_parts, parts = connected_components(joined, directed=False)
+    # The neighbors leave open where a part is as a whole, so its first slot is held.
+    held = np.zeros(net.n_slots)
+    held[np.unique(parts, return_index=True)[1]] = 1.0
+    laplacian = diags([np.array(counts) + held], [0]) - joined
+    steps: NDArray[np.float64] = splu(laplacian.tocsc()).solve(pulls)
+    for part in range(n_parts):
+        steps[parts == part] -= steps[parts == part].mean(axis=0)
+    return steps
 
 
 def explain_no_room(nets: Nets, copies: int, inverted: bool) -> str:
