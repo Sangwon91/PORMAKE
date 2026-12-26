@@ -308,6 +308,8 @@ RCSR or a mistake in your change.
 - Test through the public interface and check a result that a user can see.
 - For a bug, write the failing test first. It must fail for the reason you expect.
 - Mark a test that needs internet with `@pytest.mark.network`.
+- If several tests need one result that takes minutes, mark them with
+  `@pytest.mark.xdist_group("name")`. They then run in one process, which computes it once.
 - Shared fixtures, such as `database`, `builder` and `locator`, are in
   `conftest.py`. Do not change the objects they return.
 

@@ -103,7 +103,8 @@ notebook = [
 # part, and what the tests share, are in tests.
 testpaths = ["src", "tests"]
 pythonpath = ["tests"]
-addopts = ["--strict-markers", "-m", "not network"]
+# Tests of one group run in one process, if there are several.
+addopts = ["--strict-markers", "-m", "not network", "--dist", "loadgroup"]
 markers = [
     "network: needs internet access; deselected unless requested with -m",
     "slow: takes more than a few seconds",
