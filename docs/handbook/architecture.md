@@ -43,10 +43,17 @@
                                                       Framework ──> platform/cif.py
 ```
 
+`builder.py` only runs the stages. `cells.py` calls those that belong to one net: `mirroring.py` with
+`arranging.py` for 1 to 3, then `alike.py`, and `settled_draft.py` for 4. It repeats them on a larger cell if
+that promises more. What passes from one stage to the next is a `Task`, which does not change, and a
+`Draft`, a structure that is finished as far as it goes and knows its strain.
+
 Rods and sheets take a separate path. `PeriodicBuilder.build` in
 `src/pormake/rods_sheets/periodic_builder.py` replaces the stages of `Builder` with a
 search over block orientations and joints, followed by a least-squares
 refinement. It starts from the same `Topology` and ends in the same `Framework`.
+`parallel_task.py` prepares the input, `arrangements.py` calls the stages of the search, and
+`parallel_framework.py` makes the result.
 The search runs on the smallest cell in which the net repeats with its blocks, which
 `src/pormake/nets/repeats.py` finds: it has one layer for rods, and missing blocks count as
 present. The result is then unfolded to the cell and the periods that were asked for, and
@@ -174,6 +181,12 @@ module to such a list, ask whether the function belongs in the folder that needs
 No module may depend on itself through others, not even by an import inside of a function. The test
 follows these as well.
 
+Two limits can only shrink. A module has at most 1,000 lines, and the test lists the longer ones with a
+number of lines that they may have. If one gets shorter, the test asks for a lower number. Ruff refuses a
+function whose complexity, which is about its number of branches, is above 12 (`C901`). Those that have more carry a `noqa`, and ruff reports each one
+that is no longer needed. Do not add to either list: give the module or function that grows one task
+less.
+
 | Folder | What it does | May use |
 | --- | --- | --- |
 | `platform/` | What knows nothing of nets and blocks: messages, limits, CIF files | |
@@ -216,10 +229,15 @@ Inside a folder, a module imports only from the groups above it:
 | | 3. Joints and symmetry | `rigid_blocks.py`, `joint_net.py`, `joint_symmetry.py`, `net_symmetry.py`, `atom_symmetry.py` | The strain between blocks; the operations that the joints or the net allow, or that placed atoms have |
 | | 4. All together | `regular_nodes.py`, `orientation.py`, `equivalence.py`, `methyl.py`, `methyl_symmetry.py` | Which of the good ways |
 | | 5. Settling | `strands.py`, `settling.py` | Move all blocks with the cell |
-| | 6. The result | `owners.py`, `framework.py`, `builder.py` | The slot of every atom; the structure; run the stages |
+| | 6. Input | `typed_blocks.py`, `build_input.py`, `task.py`, `open_ends.py`, `located_nodes.py` | A block for every slot; what cannot be right; what stays the same during a build; ends without a neighbour; what the `Locator` alone would choose |
+| | 7. Whole structures | `draft.py`, `assembling.py`, `alike.py`, `arranging.py`, `mirroring.py`, `settled_draft.py`, `cells.py`, `exchange.py` | A structure and its strain; put it together; make equivalent linkers and methyl groups alike in it; compare several; with or without mirror images; let it settle; on one or more cells of the net; caps and vacancies |
+| | 8. The result | `owners.py`, `framework.py`, `report.py`, `builder.py` | The slot of every atom; the structure for the user; `info` and warnings; run the stages |
 | `rods_sheets/` | 1. Joints | `periodic_joints.py`, `block_net.py` | How rods and sheets meet linkers; the arrangement of least strain for blocks whose bonds are known |
-| | 2. One block, one choice | `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | One period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
-| | 3. Nets | `mixed_nets.py`, `periodic_builder.py` | Finite blocks next to rods and sheets, rods on strands; parallel rods or sheets alone, and the entrance for all |
+| | 2. One block, one choice | `given_time.py`, `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | Give up after a while; one period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
+| | 3. All nets | `mixed_nets.py` | Finite blocks next to rods and sheets, rods on strands |
+| | 4. Parallel rods or sheets: search | `parallel_task.py`, `layouts.py`, `copies.py`, `refinement.py`, `combining.py`, `small_cell.py` | What stays the same during a build; blocks in a cell and how well they meet; which arrangements are one crystal; least squares; combine the orientations of all blocks; from the net to its smallest cell and back |
+| | 5. Parallel rods or sheets: atoms | `placed_blocks.py`, `junctions.py`, `fusing.py`, `making_room.py`, `arrangements.py`, `parallel_framework.py` | Blocks in their slots; the fit of every bond; one crystal and its closest contact; turn linkers away from each other; all arrangements in order; the `Framework` |
+| | 6. Entrance | `periodic_builder.py` | Choose the path by the net, and run it |
 | `cli/` | 1. Shared | `arguments.py`, `messages.py`, `build_report.py` | Values after an option; errors and warnings; what is printed about a structure |
 | | 2. Commands | `build.py`, `topology.py`, `nets.py`, `web.py` | The options of each command, and what it does |
 | | 3. Entrance | `program.py` | Find the command and run it |
