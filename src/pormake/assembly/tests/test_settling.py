@@ -198,7 +198,7 @@ def test_the_cell_does_not_depend_on_names(case):
 
 
 def test_search_does_not_repeat_its_work(monkeypatch):
-    """The strain is calculated 677 times, and 1555 times if each start is
+    """The strain is calculated 872 times, and 1555 times if each start is
     followed to its end, even where it is worse than another one without atoms
     or where another one has led to the same place.
     """
@@ -213,7 +213,18 @@ def test_search_does_not_repeat_its_work(monkeypatch):
     monkeypatch.setattr(RigidBlocks, "_rows", counted)
     settled = settle(*joined_blocks(build(*RHO)))
     assert settled.space_group == "I-43m"
-    assert n_strains < 850
+    assert n_strains < 1000
+
+
+def test_a_start_that_atoms_lead_elsewhere_is_not_left_out():
+    """A search that ignores atoms at first ends in an arrangement with 0.093.
+
+    Atoms are not in the way there, but from the same start, they lead to a
+    better one, with 0.071.
+    """
+    structure = joined_blocks(build("nbo", "N561", "E162"))
+    settled = settle(*structure)
+    assert settled.strain / len(structure[1]) < 0.08
 
 
 def test_the_least_strain_does_not_lose_for_a_symmetry_that_it_has():

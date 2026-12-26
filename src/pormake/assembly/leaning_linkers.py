@@ -151,7 +151,7 @@ class _Way:
         The first steps with it.
     is_hindered : bool
         Whether atoms add strain where these steps lead, or whether it is still
-        falling there.
+        falling there or was so before, without the atoms.
     end : Path or None
         Those after them, if they were taken already.
     """
@@ -423,7 +423,11 @@ class _Bends:
         else:
             path = model.descend(free.arrangement, motions, FIRST_STEPS, goal)
             added = model.overlap(path.arrangement)
-            is_hindered = added > NO_HINDRANCE * same or _is_falling(path, same)
+            is_hindered = (
+                added > NO_HINDRANCE * same
+                or _is_falling(free, same)
+                or _is_falling(path, same)
+            )
             way = _Way(least, path, is_hindered)
             ways.append(way)
         if way.is_hindered:
