@@ -1250,7 +1250,7 @@ parts.write("MOF-5")
 ```
 
 ```text
-[34.6 34.6 34.6]
+[34.7 34.7 34.7]
 ```
 
 The new material is the crystal with other blocks in it. Every unit that stays keeps its shape and its turn, interpenetrating nets keep their places in each other, and layers keep their distance. Nothing moves that a new block does not push or pull, so `parts.build()` without an exchange gives the crystal itself, without what was in its pores. With the linker of UiO-67 in UiO-66, the cell gets 26.84 Å long; that of the published UiO-67 is 26.83 Å.
