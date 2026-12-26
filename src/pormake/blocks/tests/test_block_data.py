@@ -276,8 +276,6 @@ def test_connection_points_continue_the_missing_bond(blocks):
     bent |= {"N564", "N568", "N599", "N671"}
     # The direction is right, but it is 0.67 A from its carbon atom.
     short = {"N356"}
-    # Water is a cap for metal atoms, and its bond to them is longer.
-    for_metals = {"C_water"}
     wrong = set()
     for block in blocks:
         for x in block.connection_point_indices:
@@ -290,7 +288,7 @@ def test_connection_points_continue_the_missing_bond(blocks):
             angle = np.degrees(np.arccos(min(bond @ direction / length, 1)))
             if abs(length - radius) > 0.061 or angle > 10.1:
                 wrong.add(block.name)
-    assert wrong == bent | short | for_metals
+    assert wrong == bent | short
 
 
 def test_few_connection_points_have_an_unknown_direction(blocks):

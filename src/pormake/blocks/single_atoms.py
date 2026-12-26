@@ -9,7 +9,7 @@ limits the choice.
 A connection point is where the bond to a linker leaves the atom. Its distance is
 measured: :data:`~pormake.blocks.metal_bonds.BONDS` has the lengths of bonds in crystals,
 and the covalent radius [1]_ of the nitrogen or oxygen atom on the other side is taken
-off. So a zinc atom has 1.28 angstrom in a tetrahedron and 1.44 in an octahedron. Its
+off. So a zinc atom has 1.29 angstrom in a tetrahedron and 1.44 in an octahedron. Its
 covalent radius is 1.22 in both, and that of a zirconium atom is even 0.2 too long. An element
 without measured bonds has its covalent radius. Give ``arm`` if the length is known.
 
@@ -149,7 +149,7 @@ def usual_arm(symbol: str, geometry: str) -> float:
     float
         Distance in angstrom. With the covalent radius of a nitrogen or oxygen
         atom it adds up to a bond. If both are known, it is the mean of what
-        follows from them, which differs by 0.05 at most from either for nearly all.
+        follows from them, which differs from either by 0.05 at most in 56 of 66 cases.
         For an element without measured bonds, it is its covalent radius.
     """
     known = BONDS.get(symbol)

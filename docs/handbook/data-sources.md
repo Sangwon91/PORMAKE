@@ -297,14 +297,33 @@ They were made from the mean bond lengths and angles of several crystals, which 
 line of each file names. Only their shape is given. The angle between two nodes, and so the
 cell, follows when the blocks settle.
 
+### Nodes of one atom
+
 A node of one atom needs no file. If `Database` finds none with the name
 `N_<coordination>_<element>`, `src/pormake/blocks/single_atoms.py` makes the block: the connection
-points are at the corners of the ideal polyhedron, at the covalent radius of the atom. Files
-come first, so the tetrahedral atoms above keep their measured distances.
+points are at the corners of the ideal polyhedron. Files come first, so the tetrahedral atoms
+above keep the distances of the crystals that they name.
+
+How far the points are from the atom is measured. `src/pormake/blocks/metal_bonds.py` has the
+median lengths of the bonds from 46 metals to the nitrogen and oxygen atoms of linkers, by
+coordination, from the 11,029 crystals of CoRE MOF 2019 (see above) that are not in
+[`tests/data/samples`](../../tests/data/samples/README.md). The covalent radius of nitrogen or oxygen is taken
+off. The lengths agree with the sums of the radii of ions by Shannon within 0.06 ångström. The covalent radii
+of the metals themselves do not: with them, bonds of zirconium, titanium and the lanthanides were too long by
+0.2, and those of zinc, cobalt, nickel and cadmium in an octahedron too short by as much. To measure again:
+
+```bash
+uv run python .github/scripts/measure_metal_bonds.py core-mof-2019-asr \
+    --leave-out tests/data/samples/*.txt | uv run ruff format -
+```
+
+For another coordination of the same metal, the one with the closest number of neighbours counts.
+Metals that are not in the table, such as platinum, have their covalent radius.
 
 `C_water` is a cap for metal atoms, see [Defect and cap](domain.md#defect-and-cap). The oxygen
-atom is 0.78 ångström from the connection point. With the covalent radius of the metal on the
-other side, the bond measures 2.00 (Zn) to 2.19 ångström (Mg). Crystals have 2.0 to 2.2.
+atom is at its covalent radius, 0.66 ångström, from the connection point. With a node of one atom
+on the other side, the bond is that of the crystals: 1.94 ångström for zinc in a tetrahedron, 2.10 in an
+octahedron, and 2.19 for zirconium with eight neighbours.
 
 ### Which atom a linker ends on
 

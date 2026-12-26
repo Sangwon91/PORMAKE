@@ -1,7 +1,15 @@
 import numpy as np
 import pytest
+from ase.data import atomic_numbers, covalent_radii
 
-from pormake.blocks.single_atoms import ELEMENTS, GEOMETRIES, single_atom
+from pormake.blocks.metal_bonds import BONDS
+from pormake.blocks.metals import METAL_LIKE
+from pormake.blocks.single_atoms import (
+    ELEMENTS,
+    GEOMETRIES,
+    single_atom,
+    usual_arm,
+)
 from pormake.database import BuildingBlockNotFoundError
 
 # Number of connection points and the smallest angle between two of them.
@@ -37,11 +45,11 @@ def test_every_geometry_is_checked():
 @pytest.mark.parametrize("geometry", SHAPES)
 def test_shape(geometry):
     n, smallest = SHAPES[geometry]
-    block = single_atom("Zr", geometry)
+    block = single_atom("Pt", geometry)
     assert block.n_connection_points == n
     assert angles(block).min() == pytest.approx(smallest, abs=0.01)
     arms = np.linalg.norm(block.connection_points, axis=1)
-    assert arms == pytest.approx([1.75] * n)
+    assert arms == pytest.approx([1.36] * n)
     assert sorted(map(tuple, block.bonds.tolist())) == [
         (0, i) for i in range(1, n + 1)
     ]
@@ -62,6 +70,61 @@ def test_arm_can_be_given():
     block = single_atom("Cu", "square", arm=1.3)
     arms = np.linalg.norm(block.connection_points, axis=1)
     assert arms == pytest.approx([1.3] * 4)
+
+
+@pytest.mark.parametrize(
+    ("symbol", "geometry", "donor", "bond"),
+    [
+        # From articles on the crystals that the files of these nodes name.
+        ("Zn", "tetrahedral", "N", 1.99),
+        ("Co", "tetrahedral", "N", 1.99),
+        ("Cd", "tetrahedral", "N", 2.20),
+        # Sums of the radii of ions with their usual charge, and 1.36 for O2-.
+        # R. D. Shannon, Acta Cryst. A32, 751 (1976).
+        ("Zn", "octahedral", "O", 2.10),
+        ("Mg", "octahedral", "O", 2.08),
+        ("Mn", "octahedral", "O", 2.19),
+        ("Al", "octahedral", "O", 1.90),
+        ("Ga", "octahedral", "O", 1.98),
+        ("Zr", "square_antiprismatic", "O", 2.20),
+        ("Hf", "cubic", "O", 2.19),
+        ("La", "square_antiprismatic", "O", 2.52),
+        ("Eu", "square_antiprismatic", "O", 2.43),
+        ("Yb", "square_antiprismatic", "O", 2.35),
+    ],
+)
+def test_bonds_are_as_long_as_in_crystals(symbol, geometry, donor, bond):
+    """With the radius of the linker's atom, an arm adds up to a bond."""
+    arm = usual_arm(symbol, geometry)
+    radius = covalent_radii[atomic_numbers[donor]]
+    assert arm + radius == pytest.approx(bond, abs=0.06)
+
+
+def test_measured_bonds_are_those_of_metal_atoms():
+    """Errors of a file or a bond to something else would stick out."""
+    for symbol, shapes in BONDS.items():
+        assert symbol in METAL_LIKE
+        assert shapes.keys() <= GEOMETRIES.keys()
+        radius = covalent_radii[atomic_numbers[symbol]]
+        for geometry, bonds in shapes.items():
+            assert any(bonds)
+            assert abs(usual_arm(symbol, geometry) - radius) < 0.4
+            both = [
+                bond - covalent_radii[atomic_numbers[donor]]
+                for donor, bond in zip("NO", bonds, strict=True)
+                if bond is not None
+            ]
+            assert np.ptp(both) < 0.2, (symbol, geometry)
+
+
+def test_arm_without_a_measured_bond():
+    # The same number of neighbors comes first, then the closest one.
+    assert "cubic" not in BONDS["Zr"] and "tetrahedral" not in BONDS["Zr"]
+    assert usual_arm("Zr", "cubic") == usual_arm("Zr", "square_antiprismatic")
+    assert usual_arm("Zr", "tetrahedral") == usual_arm("Zr", "octahedral")
+    # Nothing is known about platinum but its radius.
+    assert "Pt" not in BONDS
+    assert usual_arm("Pt", "square") == pytest.approx(1.36)
 
 
 @pytest.mark.parametrize(
