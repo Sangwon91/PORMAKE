@@ -16,7 +16,7 @@ uv run ruff format --check
 uv run pytest -n auto
 ```
 
-All three must succeed. The test suite takes 30 to 90 seconds with two processes.
+All three must succeed. The test suite takes 10 to 20 minutes with four processes.
 On Linux, set `OPENBLAS_NUM_THREADS=1` first, as the workflow does; otherwise it takes
 several times as long.
 It needs no network: `conftest.py` gives the tests an empty cache and sets
