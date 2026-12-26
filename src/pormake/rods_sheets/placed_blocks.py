@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
-from ..assembly.capping import cap_ends
+from ..assembly.capping import suit_caps
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from .block_net import Block, PeriodicBuildError
@@ -110,9 +110,10 @@ def locate(
                     np.linalg.norm(task.lattice, axis=1)
                     / np.linalg.norm(block.lattice, axis=1)
                 )
-                block = block.fitted(
-                    repeats.astype(int).tolist(), task.lattice
-                ).transformed(*place)
+                block = block.fitted(repeats.astype(int).tolist(), task.lattice)
+                block.replaces = task.blocks[i]
+                block = suit_caps(block, _find_direct(task, solution, i))
+                block = block.transformed(*place)
                 block.replaces, nodes[slot] = nodes[slot], block
 
     linkers: dict[int, tuple[BuildingBlock, ...]] = {}
@@ -142,6 +143,27 @@ def locate(
     return Located(nodes, linkers)
 
 
+def _find_direct(
+    task: ParallelTask, solution: Solution, node: int
+) -> dict[int, str]:
+    """Return the atoms that a rod or sheet is bonded to without a linker.
+
+    They are given as elements, by the connection points of the rod or sheet.
+    """
+    found = {}
+    for edge in task.edges:
+        if task.linker_bbs[edge.slot] is not None or node not in edge.nodes:
+            continue
+        for link, *_ in solution.links[edge.slot]:
+            points = *link.first, *link.second
+            for own, other in ((0, 1), (1, 0)):
+                if edge.nodes[own] == node:
+                    block = task.blocks[edge.nodes[other]]
+                    atom = block.anchors[points[other]]
+                    found[points[own]] = block.atoms.symbols[atom]
+    return found
+
+
 def _suited(
     task: ParallelTask,
     block: BuildingBlock,
@@ -155,21 +177,12 @@ def _suited(
     shows only when it is arranged.
     """
     q = task.linkers[edge.slot].size
-    points = link.first + link.second
-    closed = [
-        link.order[k]
-        for k in range(2 * q)
-        if points[k] not in nodes[edge.nodes[k // q]].open_ends
-    ]
-    if (
-        block.cap is None
-        or block.replaces is None
-        or len(closed) == 2 * q
-        or len(closed) + len(block.open_ends) != 2 * q
-    ):
-        return block
-    capped: BuildingBlock = cap_ends(block.replaces, block.cap, closed)
-    return capped
+    neighbors = {}
+    for k, point in enumerate(link.first + link.second):
+        node = nodes[edge.nodes[k // q]]
+        if (atom := node.anchors[point]) >= 0:
+            neighbors[link.order[k]] = node.atoms.symbols[atom]
+    return suit_caps(block, neighbors, neighbors)
 
 
 def layers_of(

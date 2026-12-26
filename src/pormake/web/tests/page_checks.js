@@ -1383,14 +1383,15 @@ const CHECKS = {
   },
 
   async defects_stay_when_cells_or_symmetry_change() {
-    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=0.3&drawn.0-0=20%25&drawn.-2=1&seed=5&cap=Li");
+    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=0.3&drawn.0-0=20%25&drawn.-2=1&seed=5&cap=Li&metal_cap=F");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await until(() => $("net-facts").textContent.startsWith("one:"), "the net");
     equal($("net-message").textContent, "", "the message");
     equal(text(lastCode().drawn), '{"0-0":"20%","-2":"1"}', "what chance takes");
     enter(document.querySelector("#cells input"), "2");
     await until(() => $("net-facts").textContent.includes("4 nodes"), "the larger net");
-    equal(text([lastCode().removed, lastCode().seed, lastCode().cap]), '[[0,3,5,8],5,"Li"]', "what is out");
+    const { removed, seed, cap, metal_cap: metalCap } = lastCode();
+    equal(text([removed, seed, cap, metalCap]), '[[0,3,5,8],5,"Li","F"]', "what is out");
     $("symmetry").open = true;
     (await until(() => $("subgroups").querySelector("button"), "a subgroup")).click();
     await until(() => $("slot-node-1"), "the second type");
@@ -1431,11 +1432,31 @@ const CHECKS = {
     await until(() => $("upload-message").textContent.startsWith("cap2.xyz can be a cap"), "its use elsewhere");
   },
 
+  async metal_atoms_can_have_a_cap_of_their_own() {
+    await open("one");
+    row("N1").click();
+    equal($("metal-cap-choice").hidden, true, "no choice as long as all is there");
+    enter($("scope"), "0");
+    $("take-out").click();
+    equal([$("metal-cap-choice").hidden, $("metal-cap").value, "metal_cap" in lastCode()].join(), "false,,false", "the usual");
+    upload("cap.xyz", "cap-file");
+    await until(() => $("cap").value === "cap.xyz", "the cap");
+    enter($("cap"), "H");
+    enter($("metal-cap"), "cap.xyz");
+    equal(text([lastCode().cap, lastCode().metal_cap]), '["H","cap.xyz"]', "the caps in the code");
+    equal(location.search.endsWith("&metal_cap=cap.xyz"), true, "the address");
+    held = /builds/;
+    $("build").click();
+    equal(text((await requested(/builds/)).body.uploads), '{"cap.xyz":"text of cap.xyz"}', "the files of the build");
+    enter($("metal-cap"), "");
+    equal(["metal_cap" in lastCode(), location.search.includes("metal_cap")].join(), "false,false", "the usual again");
+  },
+
   async defects_that_the_net_cannot_have_are_told() {
-    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=2.99&drawn.0-7=20%25&drawn.7=1&cap=gone.xyz");
+    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=2.99&drawn.0-7=20%25&drawn.7=1&cap=gone.xyz&metal_cap=away.xyz");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await until(() => $("net-message").textContent, "the message");
-    for (const part of ["slot 99", "edge type 0-7", "node type 7", "gone.xyz (cap)"]) {
+    for (const part of ["slot 99", "edge type 0-7", "node type 7", "gone.xyz (cap)", "away.xyz (cap at metal atoms)"]) {
       equal($("net-message").textContent.includes(part), true, part);
     }
     equal(text([lastCode().removed, lastCode().cap]), '[[2],"H"]', "what is out");

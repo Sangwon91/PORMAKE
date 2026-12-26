@@ -6,14 +6,16 @@ the missing one is replaced by a block with the same connection points and
 hardly anything else:
 
 - where the neighbor is still there, a *cap* takes the place of the bond: one
-  atom, or a small molecule with one connection point;
+  atom, or a small molecule with one connection point. Metal atoms can get another
+  cap than all other atoms;
 - where the neighbor is gone too, the end is left open. See ``open_ends`` of
   :class:`~pormake.blocks.building_block.BuildingBlock`.
 
 The new block remembers the one that it ``replaces``. The builder arranges the
 whole structure first and then exchanges these blocks, so that everything else
-stays where it is without the defect. All functions return new objects and
-leave their arguments alone.
+stays where it is without the defect. Only then it is certain which atoms the ends
+face, so the builder also has the last word on which cap each of them gets. All
+functions return new objects and leave their arguments alone.
 
 Rods and sheets can be missing like nodes, and the linkers between them like
 others. Each layer of a net stands for one period of the rods on it. So a net
@@ -21,7 +23,8 @@ that is repeated across its layers, like ``topology * (2, 2, 3)``, has slots for
 single linkers, but a rod goes through all layers and is taken out of each.
 """
 
-from collections.abc import Collection, Iterable, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from numbers import Integral
 from typing import cast
@@ -34,7 +37,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import cdist
 
-from ..blocks.building_block import BuildingBlock
+from ..blocks.building_block import BuildingBlock, Caps, number_caps
 from ..blocks.metals import needs_donor
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.repeats import find_all_layers
@@ -99,6 +102,8 @@ def cap_ends[Kind: Block](
     linker: Kind,
     cap: str | BuildingBlock = "H",
     ends: Iterable[int] | None = None,
+    metal_cap: str | BuildingBlock | None = None,
+    metal_ends: Iterable[int] = (),
 ) -> Kind:
     """Replace a block by caps on its ends.
 
@@ -119,6 +124,13 @@ def cap_ends[Kind: Block](
     ends : iterable of int, optional
         Which connection points get a cap, counted from 0. The others become
         open ends, where nothing is bonded. By default all get one.
+    metal_cap : str or BuildingBlock, optional
+        Another cap for the ends that face a metal atom, such as ``C_water``. By
+        default they get ``cap`` like all others.
+    metal_ends : iterable of int, optional
+        Which of the ends face a metal atom. A block alone does not know its
+        neighbors, but the builder does: it exchanges the caps where this turns
+        out to be wrong. So it matters only for the block as it is before.
 
     Returns
     -------
@@ -133,11 +145,18 @@ def cap_ends[Kind: Block](
     """
     n = linker.n_connection_points
     ends = range(n) if ends is None else sorted(set(ends))
-    if any(end not in range(n) for end in ends):
-        raise ValueError(
-            f"{linker.name} has the ends 0 to {n - 1}, but no {[*ends]}"
-        )
-    cap = _as_block(cap)
+    metal_ends = sorted(set(metal_ends))
+    for given in (ends, metal_ends):
+        if any(end not in range(n) for end in given):
+            raise ValueError(
+                f"{linker.name} has the ends 0 to {n - 1}, but no {[*given]}"
+            )
+    metal = None if metal_cap is None else _as_block(metal_cap).copy()
+    caps = Caps(
+        _as_block(cap).copy(),
+        metal,
+        tuple(metal is not None and end in metal_ends for end in ends),
+    )
     points = linker.connection_points
     original: Block = linker.replaces or linker
     whole = (
@@ -146,24 +165,24 @@ def cap_ends[Kind: Block](
 
     atoms = ase.Atoms(cell=original.atoms.cell, pbc=original.atoms.pbc)
     bonds, bond_types = [], []
-    is_real = cap.atoms.numbers > 0
-    size = np.count_nonzero(is_real)
-    for k, end in enumerate(ends):
-        piece = cap.atoms.copy()
-        piece.positions = _place(cap, whole, end)
-        atoms += piece[is_real]
+    sizes = [np.count_nonzero(piece.atoms.numbers) for piece in caps.each]
+    for end, piece in zip(ends, caps.each, strict=True):
+        is_real = piece.atoms.numbers > 0
+        placed = piece.atoms.copy()
+        placed.positions = _place(piece, whole, end)
         # The connection points follow after the atoms of all caps.
         index = np.where(
-            is_real, k * size + np.cumsum(is_real) - 1, len(ends) * size + end
+            is_real, len(atoms) + np.cumsum(is_real) - 1, sum(sizes) + end
         )
-        bonds += index[cap.bonds].tolist()
-        bond_types += cap.bond_types
-    _check_room(linker, cap, atoms, len(ends))
+        atoms += placed[is_real]
+        bonds += index[piece.bonds].tolist()
+        bond_types += piece.bond_types
+    _check_room(linker, caps, atoms)
     atoms += ase.Atoms(["X"] * n, points)
 
     what = f"{original.name} without atoms"
     if len(ends):
-        what = f"{original.name} replaced by {len(ends)} {cap.name}"
+        what = f"{original.name} replaced by {_name(caps)}"
     block: Block
     if isinstance(original, PeriodicBlock):
         block = PeriodicBlock.from_atoms(
@@ -173,7 +192,7 @@ def cap_ends[Kind: Block](
     else:
         block = BuildingBlock.from_atoms(atoms, what, bonds, bond_types)
         block.replaces = original.copy()
-    block.cap = cap.copy()
+    block.caps = caps
     # A block only ever replaces another one of its kind.
     return cast(Kind, block)
 
@@ -197,11 +216,55 @@ def vacancy[Kind: Block](node: Kind) -> Kind:
     return cap_ends(node, ends=())
 
 
+def suit_caps[Kind: Block](
+    block: Kind, neighbors: Mapping[int, str], ends: Iterable[int] | None = None
+) -> Kind:
+    """Return a block with a cap on every end that needs one, and the right one.
+
+    Which ends these are, and which of them face metal atoms, is certain only once
+    the framework is arranged.
+
+    Parameters
+    ----------
+    block : BuildingBlock or PeriodicBlock
+        A block that consists of caps. Any other one stays as it is.
+    neighbors : dict of int to str
+        For every end with a neighbor that is there, the element of the atom that
+        the cap will be bonded to.
+    ends : iterable of int, optional
+        The ends that need a cap. If it is another number of them than the block
+        has, somebody has chosen the ends, and they stay. By default they stay.
+
+    Returns
+    -------
+    BuildingBlock or PeriodicBlock
+        The block itself if nothing changes.
+    """
+    caps, original = block.caps, block.replaces
+    if caps is None or original is None:
+        return block
+    own = np.flatnonzero(block.anchors >= 0).tolist()
+    ends = own if ends is None else sorted(ends)
+    if len(ends) != len(own):
+        ends = own
+    metal_ends = [
+        end
+        for end in ends
+        if caps.metal is not None and needs_donor(neighbors.get(end, ""))
+    ]
+    if ends == own and caps.on_metal == tuple(end in metal_ends for end in own):
+        return block
+    # What this one replaces is a block of its own kind.
+    suited = cap_ends(original, caps.usual, ends, caps.metal, metal_ends)
+    return cast(Kind, suited)
+
+
 def remove_linkers[Kind: Block](
     topology: Topology,
     bbs: Sequence[Kind | None],
     slots: int | Iterable[int],
     cap: str | BuildingBlock = "H",
+    metal_cap: str | BuildingBlock | None = None,
 ) -> list[Kind | None]:
     """Take linkers out of a framework and cap the nodes they joined.
 
@@ -219,6 +282,11 @@ def remove_linkers[Kind: Block](
     cap : str or BuildingBlock, optional
         What the nodes get in place of the linker, see :func:`cap_ends`. An
         end towards a removed node stays open.
+    metal_cap : str or BuildingBlock, optional
+        What metal atoms get instead of ``cap``. In real crystals this is mostly
+        water, the block ``C_water``. The atom that a cap is bonded to decides,
+        and :mod:`pormake.blocks.metals` lists the metals. By default there is no
+        difference.
 
     Returns
     -------
@@ -238,7 +306,7 @@ def remove_linkers[Kind: Block](
                 f"Edge slot {slot} of {topology.name} is empty: its nodes are "
                 "bonded to each other, and there is no linker to remove"
             )
-        _cap_towards_neighbors(topology, result, slot, cap)
+        _cap_towards_neighbors(topology, result, slot, cap, metal_cap)
     _warn_of_hydrides(topology, bbs, result)
     return result
 
@@ -248,6 +316,7 @@ def remove_nodes[Kind: Block](
     bbs: Sequence[Kind | None],
     slots: int | Iterable[int],
     cap: str | BuildingBlock = "H",
+    metal_cap: str | BuildingBlock | None = None,
 ) -> list[Kind | None]:
     """Take nodes and all their linkers out of a framework.
 
@@ -270,6 +339,11 @@ def remove_nodes[Kind: Block](
         ``bbs`` has to hold it on the edges of the strand, too.
     cap : str or BuildingBlock, optional
         What the neighbors get in place of the linker, see :func:`cap_ends`.
+    metal_cap : str or BuildingBlock, optional
+        What metal atoms get instead of ``cap``. In real crystals this is mostly
+        water, the block ``C_water``. The atom that a cap is bonded to decides,
+        and :mod:`pormake.blocks.metals` lists the metals. By default there is no
+        difference.
 
     Returns
     -------
@@ -287,7 +361,9 @@ def remove_nodes[Kind: Block](
     -----
     Where a node is bonded without a linker, the cap stands in its own place.
     Which of its connection points meets which neighbor shows during the build
-    only. Until then, only the number of caps in its slot is right.
+    only. Until then, only the number of caps in its slot is right. The same holds
+    for ``metal_cap`` next to a node that has both metal atoms and others at its
+    ends: the builder puts it where the metal atoms are.
     """
     chosen = _check_slots(topology, bbs, slots, "node")
     endless = [i for i, bb in enumerate(bbs) if isinstance(bb, PeriodicBlock)]
@@ -314,15 +390,20 @@ def remove_nodes[Kind: Block](
         # Without linkers, the caps stand where the node itself was.
         node = filled(result, slot)
         others = _beyond(topology, slot, empty)
-        n_caps = sum(other not in removed for other in others)
-        if slot not in chosen:
-            assert node.cap is not None
-            result[slot] = cap_ends(node, node.cap, range(n_caps))
-        elif n_caps == len(others) == len(topology.neighbor_list[slot]):
+        left = [other for other in others if other not in removed]
+        ends = range(len(left))
+        if len(left) == len(others) == len(topology.neighbor_list[slot]):
             # A rod can have several connection points for each neighbor.
-            result[slot] = cap_ends(node, cap)
-        else:
-            result[slot] = cap_ends(node, cap, range(n_caps))
+            ends = range(node.n_connection_points)
+        usual, metal = cap, metal_cap
+        if slot not in chosen:
+            assert node.caps is not None
+            usual, metal = node.caps.usual, node.caps.metal
+            ends = range(len(left))
+        all_metal = all(_ends_in_metal(filled(bbs, other)) for other in left)
+        result[slot] = cap_ends(
+            node, usual, ends, metal, ends if all_metal else ()
+        )
     if all(_is_left_over(filled(result, i)) for i in topology.node_indices):
         raise ValueError(
             f"This would remove every node of {topology.name}. Repeat the net, "
@@ -335,7 +416,7 @@ def remove_nodes[Kind: Block](
                 # It is the same rod that goes on there.
                 result[edge] = vacancy(linker)
             elif linker is not None:
-                _cap_towards_neighbors(topology, result, edge, cap)
+                _cap_towards_neighbors(topology, result, edge, cap, metal_cap)
     _warn_of_hydrides(topology, bbs, result)
     return result
 
@@ -354,9 +435,16 @@ def _warn_of_hydrides(
     empty = {i for i in topology.edge_indices.tolist() if after[i] is None}
     metals = set[str]()
     for slot, (old, new) in enumerate(zip(before, after, strict=True)):
-        if new is None or new is old or new.cap is None or new.replaces is None:
+        if (
+            new is None
+            or new is old
+            or new.caps is None
+            or new.replaces is None
+        ):
             continue
-        if "H" not in _end_atoms(new):
+        # The builder puts this one on metal atoms, wherever it is now.
+        cap = new.caps.metal or new.caps.usual
+        if not new.caps.on_metal or "H" not in _end_atoms(cap):
             continue
         beside = (
             _beyond(topology, slot, empty)
@@ -374,7 +462,8 @@ def _warn_of_hydrides(
     if metals:
         logger.warning(
             "Hydrogen is no usual cap for %s, as it makes a hydride. Metal atoms "
-            "without a linker mostly bind water: use the block C_water as the cap.",
+            "without a linker mostly bind water: use the block C_water as the cap "
+            "for metal atoms (metal_cap).",
             ", ".join(sorted(metals)),
         )
 
@@ -382,6 +471,12 @@ def _warn_of_hydrides(
 def _end_atoms(block: Block) -> set[str]:
     """Return the elements of the atoms at the connection points of a block."""
     return {block.atoms.symbols[i] for i in block.anchors if i >= 0}
+
+
+def _ends_in_metal(block: Block) -> bool:
+    """Return whether all atoms at the ends of a block are metal atoms."""
+    ends = _end_atoms(block)
+    return bool(ends) and all(map(needs_donor, ends))
 
 
 def whole_rods(
@@ -528,6 +623,7 @@ def _cap_towards_neighbors[Kind: Block](
     bbs: list[Kind | None],
     slot: int,
     cap: str | BuildingBlock,
+    metal_cap: str | BuildingBlock | None,
 ) -> None:
     """Replace a linker by caps on the nodes that are there.
 
@@ -544,20 +640,25 @@ def _cap_towards_neighbors[Kind: Block](
                 f"{2 * size + 1} connection points. Which of them belong to a "
                 "node that is removed is not known before the build"
             )
-        bbs[slot] = cap_ends(linker, cap)
+        both_metal = all(
+            _ends_in_metal(filled(bbs, node)) for node in (first, second)
+        )
+        ends = range(linker.n_connection_points)
+        bbs[slot] = cap_ends(
+            linker, cap, ends, metal_cap, ends if both_metal else ()
+        )
         return
     # The builder lays the first connection point to the node of lower type. If
     # a permutation says otherwise, it caps the other end.
     if topology.node_types[first] > topology.node_types[second]:
         first, second = second, first
+    beyond = [filled(bbs, i) for i in [first] * size + [second] * size]
     bbs[slot] = cap_ends(
         linker,
         cap,
-        [
-            end
-            for end, node in enumerate([first] * size + [second] * size)
-            if not is_gone(filled(bbs, node))
-        ],
+        [end for end, node in enumerate(beyond) if not is_gone(node)],
+        metal_cap,
+        [end for end, node in enumerate(beyond) if _ends_in_metal(node)],
     )
 
 
@@ -689,18 +790,22 @@ def _frame(
     return np.array([direction, normal, np.cross(direction, normal)])
 
 
-def _check_room(
-    block: Block, cap: BuildingBlock, atoms: ase.Atoms, n_caps: int
-) -> None:
+def _name(caps: Caps) -> str:
+    """Return how many caps of which kind there are, in words."""
+    counts = Counter(cap.name for cap in caps.each)
+    return " and ".join(f"{n} {name}" for name, n in counts.items())
+
+
+def _check_room(block: Block, caps: Caps, atoms: ase.Atoms) -> None:
     """Raise an error if atoms of two caps are as close as bonded ones."""
-    if n_caps < 2:
+    if len(caps.on_metal) < 2:
         return
     radii = covalent_radii[atoms.numbers]
-    owner = np.repeat(np.arange(n_caps), len(atoms) // n_caps)
+    owner = number_caps(atoms.numbers, caps)
     distances = atoms.get_all_distances(mic=bool(atoms.pbc.any()))
     too_close = distances < BOND_SCALE * (radii + radii[:, np.newaxis])
     if (too_close & (owner != owner[:, np.newaxis])).any():
         raise ValueError(
-            f"{block.name} is too short to be replaced by {n_caps} caps "
-            f"{cap.name}: they would touch"
+            f"{block.name} is too short to be replaced by caps ({_name(caps)}): "
+            "they would touch"
         )

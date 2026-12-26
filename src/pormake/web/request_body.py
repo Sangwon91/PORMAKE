@@ -334,6 +334,7 @@ def _read_defects(body: Body) -> Defects:
         },
         seed=read_integer(body, "seed", 1, 0, MAX_SEED),
         cap=read_text(body, "cap") if "cap" in body else "H",
+        metal_cap=read_text(body, "metal_cap") if "metal_cap" in body else "",
     )
 
 

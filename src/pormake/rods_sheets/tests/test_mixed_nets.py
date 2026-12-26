@@ -251,6 +251,38 @@ def test_a_repeated_net_has_the_same_crystal_and_can_have_defects(
         assert lengths(framework).max() < 2.7
 
 
+@pytest.mark.parametrize("linker", ["E201", "E1"])
+def test_a_missing_rod_that_the_builder_has_repeated(builder, database, linker):
+    """Its slot holds one period of it, but its neighbors are bonded to two."""
+    topology = honeycomb() * (2, 1, 1)
+    low, high = star(3).atoms, star(3).atoms
+    low.positions[:, 2] -= PERIOD / 2
+    high.positions[:, 2] += PERIOD / 2
+    n, bonds = len(low), star(3).bonds
+    ladder = pm.BuildingBlock.from_atoms(
+        low + high, "ladder", [*bonds.tolist(), *(bonds + n).tolist(), (0, n)]
+    )
+    bbs = blocks_on(
+        topology, {0: ladder, 1: rod(3)}, {(0, 1): database.get_bb(linker)}
+    )
+    whole = builder.build(topology, bbs)
+    axis = int(np.flatnonzero(topology.node_types == 1)[0])
+    changed = remove_nodes(topology, bbs, [axis])
+    hollow = builder.build(topology, changed)
+
+    # Every atom that is left has as many bonds as before.
+    out = [i for i, bb in enumerate(changed) if bb is not bbs[i]]
+    degrees = [
+        np.bincount(each.bonds.ravel(), minlength=len(each.atoms))[
+            ~np.isin(each.atom_slots, out)
+        ]
+        for each in (whole, hollow)
+    ]
+    np.testing.assert_array_equal(*degrees)
+    # Three neighbors have two caps each.
+    assert np.isin(hollow.atom_slots, out).sum() == 6
+
+
 def test_the_same_twice(builder, database):
     """Nothing in the search depends on chance."""
     results = [

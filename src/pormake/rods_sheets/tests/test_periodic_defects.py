@@ -156,7 +156,7 @@ def test_one_linker_of_a_long_rod_is_missing(sql):  # noqa: F811
     assert count(whole) - count(framework) == {"C": 6, "H": 2}
     assert positions_of(framework) < positions_of(whole)
     is_capped = [
-        placed[0].cap is not None
+        placed[0].caps is not None
         for placed in framework.info["located_bbs"]
         if isinstance(placed, tuple)
     ]

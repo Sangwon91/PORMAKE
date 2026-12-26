@@ -283,9 +283,12 @@ def _write_turns(selection: Selection) -> list[str]:
 
 
 def _write_cap(selection: Selection) -> list[str]:
-    """Return the line that loads the cap, if that is a block."""
-    reference = selection.defects.cap_block
-    return [f"cap = {write_load(reference)}"] if reference else []
+    """Return the lines that load the caps, if these are blocks."""
+    caps = {
+        "cap": selection.defects.cap_block,
+        "metal_cap": selection.defects.metal_cap_block,
+    }
+    return [f"{name} = {write_load(ref)}" for name, ref in caps.items() if ref]
 
 
 def _write_missing(
@@ -302,6 +305,11 @@ def _write_missing(
     cap = "" if defects.cap == "H" else f", {quote(defects.cap)}"
     if defects.cap_block:
         cap = ", cap"
+    if defects.metal_cap:
+        own = (
+            "metal_cap" if defects.metal_cap_block else quote(defects.metal_cap)
+        )
+        cap += f", metal_cap={own}"
 
     def remove(function: str, slots: list[int]) -> str:
         call = f"bbs = {function}(topology, bbs, "

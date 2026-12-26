@@ -107,6 +107,13 @@ def add_to(commands: arguments.Commands) -> None:
         "connection point, such as C_water for metal atoms (default: "
         "%(default)s)",
     )
+    build.add_argument(
+        "--metal-cap",
+        metavar="CAP",
+        default="",
+        help="what closes the ends at metal atoms instead of --cap, such as "
+        "C_water (default: the same)",
+    )
     packing = build.add_argument_group(
         "packing",
         "How the layers of the structure, or several nets of it, lie next to "
@@ -308,6 +315,7 @@ def _read_defects(args: argparse.Namespace) -> "Defects":
         drawn={t: parse_amount(text) for t, text in amounts.items()},
         seed=args.seed,
         cap=args.cap,
+        metal_cap=args.metal_cap,
     )
 
 

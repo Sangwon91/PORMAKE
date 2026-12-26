@@ -7,9 +7,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from ..assembly.capping import cap_ends
+from ..assembly.capping import suit_caps
 from ..assembly.framework import Framework
-from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.repeats import read_edges
 from ..nets.topology import Topology
@@ -136,17 +135,25 @@ class Arrangement:
         for k, piece in enumerate(pieces):
             if piece.slot not in stand_ins:
                 continue
-            new = stand_ins[piece.slot]
-            if not isinstance(new, PeriodicBlock):
-                new = self._facing(piece, new, pieces, at, stand_ins)
-            origin = self.origins[piece.body]
+            given, origin = stand_ins[piece.slot], self.origins[piece.body]
+            new = given
+            if isinstance(new, PeriodicBlock) and isinstance(
+                origin.block, PeriodicBlock
+            ):
+                # A rod or sheet can have several periods of the block.
+                repeats = origin.repeats or [1] * new.periodicity
+                periods = np.array(repeats)[:, np.newaxis] * new.lattice
+                new = new.fitted(repeats, periods)
+                new.replaces = origin.block
+            there = self._find_neighbors(piece, pieces, at, stand_ins)
             changed[k] = _in_place_of(
                 origin.block,
                 piece.block,
-                new,
+                suit_caps(new, there, there),
                 self.is_mirrored[piece.body],
-                origin.repeats,
             )
+            if isinstance(given, PeriodicBlock):
+                changed[k].replaces = given.replaces
         return [
             Piece(piece.slot, piece.body, piece.step, changed[k])
             if k in changed
@@ -154,30 +161,31 @@ class Arrangement:
             for k, piece in enumerate(pieces)
         ]
 
-    def _facing(
+    def _find_neighbors(
         self,
         piece: Piece,
-        new: BuildingBlock,
         pieces: list[Piece],
         at: Mapping[tuple[int, tuple[int, ...]], int],
         stand_ins: Mapping[int, Block],
-    ) -> BuildingBlock:
-        """Return caps on those ends of a block whose neighbors are there.
+    ) -> dict[int, str]:
+        """Return the elements of the atoms beside the ends of a block.
 
-        Which ends these are is only known now. Only their number was right before.
+        Ends whose neighbor is missing are left out. Which ends these are is only
+        known now.
         """
-        there = []
+        there = {}
         ends = self.solution.net.ends[piece.body]
         for point, (body, theirs, image) in enumerate(ends):
             home, _ = self.net.cells.split(np.add(piece.step, image))
-            other = stand_ins.get(pieces[at[body, home]].slot)
-            if other is None or theirs not in other.open_ends.tolist():
-                there.append(point)
-        n_caps = new.n_connection_points - len(new.open_ends)
-        if new.cap is None or new.replaces is None or n_caps != len(there):
-            return new
-        capped: BuildingBlock = cap_ends(new.replaces, new.cap, there)
-        return capped
+            other = pieces[at[body, home]]
+            new = stand_ins.get(other.slot)
+            # A rod or sheet can have several periods of the block that is missing.
+            if new is None or (
+                theirs % new.n_connection_points not in new.open_ends.tolist()
+            ):
+                atom = other.block.anchors[theirs]
+                there[point] = other.block.atoms.symbols[atom]
+        return there
 
     def _final_net(self, topology: Topology) -> Topology:
         """Return a copy of the whole net with its nodes on the blocks."""
@@ -230,7 +238,6 @@ def _in_place_of(
     placed: Block,
     new: Block,
     is_mirrored: bool,
-    repeats: list[int] | None,
 ) -> Block:
     """Move a block to where another one was put that had its connection points.
 
@@ -242,8 +249,6 @@ def _in_place_of(
         What lies like ``original``.
     is_mirrored : bool
         Whether ``placed`` is the mirror image.
-    repeats : list of int or None
-        How many of its periods a rod or sheet has.
     """
     start, end = original.atoms.positions, placed.atoms.positions
     centers = start.mean(axis=0), end.mean(axis=0)
@@ -257,24 +262,18 @@ def _in_place_of(
         u[:, 2] *= -1
     turn = u @ vt
     shift = centers[1] - centers[0] @ turn
-    if (
-        repeats is None
-        or not isinstance(new, PeriodicBlock)
-        or not isinstance(placed, PeriodicBlock)
+    if not isinstance(new, PeriodicBlock) or not isinstance(
+        placed, PeriodicBlock
     ):
         moved = new.copy()
         moved.atoms.set_positions(new.atoms.positions @ turn + shift)
         return moved
-    whole = new.fitted(
-        repeats, np.array(repeats)[:, np.newaxis] * new.lattice
-    ).transformed(turn, shift)
+    whole = new.transformed(turn, shift)
     basis = np.rint(placed.lattice @ np.linalg.pinv(whole.lattice)).astype(int)
     middle = placed.connection_points.mean(axis=0)
-    fitted = (
+    return (
         with_lattice(whole, basis)
         .transformed(np.eye(3), -middle)
-        .fitted([1] * len(repeats), placed.lattice)
+        .fitted([1] * len(basis), placed.lattice)
         .transformed(np.eye(3), middle)
     )
-    fitted.replaces, fitted.cap = new.replaces, new.cap
-    return fitted
