@@ -275,14 +275,26 @@ def test_no_subgroup_is_missing_or_invented(
     assert found == expected
 
 
-@pytest.mark.parametrize("name", ["pcu", "acs", "tbo"])
-def test_symbol_names_the_subgroup_and_not_a_supergroup(load, name):
+@pytest.mark.parametrize(
+    "name, step",
+    [
+        ("pcu", None),
+        ("acs", None),
+        ("tbo", None),
+        # Its subgroups P4122 and P4322 differ only by the sense of their screws.
+        ("snb", "I4122"),
+    ],
+)
+def test_symbol_names_the_subgroup_and_not_a_supergroup(load, name, step):
     """Atoms repeated by the operations have the reported space group.
 
     The slots themselves cannot show this: nodes and edges of pcu are as
     symmetric in P432 as in Pm-3m.
     """
     topology = load(name)
+    if step is not None:
+        reduction = find(maximal_subgroups(topology), step)
+        topology = lower_symmetry(topology, reduction)
     general_points = [[0.113, 0.231, 0.371], [0.057, 0.402, 0.293]]
     for reduction in maximal_subgroups(topology):
         ops = reduction.operations

@@ -22,10 +22,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from ..nets.group_names import NotASpaceGroup, name_space_group
 from ..nets.operations import (
     NetGroup,
     Operations,
-    name_space_group,
     subgroups_of,
     wrap_into_cell,
 )
@@ -409,7 +409,7 @@ def _space_group(
     operations = _known(symmetry.group).subset(np.flatnonzero(inside))
     try:
         return name_space_group(cell, operations)[1]
-    except RuntimeError:
+    except NotASpaceGroup:
         return 0
 
 

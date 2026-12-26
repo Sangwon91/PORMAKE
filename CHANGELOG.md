@@ -258,7 +258,8 @@ methods are the same as well. Please check these points:
 - Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up,
   and cells without room for their atoms.
 - `pormake.nets.subgroups`: `maximal_subgroups`, `lower_symmetry` and `to_p1` split node
-  and edge types by removing symmetry.
+  and edge types by removing symmetry. They also work in a web browser (Pyodide), as does
+  `info["settled_symmetry"]`, because PORMAKE finds the names of space groups without spglib.
 - Symmetry classes of edges (negative numbers) as keys of `edge_bbs`, so that
   different edges between the same node types can get different linkers. Keys like `(1, 0)`
   now mean the same as `(0, 1)`; before, only the ascending order worked, and a linker under

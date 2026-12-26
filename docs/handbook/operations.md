@@ -79,6 +79,11 @@ under MIT too, and most rods and sheets from CoRE MOF 2019, which is under CC BY
 ([data sources](data-sources.md#rods-and-sheets-from-crystals)). Both texts are in `LICENSES/`.
 All code is under MIT.
 
+`spglib` is used only by the decomposer and by many tests, and does not exist for web
+browsers. Everything else has to work without it. Tests may ask it for a second opinion,
+but `name_space_group` in `src/pormake/nets/group_names.py` finds the names of space groups
+itself, everywhere, so that a browser says the same as Python.
+
 `networkx` is used only by the older decomposer in `src/pormake/experimental/`. It stays
 because old scripts may need it, and its 8 MB have no dependencies of their own. pymatgen is
 in the group `dev`: a test reads CIF files with it.

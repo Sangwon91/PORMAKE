@@ -67,6 +67,7 @@ INTERNAL_MODULES = {
     "net_slots": "what Topology says about its slots",
     "net_symmetry": "keeps the groups of a net for Builder",
     "operations": "groups of symmetry operations for subgroups and settling",
+    "group_names": "names the groups that subgroups and settling report",
     "orientation": "chooses the turns of nodes for Builder",
     "owners": "finds the slots of atoms for Framework.atom_slots",
     "periodic_graph": "nets as net_identity compares them",

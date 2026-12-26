@@ -3,6 +3,7 @@
 # The modules that other folders may use.
 __all__ = [
     "cgd",
+    "group_names",
     "neighbor_list",
     "net",
     "operations",

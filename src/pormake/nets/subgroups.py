@@ -64,6 +64,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import NDArray
 
+from .group_names import name_space_group
 from .operations import (
     IDENTITY,
     NetGroup,
@@ -71,7 +72,6 @@ from .operations import (
     NotASymmetry,
     OperationArrays,
     Operations,
-    name_space_group,
     subgroups_of,
 )
 
