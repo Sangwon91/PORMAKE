@@ -23,6 +23,7 @@ from ..nets.net import plain_net
 from ..nets.periodic_graph import lattice_basis
 from ..nets.topology import Topology
 from .block_net import Block, BlockNet, Junction, Solution
+from .joint_doubts import describe_doubts
 from .periodic_joints import BEND_LENGTH
 from .sites import Sites, block_sites
 
@@ -57,12 +58,20 @@ class PeriodicInfo(TypedDict):
     relax_obj: float
     max_rmsd: float
     mean_rmsd: float
+    doubts: list[str]
 
 
 class StrainedInfo(PeriodicInfo):
     """The same for one of any blocks, which has the ``strain`` that was left."""
 
     strain: float
+
+
+class _Joined(NamedTuple):
+    """The atoms and bonds of all blocks together."""
+
+    symbols: list[str]
+    bonds: NDArray[np.int64]
 
 
 class _Met(NamedTuple):
@@ -551,7 +560,10 @@ def merge(
     if contact is None:
         parts, lattices = _parts(solution, pieces, cells)
         contact = closest_contact(atoms, pairs, crossed, parts, lattices)
-    info = _describe(solution, pieces, topology, met, contact, set(mirrored))
+    joined = _Joined(atoms.get_chemical_symbols(), pairs)
+    info = _describe(
+        solution, pieces, topology, met, joined, contact, set(mirrored)
+    )
     return Framework(atoms, pairs, types, dict(info), wrap, crossed)
 
 
@@ -585,6 +597,7 @@ def _describe(
     pieces: Sequence[Piece],
     topology: Topology,
     met: list[_Met],
+    joined: _Joined,
     contact: float,
     mirrored: Collection[int],
 ) -> StrainedInfo:
@@ -648,6 +661,7 @@ def _describe(
         "max_rmsd": max(rmsds, default=0.0),
         "mean_rmsd": float(np.mean(rmsds or [0.0])),
         "strain": solution.strain,
+        "doubts": describe_doubts(junctions, joined.symbols, joined.bonds),
     }
 
 

@@ -10,7 +10,9 @@ import spglib
 from ase.neighborlist import neighbor_list
 
 import pormake as pm
+from pormake import find_doubts
 from pormake.rods_sheets.block_net import PeriodicBuildError
+from pormake.rods_sheets.joint_doubts import describe_doubts
 from pormake.rods_sheets.joint_lengths import (
     Arm,
     extension,
@@ -18,11 +20,7 @@ from pormake.rods_sheets.joint_lengths import (
     is_sound,
     strangeness,
 )
-from pormake.rods_sheets.periodic_builder import (
-    PeriodicBuilder,
-    find_doubts,
-    stack,
-)
+from pormake.rods_sheets.periodic_builder import PeriodicBuilder, stack
 from pormake.rods_sheets.poses import find_poses
 from pormake.rods_sheets.tests.test_block_net import rod, star
 from pormake.rods_sheets.tests.test_build_periodic import (
@@ -288,8 +286,10 @@ def test_an_unusual_length_is_named(bb):
     )
     assert not find_doubts(built)
     junctions = built.info["junctions"]
-    built.info["junctions"] = [replace(junctions[0], length=1.4), *junctions]
-    (doubt,) = find_doubts(built)
+    junctions = [replace(junctions[0], length=1.4), *junctions]
+    (doubt,) = describe_doubts(
+        junctions, built.atoms.get_chemical_symbols(), built.bonds
+    )
     assert "N-Zn measures 1.40 angstrom" in doubt
     assert "about 1.93" in doubt
 

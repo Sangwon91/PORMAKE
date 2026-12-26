@@ -53,32 +53,23 @@ on strands, are left to :mod:`~pormake.rods_sheets.mixed_nets`.
 from collections.abc import Mapping, Sequence
 from typing import TypedDict, Unpack
 
-import numpy as np
-from ase.data import atomic_numbers
-
 from ..assembly.builder import Builder
 from ..assembly.capping import find_stand_ins
-from ..assembly.contacts import CLASH_FRACTION
-from ..assembly.donors import describe_carbon_on_metals
+from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
-from ..blocks.metals import needs_donor
 from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .arrangements import find_arrangements
-from .block_net import Block, Junction
+from .block_net import Block
 
 # Whoever builds needs the error as well.
 from .block_net import PeriodicBuildError as PeriodicBuildError
 from .combining import N_REFINED
-from .joint_lengths import is_sound, usual_length
 from .layouts import SCORE_TOLERANCE
 from .mixed_nets import build_on_net, is_mixed
 from .parallel_framework import make_framework
 from .parallel_task import make_task
-
-# A bend that relaxes without much strain; larger ones are reported.
-LARGE_BEND = 10.0
 
 
 def stack(n_sheets: int = 1) -> Topology:
@@ -253,6 +244,9 @@ class PeriodicBuilder:
                 counts like a gap of 0.05 angstrom (square angstrom).
             ``max_rmsd``, ``mean_rmsd``
                 Root mean square gap of the linkers in angstrom.
+            ``doubts``
+                What speaks against the structure, in words, apart from atoms that
+                overlap. :func:`pormake.find_doubts` returns both.
 
         Raises
         ------
@@ -361,70 +355,3 @@ class PeriodicBuilder:
                 "mirror=False to keep all blocks as they are.",
                 " and ".join(sorted(mirrored)),
             )
-
-
-def find_doubts(framework: Framework) -> list[str]:
-    """Say in words what speaks against a framework of rods or sheets.
-
-    Parameters
-    ----------
-    framework : Framework
-        A framework made by :class:`PeriodicBuilder`.
-
-    Returns
-    -------
-    list of str
-        One text for each problem: overlapping atoms, and bonds between
-        blocks that are strongly bent, have an unusual length or join metal atoms
-        to carbon atoms that do not bind them. These are the warnings that the
-        builder logs for the best framework; :meth:`PeriodicBuilder.build_all`
-        returns others.
-    """
-    doubts = []
-    if (contact := framework.info["min_contact"]) < CLASH_FRACTION:
-        doubts.append(
-            f"Atoms overlap: the closest are at {100 * contact:.0f}% of "
-            "their van der Waals distance."
-        )
-    if (bend := framework.info["max_bend"]) > LARGE_BEND:
-        doubts.append(
-            "The linker does not suit the blocks: bonds between them are "
-            f"bent by up to {bend:.0f} degrees."
-        )
-    junctions = framework.info["junctions"]
-    return doubts + _odd_lengths(junctions) + _odd_donors(framework, junctions)
-
-
-def _odd_donors(
-    framework: Framework, junctions: Sequence[Junction]
-) -> list[str]:
-    """Name metal atoms that got a linker without a donor atom."""
-    pairs = {frozenset(junction.elements) for junction in junctions}
-    if not any("C" in pair and any(map(needs_donor, pair)) for pair in pairs):
-        return []
-    symbols = framework.atoms.get_chemical_symbols()
-    bonds = np.reshape(framework.bonds, (-1, 2))
-    doubt = describe_carbon_on_metals(symbols, bonds, bonds)
-    return [doubt] if doubt else []
-
-
-def _odd_lengths(junctions: Sequence[Junction]) -> list[str]:
-    """Name the elements whose bonds between blocks are too short or too long.
-
-    There is one sentence for each two of them, about the worst bond.
-    """
-    worst: dict[tuple[str, ...], tuple[float, str]] = {}
-    for junction in junctions:
-        one, other = (atomic_numbers[symbol] for symbol in junction.elements)
-        if is_sound(one, other, junction.length):
-            continue
-        pair = tuple(sorted(junction.elements))
-        usual = usual_length(one, other)
-        found = (
-            abs(junction.length - usual),
-            f"Bonds between blocks have an unusual length: {'-'.join(pair)} "
-            f"measures {junction.length:.2f} angstrom, and about {usual:.2f} "
-            "is common.",
-        )
-        worst[pair] = max(found, worst.get(pair, found))
-    return [sentence for _, sentence in worst.values()]

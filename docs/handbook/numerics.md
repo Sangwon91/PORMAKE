@@ -135,6 +135,8 @@ angle. All weights below are relative to the first term.
 | `STRAIGHT_LINKER_RADIUS` | 0.5 | `src/pormake/assembly/twist.py` | A linker without an atom farther from its axis has no twist |
 | `SAME_BLOCK` | 0.1 | `src/pormake/assembly/contacts.py` | When the contacts of a packed framework are measured, an image of a rod or sheet is the same block if it lies this close (ångström) to its axis or plane |
 | `CLASH_FRACTION` | 0.75 | `src/pormake/assembly/contacts.py` | Atoms overlap when they are closer than this fraction of the sum of their van der Waals radii. Hydrogens of two rings in one plane, which do occur in crystals, stay just above it |
+| `SAME_FRACTION` | 1e-4 | `src/pormake/assembly/contacts.py` | Of pairs of atoms that are as close as each other within this, the one with the lowest numbers is named |
+| `_MIN_HYDROGEN_BOND` | 1.5 | `src/pormake/assembly/doubts.py` | A hydrogen atom on N, O or F at least this far (ångström) from another such atom can be a hydrogen bond, and the warning says so. Strong ones measure 1.5 to 1.7 |
 | `DEFAULT_RADIUS` | 2.0 | `src/pormake/assembly/contacts.py` | Radius of metals that have no tabulated value |
 | `MIN_CELL_HEIGHT` | 2.0 | `src/pormake/assembly/contacts.py` | No sound structure has lattice planes closer than this. Contacts are not searched for in such a cell, because every atom has a nearly unlimited number of neighbours there |
 | `MAX_DENSITY` | 0.3 | `src/pormake/assembly/contacts.py` | The same for more atoms per cubic ångström than this. Diamond has 0.18 |
@@ -423,7 +425,7 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 | `MAX_REPEATS` | 4 | `src/pormake/rods_sheets/common_period.py` | Most periods of a block in that common period |
 | `MAX_GAP` | 0.5 | `src/pormake/rods_sheets/block_net.py` | A joint with a larger gap is not a bond any more, and the build is refused |
 | `MAX_BEND` | 30.0 | `src/pormake/rods_sheets/block_net.py` | The same for the bend |
-| `LARGE_BEND` | 10.0 | `src/pormake/rods_sheets/periodic_builder.py` | A smaller bend disappears when the structure is relaxed. A larger one gets a warning |
+| `LARGE_BEND` | 10.0 | `src/pormake/rods_sheets/joint_doubts.py` | A smaller bend disappears when the structure is relaxed. A larger one gets a warning |
 | `BEAM_WIDTH` | 300 | `src/pormake/rods_sheets/combining.py` | Partial arrangements kept during the search. In 114 builds, a search four times wider found nothing better |
 | `N_REFINED` | 48 | `src/pormake/rods_sheets/combining.py` | Arrangements that are refined afterwards, and the most that `build_all` returns. 16 are too few when each straight linker can turn in several ways |
 | `MAX_STEPS` | 100 | `src/pormake/rods_sheets/refinement.py` | Steps of one refinement. Arrangements that fit take 5 to 30 |

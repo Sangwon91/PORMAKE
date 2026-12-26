@@ -15,14 +15,13 @@ from numpy.typing import NDArray
 
 from ..assembly.contacts import closest_contact
 from ..assembly.fits import is_achiral
-from ..assembly.framework import Framework
+from ..assembly.framework import Framework, bond_images_of
 from ..assembly.owners import Owners, Placed, blocks_of, find_owners, slot_order
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.neighbor_list import NeighborList
 from ..nets.subgroups import INFO_KEY as _SYMMETRY_KEY
 from ..nets.topology import Topology
-from .pieces import bond_images_of
 
 
 class _Packing(TypedDict):
@@ -256,6 +255,7 @@ _SAME_FOR_ALL = (
     "settled_symmetry",
     "symmetrized",
     "folded",
+    "doubts",
 )
 
 

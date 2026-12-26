@@ -9,6 +9,7 @@ __all__ = [
     "capping",
     "contacts",
     "donors",
+    "doubts",
     "draws",
     "edge_ends",
     "fits",

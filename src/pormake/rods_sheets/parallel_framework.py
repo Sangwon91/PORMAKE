@@ -16,6 +16,7 @@ from ..nets.topology import Topology
 from .block_framework import PeriodicInfo
 from .block_net import Block
 from .fusing import closest, full_cell, fuse
+from .joint_doubts import describe_doubts
 from .junctions import measure
 from .layouts import Solution
 from .parallel_task import ParallelTask
@@ -60,6 +61,9 @@ def make_framework(
         "relax_obj": solution.misfit * len(whole.steps),
         "max_rmsd": max(rmsds, default=0.0),
         "mean_rmsd": float(np.mean(rmsds or [0.0])),
+        "doubts": describe_doubts(
+            junctions, merged.atoms.get_chemical_symbols(), merged.bonds
+        ),
     }
     return Framework(
         merged.atoms, merged.bonds, merged.bond_types, dict(info), wrap=wrap

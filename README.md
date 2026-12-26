@@ -116,6 +116,8 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | `loose_cell` | `"volume"` or `"shape"` if the blocks leave this property of the cell open, else `None`. The real material may then have another cell |
 | `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this |
 
+`pm.find_doubts(framework)` says in words what speaks against a structure, for example which two atoms overlap. An empty list means that nothing was found.
+
 `framework.atom_slots` tells for each atom of `framework.atoms` which slot, and so which block in `info["located_bbs"]`, it belongs to.
 
 PORMAKE reports each build on the screen. After `pm.log.disable_print()`, only warnings and errors appear, and `pm.log.start_file_log("build.log")` writes it to a file.

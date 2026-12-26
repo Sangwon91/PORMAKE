@@ -8,6 +8,7 @@ below it.
 """
 
 from collections.abc import Iterable, Mapping
+from typing import NamedTuple
 
 import ase
 import numpy as np
@@ -25,11 +26,33 @@ DEFAULT_RADIUS = 2.0
 # An image this close (angstrom) to where a rod or sheet goes on is part of it.
 SAME_BLOCK = 0.1
 
+# Pairs whose fractions differ by less are equally close.
+SAME_FRACTION = 1e-4
+
 # No sound structure has lattice planes this close (angstrom) or this many
 # atoms per cubic angstrom, diamond has 0.18. In such a cell every atom has an
 # unlimited number of others nearby, so contacts must not be searched for.
 MIN_CELL_HEIGHT = 2.0
 MAX_DENSITY = 0.3
+
+
+class ClosePair(NamedTuple):
+    """Two atoms that are not bonded.
+
+    Attributes
+    ----------
+    first, second : int
+        Their numbers.
+    distance : float
+        In angstrom.
+    fraction : float
+        The same as a fraction of the sum of their van der Waals radii.
+    """
+
+    first: int
+    second: int
+    distance: float
+    fraction: float
 
 
 def clash_radii(numbers: NDArray[np.int64]) -> NDArray[np.float64]:
@@ -124,7 +147,9 @@ def total_overlap(
     """
     if not has_room(len(atoms), atoms.cell[:]):
         return np.inf
-    fractions = _contacts(atoms, bonds, bond_images, blocks, CLASH_FRACTION)
+    fractions = _contacts(
+        atoms, bonds, bond_images, blocks, CLASH_FRACTION
+    ).fractions
     # Every pair is listed in both directions.
     return 0.5 * float(np.sum((1.0 - fractions / CLASH_FRACTION) ** 2))
 
@@ -156,8 +181,52 @@ def closest_contact(
     """
     if not has_room(len(atoms), atoms.cell[:]):
         return 0.0
-    fractions = _contacts(atoms, bonds, bond_images, blocks, 1.0, lattices)
-    return float(np.min(fractions, initial=1.0))
+    found = _contacts(atoms, bonds, bond_images, blocks, 1.0, lattices)
+    return float(np.min(found.fractions, initial=1.0))
+
+
+def closest_pair(
+    atoms: ase.Atoms,
+    bonds: ArrayLike,
+    bond_images: ArrayLike,
+    blocks: ArrayLike | None = None,
+    lattices: Mapping[int, NDArray[np.float64]] | None = None,
+) -> ClosePair | None:
+    """Return the atoms that :func:`closest_contact` is about.
+
+    The parameters are the same. Of pairs that are equally close, the one with the
+    lowest numbers is taken.
+
+    Returns
+    -------
+    ClosePair or None
+        ``None`` if no atoms are closer than the sum of their radii, or if the cell has
+        no room for them.
+    """
+    if not has_room(len(atoms), atoms.cell[:]):
+        return None
+    found = _contacts(atoms, bonds, bond_images, blocks, 1.0, lattices)
+    if not found.fractions.size:
+        return None
+    equal = np.flatnonzero(
+        found.fractions <= found.fractions.min() + SAME_FRACTION
+    )
+    k = equal[np.lexsort((found.second[equal], found.first[equal]))[0]]
+    return ClosePair(
+        int(found.first[k]),
+        int(found.second[k]),
+        float(found.distances[k]),
+        float(found.fractions[k]),
+    )
+
+
+class _Contacts(NamedTuple):
+    """Close pairs of atoms that are not bonded, one entry of each array for a pair."""
+
+    first: NDArray[np.int64]
+    second: NDArray[np.int64]
+    distances: NDArray[np.float64]
+    fractions: NDArray[np.float64]
 
 
 def _contacts(
@@ -167,18 +236,17 @@ def _contacts(
     blocks: ArrayLike | None,
     limit: float,
     lattices: Mapping[int, NDArray[np.float64]] | None = None,
-) -> NDArray[np.float64]:
-    """Return the distances of all close pairs that are not bonded.
+) -> _Contacts:
+    """Return all close pairs that are not bonded, each in both directions.
 
-    They are fractions of the sum of the van der Waals radii, and those below
-    ``limit`` are listed, every pair in both directions.
+    Those below ``limit`` are listed, a fraction of the sum of the van der Waals radii.
     """
     radii = clash_radii(atoms.numbers) * (limit / CLASH_FRACTION)
     first, second, distances, images = touching_pairs(
         atoms.positions, atoms.cell[:], radii
     )
     if not distances.size:
-        return distances
+        return _Contacts(first, second, distances, distances)
     near = pairs_within_two_bonds(
         np.reshape(bonds, (-1, 2)), np.reshape(bond_images, (-1, 3))
     )
@@ -194,8 +262,9 @@ def _contacts(
             outside = steps - steps @ np.linalg.pinv(lattice) @ lattice
             away[own] = np.linalg.norm(outside, axis=1) > SAME_BLOCK
         apart &= (blocks[first] != blocks[second]) | away
-    sums = radii[first[apart]] + radii[second[apart]]
-    return limit * distances[apart] / sums
+    first, second, distances = first[apart], second[apart], distances[apart]
+    fractions = limit * distances / (radii[first] + radii[second])
+    return _Contacts(first, second, distances, fractions)
 
 
 def row_codes(rows: NDArray[np.int64]) -> NDArray[np.int64]:

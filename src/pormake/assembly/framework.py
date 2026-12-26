@@ -416,3 +416,10 @@ class Framework:
         and keyword arguments are forwarded unchanged to ASE.
         """
         ase.visualize.view(self.atoms, *args, **kwargs)
+
+
+def bond_images_of(framework: Framework) -> NDArray[np.int64]:
+    """Return the images of all bonds, guessed if none were given."""
+    fractional = framework.atoms.get_scaled_positions(wrap=False)
+    images: NDArray[np.int64] = framework._images(fractional)
+    return images

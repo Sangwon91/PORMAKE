@@ -9,6 +9,7 @@ from typing import Any, NamedTuple
 
 from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
 from ..assembly.contacts import CLASH_FRACTION
+from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
@@ -18,7 +19,6 @@ from ..rods_sheets.periodic_builder import (
     N_REFINED,
     PeriodicBuilder,
     PeriodicBuildError,
-    find_doubts,
 )
 from .blocks import Block
 from .messages import Facts, SelectionError, allow_more, collect_warnings
