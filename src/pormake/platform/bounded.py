@@ -33,6 +33,8 @@ _PROCESSES = multiprocessing.get_context("spawn")
 
 # The right to ask Windows about a process: PROCESS_QUERY_LIMITED_INFORMATION.
 _MAY_ASK = 0x1000
+#: STILL_ACTIVE, what Windows gives as the exit code of a process that runs.
+_RUNNING = 259
 
 
 class _WindowsMemory(ctypes.Structure):
@@ -217,8 +219,7 @@ def memory_of(pid: int) -> int:
     Returns
     -------
     int
-        0 if it is unknown or the process has ended. On Windows, an ended
-        process has some kilobytes until its parent lets go of it.
+        0 if it is unknown or the process has ended.
     """
     if sys.platform == "linux":
         try:
@@ -240,11 +241,13 @@ def memory_of(pid: int) -> int:
         system = ctypes.WinDLL("kernel32")
         system.OpenProcess.restype = ctypes.c_void_p
         process = ctypes.c_void_p(system.OpenProcess(_MAY_ASK, False, pid))
-        memory = _WindowsMemory()
-        # Without the process, this fails and leaves everything at zero.
+        memory, state = _WindowsMemory(), ctypes.c_uint32()
+        # Without the process, both fail and leave everything at zero.
         system.K32GetProcessMemoryInfo(
             process, ctypes.byref(memory), ctypes.sizeof(memory)
         )
+        # An ended process keeps some kilobytes for a while.
+        system.GetExitCodeProcess(process, ctypes.byref(state))
         system.CloseHandle(process)
-        return int(memory.private)
+        return int(memory.private) if state.value == _RUNNING else 0
     return 0

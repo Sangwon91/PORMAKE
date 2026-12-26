@@ -75,14 +75,11 @@ def test_memory_of_another_process_is_known():
         assert here.poll(60)
         used = memory_of(process.pid)
     finally:
-        pid = process.pid
         process.kill()
         process.join()
-        # Windows forgets an ended process once nobody can ask for it.
-        process.close()
     # Python and what pytest imports take less than 150 MB.
     assert 200_000_000 < used < 350_000_000
-    assert memory_of(pid) == 0
+    assert memory_of(process.pid) == 0
 
 
 def test_a_plain_script_can_use_it(tmp_path):
