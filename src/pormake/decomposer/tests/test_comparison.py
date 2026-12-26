@@ -95,6 +95,45 @@ def test_only_symmetric_crystals_equal_their_mirror_images(low_symmetry, mof5):
     assert result.max_displacement < 0.01 and not result.is_mirrored
 
 
+@pytest.mark.parametrize("seed", range(3))
+def test_mirror_images_are_told_like_spglib_does(seed):
+    """Blocks of atoms with and without a mirror, in cells of their own shape."""
+    random = np.random.default_rng(seed)
+    half = random.random((6, 3)) * [9, 10, 5]
+    numbers = np.array([6, 6, 7, 8, 8, 30])
+    lattice = np.array([[9.0, 0, 0], [1.5, 10, 0], [0, 0, 11]])
+    chiral = Periodic(numbers, half, lattice)
+    images = {
+        "mirror": half * [1, 1, -1],
+        "inversion": -half,
+        # Glide planes have no point that stays in place.
+        "glide": half * [1, 1, -1] + lattice[0] / 2,
+    }
+    for name, image in images.items():
+        whole = Periodic(
+            np.tile(numbers, 2), np.concatenate([half, image]), lattice
+        )
+        for structure in (whole, disguised(whole, SHEARED, seed=seed)):
+            assert equals_mirror_image(structure), name
+            # Hydrogen does not count.
+            numbers_h = np.append(structure.numbers, 1)
+            place = structure.positions.mean(axis=0) + np.array([0.3, 0.1, 0.2])
+            positions = np.vstack([structure.positions, place])
+            assert equals_mirror_image(
+                Periodic(numbers_h, positions, structure.lattice)
+            )
+        whole.positions[0] += [0, 0, 0.3]
+        assert not equals_mirror_image(whole), name
+    # A screw axis alone turns, and mirrors nothing.
+    turned = Periodic(
+        np.tile(numbers, 2),
+        np.concatenate([half, half * [-1, -1, 1] + lattice[2] / 2]),
+        lattice,
+    )
+    assert not equals_mirror_image(turned)
+    assert not equals_mirror_image(chiral)
+
+
 def test_cells_that_are_no_multiples_of_each_other(low_symmetry):
     first = disguised(low_symmetry, np.diag([2, 1, 1]))
     second = disguised(low_symmetry, np.diag([1, 3, 1]), seed=2)

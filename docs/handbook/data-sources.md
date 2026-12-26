@@ -15,6 +15,7 @@
 | Older files of 53 of them | `src/pormake/database/bbs_before_repair/` | 53 | The same, see [below](#blocks-that-lacked-atoms) |
 | Rods, sheets and three linkers for them | `src/pormake/database/periodic_bbs/` | 1,695 rods, 406 sheets | The same, rods and sheets as extended XYZ with a lattice, and `index.tsv`, see [below](#rods-and-sheets-from-crystals) |
 | Symmetry operations | `src/pormake/nets/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
+| Names of space groups | `src/pormake/nets/space_group_settings.txt` | 752 settings | One setting per line: the number of the group, its Hall symbol, its Hermann-Mauguin symbols |
 
 `Database` finds the first two by file name. `load_periodic_block` in
 `src/pormake/blocks/periodic_index.py` finds the rods and sheets, and `Database.get_bb` asks it
@@ -27,6 +28,13 @@ operations are those of pymatgen, which older versions asked instead. The order 
 slot numbers, so **never sort this file or replace it by the output of another program**.
 `.github/scripts/list_space_groups.py` made it and can compare it with pymatgen. What a
 symbol without a setting means is decided in `with_default_setting` in `src/pormake/nets/net.py`.
+
+CIF files use many more names. The second table has them, from pymatgen and with those of
+older editions of the International Tables, such as `Cmca` for `Cmce` and `Fm3m` for `Fm-3m`. One
+name can stand for several settings: `P21/c` is written for all axes and for `P21/n`. Then
+`src/pormake/decomposer/cif_file.py` returns all that fit the cell, and
+`src/pormake/decomposer/crystal.py` takes the one that suits the atoms. Hall symbols are compared with
+their blanks, because `P 32` is another group than `P 3 2`.
 
 ## How a net is found
 

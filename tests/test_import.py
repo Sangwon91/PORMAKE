@@ -2,6 +2,7 @@ import subprocess
 import sys
 from importlib.metadata import metadata, version
 from importlib.resources import files
+from pathlib import Path
 
 import pytest
 
@@ -82,6 +83,24 @@ def test_star_import_brings_the_modules_that_scripts_use():
     exec("from pormake import *", names)
     assert names["log"] is pormake.log
     assert names["utils"] is pormake.utils
+
+
+def test_a_web_browser_can_take_crystals_apart():
+    """Its Python has neither spglib nor pymatgen and cannot start processes."""
+    crystals = Path(__file__).parent / "data" / "crystals"
+    code = f"""
+import sys
+for missing in ("spglib", "pymatgen", "_multiprocessing"):
+    sys.modules[missing] = None
+import pormake as pm
+parts = pm.decompose({str(crystals / "MOF-5.cif")!r})
+print(parts.net.name, parts.verify().is_reproduced, len(parts.build().atoms))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split()[-3:] == ["pcu", "True", "424"]
 
 
 def test_a_web_browser_can_build():

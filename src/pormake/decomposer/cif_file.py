@@ -16,13 +16,17 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-import spglib
 from ase.data import atomic_numbers
 from ase.geometry import cellpar_to_cell
 from ase.io.cif import CIFBlock, parse_cif
 from ase.spacegroup.spacegroup import parse_sitesym
 from numpy.typing import NDArray
 
+from ..nets.space_groups import (
+    Setting,
+    space_group_settings,
+    symmetry_operations,
+)
 from .errors import DecompositionError
 from .graph import Cell, subtract
 
@@ -487,20 +491,21 @@ def _operations(
             )
         return [(rotations, translations)]
 
-    given = [_first(block, [tag]) for tag in (*_HALL_NAMES, *_NAMES)]
-    names = [name for name in given if name]
+    halls = [name for tag in _HALL_NAMES if (name := _first(block, [tag]))]
+    names = [name for tag in _NAMES if (name := _first(block, [tag]))]
     number = _number(_first(block, _NUMBERS))
-    if not names and number is None:
+    if not halls and not names and number is None:
         notes.append(
             "The file says nothing about symmetry. It was taken to list all "
             "atoms of the unit cell."
         )
         return [(np.eye(3, dtype=int)[np.newaxis], np.zeros((1, 3)))]
-    settings = _settings(names, number, cell)
+    settings = _settings(halls, names, number, cell)
     if not settings:
         raise DecompositionError(
             "the file gives its symmetry only by name, and there is no space "
-            f"group {' / '.join(names) or int(number or 0)!r} for this unit cell"
+            f"group {' / '.join(halls + names) or int(number or 0)!r} for this "
+            "unit cell"
         )
     return settings
 
@@ -510,92 +515,106 @@ def _plain(name: str) -> str:
     return re.sub(r"[\s_'\"]", "", name).lower()
 
 
-@lru_cache(maxsize=1)
-def _space_groups() -> list[tuple[int, int, str, frozenset[str], str]]:
-    """Return the names of all 530 settings of the space groups.
+def _plain_hall(symbol: str) -> str:
+    """Return a Hall symbol in small letters with single spaces.
 
-    Returns
-    -------
-    list of (int, int, str, frozenset, str)
-        Number of the setting, number of the space group, Hall symbol,
-        Hermann-Mauguin symbols, and what tells this setting from others with the same
-        symbols, such as ``"2"`` for the second origin.
+    They matter, and so do quotation marks: ``P 32`` is P3_2, ``P 3 2`` is P312, and
+    ``P 3 2"`` is P321.
     """
-    settings = []
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        for hall in range(1, 531):
-            group = spglib.get_spacegroup_type(hall)
-            if group is None:
-                continue
-            names = (
-                group.international_short,
-                group.international_full,
-                *group.international.split("="),
-            )
-            settings.append(
-                (
-                    hall,
-                    group.number,
-                    _plain(group.hall_symbol),
-                    frozenset(map(_plain, names)),
-                    group.choice.lower(),
-                )
-            )
-    return settings
+    return " ".join(symbol.replace("_", " ").split()).lower()
+
+
+@lru_cache(maxsize=1)
+def _known_settings() -> list[tuple[Setting, str, frozenset[str]]]:
+    """Return every setting with its Hall symbol and its other names, made plain."""
+    return [
+        (
+            setting,
+            _plain_hall(setting.hall_symbol),
+            frozenset(map(_plain, setting.names)),
+        )
+        for setting in space_group_settings()
+    ]
 
 
 def _settings(
-    names: Iterable[str], number: float | None, cell: NDArray[np.float64]
+    hall_symbols: Iterable[str],
+    names: Iterable[str],
+    number: float | None,
+    cell: NDArray[np.float64],
 ) -> list[SymmetryOperations]:
-    """Return the operations of all settings that a name can stand for."""
-    names = {_plain(name) for name in names}
-    # The mark of the setting follows the name, as in "R-3m:H" or, for the first and
-    # the second origin, "Fd-3m:1" and "Fd-3m:2" or "Fd-3mS" and "Fd-3mZ".
-    marked = [_split_mark(name) for name in names]
-    short = {name for name, _ in marked}
-    marks = tuple(mark for _, mark in marked if mark)
-    groups = _space_groups()
-    by_name = [
-        (hall, choice)
-        for hall, _, _, known, choice in groups
-        if known & (names | short)
-    ]
-    for halls in (
-        [hall for hall, _, symbol, _, _ in groups if symbol in names],
-        [hall for hall, choice in by_name if choice in marks],
-        # With other axes, the mark of spglib goes on, as in "2cab".
+    """Return the operations of all settings that the names can stand for."""
+    halls = set(map(_plain_hall, hall_symbols))
+    # Some files have a Hermann-Mauguin symbol in the place of the Hall symbol.
+    marked = {_split_mark(_plain(name)) for name in (*names, *hall_symbols)}
+    marked |= {(_without_axes(name), mark) for name, mark in marked}
+    known = _known_settings()
+    for found in (
+        [setting for setting, hall, _ in known if hall in halls],
         [
-            hall
-            for hall, choice in by_name
-            if marks and choice.startswith(marks)
+            setting
+            for setting, _, symbols in known
+            if any(
+                name in symbols and mark == setting.mark.lower()
+                for name, mark in marked
+            )
         ],
-        [hall for hall, _ in by_name],
-        [hall for hall, group, _, _, _ in groups if group == number],
+        # The mark is missing, or no setting has it.
+        [
+            setting
+            for setting, _, symbols in known
+            if any(name in symbols for name, _ in marked)
+        ],
+        [
+            setting
+            for setting, _, _ in known
+            if setting.number == number and setting.is_usual
+        ],
     ):
-        candidates = []
-        for hall in halls:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", DeprecationWarning)
-                data = spglib.get_symmetry_from_database(hall)
-            if data is not None and _fits_cell(data["rotations"], cell):
-                candidates.append(
-                    (
-                        data["rotations"].astype(int),
-                        data["translations"].astype(float),
-                    )
-                )
+        candidates = [_operations_of(setting) for setting in found]
+        candidates = [
+            operations
+            for operations in candidates
+            if _fits_cell(operations[0], cell)
+        ]
         if candidates:
             return candidates
     return []
 
 
+def _operations_of(setting: Setting) -> SymmetryOperations:
+    """Return the operations of a setting, the identity in front."""
+    rotations, translations = symmetry_operations(setting.symbol)
+    # Atoms then come out where the file has them, followed by their copies.
+    moves = np.abs(rotations - np.eye(3)).sum(axis=(1, 2)) + np.abs(
+        translations
+    ).sum(axis=1)
+    order = np.argsort(moves > 0, kind="stable")
+    return rotations[order].astype(int), translations[order]
+
+
 def _split_mark(name: str) -> tuple[str, str]:
-    """Return the name of a space group without the mark of the setting, and that."""
+    """Return the name of a space group and the mark of the setting behind it.
+
+    The mark is the origin or the kind of axes, as in "R-3m:H", "R-3mH", "Fd-3m:2" and
+    "Fd-3mZ". Some programs add other axes, as in "2cab".
+    """
     name, _, mark = name.partition(":")
-    if not mark and (match := re.fullmatch(r"(.*[a-z0-9/-])([sz])", name)):
-        return match[1], {"s": "1", "z": "2"}[match[2]]
-    return name, mark
+    # No symbol itself ends with one of these letters.
+    if not mark and name[-1:] in ("s", "z", "h", "r"):
+        name, mark = name[:-1], {"s": "1", "z": "2"}.get(name[-1], name[-1])
+    return name, mark[:1]
+
+
+def _without_axes(name: str) -> str:
+    """Return ``"pnma"`` for ``"p21/n21/m21/a"``.
+
+    The table has such long symbols only for one setting of every group. A name with one
+    axis and one plane, such as ``"p21/c"``, is a short symbol already.
+    """
+    if name.count("/") < 2:
+        return name
+    return re.sub(r"(?<=[a-z])21?/(?=[a-z])", "", name)
 
 
 def _fits_cell(

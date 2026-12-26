@@ -7,6 +7,8 @@ import spglib
 from pormake.decomposer.cif_file import read_cif
 from pormake.decomposer.crystal import read_crystal
 from pormake.decomposer.errors import DecompositionError
+from pormake.nets.group_names import name_space_group
+from pormake.nets.operations import Operations
 
 CELL = """data_{name}
 _cell_length_a 10.000(1)
@@ -198,6 +200,56 @@ def test_origin_is_the_one_that_suits_the_atoms(tmp_path):
     assert counts == [8, 8]
 
 
+CELLS = {
+    "triclinic": "10 11 13 80 85 95",
+    "monoclinic": "10 11 13 90 95 90",
+    "orthorhombic": "10 11 13 90 90 90",
+    "tetragonal": "10 10 13 90 90 90",
+    "hexagonal": "10 10 13 90 90 120",
+    "rhombohedral": "10 10 10 80 80 80",
+    "cubic": "10 10 10 90 90 90",
+}
+
+
+def operations_of(path, cell, header):
+    """Return what a file with one atom in a general place says about symmetry."""
+    tags = ("length_a", "length_b", "length_c")
+    tags += ("angle_alpha", "angle_beta", "angle_gamma")
+    values = zip(tags, CELLS[cell].split(), strict=True)
+    path.write_text(
+        "data_a\n"
+        + "".join(f"_cell_{tag} {value}\n" for tag, value in values)
+        + f"{header}\n"
+        + "loop_\n_atom_site_label\n_atom_site_fract_x\n"
+        + "_atom_site_fract_y\n_atom_site_fract_z\nC1 0.11 0.13 0.17\n",
+        encoding="utf-8",
+    )
+    return read_cif(path).operations
+
+
+def as_set(rotations, translations):
+    """Return operations as whole numbers, translations in 24ths of a cell."""
+    shifts = np.rint(np.asarray(translations) * 24).astype(int) % 24
+    rotations = np.rint(rotations).astype(int).reshape(-1, 9)
+    return frozenset(map(tuple, np.hstack([rotations, shifts]).tolist()))
+
+
+def of_spglib(hall):
+    """Return the operations of a setting as spglib has them."""
+    data = spglib.get_symmetry_from_database(hall)
+    return as_set(data["rotations"], data["translations"])
+
+
+def cell_for(hall):
+    """Return the kind of cell that a setting belongs to."""
+    group = spglib.get_spacegroup_type(hall)
+    if group.choice == "R":
+        return "rhombohedral"
+    kinds = ("triclinic", "monoclinic", "orthorhombic", "tetragonal")
+    kinds += ("hexagonal", "cubic")
+    return kinds[np.searchsorted([2, 15, 74, 142, 194], group.number)]
+
+
 def _marked_settings():
     """Yield names of groups with two origins or two kinds of axes, with their marks."""
     for hall in range(1, 531):
@@ -213,32 +265,89 @@ def _marked_settings():
 @pytest.mark.parametrize(("hall", "name"), _marked_settings())
 def test_the_mark_of_the_setting_counts(tmp_path, hall, name):
     """An atom in a general place would fit any of them."""
-    expected = spglib.get_symmetry_from_database(hall)
-    number = spglib.get_spacegroup_type(hall).number
-    angles, lengths = "90 90 90", "10 10 10"
-    if name.endswith("H"):
-        angles, lengths = "90 90 120", "10 10 13"
-    elif name.endswith("R"):
-        angles = "80 80 80"
-    elif number < 75:
-        lengths = "10 11 13"
-    elif number < 195:
-        lengths = "10 10 13"
-    tags = ("length_a", "length_b", "length_c")
-    tags += ("angle_alpha", "angle_beta", "angle_gamma")
-    values = zip(tags, f"{lengths} {angles}".split(), strict=True)
-    path = tmp_path / "a.cif"
-    path.write_text(
-        "data_a\n"
-        + "".join(f"_cell_{tag} {value}\n" for tag, value in values)
-        + f"_space_group_name_H-M_alt '{name}'\n"
-        + "loop_\n_atom_site_label\n_atom_site_fract_x\n"
-        + "_atom_site_fract_y\n_atom_site_fract_z\nC1 0.11 0.13 0.17\n",
-        encoding="utf-8",
+    first, *_ = operations_of(
+        tmp_path / "a.cif",
+        cell_for(hall),
+        f"_space_group_name_H-M_alt '{name}'",
     )
-    [(rotations, translations)] = read_cif(path).operations
-    assert (rotations == expected["rotations"]).all()
-    assert translations == pytest.approx(expected["translations"])
+    assert as_set(*first) == of_spglib(hall)
+    # The atoms of the file come first, and their copies after.
+    assert (first[0][0] == np.eye(3)).all() and not first[1][0].any()
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_all_settings_are_found_by_every_name(tmp_path):
+    """Those of spglib, which shares no table with this package."""
+    path = tmp_path / "a.cif"
+    for hall in range(1, 531):
+        group, expected = spglib.get_spacegroup_type(hall), of_spglib(hall)
+        names = {group.international_short, group.international_full}
+        names.update(group.international.split(" = "))
+        symbol, cell = group.hall_symbol, cell_for(hall)
+        if cell == "monoclinic":
+            # The special axis can be any of the three.
+            cell = "orthorhombic"
+        [found] = operations_of(
+            path, cell, f"_space_group_name_Hall\n;{symbol}\n;"
+        )
+        assert as_set(*found) == expected, symbol
+        for name in names:
+            found = operations_of(
+                path, cell, f"_space_group_name_H-M_alt '{name}'"
+            )
+            found = [as_set(*operations) for operations in found]
+            assert expected in found, (name, symbol)
+
+
+@pytest.mark.parametrize(
+    ("tag", "name", "cell", "number"),
+    [
+        # Without blanks, these are the Hall symbols of other groups.
+        ("_symmetry_space_group_name_H-M", "P 42", "tetragonal", 77),
+        ("_symmetry_space_group_name_Hall", "P 4 2", "tetragonal", 89),
+        ("_symmetry_space_group_name_H-M", "P 32", "hexagonal", 145),
+        ("_symmetry_space_group_name_Hall", "P 3 2", "hexagonal", 149),
+        ("_symmetry_space_group_name_Hall", 'P 3 2"', "hexagonal", 150),
+        ("_symmetry_space_group_name_H-M", "P 3 1 2", "hexagonal", 149),
+        ("_symmetry_space_group_name_H-M", "P 62", "hexagonal", 171),
+        # Names of older editions, and those that programs write.
+        ("_symmetry_space_group_name_H-M", "C m c a", "orthorhombic", 64),
+        ("_symmetry_space_group_name_H-M", "A b a 2", "orthorhombic", 41),
+        ("_symmetry_space_group_name_H-M", "F m 3 m", "cubic", 225),
+        ("_symmetry_space_group_name_H-M", "P 21/n", "monoclinic", 14),
+        ("_symmetry_space_group_name_H-M", "I 2/a", "monoclinic", 15),
+        ("_symmetry_space_group_name_H-M", "R -3 m H", "hexagonal", 166),
+        ("_symmetry_space_group_name_H-M", "R3cr", "rhombohedral", 161),
+        (
+            "_symmetry_space_group_name_H-M",
+            "P 21/m 21/c 21/n",
+            "orthorhombic",
+            62,
+        ),
+        # A Hermann-Mauguin symbol in the wrong place.
+        ("_symmetry_space_group_name_Hall", "F m -3 m", "cubic", 225),
+    ],
+)
+def test_names_that_are_easily_mistaken(tmp_path, tag, name, cell, number):
+    path = tmp_path / "a.cif"
+    [(rotations, translations)] = operations_of(path, cell, f"{tag} '{name}'")
+    _, first = np.unique(rotations, axis=0, return_index=True)
+    first = np.sort(first)
+    is_shift = (rotations == np.eye(3)).all(axis=(1, 2))
+    operations = Operations(
+        rotations[first], translations[first], translations[is_shift]
+    )
+    _, found = name_space_group(read_cif(path).cell, operations)
+    assert found == number
+
+
+def test_the_first_setting_is_the_usual_one(tmp_path):
+    """If the cell does not tell the axis and all atoms fit, it is b."""
+    first, *others = operations_of(
+        tmp_path / "a.cif", "orthorhombic", "_symmetry_space_group_name_H-M P2"
+    )
+    assert len(others) == 2
+    assert first[0].tolist()[1] == np.diag([-1, 1, -1]).tolist()
 
 
 def test_rhombohedral_axes_are_told_by_the_cell(tmp_path):

@@ -5,6 +5,7 @@ The modules are the stages of one calculation. See the handbook for their order.
 
 # The modules that other folders may use.
 __all__ = [
+    "atom_symmetry",
     "builder",
     "capping",
     "contacts",
