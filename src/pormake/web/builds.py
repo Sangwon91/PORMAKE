@@ -13,7 +13,7 @@ from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
 from ..rods_sheets.common_period import MAX_REPEATS
 from ..rods_sheets.periodic_builder import (
@@ -21,7 +21,6 @@ from ..rods_sheets.periodic_builder import (
     PeriodicBuilder,
     PeriodicBuildError,
 )
-from .blocks import Block
 from .messages import Facts, SelectionError, allow_more, collect_warnings
 from .packings import count_nets, describe_packing
 from .selection import (
@@ -61,10 +60,7 @@ def check_size(
             continue
         size = block.n_atoms
         if blocks.missing and i in blocks.missing.slots:
-            n_cap = max(
-                cap.n_atoms - 1 if isinstance(cap, BuildingBlock) else 1
-                for cap in (blocks.cap, blocks.metal_cap)
-            )
+            n_cap = max(map(_count_cap_atoms, (blocks.cap, blocks.metal_cap)))
             size = block.n_connection_points * n_cap
         n_atoms += size * counts.get(i, 1)
     total = round(n_atoms * copies)
@@ -73,6 +69,15 @@ def check_size(
             f"This structure would have about {total} atoms. The web page "
             f"builds at most {max_atoms}." + allow_more("--max-atoms")
         )
+
+
+def _count_cap_atoms(cap: str | BuildingBlock | None) -> int:
+    """Return how many atoms a cap adds, at least one if it is no block."""
+    match cap:
+        case BuildingBlock():
+            return cap.n_atoms - 1
+        case str() | None:
+            return 1
 
 
 def _count_copies(topology: Topology, blocks: Blocks) -> dict[int, float]:

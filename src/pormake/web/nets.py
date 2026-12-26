@@ -197,6 +197,8 @@ def read_net(net: Net, text: str, max_slots: int) -> OpenNet | SelectionError:
     error for the user instead of raising it.
     """
     with collect_warnings() as warnings:
+        # Those of a file that could not be read are not known.
+        entries: tuple[str, ...] = ()
         try:
             nets = parse_cgd(text, source=net.name)
             entries = tuple(entry.name for entry in nets)
@@ -319,9 +321,11 @@ def list_edge_types(topology: Topology) -> list[EdgeType]:
 
 def format_edge_type(edge_type: EdgeType | int) -> str:
     """Write an edge type the way :func:`parse_edge_type` reads it."""
-    if isinstance(edge_type, int):
-        return str(edge_type)
-    return f"{edge_type[0]}-{edge_type[1]}"
+    match edge_type:
+        case int():
+            return str(edge_type)
+        case (first, second):
+            return f"{first}-{second}"
 
 
 def describe_topology(opened: OpenNet) -> Facts:

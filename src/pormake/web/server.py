@@ -8,9 +8,9 @@ import socketserver
 import sys
 import threading
 import webbrowser
-from collections.abc import Iterator
+from collections.abc import Generator
 from types import FrameType, TracebackType
-from typing import TypedDict, Unpack
+from typing import TypedDict, Unpack, override
 from wsgiref.simple_server import (
     ServerHandler,
     WSGIRequestHandler,
@@ -64,9 +64,10 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
             host, port, type=socket.SOCK_STREAM
         )[0]
         # The standard library also types the addresses of Python without IPv6.
-        super().__init__(address, _RequestHandler)  # type: ignore[arg-type]
+        super().__init__(address, _RequestHandler)  # pyright: ignore[reportArgumentType]
         self.set_app(app)
 
+    @override
     def server_bind(self) -> None:
         """Bind without looking up the name of this computer.
 
@@ -78,11 +79,13 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
         self.server_name = str(name)
         self.setup_environ()
 
+    @override
     def server_close(self) -> None:
         """Stop listening and remove what the page keeps on the disk."""
         super().server_close()
         self.page.close()
 
+    @override
     def process_request(
         self, request: _Request, client_address: object
     ) -> None:
@@ -92,6 +95,7 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
         else:
             self.shutdown_request(request)
 
+    @override
     def process_request_thread(
         self, request: _Request, client_address: object
     ) -> None:
@@ -101,6 +105,7 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
         finally:
             self._places.release()
 
+    @override
     def handle_error(self, request: _Request, client_address: object) -> None:
         """Print a traceback, except for lost connections."""
         if not isinstance(sys.exception(), _LOST_CONNECTION):
@@ -110,8 +115,18 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
 class _QuietHandler(ServerHandler):
     """Run the application for one request."""
 
-    request_handler: WSGIRequestHandler
+    def __init__(self, request: WSGIRequestHandler) -> None:
+        # The types of the standard library do not fit each other here, but its own
+        # handler makes the same call.
+        super().__init__(
+            request.rfile,
+            request.wfile,  # pyright: ignore[reportArgumentType]
+            request.get_stderr(),
+            request.get_environ(),
+        )
+        self.request_handler = request
 
+    @override
     def log_exception(self, exc_info: _ExceptionInfo) -> None:
         """Print a traceback, except for lost connections."""
         if not isinstance(exc_info[1], _LOST_CONNECTION):
@@ -122,11 +137,14 @@ class _RequestHandler(WSGIRequestHandler):
     """Serve one connection without logging it."""
 
     timeout = _IDLE_SECONDS
-    server: _Server
+    # Nothing has been read yet.
+    raw_requestline = b""
 
+    @override
     def log_message(self, format: str, *args: object) -> None:
         """Stay quiet: the terminal is for errors and the address."""
 
+    @override
     def handle(self) -> None:
         """Handle a request like the base class, but with our own handler."""
         self.raw_requestline = self.rfile.readline(65537)
@@ -136,15 +154,9 @@ class _RequestHandler(WSGIRequestHandler):
             return
         if not self.parse_request():
             return
-        # The types of the standard library do not fit each other here, but its own
-        # handler makes the same call.
-        handler = _QuietHandler(
-            self.rfile,
-            self.wfile,  # type: ignore[arg-type]
-            self.get_stderr(),
-            self.get_environ(),
-        )
-        handler.request_handler = self
+        handler = _QuietHandler(self)
+        # Nothing else makes objects of this class.
+        assert isinstance(self.server, _Server)
         if page := self.server.get_app():
             handler.run(page)
 
@@ -217,7 +229,7 @@ class _AskedToEnd(BaseException):
 
 
 @contextlib.contextmanager
-def _ends_on_signals() -> Iterator[None]:
+def _ends_on_signals() -> Generator[None, None, None]:
     """End the block, with all that it cleans up, when a signal asks for it.
 
     By default these signals end a program on the spot. Only the main thread
@@ -231,7 +243,7 @@ def _ends_on_signals() -> Iterator[None]:
             s for s in found if s and signal.getsignal(s) is signal.SIG_DFL
         ]
 
-    def end(number: int, frame: FrameType | None) -> None:
+    def end(_number: int, _frame: FrameType | None) -> None:
         # A closed terminal is often followed by the other signal, which must
         # not stop the cleaning.
         for each in signals:

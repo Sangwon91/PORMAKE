@@ -19,7 +19,7 @@ from ..blocks.building_block import BuildingBlock
 from ..blocks.single_atoms import ELEMENTS
 from ..packing.supercells import make_supercell
 from .blocks import short_name
-from .defects import is_less_than_one
+from .defects import USUAL_CAP, is_less_than_one
 from .python_code import quote, wrap, write_load
 
 
@@ -46,7 +46,7 @@ class Changes:
     slots: tuple[int, ...] = ()
     drawn: Mapping[str, str] = field(default_factory=dict)
     seed: int = 1
-    cap: str = "H"
+    cap: str = USUAL_CAP
     metal_cap: str = ""
 
     def __bool__(self) -> bool:
@@ -78,7 +78,7 @@ class Changes:
         words.append("missing")
         if self.drawn and self.seed != 1:
             words.append(f"seed-{self.seed}")
-        if self.cap != "H":
+        if self.cap != USUAL_CAP:
             words.append(f"{short_name(self.cap)}-caps")
         if self.metal_cap:
             words.append(f"{short_name(self.metal_cap)}-on-metals")
@@ -172,7 +172,7 @@ def write_changes(changes: Changes, loaded: Collection[str]) -> list[str]:
             f"framework = pm.make_supercell(framework, {changes.cells})"
         )
     caps = []
-    if changes.cap != "H":
+    if changes.cap != USUAL_CAP:
         caps.append("cap" if "cap" in loaded else quote(changes.cap))
     if changes.metal_cap:
         own = "metal_cap" if "metal_cap" in loaded else quote(changes.metal_cap)

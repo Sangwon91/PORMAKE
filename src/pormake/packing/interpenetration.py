@@ -460,13 +460,13 @@ class Nets:
                 b_ub=distances / sums,
                 bounds=[(-stride, stride)] * 3 + [(0, None)],
             )
-            now = 0.0
-            if solution.success:
+            if solution.success and solution.x is not None:
                 moved = position + solution.x[:3]
                 now = float(self.around.ratios(corners + moved, radii).min())
-            if now > room + SAME_ROOM / 20:
-                position, room = moved, now
-            elif stride > 1e-3:
+                if now > room + SAME_ROOM / 20:
+                    position, room = moved, now
+                    continue
+            if stride > 1e-3:
                 stride /= 4
             else:
                 break

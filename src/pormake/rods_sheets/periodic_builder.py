@@ -68,7 +68,7 @@ from ..platform.log import logger
 
 # Whoever builds needs the error as well.
 from .block_net import PeriodicBuildError as PeriodicBuildError
-from .combining import N_REFINED
+from .combining import N_REFINED as N_REFINED  # The page counts with it, too.
 from .larger_cells import arrange
 from .layouts import SCORE_TOLERANCE
 from .mixed_nets import build_on_net, is_mixed

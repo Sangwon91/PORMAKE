@@ -7,7 +7,7 @@ given one.
 
 import dataclasses
 from dataclasses import dataclass
-from typing import Any, NamedTuple, NotRequired, TypedDict
+from typing import Any, Literal, NamedTuple, NotRequired, TypedDict
 
 import ase
 import numpy as np
@@ -18,16 +18,16 @@ from ..assembly.fits import is_achiral
 from ..assembly.framework import Framework, bond_images_of
 from ..assembly.owners import Owners, Placed, blocks_of, find_owners, slot_order
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.neighbor_list import NeighborList
 from ..nets.subgroups import INFO_KEY as _SYMMETRY_KEY
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 
 
 class _Packing(TypedDict):
     """What the entry ``packing`` of ``info`` says about every packing."""
 
-    kind: str
     summary: str
     copies: int
     room: float
@@ -38,6 +38,7 @@ class _Packing(TypedDict):
 class LayerPacking(_Packing):
     """The entry ``packing`` for stacked layers."""
 
+    kind: Literal["layers"]
     stacking: str
     offsets: NDArray[np.float64]
     spacing: float
@@ -48,6 +49,7 @@ class LayerPacking(_Packing):
 class CopyPacking(_Packing):
     """The entry ``packing`` for copies that are put into each other."""
 
+    kind: Literal["interpenetration"]
     inverted: bool
     shifts: NDArray[np.float64]
 
@@ -337,7 +339,7 @@ def _carry_by_slot(
     number[slots] = np.arange(n)
     copies = range(len(placements))
     if info.get("located_bbs") is not None:
-        moves = part.block_cells @ net.atoms.cell.array
+        moves = part.block_cells @ cell_of(net.atoms)
         carried["located_bbs"] = [
             _move_blocks(info["located_bbs"][slot], sign, moves[slot], shift)
             for sign, shift in placements
@@ -373,11 +375,13 @@ def _carry_by_slot(
     return carried
 
 
-def _is_chiral(block: BuildingBlock | PeriodicBlock) -> bool:
+def _is_chiral(block: Block) -> bool:
     """Return whether a block of any kind differs from its mirror image."""
-    if isinstance(block, PeriodicBlock):
-        return block.is_chiral
-    return not is_achiral(block)
+    match block:
+        case PeriodicBlock():
+            return block.is_chiral
+        case BuildingBlock():
+            return not is_achiral(block)
 
 
 def _count_mirrored(
@@ -482,23 +486,34 @@ def _move_blocks(
 
 
 def _move(
-    block: BuildingBlock | PeriodicBlock,
+    block: Block,
     sign: int,
     move: NDArray[np.float64],
     shift: NDArray[np.float64],
-) -> BuildingBlock | PeriodicBlock:
+) -> Block:
     """Return a copy of a block that was moved by ``move`` before the inversion."""
+    match block:
+        case BuildingBlock():
+            return _move_atoms(block, sign, move, shift)
+        case PeriodicBlock():
+            return _move_atoms(block, sign, move, shift)
+
+
+def _move_atoms[Kind: (BuildingBlock, PeriodicBlock)](
+    block: Kind,
+    sign: int,
+    move: NDArray[np.float64],
+    shift: NDArray[np.float64],
+) -> Kind:
+    """Do the same for a block of a known kind."""
     copy, original = block.copy(), block.replaces
     copy.atoms.set_positions(sign * (block.atoms.positions + move) + shift)
-    if isinstance(block, PeriodicBlock) and isinstance(copy, PeriodicBlock):
-        copy.bond_vectors = sign * block.bond_vectors
+    match copy:
+        case PeriodicBlock():
+            copy.bond_vectors = sign * copy.bond_vectors
+        case BuildingBlock():
+            pass
     if original is not None:
         # The block that is missing goes along with its caps.
-        other = _move(original, sign, move, shift)
-        if isinstance(copy, PeriodicBlock):
-            assert isinstance(other, PeriodicBlock)
-            copy.replaces = other
-        else:
-            assert isinstance(other, BuildingBlock)
-            copy.replaces = other
+        copy.replaces = _move_atoms(original, sign, move, shift)
     return copy

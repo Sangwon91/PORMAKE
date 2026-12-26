@@ -21,7 +21,7 @@ from ..assembly.locator import Locator
 from ..blocks import single_atoms
 from ..blocks.block_file import read_building_block_xyz
 from ..blocks.building_block import BuildingBlock, find_defect
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..blocks.periodic_index import (
     load_periodic_block,
     periodic_block_index,
@@ -46,7 +46,6 @@ _HYDROGEN_BOND = 2.3
 # the caller stops in between.
 _COMPARED_AT_ONCE = 16
 
-Block = BuildingBlock | PeriodicBlock
 #: Loads the block that a reference stands for.
 BlockLoader = Callable[[str], Block]
 
@@ -95,12 +94,14 @@ def resolve_reference(reference: str, load: BlockLoader) -> Block:
     block = load(name)
     if not mirrored:
         return block
-    if isinstance(block, PeriodicBlock):
-        raise SelectionError(
-            f"{name} is a {kind_of(block)}. Whether those are mirrored is "
-            "chosen for the whole structure."
-        )
-    return block.make_chiral_building_block()
+    match block:
+        case BuildingBlock():
+            return block.make_chiral_building_block()
+        case PeriodicBlock():
+            raise SelectionError(
+                f"{name} is a {kind_of(block)}. Whether those are mirrored is "
+                "chosen for the whole structure."
+            )
 
 
 def is_periodic(node_bbs: Mapping[int, Block | None]) -> bool:
@@ -180,14 +181,14 @@ def read_block_file(path: Path) -> Block:
         if n_declared < 1:
             raise ValueError("the number of atoms must be positive")
         atoms = read_building_block_xyz(path)
-        block: Block
         problem = _find_problem_in_file(atoms, n_declared)
+        block: Block | None = None
         if not problem and repeats:
-            block = rod = PeriodicBlock(path)
-            problem = _find_loose_point(rod)
+            block = PeriodicBlock(path)
+            problem = _find_loose_point(block)
         elif not problem:
-            block = molecule = BuildingBlock(path)
-            problem = _find_problem(molecule, atoms.info["bonds"] is not None)
+            block = BuildingBlock(path)
+            problem = _find_problem(block, atoms.info["bonds"] is not None)
     except Exception as error:
         detail = str(error) if isinstance(error, ValueError) else repr(error)
         detail = detail.removeprefix(f"{path.stem}: ")
@@ -196,7 +197,7 @@ def read_block_file(path: Path) -> Block:
             f"{path.name} is not a readable {kind} ({detail}). "
             + (_LATTICE_FORMAT if has_lattice else _XYZ_FORMAT)
         ) from error
-    if problem:
+    if block is None or problem:
         raise SelectionError(f"{path.name} cannot be used: {problem}")
     return block
 
@@ -293,9 +294,11 @@ def describe_bonding(block: Block) -> str:
 
     Two molecules that hydrogen bonds hold together make one linker.
     """
-    if isinstance(block, PeriodicBlock):
-        return ""
-    bonds = np.asarray(block.bonds, dtype=int).reshape(-1, 2)
+    match block:
+        case PeriodicBlock():
+            return ""
+        case BuildingBlock():
+            bonds = np.asarray(block.bonds, dtype=int).reshape(-1, 2)
     links = coo_matrix(
         (np.ones(len(bonds)), bonds.T), shape=(block.n_atoms,) * 2
     )

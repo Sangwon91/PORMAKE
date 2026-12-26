@@ -4,7 +4,7 @@ import argparse
 import sys
 from typing import TYPE_CHECKING
 
-from . import arguments
+from .arguments import Commands, count
 from .messages import explain, show_only_warnings
 
 if TYPE_CHECKING:
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 _MOST_LISTED = 20
 
 
-def add_to(commands: arguments.Commands) -> None:
+def add_to(commands: Commands) -> None:
     """Describe ``pormake topology`` and its options to the parser of the commands."""
     topology = commands.add_parser(
         "topology",
@@ -28,7 +28,7 @@ def add_to(commands: arguments.Commands) -> None:
     topology.add_argument(
         "--fits",
         metavar="N",
-        type=arguments.count,
+        type=count,
         default=5,
         help="number of building blocks to list per node type; 0 skips the "
         "comparison, which can take a minute (default: %(default)s)",

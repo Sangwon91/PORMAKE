@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable, Iterator
 from http import HTTPStatus
+from typing import Literal
 
 from .messages import Facts, Failure
 from .processes import Events
@@ -32,7 +33,7 @@ class Response:
 
 #: Method, pattern of the path, and what answers it. A POST request gives the answer its
 #: body first; the groups of the pattern follow.
-type Route = tuple[str, str, Callable[..., Response]]
+type Route = tuple[Literal["GET", "POST"], str, Callable[..., Response]]
 
 
 def json_response(
@@ -63,15 +64,18 @@ def stream(
         try:
             yield b"\n"
             for event in events:
-                if isinstance(event, Failure):
-                    event = explain(event)
-                if event is None:
-                    yield b"\n"
-                    continue
-                kept = event.pop("kept", None) if keep else None
+                match event:
+                    case None:
+                        yield b"\n"
+                        continue
+                    case Failure():
+                        facts = explain(event)
+                    case dict():
+                        facts = event
+                kept = facts.pop("kept", None) if keep else None
                 if keep and isinstance(kept, bytes):
                     keep(kept)
-                yield to_json(event) + b"\n"
+                yield to_json(facts) + b"\n"
         finally:
             events.close()
 

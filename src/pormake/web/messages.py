@@ -2,9 +2,10 @@
 
 import logging
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import override
 
 from ..platform.log import logger
 
@@ -79,6 +80,7 @@ class _WarningCollector(logging.Handler):
         self.messages: list[str] = []
         self._thread = threading.get_ident()
 
+    @override
     def emit(self, record: logging.LogRecord) -> None:
         """Keep a record of the own thread."""
         if record.thread == self._thread:
@@ -86,7 +88,7 @@ class _WarningCollector(logging.Handler):
 
 
 @contextmanager
-def collect_warnings() -> Iterator[list[str]]:
+def collect_warnings() -> Generator[list[str], None, None]:
     """Collect what PORMAKE warns about in this thread."""
     handler = _WarningCollector()
     logger.addHandler(handler)
