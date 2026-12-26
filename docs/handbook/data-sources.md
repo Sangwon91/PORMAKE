@@ -26,7 +26,7 @@ lists next to the nets are not read by the package and are not in the wheel.
 `src/pormake/nets/space_groups.py` reads the operations. The symbols and the order of the
 operations are those of pymatgen, which older versions asked instead. The order decides the
 slot numbers, so **never sort this file or replace it by the output of another program**.
-`.github/scripts/list_space_groups.py` made it and can compare it with pymatgen. What a
+`.github/scripts/list_space_groups.py` made it, and `make data-space-groups` compares it with pymatgen. What a
 symbol without a setting means is decided in `with_default_setting` in `src/pormake/nets/net.py`.
 
 CIF files use many more names. The second table has them, from pymatgen and with those of
@@ -285,9 +285,9 @@ hydrogen, and compares the charge that the metal atoms need with their usual oxi
 block without twins can lack hydrogen on oxygen as well, and the index does not say so.
 
 To add blocks of other crystals, fill one or several `pormake.decomposer.Library` folders and run
-`.github/scripts/add_periodic_blocks.py` with them. It checks new and old blocks, keeps all names and writes the index again.
+`make data-rods ARGS="FOLDER..."` (`.github/scripts/add_periodic_blocks.py`). It checks new and old blocks, keeps all names and writes the index again.
 `tests/test_periodic_bundle.py` runs the same rules over all blocks. If you find a wrong block that they do
-not see, add a line to `removed.tsv` and run the script.
+not see, add a line to `removed.tsv` and run `make data-rods`.
 
 An `X` stands on the bond that will join the two blocks, at the covalent radius of its
 atom: 0.75 ångström from a carbon atom, so that two of them make a bond of 1.50. It
@@ -321,8 +321,7 @@ of the metals themselves do not: with them, bonds of zirconium, titanium and the
 0.2, and those of zinc, cobalt, nickel and cadmium in an octahedron too short by as much. To measure again:
 
 ```bash
-uv run python .github/scripts/measure_metal_bonds.py core-mof-2019-asr \
-    --leave-out tests/data/samples/*.txt | uv run ruff format -
+make data-metal-bonds ARGS="core-mof-2019-asr --leave-out tests/data/samples/*.txt"
 ```
 
 For another coordination of the same metal, the one with the closest number of neighbours counts.

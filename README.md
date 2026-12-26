@@ -33,35 +33,50 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 
 PORMAKE needs Python 3.12 or newer. It is tested on Linux, macOS and Windows.
 
-### 1. Using PIP
+### 1. With uv
+
+[uv](https://docs.astral.sh/uv/) is the recommended way. It installs Python as well if yours is too old, and writes down the exact versions, so that a study can be repeated.
+
+```bash
+uv init mof-study && cd mof-study  # Or go to a project that you have.
+uv add pormake
+uv run python build.py             # Runs your script with it.
+```
+
+For the command and the web page alone, no project is needed:
+
+```bash
+uvx pormake web           # Once, without an installation.
+uv tool install pormake   # Or for good. Then: pormake web
+```
+
+### 2. With pip
+
+In an environment that you manage yourself, such as one of conda:
 
 ```bash
 pip install pormake
-```
-
-### 2. Using UV
-
-```bash
-uv add pormake
 ```
 
 ### 3. From source
 
 ```bash
 # The newest state of the repository.
-pip install git+https://github.com/Sangwon91/PORMAKE.git
+uv add git+https://github.com/Sangwon91/PORMAKE.git
 
-# Or an editable installation.
+# Or a copy that you can change.
 git clone https://github.com/Sangwon91/PORMAKE.git
-pip install -e ./PORMAKE
+uv add --editable ./PORMAKE
 ```
+
+pip takes the same addresses: `pip install git+https://github.com/Sangwon91/PORMAKE.git` and `pip install -e ./PORMAKE`.
 
 ### 4. Troubleshooting
 
 If another package in your environment needs an older NumPy, name the version in the same command. PORMAKE works with NumPy 1.26 and newer.
 
 ```bash
-pip install "numpy<2" pormake
+uv add "numpy<2" pormake  # Or: pip install "numpy<2" pormake
 ```
 
 On Linux and Windows, NumPy spreads even small matrices over all processor cores, which slows a build down when other programs run as well. On a busy computer with ten cores, builds were 2.5 to 4 times faster with one thread, and the structures were the same.
@@ -1429,32 +1444,16 @@ If you use PORMAKE in your work, please cite
 
 ## Contributions
 
-The [Handbook](./docs/handbook/index.md) explains how PORMAKE works, what must not change, and how to check a change. This project is managed through [`uv`](https://docs.astral.sh/uv/), and it is strongly recommended to use it for development.
-
-### 1. Install required libraries
+The [Handbook](./docs/handbook/index.md) explains how PORMAKE works, what must not change, and how to check a change. You need [uv](https://docs.astral.sh/uv/) and `make`, and on Windows Git Bash. Every command of the project is a target of the `Makefile`.
 
 ```bash
 git clone https://github.com/Sangwon91/PORMAKE.git
 cd PORMAKE
-uv sync
-```
+make setup   # Installs everything, and a git hook that formats each commit.
+make help    # Lists all commands.
 
-### 2. Check your change
-
-```bash
-# Install the git hook so that ruff runs automatically on every commit.
-uvx pre-commit install
-
-uv run ruff check
-uv run ruff format --check
-uv run mypy
-uv run pytest -n auto
-```
-
-### 3. Install new libraries for new functionalities
-
-```bash
-uv add [library name]
+make check   # A minute or two: mistakes, format, types and structure of the code.
+make verify  # The same and all tests, before a pull request.
 ```
 
 ## Acknowledgements

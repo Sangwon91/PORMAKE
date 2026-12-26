@@ -3,7 +3,7 @@
 Run it after a change of the files in src/pormake/database/topologies, or of
 how nets are compared:
 
-    uv run python .github/scripts/index_nets.py
+    make data-nets
 
 Each line has the name of a net, a hash of its file, the number of directions
 in which it repeats, and a hash of its coordination sequences. Afterwards, every

@@ -2,9 +2,8 @@
 
 A library is what pormake.decomposer.Library makes of many crystals:
 
-    uv run python .github/scripts/add_periodic_blocks.py --dois dois.json \\
-        --origin "CoRE MOF 2019 (https://doi.org/10.5281/zenodo.3370144)" \\
-        library-1 library-2
+    make data-rods ARGS="--dois dois.json library-1 library-2 \\
+        --origin 'CoRE MOF 2019 (https://doi.org/10.5281/zenodo.3370144)'"
 
 Only blocks are taken from which PORMAKE built the crystal again, and whose atoms are
 held together by bonds without the linkers. New ones get the next

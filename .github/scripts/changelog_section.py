@@ -1,6 +1,6 @@
 """Print the CHANGELOG.md section of one version, for the release notes.
 
-Usage: python3 .github/scripts/changelog_section.py 0.3.0
+Usage: make changelog VERSION=0.3.0
 """
 
 import re

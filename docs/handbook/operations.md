@@ -9,18 +9,22 @@
 ## Set up
 
 PORMAKE needs Python 3.12 or newer. The project is managed with
-[uv](https://docs.astral.sh/uv/):
+[uv](https://docs.astral.sh/uv/), and every command is a target of the `Makefile`:
 
 ```bash
 git clone https://github.com/Sangwon91/PORMAKE.git
 cd PORMAKE
-uv sync
-uvx pre-commit install
+make setup
 ```
 
-`uv sync` installs the exact versions in `uv.lock` together with the development
-tools. The last command lets ruff check every commit. Add `--group notebook` to
-`uv sync` to run the notebooks in `example/notebook/`.
+`make setup` installs the exact versions in `uv.lock` together with the development
+tools, and a git hook with which ruff checks every commit. `make help` lists all targets.
+`make notebook` opens the notebooks in `example/notebook/`, and `make web` the web page.
+
+Developers, agents and the checks on GitHub use the same targets, so what passes here
+passes there. A new command becomes a target first, and documents name the target.
+`tests/test_commands.py` finds workflows and documents that go around the `Makefile`. On
+Windows, run `make` in Git Bash.
 
 ## Make a change
 
@@ -69,7 +73,8 @@ A job in the checks installs exactly these versions. Raise a lower bound only wh
 the tests fail without it, and set an upper bound only for a proven conflict,
 because it blocks other packages of the user.
 
-A new dependency needs a strong reason, because every user has to install it. The
+After a change of `pyproject.toml`, `make lock` writes `uv.lock` again.
+`make add ARGS=NAME` does both. A new dependency needs a strong reason, because every user has to install it. The
 scaler has its own gradient instead of using JAX
 ([ADR 0006](../adr/0006-drop-jax.md#decision)), the space groups are in a table instead of
 coming from pymatgen ([ADR 0008](../adr/0008-drop-pymatgen.md#decision)), and the web page uses the standard
@@ -99,7 +104,7 @@ and `dev`:
 
 | Job | What it shows |
 | --- | --- |
-| `lint` | `ruff check`, `ruff format --check` and `mypy` pass |
+| `lint` | `make lint`, `make format-check` and `make types` pass |
 | `build` | The wheel works in a clean environment, away from the sources |
 | `test` | The tests pass on Python 3.12, 3.13 and 3.14 on Ubuntu, on Python 3.14 on Windows and, once a pull request is merged and before a release, on Python 3.14 on macOS |
 | `lowest-dependencies` | The tests pass with the oldest allowed versions |
@@ -114,7 +119,7 @@ further process would open the browser again and wait 2 to 5 minutes for the sam
 
 Pull requests do not wait for macOS, because GitHub often has no computer free for it. If
 a change depends on the system, start the tests with macOS by hand:
-`gh workflow run test.yaml --ref BRANCH`.
+`make ci BRANCH=NAME`.
 
 `.github/workflows/weekly.yaml` runs every Monday. It fetches the real RCSR files
 and runs the tests with the newest versions of all dependencies. A failure there
@@ -126,24 +131,25 @@ shows which share of the lines the tests reach.
 A version goes to PyPI when a tag is pushed. PyPI trusts this repository and the
 workflow file directly (OIDC), so there is no token to keep.
 
-1. In a pull request, set the version with `uv version X.Y.Z`. It changes
+1. In a pull request, set the version with `make version VERSION=X.Y.Z`. It changes
    `pyproject.toml` and `uv.lock`. In `CHANGELOG.md`, turn `Unreleased` into
    `## [X.Y.Z] - YYYY-MM-DD`, start a new empty `Unreleased` section, and add the
    link at the end of the file.
 2. Merge it after the checks have passed.
 3. Tag the merge commit as `vX.Y.Z`, with the `v`, and push the tag.
 4. In the next pull request, set the version of the coming release with `.dev0` at the
-   end, such as `uv version 0.4.0.dev0`. A package built from the repository is then
+   end, such as `make version VERSION=0.4.0.dev0`. A package built from the repository is then
    not mistaken for the one on PyPI.
 
 `.github/workflows/release.yml` then checks that the tag equals the version and that
 the changelog has a section for it, runs all checks again, uploads the files that
 the `build` job of these checks has made to PyPI, and creates a release on GitHub with the text of the changelog.
 
-You can test the changelog section before you tag:
+You can test a tag before you push it. This prints the text of the release, or what is
+wrong:
 
 ```bash
-python3 .github/scripts/changelog_section.py 0.2.3
+make release-check TAG=vX.Y.Z
 ```
 
 > **Caution**

@@ -392,7 +392,7 @@ def test_every_bundled_net_is_in_the_index(bundled):
     paths = sorted(bundled.topo_dir.glob("*.cgd"))
     index = net_identity._index()
     missing = [path.stem for path in paths if file_key(path) not in index]
-    assert not missing, "run .github/scripts/index_nets.py"
+    assert not missing, "run `make data-nets`"
     assert len(index) == len({file_key(path) for path in paths})
     for path in paths[::100]:
         key, entry = index_entry(path)
