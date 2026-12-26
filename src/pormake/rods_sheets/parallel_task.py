@@ -270,6 +270,13 @@ def _check_blocks(topology, bbs):
                 f"the other {needed}, but {bbs[i]!r} on node slot {i} repeats "
                 f"in {found}"
             )
+    for e in topology.edge_indices.tolist():
+        if isinstance(bbs[e], PeriodicBlock):
+            raise PeriodicBuildError(
+                f"edge slot {e} of {topology.name} holds a rod or sheet. In a "
+                "net that does not repeat in three directions, they belong on "
+                "nodes only"
+            )
     return needed
 
 
