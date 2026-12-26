@@ -1302,6 +1302,22 @@ def test_build_that_goes_wrong_is_stopped_and_explained(
         assert expected in outcome["error"]
 
 
+def test_an_end_between_two_looks_is_explained(database, monkeypatch):
+    """Windows then fails when it is asked whether there is a message."""
+    pipe = type(multiprocessing.Pipe(duplex=False)[0])
+    look = pipe.poll
+
+    def look_too_late(self, seconds):
+        assert look(self, 30)
+        raise BrokenPipeError
+
+    monkeypatch.setattr(builds, "build_or_pack", crashing_build)
+    monkeypatch.setattr(pipe, "poll", look_too_late)
+    client = Client(Application(database, limits=Limits()))
+    [outcome] = client.post("/api/builds", HKUST1).lines
+    assert f"exit code {KILLED}" in outcome["error"]
+
+
 @pytest.mark.parametrize(
     ("task", "limit", "expected"),
     [
