@@ -1,14 +1,18 @@
 """The page as a program of its own: what is left when it ends."""
 
+import contextlib
 import http.client
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
 
 import pytest
+
+from pormake.web import server
 
 #: Enough combinations to be still at work when the signal comes.
 ORDER = {
@@ -72,3 +76,16 @@ def test_nothing_is_left_on_the_disk(tmp_path, name):
     finally:
         process.kill()
         process.communicate()
+
+
+def test_a_browser_can_ask_for_many_files_at_once():
+    """Connections wait while the computer is busy. None of them is lost."""
+    with (
+        server.make_server("127.0.0.1", 0) as page,
+        contextlib.ExitStack() as opened,
+    ):
+        # Nobody accepts them yet.
+        for _ in range(40):
+            opened.enter_context(
+                socket.create_connection(page.server_address, timeout=5)
+            )
