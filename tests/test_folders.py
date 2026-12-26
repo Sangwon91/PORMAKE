@@ -61,6 +61,14 @@ USES = {
         "decomposer": "and takes crystals apart",
         "platform": "every build has a limit on time and memory",
     },
+    "cli": {
+        "platform": "it sets which messages the terminal shows",
+        "blocks": "it lists rods and sheets",
+        "database": "it finds nets and blocks by name",
+        "assembly": "it builds",
+        "rods_sheets": "also with rods and sheets",
+        "web": "it reads a choice like the page, and opens the page",
+    },
     "experimental": {
         "nets": "it finds bonds like the first version did",
         "blocks": "and cuts them at the metals",
@@ -72,7 +80,7 @@ USES = {
     },
 }
 # These put the parts together.
-ENTRIES = {"__init__", "__main__", "cli"}
+ENTRIES = {"__init__", "__main__"}
 
 
 def _files():
@@ -116,6 +124,13 @@ def _crossings():
             if (other := _part_of(module)) != own:
                 found.append((path, own, other, name))
     return found
+
+
+def test_only_the_entries_lie_loose_at_the_top():
+    """Everything else has a folder that says what it is for."""
+    files = {path.name for path in PACKAGE.iterdir() if path.is_file()}
+    hidden = {name for name in files if name.startswith(".")}
+    assert files - hidden == {f"{name}.py" for name in ENTRIES} | {"py.typed"}
 
 
 def test_all_folders_are_listed():

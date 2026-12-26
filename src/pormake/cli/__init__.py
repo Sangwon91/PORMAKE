@@ -438,7 +438,7 @@ def _port(text: str) -> int:
 
 def _explain(error: Exception) -> _UsageError:
     """Turn a problem with the selection into a message for the terminal."""
-    from .web.messages import NetUnavailableError
+    from ..web.messages import NetUnavailableError
 
     if isinstance(error, NetUnavailableError):
         return _UsageError(f"{error} Reason: {error.__cause__}")
@@ -449,7 +449,7 @@ def _split_pairs(
     items: list[str], parse_type: Callable, what: str = "BLOCK"
 ) -> dict:
     """Read options such as ``TYPE=BLOCK`` into a dictionary."""
-    from .web.messages import SelectionError
+    from ..web.messages import SelectionError
 
     pairs = {}
     for item in items:
@@ -465,8 +465,8 @@ def _split_pairs(
 
 def _read_defects(args: argparse.Namespace):
     """Read what is to be left out."""
-    from .web.defects import Defects, parse_amount
-    from .web.selection import parse_edge_type, parse_slot
+    from ..web.defects import Defects, parse_amount
+    from ..web.selection import parse_edge_type, parse_slot
 
     slots = [
         parse_slot(text.strip())
@@ -484,7 +484,7 @@ def _read_defects(args: argparse.Namespace):
 
 def _read_packing(args: argparse.Namespace):
     """Read how the structure is to be packed."""
-    from .web.packings import SLIP, Packing
+    from ..web.packings import SLIP, Packing
 
     return Packing(
         stacking=args.stacking or "",
@@ -498,7 +498,7 @@ def _read_packing(args: argparse.Namespace):
 
 def _pack(framework, packing):
     """Pack the structure that the builder returned."""
-    from .web.messages import SelectionError
+    from ..web.messages import SelectionError
 
     try:
         # Whoever types a command may use all of the computer.
@@ -526,7 +526,7 @@ def _report_packing(framework) -> None:
 
 def _report_missing(missing, n_repeats) -> None:
     """Print what was left out, in each repeat of the chosen net."""
-    from .web.nets import format_edge_type
+    from ..web.nets import format_edge_type
 
     each = f", in each of {n_repeats} repeats" if n_repeats > 1 else ""
     if chosen := [*missing.nodes, *missing.linkers]:
@@ -544,7 +544,7 @@ def _report_missing(missing, n_repeats) -> None:
 
 def _show_only_warnings() -> None:
     """Hide progress messages and warnings meant for developers."""
-    from .platform.log import console_log_handler
+    from ..platform.log import console_log_handler
 
     console_log_handler.setLevel(logging.WARNING)
     warnings.simplefilter("ignore")
@@ -558,13 +558,13 @@ def _build(args: argparse.Namespace) -> None:
     if args.output.is_dir():
         raise _UsageError(f"{args.output} is a directory")
 
-    from .assembly.builder import Builder
-    from .database import Database
-    from .platform.cif import cif_path
-    from .web import nets
-    from .web import selection as s
-    from .web.blocks import load_block
-    from .web.messages import SelectionError
+    from ..assembly.builder import Builder
+    from ..database import Database
+    from ..platform.cif import cif_path
+    from ..web import nets
+    from ..web import selection as s
+    from ..web.blocks import load_block
+    from ..web.messages import SelectionError
 
     if not args.verbose:
         _show_only_warnings()
@@ -665,11 +665,11 @@ def _build(args: argparse.Namespace) -> None:
 
 def _arrange(topology, bbs, mirror: str) -> list:
     """Join rods or sheets in every way that fits."""
-    from .rods_sheets.periodic_builder import (
+    from ..rods_sheets.periodic_builder import (
         PeriodicBuilder,
         PeriodicBuildError,
     )
-    from .web.selection import MIRROR
+    from ..web.selection import MIRROR
 
     try:
         return PeriodicBuilder().build_all(topology, bbs, mirror=MIRROR[mirror])
@@ -710,7 +710,7 @@ def _report_mirrored(framework) -> None:
 
 def _report_arrangement(framework, number: int, n_found: int) -> None:
     """Print how well rods or sheets fit together."""
-    from .rods_sheets.periodic_builder import find_doubts
+    from ..rods_sheets.periodic_builder import find_doubts
 
     info = framework.info
     print(
@@ -730,7 +730,7 @@ def _report_arrangement(framework, number: int, n_found: int) -> None:
 
 def _find_nets(args: argparse.Namespace) -> None:
     """Run ``pormake nets``."""
-    from .database import Database
+    from ..database import Database
 
     _show_only_warnings()
     found = Database().find_topologies(
@@ -763,9 +763,9 @@ def _find_nets(args: argparse.Namespace) -> None:
 
 def _describe(args: argparse.Namespace) -> None:
     """Run ``pormake topology``."""
-    from .database import Database
-    from .web import nets
-    from .web.messages import SelectionError
+    from ..database import Database
+    from ..web import nets
+    from ..web.messages import SelectionError
 
     _show_only_warnings()
     database = Database()
@@ -782,9 +782,9 @@ def _describe(args: argparse.Namespace) -> None:
 
 def _print_fits(database, topology, n_shown: int) -> None:
     """List the ordinary building blocks that fit best."""
-    from .assembly.builder import GOOD_FIT
-    from .web.blocks import iter_fits
-    from .web.nets import node_coordination
+    from ..assembly.builder import GOOD_FIT
+    from ..web.blocks import iter_fits
+    from ..web.nets import node_coordination
 
     print(f"\nBest fitting building blocks (RMSD, good below {GOOD_FIT})")
     print("-" * 79, flush=True)
@@ -806,8 +806,8 @@ def _print_fits(database, topology, n_shown: int) -> None:
 
 def _print_periodic_blocks(topology, n_shown: int) -> None:
     """List the bundled rods or sheets that can go on the nodes."""
-    from .blocks.periodic_index import find_periodic_blocks
-    from .web.nets import node_coordination
+    from ..blocks.periodic_index import find_periodic_blocks
+    from ..web.nets import node_coordination
 
     kind = "rod" if topology.periodicity == 2 else "sheet"
     print(f"\nBundled {kind}s, for all nodes instead of building blocks")
@@ -848,9 +848,9 @@ def _print_periodic_blocks(topology, n_shown: int) -> None:
 
 def _serve(args: argparse.Namespace) -> None:
     """Run ``pormake web``."""
-    from .database import Database
-    from .web.app import Limits
-    from .web.server import serve
+    from ..database import Database
+    from ..web.app import Limits
+    from ..web.server import serve
 
     _show_only_warnings()
     if args.offline:
