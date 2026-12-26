@@ -220,15 +220,16 @@ methods are the same as well. Please check these points:
   `E_dipyridylacetylene`, `E_dipyridylbenzene` and `E_dichloroimidazolate`, the linker of
   ZIF-71. They come from PORMAKE_v2 by geonho42.
 - Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
-  and caps (hydrogen, another element, or a block with one connection point) close the ends
-  of the neighbors. The block `C_water` is a cap for metal atoms, 2.0 to 2.2 Å away from them, and
-  a warning says where hydrogen would make a hydride. With `metal_cap`, ends at metal atoms get
-  another cap than all others in the same call, such as water there and hydrogen elsewhere. The
-  command has `--metal-cap` for this, and the web page **Cap at metal atoms**. Everything that is not next to a defect
-  stays where it is in the whole structure. `cap_ends` and `vacancy` make the single blocks. The command and the web page
-  take out a number or a share of the linkers or nodes at random, always the same ones for the
-  same seed; `draw_linkers` and `draw_nodes` choose them in Python. Rods and sheets are drawn as
-  a whole, and only nodes that can be left out together.
+  and caps (hydrogen, another element, or a block with one connection point) close the ends of
+  the neighbors. The block `C_water` is a cap for metal atoms, 2.0 to 2.2 Å away from them,
+  and a warning says where hydrogen would make a hydride. With `metal_cap`, ends at metal
+  atoms get another cap than all others in the same call, such as water there and hydrogen
+  elsewhere. The command has `--metal-cap` for this, and the web page **Cap at metal atoms**.
+  Everything that is not next to a defect stays where it is in the whole structure. `cap_ends`
+  and `vacancy` make the single blocks. The command and the web page take out a number or a
+  share of the linkers or nodes at random, always the same ones for the same seed;
+  `draw_linkers` and `draw_nodes` choose them in Python. Rods and sheets are drawn as a whole,
+  and only nodes that can be left out together.
 - `interpenetrate` puts copies of a finished framework into each other, where they have the
   most room. `max_interpenetration` tells how many fit, whether every second one has to be
   inverted for that, as on `lon`, and how much room they have. `stack_layers` stacks the layers
