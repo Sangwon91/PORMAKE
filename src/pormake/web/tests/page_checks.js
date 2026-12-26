@@ -88,7 +88,7 @@ const describePacked = (kind, copies) => ({
   kind, copies, summary: `${copies} ${kind}`, room: 0.9, overlaps: false, copy_of_atom: Array(copies).fill(0),
 });
 const describeArrangement = (title, a, more = {}) => ({
-  title, cif: CIF, cell: [a, 1, 1, 90, 90, 90], max_gap: 0, max_bend: 0, min_contact: 0.8,
+  title, cif: CIF, cell: [a, 1, 1, 90, 90, 90], max_joint_length: 1.5, max_gap: 0, max_bend: 0, min_contact: 0.8,
   strain: 0, relax_obj: 0, max_twist: null, max_rmsd: 0, mean_rmsd: 0, overlaps: false, mirrored: [], warnings: [], ...more,
 });
 
@@ -581,7 +581,7 @@ const CHECKS = {
       title: "best", formula: "C", n_atoms: 1, charge: null, owners: [], slots: [], warnings: [], n_arrangements: 5, may_have_more: false,
       arrangements: [
         describeArrangement("best", 11, { number: 1, mirrored: ["R3"] }),
-        describeArrangement("second", 22, { number: 2, overlaps: true, min_contact: 0.5, warnings: ["Atoms overlap."] }),
+        describeArrangement("second", 22, { number: 2, max_joint_length: 2.08, overlaps: true, min_contact: 0.5, warnings: ["Atoms overlap."] }),
       ],
     });
     build.end();
@@ -589,6 +589,7 @@ const CHECKS = {
     equal($("arrangements-hint").textContent.includes("5 ways"), true, "number of all");
     equal($("arrangements-hint").textContent.includes("Only the best 2"), true, "number of those shown");
     equal($("facts").textContent.includes("a 11.00"), true, "cell of the best");
+    equal($("facts").textContent.includes("at most 1.50 Å"), true, "bonds between blocks in the best");
     equal($("facts").textContent.includes("of R3"), true, "mirror images in the best");
     equal($("warnings").textContent, "", "warnings about the best");
 
@@ -596,6 +597,7 @@ const CHECKS = {
     equal(second.closest("tr").textContent.includes("50%, overlap"), true, "mark of the overlap");
     second.click();
     equal($("facts").textContent.includes("a 22.00"), true, "cell of the second");
+    equal($("facts").textContent.includes("at most 2.08 Å"), true, "bonds between blocks in the second");
     equal($("warnings").textContent, "Atoms overlap.", "warnings about the second");
     equal($("download").download, "second.cif", "name of the file");
     equal(lastCode().arrangement, 2, "arrangement of the code");

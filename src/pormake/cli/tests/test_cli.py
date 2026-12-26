@@ -375,6 +375,7 @@ def test_rods_are_built_like_other_blocks(layers, tmp_path, capsys):
     assert len(ase.io.read(output)) == 54
     assert "atoms: 54 " in out
     assert "gap 0.00 Å, bend 0.0°" in out
+    assert "bonds between blocks: at most 1.52 Å" in out
     assert "contains mirror images of Zn-MOF-74" in out
     assert "arrangement 1 of " in out
     assert "RMSD" not in out

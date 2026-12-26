@@ -148,6 +148,7 @@ def test_rods_and_sheets_give_the_published_crystals(layers, address, name):
     else:
         assert best["cell"] == pytest.approx(cell, abs=2e-3)
     assert best["max_gap"] < 0.01
+    assert 1.4 < best["max_joint_length"] < 2.1
     assert best["max_bend"] < 0.5
     assert not best["overlaps"]
 
