@@ -80,21 +80,16 @@ def check_input(
             )
     nodes = set(topology.node_indices.tolist())
     finite: list[BuildingBlock | None] = []
-    for i, bb in enumerate(bbs):
-        kind = "node" if i in nodes else "edge"
-        if bb is None:
-            if kind == "node":
+    for i, given_block in enumerate(bbs):
+        if given_block is None:
+            if i in nodes:
                 raise ValueError(f"No building block for node slot {i}")
             finite.append(None)
             continue
-        if isinstance(bb, PeriodicBlock):
-            shape = "rod" if bb.periodicity == 1 else "sheet"
-            raise ValueError(
-                f"{bb.name} is an endless {shape}. Builder joins finite "
-                "blocks only, use PeriodicBuilder for this one"
-            )
+        bb = _refuse_endless(given_block)
         n_neighbors = len(topology.neighbor_list[i])
         if bb.n_connection_points != n_neighbors:
+            kind = "node" if i in nodes else "edge"
             raise ValueError(
                 f"{bb.name} has {bb.n_connection_points} connection points, "
                 f"but {kind} slot {i} (type {topology.node_types[i]}) of "
@@ -117,6 +112,19 @@ def check_input(
     if not any(bb is not None and bb.atoms.numbers.any() for bb in finite):
         raise ValueError("No building block has an atom")
     return finite
+
+
+def _refuse_endless(block: Block) -> BuildingBlock:
+    """Return a finite block, and raise an error for a rod or a sheet."""
+    match block:
+        case BuildingBlock():
+            return block
+        case PeriodicBlock():
+            shape = "rod" if block.periodicity == 1 else "sheet"
+            raise ValueError(
+                f"{block.name} is an endless {shape}. Builder joins finite "
+                "blocks only, use PeriodicBuilder for this one"
+            )
 
 
 def share_equal_blocks(bbs: Blocks) -> list[BuildingBlock | None]:
@@ -144,7 +152,8 @@ def share_equal_blocks(bbs: Blocks) -> list[BuildingBlock | None]:
 
 
 def symmetrize_blocks(
-    bbs: list[BuildingBlock | None], max_shift: float | bool
+    bbs: list[BuildingBlock | None],
+    max_shift: float | np.bool_ | np.floating | np.integer,
 ) -> tuple[list[BuildingBlock | None], dict[str, tuple[str, float]]]:
     """Return blocks by slot with their symmetry made exact, and what was done.
 
@@ -154,13 +163,18 @@ def symmetrize_blocks(
     changed: dict[str, tuple[str, float]] = {}
     if not max_shift:
         return bbs, changed
-    if isinstance(max_shift, (bool, np.bool_)):
-        max_shift = MAX_SHIFT
+    match max_shift:
+        case bool() | np.bool_():
+            limit = MAX_SHIFT
+        case float() | int():
+            limit = max_shift
+        case np.floating() | np.integer():
+            limit = max_shift.item()
     known = {}
     for bb in bbs:
         if bb is None or id(bb) in known:
             continue
-        group = bb.find_symmetry(max_shift)
+        group = bb.find_symmetry(limit)
         known[id(bb)] = copy = bb.copy()
         copy.atoms.set_positions(group.positions)
         # Names need not be unique.

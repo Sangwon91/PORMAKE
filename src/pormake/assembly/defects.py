@@ -9,7 +9,6 @@ missing block gets a cap where the bond was, and no atom moves.
 
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from numbers import Integral
 from typing import Any
 
 import ase
@@ -20,12 +19,14 @@ from ..blocks.building_block import BuildingBlock, Caps
 from ..blocks.metals import needs_donor
 from ..blocks.periodic_block import Block
 from ..nets.topology import Topology
+from ..platform.ase_values import symbols_of
 from ..platform.log import logger
 from .cap_places import LONG_ARM, usual_radius
 from .capping import (
     as_block,
     cap_ends,
     is_at_metal,
+    read_slots,
     suit_caps,
     vacancy,
     warn_of_hydrides,
@@ -120,12 +121,10 @@ def remove_blocks(
     return result
 
 
-def _check_slots(framework: Framework, slots: int | Iterable[int]) -> list[int]:
+def _check_slots(framework: Framework, given: int | Iterable[int]) -> list[int]:
     """Return slot numbers without repetition, all of them with a block."""
     net: Topology = framework.info["topology"]
-    slots = list(slots) if isinstance(slots, Iterable) else [slots]
-    if not all(isinstance(slot, Integral) for slot in slots):
-        raise ValueError(f"Slots must be whole numbers, not {slots}")
+    slots = read_slots(given)
     for slot in slots:
         if not 0 <= slot < net.n_slots:
             raise ValueError(
@@ -136,7 +135,7 @@ def _check_slots(framework: Framework, slots: int | Iterable[int]) -> list[int]:
                 f"Slot {slot} of {net.name} is empty: its nodes are bonded to each "
                 "other, and there is no block to remove"
             )
-    return sorted(set(map(int, slots)))
+    return sorted(set(slots))
 
 
 @dataclass(frozen=True, eq=False)
@@ -169,7 +168,7 @@ def _close(
     """Put caps where a block was bonded to atoms that stay, or nothing."""
     if caps is None:
         return _Closed(vacancy(block), ase.Atoms(), [], [], [])
-    symbols = whole.framework.atoms.symbols
+    symbols = symbols_of(whole.framework.atoms)
     ends = {cut.end: cut for cut in cuts}
     points = block.connection_points
     closed = suit_caps(
@@ -238,15 +237,16 @@ def _spare_donors(
     An oxygen atom between two of them needs one hydrogen atom, not two, and none
     if it has the cap of a block that was missing before.
     """
-    symbols = whole.framework.atoms.symbols
+    symbols = symbols_of(whole.framework.atoms)
     closed = whole.find_capped(gone)
     left: dict[int, list[Cut]] = {}
     for number in sorted(cuts):
         block = whole.blocks[number][1]
         block = block.replaces or block
+        own_symbols, anchors = symbols_of(block.atoms), block.anchors
         left[number] = []
         for cut in sorted(cuts[number], key=lambda cut: cut.end):
-            was_metal = needs_donor(block.atoms.symbols[block.anchors[cut.end]])
+            was_metal = needs_donor(own_symbols[anchors[cut.end]])
             if was_metal and not needs_donor(symbols[cut.atom]):
                 if cut.atom in closed:
                     continue
@@ -394,7 +394,7 @@ def _find_hydrides(
     closed: Mapping[int, _Closed],
 ) -> set[str]:
     """Return the metals that a cap binds with hydrogen."""
-    symbols, metals = framework.atoms.symbols, set[str]()
+    symbols, metals = symbols_of(framework.atoms), set[str]()
     for number, bonds in cuts.items():
         one = closed[number]
         original = one.block.replaces
