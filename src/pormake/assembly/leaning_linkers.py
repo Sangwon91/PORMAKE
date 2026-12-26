@@ -187,8 +187,33 @@ class _Bends:
         self.best: float = np.inf
         cell = self.action.cell
         self.reference = unit(REFERENCE @ cell)
-        self.axes, self.leans = self._sides(given.symmetry.net.vectors() @ cell)
+        self.axes, self.leans = self._sides(self._joint_vectors())
         self.senses = self._find_senses()
+
+    def _joint_vectors(self) -> NDArray[np.float64]:
+        """Return the vectors of the joints, to tell to which side linkers lean.
+
+        They are those of the net, with every block at the mean of its
+        neighbors, because these have its symmetry. In some nets, joined blocks
+        are at the same place then, and only the identity is searched. So the
+        vectors between them may be those of the given arrangement.
+
+        Returns
+        -------
+        numpy.ndarray of shape (m, 3)
+        """
+        net, model = self.given.symmetry.net, self.model
+        vectors = net.vectors()
+        lost = np.linalg.norm(vectors @ net.cell, axis=1) <= net.tolerance
+        vectors = vectors @ self.action.cell
+        if lost.any():
+            placed = model.placed
+            vectors[lost] = (
+                placed.centers[model.second[lost, 0]]
+                + model.images[lost] @ placed.cell
+                - placed.centers[model.first[lost, 0]]
+            )
+        return vectors
 
     def _sides(
         self, vectors: NDArray[np.float64]
@@ -198,8 +223,7 @@ class _Bends:
         Parameters
         ----------
         vectors : numpy.ndarray of shape (m, 3)
-            Vectors of the joints when every block is at the mean of its
-            neighbors.
+            Vectors of the joints between the blocks.
 
         Returns
         -------
