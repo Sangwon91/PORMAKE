@@ -15,8 +15,12 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock, load_periodic_block
-from ..blocks.periodic_index import PeriodicBlockEntry, periodic_block_index
+from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_index import (
+    PeriodicBlockEntry,
+    load_periodic_block,
+    periodic_block_index,
+)
 from ..blocks.single_atoms import (
     GEOMETRIES,
     explain,

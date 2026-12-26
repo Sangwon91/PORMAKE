@@ -50,11 +50,13 @@ tools. The last command lets ruff check every commit. Add `--group notebook` to
 | Change how equivalent linkers are made alike | `src/pormake/assembly/equivalence.py`; for nodes `src/pormake/assembly/regular_nodes.py` |
 | Add a coordination for nodes of one atom | `GEOMETRIES` in `src/pormake/blocks/single_atoms.py` |
 | Change how layers and rods of a net are spaced | `src/pormake/assembly/layers.py` |
-| Change how nodes are chosen | `src/pormake/assembly/orientation.py` |
-| Report another number about a build | `info` in `Builder.build` and its docstring |
+| Change how nodes are chosen | `src/pormake/assembly/orientation.py`; which choices are built and compared: `src/pormake/assembly/arranging.py` |
+| Add a stage to a build | A module of its own, called by `Builder.build` or `src/pormake/assembly/cells.py`; for rods and sheets by `src/pormake/rods_sheets/arrangements.py` |
+| Report another number about a build | `describe` in `src/pormake/assembly/report.py`, and the docstring of `Builder.build` |
 | Change how the page shows structures in 3D | `src/pormake/web/static/viewer.js` and `render/`, see [architecture.md](architecture.md#the-3d-view) |
 | Change what other pages can do with the 3D view | The same, see [what is public](architecture.md#the-3d-view-for-other-pages), with a check in `src/pormake/web/tests/view_checks.js` |
 | Add an option to the command or web page | The Python API first, then `src/pormake/web/selection.py`, which both share, and the module of the command in `src/pormake/cli/` |
+| Use a module of another folder that is not declared yet | `__all__` in the `__init__.py` of that folder, see [architecture.md](architecture.md#folders) |
 | Move a module that was in a release | Enter its old address in `NEW_ADDRESSES` in `src/pormake/compat/old_addresses.py` |
 
 ## Dependencies
@@ -88,7 +90,7 @@ and `dev`:
 
 | Job | What it shows |
 | --- | --- |
-| `lint` | `ruff check` and `ruff format --check` pass |
+| `lint` | `ruff check`, `ruff format --check` and `mypy` pass |
 | `build` | The wheel works in a clean environment, away from the sources |
 | `test` | The tests pass on Python 3.12, 3.13 and 3.14 on Ubuntu and, once a pull request is merged and before a release, on Python 3.14 on macOS |
 | `lowest-dependencies` | The tests pass with the oldest allowed versions |

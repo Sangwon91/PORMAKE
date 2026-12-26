@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+from numpy.typing import NDArray
 
 _TABLE = Path(__file__).with_name("space_groups.txt")
 
@@ -18,7 +19,9 @@ _TABLE = Path(__file__).with_name("space_groups.txt")
 _TERM = re.compile(r"([+-]?)(?:([xyz])|(\d+)(?:/(\d+))?)")
 
 
-def symmetry_operations(symbol: str) -> tuple[np.ndarray, np.ndarray]:
+def symmetry_operations(
+    symbol: str,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Return the operations ``x -> rotations @ x + translations`` of a group.
 
     Parameters
@@ -62,7 +65,7 @@ def _table() -> dict[str, str]:
     return table
 
 
-def _affine_matrix(operation: str) -> np.ndarray:
+def _affine_matrix(operation: str) -> NDArray[np.float64]:
     """Turn an operation such as ``x+1/2,-y,z`` into a matrix."""
     matrix = np.eye(4)
     for i, coordinate in enumerate(operation.split(",")):

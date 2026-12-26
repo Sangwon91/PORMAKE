@@ -14,6 +14,7 @@ closed counts, since the products of operations that hold are operations, too.
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
 # How far (angstrom) an atom may move by default. Turning the rings of a biphenyl
@@ -63,23 +64,28 @@ class PointGroup:
     """
 
     symbol: str
-    turns: np.ndarray
-    images: np.ndarray
-    positions: np.ndarray
-    shifts: np.ndarray
+    turns: NDArray[np.float64]
+    images: NDArray[np.int64]
+    positions: NDArray[np.float64]
+    shifts: NDArray[np.float64]
 
     @property
-    def order(self):
+    def order(self) -> int:
         """Number of operations."""
         return len(self.turns)
 
     @property
-    def largest_shift(self):
+    def largest_shift(self) -> float:
         """How far (angstrom) the farthest atom moved."""
         return float(self.shifts.max())
 
 
-def find_point_group(numbers, positions, bonds, max_shift=MAX_SHIFT):
+def find_point_group(
+    numbers: NDArray[np.int64],
+    positions: NDArray[np.float64],
+    bonds: NDArray[np.int64],
+    max_shift: float = MAX_SHIFT,
+) -> PointGroup:
     """Find the point group that atoms have within a tolerance.
 
     All operations that hold within the tolerance are taken. Until they form a
@@ -128,7 +134,11 @@ def find_point_group(numbers, positions, bonds, max_shift=MAX_SHIFT):
     else:
         found = _reversals(atoms @ line, kinds, is_bonded, 2 * max_shift)
 
-        def average(atoms, images, hands):
+        def average(
+            atoms: NDArray[np.float64],
+            images: NDArray[np.int64],
+            hands: NDArray[np.int64],
+        ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
             """Put the atoms on the line first."""
             return _average_on_line(atoms, line, images, hands)
 
@@ -151,9 +161,11 @@ def find_point_group(numbers, positions, bonds, max_shift=MAX_SHIFT):
     return PointGroup(symbol, turns, images, averaged + center, shifts)
 
 
-def _kinds(numbers, bonds):
+def _kinds(
+    numbers: NDArray[np.int64], bonds: NDArray[np.int64]
+) -> NDArray[np.int64]:
     """Return numbers that equal atoms with equal surroundings share."""
-    neighbors = [[] for _ in numbers]
+    neighbors: list[list[int]] = [[] for _ in numbers]
     for i, j in np.reshape(bonds, (-1, 2)).tolist():
         neighbors[i].append(j)
         neighbors[j].append(i)
@@ -169,16 +181,24 @@ def _kinds(numbers, bonds):
         kinds = [number[kind] for kind in seen]
 
 
-def _line_through(atoms, max_shift):
+def _line_through(
+    atoms: NDArray[np.float64], max_shift: float
+) -> NDArray[np.float64] | None:
     """Return the direction of the line on which all atoms are, or None."""
     _, sizes, axes = np.linalg.svd(atoms, full_matrices=True)
+    line: NDArray[np.float64] = axes[0]
     if sizes[0] == 0:
-        return axes[0]
-    off = atoms - np.outer(atoms @ axes[0], axes[0])
-    return axes[0] if np.linalg.norm(off, axis=1).max() <= max_shift else None
+        return line
+    off = atoms - np.outer(atoms @ line, line)
+    return line if np.linalg.norm(off, axis=1).max() <= max_shift else None
 
 
-def _operations(atoms, kinds, is_bonded, limit):
+def _operations(
+    atoms: NDArray[np.float64],
+    kinds: NDArray[np.int64],
+    is_bonded: NDArray[np.bool_],
+    limit: float,
+) -> list[tuple[NDArray[np.int64], int, float]]:
     """Return the operations that move no atom farther than a limit off.
 
     Returns
@@ -197,7 +217,7 @@ def _operations(atoms, kinds, is_bonded, limit):
     others = np.flatnonzero(
         (kinds == kinds[second]) & (abs(lengths - lengths[second]) <= limit)
     )
-    found = {}
+    found: dict[tuple[bytes, int], tuple[NDArray[np.int64], int, float]] = {}
     pair = atoms[[first, second]]
     for one in ends:
         for other in others:
@@ -218,7 +238,12 @@ def _operations(atoms, kinds, is_bonded, limit):
     return [*found.values()]
 
 
-def _reversals(places, kinds, is_bonded, limit):
+def _reversals(
+    places: NDArray[np.float64],
+    kinds: NDArray[np.int64],
+    is_bonded: NDArray[np.bool_],
+    limit: float,
+) -> list[tuple[NDArray[np.int64], int, float]]:
     """Return the same for atoms on a line, given their places on it."""
     n = len(places)
     found = [(np.arange(n), 1, 0.0)]
@@ -231,7 +256,11 @@ def _reversals(places, kinds, is_bonded, limit):
     return found
 
 
-def _is_image(image, kinds, is_bonded):
+def _is_image(
+    image: NDArray[np.int64],
+    kinds: NDArray[np.int64],
+    is_bonded: NDArray[np.bool_],
+) -> bool:
     """Return whether atoms and bonds are the same after an exchange."""
     return (
         len(np.unique(image)) == len(image)
@@ -240,7 +269,9 @@ def _is_image(image, kinds, is_bonded):
     )
 
 
-def _corners(atoms, kinds):
+def _corners(
+    atoms: NDArray[np.float64], kinds: NDArray[np.int64]
+) -> tuple[int, int]:
     """Return two atoms that few others can take the place of."""
     lengths = np.linalg.norm(atoms, axis=1)
     _, numbers, counts = np.unique(
@@ -258,24 +289,30 @@ def _corners(atoms, kinds):
     return first, _first_smallest(np.where(suited, n_equal, np.inf))
 
 
-def _first_smallest(values):
+def _first_smallest(values: NDArray[np.float64]) -> int:
     """Return the index of the first of the smallest numbers."""
     return int(np.argmin(values))
 
 
-def _labelled(atoms, kinds):
+def _labelled(
+    atoms: NDArray[np.float64], kinds: NDArray[np.int64]
+) -> NDArray[np.float64]:
     """Return points in space that are far apart for atoms of other kinds."""
     return np.column_stack([atoms, 1e3 * kinds])
 
 
-def _turn_onto(points, target, hand):
+def _turn_onto(
+    points: NDArray[np.float64],
+    target: NDArray[np.float64],
+    hand: int | np.integer,
+) -> NDArray[np.float64]:
     """Return the best turn, with a reflection if ``hand`` is -1."""
     left, _, right = np.linalg.svd(points.T @ target)
     left[:, 2] *= hand * np.sign(np.linalg.det(left @ right))
     return left @ right
 
 
-def _is_closed(images, hands):
+def _is_closed(images: NDArray[np.int64], hands: NDArray[np.int64]) -> bool:
     """Return whether the products of all operations are among them."""
     known = {
         (image.tobytes(), hand)
@@ -288,7 +325,11 @@ def _is_closed(images, hands):
     )
 
 
-def _average(atoms, images, hands):
+def _average(
+    atoms: NDArray[np.float64],
+    images: NDArray[np.int64],
+    hands: NDArray[np.int64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Return atoms that a group maps onto each other exactly, and its turns."""
     for _ in range(MAX_ROUNDS):
         turns = np.array(
@@ -308,7 +349,12 @@ def _average(atoms, images, hands):
     return turns, atoms
 
 
-def _average_on_line(atoms, line, images, hands):
+def _average_on_line(
+    atoms: NDArray[np.float64],
+    line: NDArray[np.float64],
+    images: NDArray[np.int64],
+    hands: NDArray[np.int64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Return the same for atoms on a line."""
     places = atoms @ line
     total = np.zeros_like(places)
@@ -318,7 +364,7 @@ def _average_on_line(atoms, line, images, hands):
     return turns, np.outer(total / len(images), line)
 
 
-def _count_different(turns):
+def _count_different(turns: NDArray[np.float64]) -> int:
     """Return how many turns there are if equal ones count once."""
     apart = np.abs(turns[:, None] - turns[None]).max(axis=(2, 3))
     return int(
@@ -326,7 +372,7 @@ def _count_different(turns):
     )
 
 
-def name_of(turns):
+def name_of(turns: NDArray[np.float64]) -> str:
     """Return the Schoenflies symbol of a finite group of turns.
 
     Parameters

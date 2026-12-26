@@ -6,17 +6,18 @@
 > number published by RCSR, or a value counted by hand. A test that only records
 > the current output proves nothing.
 
-## The three checks for every change
+## The four checks for every change
 
 Run them in the root directory of the repository after `uv sync`:
 
 ```bash
 uv run ruff check
 uv run ruff format --check
+uv run mypy
 uv run pytest -n auto
 ```
 
-All three must succeed. The test suite takes 10 to 20 minutes with four processes.
+All four must succeed. The test suite takes 10 to 20 minutes with four processes.
 On Linux, set `OPENBLAS_NUM_THREADS=1` first, as the workflow does; otherwise it takes
 several times as long.
 It needs no network: `conftest.py` gives the tests an empty cache and sets
@@ -34,6 +35,27 @@ While you work on one folder, its own tests are enough:
 ```bash
 uv run pytest -n auto src/pormake/packing
 ```
+
+## Types
+
+`uv run mypy` compares the annotations with the code. It checks every folder of the package
+except those in one list in `pyproject.toml`, which only gets shorter. Tests are not checked.
+In a checked folder, every function needs annotations, private ones included.
+
+- Say what is true, not what silences the checker. An error often shows a real problem,
+  such as a `None` that nobody handles. Write a test for it first.
+- Arrays are `NDArray[np.float64]` or `NDArray[np.int64]`, and the docstring has the shape.
+  In a web browser (Pyodide), default integers have 32 bits, which mypy does not tell apart.
+- A single number that comes out of an array is an `np.int64` and no `int`. mypy does not
+  notice this, because NumPy does not say what an index returns. If a function takes both, write
+  `int | np.integer`.
+- ASE and SciPy do not say what they return. Give the result a name with its type
+  before you return it: `positions: NDArray[np.float64] = atoms.get_positions()`.
+- An import that only an annotation needs counts as a dependency between
+  [folders](architecture.md#folders), too. Describe what you need with a `Protocol` instead, as
+  `src/pormake/nets/repeats.py` does with blocks. Inside of a folder, put it under
+  `if TYPE_CHECKING:` if it would slow down the start or make a circle.
+- `# type: ignore` needs the code of the error and a reason.
 
 ## Which check proves which change
 
@@ -57,7 +79,9 @@ uv run pytest -n auto src/pormake/packing
 | Rods and sheets | `src/pormake/rods_sheets/tests/test_build_periodic.py`, `src/pormake/blocks/tests/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
 | Rods or sheets next to finite blocks, or rods in several directions | `src/pormake/rods_sheets/tests/test_block_net.py`, `src/pormake/rods_sheets/tests/test_mixed_nets.py`, `src/pormake/decomposer/tests/test_any_directions.py` | Cells of blocks made by hand are those that can be written down. MOF-74 on `etb` has the cell and the bonds of the crystal. Four crystals of CoRE MOF 2019 are built again from their bonds, and two of them follow from blocks and a layer net alone |
 | Longer rods, wider sheets, or what is missing there | `src/pormake/rods_sheets/tests/test_periodic_defects.py`, `src/pormake/nets/tests/test_repeats.py`, `src/pormake/web/tests/test_web_missing.py` | MOF-74, MIL-53 and pillared layers in larger cells are the same crystals with the same gaps. With a defect, exactly the atoms of the missing blocks are gone, the caps are there, and no other atom has moved |
-| Which folder uses which, or where a file is | `tests/test_folders.py` | Every dependency is listed with its reason, and no file lies beside the folders |
+| Which folder uses which, or where a file is | `tests/test_folders.py` | Every dependency is listed with its reason, folders use only the modules that others declare, no module depends on itself, and no file lies beside the folders |
+| A module or function that grows | `tests/test_folders.py`, `uv run ruff check` | No module has more than 1,000 lines and no function more branches than ruff allows (`C901`), except those that are listed. The lists only get shorter |
+| Files, clock, network or processes in a calculation | `tests/test_outside_world.py` | Every module that touches them is listed with its reason, and random numbers have a seed |
 | An address that scripts for 0.2 use, or what `import pormake` loads | `src/pormake/compat/tests/test_old_addresses.py`, `tests/test_import.py` | Every way to import gives the module itself under its own name, and nothing is loaded before somebody asks for it |
 | The decomposer | `src/pormake/decomposer/tests/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |
 | The decomposer, with real crystals | `src/pormake/decomposer/tests/test_crystals_nets.py`, `test_crystals_units.py` and `test_crystals_rebuilt.py`, which can run side by side | 35 crystals have the nets, units and connections of the publications in `tests/data/crystals/answers.json`. What is not solved is marked as an expected failure with the reason. Never change an answer to agree with the code |

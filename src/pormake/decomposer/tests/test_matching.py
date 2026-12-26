@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from pormake.blocks.periodic_block import load_periodic_block
+from pormake.blocks.periodic_index import load_periodic_block
 from pormake.decomposer.matching import Colors, Shape, isomorphism, superpose
 from pormake.decomposer.recognition import (
     recognize,

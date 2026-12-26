@@ -20,12 +20,12 @@ from ..assembly.locator import Locator
 from ..blocks import single_atoms
 from ..blocks.block_file import read_building_block_xyz
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import (
-    PeriodicBlock,
+from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_index import (
     load_periodic_block,
+    periodic_block_index,
     periodic_block_names,
 )
-from ..blocks.periodic_index import periodic_block_index
 from ..database import Database
 from ..nets.rcsr import did_you_mean
 from ..nets.topology import Topology

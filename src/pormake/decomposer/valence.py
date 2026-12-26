@@ -119,32 +119,15 @@ def formal_charge(numbers, bonds, lengths=None, bound=None):
         if number not in _VALENCES:
             return None
         n = len(near[i])
-        valence = _VALENCES[number]
-        if number in _CHALCOGENS:
-            valence = {0: 2, 1: 2, 2: 2, 3: 4}.get(n, 6)
-        elif number in _PNICTOGENS:
-            valence = 3 if n < 4 else 5
-        elif number in _HALOGENS and n > 1:
-            valence = 2 * n - 1  # The central atom of an oxoanion.
-        elif number == NITROGEN:
-            ends = {numbers[j] for j in near[i] if len(near[j]) == 1}
-            if (n == 3 and OXYGEN in ends) or (n == 2 and NITROGEN in ends):
-                valence = 5  # Nitro groups, nitrate, azide.
+        ends = {numbers[j] for j in near[i] if len(near[j]) == 1}
         if number in (5, 6) and n > 4:
             return None  # Boranes and carbocations have no such formula.
-        missing = valence - n
+        missing = _valence(number, n, ends) - n
         if missing < 0:
             charge += missing if number in _ANIONIC else -missing
         lacking.append(max(missing, 0))
 
-    single = set()
-    for k, length in enumerate(() if lengths is None else lengths):
-        i, j = sorted(bonds[k], key=lambda i: numbers[i])
-        if (numbers[i], numbers[j]) == (CARBON, OXYGEN) and (
-            length > _DOUBLE_BOND_TO_OXYGEN
-            and [numbers[m] for m in near[i]].count(OXYGEN) == 1
-        ):
-            single.add(k)
+    single = _single_bonds_to_oxygen(numbers, bonds, near, lengths)
     rings = _rings_of_carbon(numbers, near, lacking)
     place = partial(
         _place_double_bonds, numbers, bonds, lacking, single, bound or ()
@@ -169,6 +152,44 @@ def formal_charge(numbers, bonds, lengths=None, bound=None):
         1 for n, k in zip(numbers, left, strict=True) if n == CARBON and k
     )
     return Charge(value, n_open_carbon, highest, n_open_nitrogen)
+
+
+def _valence(number, n, ends):
+    """Return how many bonds an atom forms, double bonds counted twice.
+
+    Parameters
+    ----------
+    number : int
+        Its atomic number.
+    n : int
+        Number of its neighbors.
+    ends : set of int
+        Atomic numbers of those neighbors that have no other one.
+    """
+    if number in _CHALCOGENS:
+        return {0: 2, 1: 2, 2: 2, 3: 4}.get(n, 6)
+    if number in _PNICTOGENS:
+        return 3 if n < 4 else 5
+    if number in _HALOGENS and n > 1:
+        return 2 * n - 1  # The central atom of an oxoanion.
+    if number == NITROGEN and (
+        (n == 3 and OXYGEN in ends) or (n == 2 and NITROGEN in ends)
+    ):
+        return 5  # Nitro groups, nitrate, azide.
+    return _VALENCES[number]
+
+
+def _single_bonds_to_oxygen(numbers, bonds, near, lengths):
+    """Return the bonds from carbon to oxygen that are too long to be double."""
+    single = set()
+    for k, length in enumerate(() if lengths is None else lengths):
+        i, j = sorted(bonds[k], key=lambda i: numbers[i])
+        if (numbers[i], numbers[j]) == (CARBON, OXYGEN) and (
+            length > _DOUBLE_BOND_TO_OXYGEN
+            and [numbers[m] for m in near[i]].count(OXYGEN) == 1
+        ):
+            single.add(k)
+    return single
 
 
 def _rings_of_carbon(numbers, near, lacking):

@@ -15,14 +15,12 @@ from functools import cached_property, lru_cache
 from pathlib import Path
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import (
-    PeriodicBlock,
-    load_periodic_block,
-    periodic_block_names,
-)
+from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_index import load_periodic_block, periodic_block_names
 from ..database import Database
 from ..platform.bounded import BoundedWorker, TaskError
 from ..platform.log import logger
+from ..platform.version import package_version
 from .decomposition import decompose
 from .elements import formula
 from .library_index import read_index
@@ -248,7 +246,7 @@ class Library:
             raise TypeError(
                 f"only options that the index can hold are possible: {error}"
             ) from error
-        new, version = {}, _version()
+        new, version = {}, package_version()
         paths = list(_all_files(files))
         given = {path.as_posix() for path in paths}
         if outdated := given.intersection(self._outdated):
@@ -413,7 +411,7 @@ class Library:
     @property
     def _outdated(self):
         """list of str: Files that another version of PORMAKE has read."""
-        version = _version()
+        version = package_version()
         return [
             name
             for name, entry in self.entries.items()
@@ -505,13 +503,6 @@ class Library:
         return (
             f"Library: {len(self.entries)} files, {len(self)} distinct blocks"
         )
-
-
-def _version():
-    """Return the version of PORMAKE."""
-    from .. import __version__
-
-    return __version__
 
 
 @lru_cache(maxsize=1)

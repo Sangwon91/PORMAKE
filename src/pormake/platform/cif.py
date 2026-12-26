@@ -8,13 +8,14 @@ The whole document is assembled before the file is opened, so inconsistent
 input leaves an existing file untouched and never leaves a partial one.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from ase import Atoms
 from ase.cell import Cell
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 
 #: Site symmetry codes count cell translations from 555, one digit per axis.
 _ORIGIN = 5
@@ -71,8 +72,8 @@ def write_cif(
     name: str,
     cell: ArrayLike,
     symbols: Sequence[str],
-    fractional: ArrayLike,
-    charges: ArrayLike | None = None,
+    fractional: Iterable[Iterable[float]],
+    charges: Iterable[float] | None = None,
     bonds: Sequence[Bond] = (),
     comments: Sequence[str] = (),
 ) -> None:
@@ -166,7 +167,12 @@ def write_cif(
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def write_molecule_cif(filename, atoms, bond_pairs, bond_types):
+def write_molecule_cif(
+    filename: str | Path,
+    atoms: Atoms,
+    bond_pairs: Iterable[Iterable[int]],
+    bond_types: Iterable[str],
+) -> None:
     """Write a single molecule to a P1 CIF file with bonds.
 
     Places the molecule, centered on its center of mass, inside a cubic
@@ -194,8 +200,8 @@ def write_molecule_cif(filename, atoms, bond_pairs, bond_types):
     """
     path = cif_path(filename)
     symbols = atoms.get_chemical_symbols()
-    positions = atoms.get_positions()
-    com = atoms.get_center_of_mass()
+    positions: NDArray[np.float64] = atoms.get_positions()
+    com: NDArray[np.float64] = atoms.get_center_of_mass()
 
     box_length = 2 * np.max(np.linalg.norm(positions - com, axis=1)) + 4
     bonds = [

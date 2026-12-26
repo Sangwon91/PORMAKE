@@ -14,12 +14,13 @@ so nothing appears twice. A file trace is written only after
 import contextlib
 import logging
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 logger = logging.getLogger("pormake")
 
 
-def _application_does_not_print(record):
+def _application_does_not_print(record: logging.LogRecord) -> bool:
     """Return whether the root logger has no handler that shows ``record``."""
     silent = (logging.FileHandler, logging.NullHandler)
     return all(isinstance(h, silent) for h in logging.getLogger().handlers)
@@ -33,15 +34,15 @@ logger.addHandler(console_log_handler)
 
 #: Handler of the active file log. Without one, a handler that writes nothing:
 #: published scripts call ``log.file_log_handler.close()``.
-file_log_handler = logging.NullHandler()
+file_log_handler: logging.Handler = logging.NullHandler()
 
 
-def _has_file_log():
+def _has_file_log() -> bool:
     """Return whether messages are being written to a file."""
     return not isinstance(file_log_handler, logging.NullHandler)
 
 
-def _refresh_logger_level():
+def _refresh_logger_level() -> None:
     """Let through exactly what the most verbose pormake handler wants.
 
     The logger level also limits what reaches an application's handlers,
@@ -57,7 +58,7 @@ def _refresh_logger_level():
 _refresh_logger_level()
 
 
-def disable_print():
+def disable_print() -> None:
     """Print only warnings and errors on the console from now on.
 
     A warning means that a structure may not be usable, so even scripts that
@@ -68,14 +69,16 @@ def disable_print():
     _refresh_logger_level()
 
 
-def enable_print():
+def enable_print() -> None:
     """Print console messages of the ``INFO`` level and above again."""
     console_log_handler.setLevel(logging.INFO)
     _refresh_logger_level()
     logger.warning("Console logs are enabled.")
 
 
-def start_file_log(path="runtime.log", level=logging.DEBUG):
+def start_file_log(
+    path: str | Path = "runtime.log", level: int = logging.DEBUG
+) -> None:
     """Append PORMAKE's messages to a file.
 
     Only one file log is active at a time; calling this again closes the
@@ -107,7 +110,7 @@ def start_file_log(path="runtime.log", level=logging.DEBUG):
     _refresh_logger_level()
 
 
-def stop_file_log():
+def stop_file_log() -> None:
     """Close the active file log, if there is one."""
     global file_log_handler
 
@@ -119,7 +122,7 @@ def stop_file_log():
     _refresh_logger_level()
 
 
-def disable_file_print():
+def disable_file_print() -> None:
     """Keep only warnings and errors in the active file log."""
     if not _has_file_log():
         return
@@ -128,7 +131,7 @@ def disable_file_print():
     logger.warning("File logs (under WARNING level) are disabled.")
 
 
-def enable_file_print():
+def enable_file_print() -> None:
     """Write every level to the file log.
 
     Starts a log in ``runtime.log`` of the working directory when none is
@@ -142,7 +145,7 @@ def enable_file_print():
 
 
 @contextlib.contextmanager
-def only_warnings():
+def only_warnings() -> Iterator[None]:
     """Drop progress messages of this thread for a while.
 
     Loading a net tells what was corrected in its source, which nobody wants
@@ -150,7 +153,7 @@ def only_warnings():
     """
     thread = threading.get_ident()
 
-    def matters(record):
+    def matters(record: logging.LogRecord) -> bool:
         return record.thread != thread or record.levelno >= logging.WARNING
 
     logger.addFilter(matters)

@@ -246,12 +246,19 @@ def format_cgd(net: NetDescription) -> str:
     -------
     str
         One ``CRYSTAL`` record. Lengths and coordinates have six decimals.
+
+    Raises
+    ------
+    TypeError
+        If the cell or an end point is None, as in the nets of RCSR.
     """
 
     def numbers(values: Iterable[float]) -> str:
         # Adding 0 turns -0 into 0.
         return " ".join(f"{round(value, 6) + 0.0:.6f}" for value in values)
 
+    if net.cell is None:
+        raise TypeError(f"net {net.name} has no cell to write")
     name = net.name
     if not re.fullmatch(r'[^\s"#]+', name):
         name = '"' + " ".join(name.replace('"', "'").split()) + '"'
@@ -268,14 +275,17 @@ def format_cgd(net: NetDescription) -> str:
         f"{numbers(node.position)}"
         for node in net.nodes
     ]
-    lines += [
-        f"  EDGE  {numbers(start)}   {numbers(stop)}"
-        for start, stop in (edge.endpoints for edge in net.edges)
-    ]
+    for edge in net.edges:
+        if edge.endpoints is None:
+            raise TypeError(
+                f"net {net.name} has an edge whose end points are not known"
+            )
+        start, stop = edge.endpoints
+        lines.append(f"  EDGE  {numbers(start)}   {numbers(stop)}")
     return "\n".join([*lines, "END", ""])
 
 
-def _records(text: str, source: str) -> Iterator[_Record]:
+def _records(text: str, source: str) -> Iterator[_Record]:  # noqa: C901
     """Split the text into records, resolving keywords and continuations."""
     record: _Record | None = None
     current = ""
@@ -454,8 +464,8 @@ def _edge(line: _Line, periodicity: int, nodes: dict[str, Vector]) -> NetEdge:
         raise line.error("expected two end points")
     start = _end_point(line, 0, split, periodicity, nodes)
     end = _end_point(line, split, None, periodicity, nodes)
-    center = tuple(0.5 * (p + q) for p, q in zip(start, end, strict=True))
-    return NetEdge(center, (start, end))
+    x, y, z = (0.5 * (p + q) for p, q in zip(start, end, strict=True))
+    return NetEdge((x, y, z), (start, end))
 
 
 def _end_point(

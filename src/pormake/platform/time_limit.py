@@ -7,6 +7,7 @@ the whole call, and the search asks at every step whether it is over.
 
 import math
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -18,7 +19,7 @@ class TimeIsOver(TimeoutError):
 
 
 @contextmanager
-def until(deadline):
+def until(deadline: float) -> Iterator[None]:
     """Give up searches that are not finished at a certain time.
 
     Parameters
@@ -39,7 +40,7 @@ def until(deadline):
         _DEADLINE.reset(token)
 
 
-def check_time():
+def check_time() -> None:
     """Raise :class:`TimeIsOver` if a limit was set and is over."""
     if time.monotonic() > _DEADLINE.get():
         raise TimeIsOver("the time that was given is over")

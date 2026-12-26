@@ -85,6 +85,7 @@ constraint-dependencies = [
 
 [dependency-groups]
 dev = [
+    "mypy>=2.5",
     # Only the tests use it, to read CIF files with another program.
     "pymatgen>=2024.5.1",
     "pytest>=8.0",
@@ -111,6 +112,39 @@ markers = [
 [tool.coverage.run]
 omit = ["*/tests/*"]
 
+[tool.mypy]
+files = ["src/pormake"]
+exclude = ['/tests/']
+python_version = "3.12"
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+warn_return_any = true
+warn_unused_ignores = true
+warn_unused_configs = true
+strict_equality = true
+
+# These folders are not checked yet. Annotate one, take it out, and never add
+# one: a new folder is checked from the start.
+[[tool.mypy.overrides]]
+module = [
+    "pormake.assembly.*",
+    "pormake.cli.*",
+    "pormake.compat.*",
+    "pormake.decomposer.*",
+    "pormake.experimental.*",
+    "pormake.packing.*",
+    "pormake.rods_sheets.*",
+    "pormake.web.*",
+]
+ignore_errors = true
+
+# SciPy comes without types, so all that it returns counts as Any.
+[[tool.mypy.overrides]]
+module = ["scipy.*"]
+ignore_missing_imports = true
+
 [tool.ruff]
 line-length = 80
 target-version = "py312"
@@ -118,7 +152,10 @@ target-version = "py312"
 extend-exclude = ["example", "*.md"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF", "NPY", "PTH"]
+select = [
+    "E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF", "NPY", "PTH",
+    "C901", # functions with too many branches, see mccabe below
+]
 ignore = [
     "E501",   # the formatter owns line length; long strings stay readable
     "RUF001", # ambiguous unicode in strings is intentional (angstrom, dashes)
@@ -127,4 +164,9 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**" = ["B017"]
+"**/tests/**" = ["B017", "C901"]
+
+[tool.ruff.lint.mccabe]
+# Functions above this when the limit was set have a noqa. RUF100 reports each
+# that is no longer needed, so there can only be fewer of them.
+max-complexity = 12

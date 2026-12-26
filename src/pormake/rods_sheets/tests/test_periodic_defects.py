@@ -13,7 +13,7 @@ from pormake.assembly.capping import (
     vacancy,
 )
 from pormake.assembly.draws import draw_linkers
-from pormake.blocks.periodic_block import load_periodic_block as load
+from pormake.blocks.periodic_index import load_periodic_block as load
 from pormake.rods_sheets.periodic_builder import (
     PeriodicBuilder,
     PeriodicBuildError,

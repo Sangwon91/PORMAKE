@@ -17,7 +17,6 @@ first.
 """
 
 import itertools
-import time
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -38,6 +37,7 @@ from ..nets.repeats import (
 from .block_framework import Cells, Piece, lay_net, merge
 from .block_net import PeriodicBuildError, onto_lattice, solve
 from .common_period import MAX_REPEATS, with_common_period
+from .given_time import time_limit
 from .poses import (
     ALONG,
     as_rotation,
@@ -125,7 +125,7 @@ def build_on_net(topology, bbs, *, mirror=None, wrap=True, seconds=None):
         If the blocks do not suit the net or do not fit together.
     """
     bbs, stand_ins = find_stand_ins(bbs)
-    check = _time_limit(seconds)
+    check = time_limit(seconds)
     error = None
     whole = _SmallNet.of(topology, bbs, smallest=False)
     small = _SmallNet.of(topology, bbs, smallest=True)
@@ -144,22 +144,6 @@ def build_on_net(topology, bbs, *, mirror=None, wrap=True, seconds=None):
         if error is not None:
             raise error
     return [each.framework(topology, stand_ins, wrap) for each in found]
-
-
-def _time_limit(seconds):
-    """Return a function that raises an error once the time is over."""
-    if seconds is None:
-        return lambda: None
-    deadline = time.monotonic() + seconds
-
-    def check():
-        if time.monotonic() > deadline:
-            raise PeriodicBuildError(
-                "the search for an arrangement of the blocks was given up "
-                f"after {seconds:.0f} s"
-            )
-
-    return check
 
 
 @dataclass(frozen=True, eq=False)

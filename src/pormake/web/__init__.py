@@ -4,3 +4,15 @@
 server can host. :func:`~pormake.web.server.serve` runs it on this computer,
 which is what the ``pormake web`` command does.
 """
+
+# The modules that other folders may use.
+__all__ = [
+    "app",
+    "blocks",
+    "defects",
+    "messages",
+    "nets",
+    "packings",
+    "selection",
+    "server",
+]

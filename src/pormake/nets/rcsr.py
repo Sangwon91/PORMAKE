@@ -81,7 +81,7 @@ class TopologyNotFoundError(KeyError):
         :func:`did_you_mean` returns it.
     """
 
-    def __init__(self, message: str, suggestion: str = ""):
+    def __init__(self, message: str, suggestion: str = "") -> None:
         """Append the suggestion to the message."""
         super().__init__(message + suggestion)
         self.suggestion = suggestion
@@ -149,23 +149,26 @@ class RcsrClient:
         self,
         cache_dir: Path | None = None,
         offline: bool | None = None,
-        files: str | os.PathLike | Iterable[str | os.PathLike] | None = None,
-    ):
+        files: str
+        | os.PathLike[str]
+        | Iterable[str | os.PathLike[str]]
+        | None = None,
+    ) -> None:
         """Read the given files, or choose the cache without reading it."""
         self._warned_about_cache = False
+        self.cache_dir: Path | None = None
+        self.given: tuple[str, ...] | None = None
+        # File name -> net name -> net, for the files read so far.
+        self._loaded: dict[str, dict[str, NetDescription]] = {}
         if files is not None:
-            self.cache_dir = None
             self.offline = True
             self._loaded = _read_given(files)
             self.given = tuple(self._loaded)
             return
-        self.given = None
         if offline is None:
             offline = os.environ.get("PORMAKE_OFFLINE", "") not in ("", "0")
         self.cache_dir = Path(cache_dir or _default_cache_dir())
         self.offline = offline
-        # File name -> net name -> net, for the files read so far.
-        self._loaded: dict[str, dict[str, NetDescription]] = {}
 
     @property
     def _files(self) -> list[_DataFile]:
@@ -220,7 +223,8 @@ class RcsrClient:
         if periodicity not in (None, *names):
             raise ValueError(f"periodicity must be 1, 2, or 3: {periodicity!r}")
         files = [f for f in self._files if periodicity in (None, f.periodicity)]
-        nets, errors = {}, []
+        nets: dict[str, NetDescription] = {}
+        errors: list[RcsrError] = []
         # An empty result would claim that there are no such nets.
         if periodicity is not None and not files:
             errors.append(
@@ -296,8 +300,16 @@ class RcsrClient:
         """Tell whether reading the file would need the network."""
         return (
             data_file.name not in self._loaded
-            and not (self.cache_dir / data_file.name).is_file()
+            and not self._path(data_file).is_file()
         )
+
+    def _path(self, data_file: _DataFile) -> Path:
+        """Return where a file is cached.
+
+        Nobody asks when the files were given, because all of them are loaded.
+        """
+        assert self.cache_dir is not None
+        return self.cache_dir / data_file.name
 
     def _nets(self, data_file: _DataFile) -> dict[str, NetDescription]:
         """Return the nets of one file, fetching it if it is not cached."""
@@ -308,7 +320,7 @@ class RcsrClient:
         """Do the work of ``_nets`` for one thread at a time."""
         if data_file.name in self._loaded:
             return self._loaded[data_file.name]
-        path = self.cache_dir / data_file.name
+        path = self._path(data_file)
         if self._is_missing(data_file):
             if self.offline:
                 raise RcsrOfflineError(
@@ -336,7 +348,7 @@ class RcsrClient:
 
     def _download(self, data_file: _DataFile) -> None:
         """Bring one file up to date, in the cache and in memory."""
-        path = self.cache_dir / data_file.name
+        path = self._path(data_file)
         source, etag = _cached_etag(path)
         _FAILED.pop(_attempt(path), None)
         failures = []
@@ -398,9 +410,7 @@ class RcsrClient:
         if data_file.name in self._loaded:
             return True
         try:
-            _read_nets(
-                (self.cache_dir / data_file.name).read_bytes(), data_file
-            )
+            _read_nets(self._path(data_file).read_bytes(), data_file)
         except (OSError, ValueError):
             return False
         return True
@@ -412,7 +422,7 @@ class RcsrClient:
         """
         digest = hashlib.sha256(body).hexdigest()
         try:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             _write_atomically(path, body)
             _write_atomically(_etag_path(path), f"{digest} {origin}".encode())
         except OSError as error:
@@ -496,7 +506,7 @@ def _decode(content: bytes) -> str:
 
 
 def _read_given(
-    files: str | os.PathLike | Iterable[str | os.PathLike],
+    files: str | os.PathLike[str] | Iterable[str | os.PathLike[str]],
 ) -> dict[str, dict[str, NetDescription]]:
     """Return the nets of data files that the user has, by RCSR's file name.
 
@@ -512,12 +522,10 @@ def _read_given(
     given = {}
     for file in files:
         # No path has several lines, and a download may have been empty.
-        is_text = isinstance(file, str) and ("\n" in file or not file.strip())
-        content = (
-            file.encode(errors="replace")
-            if is_text
-            else Path(file).read_bytes()
-        )
+        if isinstance(file, str) and ("\n" in file or not file.strip()):
+            name, content = "the given text", file.encode(errors="replace")
+        else:
+            name, content = str(file), Path(file).read_bytes()
         try:
             periodicity = find_periodicity(_decode(content))
             if periodicity is None:
@@ -528,7 +536,7 @@ def _read_given(
             nets = _read_nets(content, data_file)
         except ValueError as error:
             raise NetFormatError(
-                f"cannot use {'the given text' if is_text else file} as RCSR "
+                f"cannot use {name} as RCSR "
                 f"data: {error}. It must be 3dall.txt, 2dall.txt or 1dall.txt "
                 f"as {BASE_URLS[0]} has them."
             ) from error
@@ -538,10 +546,10 @@ def _read_given(
     return {f.name: given[f.name] for f in _DATA_FILES if f.name in given}
 
 
-class _QuickConnection:
+class _QuickConnection(http.client.HTTPConnection):
     """Mixin for a connection that waits longer for data than for a peer."""
 
-    def connect(self):
+    def connect(self) -> None:
         """Connect within ``CONNECT_SECONDS`` per address of the host."""
         read_timeout, self.timeout = self.timeout, CONNECT_SECONDS
         super().connect()
@@ -559,7 +567,9 @@ class _HTTPSConnection(_QuickConnection, http.client.HTTPSConnection):
 class _HTTPHandler(urllib.request.HTTPHandler):
     """Make :mod:`urllib` use the connection above."""
 
-    def http_open(self, request):
+    def http_open(
+        self, request: urllib.request.Request
+    ) -> http.client.HTTPResponse:
         """Open a plain connection."""
         return self.do_open(_HTTPConnection, request)
 
@@ -567,7 +577,9 @@ class _HTTPHandler(urllib.request.HTTPHandler):
 class _HTTPSHandler(urllib.request.HTTPSHandler):
     """Make :mod:`urllib` use the connection above."""
 
-    def https_open(self, request):
+    def https_open(
+        self, request: urllib.request.Request
+    ) -> http.client.HTTPResponse:
         """Open an encrypted connection."""
         return self.do_open(_HTTPSConnection, request)
 

@@ -33,6 +33,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..platform.log import logger
 from .net import (
@@ -43,6 +44,7 @@ from .net import (
     NetDescription,
     NetEdge,
     NetNode,
+    Vector,
 )
 from .periodic_graph import PeriodicGraph, components, walk
 from .space_groups import symmetry_operations
@@ -83,7 +85,7 @@ _UNIT_TOLERANCE = 2e-3
 _MAX_SHELLS = 10
 
 # A pair of vertices: its length, their indices and their unit cells.
-_Pair = tuple[float, np.ndarray, np.ndarray]
+_Pair = tuple[float, NDArray[np.int64], NDArray[np.int64]]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -114,16 +116,16 @@ class ExpandedNet:
         Index of each edge in ``NetDescription.edges``.
     """
 
-    cell: np.ndarray
-    positions: np.ndarray
-    node_types: np.ndarray
-    coordination_numbers: np.ndarray
-    ends: np.ndarray
-    images: np.ndarray
-    edge_types: np.ndarray
+    cell: NDArray[np.float64]
+    positions: NDArray[np.float64]
+    node_types: NDArray[np.int64]
+    coordination_numbers: NDArray[np.int64]
+    ends: NDArray[np.int64]
+    images: NDArray[np.int64]
+    edge_types: NDArray[np.int64]
 
     @property
-    def edge_vectors(self) -> np.ndarray:
+    def edge_vectors(self) -> NDArray[np.float64]:
         """Fractional vectors from the first to the second end of edges."""
         return (
             self.positions[self.ends[:, 1]]
@@ -132,7 +134,7 @@ class ExpandedNet:
         )
 
     @property
-    def edge_lengths(self) -> np.ndarray:
+    def edge_lengths(self) -> NDArray[np.float64]:
         """Lengths of the edges."""
         return np.linalg.norm(self.edge_vectors @ self.cell, axis=1)
 
@@ -141,13 +143,13 @@ class ExpandedNet:
 class _Symmetry:
     """The operations ``x -> rotations @ x + translations`` of a group."""
 
-    rotations: np.ndarray
-    translations: np.ndarray
+    rotations: NDArray[np.float64]
+    translations: NDArray[np.float64]
 
     def __len__(self) -> int:
         return len(self.rotations)
 
-    def images(self, point: np.ndarray) -> np.ndarray:
+    def images(self, point: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return the image of a fractional point under every operation."""
         return self.rotations @ point + self.translations
 
@@ -156,15 +158,15 @@ class _Symmetry:
 class _Vertices:
     """The vertices in one unit cell."""
 
-    positions: np.ndarray
-    types: np.ndarray
+    positions: NDArray[np.float64]
+    types: NDArray[np.int64]
 
     def locate(
         self,
-        points: np.ndarray,
-        node_type: int | None = None,
+        points: NDArray[np.float64],
+        node_type: np.int64 | None = None,
         tolerance: float = _TOLERANCE,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.bool_]]:
         """Find the vertex at each of the given points.
 
         Parameters
@@ -206,8 +208,8 @@ class _Vertices:
 class _EdgeOrbit:
     """Symmetry-equivalent edges, as vertex pairs and lattice vectors."""
 
-    ends: np.ndarray
-    images: np.ndarray
+    ends: NDArray[np.int64]
+    images: NDArray[np.int64]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -219,7 +221,7 @@ class _Option:
 
     length: float
     orbit: _EdgeOrbit
-    degrees: np.ndarray
+    degrees: NDArray[np.int64]
 
     @property
     def cost(self) -> float:
@@ -258,11 +260,14 @@ def expand(net: NetDescription) -> ExpandedNet:
         raise _error(net, "it has no nodes")
     symmetry = _symmetry(net)
     if net.cell is not None:
-        net = dataclasses.replace(net, cell=_checked_cell(net, symmetry))
+        cell = _checked_cell(net, net.cell, symmetry)
+        net = dataclasses.replace(net, cell=cell)
     vertices = _expand_nodes(net, symmetry)
-    if net.edges and all(edge.endpoints for edge in net.edges):
+    known = [edge.endpoints for edge in net.edges if edge.endpoints is not None]
+    if net.edges and len(known) == len(net.edges):
         orbits = [
-            _given_orbit(net, edge, symmetry, vertices) for edge in net.edges
+            _given_orbit(net, endpoints, symmetry, vertices)
+            for endpoints in known
         ]
         expanded = _assemble(net, symmetry, vertices, orbits)
         if reason := _mismatch(net, expanded):
@@ -276,7 +281,7 @@ def expand(net: NetDescription) -> ExpandedNet:
     return _with_standard_axes(net, expanded)
 
 
-def wrap(points: np.ndarray) -> np.ndarray:
+def wrap(points: NDArray[np.float64]) -> NDArray[np.float64]:
     """Move fractional points into the unit cell.
 
     Coordinates are rounded first, so that ``1 - epsilon`` becomes 0.
@@ -284,7 +289,7 @@ def wrap(points: np.ndarray) -> np.ndarray:
     return np.mod(np.round(points, 10), 1.0)
 
 
-def coordination_sequences(net: ExpandedNet, shells: int) -> np.ndarray:
+def coordination_sequences(net: ExpandedNet, shells: int) -> NDArray[np.int64]:
     """Count the vertices at each graph distance from every node type.
 
     Parameters
@@ -348,23 +353,23 @@ def _symmetry(net: NetDescription) -> _Symmetry:
         raise _error(net, f"unknown space group {net.space_group!r}") from None
 
 
-def _checked_cell(net: NetDescription, symmetry: _Symmetry) -> Cell:
+def _checked_cell(net: NetDescription, cell: Cell, symmetry: _Symmetry) -> Cell:
     """Return the cell of a net after comparing it with its space group.
 
     Where the group fixes all angles, wrong ones are corrected; a length that
     contradicts the group cannot be.
     """
-    impossible = _error(net, f"{net.cell} is no cell of {net.space_group}")
-    if not np.isfinite(net.cell).all() or min(net.cell) <= 0:
+    impossible = _error(net, f"{cell} is no cell of {net.space_group}")
+    if not np.isfinite(cell).all() or min(cell) <= 0:
         raise impossible
-    lattice = _lattice(net.cell)
+    lattice = _lattice(cell)
     metric = lattice @ lattice.T
     squares = np.diag(metric)
     scale = np.sqrt(np.outer(squares, squares))
-    if _encloses_volume(net.cell) and np.allclose(
+    if _encloses_volume(cell) and np.allclose(
         _invariant(metric, symmetry) / scale, metric / scale, 0, 0.01
     ):
-        return net.cell
+        return cell
     basis = np.stack(
         [
             _invariant(_elementary_metric(i, j), symmetry)
@@ -379,15 +384,15 @@ def _checked_cell(net: NetDescription, symmetry: _Symmetry) -> Cell:
         np.diag(metric), squares, rtol=0.02
     ):
         raise impossible
-    cell = _parameters(metric)
+    corrected = _parameters(metric)
     logger.info(
         "Net %s: replaced the cell angles %s, which contradict %s, by %s",
         net.name,
-        net.cell[3:],
+        cell[3:],
         net.space_group,
-        tuple(round(angle, 4) for angle in cell[3:]),
+        tuple(round(angle, 4) for angle in corrected[3:]),
     )
-    return cell
+    return corrected
 
 
 def _encloses_volume(cell: Cell) -> bool:
@@ -398,27 +403,36 @@ def _encloses_volume(cell: Cell) -> bool:
     )
 
 
-def _elementary_metric(i: int, j: int) -> np.ndarray:
+def _elementary_metric(i: int, j: int) -> NDArray[np.float64]:
     """Return the symmetric matrix with ones at ``(i, j)`` and ``(j, i)``."""
     metric = np.zeros((3, 3))
     metric[i, j] = metric[j, i] = 1.0
     return metric
 
 
-def _invariant(metric: np.ndarray, symmetry: _Symmetry) -> np.ndarray:
+def _invariant(
+    metric: NDArray[np.float64], symmetry: _Symmetry
+) -> NDArray[np.float64]:
     """Average a metric tensor over a space group."""
     rotations = symmetry.rotations
     return np.mean(rotations.transpose(0, 2, 1) @ metric @ rotations, axis=0)
 
 
-def _parameters(metric: np.ndarray) -> Cell:
+def _parameters(metric: NDArray[np.float64]) -> Cell:
     """Return the cell parameters that belong to a metric tensor."""
     a, b, c = lengths = np.sqrt(np.diag(metric))
     cosines = metric / np.outer(lengths, lengths)
     alpha, beta, gamma = np.degrees(
         np.arccos([cosines[1, 2], cosines[0, 2], cosines[0, 1]])
     )
-    return tuple(map(float, (a, b, c, alpha, beta, gamma)))
+    return (
+        float(a),
+        float(b),
+        float(c),
+        float(alpha),
+        float(beta),
+        float(gamma),
+    )
 
 
 def _expand_nodes(net: NetDescription, symmetry: _Symmetry) -> _Vertices:
@@ -451,7 +465,9 @@ def _expand_nodes(net: NetDescription, symmetry: _Symmetry) -> _Vertices:
     return vertices
 
 
-def _snap(point: np.ndarray, symmetry: _Symmetry) -> np.ndarray:
+def _snap(
+    point: NDArray[np.float64], symmetry: _Symmetry
+) -> NDArray[np.float64]:
     """Move a point given in decimals to the special position it is near."""
     delta = symmetry.images(point) - point
     delta -= np.rint(delta)
@@ -461,7 +477,7 @@ def _snap(point: np.ndarray, symmetry: _Symmetry) -> np.ndarray:
 
 def _orbit(
     net: NetDescription, node: NetNode, symmetry: _Symmetry
-) -> np.ndarray:
+) -> NDArray[np.float64]:
     """Generate the vertices equivalent to one, in generation order."""
     images = symmetry.images(_snap(np.array(node.position), symmetry))
     delta = images - images[:, np.newaxis]
@@ -479,16 +495,16 @@ def _orbit(
 
 def _given_orbit(
     net: NetDescription,
-    edge: NetEdge,
+    endpoints: tuple[Vector, Vector],
     symmetry: _Symmetry,
     vertices: _Vertices,
 ) -> _EdgeOrbit:
     """Generate the edges equivalent to one with known end points."""
-    points = np.array(edge.endpoints)
+    points = np.array(endpoints)
     index, image, found = vertices.locate(np.clip(points, -_FAR, _FAR))
     found &= np.abs(points).max(axis=1) < _FAR
     if not found.all():
-        point = edge.endpoints[int(np.argmin(found))]
+        point = endpoints[int(np.argmin(found))]
         raise _error(net, f"no node lies at the end point {point} of an edge")
     if index[0] == index[1] and (image[0] == image[1]).all():
         label = net.nodes[vertices.types[index[0]]].label
@@ -499,8 +515,8 @@ def _given_orbit(
 def _edge_orbit(
     symmetry: _Symmetry,
     vertices: _Vertices,
-    index: np.ndarray,
-    image: np.ndarray,
+    index: NDArray[np.int64],
+    image: NDArray[np.int64],
 ) -> _EdgeOrbit:
     """Generate the edges equivalent to one between two vertices.
 
@@ -515,22 +531,24 @@ def _edge_orbit(
     image : numpy.ndarray of shape (2, 3)
         The unit cells in which they lie.
     """
-    ends = []
+    vertex_images = []
     offsets = []
     for i, shift in zip(index, image, strict=True):
         exact = vertices.positions[i] + shift
         j, offset, _ = vertices.locate(
             symmetry.images(exact), vertices.types[i]
         )
-        ends.append(j)
+        vertex_images.append(j)
         offsets.append(offset)
-    ends = np.stack(ends, axis=1)
+    ends = np.stack(vertex_images, axis=1)
     images = offsets[1] - offsets[0]
     first = _first_occurrences(ends, images)
     return _EdgeOrbit(ends[first], images[first])
 
 
-def _first_occurrences(ends: np.ndarray, images: np.ndarray) -> np.ndarray:
+def _first_occurrences(
+    ends: NDArray[np.int64], images: NDArray[np.int64]
+) -> NDArray[np.int64]:
     """Return the indices of edges that do not repeat an earlier one.
 
     An edge read from its other end is the same edge.
@@ -574,7 +592,7 @@ def _assemble(
     )
 
 
-def _lattice(cell: Cell) -> np.ndarray:
+def _lattice(cell: Cell) -> NDArray[np.float64]:
     """Return the lattice vectors of a cell, one per row.
 
     The third lies along z and the first in the xz plane. Every topology has
@@ -601,8 +619,17 @@ def _lattice(cell: Cell) -> np.ndarray:
     )
 
 
+def _known_lattice(net: NetDescription) -> NDArray[np.float64]:
+    """Return the lattice vectors of a net whose edges are searched for.
+
+    :func:`expand` has refused it if it has no cell.
+    """
+    assert net.cell is not None
+    return _lattice(net.cell)
+
+
 def _unit_edge_cell(
-    net: NetDescription, symmetry: _Symmetry, vectors: np.ndarray
+    net: NetDescription, symmetry: _Symmetry, vectors: NDArray[np.float64]
 ) -> Cell:
     """Find the cell that brings all edges closest to unit length.
 
@@ -668,7 +695,7 @@ def _with_standard_axes(
     )
 
 
-def _repeating_axes(net: ExpandedNet) -> np.ndarray:
+def _repeating_axes(net: ExpandedNet) -> NDArray[np.bool_]:
     """Tell along which axes a walk over the edges leads to the next cell."""
     return walk(_graph(net))[2].any(axis=0)
 
@@ -708,14 +735,17 @@ def _join_nearest(
 
 
 def _nearest_pairs(
-    net: NetDescription, node: NetNode, vertex: int, vertices: _Vertices
+    net: NetDescription,
+    node: NetNode,
+    vertex: int | np.integer,
+    vertices: _Vertices,
 ) -> list[_Pair]:
     """Return the pairs of a vertex and its nearest neighbors.
 
     Systre leaves it to chance which of several neighbors at the same
     distance is taken. Here, that is an error.
     """
-    cell = _lattice(net.cell)
+    cell = _known_lattice(net)
     # Layers and rods have no neighbors across the spacing between them.
     axes = {3: [0, 1, 2], 2: [0, 1], 1: [2]}[net.periodicity]
     spacing = [axis for axis in range(3) if axis not in axes]
@@ -962,13 +992,13 @@ def _options_of_edge(
     not always the right one.
     """
     if edge.endpoints is not None:
-        orbit = _given_orbit(net, edge, symmetry, vertices)
+        orbit = _given_orbit(net, edge.endpoints, symmetry, vertices)
         return [_Option(0.0, orbit, _degrees(vertices, orbit))]
     center = _snap(np.array(edge.center), symmetry)
-    pairs = _pairs_through(center, vertices, _lattice(net.cell))
+    pairs = _pairs_through(center, vertices, _known_lattice(net))
     options = _options(net, symmetry, vertices, pairs)
-    options = list(itertools.islice(options, _MAX_OPTIONS))
-    return sorted(options, key=lambda option: option.cost)
+    likely = itertools.islice(options, _MAX_OPTIONS)
+    return sorted(likely, key=lambda option: option.cost)
 
 
 def _options_by_distance(
@@ -978,14 +1008,14 @@ def _options_by_distance(
     longest: float,
 ) -> list[_Option]:
     """Return the shortest possible edges up to a length."""
-    cell = _lattice(net.cell)
+    cell = _known_lattice(net)
     first_of_type = np.unique(vertices.types, return_index=True)[1]
     pairs = heapq.merge(
         *(_pairs_from(vertex, vertices, cell) for vertex in first_of_type),
         key=lambda pair: pair[0],
     )
-    pairs = itertools.takewhile(lambda pair: pair[0] <= longest, pairs)
-    options = _options(net, symmetry, vertices, pairs)
+    short = itertools.takewhile(lambda pair: pair[0] <= longest, pairs)
+    options = _options(net, symmetry, vertices, short)
     return list(itertools.islice(options, _MAX_OPTIONS_BY_DISTANCE))
 
 
@@ -995,7 +1025,8 @@ def _choices_through_centers(
     """Yield ways to pick one option per edge that complete every vertex."""
     target = np.array([node.coordination_number for node in net.nodes])
     for picked in _cheapest_picks(options):
-        if (sum(option.degrees for option in picked) == target).all():
+        degrees = np.sum([option.degrees for option in picked], axis=0)
+        if (degrees == target).all():
             yield [*picked]
 
 
@@ -1066,7 +1097,7 @@ def _options(
             yield _Option(length, orbit, degrees)
 
 
-def _degrees(vertices: _Vertices, orbit: _EdgeOrbit) -> np.ndarray:
+def _degrees(vertices: _Vertices, orbit: _EdgeOrbit) -> NDArray[np.int64]:
     """Count the edges of an orbit at one vertex of each type."""
     ends = np.bincount(
         vertices.types[orbit.ends.ravel()], minlength=vertices.types[-1] + 1
@@ -1111,8 +1142,8 @@ def _limited_steps(net: NetDescription) -> Iterator[int]:
 
 
 def _exact_subsets(
-    degrees: np.ndarray,
-    target: np.ndarray,
+    degrees: NDArray[np.int64],
+    target: NDArray[np.int64],
     size: int | None,
     steps: Iterator[int],
 ) -> Iterator[list[int]]:
@@ -1129,7 +1160,7 @@ def _exact_subsets(
         # What the rows from k up to the last can still contribute.
         rest = np.zeros((last + 1, len(target)), dtype=int)
         rest[:-1] = np.cumsum(degrees[:last][::-1], axis=0)[::-1]
-        stack: list[tuple[int, np.ndarray, list[int]]] = [(0, left, [])]
+        stack: list[tuple[int, NDArray[np.int64], list[int]]] = [(0, left, [])]
         while stack:
             next(steps)
             k, missing, chosen = stack.pop()
@@ -1146,7 +1177,7 @@ def _exact_subsets(
 
 
 def _pairs_through(
-    center: np.ndarray, vertices: _Vertices, cell: np.ndarray
+    center: NDArray[np.float64], vertices: _Vertices, cell: NDArray[np.float64]
 ) -> Iterator[_Pair]:
     """Yield the vertex pairs that a point bisects, closest pairs first.
 
@@ -1171,7 +1202,7 @@ def _pairs_through(
 
 
 def _pairs_from(
-    vertex: int, vertices: _Vertices, cell: np.ndarray
+    vertex: int | np.integer, vertices: _Vertices, cell: NDArray[np.float64]
 ) -> Iterator[_Pair]:
     """Yield the pairs of a vertex and any other, closest pairs first."""
     index, image, distance = _surroundings(
@@ -1187,8 +1218,8 @@ def _pairs_from(
 
 
 def _surroundings(
-    center: np.ndarray, vertices: _Vertices, cell: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    center: NDArray[np.float64], vertices: _Vertices, cell: NDArray[np.float64]
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
     """Return the vertices around a point, their cells and distances."""
     reach = np.arange(-_REACH, _REACH + 1)
     shifts = np.stack(np.meshgrid(reach, reach, reach), axis=-1).reshape(-1, 3)

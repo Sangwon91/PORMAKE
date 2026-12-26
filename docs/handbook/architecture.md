@@ -43,10 +43,17 @@
                                                       Framework ──> platform/cif.py
 ```
 
+`builder.py` only runs the stages. `cells.py` calls those that belong to one net: `mirroring.py` with
+`arranging.py` for 1 to 3, then `alike.py`, and `settled_draft.py` for 4. It repeats them on a larger cell if
+that promises more. What passes from one stage to the next is a `Task`, which does not change, and a
+`Draft`, a structure that is finished as far as it goes and knows its strain.
+
 Rods and sheets take a separate path. `PeriodicBuilder.build` in
 `src/pormake/rods_sheets/periodic_builder.py` replaces the stages of `Builder` with a
 search over block orientations and joints, followed by a least-squares
 refinement. It starts from the same `Topology` and ends in the same `Framework`.
+`parallel_task.py` prepares the input, `arrangements.py` calls the stages of the search, and
+`parallel_framework.py` makes the result.
 The search runs on the smallest cell in which the net repeats with its blocks, which
 `src/pormake/nets/repeats.py` finds: it has one layer for rods, and missing blocks count as
 present. The result is then unfolded to the cell and the periods that were asked for, and
@@ -165,6 +172,21 @@ It may use only the folders in the third column. `tests/test_folders.py` lists t
 with a reason and fails for any other. See
 [ADR 0010](../adr/0010-folders-by-feature.md).
 
+Folders meet only at what they declare. `__all__` in the `__init__.py` of a folder names the modules
+that others may use, or for `database/`, `decomposer/` and `cli/` the classes and functions as well.
+Every other module can be changed without looking at the rest of the package. The same test fails if a
+folder uses a module that is not declared, and if one is declared that nobody uses. Before you add a
+module to such a list, ask whether the function belongs in the folder that needs it.
+
+No module may depend on itself through others, not even by an import inside of a function. The test
+follows these as well.
+
+Two limits can only shrink. A module has at most 1,000 lines, and the test lists the longer ones with a
+number of lines that they may have. If one gets shorter, the test asks for a lower number. Ruff refuses a
+function whose complexity, which is about its number of branches, is above 12 (`C901`). Those that have more carry a `noqa`, and ruff reports each one
+that is no longer needed. Do not add to either list: give the module or function that grows one task
+less.
+
 | Folder | What it does | May use |
 | --- | --- | --- |
 | `platform/` | What knows nothing of nets and blocks: messages, limits, CIF files | |
@@ -196,21 +218,26 @@ Inside a folder, a module imports only from the groups above it:
 
 | Folder | Group | Modules | Responsibility |
 | --- | --- | --- | --- |
-| `platform/` | | `log.py`; `bounded.py`, `time_limit.py`; `cif.py`; `local_structure.py` | Messages; tasks with limits on time and memory; CIF files; the directions around a point, as slots and blocks have them |
+| `platform/` | | `log.py`; `version.py`; `bounded.py`, `time_limit.py`; `cif.py`; `local_structure.py` | Messages; the version of the package; tasks with limits on time and memory; CIF files; the directions around a point, as slots and blocks have them |
 | `nets/` | 1. Description | `net.py`, `periodic_graph.py`, `space_groups.py`, `neighbor_list.py` | What a net is; graphs that repeat; symmetry operations by symbol; neighbours of slots, and bonds of atoms |
 | | 2. Readers | `cgd.py`, `rcsr_format.py`, `rcsr.py` | Text to `NetDescription`, without symmetry and slots; download and cache |
 | | 3. Slots | `connectivity.py`, `topology.py`, `operations.py`, `subgroups.py`, `repeats.py` | Description to a full cell with checked edges; slots and types; groups of symmetry operations; lower symmetry; the smallest cell and equal layers |
-| `blocks/` | | `metals.py`, `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | What a metal is; files; point groups; molecules; rods and sheets, and what is known about the bundled ones; nodes of one atom |
+| `blocks/` | | `metals.py`, `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | What a metal is; files; point groups; molecules; rods and sheets; finding and loading the bundled ones; nodes of one atom |
 | `database/` | | `__init__.py`; `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py`; `net_search.py` | Names to objects; which known net a graph is, with proof, and a `Topology` for any graph; which nets suit blocks with given numbers of connection points. No chemistry |
 | `assembly/` | 1. One block, one choice | `contacts.py`, `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `fits.py`, `locator.py`, `capping.py`, `draws.py` | Which atoms overlap; which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocentres; the angle between neighbours; good ways to place a node; what to leave out |
 | | 2. The net | `layers.py`, `scaler.py` | Cell and nodes for the sizes of the blocks |
 | | 3. Joints and symmetry | `rigid_blocks.py`, `joint_net.py`, `joint_symmetry.py`, `net_symmetry.py`, `atom_symmetry.py` | The strain between blocks; the operations that the joints or the net allow, or that placed atoms have |
 | | 4. All together | `regular_nodes.py`, `orientation.py`, `equivalence.py`, `methyl.py`, `methyl_symmetry.py` | Which of the good ways |
 | | 5. Settling | `strands.py`, `settling.py` | Move all blocks with the cell |
-| | 6. The result | `owners.py`, `framework.py`, `builder.py` | The slot of every atom; the structure; run the stages |
+| | 6. Input | `typed_blocks.py`, `build_input.py`, `task.py`, `open_ends.py`, `located_nodes.py` | A block for every slot; what cannot be right; what stays the same during a build; ends without a neighbour; what the `Locator` alone would choose |
+| | 7. Whole structures | `draft.py`, `assembling.py`, `alike.py`, `arranging.py`, `mirroring.py`, `settled_draft.py`, `cells.py`, `exchange.py` | A structure and its strain; put it together; make equivalent linkers and methyl groups alike in it; compare several; with or without mirror images; let it settle; on one or more cells of the net; caps and vacancies |
+| | 8. The result | `owners.py`, `framework.py`, `report.py`, `builder.py` | The slot of every atom; the structure for the user; `info` and warnings; run the stages |
 | `rods_sheets/` | 1. Joints | `periodic_joints.py`, `block_net.py` | How rods and sheets meet linkers; the arrangement of least strain for blocks whose bonds are known |
-| | 2. One block, one choice | `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | One period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
-| | 3. Nets | `mixed_nets.py`, `periodic_builder.py` | Finite blocks next to rods and sheets, rods on strands; parallel rods or sheets alone, and the entrance for all |
+| | 2. One block, one choice | `given_time.py`, `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | Give up after a while; one period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
+| | 3. All nets | `mixed_nets.py` | Finite blocks next to rods and sheets, rods on strands |
+| | 4. Parallel rods or sheets: search | `parallel_task.py`, `layouts.py`, `copies.py`, `refinement.py`, `combining.py`, `small_cell.py` | What stays the same during a build; blocks in a cell and how well they meet; which arrangements are one crystal; least squares; combine the orientations of all blocks; from the net to its smallest cell and back |
+| | 5. Parallel rods or sheets: atoms | `placed_blocks.py`, `junctions.py`, `fusing.py`, `making_room.py`, `arrangements.py`, `parallel_framework.py` | Blocks in their slots; the fit of every bond; one crystal and its closest contact; turn linkers away from each other; all arrangements in order; the `Framework` |
+| | 6. Entrance | `periodic_builder.py` | Choose the path by the net, and run it |
 | `cli/` | 1. Shared | `arguments.py`, `messages.py`, `build_report.py` | Values after an option; errors and warnings; what is printed about a structure |
 | | 2. Commands | `build.py`, `topology.py`, `nets.py`, `web.py` | The options of each command, and what it does |
 | | 3. Entrance | `program.py` | Find the command and run it |
@@ -272,6 +299,7 @@ of a `Topology`.
 | **Only `rcsr.py` uses the network**, only when a net is neither bundled nor cached or when nets are searched for the first time, and never when `PORMAKE_OFFLINE` is set or the files of RCSR are given. The request names only the library and its version. | Clusters have no network, and a library must not report on its users. | `src/pormake/nets/tests/test_rcsr.py::test_offline_client_never_opens_a_connection`, `src/pormake/nets/tests/test_rcsr.py::test_request_identifies_only_the_library_and_its_version`, `src/pormake/database/tests/test_database.py::test_download_disabled_never_consults_rcsr`, `src/pormake/database/tests/test_database.py::TestGivenRcsrFiles` |
 | **The command and the web page hold no chemistry.** Everything they build, the Python API builds from the code they show. | Otherwise two versions of the science drift apart. | `src/pormake/web/tests/test_web_build.py::test_python_code_builds_what_the_page_builds`, `src/pormake/web/tests/test_web_code.py::test_code_gives_the_file_of_the_page`, `src/pormake/web/tests/test_web_decompositions.py::test_the_code_does_what_the_page_does` |
 | **One module writes CIF files, and it writes all or nothing.** A failure raises and leaves an existing file alone. | A half-written file looks like a result. | `src/pormake/platform/tests/test_cif.py::test_inconsistent_input_raises_and_keeps_the_existing_file`, `src/pormake/assembly/tests/test_framework.py::test_a_failed_write_raises_and_keeps_the_existing_file` |
+| **Calculations touch nothing but their arguments.** The modules that read files, look at the clock or start processes are listed with their reasons. Random numbers always have a seed. | A result can be repeated only if nothing else has an influence on it. | `tests/test_outside_world.py` |
 | **The addresses of version 0.2.3 work.** An old address gives the same module object as the new one. | Scripts for 0.2 are attached to publications. Some replace something in a module, or load pickled objects. | `src/pormake/compat/tests/test_old_addresses.py` |
 | **A download replaces the cached file only when it is complete.** | Several processes share the cache, and a cut-off file can hold thousands of good records. | `src/pormake/nets/tests/test_rcsr.py::test_failed_update_keeps_the_cached_file`, `src/pormake/nets/tests/test_rcsr.py::test_download_cut_off_after_many_good_records_is_rejected` |
 

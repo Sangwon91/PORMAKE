@@ -46,7 +46,7 @@ class NetSummary:
 class NetFiles:
     """Read the ``.cgd`` files of a directory, each one once."""
 
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path) -> None:
         """Read nothing yet."""
         self._directory = directory
         self._known: dict[tuple[str, int], NetDescription | str] = {}
@@ -106,19 +106,19 @@ def search(
             or not present >= wanted
         ):
             continue
-        n_edge_types = len(net.edges)
+        n_edge_types: int | None = len(net.edges)
         # Every fourth record of a rod contradicts itself, and rods are few.
         if not net.edges or net.periodicity == 1:
             n_edge_types = _count_edge_types(net)
         if n_edge_types != 0:
-            numbers = tuple(node.coordination_number for node in net.nodes)
+            by_type = tuple(node.coordination_number for node in net.nodes)
             found.append(
-                NetSummary(name, numbers, n_edge_types, net.periodicity)
+                NetSummary(name, by_type, n_edge_types, net.periodicity)
             )
     return sorted(found, key=_complexity)
 
 
-def _complexity(net: NetSummary) -> tuple:
+def _complexity(net: NetSummary) -> tuple[bool, bool, int, int, str]:
     """Return what to sort by, so that the nets of most materials come first.
 
     RCSR names a net after another one if it was derived from it: ``pcu-a``

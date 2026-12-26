@@ -6,16 +6,36 @@ repeated on purpose, to have room for defects, or a centered one. Then
 plane becomes several layers, which :func:`count_layers` finds.
 """
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
+from ase import Atoms
+from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
 from .operations import primitive_basis
 
+if TYPE_CHECKING:
+    from .topology import Topology
+
 # Slots of a net are at the same place if their fractional coordinates agree
 # this well.
 SAME_SLOT = 1e-4
+
+
+class _Block(Protocol):
+    """What building blocks of all kinds have, which this folder must not know."""
+
+    @property
+    def atoms(self) -> Atoms: ...
+
+    @property
+    def bonds(self) -> NDArray[np.int64]: ...
+
+    @property
+    def bond_types(self) -> list[str]: ...
 
 
 @dataclass(frozen=True)
@@ -36,12 +56,12 @@ class Task:
         the second one, three whole numbers.
     """
 
-    slots: np.ndarray
-    positions: np.ndarray
-    labels: np.ndarray
-    edges: list
+    slots: NDArray[np.int64]
+    positions: NDArray[np.float64]
+    labels: NDArray[np.int64] | NDArray[np.bool_]
+    edges: list[tuple[int, int, int, NDArray[np.int64]]]
 
-    def only(self, slots):
+    def only(self, slots: Iterable[int]) -> "Task":
         """Return the task for some of the slots, which have all their ends."""
         chosen = np.isin(self.slots, list(slots))
         kept = set(self.slots[chosen].tolist())
@@ -68,12 +88,14 @@ class Folding:
         The cell vectors of the net in terms of those of the small one.
     """
 
-    originals: dict
-    cells: dict
-    vectors: np.ndarray
+    originals: dict[int, int]
+    cells: dict[int, NDArray[np.int64]]
+    vectors: NDArray[np.int64]
 
 
-def read_edges(topology):
+def read_edges(
+    topology: "Topology",
+) -> list[tuple[int, int, int, NDArray[np.int64], NDArray[np.float64]]]:
     """Return the edges of a net.
 
     Parameters
@@ -100,7 +122,7 @@ def read_edges(topology):
     return edges
 
 
-def number_blocks(blocks):
+def number_blocks(blocks: Iterable[_Block | None]) -> list[int]:
     """Give the same number to blocks that are equal, not only identical.
 
     Parameters
@@ -111,7 +133,8 @@ def number_blocks(blocks):
     -------
     list of int
     """
-    kinds, numbers = [], []
+    kinds: list[_Block | None] = []
+    numbers: list[int] = []
     for block in blocks:
         for number, kind in enumerate(kinds):
             if block is kind or (
@@ -127,7 +150,7 @@ def number_blocks(blocks):
     return numbers
 
 
-def _are_equal(block, other):
+def _are_equal(block: _Block, other: _Block) -> bool:
     """Return whether two blocks have the same atoms and bonds."""
     return (
         block.atoms == other.atoms
@@ -136,7 +159,10 @@ def _are_equal(block, other):
     )
 
 
-def describe_repetition(topology, labels=None):
+def describe_repetition(
+    topology: "Topology",
+    labels: Sequence[int] | NDArray[np.int64] | None = None,
+) -> Task:
     """Return what :func:`fold` and :func:`count_layers` need to know.
 
     Parameters
@@ -151,17 +177,18 @@ def describe_repetition(topology, labels=None):
     -------
     Task
     """
-    if labels is None:
-        labels = topology.node_types < 0
+    kinds = topology.node_types < 0 if labels is None else np.asarray(labels)
     return Task(
         np.arange(topology.n_slots),
         topology.atoms.get_scaled_positions(wrap=False),
-        np.asarray(labels),
+        kinds,
         [(e, i, j, cell) for e, i, j, cell, _ in read_edges(topology)],
     )
 
 
-def fold(task, axes, *, either_way=False):
+def fold(
+    task: Task, axes: list[int], *, either_way: bool = False
+) -> Folding | None:
     """Find the smallest cell that a net repeats with.
 
     Parameters
@@ -186,7 +213,9 @@ def fold(task, axes, *, either_way=False):
     return _folding(task, axes, maps, np.linalg.inv(basis))
 
 
-def count_layers(task, axes):
+def count_layers(
+    task: Task, axes: list[int]
+) -> tuple[list[int], Folding | None]:
     """Find out how many equal layers lie above each other.
 
     Parameters
@@ -213,7 +242,7 @@ def count_layers(task, axes):
     return counts, _folding(task, axes, maps, np.diag(counts))
 
 
-def find_all_layers(topology, slots):
+def find_all_layers(topology: "Topology", slots: Iterable[int]) -> list[int]:
     """Return the slots of all layers that lie above some.
 
     A net of rods has a layer for each of their periods, and a net of sheets a
@@ -240,7 +269,12 @@ def find_all_layers(topology, slots):
     return [i for i, original in layers.originals.items() if original in chosen]
 
 
-def _folding(task, axes, maps, vectors):
+def _folding(
+    task: Task,
+    axes: list[int],
+    maps: NDArray[np.int64],
+    vectors: NDArray[np.integer | np.floating],
+) -> Folding:
     """Return where every slot lies in the small cell."""
     first = np.min(maps, axis=0)
     apart = (task.positions - task.positions[first])[:, axes]
@@ -253,7 +287,9 @@ def _folding(task, axes, maps, vectors):
     )
 
 
-def _find_shifts(task, axes, either_way=False):
+def _find_shifts(
+    task: Task, axes: list[int], either_way: bool = False
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
     """Return all shifts within the cell that map a net onto itself.
 
     Returns
@@ -279,7 +315,9 @@ def _find_shifts(task, axes, either_way=False):
     return np.array(shifts), np.array(maps)
 
 
-def _copies(task, shift, either_way):
+def _copies(
+    task: Task, shift: NDArray[np.float64], either_way: bool
+) -> NDArray[np.int64] | None:
     """Return the slot onto which each one falls when all are shifted.
 
     Returns
@@ -289,6 +327,7 @@ def _copies(task, shift, either_way):
     """
     # A tiny negative number gives exactly 1 at first.
     tree = cKDTree(task.positions % 1.0 % 1.0, boxsize=1.0)
+    found: NDArray[np.int64]
     _, found = tree.query((task.positions + shift) % 1.0 % 1.0)
     offsets = task.positions + shift - task.positions[found]
     moves = np.rint(offsets).astype(int)

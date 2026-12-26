@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterator
 
 from ..platform.log import logger
 from .net import (
+    Cell,
     NetDescription,
     NetEdge,
     NetFormatError,
@@ -351,6 +352,14 @@ class _Lines:
             raise self.error(f"expected {n} numbers")
         return values
 
+    def take_point(self) -> Vector:
+        x, y, z = self.take_floats(3)
+        return x, y, z
+
+    def take_cell(self) -> Cell:
+        a, b, c, alpha, beta, gamma = self.take_floats(6)
+        return a, b, c, alpha, beta, gamma
+
     def error(self, message: str) -> NetFormatError:
         line = self._lines[self._next - 1] if self._next else ""
         return NetFormatError(
@@ -518,11 +527,11 @@ def _net(lines: _Lines, symbol: str) -> NetDescription:
     copies = _copies(symbol, lines.take_list())
     lines.take_list()  # references
     space_group = _space_group(lines)
-    cell = lines.take_floats(6)
+    cell = lines.take_cell()
     sites = []
     for _ in range(lines.take_count()):
         label, coordination, _ = _split_label(lines)
-        position = lines.take_floats(3)
+        position = lines.take_point()
         lines.take()  # symbolic position
         multiplicity = _multiplicity(lines)
         sites.append((label, coordination, position, multiplicity))
@@ -531,7 +540,7 @@ def _net(lines: _Lines, symbol: str) -> NetDescription:
     centers: list[Vector] = []
     for _ in range(lines.take_count()):
         _split_label(lines)
-        centers.append(lines.take_floats(3))
+        centers.append(lines.take_point())
         for _ in range(3):  # symbolic position, Wyckoff, symmetry
             lines.take()
     for _ in range(5):  # faces, tiles, D-symbol size, tiling, dual
@@ -565,11 +574,11 @@ def _layer(lines: _Lines, symbol: str) -> NetDescription:
     copies = _copies(symbol, lines.take_list())
     lines.take()  # plane group; the 3D group of the embedding follows
     space_group = _space_group(lines)
-    cell = lines.take_floats(6)
+    cell = lines.take_cell()
     nodes = []
     for _ in range(lines.take_count()):
         label, coordination, _ = _split_label(lines)
-        position = lines.take_floats(3)
+        position = lines.take_point()
         lines.take()  # symbolic position
         sequence = _coordination_sequence(lines)
         lines.take()  # vertex symbol
@@ -596,7 +605,7 @@ def _rod(lines: _Lines, symbol: str) -> NetDescription:
     copies = _copies(symbol, lines.take_list(), names)
     lines.take()  # rod group; the 3D group of the embedding follows
     space_group = _space_group(lines)
-    cell = lines.take_floats(6)
+    cell = lines.take_cell()
     nodes = []
     for _ in range(lines.take_count()):
         label, coordination, position = _split_label(lines)

@@ -217,7 +217,7 @@ class _Sketch(Framework):
 
     # Ligands.
 
-    def _add_ligand(self, ligand):
+    def _add_ligand(self, ligand):  # noqa: C901
         """Add the points of a ligand, its branch points and their edges."""
         holds = tuple(
             hold

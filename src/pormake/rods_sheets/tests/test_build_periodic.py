@@ -18,12 +18,15 @@ from scipy.spatial.transform import Rotation
 from pormake import BuildingBlock, Database, Topology
 from pormake.assembly.capping import cap_ends
 from pormake.blocks.periodic_block import PeriodicBlock, cut_blocks
-from pormake.blocks.periodic_block import load_periodic_block as load
+from pormake.blocks.periodic_index import load_periodic_block as load
 from pormake.nets.net import NetDescription, NetNode
+from pormake.rods_sheets import arrangements
+from pormake.rods_sheets.combining import search
+from pormake.rods_sheets.copies import distinct
+from pormake.rods_sheets.parallel_task import make_task
 from pormake.rods_sheets.periodic_builder import (
     PeriodicBuilder,
     PeriodicBuildError,
-    _Assembly,
     find_doubts,
     stack,
 )
@@ -1148,21 +1151,21 @@ def test_connection_points_that_stay_apart_are_refused():
         build(stack(), sheet)
 
 
-def test_arrangements_with_a_flat_cell_are_left_out(sql):
+def test_arrangements_with_a_flat_cell_are_left_out(sql, monkeypatch):
     """Joints that fit badly can span a cell without a volume."""
-    assembly = _Assembly(sql, blocks(sql, load("Al-MIL-53")), mirror=None)
-    start = assembly.search()[0]
+    task = make_task(sql, blocks(sql, load("Al-MIL-53")), mirror=None)
+    start = search(task)[0]
     flat = start.cell.copy()
-    flat[assembly.net_axes[0]] = 0.9 * flat[assembly.block_axes[0]]
+    flat[task.net_axes[0]] = 0.9 * flat[task.block_axes[0]]
     starts = [replace(start, cell=flat), replace(start, cell=flat), start]
 
-    (kept,) = assembly.distinct(starts)
+    (kept,) = distinct(task, starts)
     assert kept is start
 
-    assembly.search = lambda crosswise=False: starts[:2]
-    assembly.refine = lambda start: start
+    monkeypatch.setattr(arrangements, "search", lambda *_, **__: starts[:2])
+    monkeypatch.setattr(arrangements, "refine", lambda task, start: start)
     with pytest.raises(PeriodicBuildError, match="would be flat"):
-        assembly.arrangements()
+        arrangements.find_arrangements(task)
 
 
 def test_linkers_that_would_have_to_bend_are_refused(database):

@@ -27,7 +27,9 @@ different images is listed twice.
 import copy
 import itertools
 from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import NoReturn, Self
 
 import ase
 import ase.neighborlist
@@ -35,12 +37,12 @@ import ase.visualize
 import numpy as np
 from ase.data import atomic_numbers, covalent_radii
 from ase.io.extxyz import key_val_dict_to_str, key_val_str_to_dict
+from numpy.typing import ArrayLike, NDArray
 
 from ..platform.cif import Bond
 from .block_file import read_building_block_xyz, write_building_block_xyz
 from .building_block import BuildingBlock
 from .metals import METAL_LIKE
-from .periodic_index import BLOCK_DIR, periodic_block_index
 
 # Atoms closer than this multiple of their covalent radii are bonded, unless
 # the bonds are given.
@@ -104,10 +106,10 @@ class PeriodicBlock:
         point is not bonded to exactly one atom.
     """
 
-    replaces = None
-    cap = None
+    replaces: "PeriodicBlock | None" = None
+    cap: BuildingBlock | None = None
 
-    def __init__(self, bb_file):
+    def __init__(self, bb_file: str | Path) -> None:
         """Read a block from an extended XYZ file."""
         path = Path(bb_file)
         atoms = read_building_block_xyz(path)
@@ -130,8 +132,14 @@ class PeriodicBlock:
 
     @classmethod
     def from_atoms(
-        cls, name, atoms, bonds=None, bond_types=None, *, may_be_open=False
-    ):
+        cls,
+        name: str,
+        atoms: ase.Atoms,
+        bonds: ArrayLike | None = None,
+        bond_types: Sequence[str] | None = None,
+        *,
+        may_be_open: bool = False,
+    ) -> Self:
         """Make a block from atoms instead of a file.
 
         Parameters
@@ -157,7 +165,14 @@ class PeriodicBlock:
         block._set(name, atoms.copy(), bonds, bond_types, may_be_open)
         return block
 
-    def _set(self, name, atoms, bonds, bond_types, may_be_open=False):
+    def _set(
+        self,
+        name: str,
+        atoms: ase.Atoms,
+        bonds: ArrayLike | None,
+        bond_types: Sequence[str] | None,
+        may_be_open: bool = False,
+    ) -> None:
         """Bring ``atoms`` into the standard orientation and find bonds."""
         self.name = name
         if tuple(atoms.pbc) not in (_ROD, _SHEET):
@@ -194,17 +209,18 @@ class PeriodicBlock:
                 )
 
     @property
-    def periodicity(self):
+    def periodicity(self) -> int:
         """int: Number of directions of repetition, 1 (rod) or 2 (sheet)."""
         return int(self.atoms.pbc.sum())
 
     @property
-    def lattice(self):
+    def lattice(self) -> NDArray[np.float64]:
         """numpy.ndarray of shape (periodicity, 3): The lattice vectors."""
-        return self.atoms.cell.array[self.atoms.pbc]
+        lattice: NDArray[np.float64] = self.atoms.cell.array[self.atoms.pbc]
+        return lattice
 
     @property
-    def parts(self):
+    def parts(self) -> NDArray[np.int64]:
         """numpy.ndarray of int: 0 for every atom, as a block is one part.
 
         Caps in the place of a missing block are one part each.
@@ -217,22 +233,24 @@ class PeriodicBlock:
         return parts
 
     @property
-    def n_atoms(self):
+    def n_atoms(self) -> int:
         """int: Number of atoms in one period, including ``X`` atoms."""
         return len(self.atoms)
 
     @property
-    def n_connection_points(self):
+    def n_connection_points(self) -> int:
         """int: Number of connection points in one period."""
         return len(self.connection_point_indices)
 
     @property
-    def connection_points(self):
+    def connection_points(self) -> NDArray[np.float64]:
         """numpy.ndarray of shape (n, 3): Positions of the ``X`` atoms."""
-        return self.atoms.positions[self.connection_point_indices]
+        points: NDArray[np.float64]
+        points = self.atoms.positions[self.connection_point_indices]
+        return points
 
     @property
-    def anchors(self):
+    def anchors(self) -> NDArray[np.int64]:
         """Atom behind every connection point, -1 where there is none.
 
         Only a block that takes the place of a missing one has ends without
@@ -246,11 +264,11 @@ class PeriodicBlock:
         return self.find_anchors()[0]
 
     @property
-    def open_ends(self):
+    def open_ends(self) -> NDArray[np.int64]:
         """numpy.ndarray of int: Connection points without an atom."""
         return np.flatnonzero(self.anchors < 0)
 
-    def find_anchors(self):
+    def find_anchors(self) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
         """Return the atom behind every connection point, and the way to it.
 
         Returns
@@ -271,7 +289,7 @@ class PeriodicBlock:
         return anchors, vectors
 
     @property
-    def stereocenters(self):
+    def stereocenters(self) -> NDArray[np.int64]:
         """numpy.ndarray of int: Atoms that fix the hand of the block.
 
         These are C, Si, P and S atoms with four different substituents.
@@ -281,8 +299,8 @@ class PeriodicBlock:
         origins of a stable handedness, such as hindered axes, are not found.
         """
         is_metal = np.isin(self.atoms.numbers, _METALS)
-        neighbors = [[] for _ in range(self.n_atoms)]
-        bonded = [[] for _ in range(self.n_atoms)]
+        neighbors: list[list[int]] = [[] for _ in range(self.n_atoms)]
+        bonded: list[list[int]] = [[] for _ in range(self.n_atoms)]
         for i, j in self.bonds.tolist():
             neighbors[i].append(j)
             neighbors[j].append(i)
@@ -311,7 +329,7 @@ class PeriodicBlock:
         )
 
     @property
-    def is_chiral(self):
+    def is_chiral(self) -> bool:
         """bool: Whether the block differs from its mirror image."""
         if self.periodicity == 2:
             return not any(
@@ -342,7 +360,7 @@ class PeriodicBlock:
                     return False
         return True
 
-    def coincides_with(self, other):
+    def coincides_with(self, other: "PeriodicBlock") -> bool:
         """Return whether a block with the same lattice differs by a shift."""
         numbers = self.atoms.numbers
         kinds, counts = np.unique(numbers, return_counts=True)
@@ -362,7 +380,7 @@ class PeriodicBlock:
                 return True
         return False
 
-    def copy(self):
+    def copy(self) -> Self:
         """Return an independent copy.
 
         Returns
@@ -372,7 +390,11 @@ class PeriodicBlock:
         """
         return copy.deepcopy(self)
 
-    def transformed(self, matrix, shift=(0.0, 0.0, 0.0)):
+    def transformed(
+        self,
+        matrix: NDArray[np.float64] | Sequence[Sequence[float]],
+        shift: ArrayLike = (0.0, 0.0, 0.0),
+    ) -> Self:
         """Return the block after a rotation or reflection and a shift.
 
         Parameters
@@ -393,7 +415,9 @@ class PeriodicBlock:
         block.bond_vectors = self.bond_vectors @ matrix
         return block
 
-    def fitted(self, repeats, lattice):
+    def fitted(
+        self, repeats: Sequence[int], lattice: ArrayLike
+    ) -> "PeriodicBlock":
         """Return several periods as one block, stretched to a lattice.
 
         Parameters
@@ -459,7 +483,7 @@ class PeriodicBlock:
         block.bond_vectors = np.tile(self.bond_vectors @ strain, (copies, 1))
         return block
 
-    def write(self, filename):
+    def write(self, filename: str | Path) -> None:
         """Write the block to a file that :class:`PeriodicBlock` reads.
 
         Parameters
@@ -476,11 +500,11 @@ class PeriodicBlock:
             filename, self.atoms, self.bonds, self.bond_types, " ".join(header)
         )
 
-    def view(self, *args, **kwargs):
+    def view(self, *args: object, **kwargs: object) -> None:
         """Open the block in the ASE viewer; arguments are passed on."""
         ase.visualize.view(self.atoms, *args, **kwargs)
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> NoReturn:
         """Explain why a rod or sheet lacks what a finite block has."""
         if not name.startswith("_") and hasattr(BuildingBlock, name):
             raise AttributeError(
@@ -491,7 +515,7 @@ class PeriodicBlock:
             f"'{type(self).__name__}' object has no attribute '{name}'"
         )
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return the name, the kind and the number of connection points."""
         kind = {1: "rod", 2: "sheet"}[self.periodicity]
         return (
@@ -500,22 +524,25 @@ class PeriodicBlock:
         )
 
 
-def nearest(numbers):
+def nearest(numbers: ArrayLike) -> NDArray[np.int64]:
     """Round to the nearest integers.
 
     Halves are rounded down, and numbers that miss them by rounding errors,
     too. Blocks with symmetry are often half a period apart.
     """
-    return np.ceil(np.asarray(numbers) - 0.5 - 1e-6).astype(int)
+    shifted: NDArray[np.float64] = np.asarray(numbers) - 0.5 - 1e-6
+    return np.ceil(shifted).astype(int)
 
 
-def rotation(angle):
+def rotation(angle: float) -> NDArray[np.float64]:
     """Return the matrix that turns row vectors about z by an angle."""
     cos, sin = np.cos(angle), np.sin(angle)
     return np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]])
 
 
-def sheet_symmetries(lattice):
+def sheet_symmetries(
+    lattice: NDArray[np.float64],
+) -> Iterator[NDArray[np.float64]]:
     """Yield all rotations and reflections that keep the lattice of a sheet.
 
     Parameters
@@ -543,21 +570,7 @@ def sheet_symmetries(lattice):
             yield matrix
 
 
-def periodic_block_names():
-    """Return the names of the bundled rods, sheets and their linkers.
-
-    Returns
-    -------
-    list of str
-        Names to use with :func:`load_periodic_block`. ``R`` and a number is a rod,
-        ``S`` and a number a sheet;
-        :func:`~pormake.blocks.periodic_index.find_periodic_blocks` says what they
-        are made of.
-    """
-    return list(periodic_block_index())
-
-
-def is_periodic_file(path):
+def is_periodic_file(path: str | Path) -> bool:
     """Return whether a building block file describes a rod or a sheet.
 
     Parameters
@@ -580,36 +593,7 @@ def is_periodic_file(path):
     return tuple(np.broadcast_to(pbc, 3).tolist()) in (_ROD, _SHEET)
 
 
-def load_periodic_block(name):
-    """Load a bundled rod or sheet, or a linker that belongs to one.
-
-    Parameters
-    ----------
-    name : str
-        One of :func:`periodic_block_names`.
-
-    Returns
-    -------
-    PeriodicBlock or BuildingBlock
-        The block; a finite linker is an ordinary ``BuildingBlock``.
-
-    Raises
-    ------
-    KeyError
-        If there is no such block.
-    """
-    if name not in periodic_block_index():
-        raise KeyError(
-            f"no periodic block {name!r}, find_periodic_blocks lists those that "
-            "there are"
-        )
-    path = BLOCK_DIR / f"{name}.xyz"
-    if is_periodic_file(path):
-        return PeriodicBlock(path)
-    return BuildingBlock(path)
-
-
-def _find_bonds(atoms):
+def _find_bonds(atoms: ase.Atoms) -> NDArray[np.int64]:
     """Return the bonded pairs of a periodic structure from its distances.
 
     Connection points are not bonded to each other. A pair joined through
@@ -629,7 +613,9 @@ def _find_bonds(atoms):
     return np.array(sorted(bonds), dtype=int).reshape(-1, 2)
 
 
-def _nearest_images(atoms, bonds):
+def _nearest_images(
+    atoms: ase.Atoms, bonds: NDArray[np.int64]
+) -> NDArray[np.float64]:
     """Return the vector of every bond.
 
     A pair that is listed several times takes its nearest images in turn.
@@ -640,7 +626,7 @@ def _nearest_images(atoms, bonds):
     )
     offsets = shifts @ lattice
     vectors = np.zeros((len(bonds), 3))
-    rank = defaultdict(int)
+    rank: defaultdict[tuple[int, int], int] = defaultdict(int)
     for n, (i, j) in enumerate(bonds.tolist()):
         delta = atoms.positions[j] - atoms.positions[i]
         home = nearest(delta @ np.linalg.pinv(lattice))
@@ -666,7 +652,7 @@ def _nearest_images(atoms, bonds):
     return vectors
 
 
-def find_bonds(crystal):
+def find_bonds(crystal: ase.Atoms) -> list[Bond]:
     """Return the bonds of a crystal, among which ``cut_blocks`` can cut.
 
     Atoms are bonded if they are closer than 1.2 times the sum of their
@@ -690,7 +676,9 @@ def find_bonds(crystal):
     return bonds
 
 
-def _neighbors(crystal):
+def _neighbors(
+    crystal: ase.Atoms,
+) -> Iterator[tuple[int, int, NDArray[np.int64], NDArray[np.float64]]]:
     """Yield both atoms of each bond, the shift of the second, the vector.
 
     Every bond comes in both directions.
@@ -701,7 +689,11 @@ def _neighbors(crystal):
     return zip(first.tolist(), second.tolist(), shifts, vectors, strict=True)
 
 
-def cut_blocks(crystal, cuts, names=None):
+def cut_blocks(
+    crystal: ase.Atoms,
+    cuts: Iterable[Iterable[int]],
+    names: Sequence[str] | None = None,
+) -> list[PeriodicBlock | BuildingBlock]:
     """Cut a crystal into rods, sheets and finite blocks.
 
     This is how a block is made from a published structure: list the bonds
@@ -731,22 +723,25 @@ def cut_blocks(crystal, cuts, names=None):
         If a cut is not a bond, or a unit repeats in all three directions.
     """
     neighbors = list(_neighbors(crystal))
-    cuts = {frozenset((int(i), int(j))) for i, j in cuts}
+    separated = {frozenset((int(i), int(j))) for i, j in cuts}
     bonded = {frozenset((i, j)) for i, j, _, _ in neighbors}
-    if cuts - bonded:
+    if separated - bonded:
         raise ValueError(
-            f"not bonded: {sorted(sorted(pair) for pair in cuts - bonded)}"
+            f"not bonded: {sorted(sorted(pair) for pair in separated - bonded)}"
         )
 
-    kept = defaultdict(list)
-    ends = defaultdict(list)
+    kept: defaultdict[int, list[tuple[int, NDArray[np.int64]]]] = defaultdict(
+        list
+    )
+    ends: defaultdict[int, list[NDArray[np.float64]]] = defaultdict(list)
     for i, j, shift, vector in neighbors:
-        if frozenset((i, j)) in cuts:
+        if frozenset((i, j)) in separated:
             ends[i].append(vector)
         else:
             kept[i].append((j, shift))
 
-    units, seen = [], set()
+    units: list[PeriodicBlock | BuildingBlock] = []
+    seen: set[int] = set()
     for start in range(len(crystal)):
         if start in seen:
             continue
@@ -757,7 +752,9 @@ def cut_blocks(crystal, cuts, names=None):
     return units
 
 
-def _unfold(start, bonded):
+def _unfold(
+    start: int, bonded: Mapping[int, list[tuple[int, NDArray[np.int64]]]]
+) -> tuple[dict[int, NDArray[np.int64]], NDArray[np.int64]]:
     """Collect the atoms connected to one atom, following its bonds.
 
     Returns
@@ -782,7 +779,14 @@ def _unfold(start, bonded):
     return cells, np.array(sorted(periods))
 
 
-def _unit(name, crystal, cells, periods, kept, ends):
+def _unit(
+    name: str,
+    crystal: ase.Atoms,
+    cells: dict[int, NDArray[np.int64]],
+    periods: NDArray[np.int64],
+    kept: Mapping[int, list[tuple[int, NDArray[np.int64]]]],
+    ends: Mapping[int, list[NDArray[np.float64]]],
+) -> PeriodicBlock | BuildingBlock:
     """Return one connected unit of a crystal with its connection points."""
     dimension = np.linalg.matrix_rank(periods)
     if dimension == 3:
@@ -825,7 +829,9 @@ def _unit(name, crystal, cells, periods, kept, ends):
     return block
 
 
-def _shortest_basis(vectors, dimension):
+def _shortest_basis(
+    vectors: NDArray[np.float64], dimension: int | np.integer
+) -> NDArray[np.float64]:
     """Return a short basis of the lattice generated by some translations."""
     while True:
         lengths = np.linalg.norm(vectors, axis=1).round(6)

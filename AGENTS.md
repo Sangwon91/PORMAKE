@@ -28,5 +28,6 @@ The [index](docs/handbook/index.md) says which other topic belongs to your chang
 uv sync
 uv run ruff check
 uv run ruff format --check
+uv run mypy
 uv run pytest -n auto
 ```

@@ -42,9 +42,11 @@ jobs:
         with:
           enable-cache: true
           cache-suffix: lint
-      - run: uv sync --locked --only-group dev
+      # With all dependencies, because mypy reads their types.
+      - run: uv sync --locked
       - run: uv run ruff check --output-format=github
       - run: uv run ruff format --check --diff
+      - run: uv run mypy
 
   build:
     runs-on: ubuntu-latest

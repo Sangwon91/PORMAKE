@@ -2,3 +2,19 @@
 
 The modules are the stages of one calculation. See the handbook for their order.
 """
+
+# The modules that other folders may use.
+__all__ = [
+    "builder",
+    "capping",
+    "contacts",
+    "draws",
+    "edge_ends",
+    "fits",
+    "framework",
+    "locator",
+    "owners",
+    "rigid_blocks",
+    "scaler",
+    "twist",
+]

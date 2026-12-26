@@ -1,15 +1,17 @@
 """Read and write the ``.xyz`` files of building blocks."""
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import ase
 import ase.io
 import numpy as np
+from numpy.typing import NDArray
 
 from ..platform.log import logger
 
 
-def read_building_block_xyz(bb_file):
+def read_building_block_xyz(bb_file: str | Path) -> ase.Atoms:
     """Parse a building-block ``.xyz`` file into an :class:`ase.Atoms`.
 
     Reads an extended ``.xyz`` describing a molecular building block:
@@ -60,8 +62,8 @@ def read_building_block_xyz(bb_file):
     bond_types = None
     if len(lines) > n_atoms + 2:
         logger.debug("There are bonds in building block xyz. Reading...")
-        bonds = []
-        bond_types = []
+        pairs = []
+        types = []
 
         for line in lines[n_atoms + 2 :]:
             tokens = line.split()
@@ -72,13 +74,13 @@ def read_building_block_xyz(bb_file):
             i = int(tokens[0])
             j = int(tokens[1])
             t = tokens[2]
-            bonds.append((i, j))
-            bond_types.append(t)
+            pairs.append((i, j))
+            types.append(t)
         # Without any, as after an empty last line, they are worked out later.
-        bonds = np.array(bonds) if bonds else None
-        bond_types = bond_types or None
+        bonds = np.array(pairs) if pairs else None
+        bond_types = types or None
 
-    info = {}
+    info: dict[str, object] = {}
     info["cpi"] = connection_point_indices
     info["name"] = name
     info["bonds"] = bonds
@@ -91,7 +93,13 @@ def read_building_block_xyz(bb_file):
     return atoms
 
 
-def write_building_block_xyz(filename, atoms, bonds, bond_types, comment):
+def write_building_block_xyz(
+    filename: str | Path,
+    atoms: ase.Atoms,
+    bonds: NDArray[np.int64] | Iterable[Iterable[int]],
+    bond_types: Iterable[str],
+    comment: str,
+) -> None:
     """Write what :func:`read_building_block_xyz` reads.
 
     Parameters

@@ -452,14 +452,7 @@ class _Rebuilder(Builder):
     the two that suits its neighbors better. The crystal has answered that.
     """
 
-    def _arrange_nodes(
-        self, topology, edges, bbs, permutations, given, gains, *others
-    ):
-        """Forbid the mirror images of blocks whose permutation is given."""
-        kept = {id(bbs[i]): np.inf for i in topology.node_indices if i in given}
-        return super()._arrange_nodes(
-            topology, edges, bbs, permutations, given, gains | kept, *others
-        )
+    keeps_given_hands = True
 
 
 def build_from_slots(topology, slots, originals=None, *, settle=True):

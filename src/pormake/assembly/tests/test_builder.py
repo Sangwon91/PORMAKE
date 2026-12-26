@@ -6,8 +6,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from pormake.assembly.builder import _find_best, _share_equal_blocks
-from pormake.blocks.periodic_block import load_periodic_block
+from pormake.assembly.build_input import share_equal_blocks
+from pormake.assembly.draft import find_best
+from pormake.blocks.periodic_index import load_periodic_block
 from pormake.nets.net import NetDescription, NetNode
 from pormake.nets.subgroups import to_p1
 from pormake.nets.topology import Topology
@@ -223,7 +224,7 @@ def test_best_of_several_structures(strains, rmsds, best):
         n: SimpleNamespace(strain=strain, rmsds=np.array(rmsd), relax_obj=0.1)
         for n, (strain, rmsd) in enumerate(zip(strains, rmsds, strict=True))
     }
-    assert _find_best(drafts) == best
+    assert find_best(drafts) == best
 
 
 def test_misfit_of_the_net_counts_like_that_of_the_nodes():
@@ -231,7 +232,7 @@ def test_misfit_of_the_net_counts_like_that_of_the_nodes():
         n: SimpleNamespace(strain=1.0, rmsds=np.array([rmsd]), relax_obj=misfit)
         for n, (rmsd, misfit) in enumerate([(0.10, 0.09), (0.12, 0.05)])
     }
-    assert _find_best(drafts) == 1
+    assert find_best(drafts) == 1
 
 
 def test_equal_blocks_are_shared(database):
@@ -239,7 +240,7 @@ def test_equal_blocks_are_shared(database):
     one, other = database.get_bb("N16"), database.get_bb("N105")
     other.name = one.name
     bbs = [one, other, None, one.copy(), other.copy()]
-    assert _share_equal_blocks(bbs) == [one, other, None, one, other]
+    assert share_equal_blocks(bbs) == [one, other, None, one, other]
 
 
 def test_a_linker_may_be_a_node_as_well(builder, database):

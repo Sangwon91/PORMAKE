@@ -1,0 +1,90 @@
+"""Turn an arrangement of parallel rods or sheets into a framework.
+
+One layer of the net was arranged. Here all of them are built, and blocks that are
+missing are exchanged for what is left of them.
+"""
+
+from collections import defaultdict
+from dataclasses import replace
+
+import numpy as np
+
+from ..assembly.framework import Framework
+from .fusing import closest, full_cell, fuse
+from .junctions import measure
+from .placed_blocks import locate
+
+
+def make_framework(task, solution, wrap, stand_ins):
+    """Turn a refined arrangement into a framework.
+
+    ``stand_ins`` maps slots to the blocks that take the place of those
+    which were arranged.
+    """
+    whole = replace(task, counts=task.periods)
+    located = locate(whole, solution, stand_ins)
+    junctions = measure(whole, solution, located)
+    merged = fuse(whole, solution, located)
+    twists = [j.twist for j in junctions if not np.isnan(j.twist)]
+    gaps = defaultdict(list)
+    for junction in junctions:
+        gaps[junction.edge].append(junction.gap)
+    rmsds = [np.sqrt(np.mean(np.square(g))) for g in gaps.values()]
+    info = {
+        "topology": _final_net(whole, solution),
+        "located_bbs": located,
+        "junctions": junctions,
+        "max_gap": max((j.gap for j in junctions), default=0.0),
+        "max_bend": max((j.bend for j in junctions), default=0.0),
+        "max_twist": max(twists) if twists else np.nan,
+        "min_contact": closest(task, merged),
+        "mirrored": _mirrored(whole, solution),
+        "strains": {
+            task.slots[i, k]: task.strains[i]
+            for i in task.nodes
+            for k in range(len(whole.steps))
+        },
+        "relax_obj": solution.misfit * len(whole.steps),
+        "max_rmsd": max(rmsds, default=0.0),
+        "mean_rmsd": float(np.mean(rmsds or [0.0])),
+    }
+    return Framework(
+        merged.atoms, merged.bonds, merged.bond_types, info, wrap=wrap
+    )
+
+
+def _mirrored(task, solution):
+    """Return the nodes with a block that differs from the original."""
+    return tuple(
+        sorted(
+            task.slots[i, k]
+            for i in task.nodes
+            if np.linalg.det(solution.matrices[i]) < 0
+            and task.blocks[i].is_chiral
+            for k in range(len(task.steps))
+        )
+    )
+
+
+def _final_net(task, solution):
+    """Return a copy of the net with its nodes on the blocks."""
+    net = task.topology.copy()
+    positions = net.atoms.positions.copy()
+    records = [[] for _ in range(net.n_slots)]
+    for k, shift in enumerate(task.steps @ task.lattice):
+        for i, position in solution.positions.items():
+            positions[task.slots[i, k]] = position + shift
+        for edge in task.edges:
+            e = task.slots[edge.slot, k]
+            i, j = (task.slots[node, k] for node in edge.nodes)
+            half = (
+                positions[j] + edge.image @ solution.cell - positions[i]
+            ) / 2
+            positions[e] = positions[i] + half
+            records[e] = [(i, -half), (j, half)]
+            records[i].append((e, half))
+            records[j].append((e, -half))
+    net.atoms.set_cell(full_cell(task, solution))
+    net.atoms.set_positions(positions)
+    net.neighbor_list.set_data(records)
+    return net

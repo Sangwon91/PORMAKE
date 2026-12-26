@@ -35,6 +35,10 @@ MAX_MIRROR_DISPLACEMENT = 1.0
 # by about 2 degrees.
 MIN_MIRROR_GAIN = 0.03
 
+# Blocks that fit worse than this do not suit their slot at all. A warning says
+# so, and advice on how to arrange them would be misleading.
+GOOD_FIT = 0.3
+
 # All orders of the connection points are tried if there are at most this many
 # points. That is 720 orders, which takes some milliseconds.
 MAX_POINTS_FOR_ALL_ORDERS = 6

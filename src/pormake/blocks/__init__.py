@@ -1,1 +1,12 @@
 """Building blocks: molecules, rods, sheets and single atoms."""
+
+# The modules that other folders may use.
+__all__ = [
+    "block_file",
+    "block_symmetry",
+    "building_block",
+    "metals",
+    "periodic_block",
+    "periodic_index",
+    "single_atoms",
+]

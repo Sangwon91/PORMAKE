@@ -17,8 +17,10 @@ piece onto itself.
 
 import functools
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 
 # Shells of how many vertices are counted at once. Bounds the memory.
 _ORIGINS_AT_ONCE = 100
@@ -46,10 +48,16 @@ class PeriodicGraph:
     """
 
     n_vertices: int
-    ends: np.ndarray
-    images: np.ndarray
+    ends: NDArray[np.int64]
+    images: NDArray[np.int64]
 
-    def __post_init__(self):
+    if TYPE_CHECKING:
+        # The arrays above are made of whatever is given.
+        def __init__(
+            self, n_vertices: int, ends: ArrayLike, images: ArrayLike
+        ) -> None: ...
+
+    def __post_init__(self) -> None:
         """Check the arrays and keep private copies of them."""
         ends = _integers(self.ends, 2, "ends")
         images = _integers(self.images, 3, "images")
@@ -76,7 +84,9 @@ class PeriodicGraph:
         """Number of edges per cell."""
         return len(self.ends)
 
-    def subgraph(self, vertices: np.ndarray, edges: np.ndarray):
+    def subgraph(
+        self, vertices: NDArray[np.int64], edges: NDArray[np.int64]
+    ) -> "PeriodicGraph":
         """Return some vertices and edges, numbered in the order given.
 
         Parameters
@@ -112,8 +122,8 @@ class PeriodicGraph:
         return self.subgraph(np.arange(self.n_vertices), kept)
 
     def shell_sizes(
-        self, shells: int, origins: np.ndarray | None = None
-    ) -> np.ndarray:
+        self, shells: int, origins: NDArray[np.int64] | None = None
+    ) -> NDArray[np.int64]:
         """Count the vertices at each distance from some vertices.
 
         Parameters
@@ -136,7 +146,9 @@ class PeriodicGraph:
         ]
         return np.concatenate([np.empty((0, shells), dtype=int), *counts])
 
-    def _shell_sizes(self, shells: int, origins: np.ndarray) -> np.ndarray:
+    def _shell_sizes(
+        self, shells: int, origins: NDArray[np.int64]
+    ) -> NDArray[np.int64]:
         """Count the shells around all origins at the same time."""
         n = self.n_vertices
         reach = shells * int(np.abs(self.images).max(initial=0)) + 1
@@ -204,12 +216,12 @@ class Component:
         cell ``cells[k]``, belongs to the same copy as all others.
     """
 
-    vertices: np.ndarray
-    edges: np.ndarray
+    vertices: NDArray[np.int64]
+    edges: NDArray[np.int64]
     graph: PeriodicGraph
     copies: int
-    lattice: np.ndarray
-    cells: np.ndarray
+    lattice: NDArray[np.int64]
+    cells: NDArray[np.int64]
 
     @property
     def periodicity(self) -> int:
@@ -217,7 +229,7 @@ class Component:
         return len(self.lattice)
 
     @functools.cached_property
-    def steps(self) -> np.ndarray:
+    def steps(self) -> NDArray[np.int64]:
         """Images of the edges of ``graph`` in terms of ``lattice``.
 
         They refer to the vertices of one copy, i.e. those in ``cells``. The
@@ -229,7 +241,7 @@ class Component:
             self.lattice,
         )
 
-    def shell_sizes(self, shells: int) -> np.ndarray:
+    def shell_sizes(self, shells: int) -> NDArray[np.int64]:
         """Return ``graph.shell_sizes(shells)``, even for a skewed cell."""
         steps = np.zeros_like(self.graph.images)
         steps[:, : self.periodicity] = self.steps
@@ -270,7 +282,9 @@ def components(graph: PeriodicGraph) -> list[Component]:
     return pieces
 
 
-def walk(graph: PeriodicGraph) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def walk(
+    graph: PeriodicGraph,
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
     """Find what is connected and how it repeats.
 
     Returns
@@ -285,7 +299,7 @@ def walk(graph: PeriodicGraph) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         with a spanning tree. Those of one piece generate all lattice vectors
         along which it repeats.
     """
-    neighbors: list[list[tuple[int, np.ndarray]]] = [
+    neighbors: list[list[tuple[int, NDArray[np.int64]]]] = [
         [] for _ in range(graph.n_vertices)
     ]
     for (i, j), image in zip(graph.ends.tolist(), graph.images, strict=True):
@@ -309,13 +323,13 @@ def walk(graph: PeriodicGraph) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return components, cells, cells[starts] + graph.images - cells[stops]
 
 
-def _first(components: np.ndarray) -> int:
+def _first(components: NDArray[np.int64]) -> int:
     """Return the first vertex without a number, or -1."""
     left = np.flatnonzero(components < 0)
     return int(left[0]) if len(left) else -1
 
 
-def lattice_basis(vectors: np.ndarray) -> np.ndarray:
+def lattice_basis(vectors: NDArray[np.int64]) -> NDArray[np.int64]:
     """Reduce integer vectors to a triangular basis of what they span.
 
     The first component that is not zero is positive in every row and moves to
@@ -339,7 +353,7 @@ def lattice_basis(vectors: np.ndarray) -> np.ndarray:
     return np.array(basis, dtype=int).reshape(-1, vectors.shape[1])
 
 
-def count_cosets(basis: np.ndarray) -> int:
+def count_cosets(basis: NDArray[np.int64]) -> int:
     """Count the lattice points per point of the sublattice with this basis.
 
     Only points in the span of the sublattice count. Their number is the
@@ -358,8 +372,8 @@ def count_cosets(basis: np.ndarray) -> int:
 
 
 def reduce_modulo(
-    vectors: np.ndarray, basis: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
+    vectors: NDArray[np.int64], basis: NDArray[np.int64]
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
     """Take multiples of the rows of a triangular basis off integer vectors.
 
     Parameters
@@ -386,7 +400,9 @@ def reduce_modulo(
     return rest, multiples
 
 
-def short_basis(basis: np.ndarray, cycles: np.ndarray) -> np.ndarray:
+def short_basis(
+    basis: NDArray[np.int64], cycles: NDArray[np.int64]
+) -> NDArray[np.int64]:
     """Choose short vectors as the basis of the lattice of a graph.
 
     Without coordinates, a vector is short if few steps through the graph lead
@@ -426,7 +442,9 @@ def short_basis(basis: np.ndarray, cycles: np.ndarray) -> np.ndarray:
     return basis.astype(int)
 
 
-def coordinates(vectors: np.ndarray, basis: np.ndarray) -> np.ndarray:
+def coordinates(
+    vectors: NDArray[np.int64], basis: NDArray[np.int64]
+) -> NDArray[np.int64]:
     """Express lattice vectors in a basis of the lattice.
 
     Parameters
@@ -448,11 +466,17 @@ def coordinates(vectors: np.ndarray, basis: np.ndarray) -> np.ndarray:
         return multiples.astype(int)
     # The determinant is 1 or -1, as both are bases of the same lattice.
     inverse = adjugate(change) * determinant(change)
-    return (multiples @ inverse).astype(int)
+    coordinates: NDArray[np.int64] = (multiples @ inverse).astype(int)
+    return coordinates
 
 
-def adjugate(matrix: np.ndarray) -> np.ndarray:
-    """Return the inverse of a small integer matrix times its determinant."""
+def adjugate[Integer: (np.int64, np.object_)](
+    matrix: NDArray[Integer],
+) -> NDArray[Integer]:
+    """Return the inverse of a small integer matrix times its determinant.
+
+    Where the numbers may exceed 64 bits, the matrix holds Python integers.
+    """
     match len(matrix):
         case 0 | 1:
             return np.ones_like(matrix)
@@ -460,22 +484,25 @@ def adjugate(matrix: np.ndarray) -> np.ndarray:
             (a, b), (c, d) = matrix
             return np.array([[d, -b], [-c, a]], dtype=matrix.dtype)
     x, y, z = matrix
-    return np.array(
-        [_cross(y, z), _cross(z, x), _cross(x, y)], dtype=matrix.dtype
-    ).T
+    columns = [_cross(y, z), _cross(z, x), _cross(x, y)]
+    return np.array(columns, dtype=matrix.dtype).T
 
 
-def determinant(matrix: np.ndarray) -> int:
+def determinant[Integer: (np.int64, np.object_)](
+    matrix: NDArray[Integer],
+) -> int:
     """Return the determinant of an integer matrix of one to three rows."""
     return int((matrix[0] * adjugate(matrix)[:, 0]).sum())
 
 
-def _cross(x: np.ndarray, y: np.ndarray) -> list[int]:
+def _cross[Integer: (np.int64, np.object_)](
+    x: NDArray[Integer], y: NDArray[Integer]
+) -> list[int]:
     """Return the cross product of vectors of Python integers."""
     return [x[k - 2] * y[k - 1] - x[k - 1] * y[k - 2] for k in range(3)]
 
 
-def _integers(values, width: int, what: str) -> np.ndarray:
+def _integers(values: ArrayLike, width: int, what: str) -> NDArray[np.int64]:
     """Return a read-only integer array of the given width."""
     array = np.asarray(values)
     if array.size == 0:

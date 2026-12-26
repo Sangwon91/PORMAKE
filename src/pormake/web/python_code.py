@@ -3,10 +3,10 @@
 import json
 import pprint
 from collections import defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 
-from ..blocks.periodic_block import periodic_block_names
+from ..blocks.periodic_index import periodic_block_names
 from ..database import Database
 from ..nets.topology import Topology
 from .blocks import is_endless, is_file, split_reference
@@ -71,20 +71,7 @@ def python_code(
         lines.append("}")
         blocks += ", edge_bbs"
 
-    # Every slot needs a block of its own, so the loops load them anew.
-    slots_of = defaultdict(list)
-    for i in sorted(selection.slots):
-        slots_of[selection.slots[i]].append(i)
-    by_slot = []
-    for reference, slots in slots_of.items():
-        call = load(reference)
-        if len(slots) == 1:
-            by_slot.append(f"bbs[{slots[0]}] = {call}")
-        else:
-            by_slot += [
-                f"for i in {wrap(slots, indent=len('for i in '))}:",
-                f"    bbs[i] = {call}",
-            ]
+    by_slot = _write_blocks_by_slot(selection.slots, load)
 
     if missing:
         imports = _imports_for(missing) + imports
@@ -134,19 +121,7 @@ def python_code_of_all(
         call = write_load(reference, endless_files) if reference else "None"
         lines.append(f"    {quote(label)}: {call},")
     lines.append("}")
-    for group in ("nodes", "edges", "slots"):
-        choices = getattr(combinations, group)
-        if group == "slots" and not choices:
-            continue
-        lines.append(f"{group} = {{")
-        for place, key in combinations.places:
-            if place == group:
-                found = [labels[reference] for reference in choices[key]]
-                start = f"    {key}: "
-                # Labels are plain, so no quotes can be inside of them.
-                text = wrap(found, len(start)).replace("'", '"')
-                lines.append(f"{start}{text},")
-        lines.append("}")
+    lines += _write_choices(combinations)
 
     lines += ["", "builder = pm.Builder()"]
     if endless:
@@ -219,6 +194,50 @@ def python_code_of_all(
         '    print(title, framework.info["max_rmsd"])',
     ]
     return _script(["import itertools", *imports], lines, database)
+
+
+def _write_blocks_by_slot(
+    slots: Mapping[int, str], load: Callable[[str], str]
+) -> list[str]:
+    """Write the lines that give single slots a block.
+
+    ``slots`` maps them to the references of their blocks, and ``load`` writes the
+    call that loads one.
+    """
+    # Every slot needs a block of its own, so the loops load them anew.
+    slots_of = defaultdict(list)
+    for i in sorted(slots):
+        slots_of[slots[i]].append(i)
+    lines = []
+    for reference, found in slots_of.items():
+        call = load(reference)
+        if len(found) == 1:
+            lines.append(f"bbs[{found[0]}] = {call}")
+        else:
+            lines += [
+                f"for i in {wrap(found, indent=len('for i in '))}:",
+                f"    bbs[i] = {call}",
+            ]
+    return lines
+
+
+def _write_choices(combinations: Combinations) -> list[str]:
+    """Write which blocks every node type, edge type and slot may have."""
+    labels, lines = combinations.labels, []
+    for group in ("nodes", "edges", "slots"):
+        choices = getattr(combinations, group)
+        if group == "slots" and not choices:
+            continue
+        lines.append(f"{group} = {{")
+        for place, key in combinations.places:
+            if place == group:
+                found = [labels[reference] for reference in choices[key]]
+                start = f"    {key}: "
+                # Labels are plain, so no quotes can be inside of them.
+                text = wrap(found, len(start)).replace("'", '"')
+                lines.append(f"{start}{text},")
+        lines.append("}")
+    return lines
 
 
 def write_database(database: Database) -> str:

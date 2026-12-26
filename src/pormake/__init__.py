@@ -57,10 +57,10 @@ utils
 """
 
 import importlib
-from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
 from .compat.old_addresses import install as _install_old_addresses
+from .platform.version import package_version as _package_version
 
 if TYPE_CHECKING:
     from .assembly.builder import Builder
@@ -73,12 +73,8 @@ if TYPE_CHECKING:
     from .assembly.locator import Locator
     from .assembly.scaler import Scaler
     from .blocks.building_block import BuildingBlock
-    from .blocks.periodic_block import (
-        PeriodicBlock,
-        cut_blocks,
-        load_periodic_block,
-    )
-    from .blocks.periodic_index import find_periodic_blocks
+    from .blocks.periodic_block import PeriodicBlock, cut_blocks
+    from .blocks.periodic_index import find_periodic_blocks, load_periodic_block
     from .blocks.single_atoms import single_atom
     from .compat import utils
     from .database import Database
@@ -92,10 +88,7 @@ if TYPE_CHECKING:
     from .platform import log
     from .rods_sheets.periodic_builder import PeriodicBuilder, stack
 
-try:
-    __version__ = version("pormake")
-except PackageNotFoundError:  # a source tree on sys.path, not installed
-    __version__ = "0+unknown"
+__version__ = _package_version()
 
 _install_old_addresses()
 
@@ -113,7 +106,7 @@ _MODULE_OF = {
     "decompose": "decomposer",
     "find_periodic_blocks": "blocks.periodic_index",
     "interpenetrate": "packing.packing",
-    "load_periodic_block": "blocks.periodic_block",
+    "load_periodic_block": "blocks.periodic_index",
     "max_interpenetration": "packing.packing",
     "remove_linkers": "assembly.capping",
     "remove_nodes": "assembly.capping",
@@ -151,7 +144,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name):
+def __getattr__(name: str) -> object:
     """Import classes and submodules on first use, so that ``pormake --help`` is quick."""
     if name in _MODULE_OF:
         value = getattr(
@@ -168,6 +161,6 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def __dir__():
+def __dir__() -> list[str]:
     """List the public names, loaded or not."""
     return sorted({*globals(), *__all__})

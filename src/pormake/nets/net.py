@@ -11,9 +11,11 @@ their embedding; ``periodicity`` records how many directions really repeat.
 """
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 Vector = tuple[float, float, float]
 Cell = tuple[float, float, float, float, float, float]
@@ -137,10 +139,10 @@ class NetDescription:
 
 def plain_net(
     name: str,
-    cell: Cell,
-    positions: np.ndarray,
-    ends: np.ndarray,
-    images: np.ndarray,
+    cell: Iterable[float],
+    positions: ArrayLike,
+    ends: ArrayLike,
+    images: ArrayLike,
     periodicity: int,
 ) -> NetDescription:
     """Describe a net without symmetry, listing all vertices and edges.
@@ -149,7 +151,7 @@ def plain_net(
     ----------
     name : str
         Name of the net.
-    cell : tuple of float
+    cell : iterable of float
         ``(a, b, c, alpha, beta, gamma)``.
     positions : array_like of shape (n, 3)
         Fractional coordinates of the vertices.
@@ -166,19 +168,20 @@ def plain_net(
         The net in the space group P1. Vertices and edges keep their order
         and are labeled 1, 2, ...
     """
-    positions = np.asarray(positions, dtype=float)
-    ends = np.asarray(ends, dtype=int).reshape(-1, 2)
-    degrees = np.bincount(ends.ravel(), minlength=len(positions))
-    starts = positions[ends[:, 0]]
-    stops = positions[ends[:, 1]] + images
+    points = np.asarray(positions, dtype=float)
+    pairs = np.asarray(ends, dtype=int).reshape(-1, 2)
+    degrees = np.bincount(pairs.ravel(), minlength=len(points))
+    starts = points[pairs[:, 0]]
+    stops = points[pairs[:, 1]] + np.asarray(images)
+    a, b, c, alpha, beta, gamma = map(float, cell)
     return NetDescription(
         name=name,
         space_group="P1",
-        cell=tuple(map(float, cell)),
+        cell=(a, b, c, alpha, beta, gamma),
         nodes=tuple(
             NetNode(str(k), degree, tuple(position))
             for k, (degree, position) in enumerate(
-                zip(degrees.tolist(), positions.tolist(), strict=True), start=1
+                zip(degrees.tolist(), points.tolist(), strict=True), start=1
             )
         ),
         edges=tuple(
@@ -247,6 +250,6 @@ class NetConnectivityError(ValueError):
 class AmbiguousNetError(NetConnectivityError):
     """The description fits several nets, e.g. two or four copies of one."""
 
-    def __init__(self, message: str, copies: tuple[int, ...] = ()):
+    def __init__(self, message: str, copies: tuple[int, ...] = ()) -> None:
         super().__init__(message)
         self.copies = copies
