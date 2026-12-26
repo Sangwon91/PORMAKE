@@ -125,13 +125,17 @@ def list_arrangements(
         )
         if any(fit.mirrored for fit in fits)
     }
+    left = [
+        draft
+        for draft in built.values()
+        if draft.has_room and allowed.issuperset(draft.mirrored)
+    ]
     different: list[Draft] = []
-    for draft in sorted(built.values(), key=lambda draft: draft.strain):
-        is_new = not different or draft.strain > different[-1].strain * (
-            1 + SAME_STRAIN
-        )
-        if draft.has_room and is_new and allowed.issuperset(draft.mirrored):
-            different.append(draft)
+    while left:
+        limit = min(draft.strain for draft in left) * (1 + SAME_STRAIN)
+        # Not the lowest one, because rounding errors would choose it.
+        different.append(next(d for d in left if d.strain <= limit))
+        left = [draft for draft in left if draft.strain > limit]
     return different
 
 
