@@ -704,6 +704,33 @@ const CHECKS = {
     }
   },
 
+  async wheel_and_trackpad_change_the_distance() {
+    const { element, viewer, rest } = theViewer();
+    viewer.showBlock(MOLECULE);
+    await rest("block");
+    const wheel = (options) => {
+      const { distance } = viewer.camera;
+      element.dispatchEvent(new WheelEvent("wheel", { cancelable: true, ...options }));
+      const factor = distance / (viewer.camera.goal?.distance ?? viewer.camera.distance);
+      viewer.camera.jump({ distance });
+      return factor;
+    };
+    near(wheel({ deltaY: -100 }), Math.exp(0.22), 1e-6, "pixels");
+    near(wheel({ deltaY: -3, deltaMode: 1 }), Math.exp(0.198), 1e-6, "lines");
+    near(wheel({ deltaY: -1, deltaMode: 2 }), Math.exp(0.528), 1e-6, "pages");
+    // Two fingers on a trackpad, as Safari on a Mac tells it.
+    const { distance } = viewer.camera;
+    const steps = [["gesturestart", 1], ["gesturechange", 1.5], ["gesturechange", 2], ["gestureend", 2], ["gesturestart", 1], ["gesturechange", 0.5]];
+    for (const [type, scale] of steps) {
+      const event = Object.assign(new Event(type, { cancelable: true }), { scale, rotation: 0 });
+      element.dispatchEvent(event);
+      if (type !== "gestureend") equal(event.defaultPrevented, true, `${type}: the page stays as it is`);
+      if (scale === 2) near(viewer.camera.distance, distance / 2, 1e-6, "twice as near");
+    }
+    near(viewer.camera.distance, distance, 1e-6, "and back again");
+    await rest("after all of it");
+  },
+
   async structures_show_enough_cells() {
     const { viewer } = theViewer();
     const owners = [0, 1, 1, 2, 2];
