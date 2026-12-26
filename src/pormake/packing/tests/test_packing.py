@@ -347,6 +347,7 @@ def test_overlapping_layers_are_reported_with_a_spacing_that_has_room(
         ([], {}, "one pair of numbers for each layer"),
         ([(np.nan, 0)], {}, "finite"),
         ("abc", {"direction": 30}, "applies to 'inclined' and 'serrated'"),
+        (np.eye(2), {"direction": 30}, "applies to 'inclined' and 'serrated'"),
         ("inclined", {"direction": np.inf}, "finite angle"),
         ("inclined", {"slip": -1}, "slip"),
         ("eclipsed", {"spacing": 0}, "spacing must be positive"),

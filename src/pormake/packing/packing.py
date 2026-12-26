@@ -164,7 +164,10 @@ def stack_layers(
     give them room.
     """
     steps = _given_steps(stacking)
-    if direction is not None and stacking not in ("inclined", "serrated"):
+    if direction is not None and (
+        # An array cannot be compared with a word.
+        steps is not None or stacking not in ("inclined", "serrated")
+    ):
         raise ValueError(
             "direction applies to 'inclined' and 'serrated' only; to move the "
             "layers in another way, pass their offsets as stacking"
