@@ -379,17 +379,17 @@ class BuildingBlock:
         points, others = np.concatenate([pairs, pairs[:, ::-1]]).T
         real = self.atoms.numbers[others] > 0
         points, others = points[real], others[real]
-        positions = self.atoms.positions
-        distances = np.linalg.norm(
-            positions[points] - positions[others], axis=1
-        )
-        distances /= covalent_radii[self.atoms.numbers[others]]
 
         anchors = np.full(self.n_connection_points, -1)
         for k, point in enumerate(self.connection_point_indices):
-            mine = np.flatnonzero(points == point)
-            if mine.size:
-                anchors[k] = others[mine[np.argmin(distances[mine])]]
+            near = others[points == point]
+            if len(near) > 1:
+                steps = self.atoms.positions[near] - self.atoms.positions[point]
+                distances = np.linalg.norm(steps, axis=1)
+                distances /= covalent_radii[self.atoms.numbers[near]]
+                near = near[[np.argmin(distances)]]
+            if len(near):
+                anchors[k] = near[0]
         return anchors
 
     @property

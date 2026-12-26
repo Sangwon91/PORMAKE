@@ -126,6 +126,7 @@ angle. All weights below are relative to the first term.
 | `N_REFINEMENTS`, `REFINEMENT` | 6, 4 | `src/pormake/assembly/laying_linkers.py` | The best angle is refined so often, each time with a step that is smaller by this factor, down to 0.001 degrees. With steps of 1 degree, an error of 1e-6 in the net moved a linker by a whole step, and the next ones with it |
 | `STAY_WEIGHT` | 0.1 | `src/pormake/assembly/laying_linkers.py` | Weight of a squared turn (radian). It keeps a linker in its place where all angles are the same |
 | `SAME_TWIST` | 0.01 | `src/pormake/assembly/laying_linkers.py` | If a linker was turned by less (degree), its neighbours are not looked at again |
+| `MAX_AT_ONCE` | 1,000,000 | `src/pormake/assembly/linker_states.py` | Up to this many distances are found at once, for several states of the linkers. It limits memory: a million take 16 MB. The result does not depend on it |
 | `NO_CLASH` | 1e-4 | `src/pormake/assembly/laying_linkers.py` | An overlap that costs less is none: two atoms that are too close by 0.001 ångström |
 | `MAX_CLASH_SWEEPS` | 5 | `src/pormake/assembly/laying_linkers.py` | How often all linkers are turned in this way, since one can get in the way of another |
 | `MAX_OUT_OF_PLANE_SPREAD` | 0.25 | `src/pormake/assembly/twist.py` | A group is planar below this ratio. It separates sp2 atoms from sp3 atoms and metal centres in the bundled blocks |

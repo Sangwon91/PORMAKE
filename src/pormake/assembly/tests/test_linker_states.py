@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from pormake import BuildingBlock
+from pormake.assembly import linker_states
 from pormake.assembly.contacts import total_overlap
 from pormake.assembly.draft import connect
 from pormake.assembly.edge_ends import resolve_edge_ends
@@ -138,6 +139,26 @@ class TestLinkers:
             )
             assert expected > 0.1
             assert found == pytest.approx(expected, rel=1e-6)
+
+    def test_many_states_at_once_are_those_one_by_one(
+        self, mounted, monkeypatch
+    ):
+        linkers = mounted[0]
+        rng = np.random.default_rng(1)
+        orders = rng.integers(0, 2, (7, linkers.n))
+        twists = rng.uniform(0, 2 * np.pi, (7, linkers.n))
+        others = rng.random(linkers.n) < 0.7
+
+        def overlaps(n, chosen=slice(None)):
+            return linkers.overlaps(n, orders[chosen], twists[chosen], others)
+
+        for n in range(linkers.n):
+            together = overlaps(n)
+            alone = [overlaps(n, [state])[0] for state in range(7)]
+            np.testing.assert_allclose(together, alone, rtol=1e-9)
+            with monkeypatch.context() as patch:
+                patch.setattr(linker_states, "MAX_AT_ONCE", 1)
+                np.testing.assert_allclose(overlaps(n), alone, rtol=1e-9)
 
     @pytest.mark.parametrize("linker", ["E185", "E142", None])
     def test_a_linker_given_the_other_way_round(

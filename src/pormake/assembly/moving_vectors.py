@@ -21,7 +21,7 @@ import scipy.sparse
 import scipy.sparse.linalg
 from numpy.typing import NDArray
 
-from .twist import BEND_WEIGHT
+from .twist import BEND_WEIGHT, cross_rows
 
 UNIT = np.eye(3)
 
@@ -35,8 +35,6 @@ _CROSSED = np.array(
     dtype=float,
 )
 
-# The components that follow each one, and those before it.
-_NEXT, _LAST = [1, 2, 0], [2, 0, 1]
 _STEPS = np.arange(6)
 
 
@@ -208,7 +206,7 @@ class Moving:
     def cross(self, other: "Moving") -> "Moving":
         """Return the cross products with other vectors."""
         return Moving(
-            _cross(self.value, other.value),
+            cross_rows(self.value, other.value),
             lambda: (
                 self.through(-_cross_matrix(other.value))
                 + other.through(_cross_matrix(self.value))
@@ -318,13 +316,13 @@ def add_twist(
     """
     n, m, t = first.value, second.value, axes.value
     weight = 2**0.5
-    across = weight * _cross(n, m)
+    across = weight * cross_rows(n, m)
     rows.add(
         np.einsum("mi,mi->m", t, across)[:, None],
         lambda: (
             axes.through(across[:, None])
-            + first.through(weight * _cross(m, t)[:, None])
-            + second.through(weight * _cross(t, n)[:, None])
+            + first.through(weight * cross_rows(m, t)[:, None])
+            + second.through(weight * cross_rows(t, n)[:, None])
         ),
     )
 
@@ -420,15 +418,6 @@ def lengths_of(vectors: NDArray[np.float64]) -> NDArray[np.float64]:
         np.einsum("mi,mi->m", vectors, vectors)
     )
     return lengths
-
-
-def _cross(
-    first: NDArray[np.float64], second: NDArray[np.float64]
-) -> NDArray[np.float64]:
-    """Return cross products, much faster than NumPy for short lists."""
-    a, b = first[:, _NEXT], second[:, _NEXT]
-    c, d = first[:, _LAST], second[:, _LAST]
-    return a * d - c * b
 
 
 def _cross_matrix(vectors: NDArray[np.float64]) -> NDArray[np.float64]:

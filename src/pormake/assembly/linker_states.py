@@ -27,6 +27,9 @@ SAME_ATOM = 0.5
 # overlap in the windows of ZIF-8, where three groups meet, however they turn.
 METHYL_RADIUS = CLASH_FRACTION * 2.1
 
+# Upper bound for how many distances are found at once, which take 16 MB.
+MAX_AT_ONCE = 1_000_000
+
 # Twists closer than this (radians) are the same position of a linker.
 SAME_TWIST = np.radians(8.0)
 
@@ -215,7 +218,7 @@ class Linkers:
         for slot in self.slots:
             swapped[slot] = np.asarray(permutations[slot])[::-1]
         self.rods = [
-            [mount(edge, cell, bbs, groups, orders) for edge in edges]
+            mount(edges, cell, bbs, groups, orders)
             for orders in (permutations, swapped)
         ]
         self.is_straight = np.array([r.is_straight for r in self.rods[0]])
@@ -375,24 +378,35 @@ class Linkers:
             self.n_distances += limits.size * int(
                 np.count_nonzero(orders[:, n] == order)
             )
-            for k in np.flatnonzero(orders[:, n] == order):
-                here = self._place(own, n, order, twists[k, n])
-                there = self._crowd.positions[rows] + shifts
-                turning = owners >= 0
-                who = owners[turning]
-                there[turning] = shifts[turning] + self._place(
-                    rows[turning], who, orders[k, who], twists[k, who]
+            turning = np.flatnonzero(owners >= 0)
+            who = owners[turning]
+            around = self._crowd.positions[rows] + shifts - self._centers[n]
+            chosen = np.flatnonzero(orders[:, n] == order)
+            n_parts = 1 + limits.size * len(chosen) // MAX_AT_ONCE
+            for states in np.array_split(chosen, n_parts):
+                here = self._place(own, n, order, twists[states, n, None])
+                here -= self._centers[n]
+                there = np.repeat(around[None], len(states), axis=0)
+                there[:, turning] = (
+                    self._place(
+                        rows[turning],
+                        who,
+                        orders[states[:, None], who],
+                        twists[states[:, None], who],
+                    )
+                    + shifts[turning]
+                    - self._centers[n]
                 )
-                here = here - self._centers[n]
-                there = there - self._centers[n]
                 # Many times faster than the distances one by one.
-                squares = here @ (-2 * there.T)
-                squares += np.einsum("ij,ij->i", here, here)[:, None]
-                squares += np.einsum("ij,ij->i", there, there)
-                first, second = np.nonzero(squares < limits)
-                distances = np.sqrt(np.maximum(squares[first, second], 0.0))
+                squares = here @ (-2 * there.swapaxes(1, 2))
+                squares += np.einsum("kij,kij->ki", here, here)[:, :, None]
+                squares += np.einsum("kij,kij->ki", there, there)[:, None]
+                k, first, second = np.nonzero(squares < limits)
+                distances = np.sqrt(np.maximum(squares[k, first, second], 0.0))
                 gaps = 1 - distances / np.sqrt(limits[first, second])
-                result[k] += weights[second] @ gaps**2
+                result[states] += np.bincount(
+                    k, weights[second] * gaps**2, len(states)
+                )
         return result
 
     def _place(
@@ -400,18 +414,20 @@ class Linkers:
         rows: NDArray[np.int64],
         linkers: int | NDArray[np.int64],
         orders: int | NDArray[np.int64],
-        twists: float | NDArray[np.float64],
+        twists: NDArray[np.float64],
     ) -> NDArray[np.float64]:
-        """Return where atoms of linkers are in some state."""
+        """Return where atoms of linkers are in several states.
+
+        Returns
+        -------
+        numpy.ndarray of shape (k, m, 3)
+        """
         along = self._along[orders, rows]
         across = self._across[orders, rows] * np.exp(1j * twists)
-        parts = np.stack([along, across.real, across.imag], axis=-1)
+        parts = np.empty((*across.shape, 3))
+        parts[..., 0], parts[..., 1:] = along, across[..., None].view(float)
         frames = self.frames[linkers]
-        turned: NDArray[np.float64] = (
-            parts @ frames
-            if frames.ndim == 2
-            else np.einsum("ij,ijk->ik", parts, frames)
-        )
+        turned = np.einsum("...i,...ij->...j", parts, frames)
         return np.asarray(self._centers[linkers] + turned)
 
     def _contacts_of(self, n: int, order: int) -> _Contacts | None:
