@@ -272,9 +272,8 @@ def test_a_layer_of_rods_is_built(database):
     assert farthest_from_crystal(built, parts) < 1e-3
 
     longer = parts.replace({"linker1": database.get_bb("E34")}).build()
-    (area, _, distance), (wider, _, same) = map(between_layers, (built, longer))
-    assert wider > 1.3 * area
-    assert same == pytest.approx(distance, abs=0.01)
+    assert between_layers(longer)[0] > 1.3 * between_layers(built)[0]
+    assert longer.info["min_contact"] > CLASH_FRACTION - 0.01
     # The rods still have the period of the crystal.
     period = built.atoms.cell.lengths().min()
     assert longer.atoms.cell.lengths().min() == pytest.approx(period, abs=0.01)
