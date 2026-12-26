@@ -38,7 +38,7 @@ from numpy.typing import NDArray
 from ..assembly.builder import Builder
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.locator import Locator
-from ..blocks.building_block import BuildingBlock
+from ..blocks.building_block import BuildingBlock, refuse_defects
 from ..database import Database
 from ..database.net_identity import graph_from_topology
 from ..nets.net import NetConnectivityError
@@ -182,7 +182,8 @@ def check_blocks(
     Raises
     ------
     ValueError
-        If there is no block, a block is itself a linker, or ``linker`` is none.
+        If there is no block, a block is itself a linker, ``linker`` is none, or
+        nothing can be built with one of them.
     """
     if not blocks:
         raise ValueError("there is no building block to find nets for")
@@ -197,6 +198,7 @@ def check_blocks(
             f"{linker.name} is no linker: it has "
             f"{linker.n_connection_points} connection points"
         )
+    refuse_defects([*blocks, linker])
 
 
 def _load(

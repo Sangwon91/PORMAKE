@@ -57,6 +57,7 @@ from ..assembly.builder import Builder
 from ..assembly.capping import find_stand_ins
 from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
+from ..blocks.building_block import BuildingBlock, refuse_defects
 from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.topology import Topology
 from ..platform.log import logger
@@ -313,6 +314,7 @@ class PeriodicBuilder:
         seconds: float | None,
     ) -> list[Framework]:
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
+        refuse_defects(bb for bb in bbs if isinstance(bb, BuildingBlock))
         frameworks: list[Framework]
         if is_mixed(topology, find_stand_ins(bbs)[0]):
             frameworks = build_on_net(
