@@ -4,6 +4,7 @@ import pytest
 from parts import take_part
 
 import pormake
+from pormake.nets.rcsr import RcsrClient
 
 
 def pytest_addoption(parser):
@@ -41,8 +42,15 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(scope="session")
-def database():
-    return pormake.Database()
+def database(isolated_rcsr):
+    """Share one database, to which RCSR has nothing.
+
+    A database chooses the cache of RCSR when it needs it first, and keeps it. If a
+    test did this while it has nets in the cache, all later ones would find them.
+    """
+    database = pormake.Database()
+    database._rcsr_client = RcsrClient(isolated_rcsr, offline=True)
+    return database
 
 
 @pytest.fixture(scope="session")
@@ -70,10 +78,11 @@ def skewed_block():
 @pytest.fixture(scope="session", autouse=True)
 def isolated_rcsr(tmp_path_factory):
     """Keep every test off the network and the user's RCSR cache."""
+    cache = tmp_path_factory.mktemp("rcsr")
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PORMAKE_CACHE_DIR", str(tmp_path_factory.mktemp("rcsr")))
+        patch.setenv("PORMAKE_CACHE_DIR", str(cache))
         patch.setenv("PORMAKE_OFFLINE", "1")
-        yield
+        yield cache
 
 
 def _layer(name, groups, cell, nodes):

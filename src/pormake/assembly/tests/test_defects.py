@@ -158,10 +158,10 @@ def test_it_is_as_if_the_blocks_had_never_been_there(
 
 @pytest.mark.usefixtures("layers")
 @pytest.mark.parametrize("is_node", [False, True])
-def test_rods_are_taken_out_as_a_whole(database, is_node):
+def test_rods_are_taken_out_as_a_whole(is_node):
     """MIL-53 lacks one linker, or one of its rods with all of its periods."""
     net, bbs = on_net(
-        database, "sql", (2, 1, 3), {0: "Al-MIL-53"}, {(0, 0): "phenylene"}
+        pm.Database(), "sql", (2, 1, 3), {0: "Al-MIL-53"}, {(0, 0): "phenylene"}
     )
     slot = (net.node_indices if is_node else net.edge_indices)[0]
     remove = pm.remove_nodes if is_node else pm.remove_linkers
