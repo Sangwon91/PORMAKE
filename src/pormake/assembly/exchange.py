@@ -3,17 +3,16 @@
 Nothing else moves, so the rest of the framework is the same as without the defect.
 """
 
-from collections import defaultdict
-from collections.abc import Container, Mapping, Sequence
+from collections.abc import Collection, Container, Mapping, Sequence
 from dataclasses import replace
 
 import numpy as np
 
 from ..blocks.building_block import BuildingBlock
 from .assembling import place_linkers
-from .capping import cap_ends, is_gone
+from .capping import is_gone, suit_caps
 from .draft import Draft, connect, groups_of
-from .edge_ends import Blocks, EdgeEnds, Permutations, filled
+from .edge_ends import Blocks, EdgeEnds, Permutations, filled, list_joints
 from .fits import superimpose
 from .laying_linkers import lay_linkers
 from .methyl import find_methyls, follow_methyls
@@ -50,20 +49,28 @@ def exchange(
             bb = bb.make_chiral_building_block()
         blocks[slot] = bb
     old_permutations = draft.permutations
-    for slot, ends in _find_neighbors(edges, blocks, old_permutations).items():
-        if slot in stand_ins:
-            blocks[slot] = _cap_these(filled(blocks, slot), ends)
+    # Which connection points of a node have a neighbor left was not known before.
+    nodes = {node for edge in edges for node in edge.nodes}
+    beside = _find_neighbors(edges, blocks, old_permutations, stand_ins)
+    for slot in nodes.intersection(stand_ins):
+        blocks[slot] = suit_caps(
+            filled(blocks, slot), beside[slot], beside[slot]
+        )
     # A given permutation says how the linker lay. Which of its ends has a
     # neighbor, and so gets the cap, was not known without it.
     for slot in find_turned_away(edges, blocks, old_permutations):
         if slot in given and slot in stand_ins:
-            blocks[slot] = _cap_other_end(filled(blocks, slot))
+            linker = filled(blocks, slot)
+            blocks[slot] = suit_caps(linker, beside[slot], linker.open_ends)
+    permutations = turn_to_open_ends(edges, blocks, old_permutations, given)
+    # Now it is certain which atoms the caps are bonded to.
+    beside = _find_neighbors(edges, blocks, permutations, stand_ins)
     for slot in stand_ins:
+        blocks[slot] = suit_caps(filled(blocks, slot), beside[slot])
         located_bbs[slot] = _put_in_place(
             filled(blocks, slot), filled(located_bbs, slot)
         )
 
-    permutations = turn_to_open_ends(edges, blocks, old_permutations, given)
     draft = replace(
         draft,
         blocks=blocks,
@@ -188,41 +195,34 @@ def _moved_along(
 
 
 def _find_neighbors(
-    edges: Sequence[EdgeEnds], blocks: Blocks, permutations: Permutations
-) -> dict[int, list[int]]:
-    """Return which connection points of the nodes have a neighbor left.
+    edges: Sequence[EdgeEnds],
+    blocks: Blocks,
+    permutations: Permutations,
+    slots: Collection[int],
+) -> dict[int, dict[int, str]]:
+    """Return which connection points of some blocks have a neighbor left.
 
-    Blocks that hold caps only are no neighbors.
+    Each comes with the element of the atom that is there, which is empty at an
+    open end. Blocks that hold caps only are no neighbors.
     """
-    present: defaultdict[int, list[int]] = defaultdict(list)
-    for edge in edges:
-        linker = blocks[edge.slot]
-        for (node, point), other in zip(
-            edge.points(permutations), edge.nodes[::-1], strict=True
-        ):
-            beyond = filled(blocks, other) if linker is None else linker
-            if not is_gone(beyond):
-                present[node].append(point)
+    present: dict[int, dict[int, str]] = {slot: {} for slot in slots}
+    known: dict[int, list[str] | None] = {}
+
+    def look(slot: int) -> list[str] | None:
+        """Return the elements at the ends of a block, None if it is gone."""
+        if slot not in known:
+            block = filled(blocks, slot)
+            symbols = [*block.atoms.symbols, ""]
+            known[slot] = (
+                None
+                if is_gone(block)
+                else [symbols[atom] for atom in block.anchors]
+            )
+        return known[slot]
+
+    for joint in list_joints(edges, blocks, permutations):
+        a, b = (joint.slot, joint.point), (joint.other, joint.other_point)
+        for (slot, point), (other, end) in ((a, b), (b, a)):
+            if slot in present and (symbols := look(other)) is not None:
+                present[slot][int(point)] = symbols[end]
     return present
-
-
-def _cap_these(node: BuildingBlock, ends: list[int]) -> BuildingBlock:
-    """Return a removed node with its caps where neighbors are left.
-
-    Only their number was right before. If it is another one, somebody has chosen
-    the ends.
-    """
-    n_caps = node.n_connection_points - len(node.open_ends)
-    if (
-        node.cap is None
-        or len(ends) != n_caps
-        or not set(ends).intersection(node.open_ends.tolist())
-    ):
-        return node
-    return cap_ends(_original_of(node), node.cap, ends)
-
-
-def _cap_other_end(linker: BuildingBlock) -> BuildingBlock:
-    """Return a linker with one cap that has it on its other end instead."""
-    assert linker.cap is not None
-    return cap_ends(_original_of(linker), linker.cap, linker.open_ends)

@@ -136,14 +136,15 @@ def test_results_can_be_saved_in_any_choice_and_order(client):
         },
         {
             "topology": "pcu",
-            "nodes": {"0": ["N16"]},
+            "nodes": {"0": ["N16", "N_octahedral_Fe"]},
             "edges": {"0-0": ["", "E14", "E41"]},  # nothing is drawn first
             "slots": {"1": ["E1"]},
             "supercell": "2x2x1",
             "removed": [1],
             "drawn": {"0-0": "30%"},
             "turns": {"5": [1, 0]},
-            "cap": "methyl.xyz",
+            "cap": "F",
+            "metal_cap": "methyl.xyz",
             "uploads": {
                 "methyl.xyz": "5\n\nC 0 0 0\nH 0.363 1.028 0\n"
                 "H 0.363 -0.514 0.89\nH 0.363 -0.514 -0.89\nX -0.75 0 0\n"

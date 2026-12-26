@@ -77,19 +77,22 @@ function drawOut() {
   $("taken-out").replaceChildren(...drawn, ...single);
   $("seed-choice").hidden = !drawn.length;
   if (document.activeElement !== $("seed")) $("seed").value = state.seed;
-  $("cap-choice").hidden = !(drawn.length || single.length);
+  $("cap-choice").hidden = $("metal-cap-choice").hidden = !(drawn.length || single.length);
 }
 
 function drawCaps() {
   const blocks = [...state.uploads.keys(), ...state.blocks.keys()].filter(isCap);
   const others = state.elements.filter((element) => !(element in USUAL));
   const makeGroup = (label, options) => make("optgroup", { label }, ...options);
-  $("cap").replaceChildren(
+  const makeChoices = () => [
     ...Object.entries(USUAL).map(([value, text]) => choiceOf(value, text)),
     ...(blocks.length ? [makeGroup("Blocks with one connection point", blocks.map((name) => choiceOf(name, name)))] : []),
     makeGroup("Other elements", others.map((element) => choiceOf(element, element))),
-  );
+  ];
+  $("cap").replaceChildren(...makeChoices());
   $("cap").value = state.cap;
+  $("metal-cap").replaceChildren(choiceOf("", "Same as cap"), ...makeChoices());
+  $("metal-cap").value = state.metalCap;
 }
 
 // Says at once what a build would refuse, and what was asked for in vain.
@@ -164,6 +167,7 @@ export function connectDefects(callbacks) {
   $("seed").addEventListener("change", () => setSeed(Number($("seed").value)));
   $("seed-next").addEventListener("click", () => setSeed((state.seed + 1) % (MAX_SEED + 1)));
   $("cap").addEventListener("change", () => change(() => { state.cap = $("cap").value; }));
+  $("metal-cap").addEventListener("change", () => change(() => { state.metalCap = $("metal-cap").value; }));
   $("cap-add").addEventListener("click", () => $("cap-file").click());
   $("cap-file").addEventListener("change", (event) => {
     const [file] = event.target.files;

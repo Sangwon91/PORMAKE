@@ -34,6 +34,7 @@ export const state = {
   drawn: {},
   seed: 1, // another one draws other linkers
   cap: "H", // element or block that closes the open ends
+  metalCap: "", // the same for metal atoms, empty if they get what all get
   elements: [], // those that can be a cap or a single atom
   geometries: new Map(), // geometry of a single atom -> its connection points
   missing: null, // what the server says about all that is out, see updateCode()
@@ -324,7 +325,7 @@ export function pruneDefects() {
 }
 
 // Takes over what is to be out. Returns what the net has no place for.
-export function setDefects({ removed = [], drawn = {}, seed, cap }) {
+export function setDefects({ removed = [], drawn = {}, seed, cap, metal_cap: metalCap }) {
   const { net, slotInfo } = state;
   const refused = [
     ...removed.filter((slot) => !slotInfo.has(slot)).map((slot) => `slot ${slot} (to be taken out)`),
@@ -336,14 +337,16 @@ export function setDefects({ removed = [], drawn = {}, seed, cap }) {
   state.seed = seed ?? 1;
   state.cap = cap && isCap(cap) ? cap : "H";
   if (cap && !isCap(cap)) refused.push(`${cap} (cap)`);
+  state.metalCap = metalCap && isCap(metalCap) ? metalCap : "";
+  if (metalCap && !isCap(metalCap)) refused.push(`${metalCap} (cap at metal atoms)`);
   pruneDefects();
   return refused;
 }
 
 function defects() {
   if (!hasDefects()) return {};
-  const { drawn, seed, cap } = state;
-  const order = { removed: [...state.removed].sort((a, b) => a - b), cap };
+  const { drawn, seed, cap, metalCap } = state;
+  const order = { removed: [...state.removed].sort((a, b) => a - b), cap, ...(metalCap && { metal_cap: metalCap }) };
   return Object.keys(drawn).length ? { ...order, drawn, seed } : order;
 }
 
@@ -802,7 +805,7 @@ export function carryOver(net, cells) {
     }
   }
   for (const { slot } of [...net.nodes, ...net.edges]) if (at(slot).turn) wanted.turns[slot] = at(slot).turn;
-  Object.assign(wanted, carryDefects(net, origin), { seed: state.seed, cap: state.cap });
+  Object.assign(wanted, carryDefects(net, origin), { seed: state.seed, cap: state.cap, metal_cap: state.metalCap });
   // What was compared holds for the slots, whatever their types are called.
   wanted.fits = new Map(net.nodes.map(({ slot, type }) => [
     String(type), state.fits.get(state.slotInfo.get(origin(slot)).type),
@@ -845,7 +848,7 @@ export function filesOf(references) {
 // Everything a build depends on.
 export function buildOrder() {
   const order = selection();
-  const used = [...[order.nodes, order.edges, order.slots].flatMap(Object.values), order.cap];
+  const used = [...[order.nodes, order.edges, order.slots].flatMap(Object.values), order.cap, order.metal_cap];
   return { ...order, uploads: { ...order.uploads, ...filesOf(used) } };
 }
 
@@ -890,7 +893,7 @@ export function orderOf(order, places, references) {
   for (const [group, types] of Object.entries(follows)) {
     for (const [type, leader] of Object.entries(types)) single[group][type] = single.nodes[leader];
   }
-  const used = new Set([single.topology, nameOf(single.cap ?? ""), ...["nodes", "edges", "slots"].flatMap(
+  const used = new Set([single.topology, nameOf(single.cap ?? ""), nameOf(single.metal_cap ?? ""), ...["nodes", "edges", "slots"].flatMap(
     (group) => Object.values(single[group]).map(nameOf),
   )]);
   single.uploads = Object.fromEntries(Object.entries(order.uploads ?? {}).filter(([name]) => used.has(name)));
@@ -899,7 +902,7 @@ export function orderOf(order, places, references) {
 
 // The net and the choices that an order came from.
 export function readOrder(order) {
-  const { nodes = {}, edges = {}, slots = {}, turns = {}, mirror, removed, drawn, seed, cap, uploads = {} } = order;
+  const { nodes = {}, edges = {}, slots = {}, turns = {}, mirror, removed, drawn, seed, cap, metal_cap, uploads = {} } = order;
   const spec = {
     ...newSpec(order.topology),
     cells: order.supercell.split("x").map(Number),
@@ -909,7 +912,7 @@ export function readOrder(order) {
     entry: order.entry ?? null,
   };
   const options = Object.fromEntries(Object.keys(OPTIONS).filter((name) => name in order).map((name) => [name, order[name]]));
-  return { spec, wanted: { nodes, edges, slots, turns, mirror, removed, drawn, seed, cap, options, packing: packingIn(order) }, uploads };
+  return { spec, wanted: { nodes, edges, slots, turns, mirror, removed, drawn, seed, cap, metal_cap, options, packing: packingIn(order) }, uploads };
 }
 
 // Text that is equal for equal orders, in whichever sequence they were chosen.
@@ -951,11 +954,12 @@ export function writeAddress({ push = false } = {}) {
     for (const block of blocks) query.append(name, block);
   }
   for (const [slot, turn] of Object.entries(state.turns)) query.set(`turn.${slot}`, turn.join("."));
-  const { removed = [], drawn = {}, seed = 1, cap = "H" } = defects();
+  const { removed = [], drawn = {}, seed = 1, cap = "H", metal_cap: metalCap } = defects();
   if (removed.length) query.set("removed", removed.join("."));
   for (const [type, amount] of Object.entries(drawn)) query.set(`drawn.${type}`, amount);
   if (seed !== 1) query.set("seed", seed);
   if (cap !== "H") query.set("cap", cap);
+  if (metalCap) query.set("metal_cap", metalCap);
   for (const [name, value] of Object.entries(packing())) query.set(name, value);
   for (const name of Object.keys(changedOptions())) query.set(name, options[name]);
   if (state.mirror !== "auto") query.set("mirror", state.mirror);
@@ -1001,6 +1005,7 @@ export function readAddress(address = location.search) {
   wanted.removed = matching("removed", /^\d{1,6}(\.\d{1,6})*$/)?.split(".").map(Number) ?? [];
   wanted.seed = number("seed", /^\d{1,6}$/) ?? 1;
   wanted.cap = query.get("cap");
+  wanted.metal_cap = query.get("metal_cap");
   wanted.packing = readPacking(matching, number);
   wanted.mirror = matching("mirror", /^(allow|forbid)$/);
   wanted.arrangement = number("arrangement", /^[1-9]\d?$/);

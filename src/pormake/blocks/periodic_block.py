@@ -41,7 +41,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..platform.cif import Bond
 from .block_file import read_building_block_xyz, write_building_block_xyz
-from .building_block import BuildingBlock
+from .building_block import BuildingBlock, Caps, number_caps
 from .metals import METAL_LIKE
 
 # Atoms closer than this multiple of their covalent radii are bonded, unless
@@ -96,7 +96,7 @@ class PeriodicBlock:
     replaces : PeriodicBlock or None
         The rod or sheet that is missing where this one is put. The functions
         of :mod:`pormake.assembly.capping` set it.
-    cap : BuildingBlock or None
+    caps : Caps or None
         What closes the ends that the missing block has left.
 
     Raises
@@ -107,7 +107,7 @@ class PeriodicBlock:
     """
 
     replaces: "PeriodicBlock | None" = None
-    cap: BuildingBlock | None = None
+    caps: Caps | None = None
 
     def __init__(self, bb_file: str | Path) -> None:
         """Read a block from an extended XYZ file."""
@@ -225,12 +225,7 @@ class PeriodicBlock:
 
         Caps in the place of a missing block are one part each.
         """
-        parts = np.zeros(self.n_atoms, dtype=int)
-        if self.cap is not None:
-            real = self.atoms.numbers > 0
-            size = np.count_nonzero(self.cap.atoms.numbers)
-            parts[real] = np.arange(np.count_nonzero(real)) // size
-        return parts
+        return number_caps(self.atoms.numbers, self.caps)
 
     @property
     def n_atoms(self) -> int:
@@ -475,7 +470,7 @@ class PeriodicBlock:
 
         block = PeriodicBlock.__new__(PeriodicBlock)
         block.name = self.name
-        block.cap = self.cap
+        block.caps = self.caps and self.caps.repeated(copies)
         block.atoms = atoms
         block.connection_point_indices = np.flatnonzero(atoms.symbols == "X")
         block.bonds = np.concatenate(bonds)

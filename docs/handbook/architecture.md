@@ -138,8 +138,12 @@ The blocks in `info["before_settling"]` get the same hydrogen atoms.
 
 Stage 6 is last so that a defect changes nothing else. If the caps of a missing linker took
 part in stage 2, its neighbours could turn. Caps lie as the linker did, unless another
-twist lowers the strain. Open ends of blocks that replace no other one, for example from a
-file, take part in all stages: atoms without a partner count as strain.
+twist lowers the strain. Metal atoms can have another cap than the rest, and which end faces one
+is certain only now. So stage 6 chooses the caps, with `suit_caps`, and `PeriodicBuilder` does the
+same when all is in place. Protected by `src/pormake/assembly/tests/test_metal_caps.py` and
+`src/pormake/rods_sheets/tests/test_periodic_metal_caps.py`. Open ends of blocks that replace no
+other one, for example from a file, take part in all stages: atoms without a partner count as
+strain.
 
 Without stage 4, about two thirds of the time of a build go into stage 3, and nearly half of
 this into the scaler. How long it takes depends most on the number of structures: 8 on
@@ -231,7 +235,7 @@ Inside a folder, a module imports only from the groups above it:
 | `nets/` | 1. Description | `net.py`, `periodic_graph.py`, `space_groups.py`, `neighbor_list.py` | What a net is; graphs that repeat; symmetry operations by symbol; neighbours of slots, and bonds of atoms |
 | | 2. Readers | `cgd.py`, `rcsr_format.py`, `rcsr.py` | Text to `NetDescription`, without symmetry and slots; download and cache |
 | | 3. Slots | `expanded_net.py`, `unit_cell.py`, `missing_edges.py`, `connectivity.py`; `net_slots.py`, `topology.py`; `operations.py`, `group_names.py`, `subgroups.py`, `repeats.py` | Description to a full cell with checked edges, also where the source leaves edges out; slots and types; groups of symmetry operations; their names; lower symmetry; the smallest cell and equal layers |
-| `blocks/` | | `metals.py`, `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | What a metal is; files; point groups; molecules; rods and sheets; finding and loading the bundled ones; nodes of one atom |
+| `blocks/` | | `metals.py`, `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | What a metal is; files; point groups; molecules, and which caps a block consists of; rods and sheets; finding and loading the bundled ones; nodes of one atom |
 | `database/` | | `__init__.py`; `equilibrium.py`, `graph_walk.py`, `edge_matching.py`, `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py`; `net_search.py` | Names to objects; which known net a graph is, with proof, and a `Topology` for any graph; which nets suit blocks with given numbers of connection points. No chemistry |
 | `assembly/` | 1. One block, one choice | `contacts.py`, `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `laying_linkers.py`, `fits.py`, `locator.py`, `capping.py`, `draws.py` | Which atoms overlap; which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocentres; the angle between neighbours; linkers turned by it; good ways to place a node; what to leave out |
 | | 2. The net | `layers.py`, `scaler.py` | Cell and nodes for the sizes of the blocks |

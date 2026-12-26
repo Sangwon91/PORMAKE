@@ -826,7 +826,7 @@ class Application:
             split_reference(reference)[0]
             for references in (
                 *combinations.references,
-                [first.defects.cap_block],
+                [first.defects.cap_block, first.defects.metal_cap_block],
             )
             for reference in references
             if reference

@@ -269,6 +269,14 @@ SELECTIONS = {
         "cap": "methyl.xyz (mirror image)",
         "uploads": {"methyl.xyz": METHYL},
     },
+    "linkers left out, with a file as the cap of metal atoms": {
+        "topology": "pts",
+        "nodes": {"0": "N_tetrahedral_Zn", "1": "N13"},
+        "edges": {"0-1": "E_dipyridylbenzene"},
+        "removed": [6],
+        "metal_cap": "methyl.xyz",
+        "uploads": {"methyl.xyz": METHYL},
+    },
     "linkers of a type and of one of its classes left out": {
         "topology": "pcu",
         "supercell": "2",

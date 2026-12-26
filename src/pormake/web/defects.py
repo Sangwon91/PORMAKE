@@ -50,6 +50,8 @@ class Defects:
     cap : str
         What the neighbors get instead: the symbol of an element, or the
         reference of a block with one connection point.
+    metal_cap : str
+        The same for metal atoms, empty if they get what all others get.
     idle : collection of tuple or int
         Types of which nothing is drawn, which the name leaves out. They are
         known only with the net, see :attr:`Missing.idle`.
@@ -59,6 +61,7 @@ class Defects:
     drawn: Mapping[PlaceType, str] = field(default_factory=dict)
     seed: int = 1
     cap: str = "H"
+    metal_cap: str = ""
     idle: Collection[PlaceType] = ()
 
     def __bool__(self) -> bool:
@@ -84,6 +87,11 @@ class Defects:
         """str: The reference of the cap, or an empty one for an element."""
         return "" if not self or self.cap in ELEMENTS else self.cap
 
+    @property
+    def metal_cap_block(self) -> str:
+        """str: The same for metal atoms, also empty if they have no own cap."""
+        return "" if not self or self.metal_cap in ELEMENTS else self.metal_cap
+
     def describe(self) -> str:
         """Return a few words for the name of the structure.
 
@@ -101,6 +109,8 @@ class Defects:
             words += f"-seed-{self.seed}"
         if self.cap != "H":
             words += f"-{short_name(self.cap)}-caps"
+        if self.metal_cap:
+            words += f"-{short_name(self.metal_cap)}-on-metals"
         return words
 
     def _name_amounts[Type: PlaceType](
@@ -367,6 +377,7 @@ def take_out(
     topology: Topology,
     missing: Missing,
     cap: str | BuildingBlock,
+    metal_cap: str | BuildingBlock | None = None,
 ) -> list[Block | None]:
     """Return the blocks by slot without those that are missing.
 
@@ -379,9 +390,10 @@ def take_out(
         nodes, linkers = [*missing.nodes], [*missing.linkers]
         for place_type, slots in missing.drawn.items():
             (nodes if is_node_type(place_type) else linkers).extend(slots)
-        left: list[Block | None] = remove_linkers(topology, bbs, linkers, cap)
+        left: list[Block | None]
+        left = remove_linkers(topology, bbs, linkers, cap, metal_cap)
         if nodes:
-            left = remove_nodes(topology, left, nodes, cap)
+            left = remove_nodes(topology, left, nodes, cap, metal_cap)
         return left
     except ValueError as error:
         raise SelectionError(f"This cannot be taken out. {error}.") from error
