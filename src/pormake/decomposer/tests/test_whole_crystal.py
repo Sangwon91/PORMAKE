@@ -1,14 +1,18 @@
 """Building in the crystal itself: all of its nets, layers, turns and twists."""
 
+import ase
 import ase.build
 import numpy as np
 import pytest
 from ase.geometry import find_mic
 from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
 
 import pormake as pm
 from pormake.assembly.contacts import CLASH_FRACTION
+from pormake.assembly.fits import mirror_gain
 from pormake.assembly.owners import blocks_of
+from pormake.blocks.periodic_block import rotation
 from pormake.decomposer import DecompositionError
 
 from .reference_crystals import ANSWERS, crystals, taken_apart
@@ -131,6 +135,35 @@ def with_own_blocks(name):
     return parts.replace({unit.name: unit.block for unit in parts.units})
 
 
+def described_anew(block, seed=5):
+    """Return a block that is turned, with its atoms and points in another order.
+
+    It is the mirror image as well, unless that is another molecule.
+    """
+    rng = np.random.default_rng(seed)
+    if isinstance(block, pm.PeriodicBlock):
+        matrix = rotation(rng.uniform(0, 2 * np.pi))
+        if block.periodicity == 2:
+            matrix = np.eye(3)
+        if not len(block.stereocenters):
+            matrix = np.diag([1.0, 1.0, -1.0]) @ matrix
+        return block.transformed(matrix)
+    order = rng.permutation(len(block.atoms))
+    atoms = block.atoms[order]
+    atoms.positions = (
+        atoms.positions @ Rotation.random(random_state=seed).as_matrix()
+    )
+    new = pm.BuildingBlock.from_atoms(
+        ase.Atoms(atoms.numbers, atoms.positions),
+        name=block.name,
+        bonds=np.argsort(order)[block.bonds],
+        bond_types=list(block.bond_types),
+    )
+    if np.isfinite(mirror_gain(new)):
+        new = new.make_chiral_building_block()
+    return new
+
+
 # The rings of qtz-Zn-mIm2 are half as far from each other as others are, and no other
 # ones fit there. Those of MIL-100-Fe differ a lot, and it is by far the largest crystal.
 NOT_FROM_EQUAL_BLOCKS = {"qtz-Zn-mIm2", "MIL-100-Fe"}
@@ -138,9 +171,14 @@ NOT_FROM_EQUAL_BLOCKS = {"qtz-Zn-mIm2", "MIL-100-Fe"}
 
 @pytest.mark.parametrize("name", sorted(ANSWERS.keys() - NOT_FROM_EQUAL_BLOCKS))
 def test_new_blocks_equal_to_the_old_ones_change_nothing(name):
-    """Hands, turns and places of all blocks have to be those of the crystal."""
+    """Hands, turns and places of all blocks have to be those of the crystal.
+
+    How the new blocks lie in their files, and in which order they have their atoms, says
+    nothing.
+    """
     parts = taken_apart(name)
-    framework = with_own_blocks(name).build()
+    own = {unit.name: described_anew(unit.block) for unit in parts.units}
+    framework = parts.replace(own).build()
 
     far = UNEQUAL_COPIES.get(name, 0.01)
     assert farthest_from_crystal(framework, parts) < far
@@ -159,6 +197,28 @@ def test_a_linker_with_several_bonds_to_each_neighbor_is_exchanged(name):
 
     assert framework.info["max_gap"] < 0.1
     assert len(framework.atoms) == len(parts.build().atoms)
+
+
+@pytest.mark.parametrize(
+    "name, linker, donor",
+    [("COF-300", "E1", None), ("COF-300", "linker1", "COF-320")],
+)
+def test_the_order_of_the_atoms_changes_nothing(name, linker, donor, database):
+    """Many linkers that are turned one after the other could end in many places."""
+    if donor:
+        (block,) = linkers_of(donor).values()
+    else:
+        block = database.get_bb(linker)
+    crystal = taken_apart(name).frameworks[0].crystal.atoms
+    volumes = [with_linker(name, block).build().atoms.cell.volume]
+    for seed in range(3):
+        order = np.random.default_rng(seed).permutation(len(crystal))
+        atoms = ase.Atoms(crystal[order])
+        atoms.info.clear()
+        parts = pm.decompose(atoms, ambiguous="accept")
+        new = dict.fromkeys((unit.name for unit in parts.linkers), block)
+        volumes.append(parts.replace(new).build().atoms.cell.volume)
+    np.testing.assert_allclose(volumes, volumes[0], rtol=1e-3)
 
 
 @pytest.mark.parametrize("linker", ["E1", "E32"])

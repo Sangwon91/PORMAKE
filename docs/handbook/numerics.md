@@ -496,7 +496,7 @@ and crystals that are built again.
 | `_ROUNDS`, `_LAST_ROUNDS` | 5, 12 | `src/pormake/rods_sheets/wiring.py` | As in `block_net.py`, after each choice and before the best are taken |
 | `_PERIOD_WEIGHT`, `_STAY_WEIGHT`, `_AXIS_WEIGHT` | 900, 1e-6, 1e4 | `src/pormake/rods_sheets/wiring.py` | The squares of the factors in `block_net.py`, and the weight that keeps a rod on its axis while it is turned |
 | `_SAME_MISFIT`, `_SAME_VOLUME` | 1e-3, 1e-2 | `src/pormake/rods_sheets/wiring.py` | Two choices that agree within this (square ångström, relative) are kept once |
-| `ALONG`, `_ACROSS` | 1.0, 0.05 | `src/pormake/rods_sheets/poses.py` | Weight of the squared distances along and across a rod against that of directions, when it is laid on a strand. The distance from the axis says little, because blocks differ in size |
+| `ALONG`, `ACROSS` | 1.0, 0.05 | `src/pormake/rods_sheets/poses.py` | Weight of the squared distances along and across a rod against that of directions, when it is laid on a strand. The distance from the axis says little, because blocks differ in size |
 | `SPREAD` | 0.2 | `src/pormake/rods_sheets/on_strands.py` | Replaces `ALONG` where a linker holds a rod with several connection points. They belong to one node of the net, but are spread along the rod |
 | `_PAIRINGS` | 5 | `src/pormake/rods_sheets/poses.py` | How often connection points are paired with their places while the rod slides along the strand |
 | `N_POSES` | 12 | `src/pormake/rods_sheets/on_strands.py` | Ways to lay a rod on its strand that are tried |

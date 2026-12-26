@@ -3,7 +3,11 @@
 import numpy as np
 import pytest
 
-from pormake.assembly.resting_blocks import RestingBlocks, compare_ends
+from pormake.assembly.resting_blocks import (
+    HOLD_WEIGHT,
+    RestingBlocks,
+    compare_ends,
+)
 from pormake.assembly.rigid_blocks import RigidBlocks
 from pormake.assembly.twist import connection_groups
 
@@ -170,6 +174,25 @@ def test_nets_stay_where_they_are_unless_atoms_push():
     assert model.strain(held) == pytest.approx(
         model.strain(model.placed), abs=1e-4
     )
+
+
+def test_threads_let_a_layer_grow_whichever_vector_leads_to_the_next():
+    """One that leans by three steps along the layer has to change with these steps."""
+    blocks, joints, cell = joined_blocks(build("pcu", "N16", "E1"))
+    model = resting(blocks, (joints, cell), [None] * len(blocks))
+    leaning = cell.copy()
+    leaning[2] += 3 * cell[0]
+    given = model.placed._replace(cell=leaning)
+    grown = leaning.copy()
+    grown[0] *= 1.1
+    grown[2] += 3 * (grown[0] - leaning[0])
+    without = len(model.residuals(given)[0])
+    model.hold(given, [np.arange(len(blocks))], [2])
+    pull = model.residuals(given._replace(cell=grown))[0][without:]
+    np.testing.assert_allclose(pull, 0, atol=1e-9)
+    grown[2, 1] += 0.5
+    pull = model.residuals(given._replace(cell=grown))[0][without:]
+    assert pull @ pull == pytest.approx(HOLD_WEIGHT * 0.25)
 
 
 @pytest.mark.parametrize("open_vectors", [[], [2], [0, 1]])

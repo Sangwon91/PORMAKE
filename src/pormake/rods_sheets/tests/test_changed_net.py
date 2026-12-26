@@ -55,6 +55,37 @@ def test_layers_with_a_slip_keep_it():
     np.testing.assert_allclose(cell[2], [1.2, 0, 3.4])
 
 
+def test_equal_layers_are_laid_on_each_other_as_a_whole():
+    """The next block of the same name may be another one of the layer."""
+    # Two crosses per layer, 9 angstrom apart in one that repeats after 10.
+    wide = [[10.0, 0, 0], [0, 10.0, 0], [1.2, 0, 3.4]]
+    places = layers([0.0, 0.0], [(0.0, 0.0), (9.0, 0.0)], wide)
+    joints = [(0, 0, 1, 2, 0, 0, 0), (1, 0, 0, 2, 1, 0, 0)]
+    joints += [(k, 1, k, 3, 0, 1, 0) for k in range(2)]
+    net = BlockNet(places.net.blocks, places.net.periods, np.array(joints))
+    places = Places(net, places.cell, places.centers, 2)
+    _, cell = places.follow(np.diag([20.0, 20.0, 1.0]))
+    # From the first to the second of the next layer it is only 0.2 angstrom aside, which
+    # would leave 2.2 between those that belong to each other.
+    np.testing.assert_allclose(cell[2], [1.2, 0, 3.4])
+
+
+@pytest.mark.parametrize("levels", [(0, 1), (0, -2), (3, 1)])
+def test_a_layer_can_be_given_in_any_cell(levels):
+    """The order of the layers is that within one period."""
+    offsets = np.array([(0.0, 0.0), (SPAN / 2, 1.0)])
+    cell = np.array([[SPAN, 0, 0], [0, SPAN, 0], [1.2, 0, 6.8]])
+    larger = np.diag([2 * SPAN, 2 * SPAN, 1.0])
+    expected, _ = layers([0.0, 3.4], offsets, cell).follow(larger)
+    heights = np.array([0.0, 3.4]) + 6.8 * np.array(levels)
+    offsets = offsets + 1.2 * np.array(levels)[:, np.newaxis] * [1, 0]
+    found, new_cell = layers(heights, offsets, cell).follow(larger)
+    found = found - np.array(levels)[:, np.newaxis] * new_cell[2]
+    np.testing.assert_allclose(
+        found - found[0], expected - expected[0], atol=1e-9
+    )
+
+
 def test_layers_that_turn_take_everything_along():
     """The joints say nothing about how the cell lies in space."""
     places = layers(

@@ -7,7 +7,9 @@ Its bonds left in certain directions, its planar groups lay in certain planes, a
 were at certain places, so the new block is turned like it as far as it can.
 """
 
+import itertools
 import math
+from dataclasses import replace
 from typing import NamedTuple
 
 import numpy as np
@@ -22,11 +24,15 @@ from ..assembly.twist import (
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..rods_sheets.block_net import outward
-from ..rods_sheets.poses import Pose, find_poses
+from ..rods_sheets.poses import ACROSS, Pose, find_poses
 from .matching import fit
 
-# Steps (degrees) in which a linker is turned about the line between its ends.
-_STEP = 3
+# Steps (degrees) in which a linker is turned about the line between its ends. Around every
+# turn that may be the best, smaller ones follow.
+_STEPS = (3.0, 0.3, 0.03, 0.003)
+
+# Turns whose costs differ by less than this after the first steps may change places.
+_MARGIN = 0.05
 
 # What it costs if no atom of an element is where one was, on average for all atoms of
 # the unit. A bend of 5 degrees or a twist of 13 degrees at one end costs as much, so
@@ -37,7 +43,7 @@ _ATOM_WEIGHT = 0.1
 _FAR = 1.0
 
 # The hand that was asked for is kept unless the other one costs less by this much.
-_HAND_GAIN = 0.02
+_HAND_GAIN = 1e-3
 
 
 class TakenPlace(NamedTuple):
@@ -101,35 +107,75 @@ class _Hand:
         self.rmsd = 0.0
         if len(own) == 2:
             self.orders = [np.array(order) for order in ((0, 1), (1, 0))]
-            self.turns = _about(self.targets[1] - self.targets[0])
         else:
             fits = good_fits(self.targets, own)
             self.rmsd = min(one.rmsd for one in fits)
             self.orders = [one.permutation for one in fits]
-            self.turns = np.eye(3)[np.newaxis]
+        self._ways = outward(old), outward(block)
+        self._normals = connection_normals(old), connection_normals(block)
 
     def best(self) -> tuple[float, TakenPlace]:
         """Return what the best way to turn it costs, and this way."""
-        old, block = self.old, self.block
-        ways, normals = outward(old), connection_normals(old)
-        our_ways, our_normals = outward(block), connection_normals(block)
         least, best = np.inf, None
         for points in self.orders:
-            ends = block.connection_points[points]
-            rotation = fit(ends, self.targets)[0] @ self.turns
-            cost = _misfit(
-                our_ways[points] @ rotation,
-                our_normals[points] @ rotation,
-                ways,
-                normals,
-            ) + _ATOM_WEIGHT * self._atoms_away(ends.mean(axis=0), rotation)
-            k = int(np.argmin(cost.round(6)))
+            ends = self.block.connection_points[points]
+            rotation = fit(ends, self.targets)[0]
+            if len(points) == 2:
+                costs, turns = self._turned_about(points, rotation)
+            else:
+                turns = rotation[np.newaxis]
+                costs = self._costs(points, turns)
+            k = int(np.argmin(costs.round(6)))
             # Of equally good ones, the first is taken.
-            if cost[k] < least - 1e-6:
-                least = float(cost[k])
-                best = TakenPlace(block, self.is_mirrored, points, rotation[k])
+            if costs[k] < least - 1e-6:
+                least = float(costs[k])
+                best = TakenPlace(
+                    self.block, self.is_mirrored, points, turns[k]
+                )
         assert best is not None
         return least, best
+
+    def _turned_about(
+        self, points: NDArray[np.int64], rotation: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Turn a linker about the line between its ends.
+
+        Returns
+        -------
+        costs : numpy.ndarray of shape (k,)
+            What the turns cost that are better than those next to them.
+        rotations : numpy.ndarray of shape (k, 3, 3)
+        """
+        axis = self.targets[1] - self.targets[0]
+        angles = np.arange(0, 360, _STEPS[0])
+        costs = self._costs(points, rotation @ _about(axis, angles))
+        is_valley = (costs <= np.roll(costs, 1)) & (costs <= np.roll(costs, -1))
+        found = np.flatnonzero(is_valley & (costs < costs.min() + _MARGIN))
+        best, least = angles[found], costs[found]
+        for before, step in itertools.pairwise(_STEPS):
+            nearby = np.arange(-round(before / step), round(before / step) + 1)
+            trials = best[:, np.newaxis] + step * nearby
+            costs = self._costs(
+                points, rotation @ _about(axis, trials.ravel())
+            ).reshape(trials.shape)
+            columns = np.argmin(costs, axis=1)[:, np.newaxis]
+            best = np.take_along_axis(trials, columns, axis=1)[:, 0]
+            least = np.take_along_axis(costs, columns, axis=1)[:, 0]
+        return least, rotation @ _about(axis, best)
+
+    def _costs(
+        self, points: NDArray[np.int64], rotations: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
+        """Return how badly the block takes the place, for every rotation."""
+        (ways, our_ways), (normals, our_normals) = self._ways, self._normals
+        middle = self.block.connection_points.mean(axis=0)
+        costs: NDArray[np.float64] = _misfit(
+            our_ways[points] @ rotations,
+            our_normals[points] @ rotations,
+            ways,
+            normals,
+        ) + _ATOM_WEIGHT * self._atoms_away(middle, rotations)
+        return costs
 
     def _atoms_away(
         self, center: NDArray[np.float64], rotations: NDArray[np.float64]
@@ -160,7 +206,12 @@ def take_rod_place(new: PeriodicBlock, old: PeriodicBlock) -> Pose:
     PeriodicBuildError
         If the block has another number of connection points.
     """
-    poses = find_poses(new, old.connection_points, outward(old), old.lattice)
+    poses = [
+        _turned_closest(pose, old)
+        for pose in find_poses(
+            new, old.connection_points, outward(old), old.lattice
+        )
+    ]
     # What is between the connection points decides among those that suit them.
     costs = []
     for pose in poses:
@@ -183,6 +234,35 @@ def take_rod_place(new: PeriodicBlock, old: PeriodicBlock) -> Pose:
             + _HAND_GAIN * pose.is_mirrored
         )
     return poses[int(np.argmin(np.round(costs, 6)))]
+
+
+def _turned_closest(pose: Pose, old: PeriodicBlock) -> Pose:
+    """Turn a rod about its axis as far as its bonds and connection points ask for.
+
+    Poses are found in steps of some degrees. A sheet has no such freedom.
+    """
+    block = pose.block
+    if block.periodicity != 1:
+        return pose
+    points = block.connection_points
+    ours = np.vstack(
+        [
+            outward(block)[pose.points],
+            (points - points.mean(axis=0))[pose.points],
+        ]
+    )
+    theirs = np.vstack([outward(old), old.connection_points - pose.center])
+    weights = np.repeat([1.0, ACROSS], len(points))
+    frame = axis_frame(old.lattice[0])
+    # The parts across the axis.
+    ours = (ours @ pose.turn @ frame.T)[:, 1:]
+    theirs = (theirs @ frame.T)[:, 1:]
+    cosine = weights @ np.sum(ours * theirs, axis=1)
+    sine = weights @ (ours[:, 0] * theirs[:, 1] - ours[:, 1] * theirs[:, 0])
+    angle = np.degrees(np.arctan2(sine, cosine))
+    turn = pose.turn @ _about(old.lattice[0], np.array([angle]))[0]
+    gain = 2 * (np.hypot(sine, cosine) - cosine)
+    return replace(pose, turn=turn, misfit=pose.misfit - float(gain))
 
 
 def _atoms_away(
@@ -253,10 +333,12 @@ def _misfit(
     return misfit
 
 
-def _about(axis: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Return the rotations about an axis, the one that changes nothing first."""
+def _about(
+    axis: NDArray[np.float64], angles: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Return the rotations by some angles (degrees) about an axis."""
     frame = axis_frame(axis)
-    angles = np.radians(np.arange(0, 360, _STEP))
+    angles = np.radians(angles)
     cosine, sine = np.cos(angles), np.sin(angles)
     turns = np.zeros((len(angles), 3, 3))
     turns[:, 0, 0] = 1.0

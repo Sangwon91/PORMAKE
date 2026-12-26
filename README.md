@@ -1257,7 +1257,9 @@ The new material is the crystal with other blocks in it. Every unit that stays k
 
 The new block is turned like the one that was there: its bonds, planes and atoms lie where the old ones were, as far as that is possible. If the crystal has mirror images of a unit, the same places get mirror images of the new block, unless it has a stereocenter. `info["mirrored"]` lists their slots.
 
-The cell is that of the file, but the primitive one if the crystal has rods or sheets. For MIL-53, whose file has a centered cell, this is the half of it.
+The cell is that of the file, with two exceptions. If the crystal has rods or sheets, it is the primitive one, which for MIL-53 is half of the centered cell in the file. And layers always repeat along the first two vectors, chains along the last one.
+
+Where a new linker leaves too little room, nets, layers or linkers have to give way, and there is often more than one way to do so. Then the result is one of several, and which one can depend on such things as the order of the atoms in the file.
 
 `info["units"]` tells for every slot whose place it is. If a crystal has several nets, `build(framework=0)` builds the first one alone, which often has room for a linker that all of them together have not:
 

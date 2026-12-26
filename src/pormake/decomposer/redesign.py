@@ -125,7 +125,8 @@ class Design:
         -------
         Framework
             The new structure. It is not relaxed. With rods or sheets it has the
-            primitive cell, also if the file has a centered one. ``info["units"]``
+            primitive cell, also if the file has a centered one. Layers repeat
+            along the first two vectors, chains along the last one. ``info["units"]``
             has the name of the unit whose place it is for every slot, or a tuple
             of names if there are several between two nodes, and ``None`` if there
             is none. ``info["mirrored"]`` lists the slots with mirror images of a

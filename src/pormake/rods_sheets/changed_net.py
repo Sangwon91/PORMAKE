@@ -35,6 +35,9 @@ _OPEN_VECTORS = {3: [], 2: [2], 1: [0, 1]}
 # Ways that lay a layer on the next one equally well, but for this (angstrom).
 _SAME_PLACE = 0.1
 
+# Blocks with less strain than this fit, and an arrangement is better by more than this.
+_NO_STRAIN = 1e-2
+
 
 @dataclass(frozen=True, eq=False)
 class Places:
@@ -381,10 +384,12 @@ def change(
     centers = start.centers + np.einsum("ni,nij->nj", offsets, start.turns)
     first = Arrangement(centers, start.turns, start.cell)
     model.hold(first, places.pieces, _OPEN_VECTORS[places.rank])
-    return relax(
-        net,
-        moves,
-        model,
-        first,
-        [k for k, stays in enumerate(at_rest) if not stays],
-    )
+    # New blocks are turned like the old ones. Only if they do not fit so, their other turns
+    # are tried, one block after the other, which can end at another place.
+    solution = relax(net, moves, model, first, [])
+    if solution.strain > _NO_STRAIN:
+        new = [k for k, stays in enumerate(at_rest) if not stays]
+        turned = relax(net, moves, model, first, new)
+        if turned.strain < solution.strain - _NO_STRAIN:
+            solution = turned
+    return solution
