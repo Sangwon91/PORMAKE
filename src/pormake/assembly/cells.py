@@ -2,6 +2,10 @@
 
 In MOF-5 neighboring clusters are mirror images, which a cell with a single node cannot
 hold. What a larger cell promises is estimated first and then compared as a whole.
+
+Bent linkers need neighbors that are turned in different ways, too. Whether that helps is
+only known after the blocks have settled, so there is no estimate: if strain is left, the
+larger cell is tried.
 """
 
 import math
@@ -10,19 +14,24 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
 from ..platform.log import logger
+from . import settling
 from .alike import turn_alike
+from .arranging import SMALL_STRAIN, list_arrangements
 from .contacts import CLASH_FRACTION
-from .draft import Draft
+from .draft import SAME_STRAIN, Draft
 from .edge_ends import Image
 from .fits import GOOD_FIT
 from .layers import gather
-from .mirroring import choose_hands
+from .mirroring import Found, choose_hands
 from .orientation import NodeOrientations
+from .rigid_blocks import MIN_BEND
 from .scaler import Scaler
 from .settled_draft import settle_draft
 from .task import Task, make_task
+from .twist import unit
 
 # A larger cell is worth trying when it promises to save at least this much
 # strain per edge, and at least this fraction of all strain. It is worth its
@@ -30,6 +39,8 @@ from .task import Task, make_task
 MIN_GAIN_OF_SUPERCELL = 0.1
 # Closest contacts that differ by no more than this are equally good.
 SAME_CONTACT = 0.01
+# So many other arrangements of the nodes may settle if the first one stays strained.
+MAX_OTHERS = 3
 
 
 @dataclass(frozen=True)
@@ -52,7 +63,7 @@ class Structure:
     task: Task
     before: Draft
     draft: Draft
-    better_supercell: Image | None
+    better_supercell: Image | None = None
     cells: Image = (1, 1, 1)
 
     @property
@@ -68,11 +79,22 @@ class Structure:
     def is_better_than(self, other: "Structure") -> bool:
         """Whether this structure is worth its larger number of atoms."""
         gain = MIN_GAIN_OF_SUPERCELL * max(1.0, other.strain)
+        return self.strain <= other.strain - gain and self._has_room_of(other)
+
+    def settled_better_than(self, other: "Structure") -> bool:
+        """Whether the blocks fit better than in another arrangement of the nodes.
+
+        Errors in their shapes explain a small difference. The other arrangement is the
+        one that was chosen first, which is often more symmetric.
+        """
+        limit = np.sqrt(other.strain) - np.sqrt(settling.SAME_STRAIN)
+        return bool(np.sqrt(self.strain) < limit and self._has_room_of(other))
+
+    def _has_room_of(self, other: "Structure") -> bool:
+        """Whether no atoms overlap that do not do so in another structure."""
         # Atoms that overlap a trifle more than before are no new overlap.
         least = min(CLASH_FRACTION, other.draft.contact - SAME_CONTACT)
-        return (
-            self.strain <= other.strain - gain and self.draft.contact >= least
-        )
+        return self.draft.contact >= least
 
 
 def place_blocks(
@@ -150,17 +172,58 @@ def _place_on_one_cell(task: Task) -> Structure:
     -------
     Structure
     """
-    draft, orientations = choose_hands(task)
-    supercell = _suggest_supercell(draft, orientations)
+    found = choose_hands(task)
+    supercell = _suggest_supercell(found.draft, found.orientations)
+    result = _try_others(_settle(task, found.draft), found)
+    draft = result.draft
+    is_strained = draft.strain >= MIN_GAIN_OF_SUPERCELL * len(task.edges)
+    if draft.outcome.changed and not is_strained:
+        supercell = None
+    elif is_strained and supercell is None and task.options.may_settle:
+        supercell = _tell_images_apart(task)
+    return replace(result, better_supercell=supercell)
+
+
+def _settle(task: Task, draft: Draft) -> Structure:
+    """Return a structure whose blocks have settled."""
     if task.options.optimize and draft.has_room:
         draft = turn_alike(task, draft)
-    before = draft
-    draft = settle_draft(task, draft)
-    if draft.outcome.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
-        task.edges
+    return Structure(task, draft, settle_draft(task, draft))
+
+
+def _try_others(result: Structure, found: Found) -> Structure:
+    """Let the nodes settle in other orientations if some strain is left.
+
+    The orientations were compared before the blocks settled. Most of the strain that
+    there is by then goes away, so the best choice may be another one.
+
+    Returns
+    -------
+    Structure
+        The given one if no other fits clearly better.
+    """
+    task = result.task
+    if (
+        found.orientations is None
+        or not task.options.may_settle
+        or not result.strain > SMALL_STRAIN * (1 + SAME_STRAIN)
     ):
-        supercell = None
-    return Structure(task, before, draft, supercell)
+        return result
+    others = [
+        draft
+        for draft in list_arrangements(task, found.orientations, found.built)
+        if draft.rmsds.max() <= GOOD_FIT
+        and not math.isclose(
+            draft.strain, found.draft.strain, rel_tol=SAME_STRAIN
+        )
+    ]
+    for draft in others[:MAX_OTHERS]:
+        other = _settle(task, draft)
+        if other.settled_better_than(result):
+            result = other
+        if result.strain < SMALL_STRAIN:
+            break
+    return result
 
 
 def _suggest_supercell(
@@ -178,3 +241,30 @@ def _suggest_supercell(
     ):
         return None
     return orientations.find_better_supercell(draft.net, min_gain)
+
+
+def _tell_images_apart(task: Task) -> Image | None:
+    """Return repeats of the net in which no bent linker joins a node to its image.
+
+    The two arms of the node that such a linker takes are often opposite to each other,
+    as those of an octahedron are, so its bonds cannot follow both. If the next node can
+    be turned in another way, they can.
+    """
+    images = [
+        edge.image
+        for edge in task.edges
+        if edge.nodes[0] == edge.nodes[1]
+        and (linker := task.bbs[edge.slot]) is not None
+        and _is_bent(linker)
+    ]
+    if not images:
+        return None
+    a, b, c = (2 if any(steps) else 1 for steps in zip(*images, strict=True))
+    return a, b, c
+
+
+def _is_bent(linker: BuildingBlock) -> bool:
+    """Tell whether the two bonds of a linker point in different directions."""
+    ends = linker.connection_points
+    first, second = unit(ends - linker.atoms.positions[linker.attached_atoms])
+    return bool(first @ second > -np.cos(np.radians(MIN_BEND)))

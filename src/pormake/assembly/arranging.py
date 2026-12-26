@@ -32,6 +32,9 @@ SMALL_STRAIN = 1.0
 # resulted from the last choice.
 MAX_ROUNDS = 3
 
+# If the nodes can be turned in no more ways than this, all of them may be built.
+MAX_LISTED = 16
+
 
 #: Structures by what tells them apart: for every node, whether its block is
 #: mirrored, and the connection point for each of its neighbors.
@@ -93,6 +96,43 @@ def arrange_nodes(
         if unshifted.strain < best.strain * (1 - SAME_STRAIN):
             best = unshifted
     return best, orientations
+
+
+def list_arrangements(
+    task: Task, orientations: NodeOrientations, built: Built
+) -> list[Draft]:
+    """Return structures with other orientations, the least strained first.
+
+    These are the ones that were built already, and all there can be if they are few.
+    Many of them are equivalent by symmetry, so there is only one of each strain.
+
+    Parameters
+    ----------
+    task : Task
+        The net and its blocks.
+    orientations : NodeOrientations
+        Those that the nodes can have.
+    built : dict
+        See :func:`arrange_nodes`.
+    """
+    trials = _Trials(replace(task, bbs=_stand_linkers_up(task)), built)
+    for choice in orientations.list_choices(MAX_LISTED):
+        trials.build(choice)
+    allowed = {
+        slot
+        for slot, fits in zip(
+            orientations.slots, orientations.fits, strict=True
+        )
+        if any(fit.mirrored for fit in fits)
+    }
+    different: list[Draft] = []
+    for draft in sorted(built.values(), key=lambda draft: draft.strain):
+        is_new = not different or draft.strain > different[-1].strain * (
+            1 + SAME_STRAIN
+        )
+        if draft.has_room and is_new and allowed.issuperset(draft.mirrored):
+            different.append(draft)
+    return different
 
 
 def _stand_linkers_up(task: Task) -> list[BuildingBlock | None]:
@@ -174,7 +214,7 @@ class _Trials:
         for choice in choices:
             if choice.states in self.drafts:
                 continue
-            self.drafts[choice.states] = draft = self._build(choice)
+            self.drafts[choice.states] = draft = self.build(choice)
             logger.debug(
                 "Arrangement %d: strain %.4g, RMSD %.3f, misfit %.3f. It "
                 "is %sproven that no other suits this net better.",
@@ -193,7 +233,7 @@ class _Trials:
                 return
             strains.append(draft.strain)
 
-    def _build(self, choice: NodeChoice) -> Draft:
+    def build(self, choice: NodeChoice) -> Draft:
         """Return the structure for a choice of fits."""
         key = tuple(
             (fit.mirrored, tuple(fit.permutation))

@@ -2,7 +2,9 @@
 
 import pytest
 
+import pormake as pm
 from pormake.decomposer.proof import SETTLED
+from pormake.nets.net import NetDescription, NetNode
 
 from .reference_crystals import ANSWERS, crystals, taken_apart
 
@@ -55,6 +57,32 @@ def test_blocks_settle_on_the_ideal_net_to_where_they_are(name):
 
     assert proof.worst("ideal net").max_heavy_displacement > 0.5
     assert proof.worst(SETTLED).max_heavy_displacement < 0.4
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_equivalent_slots_may_be_filled_either_way_round(order):
+    """The atoms of NbO have equivalent places, and the net is that of DUT-148.
+
+    Its nodes can be turned in 8 ways. The models of the net cannot tell them apart, but
+    only some settle without bending all bonds.
+    """
+    net = NetDescription(
+        name="NbO",
+        space_group="Pm-3m",
+        cell=(2.0, 2.0, 2.0, 90.0, 90.0, 90.0),
+        nodes=(
+            NetNode("Nb", 4, (0.0, 0.5, 0.5)),
+            NetNode("O", 4, (0.5, 0.0, 0.0)),
+        ),
+        edges=(),
+    )
+    nodes = [unit.block for unit in taken_apart("DUT-148").nodes]
+    framework = pm.Builder().build_by_type(
+        pm.Topology.from_net(net),
+        {slot: nodes[n] for slot, n in enumerate(order)},
+        {(0, 1): None},
+    )
+    assert framework.info["strain"] < 1.1
 
 
 def test_parts_of_the_largest_crystal_are_complete():

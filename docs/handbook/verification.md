@@ -242,11 +242,9 @@ print(parts.net.name, names.index(parts.net.name) + 1)
 
 | Place of the own net | Crystals |
 | --- | --- |
-| 1 | Cd-CN2, COF-300, COF-320, DUT-64, HKUST-1, MIL-88B-4CH3, MOF-177-NH2, MOF-5, MOF-801, PCN-223, PCN-225, qtz-Zn-mIm2, SCU-100, soc-MOF-Fe, UiO-66, UiO-67, ZIF-8, Zn-bdc-dmf |
-| 2 | MOF-808, after `spn-z` |
+| 1 | Cd-CN2, COF-300, COF-320, DUT-148, DUT-64, HKUST-1, MIL-88B-4CH3, MOF-177-NH2, MOF-5, MOF-801, PCN-223, PCN-225, qtz-Zn-mIm2, SCU-100, soc-MOF-Fe, UiO-66, UiO-67, ZIF-8, Zn-bdc-dmf |
+| 2 | DMA-Zn-formate, after `acs`; MOF-808, after `spn-z` |
 | 3 | NU-1000, after `scu`, which is the net of NU-901 from the same blocks, and `sqc` |
-| 6 | DUT-148. The two nodes of `nbo-b` are equivalent, but the strain is 8.6 with the blocks one way round and 1.0 the other way: the builder does not always find the best orientations |
-| 10 | DMA-Zn-formate. One cell of `pcu` has a strain of 3.0; with 2 × 2 × 2 cells, where the bent linkers can point in different directions, it is 0.0 |
 
 MIL-100 is too large to try. The other crystals there have rods, several linkers, or linkers with
 more than two ends, and cannot be ranked.
