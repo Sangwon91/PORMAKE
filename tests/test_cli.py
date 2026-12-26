@@ -414,7 +414,7 @@ def test_doubts_about_a_later_arrangement_are_told(layers, tmp_path, capsys):
     [
         (["hcb", "-n", "0=Zn-dobpdc", "--arrangement", "9"], "found only 2"),
         (["srs", "-n", "0=N10", "--arrangement", "2"], "only rods and sheets"),
-        (["srs", "-n", "0=Zn-MOF-74"], "needs a layer net"),
+        (["srs", "-n", "0=Zn-MOF-74"], "no edges of srs go on without end"),
         (["hcb", "-n", "0=Al-MIL-53"], "do not fit together on hcb"),
         (["hcb", "-n", "0=Zn-MOF74"], "Did you mean: Zn-MOF-74"),
     ],

@@ -269,6 +269,22 @@ def test_a_rod_cannot_be_missing_in_some_periods_only(sql):  # noqa: F811
         PeriodicBuilder().build(net, bbs)
 
 
+def test_a_linker_with_an_odd_number_of_ends_gets_a_cap_on_each(
+    sql,  # noqa: F811
+):
+    """Its ends are not halved between two nodes, so none may be forgotten."""
+    net = sql * (2, 1)
+    linker = pm.Database().get_bb("N10")
+    bbs = blocks(net, load("Al-MIL-53"), linker)
+    edge = int(net.edge_indices[0])
+    capped = remove_linkers(net, bbs, edge)[edge]
+    assert linker.n_connection_points == 3
+    assert (capped.atoms.numbers == 1).sum() == 3
+    assert not len(capped.open_ends)
+    with pytest.raises(ValueError, match="is not known before the build"):
+        remove_nodes(net, bbs, int(net.node_indices[0]))
+
+
 def test_not_every_rod_can_be_missing(sql):  # noqa: F811
     bbs = blocks(sql, load("Al-MIL-53"), load("phenylene"))
     with pytest.raises(ValueError, match="remove every node"):

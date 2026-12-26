@@ -153,6 +153,12 @@ ON_PAGE = {
     "decompose(hydrogen_bonds)": "#hydrogen-bonds",
     "decompose(solvent)": "#solvent",
     "find_bonds": "#bond-kinds",
+    "find_strands": "#strand",
+    "find_strands(node_types)": "#strand",
+    "find_strands(periodicity)": "#strand",
+    "list_strands": "#strand",
+    "list_strands(periodicity)": "#strand",
+    "StrandChoice": "#strand",
     "find_doubts": "#warnings",
     "identify": "#net-identity",
     "interpenetrate": "#pack-nets",
@@ -186,7 +192,6 @@ _PART_OF_BUILD = "a step of the build, which the page runs as a whole"
 _PART_OF_SEARCH = "a step of Database.find_topologies"
 _ANOTHER_NAME = "an older name for the same thing"
 _CHECK = "a check that loading or building runs by itself"
-_RODS_ALONE = "the page puts rods on layers only, where they need no strands"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _BY_OPTION = "an option of the page does it for all blocks of a structure"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
@@ -200,9 +205,6 @@ NOT_NEEDED = {
     "build_on_net(mirror)": "PeriodicBuilder calls it",
     "build_on_net(seconds)": "PeriodicBuilder calls it",
     "build_on_net(wrap)": "PeriodicBuilder calls it",
-    "find_strands": _RODS_ALONE,
-    "find_strands(node_types)": _RODS_ALONE,
-    "find_strands(periodicity)": _RODS_ALONE,
     "is_mixed": "PeriodicBuilder calls it",
     "default_database": "nets are named with it unless another one is given",
     "Builder": "the page has one",
@@ -290,6 +292,7 @@ NOT_NEEDED = {
     "cap_ends": "a step of remove_linkers and remove_nodes",
     "cap_ends(ends)": "follows from what is taken out",
     "vacancy": "a step of remove_nodes",
+    "whole_rods": "a step of remove_nodes",
     "cut_blocks(names)": "the page names the blocks that somebody keeps",
     "did_you_mean": "part of the messages",
     "Scaler": _PART_OF_BUILD,

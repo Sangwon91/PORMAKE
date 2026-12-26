@@ -12,11 +12,10 @@ from dataclasses import dataclass, field
 from itertools import chain
 from typing import NamedTuple
 
-from ..assembly.capping import remove_linkers, remove_nodes
+from ..assembly.capping import remove_linkers, remove_nodes, whole_rods
 from ..assembly.draws import draw_linkers, linkers_by_type
 from ..blocks.building_block import BuildingBlock
 from ..blocks.single_atoms import ELEMENTS
-from ..nets.repeats import find_all_layers
 from ..nets.topology import Topology
 from .blocks import Block, short_name
 from .messages import SelectionError
@@ -159,7 +158,7 @@ def find_missing(
     defects: Defects,
     topology: Topology,
     empty: Collection[int],
-    periodic: bool = False,
+    endless: Collection[int] = (),
 ) -> Missing:
     """Find out which slots lose their block.
 
@@ -171,9 +170,9 @@ def find_missing(
         The net.
     empty : collection of int
         Edges without a linker, of which none can be drawn.
-    periodic : bool, optional
-        Whether the nodes are rods or sheets, which can only be taken out as a
-        whole, with all their periods.
+    endless : collection of int, optional
+        Slots that hold rods or sheets, which can only be taken out as a
+        whole, with all their periods. Edges among them have no linker.
 
     Raises
     ------
@@ -189,11 +188,10 @@ def find_missing(
     is_node = topology.node_types >= 0
     slots = sorted(set(defects.slots))
     nodes = [i for i in slots if is_node[i]]
-    if periodic and nodes:
-        nodes = find_all_layers(topology, nodes)
-        slots = sorted({*slots, *nodes})
+    nodes = whole_rods(topology, endless, nodes)
+    slots = sorted({*slots, *nodes})
     beside = {n.index for i in nodes for n in topology.neighbor_list[i]}
-    taken = {*slots, *beside, *empty}
+    taken = {*slots, *beside, *empty, *strand_edges(topology, endless)}
     pools = linkers_by_type(topology, defects.drawn, taken)
     lost = set(
         draw_linkers(topology, defects.drawn, seed=defects.seed, without=taken)
@@ -207,6 +205,11 @@ def find_missing(
         sorted(beside),
         _find_idle(defects.drawn, drawn),
     )
+
+
+def strand_edges(topology: Topology, endless: Collection[int]) -> list[int]:
+    """Return the edges among the slots of rods and sheets."""
+    return [i for i in sorted(endless) if topology.node_types[i] < 0]
 
 
 def _find_idle(
@@ -233,6 +236,7 @@ def check_missing(
     topology: Topology,
     empty: Collection[int],
     supercell: tuple[int, int, int],
+    endless: Collection[int] = (),
 ) -> None:
     """Check that something can be taken out and that something stays.
 
@@ -242,6 +246,11 @@ def check_missing(
         If not. If no node would stay, its choices name more ``cells``.
     """
     for i in missing.linkers:
+        if i in endless:
+            raise SelectionError(
+                f"Slot {i} of {topology.name} is a part of a rod or sheet. "
+                "Take out one of the nodes that it lies on, and all of it goes."
+            )
         if i in empty:
             raise SelectionError(
                 f"Slot {i} of {topology.name} has no linker that could be "
@@ -250,11 +259,8 @@ def check_missing(
             )
     n = len(missing.nodes)
     if n == len(topology.node_indices):
-        a, b, c = supercell
-        if topology.periodicity == 1:
-            c *= 2
-        else:
-            a *= 2
+        axis = _axis_to_others(topology, endless)
+        a, b, c = (m * (1 + (k == axis)) for k, m in enumerate(supercell))
         every = "the only node" if n == 1 else f"all {n} nodes"
         raise SelectionError(
             f"This takes out {every} of {topology.name}, so nothing would be "
@@ -262,6 +268,23 @@ def check_missing(
             "other nodes stay.",
             {"cells": [a, b, c]},
         )
+
+
+def _axis_to_others(topology: Topology, endless: Collection[int]) -> int:
+    """Return the axis along which a cell twice as long has other nodes."""
+    if topology.periodicity == 1:
+        return 2
+    if topology.periodicity == 2:
+        return 0
+    n = topology.n_slots
+    nodes = topology.node_indices.tolist()
+    for axis in range(3):
+        larger = topology * [1 + (k == axis) for k in range(3)]
+        # Copies of the cell follow one after the other.
+        copies = [*endless, *(i + n for i in endless)]
+        if len(whole_rods(larger, copies, nodes)) < 2 * len(nodes):
+            return axis
+    return 0
 
 
 def take_out(

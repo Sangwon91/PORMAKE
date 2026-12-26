@@ -5,8 +5,9 @@ PORMAKE or of a file, which ends in ``.xyz``. :data:`MIRRORED` after it asks
 for the mirror image.
 """
 
+import functools
 import itertools
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from pathlib import Path
 
 import ase
@@ -100,9 +101,30 @@ def resolve_reference(reference: str, load: BlockLoader) -> Block:
     return block.make_chiral_building_block()
 
 
-def is_periodic(node_bbs: Mapping[int, Block]) -> bool:
-    """Tell whether the nodes are rods or sheets; they are never mixed."""
+def is_periodic(node_bbs: Mapping[int, Block | None]) -> bool:
+    """Tell whether some of the blocks are rods or sheets."""
     return any(isinstance(b, PeriodicBlock) for b in node_bbs.values())
+
+
+def is_endless(reference: str, files: Collection[str] = ()) -> bool:
+    """Tell from a reference whether the block is a rod or sheet.
+
+    ``files`` names the files that hold one. Of bundled blocks it is known.
+    """
+    name, _ = split_reference(reference)
+    if is_file(name):
+        return name in files
+    return name in _bundled_endless()
+
+
+@functools.cache
+def _bundled_endless() -> frozenset[str]:
+    """Return the names of the rods and sheets that come with PORMAKE."""
+    return frozenset(
+        name
+        for name in periodic_block_names()
+        if isinstance(load_periodic_block(name), PeriodicBlock)
+    )
 
 
 def kind_of(block: PeriodicBlock) -> str:

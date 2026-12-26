@@ -198,8 +198,8 @@ def test_a_rod_is_missing_in_all_periods(app):
     assert set(missing["slots"]) == {0, 3, 1, 2, 8, 4, 5, 11}
     # A file of the user is not sent again, so the page tells what it is.
     body = MIL_53 | {"nodes": {"0": "own.xyz"}, "removed": [0]}
-    for periodic, slots in [(True, {0, 3}), (False, {0})]:
-        body["periodic"] = periodic
+    for endless, slots in [(["own.xyz"], {0, 3}), ([], {0})]:
+        body["endless"] = endless
         missing = ask(app, "/api/code", body)["missing"]
         assert {0, 3} & set(missing["slots"]) == slots
 
@@ -224,6 +224,47 @@ def test_more_rods_and_sheets_are_offered_and_not_longer_ones(app, body, cells):
     """More periods of the only rod would not leave another one."""
     answer = ask(app, "/api/builds", body | {"removed": [0]})
     assert answer["choices"] == {"cells": cells}
+
+
+@pytest.mark.parametrize("on_edges", ["-1", "-2", "-3"])
+def test_a_cell_with_another_rod_is_offered_on_strands(app, on_edges):
+    """Twice the cell along the only rod would not leave another one."""
+    body = {"topology": "pcu", "symmetry": "P1"}
+    net = ask(app, "/api/topologies", body)
+    [ends] = [
+        [end["position"] for end in edge["ends"]]
+        for edge in net["edges"]
+        if edge["symmetry_type"] == int(on_edges)
+    ]
+    step = [abs(b - a) for a, b in zip(*ends, strict=True)]
+    body["nodes"] = {"0": "Al-MIL-53"}
+    body["edges"] = {on_edges: "Al-MIL-53"}
+    answer = ask(app, "/api/builds", body | {"removed": [0]})
+    along = step.index(max(step))
+    expected = [1, 2, 1] if along == 0 else [2, 1, 1]
+    assert answer["choices"] == {"cells": expected}
+
+
+def test_a_part_of_a_rod_is_no_linker(app):
+    """Neither a click nor chance takes a piece out of a rod."""
+    body = {
+        "topology": "etb",
+        "nodes": {"0": "Zn-MOF-74"},
+        "edges": {"-1": "dobdc-ring", "-2": "Zn-MOF-74"},
+    }
+    net = ask(app, "/api/topologies", body)
+    strand = {
+        edge["slot"] for edge in net["edges"] if edge["symmetry_type"] == -2
+    }
+    drawn = ask(app, "/api/code", body | {"drawn": {"0-0": "100%"}})["missing"]
+    assert strand.isdisjoint(drawn["slots"])
+    assert drawn["drawn"]["0-0"] == [net["n_edges"] - len(strand)] * 2
+    slot = min(strand)
+    missing = ask(app, "/api/code", body | {"removed": [slot]})["missing"]
+    assert "is a part of a rod or sheet" in missing["problem"]
+    whole = ask(app, "/api/code", body | {"removed": [0]})["missing"]["slots"]
+    [beside] = [each for each in net["strands"][0]["strands"] if 0 in each]
+    assert {i for i in whole if i < net["n_nodes"]} == set(beside)
 
 
 def check_code_and_page(app, tmp_path, monkeypatch, body):

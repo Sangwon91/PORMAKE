@@ -43,7 +43,7 @@ const PAIR = { ...describe("P2", 2), note: "hydrogen-bonded pair" };
 const describeRod = (name, n) => ({ name, connection_points: n, formula: "Zn", kind: "rod", periods: [6.8] });
 const SPECIAL = [
   PAIR,
-  describeRod("R3", 3), describeRod("R4", 4), describeRod("R6", 6),
+  describeRod("R2", 2), describeRod("R3", 3), describeRod("R4", 4), describeRod("R6", 6),
   { name: "S2", connection_points: 2, formula: "Zn", kind: "sheet", periods: [9, 9] },
   { name: "K2", connection_points: 2, formula: "C", kind: "linker", length: 4 },
   { name: "K4", connection_points: 4, formula: "C", kind: "linker" },
@@ -51,7 +51,7 @@ const SPECIAL = [
 // Every net has two nodes and three edges per cell; the last edge is in a class
 // of its own. Nets called "layer" are layers. One called "layers" has two types
 // of nodes, as has every net after a step of symmetry. In "splits", that makes
-// the class a type of its own.
+// the class a type of its own. In "strands", rods can lie along either class.
 function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
   const cells = supercell.split("x").reduce((product, n) => product * n, 1);
   const types = name === "layers" || symmetry ? [0, 1] : [0, 0];
@@ -60,8 +60,11 @@ function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
   const classes = [{ type: "-1", count: 2 * cells }, { type: "-2", count: cells }];
   const slots = (first, n) => Array.from({ length: cells * n }, (_, i) => 5 * Math.floor(i / n) + first + (i % n));
   const position = [0, 0, 0];
+  const strands = name !== "strands" ? [] : ["-2", "-1"].map((type) => ({
+    kind: "rod", classes: [type], node_types: [...new Set(types)], strands: Array.from({ length: cells }, (_, i) => [5 * i, 5 * i + 1]),
+  }));
   return {
-    name, spacegroup: "P1", periodicity: name.startsWith("layer") ? 2 : 3, warnings: [],
+    name, spacegroup: "P1", periodicity: name.startsWith("layer") ? 2 : 3, warnings: [], strands,
     n_nodes: 2 * cells, n_edges: 3 * cells, cell: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
     entries: name.endsWith(".cgd") ? ["first", "second"] : [], steps: symmetry ? symmetry.split(".") : [],
     node_types: [...new Set(types)].map((type) => ({ type, connections: 3, count: 2 * cells / new Set(types).size })),
@@ -91,8 +94,9 @@ const describeArrangement = (title, a, more = {}) => ({
 
 // Chance takes one edge, another one for every seed. Both nodes of a cell are
 // periods of the same rod.
+const hasRods = ({ nodes }) => Object.values(nodes ?? {}).some((block) => /^R\d/.test(block));
 const isNothingLeft = (removed, periodic) => text(removed) === "[0,1]" || (periodic && text(removed) === "[0]");
-const describeMissing = ({ removed = [], drawn = {}, seed, periodic }) => ({
+const describeMissing = ({ removed = [], drawn = {}, seed, nodes }, periodic = hasRods({ nodes })) => ({
   slots: [...removed, ...(periodic && removed.includes(0) ? [1] : []), ...Object.keys(drawn).map(() => 1 + seed)],
   drawn: Object.fromEntries(Object.keys(drawn).map((type) => [type, [1, 3]])),
   notes: Object.values(drawn).filter((amount) => amount === "1%").map(() => "This takes nothing out."),
@@ -127,7 +131,7 @@ const describeParts = ({ filename }) => ({
   structure: { cif: CIF, owners: [0, 0, 1, 2], kinds: [0, 1, null], is_whole: true },
   selection: { topology: "one", nodes: { 0: 0 }, edges: { "0-0": 1 } },
 });
-const PROOF = { conclusion: "All is right.", checks: ["Laid back: fine.", "Another check: far, but told why."], is_complete: true, is_cut: false, seconds: 20, more_seconds: null };
+const PROOF = { conclusion: "All is right.", checks: ["Laid back: fine.", "Another check: far, but told why."], starts: ["", "places"], is_complete: true, is_cut: false, seconds: 20, more_seconds: null };
 const REST = { nets: [{ convention: "blocks", text: "one (proven)" }, { convention: "all-node", text: "no net here" }], files: btoa("all") };
 
 function normalAnswer({ path, body }) {
@@ -459,21 +463,92 @@ const CHECKS = {
     equal([...document.querySelectorAll(".group")].map((group) => group.hidden).join(), "false,true", "empty group");
   },
 
-  async rods_and_ordinary_blocks_never_mix() {
+  async ordinary_blocks_go_next_to_rods() {
     await open("layers");
     row("N1").click();
     $("slot-node-1").click();
-    const [rods] = document.querySelectorAll("#blocks .group");
-    equal(rods.textContent.includes("Choosing one removes N1"), true, "warning before the choice");
-    row("R6").click();
-    equal(chosenFor("node-0"), "choose", "the other node");
-    equal($("slots-note").textContent.includes("N1 was removed from node type 0"), true, "note about it");
-    $("slot-node-0").click();
     row("R3").click();
-    equal([chosenFor("node-0"), chosenFor("node-1")].join(), "R3,R6", "two rods");
+    equal([chosenFor("node-0"), chosenFor("node-1")].join(), "N1,R3", "a rod next to a block");
     equal($("slots-note").textContent, "", "note about nothing");
+    $("slot-node-0").click();
+    // Three connection points around the node, which pairs share over two periods.
+    equal(rows().join(), "R3,R6,R4,N1,N2,N3,L1,L2,P2", "the blocks next to a rod");
+    equal(row("L1").closest("label").textContent.includes("uneven, 2 points"), true, "mark of the uneven block");
+    await until(() => $("picker-hint").textContent.includes("3 others can share"), "the number of the others");
+    row("L1").click();
+    equal(text(lastCode().nodes), '{"0":"L1","1":"R3"}', "the blocks in the code");
+    $("slot-node-1").click();
     row("N2").click();
-    equal([chosenFor("node-0"), chosenFor("node-1")].join(), "N2,choose", "an ordinary block again");
+    equal([chosenFor("node-0"), chosenFor("node-1")].join(), "choose,N2", "without a rod");
+    equal($("slots-note").textContent.includes("L1 was removed from node type 0"), true, "note about it");
+    $("slot-node-0").click();
+    equal(rows().join(), "R3,R6,R4,N1,N2,N3", "the blocks without a rod");
+  },
+
+  async one_node_can_be_a_block_among_rods() {
+    await open("layer");
+    row("R6").click();
+    enter($("scope"), "1");
+    row("L1").click();
+    equal(text([lastCode().nodes, lastCode().slots]), '[{"0":"R6"},{"1":"L1"}]', "the blocks in the code");
+    enter($("scope"), "0");
+    row("N1").click();
+    // No rod was left for L1, so its slot has the rod of the type again.
+    equal(text([lastCode().nodes, lastCode().slots]), '[{"0":"R6"},{"0":"N1"}]', "both slots");
+    equal($("slots-note").textContent.includes("L1 was removed from slot 1"), true, "note about it");
+  },
+
+  async a_rod_takes_its_strand() {
+    await open("strands");
+    equal([...$("strand").options].map((option) => option.textContent).join("; "), "edge 0-0 class -2; edge 0-0 class -1", "the strands");
+    // Four bonds beside each strand, or eight with larger linkers.
+    equal(rows().join(), "R2,R4,N1,N2,N3", "rods that fit");
+    equal($("blocks").textContent.includes("A rod also takes edge 0-0 class -2"), true, "what else it takes");
+    row("R4").click();
+    equal([chosenFor("node-0"), chosenFor("edge--1"), chosenFor("edge--2")].join(), "R4,no linker,R4", "the blocks");
+    equal(text([lastCode().nodes, lastCode().edges]), '[{"0":"R4"},{"-2":"R4"}]', "the blocks in the code");
+    equal(location.search.includes("edge.-2=R4"), true, "the strand in the address");
+    equal(divisionLink(), null, "link that would join the classes");
+    $("slot-edge--1").click();
+    equal(rows().join(), ",K2,K4,L1,L2,P2", "linkers between the rods");
+    row("L1").click();
+    $("slot-edge--2").click();
+    equal($("picker-title").textContent, "Building blocks for node type 0", "where the rod is chosen");
+    enter($("strand"), "-1");
+    equal(text(lastCode().edges), '{"-1":"R4"}', "the other strand");
+    enter($("scope"), "1");
+    equal(rows().join(), "", "blocks for a part of the rod");
+    equal($("picker-hint").textContent.includes("is a part of a rod"), true, "the reason");
+    enter($("scope"), "");
+    row("N1").click();
+    equal(text([lastCode().nodes, lastCode().edges]), '[{"0":"N1"},{}]', "an ordinary block again");
+  },
+
+  async a_rod_in_an_address_gets_its_strand() {
+    history.pushState(null, "", "?net=strands&node.0=R4&edge.-2=K4");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-facts").textContent.startsWith("strands:"), "the net");
+    equal($("net-message").textContent, "", "the message");
+    equal(text(lastCode().edges), '{"-2":"K4","-1":"R4"}', "the strand that is free");
+    enter(document.querySelector("#cells input"), "2");
+    await until(() => $("net-facts").textContent.includes("4 nodes"), "the larger net");
+    equal(text([lastCode().nodes, lastCode().edges]), '[{"0":"R4"},{"-1":"R4","-2":"K4"}]', "the blocks in more cells");
+    history.pushState(null, "", "?net=strands&node.0=R3");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-message").textContent, "the message");
+    equal($("net-message").textContent.includes("R3 (node type 0)"), true, "a rod that fits nowhere");
+  },
+
+  async many_rods_share_a_strand() {
+    await open("strands");
+    area("many").click();
+    row("R4").click();
+    row("R2").click();
+    equal($("build").textContent, "Build 2 structures", "the number");
+    held = /batches$/;
+    $("build").click();
+    const { body } = await requested(/batches$/);
+    equal(text([body.nodes, body.edges, body.follows]), '[{"0":["R4","R2"]},{},{"nodes":{},"edges":{"-2":0}}]', "the order");
   },
 
   async linkers_have_to_suit_the_rods() {
@@ -483,14 +558,15 @@ const CHECKS = {
     $("slot-node-0").click();
     row("R6").click();
     $("slot-edge-0-0").click();
-    equal(rows().join(), ",K2,K4,L1,L2,P2", "linkers for two points per neighbor");
+    // Those with three points alternate between the rods.
+    equal(rows().join(), ",K2,K4,L1,L2,P2,N1,N2,N3", "linkers for two points per neighbor");
     row("K4").click();
     $("slot-node-0").click();
     row("R3").click();
     equal(chosenFor("edge-0-0"), "no linker", "linker with too many points");
     equal($("slots-note").textContent.includes("K4 was removed"), true, "note about it");
     $("slot-edge-0-0").click();
-    equal(rows().join(), ",K2,L1,L2,P2", "linkers for one point per neighbor");
+    equal(rows().join(), ",K2,L1,L2,P2,N1,N2,N3", "linkers for one point per neighbor");
   },
 
   async every_arrangement_can_be_viewed() {
@@ -545,15 +621,18 @@ const CHECKS = {
     const cells = [...document.querySelectorAll("#cells input")];
     equal(cells.map((input) => input.value + input.disabled).join(), "2false,1false,3false", "the cells");
     equal(lastCode().arrangement, 2, "the arrangement");
-    equal(lastCode().periodic, true, "the kind of the nodes");
   },
 
-  async address_cannot_mix_rods_and_ordinary_blocks() {
-    history.pushState(null, "", "?net=layers&node.0=R6&node.1=N1");
+  async address_takes_rods_before_what_is_next_to_them() {
+    history.pushState(null, "", "?net=layers&node.0=L1&node.1=R3&edge.0-1=K4");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await until(() => $("net-facts").textContent.startsWith("layers:"), "the net");
+    equal($("net-message").textContent, "", "the message");
+    equal([chosenFor("node-0"), chosenFor("node-1"), chosenFor("edge-0-1")].join(), "L1,R3,K4", "the blocks");
+    history.pushState(null, "", "?net=layers&node.0=L1&node.1=N1");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await until(() => $("net-message").textContent, "the message");
-    equal($("net-message").textContent.includes("N1 (node type 1)"), true, "the block that is left out");
-    equal(chosenFor("node-0"), "R6", "the rod");
+    equal($("net-message").textContent.includes("L1 (node type 0)"), true, "the block that is left out");
   },
 
   async uploaded_rod_waits_for_a_layer() {
@@ -569,6 +648,7 @@ const CHECKS = {
     $("build").click();
     const build = await requested(/builds/);
     equal(build.body.uploads["rod.xyz"], "text of rod.xyz", "the file");
+    equal(text(lastCode().endless), '["rod.xyz"]', "the file that holds a rod");
   },
 
   async one_slot_can_have_a_block_of_its_own() {
@@ -1026,7 +1106,7 @@ const CHECKS = {
     line({ proof: PROOF });
     await until(() => !$("proof").hidden, "the proof");
     equal($("conclusion").textContent, "All is right.", "the headline");
-    equal([...$("checks").children].map((item) => item.textContent).join("|"), "Laid backFine.|Another checkFar, but told why.", "the checks");
+    equal([...$("checks").children].map((item) => item.textContent).join("|"), "Laid backFine.|Another check (started from the places in the crystal)Far, but told why.", "the checks");
     line(REST);
     end();
     await until(() => $("apart-cancel").hidden, "the end");
@@ -1305,7 +1385,7 @@ const CHECKS = {
     row("R3").click();
     enter($("scope"), "0");
     $("take-out").click();
-    equal(text([lastCode().removed, lastCode().periodic]), "[[0],true]", "a rod that is out");
+    equal(text([lastCode().removed, lastCode().nodes]), '[[0],{"0":"R3"}]', "a rod that is out");
   },
 
   async hydrogen_bonded_linkers_are_found() {

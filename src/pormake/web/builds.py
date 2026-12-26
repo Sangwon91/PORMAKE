@@ -10,8 +10,10 @@ from typing import NamedTuple
 from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
 from ..assembly.framework import Framework
 from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import PeriodicBlock
 from ..contacts import CLASH_FRACTION
 from ..nets.topology import Topology
+from ..rods_sheets.common_period import MAX_REPEATS
 from ..rods_sheets.periodic_builder import (
     N_REFINED,
     PeriodicBuilder,
@@ -20,7 +22,6 @@ from ..rods_sheets.periodic_builder import (
 )
 from .blocks import Block
 from .messages import SelectionError, allow_more, collect_warnings
-from .nets import node_coordination
 from .packings import count_nets, describe_packing
 from .selection import (
     MIRROR,
@@ -53,25 +54,18 @@ def check_size(
     pormake.web.messages.SelectionError
         If the structure has too many atoms.
     """
-    coordination = node_coordination(topology)
-    ends = topology.edge_types.tolist()
+    counts = _count_copies(topology, blocks)
     n_atoms = 0
     for i, block in iter_blocks(topology, blocks):
         if block is None:
             continue
+        size = block.n_atoms
         if blocks.missing and i in blocks.missing.slots:
             cap = blocks.cap
             n_cap = cap.n_atoms - 1 if isinstance(cap, BuildingBlock) else 1
-            n_atoms += block.n_connection_points * n_cap
-            continue
-        n_linkers = 1
-        if topology.node_types[i] < 0:
-            node_type = ends[i][0]
-            n_linkers = _count_linkers(
-                blocks.nodes[node_type], coordination[node_type], block
-            )
-        n_atoms += block.n_atoms * n_linkers
-    n_atoms *= copies
+            size = block.n_connection_points * n_cap
+        n_atoms += size * counts.get(i, 1)
+    n_atoms = round(n_atoms * copies)
     if n_atoms > max_atoms:
         raise SelectionError(
             f"This structure would have about {n_atoms} atoms. The web page "
@@ -79,10 +73,54 @@ def check_size(
         )
 
 
-def _count_linkers(node: Block, neighbors: int, linker: Block) -> int:
-    """Return how many linkers one edge takes, one if the node is finite."""
-    points = node.n_connection_points / neighbors
-    return max(1, round(points / (linker.n_connection_points / 2)))
+def _count_copies(topology: Topology, blocks: Blocks) -> dict[int, float]:
+    """Return how many copies of its block a slot takes next to rods or sheets.
+
+    This is an estimate, as only the builder finds out what fits. Slots with
+    one copy may be left out.
+    """
+    if not blocks.are_periodic:
+        return {}
+    chosen = dict(iter_blocks(topology, blocks))
+    endless = {i for i, b in chosen.items() if isinstance(b, PeriodicBlock)}
+    neighbors = topology.neighbor_list
+    counts = {}
+    if topology.periodicity == 3:
+        # What lies on a strand is as long as all of its nodes together ask.
+        for i in endless:
+            bonds = sum(
+                1 if chosen[n.index] is None else _n_bonds(chosen[n.index])
+                for n in neighbors[i]
+                if n.index not in endless
+            )
+            is_node = topology.node_types[i] >= 0
+            counts[i] = is_node * bonds / chosen[i].n_connection_points
+        return counts
+    # Rods share their connection points among their neighbors.
+    shares = {
+        i: chosen[i].n_connection_points / len(neighbors[i]) for i in endless
+    }
+    usual = sum(shares.values()) / len(shares)
+    repeats, on_edge = 1, {}
+    for e in topology.edge_indices.tolist():
+        ends = [shares[n.index] for n in neighbors[e] if n.index in shares]
+        on_edge[e] = max(ends, default=usual)
+        if chosen[e] is not None:
+            counts[e] = max(1, round(on_edge[e] / _n_bonds(chosen[e])))
+    for i in set(topology.node_indices.tolist()) - endless:
+        bonds = sum(on_edge[n.index] for n in neighbors[i])
+        counts[i] = bonds / chosen[i].n_connection_points
+        # The period grows until there is a whole number of blocks.
+        wanted = [
+            n for n in range(1, MAX_REPEATS + 1) if (n * counts[i]).is_integer()
+        ]
+        repeats = math.lcm(repeats, wanted[0] if wanted else 1)
+    return {i: repeats * counts.get(i, 1) for i in chosen}
+
+
+def _n_bonds(linker: Block) -> float:
+    """Return how many bonds a linker has on each side."""
+    return linker.n_connection_points / 2
 
 
 class Built(NamedTuple):

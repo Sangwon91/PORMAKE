@@ -17,6 +17,7 @@ from pormake.web.nets import Net
 from pormake.web.selection import Selection
 
 from .cif_tools import assert_same_file
+from .test_web_code import CROSSED, TWO_ARMS
 
 #: On a net of three- and four-connected nodes; N16 has six points.
 TBO = {
@@ -169,6 +170,20 @@ def test_results_can_be_saved_in_any_choice_and_order(client):
             "edges": {"0-0": ["", "E14", "E41"]},  # no room without a linker
             "nets": 2,
         },
+        {
+            "topology": "crossed.cgd",
+            "supercell": "2x1x1",
+            "nodes": {"0": ["one.xyz", "two.xyz"]},
+            "edges": {"-3": ["", "E14"]},
+            "follows": {"nodes": {"1": 0}, "edges": {"-1": 0, "-2": 0}},
+            "drawn": {"-3": "1"},
+            "uploads": {
+                "crossed.cgd": CROSSED,
+                "one.xyz": TWO_ARMS,
+                "two.xyz": TWO_ARMS.replace("Zn", "Mg"),
+            },
+            "endless": ["one.xyz", "two.xyz"],
+        },
     ],
     ids=[
         "ordinary blocks and slots",
@@ -176,6 +191,7 @@ def test_results_can_be_saved_in_any_choice_and_order(client):
         "a share of two classes",
         "rods",
         "nets",
+        "rods on strands",
     ],
 )
 def test_code_builds_the_same_files(
@@ -266,6 +282,7 @@ def test_too_many_combinations_are_refused(client):
         ({"edges": {"0-0": ["E1"]}}, "no edge type 0-0"),
         ({"edges": {"0-1": ["E1", "NOPE"]}}, "no building block called 'NOPE'"),
         ({"edges": {"0-1": ["mine.xyz"]}}, "was not sent"),
+        ({"follows": {"edges": {"0-1": 7}}}, "can only follow a type of nodes"),
     ],
 )
 def test_impossible_batches_are_explained(client, change, expected):
