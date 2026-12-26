@@ -14,19 +14,30 @@ import copy
 import dataclasses
 import functools
 import itertools
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING, Self, SupportsIndex
 
 import ase
 import ase.visualize
 import numpy as np
 from ase.data import chemical_symbols
+from numpy.typing import NDArray
 
 from ..platform.cif import Bond, cif_path, write_cif
-from ..platform.local_structure import LocalStructure
+from ..platform.local_structure import LocalStructure, Normalization
 from .cgd import format_cgd, read_cgd_nets
 from .connectivity import expand, wrap
 from .neighbor_list import NeighborList
-from .net import NetConnectivityError, NetFormatError, plain_net
+from .net import (
+    NetConnectivityError,
+    NetDescription,
+    NetFormatError,
+    plain_net,
+)
+
+if TYPE_CHECKING:
+    from _typeshed import SupportsWrite
 
 
 class Topology:
@@ -110,7 +121,13 @@ class Topology:
         coordination numbers.
     """
 
-    def __init__(self, cgd_file, local_structure_func=None, *, copies=None):
+    def __init__(
+        self,
+        cgd_file: str | Path,
+        local_structure_func: Normalization | None = None,
+        *,
+        copies: int | None = None,
+    ) -> None:
         """Read the only net in ``cgd_file`` and build its slots."""
         nets = read_cgd_nets(cgd_file)
         if len(nets) > 1:
@@ -121,7 +138,13 @@ class Topology:
         self._build(_with_copies(nets[0], copies), local_structure_func)
 
     @classmethod
-    def from_net(cls, net, local_structure_func=None, *, copies=None):
+    def from_net(
+        cls,
+        net: NetDescription,
+        local_structure_func: Normalization | None = None,
+        *,
+        copies: int | None = None,
+    ) -> Self:
         """Build a topology from a net description.
 
         Parameters
@@ -147,7 +170,9 @@ class Topology:
         topology._build(_with_copies(net, copies), local_structure_func)
         return topology
 
-    def _build(self, net, local_structure_func):
+    def _build(
+        self, net: NetDescription, local_structure_func: Normalization | None
+    ) -> None:
         """Expand ``net`` into slots and neighbors and cache properties."""
         expanded = expand(net)
         ends = expanded.ends
@@ -156,7 +181,7 @@ class Topology:
         n_nodes, n_edges = len(expanded.positions), len(ends)
         fractional = wrap(np.vstack([expanded.positions, centers]))
 
-        self.net = net
+        self.net: NetDescription | None = net
         self.local_structure_func = local_structure_func
         self.atoms = ase.Atoms(
             symbols=["C"] * n_nodes + ["O"] * n_edges,
@@ -179,7 +204,9 @@ class Topology:
         _lift_from_faces(self.atoms)
 
         half = 0.5 * vectors @ expanded.cell
-        records = [[] for _ in range(n_nodes + n_edges)]
+        records: list[list[tuple[int, NDArray[np.float64]]]] = [
+            [] for _ in range(n_nodes + n_edges)
+        ]
         for e, ((i, j), d) in enumerate(
             zip(ends.tolist(), half, strict=True), start=n_nodes
         ):
@@ -190,7 +217,7 @@ class Topology:
         self.update_properties()
 
     @property
-    def periodicity(self):
+    def periodicity(self) -> int:
         """Return in how many directions the net repeats.
 
         Returns
@@ -202,11 +229,11 @@ class Topology:
         # Version 0.2, whose topologies have no description, read nets only.
         return 3 if self.net is None else self.net.periodicity
 
-    def __setstate__(self, state):
+    def __setstate__(self, state: dict[str, object]) -> None:
         """Restore a pickled topology, including those of version 0.2."""
         self.__dict__.update({"net": None, **state})
 
-    def update_properties(self):
+    def update_properties(self) -> None:
         """Validate the connectivity and refresh everything derived.
 
         Call this after changing ``atoms`` or ``neighbor_list``. The
@@ -218,8 +245,8 @@ class Topology:
         NetConnectivityError
             If the neighbor list does not match ``atoms``.
         """
-        self.name = self.atoms.info["name"]
-        self.spacegroup = self.atoms.info["spacegroup"]
+        self.name: str = self.atoms.info["name"]
+        self.spacegroup: str = self.atoms.info["spacegroup"]
         if not self.check_validity():
             raise NetConnectivityError(
                 f"net {self.name}: the neighbor list does not match the "
@@ -227,7 +254,7 @@ class Topology:
             )
         self.calculate_properties()
 
-    def check_coordination_numbers(self):
+    def check_coordination_numbers(self) -> bool:
         """Verify each slot's neighbor count matches its expected CN.
 
         Returns
@@ -240,7 +267,7 @@ class Topology:
             self.atoms.info["cn"]
         )
 
-    def check_edge_zerosum(self):
+    def check_edge_zerosum(self) -> bool:
         """Verify each edge-center sits midway between its two nodes.
 
         Returns
@@ -258,7 +285,7 @@ class Topology:
         ]
         return bool((np.abs(sums) < 1e-3).all())
 
-    def check_validity(self):
+    def check_validity(self) -> bool:
         """Check that the connectivity is self-consistent.
 
         Returns
@@ -269,7 +296,7 @@ class Topology:
         """
         return self.check_coordination_numbers() and self.check_edge_zerosum()
 
-    def copy(self):
+    def copy(self) -> Self:
         """Return a deep, independent copy of this topology.
 
         Returns
@@ -281,7 +308,7 @@ class Topology:
         """
         return copy.deepcopy(self)
 
-    def calculate_properties(self):
+    def calculate_properties(self) -> None:
         """Derive cached node/edge indices, types, and counts.
 
         From the validated ``ase.Atoms`` tags and ``NeighborList`` this
@@ -297,10 +324,12 @@ class Topology:
         self._edge_indices = np.argwhere(self.atoms.get_tags() < 0).reshape(-1)
 
         # Build node type.
-        self._node_types = self.atoms.get_tags()
+        self._node_types: NDArray[np.int64] = self.atoms.get_tags()
 
         # Build edge type.
-        self._edge_types = [(-1, -1) for _ in range(self.n_slots)]
+        edge_types: list[tuple[int, int] | tuple[np.int64, np.int64]] = [
+            (-1, -1) for _ in range(self.n_slots)
+        ]
         for i in self.edge_indices:
             n = self.neighbor_list[i]
 
@@ -314,28 +343,28 @@ class Topology:
             if t0 > t1:
                 t0, t1 = t1, t0
 
-            self._edge_types[i] = (t0, t1)
-        self._edge_types = np.array(self._edge_types)
+            edge_types[i] = (t0, t1)
+        self._edge_types = np.array(edge_types)
 
         # Calculate the number of node and edge types.
-        self._n_node_types = np.unique(
+        self._n_node_types: int = np.unique(
             self.node_types[self.node_indices]
         ).shape[0]
-        self._n_edge_types = np.unique(
+        self._n_edge_types: int = np.unique(
             self.edge_types[self.edge_indices], axis=0
         ).shape[0]
 
         # self.cn = np.array([len(n) for n in self.neighbor_list])
         # self.cn = self.cn[self.node_indices]
-        self.cn = self.atoms.info["cn"]
-        self.unique_cn = []
+        self.cn: list[int] = self.atoms.info["cn"]
+        unique_cn = []
         types = np.unique(self.node_types[self.node_indices])
         for t in types:
             i = np.argmax(self.node_types == t)
-            self.unique_cn.append(self.cn[i])
-        self.unique_cn = np.array(self.unique_cn)
+            unique_cn.append(self.cn[i])
+        self.unique_cn = np.array(unique_cn)
 
-    def local_structure(self, i):
+    def local_structure(self, i: SupportsIndex) -> LocalStructure:
         """Return the normalized neighbor directions around slot ``i``.
 
         Gathers the displacement vectors from slot ``i`` to each of its
@@ -368,7 +397,7 @@ class Topology:
             positions, indices, normalization_func=self.local_structure_func
         )
 
-    def get_node_type(self, i):
+    def get_node_type(self, i: SupportsIndex) -> np.int64:
         """Return the node type of slot ``i``.
 
         Parameters
@@ -378,13 +407,14 @@ class Topology:
 
         Returns
         -------
-        int
+        numpy.int64
             The slot's integer tag/node type (``>= 0`` for nodes; for an
             edge-center this is its negative edge tag).
         """
-        return self._node_types[i]
+        node_type: np.int64 = self._node_types[i]
+        return node_type
 
-    def get_edge_type(self, i):
+    def get_edge_type(self, i: SupportsIndex) -> NDArray[np.int64]:
         """Return the (sorted) node-type pair an edge slot connects.
 
         Parameters
@@ -399,10 +429,11 @@ class Topology:
             The two adjacent node types as a sorted ``(t0, t1)`` pair,
             which is how edge types are identified and grouped.
         """
-        return self._edge_types[i]
+        edge_type: NDArray[np.int64] = self._edge_types[i]
+        return edge_type
 
     @property
-    def unique_local_structures(self):
+    def unique_local_structures(self) -> list[LocalStructure]:
         """Return one representative ``LocalStructure`` per node type.
 
         Picks the first slot of each unique node type and returns its
@@ -425,7 +456,7 @@ class Topology:
         return local_structures
 
     @property
-    def unique_node_types(self):
+    def unique_node_types(self) -> NDArray[np.int64]:
         """Return the distinct node types present in the net.
 
         Returns
@@ -437,7 +468,7 @@ class Topology:
         return np.unique(self.node_types[self.node_indices])
 
     @property
-    def unique_edge_types(self):
+    def unique_edge_types(self) -> NDArray[np.int64]:
         """Return the distinct edge types present in the net.
 
         Returns
@@ -450,7 +481,7 @@ class Topology:
         return np.unique(self.edge_types[self.edge_indices], axis=0)
 
     @property
-    def node_types(self):
+    def node_types(self) -> NDArray[np.int64]:
         """Return the per-slot node-type array.
 
         Returns
@@ -463,7 +494,7 @@ class Topology:
         return self._node_types
 
     @property
-    def edge_types(self):
+    def edge_types(self) -> NDArray[np.int64]:
         """Return the per-slot edge-type array.
 
         Returns
@@ -476,7 +507,7 @@ class Topology:
         return self._edge_types
 
     @property
-    def n_all_points(self):
+    def n_all_points(self) -> int:
         """Return the total number of slots in the net.
 
         Returns
@@ -488,7 +519,7 @@ class Topology:
         return len(self.atoms)
 
     @property
-    def n_slots(self):
+    def n_slots(self) -> int:
         """Return the number of fillable slots (alias of ``n_all_points``).
 
         Returns
@@ -499,7 +530,7 @@ class Topology:
         return self.n_all_points
 
     @property
-    def node_indices(self):
+    def node_indices(self) -> NDArray[np.int64]:
         """Return the slot indices that are nodes (vertices).
 
         Returns
@@ -510,7 +541,7 @@ class Topology:
         return self._node_indices
 
     @property
-    def edge_indices(self):
+    def edge_indices(self) -> NDArray[np.int64]:
         """Return the slot indices that are edge-centers.
 
         Returns
@@ -521,7 +552,7 @@ class Topology:
         return self._edge_indices
 
     @property
-    def n_nodes(self):
+    def n_nodes(self) -> int:
         """Return the number of node (vertex) slots.
 
         Returns
@@ -532,7 +563,7 @@ class Topology:
         return len(self.node_indices)
 
     @property
-    def n_edges(self):
+    def n_edges(self) -> int:
         """Return the number of edge-center slots.
 
         Returns
@@ -543,7 +574,7 @@ class Topology:
         return len(self.edge_indices)
 
     @property
-    def n_node_types(self):
+    def n_node_types(self) -> int:
         """Return the number of distinct node types.
 
         Returns
@@ -555,7 +586,7 @@ class Topology:
         return self._n_node_types
 
     @property
-    def n_edge_types(self):
+    def n_edge_types(self) -> int:
         """Return the number of distinct edge types.
 
         Returns
@@ -566,7 +597,7 @@ class Topology:
         """
         return self._n_edge_types
 
-    def get_neighbor_indices(self, i):
+    def get_neighbor_indices(self, i: SupportsIndex) -> list[int]:
         """Return the slot indices adjacent to slot ``i``.
 
         Parameters
@@ -582,7 +613,7 @@ class Topology:
         """
         return [n.index for n in self.neighbor_list[i]]
 
-    def get_edge_length(self, i):
+    def get_edge_length(self, i: SupportsIndex) -> float:
         """Return the through-space length of edge slot ``i``.
 
         Computes the distance between the edge-center's two node
@@ -603,7 +634,9 @@ class Topology:
         diff = n1.distance_vector - n2.distance_vector
         return np.linalg.norm(diff)
 
-    def get_edge_ends(self, i):
+    def get_edge_ends(
+        self, i: SupportsIndex
+    ) -> tuple[int, int, NDArray[np.int64]]:
         """Return the two nodes edge slot ``i`` joins and how.
 
         The vector along the edge, from the first node to the second, is
@@ -631,7 +664,9 @@ class Topology:
         )
         return int(n1.index), int(n2.index), image
 
-    def _images(self, vectors, displacements):
+    def _images(
+        self, vectors: NDArray[np.float64], displacements: NDArray[np.float64]
+    ) -> NDArray[np.int64]:
         """Return the lattice vectors by which two sets of vectors differ.
 
         ``vectors`` run between two slots through whichever images are
@@ -640,7 +675,9 @@ class Topology:
         shift = (vectors - displacements) @ np.linalg.inv(self.atoms.cell[:])
         return np.rint(shift).astype(int)
 
-    def view(self, show_edge_centers=True, *args, **kwargs):
+    def view(
+        self, show_edge_centers: bool = True, *args: object, **kwargs: object
+    ) -> None:
         """Open an interactive ASE viewer of the net.
 
         Renders the abstract net for visual inspection. The unit cell is
@@ -677,7 +714,7 @@ class Topology:
 
         ase.visualize.view(atoms, *args, **kwargs)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return a one-line summary naming the net, its CNs, and edge types.
 
         Returns
@@ -694,7 +731,12 @@ class Topology:
 
         return msg
 
-    def write_cif(self, filename, with_edge_atoms=False, scale=1.0):
+    def write_cif(
+        self,
+        filename: str | Path,
+        with_edge_atoms: bool = False,
+        scale: float = 1.0,
+    ) -> None:
         """Write the abstract net to a CIF file for visualization.
 
         Serializes the net (in P1 symmetry) so it can be inspected in
@@ -764,7 +806,7 @@ class Topology:
             comments=[f"Topology {self.name}"],
         )
 
-    def write_cgd(self, filename):
+    def write_cgd(self, filename: str | Path) -> None:
         """Write the net to a ``.cgd`` file, which ``Topology`` reads.
 
         All nodes and edges are listed, without symmetry. Reading the file
@@ -797,7 +839,7 @@ class Topology:
             path = path.with_name(path.name + ".cgd")
         path.write_text(format_cgd(net), encoding="utf-8")
 
-    def __mul__(self, m):
+    def __mul__(self, m: int | np.integer | Iterable[int]) -> Self:
         """Return a supercell of this net replicated along the cell axes.
 
         Useful for generating frameworks bigger than the primitive net.
@@ -830,7 +872,7 @@ class Topology:
         n = self.n_slots
         counts = [len(neighbors) for neighbors in self.neighbor_list]
         owners = np.repeat(np.arange(n), counts)
-        indices, vectors = zip(
+        neighbor_slots, vectors = zip(
             *(
                 (record.index, record.distance_vector)
                 for neighbors in self.neighbor_list
@@ -838,7 +880,7 @@ class Topology:
             ),
             strict=True,
         )
-        indices = np.array(indices)
+        indices = np.array(neighbor_slots)
         positions = self.atoms.positions
         images = self._images(
             np.array(vectors), positions[indices] - positions[owners]
@@ -865,7 +907,9 @@ class Topology:
         supercell.update_properties()
         return supercell
 
-    def _read_repeats(self, m):
+    def _read_repeats(
+        self, m: int | np.integer | Iterable[int]
+    ) -> NDArray[np.int64]:
         """Return the three numbers by which a net is multiplied."""
         repeats = [m] * 3 if isinstance(m, int | np.integer) else list(m)
         if len(repeats) == self.periodicity == 2:
@@ -880,7 +924,7 @@ class Topology:
             )
         return np.array(repeats, dtype=int)
 
-    def __rmul__(self, m):
+    def __rmul__(self, m: int | np.integer | Iterable[int]) -> Self:
         """Return a supercell, supporting ``m * topology`` ordering.
 
         Parameters
@@ -895,7 +939,12 @@ class Topology:
         """
         return self * m
 
-    def describe(self, symmetry_edge_type=False, slot_info=False, file=None):
+    def describe(
+        self,
+        symmetry_edge_type: bool = False,
+        slot_info: bool = False,
+        file: "SupportsWrite[str] | None" = None,
+    ) -> None:
         """Print a human-readable summary of the net's structure.
 
         Writes a formatted report covering the net name and space group,
@@ -917,11 +966,11 @@ class Topology:
             ``sys.stdout``.
         """
 
-        def comma_numbers(nums):
+        def comma_numbers(nums: Iterable[int]) -> str:
             """Join numbers into a comma-separated string."""
             return ", ".join([str(n) for n in nums])
 
-        def split_list(items, size):
+        def split_list(items: list[int], size: int) -> list[list[int]]:
             """Chunk a list into sublists of at most ``size`` items."""
             return [items[i : i + size] for i in range(0, len(items), size)]
 
@@ -1007,7 +1056,7 @@ class Topology:
         p("=" * 79)
 
 
-def _with_copies(net, copies):
+def _with_copies(net: NetDescription, copies: int | None) -> NetDescription:
     """Return ``net`` with the number of copies, if one is given."""
     if copies is None:
         return net
@@ -1016,7 +1065,7 @@ def _with_copies(net, copies):
     return dataclasses.replace(net, copies=int(copies))
 
 
-def _lift_from_faces(atoms):
+def _lift_from_faces(atoms: ase.Atoms) -> None:
     """Move slots that lie on a face of the cell to its inner side.
 
     ``ase`` keeps Cartesian coordinates, from which a fractional 0 may come
@@ -1028,7 +1077,7 @@ def _lift_from_faces(atoms):
         atoms.positions += 1e-12 * (fractional < 1e-12) @ atoms.cell
 
 
-def _symbol(tag):
+def _symbol(tag: int | np.integer) -> str:
     """Map the tag of a slot to a chemical symbol.
 
     Node types count up from nitrogen and edge types down from carbon. Nets

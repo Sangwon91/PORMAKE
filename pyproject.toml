@@ -136,7 +136,6 @@ module = [
     "pormake.database.*",
     "pormake.decomposer.*",
     "pormake.experimental.*",
-    "pormake.nets.*",
     "pormake.packing.*",
     "pormake.rods_sheets.*",
     "pormake.web.*",

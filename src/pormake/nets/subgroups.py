@@ -59,21 +59,34 @@ conjugacy class.
 
 import itertools
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
+from numpy.typing import NDArray
 
 from .operations import (
     IDENTITY,
     NetGroup,
     NetSlots,
     NotASymmetry,
+    OperationArrays,
     Operations,
     name_space_group,
     subgroups_of,
 )
 
+if TYPE_CHECKING:
+    from .topology import Topology
+
 # Key in ``atoms.info`` under which a lowered net stores its symmetry group.
 INFO_KEY = "symmetry_operations"
+
+
+class _StoredGroup(OperationArrays):
+    """What a lowered net stores: operations, and the cell they refer to."""
+
+    cell: NDArray[np.float64]
+    n_slots: int
 
 
 @dataclass(frozen=True)
@@ -116,9 +129,9 @@ class SymmetryReduction:
     node_types: tuple[int, ...]
     edge_types: tuple[int, ...]
     splits: bool
-    operations: dict[str, np.ndarray] = field(repr=False, compare=False)
+    operations: OperationArrays = field(repr=False, compare=False)
 
-    def __str__(self):
+    def __str__(self) -> str:
         """Return a one-line summary, e.g. to list the options."""
         n = len(set(self.node_types))
         e = len(set(self.edge_types))
@@ -128,7 +141,7 @@ class SymmetryReduction:
         )
 
 
-def maximal_subgroups(topology):
+def maximal_subgroups(topology: "Topology") -> list[SymmetryReduction]:
     """List the smallest possible steps down in symmetry.
 
     Starts from the group stored by :func:`lower_symmetry` or, for a net that
@@ -170,7 +183,7 @@ def maximal_subgroups(topology):
                 node_types=node_types,
                 edge_types=edge_types,
                 splits=n_new > n_old,
-                operations=operations._asdict(),
+                operations=operations.arrays(),
             )
         )
 
@@ -180,7 +193,9 @@ def maximal_subgroups(topology):
     return reductions
 
 
-def lower_symmetry(topology, reduction):
+def lower_symmetry(
+    topology: "Topology", reduction: SymmetryReduction
+) -> "Topology":
     """Return the net with the slot types of a lower symmetry.
 
     Slots, their order, positions and neighbours stay as they are; only the
@@ -241,7 +256,7 @@ def lower_symmetry(topology, reduction):
     )
 
 
-def to_p1(topology):
+def to_p1(topology: "Topology") -> "Topology":
     """Return the net without symmetry, where every slot is its own type.
 
     Parameters
@@ -260,10 +275,15 @@ def to_p1(topology):
     tags = np.empty(topology.n_slots, dtype=int)
     tags[topology.node_indices] = node_types
     tags[topology.edge_indices] = edge_types
-    return _with_types(topology, tags, "P1", IDENTITY._asdict())
+    return _with_types(topology, tags, "P1", IDENTITY.arrays())
 
 
-def _with_types(topology, tags, space_group, operations):
+def _with_types(
+    topology: "Topology",
+    tags: NDArray[np.int64],
+    space_group: str,
+    operations: OperationArrays,
+) -> "Topology":
     """Copy a net and give the copy new tags and a new symmetry group."""
     lowered = topology.copy()
     lowered.atoms.set_tags(tags)
@@ -271,24 +291,31 @@ def _with_types(topology, tags, space_group, operations):
     # ``atoms.info`` is the one place that Topology.copy, pickling and
     # supercells all carry along. The cell tells later whether the operations
     # still refer to the current axes.
-    lowered.atoms.info[INFO_KEY] = {
+    stored: _StoredGroup = {
         "cell": lowered.atoms.cell.array.copy(),
         "n_slots": lowered.n_slots,
-        **{name: value.copy() for name, value in operations.items()},
+        "rotations": operations["rotations"].copy(),
+        "offsets": operations["offsets"].copy(),
+        "translations": operations["translations"].copy(),
     }
+    lowered.atoms.info[INFO_KEY] = stored
     lowered.spacegroup = space_group
     lowered.calculate_properties()
     return lowered
 
 
-def _split_types(topology, group, members):
+def _split_types(
+    topology: "Topology", group: NetGroup, members: NDArray[np.int64]
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
     """Return the types that a subgroup gives to nodes and to edges."""
     # The images of a slot under a group are its orbit, so the smallest image
     # is a label shared by exactly the equivalent slots.
     return _refine_types(topology, group.slot_permutations[members].min(axis=0))
 
 
-def _refine_types(topology, labels):
+def _refine_types(
+    topology: "Topology", labels: NDArray[np.integer]
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
     """Number the classes of slots that share both old type and label.
 
     Classes are numbered in the order of the old types and then of their
@@ -296,8 +323,10 @@ def _refine_types(topology, labels):
     """
     tags = topology.atoms.get_tags()
 
-    def number(slots, old_types):
-        first = {}
+    def number(
+        slots: NDArray[np.int64], old_types: NDArray[np.int64]
+    ) -> list[int]:
+        first: dict[tuple[int, int], int] = {}
         for slot, old in zip(slots, old_types, strict=True):
             first.setdefault((old, labels[slot]), slot)
         order = sorted(first, key=lambda key: (key[0], first[key]))
@@ -313,12 +342,13 @@ def _refine_types(topology, labels):
     return node_types, edge_types
 
 
-def _is_subgroup(operations, group):
+def _is_subgroup(operations: Operations, group: Operations) -> bool:
     """Return whether a group contains all operations of another."""
     index = {r.tobytes(): i for i, r in enumerate(group.rotations)}
-    found = [index.get(r.tobytes()) for r in operations.rotations]
-    if None in found:
+    keys = [r.tobytes() for r in operations.rotations]
+    if any(key not in index for key in keys):
         return False
+    found = [index[key] for key in keys]
     shifts = np.vstack(
         [operations.offsets - group.offsets[found], operations.translations]
     )
@@ -328,7 +358,7 @@ def _is_subgroup(operations, group):
     return bool((np.abs(differences).max(axis=2).min(axis=1) < 1e-6).all())
 
 
-def _current_group(topology, net):
+def _current_group(topology: "Topology", net: NetSlots) -> NetGroup:
     """Return the stored group of a lowered net, or else find the group."""
     stored = topology.atoms.info.get(INFO_KEY)
     if stored is not None:
@@ -342,7 +372,7 @@ def _current_group(topology, net):
     return NetGroup(net.symmetry(), net)
 
 
-def _for_current_cell(stored, net):
+def _for_current_cell(stored: _StoredGroup, net: NetSlots) -> Operations | None:
     """Express stored operations in the cell of ``net``.
 
     Returns None unless that is the cell they were stored for or a supercell

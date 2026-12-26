@@ -7,16 +7,29 @@ that differ by a lattice vector of the cell count as one.
 
 import itertools
 import math
+from collections.abc import Iterable, Iterator
 from functools import cached_property, lru_cache
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 import numpy as np
 from ase.geometry import minkowski_reduce
+from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import cKDTree
+
+if TYPE_CHECKING:
+    from .topology import Topology
 
 # Largest mismatch, in units of the mean edge length, between a node and the
 # image of another node. Published coordinates have four or five decimals.
 _TOLERANCE = 2e-2
+
+
+class OperationArrays(TypedDict):
+    """The arrays of :class:`Operations` by their names."""
+
+    rotations: NDArray[np.int64]
+    offsets: NDArray[np.float64]
+    translations: NDArray[np.float64]
 
 
 class Operations(NamedTuple):
@@ -28,14 +41,22 @@ class Operations(NamedTuple):
     first translation is zero.
     """
 
-    rotations: np.ndarray
-    offsets: np.ndarray
-    translations: np.ndarray
+    rotations: NDArray[np.int64]
+    offsets: NDArray[np.float64]
+    translations: NDArray[np.float64]
 
     @property
-    def n_t(self):
+    def n_t(self) -> int:
         """Return the number of translations."""
         return len(self.translations)
+
+    def arrays(self) -> OperationArrays:
+        """Return the arrays by their names."""
+        return {
+            "rotations": self.rotations,
+            "offsets": self.offsets,
+            "translations": self.translations,
+        }
 
 
 IDENTITY = Operations(
@@ -51,28 +72,28 @@ class NetSlots:
     because midpoints of different edges coincide in some nets.
     """
 
-    def __init__(self, topology):
+    def __init__(self, topology: "Topology") -> None:
         """Extract node positions and edges from ``topology``."""
-        self.cell = topology.atoms.cell.array
+        self.cell: NDArray[np.float64] = topology.atoms.cell.array
         self.n_slots = topology.n_slots
         self.nodes = np.asarray(topology.node_indices)
         self.edges = np.asarray(topology.edge_indices)
-        tags = topology.atoms.get_tags()
+        tags: NDArray[np.int64] = topology.atoms.get_tags()
         self.node_types = tags[self.nodes]
 
         to_fractional = np.linalg.inv(self.cell)
         positions = topology.atoms.get_positions()[self.nodes]
-        self.x = positions @ to_fractional
+        self.x: NDArray[np.float64] = positions @ to_fractional
         self.tree = cKDTree(wrap_into_cell(self.x), boxsize=1.0)
 
         node_number = np.empty(self.n_slots, dtype=int)
         node_number[self.nodes] = np.arange(len(self.nodes))
-        ends, vectors = [], []
+        ends, steps = [], []
         for e in self.edges:
             a, b = topology.neighbor_list[e]
             ends.append((a.index, b.index))
-            vectors.append(b.distance_vector - a.distance_vector)
-        vectors = np.array(vectors)
+            steps.append(b.distance_vector - a.distance_vector)
+        vectors = np.array(steps)
         i, j = node_number[np.array(ends)].T
         cells = vectors @ to_fractional - self.x[j] + self.x[i]
         self.edge_ends = i, j
@@ -89,7 +110,12 @@ class NetSlots:
             to_fractional, 2
         )
 
-    def _edge_rows(self, i, j, cells):
+    def _edge_rows(
+        self,
+        i: NDArray[np.int64],
+        j: NDArray[np.int64],
+        cells: NDArray[np.int64],
+    ) -> NDArray[np.int64]:
         """Describe undirected edges by comparable integer columns."""
         weight = 1 << 20
         direction = cells @ np.array([weight * weight, weight, 1])
@@ -103,7 +129,9 @@ class NetSlots:
             ]
         )
 
-    def _match_nodes(self, x):
+    def _match_nodes(
+        self, x: NDArray[np.float64]
+    ) -> tuple[NDArray[np.int64], NDArray[np.int64]] | None:
         """Find the nodes at fractional positions ``x``.
 
         Returns the node numbers and the difference vectors ``x - x_node``
@@ -121,7 +149,9 @@ class NetSlots:
             return None
         return image, cells.astype(int)
 
-    def permutation(self, rotation, offset):
+    def permutation(
+        self, rotation: NDArray[np.int64], offset: NDArray[np.float64]
+    ) -> NDArray[np.int32] | None:
         """Return the slot that every slot is mapped to.
 
         Returns
@@ -150,7 +180,12 @@ class NetSlots:
         permutation[self.edges[order]] = self.edges[self.edge_order]
         return permutation
 
-    def candidate_offsets(self, rotation, anchor, targets):
+    def candidate_offsets(
+        self,
+        rotation: NDArray[np.int64],
+        anchor: int | np.integer,
+        targets: NDArray[np.int64],
+    ) -> NDArray[np.float64]:
         """Return offsets that may complete ``rotation`` to a symmetry.
 
         The offsets map node ``anchor`` onto one of ``targets``; those that
@@ -162,15 +197,22 @@ class NetSlots:
             wrap_into_cell(probe + offsets[:, None]),
             distance_upper_bound=self.fractional_tolerance,
         )
-        return offsets[np.isfinite(distance).all(axis=1)]
+        near: NDArray[np.float64] = offsets[np.isfinite(distance).all(axis=1)]
+        return near
 
-    def refine_offset(self, rotation, offset):
+    def refine_offset(
+        self, rotation: NDArray[np.int64], offset: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
         """Average the offset over all nodes to cancel rounding errors."""
         x = self.x @ rotation.T + offset
-        image, cells = self._match_nodes(x)
-        return offset - (x - self.x[image] - cells).mean(axis=0)
+        match = self._match_nodes(x)
+        # The operation has already been found to be a symmetry.
+        assert match is not None
+        image, cells = match
+        error: NDArray[np.float64] = (x - self.x[image] - cells).mean(axis=0)
+        return offset - error
 
-    def symmetry(self):
+    def symmetry(self) -> Operations:
         """Find all operations that keep the cell and the typed net."""
         types, counts = np.unique(self.node_types, return_counts=True)
         rarest = types[np.argmin(counts)]
@@ -178,15 +220,15 @@ class NetSlots:
         anchor = targets[0]
 
         identity = np.eye(3, dtype=int)
-        translations, permutations = [], []
+        shifts, permutations = [], []
         for offset in self.candidate_offsets(identity, anchor, targets):
             permutation = self.permutation(identity, offset)
             if permutation is not None:
-                translations.append(
+                shifts.append(
                     wrap_into_cell(self.refine_offset(identity, offset))
                 )
                 permutations.append(permutation)
-        translations = np.array(translations)
+        translations = np.array(shifts)
 
         # Offsets that differ by a translation of the net are redundant.
         orbit = np.array(permutations)[:, self.nodes[targets]].min(axis=0)
@@ -204,7 +246,9 @@ class NetSlots:
         return Operations(np.array(rotations), np.array(offsets), translations)
 
 
-def lattice_rotations(cell, tolerance):
+def lattice_rotations(
+    cell: NDArray[np.float64], tolerance: float
+) -> NDArray[np.int64]:
     """Return all rotations and reflections that keep a lattice.
 
     Parameters
@@ -225,7 +269,9 @@ def lattice_rotations(cell, tolerance):
     steps = np.array(list(itertools.product((1, 0, -1), repeat=3)))
     vectors = steps @ basis
 
-    def has_length_of(vectors, wanted):
+    def has_length_of(
+        vectors: NDArray[np.float64], wanted: NDArray[np.float64]
+    ) -> NDArray[np.bool_]:
         lengths = np.linalg.norm(vectors, axis=-1)
         return np.abs(lengths - np.linalg.norm(wanted)) <= tolerance
 
@@ -239,14 +285,14 @@ def lattice_rotations(cell, tolerance):
                 basis[i] + sign * basis[j],
             )
             triples = triples[fits]
-    images = steps[triples]
-    images = images[np.abs(np.rint(np.linalg.det(images))) == 1]
-    rotations = np.linalg.inv(to_basis) @ images @ to_basis
+    matrices = steps[triples]
+    matrices = matrices[np.abs(np.rint(np.linalg.det(matrices))) == 1]
+    rotations = np.linalg.inv(to_basis) @ matrices @ to_basis
     rotations = np.rint(np.swapaxes(rotations, 1, 2)).astype(int)
     return np.unique(rotations, axis=0)[::-1]
 
 
-def wrap_into_cell(x):
+def wrap_into_cell(x: NDArray[np.float64]) -> NDArray[np.float64]:
     """Map fractional coordinates into the half-open interval [0, 1)."""
     x = x - np.floor(x)
     # A tiny negative number is rounded up to exactly 1.
@@ -264,7 +310,12 @@ class NetGroup:
     translation ``t``.
     """
 
-    def __init__(self, operations, net, permutations=None):
+    def __init__(
+        self,
+        operations: Operations,
+        net: NetSlots | None,
+        permutations: tuple[ArrayLike, ArrayLike] | None = None,
+    ) -> None:
         """Tabulate products and check that ``net`` has the symmetry.
 
         The check is left out if the images of the slots under the rotations
@@ -276,21 +327,17 @@ class NetGroup:
         self.order = self.n_p * self.n_t
 
         if permutations is None:
+            # Only who knows the images may leave out the net.
+            assert net is not None
             identity = np.eye(3, dtype=int)
             permutations = (
-                [
-                    net.permutation(r, o)
-                    for r, o in zip(
-                        operations.rotations, operations.offsets, strict=True
-                    )
-                ],
-                [net.permutation(identity, t) for t in operations.translations],
+                _permutations(net, zip(*operations[:2], strict=True)),
+                _permutations(
+                    net, ((identity, t) for t in operations.translations)
+                ),
             )
-            if any(p is None for p in itertools.chain(*permutations)):
-                raise NotASymmetry
-        self._rotation_permutations, self._translation_permutations = (
-            permutations
-        )
+        self._rotation_permutations: ArrayLike = permutations[0]
+        self._translation_permutations: ArrayLike = permutations[1]
 
         # By Lagrange's theorem n_t times any translation is a whole number of
         # cells, so translations are exact integers modulo ``modulus``.
@@ -301,14 +348,14 @@ class NetGroup:
         self._t_index = {tuple(v): i for i, v in enumerate(self.t.tolist())}
 
     @cached_property
-    def slot_permutations(self):
+    def slot_permutations(self) -> NDArray[np.integer]:
         """Return the image of every slot (column) under every element."""
         translate = np.array(self._translation_permutations)
         rotate = np.array(self._rotation_permutations)
         return translate[:, rotate].swapaxes(0, 1).reshape(self.order, -1)
 
     @cached_property
-    def product(self):
+    def product(self) -> NDArray[np.int64]:
         """Return the multiplication table of the point group."""
         rotations = self.operations.rotations
         index = {r.tobytes(): i for i, r in enumerate(rotations)}
@@ -316,7 +363,7 @@ class NetGroup:
         return np.array([[index[r.tobytes()] for r in row] for row in products])
 
     @cached_property
-    def excess(self):
+    def excess(self) -> NDArray[np.int64]:
         """Return the translation left over in each product.
 
         Rotation ``p`` after rotation ``q``, both with their offsets, is
@@ -331,13 +378,15 @@ class NetGroup:
         )
 
     @cached_property
-    def rotated(self):
+    def rotated(self) -> NDArray[np.int64]:
         """Return ``rotated[p, t]``, translation ``t`` turned by ``p``."""
         return self.translation_index(
             np.einsum("pij,tj->pti", self.operations.rotations, self.t)
         )
 
-    def translation_index(self, vectors):
+    def translation_index(
+        self, vectors: NDArray[np.int64]
+    ) -> NDArray[np.int64]:
         """Look up translations given in units of ``1 / modulus``."""
         vectors = vectors % self.modulus
         flat = [
@@ -345,7 +394,7 @@ class NetGroup:
         ]
         return np.array(flat).reshape(vectors.shape[:-1])
 
-    def subset(self, members):
+    def subset(self, members: NDArray[np.int64]) -> Operations:
         """Return the operations of a subgroup given by its elements."""
         p, t = np.divmod(members, self.n_t)
         ops = self.operations
@@ -357,7 +406,7 @@ class NetGroup:
             translations,
         )
 
-    def subgroup(self, members):
+    def subgroup(self, members: NDArray[np.int64]) -> "NetGroup":
         """Return the subgroup of some elements."""
         p = members // self.n_t
         _, first = np.unique(p, return_index=True)
@@ -369,7 +418,29 @@ class NetGroup:
         )
 
 
-def name_space_group(cell, operations):
+def _permutations(
+    net: NetSlots,
+    operations: Iterable[tuple[NDArray[np.int64], NDArray[np.float64]]],
+) -> list[NDArray[np.int32]]:
+    """Return the image of every slot under some operations.
+
+    Raises
+    ------
+    NotASymmetry
+        If one of them does not map the net onto itself.
+    """
+    found = []
+    for rotation, offset in operations:
+        permutation = net.permutation(rotation, offset)
+        if permutation is None:
+            raise NotASymmetry
+        found.append(permutation)
+    return found
+
+
+def name_space_group(
+    cell: NDArray[np.float64], operations: Operations
+) -> tuple[str, int]:
     """Return the symbol and number of the group with these operations.
 
     The type is derived from the operations themselves. Analysing the typed
@@ -395,7 +466,7 @@ def name_space_group(cell, operations):
     return found.international_short.replace("_", ""), found.number
 
 
-def primitive_basis(translations):
+def primitive_basis(translations: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return a basis (rows) of the lattice of translations and whole cells."""
     n = len(translations)
     rows = np.rint(np.vstack([np.eye(3), translations]) * n).astype(int)
@@ -410,10 +481,13 @@ def primitive_basis(translations):
             rows = np.vstack([keep, np.unique(rows, axis=0)])
         basis.append(rows[rows[:, column] != 0][0])
         rows = rows[rows[:, column] == 0]
-    return np.array(basis) / n
+    primitive: NDArray[np.float64] = np.array(basis) / n
+    return primitive
 
 
-def subgroups_of(group):
+def subgroups_of(
+    group: NetGroup,
+) -> Iterator[tuple[str, NDArray[np.int64], int]]:
     """Yield every maximal subgroup up to conjugacy.
 
     Yields
@@ -438,7 +512,9 @@ def subgroups_of(group):
             yield "k", np.flatnonzero(inside), n_conjugates
 
 
-def _maximal_point_subgroups(product):
+def _maximal_point_subgroups(
+    product: NDArray[np.int64],
+) -> list[tuple[tuple[int, ...], int]]:
     """Return the maximal subgroups of a small group and their class sizes.
 
     Parameters
@@ -457,17 +533,19 @@ def _maximal_point_subgroups(product):
 
 
 @lru_cache(maxsize=256)
-def _maximal_subgroups_of_table(table):
+def _maximal_subgroups_of_table(
+    table: bytes,
+) -> list[tuple[tuple[int, ...], int]]:
     """Find what :func:`_maximal_point_subgroups` returns."""
-    product = np.frombuffer(table, dtype=np.int8)
-    n = math.isqrt(len(product))
-    product = product.reshape(n, n)
+    entries = np.frombuffer(table, dtype=np.int8)
+    n = math.isqrt(len(entries))
+    product = entries.reshape(n, n)
 
-    def generate(elements):
+    def generate(elements: NDArray[np.int64]) -> tuple[int, ...]:
         while True:
-            closed = np.zeros(n, dtype=bool)
-            closed[product[elements[:, None], elements]] = True
-            closed = np.flatnonzero(closed)
+            is_reached = np.zeros(n, dtype=bool)
+            is_reached[product[elements[:, None], elements]] = True
+            closed = np.flatnonzero(is_reached)
             if len(closed) == len(elements):
                 return tuple(closed.tolist())
             elements = closed
@@ -496,7 +574,9 @@ def _maximal_subgroups_of_table(table):
     return sorted(classes.items())
 
 
-def _maximal_sublattices(group):
+def _maximal_sublattices(
+    group: NetGroup,
+) -> Iterator[tuple[int, NDArray[np.int64]]]:
     """Yield the maximal sublattices that the point group keeps.
 
     A sublattice of index ``p**d`` is the common kernel of ``d`` characters,
@@ -524,13 +604,12 @@ def _maximal_sublattices(group):
         all_characters = np.unique(
             np.array(list(factors)) @ values @ coordinates.T % prime, axis=0
         )
-        spans = {}
+        spans: dict[bytes, NDArray[np.int64]] = {}
         for character in all_characters[all_characters.any(axis=1)]:
             span, _ = _row_reduce(character[group.rotated], prime)
             spans[span.tobytes()] = span
-        spans = sorted(spans.values(), key=len)
-        minimal = []
-        for span in spans:
+        minimal: list[NDArray[np.int64]] = []
+        for span in sorted(spans.values(), key=len):
             if not any(
                 len(_row_reduce(np.vstack([span, small]), prime)[0])
                 == len(span)
@@ -541,7 +620,9 @@ def _maximal_sublattices(group):
             yield prime, span
 
 
-def _complements(group, prime, characters):
+def _complements(
+    group: NetGroup, prime: int, characters: NDArray[np.int64]
+) -> list[tuple[NDArray[np.int64], int]]:
     """Return the subgroups with all rotations and a given sublattice.
 
     Such a subgroup combines each rotation ``p`` with one coset ``v[p]`` of
@@ -559,8 +640,8 @@ def _complements(group, prime, characters):
     n_p, d = group.n_p, len(characters)
     # The characters are in reduced form, so translation ``pivots[i]`` has the
     # i-th unit vector as its coordinates.
-    pivots = np.argmax(characters != 0, axis=1)
-    action = characters[:, group.rotated[:, pivots]].swapaxes(0, 1)
+    first = np.argmax(characters != 0, axis=1)
+    action = characters[:, group.rotated[:, first]].swapaxes(0, 1)
     excess = np.moveaxis(characters[:, group.excess], 0, -1)
 
     unit = np.eye(d, dtype=int)
@@ -606,7 +687,7 @@ def _complements(group, prime, characters):
     return result
 
 
-def _generators(product):
+def _generators(product: NDArray[np.int64]) -> list[int]:
     """Return a small set of elements that generates the whole group."""
     generators, generated = [], np.array([0])
     for g in range(len(product)):
@@ -622,7 +703,7 @@ def _generators(product):
     return generators
 
 
-def _prime_factors(n):
+def _prime_factors(n: int) -> list[int]:
     """Return the distinct prime factors of ``n``."""
     return [
         p
@@ -631,7 +712,9 @@ def _prime_factors(n):
     ]
 
 
-def _row_reduce(matrix, prime):
+def _row_reduce(
+    matrix: NDArray[np.int64], prime: int
+) -> tuple[NDArray[np.int64], list[int]]:
     """Bring a matrix to reduced row echelon form modulo a prime.
 
     Returns
@@ -642,7 +725,7 @@ def _row_reduce(matrix, prime):
         Column of the leading 1 of each row.
     """
     matrix = np.unique(matrix % prime, axis=0)
-    pivots = []
+    pivots: list[int] = []
     for column in range(matrix.shape[1]):
         row = len(pivots)
         if row == len(matrix):
@@ -660,7 +743,9 @@ def _row_reduce(matrix, prime):
     return matrix[: len(pivots)], pivots
 
 
-def _null_space(reduced, pivots, prime):
+def _null_space(
+    reduced: NDArray[np.int64], pivots: list[int], prime: int
+) -> NDArray[np.int64]:
     """Return a basis (rows) of the vectors that a reduced matrix maps to 0."""
     n = reduced.shape[1]
     free = [c for c in range(n) if c not in set(pivots)]

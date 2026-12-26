@@ -8,7 +8,13 @@ types from it, and the :class:`~pormake.assembly.scaler.Scaler` rewrites it with
 rescaled edge geometry after cell optimization.
 """
 
+from collections.abc import Iterable, Iterator, Sequence
+from typing import SupportsIndex
+
+import numpy as np
+from ase import Atoms
 from ase.neighborlist import natural_cutoffs, neighbor_list
+from numpy.typing import NDArray
 
 
 class Neighbor:
@@ -33,12 +39,14 @@ class Neighbor:
         is the through-space distance.
     """
 
-    def __init__(self, index, distance_vector):
+    def __init__(
+        self, index: int, distance_vector: NDArray[np.float64]
+    ) -> None:
         """Store the neighbor's slot index and displacement vector."""
         self.index = index
         self.distance_vector = distance_vector
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return a one-line ``index``/``distance vector`` summary."""
         return f"index: {self.index}, distance vector: {self.distance_vector}"
 
@@ -62,11 +70,13 @@ class NeighborList:
         Per-slot connectivity, see :meth:`set_data`.
     """
 
-    def __init__(self, data):
+    def __init__(
+        self, data: Iterable[Iterable[tuple[int, NDArray[np.float64]]]]
+    ) -> None:
         """Store the per-slot ``(index, distance_vector)`` records."""
         self.set_data(data)
 
-    def __getitem__(self, i):
+    def __getitem__(self, i: SupportsIndex) -> list[Neighbor]:
         """Return the list of ``Neighbor`` records for slot ``i``.
 
         Parameters
@@ -81,7 +91,7 @@ class NeighborList:
         """
         return self._neighbor_list[i]
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[list[Neighbor]]:
         """Iterate over slots, yielding each slot's ``Neighbor`` list.
 
         Returns
@@ -92,7 +102,9 @@ class NeighborList:
         """
         return iter(self._neighbor_list)
 
-    def set_data(self, data):
+    def set_data(
+        self, data: Iterable[Iterable[tuple[int, NDArray[np.float64]]]]
+    ) -> None:
         """Replace the connectivity with externally supplied records.
 
         Rebuilds the internal per-slot adjacency from raw
@@ -112,11 +124,11 @@ class NeighborList:
             for neighbors in data
         ]
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Return the number of slots."""
         return len(self._neighbor_list)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return a multi-line per-slot listing of neighbor counts and records.
 
         Returns
@@ -135,8 +147,11 @@ class NeighborList:
 
 
 def covalent_neighbor_list(
-    atoms, scale=1.2, neglected_species=(), neglected_indices=()
-):
+    atoms: Atoms,
+    scale: float = 1.2,
+    neglected_species: Sequence[str] = (),
+    neglected_indices: Sequence[int] = (),
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
     """Build a bonded neighbor list from scaled covalent radii.
 
     Wraps :func:`ase.neighborlist.neighbor_list` using per-atom cutoffs
@@ -173,4 +188,8 @@ def covalent_neighbor_list(
     for i in [*neglected_indices, *species_indices]:
         cutoffs[i] = 0.0
 
-    return neighbor_list("ijD", atoms, cutoff=cutoffs)
+    first: NDArray[np.int64]
+    second: NDArray[np.int64]
+    vectors: NDArray[np.float64]
+    first, second, vectors = neighbor_list("ijD", atoms, cutoff=cutoffs)
+    return first, second, vectors

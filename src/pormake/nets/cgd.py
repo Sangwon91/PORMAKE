@@ -464,8 +464,8 @@ def _edge(line: _Line, periodicity: int, nodes: dict[str, Vector]) -> NetEdge:
         raise line.error("expected two end points")
     start = _end_point(line, 0, split, periodicity, nodes)
     end = _end_point(line, split, None, periodicity, nodes)
-    center = tuple(0.5 * (p + q) for p, q in zip(start, end, strict=True))
-    return NetEdge(center, (start, end))
+    x, y, z = (0.5 * (p + q) for p, q in zip(start, end, strict=True))
+    return NetEdge((x, y, z), (start, end))
 
 
 def _end_point(
