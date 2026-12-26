@@ -7,6 +7,7 @@ finite blocks there are per period follows from the connection points of the rod
 import itertools
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from typing import override
 
 import numpy as np
 from numpy.typing import NDArray
@@ -68,6 +69,7 @@ class AlongBlocks(Arranger):
                 )
         self.blocks, self.strains = with_common_period(self.given)
 
+    @override
     def upright(self, solution: Solution) -> Solution:
         """Turn rods along the third axis, and sheets into the plane of two."""
         cell = solution.cell
@@ -79,6 +81,7 @@ class AlongBlocks(Arranger):
             turn = np.array([x, np.cross(z, x), z]).T
         return solution.turned(turn)
 
+    @override
     def drafts(self) -> list[Draft]:
         """Return a puzzle for every way to spread the bonds of the rods."""
         poses = {}
@@ -121,18 +124,7 @@ class AlongBlocks(Arranger):
         # A sheet that is repeated has cells of another shape, and nothing says
         # which.
         most = MAX_REPEATS if len(self.loose) == 1 else 1
-        error: PeriodicBuildError | None = None
-        for times in range(1, most + 1):
-            try:
-                shares = self._shares(
-                    units, {end: times * size for end, size in known.items()}
-                )
-                break
-            except PeriodicBuildError as reason:
-                error = error or reason
-                if times == most:
-                    raise error from None
-
+        times, shares = self._common_period(units, known, most)
         scale, topology = self.scale(), self.net.topology
         flat = np.eye(3) * scale
         flat[self.loose, self.loose] = 0.0
@@ -165,6 +157,38 @@ class AlongBlocks(Arranger):
             centers=centers,
             loose=np.eye(3, dtype=int)[list(self.loose)],
         )
+
+    def _common_period(
+        self, units: Sequence[Group], known: Mapping[End, int], most: int
+    ) -> tuple[int, dict[int, list[list[int]]]]:
+        """Return the fewest periods for which there are whole copies.
+
+        Parameters
+        ----------
+        units, known
+            See :meth:`_shares`, with the bonds of one period.
+        most : int
+            How many periods are tried.
+
+        Returns
+        -------
+        times : int
+        shares : dict
+            What :meth:`_shares` returns for them.
+
+        Raises
+        ------
+        PeriodicBuildError
+            If there are none. It tells what is wrong with one period.
+        """
+        errors: list[PeriodicBuildError] = []
+        for times in range(1, most + 1):
+            bonds = {end: times * size for end, size in known.items()}
+            try:
+                return times, self._shares(units, bonds)
+            except PeriodicBuildError as reason:
+                errors.append(reason)
+        raise errors[0]
 
     def _rod(
         self,
@@ -317,6 +341,7 @@ class AlongBlocks(Arranger):
                 turn += 1
         return shares
 
+    @override
     def _arrangement(
         self, draft: Draft, wiring: Wiring, solution: Solution
     ) -> Arrangement:

@@ -290,27 +290,32 @@ def _sort_blocks(
         )
     endless: dict[int, PeriodicBlock] = {}
     linkers: dict[int, BuildingBlock | None] = {}
-    for i in topology.node_indices.tolist():
+    nodes: list[int] = topology.node_indices.tolist()
+    edges: list[int] = topology.edge_indices.tolist()
+    for i in nodes:
         block = bbs[i]
-        found = block.periodicity if isinstance(block, PeriodicBlock) else 0
-        if isinstance(block, PeriodicBlock) and found == needed:
-            endless[i] = block
-        else:
+        match block:
+            case PeriodicBlock():
+                endless[i], found = block, block.periodicity
+            case BuildingBlock() | None:
+                found = 0
+        if found != needed:
             raise PeriodicBuildError(
                 f"the net {topology.name} repeats in {topology.periodicity} "
                 f"direction(s), so its nodes have to be blocks that repeat in "
                 f"the other {needed}, but {block!r} on node slot {i} repeats "
                 f"in {found}"
             )
-    for e in topology.edge_indices.tolist():
-        linker = bbs[e]
-        if isinstance(linker, PeriodicBlock):
-            raise PeriodicBuildError(
-                f"edge slot {e} of {topology.name} holds a rod or sheet. In a "
-                "net that does not repeat in three directions, they belong on "
-                "nodes only"
-            )
-        linkers[e] = linker
+    for e in edges:
+        match bbs[e]:
+            case BuildingBlock() | None as linker:
+                linkers[e] = linker
+            case PeriodicBlock():
+                raise PeriodicBuildError(
+                    f"edge slot {e} of {topology.name} holds a rod or sheet. "
+                    "In a net that does not repeat in three directions, they "
+                    "belong on nodes only"
+                )
     return endless, linkers
 
 

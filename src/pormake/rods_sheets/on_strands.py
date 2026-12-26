@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Callable, Collection, Sequence
-from typing import NamedTuple
+from typing import NamedTuple, override
 
 import numpy as np
 from numpy.typing import NDArray
@@ -72,12 +72,14 @@ class OnStrands(Arranger):
             offsets = offsets - offsets @ np.linalg.pinv(rows) @ rows
             self.off_axis |= dict(zip(slots, offsets, strict=True))
 
+    @override
     def upright(self, solution: Solution) -> Solution:
         """Turn a solution as a whole, so that it is only stretched against the net."""
         change = np.linalg.inv(self.net.cell) @ solution.cell
         left, _, right = np.linalg.svd(change)
         return solution.turned((left @ right).T)
 
+    @override
     def drafts(self) -> list[Draft]:
         """Return the puzzle, of which there is one."""
         topology = self.net.topology

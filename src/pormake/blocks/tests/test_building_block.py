@@ -17,6 +17,25 @@ def test_node_bb_basic_properties(database):
     assert bb.is_edge is False
 
 
+def test_a_finite_block_repeats_in_no_direction(database):
+    bb = database.get_bb("N10")
+    assert bb.periodicity == 0
+    assert bb.lattice.shape == (0, 3)
+
+
+def test_transformed_turns_first_and_leaves_the_block(database):
+    bb = database.get_bb("N10")
+    before = bb.atoms.positions.copy()
+    turn = [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]
+    moved = bb.transformed(turn, (1, 2, 3))
+    x, y, z = before.T
+    assert np.allclose(
+        moved.atoms.positions, np.column_stack([1 - y, 2 + x, 3 + z])
+    )
+    assert (bb.atoms.positions == before).all()
+    assert (moved.bonds == bb.bonds).all()
+
+
 def test_edge_bb_is_edge(database):
     bb = database.get_bb("E41")
     assert bb.n_atoms == 8

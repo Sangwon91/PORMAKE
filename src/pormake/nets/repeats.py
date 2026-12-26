@@ -373,10 +373,10 @@ def _copies(
     for e, i, j, cell in task.edges:
         first, second = places[i], places[j]
         expected = np.array(cell) + moves[second] - moves[first]
-        there = task.slots[found[first]], task.slots[found[second]]
-        options = [(*there, tuple(expected))]
+        one, other = task.slots[found[[first, second]]].tolist()
+        options = [(one, other, tuple(expected.tolist()))]
         if either_way:
-            options.append((*there[::-1], tuple(-expected)))
+            options.append((other, one, tuple((-expected).tolist())))
         if ends.get(found[places[e]]) not in options:
             return None
     return found

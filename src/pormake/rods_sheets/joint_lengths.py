@@ -59,12 +59,12 @@ class Arm(NamedTuple):
 
 def find_arms(block: BuildingBlock | PeriodicBlock) -> list[Arm]:
     """Return the arm of every connection point of a block."""
-    is_cut = isinstance(block, PeriodicBlock)
-    if isinstance(block, PeriodicBlock):
-        anchors, vectors = block.find_anchors()
-    else:
-        anchors = block.anchors
-        vectors = block.connection_points - block.atoms.positions[anchors]
+    match block:
+        case BuildingBlock():
+            is_cut, anchors = False, block.anchors
+            vectors = block.connection_points - block.atoms.positions[anchors]
+        case PeriodicBlock():
+            is_cut, (anchors, vectors) = True, block.find_anchors()
     return arms_of(
         block.atoms.numbers[anchors], np.linalg.norm(vectors, axis=1), is_cut
     )

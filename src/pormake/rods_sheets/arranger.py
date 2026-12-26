@@ -235,10 +235,12 @@ class Arranger(ABC):
         return block
 
     def reach(self, block: Block) -> float:
-        """Return how far the connection points of a block are from its middle."""
+        """Return how far the connection points of a block are from its middle.
+
+        For a rod it is the distance from its axis.
+        """
         own = block.connection_points - block.connection_points.mean(axis=0)
-        if isinstance(block, PeriodicBlock):
-            own = own - own @ np.linalg.pinv(block.lattice) @ block.lattice
+        own = own - own @ np.linalg.pinv(block.lattice) @ block.lattice
         return float(np.linalg.norm(own, axis=1).mean())
 
     def scale(self) -> float:

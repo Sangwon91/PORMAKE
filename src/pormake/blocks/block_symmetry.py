@@ -226,9 +226,11 @@ def _operations(
                 continue
             for hand in (1, -1):
                 turn = _turn_onto(pair, atoms[[one, other]], hand)
-                for _ in range(N_REFINEMENTS):
-                    _, image = tree.query(_labelled(atoms @ turn, kinds))
+                _, image = tree.query(_labelled(atoms @ turn, kinds))
+                for _ in range(N_REFINEMENTS - 1):
                     turn = _turn_onto(atoms, atoms[image], hand)
+                    _, image = tree.query(_labelled(atoms @ turn, kinds))
+                turn = _turn_onto(atoms, atoms[image], hand)
                 key = image.tobytes(), hand
                 if key in found or not _is_image(image, kinds, is_bonded):
                     continue
@@ -298,7 +300,7 @@ def _labelled(
     atoms: NDArray[np.float64], kinds: NDArray[np.int64]
 ) -> NDArray[np.float64]:
     """Return points in space that are far apart for atoms of other kinds."""
-    return np.column_stack([atoms, 1e3 * kinds])
+    return np.column_stack([atoms, 1e3 * kinds.astype(float)])
 
 
 def _turn_onto(
@@ -331,7 +333,8 @@ def _average(
     hands: NDArray[np.int64],
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Return atoms that a group maps onto each other exactly, and its turns."""
-    for _ in range(MAX_ROUNDS):
+    n_rounds = 0
+    while True:
         turns = np.array(
             [
                 _turn_onto(atoms, atoms[image], hand)
@@ -344,9 +347,9 @@ def _average(
         averaged = total / len(images)
         step = np.abs(averaged - atoms).max()
         atoms = averaged
-        if step < CONVERGED:
-            break
-    return turns, atoms
+        n_rounds += 1
+        if step < CONVERGED or n_rounds == MAX_ROUNDS:
+            return turns, atoms
 
 
 def _average_on_line(
@@ -403,4 +406,4 @@ def name_of(turns: NDArray[np.float64]) -> str:
     letter = {12: "T", 24: "O", 60: "I"}[n]
     if not is_achiral:
         return letter
-    return letter + ("d" if letter == "T" and n_mirrors == 6 else "h")
+    return letter + ("d" if n == 12 and n_mirrors == 6 else "h")

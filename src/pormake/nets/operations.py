@@ -266,7 +266,8 @@ def lattice_rotations(
     numpy.ndarray of int, shape (n, 3, 3)
         Matrices for fractional positions as columns, in a fixed order.
     """
-    basis, to_basis = minkowski_reduce(cell)
+    reduced, to_basis = minkowski_reduce(cell)
+    basis: NDArray[np.float64] = np.asarray(reduced)
     # The images of the shortest basis have no larger coefficients than 1.
     steps = np.array(list(itertools.product((1, 0, -1), repeat=3)))
     vectors = steps @ basis

@@ -41,7 +41,8 @@ class Crystal:
     @cached_property
     def reduced_cell(self) -> NDArray[np.float64]:
         """numpy.ndarray of shape (3, 3): The shortest lattice vectors."""
-        reduced: NDArray[np.float64] = minkowski_reduce(self.cell)[0]
+        reduced: NDArray[np.float64]
+        reduced = np.asarray(minkowski_reduce(self.cell)[0])
         return reduced
 
     @cached_property

@@ -9,7 +9,7 @@ rescaled edge geometry after cell optimization.
 """
 
 from collections.abc import Iterable, Iterator, Sequence
-from typing import SupportsIndex
+from typing import SupportsIndex, override
 
 import numpy as np
 from ase import Atoms
@@ -46,6 +46,7 @@ class Neighbor:
         self.index = index
         self.distance_vector = distance_vector
 
+    @override
     def __repr__(self) -> str:
         """Return a one-line ``index``/``distance vector`` summary."""
         return f"index: {self.index}, distance vector: {self.distance_vector}"
@@ -128,6 +129,7 @@ class NeighborList:
         """Return the number of slots."""
         return len(self._neighbor_list)
 
+    @override
     def __repr__(self) -> str:
         """Return a multi-line per-slot listing of neighbor counts and records.
 

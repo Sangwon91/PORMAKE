@@ -328,6 +328,8 @@ methods are the same as well. Please check these points:
   `source` names the crystal of every block.
 - `Database.get_bb` loads the bundled rods, sheets and their linkers by name, and rods and
   sheets from the folder of your own blocks.
+- `BuildingBlock` has `periodicity`, `lattice` and `transformed`, as `PeriodicBlock` does, so code for
+  both needs no question about the kind of a block.
 - Layers can be multiplied by two numbers, `hcb * (2, 1)`, and chains by one, `chain * (2,)`.
 - `PeriodicBuilder.build_all` returns up to 48 arrangements of the same rods or sheets.
   Those without overlapping atoms come first, then those that fit best. If bonds were bent

@@ -212,6 +212,7 @@ def infer_edges(
 
     by_distance = _options_by_distance(net, symmetry, vertices, np.inf)
     # Doubt each of the other centers in turn before giving up on all.
+    reasons = []
     for doubt in [], *([k] for k in every if options[k]), every:
         suspects = sorted({*misprinted, *doubt})
         result, reason = _first_consistent(
@@ -223,7 +224,8 @@ def infer_edges(
         if result is not None:
             _log_replaced(net, suspects)
             return result
-    raise net_error(net, reason)
+        reasons.append(reason)
+    raise net_error(net, reasons[-1])
 
 
 def _with_doubts(

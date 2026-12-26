@@ -43,6 +43,7 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from ..platform.log import logger
 from .net import (
@@ -55,6 +56,11 @@ from .net import (
     Vector,
     with_default_setting,
 )
+
+# In how many directions a net repeats, which is how many coordinates a point has.
+type _Periodicity = Literal[1, 2, 3]
+_PERIODICITIES: dict[str, _Periodicity] = {"1": 1, "2": 2, "3": 3}
+_N_CELL_PARAMETERS: dict[_Periodicity, int] = {3: 6, 2: 3, 1: 1}
 
 # The space group with the same action on the plane z = 0. All of them leave z
 # unchanged, so the embedding adds no symmetry that the file does not mention.
@@ -375,7 +381,7 @@ def _net(record: _Record) -> NetDescription:
     )
 
 
-def _space_group(line: _Line) -> tuple[str, int]:
+def _space_group(line: _Line) -> tuple[str, _Periodicity]:
     """Return the 3D space group and the periodicity a symbol stands for."""
     symbol = line.single()
     if symbol in _PLANE_GROUPS:
@@ -387,44 +393,53 @@ def _space_group(line: _Line) -> tuple[str, int]:
     return with_default_setting(symbol), 3
 
 
-def _periodicity(line: _Line, coordinates: int) -> int:
+def _periodicity(line: _Line, coordinates: _Periodicity) -> _Periodicity:
     """Return the periodicity of a net that has so many coordinates."""
     value = line.single()
-    if value not in ("1", "2", "3"):
+    periodicity = _PERIODICITIES.get(value)
+    if periodicity is None:
         raise line.error(f"expected 1, 2 or 3, got {value!r}")
-    if coordinates < 3 and int(value) != coordinates:
+    if coordinates < 3 and periodicity != coordinates:
         raise line.error(f"the group repeats in {coordinates} direction(s)")
-    return int(value)
+    return periodicity
 
 
-def _embed(line: _Line, values: Sequence[float], periodicity: int) -> Vector:
+def _embed(
+    line: _Line, values: Sequence[float], periodicity: _Periodicity
+) -> Vector:
     """Place a point with ``periodicity`` coordinates in 3D."""
     if len(values) != periodicity:
         raise line.error(f"expected {periodicity} coordinates per point")
-    match values:
-        case (z,):
+    match periodicity:
+        case 1:
+            (z,) = values
             return (0.0, 0.0, z)
-        case (x, y):
+        case 2:
+            x, y = values
             return (x, y, 0.0)
-        case (x, y, z):
+        case 3:
+            x, y, z = values
             return (x, y, z)
-    raise line.error("a point needs one to three coordinates")
 
 
-def _cell(line: _Line, periodicity: int) -> Cell:
+def _cell(line: _Line, periodicity: _Periodicity) -> Cell:
     """Return the 3D cell, adding spacing where the net does not repeat."""
     values = line.floats()
-    match periodicity, values:
-        case 3, (a, b, c, alpha, beta, gamma):
-            return (a, b, c, alpha, beta, gamma)
-        case 2, (a, b, gamma):
-            return (a, b, SPACING, 90.0, 90.0, gamma)
-        case 1, (c,):
+    if len(values) != _N_CELL_PARAMETERS[periodicity]:
+        raise line.error(f"wrong number of cell parameters: {len(values)}")
+    match periodicity:
+        case 1:
+            (c,) = values
             return (SPACING, SPACING, c, 90.0, 90.0, 90.0)
-    raise line.error(f"wrong number of cell parameters: {len(values)}")
+        case 2:
+            a, b, gamma = values
+            return (a, b, SPACING, 90.0, 90.0, gamma)
+        case 3:
+            a, b, c, alpha, beta, gamma = values
+            return (a, b, c, alpha, beta, gamma)
 
 
-def _node(line: _Line, periodicity: int) -> NetNode:
+def _node(line: _Line, periodicity: _Periodicity) -> NetNode:
     """Parse ``label coordination_number coordinates``."""
     if len(line.values) < 2 or not line.values[1].isdecimal():
         raise line.error("expected a label and a coordination number")
@@ -455,7 +470,9 @@ def _with_sequences(nodes: list[NetNode], lines: list[_Line]) -> list[NetNode]:
     ]
 
 
-def _edge(line: _Line, periodicity: int, nodes: dict[str, Vector]) -> NetEdge:
+def _edge(
+    line: _Line, periodicity: _Periodicity, nodes: dict[str, Vector]
+) -> NetEdge:
     """Parse two points, each given by coordinates or as a node label."""
     # The number of values tells which ends are labels.
     first_end = {2 * periodicity: periodicity, periodicity + 1: 1, 2: 1}
@@ -472,7 +489,7 @@ def _end_point(
     line: _Line,
     start: int,
     stop: int | None,
-    periodicity: int,
+    periodicity: _Periodicity,
     nodes: dict[str, Vector],
 ) -> Vector:
     """Return the point that some values of an ``EDGE`` line stand for."""
@@ -488,7 +505,7 @@ def _end_point(
     return nodes[label]
 
 
-def _edge_center(line: _Line, periodicity: int) -> NetEdge:
+def _edge_center(line: _Line, periodicity: _Periodicity) -> NetEdge:
     """Parse the coordinates of a midpoint.
 
     Systre wants a label and a coordination number ahead of them.

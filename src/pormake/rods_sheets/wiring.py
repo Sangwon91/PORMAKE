@@ -24,7 +24,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.transform import Rotation
 
-from ..blocks.periodic_block import Block, PeriodicBlock
+from ..blocks.periodic_block import Block
 from .block_net import BlockNet, outward
 from .joint_lengths import extension, find_arms, strangeness
 from .periodic_joints import BEND_LENGTH
@@ -258,6 +258,14 @@ class Puzzle:
     cell: NDArray[np.float64]
     loose: list[NDArray[np.int64]]
     check: Callable[[], None] = field(default=lambda: None)
+    # What __post_init__ collects.
+    _points: NDArray[np.float64] = field(init=False, repr=False)
+    _out: NDArray[np.float64] = field(init=False, repr=False)
+    _kinds: NDArray[np.int64] = field(init=False, repr=False)
+    _extensions: NDArray[np.float64] = field(init=False, repr=False)
+    _strangeness: NDArray[np.float64] = field(init=False, repr=False)
+    _lattices: list[NDArray[np.float64]] = field(init=False, repr=False)
+    _rows: NDArray[np.int64] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Collect the connection points of all blocks in arrays."""
@@ -292,8 +300,7 @@ class Puzzle:
                 rows.append((k, *row))
                 lattices = np.zeros((shape[0], 3))
                 for v, block in enumerate(body.variants):
-                    if isinstance(block, PeriodicBlock):
-                        lattices[v] = block.lattice[d]
+                    lattices[v] = block.lattice[d]
                 self._lattices.append(lattices)
         self._rows = np.array(rows, dtype=int).reshape(-1, 4)
 
@@ -321,19 +328,22 @@ class Puzzle:
         ]
         for stage in self.stages:
             self.check()
-            if isinstance(stage, TurnStage):
-                # Nothing tells the turns apart before the next bond.
-                states = [
-                    self._turned(state, stage.body, turn)
-                    for state in states
-                    for turn in stage.turns
-                ]
-                continue
-            grown = [
-                new for state in states for new in self._bonded(state, stage)
-            ]
-            width = FIRST_WIDTH if stage.is_first else BEAM_WIDTH
-            states = self._best(self._relaxed(grown, _ROUNDS))[:width]
+            match stage:
+                case TurnStage():
+                    # Nothing tells the turns apart before the next bond.
+                    states = [
+                        self._turned(state, stage.body, turn)
+                        for state in states
+                        for turn in stage.turns
+                    ]
+                case BondStage():
+                    grown = [
+                        new
+                        for state in states
+                        for new in self._bonded(state, stage)
+                    ]
+                    width = FIRST_WIDTH if stage.is_first else BEAM_WIDTH
+                    states = self._best(self._relaxed(grown, _ROUNDS))[:width]
         states = self._best(self._relaxed(states, _LAST_ROUNDS))
         return [self._wiring(state) for state in _distinct(states)[:N_SOLVED]]
 
@@ -772,11 +782,9 @@ def _orders(
     else:
         found: dict[tuple[int, ...], None] = {}
         for matrix in Rotation.random(N_TURNS, random_state=0).as_matrix():
-            for _ in range(2):
-                costs = -(wanted @ (out @ matrix).T)
-                order = linear_sum_assignment(costs.round(6))[1]
-                matrix = _rotations(out[order].T @ wanted + 1e-3 * np.eye(3))
-            found[tuple(order.tolist())] = None
+            order = _nearest_order(out, wanted, matrix)
+            matrix = _rotations(out[order].T @ wanted + 1e-3 * np.eye(3))
+            found[tuple(_nearest_order(out, wanted, matrix).tolist())] = None
         orders = [tuple(range(n)), *found]
     if within is None:
         return orders
@@ -791,6 +799,16 @@ def _orders(
         ):
             kept.append(order)
     return kept
+
+
+def _nearest_order(
+    out: NDArray[np.float64],
+    wanted: NDArray[np.float64],
+    matrix: NDArray[np.float64],
+) -> NDArray[np.int64]:
+    """Return which bond of a block is nearest to each wanted one after a turn."""
+    costs = -(wanted @ (out @ matrix).T)
+    return linear_sum_assignment(costs.round(6))[1]
 
 
 def _distinct(states: list[_State]) -> list[_State]:

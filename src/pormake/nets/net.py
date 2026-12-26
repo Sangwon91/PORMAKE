@@ -36,6 +36,8 @@ _TWO_ORIGIN_GROUPS = frozenset({
 
 # Monoclinic symbols without the axis, e.g. "P21/c".
 _SHORT_MONOCLINIC = re.compile(r"([PABCI])(21?(?:/[mcna])?|[mcna])")
+# Symbols that space_groups.txt has under their current name.
+_RENAMED_GROUPS = {"Cmca": "Cmce"}
 # Cubic symbols from before 1983, e.g. "Fm3m".
 _OLD_CUBIC = re.compile(r"([PFI][mnda])3([mncd]?)")
 
@@ -223,8 +225,8 @@ def with_default_setting(space_group: str) -> str:
         return f"{match[1]}1{match[2]}1"
     if match := _OLD_CUBIC.fullmatch(space_group):
         space_group = f"{match[1]}-3{match[2]}"
-    if space_group == "Cmca":  # space_groups.txt has the current name
-        return "Cmce"
+    if space_group in _RENAMED_GROUPS:
+        return _RENAMED_GROUPS[space_group]
     if space_group in _TWO_ORIGIN_GROUPS:
         return f"{space_group}:2"
     return space_group

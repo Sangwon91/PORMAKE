@@ -16,10 +16,10 @@ import ase.cell
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from ..assembly.block_periods import bond_steps
 from ..assembly.contacts import closest_contact, number_parts
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
-from ..assembly.rigid_blocks import bond_steps
 from ..blocks.periodic_block import Block
 from ..nets.net import plain_net
 from ..nets.periodic_graph import lattice_basis

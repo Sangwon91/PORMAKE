@@ -26,6 +26,7 @@ FILES = sorted(
 OPEN_TEXTS: dict[str, dict[str, str]] = {
     # assembly
     # blocks
+    "blocks/block_file.py": {"symbol": "a chemical symbol in a file"},
     # cli
     # database
     # decomposer
@@ -43,6 +44,13 @@ OPEN_TEXTS: dict[str, dict[str, str]] = {
         "inner.suffix.lower()": "a file in the folder of the user",
     },
     # nets
+    "nets/cgd.py": {"word": "the first word of a line in a file"},
+    "nets/rcsr.py": {
+        "sys.platform": "Python names the platforms",
+        "last_words": "the end of a file from RCSR",
+    },
+    "nets/rcsr_format.py": {"record[0]": "a line of a file from RCSR"},
+    "nets/topology.py": {"path.suffix.lower()": "the user names the file"},
     # packing
     # platform
     # ranking

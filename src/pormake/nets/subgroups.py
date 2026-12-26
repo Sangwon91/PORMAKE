@@ -59,7 +59,7 @@ conjugacy class.
 
 import itertools
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import numpy as np
 from numpy.typing import NDArray
@@ -131,6 +131,7 @@ class SymmetryReduction:
     splits: bool
     operations: OperationArrays = field(repr=False, compare=False)
 
+    @override
     def __str__(self) -> str:
         """Return a one-line summary, e.g. to list the options."""
         n = len(set(self.node_types))
@@ -326,15 +327,15 @@ def _refine_types(
     def number(
         slots: NDArray[np.int64], old_types: NDArray[np.int64]
     ) -> list[int]:
+        keys = list(
+            zip(old_types.tolist(), labels[slots].tolist(), strict=True)
+        )
         first: dict[tuple[int, int], int] = {}
-        for slot, old in zip(slots, old_types, strict=True):
-            first.setdefault((old, labels[slot]), slot)
+        for slot, key in zip(slots.tolist(), keys, strict=True):
+            first.setdefault(key, slot)
         order = sorted(first, key=lambda key: (key[0], first[key]))
         rank = {key: i for i, key in enumerate(order)}
-        return [
-            rank[old, labels[slot]]
-            for slot, old in zip(slots, old_types, strict=True)
-        ]
+        return [rank[key] for key in keys]
 
     nodes, edges = topology.node_indices, topology.edge_indices
     node_types = tuple(number(nodes, tags[nodes]))
