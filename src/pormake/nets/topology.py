@@ -357,8 +357,8 @@ class Topology(NetSlots):
             self.name,
             self.atoms.cell.cellpar(),
             self.atoms.get_scaled_positions(wrap=False)[self.node_indices],
-            [(numbers[i], numbers[j]) for i, j, _ in edges],
-            [image for *_, image in edges],
+            np.array([[numbers[i], numbers[j]] for i, j, _ in edges]),
+            np.array([image for *_, image in edges]),
             self.periodicity,
         )
         path = Path(filename)
