@@ -425,6 +425,7 @@ _ZIF = "for ZIFs"
 _ZEOLITE = "for zeolites"
 _SILICA = "for zeolites and silica (SiO2)"
 USES = {
+    "C_water": "cap for metal atoms",
     "N_tetrahedral_Zn": f"single atom, {_ZIF}",
     "N_tetrahedral_Co": f"single atom, {_ZIF}",
     "N_tetrahedral_Cd": f"single atom, {_ZIF}",

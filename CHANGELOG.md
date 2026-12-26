@@ -221,12 +221,15 @@ methods are the same as well. Please check these points:
   ZIF-71. They come from PORMAKE_v2 by geonho42.
 - Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
   and caps (hydrogen, another element, or a block with one connection point) close the ends
-  of the neighbors. Everything that is not next to a defect stays where it is in the whole
-  structure. `cap_ends` and `vacancy` make the single blocks. The command and the web page
-  take out a number or a share of the linkers at random, always the same ones for the same
-  seed; `pormake.assembly.draws.draw_linkers` chooses them in Python.
+  of the neighbors. The block `C_water` is a cap for metal atoms, 2.0 to 2.2 Å away from them, and
+  a warning says where hydrogen would make a hydride. Everything that is not next to a defect
+  stays where it is in the whole structure. `cap_ends` and `vacancy` make the single blocks. The command and the web page
+  take out a number or a share of the linkers or nodes at random, always the same ones for the
+  same seed; `draw_linkers` and `draw_nodes` choose them in Python. Rods and sheets are drawn as
+  a whole, and only nodes that can be left out together.
 - `interpenetrate` puts copies of a finished framework into each other, where they have the
-  most room, and `max_interpenetration` tells how many fit. `stack_layers` stacks the layers
+  most room. `max_interpenetration` tells how many fit, whether every second one has to be
+  inverted for that, as on `lon`, and how much room they have. `stack_layers` stacks the layers
   of a 2D framework in another way: eclipsed, inclined, serrated, staggered or with an offset
   of your own. The command has `--interpenetrate`, `--inverted` and `--stacking` for this.
 - `pormake.database.net_identity.identify` finds the names of a net that has none, for example of one
@@ -250,6 +253,8 @@ methods are the same as well. Please check these points:
   overlap otherwise. `info["mirrored"]` lists these nodes, and `mirror=False` prevents it.
 - The option `gap` of `Builder.build`: the distance between the atoms of neighboring layers
   or rods, 3.4 Å by default.
+- A warning if a linker that ends in carbon is put on a metal atom, such as `E14` on
+  `N_octahedral_Fe`. Cyanide, carbonyl, alkynyl and carbene groups are known to bind there.
 - Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up,
   and cells without room for their atoms.
 - `pormake.nets.subgroups`: `maximal_subgroups`, `lower_symmetry` and `to_p1` split node
@@ -263,8 +268,10 @@ methods are the same as well. Please check these points:
   `cut_blocks` makes others from a crystal; units that do not repeat become an ordinary
   `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
   where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
-  overlap otherwise. `pormake.rods_sheets.periodic_builder.find_doubts` tells what speaks
-  against an arrangement.
+  overlap otherwise. `find_doubts` tells what speaks against an arrangement.
+- `Framework`, `Decomposition`, `draw_linkers`, `draw_nodes` and `find_doubts` belong to the public
+  names of `pormake`, and the Python code that the web page writes uses the public names. The longer
+  addresses still work.
 - Bonds between rods, sheets and linkers that have the length of their two elements. A pyridine
   ring is 2.08 Å from the zinc atoms of `Zn2-bdc2`, as the dabco of the crystal is, and carbon is 1.80 Å
   from the phosphorus atoms of a rod. `info["max_joint_length"]` holds the longest one, as for

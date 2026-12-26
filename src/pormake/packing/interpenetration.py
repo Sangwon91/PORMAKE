@@ -11,6 +11,9 @@ from functools import cached_property
 import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import linprog
+from scipy.sparse import coo_matrix, diags
+from scipy.sparse.csgraph import connected_components
+from scipy.sparse.linalg import splu
 
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.framework import Framework
@@ -23,6 +26,10 @@ from .surroundings import SAME_ROOM, Surroundings, centered, simplest
 # Slots of a net are equivalent by translation if they match within this fraction
 # of the shortest edge. Scaling and turning blocks deforms a net a little.
 SAME_NET = 0.1
+
+# The same (angstrom) once every slot lies in the middle of its neighbors, which
+# takes the deformation away.
+SAME_EVEN_NET = 0.01
 
 # The net describes a relaxed framework if no cell vector has changed by more.
 MAX_CELL_CHANGE = 0.15
@@ -87,12 +94,15 @@ class Nets:
             Its vectors times ``denominator``, in fractions of the cell.
         denominator : int
         """
-        labels, points, tolerance, known = self._sites()
+        labels, placements, known = self._sites()
         # Without a net, half of the cell is a guess that suits MOF-5 and other
         # frameworks in which every second node is turned.
         rows = [(np.eye(3, dtype=int), 1 if known else 2)]
-        for _, partners, images in find_translations(
-            labels, points, labels, points, self.cell, tolerance
+        for _, partners, images in itertools.chain.from_iterable(
+            find_translations(
+                labels, points, labels, points, self.cell, tolerance
+            )
+            for points, tolerance in placements
         ):
             # Repeating the translation leads back to the first site, some cells
             # away. This tells its exact value.
@@ -107,13 +117,17 @@ class Nets:
 
     def _sites(
         self,
-    ) -> tuple[NDArray[np.int64], NDArray[np.float64], float, bool]:
+    ) -> tuple[
+        NDArray[np.int64], list[tuple[NDArray[np.float64], float]], bool
+    ]:
         """Return what tells the translations: the net, or else the atoms.
 
         Returns
         -------
-        labels, points, tolerance
-            See :func:`find_translations`.
+        labels : numpy.ndarray of int
+        placements : list of (points, tolerance)
+            See :func:`find_translations`. Each may tell some that the others
+            do not.
         known : bool
             Whether these are the slots of the net.
         """
@@ -126,18 +140,40 @@ class Nets:
                 degrees = np.array([len(n) for n in net.neighbor_list])
                 # An edge has two ends, and so has a node with two neighbors.
                 degrees[net.edge_indices] = 0
-                points = net.atoms.get_scaled_positions(wrap=False) @ self.cell
+                fractions = net.atoms.get_scaled_positions(wrap=False)
+                even = fractions + _steps_to_even(net) @ np.linalg.inv(
+                    net.atoms.cell.array
+                )
                 shortest = min(map(net.get_edge_length, net.edge_indices))
-                return degrees, points, SAME_NET * shortest, True
+                placements = [
+                    (fractions @ self.cell, SAME_NET * shortest),
+                    (even @ self.cell, SAME_EVEN_NET),
+                ]
+                return degrees, placements, True
         atoms = self.framework.atoms
-        return atoms.numbers, atoms.positions, SAME_LAYER, False
+        return atoms.numbers, [(atoms.positions, SAME_LAYER)], False
 
-    def largest(self, limit: int) -> int:
-        """Return the largest number of copies with room, at most ``limit``."""
+    def largest(self, limit: int) -> tuple[int, bool, float]:
+        """Return the largest number of copies with room, at most ``limit``.
+
+        Returns
+        -------
+        copies : int
+        inverted : bool
+            Whether every second one has to be inverted. This is tried only if
+            no other copies have room. Then two are the most, for of three,
+            two are related by a translation.
+        room : float
+            The most that so many copies can have.
+        """
         for copies in range(min(limit, self._most()), 1, -1):
             if self._translations(copies, any_one=True) is not None:
-                return copies
-        return 1
+                found = self.arrange(copies, inverted=False)
+                assert found is not None
+                return copies, False, found[1]
+        if limit > 1 and (found := self.arrange(2, inverted=True)) is not None:
+            return 2, True, found[1]
+        return 1, False, math.inf
 
     def _most(self) -> int:
         """Return a number of copies that certainly has no more room.
@@ -437,25 +473,51 @@ class Nets:
         return position @ np.linalg.inv(self.cell), room
 
 
+def _steps_to_even(net: Topology) -> NDArray[np.float64]:
+    """Return the steps that move every slot to the middle of its neighbors.
+
+    Blocks can move the nodes of a net so far that its translations no longer
+    show. In the middle of their neighbors, the slots lie where the bonds alone
+    put them, whatever the blocks did.
+
+    Returns
+    -------
+    numpy.ndarray of shape (n_slots, 3)
+        In angstrom. Each connected part of the net stays where it is on average.
+    """
+    counts = [len(neighbors) for neighbors in net.neighbor_list]
+    starts = np.repeat(np.arange(net.n_slots), counts)
+    around = [n for neighbors in net.neighbor_list for n in neighbors]
+    stops = np.array([n.index for n in around])
+    pulls = np.zeros((net.n_slots, 3))
+    np.add.at(pulls, starts, [n.distance_vector for n in around])
+    joined = coo_matrix((np.ones(len(starts)), (starts, stops)))
+    n_parts, parts = connected_components(joined, directed=False)
+    # The neighbors leave open where a part is as a whole, so its first slot is held.
+    held = np.zeros(net.n_slots)
+    held[np.unique(parts, return_index=True)[1]] = 1.0
+    laplacian = diags([np.array(counts) + held], [0]) - joined
+    steps: NDArray[np.float64] = splu(laplacian.tocsc()).solve(pulls)
+    for part in range(n_parts):
+        steps[parts == part] -= steps[parts == part].mean(axis=0)
+    return steps
+
+
 def explain_no_room(nets: Nets, copies: int, inverted: bool) -> str:
     """Say that copies overlap and how many would not."""
-    most = nets.largest(20)
+    most, is_inverted, _ = nets.largest(20)
     text = f"there is no room for {copies} copies of this framework"
     if inverted:
         text += " if every second one is inverted"
     if most > 1:
         text += f". The largest number with room is {most}"
-        if inverted:
+        if is_inverted:
+            text += ", with the second one inverted (inverted=True)"
+        elif inverted:
             text += ", without inversion"
         text += "."
     else:
-        text += ", nor for any other number"
-        text += (
-            " related by a translation."
-            if inverted
-            else ". A position between "
-            "the usual ones may exist for an inverted copy (inverted=True)."
-        )
+        text += ", nor for any other number, inverted or not."
     return (
         f"{text} Longer linkers often make more room, and shift=(x, y, z) puts the "
         "copies where you want them even if they overlap."

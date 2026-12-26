@@ -122,7 +122,8 @@ class Packing:
         ------
         pormake.web.messages.SelectionError
             If the framework cannot be packed like that. If fewer nets have
-            room, their number is one of the choices.
+            room, their number is one of the choices, and whether every second
+            one has to be inverted.
         """
         if not self:
             return framework
@@ -149,14 +150,16 @@ class Packing:
             ) from error
 
     def _fewer_nets(self, framework: Framework) -> Facts:
-        """Return the largest number of nets with room as a choice, if any."""
+        """Return the most nets with room as a choice, if any."""
         if self.stacking:
             return {}
         try:
             most = max_interpenetration(framework, MAX_NETS)
         except ValueError:
             return {}
-        return {"nets": most} if most > 1 else {}
+        if most.copies == 1:
+            return {}
+        return {"nets": most.copies, "inverted": most.inverted}
 
 
 def _shortest(value: float) -> str:
@@ -164,8 +167,11 @@ def _shortest(value: float) -> str:
     return repr(int(value) if value == int(value) else value)
 
 
-def count_nets(framework: Framework) -> int:
-    """Return how many nets like this one have room in each other.
+def count_nets(framework: Framework) -> Facts:
+    """Tell as ``room_for`` how many nets like this one have room in each other.
+
+    ``inverted`` tells whether there is room only if every second one is, and
+    ``room`` how far they are apart, None for a single one.
 
     Raises
     ------
@@ -173,8 +179,12 @@ def count_nets(framework: Framework) -> int:
         If the framework is no net.
     """
     try:
-        most: int = max_interpenetration(framework, MAX_NETS)
-        return most
+        most = max_interpenetration(framework, MAX_NETS)
+        return {
+            "room_for": most.copies,
+            "inverted": most.inverted,
+            "room": round(most.room, 4) if most.copies > 1 else None,
+        }
     except ValueError as error:
         raise SelectionError(_as_sentences(error)) from error
 

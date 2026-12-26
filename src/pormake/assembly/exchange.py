@@ -3,16 +3,17 @@
 Nothing else moves, so the rest of the framework is the same as without the defect.
 """
 
-from collections.abc import Container, Mapping
+from collections import defaultdict
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import replace
 
 import numpy as np
 
 from ..blocks.building_block import BuildingBlock
 from .assembling import place_linkers
-from .capping import cap_ends
+from .capping import cap_ends, is_gone
 from .draft import Draft, connect, groups_of
-from .edge_ends import Blocks, filled
+from .edge_ends import Blocks, EdgeEnds, Permutations, filled
 from .fits import superimpose
 from .laying_linkers import lay_linkers
 from .methyl import find_methyls, follow_methyls
@@ -49,6 +50,9 @@ def exchange(
             bb = bb.make_chiral_building_block()
         blocks[slot] = bb
     old_permutations = draft.permutations
+    for slot, ends in _find_neighbors(edges, blocks, old_permutations).items():
+        if slot in stand_ins:
+            blocks[slot] = _cap_these(filled(blocks, slot), ends)
     # A given permutation says how the linker lay. Which of its ends has a
     # neighbor, and so gets the cap, was not known without it.
     for slot in find_turned_away(edges, blocks, old_permutations):
@@ -181,6 +185,41 @@ def _moved_along(
     moved = bb.copy()
     moved.atoms.positions = (bb.atoms.positions - origin) @ turn + target
     return moved
+
+
+def _find_neighbors(
+    edges: Sequence[EdgeEnds], blocks: Blocks, permutations: Permutations
+) -> dict[int, list[int]]:
+    """Return which connection points of the nodes have a neighbor left.
+
+    Blocks that hold caps only are no neighbors.
+    """
+    present: defaultdict[int, list[int]] = defaultdict(list)
+    for edge in edges:
+        linker = blocks[edge.slot]
+        for (node, point), other in zip(
+            edge.points(permutations), edge.nodes[::-1], strict=True
+        ):
+            beyond = filled(blocks, other) if linker is None else linker
+            if not is_gone(beyond):
+                present[node].append(point)
+    return present
+
+
+def _cap_these(node: BuildingBlock, ends: list[int]) -> BuildingBlock:
+    """Return a removed node with its caps where neighbors are left.
+
+    Only their number was right before. If it is another one, somebody has chosen
+    the ends.
+    """
+    n_caps = node.n_connection_points - len(node.open_ends)
+    if (
+        node.cap is None
+        or len(ends) != n_caps
+        or not set(ends).intersection(node.open_ends.tolist())
+    ):
+        return node
+    return cap_ends(_original_of(node), node.cap, ends)
 
 
 def _cap_other_end(linker: BuildingBlock) -> BuildingBlock:

@@ -11,7 +11,7 @@ from ..database import Database
 from ..nets.topology import Topology
 from .blocks import is_endless, is_file, split_reference
 from .combinations import Combinations
-from .defects import Missing, strand_edges
+from .defects import Missing, edges_beside, strand_edges
 from .nets import P1, STACK, EdgeType, Net, node_coordination
 from .selection import MIRROR, Selection, edge_order
 
@@ -75,11 +75,8 @@ def python_code(
     by_slot = _write_blocks_by_slot(selection.slots, load)
 
     if missing:
-        imports = _imports_for(missing) + imports
         by_slot += _write_cap(selection)
-        by_slot += _write_missing(
-            selection, missing, strand_edges(topology, endless)
-        )
+        by_slot += _write_missing(selection, topology, missing, endless)
         turns = selection.turns_without(missing.slots)
         selection = replace(selection, turns=turns)
 
@@ -128,7 +125,6 @@ def python_code_of_all(
     if endless:
         lines.append("periodic_builder = pm.PeriodicBuilder()")
     if missing:
-        imports = _imports_for(missing) + imports
         lines += _write_cap(selection)
         turns = selection.turns_without(missing.slots)
         selection = replace(selection, turns=turns)
@@ -166,9 +162,7 @@ def python_code_of_all(
             "            bbs[i] = block and block.copy()",
         ]
     if missing:
-        taking_out = _write_missing(
-            selection, missing, strand_edges(topology, endless)
-        )
+        taking_out = _write_missing(selection, topology, missing, endless)
         lines += [f"        {line}" for line in taking_out]
     options = selection.builder_options()
     if endless:
@@ -288,23 +282,6 @@ def _write_turns(selection: Selection) -> list[str]:
     ]
 
 
-def _imports_for(missing: Missing) -> list[str]:
-    """Return the imports that taking something out needs."""
-    functions = []
-    if missing.linkers or missing.drawn:
-        functions.append("remove_linkers")
-    if missing.nodes:
-        functions.append("remove_nodes")
-    return [
-        f"from pormake.assembly.capping import {', '.join(functions)}",
-        *(
-            ["from pormake.assembly.draws import draw_linkers"]
-            if missing.drawn
-            else []
-        ),
-    ]
-
-
 def _write_cap(selection: Selection) -> list[str]:
     """Return the line that loads the cap, if that is a block."""
     reference = selection.defects.cap_block
@@ -312,11 +289,14 @@ def _write_cap(selection: Selection) -> list[str]:
 
 
 def _write_missing(
-    selection: Selection, missing: Missing, on_strands: Collection[int]
+    selection: Selection,
+    topology: Topology,
+    missing: Missing,
+    endless: Collection[int],
 ) -> list[str]:
     """Return the lines that take linkers and nodes out of ``bbs``.
 
-    ``on_strands`` are the edges that hold a part of a rod or sheet.
+    ``endless`` are the slots that hold a part of a rod or sheet.
     """
     defects = selection.defects
     cap = "" if defects.cap == "H" else f", {quote(defects.cap)}"
@@ -329,30 +309,55 @@ def _write_missing(
 
     lines = []
     if missing.linkers:
-        lines.append(remove("remove_linkers", missing.linkers))
-    if missing.drawn:
+        lines.append(remove("pm.remove_linkers", missing.linkers))
+    if missing.nodes:
+        lines.append(remove("pm.remove_nodes", missing.nodes))
+    if defects.drawn_nodes:
+        # These nodes are not among those that are gone already.
+        lines += [
+            *_write_amounts(defects.drawn_nodes, sorted(defects.drawn_nodes)),
+            f"drawn = pm.draw_nodes(topology, bbs, amounts, seed={defects.seed})",
+            f"bbs = pm.remove_nodes(topology, bbs, drawn{cap})",
+        ]
+    if amounts := defects.drawn_linkers:
         # Those that go anyway are not drawn, nor are empty edges and rods.
-        gone = sorted({*missing.linkers, *missing.beside, *on_strands})
+        beside = edges_beside(topology, missing.nodes)
+        on_strands = strand_edges(topology, endless)
+        gone = sorted({*missing.linkers, *beside, *on_strands})
         if gone:
             lines.append(f"without = {wrap(gone, 10)}")
-        lines += [
+        lines.append(
             f"without {'+=' if gone else '='} "
-            "[i for i in topology.edge_indices if bbs[i] is None]",
-            "amounts = {",
-            *(
-                f"    {t}: {quote(amount) if '%' in amount else amount},"
-                for t in sorted(defects.drawn, key=edge_order)
-                for amount in [defects.drawn[t]]
-            ),
-            "}",
-            "linkers = draw_linkers(",
+            "[i for i in topology.edge_indices if bbs[i] is None]"
+        )
+        if defects.drawn_nodes:
+            lines += [
+                "for i in drawn:",
+                "    without += [n.index for n in topology.neighbor_list[i]]",
+            ]
+        lines += [
+            *_write_amounts(amounts, sorted(amounts, key=edge_order)),
+            "linkers = pm.draw_linkers(",
             f"    topology, amounts, seed={defects.seed}, without=without",
             ")",
-            f"bbs = remove_linkers(topology, bbs, linkers{cap})",
+            f"bbs = pm.remove_linkers(topology, bbs, linkers{cap})",
         ]
-    if missing.nodes:
-        lines.append(remove("remove_nodes", missing.nodes))
     return "\n".join(lines).split("\n")
+
+
+def _write_amounts[Type](
+    amounts: Mapping[Type, str], order: Sequence[Type]
+) -> list[str]:
+    """Return the lines that say how many linkers or nodes to draw."""
+    values = {t: amounts[t] for t in order}
+    return [
+        "amounts = {",
+        *(
+            f"    {t}: {quote(amount) if '%' in amount else amount},"
+            for t, amount in values.items()
+        ),
+        "}",
+    ]
 
 
 def _write_net(net: Net, steps: Sequence[str]) -> tuple[list[str], list[str]]:

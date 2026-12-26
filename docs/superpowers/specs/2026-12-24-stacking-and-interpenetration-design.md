@@ -69,14 +69,18 @@ vectors. There are as many layers as offsets; the last one leads into the next c
   most room between the copies is taken. This is the usual kind, in which all copies are related by one translation.
 - The lattice is that of the net, not that of the atoms. Neighboring nodes of MOF-5 are mirror images, so its cell holds
   eight of them, and the second net is moved by (1/4, 1/4, 1/4) of that cell. Two steps lead to the next node, but not to
-  the same atoms. If `info` holds no net, half cell vectors are tried as well.
+  the same atoms. Blocks can push the nodes aside, so translations are also looked for after every slot has moved to the
+  middle of its neighbors. If `info` holds no net, half cell vectors are tried as well.
 - `shift` is that vector in fractions of the cell, or one vector for each further copy.
 - `inverted=True` turns every second copy into its inversion image and searches the position freely.
 - "Room" is the smallest distance between atoms of different copies, divided by the sum of their van der Waals radii.
   Below the limit of `contacts.py` the copies overlap: this raises an error that names the largest number of copies that
   has room. With a `shift` given by the user it is a warning.
-- `max_interpenetration` tries translations only and counts down from a bound, since three copies may collide where four
-  do not. It is an upper limit of what has room: real materials often have fewer nets.
+- `max_interpenetration` counts down from a bound, since three copies may collide where four do not. Where no translation
+  leaves room, it tries an inverted copy, too. It returns the number, whether the copies have to be inverted, and the room.
+  It is an upper limit of what has room: real materials often have fewer nets. The room tells tight ones apart: 0.95 and
+  more in the crystals of COF-300 and COF-320, and 0.85 for a second net of HKUST-1, which has only one. No limit
+  separates the two kinds, because nine rigid nets of COF-320 with ideal blocks are at 0.85 as well.
 - Layers and rods are refused.
 
 ### What both record

@@ -45,6 +45,7 @@ with these entries:
 """
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -61,6 +62,26 @@ from .stacked_layers import (
     pore_offset,
 )
 from .surroundings import centered
+
+
+class MostCopies(NamedTuple):
+    """How many copies of a framework have room in each other, and which.
+
+    Attributes
+    ----------
+    copies : int
+        The largest number, the given framework included.
+    inverted : bool
+        Whether there is room only if every second copy is inverted.
+    room : float
+        The smallest distance between atoms of different copies, divided by the sum
+        of their van der Waals radii, at the best position; infinite for one copy.
+    """
+
+    copies: int
+    inverted: bool
+    room: float
+
 
 STACKINGS = ("eclipsed", "inclined", "serrated", "staggered", "abc")
 
@@ -299,8 +320,13 @@ def interpenetrate(
     return assemble(framework, whole(framework), placements, cell, packing)
 
 
-def max_interpenetration(framework: Framework, limit: int = 20) -> int:
+def max_interpenetration(framework: Framework, limit: int = 20) -> MostCopies:
     """Return how many copies of a framework have room in each other.
+
+    The answer says what to ask :func:`interpenetrate` for::
+
+        most = pm.max_interpenetration(framework)
+        nets = pm.interpenetrate(framework, most.copies, inverted=most.inverted)
 
     Parameters
     ----------
@@ -311,11 +337,17 @@ def max_interpenetration(framework: Framework, limit: int = 20) -> int:
 
     Returns
     -------
-    int
-        The largest number of copies, the given one included, for which
-        ``interpenetrate(framework, copies)`` finds room; 1 if there is none.
+    copies : int
+        The largest number of copies, the given one included, that have room if
+        one translation relates each to the next; 1 if no second one has room.
         Smaller numbers need not have room: three copies may collide where four
         do not.
+    inverted : bool
+        True if no such copy has room, but an inverted one has. ``copies`` is 2
+        then. With a chiral framework, it is the mirror image.
+    room : float
+        How far apart these copies are, see the description of this module;
+        infinite if there is one only.
 
     Raises
     ------
@@ -325,10 +357,17 @@ def max_interpenetration(framework: Framework, limit: int = 20) -> int:
     Notes
     -----
     This is an upper bound from the size of the atoms, not a prediction. Materials
-    often have fewer nets, because guests fill the space.
+    often have fewer nets, because guests fill the space. Look at ``room``, too:
+    the nets of COF-300 and COF-320 are at 0.95 of the van der Waals distance or
+    more. A second net of HKUST-1, which no one has found, would be at 0.85 and
+    still counts, since nets in a crystal can bend out of the way of each other.
+
+    If copies related by a translation have room, inverted ones are not tried,
+    because that takes long. Sometimes one more would have room with them, as
+    ``interpenetrate(framework, copies + 1, inverted=True)`` tells.
     """
     limit = _count(limit, "limit")
-    return Nets(framework).largest(limit)
+    return MostCopies(*Nets(framework).largest(limit))
 
 
 def _count(value: float, name: str) -> int:

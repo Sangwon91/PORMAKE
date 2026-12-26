@@ -294,6 +294,19 @@ def test_an_unusual_length_is_named(bb):
     assert "about 1.93" in doubt
 
 
+@pytest.mark.parametrize(
+    ("linker", "n_doubts"), [("E14", 1), ("E_pyrazine", 0)]
+)
+def test_a_linker_without_a_donor_atom_is_named(bb, linker, n_doubts):
+    """A phenylene group is as near to the zinc atoms as pyrazine would be."""
+    built = PeriodicBuilder().build(
+        stack(), on(stack(), bb("Zn2-bdc2"), bb(linker))
+    )
+    doubts = [text for text in find_doubts(built) if "carbon atoms" in text]
+    assert len(doubts) == n_doubts
+    assert all("2 bonds" in text and "join Zn" in text for text in doubts)
+
+
 # --- Limited time ----------------------------------------------------------
 
 

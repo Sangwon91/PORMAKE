@@ -455,6 +455,7 @@ def test_nodes_can_be_removed_one_after_the_other(database):
     at_once = remove_nodes(net, bbs, [first, second])
     in_turn = remove_nodes(net, remove_nodes(net, bbs, first), second)
     for a, b in zip(at_once, in_turn, strict=True):
+        assert a.name == b.name
         assert list(a.atoms.symbols) == list(b.atoms.symbols)
         np.testing.assert_allclose(a.atoms.positions, b.atoms.positions)
     # Neither does it matter if a linker of a removed node is removed again.
@@ -504,24 +505,39 @@ def test_an_edge_without_linker_cannot_be_removed(tbo):
         remove_linkers(net, bbs, slot)
 
 
-def test_removed_nodes_that_are_joined_directly_are_refused(tbo):
-    """Nobody knows before the build which ends of the block meet."""
+def test_nodes_that_are_joined_directly_can_both_be_removed(tbo, builder):
+    """Nothing is left of the bond between them, so no cap is needed there."""
     net, bbs = tbo
     node = int(net.node_indices[0])
+    n = len(net.neighbor_list[node])
     other, *_ = {
         i for i in net.get_edge_ends(ends_of(net, node)[0])[:2] if i != node
     }
-    with pytest.raises(ValueError, match="bonded without a linker"):
-        remove_nodes(net, bbs, [node, other])
-    with pytest.raises(ValueError, match="bonded without a linker"):
-        remove_nodes(net, remove_nodes(net, bbs, node), other)
+    m = len(net.neighbor_list[other])
+    at_once = remove_nodes(net, bbs, [node, other])
+    in_turn = remove_nodes(net, remove_nodes(net, bbs, node), other)
+    whole = builder.build(net, bbs).atoms.symbols
+    for changed in (at_once, in_turn):
+        framework = builder.build(net, changed)
+        lost = whole.count("H") - framework.atoms.symbols.count("H")
+        own = sum(bbs[i].atoms.symbols.count("H") for i in (node, other))
+        assert lost == own - (n - 1) - (m - 1)
 
 
-def test_a_node_that_is_bonded_to_its_own_copy_is_refused(database):
+def test_a_node_that_is_bonded_to_its_own_copy_can_be_removed(
+    database, builder, caplog
+):
+    """Four of its six bonds lead to copies of itself, which go as well."""
     net = database.get_topo("pcu") * (2, 1, 1)
     bbs = pm.Builder().make_bbs_by_type(net, {0: database.get_bb("N16")})
-    with pytest.raises(ValueError, match="or to its own copy"):
-        remove_nodes(net, bbs, net.node_indices[0])
+    changed = remove_nodes(net, bbs, net.node_indices[0])
+    framework = builder.build(net, changed, max_enlarged_atoms=0)
+    assert framework.atoms.symbols.count("H") == 2
+    # The carbon atoms of the cluster that is left are bonded to two oxygen
+    # atoms and to a hydrogen atom, or to each other.
+    n_bonds = np.bincount(framework.bonds.ravel())
+    assert set(n_bonds[framework.atoms.symbols == "C"]) == {3}
+    assert "bonded to nothing" not in caplog.text
 
 
 def test_blocks_must_belong_to_the_net(fcu):
@@ -534,6 +550,61 @@ def test_functions_are_public():
     for name in ("cap_ends", "vacancy", "remove_linkers", "remove_nodes"):
         assert name in pm.__all__
         assert getattr(pm, name) is getattr(pm.assembly.capping, name)
+
+
+@pytest.fixture
+def messages(caplog, monkeypatch):
+    """Return a function that lists the warnings so far."""
+    monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
+    caplog.set_level(logging.WARNING, logger="pormake")
+    return lambda: [record.getMessage() for record in caplog.records]
+
+
+def on_one_atom(database, metal, linker="E_bipyridine"):
+    """Return a net of single metal atoms, and its blocks."""
+    net = database.get_topo("pcu") * (2, 1, 1)
+    node, edge = map(database.get_bb, (f"N_octahedral_{metal}", linker))
+    return net, pm.Builder().make_bbs_by_type(net, {0: node}, {(0, 0): edge})
+
+
+@pytest.mark.parametrize("metal", ["Zn", "Cu", "Co", "Ni", "Mg", "Fe"])
+def test_water_caps_a_metal_atom(database, builder, messages, metal):
+    """Crystals have 2.0 to 2.2 A between these metal atoms and water."""
+    net, bbs = on_one_atom(database, metal)
+    slot = int(net.edge_indices[0])
+    water = database.get_bb("C_water")
+    framework = builder.build(net, remove_linkers(net, bbs, slot, water))
+    symbols = framework.atoms.symbols
+    lengths = [
+        framework.atoms.get_distance(i, j, mic=True)
+        for i, j in framework.bonds.tolist()
+        if {symbols[i], symbols[j]} == {metal, "O"}
+    ]
+    assert len(lengths) == 2
+    assert 1.99 < min(lengths) <= max(lengths) < 2.2
+    assert not any("hydride" in message for message in messages())
+
+
+def test_hydrogen_on_a_metal_atom_is_reported(database, messages):
+    net, bbs = on_one_atom(database, "Fe")
+    remove_linkers(net, bbs, int(net.edge_indices[0]))
+    [message] = messages()
+    assert "no usual cap for Fe" in message
+    assert "C_water" in message
+    remove_nodes(net, bbs, int(net.node_indices[0]))
+    assert messages() == [message] * 2
+    remove_linkers(net, bbs, int(net.edge_indices[0]), "Cl")
+    assert len(messages()) == 2
+
+
+def test_hydrogen_on_other_atoms_is_not_reported(database, fcu, messages):
+    """Zirconium atoms are inside of the cluster, and silicon likes hydrogen."""
+    net, bbs = fcu
+    remove_linkers(net, bbs, int(net.edge_indices[0]))
+    remove_nodes(net, bbs, 0)
+    net, bbs = on_one_atom(database, "Si", "E14")
+    remove_linkers(net, bbs, int(net.edge_indices[0]))
+    assert messages() == []
 
 
 def test_slots_can_be_a_set(fcu):

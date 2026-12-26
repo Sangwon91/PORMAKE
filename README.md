@@ -165,7 +165,7 @@ pormake build hcb -n 0=Zn-MOF-74 -e 0-0=dobdc-ring -o MOF-74.cif
 pormake build stack -n 0=Zn2-bdc2 -e 0-0=dabco -o pillared.cif
 ```
 
-Real crystals have defects. `--remove-linkers` leaves out some linkers at random, and `--remove` single linkers or nodes by the number of their slot. Hydrogen, or what you give with `--cap`, closes the ends that this leaves. The same `--seed` always leaves out the same linkers. A share that you give for several types of edges is rounded for all of them together. In Python, `draw_linkers` of `pormake.assembly.draws` chooses the same ones:
+Real crystals have defects. `--remove-linkers` leaves out some linkers at random, `--remove-nodes` some clusters, rods or sheets, and `--remove` single linkers or nodes by the number of their slot. Hydrogen, or what you give with `--cap`, closes the ends that this leaves. The same `--seed` always leaves out the same ones. A share that you give for several types of edges is rounded for all of them together. In Python, `pm.draw_linkers` and `pm.draw_nodes` choose the same ones:
 
 ```bash
 pormake build pcu -n 0=N16 -e 0-0=E14 -s 2 --remove-linkers 0-0=10% --seed 1 -o defects.cif
@@ -184,9 +184,9 @@ Rods and sheets often fit together in several ways. The command writes the best 
 
 On a layer or a chain, ordinary blocks can go next to rods or sheets, for a whole type of nodes or for single slots. On a net such as `etb`, a rod takes a strand of nodes and edges. If there are several strands, choose one under **Rods take**. If the page offers no rod, as on `pcu`, **Lower the symmetry** can set the edges apart that it needs.
 
-Click a node or an edge in the 3D view to give it a block of its own, to turn its block, or to take it out. **Take out linkers or clusters** does this at random for a number or a share of the linkers. You can also open a net of your own from a `.cgd` file, and the page says which known net it is. You can lower the symmetry, stack different sheets, use the mirror image of a block, and change the options of the builder. The nets and blocks can be downloaded as files too.
+Click a node or an edge in the 3D view to give it a block of its own, to turn its block, or to take it out. **Take out linkers or clusters** does this at random for a number or a share of the linkers or nodes. You can also open a net of your own from a `.cgd` file, and the page says which known net it is. You can lower the symmetry, stack different sheets, use the mirror image of a block, and change the options of the builder. The nets and blocks can be downloaded as files too.
 
-**Stack the layers** and **Put nets into each other** pack a structure in another way, before or after you build it. The 3D view then gives each layer or net a color of its own, and **How many have room?** finds the largest number of nets.
+**Stack the layers** and **Put nets into each other** pack a structure in another way, before or after you build it. The 3D view then gives each layer or net a color of its own, and **How many have room?** finds the largest number of nets, and whether they fit only if one is inverted.
 
 **Many structures** builds every combination of the blocks that you tick. A table shows the numbers of each structure and why one failed. You can sort and filter it, look at each structure, and download the table (CSV) and the CIF files (ZIP).
 
@@ -1050,7 +1050,7 @@ If blocks do not fit, the error names the joint that is farthest from closing, a
 
 ### 12. Missing linkers and clusters
 
-`remove_linkers` and `remove_nodes` take the numbers of slots and leave their blocks out. A removed node takes its linkers along. Hydrogen atoms close the ends of the neighbors, so a carboxylate becomes a formate; `cap="F"`, or a building block with one connection point, puts something else there.
+`remove_linkers` and `remove_nodes` take the numbers of slots and leave their blocks out. A removed node takes its linkers along. Hydrogen atoms close the ends of the neighbors, so a carboxylate becomes a formate; `cap="F"`, or a building block with one connection point, puts something else there. Metal atoms bind water rather than hydrogen: use `cap=database.get_bb("C_water")` where a linker such as `E_bipyridine` was.
 
 ```python
 fcu = database.get_topo("fcu")
@@ -1077,6 +1077,19 @@ C108H72O96Zr18 [20.72 20.72 20.72]
 ```
 
 Everything that is not next to a defect stays where it is in the whole structure. The last framework has the missing clusters that [Cliffe et al.](https://doi.org/10.1038/ncomms5176) found in UiO-66(Hf). For defects that are farther apart, start from a larger cell such as `fcu * 2`.
+
+`draw_linkers` and `draw_nodes` choose the slots at random. The same `seed` always gives the same ones. Here a tenth of the clusters is left out, 3 of 32:
+
+```python
+fcu = database.get_topo("fcu") * 2
+bbs = builder.make_bbs_by_type(
+    topology=fcu,
+    node_bbs={0: database.get_bb("N419")},
+    edge_bbs={(0, 0): database.get_bb("E14")},
+)
+nodes = pm.draw_nodes(fcu, bbs, {0: "10%"}, seed=1)
+defective = builder.build(fcu, pm.remove_nodes(fcu, bbs, nodes))
+```
 
 [Rods and sheets](#11-rods-and-sheets) can have defects, too. Repeating a layer net along the rods makes them longer: `sql * (2, 1, 3)` has two rods next to each other, and three periods of each. So every linker between them has a slot of its own. A rod is always taken out as a whole, whichever of its slots you name.
 

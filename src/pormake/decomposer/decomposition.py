@@ -310,7 +310,10 @@ def _contacts_between_units(
 
 @dataclass(eq=False)
 class Decomposition:
-    """The parts of a crystal.
+    """The parts of a crystal, which :func:`pormake.decompose` returns.
+
+    :meth:`build` puts them together again, :meth:`replace` does it with another
+    block, and :meth:`verify` proves that they are those of the crystal.
 
     Attributes
     ----------

@@ -229,7 +229,7 @@ class Selection:
         """
         if missing is None:
             return self
-        defects = replace(self.defects, idle=tuple(missing.idle))
+        defects = replace(self.defects, idle=missing.idle_types)
         return replace(self, defects=defects)
 
     def numbered(self, taken: Collection[str]) -> "Selection":
@@ -308,6 +308,12 @@ def parse_edge_type(text: str) -> EdgeType | int:
         )
     first, second = sorted(map(int, text.split("-")))
     return first, second
+
+
+def parse_place_type(text: str) -> EdgeType | int:
+    """Read a node type such as ``"0"``, or what :func:`parse_edge_type` reads."""
+    is_node = text.isascii() and text.isdigit()
+    return parse_node_type(text) if is_node else parse_edge_type(text)
 
 
 def parse_slot(text: str) -> int:
@@ -483,7 +489,7 @@ def check_places(selection: Selection, topology: Topology) -> None:
         If a type or slot does not exist, or a node has no block.
     """
     coordination = node_coordination(topology)
-    for node_type in selection.nodes:
+    for node_type in [*selection.nodes, *selection.defects.drawn_nodes]:
         if node_type not in coordination:
             raise SelectionError(
                 f"{topology.name} has no node type {node_type}. Its node types are "
@@ -491,7 +497,7 @@ def check_places(selection: Selection, topology: Topology) -> None:
             )
     edge_types = list_edge_types(topology)
     known = {*edge_types, *topology.node_types[topology.edge_indices].tolist()}
-    for t in [*selection.edges, *selection.defects.drawn]:
+    for t in [*selection.edges, *selection.defects.drawn_linkers]:
         if t not in known:
             raise SelectionError(
                 f"{topology.name} has no edge type {format_edge_type(t)}. "

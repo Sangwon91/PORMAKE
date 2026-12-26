@@ -53,12 +53,15 @@ on strands, are left to :mod:`~pormake.rods_sheets.mixed_nets`.
 from collections.abc import Mapping, Sequence
 from typing import TypedDict, Unpack
 
+import numpy as np
 from ase.data import atomic_numbers
 
 from ..assembly.builder import Builder
 from ..assembly.capping import find_stand_ins
 from ..assembly.contacts import CLASH_FRACTION
+from ..assembly.donors import describe_carbon_on_metals
 from ..assembly.framework import Framework
+from ..blocks.metals import needs_donor
 from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.topology import Topology
 from ..platform.log import logger
@@ -371,10 +374,11 @@ def find_doubts(framework: Framework) -> list[str]:
     Returns
     -------
     list of str
-        One sentence for each problem: overlapping atoms, and bonds between
-        blocks that are strongly bent or have an unusual length. These are the
-        warnings that the builder logs for the best framework;
-        :meth:`PeriodicBuilder.build_all` returns others.
+        One text for each problem: overlapping atoms, and bonds between
+        blocks that are strongly bent, have an unusual length or join metal atoms
+        to carbon atoms that do not bind them. These are the warnings that the
+        builder logs for the best framework; :meth:`PeriodicBuilder.build_all`
+        returns others.
     """
     doubts = []
     if (contact := framework.info["min_contact"]) < CLASH_FRACTION:
@@ -387,7 +391,21 @@ def find_doubts(framework: Framework) -> list[str]:
             "The linker does not suit the blocks: bonds between them are "
             f"bent by up to {bend:.0f} degrees."
         )
-    return doubts + _odd_lengths(framework.info["junctions"])
+    junctions = framework.info["junctions"]
+    return doubts + _odd_lengths(junctions) + _odd_donors(framework, junctions)
+
+
+def _odd_donors(
+    framework: Framework, junctions: Sequence[Junction]
+) -> list[str]:
+    """Name metal atoms that got a linker without a donor atom."""
+    pairs = {frozenset(junction.elements) for junction in junctions}
+    if not any("C" in pair and any(map(needs_donor, pair)) for pair in pairs):
+        return []
+    symbols = framework.atoms.get_chemical_symbols()
+    bonds = np.reshape(framework.bonds, (-1, 2))
+    doubt = describe_carbon_on_metals(symbols, bonds, bonds)
+    return [doubt] if doubt else []
 
 
 def _odd_lengths(junctions: Sequence[Junction]) -> list[str]:

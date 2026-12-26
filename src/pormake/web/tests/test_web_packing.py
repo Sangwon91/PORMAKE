@@ -85,13 +85,29 @@ def test_a_number_that_has_room_is_offered(app):
     result = ask(app, "/api/builds", MOF_5 | {"nets": 3})
     assert result["error"].startswith("There is no room for 3 copies")
     assert "The largest number with room is 2" in result["error"]
-    assert result["choices"] == {"nets": 2}
+    assert result["choices"] == {"nets": 2, "inverted": False}
     result = ask(app, "/api/builds", MOF_5 | result["choices"])
     assert result["packing"]["copies"] == 2
     assert result["packing"]["room"] == pytest.approx(1.40, abs=0.02)
     assert "kept" not in result
     body = MOF_5 | {"nets": 3, "inverted": True}
-    assert ask(app, "/api/builds/room", body) == {"room_for": 2}
+    assert ask(app, "/api/builds/room", body)["room_for"] == 2
+
+
+def test_a_net_that_has_to_be_inverted_is_offered(app):
+    """The button of the page builds what has room."""
+    body = {
+        "topology": "lon",
+        "nodes": {"0": "N600"},
+        "edges": {"0-0": "E14"},
+    }
+    answer = ask(app, "/api/builds/room", body)
+    assert (answer["room_for"], answer["inverted"]) == (2, True)
+    assert answer["room"] == pytest.approx(1.35, abs=0.01)
+    result = ask(app, "/api/builds", body | {"nets": 2})
+    assert result["choices"] == {"nets": 2, "inverted": True}
+    result = ask(app, "/api/builds", body | result["choices"])
+    assert not result["packing"]["overlaps"]
 
 
 def test_what_does_not_repeat_like_that_is_explained(app):
@@ -113,7 +129,7 @@ def test_another_packing_needs_no_other_build(app, monkeypatch):
         raise AssertionError("it was built again")
 
     monkeypatch.setattr(builds, "_run_builder", refuse)
-    assert ask(app, "/api/builds/room", body) == {"room_for": 2}
+    assert ask(app, "/api/builds/room", body)["room_for"] == 2
     packed = ask(app, "/api/builds", body | {"nets": 2, "inverted": True})
     assert packed["packing"]["copies"] == 2
     assert ask(app, "/api/builds", body) == plain
@@ -139,7 +155,7 @@ def test_pillared_layers_can_be_in_each_other(app):
     assert result["n_without_room"] == 0
     assert set(result["owners"]) == {0, 1}
     answer = ask(app, "/api/builds/room", PILLARED | {"arrangement": 1})
-    assert answer == {"room_for": 2}
+    assert answer["room_for"] == 2
 
 
 def test_rods_without_room_are_explained(app):
@@ -151,7 +167,8 @@ def test_rods_without_room_are_explained(app):
     }
     result = ask(app, "/api/builds", body | {"nets": 2})
     assert "no room for 2 copies" in result["error"]
-    assert ask(app, "/api/builds/room", body) == {"room_for": 1}
+    answer = ask(app, "/api/builds/room", body)
+    assert answer == {"room_for": 1, "inverted": False, "room": None}
 
 
 def test_the_command_line_packs_like_the_page(app, tmp_path, capsys):

@@ -15,6 +15,7 @@ from ..nets.topology import Topology
 from ..platform.log import logger
 from .cells import Structure
 from .contacts import CLASH_FRACTION
+from .donors import describe_carbon_on_metals
 from .draft import Draft
 from .edge_ends import Blocks, Image, filled
 from .fits import GOOD_FIT, is_achiral
@@ -110,6 +111,7 @@ def warn_of_doubts(
         _warn_poor_fits(topology, draft, suited)
         _warn_long_joints(topology, draft.joint_lengths)
         _warn_lonely_atoms(topology, draft)
+        _warn_carbon_on_metals(draft)
         if draft.contact < CLASH_FRACTION:
             logger.warning(
                 "Atoms overlap: the closest are at %.0f%% of their van "
@@ -244,6 +246,15 @@ def _warn_lonely_atoms(topology: Topology, draft: Draft) -> None:
             slot,
             open_slot,
         )
+
+
+def _warn_carbon_on_metals(draft: Draft) -> None:
+    """Tell the user about metal atoms that got a linker without a donor atom."""
+    first, second = draft.bonds.reshape(-1, 2).T
+    joints = draft.bonds[draft.owners[first] != draft.owners[second]]
+    symbols = draft.atoms.get_chemical_symbols()
+    if doubt := describe_carbon_on_metals(symbols, draft.bonds, joints):
+        logger.warning("%s", doubt)
 
 
 def _warn_no_room(locator: Locator, topology: Topology, draft: Draft) -> None:

@@ -104,3 +104,16 @@ METALS = frozenset(
 def is_metal(number: int | np.integer) -> bool:
     """Return whether an atomic number belongs to a metal atom."""
     return int(number) in METALS
+
+
+# More elements that form ordinary covalent bonds with carbon and hydrogen, as in
+# tetraphenyltin. Whether they do so in a crystal, their neighbors tell.
+_WITHOUT_DONORS = {*_COVALENT, "Ge", "Sb", "Te", "Sn", "Pb", "Bi", "Po", "Hg"}
+
+
+def needs_donor(symbol: str) -> bool:
+    """Return whether an element is one whose ions bind donor atoms, such as Zn.
+
+    Carbon and hydrogen on such an atom are most likely a mistake.
+    """
+    return symbol in METAL_LIKE and symbol not in _WITHOUT_DONORS

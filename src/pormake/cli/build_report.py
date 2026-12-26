@@ -97,15 +97,18 @@ def _report_packing(framework: "Framework") -> None:
 
 def _report_missing(missing: "Missing", n_repeats: int) -> None:
     """Print what was left out, in each repeat of the chosen net."""
+    from ..web.defects import is_node_type
     from ..web.nets import format_edge_type
 
     each = f", in each of {n_repeats} repeats" if n_repeats > 1 else ""
     if chosen := [*missing.nodes, *missing.linkers]:
         print(f"  left out: slots {', '.join(map(str, chosen))}{each}")
-    for edge_type, slots in missing.drawn.items():
+    for place_type, slots in missing.drawn.items():
+        what = "nodes of" if is_node_type(place_type) else "linkers of edge"
         print(
-            f"  left out: {len(slots)} of {missing.pools[edge_type]} linkers "
-            f"of edge type {format_edge_type(edge_type)}"
+            f"  left out: {missing.counts[place_type]} of "
+            f"{missing.pools[place_type]} {what} type "
+            f"{format_edge_type(place_type)}"
             + (f", slots {', '.join(map(str, slots))}" if slots else "")
             + each
         )

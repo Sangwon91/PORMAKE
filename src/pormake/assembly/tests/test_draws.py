@@ -1,4 +1,4 @@
-"""Drawing linkers at random, as a script does it."""
+"""Drawing linkers and nodes at random, as a script does it."""
 
 import itertools
 from types import SimpleNamespace
@@ -6,7 +6,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from pormake.assembly.draws import draw_linkers
+import pormake as pm
+from pormake.assembly.capping import remove_nodes
+from pormake.assembly.draws import draw_linkers, draw_nodes
 
 
 def net_of(sizes):
@@ -69,3 +71,61 @@ def test_linkers_that_go_anyway_change_no_other_lot():
 def test_what_is_no_amount_is_refused(amount):
     with pytest.raises(ValueError, match="'10%'"):
         draw_linkers(net_of([5]), {(0, 0): amount})
+
+
+# Nodes, on a net with two types: of three edges and of four.
+
+
+@pytest.fixture(scope="module")
+def tbo():
+    """Return a net and its blocks."""
+    database = pm.Database()
+    net = database.get_topo("tbo")
+    bbs = [None] * net.n_slots
+    names = {0: "N10", 1: "N409"}
+    for i in net.node_indices.tolist():
+        bbs[i] = database.get_bb(names[int(net.node_types[i])])
+    return net, bbs
+
+
+def test_the_nodes_drawn_are_of_the_types_asked_for(tbo):
+    net, bbs = tbo
+    sizes = np.bincount(net.node_types[net.node_indices]).tolist()
+    for node_type, size in enumerate(sizes):
+        drawn = draw_nodes(net, bbs, {node_type: 3})
+        assert len(drawn) == 3
+        assert drawn == sorted(drawn)
+        assert set(net.node_types[drawn].tolist()) == {node_type}
+        assert len(draw_nodes(net, bbs, {node_type: "25%"})) == size // 4
+
+
+def test_a_larger_amount_of_nodes_contains_the_smaller_one(tbo):
+    net, bbs = tbo
+    draws = [set(draw_nodes(net, bbs, {1: n}, seed=4)) for n in range(1, 13)]
+    assert [len(draw) for draw in draws] == list(range(1, 13))
+    assert all(a < b for a, b in itertools.pairwise(draws))
+    assert {
+        tuple(draw_nodes(net, bbs, {1: 2}, seed=seed)) for seed in range(20)
+    } > {tuple(draw_nodes(net, bbs, {1: 2}, seed=4))}
+
+
+def test_nodes_that_go_anyway_are_not_drawn(tbo):
+    net, bbs = tbo
+    first = draw_nodes(net, bbs, {1: 4})
+    second = draw_nodes(net, bbs, {1: 4}, without=first[:1])
+    assert set(first[1:]) < set(second)
+    assert first[0] not in second
+    less = remove_nodes(net, bbs, first[0])
+    assert draw_nodes(net, less, {1: 4}) == second
+
+
+def test_the_last_node_is_never_drawn(tbo):
+    net, bbs = tbo
+    drawn = draw_nodes(net, bbs, {0: "100%", 1: "100%"})
+    assert len(drawn) == len(net.node_indices) - 1
+    remove_nodes(net, bbs, drawn)  # which refuses to take all
+
+
+def test_what_is_no_amount_of_nodes_is_refused(tbo):
+    with pytest.raises(ValueError, match="no number of nodes"):
+        draw_nodes(*tbo, {0: "some"})

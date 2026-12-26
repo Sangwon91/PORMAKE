@@ -8,6 +8,7 @@ __all__ = [
     "builder",
     "capping",
     "contacts",
+    "donors",
     "draws",
     "edge_ends",
     "fits",

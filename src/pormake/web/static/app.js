@@ -1314,7 +1314,7 @@ async function build() {
     for await (const line of readLines(response)) result = line;
     if (!result) throw new Error("The build stopped without a result. The terminal may say why.");
     if (result.error) {
-      offerNets(result.choices?.nets);
+      offerNets(result.choices);
       const earlier = fingerprint(order) === fingerprint(buildOrder()) ? ""
         : `Your earlier selection for the net ${order.topology}: `;
       throw new Error(earlier + result.error);

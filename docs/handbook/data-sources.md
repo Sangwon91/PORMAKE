@@ -296,6 +296,10 @@ A node of one atom needs no file. If `Database` finds none with the name
 points are at the corners of the ideal polyhedron, at the covalent radius of the atom. Files
 come first, so the tetrahedral atoms above keep their measured distances.
 
+`C_water` is a cap for metal atoms, see [Defect and cap](domain.md#defect-and-cap). The oxygen
+atom is 0.78 ångström from the connection point. With the covalent radius of the metal on the
+other side, the bond measures 2.00 (Zn) to 2.19 ångström (Mg). Crystals have 2.0 to 2.2.
+
 ### Which atom a linker ends on
 
 Most linkers end on a carbon atom, and most nodes on the carbon atom of a carboxylate.
@@ -348,7 +352,7 @@ hydrogen atoms gets no block name, and the unit has the remark `N419 with 4 hydr
 
 ### Blocks that are doubtful
 
-`src/pormake/blocks/tests/test_block_data.py` checks bond lengths and directions of all 891
+`src/pormake/blocks/tests/test_block_data.py` checks bond lengths and directions of all 892
 blocks and names the exceptions. In the following ones something is wrong or
 missing, but the file does not tell what the right structure is, so they are left as
 they are. Do not take a composition or a charge from them.

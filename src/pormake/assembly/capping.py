@@ -22,6 +22,7 @@ single linkers, but a rod goes through all layers and is taken out of each.
 """
 
 from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from numbers import Integral
 from typing import cast
 
@@ -34,9 +35,11 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import cdist
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.metals import needs_donor
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.repeats import find_all_layers
 from ..nets.topology import Topology
+from ..platform.log import logger
 from .edge_ends import Block, filled
 from .twist import REFERENCE, connection_normals, unit
 
@@ -47,6 +50,10 @@ RADII = {"H": 0.33, "C": 0.75}
 
 # Atoms closer than this many times the sum of their covalent radii are bonded.
 BOND_SCALE = 1.2
+
+# A linker whose connection point is farther from its atom than usual by more than
+# this (angstrom) was cut in the middle of a longer bond, one to a metal atom.
+LONG_ARM = 0.1
 
 # Step (degrees) in which a cap that is not flat is turned about its bond.
 TURN_STEP = 10
@@ -105,7 +112,8 @@ def cap_ends[Kind: Block](
         The block to be replaced, usually a linker. A node works as well.
     cap : str or BuildingBlock, optional
         Symbol of an atom, or a building block with one connection point, such
-        as a methyl group or a water molecule. If it is planar, it takes the
+        as a methyl group. For metal atoms there is the water molecule
+        ``C_water`` in the database. If the block is planar, it takes the
         plane of the group that it replaces. It is turned about its bond to
         where its atoms are closest to those of the old block.
     ends : iterable of int, optional
@@ -153,9 +161,9 @@ def cap_ends[Kind: Block](
     _check_room(linker, cap, atoms, len(ends))
     atoms += ase.Atoms(["X"] * n, points)
 
-    what = f"{linker.name} without atoms"
+    what = f"{original.name} without atoms"
     if len(ends):
-        what = f"{linker.name} replaced by {len(ends)} {cap.name}"
+        what = f"{original.name} replaced by {len(ends)} {cap.name}"
     block: Block
     if isinstance(original, PeriodicBlock):
         block = PeriodicBlock.from_atoms(
@@ -231,6 +239,7 @@ def remove_linkers[Kind: Block](
                 "bonded to each other, and there is no linker to remove"
             )
         _cap_towards_neighbors(topology, result, slot, cap)
+    _warn_of_hydrides(topology, bbs, result)
     return result
 
 
@@ -270,22 +279,50 @@ def remove_nodes[Kind: Block](
     Raises
     ------
     ValueError
-        If a slot is no node, if no node would be left, or if a removed node is
-        bonded without a linker to some of its neighbors but not to all, or to
-        another removed node.
+        If a slot is no node or if no node would be left. In a net with rods or
+        sheets, also if a removed node is bonded without a linker to some of its
+        neighbors but not to all, or to another removed node.
+
+    Notes
+    -----
+    Where a node is bonded without a linker, the cap stands in its own place.
+    Which of its connection points meets which neighbor shows during the build
+    only. Until then, only the number of caps in its slot is right.
     """
     chosen = _check_slots(topology, bbs, slots, "node")
     endless = [i for i, bb in enumerate(bbs) if isinstance(bb, PeriodicBlock)]
     chosen = whole_rods(topology, endless, chosen)
     result = list(bbs)
 
-    direct = {
-        i: _is_bonded_directly(topology, result, i, chosen) for i in chosen
+    empty = {i for i in topology.edge_indices.tolist() if bbs[i] is None}
+    before = {
+        i for i in topology.node_indices.tolist() if is_gone(filled(bbs, i))
     }
+    removed = before.union(chosen)
     for slot in chosen:
+        if why := find_refusal(topology, slot, removed, empty, endless):
+            raise ValueError(
+                f"Node slot {slot} of {topology.name} {why}. Which ends of the "
+                "block those are is not known before the build. Give all edges "
+                "of this node linkers"
+            )
+    # Nodes that were removed before need no cap on the sides that are gone now.
+    beside = before.intersection(
+        other for i in chosen for other in _beyond(topology, i, empty)
+    )
+    for slot in sorted(beside.union(chosen)):
         # Without linkers, the caps stand where the node itself was.
         node = filled(result, slot)
-        result[slot] = cap_ends(node, cap) if direct[slot] else vacancy(node)
+        others = _beyond(topology, slot, empty)
+        n_caps = sum(other not in removed for other in others)
+        if slot not in chosen:
+            assert node.cap is not None
+            result[slot] = cap_ends(node, node.cap, range(n_caps))
+        elif n_caps == len(others) == len(topology.neighbor_list[slot]):
+            # A rod can have several connection points for each neighbor.
+            result[slot] = cap_ends(node, cap)
+        else:
+            result[slot] = cap_ends(node, cap, range(n_caps))
     if all(_is_left_over(filled(result, i)) for i in topology.node_indices):
         raise ValueError(
             f"This would remove every node of {topology.name}. Repeat the net, "
@@ -299,7 +336,52 @@ def remove_nodes[Kind: Block](
                 result[edge] = vacancy(linker)
             elif linker is not None:
                 _cap_towards_neighbors(topology, result, edge, cap)
+    _warn_of_hydrides(topology, bbs, result)
     return result
+
+
+def _warn_of_hydrides(
+    topology: Topology,
+    before: Sequence[Block | None],
+    after: Sequence[Block | None],
+) -> None:
+    """Tell the user where new caps would bind a metal atom with hydrogen.
+
+    A node can have ends of several kinds. Which one gets the cap is not known
+    before the build, but an end that had carbon in the middle of a linker is most
+    likely carbon itself.
+    """
+    empty = {i for i in topology.edge_indices.tolist() if after[i] is None}
+    metals = set[str]()
+    for slot, (old, new) in enumerate(zip(before, after, strict=True)):
+        if new is None or new is old or new.cap is None or new.replaces is None:
+            continue
+        if "H" not in _end_atoms(new):
+            continue
+        beside = (
+            _beyond(topology, slot, empty)
+            if topology.node_types[slot] >= 0
+            else topology.get_edge_ends(slot)[:2]
+        )
+        for node in beside:
+            neighbor = filled(after, node)
+            ends = _end_atoms(neighbor)
+            found = {symbol for symbol in ends if needs_donor(symbol)}
+            if not is_gone(neighbor) and (
+                found == ends or "C" not in _end_atoms(new.replaces)
+            ):
+                metals |= found
+    if metals:
+        logger.warning(
+            "Hydrogen is no usual cap for %s, as it makes a hydride. Metal atoms "
+            "without a linker mostly bind water: use the block C_water as the cap.",
+            ", ".join(sorted(metals)),
+        )
+
+
+def _end_atoms(block: Block) -> set[str]:
+    """Return the elements of the atoms at the connection points of a block."""
+    return {block.atoms.symbols[i] for i in block.anchors if i >= 0}
 
 
 def whole_rods(
@@ -370,43 +452,64 @@ def _check_slots(
     return sorted(set(map(int, slots)))
 
 
-def _is_bonded_directly(
+def find_refusal(
     topology: Topology,
-    bbs: Sequence[Block | None],
     node: int,
-    removed: Collection[int],
-) -> bool:
-    """Return whether a node to be removed is bonded without linkers.
+    removed: AbstractSet[int],
+    empty: Collection[int],
+    endless: Collection[int],
+) -> str:
+    """Say why a node cannot be left out, in words, which are empty if it can.
 
     Which of its connection points meets which neighbor is only known once the
-    framework is built. So all of them must get the same.
+    framework is built. :class:`~pormake.assembly.builder.Builder` moves the
+    caps of a node to the ends that need one. Next to rods and sheets nothing
+    does, so all ends have to get the same.
+
+    Parameters
+    ----------
+    topology : Topology
+        Net of the framework.
+    node : int
+        Slot of the node.
+    removed : set of int
+        All nodes that are left out.
+    empty : collection of int
+        Edge slots without a linker.
+    endless : collection of int
+        The slots that hold rods and sheets.
     """
+    if not endless:
+        return ""
     edges = {n.index for n in topology.neighbor_list[node]}
-    empty = {edge for edge in edges if bbs[edge] is None}
-    if not empty:
-        return False
-    for edge in empty:
-        first, second, _ = topology.get_edge_ends(edge)
-        other = second if first == node else first
-        if other in removed or _is_left_over(filled(bbs, other)):
-            raise ValueError(
-                f"Node slot {node} of {topology.name} is bonded without a "
-                "linker to a node that is removed as well, or to its own copy. "
-                "It would need caps on the other sides only, and which ends "
-                "of the block that are is not known before the build. Give "
-                "these edges linkers"
-            )
-    if empty != edges:
-        raise ValueError(
-            f"Node slot {node} of {topology.name} is bonded to some nodes "
-            "with a linker and to others without. Give all its edges linkers"
+    direct = edges.intersection(empty)
+    if not removed.isdisjoint(_beyond(topology, node, direct)):
+        return (
+            "is bonded without a linker to a node that is removed as well, or "
+            "to its own copy. It would need caps on the other sides only"
         )
-    return True
+    if direct and direct != edges:
+        return "is bonded to some nodes with a linker and to others without"
+    return ""
 
 
-def _is_empty(block: Block) -> bool:
-    """Return whether a block has open ends only."""
-    return len(block.open_ends) == block.n_connection_points
+def _beyond(topology: Topology, node: int, edges: Iterable[int]) -> list[int]:
+    """Return the nodes at the other ends of some edges of a node.
+
+    An edge to its own copy counts twice, as it takes two connection points.
+    """
+    wanted = set(edges)
+    others = []
+    for neighbor in topology.neighbor_list[node]:
+        if neighbor.index in wanted:
+            first, second, _ = topology.get_edge_ends(neighbor.index)
+            others.append(second if first == node else first)
+    return others
+
+
+def is_gone(block: Block) -> bool:
+    """Return whether a block holds nothing but caps and open ends."""
+    return block.replaces is not None or _is_left_over(block)
 
 
 def _is_left_over(block: Block) -> bool:
@@ -435,7 +538,7 @@ def _cap_towards_neighbors[Kind: Block](
     linker = filled(bbs, slot)
     size, rest = divmod(linker.n_connection_points, 2)
     if rest:
-        if _is_empty(filled(bbs, first)) or _is_empty(filled(bbs, second)):
+        if is_gone(filled(bbs, first)) or is_gone(filled(bbs, second)):
             raise ValueError(
                 f"{linker.name} on edge slot {slot} of {topology.name} has "
                 f"{2 * size + 1} connection points. Which of them belong to a "
@@ -453,7 +556,7 @@ def _cap_towards_neighbors[Kind: Block](
         [
             end
             for end, node in enumerate([first] * size + [second] * size)
-            if not _is_empty(filled(bbs, node))
+            if not is_gone(filled(bbs, node))
         ],
     )
 
@@ -496,8 +599,7 @@ def _as_block(cap: str | BuildingBlock) -> BuildingBlock:
             f"{cap!r} is no chemical element. Give a building block with one "
             "connection point for a cap of several atoms"
         )
-    radius = RADII.get(cap, covalent_radii[atomic_numbers[cap]])
-    atoms = ase.Atoms([cap, "X"], [[radius, 0, 0], [0, 0, 0]])
+    atoms = ase.Atoms([cap, "X"], [[_usual_radius(cap), 0, 0], [0, 0, 0]])
     return BuildingBlock.from_atoms(atoms, cap, [(0, 1)])
 
 
@@ -511,6 +613,9 @@ def _place(
     block was free, so the cap is turned to where its atoms lie closest to
     those of the block. If several turns are equally good, the first one is
     taken; the frames that they are counted from do not depend on rounding.
+
+    Blocks from crystals are cut in the middle of a bond. If that was one to a
+    metal atom, the cap has to be farther away as well, or its bond is too short.
     """
     [start], [normal] = _directions(cap), connection_normals(cap)
     target = connection_normals(block)[end]
@@ -519,6 +624,8 @@ def _place(
     is_real = cap.atoms.numbers > 0
     old = block.atoms.positions[block.atoms.numbers > 0]
     body = (cap.atoms.positions - cap.connection_points[0]) @ frame.T
+    if (more := _extra_arm(block, end)) > LONG_ARM:
+        body[:, 0] += more
 
     step = 180 if normal.any() and target.any() else TURN_STEP
     placed, misfits = [], []
@@ -535,6 +642,22 @@ def _place(
         np.argmax(misfits <= min(misfits) + SAME_MISFIT)
     ]
     return best
+
+
+def _extra_arm(block: BuildingBlock, end: int) -> float:
+    """Return how much farther than usual a connection point is from its atom."""
+    anchor = block.anchors[end]
+    if anchor < 0:
+        return 0.0
+    arm = np.linalg.norm(
+        block.atoms.positions[anchor] - block.connection_points[end]
+    )
+    return float(arm) - _usual_radius(block.atoms.symbols[anchor])
+
+
+def _usual_radius(symbol: str) -> float:
+    """Return the distance of an atom from its connection point in the database."""
+    return RADII.get(symbol, float(covalent_radii[atomic_numbers[symbol]]))
 
 
 def _directions(block: BuildingBlock) -> NDArray[np.float64]:

@@ -12,7 +12,7 @@ from pormake.assembly.capping import (
     remove_nodes,
     vacancy,
 )
-from pormake.assembly.draws import draw_linkers
+from pormake.assembly.draws import draw_linkers, draw_nodes
 from pormake.blocks.periodic_index import load_periodic_block as load
 from pormake.rods_sheets.periodic_builder import (
     PeriodicBuilder,
@@ -224,6 +224,34 @@ def test_a_rod_that_is_bonded_to_others_directly_can_be_missing(
     } < positions_of(whole)
 
 
+def test_rods_that_share_a_bond_cannot_both_be_missing(hcb):  # noqa: F811
+    """Nothing moves the caps of a rod to the sides that need them."""
+    net = hcb * (3, 3)
+    bbs = blocks(net, load("Zn-IRMOF-74"))
+    first, second, _ = net.get_edge_ends(int(net.edge_indices[0]))
+    with pytest.raises(ValueError, match="to a node that is removed as well"):
+        remove_nodes(net, bbs, [first, second])
+    with pytest.raises(ValueError, match="to a node that is removed as well"):
+        remove_nodes(net, remove_nodes(net, bbs, first), second)
+
+
+def test_rods_that_can_be_missing_together_are_drawn(hcb):  # noqa: F811
+    """Without a look at their neighbors, 23 of 30 such draws were refused."""
+    net = hcb * (3, 3, 2)
+    bbs = blocks(net, load("Zn-IRMOF-74"))
+    for seed in range(30):
+        drawn = draw_nodes(net, bbs, {0: 4}, seed=seed)
+        # Both periods of every rod are drawn.
+        assert len(drawn) == 8
+        places = net.atoms.get_scaled_positions()[drawn, :2]
+        assert len({tuple(place) for place in places.round(3) % 1}) == 4
+        remove_nodes(net, bbs, drawn)
+    framework = PeriodicBuilder().build(net, remove_nodes(net, bbs, drawn))
+    assert_sound(framework)
+    whole = PeriodicBuilder().build(net, bbs)
+    assert count(framework)["Zn"] * 18 == count(whole)["Zn"] * 14
+
+
 def test_a_missing_sheet_leaves_caps_on_the_pillars_places():
     net = stack(3)
     bbs = blocks(net, load("Zn2-bdc2"), load("dabco"))
@@ -234,6 +262,25 @@ def test_a_missing_sheet_leaves_caps_on_the_pillars_places():
     assert count(framework)["Zn"] == 4
     assert count(framework)["N"] == 2
     assert framework.atoms.cell.array == pytest.approx(whole.atoms.cell.array)
+
+
+def test_water_caps_the_metal_atoms_of_a_sheet(database):
+    """The pillar was cut in the middle of its bond to zinc, 1.04 A from N."""
+    net = stack(3)
+    bbs = blocks(net, load("Zn2-bdc2"), load("dabco"))
+    slot, water = int(net.edge_indices[0]), database.get_bb("C_water")
+    framework = PeriodicBuilder().build(
+        net, remove_linkers(net, bbs, slot, water)
+    )
+    atoms, owners = framework.atoms, framework.atom_slots
+    lengths = [
+        atoms.get_distance(i, j, mic=True)
+        for i, j in framework.bonds.tolist()
+        if atoms.symbols[[i, j]].get_chemical_formula() in ("OZn", "ZnO")
+        and slot in (owners[i], owners[j])
+    ]
+    assert len(lengths) == 2
+    assert 2.0 < min(lengths) <= max(lengths) < 2.2
 
 
 def test_a_rod_and_a_linker_can_both_be_missing(sql):  # noqa: F811

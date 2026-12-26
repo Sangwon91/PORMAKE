@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from ..blocks.building_block import BuildingBlock
     from ..blocks.periodic_block import PeriodicBlock
     from ..nets.topology import Topology
-    from ..web.defects import Defects
+    from ..web.defects import Defects, PlaceType
     from ..web.packings import Packing
 
 
@@ -84,19 +84,28 @@ def add_to(commands: arguments.Commands) -> None:
         "or 0-1=5; types with the same share are rounded together",
     )
     build.add_argument(
+        "--remove-nodes",
+        metavar="TYPE=AMOUNT",
+        action="append",
+        default=[],
+        help="leave out nodes of a type at random, such as 0=10%% or 0=5, with "
+        "their linkers; a rod or sheet counts as one",
+    )
+    build.add_argument(
         "--seed",
         metavar="N",
         type=arguments.seed,
         default=1,
-        help="another number draws other linkers, the same one draws the "
-        "same (default: %(default)s)",
+        help="another number draws other linkers and nodes, the same one draws "
+        "the same (default: %(default)s)",
     )
     build.add_argument(
         "--cap",
         metavar="CAP",
         default="H",
         help="what closes the open ends: an element, or a BLOCK with one "
-        "connection point (default: %(default)s)",
+        "connection point, such as C_water for metal atoms (default: "
+        "%(default)s)",
     )
     packing = build.add_argument_group(
         "packing",
@@ -235,7 +244,10 @@ def run(args: argparse.Namespace) -> None:
             raise SelectionError(
                 "only rods and sheets can be joined in several arrangements"
             )
-        if blocks.missing and 0 in blocks.missing.pools.values():
+        if blocks.missing and any(
+            blocks.missing.pools[t] == 0
+            for t in selection.defects.drawn_linkers
+        ):
             raise SelectionError(
                 "--remove-linkers is about an edge type without linkers that "
                 "could still be left out. Choose one with --edge, or leave "
@@ -280,16 +292,17 @@ def run(args: argparse.Namespace) -> None:
 def _read_defects(args: argparse.Namespace) -> "Defects":
     """Read what is to be left out."""
     from ..web.defects import Defects, parse_amount
-    from ..web.selection import parse_edge_type, parse_slot
+    from ..web.selection import parse_edge_type, parse_node_type, parse_slot
 
     slots = [
         parse_slot(text.strip())
         for item in args.remove
         for text in item.split(",")
     ]
-    amounts = arguments.split_pairs(
-        args.remove_linkers, parse_edge_type, "AMOUNT"
-    )
+    amounts: dict[PlaceType, str] = {
+        **arguments.split_pairs(args.remove_nodes, parse_node_type, "AMOUNT"),
+        **arguments.split_pairs(args.remove_linkers, parse_edge_type, "AMOUNT"),
+    }
     return Defects(
         slots=tuple(slots),
         drawn={t: parse_amount(text) for t, text in amounts.items()},

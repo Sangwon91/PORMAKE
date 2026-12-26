@@ -929,8 +929,8 @@ def _find_missing(
     except SelectionError as error:
         problem = {"problem": str(error), "choices": error.choices}
     drawn = {
-        format_edge_type(t): [len(slots), missing.pools[t]]
-        for t, slots in missing.drawn.items()
+        format_edge_type(t): [missing.counts[t], n]
+        for t, n in missing.pools.items()
     }
     facts: Facts = {
         "slots": sorted(missing.slots),
