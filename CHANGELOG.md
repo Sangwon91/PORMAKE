@@ -265,6 +265,13 @@ methods are the same as well. Please check these points:
   where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
   overlap otherwise. `pormake.rods_sheets.periodic_builder.find_doubts` tells what speaks
   against an arrangement.
+- Bonds between rods, sheets and linkers that have the length of their two elements. A pyridine
+  ring is 2.08 Å from the zinc atoms of `Zn2-bdc2`, as the dabco of the crystal is, and carbon is 1.80 Å
+  from the phosphorus atoms of a rod. `info["max_joint_length"]` holds the longest one, as for
+  `Builder`, and a warning names the elements if a length is unusual. The ring of MOF-74,
+  whose ends look alike, is the right way round for all metals.
+- `seconds=` for `PeriodicBuilder.build`, `build_by_type` and `build_all`: the search
+  gives up after this time with a `PeriodicBuildError`.
 - Longer rods, larger sheets and defects in them. A layer net that is repeated across its layers,
   such as `sql * (2, 1, 3)`, has a layer for each period of the rods, so every linker has a
   slot of its own; a chain does the same for sheets along `a` and `b`. `remove_linkers`,
