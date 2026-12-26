@@ -7,9 +7,15 @@ just above that limit, while a chlorine atom pushed into a carboxylate falls
 below it.
 """
 
+from collections.abc import Iterable, Mapping
+
+import ase
 import numpy as np
 from ase.data import vdw_radii
+from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import cKDTree
+
+from .edge_ends import Block
 
 CLASH_FRACTION = 0.75
 
@@ -26,7 +32,7 @@ MIN_CELL_HEIGHT = 2.0
 MAX_DENSITY = 0.3
 
 
-def clash_radii(numbers):
+def clash_radii(numbers: NDArray[np.int64]) -> NDArray[np.float64]:
     """Return per-atom radii whose sums are the smallest tolerated distances.
 
     Parameters
@@ -43,7 +49,9 @@ def clash_radii(numbers):
     return CLASH_FRACTION * np.where(np.isnan(radii), DEFAULT_RADIUS, radii)
 
 
-def number_parts(blocks):
+def number_parts(
+    blocks: Iterable[Block],
+) -> NDArray[np.int64]:
     """Number the parts of several blocks one after the other.
 
     Parameters
@@ -63,7 +71,7 @@ def number_parts(blocks):
     return np.concatenate(numbers)
 
 
-def has_room(n_atoms, cell):
+def has_room(n_atoms: int, cell: NDArray[np.float64]) -> bool:
     """Return whether a unit cell is large enough for its atoms.
 
     Parameters
@@ -81,7 +89,12 @@ def has_room(n_atoms, cell):
     )
 
 
-def total_overlap(atoms, bonds, bond_images, blocks=None):
+def total_overlap(
+    atoms: ase.Atoms,
+    bonds: ArrayLike,
+    bond_images: ArrayLike,
+    blocks: ArrayLike | None = None,
+) -> float:
     """Return how much the atoms of a framework overlap in total.
 
     Atoms at most two bonds apart are left out, as they are close anyway.
@@ -116,7 +129,13 @@ def total_overlap(atoms, bonds, bond_images, blocks=None):
     return 0.5 * float(np.sum((1.0 - fractions / CLASH_FRACTION) ** 2))
 
 
-def closest_contact(atoms, bonds, bond_images, blocks=None, lattices=None):
+def closest_contact(
+    atoms: ase.Atoms,
+    bonds: ArrayLike,
+    bond_images: ArrayLike,
+    blocks: ArrayLike | None = None,
+    lattices: Mapping[int, NDArray[np.float64]] | None = None,
+) -> float:
     """Return the shortest distance between atoms that are not bonded.
 
     The other parameters, and which pairs count, are those of
@@ -141,7 +160,14 @@ def closest_contact(atoms, bonds, bond_images, blocks=None, lattices=None):
     return float(np.min(fractions, initial=1.0))
 
 
-def _contacts(atoms, bonds, bond_images, blocks, limit, lattices=None):
+def _contacts(
+    atoms: ase.Atoms,
+    bonds: ArrayLike,
+    bond_images: ArrayLike,
+    blocks: ArrayLike | None,
+    limit: float,
+    lattices: Mapping[int, NDArray[np.float64]] | None = None,
+) -> NDArray[np.float64]:
     """Return the distances of all close pairs that are not bonded.
 
     They are fractions of the sum of the van der Waals radii, and those below
@@ -172,7 +198,7 @@ def _contacts(atoms, bonds, bond_images, blocks, limit, lattices=None):
     return limit * distances[apart] / sums
 
 
-def row_codes(rows):
+def row_codes(rows: NDArray[np.int64]) -> NDArray[np.int64]:
     """Return one integer for each row, the same one only for equal rows.
 
     They are much faster to look up than the rows themselves.
@@ -182,10 +208,18 @@ def row_codes(rows):
     rows -= rows.min(axis=0)
     sizes = rows.max(axis=0) + 1
     strides = np.append(np.cumprod(sizes[:0:-1])[::-1], 1)
-    return rows @ strides
+    codes: NDArray[np.int64] = rows @ strides
+    return codes
 
 
-def touching_pairs(positions, cell, radii, once=False):
+def touching_pairs(
+    positions: NDArray[np.float64],
+    cell: NDArray[np.float64],
+    radii: NDArray[np.float64],
+    once: bool = False,
+) -> tuple[
+    NDArray[np.int64], NDArray[np.int64], NDArray[np.float64], NDArray[np.int64]
+]:
     """Return all pairs of overlapping spheres in a crystal.
 
     It does the same as ``ase.neighborlist.neighbor_list``, whose memory grows
@@ -250,7 +284,9 @@ def touching_pairs(positions, cell, radii, once=False):
     return first, second, distances[keep], images
 
 
-def pairs_within_two_bonds(bonds, images):
+def pairs_within_two_bonds(
+    bonds: NDArray[np.int64], images: NDArray[np.int64]
+) -> NDArray[np.int64]:
     """Return rows of two atoms and the image of the second one.
 
     Every pair that is bonded or has a common neighbor is listed in both

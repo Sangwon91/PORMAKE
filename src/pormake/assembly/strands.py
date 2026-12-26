@@ -7,8 +7,10 @@ another material.
 """
 
 import numpy as np
+from numpy.typing import NDArray
 
 from .contacts import row_codes, touching_pairs
+from .rigid_blocks import Arrangement, RigidBlocks
 
 # In how many steps the way from one arrangement to the other is looked at.
 WAY_STEPS = 32
@@ -18,7 +20,7 @@ WAY_STEPS = 32
 SAME_PLANE = 1e-6
 
 
-def is_relinked(model, arrangement):
+def is_relinked(model: RigidBlocks, arrangement: Arrangement) -> bool:
     """Return whether strands passed each other on the way to an arrangement.
 
     A strand leads from the middle of a block to one of its joints. All of
@@ -47,7 +49,8 @@ def is_relinked(model, arrangement):
     )
     owners = np.append(model.first[:, 0], model.second[:, 0])
     pairs = np.column_stack([owners[first], owners[second], images])
-    apart = ~np.isin(*_codes_of(pairs, _chained(model)))
+    codes, chained = _codes_of(pairs, _chained(model))
+    apart = ~np.isin(codes, chained)
     first, second = first[apart], second[apart]
     shifts = (images[apart] @ cell)[:, None]
 
@@ -69,7 +72,9 @@ def is_relinked(model, arrangement):
     return bool(passages.any())
 
 
-def _strands(model, arrangement):
+def _strands(
+    model: RigidBlocks, arrangement: Arrangement
+) -> NDArray[np.float64]:
     """Return the fractional ends of the strands on both sides of all joints.
 
     Returns
@@ -92,10 +97,15 @@ def _strands(model, arrangement):
     joints = (first + second + shifts) / 2
     starts = middles[np.append(model.first[:, 0], model.second[:, 0])]
     stops = np.vstack([joints, joints - shifts])
-    return np.stack([starts, stops], axis=1) @ np.linalg.inv(cell)
+    ends: NDArray[np.float64] = np.stack(
+        [starts, stops], axis=1
+    ) @ np.linalg.inv(cell)
+    return ends
 
 
-def _near_pairs(ways, cell):
+def _near_pairs(
+    ways: NDArray[np.float64], cell: NDArray[np.float64]
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
     """List the strands that can meet, from the ends of their ways."""
     middles = ways.mean(axis=1)
     radii = np.linalg.norm(ways - middles[:, None], axis=2).max(axis=1)
@@ -106,7 +116,7 @@ def _near_pairs(ways, cell):
     return first[keep], second[keep], images[keep]
 
 
-def _chained(model):
+def _chained(model: RigidBlocks) -> NDArray[np.int64]:
     """List the pairs of blocks that are the same or joined to each other."""
     joints = np.column_stack(
         [model.first[:, 0], model.second[:, 0], model.images]
@@ -117,13 +127,15 @@ def _chained(model):
     return np.vstack([joints, back, same])
 
 
-def _codes_of(*tables):
+def _codes_of(*tables: NDArray[np.int64]) -> list[NDArray[np.int64]]:
     """Return one integer for each row of some tables."""
     codes = row_codes(np.vstack(tables))
     return np.split(codes, np.cumsum([len(t) for t in tables[:-1]]))
 
 
-def _heights(one, other):
+def _heights(
+    one: NDArray[np.float64], other: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return how far apart pairs of strands are across both of them.
 
     The sign tells the side. Parallel strands have none, which gives 0.
@@ -132,15 +144,18 @@ def _heights(one, other):
     sizes = np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1)
     apart = other[:, 0] - one[:, 0]
     volumes = np.einsum("mi,mi->m", np.cross(u, v), apart)
-    return volumes / np.maximum(sizes, SAME_PLANE)
+    heights: NDArray[np.float64] = volumes / np.maximum(sizes, SAME_PLANE)
+    return heights
 
 
-def _meet(one, other):
+def _meet(
+    one: NDArray[np.float64], other: NDArray[np.float64]
+) -> NDArray[np.bool_]:
     """Return whether strands in the same plane cross each other."""
     u, v = one[:, 1] - one[:, 0], other[:, 1] - other[:, 0]
     apart, normal = other[:, 0] - one[:, 0], np.cross(u, v)
     size = np.einsum("mi,mi->m", normal, normal)
-    crossed = size > 0
+    crossed: NDArray[np.bool_] = size > 0
     for side in (v, u):
         place = np.einsum("mi,mi->m", np.cross(apart, side), normal)
         crossed &= (place > 0) & (place < size)

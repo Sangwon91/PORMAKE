@@ -16,18 +16,20 @@ References
    computation for crystal nets, Acta Cryst. A 59, 351 (2003).
 """
 
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import NamedTuple
 
 import numpy as np
 import scipy.sparse
+from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import cKDTree
 
 from ..nets.operations import IDENTITY, NetGroup, name_space_group, subgroups_of
 from ..platform.time_limit import check_time
 from .joint_net import JointNet, kinds_of, rms_length
-from .rigid_blocks import STRAINS, Arrangement
+from .rigid_blocks import STRAINS, Arrangement, RigidBlocks
 from .scaler import FOLDING_VOLUME_FRACTION
 from .twist import unit
 
@@ -77,16 +79,16 @@ class Action:
         Their numbers in it.
     """
 
-    rotations: np.ndarray
-    turns: np.ndarray
-    hands: np.ndarray
-    bodies: np.ndarray
-    points: np.ndarray
-    cell: np.ndarray
+    rotations: NDArray[np.int64]
+    turns: NDArray[np.float64]
+    hands: NDArray[np.float64]
+    bodies: NDArray[np.integer]
+    points: NDArray[np.int64]
+    cell: NDArray[np.float64]
     group: NetGroup | None
-    members: np.ndarray
+    members: NDArray[np.int64]
 
-    def subset(self, members):
+    def subset(self, members: NDArray[np.int64]) -> "Action":
         """Return the action of some of the operations."""
         return Action(
             self.rotations[members],
@@ -99,7 +101,7 @@ class Action:
             self.members[members],
         )
 
-    def factors(self):
+    def factors(self) -> list[NDArray[np.int64]]:
         """Return short lists of operations whose products are all.
 
         Returns
@@ -115,7 +117,12 @@ class Action:
         lists = rotations, np.flatnonzero(kinds == 0)
         return [chosen for chosen in lists if len(chosen) > 1]
 
-    def mean(self, values, images, turns):
+    def mean(
+        self,
+        values: NDArray[np.float64],
+        images: NDArray[np.integer],
+        turns: NDArray[np.float64],
+    ) -> NDArray[np.float64]:
         """Return the mean of what all operations make of some vectors.
 
         Parameters
@@ -134,7 +141,7 @@ class Action:
             values = total / len(chosen)
         return values
 
-    def orbits(self):
+    def orbits(self) -> tuple[NDArray[np.integer], NDArray[np.int64]]:
         """Return the first image of each block and what leads back.
 
         Returns
@@ -150,10 +157,13 @@ class Action:
 
 
 class Subgroup(NamedTuple):
-    """A group and the numbers of its elements in the full group."""
+    """A group and the numbers of its elements in the full group.
 
-    group: NetGroup
-    members: np.ndarray
+    There is no group, but the identity, if equal places cannot be told apart.
+    """
+
+    group: NetGroup | None
+    members: NDArray[np.int64]
 
 
 class Symmetry:
@@ -177,7 +187,7 @@ class Symmetry:
         The group of all operations.
     """
 
-    def __init__(self, model):
+    def __init__(self, model: RigidBlocks) -> None:
         """Find the group."""
         self.model = model
         joints = np.hstack([model.first, model.second, model.images])
@@ -197,9 +207,9 @@ class Symmetry:
             operations = found if n_images <= MAX_IMAGES else IDENTITY
         group = NetGroup(operations, self.net) if unique is not None else None
         self.full = Subgroup(group, np.arange(group.order if group else 1))
-        self._symbols = {}
+        self._symbols: dict[bytes, str] = {}
 
-    def min_volume(self, cell):
+    def min_volume(self, cell: NDArray[np.float64]) -> float:
         """Return the volume below which the net counts as folded up.
 
         It is a fraction of the volume of the most open form, in which all
@@ -208,11 +218,11 @@ class Symmetry:
         must not lose more.
         """
         model = self.model
-        reach = sum(
+        first, second = (
             np.linalg.norm([model.points[b][p] for b, p in side], axis=1)
             for side in (model.first, model.second)
         )
-        size = rms_length(reach[:, None])
+        size = rms_length((first + second)[:, None])
         # Along directions without joints the cell keeps its size.
         given, widest = (
             np.linalg.det(edges @ edges.T) ** 0.5
@@ -222,9 +232,11 @@ class Symmetry:
             )
         )
         share = min(1.0, FOLDING_VOLUME_FRACTION * widest / given)
-        return share * abs(np.linalg.det(cell))
+        return share * abs(float(np.linalg.det(cell)))
 
-    def action(self, members, cell):
+    def action(
+        self, members: NDArray[np.int64], cell: NDArray[np.float64]
+    ) -> Action:
         """Return what some operations do in a cell made symmetric for them.
 
         Parameters
@@ -234,24 +246,30 @@ class Symmetry:
         cell : numpy.ndarray of shape (3, 3)
             Lattice vectors as rows.
         """
-        rotations, hands, bodies, points = (
-            table[members] for table in self._images
-        )
+        all_rotations, hands, bodies, points = self._images
+        rotations = all_rotations[members]
         cell = _symmetric_cell(cell, np.unique(rotations, axis=0))
         inverse = np.linalg.inv(cell)
         return Action(
             rotations,
             inverse @ np.swapaxes(rotations, 1, 2) @ cell,
-            hands,
-            bodies,
-            points,
+            hands[members],
+            bodies[members],
+            points[members],
             cell,
             self.full.group,
             members,
         )
 
     @cached_property
-    def _images(self):
+    def _images(
+        self,
+    ) -> tuple[
+        NDArray[np.int64],
+        NDArray[np.float64],
+        NDArray[np.integer],
+        NDArray[np.int64],
+    ]:
         """Return what all operations do, whatever the cell.
 
         Returns
@@ -261,6 +279,7 @@ class Symmetry:
             of :class:`Action`.
         """
         n, group = self.model.n, self.full.group
+        slots: NDArray[np.integer]
         if group is None:
             slots = np.arange(self.net.n_slots)[None]
             rotations, n_t = np.eye(3, dtype=int)[None], 1
@@ -275,7 +294,7 @@ class Symmetry:
         )
 
     @cached_property
-    def _point_numbers(self):
+    def _point_numbers(self) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
         """Return the numbers of the points on both sides of all joints."""
         starts = np.cumsum([0, *map(len, self.model.points)])
         return tuple(
@@ -283,7 +302,9 @@ class Symmetry:
             for side in (self.model.first, self.model.second)
         )
 
-    def _image_points(self, rotations, joints):
+    def _image_points(
+        self, rotations: NDArray[np.int64], joints: NDArray[np.int64]
+    ) -> NDArray[np.int64]:
         """Return the image of every connection point under operations.
 
         Parameters
@@ -310,7 +331,9 @@ class Symmetry:
             images[rows, second] = np.where(same, second[target], first[target])
         return images
 
-    def closed_groups(self, chosen):
+    def closed_groups(
+        self, chosen: Iterable[NDArray[np.int64]]
+    ) -> Iterator[NDArray[np.int64]]:
         """Yield those sets of operations that are groups.
 
         Parameters
@@ -323,7 +346,9 @@ class Symmetry:
             if self.full.group is None or _is_closed(self.full.group, members):
                 yield members
 
-    def images(self, members):
+    def images(
+        self, members: NDArray[np.int64]
+    ) -> Iterator[tuple[int, NDArray[np.int64]]]:
         """Yield what becomes of a group under all other operations.
 
         A cube that keeps only one of its threefold axes can keep any of the
@@ -355,7 +380,9 @@ class Symmetry:
             back = _inverse(group, element)
             yield element, np.sort(_products(group, coset, [back])[:, 0])
 
-    def image(self, shapes, element, arrangement):
+    def image(
+        self, shapes: "Shapes", element: int, arrangement: Arrangement
+    ) -> Arrangement:
         """Return an arrangement as one of the operations maps it.
 
         It is the same structure if the blocks have the symmetry. Otherwise
@@ -379,7 +406,7 @@ class Symmetry:
         comparison = shapes.compare(operation, arrangement)
         return symmetrized(self, operation, comparison, arrangement)
 
-    def common(self, comparison):
+    def common(self, comparison: "Comparison") -> Subgroup:
         """Return the group of the operations that all blocks can have.
 
         Blocks are bound to their joints, so an operation is ruled out if it
@@ -395,14 +422,17 @@ class Symmetry:
         Subgroup
             The full group if there is no such group.
         """
+        group = self.full.group
         elements = np.flatnonzero(np.isfinite(comparison.turns))
-        if len(elements) == len(comparison.turns) or not _is_closed(
-            self.full.group, elements
+        if (
+            group is None
+            or len(elements) == len(comparison.turns)
+            or not _is_closed(group, elements)
         ):
             return self.full
         return self.subgroup(elements)
 
-    def subgroup(self, members):
+    def subgroup(self, members: NDArray[np.int64]) -> Subgroup:
         """Return the group that consists of some operations.
 
         Parameters
@@ -418,7 +448,7 @@ class Symmetry:
             group.subgroup(members), _subset_elements(group, members)
         )
 
-    def subgroups(self, parent, seen):
+    def subgroups(self, parent: Subgroup, seen: set[bytes]) -> list[Subgroup]:
         """Return the maximal subgroups of a group, one of each kind.
 
         Parameters
@@ -440,7 +470,7 @@ class Symmetry:
                 found.append(Subgroup(group, members))
         return found
 
-    def symbol(self, members):
+    def symbol(self, members: NDArray[np.int64]) -> str:
         """Return the symbol of the group with the given elements.
 
         It is empty where there is no spglib, as in web browsers, but for
@@ -461,7 +491,9 @@ class Symmetry:
         return self._symbols[key]
 
 
-def _symmetric_cell(cell, rotations):
+def _symmetric_cell(
+    cell: NDArray[np.float64], rotations: NDArray[np.int64]
+) -> NDArray[np.float64]:
     """Return the cell closest to a given one that has a symmetry."""
     metrics = np.swapaxes(rotations, 1, 2) @ (cell @ cell.T) @ rotations
     symmetric = np.linalg.cholesky(metrics.mean(axis=0))
@@ -469,7 +501,9 @@ def _symmetric_cell(cell, rotations):
     return symmetric @ (left @ right)
 
 
-def cell_operations(cell, rotations, tolerance):
+def cell_operations(
+    cell: NDArray[np.float64], rotations: NDArray[np.int64], tolerance: float
+) -> NDArray[np.int64]:
     """Return which operations a cell has, whatever is in it.
 
     Parameters
@@ -493,7 +527,7 @@ def cell_operations(cell, rotations, tolerance):
     )
 
 
-def skew(cell, rotations):
+def skew(cell: NDArray[np.float64], rotations: NDArray[np.int64]) -> float:
     """Return how far a cell is from having a symmetry.
 
     Parameters
@@ -512,12 +546,19 @@ def skew(cell, rotations):
     return float(np.linalg.norm(strained - np.eye(3), 2))
 
 
-def _codes(vectors, modulus):
+def _codes(vectors: NDArray[np.int64], modulus: int) -> NDArray[np.int64]:
     """Return one integer for each translation modulo the cell."""
-    return (vectors % modulus) @ np.array([modulus**2, modulus, 1])
+    codes: NDArray[np.int64] = (vectors % modulus) @ np.array(
+        [modulus**2, modulus, 1]
+    )
+    return codes
 
 
-def _element(group, rotations, translations):
+def _element(
+    group: NetGroup,
+    rotations: NDArray[np.int64],
+    translations: NDArray[np.int64],
+) -> NDArray[np.int64]:
     """Return the numbers of elements given by rotation and translation."""
     codes = _codes(group.t, group.modulus)
     order = np.argsort(codes)
@@ -529,7 +570,9 @@ def _element(group, rotations, translations):
     return rotations * group.n_t + found
 
 
-def _products(group, first, second):
+def _products(
+    group: NetGroup, first: ArrayLike, second: ArrayLike
+) -> NDArray[np.int64]:
     """Return the elements that act like one element after another one.
 
     Parameters
@@ -554,7 +597,7 @@ def _products(group, first, second):
     )
 
 
-def _generated(group, generators):
+def _generated(group: NetGroup, generators: Iterable[int]) -> NDArray[np.int64]:
     """Return the numbers of all elements of the group that some generate."""
     found = np.zeros(group.order, dtype=bool)
     found[0] = True
@@ -574,7 +617,7 @@ def _generated(group, generators):
     return elements
 
 
-def _inverse(group, element):
+def _inverse(group: NetGroup, element: int) -> int:
     """Return the element that undoes another one."""
     back = int(np.argmin(group.product[element // group.n_t]))
     candidates = back * group.n_t + np.arange(group.n_t)
@@ -582,7 +625,7 @@ def _inverse(group, element):
     return int(candidates[np.argmin(left_over)])
 
 
-def _is_closed(group, members):
+def _is_closed(group: NetGroup, members: NDArray[np.int64]) -> bool:
     """Return whether the products of some elements are among them."""
     if len(members) in (1, group.order):
         return True
@@ -590,7 +633,9 @@ def _is_closed(group, members):
     return len(_generated(group, members)) == len(members)
 
 
-def _subset_elements(group, members):
+def _subset_elements(
+    group: NetGroup, members: NDArray[np.int64]
+) -> NDArray[np.int64]:
     """Return the elements in the order of ``group.subset(members)``."""
     p, t = np.divmod(members, group.n_t)
     rotations, first = np.unique(p, return_index=True)
@@ -617,17 +662,17 @@ class Comparison:
         image is another block or has the other hand.
     """
 
-    corrections: np.ndarray
-    rows: np.ndarray
-    turns: np.ndarray
+    corrections: NDArray[np.float64]
+    rows: NDArray[np.int64]
+    turns: NDArray[np.float64]
 
-    def subset(self, members):
+    def subset(self, members: NDArray[np.int64]) -> "Comparison":
         """Return the comparison for some of the operations."""
         return Comparison(
             self.corrections, self.rows[members], self.turns[members]
         )
 
-    def mean_correction(self):
+    def mean_correction(self) -> NDArray[np.float64]:
         """Return the mean of the corrections over all operations.
 
         Returns
@@ -641,7 +686,7 @@ class Comparison:
 class Shapes:
     """Compares blocks with their images under the operations of a group."""
 
-    def __init__(self, model):
+    def __init__(self, model: RigidBlocks) -> None:
         """Number the connection points and atoms of all blocks."""
         self.model = model
         self.owners = np.repeat(np.arange(model.n), [*map(len, model.points)])
@@ -650,7 +695,9 @@ class Shapes:
         # The angle of a hinge is free, so it has no shape to compare.
         self.solid = ~model.hinges
 
-    def compare(self, action, arrangement, exact=EXACT):
+    def compare(
+        self, action: Action, arrangement: Arrangement, exact: float = EXACT
+    ) -> Comparison:
         """Compare an arrangement with its images.
 
         An arrangement often has some operations already, such as the
@@ -674,7 +721,8 @@ class Shapes:
         compare_one = self._comparer(action, arrangement)
         group, n_operations = action.group, len(action.members)
         rows = np.full(n_operations, -1)
-        corrections, turns, compared = [], [], []
+        corrections: list[NDArray[np.float64]] = []
+        turns: list[float] = []
         if group is None or n_operations == 1:
             for g in range(n_operations):
                 correction, turn, _ = compare_one(g)
@@ -683,6 +731,7 @@ class Shapes:
             rows = np.arange(n_operations)
             return Comparison(np.array(corrections), rows, np.array(turns))
 
+        compared: list[int] = []
         place = np.full(group.order, -1)
         place[action.members] = np.arange(n_operations)
         kept, generators = np.zeros(1, dtype=int), []
@@ -709,7 +758,9 @@ class Shapes:
                 rows[images[rows[images] < 0]] = row
         return Comparison(np.array(corrections), rows, np.array(turns)[rows])
 
-    def _comparer(self, action, arrangement):
+    def _comparer(
+        self, action: Action, arrangement: Arrangement
+    ) -> Callable[[int], tuple[NDArray[np.float64], float, float]]:
         """Return a function that compares blocks with their images.
 
         Returns
@@ -731,13 +782,13 @@ class Shapes:
         number = np.full(len(self.owners), -1)
         number[rows] = np.arange(len(rows))
 
-        def compare(g):
+        def compare(g: int) -> tuple[NDArray[np.float64], float, float]:
             check_time()
             targets, turn = action.points[g][rows], action.turns[g]
             own, goal = points[:, number[targets]], self.owners[targets]
             images = points @ turn
             products = _summed_products(
-                n, np.tile(goal, 2), np.vstack(own), np.vstack(images)
+                n, np.tile(goal, 2), own.reshape(-1, 3), images.reshape(-1, 3)
             )
             rotation = self._block_rotations(products)
             more, fits, farthest = match_atoms(turn, action.bodies[g], rotation)
@@ -751,13 +802,20 @@ class Shapes:
 
         return compare
 
-    def _block_rotations(self, products):
+    def _block_rotations(
+        self, products: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
         """Return the rotations of all blocks. Hinges do not turn."""
         rotations = np.tile(np.eye(3), (len(products), 1, 1))
         rotations[self.solid] = best_rotations(products[self.solid])
         return rotations
 
-    def _atom_matcher(self, arrangement):
+    def _atom_matcher(
+        self, arrangement: Arrangement
+    ) -> Callable[
+        [NDArray[np.float64], NDArray[np.int64], NDArray[np.float64]],
+        tuple[NDArray[np.float64] | float, NDArray[np.bool_], float],
+    ]:
         """Return a function that finds the images of all atoms.
 
         Returns
@@ -777,12 +835,18 @@ class Shapes:
         atoms = _turned(model.atoms.vectors[solid], bodies, arrangement)
 
         # Other blocks and elements are far away in additional dimensions.
-        def labeled(positions, blocks):
+        def labeled(
+            positions: NDArray[np.float64], blocks: NDArray[np.int64]
+        ) -> NDArray[np.float64]:
             return np.column_stack([positions, 100.0 * blocks, 100.0 * numbers])
 
         tree = cKDTree(labeled(atoms, bodies)) if len(atoms) else None
 
-        def match(turn, images, rotations):
+        def match(
+            turn: NDArray[np.float64],
+            images: NDArray[np.int64],
+            rotations: NDArray[np.float64],
+        ) -> tuple[NDArray[np.float64] | float, NDArray[np.bool_], float]:
             fits = np.ones(model.n, dtype=bool)
             if tree is None:
                 return 0.0, fits, 0.0
@@ -806,7 +870,9 @@ class Shapes:
 
         return match
 
-    def average(self, action, arrangement):
+    def average(
+        self, action: Action, arrangement: Arrangement
+    ) -> tuple[list[NDArray[np.float64]], list[NDArray[np.float64]]]:
         """Return connection points that have the symmetry of a group.
 
         They are the means over all blocks that are mapped to each block.
@@ -826,17 +892,29 @@ class Shapes:
             )
             solid = self.solid[self.owners]
             means.append(np.where(solid[:, None], mean, vectors))
-        means[1] = unit(means[1])
+        points, directions = means
         ends = np.cumsum([*map(len, self.model.points)])[:-1]
-        return tuple(np.split(mean, ends) for mean in means)
+        return np.split(points, ends), np.split(unit(directions), ends)
 
 
-def _turned(vectors, bodies, arrangement):
+def _turned(
+    vectors: NDArray[np.float64],
+    bodies: NDArray[np.int64],
+    arrangement: Arrangement,
+) -> NDArray[np.float64]:
     """Return vectors in space that are given in the frames of blocks."""
-    return np.einsum("mi,mij->mj", vectors, arrangement.rotations[bodies])
+    turned: NDArray[np.float64] = np.einsum(
+        "mi,mij->mj", vectors, arrangement.rotations[bodies]
+    )
+    return turned
 
 
-def _summed_products(n, bodies, vectors, others):
+def _summed_products(
+    n: int,
+    bodies: NDArray[np.int64],
+    vectors: NDArray[np.float64],
+    others: NDArray[np.float64],
+) -> NDArray[np.float64]:
     """Return the sum of the outer products of vectors for each block."""
     products = (vectors[:, :, None] * others[:, None]).reshape(-1, 9)
     places = 9 * bodies[:, None] + np.arange(9)
@@ -845,13 +923,16 @@ def _summed_products(n, bodies, vectors, others):
     ).reshape(n, 3, 3)
 
 
-def _angles(rotations):
+def _angles(rotations: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return the angles of rotation matrices in degrees."""
     trace = np.trace(rotations, axis1=1, axis2=2)
-    return np.degrees(np.arccos(np.clip((trace - 1) / 2, -1, 1)))
+    angles: NDArray[np.float64] = np.degrees(
+        np.arccos(np.clip((trace - 1) / 2, -1, 1))
+    )
+    return angles
 
 
-def best_rotations(products):
+def best_rotations(products: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return proper rotations that turn vectors onto others.
 
     Parameters
@@ -867,7 +948,12 @@ def best_rotations(products):
     return left @ right
 
 
-def symmetrized(symmetry, action, comparison, arrangement):
+def symmetrized(
+    symmetry: Symmetry,
+    action: Action,
+    comparison: Comparison,
+    arrangement: Arrangement,
+) -> Arrangement:
     """Return the mean of an arrangement and all its images.
 
     Parameters
@@ -897,7 +983,9 @@ def symmetrized(symmetry, action, comparison, arrangement):
     )
 
 
-def symmetric_motions(action, layers):
+def symmetric_motions(
+    action: Action, layers: NDArray[np.float64]
+) -> scipy.sparse.csr_matrix:
     """Return the motions of all blocks and the cell that keep a symmetry.
 
     Every block moves as the first of its equivalents, turned by the
@@ -939,16 +1027,18 @@ def symmetric_motions(action, layers):
         columns.append(np.full(6, count))
         entries.append(strain)
         count += 1
-    rows, columns, entries = (
+    all_rows, all_columns, all_entries = (
         np.concatenate([np.ravel(part) for part in parts])
         for parts in (rows, columns, entries)
     )
     return scipy.sparse.csr_matrix(
-        (entries, (rows, columns)), shape=(6 * n + 6, count)
+        (all_entries, (all_rows, all_columns)), shape=(6 * n + 6, count)
     )
 
 
-def breaking_motions(action, subgroup, layers):
+def breaking_motions(
+    action: Action, subgroup: Action, layers: NDArray[np.float64]
+) -> scipy.sparse.csr_matrix:
     """Return the motions that keep a subgroup but not the whole group.
 
     Parameters
@@ -971,14 +1061,16 @@ def breaking_motions(action, subgroup, layers):
     return scipy.sparse.csr_matrix(motions @ vectors[:, values < 0.5])
 
 
-def kept_directions(turns):
+def kept_directions(turns: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return an orthonormal basis of the vectors that a group keeps."""
     projector = turns.mean(axis=0)
     values, vectors = np.linalg.eigh((projector + projector.T) / 2)
     return vectors[:, values > 0.5].T
 
 
-def kept_strains(action, layers):
+def kept_strains(
+    action: Action, layers: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the strains of a cell that keep a symmetry and layers apart."""
     images = np.einsum("gji,kjl,glm->gkim", action.turns, STRAINS, action.turns)
     projector = np.einsum("gkim,lim->kl", images, STRAINS) / len(images)

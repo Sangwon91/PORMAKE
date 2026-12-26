@@ -26,14 +26,27 @@ number ``exp(2j * t)`` captures exactly that. It is 0 for a group without a
 plane.
 """
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from types import EllipsisType
 
 import numpy as np
 from ase.data import vdw_radii
 from ase.neighborlist import primitive_neighbor_list
+from numpy.typing import ArrayLike, NDArray
 
+from ..blocks.building_block import BuildingBlock
+from ..nets.topology import Topology
 from .choice import SAME_COST, nearly
 from .contacts import DEFAULT_RADIUS, clash_radii, has_room
+from .edge_ends import (
+    BlockPoint,
+    Blocks,
+    EdgeEnds,
+    Image,
+    Permutations,
+    filled,
+)
 
 # A group counts as planar when its bonds spread out of their best plane by
 # less than this fraction of their spread within it. Among the bundled blocks
@@ -110,6 +123,10 @@ REFERENCE = np.array([1.0, np.sqrt(2.0), np.pi])
 SAME_SIDE = 1e-3
 
 
+#: Returns the overlap of a linker with others at each of some twists.
+type Clash = Callable[[ArrayLike], NDArray[np.float64]]
+
+
 @dataclass(frozen=True, slots=True)
 class Tips:
     """What the neighbor across a joint sees of a block.
@@ -135,13 +152,16 @@ class Tips:
         Their atomic numbers.
     """
 
-    planes: np.ndarray
-    depths: np.ndarray
-    offsets: np.ndarray
-    bonds: np.ndarray
-    numbers: np.ndarray
+    planes: NDArray[np.complex128]
+    depths: NDArray[np.float64]
+    offsets: NDArray[np.complex128]
+    bonds: NDArray[np.int64]
+    numbers: NDArray[np.int64]
 
-    def __getitem__(self, index):
+    def __getitem__(
+        self,
+        index: int | slice | tuple[slice | EllipsisType | None, ...] | None,
+    ) -> "Tips":
         """Return some of the orientations, or add an axis to them."""
         return Tips(
             self.planes[index],
@@ -151,7 +171,7 @@ class Tips:
             self.numbers[index],
         )
 
-    def turned(self, twists):
+    def turned(self, twists: ArrayLike) -> "Tips":
         """Return the tips turned about the axis by each of several angles."""
         turns = np.exp(1j * np.asarray(twists))
         return Tips(
@@ -191,18 +211,18 @@ class Groups:
         sides are conjugated with each other. Two caps are not.
     """
 
-    normals: np.ndarray
-    vectors: np.ndarray
-    bonds: np.ndarray
-    numbers: np.ndarray
-    attached: list
-    bonded: list
-    corners: tuple
-    frame: np.ndarray
+    normals: NDArray[np.float64]
+    vectors: NDArray[np.float64]
+    bonds: NDArray[np.int64]
+    numbers: NDArray[np.int64]
+    attached: list[int]
+    bonded: list[list[int]]
+    corners: tuple[int, int, int]
+    frame: NDArray[np.float64]
     is_straight: bool
     joins_nodes: bool
 
-    def moved(self, bb):
+    def moved(self, bb: BuildingBlock) -> "Groups":
         """Return the groups of a copy of the block that was turned or shifted.
 
         This is much faster than :func:`connection_groups`.
@@ -216,7 +236,13 @@ class Groups:
             frame=frame,
         )
 
-    def tips(self, points, frame, side, rotations=None):
+    def tips(
+        self,
+        points: int | NDArray[np.int64],
+        frame: NDArray[np.float64],
+        side: int,
+        rotations: NDArray[np.float64] | None = None,
+    ) -> Tips:
         """Return what a neighbor sees of some connection points.
 
         Parameters
@@ -250,7 +276,7 @@ class Groups:
         )
 
 
-def connection_groups(bb):
+def connection_groups(bb: BuildingBlock) -> Groups:
     """Return the :class:`Groups` of a building block."""
     bonded = _bonded(bb)
     hidden = set(bb.connection_point_indices.tolist())
@@ -288,7 +314,7 @@ def connection_groups(bb):
     )
 
 
-def _is_bonded_through(attached, bonded):
+def _is_bonded_through(attached: list[int], bonded: list[list[int]]) -> bool:
     """Return whether bonds lead from one end of a linker to the other."""
     first, second = attached
     if first < 0 or second < 0:
@@ -300,7 +326,7 @@ def _is_bonded_through(attached, bonded):
     return second in reached
 
 
-def _find_corners(positions):
+def _find_corners(positions: NDArray[np.float64]) -> tuple[int, int, int]:
     """Return three atoms that span a large triangle, if there are any."""
     first = 0
     arms = positions - positions[first]
@@ -309,7 +335,9 @@ def _find_corners(positions):
     return first, second, int(np.argmax(np.sum(heights**2, axis=1)))
 
 
-def _frame_of(positions, corners):
+def _frame_of(
+    positions: NDArray[np.float64], corners: tuple[int, int, int]
+) -> NDArray[np.float64]:
     """Return a frame, as rows, that turns with the atoms of a block.
 
     If all atoms lie on a line, the frame only follows the line.
@@ -322,14 +350,14 @@ def _frame_of(positions, corners):
     return np.array([axis, cross(up, axis), up])
 
 
-def groups_by_slot(bbs):
+def groups_by_slot(bbs: Blocks) -> list[Groups | None]:
     """Return the groups of all blocks. Slots often share a block."""
     blocks = {id(bb): bb for bb in bbs if bb is not None}
     groups = {key: connection_groups(bb) for key, bb in blocks.items()}
     return [None if bb is None else groups[id(bb)] for bb in bbs]
 
 
-def connection_normals(bb):
+def connection_normals(bb: BuildingBlock) -> NDArray[np.float64]:
     """Return the normal of the planar group at each connection point.
 
     The group consists of the atom a connection point is attached to and the
@@ -362,16 +390,21 @@ def connection_normals(bb):
     )
 
 
-def _bonded(bb):
+def _bonded(bb: BuildingBlock) -> list[list[int]]:
     """Return, for every atom of a block, the atoms it is bonded to."""
-    bonded = [[] for _ in range(bb.n_atoms)]
+    bonded: list[list[int]] = [[] for _ in range(bb.n_atoms)]
     for i, j in bb.bonds:
         bonded[i].append(int(j))
         bonded[j].append(int(i))
     return bonded
 
 
-def _group_normal(positions, bonded, point, atom):
+def _group_normal(
+    positions: NDArray[np.float64],
+    bonded: list[list[int]],
+    point: int,
+    atom: int,
+) -> NDArray[np.float64]:
     """Return the unit normal of the group next to a connection point.
 
     ``atom`` is the one that ``point`` is attached to.
@@ -395,7 +428,9 @@ def _group_normal(positions, bonded, point, atom):
     return np.zeros(3)
 
 
-def joint_energy(first, second, gap=0.0):
+def joint_energy(
+    first: Tips, second: Tips, gap: float = 0.0
+) -> NDArray[np.float64]:
     """Return how uncomfortable the twist of a joint is.
 
     Parameters
@@ -443,10 +478,15 @@ def joint_energy(first, second, gap=0.0):
         (depths[0] + depths[1] + gap) ** 2 + across.real**2 + across.imag**2
     )
     contacts = np.maximum(limits - distances, 0.0) ** 2
-    return energy + CONTACT_WEIGHT * np.sum(contacts, axis=(-2, -1))
+    costs: NDArray[np.float64] = energy + CONTACT_WEIGHT * np.sum(
+        contacts, axis=(-2, -1)
+    )
+    return costs
 
 
-def preferred_twist(energy, bends=0.0):
+def preferred_twist(
+    energy: NDArray[np.float64], bends: NDArray[np.float64] | float = 0.0
+) -> float:
     """Return the first angle at which an energy is about as low as possible.
 
     Turning to one side is often as good as turning to the other. Slight
@@ -474,10 +514,11 @@ def preferred_twist(energy, bends=0.0):
     # left of the curvature, and the point stays where it is.
     curvature = max(before - 2 * here + after, 0.0)
     shift = (before - after) * curvature / (2 * (curvature**2 + SAME_COST**2))
-    return TWISTS[best] + np.clip(shift, -1.0, 1.0) * TWISTS[1]
+    angle: float = TWISTS[best] + np.clip(shift, -1.0, 1.0) * TWISTS[1]
+    return angle
 
 
-def _coplanar_twist(first, second):
+def _coplanar_twist(first: Tips, second: Tips) -> float | None:
     """Return the smallest turn of the second plane into the first one.
 
     Of two planes at right angles, both turns are the smallest. Then it is the
@@ -486,18 +527,21 @@ def _coplanar_twist(first, second):
     turn = np.conj(second.planes) * first.planes
     if np.abs(turn) < 1e-6:
         return None
-    angle = np.angle(turn)
+    angle = float(np.angle(turn))
     return (angle + 2 * np.pi if angle < SAME_SIDE - np.pi else angle) / 2
 
 
-def is_straight(bb):
+def is_straight(bb: BuildingBlock) -> bool:
     """Return whether all atoms of a linker lie on its axis."""
     first, second = bb.connection_points
     offsets = np.cross(bb.atoms.positions - first, unit(second - first))
-    return np.linalg.norm(offsets, axis=1).max() < STRAIGHT_LINKER_RADIUS
+    straight: bool = (
+        np.linalg.norm(offsets, axis=1).max() < STRAIGHT_LINKER_RADIUS
+    )
+    return straight
 
 
-def stand_up(linker):
+def stand_up(linker: BuildingBlock) -> BuildingBlock:
     """Return a copy of a linker in a position that its atoms define.
 
     Its axis runs along x and the plane in which most of it lies has a fixed
@@ -523,7 +567,9 @@ def stand_up(linker):
     return linker
 
 
-def _split(linker):
+def _split(
+    linker: BuildingBlock,
+) -> tuple[NDArray[np.float64], NDArray[np.complex128]]:
     """Return how far atoms are along the axis of a linker, and across it.
 
     The second number is complex, for the last two vectors of its frame.
@@ -534,7 +580,7 @@ def _split(linker):
     return along, right + 1j * up
 
 
-def _heavier_side(linker):
+def _heavier_side(linker: BuildingBlock) -> complex:
     """Return in which direction most of a linker lies next to its axis.
 
     The complex number is zero if both sides are alike.
@@ -544,7 +590,8 @@ def _heavier_side(linker):
     # Atoms count more towards the second end, or else a linker with the same
     # group on either side would have none.
     weights = numbers * (1 + along / max(np.ptp(along), 1e-6))
-    return weights @ across / max(numbers.sum(), 1)
+    side: complex = weights @ across / max(numbers.sum(), 1)
+    return side
 
 
 @dataclass(frozen=True, slots=True)
@@ -580,28 +627,29 @@ class _Rod:
 
     slot: int
     is_straight: bool
-    center: np.ndarray
-    frame: np.ndarray
-    body: np.ndarray
-    joints: tuple
-    bonds: list
-    adjacent: list
+    center: NDArray[np.float64]
+    frame: NDArray[np.float64]
+    body: NDArray[np.float64]
+    joints: tuple[tuple[Tips, Tips], ...]
+    bonds: list[tuple[NDArray[np.float64], NDArray[np.float64]]]
+    adjacent: list[tuple[int, int, Image, int]]
     side: complex
 
-    def positions(self, twist):
+    def positions(self, twist: float) -> NDArray[np.float64]:
         """Return the atoms after turning the linker by an angle (radians)."""
         cos, sin = np.cos(twist), np.sin(twist)
         turn = np.array([[1, 0, 0], [0, cos, sin], [0, -sin, cos]])
-        return self.center + self.body @ turn @ self.frame
+        atoms: NDArray[np.float64] = self.center + self.body @ turn @ self.frame
+        return atoms
 
-    def energy(self, twists):
+    def energy(self, twists: ArrayLike) -> NDArray[np.float64]:
         """Return the energy of both joints for an array of angles."""
         return self.bend_energy(twists) + sum(
             joint_energy(node, linker.turned(twists))
             for node, linker in self.joints
         )
 
-    def bend_energy(self, twists):
+    def bend_energy(self, twists: ArrayLike) -> NDArray[np.float64]:
         """Return the part of the energy that is due to bent bonds.
 
         The bonds of a bent linker leave it at an angle to the axis, and only
@@ -616,7 +664,7 @@ class _Rod:
             energy += BEND_WEIGHT * bends**2
         return energy
 
-    def best_twist(self):
+    def best_twist(self) -> float:
         """Return the twist of lowest energy.
 
         Twists to both sides are often equally good. If the bonds are bent
@@ -640,7 +688,13 @@ class _Rod:
         )
 
 
-def lay_linkers(edges, cell, bbs, permutations, groups=None):
+def lay_linkers(
+    edges: Sequence[EdgeEnds],
+    cell: NDArray[np.float64],
+    bbs: Blocks,
+    permutations: Permutations,
+    groups: Sequence[Groups | None] | None = None,
+) -> dict[int, BuildingBlock]:
     """Lay linkers between placed nodes and turn them to fit in.
 
     Every linker gets the twist that suits the groups it is bonded to best,
@@ -676,51 +730,49 @@ def lay_linkers(edges, cell, bbs, permutations, groups=None):
 
     laid = {}
     for rod, twist in zip(rods, twists, strict=True):
-        laid[rod.slot] = bbs[rod.slot].copy()
+        laid[rod.slot] = filled(bbs, rod.slot).copy()
         laid[rod.slot].atoms.set_positions(rod.positions(twist))
     return laid
 
 
-def _mount(edge, cell, bbs, groups, permutations):
+def _mount(
+    edge: EdgeEnds,
+    cell: NDArray[np.float64],
+    bbs: Blocks,
+    groups: Sequence[Groups | None],
+    permutations: Permutations,
+) -> _Rod:
     """Return the linker of an edge, ready to be turned about its axis."""
-    linker = bbs[edge.slot]
+    linker, own = filled(bbs, edge.slot), filled(groups, edge.slot)
     order = np.asarray(permutations[edge.slot])
     first, second = linker.connection_points[order]
-    points = [
-        permutations[node][connection]
-        for node, connection in zip(edge.nodes, edge.connections, strict=True)
-    ]
+    ends = edge.points(permutations)
     start, stop = (
-        bbs[node].connection_points[point]
-        for node, point in zip(edge.nodes, points, strict=True)
+        filled(bbs, node).connection_points[point] for node, point in ends
     )
     stop = stop + np.array(edge.image) @ cell
 
     joints, bonds, adjacent = [], [], []
-    own = groups[edge.slot]
     frame, own_frame = axis_frame(stop - start), axis_frame(second - first)
-    for node, image, point, own_point, side in zip(
-        edge.nodes,
-        ((0, 0, 0), edge.image),
-        points,
-        order,
-        (1, -1),
-        strict=True,
+    for (node, point), image, own_point, side in zip(
+        ends, ((0, 0, 0), edge.image), order, (1, -1), strict=True
     ):
+        there = filled(groups, node)
         joints.append(
             (
-                groups[node].tips(point, frame, side),
+                there.tips(point, frame, side),
                 own.tips(own_point, own_frame, -side),
             )
         )
-        atom = groups[node].attached[point]
+        atom = there.attached[point]
         own_atom = own.attached[own_point]
         if atom < 0 or own_atom < 0:
             continue
-        _, out = _hook(bbs[node], groups[node], point)
+        _, out = _hook(filled(bbs, node), there, point)
         _, back = _hook(linker, own, own_point)
-        bonds.append((frame @ out, own_frame @ back))
-        near = (atom, *groups[node].bonded[atom])
+        if out is not None and back is not None:
+            bonds.append((frame @ out, own_frame @ back))
+        near = (atom, *there.bonded[atom])
         adjacent += [(own_atom, node, image, k) for k in near]
         adjacent += [(k, node, image, atom) for k in own.bonded[own_atom]]
 
@@ -753,10 +805,10 @@ class _Crowd:
         Where the atoms currently are.
     """
 
-    rows: dict
-    atoms: dict
-    radii: np.ndarray
-    positions: np.ndarray
+    rows: dict[int, slice]
+    atoms: dict[int, NDArray[np.int64]]
+    radii: NDArray[np.float64]
+    positions: NDArray[np.float64]
 
 
 @dataclass(frozen=True, slots=True)
@@ -776,13 +828,15 @@ class _Surroundings:
         real atoms of the linker and in ``rows``.
     """
 
-    slots: set
-    rows: np.ndarray
-    shifts: np.ndarray
-    bonded: np.ndarray
+    slots: set[int]
+    rows: NDArray[np.int64]
+    shifts: NDArray[np.float64]
+    bonded: NDArray[np.int64]
 
 
-def _avoid_clashes(rods, cell, bbs):
+def _avoid_clashes(
+    rods: Sequence[_Rod], cell: NDArray[np.float64], bbs: Blocks
+) -> list[float]:
     """Return a twist for every linker that keeps its atoms clear of others.
 
     Linkers start with the best twist for their joints. Those that overlap
@@ -812,8 +866,9 @@ def _avoid_clashes(rods, cell, bbs):
             if rod.slot not in unsettled:
                 continue
             unsettled.remove(rod.slot)
-            clash = _clash_function(rod, crowd, surroundings[n])
-            now = CLASH_WEIGHT * clash(twists[n])
+            around = filled(surroundings, n)
+            clash = _clash_function(rod, crowd, around)
+            now = float(CLASH_WEIGHT * clash(twists[n]))
             if now <= NO_CLASH:
                 continue
             if n not in known:
@@ -827,13 +882,21 @@ def _avoid_clashes(rods, cell, bbs):
                 crowd.atoms[rod.slot]
             ]
             if abs(twists[n] - before) > SAME_TWIST:
-                unsettled |= can_turn & surroundings[n].slots
+                unsettled |= can_turn & around.slots
         if not unsettled:
             break
     return twists
 
 
-def _turn_away(rod, clash, twist, now, tried, energies, bends):
+def _turn_away(
+    rod: _Rod,
+    clash: Clash,
+    twist: float,
+    now: float,
+    tried: NDArray[np.float64],
+    energies: NDArray[np.float64],
+    bends: NDArray[np.float64],
+) -> float:
     """Find the twist at which a linker has the most room.
 
     Parameters
@@ -861,12 +924,19 @@ def _turn_away(rod, clash, twist, now, tried, energies, bends):
     left = np.min(clashes + others - least) / MAX_REST
     allowance = MAX_BEND_FOR_ROOM * max(1.0 - left, 0.0)
 
-    def rate(energies, bends, clashes):
+    def rate(
+        energies: NDArray[np.float64],
+        bends: NDArray[np.float64],
+        clashes: NDArray[np.float64],
+    ) -> NDArray[np.float64]:
         """Return the costs of some twists."""
         rest = (energies - bends + clashes - least) / MAX_REST
-        return energies + clashes + allowance * np.clip(rest, 0.0, 1.0)
+        costs: NDArray[np.float64] = (
+            energies + clashes + allowance * np.clip(rest, 0.0, 1.0)
+        )
+        return costs
 
-    def rate_at(twists):
+    def rate_at(twists: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return the costs of an array of twists."""
         return rate(
             rod.energy(twists),
@@ -897,7 +967,7 @@ def _turn_away(rod, clash, twist, now, tried, energies, bends):
     return found
 
 
-def _first_valley(costs, same=0.0):
+def _first_valley(costs: NDArray[np.float64], same: float = 0.0) -> int:
     """Return the index of the first valley that is as deep as any other.
 
     If a linker can turn to either side of an atom, both valleys are the same but
@@ -917,7 +987,9 @@ def _first_valley(costs, same=0.0):
     return int(np.argmax(is_valley & (inner <= nearly(inner.min()))))
 
 
-def _gather(rods, twists, bbs):
+def _gather(
+    rods: Sequence[_Rod], twists: Sequence[float], bbs: Blocks
+) -> _Crowd:
     """Return the real atoms of all blocks with linkers at given twists."""
     placed = {
         rod.slot: rod.positions(twist)
@@ -938,7 +1010,12 @@ def _gather(rods, twists, bbs):
     return _Crowd(rows, atoms, np.concatenate(radii), np.concatenate(positions))
 
 
-def _find_surroundings(rods, crowd, cell, with_own_images=False):
+def _find_surroundings(
+    rods: Sequence[_Rod],
+    crowd: _Crowd,
+    cell: NDArray[np.float64],
+    with_own_images: bool = False,
+) -> list[_Surroundings | None]:
     """Return the :class:`_Surroundings` of every rod, or None without any.
 
     The periodic images of the rod itself turn along with it. They are only
@@ -961,7 +1038,7 @@ def _find_surroundings(rods, crowd, cell, with_own_images=False):
     first, second, shifts = primitive_neighbor_list(
         "ijS", (True,) * 3, cell, np.array(list(centers.values())), reaches
     )
-    found = {slot: [] for slot in slots}
+    found: dict[int, list[tuple[int, Image]]] = {slot: [] for slot in slots}
     for i, j, shift in zip(first, second, shifts.tolist(), strict=True):
         if i != j or with_own_images:
             found[slots[i]].append((slots[j], tuple(shift)))
@@ -973,7 +1050,12 @@ def _find_surroundings(rods, crowd, cell, with_own_images=False):
     ]
 
 
-def _surround(rod, crowd, cell, near):
+def _surround(
+    rod: _Rod,
+    crowd: _Crowd,
+    cell: NDArray[np.float64],
+    near: list[tuple[int, Image]],
+) -> _Surroundings:
     """Return the :class:`_Surroundings` of a rod.
 
     ``near`` lists the slot and the lattice translation of all blocks close by.
@@ -997,7 +1079,7 @@ def _surround(rod, crowd, cell, near):
     )
 
 
-def _clash_function(rod, crowd, around):
+def _clash_function(rod: _Rod, crowd: _Crowd, around: _Surroundings) -> Clash:
     """Return a function from twists of a linker to its overlap with others.
 
     On a full turn, most atoms never come near any other. Only the pairs that
@@ -1041,7 +1123,7 @@ def _clash_function(rod, crowd, around):
     cosine = (right * other_right + up * other_up)[close]
     sine = (right * other_up - up * other_right)[close]
 
-    def clash(twists):
+    def clash(twists: ArrayLike) -> NDArray[np.float64]:
         """Return the overlap at each twist."""
         twists = np.asarray(twists)[..., np.newaxis]
         squares = base - 2 * (cosine * np.cos(twists) + sine * np.sin(twists))
@@ -1068,11 +1150,17 @@ class JointReport:
         and of the squares of gaps and bends, with their weights.
     """
 
-    residuals: np.ndarray
+    residuals: NDArray[np.float64]
     strain: float
 
 
-def measure_joints(topology, edges, bbs, permutations, groups=None):
+def measure_joints(
+    topology: Topology,
+    edges: Sequence[EdgeEnds],
+    bbs: Blocks,
+    permutations: Permutations,
+    groups: Sequence[Groups | None] | None = None,
+) -> JointReport:
     """Measure how far all joints are from what the blocks prefer.
 
     Parameters
@@ -1098,66 +1186,67 @@ def measure_joints(topology, edges, bbs, permutations, groups=None):
     residuals = np.full((topology.n_slots, 2), np.nan)
     strain = 0.0
 
-    def twist(first, second, gap=0.0):
+    def twist(first: Tips, second: Tips, gap: float = 0.0) -> float:
         """Return the residual of a joint and add its energy to the strain."""
         nonlocal strain
         residual, energy = _compare_with_preferred(first, second, gap)
         strain += energy
         return residual
 
-    def shape(first, second, shift):
+    def shape(
+        first: BlockPoint,
+        second: BlockPoint,
+        shift: NDArray[np.float64] | float,
+    ) -> None:
         """Add the gap and the bend between two connection points."""
         nonlocal strain
         (here, out), (there, back) = (
-            _hook(bbs[slot], groups[slot], point)
+            _hook(filled(bbs, slot), filled(groups, slot), point)
             for slot, point in (first, second)
         )
         strain += STRETCH_WEIGHT * np.sum((there + shift - here) ** 2)
         # Blocks that only touch have a distance but no angle.
         if out is not None and back is not None:
-            strain += BEND_WEIGHT * _bend(out @ back) ** 2
+            strain += float(BEND_WEIGHT * _bend(out @ back) ** 2)
 
     for edge in edges:
-        starts, stops = (
-            (node, permutations[node][connection])
-            for node, connection in zip(
-                edge.nodes, edge.connections, strict=True
-            )
-        )
+        starts, stops = edge.points(permutations)
         shift = np.array(edge.image) @ cell
         linker = bbs[edge.slot]
         if linker is None:
             axis = topology.neighbor_list[edge.slot][1].distance_vector
             shape(starts, stops, shift)
         else:
-            ends = [(edge.slot, point) for point in permutations[edge.slot]]
-            first, second = linker.connection_points[
-                np.asarray(permutations[edge.slot])
-            ]
+            order = np.asarray(permutations[edge.slot])
+            ends = [(edge.slot, point) for point in order]
+            first, second = linker.connection_points[order]
             axis = second - first
             shape(starts, ends[0], 0.0)
             shape(ends[1], stops, shift)
 
         frame = axis_frame(axis)
-        nodes = [
-            groups[slot].tips(point, frame, side)
+        near, far = (
+            filled(groups, slot).tips(point, frame, side)
             for (slot, point), side in ((starts, 1), (stops, -1))
-        ]
-        if linker is None:
-            residuals[edge.slot] = twist(*nodes)
-        elif groups[edge.slot].joins_nodes:
-            residuals[edge.slot] = twist(*nodes, np.linalg.norm(axis))
+        )
+        own = groups[edge.slot]
+        if own is None:
+            residuals[edge.slot] = twist(near, far)
+        elif own.joins_nodes:
+            residuals[edge.slot] = twist(near, far, np.linalg.norm(axis))
         else:
             residuals[edge.slot] = [
-                twist(node, groups[slot].tips(point, frame, side))
-                for node, (slot, point), side in zip(
-                    nodes, ends, (-1, 1), strict=True
+                twist(node, own.tips(point, frame, side))
+                for node, point, side in zip(
+                    (near, far), order, (-1, 1), strict=True
                 )
             ]
     return JointReport(residuals, strain)
 
 
-def _compare_with_preferred(first, second, gap):
+def _compare_with_preferred(
+    first: Tips, second: Tips, gap: float
+) -> tuple[float, float]:
     """Return how far a joint is from its preferred twist.
 
     Returns
@@ -1170,8 +1259,8 @@ def _compare_with_preferred(first, second, gap):
     """
     start = _coplanar_twist(first, second)
     twists = np.append((start or 0.0) + TWISTS, 0.0)
-    *scan, now = joint_energy(first, second.turned(twists), gap)
-    scan = np.array(scan)
+    energies = joint_energy(first, second.turned(twists), gap)
+    scan, now = energies[:-1], energies[-1]
     # The scan may just miss the lowest energy, and nothing is better than that.
     energy = max(float(now - scan.min()), 0.0)
     if start is None:
@@ -1182,12 +1271,14 @@ def _compare_with_preferred(first, second, gap):
     return abs(angles[0] - angles[1]), energy
 
 
-def _bend(cosine):
+def _bend(cosine: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return the angle between two halves of a bond and a straight line."""
     return np.arccos(np.clip(-cosine, -1.0, 1.0))
 
 
-def _hook(bb, groups, point):
+def _hook(
+    bb: BuildingBlock, groups: Groups, point: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
     """Return a connection point and the direction of the bond through it.
 
     There is no direction at an open end.
@@ -1198,7 +1289,7 @@ def _hook(bb, groups, point):
     return here, unit(here - bb.atoms.positions[groups.attached[point]])
 
 
-def axis_frame(axis):
+def axis_frame(axis: ArrayLike) -> NDArray[np.float64]:
     """Return a right-handed frame, as rows, whose first vector is an axis.
 
     The other two follow from a fixed direction in space, so parallel axes
@@ -1212,13 +1303,18 @@ def axis_frame(axis):
     return np.array([axis, cross(up, axis), up])
 
 
-def unit(vectors):
+def unit(vectors: ArrayLike) -> NDArray[np.float64]:
     """Return vectors scaled to length one."""
     vectors = np.asarray(vectors, dtype=float)
-    return vectors / np.linalg.norm(vectors, axis=-1, keepdims=True)
+    scaled: NDArray[np.float64] = vectors / np.linalg.norm(
+        vectors, axis=-1, keepdims=True
+    )
+    return scaled
 
 
-def cross(a, b):
+def cross(
+    a: NDArray[np.float64], b: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the cross product of two vectors.
 
     Many times faster than :func:`numpy.cross` for a single pair.

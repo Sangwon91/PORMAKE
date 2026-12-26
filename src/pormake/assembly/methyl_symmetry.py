@@ -18,16 +18,20 @@ never from the hydrogen atoms, since how these are drawn means nothing.
 
 import heapq
 import itertools
+from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
 import numpy as np
 from ase.data import vdw_radii
+from numpy.typing import NDArray
 
-from ..nets.operations import subgroups_of
+from ..blocks.building_block import BuildingBlock
+from ..nets.operations import NetGroup, subgroups_of
 from ..platform.time_limit import check_time
 from .atom_symmetry import PlacedAtoms, atom_kinds
 from .choice import SAME_COST, nearly
 from .contacts import CLASH_FRACTION, clash_radii, touching_pairs
+from .edge_ends import Blocks, filled
 from .joint_symmetry import _subset_elements
 from .methyl import gather_methyls, moved_blocks
 from .twist import CLASH_WEIGHT
@@ -81,6 +85,13 @@ MAX_UNEVEN = 30.0
 HYDROGEN = vdw_radii[1]
 
 
+#: Takes states, hands and turns, and returns the states of the images.
+type _Move = Callable[
+    [NDArray[np.int64], NDArray[np.float64], NDArray[np.float64]],
+    NDArray[np.int64],
+]
+
+
 class _Groups(NamedTuple):
     """Methyl groups as perfect threefold rotors.
 
@@ -96,22 +107,22 @@ class _Groups(NamedTuple):
         the axis, and from the axis.
     """
 
-    centers: np.ndarray
-    axes: np.ndarray
-    starts: np.ndarray
-    along: np.ndarray
-    across: np.ndarray
+    centers: NDArray[np.float64]
+    axes: NDArray[np.float64]
+    starts: NDArray[np.float64]
+    along: NDArray[np.float64]
+    across: NDArray[np.float64]
 
-    def subset(self, rows):
+    def subset(self, rows: NDArray[np.int64]) -> "_Groups":
         """Return some of the groups."""
         return _Groups(*(values[rows] for values in self))
 
     @property
-    def sides(self):
+    def sides(self) -> NDArray[np.float64]:
         """The direction of a hydrogen atom at 90 degrees."""
         return np.cross(self.axes, self.starts)
 
-    def hydrogen(self, angles):
+    def hydrogen(self, angles: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return the hydrogen atoms at some angles.
 
         Parameters
@@ -128,7 +139,8 @@ class _Groups(NamedTuple):
         arms += np.einsum("mkh,mi->mkhi", np.sin(turns), self.sides)
         arms *= self.across[:, None, None, None]
         tops = self.centers + self.along[:, None] * self.axes
-        return tops[:, None, None] + arms
+        hydrogen: NDArray[np.float64] = tops[:, None, None] + arms
+        return hydrogen
 
 
 class _Images(NamedTuple):
@@ -144,13 +156,55 @@ class _Images(NamedTuple):
         A group at angle ``a`` is mapped to one at angle ``hand * a + turn``.
     """
 
-    groups: np.ndarray
-    hands: np.ndarray
-    turns: np.ndarray
+    groups: NDArray[np.integer]
+    hands: NDArray[np.float64]
+    turns: NDArray[np.float64]
 
-    def subset(self, members):
+    def subset(self, members: NDArray[np.int64]) -> "_Images":
         """Return the images under some of the operations."""
-        return _Images(*(values[members] for values in self))
+        return _Images(
+            self.groups[members], self.hands[members], self.turns[members]
+        )
+
+
+class _StillAtoms(NamedTuple):
+    """Atoms that do not turn next to methyl groups.
+
+    Attributes
+    ----------
+    groups : numpy.ndarray of int, shape (q,)
+        The number of the methyl group.
+    positions : numpy.ndarray of shape (q, 3)
+        Where the atom is.
+    radii : numpy.ndarray of shape (q,)
+        Its radius.
+    away : numpy.ndarray of bool, shape (q,)
+        Whether it belongs to another block.
+    """
+
+    groups: NDArray[np.int64]
+    positions: NDArray[np.float64]
+    radii: NDArray[np.float64]
+    away: NDArray[np.bool_]
+
+
+class _GroupPairs(NamedTuple):
+    """Methyl groups next to each other.
+
+    Attributes
+    ----------
+    first, second : numpy.ndarray of int, shape (p,)
+        Their numbers.
+    shifts : numpy.ndarray of shape (p, 3)
+        How far the second one is shifted from where it is listed.
+    away : numpy.ndarray of bool, shape (p,)
+        Whether they belong to different blocks.
+    """
+
+    first: NDArray[np.int64]
+    second: NDArray[np.int64]
+    shifts: NDArray[np.float64]
+    away: NDArray[np.bool_]
 
 
 class _Neighbors(NamedTuple):
@@ -158,21 +212,22 @@ class _Neighbors(NamedTuple):
 
     Attributes
     ----------
-    others : tuple of numpy.ndarray
-        Atoms that do not turn: the number of the group, the position and the
-        radius of the atom, and whether it belongs to another block.
-    pairs : tuple of numpy.ndarray
-        Pairs of groups: their numbers, the shift of the second one, and whether
-        they belong to different blocks.
+    others : _StillAtoms
+    pairs : _GroupPairs
     weight : float
         How much a pair counts, less than 1 if it is listed more than once.
     """
 
-    others: tuple
-    pairs: tuple
+    others: _StillAtoms
+    pairs: _GroupPairs
     weight: float = 1.0
 
-    def reduced(self, own, copied, centers):
+    def reduced(
+        self,
+        own: NDArray[np.int64],
+        copied: NDArray[np.int64],
+        centers: NDArray[np.float64],
+    ) -> "_Neighbors":
         """Return the same for a smaller cell.
 
         Parameters
@@ -186,19 +241,19 @@ class _Neighbors(NamedTuple):
         """
         is_own = np.zeros(len(copied), dtype=bool)
         is_own[own] = True
-        number, *more = self.others
+        number, positions, radii, away = self.others
         rows = is_own[number]
-        others = copied[number[rows]], *(values[rows] for values in more)
+        others = _StillAtoms(
+            copied[number[rows]], positions[rows], radii[rows], away[rows]
+        )
         first, second, shifts, away = self.pairs
         # Each group of the smaller cell needs all of its neighbors.
         first, second = np.append(first, second), np.append(second, first)
         shifts, away = np.vstack([shifts, -shifts]), np.tile(away, 2)
         rows = is_own[first]
-        first, second, shifts, away = (
-            values[rows] for values in (first, second, shifts, away)
-        )
-        shifts = shifts + centers[second] - centers[own[copied[second]]]
-        pairs = copied[first], copied[second], shifts, away
+        first, second = first[rows], second[rows]
+        shifts = shifts[rows] + centers[second] - centers[own[copied[second]]]
+        pairs = _GroupPairs(copied[first], copied[second], shifts, away[rows])
         return _Neighbors(others, pairs, 0.5 * self.weight)
 
 
@@ -218,12 +273,12 @@ class _Ratings(NamedTuple):
         For these.
     """
 
-    own: np.ndarray
-    first: np.ndarray
-    second: np.ndarray
-    pairs: np.ndarray
+    own: NDArray[np.float64]
+    first: NDArray[np.int64]
+    second: NDArray[np.int64]
+    pairs: NDArray[np.float64]
 
-    def of(self, states):
+    def of(self, states: NDArray[np.int64]) -> tuple[float, float, float]:
         """Return the three numbers for one state of every group."""
         own = self.own[:, np.arange(len(states)), states]
         rows = np.arange(len(self.first))
@@ -238,13 +293,15 @@ class _Ratings(NamedTuple):
 class _Choice(NamedTuple):
     """States of all groups that some operations keep, and what they cost."""
 
-    states: np.ndarray
+    states: NDArray[np.int64]
     energy: float
     overlap: float
     contact: float
 
 
-def turn_together(bbs, cell):
+def turn_together(
+    bbs: Blocks, cell: NDArray[np.float64]
+) -> dict[int, BuildingBlock]:
     """Turn methyl groups so that they follow the symmetry of a structure.
 
     Their hydrogen atoms also become equal: they get the mean bond length and
@@ -263,14 +320,18 @@ def turn_together(bbs, cell):
         Maps the places in the list of all blocks with methyl groups to new
         ones.
     """
-    methyls, starts, positions, numbers = gather_methyls(bbs)
-    methyls = [m for m in methyls if _is_threefold(positions, *m[1:])]
+    found = gather_methyls(bbs)
+    if found is None:
+        return {}
+    _, starts, positions, numbers = found
+    methyls = [m for m in found.groups if _is_threefold(positions, *m[1:])]
     if not methyls:
         return {}
     slots, parents, atoms, light = map(np.array, zip(*methyls, strict=True))
-    kinds = _kinds_of_atoms([bbs[slot] for slot in starts])
+    blocks = {slot: filled(bbs, slot) for slot in starts}
+    kinds = _kinds_of_atoms([*blocks.values()])
     owners = np.repeat(
-        np.arange(len(starts)), [len(bbs[slot].atoms) for slot in starts]
+        np.arange(len(starts)), [len(bb.atoms) for bb in blocks.values()]
     )
     turning = np.zeros(len(numbers), dtype=bool)
     turning[light] = True
@@ -280,7 +341,7 @@ def turn_together(bbs, cell):
     axes /= np.linalg.norm(axes, axis=1)[:, None]
     directions = np.empty_like(axes)
     for n, (slot, atom) in enumerate(zip(slots, atoms, strict=True)):
-        rows = slice(starts[slot], starts[slot] + len(bbs[slot].atoms))
+        rows = slice(starts[slot], starts[slot] + len(blocks[slot].atoms))
         others = positions[rows][~turning[rows]]
         directions[n] = _direction(others - positions[atom], axes[n])
     groups = _Groups(
@@ -300,7 +361,12 @@ def turn_together(bbs, cell):
     return moved_blocks(bbs, dict.fromkeys(slots.tolist()), starts, positions)
 
 
-def _follow_symmetry(placed, atoms, groups, around):
+def _follow_symmetry(
+    placed: PlacedAtoms,
+    atoms: NDArray[np.int64],
+    groups: _Groups,
+    around: _Neighbors,
+) -> NDArray[np.float64]:
     """Return the angles of all groups that keep the most operations.
 
     The smallest cell comes first. It is quick, and has operations that a
@@ -358,7 +424,10 @@ def _follow_symmetry(placed, atoms, groups, around):
             or (gains == (0, 0) and energy <= nearly(whole.energy))
         ):
             return angles
-    return whole.angles + _angles_from(groups, whole.starts)
+    result: NDArray[np.float64] = whole.angles + _angles_from(
+        groups, whole.starts
+    )
+    return result
 
 
 class _Turned(NamedTuple):
@@ -382,11 +451,13 @@ class _Turned(NamedTuple):
     different: int
     energy: float
     overlap: float
-    starts: np.ndarray
-    angles: np.ndarray
+    starts: NDArray[np.float64]
+    angles: NDArray[np.float64]
 
 
-def _turn_by(group, placed, groups, around):
+def _turn_by(
+    group: NetGroup, placed: PlacedAtoms, groups: _Groups, around: _Neighbors
+) -> _Turned:
     """Turn methyl groups by the largest possible part of a group.
 
     Parameters
@@ -408,12 +479,19 @@ def _turn_by(group, placed, groups, around):
     )
     images = _images_of(groups, group.slot_permutations, operations)
     m = len(groups.axes)
-    angles = np.tile(np.arange(N_STATES) * float(STEP), (m, 1))
+    angles: NDArray[np.float64] = np.tile(
+        np.arange(N_STATES) * float(STEP), (m, 1)
+    )
 
-    def coarse(states, hands, turns):
+    def coarse(
+        states: NDArray[np.int64],
+        hands: NDArray[np.float64],
+        turns: NDArray[np.float64],
+    ) -> NDArray[np.int64]:
         """Return the states that operations make of states."""
         moved = np.rint(turns / STEP).astype(int)
-        return (hands.astype(int) * states + moved) % N_STATES
+        images: NDArray[np.int64] = hands.astype(int) * states + moved
+        return images % N_STATES
 
     fixed = placed.count_fixed(group) + _count_fixed_hydrogen(images)
     members, choice = _best_choice(
@@ -424,30 +502,36 @@ def _turn_by(group, placed, groups, around):
     chosen = angles[np.arange(m), choice.states]
     chosen = hands * chosen[lead] + turns
 
-    def fine(states, hands, turns):
+    def fine(
+        states: NDArray[np.int64],
+        hands: NDArray[np.float64],
+        turns: NDArray[np.float64],
+    ) -> NDArray[np.int64]:
         """Return the same for small turns."""
         return np.where(hands > 0, states, OPPOSITE[states])
 
-    choice = _choose(
+    refined = _choose(
         _rate(groups, chosen[:, None] + SMALL_STEPS, around),
         images,
         fine,
         np.zeros(m, dtype=int),
     )
+    # No turn at all is always possible.
+    assert refined is not None
     return _Turned(
         len(members),
         _count_different(fixed, members),
-        choice.energy,
-        choice.overlap,
+        refined.energy,
+        refined.overlap,
         groups.starts,
-        chosen + SMALL_STEPS[choice.states],
+        chosen + SMALL_STEPS[refined.states],
     )
 
 
 # --- Groups and their images ------------------------------------------------
 
 
-def _kinds_of_atoms(bbs):
+def _kinds_of_atoms(bbs: Sequence[BuildingBlock]) -> NDArray[np.int64]:
     """Return a number for each atom of all blocks, see :func:`atom_kinds`."""
     keys = [
         (bb.atoms.numbers.tobytes(), np.asarray(bb.bonds).tobytes())
@@ -458,20 +542,24 @@ def _kinds_of_atoms(bbs):
     return np.concatenate([kinds[key] for key in keys])
 
 
-def _cartesian(group, cell):
+def _cartesian(
+    group: NetGroup, cell: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return matrices for row vectors, one for every operation of a group."""
     rotations = np.swapaxes(group.operations.rotations, 1, 2)
     left, _, right = np.linalg.svd(np.linalg.inv(cell) @ rotations @ cell)
     return np.repeat(left @ right, group.n_t, axis=0)
 
 
-def _least_along(axis):
+def _least_along(axis: NDArray[np.float64]) -> int:
     """Return the first Cartesian axis that is as far from a vector as any."""
     size = np.abs(axis)
     return int(np.argmax(size <= size.min() + 1e-3))
 
 
-def _direction(offsets, axis):
+def _direction(
+    offsets: NDArray[np.float64], axis: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return a direction across an axis that the atoms around it give.
 
     It stays the same if these are turned by 60 degrees or mirrored, as a
@@ -504,10 +592,17 @@ def _direction(offsets, axis):
     # Of the six directions the one next to an odd angle is taken. No symmetry
     # puts two of them equally far from it.
     angle = (np.angle(total * np.exp(-1j * ODD_ANGLE)) + ODD_ANGLE) / 6
-    return np.cos(angle) * start + np.sin(angle) * side
+    direction: NDArray[np.float64] = (
+        np.cos(angle) * start + np.sin(angle) * side
+    )
+    return direction
 
 
-def _complete(groups, images, operations):
+def _complete(
+    groups: _Groups,
+    images: NDArray[np.integer],
+    operations: NDArray[np.float64],
+) -> NDArray[np.float64]:
     """Return the directions of all groups, also of those without their own.
 
     One of several equivalent groups takes the direction of a mirror plane on
@@ -533,22 +628,30 @@ def _complete(groups, images, operations):
     return starts
 
 
-def _angles_from(groups, starts):
+def _angles_from(
+    groups: _Groups, starts: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the angles (degrees) of some directions.
 
     Groups without a direction of their own take these.
     """
     missing = ~groups.starts.any(axis=1)
     groups.starts[missing] = starts[missing]
-    return np.degrees(
+    angles: NDArray[np.float64] = np.degrees(
         np.arctan2(
             np.einsum("mi,mi->m", starts, groups.sides),
             np.einsum("mi,mi->m", starts, groups.starts),
         )
     )
+    return angles
 
 
-def _is_threefold(positions, parent, atom, light):
+def _is_threefold(
+    positions: NDArray[np.float64],
+    parent: int,
+    atom: int,
+    light: NDArray[np.int64],
+) -> bool:
     """Return whether hydrogen atoms are evenly spread around an axis."""
     axis = positions[atom] - positions[parent]
     axis /= np.linalg.norm(axis)
@@ -562,7 +665,13 @@ def _is_threefold(positions, parent, atom, light):
     return bool(np.abs(angles - 120).max() <= MAX_UNEVEN)
 
 
-def _mean_arms(positions, atoms, light, axes, kinds):
+def _mean_arms(
+    positions: NDArray[np.float64],
+    atoms: NDArray[np.int64],
+    light: NDArray[np.int64],
+    axes: NDArray[np.float64],
+    kinds: NDArray[np.int64],
+) -> list[NDArray[np.float64]]:
     """Return how far hydrogen atoms are along the axes and from them.
 
     These are means over all groups of one kind, whose images would not be
@@ -579,7 +688,11 @@ def _mean_arms(positions, atoms, light, axes, kinds):
     ]
 
 
-def _images_of(groups, images, operations):
+def _images_of(
+    groups: _Groups,
+    images: NDArray[np.integer],
+    operations: NDArray[np.float64],
+) -> _Images:
     """Return what operations do to methyl groups, as :class:`_Images`."""
     moved = np.einsum("mi,gij->gmj", groups.starts, operations)
     turns = np.arctan2(
@@ -590,26 +703,30 @@ def _images_of(groups, images, operations):
     return _Images(images, hands, np.degrees(turns))
 
 
-def _count_fixed_hydrogen(images):
+def _count_fixed_hydrogen(images: _Images) -> NDArray[np.int64]:
     """Return how many of their hydrogen atoms stay under each operation.
 
     A mirror plane along the axis of a group holds one of its atoms, and a
     threefold axis none.
     """
     stay = images.groups == np.arange(images.groups.shape[1])
-    fixed = np.count_nonzero(stay, axis=1)
+    fixed: NDArray[np.int64] = np.count_nonzero(stay, axis=1)
     # The first operation is the identity.
     fixed[1:][images.hands[1:] > 0] = 0
     fixed[0] *= 3
     return fixed
 
 
-def _count_different(fixed, members):
+def _count_different(
+    fixed: NDArray[np.int64], members: NDArray[np.int64]
+) -> int:
     """Return how many different atoms some operations leave."""
     return round(float(np.mean(fixed[members])))
 
 
-def _leaders(images):
+def _leaders(
+    images: _Images,
+) -> tuple[NDArray[np.integer], NDArray[np.float64], NDArray[np.float64]]:
     """Return the first image of each methyl group and what leads back.
 
     Returns
@@ -629,8 +746,15 @@ def _leaders(images):
 
 
 def _find_neighbors(
-    groups, positions, numbers, cell, solid, atoms, parents, owners
-):
+    groups: _Groups,
+    positions: NDArray[np.float64],
+    numbers: NDArray[np.int64],
+    cell: NDArray[np.float64],
+    solid: NDArray[np.int64],
+    atoms: NDArray[np.int64],
+    parents: NDArray[np.int64],
+    owners: NDArray[np.int64],
+) -> _Neighbors:
     """Return what the hydrogen atoms of each group may touch.
 
     Returns
@@ -648,7 +772,7 @@ def _find_neighbors(
     away = images.any(axis=1)
     counts = (i >= 0) & (away | ((j != parents[i]) & (j != atoms[i])))
     i, j, images, away = i[counts], j[counts], images[counts], away[counts]
-    others = (
+    others = _StillAtoms(
         i,
         positions[j] + images @ cell,
         radii[j],
@@ -656,10 +780,12 @@ def _find_neighbors(
     )
     i, j, _, images = touching_pairs(groups.centers, cell, reach, once=True)
     away = images.any(axis=1) | (owners[atoms[i]] != owners[atoms[j]])
-    return _Neighbors(others, (i, j, images @ cell, away))
+    return _Neighbors(others, _GroupPairs(i, j, images @ cell, away))
 
 
-def _rate(groups, angles, around):
+def _rate(
+    groups: _Groups, angles: NDArray[np.float64], around: _Neighbors
+) -> _Ratings:
     """Rate the methyl groups at some angles each, as :class:`_Ratings`."""
     hydrogen = groups.hydrogen(angles)
     m, k = angles.shape
@@ -690,7 +816,12 @@ def _rate(groups, angles, around):
     return _Ratings(own, first, second, both)
 
 
-def _costs(steps, limits, away, axes):
+def _costs(
+    steps: NDArray[np.float64],
+    limits: NDArray[np.float64] | float,
+    away: NDArray[np.bool_],
+    axes: tuple[int, ...],
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """Return the energy, the overlap and the closest contact of atoms.
 
     Parameters
@@ -721,7 +852,13 @@ def _costs(steps, limits, away, axes):
 # --- Choice -----------------------------------------------------------------
 
 
-def _best_choice(group, images, fixed, ratings, move):
+def _best_choice(
+    group: NetGroup,
+    images: _Images,
+    fixed: NDArray[np.int64],
+    ratings: _Ratings,
+    move: _Move,
+) -> tuple[NDArray[np.int64], _Choice]:
     """Return the largest group of operations that methyl groups can follow.
 
     Parameters
@@ -744,11 +881,12 @@ def _best_choice(group, images, fixed, ratings, move):
         The best states. Of several groups of that size, the one counts that
         leaves the fewest atoms different.
     """
-    alone = None
-    found, size = [], 0
+    alone: _Choice | None = None
+    found: list[tuple[NDArray[np.int64], _Choice]] = []
+    size = 0
     count = itertools.count()
     queue = [(-group.order, next(count), group, np.arange(group.order))]
-    seen = set()
+    seen: set[bytes] = set()
     for _ in range(MAX_GROUPS):
         if not queue or -queue[0][0] < size:
             break
@@ -758,11 +896,10 @@ def _best_choice(group, images, fixed, ratings, move):
         if choice is not None:
             if choice.overlap > SAME_COST and alone is None:
                 # The groups may need to turn one by one.
-                alone = _choose(
-                    ratings, images.subset([0]), move, choice.states
-                )
+                alone = _choose_alone(ratings, images, move, choice.states)
             if (
-                choice.overlap <= SAME_COST
+                alone is None
+                or choice.overlap <= SAME_COST
                 or order == -1
                 or (
                     choice.overlap <= nearly(alone.overlap)
@@ -783,9 +920,8 @@ def _best_choice(group, images, fixed, ratings, move):
                     queue, (-child.order, next(count), child, smaller)
                 )
     if not found:
-        members = np.zeros(1, dtype=int)
-        choice = alone or _choose(ratings, images.subset(members), move)
-        return members, choice
+        choice = alone or _choose_alone(ratings, images, move)
+        return np.zeros(1, dtype=int), choice
     different = [_count_different(fixed, members) for members, _ in found]
     found = [
         one
@@ -795,7 +931,12 @@ def _best_choice(group, images, fixed, ratings, move):
     return found[_first_low(np.array([c.energy for _, c in found]))]
 
 
-def _choose(ratings, images, move, start=None):
+def _choose(
+    ratings: _Ratings,
+    images: _Images,
+    move: _Move,
+    start: NDArray[np.int64] | None = None,
+) -> _Choice | None:
     """Choose a state for every methyl group so that operations are kept.
 
     Parameters
@@ -835,7 +976,24 @@ def _choose(ratings, images, move, start=None):
     return _Choice(states, *ratings.of(states))
 
 
-def _first_low(costs):
+def _choose_alone(
+    ratings: _Ratings,
+    images: _Images,
+    move: _Move,
+    start: NDArray[np.int64] | None = None,
+) -> _Choice:
+    """Choose a state for every methyl group without any operation.
+
+    The parameters are those of :func:`_choose`.
+    """
+    identity = images.subset(np.zeros(1, dtype=int))
+    choice = _choose(ratings, identity, move, start)
+    # Every group can have the symmetry of the identity.
+    assert choice is not None
+    return choice
+
+
+def _first_low(costs: NDArray[np.float64]) -> int:
     """Return the first cost that is as low as any other."""
     return int(np.argmax(costs <= nearly(np.min(costs))))
 
@@ -854,7 +1012,13 @@ class _Sets:
         Which states each set can have.
     """
 
-    def __init__(self, ratings, orbit, states, allowed):
+    def __init__(
+        self,
+        ratings: _Ratings,
+        orbit: NDArray[np.int64],
+        states: NDArray[np.int64],
+        allowed: NDArray[np.bool_],
+    ) -> None:
         """Add up what the states of the sets and of pairs of them cost."""
         n, k = allowed.shape
         self.allowed = allowed
@@ -879,11 +1043,15 @@ class _Sets:
         codes, place = np.unique(codes, return_inverse=True)
         sums = np.zeros((len(codes), k, k))
         np.add.at(sums, place, tables)
-        self.around = [[] for _ in range(n)]
+        self.around: list[list[tuple[int, NDArray[np.float64]]]] = [
+            [] for _ in range(n)
+        ]
         for code, table in zip(codes.tolist(), sums, strict=True):
             self.around[code // n].append((code % n, table))
 
-    def solve(self, start=None):
+    def solve(
+        self, start: NDArray[np.int64] | None = None
+    ) -> NDArray[np.int64]:
         """Return the best states that are found, one for each set.
 
         The states are chosen one after the other, each to suit those before,
@@ -901,9 +1069,10 @@ class _Sets:
         costs = np.array([self._cost(chosen) for chosen in tried])
         return np.array(tried[_first_low(costs)])
 
-    def _order(self):
+    def _order(self) -> list[int]:
         """Return all sets so that each is next to earlier ones if possible."""
-        order, waiting = [], []
+        order: list[int] = []
+        waiting: list[int] = []
         left = dict.fromkeys(range(len(self.own)))
         while left:
             one = waiting.pop(0) if waiting else next(iter(left))
@@ -913,14 +1082,14 @@ class _Sets:
                 waiting += [other for other, _ in self.around[one]]
         return order
 
-    def _grown(self, order, state):
+    def _grown(self, order: list[int], state: int) -> list[int]:
         """Return states that are chosen one after the other."""
         chosen = {order[0]: state}
         for one in order[1:]:
             chosen[one] = _first_low(self._costs(one, chosen))
         return [chosen[one] for one in range(len(order))]
 
-    def _improved(self, chosen):
+    def _improved(self, chosen: list[int]) -> list[int]:
         """Return states of which no single one can be improved."""
         for _ in range(MAX_SWEEPS):
             before = list(chosen)
@@ -933,15 +1102,17 @@ class _Sets:
                 break
         return chosen
 
-    def _costs(self, one, chosen):
+    def _costs(
+        self, one: int, chosen: list[int] | dict[int, int]
+    ) -> NDArray[np.float64]:
         """Return what each state of a set costs next to those of others."""
-        costs = self.own[one].copy()
+        costs: NDArray[np.float64] = self.own[one].copy()
         for other, table in self.around[one]:
             if isinstance(chosen, list) or other in chosen:
                 costs += table[:, chosen[other]]
         return costs
 
-    def _cost(self, chosen):
+    def _cost(self, chosen: list[int]) -> float:
         """Return what the states of all sets cost together."""
         total = 0.0
         for one, state in enumerate(chosen):

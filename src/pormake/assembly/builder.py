@@ -33,14 +33,19 @@ nothing settles.
 """
 
 import math
+from collections.abc import Sequence
+from typing import TypedDict, Unpack
 
 import numpy as np
+
+from ..nets.topology import Topology
 
 # Scripts for version 0.2 find it here, too.
 from ..platform.local_structure import LocalStructure as LocalStructure
 from ..platform.log import logger
 from .alike import turn_methyls_together
 from .build_input import (
+    GivenPermutations,
     check_input,
     check_permutations,
     permutations_by_slot,
@@ -50,6 +55,7 @@ from .build_input import (
 )
 from .capping import find_stand_ins
 from .cells import place_blocks, repeat
+from .edge_ends import Block
 from .exchange import exchange
 
 # Others find it here, next to the builder that warns of worse fits.
@@ -61,13 +67,32 @@ from .locator import Locator
 from .report import describe, report_mirrored, warn_of_doubts
 from .scaler import Scaler
 from .task import Options, make_task
-from .typed_blocks import blocks_by_slot, warn_missing_linkers
+from .typed_blocks import (
+    EdgeBlocks,
+    NodeBlocks,
+    blocks_by_slot,
+    warn_missing_linkers,
+)
 
 # Up to this number of atoms, a larger cell is taken without asking.
 MAX_ENLARGED_ATOMS = 5000
 
 
 # bb: building block.
+class _BuildOptions(TypedDict, total=False):
+    """The options of :meth:`Builder.build`, which says what they mean."""
+
+    permutations: GivenPermutations | None
+    accuracy: int
+    wrap: bool
+    optimize_orientation: bool
+    gap: float
+    mirror: bool | None
+    settle: bool
+    symmetrize: float | bool
+    max_enlarged_atoms: int
+
+
 class Builder:
     """Orchestrate assembly of a framework from blocks and a topology.
 
@@ -109,7 +134,9 @@ class Builder:
     # knows the hands of these blocks, such as the decomposer, sets this.
     keeps_given_hands = False
 
-    def __init__(self, locator=None, scaler=None):
+    def __init__(
+        self, locator: Locator | None = None, scaler: Scaler | None = None
+    ) -> None:
         """Store the locator and scaler, creating defaults if needed."""
         if locator is None:
             self.locator = Locator()
@@ -121,7 +148,12 @@ class Builder:
         else:
             self.scaler = scaler
 
-    def make_bbs_by_type(self, topology, node_bbs, edge_bbs=None):
+    def make_bbs_by_type(
+        self,
+        topology: Topology,
+        node_bbs: NodeBlocks,
+        edge_bbs: EdgeBlocks | None = None,
+    ) -> list[Block | None]:
         """Build the per-slot building-block list from type maps.
 
         Expands compact, type-keyed dictionaries into the dense
@@ -173,7 +205,13 @@ class Builder:
         """
         return blocks_by_slot(topology, node_bbs, edge_bbs)
 
-    def build_by_type(self, topology, node_bbs, edge_bbs=None, **kwargs):
+    def build_by_type(
+        self,
+        topology: Topology,
+        node_bbs: NodeBlocks,
+        edge_bbs: EdgeBlocks | None = None,
+        **kwargs: Unpack[_BuildOptions],
+    ) -> Framework:
         """Assemble a framework from type-keyed building-block maps.
 
         Convenience wrapper that turns the type-keyed ``node_bbs`` and
@@ -212,19 +250,19 @@ class Builder:
 
     def build(
         self,
-        topology,
-        bbs,
-        permutations=None,
+        topology: Topology,
+        bbs: Sequence[Block | None],
+        permutations: GivenPermutations | None = None,
         *,
-        accuracy=6,
-        wrap=True,
-        optimize_orientation=True,
-        gap=3.4,
-        mirror=None,
-        settle=True,
-        symmetrize=False,
-        max_enlarged_atoms=MAX_ENLARGED_ATOMS,
-    ):
+        accuracy: int = 6,
+        wrap: bool = True,
+        optimize_orientation: bool = True,
+        gap: float = 3.4,
+        mirror: bool | None = None,
+        settle: bool = True,
+        symmetrize: float | bool = False,
+        max_enlarged_atoms: int = MAX_ENLARGED_ATOMS,
+    ) -> Framework:
         """Assemble a framework from a per-slot list of building blocks.
 
         Runs the full assembly pipeline described in the module docstring.
@@ -425,20 +463,26 @@ class Builder:
         if not gap > 0:
             raise ValueError(f"gap must be positive: {gap}")
         given = permutations_by_slot(topology, permutations)
-        check_input(topology, bbs, given)
+        finite = check_input(topology, bbs, given)
         n_atoms = sum(
-            np.count_nonzero(bb.atoms.numbers) for bb in bbs if bb is not None
+            int(np.count_nonzero(bb.atoms.numbers))
+            for bb in finite
+            if bb is not None
         )
         net, topology = topology, gather(topology)
-        bbs, stand_ins = find_stand_ins(bbs)
-        bbs, symmetrized = symmetrize_blocks(
-            share_equal_blocks(bbs), symmetrize
+        originals, stand_ins = find_stand_ins(finite)
+        blocks, symmetrized = symmetrize_blocks(
+            share_equal_blocks(originals), symmetrize
         )
-        gains = {id(bbs[i]): bbs[i] for i in topology.node_indices}
-        gains = {key: mirror_gain(bb, mirror) for key, bb in gains.items()}
-        suited = check_permutations(topology, bbs, given, gains, mirror)
+        nodes = {id(blocks[i]): blocks[i] for i in topology.node_indices}
+        gains = {
+            key: mirror_gain(bb, mirror)
+            for key, bb in nodes.items()
+            if bb is not None
+        }
+        suited = check_permutations(topology, blocks, given, gains, mirror)
         if mirror is None:
-            report_unused_mirror_images(topology, bbs, given, gains)
+            report_unused_mirror_images(topology, blocks, given, gains)
 
         # Reorienting blocks would overrule a locator with ideas of its own.
         optimize = optimize_orientation and type(self.locator) is Locator
@@ -452,7 +496,7 @@ class Builder:
             may_settle=settle and optimize and type(self.scaler) is Scaler,
             keeps_given_hands=self.keeps_given_hands,
         )
-        task = make_task(topology, bbs, given, gains, options)
+        task = make_task(topology, blocks, given, gains, options)
         structure = place_blocks(task, net, n_atoms, max_enlarged_atoms)
 
         # On several cells, the slots of the first are repeated.
@@ -475,7 +519,7 @@ class Builder:
             draft.atoms,
             draft.bonds,
             draft.bond_types,
-            info=info,
+            info={**info},
             wrap=wrap,
             bond_images=draft.bond_images,
         )

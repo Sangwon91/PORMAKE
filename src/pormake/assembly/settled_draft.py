@@ -4,20 +4,23 @@
 blocks, layers are packed again, and the result is compared with what was there before.
 """
 
+from collections.abc import Sequence
 from dataclasses import replace
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..platform.log import logger
 from . import settling
 from .contacts import CLASH_FRACTION
-from .draft import SAME_STRAIN, connect
-from .edge_ends import list_joints
+from .draft import SAME_STRAIN, Draft, connect
+from .edge_ends import Blocks, EdgeEnds, Permutations, filled, list_joints
 from .layers import finite_axes, pack
 from .scaler import _resize
+from .task import Task
 
 
-def settle_draft(task, draft):
+def settle_draft(task: Task, draft: Draft) -> Draft:
     """Let the blocks of a structure settle together with its cell.
 
     Parameters
@@ -36,7 +39,8 @@ def settle_draft(task, draft):
         they are, and their strain is not known.
     """
     edges = task.edges
-    slots = [i for i, bb in enumerate(draft.located_bbs) if bb is not None]
+    placed = {i: bb for i, bb in enumerate(draft.located_bbs) if bb is not None}
+    slots = [*placed]
     different = {id(bb): bb for bb in draft.blocks if bb is not None}
     if any(bb.open_ends.size for bb in different.values()):
         cell = draft.net.atoms.cell[:]
@@ -47,7 +51,7 @@ def settle_draft(task, draft):
             ),
         )
     structure = (
-        [draft.located_bbs[slot] for slot in slots],
+        [*placed.values()],
         _list_joints(edges, draft.located_bbs, draft.permutations, slots),
         draft.net.atoms.cell[:],
     )
@@ -65,7 +69,7 @@ def settle_draft(task, draft):
         located_bbs[slot] = bb
     centers = draft.net.atoms.positions.copy()
     nodes = draft.net.node_indices
-    centers[nodes] = [located_bbs[slot].centroid for slot in nodes]
+    centers[nodes] = [filled(located_bbs, slot).centroid for slot in nodes]
     net = _resize(
         draft.net, edges, centers @ np.linalg.inv(settled.cell), settled.cell
     )
@@ -73,7 +77,7 @@ def settle_draft(task, draft):
     accepted = max(settled.strain_before, settled.strain)
     if finite_axes(net):
         # Layers and rods may touch now, or may not any more.
-        blocks = [located_bbs[slot] for slot in slots]
+        blocks = [filled(located_bbs, slot) for slot in slots]
         packed = settling.unsettled(blocks, structure[1], net.atoms.cell[:])
         settled = replace(settled, strain=packed.strain)
     result = replace(
@@ -101,7 +105,12 @@ def settle_draft(task, draft):
     return result
 
 
-def _list_joints(edges, bbs, permutations, slots):
+def _list_joints(
+    edges: Sequence[EdgeEnds],
+    bbs: Blocks,
+    permutations: Permutations,
+    slots: Sequence[int],
+) -> NDArray[np.int64]:
     """Return the bonds between blocks as :mod:`~pormake.assembly.settling` takes them.
 
     Parameters

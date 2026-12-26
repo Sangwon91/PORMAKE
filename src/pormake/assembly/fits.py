@@ -15,8 +15,10 @@ from dataclasses import dataclass
 from itertools import permutations
 
 import numpy as np
+from numpy.typing import NDArray
 from scipy.optimize import linear_sum_assignment
 
+from ..blocks.building_block import BuildingBlock
 from .chirality import find_stereocenters
 from .twist import REFERENCE, cross, unit
 
@@ -66,12 +68,12 @@ class Fit:
         Deviation of the connection points from the slot.
     """
 
-    permutation: np.ndarray
+    permutation: NDArray[np.int64]
     mirrored: bool
     rmsd: float
 
 
-def mirror_gain(bb, mirror=None):
+def mirror_gain(bb: BuildingBlock, mirror: bool | None = None) -> float:
     """Return how much better the mirror image of a block must fit.
 
     A chiral block and its mirror image are different molecules, or at least
@@ -101,7 +103,12 @@ def mirror_gain(bb, mirror=None):
     return MIN_MIRROR_GAIN
 
 
-def good_fits(target, points, gain=math.inf, permutation=None):
+def good_fits(
+    target: NDArray[np.float64],
+    points: NDArray[np.float64],
+    gain: float = math.inf,
+    permutation: NDArray[np.int64] | None = None,
+) -> list[Fit]:
     """Find every way to fit connection points that is as good as the best.
 
     Every order is tried if there are few points. Otherwise the fits are found
@@ -160,7 +167,7 @@ def good_fits(target, points, gain=math.inf, permutation=None):
     )
 
 
-def is_achiral(bb):
+def is_achiral(bb: BuildingBlock) -> bool:
     """Return whether a building block and its mirror image are the same.
 
     They count as the same when the mirror image can be rotated so that
@@ -188,7 +195,9 @@ def is_achiral(bb):
     return False
 
 
-def superimpose(target, points):
+def superimpose(
+    target: NDArray[np.float64], points: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Return the best rotations of point sets onto a target, and the RMSDs.
 
     Parameters
@@ -216,13 +225,15 @@ def superimpose(target, points):
     left[..., :, 2] *= flip[..., np.newaxis]
     rotations = left @ right
     for index in np.argwhere(sizes[..., 1] <= 1e-6 * sizes[..., 0]):
-        index = tuple(index)
-        rotations[index] = _shortest_turn(left[index][:, 0], right[index][0])
+        at = tuple(index)
+        rotations[at] = _shortest_turn(left[at][:, 0], right[at][0])
     deviations = points @ rotations - target
     return rotations, np.sqrt(np.mean(np.sum(deviations**2, -1), -1))
 
 
-def _shortest_turn(start, stop):
+def _shortest_turn(
+    start: NDArray[np.float64], stop: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the smallest rotation, as a matrix, of one unit vector to another.
 
     It is applied from the right.
@@ -240,7 +251,9 @@ def _shortest_turn(start, stop):
     return first @ second
 
 
-def _match_by_pairs(slot, directions):
+def _match_by_pairs(
+    slot: NDArray[np.float64], directions: NDArray[np.float64]
+) -> NDArray[np.int64]:
     """Return the permutations that superimposing pairs of directions gives.
 
     The pairs closest to a right angle are laid over every pair of the slot,
@@ -269,7 +282,7 @@ def _match_by_pairs(slot, directions):
     return np.unique(np.concatenate(found), axis=0)
 
 
-def _match(costs):
+def _match(costs: NDArray[np.float64]) -> NDArray[np.int64]:
     """Return the cheapest assignments for tables of costs (..., n, n)."""
     costs = costs.round(6).reshape(-1, *costs.shape[-2:])
     matches = np.argmin(costs, axis=2)
@@ -281,7 +294,9 @@ def _match(costs):
     return np.unique(matches, axis=0)
 
 
-def _pair_frames(first, second):
+def _pair_frames(
+    first: NDArray[np.float64], second: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the right-handed frames, as rows, spanned by unit vectors."""
     up = unit(cross(first.T, second.T).T)
     return np.stack([first, cross(up.T, first.T).T, up], axis=-2)

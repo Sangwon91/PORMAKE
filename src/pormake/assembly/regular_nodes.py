@@ -12,11 +12,16 @@ all its images, so few combinations are left to compare.
 """
 
 import itertools
+from collections.abc import Sequence
 
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import cKDTree
 
-from .choice import SAME_COST, first_lowest, nearly
+from ..blocks.building_block import BuildingBlock
+from ..nets.topology import Topology
+from .choice import SAME_COST, Problem, Rated, first_lowest, nearly
+from .edge_ends import Blocks, filled
 from .equivalence import SAME_ATOM, SAME_SHAPE
 from .net_symmetry import symmetry_of
 
@@ -29,6 +34,13 @@ MAX_SWEEPS = 4
 MAX_EQUAL = 2
 # Orientations that fit equally well up to this (angstrom) are the same.
 SAME_FIT = 1e-3
+
+
+#: The atoms of a block, their labels, and a search tree for both.
+type _Labeled = tuple[NDArray[np.float64], NDArray[np.float64], cKDTree]
+
+#: Nodes, and in each row one choice of orientations for them.
+type _Set = tuple[NDArray[np.int64], NDArray[np.int64]]
 
 
 class NodeSymmetry:
@@ -47,13 +59,21 @@ class NodeSymmetry:
         can have, as matrices for rows.
     """
 
-    def __init__(self, topology, slots, bbs, rotations):
+    def __init__(
+        self,
+        topology: Topology,
+        slots: list[int],
+        bbs: Blocks,
+        rotations: list[NDArray[np.float64]],
+    ) -> None:
         """Look up the operations of the net."""
         self._net = symmetry_of(topology)
         self._slots = np.asarray(slots)
-        self._bbs = [bbs[slot] for slot in slots]
+        self._bbs = [filled(bbs, slot) for slot in slots]
         self._rotations = rotations
-        self._known, self._atoms, self._sets = {}, {}, {}
+        self._known: dict[int, NDArray[np.int64]] = {}
+        self._atoms: dict[int, _Labeled] = {}
+        self._sets: dict[int, list[_Set] | None] = {}
         #: Whether the net is small enough to look at its symmetry.
         self.is_small = self._net.is_small
         if self.is_small:
@@ -61,7 +81,7 @@ class NodeSymmetry:
             numbers[slots] = np.arange(len(slots))
             self.images = numbers[self._net.images[:, slots]]
 
-    def count_operations(self, states):
+    def count_operations(self, states: ArrayLike) -> int:
         """Return how many operations keep a choice of orientations."""
         states = np.asarray(states)
         keeps = np.full(len(self.images), True)
@@ -70,7 +90,9 @@ class NodeSymmetry:
             keeps &= reached == states[self.images[:, n]]
         return int(keeps.sum())
 
-    def most_regular(self, problem, limit, n_operations):
+    def most_regular(
+        self, problem: Problem, limit: float, n_operations: int
+    ) -> list[Rated]:
         """Return the most regular choices of orientations up to some cost.
 
         Parameters
@@ -102,7 +124,9 @@ class NodeSymmetry:
                 return [(tuple(row), cost) for row in states.tolist()]
         return []
 
-    def _find_sets(self, members):
+    def _find_sets(
+        self, members: NDArray[np.int64]
+    ) -> list[tuple[NDArray[np.int64], NDArray[np.int64]]] | None:
         """Return the orientations that a group allows for each set of nodes.
 
         Returns
@@ -129,7 +153,7 @@ class NodeSymmetry:
             found.append((nodes, lowest[:, possible].T))
         return found
 
-    def _images_of(self, n):
+    def _images_of(self, n: int) -> NDArray[np.int64]:
         """Return what each operation makes of the orientations of a node.
 
         Returns
@@ -140,14 +164,16 @@ class NodeSymmetry:
         if n not in self._known:
             images, turns = self.images[:, n], np.arange(len(self.images))
             # Neither a translation nor an equal node makes a difference.
-            keys = {}
+            keys: dict[tuple[int, int, int], int] = {}
             numbers = [
                 keys.setdefault(
                     (id(self._rotations[image]), id(self._bbs[image]), g),
                     len(keys),
                 )
                 for image, g in zip(
-                    images, turns // self._net.group.n_t, strict=True
+                    images,
+                    (turns // self._net.group.n_t).tolist(),
+                    strict=True,
                 )
             ]
             _, firsts = np.unique(numbers, return_index=True)
@@ -183,7 +209,9 @@ class NodeSymmetry:
             self._known[n] = result[numbers]
         return self._known[n]
 
-    def _deviations(self, bb, turns):
+    def _deviations(
+        self, bb: BuildingBlock, turns: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
         """Return how far a block differs from its turned copies.
 
         It is infinite if they are not the same. Hydrogen atoms do not count.
@@ -215,14 +243,17 @@ class NodeSymmetry:
         return result[numbers]
 
 
-def _cheapest(problem, sets):
+def _cheapest(
+    problem: Problem,
+    sets: Sequence[tuple[NDArray[np.int64], NDArray[np.int64]]],
+) -> tuple[NDArray[np.int64], float]:
     """Return the cheapest choices, with one row of every set, and their cost.
 
     Only the first ones are given if many cost the same.
     """
     n_nodes = sum(len(nodes) for nodes, _ in sets)
 
-    def combine(rows):
+    def combine(rows: Sequence[Sequence[int]]) -> NDArray[np.int64]:
         """Return the orientations of all nodes for some rows of the sets."""
         states = np.zeros((len(rows), n_nodes), dtype=int)
         for (nodes, choices), row in zip(sets, np.transpose(rows), strict=True):

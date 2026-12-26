@@ -4,14 +4,18 @@ Input that cannot be right is an error. Permutations that fit badly are not, but
 user is told, and so about blocks that would fit better as their mirror images.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.block_symmetry import MAX_SHIFT
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
+from ..nets.topology import Topology
 from ..platform.log import logger
 from .chirality import find_stereocenters
+from .edge_ends import Block, Blocks, filled
 from .fits import GOOD_FIT, MIN_MIRROR_GAIN, good_fits
 
 # A given permutation is reported when its fit exceeds the best one by this
@@ -20,7 +24,16 @@ MAX_EXCESS_RMSD = 0.1
 MAX_EXCESS_RATIO = 2.0
 
 
-def permutations_by_slot(topology, permutations):
+#: Permutations as users give them: for some slots by number, or for all.
+type GivenPermutations = (
+    Mapping[int, ArrayLike | None] | Sequence[ArrayLike | None]
+)
+
+
+def permutations_by_slot(
+    topology: Topology,
+    permutations: GivenPermutations | None,
+) -> dict[int, NDArray[np.int64]]:
     """Return the given permutations as a dictionary by slot."""
     if permutations is None or len(permutations) == 0:
         return {}
@@ -40,8 +53,18 @@ def permutations_by_slot(topology, permutations):
     }
 
 
-def check_input(topology, bbs, given):
-    """Raise an error if blocks or permutations do not suit their slots."""
+def check_input(
+    topology: Topology,
+    bbs: Sequence[Block | None],
+    given: Mapping[int, NDArray[np.int64]],
+) -> list[BuildingBlock | None]:
+    """Raise an error if blocks or permutations do not suit their slots.
+
+    Returns
+    -------
+    list of BuildingBlock or None
+        The blocks. None of them is a rod or a sheet.
+    """
     if len(bbs) != topology.n_slots:
         raise ValueError(
             f"{len(bbs)} building blocks were given for the "
@@ -56,11 +79,13 @@ def check_input(topology, bbs, given):
                 "`topology * info['supercell']`"
             )
     nodes = set(topology.node_indices.tolist())
+    finite: list[BuildingBlock | None] = []
     for i, bb in enumerate(bbs):
         kind = "node" if i in nodes else "edge"
         if bb is None:
             if kind == "node":
                 raise ValueError(f"No building block for node slot {i}")
+            finite.append(None)
             continue
         if isinstance(bb, PeriodicBlock):
             shape = "rod" if bb.periodicity == 1 else "sheet"
@@ -80,16 +105,18 @@ def check_input(topology, bbs, given):
                 f"The permutation for slot {i} must be an order of the "
                 f"numbers 0 to {n_neighbors - 1}, not {given[i].tolist()}"
             )
-    if not any(bb is not None and bb.atoms.numbers.any() for bb in bbs):
+        finite.append(bb)
+    if not any(bb is not None and bb.atoms.numbers.any() for bb in finite):
         raise ValueError("No building block has an atom")
+    return finite
 
 
-def share_equal_blocks(bbs):
+def share_equal_blocks(bbs: Blocks) -> list[BuildingBlock | None]:
     """Return blocks by slot with one object in place of equal ones.
 
     What was found out about a block then holds for all of them.
     """
-    known = {}
+    known: dict[tuple[str | bytes, ...], BuildingBlock] = {}
     shared = []
     for bb in bbs:
         if bb is not None:
@@ -108,13 +135,15 @@ def share_equal_blocks(bbs):
     return shared
 
 
-def symmetrize_blocks(bbs, max_shift):
+def symmetrize_blocks(
+    bbs: list[BuildingBlock | None], max_shift: float | bool
+) -> tuple[list[BuildingBlock | None], dict[str, tuple[str, float]]]:
     """Return blocks by slot with their symmetry made exact, and what was done.
 
     Equal blocks are one object, before and after. ``max_shift`` is the option
     ``symmetrize`` of :meth:`~pormake.assembly.builder.Builder.build`.
     """
-    changed = {}
+    changed: dict[str, tuple[str, float]] = {}
     if not max_shift:
         return bbs, changed
     if isinstance(max_shift, (bool, np.bool_)):
@@ -134,7 +163,13 @@ def symmetrize_blocks(bbs, max_shift):
     return [bb and known[id(bb)] for bb in bbs], changed
 
 
-def check_permutations(topology, bbs, given, gains, mirror):
+def check_permutations(
+    topology: Topology,
+    bbs: Blocks,
+    given: Mapping[int, NDArray[np.int64]],
+    gains: Mapping[int, float],
+    mirror: bool | None,
+) -> dict[int, float]:
     """Tell the user about permutations of nodes that do not fit.
 
     Returns
@@ -150,11 +185,13 @@ def check_permutations(topology, bbs, given, gains, mirror):
         If a permutation only fits the mirror image of a block and ``mirror``
         is ``False``.
     """
-    misfits, inverted, suited = [], {}, {}
+    misfits = []
+    inverted: dict[tuple[str, float], list[int]] = {}
+    suited = {}
     for i in map(int, topology.node_indices):
         if i not in given:
             continue
-        bb, gain = bbs[i], gains[id(bbs[i])]
+        bb, gain = filled(bbs, i), gains[id(bbs[i])]
         target = topology.local_structure(i).positions
         points = bb.local_structure().positions
         rmsd = good_fits(target, points, gain, given[i])[0].rmsd
@@ -202,11 +239,16 @@ def check_permutations(topology, bbs, given, gains, mirror):
     return suited
 
 
-def report_unused_mirror_images(topology, bbs, given, gains):
+def report_unused_mirror_images(
+    topology: Topology,
+    bbs: Blocks,
+    given: Mapping[int, NDArray[np.int64]],
+    gains: Mapping[int, float],
+) -> None:
     """Name the stereocenters that keep blocks from fitting better."""
     centers = {}
     for i in topology.node_indices:
-        bb = bbs[i]
+        bb = filled(bbs, i)
         if gains[id(bb)] < np.inf or i in given or bb.name in centers:
             continue
         target = topology.local_structure(i).positions

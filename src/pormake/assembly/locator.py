@@ -19,13 +19,20 @@ optima that a single permutation guess can fall into.
 
 import functools
 import itertools
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import scipy
+from numpy.typing import ArrayLike, NDArray
 
+from ..blocks.building_block import BuildingBlock
 from ..platform.local_structure import LocalStructure
 from ..platform.log import logger
 from .fits import superimpose
+
+if TYPE_CHECKING:
+    from scipy.spatial.transform import Rotation
 
 # A fit this good ends the search.
 _PERFECT_RMSD = 1e-4
@@ -36,7 +43,9 @@ _RMSD_NOISE = 1e-6
 _MAX_DISTANCES = 2_000_000
 
 
-def find_best_permutation(p, q):
+def find_best_permutation(
+    p: NDArray[np.float64], q: NDArray[np.float64]
+) -> NDArray[np.int64]:
     """Find the assignment of ``q`` points onto ``p`` points.
 
     Solves the linear assignment problem (Hungarian algorithm) on the
@@ -65,10 +74,13 @@ def find_best_permutation(p, q):
 
     _, perm = scipy.optimize.linear_sum_assignment(dist)
 
-    return perm
+    order: NDArray[np.int64] = perm
+    return order
 
 
-def find_best_orientation(p, q):
+def find_best_orientation(
+    p: NDArray[np.float64], q: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], float]:
     """Find the rotation that best overlays ``q`` onto ``p``.
 
     This is the rigid rotation that minimizes the squared distance between
@@ -96,7 +108,7 @@ def find_best_orientation(p, q):
 
 
 @functools.lru_cache(maxsize=16)
-def _trial_rotations(n_slices):
+def _trial_rotations(n_slices: int) -> "list[Rotation]":
     """Return the rotations of an Euler-angle grid, in search order.
 
     Every angle takes ``n_slices`` evenly spaced values. The order matters:
@@ -113,19 +125,23 @@ def _trial_rotations(n_slices):
     ]
 
 
-def _n_slices(n_points, max_n_slices):
+def _n_slices(n_points: int, max_n_slices: int) -> int:
     """Return the slices per angle. Few points need few trial orientations."""
     reduction = {2: max_n_slices - 1, 3: 2, 4: 1}
     return max_n_slices - reduction.get(n_points, 0)
 
 
 @functools.lru_cache(maxsize=16)
-def _trial_matrices(n_slices):
+def _trial_matrices(n_slices: int) -> NDArray[np.float64]:
     """Return the same rotations as matrices to multiply rows with."""
     return np.array([turn.as_matrix().T for turn in _trial_rotations(n_slices)])
 
 
-def _best_rmsds(targets, points, rotations):
+def _best_rmsds(
+    targets: NDArray[np.float64],
+    points: NDArray[np.float64],
+    rotations: NDArray[np.float64],
+) -> NDArray[np.float64]:
     """Return the RMSD that :meth:`Locator.locate` finds, for many pairs.
 
     Parameters
@@ -170,14 +186,14 @@ def _best_rmsds(targets, points, rotations):
     ranks = np.arange(len(pairs)) - starts[pairs]
     table = np.full((ranks.max() + 1, n_pairs), np.inf)
     table[ranks, pairs] = rmsds
-    best = table[0]
+    best: NDArray[np.float64] = table[0]
     for row in table[1:]:
         is_better = (row < best - _RMSD_NOISE) & (best >= _PERFECT_RMSD)
         best = np.where(is_better, row, best)
     return best
 
 
-def _check_size(directions, bb):
+def _check_size(directions: NDArray[np.float64], bb: BuildingBlock) -> None:
     """Raise an error if a block has too few or too many connection points."""
     if bb.n_connection_points != len(directions):
         raise ValueError(
@@ -186,7 +202,7 @@ def _check_size(directions, bb):
         )
 
 
-def _rotate(bb, U):
+def _rotate(bb: BuildingBlock, U: NDArray[np.float64]) -> BuildingBlock:
     """Return a copy of a building block rotated about its centroid."""
     bb = bb.copy()
     centroid = bb.centroid
@@ -210,7 +226,9 @@ class Locator:
     and :class:`~pormake.assembly.scaler.Scaler`.
     """
 
-    def locate(self, target, bb, max_n_slices=4):
+    def locate(
+        self, target: LocalStructure, bb: BuildingBlock, max_n_slices: int = 4
+    ) -> tuple[BuildingBlock, NDArray[np.int64], float]:
         """Orient ``bb`` onto ``target`` and find the best permutation.
 
         Scans a coarse Euler-angle grid (whose density adapts to the
@@ -274,7 +292,9 @@ class Locator:
 
         return _rotate(bb, min_rmsd_U), min_perm, min_rmsd_val
 
-    def locate_with_permutation(self, target, bb, permutation):
+    def locate_with_permutation(
+        self, target: LocalStructure, bb: BuildingBlock, permutation: ArrayLike
+    ) -> tuple[BuildingBlock, float]:
         """Orient ``bb`` onto ``target`` using a known permutation.
 
         Skips the expensive Euler-angle search of :meth:`locate` by
@@ -303,11 +323,13 @@ class Locator:
             Per-point RMSD of the returned orientation.
         """
         _check_size(target.positions, bb)
-        q_coord = bb.local_structure().positions[permutation]
+        q_coord = bb.local_structure().positions[np.asarray(permutation)]
         U, rmsd_val = find_best_orientation(target.positions, q_coord)
         return _rotate(bb, U), rmsd_val
 
-    def calculate_rmsd(self, target, bb, max_n_slices=6):
+    def calculate_rmsd(
+        self, target: LocalStructure, bb: BuildingBlock, max_n_slices: int = 6
+    ) -> float:
         """Return only the best-fit RMSD of ``bb`` against ``target``.
 
         Convenience wrapper around :meth:`locate` that discards the
@@ -336,7 +358,12 @@ class Locator:
         _, _, rmsd_val = self.locate(target, bb, max_n_slices)
         return rmsd_val
 
-    def calculate_rmsds(self, targets, bbs, max_n_slices=6):
+    def calculate_rmsds(
+        self,
+        targets: LocalStructure | Sequence[LocalStructure],
+        bbs: Sequence[BuildingBlock],
+        max_n_slices: int = 6,
+    ) -> NDArray[np.float64]:
         """Return the best-fit RMSDs of many blocks against many targets.
 
         The numbers are those of :meth:`calculate_rmsd`, apart from rounding
@@ -367,7 +394,10 @@ class Locator:
         >>> best = blocks[np.nanargmin(rmsds)]
         """
         if isinstance(targets, LocalStructure):
-            return self.calculate_rmsds([targets], bbs, max_n_slices)[0]
+            rmsds: NDArray[np.float64] = self.calculate_rmsds(
+                [targets], bbs, max_n_slices
+            )[0]
+            return rmsds
         targets, bbs = list(targets), list(bbs)
         slots = [target.positions for target in targets]
         blocks = [bb.local_structure().positions for bb in bbs]

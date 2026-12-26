@@ -6,14 +6,37 @@ cell face. So the net is first put in one piece, and once its atoms are known,
 the cell is made just large enough for them.
 """
 
+from typing import NamedTuple
+
 import numpy as np
+from numpy.typing import NDArray
+
+from ..blocks.building_block import BuildingBlock
+from ..nets.topology import Topology
+from .edge_ends import Blocks
 
 # Heights closer than this (angstrom) are equal, so that rounding errors do not
 # pull interlaced flat layers apart.
 SAME_HEIGHT = 1e-3
 
 
-def gather(topology):
+class _Step(NamedTuple):
+    """One step of a walk through a connected part of a net.
+
+    Attributes
+    ----------
+    slot, before : int
+        The slot, and the one from which the walk gets there.
+    vector : numpy.ndarray of shape (3,)
+        The way between them, zero for the first slot, which is its own start.
+    """
+
+    slot: int
+    before: int
+    vector: NDArray[np.float64]
+
+
+def gather(topology: Topology) -> Topology:
     """Put a net in one piece along the axes that do not repeat.
 
     Parameters
@@ -33,10 +56,12 @@ def gather(topology):
     cell = topology.atoms.cell[:]
     inverse = np.linalg.inv(cell)
 
-    def whole_cells(vector):
+    def whole_cells(vector: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return the closest lattice vector along the axes in question."""
         # Halfway between two it is always the upper one.
-        return np.floor(vector @ inverse + 0.5 + 1e-6)[axes] @ cell[axes]
+        steps = np.floor(vector @ inverse + 0.5 + 1e-6)[axes]
+        whole: NDArray[np.float64] = steps @ cell[axes]
+        return whole
 
     gathered = topology.copy()
     positions = gathered.atoms.positions
@@ -50,12 +75,14 @@ def gather(topology):
     # Separate parts may be interlocked, so they belong close together.
     slots = [[slot for slot, *_ in part] for part in parts]
     centers = [positions[part].mean(axis=0) for part in slots]
-    for part, center in zip(slots, centers, strict=True):
-        positions[part] += whole_cells(centers[0] - center)
+    for members, center in zip(slots, centers, strict=True):
+        positions[members] += whole_cells(centers[0] - center)
     return gathered
 
 
-def pack(net, bbs, gap, regular_cell):
+def pack(
+    net: Topology, bbs: Blocks, gap: float, regular_cell: NDArray[np.float64]
+) -> None:
     """Fit the cell to the atoms along the axes that do not repeat.
 
     Afterwards the atoms start half a gap above the face of the cell. Several
@@ -89,7 +116,7 @@ def pack(net, bbs, gap, regular_cell):
     parts = [[slot for slot, *_ in part] for part in _connected_parts(net)]
     atoms = [
         np.concatenate(
-            [_extent(bbs[slot]) for slot in part if bbs[slot] is not None]
+            [_extent(bb) for slot in part if (bb := bbs[slot]) is not None]
         )
         for part in parts
     ]
@@ -114,48 +141,50 @@ def pack(net, bbs, gap, regular_cell):
     for part, shift in zip(parts, shifts, strict=True):
         net.atoms.positions[part] += shift
         for slot in part:
-            if bbs[slot] is not None:
-                bbs[slot].set_centroid(bbs[slot].centroid + shift)
+            if (bb := bbs[slot]) is not None:
+                bb.set_centroid(bb.centroid + shift)
 
 
-def _extent(bb):
+def _extent(bb: BuildingBlock) -> NDArray[np.float64]:
     """Return the positions of the atoms that need room.
 
     Connection points are not atoms, and they do not stay. Only a vacancy keeps
     their place.
     """
     is_real = bb.atoms.numbers > 0
-    return bb.atoms.positions[is_real if is_real.any() else ~is_real]
+    extent: NDArray[np.float64] = bb.atoms.positions[
+        is_real if is_real.any() else ~is_real
+    ]
+    return extent
 
 
-def finite_axes(topology):
+def finite_axes(topology: Topology) -> list[int]:
     """Return the numbers of the cell vectors along which nothing repeats."""
     return {3: [], 2: [2], 1: [0, 1]}[topology.periodicity]
 
 
-def _connected_parts(topology):
+def _connected_parts(topology: Topology) -> list[list[_Step]]:
     """List the slots of every connected part of a net.
 
     Returns
     -------
-    list of list of tuple
-        Slot, the slot before it on a walk through the part, and the vector
-        between them. The first slot of a part has none before it.
+    list of list of _Step
+        A walk through every part that comes to each slot once.
     """
     parts = []
-    seen = set()
+    seen: set[int] = set()
     for first in range(topology.n_slots):
         if first in seen:
             continue
         seen.add(first)
-        part = [(first, None, None)]
+        part = [_Step(first, first, np.zeros(3))]
         # The list grows while it is walked through.
         for slot, *_ in part:
             for neighbor in topology.neighbor_list[slot]:
                 if neighbor.index not in seen:
                     seen.add(neighbor.index)
                     part.append(
-                        (neighbor.index, slot, neighbor.distance_vector)
+                        _Step(neighbor.index, slot, neighbor.distance_vector)
                     )
         parts.append(part)
     return parts

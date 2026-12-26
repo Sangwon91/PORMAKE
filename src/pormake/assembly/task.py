@@ -1,12 +1,15 @@
 """What a build on one net is given, and what stays the same while it runs."""
 
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
+from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
-from .edge_ends import EdgeEnds, resolve_edge_ends
+from .edge_ends import Blocks, EdgeEnds, resolve_edge_ends
+from .locator import Locator
+from .scaler import Scaler
 
 
 @dataclass(frozen=True)
@@ -33,8 +36,8 @@ class Options:
         whose permutation is given.
     """
 
-    locator: Any
-    scaler: Any
+    locator: Locator
+    scaler: Scaler
     gap: float
     accuracy: int
     optimize: bool
@@ -68,23 +71,34 @@ class Task:
 
     topology: Topology
     edges: list[EdgeEnds]
-    bbs: list
-    permutations: list
-    given: dict
-    gains: dict
+    bbs: list[BuildingBlock | None]
+    permutations: list[NDArray[np.int64] | None]
+    given: dict[int, NDArray[np.int64]]
+    gains: dict[int, float]
     options: Options
 
 
-def make_task(topology, bbs, given, gains, options):
+def make_task(
+    topology: Topology,
+    bbs: list[BuildingBlock | None],
+    given: dict[int, NDArray[np.int64]],
+    gains: dict[int, float],
+    options: Options,
+) -> Task:
     """Return the task for a net, see :class:`Task` for the arguments."""
     edges = resolve_edge_ends(topology)
-    permutations = [None] * topology.n_slots
+    permutations: list[NDArray[np.int64] | None] = [None] * topology.n_slots
     for edge in edges:
         permutations[edge.slot] = _order_linker(topology, edge, bbs, given)
     return Task(topology, edges, bbs, permutations, given, gains, options)
 
 
-def _order_linker(topology, edge, bbs, given):
+def _order_linker(
+    topology: Topology,
+    edge: EdgeEnds,
+    bbs: Blocks,
+    given: dict[int, NDArray[np.int64]],
+) -> NDArray[np.int64] | None:
     """Return which end of a linker goes to which end of its edge.
 
     By default the first connection point goes to the node of lower type.

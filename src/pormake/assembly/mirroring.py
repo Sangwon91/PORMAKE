@@ -4,21 +4,43 @@ The net adapts to its blocks, so what mirror images gain is only known when the 
 has been built with and without them.
 """
 
+from collections.abc import Mapping
+from typing import NamedTuple
+
 import numpy as np
 
-from .arranging import arrange_nodes
+from ..nets.topology import Topology
+from .arranging import Built, arrange_nodes
 from .assembling import assemble
 from .contacts import CLASH_FRACTION
+from .draft import Draft
 from .fits import MIN_MIRROR_GAIN
 from .located_nodes import locate_nodes
 from .open_ends import turn_to_open_ends
+from .orientation import NodeOrientations
+from .task import Task
 
 # If atoms overlap, mirror images are used if they raise the closest contact by
 # this much, or remove the overlap.
 MIN_CONTACT_GAIN = 0.05
 
 
-def choose_hands(task):
+class Found(NamedTuple):
+    """The best structure, and what it was chosen from.
+
+    Attributes
+    ----------
+    draft : Draft
+        The structure.
+    orientations : NodeOrientations or None
+        Those that the nodes could have, ``None`` if the locator decided.
+    """
+
+    draft: Draft
+    orientations: NodeOrientations | None
+
+
+def choose_hands(task: Task) -> Found:
     """Assemble the best structure, with mirror images where they pay.
 
     Parameters
@@ -28,21 +50,23 @@ def choose_hands(task):
 
     Returns
     -------
-    draft : Draft
-        The best structure.
-    orientations : NodeOrientations or None
-        Those that the nodes could have, ``None`` if the locator decided.
+    Found
     """
-    built = {}
+    built: Built = {}
     found = _find_draft(task, task.gains, built)
-    if any(task.gains[id(task.bbs[i])] > 0 for i in found[0].mirrored):
+    if any(task.gains[id(task.bbs[i])] > 0 for i in found.draft.mirrored):
         found = _prefer_own_hand(task, found, built)
-    if task.options.optimize and found[0].contact < CLASH_FRACTION:
+    if task.options.optimize and found.draft.contact < CLASH_FRACTION:
         found = _make_room(task, found, built)
     return found
 
 
-def _find_draft(task, gains, built, net=None):
+def _find_draft(
+    task: Task,
+    gains: Mapping[int, float],
+    built: Built,
+    net: Topology | None = None,
+) -> Found:
     """Return the best structure and what it was chosen from.
 
     Parameters
@@ -58,15 +82,17 @@ def _find_draft(task, gains, built, net=None):
         the net before scaling.
     """
     if task.options.optimize:
-        return arrange_nodes(
-            task, gains, built, task.topology if net is None else net
+        return Found(
+            *arrange_nodes(
+                task, gains, built, task.topology if net is None else net
+            )
         )
     blocks, orders, mirrored = locate_nodes(task, gains)
     orders = turn_to_open_ends(task.edges, blocks, orders, task.given)
-    return assemble(task, blocks, orders, mirrored, align=False), None
+    return Found(assemble(task, blocks, orders, mirrored, align=False), None)
 
 
-def _prefer_own_hand(task, found, built):
+def _prefer_own_hand(task: Task, found: Found, built: Built) -> Found:
     """Return the structure without mirror images if it fits as well.
 
     Those that cost nothing stay allowed. ``found`` and the result are what
@@ -75,15 +101,15 @@ def _prefer_own_hand(task, found, built):
     # The net adapts to its blocks, so what a mirror image gains is only
     # known in the end.
     gains = {key: gain and np.inf for key, gain in task.gains.items()}
-    own, draft = _find_draft(task, gains, built), found[0]
-    if own[0].has_room >= draft.has_room and (
-        own[0].rmsds.max() < draft.rmsds.max() + MIN_MIRROR_GAIN
+    own, draft = _find_draft(task, gains, built), found.draft
+    if own.draft.has_room >= draft.has_room and (
+        own.draft.rmsds.max() < draft.rmsds.max() + MIN_MIRROR_GAIN
     ):
         return own
     return found
 
 
-def _make_room(task, found, built):
+def _make_room(task: Task, found: Found, built: Built) -> Found:
     """Return a structure with mirror images if atoms overlap less in it.
 
     ``found`` and the result are what :func:`_find_draft` returns.
@@ -95,9 +121,9 @@ def _make_room(task, found, built):
     }
     if free == task.gains:
         return found
-    draft = found[0]
+    draft = found.draft
     other = _find_draft(task, free, built, draft.net)
     wanted = min(CLASH_FRACTION, draft.contact + MIN_CONTACT_GAIN)
-    if other[0].contact >= wanted and other[0].strain < draft.strain:
+    if other.draft.contact >= wanted and other.draft.strain < draft.strain:
         return other
     return found

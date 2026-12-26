@@ -9,16 +9,20 @@ of the edges and the angles between them, and solves it with an analytic
 gradient driving SciPy's L-BFGS-B optimizer.
 """
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from itertools import combinations_with_replacement
+from typing import Literal, NamedTuple, overload
 
 import numpy as np
 import scipy.optimize
 import scipy.sparse
 import scipy.sparse.linalg
+from numpy.typing import NDArray
 
+from ..nets.topology import Topology
 from ..platform.log import logger
-from .edge_ends import resolve_edge_ends
+from .edge_ends import Blocks, EdgeEnds, Permutations, filled, resolve_edge_ends
 from .layers import finite_axes
 
 # Some nets can fold up without changing any length or angle, until nodes
@@ -70,11 +74,28 @@ class _Spokes:
         The same length along the direction in the regular net.
     """
 
-    start: np.ndarray
-    stop: np.ndarray
-    image: np.ndarray
-    wanted: np.ndarray
-    regular: np.ndarray
+    start: NDArray[np.int64]
+    stop: NDArray[np.int64]
+    image: NDArray[np.int64]
+    wanted: NDArray[np.float64]
+    regular: NDArray[np.float64]
+
+
+class _Goal(NamedTuple):
+    """The scalar products that a net should have.
+
+    Attributes
+    ----------
+    pairs : tuple of numpy.ndarray
+        Ordered pairs of spokes that share a node.
+    targets, weights : numpy.ndarray
+        Wanted dot product and weight of every pair, the same for both
+        orders of a pair.
+    """
+
+    pairs: tuple[NDArray[np.int64], NDArray[np.int64]]
+    targets: NDArray[np.float64]
+    weights: NDArray[np.float64]
 
 
 class Scaler:
@@ -114,11 +135,35 @@ class Scaler:
         The stored length-versus-angle weighting used by :meth:`scale`.
     """
 
-    def __init__(self, length_weight=1.0):
+    def __init__(self, length_weight: float = 1.0) -> None:
         """Store the length-versus-angle weighting for the objective."""
         self.length_weight = length_weight
 
-    def scale(self, topology, bbs, perms, return_result=False):
+    @overload
+    def scale(
+        self,
+        topology: Topology,
+        bbs: Blocks,
+        perms: Permutations,
+        return_result: Literal[False] = False,
+    ) -> Topology: ...
+
+    @overload
+    def scale(
+        self,
+        topology: Topology,
+        bbs: Blocks,
+        perms: Permutations,
+        return_result: Literal[True],
+    ) -> tuple[Topology, scipy.optimize.OptimizeResult]: ...
+
+    def scale(
+        self,
+        topology: Topology,
+        bbs: Blocks,
+        perms: Permutations,
+        return_result: bool = False,
+    ) -> Topology | tuple[Topology, scipy.optimize.OptimizeResult]:
         """Rescale a topology to match its assigned building blocks.
 
         Forms length/angle targets from the building blocks placed on
@@ -173,27 +218,27 @@ class Scaler:
         cell = topology.atoms.cell[:]
         cell = cell / np.mean(_edge_lengths(scaled, cell, spokes))
         start = np.concatenate([scaled.reshape(-1), cell.reshape(-1)])
-        problem = (spokes, pairs, targets / unit, weights)
+        goal = _Goal(pairs, targets / unit, weights)
         regular = spokes.regular / np.sqrt(unit)
         natural = _natural_volume(start, spokes, np.sqrt(unit))
 
         min_volume = 0.0
-        result = _minimize(start, min_volume, regular, *problem)
+        result = _minimize(start, min_volume, regular, spokes, goal)
         fraction = _volume(result.x) / natural
         shape, volume = _cell_stiffness(
-            result.x, finite_axes(topology), *problem
+            result.x, finite_axes(topology), spokes, goal
         )
         can_fold = volume < MIN_STIFFNESS or fraction < MIN_VOLUME_FRACTION
         if can_fold and fraction < FOLDING_VOLUME_FRACTION:
             min_volume = FOLDING_VOLUME_FRACTION * natural
-            result = _minimize(start, min_volume, regular, *problem)
+            result = _minimize(start, min_volume, regular, spokes, goal)
         if _signed_volume(result.x) * _signed_volume(start) < 0:
             # The search went through a flat cell and ended at the mirror
             # image of the net. The scalar products are the same there, but
             # the blocks do not fit. So it goes on from the reflected cell.
             result.x[[-7, -4, -1]] *= -1
-            result = _minimize(result.x, min_volume, regular, *problem)
-        result.fun, _ = _strain(result.x, *problem)
+            result = _minimize(result.x, min_volume, regular, spokes, goal)
+        result.fun, _ = _strain(result.x, spokes, *goal)
         result.loose_cell = None
         if can_fold:
             result.loose_cell = "volume"
@@ -216,7 +261,13 @@ class Scaler:
         else:
             return scaled_topology
 
-    def collect_spokes(self, topology, edges, bbs, perms):
+    def collect_spokes(
+        self,
+        topology: Topology,
+        edges: Sequence[EdgeEnds],
+        bbs: Blocks,
+        perms: Permutations,
+    ) -> _Spokes:
         """Return the edges as seen from their nodes, with their targets.
 
         Subclasses that know more about the wanted geometry than what the
@@ -236,7 +287,11 @@ class Scaler:
         """
         return _collect_spokes(topology, edges, bbs, perms)
 
-    def _weigh_pairs(self, spokes, pairs):
+    def _weigh_pairs(
+        self,
+        spokes: _Spokes,
+        pairs: tuple[NDArray[np.int64], NDArray[np.int64]],
+    ) -> NDArray[np.float64]:
         """Return the weight of every pair of spokes in the objective.
 
         A pair of different spokes occurs twice, once in each order, while
@@ -250,7 +305,12 @@ class Scaler:
         return np.where(same, 2.0 * self.length_weight, 1.0)
 
 
-def _collect_spokes(topology, edges, bbs, perms):
+def _collect_spokes(
+    topology: Topology,
+    edges: Sequence[EdgeEnds],
+    bbs: Blocks,
+    perms: Permutations,
+) -> _Spokes:
     """Return the spokes of all edges with the lengths and directions wanted.
 
     The wanted length of an edge is the sum of its parts: the reach of the
@@ -259,9 +319,8 @@ def _collect_spokes(topology, edges, bbs, perms):
     start, stop, image, wanted, regular = [], [], [], [], []
     for edge in edges:
         arms = []
-        for node, connection in zip(edge.nodes, edge.connections, strict=True):
-            bb = bbs[node]
-            point = np.asarray(perms[node])[connection]
+        for node, point in edge.points(perms):
+            bb = filled(bbs, node)
             arms.append(bb.connection_points[point] - bb.centroid)
         reaches = [np.linalg.norm(arm) for arm in arms]
 
@@ -290,7 +349,9 @@ def _collect_spokes(topology, edges, bbs, perms):
     )
 
 
-def _pair_spokes(spokes):
+def _pair_spokes(
+    spokes: _Spokes,
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
     """Return index arrays of all ordered pairs of spokes sharing a node."""
     first, second = [], []
     for node in np.unique(spokes.start):
@@ -300,7 +361,13 @@ def _pair_spokes(spokes):
     return np.concatenate(first), np.concatenate(second)
 
 
-def _strain(x, spokes, pairs, targets, weights):
+def _strain(
+    x: NDArray[np.float64],
+    spokes: _Spokes,
+    pairs: tuple[NDArray[np.int64], NDArray[np.int64]],
+    targets: NDArray[np.float64],
+    weights: NDArray[np.float64],
+) -> tuple[float, NDArray[np.float64]]:
     """Return the misfit between net and building blocks, and its gradient.
 
     Parameters
@@ -309,11 +376,8 @@ def _strain(x, spokes, pairs, targets, weights):
         Scaled positions of all slots followed by the nine cell entries.
     spokes : _Spokes
         The edges as seen from their nodes.
-    pairs : tuple of numpy.ndarray
-        Ordered pairs of spokes that share a node.
-    targets, weights : numpy.ndarray
-        Wanted dot product and weight of every pair, the same for both
-        orders of a pair.
+    pairs, targets, weights
+        See :class:`_Goal`.
 
     Returns
     -------
@@ -329,7 +393,12 @@ def _strain(x, spokes, pairs, targets, weights):
     return value, _chain(x, spokes, fractional, d_vectors)
 
 
-def _misfit(vectors, pairs, targets, weights):
+def _misfit(
+    vectors: NDArray[np.float64],
+    pairs: tuple[NDArray[np.int64], NDArray[np.int64]],
+    targets: NDArray[np.float64],
+    weights: NDArray[np.float64],
+) -> tuple[float, NDArray[np.float64]]:
     """Return the misfit and its derivative with respect to the spokes."""
     a, b = pairs
     errors = np.sum(vectors[a] * vectors[b], axis=-1) - targets
@@ -342,7 +411,13 @@ def _misfit(vectors, pairs, targets, weights):
     return value, d_vectors
 
 
-def _objective(x, min_volume, regular, spokes, *problem):
+def _objective(
+    x: NDArray[np.float64],
+    min_volume: float,
+    regular: NDArray[np.float64],
+    spokes: _Spokes,
+    goal: _Goal,
+) -> tuple[float, NDArray[np.float64]]:
     """Return the quantity to minimize, and its gradient.
 
     To the misfit of :func:`_strain` it adds the pull towards the regular net,
@@ -352,7 +427,7 @@ def _objective(x, min_volume, regular, spokes, *problem):
     cell = x[-9:].reshape(3, 3)
     fractional = s[spokes.stop] - s[spokes.start] + spokes.image
     vectors = fractional @ cell
-    value, d_vectors = _misfit(vectors, *problem)
+    value, d_vectors = _misfit(vectors, *goal)
     deviations = vectors - regular
     value += SHAPE_WEIGHT * np.mean(np.sum(deviations**2, axis=1))
     d_vectors += 2 * SHAPE_WEIGHT / len(deviations) * deviations
@@ -367,7 +442,12 @@ def _objective(x, min_volume, regular, spokes, *problem):
     return value, gradient
 
 
-def _chain(x, spokes, fractional, d_vectors):
+def _chain(
+    x: NDArray[np.float64],
+    spokes: _Spokes,
+    fractional: NDArray[np.float64],
+    d_vectors: NDArray[np.float64],
+) -> NDArray[np.float64]:
     """Turn the derivative by the spokes into the one by the variables."""
     d_fractional = d_vectors @ x[-9:].reshape(3, 3).T
     d_s = np.zeros((len(x) // 3 - 3, 3))
@@ -377,7 +457,13 @@ def _chain(x, spokes, fractional, d_vectors):
     return np.concatenate([d_s.reshape(-1), d_cell.reshape(-1)])
 
 
-def _minimize(start, min_volume, regular, spokes, *problem):
+def _minimize(
+    start: NDArray[np.float64],
+    min_volume: float,
+    regular: NDArray[np.float64],
+    spokes: _Spokes,
+    goal: _Goal,
+) -> scipy.optimize.OptimizeResult:
     """Return the result of minimizing :func:`_objective`.
 
     A symmetric net can be on the ridge between two equal optima, where
@@ -388,10 +474,12 @@ def _minimize(start, min_volume, regular, spokes, *problem):
     nodes = np.unique(spokes.start)[:, np.newaxis]
     free = np.append(3 * nodes + np.arange(3), np.arange(len(x) - 9, len(x)))
 
-    def objective(values):
+    def objective(
+        values: NDArray[np.float64],
+    ) -> tuple[float, NDArray[np.float64]]:
         """Return the objective and its gradient for the free variables."""
         x[free] = values
-        value, gradient = _objective(x, min_volume, regular, spokes, *problem)
+        value, gradient = _objective(x, min_volume, regular, spokes, goal)
         return value, gradient[free]
 
     result = scipy.optimize.minimize(
@@ -406,7 +494,12 @@ def _minimize(start, min_volume, regular, spokes, *problem):
     return result
 
 
-def _cell_stiffness(x, finite, spokes, pairs, _targets, weights):
+def _cell_stiffness(
+    x: NDArray[np.float64],
+    finite: list[int],
+    spokes: _Spokes,
+    goal: _Goal,
+) -> tuple[float, float]:
     """Return how fast the misfit rises when the cell is strained.
 
     The nodes are free to move with it. Near the optimum the misfit is a
@@ -423,7 +516,7 @@ def _cell_stiffness(x, finite, spokes, pairs, _targets, weights):
     cell = x[-9:].reshape(3, 3)
     s = x[:-9].reshape(-1, 3)
     vectors = (s[spokes.stop] - s[spokes.start] + spokes.image) @ cell
-    a, b = pairs
+    (a, b), _, weights = goal
     scale = np.sqrt(weights / len(weights))[:, np.newaxis]
 
     # Layers and rods can only be strained along themselves.
@@ -438,7 +531,7 @@ def _cell_stiffness(x, finite, spokes, pairs, _targets, weights):
     traces = np.array(traces) / np.linalg.norm(traces)
 
     pair = np.arange(len(a))
-    by_position = sum(
+    by_position: scipy.sparse.csc_array = sum(
         sign
         * scipy.sparse.csc_array(
             (
@@ -468,7 +561,7 @@ def _cell_stiffness(x, finite, spokes, pairs, _targets, weights):
     )
 
 
-def _signed_volume(x):
+def _signed_volume(x: NDArray[np.float64]) -> float:
     """Return the volume of the cell among the variables of the scaler.
 
     It is negative if the cell vectors are left-handed.
@@ -476,12 +569,14 @@ def _signed_volume(x):
     return np.linalg.det(x[-9:].reshape(3, 3))
 
 
-def _volume(x):
+def _volume(x: NDArray[np.float64]) -> float:
     """Return the volume of the cell without its sign."""
     return abs(_signed_volume(x))
 
 
-def _natural_volume(start, spokes, unit):
+def _natural_volume(
+    start: NDArray[np.float64], spokes: _Spokes, unit: float
+) -> float:
     """Return the volume of the net at its original shape.
 
     It is resized as a whole so that the average edge has the length that
@@ -493,13 +588,20 @@ def _natural_volume(start, spokes, unit):
     return _volume(start) * (wanted / unit / length) ** 3
 
 
-def _edge_lengths(scaled, cell, spokes):
+def _edge_lengths(
+    scaled: NDArray[np.float64], cell: NDArray[np.float64], spokes: _Spokes
+) -> NDArray[np.float64]:
     """Return the length of every spoke for given positions and cell."""
     fractional = scaled[spokes.stop] - scaled[spokes.start] + spokes.image
     return np.linalg.norm(fractional @ cell, axis=1)
 
 
-def _resize(topology, edges, scaled_positions, cell):
+def _resize(
+    topology: Topology,
+    edges: Iterable[EdgeEnds],
+    scaled_positions: NDArray[np.float64],
+    cell: NDArray[np.float64],
+) -> Topology:
     """Return a copy of a topology with new node positions and cell.
 
     Edge slots are put back halfway between their nodes, and the neighbor
@@ -507,8 +609,8 @@ def _resize(topology, edges, scaled_positions, cell):
     topology stay valid.
     """
     positions = scaled_positions @ cell
-    neighbors = [
-        [None] * len(topology.neighbor_list[slot])
+    neighbors: list[list[tuple[int, NDArray[np.float64]]]] = [
+        [(0, np.zeros(3))] * len(topology.neighbor_list[slot])
         for slot in range(topology.n_slots)
     ]
     for edge in edges:

@@ -21,16 +21,19 @@ References
 """
 
 import itertools
+from collections.abc import Sequence
 from typing import NamedTuple
 
 import numpy as np
 import scipy.sparse
 import scipy.sparse.linalg
 from ase.geometry import minkowski_reduce
+from numpy.typing import ArrayLike, NDArray
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from ..nets.operations import NetSlots, Operations, wrap_into_cell
+from .edge_ends import Block
 
 # Positions are compared in steps of this many to a lattice vector, and the
 # borders between the steps are shifted by this fraction of it.
@@ -71,7 +74,12 @@ class JointNet(NetSlots):
         and those along which something is.
     """
 
-    def __init__(self, kinds, joints, placed):
+    def __init__(
+        self,
+        kinds: NDArray[np.int64],
+        joints: NDArray[np.int64],
+        placed: NDArray[np.float64],
+    ) -> None:
         """Find the positions."""
         n, m = len(kinds), len(joints)
         first, second, images = joints[:, 0], joints[:, 2], joints[:, 4:]
@@ -105,7 +113,7 @@ class JointNet(NetSlots):
         if self.parts.any():
             self._place(x + self._shifts(x, placed), self.tolerance)
 
-    def _place(self, x, tolerance):
+    def _place(self, x: NDArray[np.float64], tolerance: float) -> None:
         """Set the positions and how far apart equal ones may be."""
         self.x = x
         self.tree = cKDTree(wrap_into_cell(x), boxsize=1.0)
@@ -114,12 +122,17 @@ class JointNet(NetSlots):
             np.linalg.inv(self.cell), 2
         )
 
-    def vectors(self):
+    def vectors(self) -> NDArray[np.float64]:
         """Return the fractional vector of every joint."""
         first, second = self.edge_ends
-        return self.x[second] + self.edge_cells - self.x[first]
+        vectors: NDArray[np.float64] = (
+            self.x[second] + self.edge_cells - self.x[first]
+        )
+        return vectors
 
-    def _shifts(self, x, placed):
+    def _shifts(
+        self, x: NDArray[np.float64], placed: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
         """Return how far each block is moved with the part it belongs to.
 
         Parameters
@@ -143,7 +156,9 @@ class JointNet(NetSlots):
         self.tolerance = strict
         return shifts[self.parts]
 
-    def _corrected(self, x, shifts):
+    def _corrected(
+        self, x: NDArray[np.float64], shifts: NDArray[np.float64]
+    ) -> NDArray[np.float64] | None:
         """Return the shifts closest to given ones with an exact symmetry.
 
         Parameters
@@ -167,7 +182,9 @@ class JointNet(NetSlots):
         firsts = np.unique(self.parts, return_index=True)[1]
         matrices, goals = [], []
         for rotation, offset in moves:
-            image, cells = self._match_nodes(self.x @ rotation.T + offset)
+            match = self._match_nodes(self.x @ rotation.T + offset)
+            assert match is not None
+            image, cells = match
             # If part p is mapped to part q, R s_p + t - s_q is this vector.
             sums = (x[image] + cells - x @ rotation.T)[firsts]
             targets = self.parts[image[firsts]]
@@ -184,7 +201,8 @@ class JointNet(NetSlots):
         step = np.linalg.lstsq(matrix, missing, rcond=1e-9)[0]
         if np.abs(matrix @ step - missing).max() > 1e-6:
             return None
-        return shifts + step.reshape(-1, 3)
+        corrected: NDArray[np.float64] = shifts + step.reshape(-1, 3)
+        return corrected
 
 
 class Frame(NamedTuple):
@@ -202,13 +220,17 @@ class Frame(NamedTuple):
         The rotation of all positions, for row vectors.
     """
 
-    order: np.ndarray
-    joints: np.ndarray
-    basis: np.ndarray
-    turn: np.ndarray
+    order: NDArray[np.integer]
+    joints: NDArray[np.int64]
+    basis: NDArray[np.int64]
+    turn: NDArray[np.float64]
 
 
-def standard_frame(blocks, joints, cell):
+def standard_frame(
+    blocks: Sequence[Block],
+    joints: ArrayLike,
+    cell: NDArray[np.float64],
+) -> Frame:
     """Describe joined blocks in a way that only the net decides.
 
     The lattice vectors are the shortest ones of the net. Blocks are sorted by
@@ -252,22 +274,27 @@ def standard_frame(blocks, joints, cell):
             key = np.sort(codes)
             if best is None or _comes_first(key, best[0]):
                 best = key, codes[: len(kinds)], basis
+    assert best is not None
     _, codes, basis = best
-    order = np.argsort(codes, kind="stable")
+    order: NDArray[np.integer] = np.argsort(codes, kind="stable")
     if operations is not None:
         bases = basis @ np.swapaxes(operations.rotations, 1, 2)
         changes = np.abs(bases - np.eye(3)).sum(axis=(1, 2))
         least = int(np.argmin(changes))
-        moved = net.permutation(
-            operations.rotations[least], operations.offsets[least]
+        images = _images(
+            net, operations.rotations[least], operations.offsets[least]
         )
-        order, basis = moved[order], bases[least]
+        order, basis = images[order], bases[least]
     axes, upright = np.linalg.qr((basis @ cell).T)
     turn = axes * np.sign(np.diag(upright))
     return Frame(order, _renamed(joints, order, basis), basis, turn)
 
 
-def _renamed(joints, order, basis):
+def _renamed(
+    joints: NDArray[np.int64],
+    order: NDArray[np.integer],
+    basis: NDArray[np.int64],
+) -> NDArray[np.int64]:
     """Return sorted joints with other numbers of blocks and vectors."""
     joints = joints.copy()
     number = np.argsort(order)
@@ -282,7 +309,7 @@ def _renamed(joints, order, basis):
     return joints[np.lexsort(joints.T[::-1])]
 
 
-def _metric(net, cell):
+def _metric(net: JointNet, cell: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return the products of the lattice vectors of the net with each other.
 
     Nothing in the net tells the size and direction of the vectors between
@@ -297,7 +324,9 @@ def _metric(net, cell):
     return np.linalg.inv(vectors.T @ vectors + scale * apart.T @ apart)
 
 
-def _shortest_bases(metric, hand):
+def _shortest_bases(
+    metric: NDArray[np.float64], hand: float
+) -> NDArray[np.int64]:
     """Return all sets of three lattice vectors that are the shortest ones.
 
     Of those with the same lengths, the angles decide. What is left are the
@@ -332,10 +361,11 @@ def _shortest_bases(metric, hand):
     # Different angles do not have the same sum with these factors.
     sums = products[:, [0, 0, 1], [1, 2, 2]] @ [1.0, 2**0.5, np.pi]
     limit = sums.min() + SAME_LENGTH * shortest[-1] ** 2
-    return triples[sums <= limit]
+    shortest_triples: NDArray[np.int64] = triples[sums <= limit]
+    return shortest_triples
 
 
-def _proper_operations(net):
+def _proper_operations(net: JointNet) -> Operations | None:
     """Return the operations of a net that keep every hand, None if unknown."""
     identity = np.eye(3, dtype=int)
     if not net.is_simple or net.permutation(identity, np.zeros(3)) is None:
@@ -347,7 +377,18 @@ def _proper_operations(net):
     )
 
 
-def _different_origins(net, operations):
+def _images(
+    net: JointNet, rotation: NDArray[np.int64], offset: NDArray[np.float64]
+) -> NDArray[np.integer]:
+    """Return the image of every slot under an operation that the net has."""
+    images = net.permutation(rotation, offset)
+    assert images is not None
+    return images
+
+
+def _different_origins(
+    net: JointNet, operations: Operations | None
+) -> NDArray[np.int64]:
     """Return blocks of the rarest kind that no rotation maps to each other."""
     kinds = net.node_types
     rarest = np.flatnonzero(kinds == np.argmin(np.bincount(kinds)))
@@ -356,12 +397,10 @@ def _different_origins(net, operations):
     n = len(kinds)
     identity = operations.rotations[0]
     # Every operation is one of the rotations followed by a translation.
-    shifted = [
-        net.permutation(identity, t)[:n] for t in operations.translations
-    ]
+    shifted = [_images(net, identity, t)[:n] for t in operations.translations]
     first = np.min(shifted, axis=0)
     turned = [
-        first[net.permutation(rotation, offset)[:n]]
+        first[_images(net, rotation, offset)[:n]]
         for rotation, offset in zip(
             operations.rotations, operations.offsets, strict=True
         )
@@ -370,13 +409,15 @@ def _different_origins(net, operations):
     return np.unique(first[rarest])
 
 
-def _comes_first(key, other):
+def _comes_first(key: NDArray[np.int64], other: NDArray[np.int64]) -> bool:
     """Return whether a list of numbers comes before another one."""
     different = np.flatnonzero(key != other)
     return len(different) > 0 and key[different[0]] < other[different[0]]
 
 
-def _place_codes(kinds, steps):
+def _place_codes(
+    kinds: NDArray[np.int64], steps: NDArray[np.float64]
+) -> NDArray[np.int64]:
     """Return an integer for each block that sorts by kind and position.
 
     Parameters
@@ -389,7 +430,12 @@ def _place_codes(kinds, steps):
     return kinds.astype(np.int64) * STEPS**3 + steps.astype(np.int64) @ strides
 
 
-def _barycenters(n, first, second, images):
+def _barycenters(
+    n: int,
+    first: NDArray[np.int64],
+    second: NDArray[np.int64],
+    images: NDArray[np.int64],
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
     """Return fractional positions with each node at its neighbors' mean.
 
     Parameters
@@ -430,7 +476,9 @@ def _barycenters(n, first, second, images):
     return parts, x - (means / np.bincount(parts)[:, None])[parts]
 
 
-def kinds_of(blocks):
+def kinds_of(
+    blocks: Sequence[Block],
+) -> NDArray[np.int64]:
     """Return a number for each block that only its composition decides."""
     keys = [
         (b.n_connection_points, *np.sort(b.atoms.numbers).tolist())
@@ -440,6 +488,6 @@ def kinds_of(blocks):
     return np.array([numbers[key] for key in keys])
 
 
-def rms_length(vectors):
+def rms_length(vectors: NDArray[np.float64]) -> float:
     """Return the root mean square of the lengths of vectors."""
-    return np.mean(np.sum(np.square(vectors), axis=1)) ** 0.5
+    return float(np.mean(np.sum(np.square(vectors), axis=1)) ** 0.5)

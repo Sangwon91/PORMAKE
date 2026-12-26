@@ -129,7 +129,6 @@ strict_equality = true
 # one: a new folder is checked from the start.
 [[tool.mypy.overrides]]
 module = [
-    "pormake.assembly.*",
     "pormake.decomposer.*",
     "pormake.experimental.*",
     "pormake.rods_sheets.*",

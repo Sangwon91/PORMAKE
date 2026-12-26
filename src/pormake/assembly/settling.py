@@ -73,16 +73,21 @@ taken for a framework any more.
 
 import itertools
 import math
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
 import scipy.sparse
+from numpy.typing import ArrayLike, NDArray
 
-from .joint_net import standard_frame
+from ..blocks.building_block import BuildingBlock
+from .joint_net import Frame, standard_frame
 from .joint_symmetry import (
     NEARLY_EXACT,
+    Action,
+    Comparison,
     Shapes,
     Symmetry,
     best_rotations,
@@ -187,8 +192,8 @@ class Settled:
         not determine its volume.
     """
 
-    blocks: list
-    cell: np.ndarray
+    blocks: Sequence[BuildingBlock]
+    cell: NDArray[np.float64]
     changed: bool
     strain_before: float
     strain: float
@@ -216,19 +221,57 @@ class _Candidate(NamedTuple):
 
     arrangement: Arrangement
     strain: float
-    strains: np.ndarray
-    members: np.ndarray
+    strains: NDArray[np.float64]
+    members: NDArray[np.int64]
     skew: float
     turn: float
     space_group: str
 
     @property
-    def order(self):
+    def order(self) -> int:
         """Number of operations."""
         return len(self.members)
 
 
-def unsettled(blocks, joints, cell):
+class _Relaxed(NamedTuple):
+    """An arrangement with the blocks at hand.
+
+    Attributes
+    ----------
+    arrangement : Arrangement
+    strain : float
+    motions : list of scipy.sparse.csr_matrix
+        How it may move, the narrower choice first.
+    """
+
+    arrangement: Arrangement
+    strain: float
+    motions: list[scipy.sparse.csr_matrix]
+
+
+class _Limits(NamedTuple):
+    """What is accepted of an arrangement in which atoms still overlap.
+
+    Attributes
+    ----------
+    closest : float
+        How close atoms may be if they cannot be cleared.
+    accepted : float
+        How much strain is accepted then.
+    same : float
+        How much of it is not noticeable.
+    """
+
+    closest: float
+    accepted: float
+    same: float
+
+
+def unsettled(
+    blocks: Sequence[BuildingBlock],
+    joints: ArrayLike,
+    cell: NDArray[np.float64],
+) -> Settled:
     """Measure the strain of blocks that stay where they are.
 
     Parameters
@@ -245,7 +288,11 @@ def unsettled(blocks, joints, cell):
     return _unchanged(blocks, model, cell)
 
 
-def _in_standard_frame(blocks, joints, cell):
+def _in_standard_frame(
+    blocks: Sequence[BuildingBlock],
+    joints: ArrayLike,
+    cell: NDArray[np.float64],
+) -> tuple[Frame, RigidBlocks]:
     """Return the standard frame of joined blocks and a model in it."""
     frame = standard_frame(blocks, joints, cell)
     turned = []
@@ -257,13 +304,23 @@ def _in_standard_frame(blocks, joints, cell):
     return frame, RigidBlocks(turned, frame.joints, cell)
 
 
-def _unchanged(blocks, model, cell):
+def _unchanged(
+    blocks: Sequence[BuildingBlock],
+    model: RigidBlocks,
+    cell: NDArray[np.float64],
+) -> Settled:
     """Return the given blocks and cell as the result."""
     strain = model.strain(model.placed)
     return Settled(blocks, cell, False, strain, strain, "", False)
 
 
-def settle(blocks, joints, cell, *, keep_volume=False):
+def settle(
+    blocks: Sequence[BuildingBlock],
+    joints: ArrayLike,
+    cell: ArrayLike,
+    *,
+    keep_volume: bool = False,
+) -> Settled:
     """Move rigid blocks and the cell until the joints fit best.
 
     Parameters
@@ -325,7 +382,9 @@ def settle(blocks, joints, cell, *, keep_volume=False):
     )
 
 
-def _choose_improvement(given, candidates, before, same):
+def _choose_improvement(
+    given: "_Given", candidates: list[_Candidate], before: float, same: float
+) -> tuple[_Candidate, Arrangement, float] | None:
     """Return the best candidate that improves the given arrangement.
 
     Candidates are compared with symmetric blocks, and the best one is judged
@@ -358,7 +417,9 @@ def _choose_improvement(given, candidates, before, same):
         found = _choose(candidates, same)
         best = _in_best_place(given, _finished(given, found), same)
         motions = _motions_of(given, best)
-        moved = *_with_own_shapes(model, best, motions[-1], same), motions
+        moved = _Relaxed(
+            *_with_own_shapes(model, best, motions[-1], same), motions
+        )
         if best.skew <= SAME_CELL:
             moved = _in_given_lattice(given, best, moved, same)
         arrangement, strain, motions = moved
@@ -371,7 +432,11 @@ def _choose_improvement(given, candidates, before, same):
                 return None
         if strain < accepted:
             arrangement, strain = _clear(
-                model, arrangement, strain, motions, (closest, accepted, same)
+                model,
+                arrangement,
+                strain,
+                motions,
+                _Limits(closest, accepted, same),
             )
             if not (
                 _is_worse(model, arrangement, closest)
@@ -384,7 +449,7 @@ def _choose_improvement(given, candidates, before, same):
     return None
 
 
-def _finished(given, candidate):
+def _finished(given: "_Given", candidate: _Candidate) -> _Candidate:
     """Relax a candidate with its symmetry until nothing changes any more."""
     start = candidate.arrangement
     action = given.symmetry.action(candidate.members, start.cell)
@@ -392,7 +457,9 @@ def _finished(given, candidate):
     return candidate._replace(arrangement=arrangement, strain=strain)
 
 
-def _in_best_place(given, candidate, same):
+def _in_best_place(
+    given: "_Given", candidate: _Candidate, same: float
+) -> _Candidate:
     """Return the best of all places in the net where a symmetry can be kept.
 
     For symmetric blocks they are the same structure. A paddle wheel from a
@@ -423,7 +490,9 @@ def _in_best_place(given, candidate, same):
     return _choose([candidate, *others], same)
 
 
-def _motions_of(given, candidate):
+def _motions_of(
+    given: "_Given", candidate: _Candidate
+) -> list[scipy.sparse.csr_matrix]:
     """Return the motions that keep all of a symmetry, or that of the cell.
 
     Returns
@@ -437,7 +506,9 @@ def _motions_of(given, candidate):
     return _motions(given, action, candidate.strains)
 
 
-def _motions(given, action, strains):
+def _motions(
+    given: "_Given", action: Action, strains: NDArray[np.float64]
+) -> list[scipy.sparse.csr_matrix]:
     """Return motions of blocks with a symmetry or without, in the same cells.
 
     Parameters
@@ -465,16 +536,18 @@ def _motions(given, action, strains):
     ]
 
 
-def _tolerated(strain, same):
+def _tolerated(strain: float, same: float) -> float:
     """Return how much strain is as good as another one.
 
     Strain is a sum of squares, so the unknown part of the shapes, which alone
     would strain the joints by ``same``, adds to the root.
     """
-    return (strain**0.5 + same**0.5) ** 2
+    return float((strain**0.5 + same**0.5) ** 2)
 
 
-def _in_given_lattice(given, candidate, found, same):
+def _in_given_lattice(
+    given: "_Given", candidate: _Candidate, found: _Relaxed, same: float
+) -> _Relaxed:
     """Keep the symmetry of the given cell if that costs little strain.
 
     Linkers without symmetry, like a ring with one substituent, are turned at
@@ -491,14 +564,14 @@ def _in_given_lattice(given, candidate, found, same):
         The given arrangement.
     candidate : _Candidate
         A better arrangement with symmetric blocks.
-    found : tuple of (Arrangement, float, list of scipy.sparse.csr_matrix)
-        The same with the blocks at hand, its strain and how it may move.
+    found : _Relaxed
+        The same with the blocks at hand.
     same : float
         Strain that is not noticeable.
 
     Returns
     -------
-    tuple of (Arrangement, float, list of scipy.sparse.csr_matrix)
+    _Relaxed
     """
     model, symmetry = given.model, given.symmetry
     arrangement, strain, _ = found
@@ -517,16 +590,24 @@ def _in_given_lattice(given, candidate, found, same):
     with given.symmetric_shapes(action, start):
         start, cost = model.relax(start, motions[0], LAST_STEPS)
     held = candidate._replace(arrangement=start, strain=cost)
-    held, cost = _with_own_shapes(model, held, motions[-1], same)
-    return (held, cost, motions) if cost < _tolerated(strain, same) else found
+    own = _Relaxed(*_with_own_shapes(model, held, motions[-1], same), motions)
+    return own if own.strain < _tolerated(strain, same) else found
 
 
-def _is_worse(model, arrangement, closest):
+def _is_worse(
+    model: RigidBlocks, arrangement: Arrangement, closest: float
+) -> bool:
     """Return whether atoms overlap more than they did."""
     return model.closest(arrangement) < closest
 
 
-def _clear(model, arrangement, strain, motions, limits):
+def _clear(
+    model: RigidBlocks,
+    arrangement: Arrangement,
+    strain: float,
+    motions: list[scipy.sparse.csr_matrix],
+    limits: _Limits,
+) -> tuple[Arrangement, float]:
     """Move atoms apart that overlap a little.
 
     Parameters
@@ -540,9 +621,8 @@ def _clear(model, arrangement, strain, motions, limits):
     motions : list of scipy.sparse.csr_matrix
         How they may move. The first choice that helps is taken: without a
         symmetry, blocks on a ridge would slide off it by chance.
-    limits : tuple of float
-        How close atoms may be if they cannot be cleared, how much strain is
-        accepted then, and how much of it is not noticeable.
+    limits : _Limits
+        What is accepted of it.
 
     Returns
     -------
@@ -559,16 +639,21 @@ def _clear(model, arrangement, strain, motions, limits):
         model.clearance = clearance
         moved, _ = model.relax(arrangement, allowed, FIRST_STEPS)
         model.clearance = 1.0
-        moved = moved, model.strain(moved)
-        apart = model.closest(moved[0])
-        if apart >= 1.0 and moved[1] < min(accepted, strain + same):
-            return moved
-        if found < closest <= apart and moved[1] < accepted:
-            best, found = moved, apart
+        cost = model.strain(moved)
+        apart = model.closest(moved)
+        if apart >= 1.0 and cost < min(accepted, strain + same):
+            return moved, cost
+        if found < closest <= apart and cost < accepted:
+            best, found = (moved, cost), apart
     return best
 
 
-def _with_own_shapes(model, candidate, motions, same):
+def _with_own_shapes(
+    model: RigidBlocks,
+    candidate: _Candidate,
+    motions: scipy.sparse.csr_matrix,
+    same: float,
+) -> tuple[Arrangement, float]:
     """Let the blocks find their own place in a cell that stays symmetric.
 
     Returns
@@ -582,7 +667,7 @@ def _with_own_shapes(model, candidate, motions, same):
     return model.relax(candidate.arrangement, motions, LAST_STEPS)
 
 
-def _choose(candidates, same):
+def _choose(candidates: list[_Candidate], same: float) -> _Candidate:
     """Return the most symmetric of the candidates with the least strain.
 
     A symmetry may cost as much strain as the shapes of blocks can explain,
@@ -624,7 +709,7 @@ class _Given:
         The arrangement compared with its images under them.
     """
 
-    def __init__(self, model):
+    def __init__(self, model: RigidBlocks) -> None:
         """Compare the given arrangement with all its images."""
         self.model = model
         self.symmetry = Symmetry(model)
@@ -635,7 +720,9 @@ class _Given:
         self.comparison = self.shapes.compare(self.action, model.placed)
 
     @contextmanager
-    def symmetric_shapes(self, action, arrangement):
+    def symmetric_shapes(
+        self, action: Action, arrangement: Arrangement
+    ) -> Iterator[None]:
         """Give the blocks shapes that have a symmetry, for a while."""
         model = self.model
         model.set_shapes(*self.shapes.average(action, arrangement))
@@ -644,14 +731,16 @@ class _Given:
         finally:
             model.set_shapes(model.points, model.directions)
 
-    def relax(self, action, arrangement, steps):
+    def relax(
+        self, action: Action, arrangement: Arrangement, steps: int
+    ) -> tuple[Arrangement, float]:
         """Relax a symmetric arrangement with symmetric motions and shapes."""
         motions = symmetric_motions(action, self.symmetry.layers)
         with self.symmetric_shapes(action, arrangement):
             return self.model.relax(arrangement, motions, steps)
 
 
-def _settle_as_placed(given, freely):
+def _settle_as_placed(given: _Given, freely: bool) -> list[_Candidate]:
     """Relax the given arrangement with the symmetry that it nearly has.
 
     Parameters
@@ -671,7 +760,9 @@ def _settle_as_placed(given, freely):
     return _settle_from(given, given.model.placed, found)
 
 
-def _with_hidden_symmetry(given, candidates, same):
+def _with_hidden_symmetry(
+    given: _Given, candidates: list[_Candidate], same: float
+) -> list[_Candidate]:
     """Relax the best candidate with more symmetry if it nearly has that.
 
     A symmetry may only show once the worst strain is gone. It may also have
@@ -706,7 +797,9 @@ def _with_hidden_symmetry(given, candidates, same):
     )
 
 
-def _near_symmetries(symmetry, comparison):
+def _near_symmetries(
+    symmetry: Symmetry, comparison: Comparison
+) -> list[NDArray[np.int64]]:
     """Return the groups that an arrangement nearly has, without repeats."""
     chosen = [
         np.flatnonzero(comparison.turns <= limit) for limit in TURN_LIMITS
@@ -715,7 +808,9 @@ def _near_symmetries(symmetry, comparison):
     return [*found.values()]
 
 
-def _settle_from(given, arrangement, groups):
+def _settle_from(
+    given: _Given, arrangement: Arrangement, groups: list[NDArray[np.int64]]
+) -> list[_Candidate]:
     """Relax an arrangement once with each of some groups.
 
     Parameters
@@ -742,7 +837,9 @@ def _settle_from(given, arrangement, groups):
     return candidates
 
 
-def _leave_ridges(given, candidates, same):
+def _leave_ridges(
+    given: _Given, candidates: list[_Candidate], same: float
+) -> list[_Candidate]:
     """Follow motions that break the symmetry and lower the strain.
 
     An arrangement that was relaxed with a symmetry can lie on a ridge: any
@@ -781,7 +878,7 @@ def _leave_ridges(given, candidates, same):
     return found
 
 
-def _pushed(given, candidate):
+def _pushed(given: _Given, candidate: _Candidate) -> list[_Candidate]:
     """Relax a candidate with less symmetry where that lowers its strain.
 
     Parameters
@@ -817,7 +914,12 @@ def _pushed(given, candidate):
     return found
 
 
-def _below(model, arrangement, motions, both_ways):
+def _below(
+    model: RigidBlocks,
+    arrangement: Arrangement,
+    motions: scipy.sparse.csr_matrix,
+    both_ways: bool,
+) -> list[Arrangement]:
     """Return arrangements of less strain beside one that is on a ridge.
 
     Parameters
@@ -850,7 +952,12 @@ def _below(model, arrangement, motions, both_ways):
     return found
 
 
-def _candidate(given, members, action, relaxed):
+def _candidate(
+    given: _Given,
+    members: NDArray[np.int64],
+    action: Action,
+    relaxed: tuple[Arrangement, float],
+) -> _Candidate:
     """Describe a relaxed arrangement and the group it was relaxed with."""
     return _Candidate(
         *relaxed,
@@ -862,7 +969,7 @@ def _candidate(given, members, action, relaxed):
     )
 
 
-def _settle_bends(given, same):
+def _settle_bends(given: _Given, same: float) -> list[_Candidate]:
     """Lay bent and stepped linkers anew in every way that is worth trying.
 
     The groups are visited downwards from that of all operations that the
@@ -885,10 +992,11 @@ def _settle_bends(given, same):
     """
     bends = _Bends(given)
     symmetry = given.symmetry
-    candidates, best = [], np.inf
+    candidates: list[_Candidate] = []
+    best = np.inf
     budget = MAX_RELAXED_BLOCKS
     fitting = 0  # Size of the groups that leave no noticeable strain.
-    seen = set()
+    seen: set[bytes] = set()
     level = [symmetry.common(given.comparison)]
     n_groups = 1
     for _ in range(MAX_DEPTH + 1):
@@ -938,7 +1046,7 @@ class _Attempt(NamedTuple):
     """
 
     strain: float | None
-    candidates: list
+    candidates: list[_Candidate]
     n_relaxed: int
 
 
@@ -974,7 +1082,7 @@ class _Bends:
         The arrangement to start from.
     """
 
-    def __init__(self, given):
+    def __init__(self, given: _Given) -> None:
         """Find the line and the sides of every bent or stepped linker."""
         self.given = given
         self.model = model = given.model
@@ -982,15 +1090,17 @@ class _Bends:
         self.linkers = np.flatnonzero(model.bent | model.stepped)
         self.number = {int(k): i for i, k in enumerate(self.linkers)}
         self.own_axes = self._find_own_axes()
-        self.tried = []
-        self.best = np.inf
+        self.tried: list[tuple[NDArray[np.float64], float]] = []
+        self.best: float = np.inf
         self.back = np.swapaxes(self.action.turns, 1, 2)
         cell = self.action.cell
         self.reference = unit(REFERENCE @ cell)
         self.axes, self.leans = self._sides(given.symmetry.net.vectors() @ cell)
         self.senses = self._find_senses()
 
-    def _sides(self, vectors):
+    def _sides(
+        self, vectors: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], dict[int, NDArray[np.float64]]]:
         """Return the line of every linker and to which side it may lean.
 
         Parameters
@@ -1013,7 +1123,9 @@ class _Bends:
         total = np.zeros((model.n, 3))
         np.add.at(total, model.first[:, 0], arms)
         np.add.at(total, model.second[:, 0], -arms)
-        outward = {int(k): {} for k in self.linkers}
+        outward: dict[
+            int, dict[int, tuple[NDArray[np.float64], NDArray[np.float64]]]
+        ] = {int(k): {} for k in self.linkers}
         for sides, others, sign in (
             (model.first, model.second, 1),
             (model.second, model.first, -1),
@@ -1033,7 +1145,7 @@ class _Bends:
             leans[body] = lean - (lean @ axis) * axis
         return axes, leans
 
-    def _find_senses(self):
+    def _find_senses(self) -> NDArray[np.int64]:
         """Return the sign that each operation gives to the side of a block.
 
         It is -1 for a stepped linker whose image has its start where the
@@ -1047,7 +1159,9 @@ class _Bends:
         along = np.einsum("gbj,gbj->gb", turned, self.axes[self.action.bodies])
         return np.where(self.model.stepped & (along < 0), -1, 1)
 
-    def _choices(self, members, action, body):
+    def _choices(
+        self, members: NDArray[np.int64], action: Action, body: int
+    ) -> list[NDArray[np.float64]]:
         """Return the sides that a linker may lean to, best guess first.
 
         Only a direction that all operations keep that leave the linker in
@@ -1076,7 +1190,7 @@ class _Bends:
             for angle in np.radians(BEND_ANGLES)
         ]
 
-    def settle(self, members, same):
+    def settle(self, members: NDArray[np.int64], same: float) -> _Attempt:
         """Relax the starts that a group allows.
 
         Parameters
@@ -1105,7 +1219,9 @@ class _Bends:
             self.model.placed,
         )
         motions = symmetric_motions(action, given.symmetry.layers)
-        found, least, ways, n_relaxed = [], np.inf, [], 0
+        found: list[_Candidate] = []
+        ways: list[_Way] = []
+        least, n_relaxed = np.inf, 0
         for sides in _combinations(choices):
             start = self._laid(
                 action, element, placed, dict(zip(bodies, sides, strict=True))
@@ -1127,7 +1243,7 @@ class _Bends:
             least = min(least, strain)
         return _Attempt(least, found, n_relaxed)
 
-    def _bends_of(self, arrangement):
+    def _bends_of(self, arrangement: Arrangement) -> NDArray[np.float64]:
         """Return to which side each linker leans, zero for nodes."""
         rotations = arrangement.rotations[self.linkers]
         sides = self._turned_axes(arrangement)[:, 1]
@@ -1135,7 +1251,7 @@ class _Bends:
         bends[self.linkers] = np.einsum("mi,mij->mj", sides, rotations)
         return bends
 
-    def _known(self, bends):
+    def _known(self, bends: NDArray[np.float64]) -> float | None:
         """Return the strain that an equivalent start has led to, or None.
 
         A start that a larger group has led to keeps the symmetry of that
@@ -1158,10 +1274,17 @@ class _Bends:
             image = known[k, bodies[g]] @ self.back[g]
             image *= self.senses[g, :, None]
             if np.abs(image - bends).max() < SAME_BEND:
-                return self.tried[k][1]
+                _, strain = self.tried[int(k)]
+                return strain
         return None
 
-    def _try(self, motions, start, same, ways):
+    def _try(
+        self,
+        motions: scipy.sparse.csr_matrix,
+        start: Arrangement,
+        same: float,
+        ways: list[_Way],
+    ) -> tuple[Path, bool]:
         """Relax a start.
 
         In many drafts the linkers are in each other's way, and a relaxation
@@ -1220,20 +1343,28 @@ class _Bends:
         way.end = self._followed(way.path, motions, goal)
         return way.end, True
 
-    def _followed(self, path, motions, goal):
+    def _followed(
+        self, path: Path, motions: scipy.sparse.csr_matrix, goal: float
+    ) -> Path:
         """Go on with the first steps unless they led to a minimum."""
         if path.is_done:
             return path
         return self.model.descend(path.arrangement, motions, MAX_STEPS, goal)
 
-    def _obeys(self, action, arrangement):
+    def _obeys(self, action: Action, arrangement: Arrangement) -> bool:
         """Return whether all blocks have the symmetry of a group."""
         comparison = self.given.shapes.compare(
             action, arrangement, NEARLY_EXACT
         )
         return bool(comparison.turns.max() < TURN_LIMITS[-1])
 
-    def _laid(self, action, element, arrangement, sides):
+    def _laid(
+        self,
+        action: Action,
+        element: NDArray[np.int64],
+        arrangement: Arrangement,
+        sides: dict[int, NDArray[np.float64]],
+    ) -> Arrangement:
         """Turn linkers so that they lean to the given sides.
 
         Parameters
@@ -1266,7 +1397,7 @@ class _Bends:
             centers[images] += shift @ action.turns[chosen]
         return Arrangement(centers, rotations, arrangement.cell)
 
-    def _find_own_axes(self):
+    def _find_own_axes(self) -> NDArray[np.float64]:
         """Return the line of each linker and its side in the axes of the block.
 
         Returns
@@ -1288,7 +1419,7 @@ class _Bends:
             axes.append(_axes_of(unit(points[1] - points[0]), side))
         return np.reshape(axes, (-1, 3, 3))
 
-    def _turned_axes(self, arrangement):
+    def _turned_axes(self, arrangement: Arrangement) -> NDArray[np.float64]:
         """Return the same with the direction from start to end.
 
         How a linker is turned tells the end that is at its start. The side of
@@ -1306,9 +1437,17 @@ class _Bends:
         signs = np.column_stack(
             [sense, np.where(stepped, sense, 1), np.where(stepped, 1, sense)]
         )
-        return signs[:, :, None] * self.own_axes
+        turned: NDArray[np.float64] = signs[:, :, None] * self.own_axes
+        return turned
 
-    def _images(self, action, chosen, body, images, rotation):
+    def _images(
+        self,
+        action: Action,
+        chosen: NDArray[np.int64],
+        body: int,
+        images: NDArray[np.int64],
+        rotation: NDArray[np.float64],
+    ) -> NDArray[np.float64]:
         """Return the rotations of blocks that are images of another one.
 
         Parameters
@@ -1327,16 +1466,15 @@ class _Bends:
         shapes = self.given.shapes
         source = np.flatnonzero(shapes.owners == body)
         targets = action.points[chosen][:, source]
-        products = sum(
-            np.einsum("kpi,pj->kij", v[targets], v[source])
-            for v in (shapes.points, shapes.directions)
-        )
+        products = np.zeros((len(chosen), 3, 3))
+        for v in (shapes.points, shapes.directions):
+            products += np.einsum("kpi,pj->kij", v[targets], v[source])
         turned = best_rotations(products @ (rotation @ action.turns[chosen]))
         turned[images == body] = rotation
         return turned
 
 
-def _is_falling(path, same):
+def _is_falling(path: Path, same: float) -> bool:
     """Return whether the strain still changes when a path ends."""
     strains = path.strains
     if path.is_done or len(strains) < 3:
@@ -1344,7 +1482,9 @@ def _is_falling(path, same):
     return strains[-3] - strains[-1] > STEADY * max(strains[-1], same)
 
 
-def _combinations(choices):
+def _combinations(
+    choices: list[list[NDArray[np.float64]]],
+) -> list[tuple[NDArray[np.float64], ...]]:
     """Return which sides are tried together, one for each linker.
 
     Parameters
@@ -1366,7 +1506,9 @@ def _combinations(choices):
     ]
 
 
-def _axes_of(along, towards):
+def _axes_of(
+    along: NDArray[np.float64], towards: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return a right-handed set of axes from a direction and a side."""
     across = unit(towards - (towards @ along) * along)
     return np.array([along, across, np.cross(along, across)])

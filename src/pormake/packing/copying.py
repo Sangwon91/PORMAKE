@@ -231,7 +231,7 @@ def _closest_contact(
     n = owners.parts.max() + 1
     parts = np.tile(owners.parts[unit.atoms], copy_of_atom[-1] + 1)
     lattices = {
-        part + k * n: lattice @ old
+        int(part + k * n): lattice @ old
         for k in range(copy_of_atom[-1] + 1)
         for part, lattice in owners.lattices.items()
     }
@@ -429,7 +429,11 @@ def _move_blocks(
     for block in blocks_of(entry):
         copy = block.copy()
         copy.atoms.set_positions(sign * (block.atoms.positions + move) + shift)
-        if sign < 0 and hasattr(block, "bond_vectors"):
+        if (
+            sign < 0
+            and isinstance(block, PeriodicBlock)
+            and isinstance(copy, PeriodicBlock)
+        ):
             copy.bond_vectors = -block.bond_vectors
         moved.append(copy)
     return tuple(moved) if isinstance(entry, tuple) else moved[0]

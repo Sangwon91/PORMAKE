@@ -3,20 +3,26 @@
 Nothing else moves, so the rest of the framework is the same as without the defect.
 """
 
+from collections.abc import Container, Mapping
 from dataclasses import replace
 
 import numpy as np
 
+from ..blocks.building_block import BuildingBlock
 from .assembling import place_linkers
 from .capping import cap_ends
-from .draft import connect, groups_of
+from .draft import Draft, connect, groups_of
+from .edge_ends import Blocks, filled
 from .fits import superimpose
 from .methyl import find_methyls, follow_methyls
 from .open_ends import find_turned_away, turn_to_open_ends
+from .task import Task
 from .twist import SAME_ENERGY, is_straight, lay_linkers
 
 
-def exchange(task, draft, stand_ins):
+def exchange(
+    task: Task, draft: Draft, stand_ins: Mapping[int, BuildingBlock]
+) -> Draft:
     """Put blocks into a finished structure in place of others.
 
     Parameters
@@ -46,9 +52,11 @@ def exchange(task, draft, stand_ins):
     # neighbor, and so gets the cap, was not known without it.
     for slot in find_turned_away(edges, blocks, old_permutations):
         if slot in given and slot in stand_ins:
-            blocks[slot] = _cap_other_end(blocks[slot])
+            blocks[slot] = _cap_other_end(filled(blocks, slot))
     for slot in stand_ins:
-        located_bbs[slot] = _put_in_place(blocks[slot], located_bbs[slot])
+        located_bbs[slot] = _put_in_place(
+            filled(blocks, slot), filled(located_bbs, slot)
+        )
 
     permutations = turn_to_open_ends(edges, blocks, old_permutations, given)
     draft = replace(
@@ -65,7 +73,7 @@ def exchange(task, draft, stand_ins):
         if permutations[edge.slot] is not old_permutations[edge.slot]
         or (
             edge.slot in stand_ins
-            and is_straight(stand_ins[edge.slot].replaces)
+            and is_straight(_original_of(stand_ins[edge.slot]))
         )
     }
     result = _lay_again(task, draft, located_bbs, loose)
@@ -74,7 +82,7 @@ def exchange(task, draft, stand_ins):
     free = loose | {
         edge.slot
         for edge in edges
-        if edge.slot in stand_ins and not is_straight(blocks[edge.slot])
+        if edge.slot in stand_ins and not is_straight(filled(blocks, edge.slot))
     }
     if task.options.optimize and free != loose:
         other = _lay_again(task, draft, located_bbs, free)
@@ -83,7 +91,9 @@ def exchange(task, draft, stand_ins):
     return result
 
 
-def _lay_again(task, draft, located_bbs, slots):
+def _lay_again(
+    task: Task, draft: Draft, located_bbs: Blocks, slots: Container[int]
+) -> Draft:
     """Turn some linkers of a structure to match their neighbors.
 
     Parameters
@@ -106,7 +116,7 @@ def _lay_again(task, draft, located_bbs, slots):
     turned = [edge for edge in edges if edge.slot in slots]
     located_bbs = list(located_bbs)
     groups = groups_of(draft.blocks, located_bbs) if align else None
-    if align:
+    if groups is not None:
         linkers = lay_linkers(
             turned,
             draft.net.atoms.cell[:],
@@ -123,33 +133,41 @@ def _lay_again(task, draft, located_bbs, slots):
             draft.permutations,
         )
     for slot, linker in linkers.items():
-        before = located_bbs[slot]
+        before = filled(located_bbs, slot)
         if before.replaces is not None:
             linker.replaces = _moved_along(before.replaces, before, linker)
         located_bbs[slot] = linker
-        if align:
-            groups[slot] = groups[slot].moved(linker)
+        if groups is not None:
+            groups[slot] = filled(groups, slot).moved(linker)
     return replace(
         draft,
         **connect(draft.net, edges, located_bbs, draft.permutations, groups),
     )
 
 
-def _put_in_place(bb, there):
+def _put_in_place(bb: BuildingBlock, there: BuildingBlock) -> BuildingBlock:
     """Return a copy of a block that lies where the one it replaces does.
 
     ``there`` is a placed copy of the other block.
     """
-    original = bb.replaces
+    original = _original_of(bb)
     placed = _moved_along(bb, original, there)
     placed.replaces = _moved_along(original, original, there)
     # The methyl groups that are left have turned in the whole structure.
     follow_methyls(placed, there)
-    follow_methyls(placed.replaces, there)
+    follow_methyls(_original_of(placed), there)
     return placed
 
 
-def _moved_along(bb, start, stop):
+def _original_of(bb: BuildingBlock) -> BuildingBlock:
+    """Return the block that a stand-in replaces."""
+    assert bb.replaces is not None
+    return bb.replaces
+
+
+def _moved_along(
+    bb: BuildingBlock, start: BuildingBlock, stop: BuildingBlock
+) -> BuildingBlock:
     """Return a block moved like another one, given before and after."""
     origin, target = start.centroid, stop.centroid
     solid = np.ones(len(start.atoms), dtype=bool)
@@ -164,6 +182,7 @@ def _moved_along(bb, start, stop):
     return moved
 
 
-def _cap_other_end(linker):
+def _cap_other_end(linker: BuildingBlock) -> BuildingBlock:
     """Return a linker with one cap that has it on its other end instead."""
-    return cap_ends(linker.replaces, linker.cap, linker.open_ends)
+    assert linker.cap is not None
+    return cap_ends(_original_of(linker), linker.cap, linker.open_ends)
