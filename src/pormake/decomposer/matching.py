@@ -6,6 +6,7 @@ a crystal are then laid on top of each other, see :func:`superpose`, which gives
 correspondence of their atoms and measures how much they differ.
 """
 
+import heapq
 import itertools
 from collections import Counter, defaultdict
 from collections.abc import (
@@ -28,6 +29,8 @@ from .elements import HYDROGEN, is_metal
 
 # Steps after which a search for an isomorphism gives up.
 MAX_STEPS = 200_000
+# Steps per atom after which it pays to tell more atoms apart first.
+_PATIENCE = 8
 
 # Distances between three atoms may differ by this (angstrom) in two copies.
 _ANCHOR_TOLERANCE = 0.7
@@ -129,19 +132,32 @@ class Colors:
         Shape
             The same object.
         """
-        colors = [self._name(int(n)) for n in shape.numbers]
-        n_colors = len(set(colors))
-        while True:
-            finer = [
-                self._name((color, tuple(sorted(colors[j] for j in near))))
-                for color, near in zip(colors, shape.neighbors, strict=True)
-            ]
-            colors = finer
-            if len(set(finer)) == n_colors:
-                break
-            n_colors = len(set(finer))
-        shape.colors = tuple(colors)
+        shape.colors = self.refine(shape.numbers.tolist(), shape.neighbors)
         return shape
+
+    def refine(
+        self,
+        kinds: Iterable[Hashable],
+        neighbors: Sequence[Collection[int]],
+    ) -> tuple[int, ...]:
+        """Return the colors of atoms that differ in kind to begin with.
+
+        Parameters
+        ----------
+        kinds : iterable of hashable
+            What tells the atoms apart before their neighbors are looked at.
+        neighbors : list of collection of int
+            The atoms that are bonded to each one.
+        """
+        colors = [self._name(kind) for kind in kinds]
+        n_colors = 0
+        while len(set(colors)) > n_colors:
+            n_colors = len(set(colors))
+            colors = [
+                self._name((color, tuple(sorted(colors[j] for j in near))))
+                for color, near in zip(colors, neighbors, strict=True)
+            ]
+        return tuple(colors)
 
 
 def isomorphism(
@@ -170,90 +186,181 @@ def isomorphism(
     """
     if a.signature != b.signature:
         return None
-    n = len(a.numbers)
-    near_a = [Counter(near) for near in a.neighbors]
-    near_b = [Counter(near) for near in b.neighbors]
-    by_color = defaultdict(list)
-    for j, color in enumerate(b.colors):
-        by_color[color].append(j)
+    try:
+        return _Search(a, b, max_steps, agrees).run(a.colors, b.colors)
+    except _GivenUpError:
+        return None
 
-    # Begin with atoms that have few counterparts.
-    order = _order_along_bonds(
-        near_a, sorted(range(n), key=lambda i: (len(by_color[a.colors[i]]), i))
-    )
-    forward: dict[int, int] = {}
-    backward: dict[int, int] = {}
-    steps = 0
 
-    def fits(i: int, j: int) -> bool:
-        return (
-            j not in backward
-            and a.colors[i] == b.colors[j]
-            and near_a[i][i] == near_b[j][j]
-            and all(
-                near_b[j][forward[k]] == count
-                for k, count in near_a[i].items()
-                if k in forward
-            )
-            and all(
-                near_a[i][backward[k]] == count
-                for k, count in near_b[j].items()
-                if k in backward
-            )
-            and (agrees is None or agrees(i, j, forward))
+class _GivenUpError(Exception):
+    """A search has taken too many steps altogether."""
+
+
+class _TooLongError(Exception):
+    """There may be a faster way."""
+
+
+class _Search:
+    """Look for a correspondence of the atoms of two units.
+
+    Attributes
+    ----------
+    near_a, near_b : list of Counter
+        How often each atom of the units is bonded to each other one.
+    steps_left : int
+        Steps until the search ends without a result.
+    agrees : callable or None
+        See :func:`isomorphism`.
+    """
+
+    def __init__(
+        self,
+        a: Shape,
+        b: Shape,
+        max_steps: int,
+        agrees: Callable[[int, int, Mapping[int, int]], bool] | None,
+    ) -> None:
+        self.near_a = [Counter(near) for near in a.neighbors]
+        self.near_b = [Counter(near) for near in b.neighbors]
+        self.steps_left = max_steps
+        self.agrees = agrees
+
+    def _spend(self, steps: int) -> None:
+        self.steps_left -= steps
+        if self.steps_left < 0:
+            raise _GivenUpError
+
+    def run(
+        self, colors_a: Sequence[int], colors_b: Sequence[int]
+    ) -> list[int] | None:
+        """Return a correspondence of atoms with equal colors, or ``None``.
+
+        Most units need one step per atom. In a large cage, however, a wrong choice
+        may show only after a whole turn. If it takes long, one atom is therefore
+        given each of its possible counterparts, which tells most others apart.
+        """
+        try:
+            return self._walk(colors_a, colors_b, _PATIENCE * len(colors_a))
+        except _TooLongError:
+            pass
+        sizes = Counter(colors_a)
+        i = min(
+            (i for i, color in enumerate(colors_a) if sizes[color] > 1),
+            key=lambda i: (sizes[colors_a[i]], i),
         )
+        for j, color in enumerate(colors_b):
+            if color != colors_a[i]:
+                continue
+            names = Colors()
+            finer = [
+                names.refine(
+                    ((c, k == fixed) for k, c in enumerate(colors)), near
+                )
+                for colors, fixed, near in (
+                    (colors_a, i, self.near_a),
+                    (colors_b, j, self.near_b),
+                )
+            ]
+            self._spend(len(colors_a))
+            if Counter(finer[0]) == Counter(finer[1]):
+                found = self.run(*finer)
+                if found is not None:
+                    return found
+        return None
 
-    def candidates(i: int) -> Iterator[int]:
-        known = next((k for k in near_a[i] if k in forward), None)
-        pool = (
-            by_color[a.colors[i]] if known is None else near_b[forward[known]]
-        )
-        return iter(sorted(j for j in pool if fits(i, j)))
+    def _walk(
+        self, colors_a: Sequence[int], colors_b: Sequence[int], patience: int
+    ) -> list[int] | None:
+        """Choose the counterparts one by one, and go back where none is left."""
+        near_a, near_b, n = self.near_a, self.near_b, len(colors_a)
+        by_color = defaultdict(list)
+        for j, color in enumerate(colors_b):
+            by_color[color].append(j)
+        order = _order_along_bonds(near_a, [len(by_color[c]) for c in colors_a])
+        forward: dict[int, int] = {}
+        backward: dict[int, int] = {}
 
-    stack = [candidates(order[0])] if order else []
-    while stack:
-        steps += 1
-        if steps > max_steps:
-            return None
-        i = order[len(stack) - 1]
-        if i in forward:
-            del backward[forward.pop(i)]
-        found = next(stack[-1], None)
-        if found is None:
-            stack.pop()
-            continue
-        j = found
-        forward[i], backward[j] = j, i
-        if len(forward) == n:
-            return [forward[k] for k in range(n)]
-        stack.append(candidates(order[len(stack)]))
-    return [] if n == 0 else None
+        def fits(i: int, j: int) -> bool:
+            return (
+                j not in backward
+                and colors_a[i] == colors_b[j]
+                and near_a[i][i] == near_b[j][j]
+                and all(
+                    near_b[j][forward[k]] == count
+                    for k, count in near_a[i].items()
+                    if k in forward
+                )
+                and all(
+                    near_a[i][backward[k]] == count
+                    for k, count in near_b[j].items()
+                    if k in backward
+                )
+                and (self.agrees is None or self.agrees(i, j, forward))
+            )
+
+        def candidates(i: int) -> Iterator[int]:
+            known = next((k for k in near_a[i] if k in forward), None)
+            pool = (
+                by_color[colors_a[i]]
+                if known is None
+                else near_b[forward[known]]
+            )
+            return iter(sorted(j for j in pool if fits(i, j)))
+
+        stack = [candidates(order[0])] if order else []
+        while stack:
+            self._spend(1)
+            patience -= 1
+            if patience < 0:
+                raise _TooLongError
+            i = order[len(stack) - 1]
+            if i in forward:
+                del backward[forward.pop(i)]
+            found = next(stack[-1], None)
+            if found is None:
+                stack.pop()
+                continue
+            forward[i], backward[found] = found, i
+            if len(forward) == n:
+                return [forward[k] for k in range(n)]
+            stack.append(candidates(order[len(stack)]))
+        return [] if n == 0 else None
 
 
 def _order_along_bonds(
-    near: Sequence[Collection[int]], starts: Iterable[int]
+    near: Sequence[Collection[int]], choices: Sequence[int]
 ) -> list[int]:
-    """Return all atoms such that each is bonded to one before it, if any is.
+    """Return all atoms, those first that the ones before them leave least choice.
+
+    The next atom is always one that is bonded to the most atoms before it, so a wrong
+    counterpart shows soon. Among these, it is a neighbor of the last atom if possible,
+    which closes one ring after the other.
 
     Parameters
     ----------
     near : list of collection of int
         The atoms that are bonded to each one.
-    starts : iterable of int
-        All atoms. Every molecule begins with the first of its atoms here.
+    choices : list of int
+        How many counterparts each atom could have by itself. Every molecule begins
+        with the atom that has the fewest.
     """
     order: list[int] = []
-    placed = set()
-    for start in starts:
-        if start in placed:
+    n_before = [0] * len(near)
+    placed: set[int] = set()
+    waiting = [(0, 0, size, i) for i, size in enumerate(choices)]
+    heapq.heapify(waiting)
+    while waiting:
+        n, _, _, i = heapq.heappop(waiting)
+        # An atom is entered again whenever one of its neighbors is placed.
+        if i in placed or -n < n_before[i]:
             continue
-        placed.add(start)
-        order.append(start)
-        for i in itertools.islice(order, len(order) - 1, None):
-            for j in near[i]:
-                if j not in placed:
-                    placed.add(j)
-                    order.append(j)
+        placed.add(i)
+        order.append(i)
+        for j in near[i]:
+            if j not in placed:
+                n_before[j] += 1
+                entry = (-n_before[j], -len(order), choices[j], j)
+                heapq.heappush(waiting, entry)
     return order
 
 
