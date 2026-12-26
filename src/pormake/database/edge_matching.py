@@ -17,6 +17,9 @@ from ..nets.periodic_graph import (
     reduce_modulo,
 )
 
+# An edge: its two ends, and the cell of the second one relative to the first.
+type _Edge = tuple[int, int, tuple[int, ...]]
+
 
 @dataclass(frozen=True, eq=False)
 class Isomorphism:
@@ -115,7 +118,7 @@ def match_edges(
 
     # An edge can be read from either end, so it is looked up the way that
     # comes first in sorted order.
-    known: dict[tuple, list[tuple[int, bool]]] = {}
+    known: dict[_Edge, list[tuple[int, bool]]] = {}
     for edge, key in enumerate(
         zip(
             *second.ends.T.tolist(),
@@ -130,7 +133,7 @@ def match_edges(
         list(map(tuple, reduce_modulo(cells, periods)[0].tolist()))
         for cells in (near_cells, far_cells)
     )
-    used: Counter[tuple] = Counter()
+    used: Counter[tuple[_Edge, tuple[int, ...]]] = Counter()
     matched = np.empty(len(edges), dtype=int)
     flipped = np.empty(len(edges), dtype=bool)
     for k, ends in enumerate(
@@ -230,7 +233,7 @@ def _numbered(
 
 def _sorted_ends(
     start: int, stop: int, step: tuple[int, ...]
-) -> tuple[tuple[int, int, tuple[int, ...]], bool]:
+) -> tuple[_Edge, bool]:
     """Read an edge the way that sorts first; tell if that is backwards."""
     forward = (start, stop, step)
     backward = (stop, start, tuple(-x for x in step))

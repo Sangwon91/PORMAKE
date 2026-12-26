@@ -373,7 +373,7 @@ def graph_from_topology(topology: Topology) -> PeriodicGraph:
     edges = [topology.get_edge_ends(e) for e in topology.edge_indices]
     return PeriodicGraph(
         topology.n_nodes,
-        numbers[[(i, j) for i, j, _ in edges]],
+        numbers[np.array([(i, j) for i, j, _ in edges], dtype=int)],
         [image for *_, image in edges],
     )
 
@@ -774,7 +774,7 @@ def _rcsr_candidates(
     database: Database, periodicity: int, sequences: NDArray[np.int64]
 ) -> tuple[list[str], list[str]]:
     """Find the RCSR nets with given sequences, and those that are unusable."""
-    client = database._rcsr
+    client = database.rcsr
     wanted = set(map(tuple, sequences.tolist()))
     names, unusable = [], []
     for name in client.names(periodicity):

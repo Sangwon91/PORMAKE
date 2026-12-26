@@ -144,6 +144,7 @@ methods are the same as well. Please check these points:
 - `Database(rcsr_files=...)`: the data files of RCSR, given as paths or as text, for programs
   that cannot open a connection, such as Python in a web browser. Neither the network nor
   the cache directory is used then.
+- `Database.rcsr`: the `RcsrClient` that reads these data for a database.
 - `Database(repaired=False)` gives 53 bundled blocks without the atoms that were added to
   them, see [above](#changes-that-affect-existing-scripts).
 - `Database.find_topologies([3, 4])`: the nets for blocks with three and four connection points,
