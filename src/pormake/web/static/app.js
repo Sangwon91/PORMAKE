@@ -1549,10 +1549,10 @@ function drawNumbers() {
     "Misfit of all gaps and bends": shown.relax_obj.toFixed(4),
     "Gap of a linker": `${shown.mean_rmsd.toFixed(3)} Å mean, ${shown.max_rmsd.toFixed(3)} Å worst`,
     "Off the best twist": inDegrees(shown.max_twist),
-    "Change of the periods": `at most ${(100 * shown.strain).toFixed(2)}%`,
+    ...(result.kind ? { "Change of the periods": `at most ${(100 * shown.strain).toFixed(2)}%` } : {}),
   });
-  $("slot-rows").replaceChildren(...result.slots.map(({ slot, type, block, turn, twists }) => makeRowOf([
-    slot, type, block ?? "none", turn?.join(" ") ?? "", (twists ?? []).map((x) => (x === null ? "-" : x.toFixed(1))).join(", "),
+  $("slot-rows").replaceChildren(...result.slots.map(({ slot, type, block, unit, turn, twists }) => makeRowOf([
+    slot, type, (block ?? "none") + (unit && unit !== block ? ` for ${unit}` : ""), turn?.join(" ") ?? "", (twists ?? []).map((x) => (x === null ? "-" : x.toFixed(1))).join(", "),
   ])));
 }
 

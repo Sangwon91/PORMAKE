@@ -38,6 +38,7 @@ from .units import (
     End,
     Fragment,
     Member,
+    Part,
     Unit,
     UnitCopy,
     finite,
@@ -64,7 +65,8 @@ class PlacedNet:
         For every block that was not exchanged the atoms of the crystal in the order
         of its own.
     mirrored : list of int
-        The blocks that are mirror images of their unit.
+        The blocks that are mirror images of their unit, or of the block that was
+        chosen instead.
     """
 
     net: BlockNet
@@ -116,24 +118,7 @@ def net_of_blocks(
         _block_at(crystal, fragment, unit, member, chosen.get(unit.name))
         for fragment, (unit, member) in zip(part.fragments, units, strict=True)
     ]
-    rows = []
-    for bond in sorted({end.bond for f in part.fragments for end in f.ends}):
-        (a, i), (b, j) = (
-            next(
-                (f, fragment.ends.index(End(bond, side)))
-                for f, fragment in enumerate(part.fragments)
-                if End(bond, side) in fragment.ends
-            )
-            for side in (0, 1)
-        )
-        first, second, image = crystal.graph.bonds[bond]
-        step = subtract(
-            add(part.fragments[a].cell_of[first], image),
-            part.fragments[b].cell_of[second],
-        )
-        (p, before), (q, beyond) = found[a].ends[i], found[b].ends[j]
-        rows.append((a, p, b, q, *(np.array(step) + before - beyond)))
-    joints = np.array(rows, dtype=int).reshape(-1, 7)
+    joints = joints_of(crystal, part, found)
 
     def in_framework(cells: ArrayLike) -> NDArray[np.int64]:
         steps = np.rint(np.reshape(cells, (-1, 3)) @ to_framework)
@@ -155,21 +140,56 @@ def net_of_blocks(
         np.array([one.center for one in found]),
         [one.turn for one in found],
         [member.atoms for _, member in units],
-        [
-            k
-            for k, (unit, member) in enumerate(units)
-            if member.is_mirrored and unit.name not in chosen
-        ],
+        [k for k, one in enumerate(found) if one.is_mirrored],
     )
 
 
+def joints_of(
+    crystal: Crystal, part: Part, blocks: Sequence["AtPlace"]
+) -> NDArray[np.int64]:
+    """Return which connection points of the blocks of a framework are joined.
+
+    Parameters
+    ----------
+    crystal : Crystal
+        Atoms and bonds.
+    part : Part
+        The framework in fragments.
+    blocks : list of AtPlace
+        The block for every fragment.
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (m, 7)
+        As :class:`~pormake.rods_sheets.block_net.BlockNet` has them, but in unit
+        cells of the crystal.
+    """
+    places = {
+        end: (f, k)
+        for f, fragment in enumerate(part.fragments)
+        for k, end in enumerate(fragment.ends)
+    }
+    rows = []
+    for bond in sorted({end.bond for end in places}):
+        (a, i), (b, j) = (places[End(bond, side)] for side in (0, 1))
+        first, second, image = crystal.graph.bonds[bond]
+        step = subtract(
+            add(part.fragments[a].cell_of[first], image),
+            part.fragments[b].cell_of[second],
+        )
+        (p, before), (q, beyond) = blocks[a].ends[i], blocks[b].ends[j]
+        rows.append((a, p, b, q, *(np.array(step) + before - beyond)))
+    return np.array(rows, dtype=int).reshape(-1, 7)
+
+
 @dataclass(frozen=True, eq=False)
-class _AtPlace:
+class AtPlace:
     """A block for one fragment.
 
     ``periods`` are its lattice vectors in cells of the crystal. ``ends`` has for
     every end of the fragment the connection point of the block, and how many cells
-    away from the end it is. ``turn`` is that of the unit in the crystal.
+    away from the end it is. ``turn`` is that of the unit in the crystal, and
+    ``is_mirrored`` tells whether it is the mirror image of the block that was asked for.
     """
 
     block: Block
@@ -177,9 +197,10 @@ class _AtPlace:
     center: NDArray[np.float64]
     ends: list[tuple[int, NDArray[np.int64]]]
     turn: NDArray[np.float64] | None = None
+    is_mirrored: bool = False
 
 
-def _in_order(
+def in_order(
     fragment: Fragment, member: Member, block: Block
 ) -> NDArray[np.int64]:
     """Return where each atom of a block is in the shape of its fragment."""
@@ -197,21 +218,21 @@ def _block_at(
     unit: Unit,
     member: Member,
     new: Block | None,
-) -> _AtPlace:
+) -> AtPlace:
     """Return the block that takes the place of a fragment.
 
     ``new`` is the block that was chosen instead of that of the unit, if any.
     """
     if unit.is_periodic:
-        return _rod_at(crystal, fragment, unit, member, new)
+        return rod_at(crystal, fragment, unit, member, new)
     shape = shape_of(crystal, fragment)
     ends = shape.positions[shape.numbers == 0]
-    turn = None
+    turn, is_mirrored = None, member.is_mirrored
     if new is None:
         block, points = finite(unit.block), np.argsort(member.points)
-        if member.is_mirrored:
+        if is_mirrored:
             block = block.make_chiral_building_block()
-        targets = shape.positions[_in_order(fragment, member, block)]
+        targets = shape.positions[in_order(fragment, member, block)]
         turn = fit(block.atoms.positions, targets)[0]
     else:
         new = finite(new)
@@ -219,30 +240,31 @@ def _block_at(
             x - x.mean(axis=0) for x in (ends, new.connection_points)
         )
         best = good_fits(target, own, mirror_gain(new))[0]
-        block, points = new, best.permutation
-        if best.mirrored:
+        block, points, is_mirrored = new, best.permutation, best.mirrored
+        if is_mirrored:
             block = new.make_chiral_building_block()
-    return _AtPlace(
+    return AtPlace(
         block,
         np.zeros((0, 3), dtype=int),
         ends.mean(axis=0),
         [(int(p), np.zeros(3, dtype=int)) for p in points],
         turn,
+        is_mirrored,
     )
 
 
-def _rod_at(
+def rod_at(
     crystal: Crystal,
     fragment: Fragment,
     unit: Unit,
     member: Member,
     new: Block | None,
-) -> _AtPlace:
+) -> AtPlace:
     """Return the rod or sheet that takes the place of a fragment."""
     shape, block = shape_of(crystal, fragment), periodic(unit.block)
     lattice = np.array(fragment.lattice, dtype=int)
     is_point = block.atoms.numbers == 0
-    targets = shape.positions[_in_order(fragment, member, block)]
+    targets = shape.positions[in_order(fragment, member, block)]
     matrix, steps = fit_period(unit, member, targets, shape.lattice)
     places = targets[is_point]
     if new is not None:
@@ -257,18 +279,21 @@ def _rod_at(
             (pose.points[k], pose.steps[k] @ lattice)
             for k in np.argsort(member.points).tolist()
         ]
-        return _AtPlace(pose.block, lattice, pose.center, ends)
+        return AtPlace(
+            pose.block, lattice, pose.center, ends, None, pose.is_mirrored
+        )
     whole = block.lattice @ matrix @ np.linalg.pinv(shape.lattice)
     if member.is_mirrored:
         mirror = np.diag([1.0, 1.0, -1.0])
         block, matrix = block.transformed(mirror), mirror @ matrix
     steps = steps[is_point]
-    return _AtPlace(
+    return AtPlace(
         block,
         np.rint(whole).astype(int) @ lattice,
         (places + steps @ shape.lattice).mean(axis=0),
         [(int(p), steps[p] @ lattice) for p in np.argsort(member.points)],
         matrix,
+        member.is_mirrored,
     )
 
 
@@ -335,6 +360,7 @@ def build_any(
     framework = framework_of(
         solution, slots, topology, mirrored=placed.mirrored, wrap=wrap
     )
+    framework.info["units"] = slots.holding([unit.name for unit, _ in units])
     if replacements:
         return framework, np.zeros(0, dtype=int)
     return framework, np.concatenate([placed.atoms[k] for k in slots.order])

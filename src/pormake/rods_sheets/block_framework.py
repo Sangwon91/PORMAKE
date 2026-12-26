@@ -145,6 +145,28 @@ class Slots:
             *(b for edge in self.edges for b in edge.linkers),
         ]
 
+    def holding[T](self, things: Sequence[T]) -> list[T | tuple[T, ...] | None]:
+        """Return what every slot holds.
+
+        Parameters
+        ----------
+        things : list
+            One thing for every block.
+
+        Returns
+        -------
+        list
+            A tuple stands for several from end to end, and ``None`` for nothing.
+        """
+        held: list[T | tuple[T, ...] | None] = [
+            things[k] for k in self.vertices
+        ]
+        for edge in self.edges:
+            several = tuple(things[k] for k in edge.linkers)
+            one = several[0] if several else None
+            held.append(several if len(several) > 1 else one)
+        return held
+
 
 def slots_of(net: BlockNet) -> Slots:
     """Give every block of a net a slot.
@@ -213,6 +235,7 @@ def net_of_slots(
     cell: NDArray[np.float64],
     centers: NDArray[np.float64],
     name: str,
+    periodicity: int = 3,
 ) -> Topology:
     """Return the net with its vertices at given places.
 
@@ -223,6 +246,8 @@ def net_of_slots(
     centers : numpy.ndarray of shape (n, 3)
         The place of every block.
     name : str
+    periodicity : int, optional
+        In how many directions the net repeats.
 
     Returns
     -------
@@ -241,7 +266,7 @@ def net_of_slots(
             wrapped,
             ends,
             images + moves[ends[:, 1]] - moves[ends[:, 0]],
-            periodicity=3,
+            periodicity=periodicity,
         )
     )
     return lay_net(
@@ -373,6 +398,7 @@ def framework_of(
     *,
     mirrored: Iterable[int] = (),
     wrap: bool = True,
+    measures_contact: bool = False,
 ) -> Framework:
     """Merge placed blocks into a framework of one unit cell.
 
@@ -390,6 +416,9 @@ def framework_of(
         The blocks that are the mirror images of those that were given.
     wrap : bool, optional
         Whether to move all atoms into the unit cell.
+    measures_contact : bool, optional
+        Whether to measure the closest contact again. By default it is that of the
+        solution.
 
     Returns
     -------
@@ -424,7 +453,7 @@ def framework_of(
         topology,
         mirrored=mirrored,
         wrap=wrap,
-        contact=solution.min_contact,
+        contact=None if measures_contact else solution.min_contact,
     )
 
 

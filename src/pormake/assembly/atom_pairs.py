@@ -91,6 +91,42 @@ class AtomPairs:
         self._wide: Pairs | None = None
         # The arrangement whose positions were asked for last, and these.
         self._latest: tuple[Arrangement, NDArray[np.float64]] | None = None
+        # Pairs that may be closer than others, and how close.
+        self._accepted: tuple[NDArray[np.int64], NDArray[np.float64]] | None
+        self._accepted = None
+
+    def accept(
+        self, arrangement: Arrangement, bodies: NDArray[np.bool_]
+    ) -> None:
+        """Tolerate how close the atoms of some blocks are to each other.
+
+        Parameters
+        ----------
+        arrangement : Arrangement
+            Where they are.
+        bodies : numpy.ndarray of bool, shape (n,)
+            The blocks. Atoms of all others keep their distance.
+        """
+        if not self.find(arrangement, 1.0) or self.listed is None:
+            return
+        first, second, images, sums, positions, cell, _ = self.listed
+        apart = lengths_of(positions[second] - positions[first] + images @ cell)
+        owners = self.atoms.bodies
+        close = (apart < sums) & bodies[owners[first]] & bodies[owners[second]]
+        first, second, images = first[close], second[close], images[close]
+        codes = np.concatenate(
+            [
+                self._pair_codes(first, second, images),
+                self._pair_codes(second, first, -images),
+            ]
+        )
+        order = np.argsort(codes)
+        # As in the list of bonded atoms, there always is a next one.
+        self._accepted = (
+            np.append(codes[order], np.iinfo(np.int64).max),
+            np.append(np.tile(apart[close], 2)[order], np.inf),
+        )
+        self.listed = self._wide = None
 
     def positions(self, arrangement: Arrangement) -> NDArray[np.float64]:
         """Return the positions of all atoms without connection points."""
@@ -187,6 +223,12 @@ class AtomPairs:
             keep[same] = ~self._inside(bodies[first[same]], images[same])
         first, second, images = first[keep], second[keep], images[keep]
         sums = self._radii[first] + self._radii[second]
+        if self._accepted is not None:
+            known, distances = self._accepted
+            codes = self._pair_codes(first, second, images)
+            places = np.searchsorted(known, codes)
+            is_known = known[places] == codes
+            sums[is_known] = distances[places[is_known]]
         pairs = Pairs(first, second, images, sums, positions, cell, skin)
         if skin > SKIN:
             self._wide = pairs

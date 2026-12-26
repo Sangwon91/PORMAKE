@@ -405,7 +405,9 @@ def describe_arrangement(
         "max_bend": round(float(info["max_bend"]), 2),
         **_describe_contacts(info),
         "max_twist": _finite(info["max_twist"]),
-        "strain": round(max(map(abs, info["strains"].values())), 5),
+        "strain": round(
+            max(map(abs, info["strains"].values()), default=0.0), 5
+        ),
         "relax_obj": round(float(info["relax_obj"]), 4),
         "max_rmsd": round(float(info["max_rmsd"]), 4),
         "mean_rmsd": round(float(info["mean_rmsd"]), 4),
@@ -448,8 +450,13 @@ def _describe_contacts(info: Mapping[str, Any]) -> Facts:
         described["min_contact"] = _finite(contact, 4)
         described["overlaps"] = contact < CLASH_FRACTION
     if "mirrored" in info:
+        held = [info["located_bbs"][slot] for slot in info["mirrored"]]
         described["mirrored"] = sorted(
-            {info["located_bbs"][i].name for i in info["mirrored"]}
+            {
+                block.name
+                for blocks in held
+                for block in (blocks if isinstance(blocks, tuple) else [blocks])
+            }
         )
     return described
 
@@ -506,6 +513,7 @@ def _describe_slots(framework: Framework) -> list[Facts]:
     """Return which block every slot got and how it was put there."""
     info = framework.info
     net = info["topology"]
+    units = info.get("units")
     turns = info.get("permutations")
     twists = info.get("twist_residuals")
     described: list[Facts] = []
@@ -516,6 +524,9 @@ def _describe_slots(framework: Framework) -> list[Facts]:
             "type": int(net.node_types[i]),
             "block": None if copies[0] is None else copies[0].name,
         }
+        if units is not None and units[i] is not None:
+            names = units[i] if isinstance(units[i], tuple) else [units[i]]
+            entry["unit"] = ", ".join(names)
         if turns is not None and turns[i] is not None:
             entry["turn"] = [int(n) for n in turns[i]]
         if twists is not None and net.node_types[i] < 0:

@@ -82,6 +82,8 @@ INTERNAL_MODULES = {
     "repeats": "finds the periods of rods and sheets for PeriodicBuilder",
     "regular_nodes": "finds regular turns of nodes for Builder",
     "rigid_blocks": "moves blocks as rigid bodies for settling",
+    "resting_blocks": "keeps the blocks of a crystal at rest for Design",
+    "changed_net": "lets a crystal follow its new blocks for Design",
     "settling": "lets blocks settle for Builder",
     "space_groups": "lists symmetry operations for Topology",
     "strands": "keeps nets linked as they are for settling",

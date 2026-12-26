@@ -34,7 +34,7 @@ ROD_ROTATION_STEP = 5
 # directions, which are unit vectors (per square angstrom). How far the connection
 # points are from the axis says little, because blocks differ in size.
 ALONG = 1.0
-_ACROSS = 0.05
+ACROSS = 0.05
 
 # How often connection points are paired with places and moved along the block.
 _PAIRINGS = 5
@@ -364,7 +364,7 @@ def _paired(
         along = gaps @ to_line
         costs = (
             weight * np.sum(along**2, axis=-1)
-            + _ACROSS * np.sum((gaps - along) ** 2, axis=-1)
+            + ACROSS * np.sum((gaps - along) ** 2, axis=-1)
             + np.sum(
                 (out[np.newaxis] - directions[:, np.newaxis]) ** 2, axis=-1
             )

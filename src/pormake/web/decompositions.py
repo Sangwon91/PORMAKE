@@ -112,7 +112,7 @@ def rebuild(
     max_atoms: int,
     blocks: dict[str, Block],
     net: str,
-    framework: int,
+    framework: int | None,
 ) -> Facts:
     """Build a crystal with other blocks in the place of some units.
 
@@ -124,20 +124,25 @@ def rebuild(
         New blocks by the names of the units.
     net : {"ideal", "crystal"}
         See :meth:`pormake.decomposer.Design.build`.
-    framework : int
+    framework : int or None
         Which of several separate frameworks to build, counted from 0.
     """
     from ..decomposer import DecompositionError
 
     try:
         parts = _decompose(filename, text, options, max_atoms)
-        if framework >= len(parts.frameworks):
+        if framework is not None and framework >= len(parts.frameworks):
             raise SelectionError(
                 f"The crystal has {len(parts.frameworks)} separate frameworks."
             )
         with collect_warnings() as warnings:
             design = parts.replace(blocks)
-            _check_size(parts, framework, blocks, max_atoms)
+            _check_size(
+                parts,
+                0 if framework is None and net == "ideal" else framework,
+                blocks,
+                max_atoms,
+            )
             built = design.build(net=net, framework=framework)
     except SelectionError as error:
         return {"error": str(error), "choices": error.choices}
@@ -159,7 +164,7 @@ def decomposition_code(
     options: Options,
     blocks: dict[str, str],
     net: str,
-    framework: int,
+    framework: int | None,
     database: str,
 ) -> str:
     """Write the script that does the same as the page.
@@ -190,7 +195,8 @@ def decomposition_code(
         lines += ["", f"database = {database}"]
     title = _title(filename, map(short_name, blocks.values()))
     arguments = [f"net={quote(net)}"]
-    if framework:
+    # On the regular net, the first one is built unless another one is named.
+    if framework is not None and (framework or net == "crystal"):
         arguments.append(f"framework={framework}")
     return "\n".join(
         [
@@ -507,14 +513,18 @@ def _name_replaced(names: Collection[str]) -> Facts:
 
 def _check_size(
     parts: "Decomposition",
-    framework: int,
+    framework: int | None,
     blocks: dict[str, Block],
     max_atoms: int,
 ) -> None:
     """Refuse a structure that would keep the server busy for too long."""
+    chosen = parts.frameworks
+    if framework is not None:
+        chosen = [chosen[framework]]
     n_atoms = sum(
         np.count_nonzero(blocks.get(unit.name, unit.block).atoms.numbers)
-        for unit, _ in parts.frameworks[framework].units
+        for one in chosen
+        for unit, _ in one.units
     )
     if n_atoms > max_atoms:
         raise SelectionError(
