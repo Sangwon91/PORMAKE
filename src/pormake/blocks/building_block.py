@@ -9,18 +9,22 @@ the placed blocks into a periodic framework.
 """
 
 import copy
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Self
 
 import ase
 import ase.visualize
 import numpy as np
 from ase.data import covalent_radii
 from ase.neighborlist import natural_cutoffs
+from numpy.typing import ArrayLike, NDArray
 
 from ..platform.cif import write_molecule_cif
-from ..platform.local_structure import LocalStructure
+from ..platform.local_structure import LocalStructure, Normalization
 from ..platform.log import logger
 from .block_file import read_building_block_xyz, write_building_block_xyz
-from .block_symmetry import MAX_SHIFT, find_point_group
+from .block_symmetry import MAX_SHIFT, PointGroup, find_point_group
 from .metals import METAL_LIKE
 
 # A block has not been moved if its connection points are within this
@@ -83,12 +87,22 @@ class BuildingBlock:
         The normalization function forwarded to ``LocalStructure``.
     """
 
-    def __init__(self, bb_file, local_structure_func=None):
+    def __init__(
+        self,
+        bb_file: str | Path,
+        local_structure_func: Normalization | None = None,
+    ) -> None:
         """Read a building block from an ``.xyz`` file."""
         self._set_up(read_building_block_xyz(bb_file), local_structure_func)
 
     @classmethod
-    def from_atoms(cls, atoms, name, bonds=None, bond_types=None):
+    def from_atoms(
+        cls,
+        atoms: ase.Atoms,
+        name: str,
+        bonds: ArrayLike | None = None,
+        bond_types: Sequence[str] | None = None,
+    ) -> Self:
         """Make a building block without a file.
 
         Parameters
@@ -127,21 +141,25 @@ class BuildingBlock:
         block._set_up(atoms, None)
         return block
 
-    def _set_up(self, atoms, local_structure_func):
+    def _set_up(
+        self, atoms: ase.Atoms, local_structure_func: Normalization | None
+    ) -> None:
         """Take over atoms whose ``info`` holds what a file says."""
         self.atoms = atoms
-        self.name = self.atoms.info["name"]
-        self.connection_point_indices = np.array(self.atoms.info["cpi"])
-        self._bonds = self.atoms.info["bonds"]
-        self._bond_types = self.atoms.info["bond_types"]
-        self._has_metal = None
+        self.name: str = self.atoms.info["name"]
+        self.connection_point_indices: NDArray[np.int64] = np.array(
+            self.atoms.info["cpi"]
+        )
+        self._bonds: NDArray[np.int64] | None = self.atoms.info["bonds"]
+        self._bond_types: list[str] | None = self.atoms.info["bond_types"]
+        self._has_metal: bool | None = None
         self.local_structure_func = local_structure_func
-        self._replaces = None
-        self.cap = None
+        self._replaces: BuildingBlock | None = None
+        self.cap: BuildingBlock | None = None
 
         self.check_bonds()
 
-    def copy(self):
+    def copy(self) -> Self:
         """Return an independent deep copy of this building block.
 
         Used whenever the assembly pipeline needs to place several
@@ -156,7 +174,7 @@ class BuildingBlock:
         """
         return copy.deepcopy(self)
 
-    def make_chiral_building_block(self):
+    def make_chiral_building_block(self) -> Self:
         """Return the mirror image of this building block.
 
         Inverts every atomic position through the origin, producing
@@ -178,7 +196,7 @@ class BuildingBlock:
             _bb.cap = self.cap.make_chiral_building_block()
         return _bb
 
-    def find_symmetry(self, max_shift=MAX_SHIFT):
+    def find_symmetry(self, max_shift: float = MAX_SHIFT) -> PointGroup:
         """Find the point group that this block has within a tolerance.
 
         Blocks that were cut from crystals are seldom exactly symmetric. This
@@ -206,7 +224,7 @@ class BuildingBlock:
             self.atoms.numbers, self.atoms.positions, self.bonds, max_shift
         )
 
-    def symmetrized(self, max_shift=MAX_SHIFT):
+    def symmetrized(self, max_shift: float = MAX_SHIFT) -> Self:
         """Return a copy that has its point group exactly.
 
         Every atom moves to the mean of its images under the operations that
@@ -235,7 +253,7 @@ class BuildingBlock:
             block.atoms.set_positions(positions)
         return block
 
-    def local_structure(self):
+    def local_structure(self) -> LocalStructure:
         """Build the ``LocalStructure`` of the connection points.
 
         Wraps the connection-point positions in a ``LocalStructure``,
@@ -257,7 +275,7 @@ class BuildingBlock:
             normalization_func=self.local_structure_func,
         )
 
-    def set_centroid(self, centroid):
+    def set_centroid(self, centroid: ArrayLike) -> None:
         """Rigidly translate the fragment to a new centroid.
 
         Shifts every atom so that the centroid of the connection
@@ -280,7 +298,7 @@ class BuildingBlock:
         self.atoms.set_positions(positions)
 
     @property
-    def centroid(self):
+    def centroid(self) -> NDArray[np.float64]:
         """Geometric anchor of the building block.
 
         The mean of the connection-point positions. This is the point
@@ -298,7 +316,7 @@ class BuildingBlock:
         return centroid
 
     @property
-    def connection_points(self):
+    def connection_points(self) -> NDArray[np.float64]:
         """Cartesian positions of the ``"X"`` connection points.
 
         These are the atoms that bond to neighbouring building blocks;
@@ -310,10 +328,12 @@ class BuildingBlock:
         numpy.ndarray of shape (n_connection_points, 3)
             Positions of the connection-point atoms.
         """
-        return self.atoms.positions[self.connection_point_indices]
+        points: NDArray[np.float64]
+        points = self.atoms.positions[self.connection_point_indices]
+        return points
 
     @property
-    def attached_atoms(self):
+    def attached_atoms(self) -> NDArray[np.int64]:
         """Atoms that the ``"X"`` connection points are attached to.
 
         These are bonded to the neighboring blocks in place of the
@@ -340,7 +360,7 @@ class BuildingBlock:
         return anchors
 
     @property
-    def anchors(self):
+    def anchors(self) -> NDArray[np.int64]:
         """Atom behind every connection point, -1 where there is none.
 
         If a connection point is close enough to several atoms to be listed
@@ -373,7 +393,7 @@ class BuildingBlock:
         return anchors
 
     @property
-    def open_ends(self):
+    def open_ends(self) -> NDArray[np.int64]:
         """Connection points without an atom, where no bond is made.
 
         Returns
@@ -385,7 +405,7 @@ class BuildingBlock:
         return np.flatnonzero(self.anchors < 0)
 
     @property
-    def replaces(self):
+    def replaces(self) -> "BuildingBlock | None":
         """The block whose place this one takes, if any.
 
         It has the same connection points in the same places. The functions of
@@ -404,12 +424,12 @@ class BuildingBlock:
         return self._replaces if np.abs(moves).max() < SAME_PLACE else None
 
     @replaces.setter
-    def replaces(self, bb):
+    def replaces(self, bb: "BuildingBlock | None") -> None:
         """Set the block, which must lie in the same place."""
         self._replaces = bb
 
     @property
-    def parts(self):
+    def parts(self) -> NDArray[np.int64]:
         """Which atoms were put together on purpose.
 
         The atoms of a block belong together, even if they are close without a
@@ -429,7 +449,7 @@ class BuildingBlock:
         return parts
 
     @property
-    def n_connection_points(self):
+    def n_connection_points(self) -> int:
         """Number of connection points (the fragment's coordination).
 
         This count must equal the coordination number of any topology
@@ -444,7 +464,7 @@ class BuildingBlock:
         return len(self.connection_point_indices)
 
     @property
-    def lengths(self):
+    def lengths(self) -> NDArray[np.float64]:
         """Distances from the centroid to each connection point.
 
         These radii feed the ``Scaler``, which rescales the topology
@@ -462,7 +482,7 @@ class BuildingBlock:
         return norms
 
     @property
-    def has_metal(self):
+    def has_metal(self) -> bool:
         """Whether the fragment contains a metal-like element.
 
         Distinguishes inorganic nodes from organic linkers, which the
@@ -485,7 +505,7 @@ class BuildingBlock:
             return self._has_metal
 
     @has_metal.setter
-    def has_metal(self, v):
+    def has_metal(self, v: bool | None) -> None:
         """Override the cached metal-presence flag.
 
         Lets callers force the classification (e.g. when the automatic
@@ -510,7 +530,7 @@ class BuildingBlock:
             raise TypeError(f"has_metal must be a bool or None, not {v!r}.")
 
     @property
-    def is_edge(self):
+    def is_edge(self) -> bool:
         """Whether this fragment is an edge linker.
 
         A 2-connected building block is placed on a topology
@@ -524,7 +544,7 @@ class BuildingBlock:
         return self.n_connection_points == 2
 
     @property
-    def is_node(self):
+    def is_node(self) -> bool:
         """Whether this fragment fills a topology node (vertex) slot.
 
         Any building block that is not an edge (i.e. not 2-connected)
@@ -539,7 +559,7 @@ class BuildingBlock:
         return not self.is_edge
 
     @property
-    def bonds(self):
+    def bonds(self) -> NDArray[np.int64]:
         """Atom-index pairs describing the fragment's bonds.
 
         Used when writing the assembled framework so that bond
@@ -554,11 +574,13 @@ class BuildingBlock:
         """
         if self._bonds is None:
             self.calculate_bonds()
+        # The line above has set them if they were missing.
+        assert self._bonds is not None
 
         return self._bonds
 
     @property
-    def bond_types(self):
+    def bond_types(self) -> list[str]:
         """Bond-order label for each entry in ``bonds``.
 
         Parallel to ``bonds``; entries are single-bond markers
@@ -572,11 +594,13 @@ class BuildingBlock:
         """
         if self._bond_types is None:
             self.calculate_bonds()
+        # The line above has set them if they were missing.
+        assert self._bond_types is not None
 
         return self._bond_types
 
     @property
-    def n_atoms(self):
+    def n_atoms(self) -> int:
         """Total number of atoms, including connection points.
 
         Returns
@@ -586,7 +610,7 @@ class BuildingBlock:
         """
         return len(self.atoms)
 
-    def check_bonds(self):
+    def check_bonds(self) -> None:
         """Warn about atoms that participate in no bond.
 
         Run at construction time as a sanity check: every atom in a
@@ -623,7 +647,7 @@ class BuildingBlock:
                 self.name,
             )
 
-    def calculate_bonds(self):
+    def calculate_bonds(self) -> None:
         """Infer bonds from interatomic distances.
 
         Populates ``_bonds`` and ``_bond_types`` when the source file
@@ -647,7 +671,7 @@ class BuildingBlock:
         self._bonds = np.argwhere(np.triu(close, k=1))
         self._bond_types = ["S" for _ in self.bonds]
 
-    def view(self, *args, **kwargs):
+    def view(self, *args: object, **kwargs: object) -> None:
         """Open the fragment in an interactive ASE viewer.
 
         Convenience wrapper for visual inspection of the atoms (e.g.
@@ -661,7 +685,7 @@ class BuildingBlock:
         """
         ase.visualize.view(self.atoms, *args, **kwargs)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return a one-line summary for debugging.
 
         Returns
@@ -673,7 +697,7 @@ class BuildingBlock:
         msg = f"BuildingBlock: {self.name}, # of connection points: {self.n_connection_points}"
         return msg
 
-    def write(self, filename):
+    def write(self, filename: str | Path) -> None:
         """Write the block to a file that :class:`BuildingBlock` reads.
 
         The file holds atoms, bonds and, if there are any, partial charges.
@@ -688,7 +712,7 @@ class BuildingBlock:
             filename, self.atoms, self.bonds, self.bond_types, self.name
         )
 
-    def write_cif(self, filename):
+    def write_cif(self, filename: str | Path) -> None:
         """Write the fragment to a CIF file.
 
         Exports the atoms together with their bond list and bond

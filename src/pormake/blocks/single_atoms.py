@@ -17,10 +17,12 @@ References
 """
 
 import re
+from collections.abc import Sequence
 
 import ase
 import numpy as np
 from ase.data import atomic_numbers, chemical_symbols, covalent_radii
+from numpy.typing import ArrayLike
 
 from .building_block import BuildingBlock
 
@@ -31,7 +33,9 @@ NAME = re.compile(r"N_([a-z_]+)_([A-Z][a-z]?)")
 ELEMENTS = chemical_symbols[1:97]
 
 
-def _ring(n, height=0.0, start=0.0):
+def _ring(
+    n: int, height: float = 0.0, start: float = 0.0
+) -> list[tuple[float, float, float]]:
     """Return directions around the third axis, all at one height."""
     angles = np.radians(start) + 2 * np.pi * np.arange(n) / n
     radius = np.sqrt(1 - height**2)
@@ -44,7 +48,7 @@ _PRISM = np.sqrt(3 / 7)
 # The same for the antiprism.
 _ANTIPRISM = 1 / np.sqrt(1 + 2 * np.sqrt(2))
 
-GEOMETRIES = {
+GEOMETRIES: dict[str, Sequence[ArrayLike]] = {
     "linear": _POLES,
     "trigonal": _ring(3),
     "tetrahedral": [(1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)],
@@ -76,7 +80,9 @@ GEOMETRIES = {
 }
 
 
-def single_atom(symbol, geometry, arm=None):
+def single_atom(
+    symbol: str, geometry: str, arm: float | None = None
+) -> BuildingBlock:
     """Return a node that consists of one atom.
 
     Parameters
@@ -124,7 +130,7 @@ def single_atom(symbol, geometry, arm=None):
     )
 
 
-def explain(name):
+def explain(name: str) -> str:
     """Say what is wrong with a name that almost describes a single atom.
 
     Returns
@@ -147,7 +153,7 @@ def explain(name):
     )
 
 
-def from_name(name):
+def from_name(name: str) -> BuildingBlock | None:
     """Return the node that a name describes, or None if it describes none."""
     found = NAME.fullmatch(name)
     if found is None or found[1] not in GEOMETRIES or found[2] not in ELEMENTS:

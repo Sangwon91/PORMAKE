@@ -7,6 +7,7 @@ which it was found. ``.github/scripts/add_periodic_blocks.py`` writes it.
 
 import re
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -72,31 +73,31 @@ class PeriodicBlockEntry:
     kind: str
     formula: str
     n_connection_points: int
-    periods: tuple
-    nets: tuple
-    linkers: tuple
+    periods: tuple[float, ...]
+    nets: tuple[str, ...]
+    linkers: tuple[str, ...]
     n_crystals: int
     refcode: str
     doi: str
 
     @property
-    def composition(self):
+    def composition(self) -> dict[str, int]:
         """dict: The number of atoms of each element in one period."""
         found = re.findall(r"([A-Z][a-z]?)(\d*)", self.formula)
         return {symbol: int(number or 1) for symbol, number in found}
 
     @property
-    def n_atoms(self):
+    def n_atoms(self) -> int:
         """int: Atoms of one period without connection points."""
         return sum(self.composition.values())
 
     @property
-    def metals(self):
+    def metals(self) -> tuple[str, ...]:
         """tuple of str: Its metals, in alphabetical order."""
         return tuple(sorted(set(self.composition) & set(METAL_LIKE)))
 
     @property
-    def atom_counts(self):
+    def atom_counts(self) -> dict[int, int]:
         """dict: The number of atoms by atomic number, 0 for connection points."""
         counts = Counter(
             {atomic_numbers[s]: n for s, n in self.composition.items()}
@@ -104,7 +105,7 @@ class PeriodicBlockEntry:
         counts[0] = self.n_connection_points
         return dict(+counts)
 
-    def load(self):
+    def load(self) -> PeriodicBlock | BuildingBlock:
         """Return the block itself.
 
         Returns
@@ -116,7 +117,7 @@ class PeriodicBlockEntry:
 
 
 @lru_cache(maxsize=1)
-def periodic_block_index():
+def periodic_block_index() -> dict[str, PeriodicBlockEntry]:
     """Return what is known about every bundled rod, sheet and linker of one.
 
     Returns
@@ -146,7 +147,7 @@ def periodic_block_index():
     return entries
 
 
-def periodic_block_names():
+def periodic_block_names() -> list[str]:
     """Return the names of the bundled rods, sheets and their linkers.
 
     Returns
@@ -160,7 +161,7 @@ def periodic_block_names():
     return list(periodic_block_index())
 
 
-def load_periodic_block(name):
+def load_periodic_block(name: str) -> PeriodicBlock | BuildingBlock:
     """Load a bundled rod or sheet, or a linker that belongs to one.
 
     Parameters
@@ -191,12 +192,12 @@ def load_periodic_block(name):
 
 def find_periodic_blocks(
     *,
-    kind=None,
-    metals=None,
-    n_connection_points=None,
-    net=None,
-    linker=None,
-):
+    kind: str | None = None,
+    metals: str | Iterable[str] | None = None,
+    n_connection_points: int | None = None,
+    net: str | None = None,
+    linker: str | None = None,
+) -> list[PeriodicBlockEntry]:
     """Find bundled rods and sheets by what they are made of and where they occur.
 
     Parameters
