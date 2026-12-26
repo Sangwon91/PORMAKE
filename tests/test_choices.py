@@ -24,13 +24,8 @@ FILES = sorted(
 # Texts that others write, so there is no list of all of them. By module, what is
 # compared, and why it can be anything.
 OPEN_TEXTS: dict[str, dict[str, str]] = {
-    # assembly
     "assembly/doubts.py": {"symbols[hydrogen]": "any element"},
-    # blocks
     "blocks/block_file.py": {"symbol": "a chemical symbol in a file"},
-    # cli
-    # database
-    # decomposer
     "decomposer/cif_file.py": {
         "str(flag).strip().lower()": "the flag of a site in the file",
         "name": "an element symbol in the file",
@@ -44,7 +39,6 @@ OPEN_TEXTS: dict[str, dict[str, str]] = {
     "decomposer/library.py": {
         "inner.suffix.lower()": "a file in the folder of the user",
     },
-    # nets
     "nets/cgd.py": {"word": "the first word of a line in a file"},
     "nets/rcsr.py": {
         "sys.platform": "Python names the platforms",
@@ -52,16 +46,11 @@ OPEN_TEXTS: dict[str, dict[str, str]] = {
     },
     "nets/rcsr_format.py": {"record[0]": "a line of a file from RCSR"},
     "nets/topology.py": {"path.suffix.lower()": "the user names the file"},
-    # packing
     "packing/supercells.py": {
         "given.dtype.kind": "NumPy has a letter for every kind of values",
     },
-    # platform
-    "platform/bounded.py": {"sys.platform": "any operating system"},
+    "platform/bounded.py": {"sys.platform": "Python names the platforms"},
     "platform/cif.py": {"path.suffix.lower()": "the end of a file name"},
-    # ranking
-    # rods_sheets
-    # web
     "web/app.py": {
         "site": "a browser says in its own words who caused a request",
     },
@@ -73,19 +62,8 @@ OPEN_TEXTS: dict[str, dict[str, str]] = {
 # Modules in which a ``match`` has a last case for everything else, and why there is
 # no list of what that can be.
 OPEN_MATCHES: dict[str, str] = {
-    # assembly
-    # blocks
-    # cli
-    # database
-    # decomposer
-    # nets
-    # packing
     "packing/packing.py": "offsets come as anything that NumPy makes an array of",
     "packing/supercells.py": "whatever is no number is refused with a sentence",
-    # platform
-    # ranking
-    # rods_sheets
-    # web
     "web/processes.py": "a task sends whatever its function returns",
 }
 
