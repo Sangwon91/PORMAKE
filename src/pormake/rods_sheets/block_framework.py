@@ -17,6 +17,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.contacts import closest_contact, number_parts
+from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
 from ..assembly.rigid_blocks import bond_steps
 from ..nets.net import plain_net
@@ -59,6 +60,7 @@ class PeriodicInfo(TypedDict):
     max_rmsd: float
     mean_rmsd: float
     doubts: list[str]
+    supercell: Image
 
 
 class StrainedInfo(PeriodicInfo):
@@ -691,6 +693,7 @@ def _describe(
         "mean_rmsd": float(np.mean(rmsds or [0.0])),
         "strain": solution.strain,
         "doubts": describe_doubts(junctions, joined.symbols, joined.bonds),
+        "supercell": (1, 1, 1),
     }
 
 

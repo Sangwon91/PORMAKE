@@ -38,6 +38,7 @@ from typing import TypedDict, Unpack
 
 import numpy as np
 
+from ..nets.repeats import repeat
 from ..nets.topology import Topology
 
 # Scripts for version 0.2 find it here, too.
@@ -54,7 +55,7 @@ from .build_input import (
     symmetrize_blocks,
 )
 from .capping import find_stand_ins
-from .cells import place_blocks, repeat
+from .cells import place_blocks
 from .doubts import find_doubts
 from .edge_ends import Block
 from .exchange import exchange

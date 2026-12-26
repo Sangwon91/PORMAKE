@@ -119,9 +119,9 @@ def kgm():
     return layer("kgm", HEXAGONAL, 2.0, 4, (0.5, 0.0, 0.0))
 
 
-def build(net, node, edge=None):
+def build(net, node, edge=None, **options):
     """Build a framework from one kind of node and linker."""
-    return PeriodicBuilder().build(net, blocks(net, node, edge))
+    return PeriodicBuilder().build(net, blocks(net, node, edge), **options)
 
 
 def blocks(net, node, edge=None):
@@ -1155,7 +1155,10 @@ def test_a_flat_linker_with_three_points_is_refused(hcb, database):
 
 
 def test_connection_points_that_stay_apart_are_refused():
-    """The feet of this sheet are 3 angstrom apart, its heads 5."""
+    """The feet of this sheet are 3 angstrom apart, its heads 5.
+
+    Feet fit on feet, and heads on heads, so every other sheet is turned over.
+    """
     x = [0.0, 3.0, 0.0, 3.0, 0.0, 5.0, 0.0, 5.0]
     z = [0.0, 0.0, -0.7, -0.7, 1.4, 1.4, 2.1, 2.1]
     sheet = PeriodicBlock.from_atoms(
@@ -1169,7 +1172,10 @@ def test_connection_points_that_stay_apart_are_refused():
         bonds=[(0, 2), (1, 3), (4, 6), (5, 7)],
     )
     with pytest.raises(PeriodicBuildError, match=r"is 1\.00 angstrom away"):
-        build(stack(), sheet)
+        build(stack(), sheet, max_enlarged_atoms=0)
+    framework = build(stack(), sheet)
+    assert framework.info["supercell"] == (1, 1, 2)
+    assert framework.info["max_gap"] < 1e-6
 
 
 def test_arrangements_with_a_flat_cell_are_left_out(sql, monkeypatch):

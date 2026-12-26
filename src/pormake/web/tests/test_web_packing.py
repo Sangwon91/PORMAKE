@@ -151,9 +151,9 @@ def test_pillared_layers_can_be_in_each_other(app):
     result = ask(app, "/api/builds", PILLARED | {"nets": 2})
     [best] = result["arrangements"]
     assert best["packing"]["copies"] == best["number"] + 1 == 2
-    assert result["n_atoms"] == len(best["packing"]["copy_of_atom"]) == 88
+    assert best["n_atoms"] == len(best["packing"]["copy_of_atom"]) == 88
     assert result["n_without_room"] == 0
-    assert set(result["owners"]) == {0, 1}
+    assert set(best["owners"]) == {0, 1}
     answer = ask(app, "/api/builds/room", PILLARED | {"arrangement": 1})
     assert answer["room_for"] == 2
 

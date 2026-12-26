@@ -18,6 +18,7 @@ __all__ = [
     "framework",
     "framework_draws",
     "locator",
+    "net_symmetry",
     "owners",
     "resting_blocks",
     "rigid_blocks",

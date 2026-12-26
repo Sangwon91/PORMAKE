@@ -11,6 +11,7 @@ from dataclasses import replace
 import numpy as np
 from numpy.typing import NDArray
 
+from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
 from ..nets.topology import Topology
 from .block_framework import PeriodicInfo
@@ -28,11 +29,12 @@ def make_framework(
     solution: Solution,
     wrap: bool,
     stand_ins: Mapping[int, Block],
+    cells: Image = (1, 1, 1),
 ) -> Framework:
     """Turn a refined arrangement into a framework.
 
     ``stand_ins`` maps slots to the blocks that take the place of those
-    which were arranged.
+    which were arranged, and ``cells`` says how many cells of the net there are.
     """
     whole = replace(task, counts=task.periods)
     located = locate(whole, solution, stand_ins)
@@ -64,6 +66,7 @@ def make_framework(
         "doubts": describe_doubts(
             junctions, merged.atoms.get_chemical_symbols(), merged.bonds
         ),
+        "supercell": cells,
     }
     return Framework(
         merged.atoms, merged.bonds, merged.bond_types, dict(info), wrap=wrap

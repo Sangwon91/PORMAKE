@@ -23,6 +23,7 @@ derived from the records; if they disagree, the record is right.
 | [0012](0012-net-of-blocks.md) | Build frameworks with rods in any direction from a net of blocks | A graph in which every block has its own directions of repetition, solved like settling with the period as a condition | Proposed | [0004](0004-periodic-blocks-as-nodes.md): only parallel rods or sheets alone take the way described there | — |
 | [0013](0013-rods-from-public-crystals.md) | Bundle rods and sheets that a program cut from public crystals | All of CoRE MOF 2019 from which the crystal was built again, named by numbers and found with an index | Proposed | — | — |
 | [0014](0014-nothing-loose-at-the-top.md) | Leave nothing loose at the top of the package | Shared modules go to the folder that owns them or to `platform`, the command line to `cli`, and the addresses of 0.2.3 to one table in `compat` | Proposed | [0010](0010-folders-by-feature.md): shared files stayed at the top, and every old address was a file | — |
+| [0015](0015-larger-cells-for-rods.md) | Try larger cells where rods and sheets do not fit | Join them on doubled cells as well if a bond is bent by more than 10 degrees or nothing fits, and take what is clearly better | Proposed | — | — |
 
 A proposed record takes effect when the owner merges it. The records list only
 alternatives that the design notes, commit messages or research notes of the project

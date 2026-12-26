@@ -13,7 +13,7 @@ from .blocks import is_endless, is_file, split_reference
 from .combinations import Combinations
 from .defects import Missing, edges_beside, strand_edges
 from .nets import P1, STACK, EdgeType, Net, node_coordination
-from .selection import MIRROR, Selection, edge_order
+from .selection import Selection, edge_order
 
 
 def python_code(
@@ -82,7 +82,7 @@ def python_code(
 
     lines.append("")
     if endless:
-        lines += _build_periodic(blocks, by_slot, selection.mirror, arrangement)
+        lines += _build_periodic(blocks, by_slot, selection, arrangement)
     else:
         lines += _build(blocks, by_slot, selection)
     if selection.packing:
@@ -451,19 +451,20 @@ def _build(blocks: str, by_slot: list[str], selection: Selection) -> list[str]:
 
 
 def _build_periodic(
-    blocks: str, by_slot: list[str], mirror: str, arrangement: int
+    blocks: str, by_slot: list[str], selection: Selection, arrangement: int
 ) -> list[str]:
     """Return the lines that build a structure of rods or sheets."""
-    choice = MIRROR[mirror]
-    option = "" if choice is None else f", mirror={choice}"
+    options = "".join(
+        f", {name}={value}" for name, value in selection.rods_options().items()
+    )
     if not by_slot and arrangement == 1:
         return [
             "framework = pm.PeriodicBuilder().build_by_type(",
-            f"    {blocks}{option}",
+            f"    {blocks}{options}",
             ")",
         ]
     lines = [f"bbs = pm.Builder().make_bbs_by_type({blocks})", *by_slot]
-    call = f"(topology, bbs{option})"
+    call = f"(topology, bbs{options})"
     if arrangement == 1:
         return [*lines, f"framework = pm.PeriodicBuilder().build{call}"]
     return [

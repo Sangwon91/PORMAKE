@@ -6,13 +6,13 @@ repeated on purpose, to have room for defects, or a centered one. Then
 plane becomes several layers, which :func:`count_layers` finds.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 from ase import Atoms
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import cKDTree
 
 from .operations import primitive_basis
@@ -213,6 +213,37 @@ def fold(
     return _folding(task, axes, maps, np.linalg.inv(basis))
 
 
+def fold_by(task: Task, axes: list[int], shift: ArrayLike) -> Folding:
+    """Return half of a cell, which a net repeats with if it is moved by a shift.
+
+    Parameters
+    ----------
+    task : Task
+        The net. Moved by ``shift``, it has to fall onto itself.
+    axes : list of int
+        Cell vectors in whose directions the half cell is seen.
+    shift : array_like of shape (3,)
+        Fractional coordinates, each 0 or 1/2, and 0 along all other cell vectors.
+
+    Returns
+    -------
+    Folding
+
+    Raises
+    ------
+    ValueError
+        If the net does not fall onto itself.
+    """
+    shift = np.asarray(shift, dtype=float)
+    found = _copies(task, shift, either_way=False)
+    if found is None:
+        raise ValueError(f"the net does not repeat itself after {shift}")
+    basis = primitive_basis(np.array([np.zeros(3), shift]))
+    maps = np.array([np.arange(len(task.slots)), found])
+    vectors = np.linalg.inv(basis[np.ix_(axes, axes)])
+    return _folding(task, axes, maps, vectors)
+
+
 def count_layers(
     task: Task, axes: list[int]
 ) -> tuple[list[int], Folding | None]:
@@ -349,3 +380,14 @@ def _copies(
         if ends.get(found[places[e]]) not in options:
             return None
     return found
+
+
+def repeat[Value](
+    by_slot: Mapping[int, Value], n_slots: int, n_cells: int
+) -> dict[int, Value]:
+    """Return a mapping from slots for a net that is repeated."""
+    return {
+        slot + n_slots * cell: value
+        for cell in range(n_cells)
+        for slot, value in by_slot.items()
+    }

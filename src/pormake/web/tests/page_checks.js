@@ -89,6 +89,7 @@ const describePacked = (kind, copies) => ({
 });
 const describeArrangement = (title, a, more = {}) => ({
   title, cif: CIF, cell: [a, 1, 1, 90, 90, 90], max_joint_length: 1.5, max_gap: 0, max_bend: 0, min_contact: 0.8,
+  formula: "C", n_atoms: 1, charge: null, owners: [], slots: [], cells: "1x1x1", is_enlarged: false,
   strain: 0, relax_obj: 0, max_twist: null, max_rmsd: 0, mean_rmsd: 0, overlaps: false, mirrored: [], warnings: [], ...more,
 });
 
@@ -622,25 +623,36 @@ const CHECKS = {
     equal(build.body.mirror, "auto", "the choice for mirror images");
     build.begin();
     build.line({
-      title: "best", formula: "C", n_atoms: 1, charge: null, owners: [], slots: [], warnings: [], n_arrangements: 5, may_have_more: false,
+      title: "best", warnings: [], n_arrangements: 5, may_have_more: false,
       arrangements: [
-        describeArrangement("best", 11, { number: 1, mirrored: ["R3"] }),
+        describeArrangement("best", 11, {
+          number: 1, mirrored: ["R3"], formula: "C2", n_atoms: 2, cells: "1x2x1", is_enlarged: true,
+          slots: [0, 1, 2, 3].map((slot) => ({ slot, type: "0", block: "R3", unit: null, turn: null, twists: null })),
+        }),
         describeArrangement("second", 22, { number: 2, max_joint_length: 2.08, overlaps: true, min_contact: 0.5, warnings: ["Atoms overlap."] }),
       ],
     });
     build.end();
     await until(() => !$("arrangements").hidden, "the arrangements");
+    $("numbers").open = true;
+    await until(() => $("slot-rows").childElementCount, "the slots");
     equal($("arrangements-hint").textContent.includes("5 ways"), true, "number of all");
     equal($("arrangements-hint").textContent.includes("Only the best 2"), true, "number of those shown");
     equal($("facts").textContent.includes("a 11.00"), true, "cell of the best");
     equal($("facts").textContent.includes("at most 1.50 Å"), true, "bonds between blocks in the best");
     equal($("facts").textContent.includes("of R3"), true, "mirror images in the best");
+    equal($("facts").textContent.includes("2 (C2)"), true, "atoms of the best");
+    equal($("facts").textContent.includes("1 × 2 × 1, as the blocks arrange better there"), true, "cells of the best");
+    equal($("slot-rows").children.length, 4, "slots of the best");
     equal($("warnings").textContent, "", "warnings about the best");
 
     const second = document.querySelector('#arrangement-rows input[value="2"]');
     equal(second.closest("tr").textContent.includes("50%, overlap"), true, "mark of the overlap");
     second.click();
     equal($("facts").textContent.includes("a 22.00"), true, "cell of the second");
+    equal($("facts").textContent.includes("1 (C)"), true, "atoms of the second");
+    equal($("facts").textContent.includes("Cells of the net"), false, "cells of the second");
+    equal($("slot-rows").children.length, 0, "slots of the second");
     equal($("facts").textContent.includes("at most 2.08 Å"), true, "bonds between blocks in the second");
     equal($("warnings").textContent, "Atoms overlap.", "warnings about the second");
     equal($("download").download, "second.cif", "name of the file");
@@ -941,10 +953,14 @@ const CHECKS = {
     equal($("gap-choice").hidden, false, "the gap of a layer");
     equal($("accuracy").value, "6", "the accuracy for another net");
     enter($("gap"), "4.5");
+    enter($("enlarge"), "800");
     equal(lastCode().gap, 4.5, "the gap");
     row("R3").click();
     equal($("fit-options").hidden, true, "absence of these options for rods");
     equal("gap" in lastCode(), false, "the gap for rods");
+    equal([$("enlarge-choice").hidden, lastCode().max_enlarged_atoms].join(), "false,800", "the largest cell for rods");
+    enter($("enlarge"), "0");
+    equal(location.search.includes("max_enlarged_atoms=0"), true, "the option for rods in the address");
   },
 
   async strain_of_the_bonds_is_told() {

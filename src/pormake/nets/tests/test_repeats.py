@@ -9,7 +9,9 @@ from pormake.nets.repeats import (
     describe_repetition,
     find_all_layers,
     fold,
+    fold_by,
     number_blocks,
+    repeat,
 )
 from pormake.nets.topology import Topology
 from pormake.rods_sheets.periodic_builder import stack
@@ -46,6 +48,40 @@ def test_repeated_layers_are_folded(sql, cells):
         for i in range(net.n_slots)
     }
     assert len(places) == net.n_slots
+
+
+def test_half_a_net_can_be_chosen(sql):
+    """The squares of a chessboard repeat along the diagonals of the net."""
+    net = sql * (2, 2)
+    folding = fold_by(describe_repetition(net), [0, 1], [0.5, 0.5, 0.0])
+    assert abs(round(np.linalg.det(folding.vectors))) == 2
+    places = net.atoms.get_scaled_positions()
+    copies = {
+        frozenset(i for i, start in folding.originals.items() if start == own)
+        for own in set(folding.originals.values())
+    }
+    assert len(copies) == net.n_slots // 2
+    for one, two in copies:
+        apart = (places[two] - places[one])[:2] % 1
+        assert apart == pytest.approx([0.5, 0.5])
+
+
+def test_a_net_that_does_not_fall_onto_itself_cannot_be_halved(sql):
+    """One of four nodes differs."""
+    net = sql * (2, 2)
+    labels = (net.node_types < 0).astype(int)
+    labels[net.node_indices[0]] = 2
+    with pytest.raises(ValueError, match="does not repeat itself"):
+        fold_by(describe_repetition(net, labels), [0, 1], [0.5, 0.5, 0.0])
+
+
+def test_what_is_given_for_a_slot_is_repeated(sql):
+    """The slots of a repeated net are those of one cell after the other."""
+    net = sql * (2, 1)
+    [node] = sql.node_indices.tolist()
+    assert repeat({node: "x"}, sql.n_slots, 2) == dict.fromkeys(
+        net.node_indices.tolist(), "x"
+    )
 
 
 def test_different_blocks_keep_a_net_from_folding(sql):

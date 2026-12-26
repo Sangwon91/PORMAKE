@@ -133,7 +133,7 @@ function applyNet(spec, net, wanted) {
   const kind = repeatingKind();
   state.mirror = (mayMirror() && wanted.mirror) || "auto";
   state.arrangement = (kind && wanted.arrangement) || 1;
-  if (kind) state.options = { ...OPTIONS };
+  if (kind) state.options = optionsOfRods();
   clearStatus();
   $("slots-note").textContent = "";
   drawNet();
@@ -594,7 +594,7 @@ function drawBuildButton() {
 function copiesOf(slot) {
   if (state.view !== "framework" || !isCurrent()) return [slot];
   const n = state.slotInfo.size;
-  return Array.from({ length: state.result.slots.length / n || 1 }, (_, cell) => slot + cell * n);
+  return Array.from({ length: shownStructure().slots.length / n || 1 }, (_, cell) => slot + cell * n);
 }
 
 function markSlots() {
@@ -623,6 +623,8 @@ function drawOptions() {
   $("mirror-label").textContent = `Mirror images of the ${kind ?? "block"}s`;
   $("mirror").value = state.mirror;
   $("fit-options").hidden = Boolean(kind);
+  // On strands, rods share one cell with all that joins them.
+  $("enlarge-choice").hidden = Boolean(kind) && state.net.periodicity === 3;
   $("optimize").checked = state.options.optimize_orientation;
   // Blocks that keep their orientation do not settle either.
   $("settle").checked = state.options.settle && state.options.optimize_orientation;
@@ -633,9 +635,12 @@ function drawOptions() {
   $("enlarge").value = state.options.max_enlarged_atoms;
 }
 
+// Rods and sheets have only one of the options.
+const optionsOfRods = () => ({ ...OPTIONS, max_enlarged_atoms: state.options.max_enlarged_atoms });
+
 // To be called after every change of what is to be built.
 function selectionChanged() {
-  if (repeatingKind()) Object.assign(state, { options: { ...OPTIONS }, turns: {} });
+  if (repeatingKind()) Object.assign(state, { options: optionsOfRods(), turns: {} });
   if (!mayMirror()) state.mirror = "auto";
   pruneExtra();
   pruneDefects();
@@ -1097,7 +1102,7 @@ async function drawTurn() {
 // The position of the fixed turn, or of the one that the builder chose.
 function currentTurn() {
   const { index } = state.place;
-  const turn = state.turns[index] ?? (isCurrent() ? state.result.slots?.[index]?.turn : undefined);
+  const turn = state.turns[index] ?? (isCurrent() ? shownStructure().slots[index]?.turn : undefined);
   return turnChoices.turns.findIndex((each) => String(each) === String(turn));
 }
 
@@ -1182,8 +1187,8 @@ function show(view) {
     $("caption").textContent = state.unit.caption;
     viewer?.showBlock(state.unit.structure);
   } else {
-    const { title, cif } = shownStructure();
-    const { kind, owners, isUpright } = state.result;
+    const { title, cif, owners } = shownStructure();
+    const { kind, isUpright } = state.result;
     // Rods on strands run in any direction, so they are shown like other nets.
     const cells = viewer?.showStructure({ cif, kind: isUpright ? kind : null, owners, repeats: repeatsOf(shownStructure()) }) ?? [1, 1, 1];
     colorCopies();
@@ -1237,7 +1242,7 @@ function colorCopies() {
 function pick(hit) {
   if (state.area === "crystal") {
     if (state.view === "crystal") pickInCrystal(hit);
-    if (state.view === "framework") pickInRebuilt(hit?.slot, state.result.slots);
+    if (state.view === "framework") pickInRebuilt(hit?.slot, shownStructure().slots);
     return;
   }
   const slot = state.view === "framework" ? hit?.slot % state.slotInfo.size : hit?.slot;
@@ -1481,11 +1486,11 @@ function drawShown() {
   const warnings = shown === result ? result.warnings : [...shown.warnings, ...result.warnings];
   $("warnings").replaceChildren(...warnings.map((textContent) => make("li", { textContent })));
   const facts = {
-    Atoms: `${result.n_atoms.toLocaleString("en")} (${result.formula})`,
+    Atoms: `${shown.n_atoms.toLocaleString("en")} (${shown.formula})`,
     Cell: `a ${a.toFixed(2)}, b ${b.toFixed(2)}, c ${c.toFixed(2)} Å; `
       + `α ${alpha.toFixed(1)}, β ${beta.toFixed(1)}, γ ${gamma.toFixed(1)}°`,
-    ...(result.is_enlarged ? {
-      "Cells of the net": `${result.cells.replaceAll("x", " × ")}, as the blocks arrange better there`,
+    ...(shown.is_enlarged ? {
+      "Cells of the net": `${shown.cells.replaceAll("x", " × ")}, as the blocks arrange better there`,
     } : {}),
     ...(shown === result ? {
       "RMSD of nodes": `${result.mean_rmsd.toFixed(3)} mean, ${result.max_rmsd.toFixed(3)} worst`,
@@ -1503,7 +1508,7 @@ function drawShown() {
   }
   if (shown.packing) Object.assign(facts, describePacking(shown.packing));
   if (shown.mirrored) facts["Mirror images"] = shown.mirrored.length ? `of ${shown.mirrored.join(", ")}` : "none";
-  if (result.charge !== null) facts["Partial charges"] = `add up to ${result.charge.toFixed(3)} e per cell`;
+  if (shown.charge !== null) facts["Partial charges"] = `add up to ${shown.charge.toFixed(3)} e per cell`;
   drawFacts("facts", facts);
   $("strain-hint").hidden = shown !== result || result.joint_strain === null;
   drawNumbers();
@@ -1552,7 +1557,7 @@ function drawNumbers() {
     "Off the best twist": inDegrees(shown.max_twist),
     ...(result.kind ? { "Change of the periods": `at most ${(100 * shown.strain).toFixed(2)}%` } : {}),
   });
-  $("slot-rows").replaceChildren(...result.slots.map(({ slot, type, block, unit, turn, twists }) => makeRowOf([
+  $("slot-rows").replaceChildren(...shown.slots.map(({ slot, type, block, unit, turn, twists }) => makeRowOf([
     makeSlot(slot), type, (block ?? "none") + (unit && unit !== block ? ` for ${unit}` : ""), turn?.join(" ") ?? "", (twists ?? []).map((x) => (x === null ? "-" : x.toFixed(1))).join(", "),
   ])));
 }
@@ -1561,7 +1566,7 @@ function drawNumbers() {
 function makeSlot(slot) {
   if (state.area !== "crystal") return slot;
   const button = make("button", { type: "button", className: "link", textContent: slot, title: "Choose what is on this slot" });
-  button.addEventListener("click", () => pickInRebuilt(slot, state.result.slots));
+  button.addEventListener("click", () => pickInRebuilt(slot, shownStructure().slots));
   return button;
 }
 

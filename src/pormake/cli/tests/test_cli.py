@@ -440,6 +440,18 @@ def test_rods_are_built_like_other_blocks(layers, tmp_path, capsys):
     assert "RMSD" not in out
 
 
+def test_rods_that_need_a_larger_cell_get_it(layers, tmp_path, capsys):
+    """Every other row of these rods is turned over."""
+    output = tmp_path / "rods.cif"
+    args = ["build", "sql", "-n", "0=R101", "-e", "0-0=E14", "-o", str(output)]
+    cli.main(args)
+    out = capsys.readouterr().out
+    assert re.search("built on (1x2x1|2x1x1) cells of the net", out)
+    assert len(ase.io.read(output)) == 68
+    message = fail(capsys, *args, "--max-enlarged-atoms", "0")
+    assert "do not fit together on sql" in message
+
+
 def test_linkers_between_rods_can_be_left_out(layers, tmp_path, capsys):
     """More cells along c are more periods, which have linkers of their own."""
     output = tmp_path / "rods.cif"

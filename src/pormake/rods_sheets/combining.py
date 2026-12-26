@@ -18,6 +18,7 @@ from .copies import distinct
 from .layouts import Start, lay, make_cell
 from .parallel_task import Edge, ParallelTask, grow
 from .periodic_joints import SAME_MISFIT, Joint, Link, find_joints, ranked
+from .shared import JointKey
 
 # Combinations of orientations kept during the search, and refined after it.
 # In 114 builds with database linkers, a search that was four times wider found
@@ -51,36 +52,46 @@ def search(task: ParallelTask, crosswise: bool = False) -> list[Start]:
         Whether linkers that may turn about their bonds are laid at right
         angles to their preferred orientation.
     """
-    cache: dict[tuple[int, int, int], list[Joint]] = {}
+    turns, all_poses = task.turns, task.poses
     mirrored = {
         i: [np.linalg.det(pose.matrix) < 0 for pose in poses]
-        for i, poses in task.poses.items()
+        for i, poses in all_poses.items()
     }
 
     def joints(edge: Edge, pose: int, other_pose: int) -> list[Joint]:
         """Return the joints of an edge for two poses, given by index."""
         task.check_time()
-        key = (edge.slot, pose, other_pose)
-        if key not in cache:
-            i, j = edge.nodes
-            one, two = task.poses[i][pose], task.poses[j][other_pose]
-            cache[key] = find_joints(
+        i, j = edge.nodes
+        start, end = edge.ends
+        one, two = all_poses[i][pose], all_poses[j][other_pose]
+        key = JointKey(
+            kinds=(turns[i].kind, turns[j].kind),
+            poses=(pose, other_pose),
+            ends=(turns[i].order[start], turns[j].order[end]),
+            linker=id(task.linker_bbs[edge.slot]),
+            crosswise=crosswise,
+        )
+
+        def find() -> list[Joint]:
+            """Work them out."""
+            return find_joints(
                 one.sites,
-                one.ports[edge.ends[0]],
+                one.ports[start],
                 two.sites,
-                two.ports[edge.ends[1]],
+                two.ports[end],
                 task.linkers[edge.slot],
                 task.lattice,
                 crosswise,
                 task.check_time,
             )[:MAX_JOINTS]
-        return cache[key]
+
+        return task.shared.joints(key, find)
 
     states = [_State({}, {}, 0.0)]
     for node, edges in grow(task):
         grown = []
         for state, pose in itertools.product(
-            states, range(len(task.poses[node]))
+            states, range(len(all_poses[node]))
         ):
             poses = {**state.poses, node: pose}
             options = [

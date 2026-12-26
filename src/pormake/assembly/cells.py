@@ -9,12 +9,12 @@ larger cell is tried.
 """
 
 import math
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 import numpy as np
 
 from ..blocks.building_block import BuildingBlock
+from ..nets.repeats import repeat
 from ..nets.topology import Topology
 from ..platform.log import logger
 from . import settling
@@ -162,17 +162,6 @@ def place_blocks(
         larger.strain,
     )
     return replace(larger, cells=better, better_supercell=None)
-
-
-def repeat[Value](
-    by_slot: Mapping[int, Value], n_slots: int, n_cells: int
-) -> dict[int, Value]:
-    """Return a mapping from slots for a net that is repeated."""
-    return {
-        slot + n_slots * cell: value
-        for cell in range(n_cells)
-        for slot, value in by_slot.items()
-    }
 
 
 def _place_on_one_cell(task: Task) -> Structure:

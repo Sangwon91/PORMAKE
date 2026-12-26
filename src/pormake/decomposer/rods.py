@@ -226,7 +226,12 @@ def build_rods(
     blocks = blocks_of_rods(net, units)
     try:
         return PeriodicBuilder().build_all(
-            topology, blocks, wrap=False, seconds=seconds
+            topology,
+            blocks,
+            wrap=False,
+            seconds=seconds,
+            # The cell is that of the crystal.
+            max_enlarged_atoms=0,
         )
     except PeriodicBuildError as error:
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error

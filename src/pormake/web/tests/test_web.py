@@ -14,6 +14,7 @@ import shutil
 import signal
 import sys
 import time
+import types
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -1771,6 +1772,39 @@ def test_answer_with_many_arrangements_is_limited(layer_client):
     limited = builds.build(*arguments, max_atoms=100)  # one has 84
     assert limited["n_arrangements"] == 2
     assert limited["arrangements"] == result["arrangements"][:1]
+
+
+def test_rods_get_a_larger_cell_if_they_need_it(layer_client):
+    """Neighbors are turned in different ways in the crystal of this rod."""
+    body = {"topology": "sql", "nodes": {"0": "R101"}, "edges": {"0-0": "E14"}}
+    [result] = layer_client.post("/api/builds", body).lines
+    best = result["arrangements"][0]
+    assert best["is_enlarged"]
+    assert best["cells"] in {"1x2x1", "2x1x1"}
+    assert best["n_atoms"] == len(best["owners"]) == 68
+    # The slots of both cells: a rod, and an edge in two directions.
+    assert [slot["slot"] for slot in best["slots"]] == [0, 1, 2, 3, 4, 5]
+    assert set(best["owners"]) == set(range(6))
+
+    kept = body | {"max_enlarged_atoms": 0}
+    [result] = layer_client.post("/api/builds", kept).lines
+    assert "do not fit together on sql" in result["error"]
+    code = layer_client.post("/api/code", kept).json["code"]
+    assert "node_bbs, edge_bbs, max_enlarged_atoms=0\n" in code
+
+
+def test_arrangements_with_cells_of_other_sizes_are_counted(layer_client):
+    """All that are shown together have no more atoms than one may have."""
+
+    def shown(max_atoms):
+        frameworks = [
+            types.SimpleNamespace(atoms=range(n)) for n in (100, 50, 50, 50)
+        ]
+        return builds._count_shown(frameworks, max_atoms)
+
+    assert [shown(n) for n in (10, 149, 150, 200, 250, 999)] == [
+        1, 1, 2, 3, 4, 4,
+    ]  # fmt: skip
 
 
 def test_atoms_of_all_linkers_on_an_edge_are_counted(layer_client):

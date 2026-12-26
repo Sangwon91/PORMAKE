@@ -7,7 +7,7 @@ later stages look it up here and change nothing of it.
 
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 
 import numpy as np
@@ -28,7 +28,8 @@ from .block_net import Block, PeriodicBuildError
 from .common_period import with_common_period
 from .given_time import time_limit
 from .periodic_joints import NO_LINKER, Linker
-from .poses import Orientation, find_orientations
+from .poses import Orientation
+from .shared import Shared, Turns
 from .sites import block_sites
 
 
@@ -84,6 +85,8 @@ class ParallelTask:
         For every node slot, whether its block may be mirrored.
     check_time : callable
         Raises an error if the search took too long.
+    shared : Shared
+        What was worked out about nodes and edges that look alike.
     """
 
     topology: Topology
@@ -103,6 +106,7 @@ class ParallelTask:
     linkers: dict[int, Linker]
     may_mirror: dict[int, bool]
     check_time: Callable[[], None]
+    shared: Shared = field(default_factory=Shared)
 
     @property
     def steps(self) -> NDArray[np.int64]:
@@ -110,10 +114,10 @@ class ParallelTask:
         return np.array(list(np.ndindex(*self.counts)))
 
     @cached_property
-    def poses(self) -> dict[int, list[Orientation]]:
-        """dict: The orientations to try for the block of every node."""
+    def turns(self) -> dict[int, Turns]:
+        """dict: The ways to turn the block of every node, and which nodes are alike."""
         return {
-            i: find_orientations(
+            i: self.shared.turns(
                 self.blocks[i],
                 self.directions[i],
                 mirror=self.may_mirror[i],
@@ -122,6 +126,11 @@ class ParallelTask:
             )
             for i in self.nodes
         }
+
+    @property
+    def poses(self) -> dict[int, list[Orientation]]:
+        """dict: The orientations to try for the block of every node."""
+        return {i: turns.orientations for i, turns in self.turns.items()}
 
 
 def make_task(
