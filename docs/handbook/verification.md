@@ -298,6 +298,7 @@ graphics processor when it gets `--use-angle=metal`.
   Chrome or Chromium and checks that answers reach the right place, and the checks of the
   3D view know nothing of beauty. Without one of these browsers, these tests are skipped.
 - **The 3D view in other browsers and on other graphics processors.** It was looked at in
-  Chrome on an Apple M4 only.
+  Chrome on an Apple M4 only. How many pixels it draws in motion is tested with a clock that
+  the test sets, not on slow computers.
 - **Speed.** No test fails when a build becomes slower.
 - **Windows.**

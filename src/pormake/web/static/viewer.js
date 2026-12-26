@@ -84,17 +84,26 @@ const FRAMES_AT_ONCE = 48;
 const FIRST_SAMPLES = 8;
 const FIRST_GLASS_SAMPLES = 24;
 const BLEND = 0.5;
-// Milliseconds between frames in motion that are still smooth, how many frames
-// are looked at together, and what one frame may take at the very most.
+// Milliseconds between frames in motion that are still smooth, and how many frames
+// are looked at together: fewer if they have taken so long already, but always
+// enough that a single late one does not count.
 const SMOOTH = 21;
 const WATCHED_FRAMES = 6;
-const FRAME_LIMIT = 34;
+const WATCHED_TIME = 300;
+const LEAST_FRAMES = 3;
+// In motion there are at least as many pixels as an ordinary screen has. Only if
+// frames take more milliseconds than this, there are fewer, down to a share of all.
+const STANDSTILL = 60;
 const LEAST_SCALE = 0.4;
+// How much more pixels are tried when frames are smooth, and after how many times
+// that they were, at the very most.
+const GROWTH = 1.2;
+const MOST_PATIENCE = 64;
 
-// Share of a new frame in the picture in motion, and the same when parts have
-// moved: the older frames show them where they are no more.
-const SHARE = 0.12;
-const SHARE_OF_MOVED = 0.34;
+// Share of a new frame in the picture in motion. Of 0.12, 0.2, 0.34 and 0.5, this
+// one comes closest to the finished picture: more of the older frames blur it, and
+// fewer leave rough edges.
+const SHARE = 0.34;
 // Frames without a change until parts that moved are taken to rest.
 const SETTLE_FRAMES = 10;
 // Frames that a sharp picture in motion consists of, if there is time for them.
@@ -196,6 +205,8 @@ export class Viewer {
     this.still = 0; // frames since the last change
     this.scale = 1; // of the picture in motion, as measured
     this.paces = []; // milliseconds between the last frames in motion
+    this.patience = 1; // how often these have to be smooth until there are more pixels
+    this.nSmooth = 0; // how often they were
     this.#start();
     element.append(this.canvas);
     this.ruler = new Ruler(element);
@@ -348,7 +359,6 @@ export class Viewer {
     if (this.kind !== "parts") throw new Error("Only what showParts() shows has parts that move.");
     if (!this.scene.move(changes)) return;
     this.exposure?.abort();
-    this.hasMoved = true;
     this.isOld = true; // what the graphics processor has
     if (this.ruler.atoms.length) this.measure(true);
     this.#wake();
@@ -485,8 +495,10 @@ export class Viewer {
    * @param {string|object} [changes.studio] "auto" for bright or dark like the
    *   page, "bright", "dark", "transparent" or an object like those in `STUDIOS`
    * @param {"auto"|"fast"|"best"|"sharp"} [changes.quality] "auto" and "best" trace
-   *   rays when nothing moves. "sharp" does not, but has all pixels in motion,
-   *   too, and is made for small pictures
+   *   rays when nothing moves. In motion they have as many pixels as there is time
+   *   for, and at least one for each of the page unless it would stand still.
+   *   "sharp" traces no rays, but has all pixels in motion, too, and is made for
+   *   small pictures
    * @param {boolean} [changes.depthOfField]
    * @param {boolean} [changes.poreSurface] of structures
    * @param {boolean} [changes.largestSphere] that fits into a structure
@@ -717,6 +729,7 @@ export class Viewer {
     this.raster.setScene(scene);
     this.path?.stop();
     this.#plantTree();
+    this.patience = 1; // it may be faster than what was there before
     this.controls.limits = [0.5, 12 * scene.radius];
     this.canvas.setAttribute("aria-label", scene.describe());
     this.toolbar?.update();
@@ -977,7 +990,7 @@ export class Viewer {
 
   // One frame of the picture for motion.
   #drawMoving() {
-    const { raster, gpu, canvas } = this;
+    const { raster, canvas } = this;
     const quality = QUALITIES[this.choices.quality];
     const isFull = this.still >= PAUSE_FRAMES;
     const measured = this.scale;
@@ -987,48 +1000,55 @@ export class Viewer {
     this.trust = Math.max(1, (this.trust ?? 1) * 0.93);
     // A sharp picture gets fewer frames where others get fewer pixels.
     const nFrames = quality.isSharp && !isStill ? Math.max(1, Math.round(SHARP_FRAMES * measured ** 2)) : 1;
-    const moving = this.hasMoved || quality.isSharp ? SHARE_OF_MOVED : SHARE;
-    this.hasMoved = false;
-    const draw = () => {
-      const isProbed = raster.probe(isStill ? 8 : 4);
-      let view;
-      for (let k = 0; k < nFrames; k += 1) {
-        const [jx, jy] = quasiRandom(raster.nFrames % 1024);
-        const { width, height } = raster.screens;
-        view = this.#view([(2 * jx - 1) / width, (2 * jy - 1) / height]);
-        const share = isStill ? Math.max(1 / (this.still + 1), 1 / 32) : nFrames > 1 ? 1 / (k + 1) : moving;
-        raster.render(view, { isStill: isStill || k > 0, share, trust: this.trust });
-      }
-      this.moving = raster.focus(view, this.#lens());
-      this.#develop(this.moving);
-      return isProbed;
-    };
-    let isProbed = false;
-    if (isStill || gpu.timer.isBusy) isProbed = draw();
-    else gpu.timer.measure(() => { isProbed = draw(); }, (time) => {
-      if (time > FRAME_LIMIT && measured === this.scale && (quality.isSharp || scale === measured)) this.#shrink(Math.sqrt(FRAME_LIMIT / 2 / time));
-    });
+    const isProbed = raster.probe(isStill ? 8 : 4);
+    let view;
+    for (let k = 0; k < nFrames; k += 1) {
+      const [jx, jy] = quasiRandom(raster.nFrames % 1024);
+      const { width, height } = raster.screens;
+      view = this.#view([(2 * jx - 1) / width, (2 * jy - 1) / height]);
+      const share = isStill ? Math.max(1 / (this.still + 1), 1 / 32) : nFrames > 1 ? 1 / (k + 1) : SHARE;
+      raster.render(view, { isStill: isStill || k > 0, share, trust: this.trust });
+    }
+    this.moving = raster.focus(view, this.#lens());
+    this.#develop(this.moving);
     this.still = isProbed || !isStill ? this.still + 1 : this.still;
   }
 
-  // Fewer pixels when frames come too late, and a few more with each new
-  // motion. The time between frames tells better than the clock of the
-  // graphics processor, which runs slower when there is little to do.
+  // Fewer pixels when frames come too late, and more again when they are smooth.
+  // The clock of the graphics processor does not help: it runs slower when there is
+  // little to do, and told 60 ms of frames that came every 17 ms.
   #watch(interval) {
     if (this.still > 1) {
-      if (this.paces.length) this.scale = Math.min(1, 1.1 * this.scale);
       this.paces = [];
       return;
     }
     this.paces.push(interval);
-    if (this.paces.length < WATCHED_FRAMES) return;
-    const middle = this.paces.sort((a, b) => a - b)[WATCHED_FRAMES / 2];
+    const isLong = this.paces.length >= LEAST_FRAMES && this.paces.reduce((a, b) => a + b) > WATCHED_TIME;
+    if (this.paces.length < WATCHED_FRAMES && !isLong) return;
+    const middle = this.paces.sort((a, b) => a - b)[this.paces.length >> 1];
     this.paces = [];
-    if (middle > SMOOTH) this.#shrink(Math.max(0.6, Math.sqrt(SMOOTH / 1.3 / middle)));
+    if (middle > SMOOTH) {
+      this.#shrink(middle);
+      return;
+    }
+    this.nSmooth += 1;
+    if (this.scale === 1 || this.nSmooth < this.patience) return;
+    this.nSmooth = 0;
+    this.scale = Math.min(1, GROWTH * this.scale);
   }
 
-  #shrink(share) {
-    this.scale = Math.max(LEAST_SCALE, share * this.scale);
+  // `time` is what a frame takes, in milliseconds. After each time that there were
+  // too many pixels, it takes longer until more are tried, or the picture would
+  // change between sharp and blurred all the time.
+  #shrink(time) {
+    // A sharp picture has fewer frames instead, which costs no pixels.
+    const isEnough = time < STANDSTILL && !QUALITIES[this.choices.quality].isSharp;
+    const least = isEnough ? Math.max(LEAST_SCALE, 1 / (window.devicePixelRatio || 1)) : LEAST_SCALE;
+    const scale = Math.max(least, this.scale * Math.max(0.6, Math.sqrt(SMOOTH / 1.3 / time)));
+    this.nSmooth = 0;
+    if (scale >= this.scale) return;
+    this.scale = scale;
+    this.patience = Math.min(MOST_PATIENCE, 2 * this.patience);
   }
 
   #view(shift = [0, 0]) {

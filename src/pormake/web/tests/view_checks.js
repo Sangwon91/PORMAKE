@@ -49,6 +49,15 @@ function theViewer(choices = {}) {
   shared.viewer.choose({ quality: "fast", studio: "bright", ...choices });
   return shared.viewer;
 }
+// Large enough for places that are far away from everything for a pointer, too.
+function enlarge(viewer) {
+  Object.assign(viewer.element.style, { width: "240px", height: "160px" });
+  viewer.drawNow(1);
+  return () => {
+    Object.assign(viewer.element.style, { width: "60px", height: "40px" });
+    viewer.drawNow(1);
+  };
+}
 const rest = (viewer, what) => new Promise((resolve, reject) => {
   const late = setTimeout(() => reject(new Error(`${what}: the view does not come to rest`)), PATIENCE);
   viewer.onRest = () => {
@@ -223,6 +232,65 @@ const CHECKS = {
     viewer.move([{ part: "right", spheres: [{ index: 0, radius: 1 }] }]);
     viewer.fit();
     equal([[3, 0, 0], [0, 0, 0]].map((point) => pickAt(viewer, point)?.part), ["right", "left"], "there again");
+  },
+
+  // With a clock of its own, so that this computer can be fast or slow.
+  async pictures_in_motion_have_the_pixels_that_there_is_time_for() {
+    const { requestAnimationFrame: request, devicePixelRatio: ratio } = window;
+    let [waiting, now] = [null, performance.now()];
+    window.requestAnimationFrame = (act) => { waiting = act; return 1; };
+    window.devicePixelRatio = 2;
+    const { element, viewer } = addViewer({ quality: "auto" });
+    viewer.showParts(scene(), { turn: FROM_FRONT });
+    // Turns the model, with so many milliseconds between frames, and returns how many
+    // pixels there are for each one that an ordinary screen has.
+    const turnFor = (seconds, interval) => {
+      for (const end = now + 1000 * seconds; now < end;) {
+        now += interval;
+        viewer.look({ turn: turnAbout([0, 1, 0], now / 1000) });
+        const act = waiting;
+        waiting = null;
+        act(now);
+      }
+      return viewer.raster.screens.width / element.clientWidth;
+    };
+    try {
+      turnFor(0.01, 80); // the browser translates the programs
+      equal(turnFor(0.5, 17), 2, "all pixels after a single late frame");
+      near(turnFor(2, 33), 1, 0.02, "no fewer than an ordinary screen has");
+      near(turnFor(4, 200), 0.8, 0.02, "fewer only where the picture would stand still");
+      equal(turnFor(8, 17), 2, "all of them while it still turns");
+    } finally {
+      Object.assign(window, { requestAnimationFrame: request, devicePixelRatio: ratio });
+      viewer.destroy();
+      element.remove();
+    }
+  },
+
+  // Frames before the last one make edges smooth, but too many of them blur the picture.
+  async pictures_in_motion_are_sharp() {
+    const viewer = theViewer({ quality: "auto" });
+    viewer.showParts([moleculePart(MOLECULE)], { turn: FROM_FRONT });
+    const shrink = enlarge(viewer);
+    viewer.drawNow();
+    for (let k = 1; k <= 12; k += 1) {
+      viewer.scale = 1; // as on a computer that is fast enough
+      viewer.look({ turn: turnAbout([0, 1, 0], 0.02 * k) });
+      viewer.drawNow(1);
+    }
+    const { width } = viewer.canvas;
+    const edgesOf = (pixels) => {
+      let sum = 0;
+      for (let i = 4 * width; i < pixels.length - 4; i += 4) {
+        sum += (pixels[i] - pixels[i + 4]) ** 2 + (pixels[i] - pixels[i - 4 * width]) ** 2;
+      }
+      return Math.sqrt(sum);
+    };
+    const moving = edgesOf(look(viewer));
+    viewer.drawNow();
+    const share = moving / edgesOf(look(viewer));
+    equal(share > 0.9, true, `edges are ${share} as strong as in the finished picture`);
+    shrink();
   },
 
   // Everything that a picture is made from, and the picture itself.

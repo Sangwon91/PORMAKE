@@ -345,13 +345,17 @@ it, the number of strands.
 | What do other pages use? | `own.js` (scenes whose parts move), `parts.js` (molecules and structures as parts), `painter.js` (pictures without a view), `check.js` (says what is wrong with an argument) |
 | What runs beside the page? | `background.js`, `worker.js` |
 
-Five rules hold it together:
+Six rules hold it together:
 
 - **Nothing is drawn when nothing changes.** `Viewer.#go` starts the frames, and they end
   when the picture is finished.
 - **The computer stays usable.** The view measures how long its work takes and does less at
   once if needed: fewer pixels in motion, smaller steps at rest. Long calculations on the
   processor run in `worker.js`.
+- **Motion is as sharp as there is time for.** All pixels are tried again when frames are
+  smooth, and one late frame changes nothing. There are fewer pixels than an ordinary screen
+  has only if frames take more than 60 ms. The time between frames decides, not the clock of
+  the graphics processor, which told 60 ms of frames that came every 17 ms.
 - **Both pictures have the same light.** A material or lamp that changes in one of them
   changes in the other, or the picture jumps when it comes to rest.
 - **The model turns, the studio does not.** The camera, the lamps and the table stay where
