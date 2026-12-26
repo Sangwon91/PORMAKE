@@ -106,7 +106,10 @@ and `dev`:
 
 The tests are divided among three machines, because all of them take 10 to 20 minutes on
 one: `--part 2/3` takes every third test, beginning with the second. The option is in
-`conftest.py`, and `tests/test_parts.py` shows that no test is left out.
+`conftest.py`, and `tests/test_parts.py` shows that no test is left out. The tests that
+read the results of one browser are a group (`in_one_browser` in
+`src/pormake/web/tests/browser.py`): they stay in one part and in one process, because every
+further process would open the browser again and wait 2 to 5 minutes for the same results.
 
 Pull requests do not wait for macOS, because GitHub often has no computer free for it. If
 a change depends on the system, start the tests with macOS by hand:
