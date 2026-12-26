@@ -695,6 +695,15 @@ const CHECKS = {
     await rest("after the loss of the context");
   },
 
+  // A level that depends on the pixels beside this one is not known in a loop, and
+  // compilers for Direct3D unroll the loop for it. All textures have one level.
+  async shaders_name_the_level_of_every_texture() {
+    for (const name of ["common", "finish", "path", "raster"]) {
+      const shader = await (await fetch(`/static/render/glsl-${name}.js`)).text();
+      equal(shader.match(/\btexture\(.*/)?.[0] ?? "", "", `glsl-${name}.js`);
+    }
+  },
+
   async structures_show_enough_cells() {
     const { viewer } = theViewer();
     const owners = [0, 1, 1, 2, 2];

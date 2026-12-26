@@ -402,8 +402,8 @@ void main() {
     vec2 at = vec2(i & 1, i >> 1) - 0.5;
     vec3 p = sphere.xyz + sphere.w * (uToward * 0.75 + at.x * uRight + at.y * uUp);
     vec3 q = 0.5 + 0.5 * (uProjection * vec4(p + uBias * uToward, 1.0)).xyz;
-    if (texture(uDepth, q.xy).r >= q.z) seen += 0.25;
-    else color += 0.25 * vec4(toLight(texture(uColors, q.xy).rgb), 1.0);
+    if (textureLod(uDepth, q.xy, 0.0).r >= q.z) seen += 0.25;
+    else color += 0.25 * vec4(toLight(textureLod(uColors, q.xy, 0.0).rgb), 1.0);
   }
   open = seen * vec4(0.282095, 0.488603 * uToward);
   closed = color;
@@ -469,7 +469,7 @@ uniform int uFrame;
 vec4 studioAt(vec3 w, float roughness) {
   float layer = clamp((roughness - 0.1) / 0.15, 0.0, 6.0);
   vec2 at = toSquare(w);
-  vec4 soft = mix(texture(uStudioMap, vec3(at, floor(layer))), texture(uStudioMap, vec3(at, min(6.0, floor(layer) + 1.0))),
+  vec4 soft = mix(textureLod(uStudioMap, vec3(at, floor(layer)), 0.0), textureLod(uStudioMap, vec3(at, min(6.0, floor(layer) + 1.0)), 0.0),
     fract(layer));
   if (roughness >= 0.1) return soft;
   vec4 sharp = vec4(brightness(room(w)), boxAt(0, w), boxAt(1, w), boxAt(2, w));
@@ -545,7 +545,7 @@ vec3 tintAt(int i, vec3 p, float turn) {
   vec3 sum = vec3(0.0);
   for (int k = 0; k < 8; k += 1) {
     vec2 q = (at + spiral(k, 8, turn) * wide) / uRadius;
-    sum += all(lessThan(abs(q), vec2(1.0))) ? exp(-texture(uTints, vec3(0.5 + 0.5 * q, i)).rgb) : vec3(1.0);
+    sum += all(lessThan(abs(q), vec2(1.0))) ? exp(-textureLod(uTints, vec3(0.5 + 0.5 * q, i), 0.0).rgb) : vec3(1.0);
   }
   return sum / 8.0;
 }
@@ -591,7 +591,7 @@ vec3 shade(Surface s, Probe probe, vec3 p, vec3 v, vec3 flatNormal, float ao, fl
   vec3 r = reflect(-v, n);
   vec3 wn = uStudio * n;
   vec3 wr = uStudio * r;
-  vec4 matte = texture(uStudioMap, vec3(toSquare(wn), ${MATTE_LAYER}.0));
+  vec4 matte = textureLod(uStudioMap, vec3(toSquare(wn), ${MATTE_LAYER}.0), 0.0);
 #ifdef INSIDE
   // Some light finds its way from everywhere.
   mat3 lit = mat3(0.22 * uBoxColor[0], 0.7 * uBoxColor[1], 0.4 * uBoxColor[2]);
@@ -765,9 +765,9 @@ vec3 tableLight(vec3 p, vec3 d, vec2 place, float t, float ao, float turn, vec3 
   vec3 f = p - uTablePlace;
   float fade = smoothstep(5.0 * uRadius, 14.0 * uRadius, length(f));
   if (fade >= 1.0) return behind;
-  vec4 matte = texture(uStudioMap, vec3(toSquare(vec3(0, 1, 0)), ${MATTE_LAYER}.0));
+  vec4 matte = textureLod(uStudioMap, vec3(toSquare(vec3(0, 1, 0)), ${MATTE_LAYER}.0), 0.0);
   vec3 inStudio = uStudio * f;
-  float shaded = texture(uTableShade, 0.5 + 0.5 * inStudio.xz / uTableReach).r
+  float shaded = textureLod(uTableShade, 0.5 + 0.5 * inStudio.xz / uTableReach, 0.0).r
     * (1.0 - smoothstep(0.7, 1.0, max(abs(inStudio.x), abs(inStudio.z)) / uTableReach));
   float open = (1.0 - shaded) * ao;
   mat3 lit = litAt(p, n, vec3(1.0), turn, true);
@@ -777,7 +777,7 @@ vec3 tableLight(vec3 p, vec3 d, vec2 place, float t, float ao, float turn, vec3 
     float steep = clamp(dot(n, -d), 0.02, 1.0);
     vec3 share = layerAlbedo(vec3(normalReflectance(uTableIndex)), steep, uTableRoughness, gain);
     vec3 ahead = uStudio * reflect(d, n);
-    vec4 there = texture(uStudioMap, vec3(0.5 + atan(ahead.x, -ahead.z) / (2.0 * PI), ahead.y, ${TABLE_LAYER}));
+    vec4 there = textureLod(uStudioMap, vec3(0.5 + atan(ahead.x, -ahead.z) / (2.0 * PI), ahead.y, ${TABLE_LAYER}), 0.0);
 #ifdef MIRROR
     // The mirrored model, met by rays that spread as in path tracing. They go
     // to a guessed distance first, then to the right one. How much of the room
@@ -810,7 +810,7 @@ vec3 tableLight(vec3 p, vec3 d, vec2 place, float t, float ao, float turn, vec3 
       vec2 at = placeOf(p + away * (level - l.z * n));
       uvec4 other = texelFetch(uMirrorGeometry, ivec2(at * vec2(textureSize(uMirrorGeometry, 0))), 0);
       if (other.z != 0u) at = placeOf(p + max(0.0, uintBitsToFloat(other.y) - t) * (level - l.z * n));
-      vec4 seen = texture(uMirror, at);
+      vec4 seen = textureLod(uMirror, at, 0.0);
       vec3 w = uStudio * (level + l.z * n);
       float part = rest * fresnel(vec3(normalReflectance(uTableIndex)), dot(v, h)).g;
       vec3 light = part * vec3(boxAt(0, w), boxAt(1, w), boxAt(2, w));
