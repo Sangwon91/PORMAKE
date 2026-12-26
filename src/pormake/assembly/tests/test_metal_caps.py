@@ -12,7 +12,7 @@ from pormake.blocks.metals import needs_donor
 
 #: Usual lengths of the bonds to caps (angstrom).
 USUAL = {
-    ("Zn", "O"): (1.99, 2.1),
+    ("Zn", "O"): (1.9, 2.12),
     ("Cu", "O"): (2.0, 2.2),
     ("Fe", "O"): (2.0, 2.2),
     ("C", "H"): (1.05, 1.11),

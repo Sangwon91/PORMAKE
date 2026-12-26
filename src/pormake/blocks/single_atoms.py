@@ -6,10 +6,12 @@ connection points at the corners of an octahedron.
 makes it on demand unless there is a file of that name, so no list of elements
 limits the choice.
 
-A connection point is at the covalent radius of the atom [1]_. With the radius
-of the donor atom on the other side it adds up to a bond of about the right
-length: 1.93 angstrom for Zn-N, where crystals have 1.99. For the largest atoms
-it can be too long by a tenth. Give ``arm`` if the length is known.
+A connection point is where the bond to a linker leaves the atom. Its distance is
+measured: :data:`~pormake.blocks.metal_bonds.BONDS` has the lengths of bonds in crystals,
+and the covalent radius [1]_ of the nitrogen or oxygen atom on the other side is taken
+off. So a zinc atom has 1.29 angstrom in a tetrahedron and 1.44 in an octahedron. Its
+covalent radius is 1.22 in both, and that of a zirconium atom is even 0.2 too long. An element
+without measured bonds has its covalent radius. Give ``arm`` if the length is known.
 
 References
 ----------
@@ -25,6 +27,7 @@ from ase.data import atomic_numbers, chemical_symbols, covalent_radii
 from numpy.typing import ArrayLike
 
 from .building_block import BuildingBlock
+from .metal_bonds import BONDS
 
 NAME = re.compile(r"N_([a-z_]+)_([A-Z][a-z]?)")
 
@@ -93,7 +96,7 @@ def single_atom(
         Where the connection points are: one of :data:`GEOMETRIES`.
     arm : float, optional
         Distance in angstrom of the connection points from the atom. By
-        default it is the covalent radius.
+        default it is that of :func:`usual_arm`.
 
     Returns
     -------
@@ -116,7 +119,7 @@ def single_atom(
     if arm is None:
         if symbol not in ELEMENTS:
             raise ValueError(f"the radius of {symbol} is not known, give arm")
-        arm = covalent_radii[atomic_numbers[symbol]]
+        arm = usual_arm(symbol, geometry)
     if not arm > 0:
         raise ValueError(f"arm must be positive: {arm}")
 
@@ -128,6 +131,41 @@ def single_atom(
         f"N_{geometry}_{symbol}",
         bonds=[(0, i) for i in range(1, n + 1)],
     )
+
+
+def usual_arm(symbol: str, geometry: str) -> float:
+    """Return how far a connection point is from an atom in crystals.
+
+    Parameters
+    ----------
+    symbol : str
+        The element, one of :data:`ELEMENTS`.
+    geometry : str
+        One of :data:`GEOMETRIES`. If no bonds are known for it, those of the
+        coordination with the closest number of neighbors count.
+
+    Returns
+    -------
+    float
+        Distance in angstrom. With the covalent radius of a nitrogen or oxygen
+        atom it adds up to a bond. If both are known, it is the mean of what
+        follows from them, which differs from either by 0.05 at most in 56 of 66 cases.
+        For an element without measured bonds, it is its covalent radius.
+    """
+    known = BONDS.get(symbol)
+    if not known:
+        return float(covalent_radii[atomic_numbers[symbol]])
+    n = len(GEOMETRIES[geometry])
+    closest = min(
+        known,
+        key=lambda name: (name != geometry, abs(len(GEOMETRIES[name]) - n)),
+    )
+    arms = [
+        length - covalent_radii[atomic_numbers[donor]]
+        for donor, length in zip("NO", known[closest], strict=True)
+        if length is not None
+    ]
+    return float(np.mean(arms))
 
 
 def explain(name: str) -> str:
