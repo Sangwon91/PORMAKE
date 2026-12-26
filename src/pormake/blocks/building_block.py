@@ -9,7 +9,7 @@ the placed blocks into a periodic framework.
 """
 
 import copy
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Self
@@ -31,6 +31,9 @@ from .metals import METAL_LIKE
 # A block has not been moved if its connection points are within this
 # (angstrom) of where they were.
 SAME_PLACE = 1e-6
+
+# Two atoms closer than this (angstrom) have no direction between them.
+MIN_DISTANCE = 1e-3
 
 
 class BuildingBlock:
@@ -721,6 +724,45 @@ class BuildingBlock:
             Destination path for the CIF file.
         """
         write_molecule_cif(filename, self.atoms, self.bonds, self.bond_types)
+
+
+def find_defect(block: BuildingBlock) -> str:
+    """Return why nothing can be built with a block, or an empty string.
+
+    A block is placed by the directions from the center of its connection
+    points to each of them, and turned by those of its bonds. None of these
+    lines may have the length zero.
+    """
+    positions, bonds = block.atoms.positions, block.bonds.reshape(-1, 2)
+    if not np.isfinite(positions).all():
+        return "a coordinate is not a finite number."
+    if ((bonds < 0) | (bonds >= block.n_atoms)).any():
+        return f"a bond names an atom outside 0 to {block.n_atoms - 1}."
+    if block.n_connection_points > 1 and (block.lengths < MIN_DISTANCE).any():
+        return "a connection point lies at the center of all of them."
+    first, second = positions[bonds.T]
+    short = np.linalg.norm(first - second, axis=1) < MIN_DISTANCE
+    if not short.any():
+        return ""
+    # Connection points are atoms of the element 0.
+    point, atom = sorted(
+        bonds[short.argmax()].tolist(), key=lambda k: block.atoms.numbers[k]
+    )
+    if block.atoms.numbers[point] == 0:
+        return (
+            f"connection point {point} lies on atom {atom}. Move it to the "
+            "middle of the bond to the next block."
+        )
+    return f"the bonded atoms {point} and {atom} lie at the same place."
+
+
+def refuse_defects(blocks: Iterable[BuildingBlock | None]) -> None:
+    """Raise a ``ValueError`` if nothing can be built with one of the blocks."""
+    # A block is usually on many slots.
+    distinct = {id(block): block for block in blocks if block is not None}
+    for block in distinct.values():
+        if defect := find_defect(block):
+            raise ValueError(f"{block.name} cannot be used: {defect}")
 
 
 @dataclass(frozen=True, eq=False)

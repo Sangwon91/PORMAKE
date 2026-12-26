@@ -210,9 +210,14 @@ window.fetch = (url, { body: json, signal } = {}) => new Promise((resolve, rejec
   else { request.begin(); answer.forEach(request.line); request.end(); }
 });
 
+// The script of the page, if it or a file that it needs did not arrive.
+let missing = null;
+window.addEventListener("error", ({ target }) => { if (target.src) missing = target.src; }, true);
+
 async function until(condition, what) {
   const end = performance.now() + PATIENCE;
   while (performance.now() < end) {
+    if (missing) throw new Error(`${missing} or a file that it imports did not load`);
     const value = condition();
     if (value) return value;
     await sleep(10);
@@ -840,6 +845,27 @@ const CHECKS = {
     $("blocks-form").requestSubmit();
     await until(() => $("found-note").textContent === "The search failed.", "the reason");
     equal($("found-nets").childElementCount, 0, "no nets");
+  },
+
+  async nets_are_found_for_files_without_an_open_net() {
+    $("blocks-wanted").value = "3 N1";
+    upload("my node.xyz", "wanted-files-input");
+    await until(() => $("blocks-wanted").value === "N1, my node.xyz", "the block among the others");
+    upload("my linker.xyz", "wanted-files-input");
+    await until(() => $("linker-wanted").value === "my linker.xyz", "the linker");
+    equal(text(requests.filter(({ path, body }) => path === "/api/building-blocks" && body?.topology)), "[]", "no net was asked for");
+    $("blocks-form").requestSubmit();
+    await until(() => $("found-nets").childElementCount, "the nets");
+    const { body } = requests.findLast(({ path }) => path.startsWith("/api/topologies/ranking"));
+    equal(text([body.blocks, body.linker]), '[["N1","my node.xyz"],"my linker.xyz"]', "what was asked for");
+    equal(body.uploads["my linker.xyz"], "text of my linker.xyz", "the file");
+    $("found-nets").firstElementChild.click();
+    await until(() => requests.some(({ path }) => path === "/api/code"), "the net");
+    equal(text(lastCode().nodes), '{"0":"my node.xyz"}', "the block on it");
+    upload("another.xyz", "wanted-files-input");
+    await until(() => $("blocks").textContent.includes("another.xyz"), "the block in the list of the open net");
+    uploadText("large.xyz", "x".repeat(2 ** 21), "wanted-files-input");
+    await until(() => $("found-note").textContent.startsWith("large.xyz is larger than"), "what is wrong");
   },
 
   async pasted_net_goes_away_when_it_is_open() {

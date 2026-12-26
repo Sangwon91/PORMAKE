@@ -153,7 +153,7 @@ methods are the same as well. Please check these points:
   stretches the nets with the right numbers of neighbors to the sizes of the blocks, builds the
   best ones, and sorts them by the strain of the structures. For the blocks of 22 crystals, the net of the
   crystal comes first in 19 cases and is among the first three in all.
-  `pormake nets N16 --linker E14` and the web page do the same.
+  `pormake nets N16 --linker E14` and the web page do the same, also for block files of your own.
 - `Builder.build` takes the saved `framework.info["permutations"]` as they are, without
   turning the list into a dictionary first.
 - A [skill for AI agents](skills/pormake/SKILL.md) that tells them how to choose blocks, build with
@@ -464,6 +464,12 @@ methods are the same as well. Please check these points:
   It failed with a `TypeError` that did not tell why.
 - `read_building_block_xyz` is spelled correctly. The old name
   `read_budiling_block_xyz` still works.
+- A net with a node that has one neighbor stopped the build with "SVD did not converge". The
+  error now names the node and says what to do: such an end belongs to the block of its neighbor.
+- Blocks that have no directions, because connection points or bonded atoms lie at the same
+  place or a coordinate is not a number, stopped the build with "Eigenvalues did not converge"
+  or "matrix contains invalid numeric entries". The error now names the block and the atoms. The
+  page refuses files with such blocks when they are uploaded.
 
 ### Removed
 

@@ -49,6 +49,10 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
     """Answer every request in its own thread, so that builds block nobody."""
 
     daemon_threads = True
+    # Connections that wait until this program has time to accept them. A browser asks
+    # for many files at once. If more than the usual five have to wait, Windows refuses
+    # them, and a page without one of its scripts does nothing at all.
+    request_queue_size = MAX_CONNECTIONS
     # Elsewhere this lets a page start again right after it was stopped. On
     # Windows it lets two pages have the same port, and one of them no visitor.
     allow_reuse_address = sys.platform != "win32"

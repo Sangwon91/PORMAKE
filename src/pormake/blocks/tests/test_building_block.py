@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 import pormake
+from pormake.blocks.building_block import refuse_defects
 
 
 def test_node_bb_basic_properties(database):
@@ -286,3 +287,29 @@ def test_open_ends_can_be_looked_at(make_block, tmp_path):
     bb = make_block("gap", "2\n\nX 0 0 0\nX 4 0 0\n")
     bb.write_cif(tmp_path / "gap.cif")
     assert "nan" not in (tmp_path / "gap.cif").read_text()
+
+
+@pytest.mark.parametrize(
+    ("symbols", "positions", "bonds", "said"),
+    [
+        ("CX2", [np.nan, 1, -1], [(0, 1), (0, 2)], "not a finite number"),
+        ("CX2", [0, 1, -1], [(0, 1), (0, 3)], "an atom outside 0 to 2"),
+        ("CX2", [0, 1, 1], [(0, 1), (0, 2)], "at the center of all"),
+        ("CX2", [0, 0, 0], [(0, 1), (0, 2)], "at the center of all"),
+        ("C2X2", [0, 1, 0, 2], [(0, 1), (0, 2), (1, 3)], "point 2 .* atom 0"),
+        ("C2X2", [0, 0, 1, -1], [(0, 1), (0, 2), (1, 3)], "atoms 0 and 1 lie"),
+    ],
+)
+def test_a_block_without_directions_is_refused(symbols, positions, bonds, said):
+    """All of these ended in errors of NumPy about numbers nobody had given."""
+    atoms = ase.Atoms(symbols, [(x, 0, 0) for x in positions])
+    block = pormake.BuildingBlock.from_atoms(atoms, "odd", bonds=bonds)
+    with pytest.raises(ValueError, match=f"odd cannot be used: .*{said}"):
+        refuse_defects([None, block])
+
+
+def test_the_blocks_of_the_database_have_no_defects(database):
+    """This includes blocks of open ends only, and those with one point."""
+    refuse_defects(map(database.get_bb, database.bb_list))
+    cap = ase.Atoms("HX", [(0, 0, 0), (0.6, 0, 0)])
+    refuse_defects([pormake.BuildingBlock.from_atoms(cap, "H")])

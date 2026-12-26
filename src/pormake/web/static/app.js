@@ -205,6 +205,24 @@ async function findNets() {
   }
 }
 
+// Takes files into the fields of the search. No net has to be open for that.
+async function addWanted(files) {
+  $("found-note").textContent = "";
+  try {
+    for (const file of files) {
+      checkSize(file);
+      await useBlock(file.name, await file.text());
+      const { connection_points: points } = state.uploads.get(file.name);
+      const names = namesIn($("blocks-wanted").value).filter((name) => name !== file.name && !/^\d+$/.test(name));
+      if (points === 2) $("linker-wanted").value = file.name;
+      else $("blocks-wanted").value = [...names, file.name].join(", ");
+    }
+    if (state.place) redrawPicker();
+  } catch (error) {
+    $("found-note").textContent = error.message;
+  }
+}
+
 // Names of files may have spaces, so commas separate them if there are any.
 function namesIn(text) {
   if (state.uploads.has(text.trim())) return [text.trim()];
@@ -1903,6 +1921,12 @@ function connectControls() {
   $("blocks-form").addEventListener("submit", (event) => {
     event.preventDefault();
     findNets();
+  });
+  $("wanted-files").addEventListener("click", () => $("wanted-files-input").click());
+  $("wanted-files-input").addEventListener("change", (event) => {
+    const files = [...event.target.files];
+    event.target.value = "";
+    addWanted(files);
   });
   $("filter").addEventListener("input", filterRows);
   $("upload").addEventListener("click", () => $("upload-file").click());

@@ -24,10 +24,11 @@ from ..database import Database
 from ..nets.rcsr import RcsrDownloadError, RcsrError, RcsrOfflineError
 from ..nets.topology import Topology
 from ..platform.log import logger
-from . import builds, crystals, decompositions
+from . import builds
 from .answers import (
     RequestError,
     Response,
+    Route,
     bad_request,
     json_response,
     started,
@@ -53,6 +54,7 @@ from .catalog import (
     net_file,
     read_upload,
 )
+from .crystal_requests import CrystalRequests
 from .defects import Missing, check_missing, find_missing
 from .identity import describe_identity, known_nets
 from .kept import Kept, key_of
@@ -72,17 +74,14 @@ from .nets import (
     format_edge_type,
     node_coordination,
 )
-from .processes import Events, Runner
+from .processes import Runner
 from .python_code import python_code, python_code_of_all, write_database
 from .rankings import check_wanted, rank
 from .request_body import (
     Body,
     read_combinations,
     read_coordination,
-    read_crystal_name,
-    read_cuts,
     read_endless,
-    read_exchange,
     read_flag,
     read_integer,
     read_json,
@@ -91,11 +90,9 @@ from .request_body import (
     read_numbers,
     read_selection,
     read_taken,
-    read_target,
     read_text,
     read_uploads,
     read_wanted_blocks,
-    read_ways,
 )
 from .selection import (
     BUILDER_MIRRORS,
@@ -116,8 +113,6 @@ MAX_CONCURRENT_RANKINGS = 2
 RANKING_BUILDS = 4
 
 MAX_CONCURRENT_BUILDS = 2
-
-MAX_CONCURRENT_DECOMPOSITIONS = 2
 
 #: Nets that are read or lowered in symmetry at the same time, and how many
 #: seconds the next one waits for its turn.
@@ -198,12 +193,6 @@ class Application:
             limits.slots,
         )
         self._hosts = {"localhost", *(host.lower() for host in hosts)}
-        self._crystals = Runner(
-            MAX_CONCURRENT_NETS, limits.bytes, limits.seconds
-        )
-        self._decompositions = Runner(
-            MAX_CONCURRENT_DECOMPOSITIONS, limits.bytes, limits.seconds
-        )
         # Apart from the nets that are opened, which never wait for these.
         self._identities = Runner(
             MAX_CONCURRENT_NETS,
@@ -224,8 +213,15 @@ class Application:
         self._comparisons = threading.BoundedSemaphore(
             MAX_CONCURRENT_COMPARISONS
         )
-        #: Method, path pattern and handler of everything that is served.
-        self.routes: list[tuple[str, str, Callable[..., Response]]] = [
+        self._crystal_requests = CrystalRequests(
+            self._load_block,
+            self._database_code,
+            max_bytes=limits.bytes,
+            max_seconds=limits.seconds,
+            max_atoms=limits.atoms,
+        )
+        #: Everything that is served.
+        self.routes: list[Route] = [
             ("GET", r"/", self._index),
             ("GET", r"/static/(.+)", self._static),
             ("GET", r"/api/topologies", self._topologies),
@@ -243,12 +239,7 @@ class Application:
             ("POST", r"/api/building-blocks", self._check_upload),
             ("POST", r"/api/building-blocks/files", self._block_files),
             ("POST", r"/api/turns", self._turns),
-            ("POST", r"/api/crystals", self._crystal),
-            ("POST", r"/api/crystals/blocks", self._cut_crystal),
-            ("POST", r"/api/crystals/code", self._crystal_code),
-            ("POST", r"/api/decompositions", self._take_apart),
-            ("POST", r"/api/decompositions/builds", self._rebuild),
-            ("POST", r"/api/decompositions/code", self._decomposition_code),
+            *self._crystal_requests.routes,
             ("POST", r"/api/code", self._code),
             ("POST", r"/api/builds", self._build),
             ("POST", r"/api/builds/room", self._count_room),
@@ -633,131 +624,6 @@ class Application:
             raise SelectionError(f"The block does not go on slot {slot}.")
         return json_response({"turns": find_turns(topology, slot, block)})
 
-    def _run_crystal[*Arguments](
-        self,
-        task: Callable[[str, str, *Arguments], Facts | SelectionError],
-        body: Body,
-        *arguments: *Arguments,
-    ) -> Facts:
-        """Run a task about an uploaded crystal in a process of its own."""
-        name, text = read_crystal_name(body), read_text(body, "text")
-        outcome = self._crystals.run(task, name, text, *arguments)
-        if isinstance(outcome, Failure):
-            raise SelectionError(
-                f"Reading {name} {outcome.what}. Use a smaller crystal."
-                + outcome.advice
-            )
-        if isinstance(outcome, SelectionError):
-            raise outcome
-        return outcome
-
-    def _crystal(self, body: Body) -> Response:
-        """Describe a crystal and its bonds."""
-        return json_response(self._run_crystal(crystals.read_crystal, body))
-
-    def _cut_crystal(self, body: Body) -> Response:
-        """Cut bonds of a crystal and return the blocks."""
-        cuts = read_cuts(body)
-        return json_response(
-            self._run_crystal(crystals.cut_crystal, body, cuts)
-        )
-
-    def _crystal_code(self, body: Body) -> Response:
-        """Write the Python code that cuts a crystal and saves blocks."""
-        names = body.get("names", {})
-        if not isinstance(names, dict):
-            raise bad_request("names must be an object.")
-        code = crystals.crystal_code(
-            read_crystal_name(body),
-            read_cuts(body),
-            {parse_slot(number): read_text(names, number) for number in names},
-        )
-        return json_response({"code": code})
-
-    def _take_apart(self, body: Body) -> Response:
-        """Find blocks and net of a crystal, and stream what is known.
-
-        One line has the parts, the next one the proof, and the last one what
-        takes longer. An object with an ``error`` ends the stream.
-        """
-        # A part of the task may take somewhat longer than it was told.
-        most = min(decompositions.MAX_SECONDS, self._limits.seconds * 2 / 3)
-        asked = read_number(
-            body,
-            "seconds",
-            decompositions.SECONDS,
-            0,
-            decompositions.MAX_SECONDS,
-        )
-        return self._answer_about(
-            body,
-            lambda name, text, options, max_atoms: self._decompositions.start(
-                decompositions.take_apart,
-                name,
-                text,
-                options,
-                max_atoms,
-                min(asked, most),
-                most,
-                in_parts=True,
-            ),
-        )
-
-    def _rebuild(self, body: Body) -> Response:
-        """Build a crystal from its parts, some of them exchanged."""
-        load = self._load_block(read_uploads(body))
-        blocks = {
-            name: resolve_reference(reference, load)
-            for name, reference in read_exchange(body).items()
-        }
-        net, framework = read_target(body)
-        return self._answer_about(
-            body,
-            lambda name, text, options, max_atoms: self._decompositions.start(
-                decompositions.rebuild,
-                name,
-                text,
-                options,
-                max_atoms,
-                blocks,
-                net,
-                framework,
-            ),
-        )
-
-    def _answer_about(
-        self,
-        body: Body,
-        start: Callable[[str, str, decompositions.Options, int], Events[Facts]],
-    ) -> Response:
-        """Stream what a task finds out about an uploaded crystal.
-
-        ``start`` starts it with the name and the text of the file, the options, and
-        the largest number of atoms.
-        """
-        name, text = read_crystal_name(body), read_text(body, "text")
-        options = read_ways(body)
-        try:
-            events = start(name, text, options, self._limits.atoms)
-        except BusyError:
-            raise RequestError(
-                HTTPStatus.SERVICE_UNAVAILABLE,
-                "Other crystals are being taken apart. Try again when they "
-                "are done.",
-            ) from None
-        return stream(events, _explain_stop)
-
-    def _decomposition_code(self, body: Body) -> Response:
-        """Write the Python code that takes a crystal apart."""
-        code = decompositions.decomposition_code(
-            read_crystal_name(body),
-            read_ways(body),
-            read_exchange(body),
-            *read_target(body),
-            database=self._database_code,
-        )
-        return json_response({"code": code})
-
     def _code(self, body: Body) -> Response:
         """Write the Python code for a selection, finished or not."""
         selection = read_selection(body)
@@ -970,16 +836,6 @@ def _explain_failure(failure: Failure) -> Facts:
     return {
         "error": f"The build {failure.what}. Check the fit of the blocks, or "
         f"use the Python code instead.{failure.advice}"
-    }
-
-
-def _explain_stop(failure: Failure) -> Facts:
-    """Make the last line of a crystal that was not taken apart."""
-    if failure.what.startswith("failed"):
-        return {"error": "This crystal cannot be read. The file is damaged."}
-    return {
-        "error": f"The search {failure.what}. Use a smaller crystal, or the "
-        f"Python code instead.{failure.advice}"
     }
 
 

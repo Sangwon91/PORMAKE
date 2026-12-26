@@ -175,14 +175,21 @@ def test_nets_are_listed_by_connection_points(capsys):
 
 @pytest.fixture
 def few_nets(tmp_path, monkeypatch):
-    """Let the commands know three nets only."""
+    """Let the commands know three nets only.
+
+    The class stays the same, because modules that are imported meanwhile keep it.
+    """
+    initialize = pormake.Database.__init__
     known = pormake.Database()
     folder = tmp_path / "nets"
     folder.mkdir()
     for name in ("pcu", "acs", "tbo"):
         shutil.copy(known.topo_dir / f"{name}.cgd", folder)
-    database = pormake.Database(topo_dir=folder, download=False)
-    monkeypatch.setattr("pormake.database.Database", lambda: database)
+    monkeypatch.setattr(
+        pormake.Database,
+        "__init__",
+        lambda self: initialize(self, topo_dir=folder, download=False),
+    )
 
 
 def test_nets_are_ranked_for_blocks(few_nets, capsys, monkeypatch, tmp_path):

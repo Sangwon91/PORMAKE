@@ -18,7 +18,8 @@ def app(layer_cache):
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
         app = Application()
-        for part in (app, app._catalog, app._batches):
+        parts = (app, app._catalog, app._batches, app._crystal_requests)
+        for part in parts:
             for value in vars(part).values():
                 if isinstance(value, Runner):
                     value.start = start_here
