@@ -19,8 +19,8 @@ optima that a single permutation guess can fall into.
 
 import functools
 import itertools
-from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from collections.abc import Iterator, Sequence
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 import scipy
@@ -135,6 +135,30 @@ def _n_slices(n_points: int, max_n_slices: int) -> int:
 def _trial_matrices(n_slices: int) -> NDArray[np.float64]:
     """Return the same rotations as matrices to multiply rows with."""
     return np.array([turn.as_matrix().T for turn in _trial_rotations(n_slices)])
+
+
+class _TrialFit(NamedTuple):
+    """A permutation of points, and the rotation and the RMSD that go with it."""
+
+    rotation: NDArray[np.float64]
+    permutation: NDArray[np.int64]
+    rmsd: float
+
+
+def _trial_fits(
+    p: NDArray[np.float64], q: NDArray[np.float64], n_slices: int
+) -> Iterator[_TrialFit]:
+    """Yield the fits of ``q`` onto ``p`` that the trial orientations lead to."""
+    seen = set()
+    for rotation in _trial_rotations(n_slices):
+        # The trial orientation only serves to find a permutation, so a
+        # permutation that came up before cannot improve the fit.
+        permutation = find_best_permutation(p, rotation.apply(q))
+        key = permutation.tobytes()
+        if key not in seen:
+            seen.add(key)
+            U, rmsd = find_best_orientation(p, q[permutation])
+            yield _TrialFit(U, permutation, rmsd)
 
 
 def _best_rmsds(
@@ -270,27 +294,16 @@ class Locator:
         n_slices = _n_slices(len(p_coord), max_n_slices)
         logger.debug("n_slices: %d", n_slices)
 
-        min_rmsd_val = 1e30
-        seen = set()
-        for rotation in _trial_rotations(n_slices):
-            # The trial orientation only serves to find a permutation, so a
-            # permutation that came up before cannot improve the fit.
-            q_perm = find_best_permutation(p_coord, rotation.apply(q_coord))
-            key = q_perm.tobytes()
-            if key in seen:
-                continue
-            seen.add(key)
-
-            U, rmsd_val = find_best_orientation(p_coord, q_coord[q_perm])
-            if rmsd_val < min_rmsd_val - _RMSD_NOISE:
-                min_rmsd_val = rmsd_val
-                min_rmsd_U = U
-                min_perm = q_perm
-
-            if min_rmsd_val < _PERFECT_RMSD:
+        fits = _trial_fits(p_coord, q_coord, n_slices)
+        best = next(fits)
+        while best.rmsd >= _PERFECT_RMSD:
+            fit = next(fits, None)
+            if fit is None:
                 break
+            if fit.rmsd < best.rmsd - _RMSD_NOISE:
+                best = fit
 
-        return _rotate(bb, min_rmsd_U), min_perm, min_rmsd_val
+        return _rotate(bb, best.rotation), best.permutation, best.rmsd
 
     def locate_with_permutation(
         self, target: LocalStructure, bb: BuildingBlock, permutation: ArrayLike
@@ -393,11 +406,14 @@ class Locator:
         >>> rmsds = Locator().calculate_rmsds(topology.local_structure(0), blocks)
         >>> best = blocks[np.nanargmin(rmsds)]
         """
-        if isinstance(targets, LocalStructure):
-            rmsds: NDArray[np.float64] = self.calculate_rmsds(
-                [targets], bbs, max_n_slices
-            )[0]
-            return rmsds
+        match targets:
+            case LocalStructure():
+                rmsds: NDArray[np.float64] = self.calculate_rmsds(
+                    [targets], bbs, max_n_slices
+                )[0]
+                return rmsds
+            case Sequence():
+                pass
         targets, bbs = list(targets), list(bbs)
         slots = [target.positions for target in targets]
         blocks = [bb.local_structure().positions for bb in bbs]
