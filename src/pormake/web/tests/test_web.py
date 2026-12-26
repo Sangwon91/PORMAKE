@@ -1433,7 +1433,7 @@ def test_rods_and_sheets_are_listed_with_their_periods(client):
             "formula": "C3O9Zn3",
             "periods": [6.7962],
             "nets": ["hcb"],
-            "source": "doi:10.1039/C4SC02064B",
+            "source": "COD 1517474, doi:10.1039/C4SC02064B",
         }.items()
     )
     # The filter of the list finds words of the note.
@@ -1444,7 +1444,21 @@ def test_rods_and_sheets_are_listed_with_their_periods(client):
         listed = by_kind["rod"].get(name) or by_kind["sheet"][name]
         assert listed.items() >= describe_block(block).items()
     assert by_kind["sheet"]["Zn2-bdc2"]["periods"] == [10.9399, 10.9399]
-    assert list(by_kind["linker"]) == ["dabco", "dobdc-ring", "phenylene"]
+    assert sorted(by_kind["linker"]) == ["dabco", "dobdc-ring", "phenylene"]
+    assert by_kind["linker"]["dabco"]["source"].startswith("COD 7038645")
+    # Without its hydrogen, a rod comes after the complete one, and says so.
+    complete, incomplete = by_kind["rod"]["R52"], by_kind["rod"]["R11"]
+    assert complete["order"] < incomplete["order"]
+    assert incomplete["hydrogen"] == "lacks the H atoms of R52, R1009"
+    assert incomplete["hydrogen"] in incomplete["note"]
+    assert "hydrogen" not in complete
+
+
+def test_a_block_that_was_taken_out_says_why(client):
+    """Somebody may have its name in an older script."""
+    answer = client.get("/api/building-blocks/R55")
+    assert answer.status == 404
+    assert "Use 'R13' instead" in answer.json["error"]
 
 
 @pytest.mark.parametrize(

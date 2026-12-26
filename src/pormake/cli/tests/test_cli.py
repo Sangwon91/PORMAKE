@@ -442,6 +442,7 @@ def test_impossible_rods_are_explained(
     [
         ("hcb", r"Zn-MOF-74 +C3O9Zn3 +6 connection points per 6\.80 Å", "S"),
         ("sql", r"Al-MIL-53 +C4H2Al2O10 +4 connection points per 6\.63 Å", "S"),
+        ("sql", r"R11 .* Å; lacks the H atoms of R52, R1009", "S"),
         ("stack", r"S1 +\w+ +\d+ connection points per [\d.]+ x [\d.]+ Å", "R"),
     ],
 )

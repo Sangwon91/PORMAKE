@@ -9,9 +9,16 @@ A library is what pormake.decomposer.Library makes of many crystals:
 Only blocks are taken from which PORMAKE built the crystal again, and whose atoms are
 held together by bonds without the linkers. New ones get the next
 free numbers, R1, R2, ... for rods and S1, S2, ... for sheets, those of the most crystals
-first. Blocks that are there keep their names and files. The index, by which
-pormake.find_periodic_blocks finds them, is written again. The JSON file has the DOI of
-the article for each crystal, by the name of its file up to the first "_".
+first. The JSON file has the DOI of the article for each crystal, by the name of its file up
+to the first "_".
+
+judge_blocks.py looks at every block, new or not. One whose atoms cannot be is left out. One
+that only lacks hydrogen gets it if its place is certain, unless the complete block is there
+already. The names of blocks that are taken out go to removed.tsv with the reason, and no other
+block ever gets them. If you find a wrong block that the rules do not see, add a line there and
+run the script. All other blocks keep their names and files. The index, by which
+pormake.find_periodic_blocks finds them, is written again. hydrogen_twins.py tells for it
+which blocks differ only by hydrogen.
 
 The crystals must be others than those that the index counts already. Without a library,
 the script only brings files into the index that somebody has put into the folder.
@@ -22,19 +29,23 @@ import json
 import re
 import tempfile
 from collections import Counter, defaultdict
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 
 import numpy as np
+from hydrogen_twins import are_twins, find_twins, judge_hydrogen
+from judge_blocks import Judge, complete
 
 from pormake.blocks.building_block import BuildingBlock
 from pormake.blocks.periodic_block import PeriodicBlock, is_periodic_file
 from pormake.blocks.periodic_index import (
     BLOCK_DIR,
-    COLUMNS,
     INDEX,
+    REMOVED,
     PeriodicBlockEntry,
+    RemovedBlock,
     periodic_block_index,
+    removed_blocks,
 )
 from pormake.decomposer import Library
 from pormake.decomposer.elements import formula
@@ -136,11 +147,20 @@ def family(file):
     return name[:6] if refcode(name) else name
 
 
-def described(name, block, entries=(), known=None, source=("", "")):
+def crystal_in(path):
+    """Return the name of the crystal from which the header of a file says it is."""
+    header = path.read_text(encoding="utf-8").split("\n")[1]
+    source = re.search(r'source="([^"]*)"', header)
+    if source is None and "Lattice=" in header:
+        return ""
+    return re.split(r" in | \(", source[1] if source else header)[0]
+
+
+def described(name, block, entries=(), known=None, source=("", "", "")):
     """Return what the index says about one block.
 
     ``known`` is what it said before about the block in other crystals, and ``source`` the
-    refcode and the DOI of the crystal that it is from.
+    refcode, the DOI and the name of the crystal that it is from.
     """
     nets, linkers = Counter(), Counter()
     for entry in entries:
@@ -165,7 +185,7 @@ def described(name, block, entries=(), known=None, source=("", "")):
             list(dict.fromkeys([*old, *new]))
             for old, new in zip((known.nets, known.linkers), names, strict=True)
         ]
-        source = known.refcode, known.doi
+        source = known.refcode, known.doi, known.source
     kind, periods = "linker", ()
     if isinstance(block, PeriodicBlock):
         kind = {1: "rod", 2: "sheet"}[block.periodicity]
@@ -185,20 +205,29 @@ def described(name, block, entries=(), known=None, source=("", "")):
 
 
 def write_index(entries):
-    """Write the index, sorted by name."""
-    lines = ["\t".join(COLUMNS)]
+    """Write the index."""
+    write_table(INDEX, PeriodicBlockEntry, entries)
+    periodic_block_index.cache_clear()
+
+
+def write_table(path, kind, entries):
+    """Write a file with a line for each entry, sorted by name."""
+    # Two columns have a shorter name than in Python.
+    short = {
+        "n_connection_points": "connection_points",
+        "n_crystals": "crystals",
+    }
+    names = [each.name for each in fields(kind)]
+    lines = ["\t".join(short.get(name, name) for name in names)]
     for name in sorted(entries, key=in_order):
-        values = [
-            getattr(entries[name], each.name) for each in fields(entries[name])
-        ]
+        values = [getattr(entries[name], each) for each in names]
         lines.append(
             "\t".join(
                 " ".join(map(str, v)) if isinstance(v, tuple) else str(v)
                 for v in values
             )
         )
-    INDEX.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    periodic_block_index.cache_clear()
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def index_all_files():
@@ -208,12 +237,160 @@ def index_all_files():
     for path in BLOCK_DIR.glob("*.xyz"):
         kind = PeriodicBlock if is_periodic_file(path) else BuildingBlock
         doi = re.search(r"doi:([^\s\")]+)", path.read_text(encoding="utf-8"))
-        source = "", doi[1] if doi else ""
+        source = "", doi[1] if doi else "", crystal_in(path)
         name = path.stem
-        entries[name] = known.get(name) or described(
-            name, kind(path), source=source
+        entries[name] = replace(
+            known.get(name) or described(name, kind(path), source=source),
+            source=crystal_in(path),
         )
     write_index(entries)
+
+
+def check(block):
+    """Return a block with all its hydrogen, or None, and what was wrong with it."""
+    judge = Judge(block)
+    if judge.faults:
+        return None, "; ".join(judge.faults[:3])
+    if not judge.lacks:
+        return block, ""
+    count = sum(lack.count for lack in judge.lacks)
+    on = " and ".join(sorted({lack.symbol for lack in judge.lacks}))
+    fault = f"without {count} hydrogen atoms on {on}"
+    full = complete(block, judge.lacks)
+    return full, fault if full else f"{fault}, whose places are not certain"
+
+
+def add_hydrogen(path, block):
+    """Add the last atoms of a block, which are hydrogen, and their bonds to its file."""
+    count, header, *lines = path.read_text(encoding="utf-8").splitlines()
+    old, n = int(count), len(block.atoms)
+    atoms = [
+        f"H  {x:12.6f} {y:12.6f} {z:12.6f}"
+        for x, y, z in block.atoms.positions[old:]
+    ]
+    bonds = [f"{i:4d} {j:4d} S" for i, j in block.bonds.tolist() if j >= old]
+    header += f' note="{n - old} hydrogen atoms added on C, N or P"'
+    lines = [str(n), header, *lines[:old], *atoms, *lines[old:], *bonds]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def right_twin(block, right, entries):
+    """Return the name of the most common right block that a wrong one should be."""
+    counts = Counter(block.atoms.numbers.tolist())
+    n_hydrogen = counts.pop(1, 0)
+    found = [
+        name
+        for name, other in right.items()
+        if n_hydrogen <= entries[name].atom_counts.get(1, 0)
+        and entries[name].atom_counts | {1: 0} == counts | {1: 0}
+        and other.periodicity == block.periodicity
+        and are_twins(block, other)
+    ]
+    return max(found, key=lambda n: entries[n].n_crystals, default=None)
+
+
+def without_wrong_blocks(entries):
+    """Complete the blocks that lack hydrogen, and take out those that are wrong."""
+    removed = removed_blocks()
+    blocks = {name: entry.load() for name, entry in entries.items()}
+    checked = {
+        name: (None, removed[name].reason) if name in removed else check(block)
+        for name, block in blocks.items()
+    }
+    right = {
+        name: block
+        for name, block in blocks.items()
+        if not checked[name][1] and isinstance(block, PeriodicBlock)
+    }
+    entries, counted = dict(entries), defaultdict(set)
+    for name, (full, fault) in checked.items():
+        if not fault:
+            continue
+        old, path = entries[name], BLOCK_DIR / f"{name}.xyz"
+        twin = None
+        if isinstance(blocks[name], PeriodicBlock):
+            twin = right_twin(blocks[name], right, entries)
+        if full and not twin:
+            add_hydrogen(path, full)
+            entries[name] = described(name, full, (), old)
+            continue
+        if twin:
+            # The crystals of the wrong block have the right one.
+            new = entries[twin]
+            families = counted[twin] | {family(new.source)}
+            counted[twin] = families | {family(old.source)}
+            entries[twin] = replace(
+                new,
+                n_crystals=new.n_crystals
+                + old.n_crystals
+                - (family(old.source) in families),
+                nets=tuple(dict.fromkeys(new.nets + old.nets))[:MOST_NAMES],
+                linkers=tuple(dict.fromkeys(new.linkers + old.linkers))[
+                    :MOST_NAMES
+                ],
+            )
+        path.unlink()
+        del entries[name]
+        if name not in removed:
+            removed[name] = RemovedBlock(name, fault, twin or "")
+    write_table(REMOVED, RemovedBlock, removed)
+    return entries
+
+
+def with_twins(entries):
+    """Say in the index which blocks differ only by hydrogen."""
+    entries = {
+        name: replace(entry, hydrogen="", twins=())
+        for name, entry in entries.items()
+    }
+    blocks = {
+        name: entry.load()
+        for name, entry in entries.items()
+        if entry.kind != "linker"
+    }
+    for names in find_twins(blocks):
+        found = judge_hydrogen([blocks[name] for name in names])
+        for name, state in zip(names, found, strict=True):
+            others = sorted(set(names) - {name}, key=in_order)
+            entries[name] = replace(
+                entries[name], hydrogen=state, twins=tuple(others)
+            )
+    return entries
+
+
+def sort_blocks(library, entries):
+    """Return the new blocks of a library, and the crystals with blocks of the index."""
+    proven = {
+        name for name, entry in library.entries.items() if is_proven(entry)
+    }
+    print(len(library.entries), "crystals,", len(proven), "built again")
+    new, again = {"R": [], "S": []}, defaultdict(list)
+    for known in library.blocks:
+        files = sorted(
+            set(known.files) & proven, key=lambda f: (len(crystal(f)), f)
+        )
+        found = [library.entries[file] for file in files]
+        is_periodic = isinstance(known.block, PeriodicBlock)
+        twin = known.name if known.name in entries else None
+        block, fault = known.block, ""
+        if is_periodic and twin is None:
+            block, fault = check(block)
+            if block is None:
+                print("left out:", fault)
+                continue
+            twin = find_twin(block, entries)
+        if twin:
+            again[twin] += found
+        elif (
+            found
+            and is_periodic
+            and known.block.n_atoms <= MOST_ATOMS
+            and holds_together(known.block)
+        ):
+            new["RS"[block.periodicity - 1]].append(
+                (known, found, block, fault)
+            )
+    return new, again
 
 
 def main():
@@ -230,40 +407,21 @@ def main():
     dois = json.loads(given.dois.read_text()) if given.dois else {}
 
     index_all_files()
-    entries = dict(periodic_block_index())
+    entries = without_wrong_blocks(periodic_block_index())
+    write_index(entries)
     with tempfile.TemporaryDirectory() as folder:
         library = Library(folder)
         for other in given.libraries:
             library.merge(other)
-        proven = {
-            name for name, entry in library.entries.items() if is_proven(entry)
-        }
-        print(len(library.entries), "crystals,", len(proven), "built again")
-        new, again = {"R": [], "S": []}, defaultdict(list)
-        for known in library.blocks:
-            files = sorted(
-                set(known.files) & proven, key=lambda f: (len(crystal(f)), f)
-            )
-            found = [library.entries[file] for file in files]
-            is_periodic = isinstance(known.block, PeriodicBlock)
-            twin = known.name if known.name in entries else None
-            if is_periodic and twin is None:
-                twin = find_twin(known.block, entries)
-            if twin:
-                again[twin] += found
-            elif (
-                found
-                and is_periodic
-                and known.block.n_atoms <= MOST_ATOMS
-                and holds_together(known.block)
-            ):
-                new["RS"[known.block.periodicity - 1]].append((known, found))
+        new, again = sort_blocks(library, entries)
         for name, found in again.items():
             old = entries[name]
             entries[name] = described(name, old.load(), found, old)
         for letter, blocks in new.items():
             taken = [
-                int(n[1:]) for n in entries if re.fullmatch(rf"{letter}\d+", n)
+                int(n[1:])
+                for n in [*entries, *removed_blocks()]
+                if re.fullmatch(rf"{letter}\d+", n)
             ]
             blocks.sort(
                 key=lambda each: (
@@ -272,19 +430,23 @@ def main():
                     each[0].name,
                 )
             )
-            for number, (known, found) in enumerate(
+            for number, (known, found, block, fault) in enumerate(
                 blocks, max(taken, default=0) + 1
             ):
                 name, source = f"{letter}{number}", crystal(found[0]["file"])
                 doi = dois.get(source, "")
                 entries[name] = described(
-                    name, known.block, found, source=(refcode(source), doi)
+                    name, block, found, source=(refcode(source), doi, source)
                 )
                 where = f"{source} in {given.origin}"
                 if doi:
                     where += f", structure from doi:{doi}"
-                write(known.path, BLOCK_DIR / f"{name}.xyz", where)
+                path = BLOCK_DIR / f"{name}.xyz"
+                write(known.path, path, where)
+                if fault:
+                    add_hydrogen(path, block)
         write_index(entries)
+    write_index(with_twins(entries))
     print({letter: len(blocks) for letter, blocks in new.items()}, "new blocks")
 
 
