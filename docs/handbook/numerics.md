@@ -639,6 +639,8 @@ They have no scientific meaning.
 | `Limits.seconds` | 300 | `src/pormake/web/app.py` | A build is stopped after this. The largest allowed ones take about 10 seconds |
 | `MAX_UPLOAD_ATOMS` | 1000 | `src/pormake/web/catalog.py` | Largest block that can be uploaded |
 | `MAX_CONNECTIONS` | 64 | `src/pormake/web/server.py` | Connections at the same time. A browser opens about six |
+| `_KEPT_SECONDS` | 15 | `src/pormake/web/server.py` | How long a connection waits for the next request. A browser loads the files of a page within a second or two |
+| `MAX_KEPT` | 32 | `src/pormake/web/server.py` | Connections that wait for another request. The rest is free for new visitors |
 
 A build of the web page is also stopped when it uses more than 2 GB of memory
 (`Limits.bytes` in `src/pormake/web/app.py`). The server enforces both limits from outside

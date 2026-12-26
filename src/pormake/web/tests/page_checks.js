@@ -218,7 +218,12 @@ window.addEventListener("error", ({ target }) => { if (target.src) missing = tar
 async function until(condition, what) {
   const end = performance.now() + PATIENCE;
   while (performance.now() < end) {
-    if (missing) throw new Error(`${missing} or a file that it imports did not load`);
+    if (missing) {
+      const failed = performance.getEntriesByType("resource")
+        .filter(({ responseStatus }) => responseStatus !== 200)
+        .map((file) => `${file.name} (status ${file.responseStatus})`);
+      throw new Error(`${missing} did not run. Not loaded: ${failed.join(", ") || "nothing"}`);
+    }
     const value = condition();
     if (value) return value;
     await sleep(10);

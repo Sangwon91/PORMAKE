@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -89,3 +90,114 @@ def test_a_browser_can_ask_for_many_files_at_once():
             opened.enter_context(
                 socket.create_connection(page.server_address, timeout=5)
             )
+
+
+class Echo:
+    """Answer every request with its path, or in pieces where that is asked for."""
+
+    def __call__(self, environ, start_response):
+        path = environ["PATH_INFO"].encode()
+        if path == b"/pieces":
+            start_response("200 OK", [])
+            return iter([b"/pie", b"ces"])
+        start_response("200 OK", [("Content-Length", str(len(path)))])
+        return [path]
+
+    def close(self):
+        """There is nothing to clean up."""
+
+
+@pytest.fixture
+def echo():
+    """Return the address of a server that is simpler than the page."""
+    with server._Server("127.0.0.1", 0, Echo()) as running:
+        threading.Thread(target=running.serve_forever, daemon=True).start()
+        yield running.server_address
+        running.shutdown()
+
+
+HOST = "Host: localhost\r\n"
+SECOND = f"GET /second HTTP/1.1\r\n{HOST}\r\n"
+#: Requests, and whether another one is answered on the same connection.
+KEPT = {
+    "a file": (f"GET /first HTTP/1.1\r\n{HOST}\r\n", True),
+    "the last one": (
+        f"GET /first HTTP/1.1\r\n{HOST}Connection: close\r\n\r\n",
+        False,
+    ),
+    "an old client": (
+        f"GET /first HTTP/1.0\r\n{HOST}Connection: keep-alive\r\n\r\n",
+        False,
+    ),
+    "no known end": (f"GET /pieces HTTP/1.1\r\n{HOST}\r\n", False),
+    # The second request is the body of the first one here, which nobody reads.
+    "a body": (
+        f"GET /first HTTP/1.1\r\n{HOST}Content-Length: {len(SECOND)}\r\n\r\n",
+        False,
+    ),
+    "a body in pieces": (
+        f"GET /first HTTP/1.1\r\n{HOST}Transfer-Encoding: chunked\r\n\r\n",
+        False,
+    ),
+    "a refused upload": (
+        f"POST /first HTTP/1.1\r\n{HOST}Content-Length: {len(SECOND)}\r\n\r\n",
+        False,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", KEPT)
+def test_connections_stay_open_where_that_is_safe(echo, name):
+    """A connection answers more requests if it is clear where each one ends."""
+    first, is_kept = KEPT[name]
+    with socket.create_connection(echo, timeout=10) as connection:
+        connection.sendall((first + SECOND).encode())
+        connection.shutdown(socket.SHUT_WR)
+        with connection.makefile("rb") as answers:
+            answer = answers.read()
+    assert answer.count(b"HTTP/1.1 200 OK\r\n") == 1 + is_kept
+    assert (b"\r\nConnection: close\r\n" in answer) == (not is_kept)
+    assert (b"/second" in answer) == is_kept
+    assert (b"/first" in answer) == (name != "no known end")
+
+
+def test_all_files_of_a_page_need_one_connection():
+    """Each new one is another chance to be refused."""
+    with server.make_server("127.0.0.1", 0) as page:
+        threading.Thread(target=page.serve_forever, daemon=True).start()
+        connection = http.client.HTTPConnection(
+            *page.server_address, timeout=10
+        )
+        connection.connect()
+        used = connection.sock
+        for path in (
+            "/",
+            "/static/app.js",
+            "/static/none.js",
+            "/static/app.js",
+        ):
+            connection.request("GET", path)
+            answer = connection.getresponse()
+            assert answer.read()
+            assert connection.sock is used
+        connection.close()
+        page.shutdown()
+
+
+def test_connections_kept_open_leave_room_for_others(echo):
+    """Those who only read the page do not keep others away from it."""
+    with contextlib.ExitStack() as opened:
+        for _ in range(server.MAX_CONNECTIONS + 1):
+            connection = opened.enter_context(
+                socket.create_connection(echo, timeout=10)
+            )
+            connection.sendall(SECOND.encode())
+            assert connection.recv(1) == b"H"
+
+
+def test_a_connection_is_not_kept_for_long(echo, monkeypatch):
+    monkeypatch.setattr(server, "_KEPT_SECONDS", 0.1)
+    with socket.create_connection(echo, timeout=10) as connection:
+        connection.sendall(SECOND.encode())
+        with connection.makefile("rb") as answers:
+            assert answers.read().endswith(b"/second")
