@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from pormake.blocks.periodic_block import nearest
+from pormake.rods_sheets.joint_lengths import Arm
 from pormake.rods_sheets.periodic_joints import (
     PORT_TOLERANCE,
     Linker,
@@ -17,6 +18,8 @@ from pormake.rods_sheets.periodic_joints import (
 from pormake.rods_sheets.sites import Sites
 
 ROUNDING = 1e-12
+# One end of a block. What it is does not matter here.
+CARBON = (Arm(6, 1.0, True),)
 
 
 @pytest.mark.parametrize("error", [-ROUNDING, 0.0, ROUNDING])
@@ -55,7 +58,7 @@ def sites(points):
     """Return connection points at some places, directions do not matter."""
     n = len(points)
     zeros = np.zeros((n, 3))
-    return Sites(points, zeros, zeros, zeros, np.ones(n))
+    return Sites(points, zeros, zeros, zeros, np.ones(n), CARBON * n)
 
 
 @pytest.mark.parametrize("error", [0.0, ROUNDING])
@@ -64,9 +67,10 @@ def test_symmetric_bent_linker_can_be_turned(error):
     points = np.array([[-1.0, 0.0, 0.0], [1.0, error, 0.0]])
     directions = np.array([[-0.8, 0.0, 0.6], [0.8, 0.0, 0.6]])
     planes = np.array([[0.0, 1.0, 0.0]] * 2)
-    linker = Linker(Sites(points, directions, planes, np.arange(2), np.ones(2)))
+    rest = np.arange(2), np.ones(2), CARBON * 2
+    linker = Linker(Sites(points, directions, planes, *rest))
     assert linker.has_offset
-    blocks = Sites(points, -directions, planes, np.arange(2), np.ones(2))
+    blocks = Sites(points, -directions, planes, *rest)
     for along in np.eye(3):
         found = linker.orientations((0, 1), blocks, along)
         assert found

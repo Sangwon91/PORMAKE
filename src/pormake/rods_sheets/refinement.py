@@ -79,7 +79,7 @@ def _rows(
         weight = linker.is_straight * (2 * TWIST_WEIGHT) ** 0.5
         for link, _, matrix, _ in start.links[edge.slot]:
             targets = joined(link, sites[i], sites[j], task.lattice)
-            own = linker.sites.ordered(link.order)
+            own = linker.reaching(link.order, targets)
             cosines = np.sum(own.normals @ matrix * targets.normals, axis=1)
             for k in range(2 * q):
                 place = (

@@ -53,6 +53,8 @@ on strands, are left to :mod:`~pormake.rods_sheets.mixed_nets`.
 from collections.abc import Mapping, Sequence
 from typing import TypedDict, Unpack
 
+from ase.data import atomic_numbers
+
 from ..assembly.builder import Builder
 from ..assembly.capping import find_stand_ins
 from ..assembly.contacts import CLASH_FRACTION
@@ -61,11 +63,12 @@ from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .arrangements import find_arrangements
-from .block_net import Block
+from .block_net import Block, Junction
 
 # Whoever builds needs the error as well.
 from .block_net import PeriodicBuildError as PeriodicBuildError
 from .combining import N_REFINED
+from .joint_lengths import is_sound, usual_length
 from .layouts import SCORE_TOLERANCE
 from .mixed_nets import build_on_net, is_mixed
 from .parallel_framework import make_framework
@@ -217,6 +220,8 @@ class PeriodicBuilder:
             ``junctions``
                 A :class:`Junction` for each side of every new bond. There are
                 none at open ends.
+            ``max_joint_length``
+                Longest bond between two blocks in angstrom.
             ``max_gap``, ``max_bend``, ``max_twist``
                 Largest values among the junctions.
             ``min_contact``
@@ -359,9 +364,10 @@ def find_doubts(framework: Framework) -> list[str]:
     Returns
     -------
     list of str
-        One sentence for each problem: overlapping atoms, and bonds that are
-        strongly bent. These are the warnings that the builder logs for the
-        best framework; :meth:`PeriodicBuilder.build_all` returns others.
+        One sentence for each problem: overlapping atoms, and bonds between
+        blocks that are strongly bent or have an unusual length. These are the
+        warnings that the builder logs for the best framework;
+        :meth:`PeriodicBuilder.build_all` returns others.
     """
     doubts = []
     if (contact := framework.info["min_contact"]) < CLASH_FRACTION:
@@ -374,4 +380,26 @@ def find_doubts(framework: Framework) -> list[str]:
             "The linker does not suit the blocks: bonds between them are "
             f"bent by up to {bend:.0f} degrees."
         )
-    return doubts
+    return doubts + _odd_lengths(framework.info["junctions"])
+
+
+def _odd_lengths(junctions: Sequence[Junction]) -> list[str]:
+    """Name the elements whose bonds between blocks are too short or too long.
+
+    There is one sentence for each two of them, about the worst bond.
+    """
+    worst: dict[tuple[str, ...], tuple[float, str]] = {}
+    for junction in junctions:
+        one, other = (atomic_numbers[symbol] for symbol in junction.elements)
+        if is_sound(one, other, junction.length):
+            continue
+        pair = tuple(sorted(junction.elements))
+        usual = usual_length(one, other)
+        found = (
+            abs(junction.length - usual),
+            f"Bonds between blocks have an unusual length: {'-'.join(pair)} "
+            f"measures {junction.length:.2f} angstrom, and about {usual:.2f} "
+            "is common.",
+        )
+        worst[pair] = max(found, worst.get(pair, found))
+    return [sentence for _, sentence in worst.values()]

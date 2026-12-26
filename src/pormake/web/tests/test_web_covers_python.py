@@ -117,6 +117,7 @@ INTERNAL_MODULES = {
     "interpenetration": "finds room for further nets for packing",
     "given_time": "ends the search of PeriodicBuilder in time",
     "parallel_task": "prepares parallel rods and sheets for PeriodicBuilder",
+    "joint_lengths": "knows how long bonds are for PeriodicBuilder",
     "layouts": "places rods and sheets in a cell for PeriodicBuilder",
     "copies": "finds equal arrangements for PeriodicBuilder",
     "refinement": "fits rods, sheets and linkers for PeriodicBuilder",

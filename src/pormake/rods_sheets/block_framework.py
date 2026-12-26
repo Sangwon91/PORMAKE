@@ -47,6 +47,7 @@ class PeriodicInfo(TypedDict):
     topology: Topology
     located_bbs: Sequence[Block | tuple[Block, ...] | None]
     junctions: list[Junction]
+    max_joint_length: float
     max_gap: float
     max_bend: float
     max_twist: float
@@ -77,6 +78,10 @@ class _Met(NamedTuple):
         The first piece and its connection point.
     two, q : int
         The second ones.
+    elements : (str, str)
+        The atoms that are bonded there.
+    length : float
+        Length of the bond (angstrom).
     """
 
     joint: int
@@ -85,6 +90,8 @@ class _Met(NamedTuple):
     p: int
     two: int
     q: int
+    elements: tuple[str, str]
+    length: float
 
 
 @dataclass(frozen=True)
@@ -522,11 +529,22 @@ def merge(
             ends = anchors[one][p], anchors[two][q]
             if min(ends) < 0:
                 continue
-            bonds.append((numbers[one][ends[0]], numbers[two][ends[1]]))
+            i, j = int(numbers[one][ends[0]]), int(numbers[two][ends[1]])
+            bonds.append((i, j))
             images.append(cell)
             types.append("S")
+            reach = atoms.positions[j] - atoms.positions[i]
             met.append(
-                _Met(joint, edge_slots[joint, pieces[one].step], one, p, two, q)
+                _Met(
+                    joint,
+                    edge_slots[joint, pieces[one].step],
+                    one,
+                    p,
+                    two,
+                    q,
+                    (atoms[i].symbol, atoms[j].symbol),
+                    float(np.linalg.norm(reach + cell @ atoms.cell.array)),
+                )
             )
     pairs = np.array(bonds, dtype=int).reshape(-1, 2)
     crossed = np.array(images, dtype=int).reshape(-1, 3)
@@ -585,10 +603,10 @@ def _describe(
     sites = [block_sites(block) for block in solution.blocks]
     junctions: list[Junction] = []
     gaps = defaultdict(list)
-    for number, edge, one, p, two, q in met:
+    for number, edge, one, p, two, q, elements, length in met:
         a, b = pieces[one].body, pieces[two].body
         twist = _twist(sites[a], p, sites[b], q)
-        for k, point in ((one, p), (two, q)):
+        for k, point, order in ((one, p, 1), (two, q, -1)):
             if not is_node[pieces[k].slot]:
                 continue
             points = pieces[k].block.connection_point_indices
@@ -597,6 +615,8 @@ def _describe(
                     edge=edge,
                     node=pieces[k].slot,
                     connection_point=int(points[point]),
+                    elements=(elements[::order][0], elements[::order][1]),
+                    length=length,
                     gap=float(solution.gaps[number]),
                     bend=float(solution.bends[number]),
                     twist=twist,
@@ -611,6 +631,7 @@ def _describe(
         "topology": topology,
         "located_bbs": located,
         "junctions": junctions,
+        "max_joint_length": max((m.length for m in met), default=0.0),
         "max_gap": max((j.gap for j in junctions), default=0.0),
         "max_bend": max((j.bend for j in junctions), default=0.0),
         "max_twist": max(twists) if twists else np.nan,

@@ -63,7 +63,7 @@ class Layout(Placement):
     """Placed blocks and linkers with a number that says how well they meet.
 
     ``score`` is the misfit of all joints including a small contribution of
-    their twists (square angstrom).
+    their twists, and of ends that were made for other partners (square angstrom).
     """
 
     score: float
@@ -78,7 +78,7 @@ class Start(Layout):
 
 @dataclass(frozen=True)
 class Solution(Layout):
-    """A refined arrangement with its misfit without the twists."""
+    """A refined arrangement with the misfit of its gaps and bends alone."""
 
     misfit: float
 
@@ -133,19 +133,20 @@ def lay(
 
 def make_solution(task: ParallelTask, placed: Placement) -> Solution:
     """Return placed blocks and linkers with their misfit."""
-    misfit, twist = 0.0, 0.0
+    misfit, twist, strangeness = 0.0, 0.0, 0.0
     for slot, laid in placed.links.items():
         linker = task.linkers[slot]
         for link, targets, matrix, shift in laid:
-            own = linker.sites.ordered(link.order).moved(matrix, shift)
+            own = linker.reaching(link.order, targets).moved(matrix, shift)
             misfit += float(joint_misfit(own, targets))
             twist += float(np.sum(twist_mismatches(linker, own, targets)))
+            strangeness += linker.strangeness(link.order, targets)
     return Solution(
         placed.cell,
         placed.matrices,
         placed.positions,
         placed.links,
-        score=misfit + TWIST_WEIGHT * twist,
+        score=misfit + TWIST_WEIGHT * twist + strangeness,
         misfit=misfit,
     )
 
