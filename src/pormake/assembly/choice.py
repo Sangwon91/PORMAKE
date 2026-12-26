@@ -62,6 +62,11 @@ def first_lowest(
     return int(np.argmax(costs <= np.min(costs) + tolerance))
 
 
+def _offsets(lengths: Sequence[int]) -> NDArray[np.int64]:
+    """Return where each of several arrays begins if they are joined."""
+    return np.cumsum([0, *lengths[:-1]])
+
+
 def _pick_best(
     choices: Sequence[tuple[int, ...]], costs: NDArray[np.float64], n_best: int
 ) -> list[Rated]:
@@ -161,7 +166,14 @@ class Problem:
         seconds = np.array([joint.second for joint in joints])
         np.add.at(design, (rows, seconds), 1.0)
         np.add.at(design, (rows, firsts), -1.0)
-        design[:, -3:] = [joint.image for joint in joints]
+        self._firsts, self._seconds = firsts, seconds
+        # What all joints want, one below the other, and where each begins.
+        self._starts = np.concatenate([joint.starts for joint in joints])
+        self._stops = np.concatenate([joint.stops for joint in joints])
+        self._first_starts = _offsets([len(joint.starts) for joint in joints])
+        self._first_stops = _offsets([len(joint.stops) for joint in joints])
+        self._images = np.array([joint.image for joint in joints], dtype=float)
+        design[:, -3:] = self._images
         self._design = design
         # Moving the whole net changes nothing, and neither does a cell
         # vector along which it does not repeat. The smallest other
@@ -172,37 +184,60 @@ class Problem:
         # What it costs a node to change from one orientation to another
         # depends on the residuals and on these products of its shares.
         self._products = []
+        # The same for the residuals of all edges: only the node, its neighbors and
+        # the cell are pulled if it turns.
+        self._pulls = []
         for share, edges in zip(self.shares, self.edges, strict=True):
-            projection = (
-                np.eye(len(edges))
-                - design[edges] @ self._solver @ design[edges].T
-            )
+            pulled = np.flatnonzero(design[edges].any(axis=0))
+            pull = self._solver[:, pulled] @ design[np.ix_(edges, pulled)].T
+            self._pulls.append(pull)
+            projection = np.eye(len(edges)) - design[edges] @ pull
             size = len(share)
             self._products.append(
                 share.reshape(size, -1)
                 @ (projection @ share).reshape(size, -1).T
             )
 
-    def _residuals(
-        self,
-        wanted: NDArray[np.float64],
-        edges: slice | list[int] = slice(None),
-    ) -> NDArray[np.float64]:
+    def _residuals(self, wanted: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return the part of the wanted vectors that no net can have.
 
-        ``wanted`` has shape ``(..., n_edges, 3)`` and holds the vectors of
-        the given edges, while the others are zero.
+        ``wanted`` has shape ``(..., n_edges, 3)``.
         """
-        design = self._design
-        residuals = -design @ (self._solver @ (design[edges].T @ wanted))
-        residuals[..., edges, :] += wanted
+        net = self._solver @ (self._design.T @ wanted)
+        residuals: NDArray[np.float64] = wanted - self._span(net)
         return residuals
+
+    def _change(
+        self, node: int, wanted: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
+        """Return the residuals if only the edges of one node want something.
+
+        ``wanted`` has shape ``(n_edges_of_the_node, 3)``.
+        """
+        residuals = -self._span(self._pulls[node] @ wanted)
+        residuals[self.edges[node]] += wanted
+        return residuals
+
+    def _span(self, net: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Return the vectors of all edges of a net.
+
+        ``net`` has shape ``(..., n_nodes + 3, 3)``: the places of the nodes and the
+        vectors of the cell. The matrix that does this is mostly zeros.
+        """
+        nodes, cell = net[..., :-3, :], net[..., -3:, :]
+        vectors: NDArray[np.float64] = (
+            nodes[..., self._seconds, :]
+            - nodes[..., self._firsts, :]
+            + self._images @ cell
+        )
+        return vectors
 
     def _wanted(self, choices: Choices) -> NDArray[np.float64]:
         """Return the wanted vectors of all edges for each of some choices."""
-        wanted = np.zeros((len(choices), len(self.joints), 3))
-        for n, states in enumerate(np.transpose(choices)):
-            wanted[:, self.edges[n]] += self.shares[n][states]
+        states = np.asarray(choices)
+        starts = self._first_starts + states[:, self._firsts]
+        stops = self._first_stops + states[:, self._seconds]
+        wanted: NDArray[np.float64] = self._starts[starts] - self._stops[stops]
         return wanted
 
     def _node_costs(
@@ -231,9 +266,10 @@ class Problem:
         slopes = shares.reshape(len(shares), -1) @ (
             residuals[self.edges[node]].ravel()
         )
-        return costs + self.shape_weight * (
+        costs += self.shape_weight * (
             2 * slopes + np.diagonal(products) - 2 * products[:, states[node]]
         )
+        return costs
 
     def costs(self, choices: Choices) -> NDArray[np.float64]:
         """Return the total cost of each of some choices.
@@ -403,9 +439,7 @@ class Problem:
             if costs[best] < costs[now] - SAME_COST:
                 states[node] = best
                 shares = self.shares[node]
-                residuals += self._residuals(
-                    shares[best] - shares[now], self.edges[node]
-                )
+                residuals += self._change(node, shares[best] - shares[now])
                 unchanged = 0
         return tuple(states)
 

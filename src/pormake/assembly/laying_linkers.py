@@ -171,12 +171,19 @@ class Rod:
         atoms: NDArray[np.float64] = self.center + self.body @ turn @ self.frame
         return atoms
 
-    def energy(self, twists: ArrayLike) -> NDArray[np.float64]:
-        """Return the energy of both joints for an array of angles."""
-        return self.bend_energy(twists) + sum(
+    def energies(
+        self, twists: ArrayLike
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Return the energy of both joints for an array of angles.
+
+        The second array is the part of it that :meth:`bend_energy` returns.
+        """
+        bends = self.bend_energy(twists)
+        energies = bends + sum(
             joint_energy(node, linker.turned(twists))
             for node, linker in self.joints
         )
+        return energies, bends
 
     def bend_energy(self, twists: ArrayLike) -> NDArray[np.float64]:
         """Return the part of the energy that is due to bent bonds.
@@ -212,9 +219,7 @@ class Rod:
             start += np.pi
         sense = 1 if self.frame[0] @ REFERENCE > 0 else -1
         twists = start + sense * TWISTS
-        return start + sense * preferred_twist(
-            self.energy(twists), self.bend_energy(twists)
-        )
+        return start + sense * preferred_twist(*self.energies(twists))
 
 
 def lay_linkers(
@@ -463,8 +468,7 @@ def _avoid_clashes(
             if now <= NO_CLASH:
                 continue
             if n not in known:
-                tried = starts[n] + scan
-                known[n] = rod.energy(tried), rod.bend_energy(tried)
+                known[n] = rod.energies(starts[n] + scan)
             before = twists[n]
             twists[n] = _turn_away(
                 rod, clash, before, now, starts[n] + scan, *known[n]
@@ -529,11 +533,7 @@ def _turn_away(
 
     def rate_at(twists: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return the costs of an array of twists."""
-        return rate(
-            rod.energy(twists),
-            rod.bend_energy(twists),
-            CLASH_WEIGHT * clash(twists),
-        )
+        return rate(*rod.energies(twists), CLASH_WEIGHT * clash(twists))
 
     costs = rate(energies, bends, clashes)
     lowest = costs.min()

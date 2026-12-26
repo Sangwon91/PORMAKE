@@ -92,6 +92,23 @@ def test_cost_is_energy_plus_what_no_net_can_absorb():
     )
 
 
+@pytest.mark.parametrize("seed", range(5))
+def test_residuals_follow_a_node_that_turns(seed):
+    """The search never works them out again, so they must not drift."""
+    problem = frustrated_net(seed)
+    rng = np.random.default_rng(seed)
+    states = [int(rng.integers(size)) for size in problem.sizes]
+    (residuals,) = problem._residuals(problem._wanted([states]))
+    for node, size in enumerate(problem.sizes):
+        before, states[node] = states[node], (states[node] + 1) % size
+        shares = problem.shares[node]
+        residuals += problem._change(
+            node, shares[states[node]] - shares[before]
+        )
+        (expected,) = problem._residuals(problem._wanted([states]))
+        assert residuals == pytest.approx(expected, abs=1e-9)
+
+
 def test_cost_of_a_repeated_arrangement_is_a_multiple():
     problem = frustrated_net(1)
     states = (2, 1, 3, 0)
