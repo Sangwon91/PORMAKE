@@ -223,8 +223,9 @@ methods are the same as well. Please check these points:
   and caps (hydrogen, another element, or a block with one connection point) close the ends
   of the neighbors. Everything that is not next to a defect stays where it is in the whole
   structure. `cap_ends` and `vacancy` make the single blocks. The command and the web page
-  take out a number or a share of the linkers at random, always the same ones for the same
-  seed; `draw_linkers` chooses them in Python.
+  take out a number or a share of the linkers or nodes at random, always the same ones for the
+  same seed; `draw_linkers` and `draw_nodes` choose them in Python. Rods and sheets are drawn as
+  a whole, and only nodes that can be left out together.
 - `interpenetrate` puts copies of a finished framework into each other, where they have the
   most room. `max_interpenetration` tells how many fit, whether every second one has to be
   inverted for that, as on `lon`, and how much room they have. `stack_layers` stacks the layers
@@ -265,8 +266,8 @@ methods are the same as well. Please check these points:
   `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
   where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
   overlap otherwise. `find_doubts` tells what speaks against an arrangement.
-- `Framework`, `Decomposition`, `draw_linkers` and `find_doubts` belong to the public names of
-  `pormake`, and the Python code that the web page writes uses the public names. The longer
+- `Framework`, `Decomposition`, `draw_linkers`, `draw_nodes` and `find_doubts` belong to the public
+  names of `pormake`, and the Python code that the web page writes uses the public names. The longer
   addresses still work.
 - Longer rods, larger sheets and defects in them. A layer net that is repeated across its layers,
   such as `sql * (2, 1, 3)`, has a layer for each period of the rods, so every linker has a

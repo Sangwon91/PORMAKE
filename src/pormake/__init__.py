@@ -49,7 +49,7 @@ cut_blocks, find_periodic_blocks, load_periodic_block, stack
     arrange sheets without connection points.
 decompose
     Take a crystal apart into building blocks and their net.
-draw_linkers
+draw_linkers, draw_nodes
     Choose at random what to leave out.
 find_doubts
     Tell what speaks against a framework of rods or sheets.
@@ -78,7 +78,7 @@ if TYPE_CHECKING:
         remove_nodes,
         vacancy,
     )
-    from .assembly.draws import draw_linkers
+    from .assembly.draws import draw_linkers, draw_nodes
     from .assembly.framework import Framework
     from .assembly.locator import Locator
     from .assembly.scaler import Scaler
@@ -121,6 +121,7 @@ _MODULE_OF = {
     "cut_blocks": "blocks.periodic_block",
     "decompose": "decomposer",
     "draw_linkers": "assembly.draws",
+    "draw_nodes": "assembly.draws",
     "find_doubts": "rods_sheets.periodic_builder",
     "find_periodic_blocks": "blocks.periodic_index",
     "interpenetrate": "packing.packing",
@@ -149,6 +150,7 @@ __all__ = [
     "cut_blocks",
     "decompose",
     "draw_linkers",
+    "draw_nodes",
     "find_doubts",
     "find_periodic_blocks",
     "interpenetrate",

@@ -1,17 +1,23 @@
-"""Draw linkers at random, to leave them out of a structure.
+"""Draw linkers and nodes at random, to leave them out of a structure.
 
-Real frameworks lack some linkers, and nobody knows which ones.
-:func:`draw_linkers` chooses them, and :func:`pormake.assembly.capping.remove_linkers`
-takes them out.
+Real frameworks lack some of them, and nobody knows which ones.
+:func:`draw_linkers` and :func:`draw_nodes` choose them, and
+:func:`~pormake.assembly.capping.remove_linkers` and
+:func:`~pormake.assembly.capping.remove_nodes` take them out.
 """
 
 import random
 import re
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from fractions import Fraction
+from itertools import chain
 
+from ..blocks.periodic_block import PeriodicBlock
 from ..nets.topology import Topology
+from .capping import find_refusal, is_gone, whole_rods
+from .edge_ends import Block, filled
 
 #: Two node types, or the class of symmetry of the edges, a negative number.
 LinkerType = tuple[int, int] | int
@@ -116,7 +122,178 @@ def draw_linkers(
     return sorted(drawn)
 
 
-def _read_amount(amount: int | str) -> tuple[Fraction, bool]:
+def draw_nodes(
+    topology: Topology,
+    bbs: Sequence[Block | None],
+    amounts: Mapping[int, int | str],
+    *,
+    seed: int = 1,
+    without: Collection[int] = (),
+) -> list[int]:
+    """Draw nodes at random and return their slots.
+
+    For example, a tenth of the nodes of type 0 is left out::
+
+        nodes = pm.draw_nodes(topology, bbs, {0: "10%"})
+        bbs = pm.remove_nodes(topology, bbs, nodes)
+
+    Chance works as in :func:`draw_linkers`. A rod or sheet counts as one node,
+    and all of its periods are drawn together. The last node that is left is never
+    drawn. In a net with rods or sheets, neither are two nodes that are bonded to
+    each other without a linker, since
+    :func:`~pormake.assembly.capping.remove_nodes` cannot take out both. The next in
+    the row takes their place.
+
+    Parameters
+    ----------
+    topology : Topology
+        The net.
+    bbs : list
+        Building blocks by slot, which tell where rods, sheets and linkers are.
+    amounts : dict of int to int or str
+        How many nodes to draw, such as ``3`` or ``"10%"``, by node type. If fewer
+        can be drawn, all these are.
+    seed : int, optional
+        Another one draws other nodes. The same one draws the same.
+    without : collection of int, optional
+        Slots of nodes that are not to be drawn. Those that were removed from
+        ``bbs`` before never are.
+
+    Returns
+    -------
+    list of int
+        Slots for :func:`~pormake.assembly.capping.remove_nodes`, in rising order.
+        They name every period of a rod or sheet.
+
+    Raises
+    ------
+    ValueError
+        If an amount is neither a whole number nor a share up to 100%.
+    """
+    gone = [
+        i for i in topology.node_indices.tolist() if is_gone(filled(bbs, i))
+    ]
+    return draw_among_nodes(
+        topology,
+        amounts,
+        seed=seed,
+        without=without,
+        gone=gone,
+        empty=[i for i in topology.edge_indices.tolist() if bbs[i] is None],
+        endless=[
+            i for i, bb in enumerate(bbs) if isinstance(bb, PeriodicBlock)
+        ],
+    ).slots
+
+
+@dataclass(frozen=True)
+class DrawnNodes:
+    """Nodes that chance chose, and from how many.
+
+    Attributes
+    ----------
+    units : dict of int to list of list of int
+        The slots of every node, by the type that was asked for. A rod or sheet is
+        one node and has a slot for each of its periods.
+    pools : dict of int to int
+        How many nodes there were to draw from.
+    """
+
+    units: dict[int, list[list[int]]]
+    pools: dict[int, int]
+
+    @property
+    def slots(self) -> list[int]:
+        """list of int: All slots, in rising order."""
+        units = chain.from_iterable(self.units.values())
+        return sorted(chain.from_iterable(units))
+
+
+def draw_among_nodes(
+    topology: Topology,
+    amounts: Mapping[int, int | str],
+    *,
+    seed: int,
+    without: Collection[int],
+    gone: Collection[int],
+    empty: Collection[int],
+    endless: Collection[int],
+) -> DrawnNodes:
+    """Draw nodes if only the kind of the blocks is known, see :func:`draw_nodes`.
+
+    Parameters
+    ----------
+    topology, amounts, seed, without
+        As for :func:`draw_nodes`.
+    gone : collection of int
+        Nodes that are removed anyway.
+    empty : collection of int
+        Edge slots without a linker.
+    endless : collection of int
+        The slots that hold rods and sheets.
+    """
+    chance = random.Random(seed)
+    lots = {i: chance.random() for i in topology.node_indices.tolist()}
+    types = topology.node_types.tolist()
+    never = {*without, *gone}
+    pools: dict[int, list[list[int]]] = {node_type: [] for node_type in amounts}
+    for unit in _units_of(topology, endless):
+        asked = sorted({types[i] for i in unit} & pools.keys())
+        if asked and never.isdisjoint(unit):
+            pools[asked[0]].append(unit)
+
+    wanted: dict[int, int] = {}
+    by_share: dict[Fraction, dict[int, list[int]]] = defaultdict(dict)
+    for node_type, amount in amounts.items():
+        pools[node_type].sort(key=lambda unit: lots[unit[0]])
+        number, is_share = _read_amount(amount, "nodes")
+        if is_share:
+            firsts = [unit[0] for unit in pools[node_type]]
+            by_share[number][node_type] = firsts
+        else:
+            wanted[node_type] = int(number)
+    for share, groups in by_share.items():
+        counts = _count_shares(share, [*groups.values()], lots)
+        wanted |= zip(groups, counts, strict=True)
+
+    drawn: dict[int, list[list[int]]] = {t: [] for t in pools}
+    removed = set(gone)
+    in_a_row = sorted(
+        (lots[unit[0]], node_type, unit)
+        for node_type, units in pools.items()
+        for unit in units
+    )
+    for _, node_type, unit in in_a_row:
+        after = removed.union(unit)
+        if (
+            wanted[node_type] > 0
+            and len(after) < len(lots)
+            and not any(
+                find_refusal(topology, i, after, empty, endless) for i in unit
+            )
+        ):
+            wanted[node_type] -= 1
+            removed = after
+            drawn[node_type].append(unit)
+    counts_of = {node_type: len(units) for node_type, units in pools.items()}
+    return DrawnNodes(drawn, counts_of)
+
+
+def _units_of(topology: Topology, endless: Collection[int]) -> list[list[int]]:
+    """Return the slots of every node; a rod or sheet has one for each period."""
+    units, seen = [], set[int]()
+    for slot in topology.node_indices.tolist():
+        if slot in seen:
+            continue
+        unit = whole_rods(topology, endless, [slot])
+        seen.update(unit)
+        units.append(unit)
+    return units
+
+
+def _read_amount(
+    amount: int | str, what: str = "linkers"
+) -> tuple[Fraction, bool]:
     """Return a number, or a share as a part of 1, and which one it is."""
     text = str(amount)
     if re.fullmatch(r"[0-9]+", text):
@@ -126,7 +303,7 @@ def _read_amount(amount: int | str) -> tuple[Fraction, bool]:
         if share <= 1:
             return share, True
     raise ValueError(
-        f"{amount!r} is no number of linkers, such as 3, and no share of "
+        f"{amount!r} is no number of {what}, such as 3, and no share of "
         "them, such as '10%'"
     )
 
@@ -135,6 +312,16 @@ def _draw_share(
     share: Fraction, groups: list[list[int]], lots: Mapping[int, float]
 ) -> list[int]:
     """Draw a share of all linkers from groups that are sorted by lot."""
+    counts = _count_shares(share, groups, lots)
+    return [
+        i for group, n in zip(groups, counts, strict=True) for i in group[:n]
+    ]
+
+
+def _count_shares(
+    share: Fraction, groups: list[list[int]], lots: Mapping[int, float]
+) -> list[int]:
+    """Return how many each group gives to a share of all, see :func:`draw_linkers`."""
     counts = [int(share * len(group)) for group in groups]
     n_left = round(share * sum(map(len, groups))) - sum(counts)
 
@@ -146,6 +333,4 @@ def _draw_share(
     able = [k for k, group in enumerate(groups) if counts[k] < len(group)]
     for k in sorted(able, key=precedence)[:n_left]:
         counts[k] += 1
-    return [
-        i for group, n in zip(groups, counts, strict=True) for i in group[:n]
-    ]
+    return counts

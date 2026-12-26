@@ -143,6 +143,45 @@ def test_code_removes_nodes_like_the_page(app, tmp_path, monkeypatch, changes):
     assert changes["removed"][0] not in result["owners"]
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"drawn": {"0": "1"}},
+        {
+            "removed": [0, 9],
+            "drawn": {"0": "25%", "0-0": "3"},
+            "seed": 4,
+            "cap": "F",
+        },
+    ],
+    ids=["alone", "with linkers and slots"],
+)
+def test_code_draws_the_nodes_of_the_page(app, tmp_path, monkeypatch, changes):
+    body = PCU | {"supercell": "2"} | changes
+    result = check_code_and_page(app, tmp_path, monkeypatch, body)
+    missing = ask(app, "/api/code", body)["missing"]
+    n, _ = missing["drawn"]["0"]
+    types = ask(app, "/api/topologies", {"topology": "pcu", "supercell": "2"})
+    nodes = {node["slot"] for node in types["nodes"]}
+    gone = nodes & set(missing["slots"])
+    assert len(gone) == n + (0 in changes.get("removed", ()))
+    assert gone.isdisjoint(result["owners"])
+
+
+def test_whole_rods_are_drawn(app, tmp_path, monkeypatch):
+    """These rods share bonds, so two neighbors are never drawn."""
+    body = {
+        "topology": "hcb",
+        "supercell": "2x2x2",
+        "nodes": {"0": "Zn-IRMOF-74"},
+        "drawn": {"0": "2"},
+    }
+    missing = ask(app, "/api/code", body)["missing"]
+    assert missing["drawn"] == {"0": [2, 8]}
+    result = check_code_and_page(app, tmp_path, monkeypatch, body)
+    assert len(set(missing["slots"]) - set(result["owners"])) >= 4
+
+
 def test_code_removes_nodes_without_linkers_like_the_page(
     app, tmp_path, monkeypatch
 ):
@@ -294,6 +333,14 @@ def test_the_command_line_warns_if_nothing_is_left_out(tmp_path, capsys):
     assert cli.main(args) == 0
     err = capsys.readouterr().err
     assert "warning: 1% of 3 linkers is less than one" in err
+
+
+def test_the_command_line_draws_nodes(tmp_path, capsys):
+    args = ["build", "pcu", "-n", "0=N16", "-e", "0-0=E14", "-s", "2x2x1"]
+    args += ["--remove-nodes", "0=25%", "-o", str(tmp_path / "out.cif")]
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "left out: 1 of 4 nodes of type 0, slots " in out
 
 
 def test_the_command_line_leaves_out_the_linkers_of_the_page(

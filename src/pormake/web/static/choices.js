@@ -277,11 +277,13 @@ export function describeStrand(strand) {
 
 export const hasDefects = () => state.removed.size > 0 || Object.keys(state.drawn).length > 0;
 
-const isEdgeType = (net, type) => net.edge_types.some((each) => each.type === type
-  || each.classes.some((one) => one.type === type));
+// Nodes have types such as "0", edges such as "0-0", and classes of them "-2".
+export const isNodeType = (type) => /^\d+$/.test(type);
 
-const edgesOf = (net, type) => net.edges.filter((edge) => edge.type === type || String(edge.symmetry_type) === type)
-  .map(({ slot }) => slot);
+// The slots of a type or class, none if the net does not have it.
+const slotsOfType = (net, type) => (isNodeType(type)
+  ? net.nodes.filter((node) => String(node.type) === type)
+  : net.edges.filter((edge) => edge.type === type || String(edge.symmetry_type) === type)).map(({ slot }) => slot);
 
 // A part of a rod is no linker.
 const isLinker = (block) => Boolean(block) && !repeats(block);
@@ -292,8 +294,12 @@ function hasLinker(slot) {
   return state.area === "many" ? allChosen(place).some(isLinker) : isLinker(blockOfType(place));
 }
 
-// Edge places of which linkers can be drawn.
-export const placesWithLinkers = () => places().filter((place) => place.kind === "edge" && slotsOf(place).some(hasLinker));
+// Nothing is left of an edge without a linker, but nodes are always there.
+const canLose = (slot) => state.slotInfo.get(slot).kind === "node" || hasLinker(slot);
+
+// Types of which linkers or nodes can be drawn, linkers first.
+export const drawableTypes = () => places().filter((place) => slotsOf(place).some(canLose))
+  .sort((a, b) => (a.kind === "node") - (b.kind === "node")).map(({ type }) => type);
 
 // A block with one connection point, or an element.
 export function isCap(reference) {
@@ -310,10 +316,10 @@ export function takeOut(slot) {
 // Forgets what is out where nothing is to take out any more.
 export function pruneDefects() {
   for (const slot of state.removed) {
-    if (state.slotInfo.get(slot).kind === "edge" && !hasLinker(slot)) state.removed.delete(slot);
+    if (!canLose(slot)) state.removed.delete(slot);
   }
   for (const type of Object.keys(state.drawn)) {
-    if (!edgesOf(state.net, type).some(hasLinker)) delete state.drawn[type];
+    if (!slotsOfType(state.net, type).some(canLose)) delete state.drawn[type];
   }
 }
 
@@ -322,10 +328,11 @@ export function setDefects({ removed = [], drawn = {}, seed, cap }) {
   const { net, slotInfo } = state;
   const refused = [
     ...removed.filter((slot) => !slotInfo.has(slot)).map((slot) => `slot ${slot} (to be taken out)`),
-    ...Object.keys(drawn).filter((type) => !isEdgeType(net, type)).map((type) => `edge type ${type} (to be taken out)`),
+    ...Object.keys(drawn).filter((type) => !slotsOfType(net, type).length)
+      .map((type) => `${isNodeType(type) ? "node" : "edge"} type ${type} (to be taken out)`),
   ];
   state.removed = new Set(removed.filter((slot) => slotInfo.has(slot)));
-  state.drawn = Object.fromEntries(Object.entries(drawn).filter(([type]) => isEdgeType(net, type)));
+  state.drawn = Object.fromEntries(Object.entries(drawn).filter(([type]) => slotsOfType(net, type).length));
   state.seed = seed ?? 1;
   state.cap = cap && isCap(cap) ? cap : "H";
   if (cap && !isCap(cap)) refused.push(`${cap} (cap)`);
@@ -725,7 +732,7 @@ function originOf(newCells) {
 function amountsFor(types, amount, type) {
   if (types.length > 1 && !amount.endsWith("%")) {
     const all = state.missing?.drawn[type]?.[1]
-      ?? edgesOf(state.net, type).filter((slot) => hasLinker(slot) && !state.removed.has(slot)).length;
+      ?? slotsOfType(state.net, type).filter((slot) => canLose(slot) && !state.removed.has(slot)).length;
     if (all) return types.map((each) => [each, `${Number((100 * Math.min(1, amount / all)).toFixed(3))}%`]);
   }
   return types.map((each) => [each, amount]);
@@ -753,9 +760,10 @@ function carryDefects(net, origin) {
   });
   const drawn = {};
   for (const [type, amount] of Object.entries(state.drawn)) {
-    const old = new Set(edgesOf(state.net, type));
+    const old = new Set(slotsOfType(state.net, type));
     const key = type.startsWith("-") ? "symmetry_type" : "type";
-    const types = [...new Set(net.edges.filter(({ slot }) => old.has(origin(slot))).map((edge) => String(edge[key])))];
+    const places = isNodeType(type) ? net.nodes : net.edges;
+    const types = [...new Set(places.filter(({ slot }) => old.has(origin(slot))).map((place) => String(place[key])))];
     Object.assign(drawn, Object.fromEntries(amountsFor(types, amount, type)));
   }
   return { removed, drawn };
@@ -957,7 +965,7 @@ export function writeAddress({ push = false } = {}) {
   history[push ? "pushState" : "replaceState"](null, "", address);
 }
 
-// A number of linkers or a share of them, as the server takes it.
+// A number of linkers or nodes, or a share of them, as the server takes it.
 export const isAmount = (text) => /^([1-9]\d{0,4}|(\d{1,2}(\.\d{1,3})?|100)%)$/.test(text) && parseFloat(text) > 0;
 
 export function readAddress(address = location.search) {

@@ -12,7 +12,7 @@ from pormake.assembly.capping import (
     remove_nodes,
     vacancy,
 )
-from pormake.assembly.draws import draw_linkers
+from pormake.assembly.draws import draw_linkers, draw_nodes
 from pormake.blocks.periodic_index import load_periodic_block as load
 from pormake.rods_sheets.periodic_builder import (
     PeriodicBuilder,
@@ -233,6 +233,23 @@ def test_rods_that_share_a_bond_cannot_both_be_missing(hcb):  # noqa: F811
         remove_nodes(net, bbs, [first, second])
     with pytest.raises(ValueError, match="to a node that is removed as well"):
         remove_nodes(net, remove_nodes(net, bbs, first), second)
+
+
+def test_rods_that_can_be_missing_together_are_drawn(hcb):  # noqa: F811
+    """Without a look at their neighbors, 23 of 30 such draws were refused."""
+    net = hcb * (3, 3, 2)
+    bbs = blocks(net, load("Zn-IRMOF-74"))
+    for seed in range(30):
+        drawn = draw_nodes(net, bbs, {0: 4}, seed=seed)
+        # Both periods of every rod are drawn.
+        assert len(drawn) == 8
+        places = net.atoms.get_scaled_positions()[drawn, :2]
+        assert len({tuple(place) for place in places.round(3) % 1}) == 4
+        remove_nodes(net, bbs, drawn)
+    framework = PeriodicBuilder().build(net, remove_nodes(net, bbs, drawn))
+    assert_sound(framework)
+    whole = PeriodicBuilder().build(net, bbs)
+    assert count(framework)["Zn"] * 18 == count(whole)["Zn"] * 14
 
 
 def test_a_missing_sheet_leaves_caps_on_the_pillars_places():

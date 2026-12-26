@@ -455,6 +455,7 @@ def test_nodes_can_be_removed_one_after_the_other(database):
     at_once = remove_nodes(net, bbs, [first, second])
     in_turn = remove_nodes(net, remove_nodes(net, bbs, first), second)
     for a, b in zip(at_once, in_turn, strict=True):
+        assert a.name == b.name
         assert list(a.atoms.symbols) == list(b.atoms.symbols)
         np.testing.assert_allclose(a.atoms.positions, b.atoms.positions)
     # Neither does it matter if a linker of a removed node is removed again.

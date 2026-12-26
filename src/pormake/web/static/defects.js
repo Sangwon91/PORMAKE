@@ -5,7 +5,7 @@
 // Python code is, and says it in `state.missing`.
 
 import {
-  factsOf, isAmount, isCap, placeOfSlot, placesWithLinkers, slotsOf, state, takeOut,
+  drawableTypes, factsOf, isAmount, isCap, isNodeType, placeOfSlot, slotsOf, state, takeOut,
 } from "./choices.js";
 import { $, capitalize, make, plural, reportTo } from "./common.js";
 
@@ -13,6 +13,7 @@ import { $, capitalize, make, plural, reportTo } from "./common.js";
 const USUAL = { H: "Hydrogen (H)", F: "Fluorine (F)", Cl: "Chlorine (Cl)", Br: "Bromine (Br)" };
 const MAX_SEED = 999999;
 
+let chosenType; // what somebody chose to draw from; else the first type
 let page = {}; // what the page does for this module, see connectDefects()
 
 // Slots without their block, with those that chance or a node took along.
@@ -21,7 +22,8 @@ export const missingSlots = () => new Set([...(state.missing?.slots ?? []), ...s
 export const countMissing = (place, missing) => slotsOf(place).filter((slot) => missing.has(slot)).length;
 
 const choiceOf = (value, textContent) => make("option", { value, textContent });
-const edgeName = (type) => (type.startsWith("-") ? `edge class ${type}` : `edge ${type}`);
+const nameOfType = (type) => (isNodeType(type) ? `node ${type}` : type.startsWith("-") ? `edge class ${type}` : `edge ${type}`);
+const drawnThing = (type) => (isNodeType(type) ? "node" : "linker");
 
 // A class that is drawn from for itself no longer counts for its type.
 const isShared = (type) => state.net.edge_types.some((each) => each.type === type
@@ -37,13 +39,18 @@ export function drawDefects() {
 }
 
 function drawTypes() {
-  const types = placesWithLinkers().map(({ type }) => type);
-  const chosen = $("draw-type").value;
-  $("draw-type").replaceChildren(...types.map((type) => choiceOf(type, edgeName(type))));
-  if (types.includes(chosen)) $("draw-type").value = chosen;
+  const types = drawableTypes();
+  $("draw-type").replaceChildren(...types.map((type) => choiceOf(type, nameOfType(type))));
+  if (types.includes(chosenType)) $("draw-type").value = chosenType;
   $("draw-type-choice").hidden = types.length < 2;
   $("draw-row").hidden = !types.length;
-  $("draw-hint").hidden = types.length > 0;
+  $("draw-hint").hidden = types.some((type) => !isNodeType(type));
+  drawUnits();
+}
+
+function drawUnits() {
+  const things = `${drawnThing($("draw-type").value)}s`;
+  for (const option of $("draw-unit").options) option.textContent = option.value ? `% of ${things}` : things;
 }
 
 // Lists what is out, so that it can be put back.
@@ -56,9 +63,10 @@ function drawOut() {
   const drawn = Object.entries(state.drawn).map(([type, amount]) => {
     const [n, all] = state.missing?.drawn[type] ?? [];
     const share = amount.endsWith("%") ? `, ${amount}` : "";
-    const name = edgeName(type) + (isShared(type) ? " (its other classes)" : "");
-    const text = n === undefined ? `Linkers of ${name}: ${amount}`
-      : `${n} of ${plural(all, "linker")} of ${name}${share}`;
+    const thing = drawnThing(type);
+    const name = isNodeType(type) ? `type ${type}` : nameOfType(type) + (isShared(type) ? " (its other classes)" : "");
+    const text = n === undefined ? `${capitalize(thing)}s of ${name}: ${amount}`
+      : `${n} of ${plural(all, thing)} of ${name}${share}`;
     return makeRow(text, () => { delete state.drawn[type]; });
   });
   const single = [...state.removed].sort((a, b) => a - b).map((slot) => {
@@ -123,13 +131,14 @@ const addCap = (file) => reportTo("cap-message", async () => {
 
 function draw() {
   const amount = $("draw-amount").value.trim() + $("draw-unit").value;
+  const type = $("draw-type").value;
   if (!isAmount(amount)) {
-    $("cap-message").textContent = $("draw-unit").value ? "Take out more than 0 and at most 100% of the linkers."
-      : "Take out a whole number of linkers, at least 1.";
+    $("cap-message").textContent = $("draw-unit").value ? `Take out more than 0 and at most 100% of the ${drawnThing(type)}s.`
+      : `Take out a whole number of ${drawnThing(type)}s, at least 1.`;
     return;
   }
   $("cap-message").textContent = "";
-  change(() => { state.drawn[$("draw-type").value] = amount; });
+  change(() => { state.drawn[type] = amount; });
   page.show();
 }
 
@@ -147,6 +156,10 @@ export function connectDefects(callbacks) {
     if (!isOut) page.show();
   });
   $("draw").addEventListener("click", draw);
+  $("draw-type").addEventListener("change", () => {
+    chosenType = $("draw-type").value;
+    drawUnits();
+  });
   $("draw-amount").addEventListener("keydown", (event) => { if (event.key === "Enter") draw(); });
   $("seed").addEventListener("change", () => setSeed(Number($("seed").value)));
   $("seed-next").addEventListener("click", () => setSeed((state.seed + 1) % (MAX_SEED + 1)));

@@ -154,9 +154,9 @@ def cap_ends[Kind: Block](
     _check_room(linker, cap, atoms, len(ends))
     atoms += ase.Atoms(["X"] * n, points)
 
-    what = f"{linker.name} without atoms"
+    what = f"{original.name} without atoms"
     if len(ends):
-        what = f"{linker.name} replaced by {len(ends)} {cap.name}"
+        what = f"{original.name} replaced by {len(ends)} {cap.name}"
     block: Block
     if isinstance(original, PeriodicBlock):
         block = PeriodicBlock.from_atoms(

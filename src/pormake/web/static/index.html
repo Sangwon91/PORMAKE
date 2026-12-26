@@ -127,12 +127,12 @@
           <summary>Take out linkers or clusters</summary>
           <p class="hint">As the defects of real crystals. For a single one, click it in the net and choose “Take it
             out”. The rest gets caps where it was bonded.</p>
-          <p id="draw-hint" class="hint">Without linkers on the edges, only clusters can be taken out.</p>
+          <p id="draw-hint" class="hint">Without linkers on the edges, only nodes can be taken out.</p>
           <div id="draw-type-choice" class="choice-row">
             <label for="draw-type">At random, of</label>
             <select id="draw-type"></select>
           </div>
-          <div class="row" id="draw-row" role="group" aria-label="Take out linkers at random">
+          <div class="row" id="draw-row" role="group" aria-label="Take out linkers or nodes at random">
             <input id="draw-amount" type="number" min="0" step="any" value="10" aria-label="How many">
             <select id="draw-unit" aria-label="Unit">
               <option value="%">% of linkers</option>
@@ -142,7 +142,7 @@
           </div>
           <ul id="taken-out"></ul>
           <div id="seed-choice" class="choice-row" hidden>
-            <label for="seed" title="The same number always takes out the same linkers">Random seed</label>
+            <label for="seed" title="The same number always takes out the same linkers and nodes">Random seed</label>
             <span class="buttons">
               <input id="seed" type="number" min="0" max="999999" step="1" value="1">
               <button id="seed-next" type="button" aria-label="Next seed">&gt;</button>

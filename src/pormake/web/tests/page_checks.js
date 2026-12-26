@@ -246,6 +246,7 @@ const lastParts = () => requests.findLast((r) => r.path === "/api/decompositions
 const divisionLink = () => document.querySelector("#edge-types .link");
 const area = (name) => document.querySelector(`#areas [data-area=${name}]`);
 const text = (value) => JSON.stringify(value);
+const options = (id) => [...$(id).options].map(({ textContent }) => textContent);
 
 const CHECKS = {
   async comparison_ends_when_a_linker_is_chosen() {
@@ -1265,7 +1266,8 @@ const CHECKS = {
 
   async chance_takes_linkers_out() {
     await open("one");
-    equal($("draw-row").hidden, true, "absence of the choice without linkers");
+    equal(options("draw-type").join(), "node 0", "what can be drawn without linkers");
+    equal([$("draw-hint").hidden, options("draw-unit").join()].join(), "false,% of nodes,nodes", "the words for nodes");
     $("slot-edge-0-0").click();
     row("L1").click();
     enter($("draw-amount"), "0");
@@ -1295,6 +1297,31 @@ const CHECKS = {
     enter($("scope"), "");
     document.querySelector('#blocks input[value=""]').click();
     equal(lastCode().drawn, undefined, "what is out without linkers");
+  },
+
+  async chance_takes_nodes_out() {
+    await open("one");
+    $("slot-edge-0-0").click();
+    row("L1").click();
+    equal(options("draw-type").join(), "edge 0-0,node 0", "what can be drawn");
+    equal(options("draw-unit").join(), "% of linkers,linkers", "the words for linkers");
+    enter($("draw-type"), "0");
+    equal(options("draw-unit").join(), "% of nodes,nodes", "the words for nodes");
+    enter($("draw-amount"), "0");
+    $("draw").click();
+    equal($("cap-message").textContent, "Take out more than 0 and at most 100% of the nodes.", "the message");
+    enter($("draw-amount"), "50");
+    $("draw").click();
+    equal(text(lastCode().drawn), '{"0":"50%"}', "the order");
+    await until(() => $("taken-out").textContent.includes("1 of 3 nodes of type 0, 50%"), "the number");
+    equal(location.search.endsWith("drawn.0=50%25"), true, "the address");
+    enter(document.querySelector("#cells input"), "2");
+    await until(() => $("net-facts").textContent.includes("4 nodes"), "the larger net");
+    equal(text(lastCode().drawn), '{"0":"50%"}', "what chance takes of more cells");
+    $("symmetry").open = true;
+    (await until(() => $("subgroups").querySelector("button"), "a subgroup")).click();
+    await until(() => $("slot-node-1"), "the second type");
+    equal(text(lastCode().drawn), '{"0":"50%","1":"50%"}', "what chance takes by the new types");
   },
 
   async taking_out_every_node_offers_more_cells() {
@@ -1374,10 +1401,10 @@ const CHECKS = {
   },
 
   async defects_that_the_net_cannot_have_are_told() {
-    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=2.99&drawn.0-7=20%25&cap=gone.xyz");
+    history.pushState(null, "", "?net=one&node.0=N1&edge.0-0=L1&removed=2.99&drawn.0-7=20%25&drawn.7=1&cap=gone.xyz");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await until(() => $("net-message").textContent, "the message");
-    for (const part of ["slot 99", "edge type 0-7", "gone.xyz (cap)"]) {
+    for (const part of ["slot 99", "edge type 0-7", "node type 7", "gone.xyz (cap)"]) {
       equal($("net-message").textContent.includes(part), true, part);
     }
     equal(text([lastCode().removed, lastCode().cap]), '[[2],"H"]', "what is out");

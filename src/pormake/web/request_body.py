@@ -25,6 +25,7 @@ from .selection import (
     parse_edge_type,
     parse_mirror,
     parse_node_type,
+    parse_place_type,
     parse_slot,
 )
 
@@ -328,7 +329,8 @@ def _read_defects(body: Body) -> Defects:
     return Defects(
         slots=tuple(sorted(set(slots))),
         drawn={
-            parse_edge_type(t): parse_amount(read_text(drawn, t)) for t in drawn
+            parse_place_type(t): parse_amount(read_text(drawn, t))
+            for t in drawn
         },
         seed=read_integer(body, "seed", 1, 0, MAX_SEED),
         cap=read_text(body, "cap") if "cap" in body else "H",

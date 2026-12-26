@@ -183,6 +183,37 @@ def test_only_linkers_that_are_there_are_drawn(pcu):
     assert set(draw(pcu, "100%", slots=(0, 9), empty=[10])) == left
 
 
+def test_nodes_and_linkers_are_drawn_together(pcu):
+    """Linkers beside a drawn node are gone and do not count."""
+    defects = Defects(slots=(0,), drawn={0: "25%", (0, 0): "50%"}, seed=2)
+    missing = find_missing(defects, pcu, ())
+    assert missing.counts[0] == 2  # of 7, as one was taken out by hand
+    assert missing.pools[0] == 7
+    assert 0 not in missing.drawn[0]
+    beside = {
+        n.index for i in [0, *missing.drawn[0]] for n in pcu.neighbor_list[i]
+    }
+    assert set(missing.beside) == beside
+    assert missing.pools[0, 0] == 24 - len(beside)
+    assert beside.isdisjoint(missing.drawn[0, 0])
+
+
+def test_nodes_that_chance_cannot_take_are_said(pcu, database):
+    """The name does not claim what is not so."""
+    single = database.get_topology("pcu")
+    notes = {
+        amount: find_missing(Defects(drawn={0: amount}), net, ()).notes
+        for net, amount in [(pcu, "5%"), (pcu, "100%"), (single, "1")]
+    }
+    assert notes["5%"][0].startswith("5% of 8 nodes is less than one")
+    assert notes["100%"] == []  # seven of them
+    assert notes["1"][0].startswith("Chance takes out no node of type 0")
+    drawn = {0: "5%", (0, 0): "5%"}
+    missing = find_missing(Defects(drawn=drawn), pcu, ())
+    title = select(Defects(drawn=drawn)).without_idle(missing).title()
+    assert title == "pcu-N16-E14-2x2x2-5pct-missing"
+
+
 def test_a_node_takes_its_linkers_along(pcu):
     missing = find_missing(Defects(slots=(0,)), pcu, ())
     assert missing.nodes == [0]
@@ -197,6 +228,7 @@ def test_a_node_takes_its_linkers_along(pcu):
         (Defects((1,)), {"edges": {}}, "Slot 1 of pcu.* has no linker"),
         (Defects((1,)), {"slots": {1: ""}}, "Slot 1 of pcu.* has no linker"),
         (Defects(drawn={(0, 7): "3"}), {}, "no edge type 0-7"),
+        (Defects(drawn={7: "3"}), {}, "no node type 7"),
         (Defects((1,), cap="Zz"), {}, "'Zz' is neither the symbol of an"),
         (Defects((1,), cap="X"), {}, "'X' is neither the symbol of an"),
         (Defects((1,), cap="N16"), {}, "6 connection points, but a cap"),
@@ -238,6 +270,7 @@ def test_names_tell_what_is_missing():
             Defects((3,), {(0, 0): "10%"}, seed=7, cap="my cap.xyz"),
             Defects(drawn={(0, 0): "4"}, cap="F"),
             Defects(drawn={(0, 1): "25%", (1, 1): "2", (0, 0): "25%"}),
+            Defects(drawn={0: "25%", (0, 0): "25%"}),
         )
     ]
     assert names == [
@@ -246,4 +279,5 @@ def test_names_tell_what_is_missing():
         "pcu-N16-E14-2x2x2-1-10pct-missing-seed-7-my_cap-caps",
         "pcu-N16-E14-2x2x2-4-missing-F-caps",
         "pcu-N16-E14-2x2x2-2-25pct-missing",
+        "pcu-N16-E14-2x2x2-25pct-25pct-nodes-missing",
     ]
