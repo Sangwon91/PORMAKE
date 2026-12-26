@@ -5,7 +5,7 @@ Every linker gets the twist that its joints prefer
 turned away from each other, as little as possible.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -250,11 +250,7 @@ def lay_linkers(
     """
     if groups is None:
         groups = groups_by_slot(bbs)
-    rods = [
-        mount(edge, cell, bbs, groups, permutations)
-        for edge in edges
-        if bbs[edge.slot] is not None
-    ]
+    rods = mount(edges, cell, bbs, groups, permutations)
     twists = _avoid_clashes(rods, cell, bbs)
 
     laid = {}
@@ -264,17 +260,84 @@ def lay_linkers(
     return laid
 
 
+@dataclass(frozen=True, slots=True)
+class _Lying:
+    """A linker in the frame of its own axis, whatever edge it is laid on.
+
+    Attributes
+    ----------
+    body : numpy.ndarray of shape (n, 3)
+        Its atoms relative to the middle between its ends.
+    tips : list of Tips
+        For both ends.
+    backs : list of numpy.ndarray or None
+        For both ends the direction of the bond, if there is one.
+    side : complex
+        See :class:`Rod`.
+    """
+
+    body: NDArray[np.float64]
+    tips: list[Tips]
+    backs: list[NDArray[np.float64] | None]
+    side: complex
+
+
+def _lie(
+    linker: BuildingBlock, own: Groups, order: NDArray[np.int64]
+) -> _Lying:
+    """Return a linker in the frame of its axis, from one end to the other."""
+    first, second = linker.connection_points[order]
+    frame = axis_frame(second - first)
+    backs = [hook(linker, own, point)[1] for point in order]
+    return _Lying(
+        body=(linker.atoms.positions - linker.centroid) @ frame.T,
+        tips=[
+            own.tips(point, frame, side)
+            for point, side in zip(order, (-1, 1), strict=True)
+        ],
+        backs=[None if back is None else frame @ back for back in backs],
+        side=_heavier_side(linker),
+    )
+
+
 def mount(
+    edges: Iterable[EdgeEnds],
+    cell: NDArray[np.float64],
+    bbs: Blocks,
+    groups: Sequence[Groups | None],
+    permutations: Permutations,
+) -> list[Rod]:
+    """Return the linkers of edges, ready to be turned about their axes.
+
+    The arguments are those of :func:`lay_linkers`. Empty edges are left out.
+    """
+    # Many edges have the same linker.
+    known: dict[tuple[int, ...], _Lying] = {}
+    rods = []
+    for edge in edges:
+        if (linker := bbs[edge.slot]) is None:
+            continue
+        own, order = (
+            filled(groups, edge.slot),
+            np.asarray(permutations[edge.slot]),
+        )
+        key = id(linker), *order.tolist()
+        if key not in known:
+            known[key] = _lie(linker, own, order)
+        rods.append(_mount(edge, cell, bbs, groups, permutations, known[key]))
+    return rods
+
+
+def _mount(
     edge: EdgeEnds,
     cell: NDArray[np.float64],
     bbs: Blocks,
     groups: Sequence[Groups | None],
     permutations: Permutations,
+    lying: _Lying,
 ) -> Rod:
-    """Return the linker of an edge, ready to be turned about its axis."""
-    linker, own = filled(bbs, edge.slot), filled(groups, edge.slot)
-    order = np.asarray(permutations[edge.slot])
-    first, second = linker.connection_points[order]
+    """Return the linker of one edge."""
+    own = filled(groups, edge.slot)
     ends = edge.points(permutations)
     start, stop = (
         filled(bbs, node).connection_points[point] for node, point in ends
@@ -282,25 +345,24 @@ def mount(
     stop = stop + np.array(edge.image) @ cell
 
     joints, bonds, adjacent = [], [], []
-    frame, own_frame = axis_frame(stop - start), axis_frame(second - first)
-    for (node, point), image, own_point, side in zip(
-        ends, ((0, 0, 0), edge.image), order, (1, -1), strict=True
+    frame = axis_frame(stop - start)
+    for (node, point), image, side, own_point, tips, back in zip(
+        ends,
+        ((0, 0, 0), edge.image),
+        (1, -1),
+        np.asarray(permutations[edge.slot]),
+        lying.tips,
+        lying.backs,
+        strict=True,
     ):
         there = filled(groups, node)
-        joints.append(
-            (
-                there.tips(point, frame, side),
-                own.tips(own_point, own_frame, -side),
-            )
-        )
-        atom = there.attached[point]
-        own_atom = own.attached[own_point]
+        joints.append((there.tips(point, frame, side), tips))
+        atom, own_atom = there.attached[point], own.attached[own_point]
         if atom < 0 or own_atom < 0:
             continue
         _, out = hook(filled(bbs, node), there, point)
-        _, back = hook(linker, own, own_point)
         if out is not None and back is not None:
-            bonds.append((frame @ out, own_frame @ back))
+            bonds.append((frame @ out, back))
         near = (atom, *there.bonded[atom])
         adjacent += [(own_atom, node, image, k) for k in near]
         adjacent += [(k, node, image, atom) for k in own.bonded[own_atom]]
@@ -310,11 +372,11 @@ def mount(
         is_straight=own.is_straight,
         center=(start + stop) / 2,
         frame=frame,
-        body=(linker.atoms.positions - linker.centroid) @ own_frame.T,
+        body=lying.body,
         joints=tuple(joints),
         bonds=bonds,
         adjacent=adjacent,
-        side=_heavier_side(linker),
+        side=lying.side,
     )
 
 

@@ -6,8 +6,9 @@ hydrogen that nobody wrote down. add_periodic_blocks.py asks this module about e
 
 A block is wrong here if it has other atoms or other bonds than the material. One whose atoms
 are all there but lie a little off is not: a carboxylate with C-O of 1.10 angstrom still is
-one. Two things are not judged, because the file does not tell: hydrogen on oxygen, and
-solvent on metal atoms.
+one. With 1.00 it is not, because no error of a good crystal is so large: two places of an
+atom are mixed there. Two things are not judged, because the file does not tell: hydrogen on
+oxygen, and solvent on metal atoms.
 """
 
 import itertools
@@ -89,6 +90,11 @@ ON_RINGS = frozenset(
     ("Ni", "Cu", "Ru", "Rh", "Pd", "Ag", "Sn", "Os", "Ir", "Pt", "Au", "Hg")
 )
 
+# The bonds of a carboxylate are 1.25 angstrom long, with an angle of 125 degrees. Below the
+# first length, a bond is shorter than in carbon monoxide (1.13) by more than the error of a
+# crystal. The second is that of C-O in an alcohol (1.43) with the same error.
+CARBOXYLATE, WIDEST = (1.08, 1.48), 150.0
+
 # The shape of carbon: how far it lies above the plane of three neighbours (angstrom), and the
 # angle from which on two bonds count as straight (degrees).
 FLAT, STRAIGHT = 0.25, 160.0
@@ -163,6 +169,7 @@ class Judge:
             if symbol == "X" or symbol in METALS:
                 continue
             found += self._too_many(i)
+            found += self._too_odd(i)
             for one in self._lacking(i):
                 if isinstance(one, Lack):
                     self.lacks.append(one)
@@ -215,6 +222,31 @@ class Judge:
             ):
                 yield f"{a.symbol}-{symbol}-{b.symbol} of {angle:.0f}°"
 
+    def _too_odd(self, atom: int) -> Iterator[str]:
+        """Yield what a carbon atom has where two places of its neighbours mix."""
+        light = self._light(atom)
+        if self.symbols[atom] != "C":
+            return
+        # Rings of three have single bonds, as in cyclopropane and epoxides.
+        heavy = [n for n in light if n.symbol in SINGLE]
+        for a, b in itertools.combinations(heavy, 2):
+            shortest = min(a.length, b.length)
+            if shortest < SINGLE["O"][0] and any(
+                n.atom == b.atom and np.allclose(a.vector + n.vector, b.vector)
+                for n in self.near[a.atom]
+            ):
+                ring = "C, {} and {}".format(*sorted((a.symbol, b.symbol)))
+                yield f"ring of {ring} with a bond of {shortest:.2f} Å"
+        oxygen = [n for n in light if n.symbol == "O"]
+        if len(light) == 3 and len(oxygen) == 2:
+            least, most = CARBOXYLATE
+            for n in oxygen:
+                if not least < n.length < most:
+                    yield f"C-O of {n.length:.2f} Å"
+            angle = _angle(oxygen[0].vector, oxygen[1].vector)
+            if angle > WIDEST:
+                yield f"O-C-O of {angle:.0f}°"
+
     def _is_near(self, atom: int, other: Neighbour) -> bool:
         """Return whether a listed bond is as short as a bond."""
         pair = (self.symbols[atom], other.symbol)
@@ -252,11 +284,11 @@ class Judge:
         elif len(light) == 3 and _height(light) > FLAT:
             symbols = [n.symbol for n in light]
             shortest = min(n.length for n in light if n.symbol not in "XH")
-            # These are flat, but have the right atoms: a carboxylate, and CH next
-            # to a double bond.
-            if symbols.count("O") == 2 or (
-                symbols.count("H") == 1 and shortest < SINGLE["C"][0]
-            ):
+            # A carboxylate should be flat, but has the right atoms.
+            if symbols.count("O") == 2:
+                return
+            if symbols.count("H") == 1 and shortest < SINGLE["C"][0]:
+                yield "CH next to a double bond that is not flat"
                 return
             if self._is_tetrahedral(atom):
                 yield self._opposite(atom)

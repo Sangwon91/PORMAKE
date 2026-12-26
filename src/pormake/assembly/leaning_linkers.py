@@ -24,7 +24,7 @@ from .joint_symmetry import (
 )
 from .moving_vectors import Arrangement
 from .relaxation import MAX_STEPS, Path
-from .twist import REFERENCE, unit
+from .twist import REFERENCE, cross, unit
 
 # Bounds of the search over groups: groups looked at, steps down from the
 # full group, and blocks relaxed, counted once for each start. The first one
@@ -149,12 +149,16 @@ class _Way:
         The strain when they get their size back, without that of the atoms.
     path : Path
         The first steps with it.
+    is_hindered : bool
+        Whether atoms add strain where these steps lead, or whether it is still
+        falling there.
     end : Path or None
         Those after them, if they were taken already.
     """
 
     least: float
     path: Path
+    is_hindered: bool
     end: Path | None = None
 
 
@@ -181,7 +185,6 @@ class _Bends:
         self.own_axes = self._find_own_axes()
         self.tried: list[tuple[NDArray[np.float64], float]] = []
         self.best: float = np.inf
-        self.back = np.swapaxes(self.action.turns, 1, 2)
         cell = self.action.cell
         self.reference = unit(REFERENCE @ cell)
         self.axes, self.leans = self._sides(given.symmetry.net.vectors() @ cell)
@@ -273,7 +276,7 @@ class _Bends:
                 kept[0] * sign * (1 if side > 0 else -1) for sign in (1, -1)
             ]
         toward = unit(toward)
-        beside = np.cross(axis, toward)
+        beside = cross(axis, toward)
         return [
             np.cos(angle) * toward + np.sin(angle) * beside
             for angle in np.radians(BEND_ANGLES)
@@ -353,21 +356,19 @@ class _Bends:
             return None
         # Operation g maps block b onto bodies[g, b]. Few linkers tell most of
         # the operations apart.
-        bodies = self.action.bodies
+        bodies, turns = self.action.bodies, self.action.turns
         some = self.linkers[:: max(1, len(self.linkers) // 4)]
         known = np.array([bends for bends, _ in self.tried])
-        images = np.einsum(
-            "kgbi,gij->kgbj", known[:, bodies[:, some]], self.back
+        images = self.senses[:, some, None] * (bends[some] @ turns)
+        far = np.abs(known[:, bodies[:, some]] - images).max(axis=(2, 3))
+        k, g = np.nonzero(far < SAME_BEND)
+        images = self.senses[g][:, self.linkers, None] * (
+            bends[self.linkers] @ turns[g]
         )
-        images *= self.senses[:, some, None]
-        far = np.abs(images - bends[some]).max(axis=(2, 3))
-        for k, g in np.argwhere(far < SAME_BEND):
-            image = known[k, bodies[g]] @ self.back[g]
-            image *= self.senses[g, :, None]
-            if np.abs(image - bends).max() < SAME_BEND:
-                _, strain = self.tried[int(k)]
-                return strain
-        return None
+        found = known[k[:, None], bodies[g][:, self.linkers]]
+        far = np.abs(found - images).max(axis=(1, 2))
+        same = np.flatnonzero(far < SAME_BEND)
+        return self.tried[int(k[same[0]])][1] if len(same) else None
 
     def _try(
         self,
@@ -380,8 +381,10 @@ class _Bends:
 
         In many drafts the linkers are in each other's way, and a relaxation
         that never lets them pass gets stuck. So the first steps are taken as
-        if atoms had no size. Where the atoms add strain after that, they are
-        also taken with it, and the better way is followed.
+        if atoms had no size, and the next ones with it. Where the atoms still
+        add strain after that, the first steps are also taken with it, and the
+        better way is followed. A start is given up if it cannot become as good
+        as another one even without atoms.
 
         Parameters
         ----------
@@ -408,6 +411,9 @@ class _Bends:
         model.clearance = 1.0
         least = free.strains[-1]
         after = model.strain(free.arrangement)
+        if least > goal and not _is_falling(free, same):
+            # Atoms can only add to that.
+            return free._replace(strains=[after], is_done=True), True
         for way in ways:
             if (
                 abs(way.least - least) < SAME_WAY * max(least, same)
@@ -415,19 +421,14 @@ class _Bends:
             ):
                 break
         else:
-            way = _Way(
-                least,
-                model.descend(free.arrangement, motions, FIRST_STEPS, goal),
-            )
+            path = model.descend(free.arrangement, motions, FIRST_STEPS, goal)
+            added = model.overlap(path.arrangement)
+            is_hindered = added > NO_HINDRANCE * same or _is_falling(path, same)
+            way = _Way(least, path, is_hindered)
             ways.append(way)
-        strain = way.path.strains[-1]
-        if (
-            strain > least + NO_HINDRANCE * same
-            or _is_falling(free, same)
-            or _is_falling(way.path, same)
-        ):
+        if way.is_hindered:
             straight = model.descend(start, motions, FIRST_STEPS, goal)
-            if straight.strains[-1] < strain:
+            if straight.strains[-1] < way.path.strains[-1]:
                 return self._followed(straight, motions, goal), True
         if way.end is not None:
             return way.end, False
@@ -602,4 +603,4 @@ def _axes_of(
 ) -> NDArray[np.float64]:
     """Return a right-handed set of axes from a direction and a side."""
     across = unit(towards - (towards @ along) * along)
-    return np.array([along, across, np.cross(along, across)])
+    return np.array([along, across, cross(along, across)])

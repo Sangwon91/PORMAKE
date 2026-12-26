@@ -23,6 +23,7 @@ from pormake.database.net_identity import (
     identify,
     topology_from_graph,
 )
+from pormake.database.net_search import RCSR_NAMES
 from pormake.nets.periodic_graph import count_cosets, lattice_basis, walk
 
 SUPERCELL = np.array([[1, 1, 0], [-1, 1, 0], [0, 0, 2]])
@@ -203,7 +204,7 @@ def test_files_with_another_name_than_their_net_do_not_name_it(bundled):
         if name and name[1].strip('"') != path.stem:
             others.add(path.stem)
     assert others == {"pry"}
-    assert others <= net_identity._NOT_IN_RCSR
+    assert others <= RCSR_NAMES.keys()
 
 
 @pytest.mark.parametrize("name", ["hcb", "sdy", "qbb", "qbj"])

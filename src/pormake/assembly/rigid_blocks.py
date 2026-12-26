@@ -66,6 +66,7 @@ from .twist import (
     STRETCH_WEIGHT,
     VDW_RADII,
     connection_groups,
+    cross,
     is_straight,
     unit,
 )
@@ -301,9 +302,7 @@ class RigidBlocks(Relaxable):
         self.set_shapes(self.points, self.directions)
 
     @staticmethod
-    def _real_positions(
-        block: Block,
-    ) -> NDArray[np.float64]:
+    def _real_positions(block: Block) -> NDArray[np.float64]:
         """Return the positions of the atoms without connection points."""
         real: NDArray[np.float64] = block.atoms.positions[
             block.atoms.numbers != 0
@@ -681,8 +680,7 @@ class RigidBlocks(Relaxable):
             self._add_hinge_twists(rows, bonds, turned)
         self._add_planes(rows, turned)
         self._add_contacts(rows, turned)
-        if self._pairs.listed is not None:
-            self._add_overlaps(rows, arrangement)
+        self._add_overlaps(rows, arrangement)
         self._add_shortfall(rows, arrangement)
         return rows
 
@@ -822,8 +820,9 @@ class RigidBlocks(Relaxable):
         )
 
     def _add_overlaps(self, rows: Residuals, arrangement: Arrangement) -> None:
-        """Add the overlap between atoms anywhere in the structure."""
-        assert self._pairs.listed is not None
+        """Add the overlap between atoms that are listed as close."""
+        if self._pairs.listed is None:
+            return
         first, second, images, sums = self._pairs.listed[:4]
         positions = self.positions(arrangement)
         bodies = self.atoms.bodies
@@ -860,6 +859,18 @@ class RigidBlocks(Relaxable):
         )
 
     # --- Overlap ------------------------------------------------------------
+
+    def overlap(self, arrangement: Arrangement) -> float:
+        """Return the part of the strain that is due to overlapping atoms.
+
+        Parameters
+        ----------
+        arrangement : Arrangement
+            Where :meth:`descend` ended last.
+        """
+        rows = Residuals(self.n_motions)
+        self._add_overlaps(rows, arrangement)
+        return rows.strain()
 
     def positions(self, arrangement: Arrangement) -> NDArray[np.float64]:
         """Return the positions of all atoms without connection points."""
@@ -932,10 +943,9 @@ class RigidBlocks(Relaxable):
             hinges.bodies[::2], bonds.reshape(-1, 2, 3), strict=True
         ):
             own = self.directions[body]
-            sense = own.sum(axis=0) @ rotations[body]
-            rotations[body] = _frame(own, own.sum(axis=0)).T @ _frame(
-                pair, sense
-            )
+            side = own.sum(axis=0)
+            placed = _frame(pair, side @ rotations[body])
+            rotations[body] = _frame(own, side).T @ placed
         return arrangement._replace(rotations=rotations)
 
     def placed_blocks(self, arrangement: Arrangement) -> list[Block]:
@@ -985,4 +995,4 @@ def _frame(
     if np.linalg.norm(up) < 1e-6:
         up = sense - (sense @ along) * along
     up = unit(up)
-    return np.array([along, up, np.cross(along, up)])
+    return np.array([along, up, cross(along, up)])

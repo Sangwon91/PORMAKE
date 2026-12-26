@@ -179,7 +179,7 @@ class Framework:
         # Save data to attributes.
         self.atoms = atoms.copy()
         self.bonds = bonds.copy()
-        self.bond_types = copy.deepcopy(bond_types)
+        self.bond_types = [*bond_types]
         self.info = copy.deepcopy(info)
         self.bond_images = bond_images
 

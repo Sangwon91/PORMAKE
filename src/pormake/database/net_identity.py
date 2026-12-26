@@ -63,6 +63,7 @@ from .edge_matching import Isomorphism, edge_rows, match_edges
 from .equilibrium import SearchLimitError
 from .graph_isomorphism import isomorphisms
 from .graph_placement import in_cell, place, standard_cell
+from .net_search import RCSR_NAMES
 
 __all__ = [
     "Certainty",
@@ -83,15 +84,6 @@ _SHELLS = 10
 
 # Fingerprints of the bundled nets. .github/scripts/index_nets.py writes it.
 _INDEX = Path(__file__).with_name("net_index.txt")
-
-# Bundled nets whose names RCSR does not use (December 2026). Except for elv,
-# RCSR has the same net under another name, which comes first.
-# fmt: off
-_NOT_IN_RCSR = frozenset({
-    "ast-a", "bph", "cua-d", "cuz", "dnadnj-a", "elv", "fff-a", "ftee-a",
-    "lcw_component_3", "mhq", "nia-a-d", "pry", "raf", "rag", "test-", "twf-t",
-})
-# fmt: on
 
 # How many ways to put a graph on a topology are compared at most. A net whose
 # embedding is as symmetric as the net itself has at most 192.
@@ -764,7 +756,7 @@ def _candidates(
                 notes.append(_unusable(unusable))
     names.sort(
         key=lambda name: (
-            name in _NOT_IN_RCSR,
+            name in RCSR_NAMES,
             name not in own,
             len(name),
             name,

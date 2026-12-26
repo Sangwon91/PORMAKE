@@ -145,7 +145,7 @@ methods are the same as well. Please check these points:
   them, see [above](#changes-that-affect-existing-scripts).
 - `Database.find_topologies([3, 4])`: the nets for blocks with three and four connection points,
   the simplest first, with those of RCSR. `pormake nets 3 4` and "Find nets for your blocks" on
-  the web page do the same.
+  the web page do the same. A net with two names, such as `raf` and `raa`, is there once.
 - `Builder.build` takes the saved `framework.info["permutations"]` as they are, without
   turning the list into a dictionary first.
 - Warnings that say what to do: when a block fits its slots poorly, and when
@@ -295,7 +295,7 @@ methods are the same as well. Please check these points:
   tells their nodes as well. Defects and repeated nets work there, too. Blocks that do not fit
   are refused, and the error names the joint that is farthest from closing. The web page does all
   of this: it offers the strands of a net, and only blocks whose connection points can match.
-- 1,700 rods and 405 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each is
+- 1,691 rods and 404 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each is
   from a crystal that PORMAKE has built again from its blocks, and names it. `find_periodic_blocks`
   finds them by their elements, connection points, net or linker; the command `pormake topology` and the page
   list those that fit on a net, and `decompose` recognizes them in crystals. Rules check every

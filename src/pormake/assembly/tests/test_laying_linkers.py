@@ -3,6 +3,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 import pormake
+from pormake.assembly import arranging
 from pormake.assembly.choice import SAME_COST
 from pormake.assembly.contacts import CLASH_FRACTION, total_overlap
 from pormake.assembly.edge_ends import EdgeEnds, resolve_edge_ends
@@ -19,6 +20,22 @@ from pormake.assembly.tests.ring_tools import TwoRings, make_block
 from pormake.assembly.twist import (
     connection_groups,
 )
+
+
+def test_a_linker_stands_up_once_for_all_edges(database, monkeypatch):
+    stood = []
+
+    def counted(bb):
+        stood.append(bb)
+        return stand_up(bb)
+
+    monkeypatch.setattr(arranging, "stand_up", counted)
+    node = database.get_building_block("N_tetrahedral_Si")
+    linker = database.get_building_block("E14")
+    pormake.Builder().build_by_type(
+        database.get_topology("dia"), {0: node}, {(0, 0): linker}
+    )
+    assert len(stood) == len({id(bb) for bb in stood})
 
 
 def test_a_valley_is_found_and_not_its_edge():
@@ -130,10 +147,7 @@ def crowded(database):
     )
     cell = net.atoms.cell[:]
     groups = [connection_groups(bb) for bb in bbs]
-    rods = [
-        mount(edge, cell, bbs, groups, permutations)
-        for edge in resolve_edge_ends(net)
-    ]
+    rods = mount(resolve_edge_ends(net), cell, bbs, groups, permutations)
     return rods, bbs, cell, framework
 
 

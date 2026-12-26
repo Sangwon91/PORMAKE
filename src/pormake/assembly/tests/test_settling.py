@@ -198,8 +198,9 @@ def test_the_cell_does_not_depend_on_names(case):
 
 
 def test_search_does_not_repeat_its_work(monkeypatch):
-    """The strain is calculated 947 times, and 1555 times if each start is
-    followed to its end, even where another one has led to the same place.
+    """The strain is calculated 677 times, and 1555 times if each start is
+    followed to its end, even where it is worse than another one without atoms
+    or where another one has led to the same place.
     """
     n_strains = 0
     rows = RigidBlocks._rows
@@ -212,7 +213,18 @@ def test_search_does_not_repeat_its_work(monkeypatch):
     monkeypatch.setattr(RigidBlocks, "_rows", counted)
     settled = settle(*joined_blocks(build(*RHO)))
     assert settled.space_group == "I-43m"
-    assert n_strains < 1200
+    assert n_strains < 850
+
+
+def test_the_least_strain_does_not_lose_for_a_symmetry_that_it_has():
+    """The search finds the best arrangement only without the screw axis.
+
+    It has one all the same, like a worse arrangement that is found with it.
+    """
+    structure = joined_blocks(build("bbk", "N_tetrahedral_Zn", "E185"))
+    settled = settle(*structure)
+    assert settled.space_group == "P21"
+    assert settled.strain / len(structure[1]) < 6.5
 
 
 class TestRidge:

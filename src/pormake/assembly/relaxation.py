@@ -193,19 +193,29 @@ class Relaxable(ABC):
         -------
         Path
         """
-        motions = self._prepared(motions)
+        sparse, motions = motions, self._prepared(motions)
+        if sparse is None:
+            sparse = motions
+        is_full = isinstance(motions, np.ndarray)
         damping = 1e-2
         self.find_pairs(arrangement)
         rows = self._rows(arrangement)
         strains = [rows.strain()]
         for _ in range(steps):
             strain = strains[-1]
-            reduced = rows.jacobian() @ motions
+            # Most motions only move a few blocks. In web browsers this is much
+            # faster than a product with a full matrix.
+            reduced = rows.jacobian() @ sparse
+            if is_full:
+                reduced = reduced.toarray()
             gradient = reduced.T @ rows.vector()
             if np.abs(gradient).max() < 1e-9:
                 return Path(arrangement, strains, True)
-            solve = _damped_solver(reduced.T @ reduced, gradient)
-            least = CONVERGED * max(1.0, strain)
+            solve = _damped_solver(_normal(reduced), gradient)
+            # What is worse than another arrangement need not be known well.
+            hopeless = goal is not None and strain > goal
+            least = NEARLY_CONVERGED if hopeless else CONVERGED
+            least *= max(1.0, strain)
             for _ in range(MAX_ATTEMPTS):
                 check_time()
                 amounts = solve(damping)
@@ -321,6 +331,19 @@ def _is_enough(strains: list[float], goal: float) -> bool:
     return strain - goal > MAX_PACES * gain
 
 
+def _normal(
+    jacobian: NDArray[np.float64] | scipy.sparse.csr_matrix,
+) -> NDArray[np.float64] | scipy.sparse.csr_matrix:
+    """Return the product of a Jacobian with itself, of full ones the upper half.
+
+    NumPy has no fast BLAS in web browsers, but SciPy has.
+    """
+    if scipy.sparse.issparse(jacobian):
+        return jacobian.T @ jacobian
+    product: NDArray[np.float64] = scipy.linalg.blas.dsyrk(1.0, jacobian.T)
+    return product
+
+
 def _damped_solver(
     normal: NDArray[np.float64] | scipy.sparse.csr_matrix,
     gradient: NDArray[np.float64],
@@ -330,7 +353,8 @@ def _damped_solver(
     Parameters
     ----------
     normal : scipy.sparse matrix of shape (m, m)
-        Product of the Jacobian with itself.
+        Product of the Jacobian with itself. Of a full matrix, only the upper
+        half is used.
     gradient : numpy.ndarray of shape (m,)
         Right-hand side.
 
@@ -350,7 +374,8 @@ def _damped_solver(
             solution: NDArray[np.float64]
             _, solution, failed = scipy.linalg.lapack.dposv(damped, gradient)
             if failed:
-                solution = scipy.linalg.lstsq(damped, gradient)[0]
+                full = np.triu(damped) + np.triu(damped, 1).T
+                solution = scipy.linalg.lstsq(full, gradient)[0]
             return solution
 
         return solve
