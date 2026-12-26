@@ -165,55 +165,61 @@ The crystals are in `tests/data/crystals`. The other values are the usual length
 
 ## How many crystals come out right
 
-`pormake.decompose` and `verify` were measured once with crystals that nobody had looked at
-during the development: 300 chosen at random from the CoRE MOF 2019 set (without solvent) and
-100 from the CURATED COFs. "Within 0.5 Å" means that no atom but hydrogen is farther from its
-place, which is stricter than a mean value. The cells are laid on each other before, by
-stretching one of them, so their difference has a column of its own.
+`pormake.decompose`, `verify` and the builder were measured with crystals that were chosen at
+random: twice 300 from the CoRE MOF 2019 set (without solvent) and twice 100 from the CURATED
+COFs. Nobody had looked at them during the development. "Within 0.5 Å" means that no atom but hydrogen is
+farther from its place, which is stricter than a mean value. The cells are laid on each other
+before, by stretching one of them. How many of these structures also have their cell within 2 % is in brackets.
 
 The first two rows say that the crystal was taken apart in the right way: put back where they
 were, the blocks give every atom and every bond exactly once, and every edge of the net is a
 bond between two blocks. Only the other rows say how well PORMAKE builds the crystal itself.
 
-| | 300 MOFs | cells within 2 % | 100 COFs | cells within 2 % |
+| | 300 MOFs, first | 300 MOFs, second | 100 COFs, first | 100 COFs, second |
 | --- | --- | --- | --- | --- |
-| Taken apart | 258 | | 97 | |
-| Blocks and net proven right | 257 | | 97 | |
-| Built on the net of the crystal, within 0.5 Å | 101 | 100 | 28 | 28 |
-| The same, if linkers may be turned about their axis | 123 | 122 | 64 | 64 |
-| Built on the ideal net, without settling, within 0.5 Å | 31 | 14 | 17 | 16 |
-| Built on the ideal net, with settling, within 0.5 Å | 74 | 68 | 45 | 40 |
-| At least one of these three builds within 0.5 Å | 141 | 138 | 50 | 48 |
+| Taken apart | 258 | 273 | 97 | 96 |
+| Blocks and net proven right | 257 | 273 | 97 | 96 |
+| Built on the net of the crystal, within 0.5 Å | 136 (127) | 147 (142) | 29 (29) | 32 (31) |
+| The same, if linkers may be turned about their axis | 160 (151) | 178 (171) | 65 (65) | 70 (69) |
+| Built on the ideal net, without settling, within 0.5 Å | 31 (14) | 35 (21) | 17 (16) | 20 (18) |
+| Built on the ideal net, with settling, within 0.5 Å | 74 (68) | 73 (66) | 45 (39) | 48 (46) |
+| At least one of these three builds within 0.5 Å | 176 (165) | 185 (174) | 49 (47) | 56 (55) |
 
-Of the 45 that were refused, 30 are disordered in a way that the file does not resolve, 11 are
-oxides whose metal atoms are joined in all directions without a linker, 3 consist of
-molecules, and 1 has no branch point. In one of the others, bonds are missing or counted
-twice, and `verify` says so. The 400 crystals that were used during the development gave
-nearly the same shares, so the rules are not fitted to them.
+All were measured on 2026-12-26 with the same version. Of the 76 that were refused, 49 are
+disordered in a way that the file does not resolve, 19 are oxides whose metal atoms are joined
+in all directions without a linker, 5 consist of molecules, and 3 have no branch point. In one
+of the others, bonds are missing or counted twice, and `verify` says so.
 
-Do not use these 400 crystals to improve the rules. A new measurement needs a new sample.
+The first sample was drawn on 2026-12-24 and measured several times since, and twice a
+result in it led to a correction. That is what the second one is for. It was drawn on
+2026-12-26 from the crystals that no sample had before, and nothing was changed because of it.
+Its shares are about the same or higher, so the rules are not fitted to the first sample.
+
+The names of these crystals are in [`tests/data/samples`](../../tests/data/samples/README.md), with
+all that is known about their part in the development. Do not use them to improve the rules. A
+new measurement after such a change needs a new sample.
 
 ### Rods and sheets in all directions
 
 The 805 crystals of CoRE MOF 2019 that `decompose` takes apart into rods or sheets next to
 finite units, or into rods in different directions, were divided by the hash of their file names.
-One half served the development, and the other was built once, at the end.
+One half served the development, and the other the test.
 
 | | 395 for the development | 410 for the test |
 | --- | --- | --- |
-| Built, with exactly the bonds of the crystal | 393 | 406 |
-| Cell within 2 % / 5 % | 359 / 387 | 359 / 397 |
-| Atoms within 0.5 Å | 380 | 380 |
+| Built, with exactly the bonds of the crystal | 393 | 407 |
+| Cell within 2 % / 5 % | 359 / 387 | 361 / 398 |
+| Atoms within 0.5 Å | 380 | 378 |
 | The same, if linkers may be turned about their axis | 387 | 390 |
-| Built from the bonds alone: cell within 2 % / 5 % | 356 / 384 | 355 / 392 |
-| Built from the bonds alone: atoms within 0.5 Å | 377 | 371 |
+| Built from the bonds alone: cell within 2 % / 5 % | 356 / 384 | 357 / 393 |
+| Built from the bonds alone: atoms within 0.5 Å | 377 | 370 |
 
 The first rows are for `Decomposition.build`, which starts from the crystal. The last two take nothing
 from it but the shapes of the blocks and what is joined to what. "Cell" means the worst of the
-six lengths and angles. Of the four that were not built, three are refused: two would need bonds that
-are bent by more than 30 degrees, and one repeats in two directions only. The fourth failed because two
-rods that wind around each other had the same middle. This is corrected, and it is not counted
-above.
+six lengths and angles. The three that were not built are refused: two would need bonds that
+are bent by more than 30 degrees, and one repeats in two directions only. In the first
+measurement a fourth one failed, because two rods that wind around each other had the same middle. This
+was corrected, and it is counted here.
 
 These shares are for crystals that were taken apart. The 942 of 11,660 that `decompose` refuses are not
 among them.
