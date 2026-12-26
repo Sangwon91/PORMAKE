@@ -4,9 +4,17 @@ import argparse
 import math
 from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
-#: What each command adds its parser to.
-type Commands = argparse._SubParsersAction[argparse.ArgumentParser]
+
+class Commands(Protocol):
+    """What each command adds its parser to. The class of argparse is private."""
+
+    def add_parser(
+        self, name: str, *, help: str, description: str
+    ) -> argparse.ArgumentParser:
+        """Return the parser of a new command."""
+        ...
 
 
 def count(text: str) -> int:

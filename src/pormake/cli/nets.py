@@ -4,7 +4,7 @@ import argparse
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from . import arguments
+from .arguments import Commands, position
 from .messages import UsageError, explain, show_only_warnings
 
 if TYPE_CHECKING:
@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from ..database import Database
 
 
-def add_to(commands: arguments.Commands) -> None:
+def add_to(commands: Commands) -> None:
     """Describe ``pormake nets`` and its options to the parser of the commands."""
     nets = commands.add_parser(
         "nets",
@@ -45,7 +45,7 @@ def add_to(commands: arguments.Commands) -> None:
     nets.add_argument(
         "--show",
         metavar="N",
-        type=arguments.position,
+        type=position,
         default=30,
         help="how many to list (default: %(default)s)",
     )
@@ -77,7 +77,7 @@ def run(args: argparse.Namespace) -> None:
 def _list(database: "Database", args: argparse.Namespace) -> None:
     """List the nets with the right numbers of neighbors."""
     try:
-        wanted = [arguments.position(text) for text in args.blocks]
+        wanted = [position(text) for text in args.blocks]
     except argparse.ArgumentTypeError as error:
         raise UsageError(error) from None
     found = database.find_topologies(wanted, periodicity=args.periodicity)
@@ -155,6 +155,7 @@ def _rank(database: "Database", args: argparse.Namespace) -> None:
 def _load(database: "Database", name: str) -> "BuildingBlock":
     """Return a block that can go on a net together with others."""
     from ..blocks.building_block import BuildingBlock
+    from ..blocks.periodic_block import PeriodicBlock
     from ..web.blocks import load_block
     from ..web.messages import SelectionError
 
@@ -162,12 +163,15 @@ def _load(database: "Database", name: str) -> "BuildingBlock":
         block = load_block(database, name)
     except SelectionError as error:
         raise explain(error) from error
-    if not isinstance(block, BuildingBlock):
-        raise UsageError(
-            f"{name} is a rod or a sheet. Nets are only ranked for blocks that "
-            "end on all sides. 'pormake topology hcb' lists the rods for a layer"
-        )
-    return block
+    match block:
+        case BuildingBlock():
+            return block
+        case PeriodicBlock():
+            raise UsageError(
+                f"{name} is a rod or a sheet. Nets are only ranked for blocks "
+                "that end on all sides. 'pormake topology hcb' lists the rods "
+                "for a layer"
+            )
 
 
 def _print_table(rows: Sequence[tuple[str, ...]]) -> None:

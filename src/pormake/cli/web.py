@@ -3,13 +3,13 @@
 import argparse
 import os
 
-from . import arguments
+from .arguments import Commands, amount, directory, port, position
 from .messages import UsageError, show_only_warnings
 
 DEFAULT_PORT = 8357
 
 
-def add_to(commands: arguments.Commands) -> None:
+def add_to(commands: Commands) -> None:
     """Describe ``pormake web`` and its options to the parser of the commands."""
     web = commands.add_parser(
         "web",
@@ -26,7 +26,7 @@ def add_to(commands: arguments.Commands) -> None:
     )
     web.add_argument(
         "--port",
-        type=arguments.port,
+        type=port,
         default=DEFAULT_PORT,
         help="port to listen on (default: %(default)s)",
     )
@@ -39,14 +39,14 @@ def add_to(commands: arguments.Commands) -> None:
     contents.add_argument(
         "--nets",
         metavar="DIR",
-        type=arguments.directory,
+        type=directory,
         help="use the .cgd files in this directory instead of the bundled "
         "ones; the nets of RCSR stay available",
     )
     contents.add_argument(
         "--building-blocks",
         metavar="DIR",
-        type=arguments.directory,
+        type=directory,
         help="use the .xyz files in this directory instead of the bundled "
         "building blocks",
     )
@@ -62,19 +62,19 @@ def add_to(commands: arguments.Commands) -> None:
     limits.add_argument(
         "--max-atoms",
         metavar="N",
-        type=arguments.position,
+        type=position,
         help="size of the largest structure to build (default: 30000)",
     )
     limits.add_argument(
         "--max-memory",
         metavar="GB",
-        type=arguments.amount,
+        type=amount,
         help="memory that building one may take (default: 2)",
     )
     limits.add_argument(
         "--max-seconds",
         metavar="S",
-        type=arguments.amount,
+        type=amount,
         help="time that building one may take (default: 300)",
     )
     web.set_defaults(run=run)

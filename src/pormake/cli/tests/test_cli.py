@@ -13,7 +13,9 @@ import pytest
 
 import pormake
 from pormake import cli
+from pormake.packing.packing import STACKINGS
 from pormake.platform import log
+from pormake.web.selection import MIRRORS
 
 BBS = Path(pormake.__file__).parent / "database" / "bbs"
 
@@ -355,6 +357,18 @@ def test_wrong_usage_exits_with_2(args, capsys):
         cli.main(args)
     assert error.value.code == 2
     assert "usage: pormake" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("option", "words"), [("--stacking", STACKINGS), ("--mirror", MIRRORS)]
+)
+def test_the_words_of_an_option_are_all_that_there_are(option, words, capsys):
+    """The parser has a list of its own, as it starts without the package."""
+    with pytest.raises(SystemExit):
+        cli.main(["build", "sql", "-o", "x.cif", option, "upright"])
+    error = capsys.readouterr().err
+    offered = error.rpartition("choose from ")[2].strip(" ()\n")
+    assert offered.replace("'", "").split(", ") == [*words]
 
 
 @pytest.mark.parametrize(

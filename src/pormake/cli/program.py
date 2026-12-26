@@ -3,10 +3,14 @@
 import argparse
 import sys
 from collections.abc import Sequence
+from typing import override
 
 from ..platform.version import package_version
-from . import build, nets, topology, web
+from .build import add_to as add_build
 from .messages import UsageError
+from .nets import add_to as add_nets
+from .topology import add_to as add_topology
+from .web import add_to as add_web
 
 _EPILOG = """\
 examples:
@@ -59,8 +63,8 @@ def _make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action=_VersionAction)
     commands = parser.add_subparsers(required=True, metavar="COMMAND")
-    for command in (build, topology, nets, web):
-        command.add_to(commands)
+    for add_to in (add_build, add_topology, add_nets, add_web):
+        add_to(commands)
     return parser
 
 
@@ -72,6 +76,7 @@ class _VersionAction(argparse.Action):
             option_strings, dest, nargs=0, help="show the version and exit"
         )
 
+    @override
     def __call__(self, parser: argparse.ArgumentParser, *args: object) -> None:
         print(f"pormake {package_version()}")
         parser.exit()
