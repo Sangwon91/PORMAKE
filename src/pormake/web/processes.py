@@ -207,7 +207,7 @@ def _work(
             for part in outcome:
                 sender.send(part)
             outcome = _End()
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - it is sent to the page
         logger.exception("A task of the web page failed")
         outcome = Failure(f"failed: {error}")
     sender.send(outcome)

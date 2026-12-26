@@ -141,6 +141,9 @@ extend-exclude = ["example", "*.md"]
 select = [
     "E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF", "NPY", "PTH",
     "C901", # functions with too many branches, see mccabe below
+    "T20",     # print: a library writes messages with logging
+    "BLE",     # catching every error, which hides those that nobody expected
+    "PLW0603", # global: a function that changes what others see
 ]
 ignore = [
     "E501",   # the formatter owns line length; long strings stay readable
@@ -150,7 +153,11 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**" = ["B017", "C901"]
+"**/tests/**" = ["B017", "C901", "T20"]
+".github/scripts/*" = ["T20"]
+"skills/**" = ["T20"]
+"src/pormake/cli/*" = ["T20"]
+"src/pormake/web/server.py" = ["T20"]
 
 [tool.ruff.lint.mccabe]
 # Functions above this when the limit was set have a noqa. RUF100 reports each

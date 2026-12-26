@@ -219,6 +219,11 @@ function whose complexity, which is about its number of branches, is above 12 (`
 functions that have more carry a `noqa`, and ruff reports each one that is no longer needed. Do not add
 one: give the module or function that grows one task less.
 
+Ruff also refuses `print` outside of the command line (`T20`), `global` (`PLW0603`), and code that
+catches every error (`BLE`). Each exception says why in its `noqa`.
+`tests/test_libraries.py` compares the libraries that the package imports with those that
+`pyproject.toml` declares.
+
 | Folder | What it does | May use |
 | --- | --- | --- |
 | `platform/` | What knows nothing of nets and blocks: messages, limits, CIF files | |
@@ -247,7 +252,9 @@ more. `compat/old_addresses.py` has a table of them and leads each to the module
 `compat/utils.py` holds the helpers of `pormake.utils`. Do not add other code there. If a module moves
 that was in a release, enter its old address in the table.
 
-Inside a folder, a module imports only from the groups above it:
+Inside a folder, a module imports only from its own group and the groups above it.
+`tests/test_handbook.py` reads the groups from this table and from the one below it, so a new module
+needs a place here:
 
 | Folder | Group | Modules | Responsibility |
 | --- | --- | --- | --- |
@@ -276,6 +283,14 @@ Inside a folder, a module imports only from the groups above it:
 | | 2. Arrangements | `stacked_layers.py`, `interpenetration.py` | Which layer a structure has, and how it can be moved; where further nets have room |
 | | 3. Entrance | `packing.py`, `supercells.py` | The functions for the user: layers and nets; larger cells |
 | `ranking/` | | `nets.py` | Compare the shapes of blocks with many nets, build the best, and sort them |
+| `web/` | 1. Basics | `assets.py`, `kept.py`, `messages.py`, `processes.py`, `identity.py` | The files of the page; answers that are kept; what a visitor is told when something goes wrong; tasks in processes of their own; which net something is |
+| | 2. What there is | `nets.py`, `packings.py`, `blocks.py`, `defects.py`, `rankings.py`, `catalog.py`, `answers.py` | Nets, blocks and packings as the page shows them; caps and vacancies; the best nets; lists of all; how answers are sent |
+| | 3. The choice | `selection.py`, `combinations.py` | What a visitor chose, as objects of the library; several blocks in one place |
+| | 4. Building | `builds.py`, `batches.py`, `python_code.py`, `changes.py` | One structure or many; the same as a script; exchange, cap and remove afterwards |
+| | 5. Crystals | `crystals.py`, `decompositions.py` | Crystals of the visitor, and their parts |
+| | 6. Requests | `request_body.py`, `crystal_requests.py` | From what a browser sends to objects |
+| | 7. Entrance | `app.py`, `server.py` | Which address does what; the server |
+| `compat/` | | `old_addresses.py`, `utils.py` | Where the modules of version 0.2 are now; its helpers |
 | `cli/` | 1. Shared | `arguments.py`, `messages.py`, `build_report.py` | Values after an option; errors and warnings; what is printed about a structure |
 | | 2. Commands | `build.py`, `topology.py`, `nets.py`, `web.py` | The options of each command, and what it does |
 | | 3. Entrance | `program.py` | Find the command and run it |
@@ -360,15 +375,17 @@ it, the number of strands.
 
 ## The 3D view
 
-`src/pormake/web/static/viewer.js` is all that the page knows of the view. The files in
-`render/` behind it know neither the page nor the server:
+`src/pormake/web/static/viewer.js` is all that the page knows of the view, but for the colors of the
+elements and the arithmetic, which `sketch.js` takes for its flat drawings. The files in
+`render/` behind it know neither the page nor the server. `src/pormake/web/tests/test_page_modules.py`
+checks both, and that no script depends on itself.
 
 | Question | Files |
 | --- | --- |
 | What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `faces.js` (which of them are on a face of the cell), `hydrogen.js` (hydrogen bonds, which no file lists), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
 | How does it look in motion? | `raster.js` with `glsl-raster.js`: visible surfaces, shadows, occlusion, light, smooth edges, depth of field |
 | How does it look at rest? | `path.js` with `glsl-path.js`: path tracing and its denoiser; `bvh.js` finds what a ray meets |
-| What do both share? | `glsl-common.js` (shapes, materials, camera), `studio.js` (lamps, table, backdrop), `albedo.js`, `finish.js` (glare and film) |
+| What do both share? | `glsl-common.js` (shapes, materials, camera), `studio.js` (lamps, table, backdrop), `albedo.js`, `finish.js` with `glsl-finish.js` (glare and film), `gl.js` (programs and textures), `math.js` |
 | Where does the user look? | `camera.js`, and `flight.js` for the way through the pores |
 | What can the user find out? | `pores.js`, `ruler.js` |
 | What can the user choose and keep? | `tools.js`, `picture.js`, `film.js` (MP4), `model.js` (GLB) |

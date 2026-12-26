@@ -294,7 +294,7 @@ class Application:
                 },
                 HTTPStatus.SERVICE_UNAVAILABLE,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - the page goes on, the terminal shows it
             logger.exception("Cannot answer a request of the web page")
             response = json_response(
                 {
