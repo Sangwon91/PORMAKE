@@ -273,6 +273,41 @@ def test_only_hydrogen_on_metal_atoms_is_reported(database, water, messages):
     ] * 2
 
 
+@pytest.mark.parametrize("metal", ["Pb", "Bi", "Hg", "Sn"])
+@pytest.mark.parametrize(
+    ("linker", "cap"), [("E_bipyridine", "O"), ("E14", "H")]
+)
+def test_metals_that_bind_carbon_too(
+    database, water, messages, metal, linker, cap
+):
+    """What was bonded to them before tells which cap they need.
+
+    Tetraphenyltin and its like have ordinary bonds to carbon, but lead between
+    pyridines binds water like zinc.
+    """
+    net = database.get_topo("pcu") * (2, 1, 1)
+    bbs = pm.Builder().make_bbs_by_type(
+        net,
+        {0: database.get_bb(f"N_octahedral_{metal}")},
+        {(0, 0): database.get_bb(linker)},
+    )
+    edge = int(net.edge_indices[0])
+    capped = remove_linkers(net, bbs, edge, "H", water)
+    framework = pm.Builder().build(net, capped)
+    pairs = [pair for pair, _ in find_caps(framework, {edge})]
+    assert pairs == [(metal, cap)] * 2
+    # A node that is missing leaves the other ends of its linkers.
+    node = int(net.node_indices[0])
+    framework = pm.Builder().build(
+        net, remove_nodes(net, bbs, node, "H", water)
+    )
+    slots = {n.index for n in net.neighbor_list[node]}
+    assert {pair for pair, _ in find_caps(framework, slots)} == {(metal, cap)}
+    remove_linkers(net, bbs, edge)
+    warned = [m for m in messages() if "hydride" in m]
+    assert len(warned) == (cap == "O")
+
+
 def test_the_block_knows_its_caps(database, water):
     """Its copies and mirror images do as well."""
     linker = database.get_bb("E_bipyridine")
