@@ -4,21 +4,31 @@ What is turned one by one follows no symmetry. A turn is kept only if the struct
 about as good with it.
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 import numpy as np
+from numpy.typing import NDArray
 
+from ..blocks.building_block import BuildingBlock
+from ..nets.topology import Topology
 from ..platform.log import logger
 from .choice import nearly
-from .draft import connect, groups_of
-from .equivalence import Linkers, arrange_linkers, max_energy, typed_by_blocks
+from .draft import Draft, connect, groups_of
+from .edge_ends import Blocks, EdgeEnds, filled
+from .equivalence import arrange_linkers, max_energy, typed_by_blocks
 from .fits import superimpose
+from .linker_states import Linkers
 from .methyl import turn_methyls
-from .methyl_symmetry import SAME_CONTACT, turn_together
+from .methyl_choice import SAME_CONTACT
+from .methyl_symmetry import turn_together
+from .task import Task
 from .twist import connection_groups
 
 
-def typed_net(topology, bbs, given):
+def typed_net(
+    topology: Topology, bbs: Blocks, given: Mapping[int, NDArray[np.int64]]
+) -> Topology:
     """Return the net whose types tell which slots can be equivalent.
 
     What the source of the net says about this must not matter. But whoever
@@ -28,7 +38,7 @@ def typed_net(topology, bbs, given):
     return topology if given else typed_by_blocks(topology, bbs)
 
 
-def turn_alike(task, draft):
+def turn_alike(task: Task, draft: Draft) -> Draft:
     """Turn those linkers alike that symmetry makes equivalent."""
     topology, edges, given = task.topology, task.edges, task.given
     # A linker between nodes of different types has the direction that was asked
@@ -37,10 +47,7 @@ def turn_alike(task, draft):
         edge.slot
         for edge in edges
         if np.ptp(topology.node_types[list(edge.nodes)])
-        or (
-            draft.blocks[edge.slot] is not None
-            and draft.blocks[edge.slot].open_ends.size
-        )
+        or ((bb := draft.blocks[edge.slot]) is not None and bb.open_ends.size)
     }
     bbs = list(draft.located_bbs)
     for edge in edges:
@@ -62,11 +69,10 @@ def turn_alike(task, draft):
     permutations = list(draft.permutations)
     for n, slot in enumerate(linkers.slots):
         order, twist = arrangement.orders[n], arrangement.twists[n]
-        located_bbs[slot] = bbs[slot].copy()
-        located_bbs[slot].atoms.set_positions(
-            linkers.rods[order][n].positions(twist)
-        )
-        groups[slot] = groups[slot].moved(located_bbs[slot])
+        turned = filled(bbs, slot).copy()
+        turned.atoms.set_positions(linkers.rods[order][n].positions(twist))
+        located_bbs[slot] = turned
+        groups[slot] = filled(groups, slot).moved(turned)
         if order:
             permutations[slot] = np.asarray(permutations[slot])[::-1]
     result = replace(
@@ -89,7 +95,7 @@ def turn_alike(task, draft):
     return result if result.strain <= nearly(limit) else draft
 
 
-def _turn_methyls(draft, edges):
+def _turn_methyls(draft: Draft, edges: Sequence[EdgeEnds]) -> Draft:
     """Turn methyl groups that overlap with other atoms."""
     turned = turn_methyls(draft.located_bbs, draft.net.atoms.cell[:])
     if not turned:
@@ -105,7 +111,9 @@ def _turn_methyls(draft, edges):
     return result if result.strain <= nearly(draft.strain) else draft
 
 
-def turn_methyls_together(draft, before, edges):
+def turn_methyls_together(
+    draft: Draft, before: list[BuildingBlock | None], edges: Sequence[EdgeEnds]
+) -> tuple[Draft, list[BuildingBlock | None]]:
     """Turn all methyl groups of a finished structure by its symmetry.
 
     Parameters
@@ -132,8 +140,8 @@ def turn_methyls_together(draft, before, edges):
     located_bbs, before = list(draft.located_bbs), list(before)
     for slot, bb in turned.items():
         before[slot] = (
-            _laid_like(bb, located_bbs[slot], before[slot])
-            if draft.settled.changed
+            _laid_like(bb, filled(located_bbs, slot), filled(before, slot))
+            if draft.outcome.changed
             else bb
         )
         located_bbs[slot] = bb
@@ -148,7 +156,9 @@ def turn_methyls_together(draft, before, edges):
     return result, before
 
 
-def _laid_like(bb, here, there):
+def _laid_like(
+    bb: BuildingBlock, here: BuildingBlock, there: BuildingBlock
+) -> BuildingBlock:
     """Return a block where another copy of it lies.
 
     Parameters

@@ -9,10 +9,12 @@ by node and letting single nodes change until nothing improves any more.
 
 import math
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from itertools import product
 
 import numpy as np
+from numpy.typing import NDArray
 
 # Costs that differ by less than this are equal, and the first of them counts.
 # They are calculated from scaled nets, which agree to about 1e-5 angstrom
@@ -35,22 +37,36 @@ MAX_LISTED_CHOICES = 5000
 MAX_FORCED_MOVES = 50
 
 
-def nearly(cost):
+#: The state of every node, and what this choice costs.
+type Rated = tuple[tuple[int, ...], float]
+
+#: The states of all nodes, one choice per row.
+type Choices = Sequence[Sequence[int]] | NDArray[np.int64]
+
+
+def nearly(cost: float) -> float:
     """Return up to which cost others are the same as a given one.
 
     Unlike :func:`first_lowest`, this is for costs that are sums of squares.
     """
-    return cost + 2 * SAME_ROOT * np.sqrt(np.maximum(cost, 0.0)) + SAME_COST
+    limit: float = (
+        cost + 2 * SAME_ROOT * np.sqrt(np.maximum(cost, 0.0)) + SAME_COST
+    )
+    return limit
 
 
-def first_lowest(costs, tolerance=SAME_COST):
+def first_lowest(
+    costs: NDArray[np.float64], tolerance: float = SAME_COST
+) -> int:
     """Return the index of the first cost that is as low as any other."""
     return int(np.argmax(costs <= np.min(costs) + tolerance))
 
 
-def _pick_best(choices, costs, n_best):
+def _pick_best(
+    choices: Sequence[tuple[int, ...]], costs: NDArray[np.float64], n_best: int
+) -> list[Rated]:
     """Return the best choices of different cost, each with its cost."""
-    picked = []
+    picked: list[Rated] = []
     left = np.ones(len(costs), dtype=bool)
     while len(picked) < n_best and left.any():
         best = first_lowest(np.where(left, costs, np.inf))
@@ -73,10 +89,10 @@ class Joint:
     first: int
     second: int
     image: tuple[int, int, int]
-    energies: np.ndarray
-    bends: np.ndarray
-    starts: np.ndarray
-    stops: np.ndarray
+    energies: NDArray[np.float64]
+    bends: NDArray[np.float64]
+    starts: NDArray[np.float64]
+    stops: NDArray[np.float64]
 
 
 class Problem:
@@ -99,7 +115,9 @@ class Problem:
         Weight of the strain (square angstrom) against the energies.
     """
 
-    def __init__(self, sizes, joints, shape_weight):
+    def __init__(
+        self, sizes: list[int], joints: list[Joint], shape_weight: float
+    ) -> None:
         self.sizes = sizes
         self.joints = joints
         self.shape_weight = shape_weight
@@ -108,8 +126,8 @@ class Problem:
 
         # Energies of a node with itself, and tables towards its neighbors.
         self.own = [np.zeros(size) for size in sizes]
-        self.tables = [{} for _ in sizes]
-        self.edges = [[] for _ in sizes]
+        self.tables: list[dict[int, NDArray[np.float64]]] = [{} for _ in sizes]
+        self.edges: list[list[int]] = [[] for _ in sizes]
         for e, joint in enumerate(joints):
             i, j = joint.first, joint.second
             self.edges[i].append(e)
@@ -139,8 +157,10 @@ class Problem:
         # projection removes from the wanted vectors what such a net can have.
         design = np.zeros((len(joints), len(sizes) + 3))
         rows = np.arange(len(joints))
-        np.add.at(design, (rows, [joint.second for joint in joints]), 1.0)
-        np.add.at(design, (rows, [joint.first for joint in joints]), -1.0)
+        firsts = np.array([joint.first for joint in joints])
+        seconds = np.array([joint.second for joint in joints])
+        np.add.at(design, (rows, seconds), 1.0)
+        np.add.at(design, (rows, firsts), -1.0)
         design[:, -3:] = [joint.image for joint in joints]
         self._design = design
         # Moving the whole net changes nothing, and neither does a cell
@@ -163,7 +183,11 @@ class Problem:
                 @ (projection @ share).reshape(size, -1).T
             )
 
-    def _residuals(self, wanted, edges=slice(None)):
+    def _residuals(
+        self,
+        wanted: NDArray[np.float64],
+        edges: slice | list[int] = slice(None),
+    ) -> NDArray[np.float64]:
         """Return the part of the wanted vectors that no net can have.
 
         ``wanted`` has shape ``(..., n_edges, 3)`` and holds the vectors of
@@ -174,14 +198,16 @@ class Problem:
         residuals[..., edges, :] += wanted
         return residuals
 
-    def _wanted(self, choices):
+    def _wanted(self, choices: Choices) -> NDArray[np.float64]:
         """Return the wanted vectors of all edges for each of some choices."""
         wanted = np.zeros((len(choices), len(self.joints), 3))
         for n, states in enumerate(np.transpose(choices)):
             wanted[:, self.edges[n]] += self.shares[n][states]
         return wanted
 
-    def _node_costs(self, node, states, residuals):
+    def _node_costs(
+        self, node: int, states: Sequence[int], residuals: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
         """Return the cost of every orientation of a node.
 
         The other nodes stay as they are, and what does not depend on this
@@ -209,7 +235,7 @@ class Problem:
             2 * slopes + np.diagonal(products) - 2 * products[:, states[node]]
         )
 
-    def costs(self, choices):
+    def costs(self, choices: Choices) -> NDArray[np.float64]:
         """Return the total cost of each of some choices.
 
         Parameters
@@ -229,7 +255,9 @@ class Problem:
         residuals = self._residuals(self._wanted(choices))
         return energies + self.shape_weight * np.sum(residuals**2, axis=(1, 2))
 
-    def solve(self, n_best=1, start=None):
+    def solve(
+        self, n_best: int = 1, start: tuple[int, ...] | None = None
+    ) -> tuple[list[Rated], bool]:
         """Search for the best choices.
 
         If there are few, all are tried. Otherwise the search starts from the
@@ -255,8 +283,9 @@ class Problem:
             less energy and the net is not strained.
         """
         if math.prod(self.sizes) <= MAX_LISTED_CHOICES:
-            choices = list(product(*map(range, self.sizes)))
-            return _pick_best(choices, self.costs(choices), n_best), True
+            everything = list(product(*map(range, self.sizes)))
+            costs = self.costs(everything)
+            return _pick_best(everything, costs, n_best), True
 
         best, lowest = self.solve_quickly(start)
         found = {best: lowest}
@@ -275,8 +304,8 @@ class Problem:
             failed += 1
             if state == best[node]:
                 continue
-            states = [*best[:node], state, *best[node + 1 :]]
-            around = self._improve(states, fixed=node)
+            forced = [*best[:node], state, *best[node + 1 :]]
+            around = self._improve(forced, fixed=node)
             # The others have settled already.
             states = self._improve(around, first=node)
             found[around], cost = self.costs([around, states])
@@ -287,7 +316,9 @@ class Problem:
         choices = _pick_best([*found], np.array([*found.values()]), n_best)
         return choices, lowest <= self.least_energy + MIN_GAIN
 
-    def solve_quickly(self, start=None):
+    def solve_quickly(
+        self, start: tuple[int, ...] | None = None
+    ) -> tuple[tuple[int, ...], float]:
         """Search for a good choice.
 
         The choice is grown from one node outwards, which finds the best one
@@ -310,18 +341,18 @@ class Problem:
         (lowest,) = self.costs([best])
 
         order = self._order()
-        starts = [best]
+        starts: list[Sequence[int]] = [best]
         starts += [
             self._grow(order, state) for state in range(self.sizes[order[0]])
         ]
-        for start in starts:
-            states = self._improve(start)
+        for first in starts:
+            states = self._improve(first)
             (cost,) = self.costs([states])
             if cost < lowest - MIN_GAIN:
                 best, lowest = states, cost
         return best, lowest
 
-    def _order(self):
+    def _order(self) -> list[int]:
         """Return the nodes so that each one is next to earlier ones."""
         order = []
         for seed in range(len(self.sizes)):
@@ -336,7 +367,7 @@ class Problem:
                         queue.append(other)
         return order
 
-    def _grow(self, order, state):
+    def _grow(self, order: list[int], state: int) -> list[int]:
         """Choose node by node the best orientation next to earlier ones."""
         states = {order[0]: state}
         for n in order[1:]:
@@ -347,7 +378,9 @@ class Problem:
             states[n] = first_lowest(costs)
         return [states[n] for n in range(len(states))]
 
-    def _improve(self, states, fixed=None, first=0):
+    def _improve(
+        self, states: Sequence[int], fixed: int | None = None, first: int = 0
+    ) -> tuple[int, ...]:
         """Change single nodes for the better until none is left to change.
 
         The node ``fixed`` keeps its orientation. The search begins with the
@@ -376,7 +409,7 @@ class Problem:
                 unchanged = 0
         return tuple(states)
 
-    def repeated(self, repeats):
+    def repeated(self, repeats: Sequence[int]) -> "Problem":
         """Return the problem for a supercell."""
         cells = list(product(*(range(n) for n in repeats)))
         offset = {cell: k * len(self.sizes) for k, cell in enumerate(cells)}

@@ -6,12 +6,15 @@ atoms themselves, so it needs neither, and it does not matter how the structure
 was made.
 """
 
+from collections.abc import Sequence
 from typing import NamedTuple
 
 import numpy as np
 from ase.geometry import minkowski_reduce
+from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
+from ..blocks.building_block import BuildingBlock
 from ..nets.operations import (
     NetGroup,
     Operations,
@@ -34,7 +37,7 @@ KIND_RADIUS = 4
 N_PROBES = 8
 
 
-def atom_kinds(bbs):
+def atom_kinds(bbs: Sequence[BuildingBlock]) -> list[NDArray[np.int64]]:
     """Number the atoms of blocks so that only equal ones can be images.
 
     Parameters
@@ -47,7 +50,7 @@ def atom_kinds(bbs):
         One for each block. Atoms with the same number are of one element, and
         so are the atoms that they are bonded to, and those behind them.
     """
-    bonded = []
+    bonded: list[list[int]] = []
     for bb in bbs:
         start = len(bonded)
         bonded += [[] for _ in range(bb.n_atoms)]
@@ -78,8 +81,8 @@ class PrimitiveCell(NamedTuple):
         that are their own are the atoms of the smallest cell.
     """
 
-    cell: np.ndarray
-    first: np.ndarray
+    cell: NDArray[np.float64]
+    first: NDArray[np.int64]
 
 
 class PlacedAtoms:
@@ -94,7 +97,12 @@ class PlacedAtoms:
         Only atoms with the same number can be images of each other.
     """
 
-    def __init__(self, positions, cell, kinds):
+    def __init__(
+        self,
+        positions: NDArray[np.float64],
+        cell: NDArray[np.float64],
+        kinds: NDArray[np.int64],
+    ) -> None:
         """Prepare the search for the atom at some place."""
         self.cell, self.kinds = cell, kinds
         inverse = np.linalg.inv(cell)
@@ -106,7 +114,7 @@ class PlacedAtoms:
         numbers, counts = np.unique(kinds, return_counts=True)
         self._rarest = np.flatnonzero(kinds == numbers[np.argmin(counts)])
 
-    def primitive(self):
+    def primitive(self) -> PrimitiveCell:
         """Return the :class:`PrimitiveCell`."""
         for tolerance in TOLERANCES:
             found = self._translations(tolerance)
@@ -116,7 +124,7 @@ class PlacedAtoms:
                 return PrimitiveCell(cell, images.min(axis=0))
         return PrimitiveCell(self.cell, np.arange(len(self.x)))
 
-    def symmetry(self, chosen):
+    def symmetry(self, chosen: NDArray[np.int64]) -> NetGroup:
         """Return the group of all operations and what they do to some atoms.
 
         Parameters
@@ -139,7 +147,7 @@ class PlacedAtoms:
         operations = Operations(*identity, np.zeros((1, 3)))
         return NetGroup(operations, None, (same, same))
 
-    def count_fixed(self, group):
+    def count_fixed(self, group: NetGroup) -> NDArray[np.int64]:
         """Return how many atoms stay where they are under each operation.
 
         By Burnside's lemma, the mean of these numbers over a group is the
@@ -167,12 +175,14 @@ class PlacedAtoms:
                 counts[p, t] = np.count_nonzero(near)
         return counts.ravel()
 
-    def _group(self, chosen, tolerance):
+    def _group(
+        self, chosen: NDArray[np.int64], tolerance: float
+    ) -> NetGroup | None:
         """Return the group for one tolerance, None if there is none."""
-        found = self._translations(tolerance)
-        if found is None:
+        translations = self._translations(tolerance)
+        if translations is None:
             return None
-        shifts, images = found
+        shifts, images = translations
         number = np.full(len(self.x), -1)
         number[chosen] = np.arange(len(chosen))
 
@@ -205,7 +215,13 @@ class PlacedAtoms:
             return None
         return group
 
-    def _match(self, rotation, offset, rows, tolerance):
+    def _match(
+        self,
+        rotation: NDArray[np.int64],
+        offset: NDArray[np.float64],
+        rows: NDArray[np.int64],
+        tolerance: float,
+    ) -> tuple[NDArray[np.int64], NDArray[np.float64]] | None:
         """Return the images of some atoms and the mean of their errors.
 
         None if one of them has no image, or two of them have the same. The
@@ -227,7 +243,13 @@ class PlacedAtoms:
             return None
         return found, errors.mean(axis=0)
 
-    def _offsets(self, rotation, anchor, targets, tolerance):
+    def _offsets(
+        self,
+        rotation: NDArray[np.int64],
+        anchor: int | np.integer,
+        targets: NDArray[np.int64],
+        tolerance: float,
+    ) -> NDArray[np.float64]:
         """Return the offsets that may complete a rotation to an operation."""
         offsets = self.x[targets] - rotation @ self.x[anchor]
         probes = np.linspace(0, len(self.x) - 1, N_PROBES).astype(int)
@@ -235,9 +257,14 @@ class PlacedAtoms:
             wrap_into_cell(self.x[probes] @ rotation.T + offsets[:, None]),
             distance_upper_bound=tolerance * self._stretch,
         )
-        return offsets[np.isfinite(distances).all(axis=1)]
+        likely: NDArray[np.float64] = offsets[
+            np.isfinite(distances).all(axis=1)
+        ]
+        return likely
 
-    def _translations(self, tolerance):
+    def _translations(
+        self, tolerance: float
+    ) -> tuple[NDArray[np.float64], NDArray[np.int64]] | None:
         """Return all translations and the images of all atoms under them.
 
         None if they are no group.
@@ -260,7 +287,8 @@ class PlacedAtoms:
                 more_shifts.append(shifts + len(more_shifts) * (offset - error))
                 more_images.append(image[images])
                 image = step[image]
-            shifts, images = map(np.concatenate, (more_shifts, more_images))
+            shifts = np.concatenate(more_shifts)
+            images = np.concatenate(more_images)
         # A translation as often as there are translations is a lattice vector.
         n = len(shifts)
         exact = np.rint(shifts * n) / n

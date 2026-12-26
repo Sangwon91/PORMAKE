@@ -14,9 +14,13 @@ crystallography and simulation tools can read.
 import copy
 import itertools
 from collections import defaultdict
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
 
 import ase.visualize
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 
 from ..platform import cif
 from .owners import find_owners
@@ -30,13 +34,19 @@ _IMAGE_OFFSETS = list(itertools.product(range(-2, 3), repeat=3))
 _FACE_TOLERANCE = 5e-6
 
 
-def _cells(atoms):
+def _cells(atoms: ase.Atoms) -> NDArray[np.int64]:
     """Return the unit cell in which each atom lies, shape ``(n, 3)``."""
     scaled = atoms.get_scaled_positions(wrap=False)
-    return np.floor(scaled + _FACE_TOLERANCE).astype(int)
+    cells: NDArray[np.int64] = np.floor(scaled + _FACE_TOLERANCE).astype(int)
+    return cells
 
 
-def _periodic_bonds(cell, fractional, pairs, types):
+def _periodic_bonds(
+    cell: NDArray[np.float64],
+    fractional: NDArray[np.float64],
+    pairs: NDArray[np.int64],
+    types: Sequence[str],
+) -> list[cif.Bond]:
     """Guess the lattice image of each bonded atom pair from distances.
 
     Needed for bonds given as atom indices only. A pair listed several
@@ -66,7 +76,7 @@ def _periodic_bonds(cell, fractional, pairs, types):
     for n, (i, j) in enumerate(pairs):
         entries[min(i, j), max(i, j)].append(n)
 
-    bonds = [None] * len(pairs)
+    bonds = [cif.Bond(0, 0, 0.0)] * len(pairs)
     for (i, j), members in entries.items():
         delta = fractional[j] - fractional[i]
         if i == j:
@@ -84,10 +94,8 @@ def _periodic_bonds(cell, fractional, pairs, types):
             if lengths[k] > limit:
                 k = order[0]
             a, b = (int(v) for v in pairs[n])
-            image = images[k] if a == i else -images[k]
-            bonds[n] = cif.Bond(
-                a, b, float(lengths[k]), tuple(image.tolist()), types[n]
-            )
+            x, y, z = (images[k] if a == i else -images[k]).tolist()
+            bonds[n] = cif.Bond(a, b, float(lengths[k]), (x, y, z), types[n])
     return bonds
 
 
@@ -146,12 +154,18 @@ class Framework:
 
     # The bonds and, in fractional coordinates, the vectors between their atoms
     # when the images were given. Frameworks pickled by version 0.2 lack them.
-    _imaged_bonds = None
-    _bond_vectors = None
+    _imaged_bonds: NDArray[np.int64] | None = None
+    _bond_vectors: NDArray[np.float64] | None = None
 
     def __init__(
-        self, atoms, bonds, bond_types, info, wrap=True, bond_images=None
-    ):
+        self,
+        atoms: ase.Atoms,
+        bonds: NDArray[np.int64],
+        bond_types: list[str],
+        info: dict[str, Any],
+        wrap: bool = True,
+        bond_images: ArrayLike | None = None,
+    ) -> None:
         """Store copies of the geometry, bonds, and metadata."""
         # Save data to attributes.
         self.atoms = atoms.copy()
@@ -164,7 +178,7 @@ class Framework:
             self.wrap()
 
     @property
-    def bond_images(self):
+    def bond_images(self) -> NDArray[np.int64] | None:
         """Lattice translations of the bonds, shape ``(n_bonds, 3)``, or None.
 
         They belong to the current ``atoms`` and ``bonds``. Atoms may have been
@@ -179,7 +193,7 @@ class Framework:
         return self._images(self.atoms.get_scaled_positions(wrap=False))
 
     @bond_images.setter
-    def bond_images(self, images):
+    def bond_images(self, images: ArrayLike | None) -> None:
         if images is None:
             self._imaged_bonds = self._bond_vectors = None
             return
@@ -195,7 +209,7 @@ class Framework:
         self._bond_vectors = fractional[j] - fractional[i] + images
         self._n_imaged_atoms = len(self.atoms)
 
-    def _images(self, fractional):
+    def _images(self, fractional: NDArray[np.float64]) -> NDArray[np.int64]:
         """Return the images of all bonds for given fractional coordinates."""
         bonds = np.reshape(self.bonds, (-1, 2))
         wanted = self._wanted_vectors(bonds)
@@ -213,7 +227,7 @@ class Framework:
             ]
         return images.astype(int)
 
-    def _wanted_vectors(self, bonds):
+    def _wanted_vectors(self, bonds: NDArray[np.int64]) -> NDArray[np.float64]:
         """Return the known vector of each bond, NaN for those without one.
 
         A pair of atoms can be bonded through several images. If the number of
@@ -221,6 +235,7 @@ class Framework:
         """
         if (
             self._bond_vectors is None
+            or self._imaged_bonds is None
             or len(self.atoms) != self._n_imaged_atoms
         ):
             return np.full((len(bonds), 3), np.nan)
@@ -244,7 +259,7 @@ class Framework:
         return wanted
 
     @property
-    def atom_slots(self):
+    def atom_slots(self) -> NDArray[np.int64]:
         """The slot that each atom belongs to, shape ``(n_atoms,)``.
 
         They are slots of ``info["topology"]``, in the order of ``atoms``, so
@@ -279,7 +294,7 @@ class Framework:
             )
         return owners.slots
 
-    def wrap(self):
+    def wrap(self) -> None:
         """Fold all atoms into the unit cell.
 
         Atoms move by whole lattice vectors only, so no distance changes.
@@ -289,7 +304,7 @@ class Framework:
         """
         self.atoms.positions -= _cells(self.atoms) @ self.atoms.cell.array
 
-    def _bonds_for_cif(self, fractional):
+    def _bonds_for_cif(self, fractional: NDArray[np.float64]) -> list[cif.Bond]:
         """Return the bonds between atoms at given fractional coordinates."""
         if len(self.bond_types) != len(self.bonds):
             raise ValueError(
@@ -316,7 +331,7 @@ class Framework:
             )
         ]
 
-    def write_cif(self, filename):
+    def write_cif(self, filename: str | Path) -> None:
         """Write the framework to a P1 CIF file.
 
         The file records how the structure was built (topology, building
@@ -351,7 +366,7 @@ class Framework:
             comments=self._cif_comments(),
         )
 
-    def _cif_comments(self):
+    def _cif_comments(self) -> list[str]:
         """Describe the build for the comment block of the CIF file.
 
         A framework that did not come out of a builder lacks some or all
@@ -384,7 +399,7 @@ class Framework:
                 comments.append(f"{name}: {info[key]:.3f}")
         return comments
 
-    def view(self, *args, **kwargs):
+    def view(self, *args: object, **kwargs: object) -> None:
         """Open the framework atoms in an ASE viewer.
 
         Thin convenience wrapper around :func:`ase.visualize.view` for

@@ -4,7 +4,11 @@ This is where scripts written for 0.2 find them. PORMAKE itself takes them from
 the modules below, which hold what this one used to.
 """
 
+from pathlib import Path
+
+import ase
 import numpy as np
+from numpy.typing import NDArray
 
 from ..blocks.block_file import (
     read_building_block_xyz,
@@ -26,7 +30,9 @@ __all__ = [
 ]
 
 
-def bound_values(x, eps=1e-4):
+def bound_values(
+    x: NDArray[np.float64], eps: float = 1e-4
+) -> NDArray[np.float64]:
     """Nudge fractional coordinates away from the exact cell boundary.
 
     Values that sit essentially at 0 or 1 are pushed inward by ``eps``.
@@ -53,7 +59,9 @@ def bound_values(x, eps=1e-4):
     return x
 
 
-def read_cgd(filename, node_symbol="C", edge_center_symbol="O"):
+def read_cgd(
+    filename: str | Path, node_symbol: str = "C", edge_center_symbol: str = "O"
+) -> ase.Atoms:
     """Read a ``.cgd`` net file into an :class:`ase.Atoms` topology.
 
     Returns the geometry that :class:`~pormake.nets.topology.Topology` builds

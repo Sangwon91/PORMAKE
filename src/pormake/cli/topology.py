@@ -2,15 +2,21 @@
 
 import argparse
 import sys
+from typing import TYPE_CHECKING
 
 from . import arguments
 from .messages import explain, show_only_warnings
+
+if TYPE_CHECKING:
+    from ..database import Database
+    from ..nets.topology import Topology
+
 
 # How many rods or sheets are listed for a node, if not asked for more.
 _MOST_LISTED = 20
 
 
-def add_to(commands) -> None:
+def add_to(commands: arguments.Commands) -> None:
     """Describe ``pormake topology`` and its options to the parser of the commands."""
     topology = commands.add_parser(
         "topology",
@@ -49,7 +55,9 @@ def run(args: argparse.Namespace) -> None:
         _print_periodic_blocks(topology, max(args.fits, _MOST_LISTED))
 
 
-def _print_fits(database, topology, n_shown: int) -> None:
+def _print_fits(
+    database: "Database", topology: "Topology", n_shown: int
+) -> None:
     """List the ordinary building blocks that fit best."""
     from ..assembly.builder import GOOD_FIT
     from ..web.blocks import iter_fits
@@ -73,7 +81,7 @@ def _print_fits(database, topology, n_shown: int) -> None:
     print(f"Edge types: any of {n_linkers} linkers, or none")
 
 
-def _print_periodic_blocks(topology, n_shown: int) -> None:
+def _print_periodic_blocks(topology: "Topology", n_shown: int) -> None:
     """List the bundled rods or sheets that can go on the nodes."""
     from ..blocks.periodic_index import find_periodic_blocks
     from ..web.nets import node_coordination

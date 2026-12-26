@@ -3,12 +3,18 @@
 import math
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..assembly.framework import Framework
+    from ..web.defects import Missing
+    from ..web.selection import Blocks, Selection
 
 
 def print_report(
-    framework,
-    selection,
-    blocks,
+    framework: "Framework",
+    selection: "Selection",
+    blocks: "Blocks",
     *,
     path: Path,
     larger: str | None,
@@ -73,7 +79,7 @@ def print_report(
         )
 
 
-def _report_packing(framework) -> None:
+def _report_packing(framework: "Framework") -> None:
     """Print how the structure was packed."""
     packing = framework.info["packing"]
     print(f"  packing: {packing['summary']}")
@@ -90,7 +96,7 @@ def _report_packing(framework) -> None:
         )
 
 
-def _report_missing(missing, n_repeats) -> None:
+def _report_missing(missing: "Missing", n_repeats: int) -> None:
     """Print what was left out, in each repeat of the chosen net."""
     from ..web.nets import format_edge_type
 
@@ -108,7 +114,7 @@ def _report_missing(missing, n_repeats) -> None:
         print(f"pormake: warning: {note}", file=sys.stderr)
 
 
-def _describe_contact(framework) -> str:
+def _describe_contact(framework: "Framework") -> str:
     """Say how close atoms come that are not bonded."""
     contact = framework.info["min_contact"]
     return f"closest contact {100 * contact:.0f}% of the van der Waals distance"
@@ -131,7 +137,7 @@ def _report_symmetrized(info: dict) -> None:
         )
 
 
-def _report_mirrored(framework) -> None:
+def _report_mirrored(framework: "Framework") -> None:
     """Print which blocks were placed as their mirror images, if any."""
     info = framework.info
     mirrored = {info["located_bbs"][i].name for i in info.get("mirrored", ())}
@@ -139,7 +145,9 @@ def _report_mirrored(framework) -> None:
         print(f"  contains mirror images of {', '.join(sorted(mirrored))}")
 
 
-def _report_arrangement(framework, number: int, n_found: int) -> None:
+def _report_arrangement(
+    framework: "Framework", number: int, n_found: int
+) -> None:
     """Print how well rods or sheets fit together."""
     from ..rods_sheets.periodic_builder import find_doubts
 

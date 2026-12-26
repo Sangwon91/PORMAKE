@@ -29,20 +29,27 @@ how they look on the net and not on how the block was drawn. So a block that is
 turned, or whose atoms are numbered differently, gives the same structure.
 """
 
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
 from itertools import product
 
 import numpy as np
+from numpy.typing import NDArray
 
-from .choice import Joint, Problem
+from ..blocks.building_block import BuildingBlock
+from ..nets.topology import Topology
+from .choice import Joint, Problem, Rated
 from .contacts import clash_radii
-from .fits import superimpose
+from .edge_ends import Blocks, EdgeEnds, Image, Permutations, filled
+from .fits import Fit, superimpose
 from .regular_nodes import NodeSymmetry
 from .twist import (
     BEND_WEIGHT,
     CLASH_WEIGHT,
     TWISTS,
+    Groups,
+    Tips,
     axis_frame,
     connection_groups,
     groups_by_slot,
@@ -93,7 +100,7 @@ class NodeChoice:
     """
 
     states: tuple[int, ...]
-    fits: dict
+    fits: dict[int, Fit]
     is_optimal: bool
 
 
@@ -115,34 +122,43 @@ class NodeOrientations:
         Slots of the same shape may share a list.
     """
 
-    def __init__(self, topology, edges, bbs, permutations, fits):
+    def __init__(
+        self,
+        topology: Topology,
+        edges: Sequence[EdgeEnds],
+        bbs: Blocks,
+        permutations: Permutations,
+        fits: Mapping[int, list[Fit]],
+    ) -> None:
         """List the orientations of every node that differ for others."""
         self._topology = topology
         self.slots = [int(i) for i in topology.node_indices]
         self._edges = edges
         self._bbs = bbs
         self._permutations = permutations
-        linkers = [None] * len(bbs)
+        linkers: list[BuildingBlock | None] = [None] * len(bbs)
         for edge in edges:
             linkers[edge.slot] = bbs[edge.slot]
         self._linker_groups = groups_by_slot(linkers)
-        views = {}
+        views: dict[int, _View] = {}
         for slot in self.slots:
             key = id(fits[slot])
             if key not in views:
                 positions = topology.local_structure(slot).positions
-                views[key] = _View(positions, bbs[slot], fits[slot])
+                views[key] = _View(positions, filled(bbs, slot), fits[slot])
         self._views = [views[id(fits[slot])] for slot in self.slots]
         #: The fits that can be chosen for every node.
         self.fits = [view.fits for view in self._views]
         self._sizes = [len(fits) for fits in self.fits]
 
     @property
-    def has_choice(self):
+    def has_choice(self) -> bool:
         """Whether any node can be placed in more than one way."""
         return max(self._sizes) > 1
 
-    def choices(self, net, current=None):
+    def choices(
+        self, net: Topology, current: tuple[int, ...] | None = None
+    ) -> list[list[NodeChoice]]:
         """Return promising choices of one orientation for every node.
 
         Parameters
@@ -170,7 +186,7 @@ class NodeOrientations:
             for joint in joints
         ]
         min_gain = MIN_GAIN_PER_EDGE * len(joints)
-        seen = set()
+        seen: set[tuple[int, ...]] = set()
         choices = []
         for rated, weight in ((joints, CLOSURE_WEIGHT), (bent, 0.0)):
             problem = Problem(self._sizes, rated, weight)
@@ -190,12 +206,14 @@ class NodeOrientations:
         return choices
 
     @cached_property
-    def _symmetry(self):
+    def _symmetry(self) -> NodeSymmetry:
         """The operations of the net, and what they do to the orientations."""
         _, rotations = self._turn(self._topology)
         return NodeSymmetry(self._topology, self.slots, self._bbs, rotations)
 
-    def _regular_first(self, problem, found, tolerance):
+    def _regular_first(
+        self, problem: Problem, found: list[Rated], tolerance: float
+    ) -> list[Rated]:
         """Put choices that keep more of the symmetry before the others.
 
         They must cost as little as the best one, up to a tolerance.
@@ -211,7 +229,7 @@ class NodeOrientations:
         known = {states for states, _ in regular}
         return regular + [pair for pair in found if pair[0] not in known]
 
-    def _choice(self, states, is_optimal):
+    def _choice(self, states: tuple[int, ...], is_optimal: bool) -> NodeChoice:
         """Return a choice together with the fits it stands for."""
         fits = {
             slot: fits[state]
@@ -221,7 +239,9 @@ class NodeOrientations:
         }
         return NodeChoice(states, fits, is_optimal)
 
-    def find_better_supercell(self, net, min_gain):
+    def find_better_supercell(
+        self, net: Topology, min_gain: float
+    ) -> Image | None:
         """Return the smallest supercell that allows a better arrangement.
 
         Only doublings are tried. They cover alternating arrangements, which
@@ -247,7 +267,7 @@ class NodeOrientations:
         if problem.least_energy > wanted:
             return None
 
-        def cost_per_cell(repeats):
+        def cost_per_cell(repeats: Image) -> float:
             """Return the lowest cost found in a supercell, per small cell."""
             _, cost = problem.repeated(repeats).solve_quickly()
             return cost / np.prod(repeats)
@@ -256,7 +276,7 @@ class NodeOrientations:
         best = cost_per_cell((2, 2, 2))
         if best > wanted:
             return None
-        doublings = sorted(product((1, 2), repeat=3), key=np.prod)
+        doublings = sorted(product((1, 2), (1, 2), (1, 2)), key=np.prod)
         return next(
             (
                 repeats
@@ -266,7 +286,7 @@ class NodeOrientations:
             (2, 2, 2),
         )
 
-    def _rate_edges(self, net):
+    def _rate_edges(self, net: Topology) -> list[Joint]:
         """Return the :class:`~pormake.assembly.choice.Joint` of every edge."""
         # Large nets consist of many equal parts, which are rated only once.
         firsts, rotations = self._turn(net)
@@ -288,7 +308,7 @@ class NodeOrientations:
         for edge, axis, first in zip(
             self._edges, axes, _find_firsts(kinds, axes), strict=True
         ):
-            nodes = [numbers[i] for i in edge.nodes]
+            start, stop = nodes = [numbers[i] for i in edge.nodes]
             if first not in rated:
                 rated[first] = _rate_edge(
                     [(self._views[n], rotations[n]) for n in nodes],
@@ -298,10 +318,12 @@ class NodeOrientations:
                     self._linker_groups[edge.slot],
                     self._permutations[edge.slot],
                 )
-            joints.append(Joint(*nodes, edge.image, *rated[first]))
+            joints.append(Joint(start, stop, edge.image, *rated[first]))
         return joints
 
-    def _turn(self, net):
+    def _turn(
+        self, net: Topology
+    ) -> tuple[list[int], list[NDArray[np.float64]]]:
         """Turn the blocks of all nodes into their slots.
 
         Returns
@@ -319,7 +341,9 @@ class NodeOrientations:
         return firsts, [turned[n] for n in firsts]
 
 
-def _find_firsts(kinds, vectors):
+def _find_firsts(
+    kinds: Sequence[Hashable], vectors: Sequence[NDArray[np.float64]]
+) -> list[int]:
     """Return for every part of a net the first part that is equal to it.
 
     Rounded vectors would do as keys, too, but those next to a border of the
@@ -332,7 +356,7 @@ def _find_firsts(kinds, vectors):
     vectors : list of numpy.ndarray
         Those of one kind have the same shape.
     """
-    rows = {}
+    rows: dict[Hashable, list[int]] = {}
     for n, kind in enumerate(kinds):
         rows.setdefault(kind, []).append(n)
     firsts = [0] * len(kinds)
@@ -371,7 +395,9 @@ class _View:
         The atoms around the connection points.
     """
 
-    def __init__(self, slot, bb, fits):
+    def __init__(
+        self, slot: NDArray[np.float64], bb: BuildingBlock, fits: list[Fit]
+    ) -> None:
         """Sort the fits by their looks and drop those that look alike."""
         self._bb = bb
         self.groups = connection_groups(bb)
@@ -394,7 +420,7 @@ class _View:
         # Regular shapes give round numbers. The offset keeps these away from
         # where rounding could go either way.
         keys = np.floor(numbers * 1000 + 0.2371).astype(int)
-        kept = []
+        kept: list[int] = []
         for n in sorted(range(len(fits)), key=lambda n: tuple(keys[n])):
             if all(
                 np.abs(looks[n] - looks[m]).max() > SAME_ORIENTATION
@@ -404,14 +430,14 @@ class _View:
         self._select([fits[n] for n in kept])
         self.arms = arms[kept]
 
-    def _select(self, fits):
+    def _select(self, fits: list[Fit]) -> None:
         """Keep some fits and what is needed to rotate the block for them."""
         self.fits = fits
         self._orders = np.array([fit.permutation for fit in fits])
         hands = np.array([-1.0 if fit.mirrored else 1.0 for fit in fits])
         self._hands = hands[:, np.newaxis, np.newaxis]
 
-    def rotations(self, slot):
+    def rotations(self, slot: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return the matrices that orient the block on a slot.
 
         They include a reflection for mirror images. The slot may have
@@ -419,16 +445,19 @@ class _View:
         """
         points = self._hands * self._points[self._orders]
         rotations, _ = superimpose(slot, points)
-        return self._hands * rotations
+        turns: NDArray[np.float64] = self._hands * rotations
+        return turns
 
-    def _describe_groups(self, rotations):
+    def _describe_groups(
+        self, rotations: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Return numbers that are equal for groups that look the same.
 
         These are the first and second moments of the atoms, weighted with
         their atomic numbers.
         """
-        weights = self.groups.numbers * (self.groups.bonds > 0)
-        weights = weights / np.maximum(weights.sum(axis=1, keepdims=True), 1)
+        numbers = self.groups.numbers * (self.groups.bonds > 0)
+        weights = numbers / np.maximum(numbers.sum(axis=1, keepdims=True), 1)
         weights = weights[self._orders][..., np.newaxis]
         vectors = self.groups.vectors[self._orders] @ rotations[:, np.newaxis]
         first = np.sum(weights * vectors, axis=2)
@@ -436,7 +465,9 @@ class _View:
         # Of the order of 1 angstrom like the others.
         return first, second.reshape(*first.shape[:2], 9) / 3
 
-    def surroundings(self, connection, rotations):
+    def surroundings(
+        self, connection: int, rotations: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.int64]]:
         """Return the atoms around a connection point for every orientation.
 
         Returns
@@ -465,19 +496,33 @@ class _View:
             bonds[:, real],
         )
 
-    def is_open(self, connection):
+    def is_open(self, connection: int) -> NDArray[np.bool_]:
         """Return for every orientation if an open end is at a connection."""
         attached = np.array(self.groups.attached)
-        return attached[self._orders[:, connection]] < 0
+        is_open: NDArray[np.bool_] = attached[self._orders[:, connection]] < 0
+        return is_open
 
-    def tips(self, connection, frame, side, rotations):
+    def tips(
+        self,
+        connection: int,
+        frame: NDArray[np.float64],
+        side: int,
+        rotations: NDArray[np.float64],
+    ) -> Tips:
         """Return what the neighbor at a connection sees."""
         return self.groups.tips(
             self._orders[:, connection], frame, side, rotations
         )
 
 
-def _describe_atoms(bb, rotations):
+#: A node at one end of an edge, and how its block is turned in each of its
+#: orientations.
+type _Placed = tuple[_View, NDArray[np.float64]]
+
+
+def _describe_atoms(
+    bb: BuildingBlock, rotations: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return numbers that tell apart how a rotated block fills space.
 
     These are the third moments of the atoms. They are the lowest ones that
@@ -492,10 +537,23 @@ def _describe_atoms(bb, rotations):
     turned = np.einsum(
         "ijk,mia,mjb,mkc->mabc", moments, *[rotations] * 3, optimize=True
     )
-    return turned.reshape(len(rotations), -1)
+    numbers: NDArray[np.float64] = turned.reshape(len(rotations), -1)
+    return numbers
 
 
-def _rate_edge(ends, edge, axis, linker, groups, permutation):
+def _rate_edge(
+    ends: Sequence[_Placed],
+    edge: EdgeEnds,
+    axis: NDArray[np.float64],
+    linker: BuildingBlock | None,
+    groups: Groups | None,
+    permutation: NDArray[np.int64] | None,
+) -> tuple[
+    NDArray[np.float64],
+    NDArray[np.float64],
+    NDArray[np.float64],
+    NDArray[np.float64],
+]:
     """Return all but the place of the joint that an edge makes.
 
     ``ends`` holds the :class:`_View` and the rotations of the nodes
@@ -514,7 +572,7 @@ def _rate_edge(ends, edge, axis, linker, groups, permutation):
         start, stop = linker.connection_points[order]
         length = np.linalg.norm(stop - start)
 
-    if linker is None or groups.joins_nodes:
+    if linker is None or groups is None or groups.joins_nodes:
         # The nodes face each other.
         energies = joint_energy(
             first[:, np.newaxis], second[np.newaxis], length
@@ -525,15 +583,15 @@ def _rate_edge(ends, edge, axis, linker, groups, permutation):
     else:
         # The linker is free to turn, so every angle between the nodes and
         # the linker is possible, but not independently of each other.
-        energies = []
+        both = []
         own_frame = axis_frame(stop - start)
         for tips, point, side in zip(
             (first, second), order, (-1, 1), strict=True
         ):
             own = groups.tips(point, own_frame, side).turned(TWISTS)
-            energies.append(joint_energy(tips[:, np.newaxis], own))
-        best = energies[0].min() + energies[1].min()
-        energies = np.min(energies[0][:, np.newaxis] + energies[1], axis=-1)
+            both.append(joint_energy(tips[:, np.newaxis], own))
+        best = both[0].min() + both[1].min()
+        energies = np.min(both[0][:, np.newaxis] + both[1], axis=-1)
 
     starts, stops = (
         view.arms[:, connection]
@@ -548,7 +606,9 @@ def _rate_edge(ends, edge, axis, linker, groups, permutation):
     )
 
 
-def _count_lonely(ends, edge, groups):
+def _count_lonely(
+    ends: Sequence[_Placed], edge: EdgeEnds, groups: Groups | None
+) -> NDArray[np.float64]:
     """Return what the atoms cost that lose their partner on an edge.
 
     The table has the form of that of :func:`_overlap`. A linker is turned so
@@ -560,15 +620,17 @@ def _count_lonely(ends, edge, groups):
     )
     first, second = first[:, np.newaxis], second[np.newaxis]
     if groups is None:
-        return LONELY_WEIGHT * (first != second)
+        direct: NDArray[np.float64] = LONELY_WEIGHT * (first != second)
+        return direct
     one, other = (atom < 0 for atom in groups.attached)
-    return LONELY_WEIGHT * np.minimum(
+    costs: NDArray[np.float64] = LONELY_WEIGHT * np.minimum(
         (first != one) + 1 * (second != other),
         (first != other) + 1 * (second != one),
     )
+    return costs
 
 
-def _overlap(ends, edge):
+def _overlap(ends: Sequence[_Placed], edge: EdgeEnds) -> NDArray[np.float64]:
     """Return how much two blocks joined without a linker overlap.
 
     The rows stand for the orientations of the first block, the columns for
@@ -594,6 +656,6 @@ def _overlap(ends, edge):
     return table
 
 
-def _reach(arms, extra):
+def _reach(arms: NDArray[np.float64], extra: float) -> NDArray[np.float64]:
     """Return vectors made longer by a fixed amount."""
     return arms * (1 + extra / np.linalg.norm(arms, axis=1, keepdims=True))

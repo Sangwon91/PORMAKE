@@ -65,6 +65,7 @@ USES = {
     },
     "cli": {
         "platform": "it sets which messages the terminal shows",
+        "nets": "it describes nets",
         "blocks": "it lists rods and sheets",
         "database": "it finds nets and blocks by name",
         "assembly": "it builds",
@@ -86,15 +87,8 @@ MAX_LINES = 1000
 # Modules that were longer already, and how many lines they may have. Lower the
 # number when a module gets shorter, and add none.
 LONG_MODULES = {
-    "assembly/equivalence.py": 1300,
-    "assembly/rigid_blocks.py": 1800,
-    "assembly/settling.py": 1400,
-    "assembly/twist.py": 1250,
     "database/graph_isomorphism.py": 1250,
     "decomposer/disorder.py": 1200,
-    "nets/connectivity.py": 1300,
-    "nets/topology.py": 1100,
-    "packing/packing.py": 1850,
     "rods_sheets/mixed_nets.py": 1550,
     "web/app.py": 1350,
 }

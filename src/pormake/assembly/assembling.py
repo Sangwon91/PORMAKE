@@ -4,22 +4,31 @@ Which way every node is turned is decided elsewhere. What is left is the geometr
 size of the cell, the places of the nodes, and the linkers between them.
 """
 
-import numpy as np
+from collections.abc import Sequence
 
+import numpy as np
+from numpy.typing import NDArray
+
+from ..blocks.building_block import BuildingBlock
+from ..nets.topology import Topology
 from ..platform.local_structure import LocalStructure
 from .draft import Draft, connect, groups_of
+from .edge_ends import Blocks, EdgeEnds, Permutations, filled
 from .layers import pack
-from .twist import lay_linkers
+from .laying_linkers import lay_linkers
+from .locator import Locator
+from .task import Task
+from .twist import Groups
 
 
 def assemble(
-    task,
-    blocks,
-    permutations,
-    mirrored,
-    align,
-    shifted=None,
-):
+    task: Task,
+    blocks: list[BuildingBlock | None],
+    permutations: list[NDArray[np.int64] | None],
+    mirrored: tuple[int, ...],
+    align: bool,
+    shifted: Draft | None = None,
+) -> Draft:
     """Put the framework together for given node orientations.
 
     Parameters
@@ -66,6 +75,7 @@ def assemble(
     for edge in edges:
         located_bbs[edge.slot] = blocks[edge.slot]
 
+    groups: list[Groups | None] | None = None
     if align:
         if shifted is None:
             _close_gaps(net, edges, located_bbs, permutations)
@@ -74,12 +84,12 @@ def assemble(
             edges, net.atoms.cell[:], located_bbs, permutations, groups
         )
         for slot, linker in linkers.items():
-            groups[slot] = groups[slot].moved(linker)
+            groups[slot] = filled(groups, slot).moved(linker)
     else:
         linkers = place_linkers(
             options.locator, net, edges, located_bbs, permutations
         )
-        groups = None
+
     for slot, linker in linkers.items():
         located_bbs[slot] = linker
     pack(net, located_bbs, options.gap, topology.atoms.cell[:])
@@ -95,7 +105,9 @@ def assemble(
     )
 
 
-def _place_nodes(locator, net, blocks, permutations):
+def _place_nodes(
+    locator: Locator, net: Topology, blocks: Blocks, permutations: Permutations
+) -> tuple[list[BuildingBlock | None], list[float]]:
     """Fit the node blocks to the scaled net and move them into place.
 
     Returns
@@ -105,11 +117,11 @@ def _place_nodes(locator, net, blocks, permutations):
     rmsds : list of float
         Deviation of every node from its slot.
     """
-    located_bbs = [None] * net.n_slots
+    located_bbs: list[BuildingBlock | None] = [None] * net.n_slots
     rmsds = []
     for i in net.node_indices:
         located, rmsd = locator.locate_with_permutation(
-            net.local_structure(i), blocks[i], permutations[i]
+            net.local_structure(i), filled(blocks, i), filled(permutations, i)
         )
         located.set_centroid(net.atoms.positions[i])
         located_bbs[i] = located
@@ -117,7 +129,12 @@ def _place_nodes(locator, net, blocks, permutations):
     return located_bbs, rmsds
 
 
-def _close_gaps(net, edges, bbs, permutations):
+def _close_gaps(
+    net: Topology,
+    edges: Sequence[EdgeEnds],
+    bbs: Blocks,
+    permutations: Permutations,
+) -> None:
     """Shift the node blocks so that the gaps between blocks are smallest.
 
     The scaler hardly feels it when a node leaves the plane of its neighbors,
@@ -144,10 +161,8 @@ def _close_gaps(net, edges, bbs, permutations):
     pulls = np.zeros((len(number), 3))
     for edge in edges:
         start, stop = (
-            bbs[node].connection_points[permutations[node][connection]]
-            for node, connection in zip(
-                edge.nodes, edge.connections, strict=True
-            )
+            filled(bbs, node).connection_points[point]
+            for node, point in edge.points(permutations)
         )
         gap = stop + np.array(edge.image) @ cell - start
         linker = bbs[edge.slot]
@@ -162,10 +177,17 @@ def _close_gaps(net, edges, bbs, permutations):
 
     shifts = np.linalg.solve(matrix, pulls)
     for slot, n in number.items():
-        bbs[slot].set_centroid(bbs[slot].centroid + shifts[n])
+        bb = filled(bbs, slot)
+        bb.set_centroid(bb.centroid + shifts[n])
 
 
-def place_linkers(locator, net, edges, bbs, permutations):
+def place_linkers(
+    locator: Locator,
+    net: Topology,
+    edges: Sequence[EdgeEnds],
+    bbs: Blocks,
+    permutations: Permutations,
+) -> dict[int, BuildingBlock]:
     """Lay every linker between its nodes, at whatever twist results.
 
     Parameters
@@ -188,18 +210,17 @@ def place_linkers(locator, net, edges, bbs, permutations):
     """
     laid = {}
     for edge in edges:
-        if bbs[edge.slot] is None:
+        linker = bbs[edge.slot]
+        if linker is None:
             continue
         start, stop = (
-            bbs[node].connection_points[permutations[node][connection]]
-            for node, connection in zip(
-                edge.nodes, edge.connections, strict=True
-            )
+            filled(bbs, node).connection_points[point]
+            for node, point in edge.points(permutations)
         )
         stop = stop + np.array(edge.image) @ net.atoms.cell[:]
         target = LocalStructure(np.array([start, stop]), edge.nodes)
         located, _ = locator.locate_with_permutation(
-            target, bbs[edge.slot], permutations[edge.slot]
+            target, linker, filled(permutations, edge.slot)
         )
         located.set_centroid((start + stop) / 2)
         laid[edge.slot] = located
