@@ -138,7 +138,6 @@ def _raise_unpaired(task: ParallelTask, edges: list[Edge]) -> NoReturn:
             sorted({len(pose.ports[end]) for pose in task.poses[node]})
             for node, end in zip(edge.nodes, edge.ends, strict=True)
         ]
-        linker = task.linker_bbs[edge.slot]
         size = 2 * task.linkers[edge.slot].size
         if counts[0] != counts[1] or any(
             n % (size // 2) for n in counts[0] + counts[1]
@@ -155,7 +154,7 @@ def _raise_unpaired(task: ParallelTask, edges: list[Edge]) -> NoReturn:
     raise PeriodicBuildError(
         "no arrangement pairs up all connection points on the edge slots "
         f"{[edge.slot for edge in edges]} with the linkers {names}; the "
-        f"distances between the connection points of {linker} do not "
+        f"distances between the connection points of {names[-1]} do not "
         "occur in the blocks"
     )
 

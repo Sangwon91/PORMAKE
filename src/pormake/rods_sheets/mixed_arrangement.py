@@ -9,6 +9,7 @@ from numpy.typing import NDArray
 
 from ..assembly.capping import suit_caps
 from ..assembly.framework import Framework
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.repeats import read_edges
 from ..nets.topology import Topology
@@ -90,7 +91,8 @@ class Arrangement:
         for slot in order:
             step = tuple(net.steps[slot].tolist())
             for body in bodies[net.originals[slot]]:
-                block = _moved(solution.blocks[body], np.array(step) @ small)
+                shift = np.array(step) @ small
+                block = solution.blocks[body].transformed(np.eye(3), shift)
                 pieces.append(Piece(slot, body, step, block))
         if stand_ins:
             pieces = self._with_stand_ins(pieces, stand_ins)
@@ -136,24 +138,32 @@ class Arrangement:
             if piece.slot not in stand_ins:
                 continue
             given, origin = stand_ins[piece.slot], self.origins[piece.body]
-            new = given
-            if isinstance(new, PeriodicBlock) and isinstance(
-                origin.block, PeriodicBlock
-            ):
-                # A rod or sheet can have several periods of the block.
-                repeats = origin.repeats or [1] * new.periodicity
-                periods = np.array(repeats)[:, np.newaxis] * new.lattice
-                new = new.fitted(repeats, periods)
-                new.replaces = origin.block
             there = self._find_neighbors(piece, pieces, at, stand_ins)
-            changed[k] = _in_place_of(
-                origin.block,
-                piece.block,
-                suit_caps(new, there, there),
-                self.is_mirrored[piece.body],
+            turn, shift = _way_between(
+                origin.block, piece.block, self.is_mirrored[piece.body]
             )
-            if isinstance(given, PeriodicBlock):
-                changed[k].replaces = given.replaces
+            match given, origin.block, piece.block:
+                case (
+                    PeriodicBlock(),
+                    PeriodicBlock() as original,
+                    PeriodicBlock() as placed,
+                ):
+                    # A rod or sheet can have several periods of the block.
+                    repeats = origin.repeats or [1] * given.periodicity
+                    periods = np.array(repeats)[:, np.newaxis] * given.lattice
+                    new = given.fitted(repeats, periods)
+                    new.replaces = original
+                    new = suit_caps(new, there, there).transformed(turn, shift)
+                    new = _with_lattice_of(placed, new)
+                    new.replaces = given.replaces
+                    changed[k] = new
+                case (
+                    (BuildingBlock(), _, _)
+                    | (_, BuildingBlock(), _)
+                    | (_, _, BuildingBlock())
+                ):
+                    new = suit_caps(given, there, there)
+                    changed[k] = new.transformed(turn, shift)
         return [
             Piece(piece.slot, piece.body, piece.step, changed[k])
             if k in changed
@@ -201,8 +211,6 @@ class Arrangement:
                 places[slot] = blocks[body].connection_points.mean(axis=0)
         for node, (body, points) in self.strand_nodes.items():
             rod = blocks[body]
-            if not isinstance(rod, PeriodicBlock):
-                continue
             own = rod.connection_points
             middle = own.mean(axis=0)
             along = np.linalg.pinv(rod.lattice) @ rod.lattice
@@ -224,55 +232,42 @@ class Arrangement:
         )
 
 
-def _moved(block: Block, shift: NDArray[np.float64]) -> Block:
-    """Return a copy of a block that is shifted."""
-    if isinstance(block, PeriodicBlock):
-        return block.transformed(np.eye(3), shift)
-    copy = block.copy()
-    copy.atoms.set_positions(block.atoms.positions + shift)
-    return copy
-
-
-def _in_place_of(
-    original: Block,
-    placed: Block,
-    new: Block,
-    is_mirrored: bool,
-) -> Block:
-    """Move a block to where another one was put that had its connection points.
+def _way_between(
+    original: Block, placed: Block, is_mirrored: bool
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return the turn and the shift that took a block to where it is.
 
     Parameters
     ----------
     original, placed : BuildingBlock or PeriodicBlock
         The same block before and after it was moved.
-    new : BuildingBlock or PeriodicBlock
-        What lies like ``original``.
     is_mirrored : bool
         Whether ``placed`` is the mirror image.
     """
     start, end = original.atoms.positions, placed.atoms.positions
     centers = start.mean(axis=0), end.mean(axis=0)
     covariance = (start - centers[0]).T @ (end - centers[1])
-    if isinstance(original, PeriodicBlock) and isinstance(
-        placed, PeriodicBlock
-    ):
-        covariance += original.bond_vectors.T @ placed.bond_vectors
+    match original, placed:
+        case PeriodicBlock(), PeriodicBlock():
+            covariance += original.bond_vectors.T @ placed.bond_vectors
+        case (BuildingBlock(), _) | (_, BuildingBlock()):
+            # The atoms of a finite block say everything.
+            pass
     u, _, vt = np.linalg.svd(covariance)
     if (np.linalg.det(u @ vt) < 0) != is_mirrored:
         u[:, 2] *= -1
     turn = u @ vt
-    shift = centers[1] - centers[0] @ turn
-    if not isinstance(new, PeriodicBlock) or not isinstance(
-        placed, PeriodicBlock
-    ):
-        moved = new.copy()
-        moved.atoms.set_positions(new.atoms.positions @ turn + shift)
-        return moved
-    whole = new.transformed(turn, shift)
-    basis = np.rint(placed.lattice @ np.linalg.pinv(whole.lattice)).astype(int)
+    return turn, centers[1] - centers[0] @ turn
+
+
+def _with_lattice_of(
+    placed: PeriodicBlock, block: PeriodicBlock
+) -> PeriodicBlock:
+    """Return a rod or sheet with exactly the lattice of another one."""
+    basis = np.rint(placed.lattice @ np.linalg.pinv(block.lattice)).astype(int)
     middle = placed.connection_points.mean(axis=0)
     return (
-        with_lattice(whole, basis)
+        with_lattice(block, basis)
         .transformed(np.eye(3), -middle)
         .fitted([1] * len(basis), placed.lattice)
         .transformed(np.eye(3), middle)

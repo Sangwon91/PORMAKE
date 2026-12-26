@@ -206,7 +206,7 @@ def _arrange_by(
 
 
 def _doubled_everywhere(
-    topology: Topology, bbs: Sequence[Block | None], net_axes: list[int]
+    _topology: Topology, _bbs: Sequence[Block | None], net_axes: list[int]
 ) -> Iterator[tuple[Image, None]]:
     """Yield twice the period in every direction, if there are two."""
     if len(net_axes) == 2:
