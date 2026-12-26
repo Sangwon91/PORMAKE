@@ -880,78 +880,104 @@ class _Search:
 
         Returns whether there is any.
         """
-        images = self.images
-        links = []
-        for one in alike:
-            n = one.members[0]
-            found = {}
-            for g in self.full[images.images[self.full, name] == n]:
-                for order in one.images:
-                    for new, sense, shift in images.step(g, name, order):
-                        if new in one.images:
-                            key = (
-                                order,
-                                new,
-                                sense,
-                                round(np.degrees(shift) / 8 + 0.2) % 45,
-                            )
-                            found.setdefault(key, (order, new, sense, shift))
-            if not found:
-                return False
-            links.append(list(found.values()))
-        # What suits one of the sets may suit all.
-        candidates = []
-        for one, options in zip(alike, links, strict=True):
-            n = one.members[0]
-            order, new, sense, shift = next(
-                (o for o in options if o[1] == orders[n]), options[0]
-            )
-            candidate = order, sense * (twists[n] - shift)
-            if not any(
-                order == other and _apart(candidate[1], twist) < SAME_TWIST
-                for other, twist in candidates
-            ):
-                candidates.append(candidate)
-
+        links = [self._links_to(name, one) for one in alike]
+        if not all(links):
+            return False
+        candidates = _common_states(alike, links, orders, twists)
         best = None
-        for order, twist in candidates[:MAX_COMMON_TWISTS]:
+        for candidate in candidates[:MAX_COMMON_TWISTS]:
             states = orders.copy(), twists.copy()
-            for _ in range(2):
-                for one, options in zip(alike, links, strict=True):
-                    fitting = [o for o in options if o[0] == order]
-                    if not one.is_free and not self.linkers.is_straight[name]:
-                        fitting = [
-                            o
-                            for o in fitting
-                            if np.any(
-                                (one.states[0] == o[1])
-                                & (
-                                    _apart(one.states[1], o[2] * twist + o[3])
-                                    < SAME_TWIST
-                                )
-                            )
-                        ]
-                    if not fitting:
-                        break
-                    self._choose(
-                        one,
-                        (
-                            np.array([o[1] for o in fitting]),
-                            np.array([o[2] * twist + o[3] for o in fitting]),
-                        ),
-                        *states,
-                    )
-                else:
-                    continue
-                break
-            else:
-                (energy,) = self.energy(sets, *(s[None] for s in states))
-                if best is None or _nearly(energy, len(orders)) < best[0]:
-                    best = energy, states
+            if not self._follow(name, alike, links, candidate, *states):
+                continue
+            (energy,) = self.energy(sets, *(s[None] for s in states))
+            if best is None or _nearly(energy, len(orders)) < best[0]:
+                best = energy, states
         if best is None:
             return False
         orders[:], twists[:] = best[1]
         return True
+
+    def _links_to(self, name, one):
+        """Return how the state of a linker gives that of a set.
+
+        Returns
+        -------
+        list of tuple
+            For every way in which the net maps linker ``name`` to the first one
+            of the set: the order of ``name``, that of the set, and the sense and
+            the shift which turn the twist of ``name`` into that of the set.
+        """
+        images = self.images
+        n = one.members[0]
+        found = {}
+        for g in self.full[images.images[self.full, name] == n]:
+            for order in one.images:
+                for new, sense, shift in images.step(g, name, order):
+                    if new in one.images:
+                        key = (
+                            order,
+                            new,
+                            sense,
+                            round(np.degrees(shift) / 8 + 0.2) % 45,
+                        )
+                        found.setdefault(key, (order, new, sense, shift))
+        return list(found.values())
+
+    def _follow(self, name, alike, links, candidate, orders, twists):
+        """Give sets the states that follow from a state of one linker.
+
+        ``orders`` and ``twists`` are changed. Returns whether every set may
+        have such a state.
+        """
+        order, twist = candidate
+        for _ in range(2):
+            for one, options in zip(alike, links, strict=True):
+                fitting = [o for o in options if o[0] == order]
+                if not one.is_free and not self.linkers.is_straight[name]:
+                    fitting = [
+                        o
+                        for o in fitting
+                        if np.any(
+                            (one.states[0] == o[1])
+                            & (
+                                _apart(one.states[1], o[2] * twist + o[3])
+                                < SAME_TWIST
+                            )
+                        )
+                    ]
+                if not fitting:
+                    return False
+                self._choose(
+                    one,
+                    (
+                        np.array([o[1] for o in fitting]),
+                        np.array([o[2] * twist + o[3] for o in fitting]),
+                    ),
+                    orders,
+                    twists,
+                )
+        return True
+
+
+def _common_states(alike, links, orders, twists):
+    """Return the states of one linker that give some set the state it has.
+
+    What suits one of the sets may suit all. ``links`` holds for every set what
+    :meth:`_Search._links_to` returns.
+    """
+    candidates = []
+    for one, options in zip(alike, links, strict=True):
+        n = one.members[0]
+        order, _, sense, shift = next(
+            (o for o in options if o[1] == orders[n]), options[0]
+        )
+        candidate = order, sense * (twists[n] - shift)
+        if not any(
+            order == other and _apart(candidate[1], twist) < SAME_TWIST
+            for other, twist in candidates
+        ):
+            candidates.append(candidate)
+    return candidates
 
 
 def max_energy(energy, n):
@@ -1027,6 +1053,43 @@ def arrange_linkers(topology, linkers, bbs, twists):
     symmetry = symmetry_of(topology)
     if not symmetry.is_small:
         return None
+    full, targets = _find_operations(topology, linkers, bbs, symmetry)
+    if len(full) == 1 or not _is_closed(symmetry.group, full):
+        return None
+
+    images = _Images(linkers, targets, symmetry.turns)
+    search = _Search(images, full, twists)
+    if search.n_classes == linkers.n:
+        return None
+    given = search.energy_of(twists)
+    n_given = search.count_given_kinds()
+    tolerance = SAME_ENERGY * linkers.n
+    if (
+        n_given == search.n_classes
+        and given <= search.lowest_energy() + tolerance
+    ):
+        return None
+    best = _search_groups(search, symmetry.groups(full, linkers.slots), given)
+    if (
+        best is not None
+        and n_given <= best.n_kinds
+        and given <= best.energy + tolerance
+    ):
+        return None
+    return best and replace(best, n_given=n_given)
+
+
+def _find_operations(topology, linkers, bbs, symmetry):
+    """Return the operations of the net that the blocks have as well.
+
+    Returns
+    -------
+    full : numpy.ndarray of int
+        Their numbers.
+    targets : numpy.ndarray of int, shape (n_operations, n_linkers)
+        The linker that every operation of the net brings each one to, or -1 for
+        an empty edge.
+    """
     keeps = _keep_nodes(
         topology.node_indices,
         bbs,
@@ -1040,67 +1103,80 @@ def arrange_linkers(topology, linkers, bbs, twists):
     targets = numbers[symmetry.images[:, linkers.slots]]
     keeps &= (targets >= 0).all(axis=1)
     keeps &= (linkers.kinds[targets] == linkers.kinds).all(axis=1)
-    full = np.flatnonzero(keeps)
-    if len(full) == 1 or not _is_closed(symmetry.group, full):
-        return None
+    return np.flatnonzero(keeps), targets
 
-    images = _Images(linkers, targets, symmetry.turns)
-    search = _Search(images, full, twists)
-    if search.n_classes == linkers.n:
-        return None
-    given = least = search.energy_of(twists)
-    n_given = search.count_given_kinds()
-    tolerance = SAME_ENERGY * linkers.n
-    if (
-        n_given == search.n_classes
-        and given <= search.lowest_energy() + tolerance
-    ):
-        return None
+
+def _search_groups(search, groups, least):
+    """Return the most regular arrangement that any group of operations gives.
+
+    Parameters
+    ----------
+    search : _Search
+        The linkers and how the net maps them.
+    groups : iterable
+        Operations of every group, as
+        :meth:`~pormake.assembly.net_symmetry.NetSymmetry.groups` yields them.
+    least : float
+        Lowest energy that is known.
+
+    Returns
+    -------
+    Arrangement or None
+        None if all have too much energy.
+    """
+    linkers = search.linkers
     found, tried = [], set()
     best = None
-    levels = itertools.groupby(
-        symmetry.groups(full, linkers.slots), key=images.n_sets
-    )
-    for _, level in levels:
-        level_found = []
-        for members in level:
-            if linkers.n_distances > MAX_DISTANCES:
-                break
-            sets = images.sets(members)
-            if sets is None:
-                continue
-            key = tuple(one.key for one in sets)
-            if key in tried:
-                continue
-            tried.add(key)
-            arrangement = search.arrange(sets, len(members))
-            least = min(least, arrangement.energy)
-            level_found.append((arrangement, sets))
-        found += [arrangement for arrangement, _ in level_found]
-        for _ in range(min(MAX_ALIKE, len(level_found))):
-            energies = [arrangement.energy for arrangement, _ in level_found]
-            arrangement, sets = level_found.pop(
-                _first_lowest(energies, linkers.n)
-            )
-            if (
-                len(sets) > search.n_classes
-                and linkers.n_distances <= MAX_DISTANCES
-            ):
-                alike = search.arrange_alike(sets, arrangement)
-                if alike is not None:
-                    found.append(alike)
+    for _, level in itertools.groupby(groups, key=search.images.n_sets):
+        tested = _arrange_in_groups(search, level, tried)
+        found += [arrangement for arrangement, _ in tested]
+        least = min([least, *(arrangement.energy for arrangement, _ in tested)])
+        found += _make_alike(search, tested)
         best = _most_regular(found, max_energy(least, linkers.n))
         # Smaller groups only make more linkers differ.
         is_done = best is not None and best.n_kinds == search.n_classes
         if is_done or linkers.n_distances > MAX_DISTANCES:
             break
-    if (
-        best is not None
-        and n_given <= best.n_kinds
-        and given <= best.energy + tolerance
-    ):
-        return None
-    return best and replace(best, n_given=n_given)
+    return best
+
+
+def _arrange_in_groups(search, groups, tried):
+    """Return an arrangement, and the sets of linkers in it, for each group.
+
+    ``tried`` holds the keys of the sets that were arranged before. Those are
+    left out, and new ones are added.
+    """
+    found = []
+    for members in groups:
+        if search.linkers.n_distances > MAX_DISTANCES:
+            break
+        sets = search.images.sets(members)
+        if sets is None:
+            continue
+        key = tuple(one.key for one in sets)
+        if key in tried:
+            continue
+        tried.add(key)
+        found.append((search.arrange(sets, len(members)), sets))
+    return found
+
+
+def _make_alike(search, tested):
+    """Return the best arrangements with all linkers of a type made alike."""
+    remaining, found = list(tested), []
+    for _ in range(min(MAX_ALIKE, len(remaining))):
+        energies = [arrangement.energy for arrangement, _ in remaining]
+        arrangement, sets = remaining.pop(
+            _first_lowest(energies, search.linkers.n)
+        )
+        if (
+            len(sets) > search.n_classes
+            and search.linkers.n_distances <= MAX_DISTANCES
+        ):
+            alike = search.arrange_alike(sets, arrangement)
+            if alike is not None:
+                found.append(alike)
+    return found
 
 
 def _most_regular(arrangements, limit):

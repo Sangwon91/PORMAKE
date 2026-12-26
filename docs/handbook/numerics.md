@@ -55,18 +55,18 @@
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
-| `SMALL_STRAIN` | 1.0 | `src/pormake/assembly/builder.py` | Below this strain per edge, no further arrangement is built |
-| `MAX_ROUNDS` | 3 | `src/pormake/assembly/builder.py` | How often orientations are chosen anew for the net that the last choice gave. It ends earlier when a round finds nothing better |
-| `SAME_STRAIN` | 0.02 | `src/pormake/assembly/builder.py` | Structures whose strain differs by less than this fraction are equally good. The one whose nodes and net fit best is taken |
-| `SAME_FIT` | 1e-3 | `src/pormake/assembly/builder.py` | If the sum of `max_rmsd` and `relax_obj` differs by less than this too, the first one is taken, and not the one that rounding errors prefer |
-| `MIN_CONTACT_GAIN` | 0.05 | `src/pormake/assembly/builder.py` | If atoms overlap, mirror images are used when they remove the overlap or raise the closest contact by this fraction of the van der Waals distance |
-| `MIN_GAIN_OF_SUPERCELL` | 0.1 | `src/pormake/assembly/builder.py` | A larger cell is tried when it promises to save this much strain per edge, and this fraction of all strain. It is taken when the finished structure saves this much per bond between blocks (this fraction, if the strain is above 1) and has no new overlap |
-| `SAME_CONTACT` | 0.01 | `src/pormake/assembly/builder.py` | If atoms overlap in the cell of the net already, a larger cell may bring them closer by this fraction of the van der Waals distance |
+| `SMALL_STRAIN` | 1.0 | `src/pormake/assembly/arranging.py` | Below this strain per edge, no further arrangement is built |
+| `MAX_ROUNDS` | 3 | `src/pormake/assembly/arranging.py` | How often orientations are chosen anew for the net that the last choice gave. It ends earlier when a round finds nothing better |
+| `SAME_STRAIN` | 0.02 | `src/pormake/assembly/draft.py` | Structures whose strain differs by less than this fraction are equally good. The one whose nodes and net fit best is taken |
+| `SAME_FIT` | 1e-3 | `src/pormake/assembly/draft.py` | If the sum of `max_rmsd` and `relax_obj` differs by less than this too, the first one is taken, and not the one that rounding errors prefer |
+| `MIN_CONTACT_GAIN` | 0.05 | `src/pormake/assembly/mirroring.py` | If atoms overlap, mirror images are used when they remove the overlap or raise the closest contact by this fraction of the van der Waals distance |
+| `MIN_GAIN_OF_SUPERCELL` | 0.1 | `src/pormake/assembly/cells.py` | A larger cell is tried when it promises to save this much strain per edge, and this fraction of all strain. It is taken when the finished structure saves this much per bond between blocks (this fraction, if the strain is above 1) and has no new overlap |
+| `SAME_CONTACT` | 0.01 | `src/pormake/assembly/cells.py` | If atoms overlap in the cell of the net already, a larger cell may bring them closer by this fraction of the van der Waals distance |
 | `MAX_ENLARGED_ATOMS` | 5000 | `src/pormake/assembly/builder.py` | Up to this many atoms, a larger cell is tried without asking. It limits time, and the size of what a user has to simulate. `max_enlarged_atoms` of `Builder.build` changes it |
-| `MAX_SOUND_STRAIN` | 4.0 | `src/pormake/assembly/builder.py` | A warning follows if this much strain per bond is left after the blocks settled. It is that of bonds that are all bent by 30 degrees. Without it, blocks that do not suit a net could go unnoticed, because settling removes most overlaps |
-| `GOOD_FIT` | 0.3 | `src/pormake/assembly/builder.py` | For a node block with a larger RMSD, a warning follows and no larger cell is considered. A triangular prism on an octahedral node has 0.42. The web page and `pormake topology` use the same limit |
-| `MAX_EXCESS_RMSD` | 0.1 | `src/pormake/assembly/builder.py` | Permutations given by the user are reported when their RMSD exceeds the best one by this and by the next value |
-| `MAX_EXCESS_RATIO` | 2.0 | `src/pormake/assembly/builder.py` | The factor that belongs to it |
+| `MAX_SOUND_STRAIN` | 4.0 | `src/pormake/assembly/report.py` | A warning follows if this much strain per bond is left after the blocks settled. It is that of bonds that are all bent by 30 degrees. Without it, blocks that do not suit a net could go unnoticed, because settling removes most overlaps |
+| `GOOD_FIT` | 0.3 | `src/pormake/assembly/fits.py` | For a node block with a larger RMSD, a warning follows and no larger cell is considered. A triangular prism on an octahedral node has 0.42. The web page and `pormake topology` use the same limit |
+| `MAX_EXCESS_RMSD` | 0.1 | `src/pormake/assembly/build_input.py` | Permutations given by the user are reported when their RMSD exceeds the best one by this and by the next value |
+| `MAX_EXCESS_RATIO` | 2.0 | `src/pormake/assembly/build_input.py` | The factor that belongs to it |
 | `MIN_VOLUME_FRACTION` | 0.3 | `src/pormake/assembly/scaler.py` | A net that shrinks below this fraction of its regular volume is folding up. Sound frameworks keep more |
 | `FOLDING_VOLUME_FRACTION` | 0.5 | `src/pormake/assembly/scaler.py` | It is then scaled again with a penalty on volumes below this fraction |
 | `SHAPE_WEIGHT` | 0.01 | `src/pormake/assembly/scaler.py` | Pull towards the regular net. Of several shapes that suit the blocks equally well, it picks the closest one. It raises the misfit by less than 0.001 |
@@ -113,7 +113,7 @@ angle. All weights below are relative to the first term.
 | `CONTACT_WEIGHT` | 2.0 | `src/pormake/assembly/twist.py` | Weight of the overlap (square ångström) across one joint. With it, biphenyl is twisted by 42 degrees, against 44 measured in the gas, and benzoic acid is flat |
 | `STRETCH_WEIGHT` | 100.0 | `src/pormake/assembly/twist.py` | Weight of the squared gap (ångström) of the bond between two blocks. Force fields have about this ratio to the barrier of a conjugated bond |
 | `BEND_WEIGHT` | 15.0 | `src/pormake/assembly/twist.py` | The same for the squared bend (radian) |
-| `CLASH_WEIGHT` | 1000.0 | `src/pormake/assembly/twist.py` | Weight of overlap in the whole structure. It is so large that overlap is always avoided first. If all arrangements overlap, `periodic_builder.py` weighs it against bent bonds |
+| `CLASH_WEIGHT` | 1000.0 | `src/pormake/assembly/twist.py` | Weight of overlap in the whole structure. It is so large that overlap is always avoided first. If all arrangements overlap, `making_room.py` weighs it against bent bonds |
 | `TWIST_STEP` | 3 | `src/pormake/assembly/twist.py` | Step of the angles at which energies are compared |
 | `SAME_ENERGY` | 0.3 | `src/pormake/assembly/twist.py` | Angles whose energies differ by less are equally good, so that noise in the coordinates does not decide. A cap leaves the plane of its linker only for a larger gain |
 | `SAME_BEND` | 0.05 | `src/pormake/assembly/twist.py` | Of the angles that are equally good otherwise, the one with straighter bonds is taken if it is better by this. A linker whose bonds leave its axis by 1 degree costs as much on the wrong side. Of 94 covalent organic frameworks that were built again, 10 come out differently with this rule, and all of these agree better with the crystal |
@@ -406,20 +406,20 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 | `MAX_GAP` | 0.5 | `src/pormake/rods_sheets/block_net.py` | A joint with a larger gap is not a bond any more, and the build is refused |
 | `MAX_BEND` | 30.0 | `src/pormake/rods_sheets/block_net.py` | The same for the bend |
 | `LARGE_BEND` | 10.0 | `src/pormake/rods_sheets/periodic_builder.py` | A smaller bend disappears when the structure is relaxed. A larger one gets a warning |
-| `BEAM_WIDTH` | 300 | `src/pormake/rods_sheets/periodic_builder.py` | Partial arrangements kept during the search. In 114 builds, a search four times wider found nothing better |
-| `N_REFINED` | 48 | `src/pormake/rods_sheets/periodic_builder.py` | Arrangements that are refined afterwards, and the most that `build_all` returns. 16 are too few when each straight linker can turn in several ways |
-| `MAX_STEPS` | 100 | `src/pormake/rods_sheets/periodic_builder.py` | Steps of one refinement. Arrangements that fit take 5 to 30 |
-| `START_WEIGHT` | 3e-4 | `src/pormake/rods_sheets/periodic_builder.py` | Pull towards the start of the refinement, as a gap in ångström per ångström. Where bent linkers fit equally well over a wide range, it picks the nearest place, and not rounding errors. Real misfits are at least 100 times steeper |
-| `MAX_JOINTS` | 4 | `src/pormake/rods_sheets/periodic_builder.py` | Ways to pair up connection points, per edge and pair of orientations |
-| `LATTICE_TOLERANCE` | 5e-3 | `src/pormake/rods_sheets/periodic_builder.py` | Two lattices are the same if their vectors agree this well (relative) |
-| `SCORE_TOLERANCE` | 1e-4 | `src/pormake/rods_sheets/periodic_builder.py` | Two arrangements fit equally well within this (square ångström), and one with a smaller misfit has no gaps and bends. Atoms are compared only within it, to find out if two arrangements are the same crystal |
-| `VOLUME_TOLERANCE` | 1e-3 | `src/pormake/rods_sheets/periodic_builder.py` | Atoms are compared only if the volumes agree this well, too (relative) |
-| `FLAT_CELL` | 1e-6 | `src/pormake/rods_sheets/periodic_builder.py` | A cell with less volume than this, relative to a box with the same edges, is flat. Joints that fit badly can span one, and no refinement opened it (92 of the 300 starts of a crystal with 16 connection points per rod). The volume is 1e-16 then |
-| `SAME_CONTACT` | 0.01 | `src/pormake/rods_sheets/periodic_builder.py` | Closest contacts are equal within this fraction of the van der Waals distance. Of arrangements that fit equally well, the one with more room comes first, and if that is equal, the denser one |
+| `BEAM_WIDTH` | 300 | `src/pormake/rods_sheets/combining.py` | Partial arrangements kept during the search. In 114 builds, a search four times wider found nothing better |
+| `N_REFINED` | 48 | `src/pormake/rods_sheets/combining.py` | Arrangements that are refined afterwards, and the most that `build_all` returns. 16 are too few when each straight linker can turn in several ways |
+| `MAX_STEPS` | 100 | `src/pormake/rods_sheets/refinement.py` | Steps of one refinement. Arrangements that fit take 5 to 30 |
+| `START_WEIGHT` | 3e-4 | `src/pormake/rods_sheets/refinement.py` | Pull towards the start of the refinement, as a gap in ångström per ångström. Where bent linkers fit equally well over a wide range, it picks the nearest place, and not rounding errors. Real misfits are at least 100 times steeper |
+| `MAX_JOINTS` | 4 | `src/pormake/rods_sheets/combining.py` | Ways to pair up connection points, per edge and pair of orientations |
+| `LATTICE_TOLERANCE` | 5e-3 | `src/pormake/rods_sheets/copies.py` | Two lattices are the same if their vectors agree this well (relative) |
+| `SCORE_TOLERANCE` | 1e-4 | `src/pormake/rods_sheets/layouts.py` | Two arrangements fit equally well within this (square ångström), and one with a smaller misfit has no gaps and bends. Atoms are compared only within it, to find out if two arrangements are the same crystal |
+| `VOLUME_TOLERANCE` | 1e-3 | `src/pormake/rods_sheets/copies.py` | Atoms are compared only if the volumes agree this well, too (relative) |
+| `FLAT_CELL` | 1e-6 | `src/pormake/rods_sheets/copies.py` | A cell with less volume than this, relative to a box with the same edges, is flat. Joints that fit badly can span one, and no refinement opened it (92 of the 300 starts of a crystal with 16 connection points per rod). The volume is 1e-16 then |
+| `SAME_CONTACT` | 0.01 | `src/pormake/rods_sheets/making_room.py` | Closest contacts are equal within this fraction of the van der Waals distance. Of arrangements that fit equally well, the one with more room comes first, and if that is equal, the denser one |
 | `SAME_PLACE` | 0.05 | `src/pormake/blocks/periodic_block.py` | Atoms closer than this are at the same place when blocks or crystals are compared |
 | `ROD_ROTATION_STEP` | 5 | `src/pormake/rods_sheets/poses.py` | Start angles of a rod; the refinement finds the exact one |
-| `TURN_STEP` | 15 | `src/pormake/rods_sheets/periodic_builder.py` | Step in which straight linkers turn away from an overlap |
-| `BENT_TURN_STEP` | 5 | `src/pormake/rods_sheets/periodic_builder.py` | Step in which bent linkers are turned where turning straight ones does not prevent overlap. The best angle is then refined to 1 degree |
+| `TURN_STEP` | 15 | `src/pormake/rods_sheets/making_room.py` | Step in which straight linkers turn away from an overlap |
+| `BENT_TURN_STEP` | 5 | `src/pormake/rods_sheets/making_room.py` | Step in which bent linkers are turned where turning straight ones does not prevent overlap. The best angle is then refined to 1 degree |
 | `BEND_LENGTH` | 0.5 | `src/pormake/rods_sheets/periodic_joints.py` | Converts a bend into a length: bending a bond by 0.1 rad costs about as much energy as stretching it by 0.05 ångström |
 | `TWIST_WEIGHT` | 0.01 | `src/pormake/rods_sheets/periodic_joints.py` | Weight of the twist against gaps and bends. It decides between arrangements that fit equally well, and never outweighs a gap of 0.1 ångström |
 | `FREE_TURN` | 1e-4 | `src/pormake/rods_sheets/periodic_joints.py` | A linker is free to turn about its axis if a full turn changes the misfit by less than this (square ångström) |

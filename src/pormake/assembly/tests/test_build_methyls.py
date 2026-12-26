@@ -12,7 +12,7 @@ import pytest
 import spglib
 
 import pormake as pm
-from pormake.assembly import builder as builder_module
+from pormake.assembly import alike
 from pormake.assembly.methyl import find_methyls
 from pormake.assembly.methyl_symmetry import turn_together
 
@@ -83,7 +83,7 @@ class TestZif8:
         assert zif8.info["min_contact"] == pytest.approx(0.980, abs=1e-3)
 
     def test_other_atoms_do_not_move(self, database, zif8, monkeypatch):
-        monkeypatch.setattr(builder_module, "turn_together", lambda *_: {})
+        monkeypatch.setattr(alike, "turn_together", lambda *_: {})
         before = build(database, "sod", ZINC, MIM, wrap=False)
         moved = (zif8.atoms.positions != before.atoms.positions).any(axis=1)
         hydrogen = zif8.atoms.numbers == 1
@@ -156,7 +156,7 @@ def test_the_description_of_the_net_does_not_matter(database, net):
 @pytest.mark.parametrize("net", ["sod", "gme"])
 def test_errors_of_the_last_digits_change_nothing(database, monkeypatch, net):
     """Several groups leave P6_3/mmc, and their images are equally good."""
-    turn_together = builder_module.turn_together
+    turn_together = alike.turn_together
     expected = build(database, net, ZINC, MIM, wrap=False).atoms.positions
     rng = np.random.default_rng(3)
 
@@ -167,7 +167,7 @@ def test_errors_of_the_last_digits_change_nothing(database, monkeypatch, net):
             bb.atoms.positions += noise
         return turn_together(bbs, cell)
 
-    monkeypatch.setattr(builder_module, "turn_together", disturbed)
+    monkeypatch.setattr(alike, "turn_together", disturbed)
     found = build(database, net, ZINC, MIM, wrap=False).atoms.positions
     assert np.linalg.norm(found - expected, axis=1).max() < 1e-3
 
@@ -186,7 +186,7 @@ def test_groups_stay_if_they_only_lose_room(database, monkeypatch):
 
     built = []
     for turn in (lambda *_: {}, push_out):
-        monkeypatch.setattr(builder_module, "turn_together", turn)
+        monkeypatch.setattr(alike, "turn_together", turn)
         built.append(build(database, "sod", ZINC, MIM, wrap=False))
     before, after = built
     np.testing.assert_array_equal(after.atoms.positions, before.atoms.positions)

@@ -1,0 +1,259 @@
+"""Say in messages and numbers how a structure came out.
+
+Blocks that fit badly are built all the same, so whoever reads the log or ``info`` has to
+learn how good the result is.
+"""
+
+import numpy as np
+
+from ..platform.log import logger
+from .contacts import CLASH_FRACTION
+from .fits import GOOD_FIT, is_achiral
+from .framework import MAX_BOND_LENGTH
+from .twist import BEND_WEIGHT
+
+# Blocks do not suit a net if the bonds between them stay more strained than
+# this after they settled. It corresponds to a bend of 30 degrees at each of
+# them. Those of the crystals in the tests stay below 1.
+MAX_SOUND_STRAIN = 4.0
+
+
+def report_mirrored(bbs, draft):
+    """Tell the user about chiral blocks that were replaced by mirror images.
+
+    Parameters
+    ----------
+    bbs : list of BuildingBlock or None
+        Blocks by slot as they were given.
+    draft : Draft
+        The structure.
+
+    Returns
+    -------
+    tuple of int
+        Their slots.
+    """
+    chiral = tuple(i for i in draft.mirrored if not is_achiral(bbs[i]))
+    if chiral:
+        logger.info(
+            "Contains the mirror image of %s, see info['mirrored']; pass "
+            "mirror=False to keep all blocks as they are.",
+            " and ".join(sorted({bbs[i].name for i in chiral})),
+        )
+    return chiral
+
+
+def warn_of_doubts(structure, draft, suited):
+    """Tell the user what speaks against a structure.
+
+    Parameters
+    ----------
+    structure : Structure
+        What came out when the blocks had settled.
+    draft : Draft
+        The same after methyl groups were turned and blocks exchanged.
+    suited : dict
+        Slots whose blocks have the right shape, see
+        :func:`~pormake.assembly.build_input.check_permutations`.
+    """
+    topology, options = structure.task.topology, structure.task.options
+    if draft.has_room:
+        _warn_poor_fits(topology, draft, suited)
+        _warn_long_joints(topology, draft.joint_lengths)
+        _warn_lonely_atoms(topology, draft)
+        if draft.contact < CLASH_FRACTION:
+            logger.warning(
+                "Atoms overlap: the closest are at %.0f%% of their van "
+                "der Waals distance.",
+                100 * draft.contact,
+            )
+        if options.may_settle:
+            _warn_strain(topology, structure.strain)
+    else:
+        _warn_no_room(options.locator, topology, draft)
+    _warn_loose_cell(topology, structure.before, draft)
+
+
+def describe(structure, draft, blocks_before, mirrored, symmetrized):
+    """Return the numbers and objects for ``info``.
+
+    :meth:`~pormake.assembly.builder.Builder.build` says what they mean.
+
+    Parameters
+    ----------
+    structure : Structure
+        What came out when the blocks had settled.
+    draft : Draft
+        The same after methyl groups were turned and blocks exchanged.
+    blocks_before : list of BuildingBlock or None
+        Blocks by slot before they settled.
+    mirrored : tuple of int
+        Slots with the mirror image of a chiral block.
+    symmetrized : dict
+        What was done to give the blocks exact symmetry.
+    """
+    residuals = draft.joints.residuals
+    measured = residuals[~np.isnan(residuals)]
+    rmsds = [
+        rmsd
+        for rmsd, slot in zip(
+            draft.rmsds, structure.task.topology.node_indices, strict=True
+        )
+        if draft.blocks[slot].atoms.numbers.any()
+    ]
+    return {
+        "topology": draft.net,
+        "located_bbs": draft.located_bbs,
+        "permutations": draft.permutations,
+        "mirrored": mirrored,
+        "symmetrized": symmetrized,
+        "relax_obj": draft.relax_obj,
+        "loose_cell": draft.loose_cell,
+        "settled": draft.settled.changed,
+        "before_settling": {
+            "topology": structure.before.net,
+            "located_bbs": blocks_before,
+        },
+        "strain": structure.strain,
+        "strain_before": draft.settled.strain_before / structure.n_joints,
+        "settled_symmetry": draft.settled.space_group or None,
+        "folded": draft.settled.folded,
+        "max_rmsd": np.max(rmsds) if rmsds else 0.0,
+        "mean_rmsd": np.mean(rmsds) if rmsds else 0.0,
+        "max_joint_length": np.max(draft.joint_lengths, initial=0.0),
+        "min_contact": draft.contact,
+        "twist_residuals": residuals,
+        "max_twist": np.max(measured) if measured.size else np.nan,
+        "mean_twist": np.mean(measured) if measured.size else np.nan,
+        "supercell": structure.cells,
+        "better_supercell": structure.better_supercell,
+    }
+
+
+def _warn_poor_fits(topology, draft, suited):
+    """Tell the user about nodes that have another shape than their slots.
+
+    Those on the slots ``suited`` have the right one, see
+    :func:`~pormake.assembly.build_input.check_permutations`.
+    """
+    worst = {}
+    for rmsd, slot in zip(draft.rmsds, topology.node_indices, strict=True):
+        bb = draft.blocks[slot]
+        # A vacancy has no shape that could matter.
+        is_known = slot in suited or not bb.atoms.numbers.any()
+        if rmsd > GOOD_FIT and not is_known:
+            key = bb.name, int(topology.node_types[slot])
+            worst[key] = max(rmsd, worst.get(key, 0.0))
+    for (name, node_type), rmsd in worst.items():
+        logger.warning(
+            "%s fits the nodes of type %d of %s poorly (RMSD %.2f). Above %.1f "
+            "structures are often distorted. Choose a block with a better fit.",
+            name,
+            node_type,
+            topology.name,
+            rmsd,
+            GOOD_FIT,
+        )
+
+
+def _warn_long_joints(topology, lengths):
+    """Tell the user about bonds between blocks that are too long for one."""
+    n_long = np.count_nonzero(lengths > MAX_BOND_LENGTH)
+    if n_long:
+        logger.warning(
+            "%d of %d bonds between building blocks of %s are longer than "
+            "%.1f angstrom, the longest measures %.2f. The blocks do not suit "
+            "the net and the structure is not usable.",
+            n_long,
+            len(lengths),
+            topology.name,
+            MAX_BOND_LENGTH,
+            lengths.max(),
+        )
+
+
+def _warn_lonely_atoms(topology, draft):
+    """Tell the user about atoms that have lost their partner."""
+    if draft.lonely:
+        slot, open_slot = draft.lonely[0]
+        logger.warning(
+            "%d atoms at the ends of building blocks of %s are bonded to "
+            "nothing, because the block next to them has an open end there. "
+            "The first one belongs to %s in slot %d, next to slot %d. Use "
+            "remove_linkers, remove_nodes or cap_ends to put a cap there.",
+            len(draft.lonely),
+            topology.name,
+            draft.blocks[slot].name,
+            slot,
+            open_slot,
+        )
+
+
+def _warn_no_room(locator, topology, draft):
+    """Name the node block that made the cell collapse.
+
+    The nodes may fit the collapsed net well, so ``max_rmsd`` does not give the
+    problem away. Their fit to the net before scaling does.
+    """
+    rmsd, slot = max(
+        (
+            locator.locate_with_permutation(
+                topology.local_structure(i),
+                draft.blocks[i],
+                draft.permutations[i],
+            )[1],
+            int(i),
+        )
+        for i in topology.node_indices
+    )
+    logger.warning(
+        "The unit cell of %s is too small for its atoms because building "
+        "block %s does not suit node type %d (RMSD %.2f). The structure "
+        "is not usable.",
+        topology.name,
+        draft.blocks[slot].name,
+        topology.node_types[slot],
+        rmsd,
+    )
+
+
+def _warn_strain(topology, strain):
+    """Tell the user about blocks that settled and still do not fit."""
+    if strain > MAX_SOUND_STRAIN:
+        logger.warning(
+            "The building blocks do not suit %s: after they settled, the bonds "
+            "between them are still strained as if each was bent by %.0f "
+            "degrees.",
+            topology.name,
+            np.degrees((strain / BEND_WEIGHT) ** 0.5),
+        )
+
+
+def _warn_loose_cell(topology, before, draft):
+    """Tell the user what the blocks do not determine of the cell.
+
+    ``before`` and ``draft`` are the structure before and after it settled.
+    """
+    if draft.loose_cell == "volume" != before.loose_cell:
+        logger.warning(
+            "%s folds up with these building blocks, so they do not "
+            "determine its volume. It was held at half the volume that "
+            "their bonds allow at most. Check the structure before you use "
+            "it.",
+            topology.name,
+        )
+    elif draft.loose_cell == "volume":
+        logger.warning(
+            "%s can fold up with these building blocks, so they do not "
+            "determine its volume. Of the possible shapes the one closest "
+            "to the regular net was taken. Check the structure before you "
+            "use it.",
+            topology.name,
+        )
+    elif draft.loose_cell == "shape":
+        logger.info(
+            "%s is flexible with these building blocks, so they do not "
+            "determine the shape of the cell. Of the possible shapes the "
+            "one closest to the regular net was taken.",
+            topology.name,
+        )

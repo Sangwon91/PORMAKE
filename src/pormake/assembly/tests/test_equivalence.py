@@ -3,8 +3,8 @@ import numpy as np
 import pytest
 
 from pormake import BuildingBlock
-from pormake.assembly.builder import _connect
 from pormake.assembly.contacts import total_overlap
+from pormake.assembly.draft import connect
 from pormake.assembly.edge_ends import resolve_edge_ends
 from pormake.assembly.equivalence import (
     Arrangement,
@@ -132,7 +132,7 @@ class TestLinkers:
                 placed[slot].atoms.set_positions(rod.positions(twists[n]))
                 if orders[n]:
                     turned[slot] = turned[slot][::-1]
-            joined = _connect(net, edges, placed, turned)
+            joined = connect(net, edges, placed, turned)
             expected = total_overlap(
                 joined["atoms"],
                 joined["bonds"],

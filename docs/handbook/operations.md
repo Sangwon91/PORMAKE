@@ -50,8 +50,9 @@ tools. The last command lets ruff check every commit. Add `--group notebook` to
 | Change how equivalent linkers are made alike | `src/pormake/assembly/equivalence.py`; for nodes `src/pormake/assembly/regular_nodes.py` |
 | Add a coordination for nodes of one atom | `GEOMETRIES` in `src/pormake/blocks/single_atoms.py` |
 | Change how layers and rods of a net are spaced | `src/pormake/assembly/layers.py` |
-| Change how nodes are chosen | `src/pormake/assembly/orientation.py` |
-| Report another number about a build | `info` in `Builder.build` and its docstring |
+| Change how nodes are chosen | `src/pormake/assembly/orientation.py`; which choices are built and compared: `src/pormake/assembly/arranging.py` |
+| Add a stage to a build | A module of its own, called by `Builder.build` or `src/pormake/assembly/cells.py`; for rods and sheets by `src/pormake/rods_sheets/arrangements.py` |
+| Report another number about a build | `describe` in `src/pormake/assembly/report.py`, and the docstring of `Builder.build` |
 | Change how the page shows structures in 3D | `src/pormake/web/static/viewer.js` and `render/`, see [architecture.md](architecture.md#the-3d-view) |
 | Change what other pages can do with the 3D view | The same, see [what is public](architecture.md#the-3d-view-for-other-pages), with a check in `src/pormake/web/tests/view_checks.js` |
 | Add an option to the command or web page | The Python API first, then `src/pormake/web/selection.py`, which both share, and the module of the command in `src/pormake/cli/` |
@@ -95,13 +96,18 @@ and `dev`:
 | `lowest-dependencies` | The tests pass with the oldest allowed versions |
 | `all-checks` | All jobs above succeeded. Require this one in the branch rules, so that the list there never has to change |
 
+The tests are divided among three machines, because all of them take 10 to 20 minutes on
+one: `--part 2/3` takes every third test, beginning with the second. The option is in
+`conftest.py`, and `tests/test_parts.py` shows that no test is left out.
+
 Pull requests do not wait for macOS, because GitHub often has no computer free for it. If
 a change depends on the system, start the tests with macOS by hand:
 `gh workflow run test.yaml --ref BRANCH`.
 
 `.github/workflows/weekly.yaml` runs every Monday. It fetches the real RCSR files
 and runs the tests with the newest versions of all dependencies. A failure there
-usually means that the outside world has changed, not the code.
+usually means that the outside world has changed, not the code. The summary of this run
+shows which share of the lines the tests reach.
 
 ## Release a version
 

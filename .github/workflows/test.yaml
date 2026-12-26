@@ -87,18 +87,15 @@ jobs:
       # others differ from it in the same way as on Linux.
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
+        # Every machine runs a third of the tests. All of them take up to 20 minutes
+        # on a slow one.
+        part: [1, 2, 3]
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-22.04"]' || '["ubuntu-22.04", "macos-latest"]') }}
         exclude:
           - {os: macos-latest, python-version: "3.12"}
           - {os: macos-latest, python-version: "3.13"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    env:
-      # One cell is enough; the suite covers the same lines everywhere.
-      COVERAGE: ${{ matrix.python-version == '3.12' && matrix.os == 'ubuntu-22.04' }}
-      # Finds the same lines as the default, which makes the tests take a fifth
-      # longer. On a slow runner that was more than the time limit.
-      COVERAGE_CORE: sysmon
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,21 +105,15 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - run: uv sync --locked
-      - if: env.COVERAGE != 'true'
-        run: uv run pytest -n auto
-      - if: env.COVERAGE == 'true'
-        run: uv run pytest -n auto --cov=pormake --cov-report=term
-      - name: Add the coverage table to the job summary
-        if: env.COVERAGE == 'true'
-        run: |
-          {
-            echo "### Coverage"
-            uv run coverage report --format=markdown
-          } >> "$GITHUB_STEP_SUMMARY"
+      - run: uv run pytest -n auto --part ${{ matrix.part }}/3 --durations=10
 
   # Keeps the lower bounds in pyproject.toml true. The oldest versions have
   # wheels for the oldest supported Python only.
   lowest-dependencies:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
@@ -136,7 +127,7 @@ jobs:
           cache-suffix: lowest
       # Resolves again instead of using uv.lock, hence no --locked.
       - run: uv sync --resolution lowest-direct
-      - run: uv run pytest -n auto
+      - run: uv run pytest -n auto --part ${{ matrix.part }}/3 --durations=10
 
   # The one check to require in the branch protection of main. A skipped or
   # cancelled job counts as a failure, which GitHub itself would not do.

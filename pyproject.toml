@@ -152,7 +152,10 @@ target-version = "py312"
 extend-exclude = ["example", "*.md"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF", "NPY", "PTH"]
+select = [
+    "E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF", "NPY", "PTH",
+    "C901", # functions with too many branches, see mccabe below
+]
 ignore = [
     "E501",   # the formatter owns line length; long strings stay readable
     "RUF001", # ambiguous unicode in strings is intentional (angstrom, dashes)
@@ -161,4 +164,9 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**" = ["B017"]
+"**/tests/**" = ["B017", "C901"]
+
+[tool.ruff.lint.mccabe]
+# Functions above this when the limit was set have a noqa. RUF100 reports each
+# that is no longer needed, so there can only be fewer of them.
+max-complexity = 12

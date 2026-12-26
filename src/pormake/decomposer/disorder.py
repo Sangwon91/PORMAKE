@@ -505,26 +505,7 @@ class _Arrangement:
         # Some may have been left out with their group.
         ends = [atoms for atoms in self._find_ends() if self.kept[atoms].all()]
         regions = _unite(self._open(self._find_open()), ends)
-        number = np.full(len(self.kept), -1)
-        for k, region in enumerate(regions):
-            number[region] = k
-        # One region of each kind, and the place for every region.
-        places, place_of = [], [None] * len(regions)
-        seen = set()
-        for k, region in enumerate(regions):
-            if k in seen:
-                continue
-            moved = number[images[:, region]]
-            if (moved != moved[:, :1]).any():
-                return False
-            seen.update(moved[:, 0].tolist())
-            puzzle = _Puzzle(self, region)
-            here = [atoms for atoms in ends if number[atoms[0]] == k]
-            puzzle.take_one_of_each(here)
-            if puzzle.has_choice:
-                places.append(Place(symmetry, region, puzzle.problem))
-                for j in np.unique(moved[:, 0]):
-                    place_of[j] = places[-1]
+        places, place_of = self._find_places(symmetry, regions, ends)
         if not places:
             return False
         result = arrange(symmetry, places, self._closeness(), self.cell)
@@ -549,6 +530,38 @@ class _Arrangement:
             return (stays[images] == stays).all(axis=1).sum()
 
         return n_operations(self.kept) >= n_operations(kept)
+
+    def _find_places(self, symmetry, regions, ends):
+        """Return one place of each kind, and that of every region.
+
+        Returns
+        -------
+        places : list of Place
+            One for all regions that the operations map to each other. There is
+            none if an operation tears a region apart.
+        place_of : list of Place or None
+            The place for every region, ``None`` where nothing is to be chosen.
+        """
+        number = np.full(len(self.kept), -1)
+        for k, region in enumerate(regions):
+            number[region] = k
+        places, place_of = [], [None] * len(regions)
+        seen = set()
+        for k, region in enumerate(regions):
+            if k in seen:
+                continue
+            moved = number[symmetry.images[:, region]]
+            if (moved != moved[:, :1]).any():
+                return [], place_of
+            seen.update(moved[:, 0].tolist())
+            puzzle = _Puzzle(self, region)
+            here = [atoms for atoms in ends if number[atoms[0]] == k]
+            puzzle.take_one_of_each(here)
+            if puzzle.has_choice:
+                places.append(Place(symmetry, region, puzzle.problem))
+                for j in np.unique(moved[:, 0]):
+                    place_of[j] = places[-1]
+        return places, place_of
 
     def _closeness(self):
         """Return how close the open positions are to each other."""

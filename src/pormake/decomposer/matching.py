@@ -162,21 +162,10 @@ def isomorphism(a, b, max_steps=MAX_STEPS, agrees=None):
     for j, color in enumerate(b.colors):
         by_color[color].append(j)
 
-    # Go along the bonds, beginning with atoms that have few counterparts.
-    order, placed = [], set()
-    for start in sorted(
-        range(n), key=lambda i: (len(by_color[a.colors[i]]), i)
-    ):
-        if start in placed:
-            continue
-        placed.add(start)
-        order.append(start)
-        for i in itertools.islice(order, len(order) - 1, None):
-            for j in near_a[i]:
-                if j not in placed:
-                    placed.add(j)
-                    order.append(j)
-
+    # Begin with atoms that have few counterparts.
+    order = _order_along_bonds(
+        near_a, sorted(range(n), key=lambda i: (len(by_color[a.colors[i]]), i))
+    )
     forward, backward, steps = {}, {}, 0
 
     def fits(i, j):
@@ -221,6 +210,30 @@ def isomorphism(a, b, max_steps=MAX_STEPS, agrees=None):
             return [forward[k] for k in range(n)]
         stack.append(candidates(order[len(stack)]))
     return [] if n == 0 else None
+
+
+def _order_along_bonds(near, starts):
+    """Return all atoms such that each is bonded to one before it, if any is.
+
+    Parameters
+    ----------
+    near : list of collection of int
+        The atoms that are bonded to each one.
+    starts : iterable of int
+        All atoms. Every molecule begins with the first of its atoms here.
+    """
+    order, placed = [], set()
+    for start in starts:
+        if start in placed:
+            continue
+        placed.add(start)
+        order.append(start)
+        for i in itertools.islice(order, len(order) - 1, None):
+            for j in near[i]:
+                if j not in placed:
+                    placed.add(j)
+                    order.append(j)
+    return order
 
 
 @dataclass(frozen=True, eq=False)
