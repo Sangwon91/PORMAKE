@@ -40,7 +40,9 @@ def linkers_by_type(
     pairs = topology.edge_types.tolist()
     classes = topology.node_types.tolist()
     without = set(without)
-    linkers = {edge_type: [] for edge_type in types}
+    linkers: dict[LinkerType, list[int]] = {
+        edge_type: [] for edge_type in types
+    }
     for i in topology.edge_indices.tolist():
         edge_type = classes[i] if classes[i] in linkers else tuple(pairs[i])
         if edge_type in linkers and i not in without:
@@ -95,10 +97,10 @@ def draw_linkers(
     # Python promises the same sequence for random() alone, not for sample().
     lots = {i: chance.random() for i in topology.edge_indices.tolist()}
     linkers = linkers_by_type(topology, amounts, without)
-    by_share = defaultdict(list)
-    drawn = []
+    by_share: dict[Fraction, list[list[int]]] = defaultdict(list)
+    drawn: list[int] = []
     for edge_type, amount in amounts.items():
-        linkers[edge_type].sort(key=lots.get)
+        linkers[edge_type].sort(key=lots.__getitem__)
         number, is_share = _read_amount(amount)
         if is_share:
             by_share[number].append(linkers[edge_type])
@@ -131,7 +133,7 @@ def _draw_share(
     counts = [int(share * len(group)) for group in groups]
     n_left = round(share * sum(map(len, groups))) - sum(counts)
 
-    def precedence(k):
+    def precedence(k: int) -> tuple[Fraction, float]:
         remainder = share * len(groups[k]) - counts[k]
         return -remainder, lots[groups[k][counts[k]]]
 

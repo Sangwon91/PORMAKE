@@ -124,7 +124,7 @@ corrections.
 ### Edges that a source leaves out
 
 RCSR lists the midpoints of edges, not their ends, and for layers it lists no
-edges at all. `connectivity.expand` then searches for the shortest edges that
+edges at all. `missing_edges.infer_edges` then searches for the shortest edges that
 reproduce the coordination numbers, the coordination sequences and the number of
 interpenetrating nets. The number is checked separately, because the sequences are the
 same for one net and for several copies of it: without it, `dia-c5` would load with
@@ -352,7 +352,8 @@ This is all that a reader has to deliver:
 
 ```python
 import pormake as pm
-from pormake.nets.connectivity import coordination_sequences, expand
+from pormake.nets.connectivity import expand
+from pormake.nets.expanded_net import coordination_sequences
 from pormake.nets.net import NetDescription, NetEdge, NetNode
 
 net = NetDescription(

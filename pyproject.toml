@@ -125,17 +125,6 @@ warn_unused_ignores = true
 warn_unused_configs = true
 strict_equality = true
 
-# These folders are not checked yet. Annotate one, take it out, and never add
-# one: a new folder is checked from the start.
-[[tool.mypy.overrides]]
-module = [
-    "pormake.assembly.*",
-    "pormake.cli.*",
-    "pormake.compat.*",
-    "pormake.packing.*",
-]
-ignore_errors = true
-
 # SciPy and networkx come without types, so all that they return counts as Any.
 [[tool.mypy.overrides]]
 module = ["networkx.*", "scipy.*"]

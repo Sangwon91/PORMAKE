@@ -8,6 +8,7 @@ that has one is a different substance from its mirror image.
 
 import numpy as np
 from ase.data import atomic_numbers
+from numpy.typing import NDArray
 
 from ..blocks.metals import METAL_LIKE
 
@@ -22,7 +23,9 @@ METALS = [
 ]
 
 
-def find_stereocenters(numbers, bonds):
+def find_stereocenters(
+    numbers: NDArray[np.int64], bonds: NDArray[np.int64]
+) -> NDArray[np.int64]:
     """Find the atoms that fix the hand of a molecule.
 
     These are C, Si, P and S atoms with four different substituents.
@@ -45,8 +48,8 @@ def find_stereocenters(numbers, bonds):
     """
     n_atoms = len(numbers)
     is_metal = np.isin(numbers, METALS)
-    neighbors = [[] for _ in range(n_atoms)]
-    bonded = [[] for _ in range(n_atoms)]
+    neighbors: list[list[int]] = [[] for _ in range(n_atoms)]
+    bonded: list[list[int]] = [[] for _ in range(n_atoms)]
     for i, j in np.asarray(bonds).tolist():
         neighbors[i].append(j)
         neighbors[j].append(i)

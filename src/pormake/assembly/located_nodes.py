@@ -4,12 +4,24 @@ This is how a structure is built without optimization, and with a locator that h
 of its own.
 """
 
+from collections.abc import Mapping
+
 import numpy as np
+from numpy.typing import NDArray
 
+from ..blocks.building_block import BuildingBlock
+from ..platform.local_structure import LocalStructure
+from .edge_ends import filled
 from .fits import good_fits
+from .locator import Locator
+from .task import Task
 
 
-def locate_nodes(task, gains):
+def locate_nodes(
+    task: Task, gains: Mapping[int, float]
+) -> tuple[
+    list[BuildingBlock | None], list[NDArray[np.int64] | None], tuple[int, ...]
+]:
     """Let the locator orient the block of every node.
 
     The best RMSD of a block on a node type is determined once, on the
@@ -40,18 +52,18 @@ def locate_nodes(task, gains):
     mirrored = []
     best_rmsds = {}
     for i in map(int, topology.node_indices):
-        bb, gain = bbs[i], gains[id(bbs[i])]
+        bb, gain = filled(bbs, i), gains[id(bbs[i])]
         target = topology.local_structure(i)
         if i in given:
             # Only orientation. Translations follow once the net is scaled.
             permutations[i] = given[i]
-            fit, *_ = good_fits(
+            only, *_ = good_fits(
                 target.positions,
                 bb.local_structure().positions,
                 gain,
                 given[i],
             )
-            if fit.mirrored:
+            if only.mirrored:
                 bb = bb.make_chiral_building_block()
                 mirrored.append(i)
             blocks[i], _ = locator.locate_with_permutation(target, bb, given[i])
@@ -79,7 +91,13 @@ def locate_nodes(task, gains):
     return blocks, permutations, tuple(mirrored)
 
 
-def _best_rmsd(locator, target, bb, gain, accuracy):
+def _best_rmsd(
+    locator: Locator,
+    target: LocalStructure,
+    bb: BuildingBlock,
+    gain: float,
+    accuracy: int,
+) -> float:
     """Return the RMSD that a block or its mirror image can reach."""
     rmsd = locator.calculate_rmsd(target, bb, max_n_slices=accuracy)
     if gain < np.inf:

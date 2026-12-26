@@ -5,13 +5,21 @@ afterwards, so they are compared with the blocks that were placed.
 """
 
 import itertools
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from typing import Any, Protocol
 
+import ase
 import numpy as np
+from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
 from ..blocks.periodic_block import PeriodicBlock
 from .contacts import number_parts
+from .edge_ends import Block
+
+#: What lies on a slot: nothing, a block, or several linkers between two rods.
+type Placed = Block | tuple[Block, ...] | None
 
 # Atoms that have moved less than this relative to their block are where the
 # builder put them (angstrom).
@@ -24,7 +32,18 @@ MAX_DISPLACEMENT = 2.5
 SAME_ATOM = 0.45
 
 
-def blocks_of(entry):
+class Assembled(Protocol):
+    """What has atoms, and an ``info`` that says how they came about.
+
+    This is a :class:`~pormake.assembly.framework.Framework`, which needs this
+    module itself.
+    """
+
+    atoms: ase.Atoms
+    info: dict[str, Any]
+
+
+def blocks_of(entry: Placed) -> tuple[Block, ...]:
     """Return the blocks on a slot: none, one, or a tuple between rods."""
     if entry is None:
         return ()
@@ -50,12 +69,14 @@ class Owners:
         repeat, in fractions of the same cell.
     """
 
-    slots: np.ndarray
-    places: np.ndarray
-    parts: np.ndarray
-    lattices: dict
+    slots: NDArray[np.int64]
+    places: NDArray[np.float64]
+    parts: NDArray[np.int64]
+    lattices: dict[int, NDArray[np.float64]]
 
-    def joined(self, framework, cells):
+    def joined(
+        self, framework: Assembled, cells: NDArray[np.int64]
+    ) -> NDArray[np.int64]:
         """Return cells from which every block is taken in one piece.
 
         Parameters
@@ -70,10 +91,13 @@ class Owners:
         )
         first = first[group.ravel()]
         moves = self.places - framework.atoms.get_scaled_positions(wrap=False)
-        return cells[first] + np.rint(moves - moves[first]).astype(int)
+        joined: NDArray[np.int64] = cells[first] + np.rint(
+            moves - moves[first]
+        ).astype(int)
+        return joined
 
 
-def slot_order(info):
+def slot_order(info: Mapping[str, Any]) -> NDArray[np.int64]:
     """Return the slots in the order in which a builder lists their atoms."""
     net = info["topology"]
     # PeriodicBuilder puts the blocks of the nodes first.
@@ -82,7 +106,7 @@ def slot_order(info):
     return np.arange(net.n_slots)
 
 
-def find_owners(framework):
+def find_owners(framework: Assembled) -> Owners | None:
     """Match the atoms of a framework with those of its blocks.
 
     Returns
@@ -94,17 +118,17 @@ def find_owners(framework):
     info = framework.info
     if info.get("topology") is None or info.get("located_bbs") is None:
         return None
-    slots, numbers, positions, blocks = [], [], [], []
+    owner, elements, positions, blocks = [], [], [], []
     for slot in slot_order(info).tolist():
         for block in blocks_of(info["located_bbs"][slot]):
             blocks.append(block)
             real = block.atoms.numbers != 0
-            numbers.append(block.atoms.numbers[real])
+            elements.append(block.atoms.numbers[real])
             positions.append(block.atoms.positions[real])
-            slots += [slot] * np.count_nonzero(real)
-    if len(slots) != len(framework.atoms) or not slots:
+            owner += [slot] * np.count_nonzero(real)
+    if len(owner) != len(framework.atoms) or not owner:
         return None
-    slots, numbers = np.array(slots), np.concatenate(numbers)
+    slots, numbers = np.array(owner), np.concatenate(elements)
     inverse = np.linalg.inv(info["topology"].atoms.cell.array)
     places = np.concatenate(positions) @ inverse
     actual = framework.atoms.get_scaled_positions(wrap=False)
@@ -152,7 +176,9 @@ def find_owners(framework):
     return Owners(slots[order], places[order], parts[order], lattices)
 
 
-def _displacement(moves, cell):
+def _displacement(
+    moves: NDArray[np.float64], cell: NDArray[np.float64]
+) -> float:
     """Return how far an atom has moved at most, apart from what all have.
 
     Parameters
@@ -164,10 +190,18 @@ def _displacement(moves, cell):
     moves = moves - moves[0]
     moves = moves - np.rint(moves)
     moves = moves - np.median(moves, axis=0)
-    return np.linalg.norm(moves @ cell, axis=1).max()
+    largest: float = np.linalg.norm(moves @ cell, axis=1).max()
+    return largest
 
 
-def find_translations(numbers, points, others, places, lattice, tolerance):
+def find_translations(
+    numbers: NDArray[np.int64],
+    points: NDArray[np.float64],
+    others: NDArray[np.int64],
+    places: NDArray[np.float64],
+    lattice: NDArray[np.float64],
+    tolerance: float,
+) -> Iterator[tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.int64]]]:
     """Find the translations that map atoms onto others of the same element.
 
     Those that move the atoms least come first.
@@ -217,16 +251,23 @@ def find_translations(numbers, points, others, places, lattice, tolerance):
         yield shift, partners, images.astype(int)
 
 
-def _shortest(vectors, lattice):
+def _shortest(
+    vectors: NDArray[np.float64], lattice: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the lengths of vectors, up to translations of a lattice."""
     vectors = vectors - np.rint(vectors @ np.linalg.pinv(lattice)) @ lattice
     steps = [*itertools.product((-1, 0, 1), repeat=len(lattice))]
     images = vectors[:, np.newaxis] + np.array(steps) @ lattice
     # Rounded, so that noise does not decide which of equal ones comes first.
-    return np.round(np.linalg.norm(images, axis=2).min(axis=1), 3)
+    lengths: NDArray[np.float64] = np.round(
+        np.linalg.norm(images, axis=2).min(axis=1), 3
+    )
+    return lengths
 
 
-def images_around(points, lattice, margin):
+def images_around(
+    points: NDArray[np.float64], lattice: NDArray[np.float64], margin: float
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
     """List the images of points in a cell and within a margin around it.
 
     Returns

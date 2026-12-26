@@ -38,9 +38,8 @@ uv run pytest -n auto src/pormake/packing
 
 ## Types
 
-`uv run mypy` compares the annotations with the code. It checks every folder of the package
-except those in one list in `pyproject.toml`, which only gets shorter. Tests are not checked.
-In a checked folder, every function needs annotations, private ones included.
+`uv run mypy` compares the annotations with the code. It checks the whole package
+without its tests. Every function needs annotations, private ones included.
 
 - Say what is true, not what silences the checker. An error often shows a real problem,
   such as a `None` that nobody handles. Write a test for it first.
@@ -61,7 +60,7 @@ In a checked folder, every function needs annotations, private ones included.
 
 | You changed | Look at | It is right when |
 | --- | --- | --- |
-| How nets are read or expanded | `src/pormake/nets/tests/test_topology_samples.py`, `src/pormake/nets/tests/test_connectivity.py`, `src/pormake/nets/tests/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
+| How nets are read or expanded | `src/pormake/nets/tests/test_topology_samples.py`, `src/pormake/nets/tests/test_connectivity.py`, `src/pormake/nets/tests/test_expanded_net.py`, `src/pormake/nets/tests/test_topology.py` | All bundled nets have the TD10 of RCSR, and the recorded slots are unchanged |
 | The table of symmetry operations | `src/pormake/nets/tests/test_space_groups.py`, and `test_slots_of_all_bundled_nets` in `src/pormake/nets/tests/test_topology_samples.py` | spglib has the same operations for all 530 settings that it knows, every line is a group, and no slot moves |
 | The RCSR reader or a correction | `src/pormake/nets/tests/test_rcsr_format.py`, then the sweep [below](#check-all-nets-of-rcsr) | The corrected record reproduces the published sequences, and no net that loaded before fails |
 | Download or cache | `src/pormake/nets/tests/test_rcsr.py`, and the network tests | Every failure leaves the old cached file in place |
@@ -80,7 +79,7 @@ In a checked folder, every function needs annotations, private ones included.
 | Rods or sheets next to finite blocks, or rods in several directions | `src/pormake/rods_sheets/tests/test_block_net.py`, `src/pormake/rods_sheets/tests/test_mixed_nets.py`, `src/pormake/decomposer/tests/test_any_directions.py` | Cells of blocks made by hand are those that can be written down. MOF-74 on `etb` has the cell and the bonds of the crystal. Four crystals of CoRE MOF 2019 are built again from their bonds, and two of them follow from blocks and a layer net alone |
 | Longer rods, wider sheets, or what is missing there | `src/pormake/rods_sheets/tests/test_periodic_defects.py`, `src/pormake/nets/tests/test_repeats.py`, `src/pormake/web/tests/test_web_missing.py` | MOF-74, MIL-53 and pillared layers in larger cells are the same crystals with the same gaps. With a defect, exactly the atoms of the missing blocks are gone, the caps are there, and no other atom has moved |
 | Which folder uses which, or where a file is | `tests/test_folders.py` | Every dependency is listed with its reason, folders use only the modules that others declare, no class replaces a private part of a base class from another folder, no module depends on itself, and no file lies beside the folders |
-| A module or function that grows | `tests/test_folders.py`, `uv run ruff check` | No module has more than 1,000 lines and no function more branches than ruff allows (`C901`), except those that are listed. The lists only get shorter |
+| A module or function that grows | `tests/test_folders.py`, `uv run ruff check` | No module has more than 1,000 lines, and no function more branches than ruff allows (`C901`) |
 | Files, clock, network or processes in a calculation | `tests/test_outside_world.py` | Every module that touches them is listed with its reason, and random numbers have a seed |
 | An address that scripts for 0.2 use, or what `import pormake` loads | `src/pormake/compat/tests/test_old_addresses.py`, `tests/test_import.py` | Every way to import gives the module itself under its own name, and nothing is loaded before somebody asks for it |
 | The decomposer | `src/pormake/decomposer/tests/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |
@@ -204,8 +203,8 @@ among them.
 ## Check all nets of RCSR
 
 No test loads all nets of RCSR, because the data is not part of the repository. Do
-it by hand after a change of the reader or of `src/pormake/nets/connectivity.py`. It
-downloads 5 MB on first use and takes about a minute:
+it by hand after a change of the reader or of `src/pormake/nets/connectivity.py` and the
+modules that it uses. It downloads 5 MB on first use and takes about a minute:
 
 ```python
 import pormake as pm

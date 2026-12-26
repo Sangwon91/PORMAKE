@@ -5,6 +5,9 @@ import math
 from collections.abc import Callable
 from pathlib import Path
 
+#: What each command adds its parser to.
+type Commands = argparse._SubParsersAction[argparse.ArgumentParser]
+
 
 def count(text: str) -> int:
     """Parse a number of building blocks."""
@@ -65,13 +68,13 @@ def port(text: str) -> int:
     return int(text)
 
 
-def split_pairs(
-    items: list[str], parse_type: Callable, what: str = "BLOCK"
-) -> dict:
+def split_pairs[Type](
+    items: list[str], parse_type: Callable[[str], Type], what: str = "BLOCK"
+) -> dict[Type, str]:
     """Read options such as ``TYPE=BLOCK`` into a dictionary."""
     from ..web.messages import SelectionError
 
-    pairs = {}
+    pairs: dict[Type, str] = {}
     for item in items:
         key, equals, block = item.partition("=")
         if not (equals and block):

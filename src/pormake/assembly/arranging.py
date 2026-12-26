@@ -5,16 +5,24 @@ shows only in the whole structure, whose shape follows from the blocks.
 """
 
 import math
+from collections.abc import Mapping
 from dataclasses import replace
 
+import numpy as np
+from numpy.typing import NDArray
+
+from ..blocks.building_block import BuildingBlock
+from ..nets.topology import Topology
 from ..platform.log import logger
 from .alike import typed_net
 from .assembling import assemble
-from .draft import SAME_STRAIN, find_best
-from .fits import good_fits
+from .draft import SAME_STRAIN, Draft, find_best
+from .edge_ends import Blocks, filled
+from .fits import Fit, good_fits
+from .laying_linkers import stand_up
 from .open_ends import turn_to_open_ends
-from .orientation import NodeOrientations
-from .twist import stand_up
+from .orientation import NodeChoice, NodeOrientations
+from .task import Task
 
 # A structure with less strain per edge than this needs no further attempts to
 # improve it.
@@ -25,7 +33,14 @@ SMALL_STRAIN = 1.0
 MAX_ROUNDS = 3
 
 
-def arrange_nodes(task, gains, built, net):
+#: Structures by what tells them apart: for every node, whether its block is
+#: mirrored, and the connection point for each of its neighbors.
+type Built = dict[tuple[tuple[bool, tuple[int, ...]], ...], Draft]
+
+
+def arrange_nodes(
+    task: Task, gains: Mapping[int, float], built: Built, net: Topology
+) -> tuple[Draft, NodeOrientations]:
     """Assemble the framework with the best orientations of its nodes.
 
     The orientations are chosen with simple models of the net, and then
@@ -52,8 +67,9 @@ def arrange_nodes(task, gains, built, net):
     """
     if task.options.keeps_given_hands:
         nodes = map(int, task.topology.node_indices)
-        gains = gains | {
-            id(task.bbs[i]): math.inf for i in nodes if i in task.given
+        gains = {
+            **gains,
+            **{id(task.bbs[i]): math.inf for i in nodes if i in task.given},
         }
     task = replace(task, bbs=_stand_linkers_up(task))
     orientations = NodeOrientations(
@@ -79,12 +95,12 @@ def arrange_nodes(task, gains, built, net):
     return best, orientations
 
 
-def _stand_linkers_up(task):
+def _stand_linkers_up(task: Task) -> list[BuildingBlock | None]:
     """Return the blocks by slot with the linkers along one axis."""
     linkers = {
-        id(task.bbs[edge.slot]): stand_up(task.bbs[edge.slot])
+        id(bb): stand_up(bb)
         for edge in task.edges
-        if task.bbs[edge.slot] is not None
+        if (bb := task.bbs[edge.slot]) is not None
     }
     # The same block may be a node elsewhere.
     bbs = list(task.bbs)
@@ -93,12 +109,17 @@ def _stand_linkers_up(task):
     return bbs
 
 
-def _list_fits(topology, bbs, given, gains):
+def _list_fits(
+    topology: Topology,
+    bbs: Blocks,
+    given: Mapping[int, NDArray[np.int64]],
+    gains: Mapping[int, float],
+) -> dict[int, list[Fit]]:
     """Return the good fits of every node slot. Equal slots share a list."""
     known = {}
     fits = {}
     for i in map(int, topology.node_indices):
-        bb = bbs[i]
+        bb = filled(bbs, i)
         target = topology.local_structure(i).positions
         order = given.get(i)
         key = (
@@ -124,31 +145,31 @@ class _Trials:
         See :func:`arrange_nodes`.
     """
 
-    def __init__(self, task, built):
+    def __init__(self, task: Task, built: Built) -> None:
         """Start without any structure of this search."""
         self.task, self.built = task, built
-        self.drafts = {}
-        self.mirror_images = {}
+        self.drafts: dict[tuple[int, ...], Draft] = {}
+        self.mirror_images: dict[int, BuildingBlock] = {}
         self.enough = SMALL_STRAIN * len(task.edges)
 
-    def search(self, orientations, net):
+    def search(self, orientations: NodeOrientations, net: Topology) -> Draft:
         """Return the best structure, starting with the shape of a net."""
-        states, best = None, None
+        states, before = None, None
         for _ in range(MAX_ROUNDS):
             for choices in orientations.choices(net, states):
                 self._try(choices)
                 states = find_best(self.drafts)
                 if self.drafts[states].strain < self.enough:
                     break
-            last, best = best, self.drafts[states]
-            if best is last or not best.has_room or best.strain < self.enough:
+            best = self.drafts[find_best(self.drafts)]
+            if best is before or not best.has_room or best.strain < self.enough:
                 break
-            net = best.net
+            before, net = best, best.net
         return best
 
-    def _try(self, choices):
+    def _try(self, choices: list[NodeChoice]) -> None:
         """Build choices until it is clear that others will not help."""
-        strains = []
+        strains: list[float] = []
         for choice in choices:
             if choice.states in self.drafts:
                 continue
@@ -171,7 +192,7 @@ class _Trials:
                 return
             strains.append(draft.strain)
 
-    def _build(self, choice):
+    def _build(self, choice: NodeChoice) -> Draft:
         """Return the structure for a choice of fits."""
         key = tuple(
             (fit.mirrored, tuple(fit.permutation))
@@ -181,19 +202,19 @@ class _Trials:
             self.built[key] = self._assemble(choice)
         return self.built[key]
 
-    def _assemble(self, choice):
+    def _assemble(self, choice: NodeChoice) -> Draft:
         """Build the structure for a choice of fits."""
         task = self.task
         blocks, orders = list(task.bbs), list(task.permutations)
         for i, fit in choice.fits.items():
             orders[i] = fit.permutation
             if fit.mirrored:
-                blocks[i] = self._mirror_image_of(blocks[i])
+                blocks[i] = self._mirror_image_of(filled(blocks, i))
         orders = turn_to_open_ends(task.edges, blocks, orders, task.given)
         mirrored = tuple(i for i, f in choice.fits.items() if f.mirrored)
         return assemble(task, blocks, orders, mirrored, align=True)
 
-    def _mirror_image_of(self, bb):
+    def _mirror_image_of(self, bb: BuildingBlock) -> BuildingBlock:
         """Return the mirror image of a block, one object for all slots."""
         if id(bb) not in self.mirror_images:
             self.mirror_images[id(bb)] = bb.make_chiral_building_block()

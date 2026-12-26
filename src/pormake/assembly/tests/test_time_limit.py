@@ -6,7 +6,8 @@ import pytest
 import scipy.sparse
 
 import pormake as pm
-from pormake.assembly.joint_symmetry import Shapes, Symmetry
+from pormake.assembly.block_images import Shapes
+from pormake.assembly.joint_symmetry import Symmetry
 from pormake.assembly.rigid_blocks import RigidBlocks
 from pormake.platform.time_limit import TimeIsOver, check_time, until
 

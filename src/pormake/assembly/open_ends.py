@@ -4,10 +4,20 @@ An open end next to an atom that expects a partner leaves this atom without one.
 two open ends meet, nothing is missing.
 """
 
+from collections.abc import Container, Sequence
+
 import numpy as np
+from numpy.typing import NDArray
+
+from .edge_ends import Blocks, EdgeEnds, Permutations, filled
 
 
-def turn_to_open_ends(edges, blocks, permutations, given):
+def turn_to_open_ends(
+    edges: Sequence[EdgeEnds],
+    blocks: Blocks,
+    permutations: Permutations,
+    given: Container[int],
+) -> list[NDArray[np.int64] | None]:
     """Turn linkers with one open end if more open ends then meet each other.
 
     Parameters
@@ -29,11 +39,13 @@ def turn_to_open_ends(edges, blocks, permutations, given):
     turned = list(permutations)
     for slot in find_turned_away(edges, blocks, permutations):
         if slot not in given:
-            turned[slot] = permutations[slot][::-1]
+            turned[slot] = filled(permutations, slot)[::-1]
     return turned
 
 
-def find_turned_away(edges, blocks, permutations):
+def find_turned_away(
+    edges: Sequence[EdgeEnds], blocks: Blocks, permutations: Permutations
+) -> list[int]:
     """Return slots of linkers with one open end that is not at another one.
 
     More open ends would meet each other if these linkers were turned.
@@ -48,10 +60,8 @@ def find_turned_away(edges, blocks, permutations):
         if is_open[0] == is_open[1]:
             continue
         opposite = [
-            anchors[id(blocks[node])][permutations[node][connection]] < 0
-            for node, connection in zip(
-                edge.nodes, edge.connections, strict=True
-            )
+            anchors[id(blocks[node])][point] < 0
+            for node, point in edge.points(permutations)
         ]
         if np.sum(is_open != opposite) > np.sum(is_open[::-1] != opposite):
             slots.append(edge.slot)

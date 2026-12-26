@@ -9,8 +9,10 @@ from net_tools import layer_net
 
 import pormake
 from pormake.assembly import settling
+from pormake.assembly.block_images import Shapes
 from pormake.assembly.fits import good_fits
-from pormake.assembly.joint_symmetry import Shapes, Symmetry, _is_closed
+from pormake.assembly.group_elements import is_closed
+from pormake.assembly.joint_symmetry import Symmetry
 from pormake.assembly.rigid_blocks import RigidBlocks
 from pormake.assembly.settling import SAME_STRAIN, settle
 from pormake.nets import operations
@@ -648,9 +650,9 @@ class TestSymmetry:
         model, *_ = compared
         symmetry = Symmetry(model)
         for group in symmetry.subgroups(symmetry.full, set()):
-            assert _is_closed(symmetry.full.group, group.members)
-            assert not _is_closed(symmetry.full.group, group.members[1:])
-            assert not _is_closed(symmetry.full.group, group.members[:-1])
+            assert is_closed(symmetry.full.group, group.members)
+            assert not is_closed(symmetry.full.group, group.members[1:])
+            assert not is_closed(symmetry.full.group, group.members[:-1])
 
     def test_layers_are_equivalent(self):
         """Operations that exchange them come on top of those of one layer."""

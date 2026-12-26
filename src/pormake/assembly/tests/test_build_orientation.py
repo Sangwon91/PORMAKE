@@ -847,7 +847,7 @@ class TestCollapsedCell:
             pytest.fail("searched a collapsed cell for contacts")
 
         monkeypatch.setattr(
-            "pormake.assembly.twist.primitive_neighbor_list", search
+            "pormake.assembly.laying_linkers.primitive_neighbor_list", search
         )
         monkeypatch.setattr("pormake.assembly.contacts.cKDTree", search)
         with caplog.at_level(logging.WARNING):

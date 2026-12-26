@@ -4,7 +4,8 @@ import scipy.sparse
 
 from pormake.assembly.contacts import CLASH_FRACTION, total_overlap
 from pormake.assembly.edge_ends import resolve_edge_ends
-from pormake.assembly.rigid_blocks import MIN_BEND, PACE_STEPS, RigidBlocks
+from pormake.assembly.relaxation import PACE_STEPS
+from pormake.assembly.rigid_blocks import MIN_BEND, RigidBlocks
 from pormake.assembly.twist import (
     CLASH_WEIGHT,
     connection_groups,
@@ -324,9 +325,9 @@ def test_pairs_of_atoms_have_distinct_codes_with_short_integers():
     first, second = np.divmod(np.arange(0, n * n, 97), n)
     images = np.stack([first % 3, second % 3, first % 2], axis=1) - 1
 
-    codes = model._pair_codes(first, second, images)
+    codes = model._pairs._pair_codes(first, second, images)
     # The default integers of a web browser have 32 bits.
-    short = model._pair_codes(
+    short = model._pairs._pair_codes(
         *(v.astype(np.int32) for v in (first, second, images))
     )
 

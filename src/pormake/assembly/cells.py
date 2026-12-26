@@ -5,17 +5,21 @@ hold. What a larger cell promises is estimated first and then compared as a whol
 """
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ..nets.topology import Topology
 from ..platform.log import logger
 from .alike import turn_alike
 from .contacts import CLASH_FRACTION
 from .draft import Draft
+from .edge_ends import Image
 from .fits import GOOD_FIT
 from .layers import gather
 from .mirroring import choose_hands
+from .orientation import NodeOrientations
 from .scaler import Scaler
 from .settled_draft import settle_draft
 from .task import Task, make_task
@@ -48,20 +52,20 @@ class Structure:
     task: Task
     before: Draft
     draft: Draft
-    better_supercell: tuple[int, int, int] | None
-    cells: tuple[int, int, int] = (1, 1, 1)
+    better_supercell: Image | None
+    cells: Image = (1, 1, 1)
 
     @property
-    def n_joints(self):
+    def n_joints(self) -> int:
         """Number of bonds between blocks. Only open ends may leave none."""
         return max(len(self.draft.joint_lengths), 1)
 
     @property
-    def strain(self):
+    def strain(self) -> float:
         """What is wrong with an average bond between two blocks."""
-        return self.draft.settled.strain / self.n_joints
+        return self.draft.outcome.strain / self.n_joints
 
-    def is_better_than(self, other):
+    def is_better_than(self, other: "Structure") -> bool:
         """Whether this structure is worth its larger number of atoms."""
         gain = MIN_GAIN_OF_SUPERCELL * max(1.0, other.strain)
         # Atoms that overlap a trifle more than before are no new overlap.
@@ -71,7 +75,9 @@ class Structure:
         )
 
 
-def place_blocks(task, net, n_atoms, max_atoms):
+def place_blocks(
+    task: Task, net: Topology, n_atoms: int, max_atoms: int
+) -> Structure:
     """Return the best structure on one cell of the net or on several.
 
     Parameters
@@ -123,7 +129,9 @@ def place_blocks(task, net, n_atoms, max_atoms):
     return replace(larger, cells=better, better_supercell=None)
 
 
-def repeat(by_slot, n_slots, n_cells):
+def repeat[Value](
+    by_slot: Mapping[int, Value], n_slots: int, n_cells: int
+) -> dict[int, Value]:
     """Return a mapping from slots for a net that is repeated."""
     return {
         slot + n_slots * cell: value
@@ -132,7 +140,7 @@ def repeat(by_slot, n_slots, n_cells):
     }
 
 
-def _place_on_one_cell(task):
+def _place_on_one_cell(task: Task) -> Structure:
     """Arrange the blocks on a net and let them settle.
 
     Nothing is logged that only concerns this one structure, as it may be
@@ -148,14 +156,16 @@ def _place_on_one_cell(task):
         draft = turn_alike(task, draft)
     before = draft
     draft = settle_draft(task, draft)
-    if draft.settled.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
+    if draft.outcome.changed and draft.strain < MIN_GAIN_OF_SUPERCELL * len(
         task.edges
     ):
         supercell = None
     return Structure(task, before, draft, supercell)
 
 
-def _suggest_supercell(draft, orientations):
+def _suggest_supercell(
+    draft: Draft, orientations: NodeOrientations | None
+) -> Image | None:
     """Return repeats of the net that promise a better arrangement, or None."""
     # Blocks that do not suit their slots at all need no advice on how to
     # arrange them, and without strain there is nothing to gain.

@@ -191,11 +191,10 @@ replaced it would be ignored without a word.
 No module may depend on itself through others, not even by an import inside of a function. The test
 follows these as well.
 
-Two limits can only shrink. A module has at most 1,000 lines, and the test lists the longer ones with a
-number of lines that they may have. If one gets shorter, the test asks for a lower number. Ruff refuses a
-function whose complexity, which is about its number of branches, is above 12 (`C901`). Those that have more carry a `noqa`, and ruff reports each one
-that is no longer needed. Do not add to either list: give the module or function that grows one task
-less.
+Two limits keep the parts small. A module has at most 1,000 lines, without exception. Ruff refuses a
+function whose complexity, which is about its number of branches, is above 12 (`C901`). The two older
+functions that have more carry a `noqa`, and ruff reports each one that is no longer needed. Do not add
+one: give the module or function that grows one task less.
 
 | Folder | What it does | May use |
 | --- | --- | --- |
@@ -208,7 +207,7 @@ less.
 | `packing/` | Stacks layers, and puts copies of a framework into each other | All above except `rods_sheets` |
 | `decomposer/` | Takes a crystal apart into blocks and a net | All above except `packing` |
 | `web/` | The local page | All above |
-| `cli/` | The command `pormake` | `platform`, `blocks`, `database`, `assembly`, `rods_sheets`, `web` |
+| `cli/` | The command `pormake` | `platform`, `nets`, `blocks`, `database`, `assembly`, `rods_sheets`, `web` |
 | `experimental/` | The older decomposer, for old scripts | `nets`, `blocks` |
 | `compat/` | What only scripts for version 0.2 need | `platform`, `nets`, `blocks` |
 
@@ -231,14 +230,14 @@ Inside a folder, a module imports only from the groups above it:
 | `platform/` | | `log.py`; `version.py`; `bounded.py`, `time_limit.py`; `cif.py`; `local_structure.py` | Messages; the version of the package; tasks with limits on time and memory; CIF files; the directions around a point, as slots and blocks have them |
 | `nets/` | 1. Description | `net.py`, `periodic_graph.py`, `space_groups.py`, `neighbor_list.py` | What a net is; graphs that repeat; symmetry operations by symbol; neighbours of slots, and bonds of atoms |
 | | 2. Readers | `cgd.py`, `rcsr_format.py`, `rcsr.py` | Text to `NetDescription`, without symmetry and slots; download and cache |
-| | 3. Slots | `connectivity.py`, `topology.py`, `operations.py`, `subgroups.py`, `repeats.py` | Description to a full cell with checked edges; slots and types; groups of symmetry operations; lower symmetry; the smallest cell and equal layers |
+| | 3. Slots | `expanded_net.py`, `unit_cell.py`, `missing_edges.py`, `connectivity.py`; `net_slots.py`, `topology.py`; `operations.py`, `subgroups.py`, `repeats.py` | Description to a full cell with checked edges, also where the source leaves edges out; slots and types; groups of symmetry operations; lower symmetry; the smallest cell and equal layers |
 | `blocks/` | | `metals.py`, `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | What a metal is; files; point groups; molecules; rods and sheets; finding and loading the bundled ones; nodes of one atom |
 | `database/` | | `__init__.py`; `equilibrium.py`, `graph_walk.py`, `edge_matching.py`, `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py`; `net_search.py` | Names to objects; which known net a graph is, with proof, and a `Topology` for any graph; which nets suit blocks with given numbers of connection points. No chemistry |
-| `assembly/` | 1. One block, one choice | `contacts.py`, `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `fits.py`, `locator.py`, `capping.py`, `draws.py` | Which atoms overlap; which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocentres; the angle between neighbours; good ways to place a node; what to leave out |
+| `assembly/` | 1. One block, one choice | `contacts.py`, `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `laying_linkers.py`, `fits.py`, `locator.py`, `capping.py`, `draws.py` | Which atoms overlap; which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocentres; the angle between neighbours; linkers turned by it; good ways to place a node; what to leave out |
 | | 2. The net | `layers.py`, `scaler.py` | Cell and nodes for the sizes of the blocks |
-| | 3. Joints and symmetry | `rigid_blocks.py`, `joint_net.py`, `joint_symmetry.py`, `net_symmetry.py`, `atom_symmetry.py` | The strain between blocks; the operations that the joints or the net allow, or that placed atoms have |
-| | 4. All together | `regular_nodes.py`, `orientation.py`, `equivalence.py`, `methyl.py`, `methyl_symmetry.py` | Which of the good ways |
-| | 5. Settling | `strands.py`, `settling.py` | Move all blocks with the cell |
+| | 3. Joints and symmetry | `block_periods.py`, `moving_vectors.py`, `atom_pairs.py`, `relaxation.py`, `rigid_blocks.py`; `group_elements.py`, `block_images.py`, `joint_net.py`, `joint_symmetry.py`, `net_symmetry.py`, `atom_symmetry.py` | The strain between blocks, its derivative and its minimum; products of operations, what they do to blocks, and which of them the joints or the net allow, or placed atoms have |
+| | 4. All together | `regular_nodes.py`, `orientation.py`; `linker_states.py`, `linker_images.py`, `equivalence.py`; `methyl.py`, `methyl_choice.py`, `methyl_symmetry.py` | Which of the good ways, for nodes, linkers and methyl groups |
+| | 5. Settling | `strands.py`, `candidates.py`, `leaning_linkers.py`, `settling.py` | Move all blocks with the cell: which nets stay linked, which arrangement is better, and to which sides bent linkers lean |
 | | 6. Input | `typed_blocks.py`, `build_input.py`, `task.py`, `open_ends.py`, `located_nodes.py` | A block for every slot; what cannot be right; what stays the same during a build; ends without a neighbour; what the `Locator` alone would choose |
 | | 7. Whole structures | `draft.py`, `assembling.py`, `alike.py`, `arranging.py`, `mirroring.py`, `settled_draft.py`, `cells.py`, `exchange.py` | A structure and its strain; put it together; make equivalent linkers and methyl groups alike in it; compare several; with or without mirror images; let it settle; on one or more cells of the net; caps and vacancies |
 | | 8. The result | `owners.py`, `framework.py`, `report.py`, `builder.py` | The slot of every atom; the structure for the user; `info` and warnings; run the stages |
@@ -248,6 +247,9 @@ Inside a folder, a module imports only from the groups above it:
 | | 4. Parallel rods or sheets: search | `parallel_task.py`, `layouts.py`, `copies.py`, `refinement.py`, `combining.py`, `small_cell.py` | What stays the same during a build; blocks in a cell and how well they meet; which arrangements are one crystal; least squares; combine the orientations of all blocks; from the net to its smallest cell and back |
 | | 5. Parallel rods or sheets: atoms | `placed_blocks.py`, `junctions.py`, `fusing.py`, `making_room.py`, `arrangements.py`, `parallel_framework.py` | Blocks in their slots; the fit of every bond; one crystal and its closest contact; turn linkers away from each other; all arrangements in order; the `Framework` |
 | | 6. Entrance | `periodic_builder.py` | Choose the path by the net, and run it |
+| `packing/` | 1. Pieces | `pieces.py`, `surroundings.py`, `copying.py` | What bonds and blocks hold together; the room between a piece and copies of it; a `Framework` of moved copies |
+| | 2. Arrangements | `stacked_layers.py`, `interpenetration.py` | Which layer a structure has, and how it can be moved; where further nets have room |
+| | 3. Entrance | `packing.py` | The functions for the user |
 | `cli/` | 1. Shared | `arguments.py`, `messages.py`, `build_report.py` | Values after an option; errors and warnings; what is printed about a structure |
 | | 2. Commands | `build.py`, `topology.py`, `nets.py`, `web.py` | The options of each command, and what it does |
 | | 3. Entrance | `program.py` | Find the command and run it |

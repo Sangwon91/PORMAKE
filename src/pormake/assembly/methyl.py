@@ -6,10 +6,16 @@ theirs in different places, and where several methyl groups meet, as in the
 windows of ZIF-8, hydrogen atoms would come as close as 1.4 angstrom.
 """
 
-import numpy as np
+from collections.abc import Iterable, Mapping
+from typing import NamedTuple
 
+import numpy as np
+from numpy.typing import NDArray
+
+from ..blocks.building_block import BuildingBlock
 from .choice import first_lowest
 from .contacts import clash_radii, touching_pairs
+from .edge_ends import Blocks, filled
 from .twist import CLASH_WEIGHT
 
 # Angles (degrees) to try. The group looks the same after 120 degrees, and
@@ -21,18 +27,71 @@ MAX_SWEEPS = 5
 SAME_CARBON = 0.1
 
 
-def find_methyls(bb):
+class Methyl(NamedTuple):
+    """The atoms of a methyl group.
+
+    Attributes
+    ----------
+    parent, atom : int
+        The atom that the group hangs on, and its carbon atom.
+    light : list of int
+        Its three hydrogen atoms.
+    """
+
+    parent: int
+    atom: int
+    light: list[int]
+
+
+class PlacedMethyl(NamedTuple):
+    """A :class:`Methyl` of one of several blocks.
+
+    Attributes
+    ----------
+    slot : int
+        The place of the block in the list of all.
+    parent, atom, light
+        As for :class:`Methyl`, but counted through all blocks.
+    """
+
+    slot: int
+    parent: int
+    atom: int
+    light: NDArray[np.int64]
+
+
+class PlacedMethyls(NamedTuple):
+    """The methyl groups and the atoms of placed blocks.
+
+    Attributes
+    ----------
+    groups : list of PlacedMethyl
+        At least one.
+    starts : dict
+        The number of the first atom of each block.
+    positions : numpy.ndarray of shape (n, 3)
+        Those of all atoms, connection points included.
+    numbers : numpy.ndarray of int, shape (n,)
+        Their atomic numbers.
+    """
+
+    groups: list[PlacedMethyl]
+    starts: dict[int, int]
+    positions: NDArray[np.float64]
+    numbers: NDArray[np.int64]
+
+
+def find_methyls(bb: BuildingBlock) -> list[Methyl]:
     """Return the methyl groups of a building block.
 
     Returns
     -------
-    list of tuple
-        The atom that a group hangs on, its carbon atom, and its three
-        hydrogen atoms. Other elements with three hydrogen atoms count too,
-        but no hydrogen atom that has another bond.
+    list of Methyl
+        Other elements with three hydrogen atoms count too, but no hydrogen
+        atom that has another bond.
     """
     numbers = bb.atoms.numbers
-    bonded = [[] for _ in numbers]
+    bonded: list[list[int]] = [[] for _ in numbers]
     for i, j in np.asarray(bb.bonds, dtype=int).reshape(-1, 2).tolist():
         bonded[i].append(j)
         bonded[j].append(i)
@@ -43,11 +102,11 @@ def find_methyls(bb):
             (parent,) = set(others) - set(light)
             # The one next to a connection point may be bonded to anything.
             if numbers[parent] > 0:
-                found.append((parent, atom, light))
+                found.append(Methyl(parent, atom, light))
     return found
 
 
-def follow_methyls(bb, other):
+def follow_methyls(bb: BuildingBlock, other: BuildingBlock) -> None:
     """Turn the methyl groups of a placed block like those in the same places.
 
     Parameters
@@ -71,7 +130,7 @@ def follow_methyls(bb, other):
             bb.atoms.positions[light] = there[others[nearest][2]]
 
 
-def gather_methyls(bbs):
+def gather_methyls(bbs: Blocks) -> PlacedMethyls | None:
     """List the methyl groups and the atoms of placed blocks.
 
     Parameters
@@ -80,18 +139,13 @@ def gather_methyls(bbs):
 
     Returns
     -------
-    methyls : list of tuple
-        The place of the block in the list, and the numbers of the atoms as in
-        :func:`find_methyls`, counted through all blocks.
-    starts : dict
-        The number of the first atom of each block.
-    positions : numpy.ndarray of shape (n, 3)
-        Those of all atoms, connection points included. None without a methyl
-        group.
-    numbers : numpy.ndarray of int, shape (n,)
-        Their atomic numbers. None without a methyl group.
+    PlacedMethyls or None
+        ``None`` if no block has a methyl group.
     """
-    known, methyls, starts, n_atoms = {}, [], {}, 0
+    known: dict[tuple[bytes, bytes], list[Methyl]] = {}
+    methyls: list[PlacedMethyl] = []
+    starts: dict[int, int] = {}
+    n_atoms = 0
     for slot, bb in enumerate(bbs):
         if bb is None:
             continue
@@ -100,32 +154,41 @@ def gather_methyls(bbs):
             known[key] = find_methyls(bb)
         starts[slot] = n_atoms
         methyls += [
-            (slot, parent + n_atoms, atom + n_atoms, np.add(light, n_atoms))
+            PlacedMethyl(
+                slot, parent + n_atoms, atom + n_atoms, np.add(light, n_atoms)
+            )
             for parent, atom, light in known[key]
         ]
         n_atoms += len(bb.atoms)
     if not methyls:
-        return methyls, starts, None, None
-    present = [bbs[slot] for slot in starts]
+        return None
+    present = [filled(bbs, slot) for slot in starts]
     positions = np.concatenate([bb.atoms.positions for bb in present])
     numbers = np.concatenate([bb.atoms.numbers for bb in present])
-    return methyls, starts, positions, numbers
+    return PlacedMethyls(methyls, starts, positions, numbers)
 
 
-def moved_blocks(bbs, slots, starts, positions):
+def moved_blocks(
+    bbs: Blocks,
+    slots: Iterable[int],
+    starts: Mapping[int, int],
+    positions: NDArray[np.float64],
+) -> dict[int, BuildingBlock]:
     """Return copies of some blocks with other positions of their atoms.
 
     The other parameters are those that :func:`gather_methyls` takes and returns.
     """
     result = {}
     for slot in slots:
-        result[slot] = bbs[slot].copy()
-        rows = slice(starts[slot], starts[slot] + len(bbs[slot].atoms))
+        result[slot] = filled(bbs, slot).copy()
+        rows = slice(starts[slot], starts[slot] + len(result[slot].atoms))
         result[slot].atoms.set_positions(positions[rows])
     return result
 
 
-def turn_methyls(bbs, cell):
+def turn_methyls(
+    bbs: Blocks, cell: NDArray[np.float64]
+) -> dict[int, BuildingBlock]:
     """Turn the methyl groups that overlap with other atoms.
 
     Parameters
@@ -140,9 +203,10 @@ def turn_methyls(bbs, cell):
     dict
         Maps the places in the list whose blocks changed to new ones.
     """
-    methyls, starts, positions, numbers = gather_methyls(bbs)
-    if not methyls:
+    found = gather_methyls(bbs)
+    if found is None:
         return {}
+    methyls, starts, positions, numbers = found
     radii = np.where(numbers > 0, clash_radii(numbers), 0.0)
     around = _find_neighbors(positions, numbers, radii, cell, methyls)
 
@@ -178,7 +242,12 @@ def turn_methyls(bbs, cell):
     return moved_blocks(bbs, changed, starts, positions)
 
 
-def _turned(positions, parent, atom, light):
+def _turned(
+    positions: NDArray[np.float64],
+    parent: int,
+    atom: int,
+    light: NDArray[np.int64],
+) -> NDArray[np.float64]:
     """Return the hydrogen atoms of a group at all angles that are tried."""
     axis = positions[atom] - positions[parent]
     axis = axis / np.linalg.norm(axis)
@@ -186,15 +255,22 @@ def _turned(positions, parent, atom, light):
     along = np.outer(arms @ axis, axis)
     across = arms - along
     angles = np.radians(ANGLES)[:, np.newaxis, np.newaxis]
-    return (
+    turned: NDArray[np.float64] = (
         positions[atom]
         + along
         + np.cos(angles) * across
         + np.sin(angles) * np.cross(axis, across)
     )
+    return turned
 
 
-def _find_neighbors(positions, numbers, radii, cell, methyls):
+def _find_neighbors(
+    positions: NDArray[np.float64],
+    numbers: NDArray[np.int64],
+    radii: NDArray[np.float64],
+    cell: NDArray[np.float64],
+    methyls: list[PlacedMethyl],
+) -> list[tuple[NDArray[np.int64], NDArray[np.float64]]]:
     """Return the atoms that each group may touch, and their translations."""
     reach = np.where(numbers > 0, radii, 0.0)
     for _, _, atom, light in methyls:

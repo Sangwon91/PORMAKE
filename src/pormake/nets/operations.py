@@ -103,7 +103,9 @@ class NetSlots:
         self.edge_order = np.lexsort(rows)
         self.sorted_edges = rows[:, self.edge_order]
 
-        self.tolerance = _TOLERANCE * np.linalg.norm(vectors, axis=1).mean()
+        self.tolerance = float(
+            _TOLERANCE * np.linalg.norm(vectors, axis=1).mean()
+        )
         # The search in fractional coordinates only has to include all nodes
         # within the tolerance; the Cartesian distance is checked after.
         self.fractional_tolerance = self.tolerance * np.linalg.norm(

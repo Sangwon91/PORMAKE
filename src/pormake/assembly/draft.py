@@ -5,19 +5,29 @@ the atoms behind them are bonded, and the strain of the result is measured. So t
 structures of all stages can be compared by the same numbers.
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import compress
+from typing import NamedTuple, TypedDict
 
 import ase
 import numpy as np
+from numpy.typing import NDArray
 
+from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
 from . import settling
 from .contacts import closest_contact, has_room, number_parts, total_overlap
-from .edge_ends import list_joints
+from .edge_ends import Blocks, EdgeEnds, Permutations, filled, list_joints
 from .orientation import LONELY_WEIGHT
-from .twist import CLASH_WEIGHT, JointReport, groups_by_slot, measure_joints
+from .twist import (
+    CLASH_WEIGHT,
+    Groups,
+    JointReport,
+    groups_by_slot,
+    measure_joints,
+)
 
 # Structures whose strain differs by less than this fraction are equally good.
 # The one is kept whose nodes fit their slots and whose net fits the blocks
@@ -62,31 +72,37 @@ class Draft:
         How the blocks and the cell moved in the end.
     """
 
-    blocks: list
-    permutations: list
+    blocks: list[BuildingBlock | None]
+    permutations: list[NDArray[np.int64] | None]
     mirrored: tuple[int, ...]
     net: Topology
     relax_obj: float
     loose_cell: str | None
-    located_bbs: list
-    rmsds: np.ndarray
+    located_bbs: list[BuildingBlock | None]
+    rmsds: NDArray[np.float64]
     atoms: ase.Atoms
-    bonds: np.ndarray
-    bond_types: list
-    bond_images: np.ndarray
-    owners: np.ndarray
-    joint_lengths: np.ndarray
-    lonely: list
+    bonds: NDArray[np.int64]
+    bond_types: list[str]
+    bond_images: NDArray[np.int64]
+    owners: NDArray[np.int64]
+    joint_lengths: NDArray[np.float64]
+    lonely: list[tuple[int, int]]
     joints: JointReport
     settled: settling.Settled | None = None
 
     @property
-    def has_room(self):
+    def has_room(self) -> bool:
         """Whether the cell is large enough for the atoms."""
         return has_room(len(self.atoms), self.atoms.cell[:])
 
+    @property
+    def outcome(self) -> settling.Settled:
+        """What came of settling, once it was tried."""
+        assert self.settled is not None
+        return self.settled
+
     @cached_property
-    def strain(self):
+    def strain(self) -> float:
         """One number for everything that is wrong with the structure.
 
         It adds up twists, gaps and bends of the joints, overlapping atoms,
@@ -99,21 +115,21 @@ class Draft:
         )
 
     @cached_property
-    def overlap(self):
+    def overlap(self) -> float:
         """How much atoms overlap, see :func:`~pormake.assembly.contacts.total_overlap`."""
         return total_overlap(
             self.atoms, self.bonds, self.bond_images, self.owners
         )
 
     @cached_property
-    def contact(self):
+    def contact(self) -> float:
         """The closest contact, see :func:`~pormake.assembly.contacts.closest_contact`."""
         return closest_contact(
             self.atoms, self.bonds, self.bond_images, self.owners
         )
 
 
-def find_best(drafts):
+def find_best[Key](drafts: Mapping[Key, Draft]) -> Key:
     """Return the key of the best of several structures."""
     lowest = min(draft.strain for draft in drafts.values())
     if not np.isfinite(lowest):
@@ -127,15 +143,36 @@ def find_best(drafts):
     return next(key for key, misfit in misfits.items() if misfit <= limit)
 
 
-def groups_of(blocks, located_bbs):
+def groups_of(blocks: Blocks, located_bbs: Blocks) -> list[Groups | None]:
     """Return the :class:`~pormake.assembly.twist.Groups` of placed blocks by slot."""
     return [
-        None if group is None else group.moved(bb)
+        None if group is None or bb is None else group.moved(bb)
         for group, bb in zip(groups_by_slot(blocks), located_bbs, strict=True)
     ]
 
 
-def connect(net, edges, located_bbs, permutations, groups=None):
+class Connected(TypedDict):
+    """What :func:`connect` finds out: attributes of a :class:`Draft`."""
+
+    net: Topology
+    located_bbs: list[BuildingBlock | None]
+    atoms: ase.Atoms
+    owners: NDArray[np.int64]
+    bonds: NDArray[np.int64]
+    bond_types: list[str]
+    bond_images: NDArray[np.int64]
+    joint_lengths: NDArray[np.float64]
+    lonely: list[tuple[int, int]]
+    joints: JointReport
+
+
+def connect(
+    net: Topology,
+    edges: Sequence[EdgeEnds],
+    located_bbs: list[BuildingBlock | None],
+    permutations: Permutations,
+    groups: Sequence[Groups | None] | None = None,
+) -> Connected:
     """Join placed blocks and measure the result.
 
     Parameters
@@ -153,15 +190,14 @@ def connect(net, edges, located_bbs, permutations, groups=None):
 
     Returns
     -------
-    dict
+    Connected
         The attributes of :class:`Draft` that follow from these.
     """
-    atoms, owners, bonds, bond_types, bond_images, n_joints, lonely = (
-        _join_blocks(located_bbs, edges, permutations)
-    )
+    joined = _join_blocks(located_bbs, edges, permutations)
+    atoms, bonds, bond_images = joined.atoms, joined.bonds, joined.bond_images
     atoms.set_pbc(True)
     atoms.set_cell(net.atoms.cell)
-    first = len(bonds) - n_joints
+    first = len(bonds) - joined.n_joints
     i, j = bonds[first:].T
     steps = (
         atoms.positions[j]
@@ -172,25 +208,21 @@ def connect(net, edges, located_bbs, permutations, groups=None):
         "net": net,
         "located_bbs": located_bbs,
         "atoms": atoms,
-        "owners": owners,
+        "owners": joined.owners,
         "bonds": bonds,
-        "bond_types": bond_types,
+        "bond_types": joined.bond_types,
         "bond_images": bond_images,
         "joint_lengths": np.linalg.norm(steps, axis=1),
-        "lonely": lonely,
+        "lonely": joined.lonely,
         "joints": measure_joints(net, edges, located_bbs, permutations, groups),
     }
 
 
-def _join_blocks(bbs, edges, permutations):
-    """Merge placed blocks into one structure without connection points.
+class _Joined(NamedTuple):
+    """Blocks that were merged into one structure.
 
-    Two blocks meet at a pair of "X" atoms. Both are removed, and the atoms
-    they were attached to are bonded instead. At an open end there is no such
-    atom, and nothing is bonded.
-
-    Returns
-    -------
+    Attributes
+    ----------
     atoms : ase.Atoms
         All real atoms, in slot order.
     owners : numpy.ndarray of int
@@ -207,18 +239,38 @@ def _join_blocks(bbs, edges, permutations):
     lonely : list of tuple of int
         See :class:`Draft`.
     """
+
+    atoms: ase.Atoms
+    owners: NDArray[np.int64]
+    bonds: NDArray[np.int64]
+    bond_types: list[str]
+    bond_images: NDArray[np.int64]
+    n_joints: int
+    lonely: list[tuple[int, int]]
+
+
+def _join_blocks(
+    bbs: Blocks, edges: Sequence[EdgeEnds], permutations: Permutations
+) -> _Joined:
+    """Merge placed blocks into one structure without connection points.
+
+    Two blocks meet at a pair of "X" atoms. Both are removed, and the atoms
+    they were attached to are bonded instead. At an open end there is no such
+    atom, and nothing is bonded.
+    """
     offsets = np.cumsum([0] + [0 if bb is None else bb.n_atoms for bb in bbs])
 
-    atoms = None
-    bonds, bond_types = [], []
+    first, *others = (bb.atoms for bb in bbs if bb is not None)
+    atoms = first.copy()
+    for more in others:
+        atoms += more
+    pairs: list[tuple[int, int]] = []
+    bond_types: list[str] = []
     for bb, offset in zip(bbs, offsets, strict=False):
         if bb is None:
             continue
-        if atoms is None:
-            atoms = bb.atoms.copy()
-        else:
-            atoms += bb.atoms
-        bonds += [(int(i), int(j)) for i, j in bb.bonds + offset]
+
+        pairs += [(int(i), int(j)) for i, j in bb.bonds + offset]
         bond_types += bb.bond_types
 
     anchors = [None if bb is None else bb.anchors for bb in bbs]
@@ -226,7 +278,10 @@ def _join_blocks(bbs, edges, permutations):
     for slot, point, other, other_point, image in list_joints(
         edges, bbs, permutations
     ):
-        atom, partner = anchors[slot][point], anchors[other][other_point]
+        atom, partner = (
+            filled(anchors, slot)[point],
+            filled(anchors, other)[other_point],
+        )
         if atom >= 0 and partner >= 0:
             joined.append((atom + offsets[slot], partner + offsets[other]))
             joint_images.append(image)
@@ -236,14 +291,21 @@ def _join_blocks(bbs, edges, permutations):
             lonely.append((other, slot))
 
     is_x = atoms.symbols == "X"
-    kept = [not (is_x[i] or is_x[j]) for i, j in bonds]
-    bonds = [*compress(bonds, kept), *joined]
+    kept = [not (is_x[i] or is_x[j]) for i, j in pairs]
+    pairs = [*compress(pairs, kept), *joined]
     bond_types = [*compress(bond_types, kept), *["S"] * len(joined)]
-    bond_images = np.zeros((len(bonds), 3), dtype=int)
-    bond_images[len(bonds) - len(joined) :] = np.reshape(joint_images, (-1, 3))
+    bond_images = np.zeros((len(pairs), 3), dtype=int)
+    bond_images[len(pairs) - len(joined) :] = np.reshape(joint_images, (-1, 3))
 
     owners = number_parts([bb for bb in bbs if bb is not None])[~is_x]
     new_index = np.cumsum(~is_x) - 1
     del atoms[is_x]
-    bonds = new_index[np.array(bonds, dtype=int).reshape(-1, 2)]
-    return atoms, owners, bonds, bond_types, bond_images, len(joined), lonely
+    return _Joined(
+        atoms=atoms,
+        owners=owners,
+        bonds=new_index[np.array(pairs, dtype=int).reshape(-1, 2)],
+        bond_types=bond_types,
+        bond_images=bond_images,
+        n_joints=len(joined),
+        lonely=lonely,
+    )

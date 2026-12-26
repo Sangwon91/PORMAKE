@@ -45,6 +45,7 @@ INTERNAL_MODULES = {
     "compat": "addresses and helpers for scripts written for 0.2",
     "connectivity": "finds the edges of a net for Topology",
     "contacts": "judges overlaps for the builders",
+    "expanded_net": "the unit cell of a net, and what is counted in it",
     "fits": "finds the ways to put a block on a slot for Builder",
     "graph_isomorphism": "compares nets for net_identity",
     "equilibrium": "puts vertices between their neighbors for graph_isomorphism",
@@ -60,8 +61,10 @@ INTERNAL_MODULES = {
     "metals": "tells metals from other elements",
     "methyl": "turns methyl groups out of the way for Builder",
     "methyl_symmetry": "turns equivalent methyl groups alike for Builder",
+    "missing_edges": "finds edges that a source leaves out",
     "neighbor_list": "holds the neighbors of a slot for Topology",
     "net": "data that the readers of nets return",
+    "net_slots": "what Topology says about its slots",
     "net_symmetry": "keeps the groups of a net for Builder",
     "operations": "groups of symmetry operations for subgroups and settling",
     "orientation": "chooses the turns of nodes for Builder",
@@ -69,6 +72,7 @@ INTERNAL_MODULES = {
     "periodic_graph": "nets as net_identity compares them",
     "time_limit": "ends the search of Decomposition.verify in time",
     "poses": "turns rods and sheets for PeriodicBuilder",
+    "unit_cell": "applies a space group to the nodes and edges of a net",
     "wiring": "chooses the bonds of mixed nets for PeriodicBuilder",
     "sites": "holds the connection points of a block for PeriodicBuilder",
     "periodic_joints": "joins rods and sheets for PeriodicBuilder",
@@ -79,7 +83,19 @@ INTERNAL_MODULES = {
     "settling": "lets blocks settle for Builder",
     "space_groups": "lists symmetry operations for Topology",
     "strands": "keeps nets linked as they are for settling",
-    "twist": "turns linkers for Builder",
+    "twist": "rates the twist of joints for Builder",
+    "laying_linkers": "lays linkers on edges for Builder",
+    "linker_states": "knows what linkers touch for equivalence",
+    "linker_images": "maps linkers onto each other for equivalence",
+    "methyl_choice": "chooses the turns of methyl groups for methyl_symmetry",
+    "moving_vectors": "follows vectors of blocks for rigid_blocks",
+    "atom_pairs": "lists atoms that may overlap for rigid_blocks",
+    "relaxation": "finds the least strain for rigid_blocks",
+    "block_periods": "follows the bonds of rods and sheets for rigid_blocks",
+    "group_elements": "multiplies symmetry operations for joint_symmetry",
+    "block_images": "compares blocks with their images for joint_symmetry",
+    "candidates": "compares arrangements for settling",
+    "leaning_linkers": "tries the sides of bent linkers for settling",
     "typed_blocks": "gives every slot its block for Builder",
     "build_input": "checks what Builder is given",
     "task": "what stays the same while Builder runs",
@@ -94,6 +110,11 @@ INTERNAL_MODULES = {
     "cells": "tries larger cells for Builder",
     "exchange": "puts caps and vacancies in place for Builder",
     "report": "writes the info and the warnings of Builder",
+    "copying": "copies a part of a framework for packing",
+    "pieces": "takes a framework apart for packing",
+    "surroundings": "measures the room between pieces for packing",
+    "stacked_layers": "finds and moves layers for packing",
+    "interpenetration": "finds room for further nets for packing",
     "given_time": "ends the search of PeriodicBuilder in time",
     "parallel_task": "prepares parallel rods and sheets for PeriodicBuilder",
     "layouts": "places rods and sheets in a cell for PeriodicBuilder",
@@ -438,6 +459,14 @@ def _options(name, function):
             yield f"{name}({parameter.name})"
 
 
+def _methods(cls):
+    """Name what a class offers, with what it takes over from others here."""
+    ours = [
+        base for base in cls.__mro__ if base.__module__.startswith("pormake.")
+    ]
+    return dict.fromkeys(name for base in ours for name in vars(base))
+
+
 def _public_interface():
     """Yield the names of all public callables and of their options."""
     for module in _public_modules():
@@ -454,7 +483,7 @@ def _public_interface():
                 yield from _options(name, value)
             elif inspect.isclass(value) and not issubclass(value, Exception):
                 yield from [name] if _is_data(value) else _options(name, value)
-                for method, function in vars(value).items():
+                for method in _methods(value):
                     if method == "__mul__" or not method.startswith("_"):
                         function = getattr(value, method)
                         if callable(function):

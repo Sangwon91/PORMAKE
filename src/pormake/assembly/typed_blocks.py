@@ -4,18 +4,31 @@ Whoever describes a structure names one block for each type of node and edge. Th
 builder needs a list with a block for every slot.
 """
 
+from collections.abc import Mapping, Sequence
 from numbers import Integral
 
+from ..nets.topology import Topology
 from ..platform.log import logger
+from .draws import LinkerType
+from .edge_ends import Block
+
+#: The block of every node type. A list serves as well as a dictionary, since
+#: types count from 0.
+type NodeBlocks = Mapping[int, Block] | Sequence[Block]
+
+#: The linker of every type or class of edges, ``None`` to leave them empty.
+type EdgeBlocks = Mapping[LinkerType, Block | None]
 
 
-def blocks_by_slot(topology, node_bbs, edge_bbs):
+def blocks_by_slot(
+    topology: Topology, node_bbs: NodeBlocks, edge_bbs: EdgeBlocks | None
+) -> list[Block | None]:
     """Return a copy of the block of its type for every slot.
 
     The arguments, the result and the errors are those of
     :meth:`~pormake.assembly.builder.Builder.make_bbs_by_type`.
     """
-    bbs = [None] * topology.n_slots
+    bbs: list[Block | None] = [None] * topology.n_slots
 
     node_types = topology.unique_node_types.tolist()
     absent = [t for t in node_types if _lookup(node_bbs, t) is None]
@@ -30,7 +43,7 @@ def blocks_by_slot(topology, node_bbs, edge_bbs):
     edge_bbs = _normalize_edge_types(edge_bbs or {})
     undefined = _find_undefined_edges(topology, edge_bbs)
 
-    types = set()
+    types: set[LinkerType] = set()
     for i in topology.edge_indices:
         t, pair = _types_of_edge(topology, i)
         types |= {t, pair}
@@ -48,13 +61,15 @@ def blocks_by_slot(topology, node_bbs, edge_bbs):
             f"{sorted(undefined)}, for which it holds none. Use None as "
             "the value to leave edges empty."
         )
-    for t in undefined:
-        logger.info("No edge building block for type %s in edge_bbs.", t)
+    for pair in undefined:
+        logger.info("No edge building block for type %s in edge_bbs.", pair)
 
     return bbs
 
 
-def warn_missing_linkers(topology, edge_bbs):
+def warn_missing_linkers(
+    topology: Topology, edge_bbs: EdgeBlocks | None
+) -> None:
     """Tell the user about nodes that are bonded to others of their type."""
     edge_bbs = _normalize_edge_types(edge_bbs or {})
     for pair in _find_undefined_edges(topology, edge_bbs):
@@ -70,10 +85,13 @@ def warn_missing_linkers(topology, edge_bbs):
             )
 
 
-def _normalize_edge_types(edge_bbs):
+def _normalize_edge_types(
+    edge_bbs: EdgeBlocks,
+) -> dict[LinkerType, Block | None]:
     """Return linkers by edge class or by sorted pair of node types."""
-    normalized = {}
+    normalized: dict[LinkerType, Block | None] = {}
     for key, bb in edge_bbs.items():
+        t: LinkerType
         if isinstance(key, Integral) and key < 0:
             t = int(key)
         elif (
@@ -81,7 +99,8 @@ def _normalize_edge_types(edge_bbs):
             and len(key) == 2
             and all(isinstance(n, Integral) for n in key)
         ):
-            t = tuple(sorted(map(int, key)))
+            low, high = sorted(map(int, key))
+            t = low, high
         else:
             raise ValueError(
                 f"The keys of edge_bbs must be pairs of node types like "
@@ -95,7 +114,7 @@ def _normalize_edge_types(edge_bbs):
     return normalized
 
 
-def _lookup(blocks, node_type):
+def _lookup(blocks: NodeBlocks, node_type: int) -> Block | None:
     """Return the block for a node type, None if there is none.
 
     A list serves as well as a dictionary, since types count from 0.
@@ -106,13 +125,17 @@ def _lookup(blocks, node_type):
         return None
 
 
-def _types_of_edge(topology, slot):
+def _types_of_edge(
+    topology: Topology, slot: int
+) -> tuple[int, tuple[int, int]]:
     """Return the class of an edge and the sorted types of its nodes."""
-    pair = tuple(sorted(int(n) for n in topology.edge_types[slot]))
-    return int(topology.node_types[slot]), pair
+    low, high = sorted(int(n) for n in topology.edge_types[slot])
+    return int(topology.node_types[slot]), (low, high)
 
 
-def _find_undefined_edges(topology, edge_bbs):
+def _find_undefined_edges(
+    topology: Topology, edge_bbs: EdgeBlocks
+) -> list[tuple[int, int]]:
     """Return the pairs of node types that normalized linkers leave out."""
     kinds = {_types_of_edge(topology, i) for i in topology.edge_indices}
     return sorted(

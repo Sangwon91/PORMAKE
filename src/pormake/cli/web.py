@@ -9,7 +9,7 @@ from .messages import UsageError, show_only_warnings
 DEFAULT_PORT = 8357
 
 
-def add_to(commands) -> None:
+def add_to(commands: arguments.Commands) -> None:
     """Describe ``pormake web`` and its options to the parser of the commands."""
     web = commands.add_parser(
         "web",
