@@ -91,7 +91,7 @@ _INDEX = Path(__file__).with_name("net_index.txt")
 # fmt: off
 _NOT_IN_RCSR = frozenset({
     "ast-a", "bph", "cua-d", "cuz", "dnadnj-a", "elv", "fff-a", "ftee-a",
-    "lcw_component_3", "mhq", "nia-a-d", "raf", "rag", "test-", "twf-t",
+    "lcw_component_3", "mhq", "nia-a-d", "pry", "raf", "rag", "test-", "twf-t",
 })
 # fmt: on
 

@@ -96,13 +96,18 @@ and `dev`:
 | `lowest-dependencies` | The tests pass with the oldest allowed versions |
 | `all-checks` | All jobs above succeeded. Require this one in the branch rules, so that the list there never has to change |
 
+The tests are divided among three machines, because all of them take 10 to 20 minutes on
+one: `--part 2/3` takes every third test, beginning with the second. The option is in
+`conftest.py`, and `tests/test_parts.py` shows that no test is left out.
+
 Pull requests do not wait for macOS, because GitHub often has no computer free for it. If
 a change depends on the system, start the tests with macOS by hand:
 `gh workflow run test.yaml --ref BRANCH`.
 
 `.github/workflows/weekly.yaml` runs every Monday. It fetches the real RCSR files
 and runs the tests with the newest versions of all dependencies. A failure there
-usually means that the outside world has changed, not the code.
+usually means that the outside world has changed, not the code. The summary of this run
+shows which share of the lines the tests reach.
 
 ## Release a version
 

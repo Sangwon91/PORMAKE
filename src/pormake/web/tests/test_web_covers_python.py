@@ -104,6 +104,7 @@ INTERNAL_MODULES = {
     "arrangements": "lists all arrangements for PeriodicBuilder",
     "parallel_framework": "makes the Framework for PeriodicBuilder",
     "web": "the page itself",
+    "version": "knows the version of the package for the command and Library",
 }
 
 #: What the page offers: the id of a control, a part of its interface, or an

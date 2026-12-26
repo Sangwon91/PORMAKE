@@ -1,6 +1,7 @@
 """Tests for the names of nets and what belongs to them."""
 
 import logging
+import re
 
 import ase.cell
 import numpy as np
@@ -186,9 +187,25 @@ def test_names_of_rcsr_are_known(with_rcsr, bundled):
 
 
 def test_the_common_name_comes_first(bundled):
-    for names in [("raa", "raf"), ("tfy-a", "fff-a"), ("eye", "cuz")]:
+    for names in [
+        ("raa", "raf"),
+        ("tfy-a", "fff-a"),
+        ("eye", "cuz"),
+        ("pyr", "pry"),
+    ]:
         graph = graph_from_topology(bundled.get_topology(names[-1]))
         assert identify(graph, bundled).name == names[0]
+
+
+def test_files_with_another_name_than_their_net_do_not_name_it(bundled):
+    """RCSR knows the net by the name in the file."""
+    others = set()
+    for path in bundled.topo_dir.glob("*.cgd"):
+        name = re.search(r"^\s*NAME\s+(\S+)", path.read_text(), re.M | re.I)
+        if name and name[1].strip('"') != path.stem:
+            others.add(path.stem)
+    assert others == {"pry"}
+    assert others <= net_identity._NOT_IN_RCSR
 
 
 @pytest.mark.parametrize("name", ["hcb", "sdy", "qbb", "qbj"])
