@@ -23,11 +23,11 @@ from typing import NamedTuple
 import numpy as np
 from ase.data import vdw_radii
 
-from ..contacts import CLASH_FRACTION, clash_radii, touching_pairs
 from ..nets.operations import subgroups_of
-from ..time_limit import check_time
+from ..platform.time_limit import check_time
 from .atom_symmetry import PlacedAtoms, atom_kinds
 from .choice import SAME_COST, nearly
+from .contacts import CLASH_FRACTION, clash_radii, touching_pairs
 from .joint_symmetry import _subset_elements
 from .methyl import gather_methyls, moved_blocks
 from .twist import CLASH_WEIGHT

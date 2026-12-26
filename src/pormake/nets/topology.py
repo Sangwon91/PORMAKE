@@ -21,11 +21,11 @@ import ase.visualize
 import numpy as np
 from ase.data import chemical_symbols
 
-from ..cif import Bond, cif_path, write_cif
-from ..local_structure import LocalStructure
-from ..neighbor_list import NeighborList
+from ..platform.cif import Bond, cif_path, write_cif
+from ..platform.local_structure import LocalStructure
 from .cgd import format_cgd, read_cgd_nets
 from .connectivity import expand, wrap
+from .neighbor_list import NeighborList
 from .net import NetConnectivityError, NetFormatError, plain_net
 
 

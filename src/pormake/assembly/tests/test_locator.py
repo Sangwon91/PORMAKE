@@ -44,7 +44,7 @@ def test_locate_undoes_a_random_rotation(database, locator, name):
     rng = np.random.default_rng(3)
     order = rng.permutation(bb.n_connection_points)
     turned = Rotation.random(None, rng).apply(bb.connection_points)[order]
-    target = pormake.local_structure.LocalStructure(turned, order)
+    target = pormake.platform.local_structure.LocalStructure(turned, order)
 
     located, permutation, rmsd = locator.locate(target, bb)
 
@@ -93,7 +93,7 @@ def test_finer_search_never_fits_worse(database, locator):
 def test_fitting_a_linker_does_not_warn(database, locator):
     """Its rotation about its own axis is open, which is no surprise."""
     linker = database.get_bb("E14")
-    target = pormake.local_structure.LocalStructure(
+    target = pormake.platform.local_structure.LocalStructure(
         np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 5.0]]), [0, 1]
     )
     located, rmsd = locator.locate_with_permutation(target, linker, [0, 1])
@@ -150,7 +150,7 @@ def test_many_blocks_get_the_numbers_of_each_alone(database, locator, n_points):
     angles = 2 * np.pi * np.arange(n_points) / n_points
     points.append(np.column_stack([np.cos(angles), np.sin(angles), 0 * angles]))
     targets = [
-        pormake.local_structure.LocalStructure(p, range(n_points))
+        pormake.platform.local_structure.LocalStructure(p, range(n_points))
         for p in points
     ]
     rmsds = locator.calculate_rmsds(targets, blocks)

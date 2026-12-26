@@ -16,12 +16,12 @@ import numpy as np
 from ase.data import covalent_radii
 from ase.neighborlist import natural_cutoffs
 
-from ..cif import write_molecule_cif
-from ..local_structure import LocalStructure
-from ..log import logger
-from ..metals import METAL_LIKE
+from ..platform.cif import write_molecule_cif
+from ..platform.local_structure import LocalStructure
+from ..platform.log import logger
 from .block_file import read_building_block_xyz, write_building_block_xyz
 from .block_symmetry import MAX_SHIFT, find_point_group
+from .metals import METAL_LIKE
 
 # A block has not been moved if its connection points are within this
 # (angstrom) of where they were.

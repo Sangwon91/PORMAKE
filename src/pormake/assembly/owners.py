@@ -11,7 +11,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from ..blocks.periodic_block import PeriodicBlock
-from ..contacts import number_parts
+from .contacts import number_parts
 
 # Atoms that have moved less than this relative to their block are where the
 # builder put them (angstrom).

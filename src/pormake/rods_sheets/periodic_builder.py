@@ -60,6 +60,12 @@ from scipy.spatial.transform import Rotation
 
 from ..assembly.builder import Builder
 from ..assembly.capping import cap_ends, find_stand_ins
+from ..assembly.contacts import (
+    CLASH_FRACTION,
+    clash_radii,
+    has_room,
+    number_parts,
+)
 from ..assembly.framework import Framework
 from ..assembly.twist import CLASH_WEIGHT, STRETCH_WEIGHT
 from ..blocks.periodic_block import (
@@ -68,8 +74,6 @@ from ..blocks.periodic_block import (
     nearest,
     rotation,
 )
-from ..contacts import CLASH_FRACTION, clash_radii, has_room, number_parts
-from ..log import logger
 from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.repeats import (
     count_layers,
@@ -79,6 +83,7 @@ from ..nets.repeats import (
     read_edges,
 )
 from ..nets.topology import Topology
+from ..platform.log import logger
 from .block_net import (
     MAX_BEND,
     MAX_GAP,

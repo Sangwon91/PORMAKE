@@ -10,9 +10,9 @@ from ..blocks.block_file import (
     read_building_block_xyz,
     write_building_block_xyz,
 )
-from ..cif import write_molecule_cif
-from ..metals import METAL_LIKE
-from ..neighbor_list import covalent_neighbor_list
+from ..blocks.metals import METAL_LIKE
+from ..nets.neighbor_list import covalent_neighbor_list
+from ..platform.cif import write_molecule_cif
 
 __all__ = [
     "METAL_LIKE",

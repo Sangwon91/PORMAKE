@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from ase.neighborlist import neighbor_list
 
-from pormake.contacts import (
+from pormake.assembly.contacts import (
     CLASH_FRACTION,
     clash_radii,
     closest_contact,
@@ -116,7 +116,7 @@ def test_collapsed_cell_is_not_searched(monkeypatch):
     def search(*args, **kwargs):
         pytest.fail("searched for contacts")
 
-    monkeypatch.setattr("pormake.contacts.cKDTree", search)
+    monkeypatch.setattr("pormake.assembly.contacts.cKDTree", search)
     atoms = ase.Atoms("C2", np.zeros((2, 3)), cell=[9, 9, 0.24], pbc=True)
     assert total_overlap(atoms, [[0, 1]], [[0, 0, 0]]) == np.inf
 

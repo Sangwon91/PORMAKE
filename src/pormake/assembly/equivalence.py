@@ -30,8 +30,8 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..contacts import CLASH_FRACTION
 from .choice import nearly
+from .contacts import CLASH_FRACTION
 from .joint_symmetry import _is_closed
 from .methyl import find_methyls
 from .net_symmetry import symmetry_of

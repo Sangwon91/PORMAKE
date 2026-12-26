@@ -8,8 +8,8 @@ windows of ZIF-8, hydrogen atoms would come as close as 1.4 angstrom.
 
 import numpy as np
 
-from ..contacts import clash_radii, touching_pairs
 from .choice import first_lowest
+from .contacts import clash_radii, touching_pairs
 from .twist import CLASH_WEIGHT
 
 # Angles (degrees) to try. The group looks the same after 120 degrees, and

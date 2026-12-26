@@ -63,7 +63,6 @@ from typing import TYPE_CHECKING
 from .compat.old_addresses import install as _install_old_addresses
 
 if TYPE_CHECKING:
-    from . import log
     from .assembly.builder import Builder
     from .assembly.capping import (
         cap_ends,
@@ -90,6 +89,7 @@ if TYPE_CHECKING:
         max_interpenetration,
         stack_layers,
     )
+    from .platform import log
     from .rods_sheets.periodic_builder import PeriodicBuilder, stack
 
 try:

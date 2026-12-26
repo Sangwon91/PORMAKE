@@ -34,7 +34,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..log import logger
+from ..platform.log import logger
 from .net import (
     SPACING,
     AmbiguousNetError,

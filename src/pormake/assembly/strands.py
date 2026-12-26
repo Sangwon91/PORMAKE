@@ -8,7 +8,7 @@ another material.
 
 import numpy as np
 
-from ..contacts import row_codes, touching_pairs
+from .contacts import row_codes, touching_pairs
 
 # In how many steps the way from one arrangement to the other is looked at.
 WAY_STEPS = 32

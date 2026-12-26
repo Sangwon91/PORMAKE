@@ -12,10 +12,10 @@ from dataclasses import dataclass
 from numbers import Integral
 from pathlib import Path
 
-from ..log import logger, only_warnings
 from ..nets.cgd import read_cgd_nets
 from ..nets.net import AmbiguousNetError, NetDescription
 from ..nets.topology import Topology
+from ..platform.log import logger, only_warnings
 
 
 @dataclass(frozen=True)

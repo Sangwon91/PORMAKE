@@ -14,7 +14,7 @@ from pormake.assembly.capping import (
     remove_nodes,
     vacancy,
 )
-from pormake.contacts import CLASH_FRACTION
+from pormake.assembly.contacts import CLASH_FRACTION
 
 
 @pytest.fixture

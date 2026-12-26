@@ -4,6 +4,7 @@ import pytest
 
 from pormake import BuildingBlock
 from pormake.assembly.builder import _connect
+from pormake.assembly.contacts import total_overlap
 from pormake.assembly.edge_ends import resolve_edge_ends
 from pormake.assembly.equivalence import (
     Arrangement,
@@ -14,7 +15,6 @@ from pormake.assembly.equivalence import (
     max_energy,
 )
 from pormake.assembly.twist import axis_frame, groups_by_slot
-from pormake.contacts import total_overlap
 
 
 def shape_of(linker):

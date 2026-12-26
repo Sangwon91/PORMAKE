@@ -15,7 +15,7 @@ from pormake.decomposer.rebuild import (
     build_again,
     build_from_slots,
 )
-from pormake.time_limit import TimeIsOver
+from pormake.platform.time_limit import TimeIsOver
 
 
 @pytest.fixture(scope="module")
@@ -167,7 +167,9 @@ def test_nothing_is_built_if_the_net_took_all_the_time(zif8, monkeypatch):
     """Nets of thousands of atoms take seconds, and so do their builds."""
 
     def fill(*args):
-        monkeypatch.setattr("pormake.time_limit.time.monotonic", lambda: 1e99)
+        monkeypatch.setattr(
+            "pormake.platform.time_limit.time.monotonic", lambda: 1e99
+        )
         return proof.slots_of_units(*args)
 
     monkeypatch.setattr(proof, "slots_of_units", proof.fill_slots, False)

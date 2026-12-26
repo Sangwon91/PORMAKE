@@ -9,7 +9,7 @@ that has one is a different substance from its mirror image.
 import numpy as np
 from ase.data import atomic_numbers
 
-from ..metals import METAL_LIKE
+from ..blocks.metals import METAL_LIKE
 
 # Atoms that keep their substituents in place.
 STABLE_CENTERS = [atomic_numbers[symbol] for symbol in ("C", "Si", "P", "S")]

@@ -35,8 +35,8 @@ from itertools import product
 
 import numpy as np
 
-from ..contacts import clash_radii
 from .choice import Joint, Problem
+from .contacts import clash_radii
 from .fits import superimpose
 from .regular_nodes import NodeSymmetry
 from .twist import (
@@ -444,7 +444,7 @@ class _View:
         positions : numpy.ndarray of shape (m, n_atoms, 3)
             Atoms relative to the connection point.
         radii : numpy.ndarray of shape (n_atoms,)
-            See :func:`~pormake.contacts.clash_radii`.
+            See :func:`~pormake.assembly.contacts.clash_radii`.
         bonds : numpy.ndarray of int, shape (m, n_atoms)
             Number of bonds to the atom at the joint, at most 2.
         """

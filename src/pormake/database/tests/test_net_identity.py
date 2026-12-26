@@ -359,7 +359,7 @@ def test_corrections_of_other_nets_are_not_reported(
     with_rcsr, bundled, monkeypatch, caplog
 ):
     # Loading ecz tells which of its edges are misprinted.
-    monkeypatch.setattr(pormake.log.logger, "propagate", True)
+    monkeypatch.setattr(pormake.platform.log.logger, "propagate", True)
     graph = graph_from_topology(bundled.get_topology("snz"))
     with caplog.at_level(logging.INFO, "pormake"):
         assert "ecz" in identify(graph, with_rcsr).names

@@ -14,10 +14,10 @@ RELEASED = {
     "database": "pormake.database",
     "experimental.decomposer": "pormake.experimental.decomposer",
     "framework": "pormake.assembly.framework",
-    "local_structure": "pormake.local_structure",
+    "local_structure": "pormake.platform.local_structure",
     "locator": "pormake.assembly.locator",
-    "log": "pormake.log",
-    "neighbor_list": "pormake.neighbor_list",
+    "log": "pormake.platform.log",
+    "neighbor_list": "pormake.nets.neighbor_list",
     "scaler": "pormake.assembly.scaler",
     "topology": "pormake.nets.topology",
     "utils": "pormake.compat.utils",
@@ -161,7 +161,9 @@ print(json.dumps([names.count("OldAddresses"), pormake.builder.__name__]))
     assert count == [1, "pormake.assembly.builder"]
 
 
-@pytest.mark.parametrize("name", ["nonsense"])
+@pytest.mark.parametrize(
+    "name", ["contacts", "metals", "cif", "bounded", "time_limit", "nonsense"]
+)
 def test_what_was_never_released_has_no_old_address(name):
     """A name that nothing answers for is an ordinary error."""
     errors = run(

@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import scipy.sparse
 
+from pormake.assembly.contacts import CLASH_FRACTION, total_overlap
 from pormake.assembly.edge_ends import resolve_edge_ends
 from pormake.assembly.rigid_blocks import MIN_BEND, PACE_STEPS, RigidBlocks
 from pormake.assembly.twist import (
@@ -10,7 +11,6 @@ from pormake.assembly.twist import (
     measure_joints,
     unit,
 )
-from pormake.contacts import CLASH_FRACTION, total_overlap
 
 from .settling_tools import DATA, bonds_and_angles, build, joined_blocks
 

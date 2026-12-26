@@ -32,8 +32,8 @@ import numpy as np
 from ase.data import vdw_radii
 from ase.neighborlist import primitive_neighbor_list
 
-from ..contacts import DEFAULT_RADIUS, clash_radii, has_room
 from .choice import SAME_COST, nearly
+from .contacts import DEFAULT_RADIUS, clash_radii, has_room
 
 # A group counts as planar when its bonds spread out of their best plane by
 # less than this fraction of their spread within it. Among the bundled blocks
@@ -748,7 +748,7 @@ class _Crowd:
     atoms : dict
         Maps the slot to the indices that these atoms have in the block.
     radii : numpy.ndarray of shape (n,)
-        See :func:`~pormake.contacts.clash_radii`.
+        See :func:`~pormake.assembly.contacts.clash_radii`.
     positions : numpy.ndarray of shape (n, 3)
         Where the atoms currently are.
     """

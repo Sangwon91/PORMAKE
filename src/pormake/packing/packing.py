@@ -16,7 +16,7 @@ edited. The pieces stay rigid.
 The rules are geometric. They say what has room, not which packing a material
 adopts. *Room* is the smallest distance between atoms of different pieces, divided
 by the sum of their van der Waals radii. Below ``CLASH_FRACTION`` of
-:mod:`~pormake.contacts` the pieces overlap.
+:mod:`~pormake.assembly.contacts` the pieces overlap.
 
 If ``info`` of the given framework has ``min_contact``, that of the result is
 measured anew. It is left out if atoms were added or removed, because then nobody
@@ -54,6 +54,11 @@ import numpy as np
 from scipy.optimize import linprog
 from scipy.spatial import Voronoi, cKDTree
 
+from ..assembly.contacts import (
+    CLASH_FRACTION,
+    clash_radii,
+    closest_contact,
+)
 from ..assembly.fits import is_achiral
 from ..assembly.framework import Framework
 from ..assembly.owners import (
@@ -65,14 +70,8 @@ from ..assembly.owners import (
     slot_order,
 )
 from ..blocks.periodic_block import PeriodicBlock
-from ..contacts import (
-    CLASH_FRACTION,
-    clash_radii,
-    closest_contact,
-)
 from ..database.net_identity import graph_from_topology
-from ..log import logger
-from ..neighbor_list import NeighborList
+from ..nets.neighbor_list import NeighborList
 from ..nets.periodic_graph import (
     PeriodicGraph,
     components,
@@ -80,6 +79,7 @@ from ..nets.periodic_graph import (
     reduce_modulo,
 )
 from ..nets.subgroups import INFO_KEY as _SYMMETRY_KEY
+from ..platform.log import logger
 
 STACKINGS = ("eclipsed", "inclined", "serrated", "staggered", "abc")
 

@@ -10,7 +10,7 @@ from net_tools import layer_net
 
 import pormake
 from pormake.assembly import settling
-from pormake.contacts import CLASH_FRACTION
+from pormake.assembly.contacts import CLASH_FRACTION
 from pormake.nets.net import NetDescription, NetNode
 
 from .settling_tools import IRREGULAR_WHEEL, joined_blocks, read_block

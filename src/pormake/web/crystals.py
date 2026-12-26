@@ -17,7 +17,7 @@ import ase.io
 from ase.data import chemical_symbols, covalent_radii
 
 from ..blocks.periodic_block import cut_blocks, find_bonds
-from ..cif import write_cif
+from ..platform.cif import write_cif
 from .catalog import block_files, block_structure, describe_block
 from .messages import SelectionError, collect_warnings
 from .python_code import quote, wrap

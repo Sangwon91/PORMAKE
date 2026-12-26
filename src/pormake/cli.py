@@ -544,7 +544,7 @@ def _report_missing(missing, n_repeats) -> None:
 
 def _show_only_warnings() -> None:
     """Hide progress messages and warnings meant for developers."""
-    from .log import console_log_handler
+    from .platform.log import console_log_handler
 
     console_log_handler.setLevel(logging.WARNING)
     warnings.simplefilter("ignore")
@@ -559,8 +559,8 @@ def _build(args: argparse.Namespace) -> None:
         raise _UsageError(f"{args.output} is a directory")
 
     from .assembly.builder import Builder
-    from .cif import cif_path
     from .database import Database
+    from .platform.cif import cif_path
     from .web import nets
     from .web import selection as s
     from .web.blocks import load_block

@@ -12,7 +12,7 @@ from pymatgen.analysis.bond_valence import BV_PARAMS
 from pymatgen.core import Element
 
 import pormake
-from pormake.metals import METAL_LIKE
+from pormake.blocks.metals import METAL_LIKE
 
 DATABASE = Path(pormake.__file__).parent / "database"
 OLDER = DATABASE / "bbs_before_repair"

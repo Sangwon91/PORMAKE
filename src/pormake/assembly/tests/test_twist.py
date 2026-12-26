@@ -6,6 +6,7 @@ from scipy.spatial.transform import Rotation
 
 import pormake
 from pormake.assembly.choice import SAME_COST
+from pormake.assembly.contacts import CLASH_FRACTION, total_overlap
 from pormake.assembly.edge_ends import EdgeEnds, resolve_edge_ends
 from pormake.assembly.twist import (
     TWISTS,
@@ -24,7 +25,6 @@ from pormake.assembly.twist import (
     preferred_twist,
     stand_up,
 )
-from pormake.contacts import CLASH_FRACTION, total_overlap
 
 
 def make_block(tmp_path, name, atoms, bonds):

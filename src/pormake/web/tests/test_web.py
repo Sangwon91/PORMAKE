@@ -22,9 +22,9 @@ import ase.io
 import pytest
 
 import pormake
-from pormake.log import logger
 from pormake.nets.net import AmbiguousNetError
 from pormake.nets.rcsr import RcsrDownloadError, RcsrOfflineError
+from pormake.platform.log import logger
 from pormake.web import (
     builds,
     catalog,

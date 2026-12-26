@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
+from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.framework import Framework
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
-from ..contacts import CLASH_FRACTION
 from ..nets.topology import Topology
 from ..rods_sheets.common_period import MAX_REPEATS
 from ..rods_sheets.periodic_builder import (

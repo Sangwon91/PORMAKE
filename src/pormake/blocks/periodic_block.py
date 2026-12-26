@@ -36,10 +36,10 @@ import numpy as np
 from ase.data import atomic_numbers, covalent_radii
 from ase.io.extxyz import key_val_dict_to_str, key_val_str_to_dict
 
-from ..cif import Bond
-from ..metals import METAL_LIKE
+from ..platform.cif import Bond
 from .block_file import read_building_block_xyz, write_building_block_xyz
 from .building_block import BuildingBlock
+from .metals import METAL_LIKE
 from .periodic_index import BLOCK_DIR, periodic_block_index
 
 # Atoms closer than this multiple of their covalent radii are bonded, unless
@@ -679,7 +679,7 @@ def find_bonds(crystal):
 
     Returns
     -------
-    list of pormake.cif.Bond
+    list of pormake.platform.cif.Bond
         Every bond once. Two atoms may be bonded through several images.
     """
     bonds = []

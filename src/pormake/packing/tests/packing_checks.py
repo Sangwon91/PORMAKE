@@ -4,7 +4,7 @@ import ase.neighborlist
 import numpy as np
 from ase.geometry import find_mic
 
-from pormake.contacts import CLASH_FRACTION, clash_radii
+from pormake.assembly.contacts import CLASH_FRACTION, clash_radii
 from pormake.database.net_identity import graph_from_topology
 from pormake.nets.periodic_graph import PeriodicGraph, components
 

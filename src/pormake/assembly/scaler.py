@@ -17,7 +17,7 @@ import scipy.optimize
 import scipy.sparse
 import scipy.sparse.linalg
 
-from ..log import logger
+from ..platform.log import logger
 from .edge_ends import resolve_edge_ends
 from .layers import finite_axes
 

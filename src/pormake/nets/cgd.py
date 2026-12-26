@@ -44,7 +44,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..log import logger
+from ..platform.log import logger
 from .net import (
     SPACING,
     Cell,

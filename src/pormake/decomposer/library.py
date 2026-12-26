@@ -20,9 +20,9 @@ from ..blocks.periodic_block import (
     load_periodic_block,
     periodic_block_names,
 )
-from ..bounded import BoundedWorker, TaskError
 from ..database import Database
-from ..log import logger
+from ..platform.bounded import BoundedWorker, TaskError
+from ..platform.log import logger
 from .decomposition import decompose
 from .elements import formula
 from .library_index import read_index

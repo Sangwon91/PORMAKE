@@ -25,7 +25,7 @@ import scipy.sparse
 from scipy.spatial import cKDTree
 
 from ..nets.operations import IDENTITY, NetGroup, name_space_group, subgroups_of
-from ..time_limit import check_time
+from ..platform.time_limit import check_time
 from .joint_net import JointNet, kinds_of, rms_length
 from .rigid_blocks import STRAINS, Arrangement
 from .scaler import FOLDING_VOLUME_FRACTION

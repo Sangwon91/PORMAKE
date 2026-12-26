@@ -26,7 +26,6 @@ from net_tools import (
 )
 
 from pormake import Topology
-from pormake.log import logger
 from pormake.nets.cgd import parse_cgd
 from pormake.nets.connectivity import (
     ExpandedNet,
@@ -40,6 +39,7 @@ from pormake.nets.net import (
     NetEdge,
     NetNode,
 )
+from pormake.platform.log import logger
 
 
 def assert_published_sequences(topology, n_shells=5):

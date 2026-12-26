@@ -44,20 +44,20 @@ import numpy as np
 
 from ..blocks.block_symmetry import MAX_SHIFT
 from ..blocks.periodic_block import PeriodicBlock
-from ..contacts import (
+from ..nets.topology import Topology
+from ..platform.local_structure import LocalStructure
+from ..platform.log import logger
+from . import settling
+from .capping import cap_ends, find_stand_ins
+from .chirality import find_stereocenters
+from .choice import nearly
+from .contacts import (
     CLASH_FRACTION,
     closest_contact,
     has_room,
     number_parts,
     total_overlap,
 )
-from ..local_structure import LocalStructure
-from ..log import logger
-from ..nets.topology import Topology
-from . import settling
-from .capping import cap_ends, find_stand_ins
-from .chirality import find_stereocenters
-from .choice import nearly
 from .edge_ends import list_joints, resolve_edge_ends
 from .equivalence import Linkers, arrange_linkers, max_energy, typed_by_blocks
 from .fits import (
@@ -205,14 +205,14 @@ class _Draft:
 
     @cached_property
     def overlap(self):
-        """How much atoms overlap, see :func:`~pormake.contacts.total_overlap`."""
+        """How much atoms overlap, see :func:`~pormake.assembly.contacts.total_overlap`."""
         return total_overlap(
             self.atoms, self.bonds, self.bond_images, self.owners
         )
 
     @cached_property
     def contact(self):
-        """The closest contact, see :func:`~pormake.contacts.closest_contact`."""
+        """The closest contact, see :func:`~pormake.assembly.contacts.closest_contact`."""
         return closest_contact(
             self.atoms, self.bonds, self.bond_images, self.owners
         )

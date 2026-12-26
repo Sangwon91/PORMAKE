@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from ..log import logger
+from ..platform.log import logger
 
 
 class SelectionError(ValueError):

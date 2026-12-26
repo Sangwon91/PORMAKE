@@ -24,9 +24,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..assembly.capping import cap_ends, find_stand_ins
+from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.twist import unit
 from ..blocks.periodic_block import PeriodicBlock
-from ..contacts import CLASH_FRACTION
 from ..nets.periodic_graph import PeriodicGraph, components
 from ..nets.repeats import (
     count_layers,

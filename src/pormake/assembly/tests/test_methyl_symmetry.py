@@ -7,9 +7,9 @@ import spglib
 
 from pormake import BuildingBlock
 from pormake.assembly import methyl_symmetry
+from pormake.assembly.contacts import CLASH_FRACTION
 from pormake.assembly.methyl import find_methyls, follow_methyls
 from pormake.assembly.methyl_symmetry import turn_together
-from pormake.contacts import CLASH_FRACTION
 
 LIGHT = [8, 9, 10]
 

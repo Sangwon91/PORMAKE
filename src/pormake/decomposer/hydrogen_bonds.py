@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from ..contacts import touching_pairs
+from ..assembly.contacts import touching_pairs
 from .elements import HYDROGEN, is_metal
 from .graph import HOME, subtract
 

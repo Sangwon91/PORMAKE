@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 from ase.data import covalent_radii
 
-from ..contacts import touching_pairs
+from ..assembly.contacts import touching_pairs
 from .elements import CARBON, HYDROGEN, is_metal
 from .graph import add, subtract
 

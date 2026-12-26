@@ -11,29 +11,37 @@ import pormake
 
 PACKAGE = Path(pormake.__file__).parent
 
-# Which folders a folder may use, and why. The files at the top of the package
-# that are not listed below as entries may be used by all of them.
+# Which folders a folder may use, and why.
 USES = {
-    "nets": {},
-    "blocks": {},
+    "platform": {},
+    "nets": {
+        "platform": "it writes CIF files and messages",
+    },
+    "blocks": {
+        "platform": "it writes CIF files and messages",
+    },
     "database": {
         "nets": "it loads nets and recognizes them",
         "blocks": "it loads building blocks",
+        "platform": "it writes messages",
     },
     "assembly": {
         "nets": "blocks are put on the slots of a net",
         "blocks": "blocks are what is put there",
+        "platform": "it writes CIF files and messages, and ends when time is over",
     },
     "rods_sheets": {
         "nets": "rods and sheets are nodes of a net",
         "blocks": "it places rods, sheets and linkers",
         "assembly": "it turns linkers and makes frameworks like the builder",
+        "platform": "it writes messages",
     },
     "packing": {
         "nets": "copies are arranged by the symmetry of the net",
         "blocks": "rods and sheets go on across the cell",
         "database": "a packing says which net its copies form",
         "assembly": "it takes finished frameworks and returns new ones",
+        "platform": "it writes messages",
     },
     "decomposer": {
         "nets": "a crystal is taken apart into a net",
@@ -41,6 +49,7 @@ USES = {
         "database": "both are looked up",
         "assembly": "the answer is proved by building the crystal again",
         "rods_sheets": "also with rods and sheets",
+        "platform": "every crystal has a limit on time and memory",
     },
     "web": {
         "nets": "the page shows nets",
@@ -50,11 +59,16 @@ USES = {
         "rods_sheets": "also with rods and sheets",
         "packing": "packs the result",
         "decomposer": "and takes crystals apart",
+        "platform": "every build has a limit on time and memory",
     },
-    "experimental": {},
+    "experimental": {
+        "nets": "it finds bonds like the first version did",
+        "blocks": "and cuts them at the metals",
+    },
     "compat": {
-        "nets": "scripts for 0.2 read nets with it",
-        "blocks": "and building blocks",
+        "nets": "scripts for 0.2 read nets and find bonds with it",
+        "blocks": "and read building blocks",
+        "platform": "and write CIF files",
     },
 }
 # These put the parts together.
@@ -131,13 +145,12 @@ def test_no_folder_depends_on_itself_through_others():
     ).prepare()
 
 
-def test_shared_files_and_folders_do_not_use_what_is_above_them():
-    """What all folders may use must not know any of them."""
+def test_nothing_uses_what_is_above_it():
+    """What puts the parts together is known to none of them."""
     wrong = {
         f"{path} uses {other}"
         for path, own, other, _ in _crossings()
-        if (own not in USES and own not in ENTRIES and other in USES)
-        or (own not in ENTRIES and other in ENTRIES - {"__init__"})
+        if own not in ENTRIES and other in ENTRIES
     }
     assert not wrong
 
