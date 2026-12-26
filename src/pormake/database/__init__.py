@@ -15,12 +15,8 @@ from pathlib import Path
 
 from ..blocks import single_atoms
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import (
-    PeriodicBlock,
-    is_periodic_file,
-    load_periodic_block,
-    periodic_block_names,
-)
+from ..blocks.periodic_block import PeriodicBlock, is_periodic_file
+from ..blocks.periodic_index import load_periodic_block, periodic_block_names
 from ..nets.rcsr import (
     RcsrClient,
     RcsrError,
@@ -30,6 +26,9 @@ from ..nets.rcsr import (
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .net_search import NetFiles, search
+
+# What other folders and scripts may use: names of this module, and a module.
+__all__ = ["BuildingBlockNotFoundError", "Database", "net_identity"]
 
 # Not part of the database, which could not be pickled with a lock.
 _CREATING_CLIENT = threading.Lock()
@@ -381,7 +380,7 @@ class Database:
         are not there describe a single atom as a node, see
         :mod:`pormake.blocks.single_atoms`. Rods, sheets and the linkers that
         belong to them can be loaded, too. They are not in ``bb_list``, but in
-        :func:`~pormake.blocks.periodic_block.periodic_block_names`.
+        :func:`~pormake.blocks.periodic_index.periodic_block_names`.
 
         Parameters
         ----------

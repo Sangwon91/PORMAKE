@@ -203,7 +203,7 @@ def test_files_read_by_another_version_are_read_again(
     cifs, tmp_path, monkeypatch, caplog
 ):
     Library(tmp_path).add([cifs / "a.cif", cifs / "d.cif"], verify=False)
-    monkeypatch.setattr(pm, "__version__", "99.0")
+    monkeypatch.setattr(library_module, "package_version", lambda: "99.0")
     library = Library(tmp_path)
     assert "2 files were read by another version of PORMAKE" in (
         library.summary()

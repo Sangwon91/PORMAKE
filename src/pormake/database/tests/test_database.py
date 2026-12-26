@@ -10,9 +10,7 @@ import pytest
 from net_tools import DATA
 
 import pormake
-from pormake.blocks.periodic_block import (
-    load_periodic_block,
-)
+from pormake.blocks.periodic_index import load_periodic_block
 from pormake.database import BuildingBlockNotFoundError
 from pormake.database.net_identity import graph_from_topology, identify
 from pormake.database.net_search import search

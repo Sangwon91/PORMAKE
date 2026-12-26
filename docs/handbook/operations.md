@@ -55,6 +55,7 @@ tools. The last command lets ruff check every commit. Add `--group notebook` to
 | Change how the page shows structures in 3D | `src/pormake/web/static/viewer.js` and `render/`, see [architecture.md](architecture.md#the-3d-view) |
 | Change what other pages can do with the 3D view | The same, see [what is public](architecture.md#the-3d-view-for-other-pages), with a check in `src/pormake/web/tests/view_checks.js` |
 | Add an option to the command or web page | The Python API first, then `src/pormake/web/selection.py`, which both share, and the module of the command in `src/pormake/cli/` |
+| Use a module of another folder that is not declared yet | `__all__` in the `__init__.py` of that folder, see [architecture.md](architecture.md#folders) |
 | Move a module that was in a release | Enter its old address in `NEW_ADDRESSES` in `src/pormake/compat/old_addresses.py` |
 
 ## Dependencies

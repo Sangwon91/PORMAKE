@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from pormake.assembly.builder import _find_best, _share_equal_blocks
-from pormake.blocks.periodic_block import load_periodic_block
+from pormake.blocks.periodic_index import load_periodic_block
 from pormake.nets.net import NetDescription, NetNode
 from pormake.nets.subgroups import to_p1
 from pormake.nets.topology import Topology

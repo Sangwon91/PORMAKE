@@ -7,11 +7,8 @@ import numpy as np
 import pytest
 
 from pormake import Builder, BuildingBlock, Locator
-from pormake.blocks.periodic_block import (
-    PeriodicBlock,
-    cut_blocks,
-    load_periodic_block,
-)
+from pormake.blocks.periodic_block import PeriodicBlock, cut_blocks
+from pormake.blocks.periodic_index import load_periodic_block
 from pormake.rods_sheets.periodic_builder import stack
 
 # A chain -Mg-O-Mg-O- with two connection points on the metal. Both neighbors

@@ -480,4 +480,4 @@ print(sorted(loaded & {"ase", "numpy", "scipy"}), sorted(folders))
         [sys.executable, "-c", code], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines()[-1] == "[] ['cli', 'compat']"
+    assert result.stdout.splitlines()[-1] == "[] ['cli', 'compat', 'platform']"

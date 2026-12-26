@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import replace
 
-from ..blocks.periodic_block import periodic_block_names
+from ..blocks.periodic_index import periodic_block_names
 from ..database import Database
 from ..nets.topology import Topology
 from .blocks import is_endless, is_file, split_reference

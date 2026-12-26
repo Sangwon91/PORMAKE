@@ -1,10 +1,10 @@
 """The command ``pormake``: find out which command to run, and run it."""
 
 import argparse
-import importlib.metadata
 import sys
 from collections.abc import Sequence
 
+from ..platform.version import package_version
 from . import build, nets, topology, web
 from .messages import UsageError
 
@@ -72,5 +72,5 @@ class _VersionAction(argparse.Action):
         )
 
     def __call__(self, parser, *args):
-        print(f"pormake {importlib.metadata.version('pormake')}")
+        print(f"pormake {package_version()}")
         parser.exit()

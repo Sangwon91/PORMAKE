@@ -1,4 +1,4 @@
-"""Find a rod or a sheet among the bundled ones without reading their files.
+"""The bundled rods and sheets: find one without reading the files, and load it.
 
 There are many of them, and nobody knows them by name. The file ``index.tsv`` next to
 them has a line for each with its composition, its connection points and the crystals in
@@ -13,7 +13,9 @@ from pathlib import Path
 
 from ase.data import atomic_numbers
 
+from .building_block import BuildingBlock
 from .metals import METAL_LIKE
+from .periodic_block import PeriodicBlock, is_periodic_file
 
 # Bundled rods and sheets, and the linkers that belong to them.
 BLOCK_DIR = Path(__file__).parents[1] / "database" / "periodic_bbs"
@@ -110,8 +112,6 @@ class PeriodicBlockEntry:
         PeriodicBlock or BuildingBlock
             A finite linker is an ordinary ``BuildingBlock``.
         """
-        from .periodic_block import load_periodic_block
-
         return load_periodic_block(self.name)
 
 
@@ -144,6 +144,49 @@ def periodic_block_index():
             *source,
         )
     return entries
+
+
+def periodic_block_names():
+    """Return the names of the bundled rods, sheets and their linkers.
+
+    Returns
+    -------
+    list of str
+        Names to use with :func:`load_periodic_block`. ``R`` and a number is a rod,
+        ``S`` and a number a sheet;
+        :func:`find_periodic_blocks` says what they
+        are made of.
+    """
+    return list(periodic_block_index())
+
+
+def load_periodic_block(name):
+    """Load a bundled rod or sheet, or a linker that belongs to one.
+
+    Parameters
+    ----------
+    name : str
+        One of :func:`periodic_block_names`.
+
+    Returns
+    -------
+    PeriodicBlock or BuildingBlock
+        The block; a finite linker is an ordinary ``BuildingBlock``.
+
+    Raises
+    ------
+    KeyError
+        If there is no such block.
+    """
+    if name not in periodic_block_index():
+        raise KeyError(
+            f"no periodic block {name!r}, find_periodic_blocks lists those that "
+            "there are"
+        )
+    path = BLOCK_DIR / f"{name}.xyz"
+    if is_periodic_file(path):
+        return PeriodicBlock(path)
+    return BuildingBlock(path)
 
 
 def find_periodic_blocks(

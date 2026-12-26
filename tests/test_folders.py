@@ -4,6 +4,8 @@
 """
 
 import ast
+import importlib
+from functools import cache
 from graphlib import TopologicalSorter
 from pathlib import Path
 
@@ -89,6 +91,16 @@ def _files():
     return sorted(p for p in paths if "tests" not in p.parts)
 
 
+@cache
+def _modules():
+    """Return the module of every source file, such as nets.cgd."""
+    names = (".".join(path.with_suffix("").parts) for path in _files())
+    return {
+        name.removesuffix(".__init__"): path
+        for name, path in zip(names, _files(), strict=True)
+    }
+
+
 def _part_of(parts):
     """Return the folder that a module is in, or its own name at the top."""
     return parts[0] if parts else "__init__"
@@ -113,6 +125,19 @@ def _imports(path):
                 first, *rest = alias.name.split(".")
                 if first == "pormake":
                     yield tuple(rest) or ("__init__",), alias.name
+
+
+def _surface(folder):
+    """Return the modules and names that a folder offers to the others."""
+    return set(
+        getattr(importlib.import_module(f"pormake.{folder}"), "__all__", ())
+    )
+
+
+def _module_of(parts, name):
+    """Return the module that gives a name, which can be a module itself."""
+    own = ".".join((*parts, name))
+    return own if own in _modules() else ".".join(parts)
 
 
 def _crossings():
@@ -147,7 +172,7 @@ def test_folders_use_only_the_listed_ones():
     wrong = {
         f"{path} uses {other}"
         for path, own, other, _ in _crossings()
-        if own in USES and other not in {*USES[own], *ENTRIES, "__version__"}
+        if own in USES and other not in {*USES[own], *ENTRIES}
     }
     assert not wrong
 
@@ -172,6 +197,50 @@ def test_nothing_uses_what_is_above_it():
         if own not in ENTRIES and other in ENTRIES
     }
     assert not wrong
+
+
+def test_folders_meet_only_at_what_they_declare():
+    """What others may use is in ``__all__`` of the folder.
+
+    A module that is not there can be changed without looking at other folders.
+    """
+    wrong = set()
+    for path in _files():
+        own = _part_of(path.with_suffix("").parts)
+        for module, name in _imports(path):
+            other = _part_of(module)
+            if other == own or other not in USES:
+                continue
+            used = module[1] if len(module) > 1 else name
+            if used not in _surface(other):
+                wrong.add(f"{path} uses {used} of {other}")
+    assert not wrong
+
+
+def test_folders_declare_no_module_that_nobody_uses():
+    """Otherwise the lists only grow, and say less and less."""
+    used = {
+        _module_of(module, name)
+        for path in _files()
+        for module, name in _imports(path)
+        if _part_of(module) != _part_of(path.with_suffix("").parts)
+    }
+    declared = {
+        f"{folder}.{name}"
+        for folder in USES
+        for name in _surface(folder)
+        if f"{folder}.{name}" in _modules()
+    }
+    assert declared <= used
+
+
+def test_no_module_depends_on_itself_through_others():
+    """Not even by an import inside of a function, which only hides it."""
+    graph = {
+        own: {_module_of(*each) for each in _imports(path)} - {own}
+        for own, path in _modules().items()
+    }
+    TopologicalSorter(graph).prepare()
 
 
 def test_private_names_stay_in_their_folder():

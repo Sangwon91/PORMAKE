@@ -18,7 +18,7 @@ from scipy.spatial.transform import Rotation
 from pormake import BuildingBlock, Database, Topology
 from pormake.assembly.capping import cap_ends
 from pormake.blocks.periodic_block import PeriodicBlock, cut_blocks
-from pormake.blocks.periodic_block import load_periodic_block as load
+from pormake.blocks.periodic_index import load_periodic_block as load
 from pormake.nets.net import NetDescription, NetNode
 from pormake.rods_sheets.periodic_builder import (
     PeriodicBuilder,

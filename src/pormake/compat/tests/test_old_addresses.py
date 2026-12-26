@@ -132,7 +132,7 @@ print(json.dumps([missing, loaded, "numpy" in sys.modules]))
     assert found == [[], [], True]
 
 
-def test_the_import_of_pormake_loads_no_module():
+def test_the_import_of_pormake_loads_next_to_nothing():
     """The old addresses must not cost time in scripts that do not use them."""
     loaded = run(
         "import pormake\n"
@@ -143,6 +143,8 @@ def test_the_import_of_pormake_loads_no_module():
         "pormake",
         "pormake.compat",
         "pormake.compat.old_addresses",
+        "pormake.platform",
+        "pormake.platform.version",
     }
 
 
