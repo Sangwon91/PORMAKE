@@ -6,17 +6,18 @@
 > number published by RCSR, or a value counted by hand. A test that only records
 > the current output proves nothing.
 
-## The three checks for every change
+## The four checks for every change
 
 Run them in the root directory of the repository after `uv sync`:
 
 ```bash
 uv run ruff check
 uv run ruff format --check
+uv run mypy
 uv run pytest -n auto
 ```
 
-All three must succeed. The test suite takes 30 to 90 seconds with two processes.
+All four must succeed. The test suite takes 30 to 90 seconds with two processes.
 On Linux, set `OPENBLAS_NUM_THREADS=1` first, as the workflow does; otherwise it takes
 several times as long.
 It needs no network: `conftest.py` gives the tests an empty cache and sets
@@ -34,6 +35,27 @@ While you work on one folder, its own tests are enough:
 ```bash
 uv run pytest -n auto src/pormake/packing
 ```
+
+## Types
+
+`uv run mypy` compares the annotations with the code. It checks every folder of the package
+except those in one list in `pyproject.toml`, which only gets shorter. Tests are not checked.
+In a checked folder, every function needs annotations, private ones included.
+
+- Say what is true, not what silences the checker. An error often shows a real problem,
+  such as a `None` that nobody handles. Write a test for it first.
+- Arrays are `NDArray[np.float64]` or `NDArray[np.int64]`, and the docstring has the shape.
+  In a web browser (Pyodide), default integers have 32 bits, which mypy does not tell apart.
+- A single number that comes out of an array is an `np.int64` and no `int`. mypy does not
+  notice this, because NumPy does not say what an index returns. If a function takes both, write
+  `int | np.integer`.
+- ASE and SciPy do not say what they return. Give the result a name with its type
+  before you return it: `positions: NDArray[np.float64] = atoms.get_positions()`.
+- An import that only an annotation needs counts as a dependency between
+  [folders](architecture.md#folders), too. Describe what you need with a `Protocol` instead, as
+  `src/pormake/nets/repeats.py` does with blocks. Inside of a folder, put it under
+  `if TYPE_CHECKING:` if it would slow down the start or make a circle.
+- `# type: ignore` needs the code of the error and a reason.
 
 ## Which check proves which change
 

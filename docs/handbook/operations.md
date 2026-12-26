@@ -89,7 +89,7 @@ and `dev`:
 
 | Job | What it shows |
 | --- | --- |
-| `lint` | `ruff check` and `ruff format --check` pass |
+| `lint` | `ruff check`, `ruff format --check` and `mypy` pass |
 | `build` | The wheel works in a clean environment, away from the sources |
 | `test` | The tests pass on Python 3.12, 3.13 and 3.14 on Ubuntu and, once a pull request is merged and before a release, on Python 3.14 on macOS |
 | `lowest-dependencies` | The tests pass with the oldest allowed versions |

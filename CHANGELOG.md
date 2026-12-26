@@ -350,7 +350,8 @@ methods are the same as well. Please check these points:
   [Handbook](./docs/handbook/architecture.md#the-3d-view-for-other-pages) says what they can
   rely on.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
-- Type information for type checkers (`py.typed`).
+- Type information for type checkers (`py.typed`). All functions for nets, building blocks
+  and the database are annotated, and mypy checks that this is right.
 - A [Handbook](./docs/handbook/index.md) for contributors and
   [records of the main decisions](./docs/adr/index.md).
 - Documented per-slot linker assignment for edges in the README: edge slots that
