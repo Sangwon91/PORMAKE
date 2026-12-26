@@ -95,7 +95,6 @@ LONG_MODULES = {
     "nets/connectivity.py": 1300,
     "nets/topology.py": 1100,
     "packing/packing.py": 1850,
-    "web/app.py": 1450,
 }
 # So much shorter than its number a listed module may be.
 SPARE_LINES = 100

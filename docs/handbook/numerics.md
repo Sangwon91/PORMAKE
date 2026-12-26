@@ -577,14 +577,14 @@ They have no scientific meaning.
 | `READ_SECONDS` | 30 | `src/pormake/nets/rcsr.py` | Longest pause during a download |
 | `DOWNLOAD_SECONDS` | 600 | `src/pormake/nets/rcsr.py` | Time for a whole file |
 | `RETRY_SECONDS` | 300 | `src/pormake/nets/rcsr.py` | A failed download is not repeated for this long, so that a script without network does not wait again for every name |
-| `MAX_CONCURRENT_BUILDS` | 2 | `src/pormake/web/builds.py` | Builds at the same time |
-| `MAX_SLOTS` | 5000 | `src/pormake/web/builds.py` | Largest net that is built |
-| `MAX_ATOMS` | 30000 | `src/pormake/web/builds.py` | Largest framework |
-| `MAX_BUILD_SECONDS` | 300 | `src/pormake/web/builds.py` | A build is stopped after this. The largest allowed ones take about 10 seconds |
+| `MAX_CONCURRENT_BUILDS` | 2 | `src/pormake/web/app.py` | Builds at the same time |
+| `Limits.slots` | 5000 | `src/pormake/web/app.py` | Largest net that is built |
+| `Limits.atoms` | 30000 | `src/pormake/web/app.py` | Largest framework |
+| `Limits.seconds` | 300 | `src/pormake/web/app.py` | A build is stopped after this. The largest allowed ones take about 10 seconds |
 | `MAX_UPLOAD_ATOMS` | 1000 | `src/pormake/web/catalog.py` | Largest block that can be uploaded |
 | `MAX_CONNECTIONS` | 64 | `src/pormake/web/server.py` | Connections at the same time. A browser opens about six |
 
 A build of the web page is also stopped when it uses more than 2 GB of memory
-(`MAX_BUILD_BYTES` in `src/pormake/web/builds.py`), except on Windows, where the memory is
+(`Limits.bytes` in `src/pormake/web/app.py`), except on Windows, where the memory is
 not measured. The server enforces both limits from outside of the build. The largest allowed ones need about
 0.5 GB.

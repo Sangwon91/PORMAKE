@@ -454,8 +454,9 @@ Four inputs come from outside:
   cannot use the browser of the user to reach the page. Requests to `/api/` also need
   the header `X-Pormake: 1`, which a page of another site cannot send
   (`src/pormake/web/tests/test_web.py::test_requests_without_the_mark_of_the_page_are_refused`).
-  Uploaded blocks are limited in size, and their temporary file is removed as soon as
-  it is read. Each build runs in a process of its own. It is stopped when it needs too
+  `src/pormake/web/request_body.py` reads what a request says and refuses what the page
+  would not send. Uploaded blocks are limited in size, and their temporary file is removed
+  as soon as it is read. Each build runs in a process of its own. It is stopped when it needs too
   much memory or time, and when the visitor leaves. The structures of a batch are kept
   in files, which are removed when the page ends, also by `SIGTERM` or `SIGHUP`
   (`src/pormake/web/tests/test_web_server.py::test_nothing_is_left_on_the_disk`). Messages
