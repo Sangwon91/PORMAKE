@@ -264,7 +264,7 @@ derivative.
 | `MIN_STEP` | 0.5 | `src/pormake/assembly/rigid_blocks.py` | A linker is stepped if its two bonds are parallel but this far (ångström) beside each other. 46 of the bundled linkers are, all others have less than 0.25. Such a linker has a side, too, and COF-300 gets its space group only if it is searched |
 | `CLEARANCES` | 1.01, 1.02, 1.04, 1.08 | `src/pormake/assembly/settling.py` | If atoms overlap in the end, they are kept apart by these factors more than needed, one after the other. An arrangement with more overlap than before is never taken |
 | `FIRST_STEPS`, `MAX_STEPS`, `LAST_STEPS` | 10, 60, 500 | `src/pormake/assembly/leaning_linkers.py`, `src/pormake/assembly/relaxation.py`, `src/pormake/assembly/candidates.py` | Steps of the search for a minimum: to compare the two ways to begin with a start, with and without contacts, to go on with the better one, and to finish the arrangement that is taken. If it is not finished, the result depends on rounding errors. All starts of a group are followed: with only the one that led after the first steps, two of 60 structures ended with more strain. [Below](#what-the-search-leaves-out) is which steps are left out |
-| `NO_HINDRANCE`, `STEADY` | 0.1, 1e-3 | `src/pormake/assembly/leaning_linkers.py` | A start is only relaxed with contacts from the beginning if they matter: if they add more than this fraction of `SAME_STRAIN`, or if one of the last two steps still lowered the strain by more than the second fraction. With 1 instead of 0.1, a better arrangement of `acs` with `N481` and `E139` was missed, and with 0.01 instead of 1e-3 one of `qtz` with `N32` and `E142` |
+| `NO_HINDRANCE`, `STEADY` | 0.1, 1e-3 | `src/pormake/assembly/leaning_linkers.py` | A start is only relaxed with contacts from the beginning if they matter: if they add more than this fraction of `SAME_STRAIN`, or if one of the last two steps, with or without them, still lowered the strain by more than the second fraction. With 1 instead of 0.1, a better arrangement of `acs` with `N481` and `E139` was missed, and with 0.01 instead of 1e-3 one of `qtz` with `N32` and `E142` |
 | `SAME_WAY` | 1e-4 | `src/pormake/assembly/leaning_linkers.py` | Two starts have led to the same place if their strains, with and without contacts, differ by less than this fraction |
 | `CONVERGED` | 1e-10 | `src/pormake/assembly/relaxation.py` | A search for a minimum ends when a step lowers the strain by less than this fraction, or could not lower it by more |
 | `NEARLY_CONVERGED` | 1e-6 | `src/pormake/assembly/relaxation.py` | A search that is one of many ends when two steps lower the strain by less than this fraction. With 1e-5, 39 searches ended before the strain fell again; with 1e-6 three did, and none of them would have led to the best arrangement. As long as it has more strain than the best arrangement so far, it also ends when a step could not lower the strain by more than this fraction |
@@ -294,7 +294,10 @@ rules leave out work that is not needed for the result.
 2. Without contacts, many starts of a group come together at the same place. The way from there,
    with contacts, is followed once.
 3. If contacts add nothing where the first steps with contacts lead from that place, the start is not
-   relaxed a second time with contacts from the beginning.
+   relaxed a second time with contacts from the beginning. This only holds if the first steps without
+   contacts had come to rest. If not, the way with contacts can lead elsewhere. Without this condition,
+   2 of 382 random structures ended with more strain, `hcb` with `N96` and `E182` with 0.64 instead of
+   0.20, and none with less.
 4. A start is given up if it comes to rest without contacts and still has more strain than the best
    arrangement so far. Contacts can only add to that.
 5. A search ends when little changes any more, or when it falls too slowly to become as good as the
