@@ -280,8 +280,9 @@ class Builder:
 
         Some arrangements need more than one cell: in MOF-5 neighboring
         clusters are mirror images, which a ``pcu`` cell with its single
-        node cannot hold. The framework is then built on several cells of the
-        net as well, and that one is returned if it is clearly less strained.
+        node cannot hold, and bent linkers often need neighbors that are turned in
+        different ways. The framework is then built on several cells of the net as
+        well, and that one is returned if it is clearly less strained.
 
         Parameters
         ----------

@@ -25,8 +25,10 @@ methods are the same as well. Please check these points:
   builds on a doubled cell as well and returns that structure if it is clearly less
   strained: MOF-5 comes out with 424 atoms in Fm-3m, as in the crystal, and no longer with 53
   atoms and rings that are twisted by 90°. `info["supercell"]` tells how many cells there
-  are. The slots of the net keep their numbers, and those of the other cells follow. *What to
-  do:* nothing, or pass `max_enlarged_atoms=0` to always keep the cell of the net.
+  are. The slots of the net keep their numbers, and those of the other cells follow. The same
+  is done for bent linkers if strain is left, as in metal formates on `pcu` or for
+  isophthalate between paddle wheels on `sql`. *What to do:* nothing, or pass
+  `max_enlarged_atoms=0` to always keep the cell of the net.
 - **653 of the 867 bundled building blocks have changed, so cells have another size.**
   570 of them had the error described above. 58 others were drawn by hand with 1.54 Å for
   every bond, benzene rings and triple bonds included, which made cells up to 5 % too
@@ -67,8 +69,9 @@ methods are the same as well. Please check these points:
   40°. Bent linkers such as imidazolate turn so that their bonds continue those of the
   nodes. Node blocks can lie slightly off the node positions of the net if that closes gaps
   between blocks, but not if it pushes atoms into each other. Linkers and clusters that the
-  net makes equivalent are turned alike, so most structures have more symmetry. Which atoms
-  are bonded does not change. *What to do:* nothing, or pass
+  net makes equivalent are turned alike, so most structures have more symmetry. If the bonds
+  are still bent after the blocks settled, a few other orientations of the nodes are tried.
+  Which atoms are bonded does not change. *What to do:* nothing, or pass
   `optimize_orientation=False` to `Builder.build` or `build_by_type` to keep the
   orientation arbitrary and the nodes in place, as before.
 
@@ -149,7 +152,7 @@ methods are the same as well. Please check these points:
 - `rank_nets(blocks, linker)`: which nets suit the shapes of your blocks, the best first. It
   stretches the nets with the right numbers of neighbors to the sizes of the blocks, builds the
   best ones, and sorts them by the strain of the structures. For the blocks of 22 crystals, the net of the
-  crystal comes first in 18 cases and is among the first three in 20.
+  crystal comes first in 19 cases and is among the first three in all.
   `pormake nets N16 --linker E14` and the web page do the same.
 - `Builder.build` takes the saved `framework.info["permutations"]` as they are, without
   turning the list into a dictionary first.
