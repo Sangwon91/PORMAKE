@@ -1,8 +1,37 @@
 from pathlib import Path
 
 import pytest
+from parts import take_part
 
 import pormake
+
+
+def pytest_addoption(parser):
+    """Add the option by which GitHub runs the tests on several machines."""
+    parser.addoption(
+        "--part", help="run one part of the tests only, such as 2/3"
+    )
+
+
+def pytest_configure(config):
+    """Refuse a part that does not exist before any test is collected."""
+    part = config.getoption("--part")
+    if part is not None:
+        try:
+            take_part([], part)
+        except ValueError as error:
+            raise pytest.UsageError(f"--part: {error}") from None
+
+
+def pytest_collection_modifyitems(config, items):
+    """Leave out the tests of the other parts."""
+    part = config.getoption("--part")
+    if part is not None:
+        chosen = take_part(items, part)
+        kept = set(chosen)
+        others = [test for test in items if test not in kept]
+        config.hook.pytest_deselected(items=others)
+        items[:] = chosen
 
 
 @pytest.fixture(scope="session")
