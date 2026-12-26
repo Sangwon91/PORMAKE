@@ -29,6 +29,19 @@ OPEN_TEXTS: dict[str, dict[str, str]] = {
     # cli
     # database
     # decomposer
+    "decomposer/cif_file.py": {
+        "str(flag).strip().lower()": "the flag of a site in the file",
+        "name": "an element symbol in the file",
+        "one": "the first letter of a name in the file",
+        "name[-1:]": "the last letter of a space group in the file",
+        "code": "a symmetry code in the file",
+    },
+    "decomposer/contents.py": {
+        "each.symbol": "an element of the crystal, empty if unknown",
+    },
+    "decomposer/library.py": {
+        "inner.suffix.lower()": "a file in the folder of the user",
+    },
     # nets
     # packing
     # platform

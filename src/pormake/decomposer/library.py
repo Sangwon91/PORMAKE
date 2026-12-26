@@ -14,7 +14,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Unpack
+from typing import Unpack, override
 
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
@@ -25,7 +25,7 @@ from ..platform.log import logger
 from ..platform.version import package_version
 from .decomposition import decompose
 from .elements import formula
-from .library_index import Entry, read_index
+from .library_index import Entry, is_done, read_index
 from .matching import Colors, Shape
 from .options import DecomposeOptions, check_names, check_options
 from .recognition import shape_of_block
@@ -112,6 +112,7 @@ class LibraryBlock:
         """list of str: The files in which it was found."""
         return sorted({source.file for source in self.sources})
 
+    @override
     def __repr__(self) -> str:
         """Return the name and how often it was found."""
         return f"LibraryBlock: {self.name}, in {len(self.files)} files"
@@ -346,10 +347,7 @@ class Library:
         FileNotFoundError
             If the folder holds no library.
         """
-        if not isinstance(other, Library):
-            if not (Path(other) / _INDEX).exists():
-                raise FileNotFoundError(f"there is no library in {other}")
-            other = Library(other)
+        other = _opened(other)
         new: dict[str, Entry] = {}
         places: dict[str, tuple[str, float]] = {}
         for name, entry in other.entries.items():
@@ -381,7 +379,7 @@ class Library:
             files gave none.
         """
         states = Counter(entry["status"] for entry in self.entries.values())
-        done = [e for e in self.entries.values() if e["status"] == "done"]
+        done = [entry for entry in self.entries.values() if is_done(entry)]
         nets = Counter(
             (net["names"] or ["without a known name"])[0]
             for entry in done
@@ -414,7 +412,7 @@ class Library:
         lines += [
             f"{entry['file']}, {entry['status']}: {entry['reason']}"
             for entry in self.entries.values()
-            if entry["status"] != "done"
+            if not is_done(entry)
         ]
         return "\n".join(lines)
 
@@ -508,11 +506,24 @@ class Library:
                 )
             )
 
+    @override
     def __repr__(self) -> str:
         """Return the size of the library."""
         return (
             f"Library: {len(self.entries)} files, {len(self)} distinct blocks"
         )
+
+
+def _opened(library: Library | str | Path) -> Library:
+    """Return a library, which can be given by its folder."""
+    match library:
+        case Library():
+            return library
+        case str() | Path():
+            pass
+    if not (Path(library) / _INDEX).exists():
+        raise FileNotFoundError(f"there is no library in {library}")
+    return Library(library)
 
 
 @lru_cache(maxsize=1)
@@ -539,7 +550,12 @@ def _deserves_more(entry: Entry, seconds: float, gigabytes: float) -> bool:
 
 def _all_files(files: str | Path | Iterable[str | Path]) -> Iterator[Path]:
     """Yield single files and those in folders."""
-    for path in map(Path, [files] if isinstance(files, (str, Path)) else files):
+    match files:
+        case str() | Path():
+            files = [files]
+        case Iterable():
+            pass
+    for path in map(Path, files):
         if path.is_dir():
             for inner in sorted(path.rglob("*")):
                 if inner.suffix.lower() == ".cif" and inner.is_file():
