@@ -18,9 +18,9 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.fits import good_fits, mirror_gain
 from ..assembly.framework import Framework
+from ..blocks.periodic_block import Block
 from ..rods_sheets.block_framework import framework_of, net_of_slots, slots_of
 from ..rods_sheets.block_net import (
-    Block,
     BlockNet,
     PeriodicBuildError,
     outward,

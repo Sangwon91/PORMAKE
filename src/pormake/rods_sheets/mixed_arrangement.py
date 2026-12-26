@@ -9,11 +9,11 @@ from numpy.typing import NDArray
 
 from ..assembly.capping import suit_caps
 from ..assembly.framework import Framework
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.repeats import read_edges
 from ..nets.topology import Topology
 from .block_framework import Piece, lay_net, merge
-from .block_net import Block, Solution
+from .block_net import Solution
 from .poses import with_lattice
 from .small_net import SmallNet
 from .wiring import Place

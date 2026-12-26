@@ -37,12 +37,12 @@ from scipy.sparse.csgraph import connected_components
 
 from ..blocks.building_block import BuildingBlock, Caps, number_caps
 from ..blocks.metals import is_metal, needs_donor
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.repeats import find_all_layers
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .cap_places import place_caps, usual_radius
-from .edge_ends import Block, filled
+from .edge_ends import filled
 
 # Atoms closer than this many times the sum of their covalent radii are bonded.
 BOND_SCALE = 1.2

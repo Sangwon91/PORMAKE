@@ -11,8 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
-from .edge_ends import Block
+from ..blocks.periodic_block import Block, PeriodicBlock
 
 # Periods on each side of a rod or sheet in which the surroundings of its
 # connection points are looked for. Two bonds do not lead farther.

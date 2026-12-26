@@ -43,7 +43,7 @@ install: ## Install exactly what uv.lock says
 	uv sync --locked
 
 install-lowest: ## Install the oldest versions that pyproject.toml allows (changes uv.lock)
-	uv sync --resolution lowest-direct
+	uv sync --resolution lowest-direct --no-group types
 
 install-newest: ## Install the newest versions (changes uv.lock)
 	uv sync --upgrade
@@ -70,11 +70,11 @@ format-check: ## Tell what is not formatted
 	uv run ruff format --check --diff
 
 types: ## Compare the annotations with the code
-	uv run mypy
+	uv run basedpyright --threads 4
 
 architecture: ## Test which part may use which, and that the Handbook is true
 	$(PYTEST) tests/test_folders.py tests/test_libraries.py tests/test_outside_world.py \
-		tests/test_handbook.py tests/test_commands.py \
+		tests/test_choices.py tests/test_handbook.py tests/test_commands.py \
 		src/pormake/web/tests/test_page_modules.py $(ARGS)
 
 test: ## Run the tests that need no network (TESTS=folder PART=1/3 ARGS=options)

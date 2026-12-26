@@ -32,8 +32,8 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from ..blocks.periodic_block import Block
 from ..nets.operations import NetSlots, Operations, wrap_into_cell
-from .edge_ends import Block
 
 # Positions are compared in steps of this many to a lattice vector, and the
 # borders between the steps are shifted by this fraction of it.

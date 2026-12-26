@@ -13,9 +13,9 @@ from numpy.typing import NDArray
 
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
+from ..blocks.periodic_block import Block
 from ..nets.topology import Topology
 from .block_framework import PeriodicInfo
-from .block_net import Block
 from .fusing import closest, full_cell, fuse
 from .joint_doubts import describe_doubts
 from .junctions import measure

@@ -16,10 +16,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..assembly.framework import Framework
+from ..blocks.periodic_block import Block
 from ..database.net_identity import topology_from_graph
 from ..nets.periodic_graph import PeriodicGraph
 from ..nets.topology import Topology
-from ..rods_sheets.block_net import Block
 from ..rods_sheets.periodic_builder import PeriodicBuilder, PeriodicBuildError
 from .crystal import Crystal
 from .errors import DecompositionError

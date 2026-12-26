@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Protocol, TypedDict
 
 from ..assembly.framework import Framework
-from ..rods_sheets.block_net import Block
+from ..blocks.periodic_block import Block
 from .any_directions import build_any
 from .errors import DecompositionError
 from .framework_net import FrameworkNet

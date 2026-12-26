@@ -14,9 +14,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .contacts import number_parts
-from .edge_ends import Block
 
 #: What lies on a slot: nothing, a block, or several linkers between two rods.
 type Placed = Block | tuple[Block, ...] | None

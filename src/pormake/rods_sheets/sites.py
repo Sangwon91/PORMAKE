@@ -9,8 +9,7 @@ from numpy.typing import NDArray
 
 from ..assembly.twist import MAX_CHAIN_BEND, MAX_OUT_OF_PLANE_SPREAD, unit
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
-from .block_net import Block
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .joint_lengths import Arm, arms_of
 
 

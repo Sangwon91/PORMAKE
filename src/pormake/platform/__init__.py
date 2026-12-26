@@ -2,6 +2,7 @@
 
 # The modules that other folders may use.
 __all__ = [
+    "ase_values",
     "bounded",
     "cif",
     "local_structure",

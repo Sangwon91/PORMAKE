@@ -17,13 +17,12 @@ from pathlib import Path
 from typing import Unpack
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..blocks.periodic_index import load_periodic_block, periodic_block_names
 from ..database import Database
 from ..platform.bounded import BoundedWorker, TaskError
 from ..platform.log import logger
 from ..platform.version import package_version
-from ..rods_sheets.block_net import Block
 from .decomposition import decompose
 from .elements import formula
 from .library_index import Entry, read_index

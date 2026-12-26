@@ -60,11 +60,11 @@ from ..assembly.capping import find_stand_ins
 from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
 from ..blocks.building_block import BuildingBlock, refuse_defects
+from ..blocks.periodic_block import Block
 from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.repeats import repeat
 from ..nets.topology import Topology
 from ..platform.log import logger
-from .block_net import Block
 
 # Whoever builds needs the error as well.
 from .block_net import PeriodicBuildError as PeriodicBuildError

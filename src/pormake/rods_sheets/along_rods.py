@@ -12,9 +12,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..assembly.twist import unit
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .arranger import Arranger, Draft, Endless, Group
-from .block_net import Block, PeriodicBuildError, Solution, onto_lattice
+from .block_net import PeriodicBuildError, Solution, onto_lattice
 from .common_period import MAX_REPEATS, with_common_period
 from .mixed_arrangement import Arrangement, Origin
 from .poses import Orientation, as_rotation, find_orientations

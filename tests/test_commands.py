@@ -22,7 +22,7 @@ DOCUMENTS = [
 
 # Programs that only the Makefile starts.
 TOOL = re.compile(
-    r"\b(?:uvx?|python3?|pytest|ruff|mypy|basedpyright|pre-commit|playwright)"
+    r"\b(?:uvx?|python3?|pytest|ruff|basedpyright|pre-commit|playwright)"
     r"\s+[-\w.]"
 )
 # What a workflow does by itself, and why.
@@ -102,7 +102,7 @@ def test_documents_tell_developers_to_use_make(path):
     """What users type, such as ``uv add pormake``, has nothing to do with it."""
     text = path.read_text("utf-8")
     wrong = re.findall(
-        r"^.*(?:uv run (?:pytest|ruff|mypy|basedpyright|python \.github)"
+        r"^.*(?:uv run (?:pytest|ruff|basedpyright|python \.github)"
         r"|uv (?:sync|build|lock|version)\b|uvx pre-commit"
         r"|python3? \.github/scripts).*$",
         text,

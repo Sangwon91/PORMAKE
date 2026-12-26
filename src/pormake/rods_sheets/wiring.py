@@ -24,8 +24,8 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.transform import Rotation
 
-from ..blocks.periodic_block import PeriodicBlock
-from .block_net import Block, BlockNet, outward
+from ..blocks.periodic_block import Block, PeriodicBlock
+from .block_net import BlockNet, outward
 from .joint_lengths import extension, find_arms, strangeness
 from .periodic_joints import BEND_LENGTH
 

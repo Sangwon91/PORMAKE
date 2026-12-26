@@ -11,6 +11,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
+from ..blocks.periodic_block import Block
 from ..nets.periodic_graph import Component, PeriodicGraph, components
 from ..nets.repeats import (
     count_layers,
@@ -21,7 +22,6 @@ from ..nets.repeats import (
 )
 from ..nets.topology import Topology
 from .block_framework import Cells
-from .block_net import Block
 
 
 class NetEdge(NamedTuple):

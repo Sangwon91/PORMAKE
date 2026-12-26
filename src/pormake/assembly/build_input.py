@@ -11,11 +11,11 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.block_symmetry import MAX_SHIFT
 from ..blocks.building_block import BuildingBlock, refuse_defects
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .chirality import find_stereocenters
-from .edge_ends import Block, Blocks, filled
+from .edge_ends import Blocks, filled
 from .fits import GOOD_FIT, MIN_MIRROR_GAIN, good_fits
 
 # A given permutation is reported when its fit exceeds the best one by this

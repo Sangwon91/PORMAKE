@@ -18,6 +18,7 @@ from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock, Caps
 from ..blocks.metals import needs_donor
+from ..blocks.periodic_block import Block
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .cap_places import LONG_ARM, usual_radius
@@ -31,7 +32,6 @@ from .capping import (
 )
 from .contacts import CLASH_FRACTION
 from .doubts import describe_overlap, measure_contact
-from .edge_ends import Block
 from .framework import Framework
 from .owners import blocks_of
 from .whole_framework import Cut, Whole, edges_of, inner_ends

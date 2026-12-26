@@ -2,19 +2,31 @@
 
 import inspect
 from collections.abc import Callable, Iterable, Mapping
-from typing import TypedDict
+from typing import Literal, TypedDict, get_args
 
-# Where linkers and nodes are separated.
-CONVENTIONS = ("blocks", "single-node", "all-node", "ligand")
+#: Where linkers and nodes are separated.
+type Convention = Literal["blocks", "single-node", "all-node", "ligand"]
+#: Where the bonds come from.
+type Bonds = Literal["auto", "file", "distances"]
+#: What becomes of molecules that are not bonded to the framework.
+type Solvent = Literal["keep", "remove"]
+#: What is done about hydrogen atoms that the file lacks.
+type Hydrogen = Literal["report", "add"]
+#: What is done if the file leaves room for several structures.
+type Ambiguous = Literal["raise", "accept"]
+#: Whose cell and places a crystal with new blocks starts from.
+type StartingNet = Literal["crystal", "ideal"]
+
+CONVENTIONS: tuple[Convention, ...] = get_args(Convention.__value__)
 # Names a net in the results. Its vertices are no building blocks, so it is no option.
 POINTS_OF_EXTENSION = "points-of-extension"
 
 _CHOICES = {
     "convention": CONVENTIONS,
-    "bonds": ("auto", "file", "distances"),
-    "solvent": ("keep", "remove"),
-    "hydrogen": ("report", "add"),
-    "ambiguous": ("raise", "accept"),
+    "bonds": get_args(Bonds.__value__),
+    "solvent": get_args(Solvent.__value__),
+    "hydrogen": get_args(Hydrogen.__value__),
+    "ambiguous": get_args(Ambiguous.__value__),
 }
 _SWITCHES = ("hydrogen_bonds",)
 
@@ -22,13 +34,13 @@ _SWITCHES = ("hydrogen_bonds",)
 class DecomposeOptions(TypedDict, total=False):
     """The options of :func:`decompose` that can be written down, but its source."""
 
-    convention: str
+    convention: Convention
     block: str | int | None
-    bonds: str
-    solvent: str
-    hydrogen: str
+    bonds: Bonds
+    solvent: Solvent
+    hydrogen: Hydrogen
     hydrogen_bonds: bool
-    ambiguous: str
+    ambiguous: Ambiguous
     name: str | None
 
 

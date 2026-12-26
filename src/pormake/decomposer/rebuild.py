@@ -22,10 +22,10 @@ from ..assembly.edge_ends import resolve_edge_ends
 from ..assembly.framework import Framework
 from ..assembly.scaler import Scaler
 from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import Block
 from ..database.net_identity import Correspondence, topology_from_graph
 from ..nets.topology import Topology
 from ..platform.log import logger
-from ..rods_sheets.block_net import Block
 from .closing import Contact, close_contacts
 from .comparison import Periodic
 from .crystal import Crystal

@@ -17,7 +17,7 @@ from ase.geometry import minkowski_reduce
 from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import cKDTree
 
-from .edge_ends import Block
+from ..blocks.periodic_block import Block
 
 CLASH_FRACTION = 0.75
 

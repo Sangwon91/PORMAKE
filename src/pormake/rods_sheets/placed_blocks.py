@@ -14,8 +14,8 @@ from numpy.typing import NDArray
 
 from ..assembly.capping import suit_caps
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
-from .block_net import Block, PeriodicBuildError
+from ..blocks.periodic_block import Block, PeriodicBlock
+from .block_net import PeriodicBuildError
 from .layouts import Solution
 from .parallel_task import Edge, ParallelTask
 from .periodic_joints import Link

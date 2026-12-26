@@ -36,11 +36,11 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .atom_pairs import AtomPairs
 from .block_periods import bond_steps, finite_around
 from .contacts import pairs_within_two_bonds
-from .edge_ends import Block, BlockPoint
+from .edge_ends import BlockPoint
 from .moving_vectors import (
     UNIT,
     Arrangement,

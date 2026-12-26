@@ -17,9 +17,9 @@ import ase
 import numpy as np
 
 from ..assembly.framework import Framework
+from ..blocks.periodic_block import Block
 from ..database import Database
 from ..database.net_identity import default_database
-from ..rods_sheets.block_net import Block
 from .contents import Content, Inventory, take_stock, without
 from .crystal import Crystal, SetAside, read_crystal
 from .cutting import find_cuts

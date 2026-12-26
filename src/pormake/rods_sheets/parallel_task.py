@@ -14,7 +14,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.repeats import (
     Task,
     count_layers,
@@ -24,7 +24,7 @@ from ..nets.repeats import (
 )
 from ..nets.topology import Topology
 from ..platform.log import logger
-from .block_net import Block, PeriodicBuildError
+from .block_net import PeriodicBuildError
 from .common_period import with_common_period
 from .given_time import time_limit
 from .periodic_joints import NO_LINKER, Linker

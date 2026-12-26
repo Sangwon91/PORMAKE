@@ -16,8 +16,7 @@ from ..assembly.contacts import (
     has_room,
     number_parts,
 )
-from ..blocks.periodic_block import PeriodicBlock
-from .block_net import Block
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .layouts import Solution
 from .parallel_task import ParallelTask
 from .placed_blocks import Located, find_ends, layers_of

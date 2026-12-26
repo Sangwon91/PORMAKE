@@ -20,10 +20,11 @@ from ..assembly.contacts import closest_contact, number_parts
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
 from ..assembly.rigid_blocks import bond_steps
+from ..blocks.periodic_block import Block
 from ..nets.net import plain_net
 from ..nets.periodic_graph import lattice_basis
 from ..nets.topology import Topology
-from .block_net import Block, BlockNet, Junction, Solution
+from .block_net import BlockNet, Junction, Solution
 from .joint_doubts import describe_doubts
 from .periodic_joints import BEND_LENGTH
 from .sites import Sites, block_sites

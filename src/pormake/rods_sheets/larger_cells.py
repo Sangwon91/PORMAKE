@@ -22,11 +22,12 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.edge_ends import Image
 from ..assembly.net_symmetry import symmetry_of
+from ..blocks.periodic_block import Block
 from ..nets.repeats import fold_by, number_blocks
 from ..nets.topology import Topology
 from ..platform.log import logger, only_messages_from
 from .arrangements import arrange_in_cell, find_arrangements, suits
-from .block_net import Block, PeriodicBuildError
+from .block_net import PeriodicBuildError
 from .junctions import largest_bend
 from .layouts import Solution
 from .parallel_task import ParallelTask, make_task

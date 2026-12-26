@@ -7,10 +7,10 @@ builder needs a list with a block for every slot.
 from collections.abc import Mapping, Sequence
 from numbers import Integral
 
+from ..blocks.periodic_block import Block
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .draws import LinkerType
-from .edge_ends import Block
 
 #: The block of every node type. A list serves as well as a dictionary, since
 #: types count from 0.

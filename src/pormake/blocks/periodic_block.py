@@ -65,6 +65,9 @@ _METALS = [
 _ROD = (False, False, True)
 _SHEET = (True, True, False)
 
+#: What a net is made of: a molecule, or a rod or sheet that goes on through the crystal.
+type Block = BuildingBlock | PeriodicBlock
+
 
 class PeriodicBlock:
     """One period of a rod or a sheet with its connection points.

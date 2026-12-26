@@ -73,6 +73,7 @@ index-strategy = "unsafe-best-match"
 link-mode = "symlink"
 native-tls = true
 python-preference = "only-managed"
+default-groups = ["dev", "types"]
 # Security floors for transitive dependencies. PORMAKE imports neither, so
 # they pin this repository's lock file without constraining users.
 constraint-dependencies = [
@@ -82,7 +83,6 @@ constraint-dependencies = [
 
 [dependency-groups]
 dev = [
-    "mypy>=2.5",
     # Only the tests use it, to read CIF files with another program.
     "pymatgen>=2024.5.1",
     "pytest>=8.0",
@@ -92,6 +92,13 @@ dev = [
     # Only the tests use it, for a second opinion on symmetry. Older versions
     # misidentify subgroups, e.g. R-3m as P-1.
     "spglib>=2.7.0",
+]
+# `make types` needs these, and the tests do not.
+types = [
+    "basedpyright>=1.40.3",
+    # The oldest of 1.18 needs a newer NumPy than PORMAKE does.
+    "scipy-stubs>=1.17",
+    "types-networkx>=3.7.0.20261221",
 ]
 # `make notebook` opens the example notebooks with it.
 notebook = [
@@ -113,23 +120,31 @@ markers = [
 [tool.coverage.run]
 omit = ["*/tests/*"]
 
-[tool.mypy]
-files = ["src/pormake"]
-exclude = ['/tests/']
-python_version = "3.12"
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-check_untyped_defs = true
-no_implicit_optional = true
-warn_return_any = true
-warn_unused_ignores = true
-warn_unused_configs = true
-strict_equality = true
-
-# SciPy and networkx come without types, so all that they return counts as Any.
-[[tool.mypy.overrides]]
-module = ["networkx.*", "scipy.*"]
-ignore_missing_imports = true
+# What `recommended` reports is an error here, and what it does not is off for a reason.
+[tool.basedpyright]
+include = ["src/pormake"]
+exclude = ["**/tests"]
+pythonVersion = "3.12"
+typeCheckingMode = "recommended"
+# A choice that forgets a kind. tests/test_choices.py sees to it that choices are
+# made with `match`, so that this can look at them.
+reportMatchNotExhaustive = "error"
+# ASE has few types, so much of what it returns is unknown or Any.
+reportAny = false
+reportExplicitAny = false
+reportMissingTypeStubs = false
+reportUnknownArgumentType = false
+reportUnknownLambdaType = false
+reportUnknownMemberType = false
+reportUnknownParameterType = false
+reportUnknownVariableType = false
+# `__all__` of a folder names modules, which are not imported there. tests/test_folders.py
+# compares them.
+reportUnsupportedDunderAll = false
+# Style, which the types of values and results say well enough.
+reportImplicitStringConcatenation = false
+reportUnannotatedClassAttribute = false
+reportUnusedCallResult = false
 
 [tool.ruff]
 line-length = 80

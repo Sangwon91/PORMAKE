@@ -15,10 +15,10 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import chain
 
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
 from .capping import find_refusal, is_gone, whole_rods
-from .edge_ends import Block, filled
+from .edge_ends import filled
 
 #: Two node types, or the class of symmetry of the edges, a negative number.
 LinkerType = tuple[int, int] | int

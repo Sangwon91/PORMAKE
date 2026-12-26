@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
 from ..assembly.resting_blocks import Newcomer, compare_ends
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..rods_sheets.block_framework import (
     Edge,
     Slots,
@@ -26,7 +26,7 @@ from ..rods_sheets.block_framework import (
     net_of_slots,
     slots_of,
 )
-from ..rods_sheets.block_net import Block, BlockNet, PeriodicBuildError
+from ..rods_sheets.block_net import BlockNet, PeriodicBuildError
 from ..rods_sheets.changed_net import Places, change
 from .any_directions import AtPlace, in_order, joints_of, rod_at
 from .crystal import Crystal

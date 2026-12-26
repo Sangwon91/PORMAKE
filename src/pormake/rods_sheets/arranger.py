@@ -15,8 +15,8 @@ from numpy.typing import NDArray
 
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.twist import STRETCH_WEIGHT, unit
-from ..blocks.periodic_block import PeriodicBlock
-from .block_net import Block, PeriodicBuildError, Solution, solve
+from ..blocks.periodic_block import Block, PeriodicBlock
+from .block_net import PeriodicBuildError, Solution, solve
 from .mixed_arrangement import Arrangement, Origin
 from .small_net import SmallNet
 from .wiring import (

@@ -38,8 +38,7 @@ from numpy.typing import ArrayLike, NDArray
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.rigid_blocks import Arrangement, RigidBlocks
 from ..assembly.twist import unit
-from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .joint_lengths import extension, find_arms, strangeness
 
 # Joints that fit worse than this are not bonds any more (angstrom, degrees).
@@ -65,10 +64,6 @@ _STAY_FACTOR = 1e-3
 # Steps (degrees) in which blocks with two neighbors are turned about the line
 # between them.
 _TURN_STEP = 30
-
-
-# What a net is made of.
-type Block = BuildingBlock | PeriodicBlock
 
 
 class PeriodicBuildError(ValueError):

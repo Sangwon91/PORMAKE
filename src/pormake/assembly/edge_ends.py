@@ -14,15 +14,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
 from ..nets.neighbor_list import Neighbor
 from ..nets.topology import Topology
 
 #: Building blocks by slot, ``None`` for an edge without a linker.
 type Blocks = Sequence[BuildingBlock | None]
-
-#: Any block, also a rod or a sheet.
-type Block = BuildingBlock | PeriodicBlock
 
 #: By slot, the connection point of its block that each neighbor of the slot
 #: gets. ``None`` where there is no block, or none has been chosen yet.

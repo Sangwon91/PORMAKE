@@ -21,10 +21,10 @@ from collections.abc import Sequence
 from ..assembly.capping import find_stand_ins
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.framework import Framework
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
 from .along_rods import AlongBlocks
-from .block_net import Block, PeriodicBuildError
+from .block_net import PeriodicBuildError
 from .given_time import time_limit
 from .on_strands import OnStrands
 from .small_net import SmallNet
