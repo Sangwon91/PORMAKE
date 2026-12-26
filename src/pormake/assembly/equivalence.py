@@ -447,7 +447,7 @@ def _common_states(
         order, _, sense, shift = next(
             (o for o in options if o.new == orders[n]), options[0]
         )
-        candidate = order, sense * (twists[n] - shift)
+        candidate = order, float(sense * (twists[n] - shift))
         if not any(
             order == other and angle_between(candidate[1], twist) < SAME_TWIST
             for other, twist in candidates

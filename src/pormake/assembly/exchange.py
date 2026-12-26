@@ -9,6 +9,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..blocks.building_block import BuildingBlock
+from ..platform.ase_values import cell_of
 from .assembling import place_linkers
 from .capping import is_gone, suit_caps
 from .draft import Draft, connect, groups_of
@@ -131,7 +132,7 @@ def _lay_again(
     if groups is not None:
         linkers = lay_linkers(
             turned,
-            draft.net.atoms.cell[:],
+            cell_of(draft.net.atoms),
             located_bbs,
             draft.permutations,
             groups,

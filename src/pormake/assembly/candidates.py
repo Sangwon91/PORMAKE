@@ -5,7 +5,7 @@ An arrangement is relaxed with a group of operations that the joints allow
 left and the larger that group is.
 """
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import NamedTuple
 
@@ -129,7 +129,7 @@ class Given:
     @contextmanager
     def symmetric_shapes(
         self, action: Action, arrangement: Arrangement
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Give the blocks shapes that have a symmetry, for a while."""
         model = self.model
         model.set_shapes(*self.shapes.average(action, arrangement))

@@ -74,7 +74,8 @@ class JointNet(NetSlots):
         and those along which something is.
     """
 
-    def __init__(
+    # NetSlots takes everything from a Topology, and here there is none.
+    def __init__(  # pyright: ignore[reportMissingSuperCall]
         self,
         kinds: NDArray[np.int64],
         joints: NDArray[np.int64],
@@ -388,7 +389,7 @@ def _images(
 
 def _different_origins(
     net: JointNet, operations: Operations | None
-) -> NDArray[np.int64]:
+) -> NDArray[np.integer]:
     """Return blocks of the rarest kind that no rotation maps to each other."""
     kinds = net.node_types
     rarest = np.flatnonzero(kinds == np.argmin(np.bincount(kinds)))
@@ -412,7 +413,9 @@ def _different_origins(
 def _comes_first(key: NDArray[np.int64], other: NDArray[np.int64]) -> bool:
     """Return whether a list of numbers comes before another one."""
     different = np.flatnonzero(key != other)
-    return len(different) > 0 and key[different[0]] < other[different[0]]
+    if not len(different):
+        return False
+    return bool(key[different[0]] < other[different[0]])
 
 
 def _place_codes(
@@ -435,7 +438,7 @@ def _barycenters(
     first: NDArray[np.int64],
     second: NDArray[np.int64],
     images: NDArray[np.int64],
-) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+) -> tuple[NDArray[np.int32], NDArray[np.float64]]:
     """Return fractional positions with each node at its neighbors' mean.
 
     Parameters

@@ -18,6 +18,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import cKDTree
 
 from ..blocks.periodic_block import Block
+from ..platform.ase_values import cell_of
 
 CLASH_FRACTION = 0.75
 
@@ -113,7 +114,8 @@ def has_room(n_atoms: int, cell: NDArray[np.float64]) -> bool:
     if _smallest_height(cell) > MIN_CELL_HEIGHT:
         return True
     # The planes of a skewed cell are close to each other, whatever the lattice.
-    return _smallest_height(minkowski_reduce(cell)[0]) > MIN_CELL_HEIGHT
+    reduced = np.asarray(minkowski_reduce(cell)[0])
+    return _smallest_height(reduced) > MIN_CELL_HEIGHT
 
 
 def _smallest_height(cell: NDArray[np.float64]) -> float:
@@ -156,7 +158,7 @@ def total_overlap(
         Sum of the squared relative penetrations of all clashing pairs,
         infinite if the cell has no room for the atoms.
     """
-    if not has_room(len(atoms), atoms.cell[:]):
+    if not has_room(len(atoms), cell_of(atoms)):
         return np.inf
     fractions = _contacts(
         atoms, bonds, bond_images, blocks, CLASH_FRACTION
@@ -190,7 +192,7 @@ def closest_contact(
         below ``CLASH_FRACTION`` mean that atoms overlap. 0 if the cell has no
         room for the atoms.
     """
-    if not has_room(len(atoms), atoms.cell[:]):
+    if not has_room(len(atoms), cell_of(atoms)):
         return 0.0
     found = _contacts(atoms, bonds, bond_images, blocks, 1.0, lattices)
     return float(np.min(found.fractions, initial=1.0))
@@ -214,7 +216,7 @@ def closest_pair(
         ``None`` if no atoms are closer than the sum of their radii, or if the cell has
         no room for them.
     """
-    if not has_room(len(atoms), atoms.cell[:]):
+    if not has_room(len(atoms), cell_of(atoms)):
         return None
     found = _contacts(atoms, bonds, bond_images, blocks, 1.0, lattices)
     if not found.fractions.size:
@@ -254,7 +256,7 @@ def _contacts(
     """
     radii = clash_radii(atoms.numbers) * (limit / CLASH_FRACTION)
     first, second, distances, images = touching_pairs(
-        atoms.positions, atoms.cell[:], radii
+        atoms.positions, cell_of(atoms), radii
     )
     if not distances.size:
         return _Contacts(first, second, distances, distances)
@@ -269,7 +271,7 @@ def _contacts(
         away = images.any(axis=1)
         for block, lattice in (lattices or {}).items():
             own = np.flatnonzero(away & (blocks[first] == block))
-            steps = images[own] @ atoms.cell[:]
+            steps = images[own] @ cell_of(atoms)
             outside = steps - steps @ np.linalg.pinv(lattice) @ lattice
             away[own] = np.linalg.norm(outside, axis=1) > SAME_BLOCK
         apart &= (blocks[first] != blocks[second]) | away
