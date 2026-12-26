@@ -4,6 +4,7 @@ What Systre accepts was taken from its parser and its table of space groups
 (https://github.com/odf/gavrog, ``NetParser.java`` and ``sgtable.data``).
 """
 
+import dataclasses
 import logging
 import time
 
@@ -325,6 +326,21 @@ def test_written_nets_can_be_read():
         [(0.5, 0.5, 2 / 3), (-0.5, 0.5, 5 / 3)],
         atol=1e-6,
     )
+
+
+@pytest.mark.parametrize("missing", ["cell", "end points"])
+def test_a_net_that_cannot_be_written_is_named(missing):
+    """Nets of RCSR may have no cell and only the centers of their edges."""
+    net = plain_net(
+        "dia", (1, 1, 1, 90, 90, 90), [[0, 0, 0]], [(0, 0)], [(1, 0, 0)], 3
+    )
+    if missing == "cell":
+        net = dataclasses.replace(net, cell=None)
+    else:
+        edge = dataclasses.replace(net.edges[0], endpoints=None)
+        net = dataclasses.replace(net, edges=(edge,))
+    with pytest.raises(TypeError, match=f"net dia has .*{missing}"):
+        format_cgd(net)
 
 
 @pytest.mark.parametrize(

@@ -411,6 +411,8 @@ methods are the same as well. Please check these points:
 - Bonds that 81 building blocks listed twice appeared twice in CIF files.
 - `BuildingBlock` raises `TypeError` for an invalid `has_metal`.
 - `MOFDecomposer.connecting_bonds` failed when it was read first.
+- `format_cgd` says which net has no cell or no end points of its edges, as many nets of RCSR.
+  It failed with a `TypeError` that did not tell why.
 - `read_building_block_xyz` is spelled correctly. The old name
   `read_budiling_block_xyz` still works.
 
