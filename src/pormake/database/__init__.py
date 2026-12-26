@@ -18,7 +18,11 @@ from pathlib import Path
 from ..blocks import single_atoms
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock, is_periodic_file
-from ..blocks.periodic_index import load_periodic_block, periodic_block_names
+from ..blocks.periodic_index import (
+    load_periodic_block,
+    periodic_block_names,
+    why_removed,
+)
 from ..nets.net import NetDescription
 from ..nets.rcsr import (
     RcsrClient,
@@ -428,7 +432,7 @@ class Database:
             if stem in endless:
                 return load_periodic_block(stem)
             hint = did_you_mean(stem, [*self.bb_list, *endless])
-            if advice := single_atoms.explain(stem):
+            if advice := why_removed(stem) or single_atoms.explain(stem):
                 hint = f" {advice}"
             raise BuildingBlockNotFoundError(
                 f"there is no building block {stem!r} in {self.bb_dir}." + hint

@@ -280,10 +280,14 @@ methods are the same as well. Please check these points:
   tells their nodes as well. Defects and repeated nets work there, too. Blocks that do not fit
   are refused, and the error names the joint that is farthest from closing. The web page does all
   of this: it offers the strands of a net, and only blocks whose connection points can match.
-- 1,796 rods and 435 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each is
+- 1,700 rods and 405 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each is
   from a crystal that PORMAKE has built again from its blocks, and names it. `find_periodic_blocks`
   finds them by their elements, connection points, net or linker; the command `pormake topology` and the page
-  list those that fit on a net, and `decompose` recognizes them in crystals.
+  list those that fit on a net, and `decompose` recognizes them in crystals. Rules check every
+  block for atoms that cannot be, such as two places of one atom or carbon without its hydrogen.
+  Some numbers are missing, as wrong blocks were taken out; loading one says why. Where rods
+  differ only by hydrogen, `hydrogen` and `twins` of an entry tell which one is complete, and
+  `source` names the crystal of every block.
 - `Database.get_bb` loads the bundled rods, sheets and their linkers by name, and rods and
   sheets from the folder of your own blocks.
 - Layers can be multiplied by two numbers, `hcb * (2, 1)`, and chains by one, `chain * (2,)`.

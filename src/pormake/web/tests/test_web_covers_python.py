@@ -266,6 +266,7 @@ _ANOTHER_NAME = "an older name for the same thing"
 _CHECK = "a check that loading or building runs by itself"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _BY_OPTION = "an option of the page does it for all blocks of a structure"
+_WHY_REMOVED = "the error about an unknown name says why a block is gone"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
 _COLLECTS = "goes through many files for hours, in a folder that it keeps"
 _OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
@@ -326,6 +327,9 @@ NOT_NEEDED = {
     "PeriodicBlock.copy": _FOR_PROGRAMS,
     "PeriodicBlockEntry": _FOR_PROGRAMS,
     "PeriodicBlockEntry.load": _FOR_PROGRAMS,
+    "RemovedBlock": _WHY_REMOVED,
+    "removed_blocks": _WHY_REMOVED,
+    "why_removed": _WHY_REMOVED,
     "PeriodicBlock.find_anchors": _PART_OF_BUILD,
     "PeriodicBlock.fitted": _PART_OF_BUILD,
     "PeriodicBlock.from_atoms": "an added file gives the same block",

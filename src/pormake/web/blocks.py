@@ -26,6 +26,7 @@ from ..blocks.periodic_index import (
     load_periodic_block,
     periodic_block_index,
     periodic_block_names,
+    why_removed,
 )
 from ..database import Database
 from ..nets.rcsr import did_you_mean
@@ -148,7 +149,7 @@ def load_block(database: Database, reference: str) -> Block:
         return database.get_building_block(reference)
     if reference in periodic_block_names():
         return load_periodic_block(reference)
-    advice = single_atoms.explain(reference)
+    advice = why_removed(reference) or single_atoms.explain(reference)
     known = [*database.building_block_list, *periodic_block_names()]
     raise UnknownNameError(
         f"There is no building block called {reference!r}."
