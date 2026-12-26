@@ -761,13 +761,14 @@ class TestUnusualNets:
         monkeypatch.setattr(settling, "is_relinked", lambda *_: True)
         assert not settle(*structure).changed
 
-    def test_double_layer(self):
+    @pytest.mark.parametrize("linker", ["E14", "E_2-methylimidazolate"])
+    def test_double_layer(self, linker):
         """The mean of the neighbors is the same for both of its nodes."""
         database = pormake.Database()
         framework = pormake.Builder().build_by_type(
             layer_net("bilayer", (90.0, "P4/mmm"), 1.0, 5, (0.0, 0.0, 0.05)),
             {0: database.get_bb("N482")},
-            {(0, 0): database.get_bb("E14")},
+            {(0, 0): database.get_bb(linker)},
             settle=False,
         )
         blocks, joints, cell = joined_blocks(framework)
