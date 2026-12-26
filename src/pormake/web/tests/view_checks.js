@@ -45,9 +45,18 @@ function addViewer(options = {}) {
 let shared = null;
 function theViewer(choices = {}) {
   shared ??= addViewer();
-  Object.assign(shared.viewer, { onPick: null, onRest: null, onFrame: null });
+  Object.assign(shared.viewer, { onPick: null, onRest: null, onFrame: null, onDraw: null });
   shared.viewer.choose({ quality: "fast", studio: "bright", ...choices });
   return shared.viewer;
+}
+// Large enough for places that are far away from everything for a pointer, too.
+function enlarge(viewer) {
+  Object.assign(viewer.element.style, { width: "240px", height: "160px" });
+  viewer.drawNow(1);
+  return () => {
+    Object.assign(viewer.element.style, { width: "60px", height: "40px" });
+    viewer.drawNow(1);
+  };
 }
 const rest = (viewer, what) => new Promise((resolve, reject) => {
   const late = setTimeout(() => reject(new Error(`${what}: the view does not come to rest`)), PATIENCE);
@@ -163,12 +172,13 @@ const CHECKS = {
     equal(Object.keys(theViewer().choices).sort(), [
       "depthOfField", "largestSphere", "material", "poreSurface", "quality", "studio", "style",
     ], "choices");
-    equal([theViewer().onPick, theViewer().onRest, theViewer().onFrame], [null, null, null], "what a page can set");
+    equal(["onPick", "onRest", "onFrame", "onDraw"].map((name) => theViewer()[name] === null), [true, true, true, true], "what a page can set");
   },
 
   async parts_are_found_where_they_are() {
     const viewer = theViewer();
     viewer.showParts(scene(), { turn: FROM_FRONT, description: "Three balls." });
+    const shrink = enlarge(viewer);
     equal([viewer.kind, viewer.canvas.getAttribute("aria-label")], ["parts", "Three balls."], "what is shown");
     near(viewer.camera.turn, FROM_FRONT, 1e-12, "turn");
     equal(pickAt(viewer, [-3, 0, 0]), { kind: "sphere", part: "left", index: 0 }, "a ball");
@@ -186,11 +196,13 @@ const CHECKS = {
     viewer.markSlots({ selected: [7] });
     equal(viewer.scene.sources.filter((_, i) => viewer.scene.primitives[12 * i + 11]).length, 1, "parts have slots");
     viewer.markSlots({});
+    shrink();
   },
 
   async parts_move_one_by_one() {
     const viewer = theViewer();
     viewer.showParts(scene(), { turn: FROM_FRONT });
+    const shrink = enlarge(viewer);
     const quarter = turnAbout([0, 0, 1], Math.PI / 2);
     // From (3, 0, 0) about the origin to (0, 3, 0), and 5 down.
     viewer.move([{ part: "right", turn: quarter, shift: [0, -5, 0] }]);
@@ -209,11 +221,14 @@ const CHECKS = {
     viewer.fit();
     equal(pickAt(viewer, [-8, 4, 0])?.kind, "axis", "a cylinder does, too");
     near(combineTurns(quarter, quarter), turnAbout([0, 0, 1], Math.PI), 1e-12, "two turns after each other");
+    shrink();
   },
 
   async what_is_hidden_is_not_there() {
     const viewer = theViewer();
     viewer.showParts(scene(), { turn: FROM_FRONT });
+    const shrink = enlarge(viewer);
+    viewer.fit();
     const { distance } = viewer.camera;
     viewer.move([{ part: 2, spheres: [{ index: 0, radius: 0 }], cylinders: [{ index: 0, radius: 0 }], shift: [0, -4, -2] }]);
     viewer.move([{ part: "right", spheres: [{ index: 0, radius: 0 }] }]);
@@ -223,6 +238,118 @@ const CHECKS = {
     viewer.move([{ part: "right", spheres: [{ index: 0, radius: 1 }] }]);
     viewer.fit();
     equal([[3, 0, 0], [0, 0, 0]].map((point) => pickAt(viewer, point)?.part), ["right", "left"], "there again");
+    shrink();
+  },
+
+  // Atoms are a few pixels wide in a large crystal, and fingers are wider.
+  async a_pointer_reaches_what_is_close() {
+    const viewer = theViewer();
+    const ball = (name, center, radius) => ({ name, spheres: [{ center, radius, look: RED }] });
+    viewer.showParts([ball("small", [0, 0, 0], 0.1), ball("front", [0.85, 0, 3], 0.1), ball("far", [-20, 0, 0], 1), ball("other", [20, 0, 0], 1)], { turn: FROM_FRONT });
+    const shrink = enlarge(viewer);
+    viewer.look({ target: [0, 0, 0], distance: 30, elevation: 0 });
+    const [[x, y], [frontX]] = [[0, 0, 0], [0.85, 0, 3]].map((point) => placeOf(viewer, point));
+    const partAt = (...place) => viewer.pick(...place)?.part ?? null;
+    equal([partAt(x, y), partAt(x - 11, y), partAt(x, y + 11), partAt(x - 15, y)], ["small", "small", "small", null], "0, 11 and 15 pixels away");
+    // Beside the small one, with the other one in front of it but further from the pointer.
+    equal(frontX - x > 8 && frontX - x < 15, true, `${frontX - x} pixels between the two`);
+    equal([partAt(x + 3, y), partAt(frontX, y)], ["small", "front"], "what is closer to the pointer comes first");
+    shrink();
+  },
+
+  // With a clock of its own, so that this computer can be fast or slow.
+  async pictures_in_motion_have_the_pixels_that_there_is_time_for() {
+    const { requestAnimationFrame: request, devicePixelRatio: ratio } = window;
+    let [waiting, now] = [null, performance.now()];
+    window.requestAnimationFrame = (act) => { waiting = act; return 1; };
+    window.devicePixelRatio = 2;
+    const { element, viewer } = addViewer({ quality: "auto" });
+    viewer.showParts(scene(), { turn: FROM_FRONT });
+    // Turns the model, with so many milliseconds between frames, and returns how many
+    // pixels there are for each one that an ordinary screen has.
+    const turnFor = (seconds, interval) => {
+      for (const end = now + 1000 * seconds; now < end;) {
+        now += interval;
+        viewer.look({ turn: turnAbout([0, 1, 0], now / 1000) });
+        const act = waiting;
+        waiting = null;
+        act(now);
+      }
+      return viewer.raster.screens.width / element.clientWidth;
+    };
+    try {
+      turnFor(0.01, 80); // the browser translates the programs
+      equal(turnFor(0.5, 17), 2, "all pixels after a single late frame");
+      near(turnFor(2, 33), 1, 0.02, "no fewer than an ordinary screen has");
+      near(turnFor(4, 200), 0.8, 0.02, "fewer only where the picture would stand still");
+      equal(turnFor(8, 17), 2, "all of them while it still turns");
+    } finally {
+      Object.assign(window, { requestAnimationFrame: request, devicePixelRatio: ratio });
+      viewer.destroy();
+      element.remove();
+    }
+  },
+
+  // Frames before the last one make edges smooth, but too many of them blur the picture.
+  async pictures_in_motion_are_sharp() {
+    const viewer = theViewer({ quality: "auto" });
+    viewer.showParts([moleculePart(MOLECULE)], { turn: FROM_FRONT });
+    const shrink = enlarge(viewer);
+    viewer.drawNow();
+    for (let k = 1; k <= 12; k += 1) {
+      viewer.scale = 1; // as on a computer that is fast enough
+      viewer.look({ turn: turnAbout([0, 1, 0], 0.02 * k) });
+      viewer.drawNow(1);
+    }
+    const { width } = viewer.canvas;
+    const edgesOf = (pixels) => {
+      let sum = 0;
+      for (let i = 4 * width; i < pixels.length - 4; i += 4) {
+        sum += (pixels[i] - pixels[i + 4]) ** 2 + (pixels[i] - pixels[i - 4 * width]) ** 2;
+      }
+      return Math.sqrt(sum);
+    };
+    const moving = edgesOf(look(viewer));
+    viewer.drawNow();
+    const share = moving / edgesOf(look(viewer));
+    equal(share > 0.9, true, `edges are ${share} as strong as in the finished picture`);
+    shrink();
+  },
+
+  async a_page_can_copy_every_new_picture() {
+    const viewer = theViewer({ quality: "auto" });
+    const copy = new OffscreenCanvas(60, 40).getContext("2d", { willReadFrequently: true });
+    let [nFrames, nDrawn, nEmpty] = [0, 0, 0];
+    viewer.onFrame = () => { nFrames += 1; };
+    viewer.onDraw = () => {
+      nDrawn += 1;
+      copy.clearRect(0, 0, 60, 40);
+      copy.drawImage(viewer.canvas, 0, 0);
+      nEmpty += copy.getImageData(30, 20, 1, 1).data[3] === 0;
+    };
+    viewer.showParts(scene(), { turn: FROM_FRONT });
+    await rest(viewer, "traced");
+    equal([nDrawn > 24, nDrawn < nFrames, nEmpty], [true, true, 0], `${nDrawn} pictures in ${nFrames} frames, ${nEmpty} of them empty`);
+    const [drawn, frames] = [nDrawn, nFrames];
+    viewer.drawNow(1);
+    equal([nDrawn, nFrames], [drawn, frames + 1], "a frame with nothing new");
+    viewer.markSlots({ selected: [7] });
+    await rest(viewer, "marked");
+    equal(nDrawn, drawn + 1, "a line around something is a new picture");
+    viewer.markSlots({});
+    viewer.choose({ quality: "fast" });
+    nDrawn = 0;
+    viewer.drawNow(3);
+    equal(nDrawn, 1, "only the last one of several at once is seen");
+    viewer.drawNow();
+    equal(nDrawn, 2, "the finished one");
+    // The picture may be all that the page wanted.
+    const { element, viewer: other } = addViewer();
+    other.showParts(scene());
+    other.onDraw = () => other.destroy();
+    other.drawNow(3);
+    equal([other.isDestroyed, element.children.length], [true, 0], "ended by the page");
+    element.remove();
   },
 
   // Everything that a picture is made from, and the picture itself.
@@ -427,6 +554,33 @@ const CHECKS = {
     equal(elementLook("Zn").kind, "metal", "look of a metal");
     equal(elementLook("O", { material: "glass" }).kind, "glass", "look of glass");
     equal(elementLook("O", { color: "#0000ff" }).color[2] > 0.7, true, "another color");
+  },
+
+  // Atoms that overlap have no rod between them, so rods are not as many as bonds.
+  async every_rod_names_its_atoms() {
+    const isBond = ({ source }) => source?.kind === "bond";
+    const crowded = {
+      atoms: [["C", 0, 0, 0], ["C", 0, 0, 0], ["Zr", 1.5, 0, 0], ["O", 1.6, 0.2, 0], ["O", 3.6, 0, 0], ["H", 0, 1, 0]],
+      bonds: [[0, 1], [2, 0], [2, 3], [4, 2], [1, 5]],
+    };
+    const { spheres, cylinders } = moleculePart(crowded);
+    const rods = cylinders.filter(isBond);
+    equal(rods.map(({ source }) => source.atoms), [[2, 0], [4, 2], [1, 5]], "the atoms, as in the bonds");
+    equal(rods.map(({ between }) => between), [[2, 0], [4, 2], [1, 5]], "their spheres");
+    equal(spheres.length, crowded.atoms.length, "one sphere for each atom");
+    const { parts } = crystalParts(CIF, { owners: [0, 1, 1, 2, 2] });
+    const { atoms, bonds } = readCif(CIF);
+    const all = parts.flatMap((part) => part.cylinders.filter(isBond).map((rod) => ({ part, ...rod })));
+    equal(all.length > bonds.length, true, "copies at the edges of the cell");
+    for (const { part, between, source } of all) {
+      const ends = between.map((end) => (Array.isArray(end) ? parts[end[0]].spheres[end[1]] : part.spheres[end]));
+      equal(ends.map((end) => end.source.index), source.atoms, "numbers in the CIF");
+      // The second atom is `image` cells away from its place in the CIF, seen from the first one.
+      const way = ends[1].center.map((v, k) => (v - ends[0].center[k]) / [7, 7, 9][k]);
+      const [from, to] = source.atoms.map((i) => atoms[i].fraction);
+      near(way, to.map((v, k) => v + source.image[k] - from[k]), 1e-6, "the cell of the second atom");
+      equal(bonds.some(([i, j, image]) => `${i} ${j} ${image}` === `${source.atoms[0]} ${source.atoms[1]} ${source.image}`), true, "a bond of the CIF");
+    }
   },
 
   async pictures_can_be_painted_without_a_view() {

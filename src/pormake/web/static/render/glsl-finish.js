@@ -202,14 +202,16 @@ float lineAt(vec2 at) {
   ivec2 pixel = ivec2(at);
   uvec4 here = texelFetch(uGeometry, clamp(pixel, ivec2(0), size - 1), 0);
   float spread = 0.5 * uMarkWidth;
-  int reach = int(ceil(uMarkWidth + 0.5));
+  // A wide line is as smooth with every second pixel, and takes less than half of the time.
+  int stride = max(1, int(uMarkWidth / 3.0));
+  int reach = stride * int(ceil((uMarkWidth + 0.5) / float(stride)));
   float marked = 0.0;
   float all = 0.0;
   float nearest = 1e9;
   uint id = 0u;
   bool isIn = false;
-  for (int y = -reach; y <= reach; y += 1) {
-    for (int x = -reach; x <= reach; x += 1) {
+  for (int y = -reach; y <= reach; y += stride) {
+    for (int x = -reach; x <= reach; x += stride) {
       ivec2 other = pixel + ivec2(x, y);
       uvec4 there = texelFetch(uGeometry, clamp(other, ivec2(0), size - 1), 0);
       if (there.z != id) {

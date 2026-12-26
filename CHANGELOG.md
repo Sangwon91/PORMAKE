@@ -87,7 +87,7 @@ methods are the same as well. Please check these points:
 
   | Material | On the lines (Å) | Settled (Å) | Crystal (Å) |
   | --- | --- | --- | --- |
-  | ZIF-8 | 16.78 | 16.97 | 17.10 |
+  | ZIF-8 | 16.78 | 16.97 | 17.01 |
   | ZIF-7 | 23.77, 14.56 | 22.86, 15.70 | 22.99, 15.76 |
   | Faujasite, SiO₂ | 23.57 | 24.35 | 24.26 |
 
@@ -339,6 +339,8 @@ methods are the same as well. Please check these points:
   spheres and bonds with measured colors of metals, soft shadows and reflections, and path
   tracing as soon as the picture rests. Blocks on the faces of the cell are drawn whole,
   hydrogen bonds as dashed lines, and layers or nets can each have a color of their own.
+  In motion it is as sharp as the computer has time for. A click finds atoms and bonds up to
+  12 pixels away, and the line around what is selected is wide enough for large crystals.
   You can choose the style, material and light, see coordination polyhedra, the pore
   surface and the largest sphere that fits, fly through the pores, measure distances
   and angles, and save pictures up to 4K (PNG), a film of a turn (MP4) and the model for
@@ -359,7 +361,8 @@ methods are the same as well. Please check these points:
 - Other web pages can use the 3D view: `Viewer` shows scenes whose parts move, `Painter`
   makes pictures without a view, and `destroy` gives everything back. The
   [Handbook](./docs/handbook/architecture.md#the-3d-view-for-other-pages) says what they can
-  rely on.
+  rely on. `onDraw` tells when there is a new picture to copy, and every drawn bond names its
+  two atoms.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - Type information for type checkers (`py.typed`). All functions for nets, building blocks
   and the database are annotated, and mypy checks that this is right.

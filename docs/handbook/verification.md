@@ -106,7 +106,7 @@ blocks of the database, so the difference to the crystal shows how good the bloc
 | MOF-5 | `pcu`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
 | UiO-66 | `fcu`, `N419`, `E14` | 20.72 | 20.75 (COD 4512072) |
 | UiO-67 | `fcu`, `N419`, `E34` | 26.90 | 26.88 (COD 4512073) |
-| ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.10 (COD 7236367) |
+| ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.01 (Wong-Ng et al., *Powder Diffr.* 2011, 26, 234) |
 | ZIF-7 | `sod`, `N_tetrahedral_Zn`, `E_benzimidazolate` | *a* 22.86, *c* 15.70 | 22.99, 15.76 (COD 4121899) |
 | Co(nIm)₂ | `rho`, `N_tetrahedral_Co`, `E_2-nitroimidazolate` | 29.18 | 29.03 (COD 7108644) |
 | Faujasite, SiO₂ | `fau`, `N_tetrahedral_Si`, `E_oxide` | 24.35 | 24.26 (COD 7224240) |
@@ -315,6 +315,7 @@ graphics processor when it gets `--use-angle=metal`.
   Chrome or Chromium and checks that answers reach the right place, and the checks of the
   3D view know nothing of beauty. Without one of these browsers, these tests are skipped.
 - **The 3D view in other browsers and on other graphics processors.** It was looked at in
-  Chrome on an Apple M4 only.
+  Chrome on an Apple M4 only. How many pixels it draws in motion is tested with a clock that
+  the test sets, not on slow computers.
 - **Speed.** No test fails when a build becomes slower.
 - **Windows.**
