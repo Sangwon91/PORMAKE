@@ -154,10 +154,10 @@ methods are the same as well. Please check these points:
   best ones, and sorts them by the strain of the structures. For the blocks of 22 crystals, the net of the
   crystal comes first in 19 cases and is among the first three in all.
   `pormake nets N16 --linker E14` and the web page do the same.
-- A [skill for AI agents](skills/pormake/SKILL.md) that tells them how to choose blocks, build with
-  this version, and check the result.
 - `Builder.build` takes the saved `framework.info["permutations"]` as they are, without
   turning the list into a dictionary first.
+- A [skill for AI agents](skills/pormake/SKILL.md) that tells them how to choose blocks, build with
+  this version, and check the result.
 - Warnings that say what to do: when a block fits its slots poorly, and when
   `build_by_type` bonds nodes of one type to each other because `edge_bbs` has no linker for
   them. An explicit `None` there says that this is intended.
