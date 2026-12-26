@@ -171,7 +171,11 @@ class Arrangement:
         for point, (body, theirs, image) in enumerate(ends):
             home, _ = self.net.cells.split(np.add(piece.step, image))
             other = stand_ins.get(pieces[at[body, home]].slot)
-            if other is None or theirs not in other.open_ends.tolist():
+            # A rod or sheet can have several periods of the block that is missing.
+            if other is None or (
+                theirs % other.n_connection_points
+                not in other.open_ends.tolist()
+            ):
                 there.append(point)
         n_caps = new.n_connection_points - len(new.open_ends)
         if new.cap is None or new.replaces is None or n_caps != len(there):
