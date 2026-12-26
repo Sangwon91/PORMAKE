@@ -91,7 +91,6 @@ LONG_MODULES = {
     "assembly/settling.py": 1400,
     "assembly/twist.py": 1250,
     "database/graph_isomorphism.py": 1250,
-    "decomposer/disorder.py": 1200,
     "nets/connectivity.py": 1300,
     "nets/topology.py": 1100,
     "packing/packing.py": 1850,

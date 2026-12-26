@@ -7,18 +7,28 @@ to be made smaller before the rod is cut out.
 
 import dataclasses
 from collections import Counter
+from collections.abc import Sequence
 
 import numpy as np
+from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
-from .graph import lattice_basis
+from .crystal import Crystal
+from .graph import Bond, Cell, lattice_basis
+from .units import Part
 
 # Atoms closer than this (angstrom) to the place of an equal one after a
 # translation count as its copies. Files have about three decimals.
 _SAME_PLACE = 0.05
 
+# A translation in units of the cell vectors, and for every atom the position of its
+# image there.
+type _Translation = tuple[NDArray[np.float64], NDArray[np.int64]]
 
-def with_shortest_periods(crystal, parts):
+
+def with_shortest_periods(
+    crystal: Crystal, parts: Sequence[Part]
+) -> tuple[Crystal, int]:
     """Return frameworks with rods or sheets in their smallest cell.
 
     Parameters
@@ -56,7 +66,9 @@ def with_shortest_periods(crystal, parts):
     return (crystal, 1) if smaller is None else (smaller, n_cells)
 
 
-def _translations(crystal, atoms):
+def _translations(
+    crystal: Crystal, atoms: NDArray[np.int64]
+) -> list[_Translation]:
     """Return the translations within a cell that map all atoms onto others.
 
     Parameters
@@ -78,7 +90,9 @@ def _translations(crystal, atoms):
     tree = cKDTree(_wrapped(scaled), boxsize=1.0)
     kinds = crystal.atoms.numbers[atoms]
 
-    def images(some, vector):
+    def images(
+        some: NDArray[np.int64] | slice, vector: NDArray[np.float64]
+    ) -> tuple[NDArray[np.int64] | None, NDArray[np.float64]]:
         """Return where some atoms go, and how far that is from an atom."""
         _, image = tree.query(_wrapped(scaled[some] + vector))
         gaps = scaled[some] + vector - scaled[image]
@@ -103,14 +117,19 @@ def _translations(crystal, atoms):
     return found
 
 
-def _wrapped(scaled):
+def _wrapped(scaled: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return fractional coordinates from 0 to below 1."""
     scaled = scaled - np.floor(scaled)
     # A tiny negative number is rounded up to exactly 1.
     return np.where(scaled >= 1.0, 0.0, scaled)
 
 
-def _in_cell(crystal, atoms, basis, translations):
+def _in_cell(
+    crystal: Crystal,
+    atoms: NDArray[np.int64],
+    basis: NDArray[np.float64],
+    translations: Sequence[_Translation],
+) -> Crystal | None:
     """Return some atoms of a crystal in a cell that holds each once.
 
     Returns
@@ -130,7 +149,7 @@ def _in_cell(crystal, atoms, basis, translations):
     index = {int(i): k for k, i in enumerate(atoms)}
     number = {int(k): n for n, k in enumerate(kept)}
 
-    def moved(i, j, image):
+    def moved(i: int, j: int, image: Cell) -> Bond:
         """Return a pair of atoms in terms of those that are kept."""
         a, b = index[i], index[j]
         cell = np.rint(np.array(image) @ inverse).astype(int)
@@ -139,7 +158,8 @@ def _in_cell(crystal, atoms, basis, translations):
         back = (b, a, tuple(-n for n in cell))
         return min((a, b, cell), back)
 
-    bonds, types = Counter(), {}
+    bonds: Counter[Bond] = Counter()
+    types: dict[Bond, str] = {}
     for k, (i, j) in enumerate(crystal.bonds.tolist()):
         if i in index and j in index:
             bond = moved(i, j, crystal.bond_images[k].tolist())

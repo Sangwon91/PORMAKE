@@ -10,7 +10,11 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
+from .comparison import Comparison
+from .crystal import Crystal
+from .framework_net import FrameworkNet
 from .matching import fit
 from .units import shape_of
 
@@ -50,7 +54,7 @@ class Movement:
     turn: float
     change: float
 
-    def explain(self):
+    def explain(self) -> str:
         """Return a sentence, or nothing if the unit stayed in its place."""
         found = []
         if self.shift > SMALL_SHIFT:
@@ -62,7 +66,7 @@ class Movement:
         return f"{self.unit} is {' and '.join(found)}." if found else ""
 
 
-def find_free_hydrogen(crystal):
+def find_free_hydrogen(crystal: Crystal) -> NDArray[np.bool_]:
     """Return which atoms are the hydrogen atoms of a methyl group.
 
     Parameters
@@ -77,7 +81,7 @@ def find_free_hydrogen(crystal):
         another bond, on an atom with one more neighbor.
     """
     numbers = crystal.atoms.numbers
-    bonded = [[] for _ in numbers]
+    bonded: list[list[int]] = [[] for _ in numbers]
     for i, j, _ in crystal.graph.bonds:
         bonded[i].append(j)
         bonded[j].append(i)
@@ -89,7 +93,13 @@ def find_free_hydrogen(crystal):
     return is_free
 
 
-def find_movements(crystal, framework, order, result, known=None):
+def find_movements(
+    crystal: Crystal,
+    framework: FrameworkNet,
+    order: NDArray[np.int64],
+    result: Comparison,
+    known: NDArray[np.int64] | None = None,
+) -> tuple[tuple[Movement, ...], float]:
     """Split the displacements of the atoms into movements of the units.
 
     Parameters
@@ -122,9 +132,10 @@ def find_movements(crystal, framework, order, result, known=None):
     is_solid = ~find_free_hydrogen(crystal)
     joints = defaultdict(list)
     for joint in network.part.joints:
-        for side, fragment in enumerate(joint.fragments):
-            joints[fragment].append([pair[side] for pair in joint.bonds])
-    found, offsets = {}, []
+        for side, number in enumerate(joint.fragments):
+            joints[number].append([pair[side] for pair in joint.bonds])
+    found: dict[str, tuple[float, float, float]] = {}
+    rests = []
     for number, (fragment, (unit, _)) in enumerate(
         zip(network.part.fragments, framework.units, strict=True)
     ):
@@ -157,13 +168,15 @@ def find_movements(crystal, framework, order, result, known=None):
         ):
             axis = [ends[joint].mean(axis=0) for joint in joints[number]]
             rest = _shorter(rest, _without_twist(before, own, np.array(axis)))
-        offsets.append(rest[crystal.atoms.numbers[atoms][solid] != 1])
-        largest = found.get(unit.name, (0.0, 0.0, 0.0))
-        found[unit.name] = tuple(
-            max(a, b) for a, b in zip(largest, moved, strict=True)
+        rests.append(rest[crystal.atoms.numbers[atoms][solid] != 1])
+        shift, turn, change = found.get(unit.name, (0.0, 0.0, 0.0))
+        found[unit.name] = (
+            max(shift, moved[0]),
+            max(turn, moved[1]),
+            max(change, moved[2]),
         )
     movements = tuple(Movement(name, *values) for name, values in found.items())
-    offsets = np.vstack(offsets)
+    offsets = np.vstack(rests)
     # The turned linkers had a part in how the whole was shifted.
     shifted = offsets - offsets.mean(axis=0)
     without_twist = min(
@@ -173,13 +186,17 @@ def find_movements(crystal, framework, order, result, known=None):
     return movements, float(without_twist)
 
 
-def _shorter(first, second):
+def _shorter(
+    first: NDArray[np.float64], second: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the shorter one of every pair of vectors."""
-    lengths = (np.linalg.norm(x, axis=1) for x in (first, second))
-    return np.where(np.less(*lengths)[:, np.newaxis], first, second)
+    is_first = np.linalg.norm(first, axis=1) < np.linalg.norm(second, axis=1)
+    return np.where(is_first[:, np.newaxis], first, second)
 
 
-def _movement(before, after):
+def _movement(
+    before: NDArray[np.float64], after: NDArray[np.float64]
+) -> tuple[float, float, float]:
     """Return by how much a unit moved, turned (degrees) and changed."""
     matrix, shift = fit(before, after)
     rest = np.linalg.norm(before @ matrix + shift - after, axis=1).max()
@@ -189,13 +206,19 @@ def _movement(before, after):
     return float(moved), float(angle), float(rest)
 
 
-def _nearest_period(offsets, lattice):
+def _nearest_period(
+    offsets: NDArray[np.float64], lattice: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the lattice vector closest to the mean of some offsets."""
     steps = np.linalg.lstsq(lattice.T, offsets.mean(axis=0), rcond=None)[0]
     return np.rint(steps) @ lattice
 
 
-def _without_twist(before, after, ends):
+def _without_twist(
+    before: NDArray[np.float64],
+    after: NDArray[np.float64],
+    ends: NDArray[np.float64],
+) -> NDArray[np.float64]:
     """Return how far atoms are from their places but for a turn.
 
     Parameters
@@ -227,4 +250,5 @@ def _without_twist(before, after, ends):
         + np.cos(angle) * across
         + np.sin(angle) * beside
     )
-    return turned - one
+    offsets: NDArray[np.float64] = turned - one
+    return offsets

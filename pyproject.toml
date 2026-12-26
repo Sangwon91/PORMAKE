@@ -132,7 +132,6 @@ module = [
     "pormake.assembly.*",
     "pormake.cli.*",
     "pormake.compat.*",
-    "pormake.decomposer.*",
     "pormake.packing.*",
 ]
 ignore_errors = true

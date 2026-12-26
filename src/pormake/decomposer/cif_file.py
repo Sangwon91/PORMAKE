@@ -10,6 +10,7 @@ decided here about atoms that cannot exist at the same time.
 import io
 import re
 import warnings
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -18,10 +19,12 @@ import numpy as np
 import spglib
 from ase.data import atomic_numbers
 from ase.geometry import cellpar_to_cell
-from ase.io.cif import parse_cif
+from ase.io.cif import CIFBlock, parse_cif
 from ase.spacegroup.spacegroup import parse_sitesym
+from numpy.typing import NDArray
 
 from .errors import DecompositionError
+from .graph import Cell, subtract
 
 _UNKNOWN = ("", ".", "?")
 
@@ -69,6 +72,11 @@ _MAX_OPERATIONS = 192
 _MAX_POSITIONS = 200_000
 
 
+# Rotations of shape (n, 3, 3) and translations of shape (n, 3), for fractional
+# coordinates as columns.
+type SymmetryOperations = tuple[NDArray[np.int64], NDArray[np.float64]]
+
+
 @dataclass(frozen=True)
 class Site:
     """One line of the atom list of a CIF file.
@@ -92,9 +100,9 @@ class Site:
 
     label: str
     number: int
-    position: tuple
+    position: tuple[float, float, float]
     occupancy: float = 1.0
-    group: tuple | None = None
+    group: tuple[str, int] | None = None
     multiplicity: int = 0
 
 
@@ -124,15 +132,15 @@ class CifStructure:
     """
 
     name: str
-    cell: np.ndarray
-    sites: list
-    operations: list
-    bonds: list = field(default_factory=list)
-    skipped: list = field(default_factory=list)
-    notes: list = field(default_factory=list)
+    cell: NDArray[np.float64]
+    sites: list[Site]
+    operations: list[SymmetryOperations]
+    bonds: list[tuple[str, str, Cell, float, str]] = field(default_factory=list)
+    skipped: list[tuple[str, str]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
-def read_cif(path, block=None):
+def read_cif(path: str | Path, block: str | int | None = None) -> CifStructure:
     """Read one crystal structure from a CIF file.
 
     Parameters
@@ -167,7 +175,7 @@ def read_cif(path, block=None):
             + _why_unreadable(data, error)
         ) from error
 
-    notes = []
+    notes: list[str] = []
     chosen = _choose_block(blocks, block, path.name, notes)
     name = chosen.name or path.stem
     cell = _cell(chosen, path.name)
@@ -194,7 +202,7 @@ def read_cif(path, block=None):
     return CifStructure(name, cell, sites, operations, bonds, skipped, notes)
 
 
-def _why_unreadable(data, error):
+def _why_unreadable(data: bytes, error: Exception) -> str:
     """Say what is wrong with a file that the parser does not understand."""
     if not re.search(rb"^\s*data_", data, re.IGNORECASE | re.MULTILINE):
         return (
@@ -207,14 +215,21 @@ def _why_unreadable(data, error):
     return "its lines do not follow the rules of the format"
 
 
-def _place_in_order(site):
+def _place_in_order(
+    site: Site,
+) -> tuple[list[str | int], int, float, tuple[float, float, float]]:
     """Return a key that sorts sites by label, with C2 before C10."""
     parts = re.split(r"(\d{1,9})", site.label)
     parts[1::2] = map(int, parts[1::2])
     return parts, site.number, -site.occupancy, site.position
 
 
-def _choose_block(blocks, wanted, filename, notes):
+def _choose_block(
+    blocks: Sequence[CIFBlock],
+    wanted: str | int | None,
+    filename: str,
+    notes: list[str],
+) -> CIFBlock:
     """Return the data block to read."""
     usable = [b for b in blocks if _column(b, "_atom_site_fract_x")]
     if not usable:
@@ -244,7 +259,7 @@ def _choose_block(blocks, wanted, filename, notes):
     return usable[0]
 
 
-def _column(block, tag):
+def _column(block: CIFBlock, tag: str) -> list[object]:
     """Return the values of a tag as a list, which is empty without any."""
     values = block.get(tag)
     if values is None:
@@ -252,7 +267,7 @@ def _column(block, tag):
     return values if isinstance(values, list) else [values]
 
 
-def _first(block, tags):
+def _first(block: CIFBlock, tags: Iterable[str]) -> str | None:
     """Return the first value that is given for one of several tags."""
     for tag in tags:
         for value in _column(block, tag)[:1]:
@@ -261,7 +276,7 @@ def _first(block, tags):
     return None
 
 
-def _cell(block, filename):
+def _cell(block: CIFBlock, filename: str) -> NDArray[np.float64]:
     """Return the lattice vectors."""
     tags = [f"_cell_length_{x}" for x in "abc"]
     tags += [f"_cell_angle_{x}" for x in ("alpha", "beta", "gamma")]
@@ -270,7 +285,7 @@ def _cell(block, filename):
     values[3:] = [90.0 if v is None else v for v in values[3:]]
     if None in values:
         raise DecompositionError(f"{filename} does not give the unit cell")
-    cell = cellpar_to_cell(values)
+    cell: NDArray[np.float64] = cellpar_to_cell(values)
     if not np.isfinite(cell).all() or abs(np.linalg.det(cell)) < 1.0:
         raise DecompositionError(
             f"the unit cell {values} in {filename} has no volume"
@@ -278,7 +293,7 @@ def _cell(block, filename):
     return cell
 
 
-def _number(value):
+def _number(value: object) -> float | None:
     """Return a number, or None where the file does not give one."""
     if isinstance(value, (int, float)):
         return float(value)
@@ -289,7 +304,9 @@ def _number(value):
 # Atoms.
 
 
-def _sites(block, filename, notes):
+def _sites(
+    block: CIFBlock, filename: str, notes: list[str]
+) -> tuple[list[Site], list[tuple[str, str]]]:
     """Return the atoms of the file and the entries that are none."""
     xyz = [_column(block, f"_atom_site_fract_{x}") for x in "xyz"]
     n = len(xyz[0])
@@ -312,7 +329,7 @@ def _sites(block, filename, notes):
         _first(block, ("_chemical_formula_sum", "_chemical_formula_moiety"))
     )
 
-    def optional(tag):
+    def optional(tag: str) -> list[object]:
         values = _column(block, tag)
         return values if len(values) == n else [None] * n
 
@@ -320,8 +337,8 @@ def _sites(block, filename, notes):
     for (
         label,
         symbol,
-        *position,
-        occupancy,
+        *place,
+        share,
         flag,
         assembly,
         group,
@@ -338,9 +355,9 @@ def _sites(block, filename, notes):
         strict=True,
     ):
         label = str(label)
-        position = tuple(_number(x) for x in position)
-        occupancy = _number(occupancy)
-        if None in position:
+        x, y, z = (_number(value) for value in place)
+        occupancy = _number(share)
+        if x is None or y is None or z is None:
             skipped.append((label, "the file gives no coordinates"))
             continue
         if str(flag).strip().lower() == "dum":
@@ -359,7 +376,7 @@ def _sites(block, filename, notes):
             Site(
                 label,
                 number,
-                position,
+                (x, y, z),
                 1.0 if occupancy is None else min(occupancy, 1.0),
                 _group(assembly, group),
                 int(_number(times) or 0),
@@ -375,12 +392,12 @@ def _sites(block, filename, notes):
     return sites, skipped
 
 
-def _is_missing(value):
+def _is_missing(value: object) -> bool:
     """Return whether a file gives no value."""
     return value is None or str(value).strip() in _UNKNOWN
 
 
-def _group(assembly, group):
+def _group(assembly: object, group: object) -> tuple[str, int] | None:
     """Return the disorder group, or None for atoms that are ordered."""
     number = _number(group)
     if number is None or number == 0:
@@ -389,13 +406,13 @@ def _group(assembly, group):
     return ("" if assembly in _UNKNOWN else assembly, int(number))
 
 
-def _elements_of_formula(formula):
+def _elements_of_formula(formula: str | None) -> set[str]:
     """Return the symbols in a chemical formula."""
     symbols = re.findall(r"[A-Z][a-z]?", formula or "")
     return {s for s in symbols if s in _ELEMENTS}
 
 
-def _element(symbol, label, formula):
+def _element(symbol: object, label: str, formula: set[str]) -> int | None:
     """Return the atomic number that a type symbol or a label stands for.
 
     ``None`` if it stands for none. A type symbol may carry a charge or a number,
@@ -406,7 +423,9 @@ def _element(symbol, label, formula):
         name = letters.capitalize()
         if name in ("D", "T"):
             return _ELEMENTS["H"]
-        return _ELEMENTS.get(name) or _ELEMENTS.get(_NOT_ELEMENTS.get(name))
+        return _ELEMENTS.get(name) or _ELEMENTS.get(
+            _NOT_ELEMENTS.get(name, name)
+        )
 
     letters = _letters(label)
     two, one = letters[:2].capitalize(), letters[:1].upper()
@@ -427,7 +446,7 @@ def _element(symbol, label, formula):
     return _ELEMENTS[known[0]] if known else None
 
 
-def _letters(text):
+def _letters(text: object) -> str:
     """Return the letters at the start of a text."""
     match = re.match(r"\s*([A-Za-z]+)", str(text or ""))
     return match.group(1) if match else ""
@@ -436,7 +455,9 @@ def _letters(text):
 # Symmetry.
 
 
-def _operations(block, cell, notes):
+def _operations(
+    block: CIFBlock, cell: NDArray[np.float64], notes: list[str]
+) -> list[SymmetryOperations]:
     """Return the symmetry operations, or the candidates for them."""
     for tag in _OPERATIONS:
         lines = [str(line) for line in _column(block, tag)]
@@ -466,8 +487,8 @@ def _operations(block, cell, notes):
             )
         return [(rotations, translations)]
 
-    names = [_first(block, [tag]) for tag in (*_HALL_NAMES, *_NAMES)]
-    names = [name for name in names if name]
+    given = [_first(block, [tag]) for tag in (*_HALL_NAMES, *_NAMES)]
+    names = [name for name in given if name]
     number = _number(_first(block, _NUMBERS))
     if not names and number is None:
         notes.append(
@@ -479,18 +500,18 @@ def _operations(block, cell, notes):
     if not settings:
         raise DecompositionError(
             "the file gives its symmetry only by name, and there is no space "
-            f"group {' / '.join(names) or int(number)!r} for this unit cell"
+            f"group {' / '.join(names) or int(number or 0)!r} for this unit cell"
         )
     return settings
 
 
-def _plain(name):
+def _plain(name: str) -> str:
     """Return the name of a space group without spaces and marks."""
     return re.sub(r"[\s_'\"]", "", name).lower()
 
 
 @lru_cache(maxsize=1)
-def _space_groups():
+def _space_groups() -> list[tuple[int, int, str, frozenset[str], str]]:
     """Return the names of all 530 settings of the space groups.
 
     Returns
@@ -505,6 +526,8 @@ def _space_groups():
         warnings.simplefilter("ignore", DeprecationWarning)
         for hall in range(1, 531):
             group = spglib.get_spacegroup_type(hall)
+            if group is None:
+                continue
             names = (
                 group.international_short,
                 group.international_full,
@@ -522,7 +545,9 @@ def _space_groups():
     return settings
 
 
-def _settings(names, number, cell):
+def _settings(
+    names: Iterable[str], number: float | None, cell: NDArray[np.float64]
+) -> list[SymmetryOperations]:
     """Return the operations of all settings that a name can stand for."""
     names = {_plain(name) for name in names}
     # The mark of the setting follows the name, as in "R-3m:H" or, for the first and
@@ -553,7 +578,7 @@ def _settings(names, number, cell):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", DeprecationWarning)
                 data = spglib.get_symmetry_from_database(hall)
-            if _fits_cell(data["rotations"], cell):
+            if data is not None and _fits_cell(data["rotations"], cell):
                 candidates.append(
                     (
                         data["rotations"].astype(int),
@@ -565,7 +590,7 @@ def _settings(names, number, cell):
     return []
 
 
-def _split_mark(name):
+def _split_mark(name: str) -> tuple[str, str]:
     """Return the name of a space group without the mark of the setting, and that."""
     name, _, mark = name.partition(":")
     if not mark and (match := re.fullmatch(r"(.*[a-z0-9/-])([sz])", name)):
@@ -573,7 +598,9 @@ def _split_mark(name):
     return name, mark
 
 
-def _fits_cell(rotations, cell):
+def _fits_cell(
+    rotations: NDArray[np.integer], cell: NDArray[np.float64]
+) -> bool:
     """Return whether rotations leave the lengths and angles unchanged."""
     metric = cell @ cell.T
     # The rotations act on columns of fractional coordinates.
@@ -584,7 +611,7 @@ def _fits_cell(rotations, cell):
 # Bonds.
 
 
-def _typed_bonds(block):
+def _typed_bonds(block: CIFBlock) -> list[tuple[str, str, Cell, float, str]]:
     """Return the bonds that the file lists together with their types."""
     kinds = _column(block, "_ccdc_geom_bond_type")
     first = _column(block, "_geom_bond_atom_site_label_1")
@@ -602,15 +629,17 @@ def _typed_bonds(block):
         a, b, length = _image(start), _image(end), _number(length)
         if a is None or b is None or length is None:
             return []
-        image = tuple(y - x for x, y in zip(a, b, strict=True))
-        bonds.append((str(i), str(j), image, length, str(kind)))
+        bonds.append((str(i), str(j), subtract(b, a), length, str(kind)))
     return bonds
 
 
-def _image(code):
+def _image(code: object) -> Cell | None:
     """Return the cell in a site symmetry code, None if there is no such."""
     code = str(code).strip()
     if code in _UNKNOWN or code == "1":
         return (0, 0, 0)
     match = re.fullmatch(r"1_(\d)(\d)(\d)", code)
-    return tuple(int(d) - 5 for d in match.groups()) if match else None
+    if match is None:
+        return None
+    a, b, c = (int(digit) - 5 for digit in match.groups())
+    return a, b, c

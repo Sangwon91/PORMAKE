@@ -21,18 +21,32 @@ The metal atoms are no vertices, so there are no blocks that belong to such a ne
 
 import itertools
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
 import numpy as np
+from numpy.typing import NDArray
 from scipy.spatial.distance import cdist
 
-from ..database.net_identity import identify
+from ..database import Database
+from ..database.net_identity import NetIdentity, identify
 from ..nets.periodic_graph import PeriodicGraph
+from .crystal import Crystal
 from .cutting import find_cuts
 from .errors import DecompositionError
 from .framework_net import NamedNet
-from .graph import HOME, Clusters, add, copies_per_cell, subtract
+from .graph import (
+    HOME,
+    Bond,
+    Cell,
+    Clusters,
+    Copy,
+    Piece,
+    add,
+    copies_per_cell,
+    subtract,
+)
 from .ligands import Fragment, Framework
 from .network import complete_basis
 
@@ -75,25 +89,25 @@ class ExtensionNet(NamedNet):
         Known nets.
     """
 
-    graph: object
-    cell: np.ndarray
-    positions: np.ndarray
-    atoms: list
-    is_point: list
+    graph: PeriodicGraph | None
+    cell: NDArray[np.float64]
+    positions: NDArray[np.float64]
+    atoms: list[tuple[int, ...]]
+    is_point: list[bool]
     periodicity: int
     copies: int
     problem: str
-    database: object = field(repr=False)
+    database: Database = field(repr=False)
 
     @cached_property
-    def identity(self):
+    def identity(self) -> NetIdentity | None:
         """NetIdentity or None: Which known net this is."""
-        if self.problem:
+        if self.graph is None:
             return None
         return identify(self.graph, self.database)
 
     @cached_property
-    def coordination(self):
+    def coordination(self) -> dict[tuple[str, int], int]:
         """dict: Number of vertices per cell, by kind and by neighbors."""
         if self.graph is None:
             return {}
@@ -107,12 +121,12 @@ class ExtensionNet(NamedNet):
             )
         )
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return the name of the net and its size."""
         return f"ExtensionNet: {self.describe()}, {len(self.atoms)} vertices"
 
 
-def find_extension_net(crystal, database):
+def find_extension_net(crystal: Crystal, database: Database) -> ExtensionNet:
     """Return the net of the points of extension of the first framework.
 
     Parameters
@@ -160,15 +174,21 @@ class _End:
     """
 
     group: int
-    donors: dict
-    cluster: tuple
-    groups: set
+    donors: dict[int, Cell]
+    cluster: Copy
+    groups: set[Copy]
 
 
 class _Sketch(Framework):
     """Points and branch points of a framework while they are collected."""
 
-    def __init__(self, crystal, numbers, piece, clusters):
+    def __init__(
+        self,
+        crystal: Crystal,
+        numbers: Sequence[int],
+        piece: Piece,
+        clusters: Clusters,
+    ) -> None:
         super().__init__(crystal.graph, numbers, piece)
         if not self.metals:
             raise DecompositionError(
@@ -178,11 +198,13 @@ class _Sketch(Framework):
         self.crystal = crystal
         self.clusters = clusters
         # Every vertex has an atom whose copy in the home cell it belongs to.
-        self.origins, self.places, self.atoms = [], [], []
-        self.is_point = []
-        self.edges = set()
+        self.origins: list[int] = []
+        self.places: list[NDArray[np.float64]] = []
+        self.atoms: list[tuple[int, ...]] = []
+        self.is_point: list[bool] = []
+        self.edges: set[Bond] = set()
         # For every cluster its points with their cells.
-        self.corners = defaultdict(set)
+        self.corners: defaultdict[int, set[Copy]] = defaultdict(set)
         for ligand in self.ligands:
             if self.has_carbon(ligand):
                 self._add_ligand(ligand)
@@ -191,16 +213,21 @@ class _Sketch(Framework):
 
     # Vertices and edges.
 
-    def _place(self, atoms):
+    def _place(self, atoms: Mapping[int, Cell]) -> NDArray[np.float64]:
         """Return the mean position of atoms in some cells."""
         positions = self.crystal.atoms.positions
         cell = self.crystal.atoms.cell.array
-        return np.mean(
-            [positions[i] + np.array(at) @ cell for i, at in atoms.items()],
-            axis=0,
-        )
+        places = [positions[i] + np.array(at) @ cell for i, at in atoms.items()]
+        middle: NDArray[np.float64] = np.mean(places, axis=0)
+        return middle
 
-    def _add_vertex(self, origin, atoms, is_point, place=None):
+    def _add_vertex(
+        self,
+        origin: int,
+        atoms: Mapping[int, Cell],
+        is_point: bool,
+        place: NDArray[np.float64] | None = None,
+    ) -> int:
         """Add a vertex and return its number."""
         self.origins.append(origin)
         self.places.append(self._place(atoms) if place is None else place)
@@ -208,7 +235,7 @@ class _Sketch(Framework):
         self.is_point.append(is_point)
         return len(self.origins) - 1
 
-    def _add_edge(self, u, v, image):
+    def _add_edge(self, u: int, v: int, image: Cell) -> None:
         """Add an edge unless it is there."""
         if u == v and image == HOME:
             return
@@ -217,12 +244,12 @@ class _Sketch(Framework):
 
     # Ligands.
 
-    def _add_ligand(self, ligand):  # noqa: C901
+    def _add_ligand(self, ligand: Piece) -> None:
         """Add the points of a ligand, its branch points and their edges."""
         holds = tuple(
             hold
             for hold in self.holds(ligand)
-            if self.is_shared(hold[1], hold[2], ligand)
+            if self.is_shared(hold.metal, hold.cell, ligand)
         )
         copies = {self.clusters.instance(m, c) for _, m, c, _ in holds}
         if len(copies) < 2:
@@ -230,29 +257,8 @@ class _Sketch(Framework):
         fragment = Fragment(ligand, holds, False)
         groups, held, _ = self.donor_groups(fragment, with_rings=False)
         skeleton = self.skeleton(ligand, groups, held)
-        members = defaultdict(dict)
-        for i in ligand.cells:
-            root, cell = groups.find(i)
-            members[root][i] = cell
         ends = self._ends(fragment, groups)
-        by_group = defaultdict(list)
-        for end in ends:
-            for group, _ in end.groups:
-                by_group[group].append(end)
-
-        vertices = {}
-        for group in {*skeleton, *by_group}:
-            here = by_group.get(group, [])
-            single = [end for end in here if len(end.donors) == 1]
-            if len(single) > 1 and len(single) == len(here):
-                # One group between clusters is a point as a whole.
-                donors = {i: at for e in here for i, at in e.donors.items()}
-                vertices[group] = self._add_vertex(group, donors, True)
-                for end in here:
-                    self._add_corner(vertices[group], end.cluster)
-                    ends.remove(end)
-            else:
-                vertices[group] = self._add_vertex(group, members[group], False)
+        vertices = self._add_groups(ligand, groups, skeleton, ends)
         for end in ends:
             v = self._add_vertex(
                 end.group, end.donors, True, self._place_of_end(end, ligand)
@@ -268,29 +274,72 @@ class _Sketch(Framework):
                     step = subtract(add(here, image), there)
                     self._add_edge(vertices[a], vertices[b], step)
 
-    def _add_corner(self, v, cluster):
+    def _add_groups(
+        self,
+        ligand: Piece,
+        groups: Clusters,
+        skeleton: Iterable[int],
+        ends: list[_End],
+    ) -> dict[int, int]:
+        """Add a vertex for every group of a ligand.
+
+        It is a branch point, but for a group that holds several clusters by one
+        donor each. This is a point as a whole, and its ends are taken from
+        ``ends``.
+
+        Returns
+        -------
+        dict
+            The number of the vertex by the root of the group.
+        """
+        members: defaultdict[int, dict[int, Cell]] = defaultdict(dict)
+        for i in ligand.cells:
+            root, cell = groups.find(i)
+            members[root][i] = cell
+        by_group = defaultdict(list)
+        for end in ends:
+            for group, _ in end.groups:
+                by_group[group].append(end)
+
+        vertices = {}
+        for group in {*skeleton, *by_group}:
+            here = by_group.get(group, [])
+            single = [end for end in here if len(end.donors) == 1]
+            if len(single) > 1 and len(single) == len(here):
+                donors = {i: at for e in here for i, at in e.donors.items()}
+                vertices[group] = self._add_vertex(group, donors, True)
+                for end in here:
+                    self._add_corner(vertices[group], end.cluster)
+                    ends.remove(end)
+            else:
+                vertices[group] = self._add_vertex(group, members[group], False)
+        return vertices
+
+    def _add_corner(self, v: int, cluster: Copy) -> None:
         """Remember that a cluster has a vertex as its corner."""
         root, cell = cluster
         self.corners[root].add((v, subtract(HOME, cell)))
 
-    def _place_of_end(self, end, ligand):
+    def _place_of_end(self, end: _End, ligand: Piece) -> NDArray[np.float64]:
         """Return the position of the common seat of the donors, or the middle."""
-        seats = set()
+        seats: set[Copy] = set()
         for donor, cell in end.donors.items():
             seat = self.seat(donor, ligand)
-            seats.add(seat and (seat[0], add(cell, seat[1])))
-        if len(seats) == 1 and None not in seats and len(end.donors) > 1:
+            if seat is None:
+                return self._place(end.donors)
+            seats.add((seat[0], add(cell, seat[1])))
+        if len(seats) == 1 and len(end.donors) > 1:
             return self._place(dict(seats))
         return self._place(end.donors)
 
-    def _ends(self, fragment, groups):
+    def _ends(self, fragment: Fragment, groups: Clusters) -> list[_End]:
         """Collect the donors that one group has on one cluster.
 
         Donors that close a chelate ring make up one end together. A single one
         that does so with an end of several donors is left out.
         """
         cells = fragment.piece.cells
-        by_side = {}
+        by_side: dict[tuple[int, Copy], _End] = {}
         side_of = {}
         for donor, metal, cell, _ in fragment.holds:
             root, inner = groups.find(donor)
@@ -307,13 +356,11 @@ class _Sketch(Framework):
             (a, here), (b, there) = walk[0], walk[-1]
             for one, two in self._common_metals(a, b, subtract(there, here)):
                 (root_a, at_a), (root_b, at_b) = groups.find(a), groups.find(b)
-                keys = (
-                    side_of.get((a, one[0], add(at_a, one[1]))),
-                    side_of.get((b, two[0], add(at_b, two[1]))),
-                )
-                if None in keys or keys[0] == keys[1]:
+                key_a = side_of.get((a, one[0], add(at_a, one[1])))
+                key_b = side_of.get((b, two[0], add(at_b, two[1])))
+                if key_a is None or key_b is None or key_a == key_b:
                     continue
-                ends = [by_side[key] for key in keys]
+                ends = [by_side[key_a], by_side[key_b]]
                 sizes = [len(end.donors) for end in ends]
                 if ends[0] is ends[1] or (min(sizes) > 1):
                     continue
@@ -334,9 +381,11 @@ class _Sketch(Framework):
                     if end is second:
                         by_side[key] = first
         unique = {id(end): end for end in by_side.values()}
-        return [end for key, end in unique.items() if key not in needless]
+        return [end for number, end in unique.items() if number not in needless]
 
-    def _common_metals(self, a, b, step):
+    def _common_metals(
+        self, a: int, b: int, step: Cell
+    ) -> Iterator[tuple[Copy, Copy]]:
         """Yield the metal atoms that two donors share, seen from each one."""
         near = {
             (j, add(step, image)): image
@@ -349,7 +398,7 @@ class _Sketch(Framework):
 
     # Clusters.
 
-    def _join_corners(self, root, corners):
+    def _join_corners(self, root: int, corners: Sequence[Copy]) -> None:
         """Join the points around one cluster or rod like a polyhedron."""
         cell = self.crystal.atoms.cell.array
         places = np.array(
@@ -363,18 +412,18 @@ class _Sketch(Framework):
 
     # The result.
 
-    def finish(self, database):
+    def finish(self, database: Database) -> ExtensionNet:
         """Remove what is no vertex and return the net."""
         kept, edges = _contract(len(self.origins), self.edges)
         number = {v: k for k, v in enumerate(kept)}
         basis = complete_basis(self.piece.lattice)
         homes = [self.piece.cells[self.origins[v]] for v in kept]
-        images = [
+        steps = [
             subtract(add(image, homes[number[u]]), homes[number[v]])
             for u, v, image in edges
         ]
         images = np.rint(
-            np.array(images).reshape(-1, 3) @ np.linalg.inv(basis)
+            np.array(steps).reshape(-1, 3) @ np.linalg.inv(basis)
         ).astype(int)
         ends = np.array(
             [(number[u], number[v]) for u, v, _ in edges], dtype=int
@@ -387,12 +436,10 @@ class _Sketch(Framework):
                 for v, at in zip(kept, homes, strict=True)
             ]
         ).reshape(-1, 3)
-        problem = ""
+        graph, problem = None, "its points of extension make no net"
         if len(ends):
             graph = PeriodicGraph(len(kept), ends, images)
-            graph = graph.without_parallel_edges()
-        else:
-            problem, graph = "its points of extension make no net", None
+            graph, problem = graph.without_parallel_edges(), ""
         return ExtensionNet(
             graph=graph,
             cell=cell,
@@ -406,7 +453,9 @@ class _Sketch(Framework):
         )
 
 
-def join_nearest(places, periods):
+def join_nearest(
+    places: NDArray[np.float64], periods: NDArray[np.float64]
+) -> list[tuple[int, int, tuple[int, ...]]]:
     """Join points like the corners of a polyhedron or of a rod.
 
     Two points are joined unless a third one lies between them. The result is
@@ -461,7 +510,7 @@ def join_nearest(places, periods):
     return sorted(found)
 
 
-def _contract(n, edges):
+def _contract(n: int, edges: Iterable[Bond]) -> tuple[list[int], list[Bond]]:
     """Remove dead ends, and vertices on the way from one to another.
 
     Parameters
@@ -478,7 +527,7 @@ def _contract(n, edges):
     edges : list of (int, int, tuple)
         Every edge between them once.
     """
-    around = [set() for _ in range(n)]
+    around: list[set[Copy]] = [set() for _ in range(n)]
     for u, v, image in edges:
         around[u].add((v, image))
         around[v].add((u, subtract(HOME, image)))

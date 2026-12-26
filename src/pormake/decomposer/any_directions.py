@@ -10,17 +10,17 @@ arrangement of least strain, though, so it may take a start from the crystal to 
 the right one, and whoever uses this has to say so.
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.fits import good_fits, mirror_gain
-from ..rods_sheets.block_framework import (
-    framework_of,
-    net_of_slots,
-    slots_of,
-)
+from ..assembly.framework import Framework
+from ..rods_sheets.block_framework import framework_of, net_of_slots, slots_of
 from ..rods_sheets.block_net import (
+    Block,
     BlockNet,
     PeriodicBuildError,
     outward,
@@ -28,11 +28,22 @@ from ..rods_sheets.block_net import (
     solve,
 )
 from ..rods_sheets.poses import find_poses
+from .crystal import Crystal
 from .errors import DecompositionError
 from .graph import add, subtract
 from .laying_back import fit_period
 from .matching import fit
-from .units import End, shape_of
+from .network import Network
+from .units import (
+    End,
+    Fragment,
+    Member,
+    Unit,
+    UnitCopy,
+    finite,
+    periodic,
+    shape_of,
+)
 
 
 @dataclass(frozen=True, eq=False)
@@ -57,14 +68,19 @@ class PlacedNet:
     """
 
     net: BlockNet
-    cell: np.ndarray
-    centers: np.ndarray
-    turns: list
-    atoms: list
-    mirrored: list
+    cell: NDArray[np.float64]
+    centers: NDArray[np.float64]
+    turns: list[NDArray[np.float64] | None]
+    atoms: list[NDArray[np.int64]]
+    mirrored: list[int]
 
 
-def net_of_blocks(crystal, network, units, replacements=None):
+def net_of_blocks(
+    crystal: Crystal,
+    network: Network,
+    units: Sequence[UnitCopy],
+    replacements: Mapping[str, Block] | None = None,
+) -> PlacedNet:
     """Return a framework as a net of blocks.
 
     Parameters
@@ -100,7 +116,7 @@ def net_of_blocks(crystal, network, units, replacements=None):
         _block_at(crystal, fragment, unit, member, chosen.get(unit.name))
         for fragment, (unit, member) in zip(part.fragments, units, strict=True)
     ]
-    joints = []
+    rows = []
     for bond in sorted({end.bond for f in part.fragments for end in f.ends}):
         (a, i), (b, j) = (
             next(
@@ -116,11 +132,13 @@ def net_of_blocks(crystal, network, units, replacements=None):
             part.fragments[b].cell_of[second],
         )
         (p, before), (q, beyond) = found[a].ends[i], found[b].ends[j]
-        joints.append((a, p, b, q, *(np.array(step) + before - beyond)))
-    joints = np.array(joints, dtype=int).reshape(-1, 7)
+        rows.append((a, p, b, q, *(np.array(step) + before - beyond)))
+    joints = np.array(rows, dtype=int).reshape(-1, 7)
 
-    def in_framework(cells):
-        return np.rint(np.reshape(cells, (-1, 3)) @ to_framework).astype(int)
+    def in_framework(cells: ArrayLike) -> NDArray[np.int64]:
+        steps = np.rint(np.reshape(cells, (-1, 3)) @ to_framework)
+        whole: NDArray[np.int64] = steps.astype(int)
+        return whole
 
     joints[:, 4:] = in_framework(joints[:, 4:])
     try:
@@ -154,14 +172,16 @@ class _AtPlace:
     away from the end it is. ``turn`` is that of the unit in the crystal.
     """
 
-    block: object
-    periods: np.ndarray
-    center: np.ndarray
-    ends: list
-    turn: np.ndarray | None = None
+    block: Block
+    periods: NDArray[np.int64]
+    center: NDArray[np.float64]
+    ends: list[tuple[int, NDArray[np.int64]]]
+    turn: NDArray[np.float64] | None = None
 
 
-def _in_order(fragment, member, block):
+def _in_order(
+    fragment: Fragment, member: Member, block: Block
+) -> NDArray[np.int64]:
     """Return where each atom of a block is in the shape of its fragment."""
     index = {i: k for k, i in enumerate(fragment.atoms)}
     is_point = block.atoms.numbers == 0
@@ -171,7 +191,13 @@ def _in_order(fragment, member, block):
     return order
 
 
-def _block_at(crystal, fragment, unit, member, new):
+def _block_at(
+    crystal: Crystal,
+    fragment: Fragment,
+    unit: Unit,
+    member: Member,
+    new: Block | None,
+) -> _AtPlace:
     """Return the block that takes the place of a fragment.
 
     ``new`` is the block that was chosen instead of that of the unit, if any.
@@ -180,18 +206,20 @@ def _block_at(crystal, fragment, unit, member, new):
         return _rod_at(crystal, fragment, unit, member, new)
     shape = shape_of(crystal, fragment)
     ends = shape.positions[shape.numbers == 0]
+    turn = None
     if new is None:
-        block, points = unit.block, np.argsort(member.points)
+        block, points = finite(unit.block), np.argsort(member.points)
         if member.is_mirrored:
             block = block.make_chiral_building_block()
         targets = shape.positions[_in_order(fragment, member, block)]
         turn = fit(block.atoms.positions, targets)[0]
     else:
+        new = finite(new)
         target, own = (
             x - x.mean(axis=0) for x in (ends, new.connection_points)
         )
         best = good_fits(target, own, mirror_gain(new))[0]
-        block, points, turn = new, best.permutation, None
+        block, points = new, best.permutation
         if best.mirrored:
             block = new.make_chiral_building_block()
     return _AtPlace(
@@ -203,9 +231,15 @@ def _block_at(crystal, fragment, unit, member, new):
     )
 
 
-def _rod_at(crystal, fragment, unit, member, new):
+def _rod_at(
+    crystal: Crystal,
+    fragment: Fragment,
+    unit: Unit,
+    member: Member,
+    new: Block | None,
+) -> _AtPlace:
     """Return the rod or sheet that takes the place of a fragment."""
-    shape, block = shape_of(crystal, fragment), unit.block
+    shape, block = shape_of(crystal, fragment), periodic(unit.block)
     lattice = np.array(fragment.lattice, dtype=int)
     is_point = block.atoms.numbers == 0
     targets = shape.positions[_in_order(fragment, member, block)]
@@ -214,13 +248,15 @@ def _rod_at(crystal, fragment, unit, member, new):
     if new is not None:
         try:
             pose = find_poses(
-                new, places, outward(block) @ matrix, shape.lattice
+                periodic(new), places, outward(block) @ matrix, shape.lattice
             )[0]
         except PeriodicBuildError as error:
             raise DecompositionError(str(error)) from error
-        ends = [None] * len(places)
-        for k, end in enumerate(member.points.tolist()):
-            ends[end] = pose.points[k], pose.steps[k] @ lattice
+        # The connection points of the block in the order of the ends.
+        ends = [
+            (pose.points[k], pose.steps[k] @ lattice)
+            for k in np.argsort(member.points).tolist()
+        ]
         return _AtPlace(pose.block, lattice, pose.center, ends)
     whole = block.lattice @ matrix @ np.linalg.pinv(shape.lattice)
     if member.is_mirrored:
@@ -237,14 +273,14 @@ def _rod_at(crystal, fragment, unit, member, new):
 
 
 def build_any(
-    crystal,
-    network,
-    units,
-    replacements=None,
+    crystal: Crystal,
+    network: Network,
+    units: Sequence[UnitCopy],
+    replacements: Mapping[str, Block] | None = None,
     *,
-    start="bonds",
-    wrap=False,
-):
+    start: str = "bonds",
+    wrap: bool = False,
+) -> tuple[Framework, NDArray[np.int64]]:
     """Build a framework from its units, whichever way these repeat.
 
     Parameters
@@ -266,9 +302,9 @@ def build_any(
         The structure, see
         :func:`~pormake.rods_sheets.block_framework.framework_of`. Its net has a
         slot for every unit.
-    atoms : numpy.ndarray of int or None
+    atoms : numpy.ndarray of int
         For every atom of the structure the one of the crystal that it stands
-        for, ``None`` if a block was exchanged.
+        for, empty if a block was exchanged.
 
     Raises
     ------
@@ -300,5 +336,5 @@ def build_any(
         solution, slots, topology, mirrored=placed.mirrored, wrap=wrap
     )
     if replacements:
-        return framework, None
+        return framework, np.zeros(0, dtype=int)
     return framework, np.concatenate([placed.atoms[k] for k in slots.order])

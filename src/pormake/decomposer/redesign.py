@@ -1,11 +1,18 @@
 """New materials from a crystal by exchanging its building units."""
 
+from collections.abc import Mapping
+from typing import Protocol, TypedDict
+
+from ..assembly.framework import Framework
+from ..rods_sheets.block_net import Block
 from .any_directions import build_any
 from .errors import DecompositionError
+from .framework_net import FrameworkNet
 from .rebuild import build_from_slots, fill_slots, with_single_edges
+from .units import Unit
 
 
-def _check_exchange(unit, block):
+def _check_exchange(unit: Unit, block: Block) -> None:
     """Raise an error if a block cannot take the place of a unit."""
     ours, theirs = getattr(block, "periodicity", 0), len(unit.shape.lattice)
     if ours != theirs:
@@ -18,6 +25,26 @@ def _check_exchange(unit, block):
             f"{unit.name} has {unit.n_connection_points} connection points "
             f"and {block.name} has {block.n_connection_points}"
         )
+
+
+class Decomposed(Protocol):
+    """What a design has to know of a ``Decomposition``."""
+
+    frameworks: list[FrameworkNet]
+
+    @property
+    def name(self) -> str:
+        """str: Name of the crystal."""
+
+    def find(self, name: str) -> list[Unit]:
+        """Return the units with a name."""
+
+
+class BuildOptions(TypedDict, total=False):
+    """The options of :meth:`Design.build`."""
+
+    net: str
+    framework: int
 
 
 class Design:
@@ -38,12 +65,14 @@ class Design:
         New blocks by the name of the unit.
     """
 
-    def __init__(self, decomposition, blocks):
+    def __init__(
+        self, decomposition: Decomposed, blocks: Mapping[str, Block]
+    ) -> None:
         """Remember what is exchanged."""
         self.decomposition = decomposition
         self.blocks = dict(blocks)
 
-    def replace(self, blocks):
+    def replace(self, blocks: Mapping[str, Block]) -> "Design":
         """Exchange more units.
 
         Parameters
@@ -71,7 +100,7 @@ class Design:
                 chosen[unit.name] = block
         return Design(self.decomposition, chosen)
 
-    def build(self, *, net="crystal", framework=0):
+    def build(self, *, net: str = "crystal", framework: int = 0) -> Framework:
         """Build the structure.
 
         Parameters
@@ -119,7 +148,7 @@ class Design:
         originals = None if ideal else fill_slots(crystal, network, units)
         return build_from_slots(topology, slots, originals)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return what is exchanged."""
         exchanged = ", ".join(
             f"{name} -> {block.name}" for name, block in self.blocks.items()

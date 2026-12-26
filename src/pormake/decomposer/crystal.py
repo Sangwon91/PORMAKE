@@ -7,6 +7,7 @@ file that is not part of it.
 """
 
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -14,16 +15,18 @@ from pathlib import Path
 import ase
 import numpy as np
 from ase.data import chemical_symbols
+from numpy.typing import NDArray
 
 from ..assembly.framework import Framework
-from .bonding import find_bonds
-from .cif_file import read_cif
+from .bonding import Contact, find_bonds
+from .cif_file import CifStructure, Site, SymmetryOperations, read_cif
 from .common_symmetry import PositionSymmetry
-from .disorder import FULL, choose_arrangement, count_impossible
+from .disorder import choose_arrangement, count_impossible
 from .errors import DecompositionError
-from .graph import BondGraph
+from .graph import HOME, BondGraph, subtract
 from .listed_bonds import choose_bonds
 from .options import check_options
+from .positions import FULL
 
 # Copies of an atom this close (angstrom) are one atom on a symmetry element.
 _SAME_COPY = 0.1
@@ -88,18 +91,19 @@ class Crystal:
 
     name: str
     atoms: ase.Atoms
-    bonds: np.ndarray
-    bond_images: np.ndarray
-    bond_types: list | None = None
-    labels: list = field(default_factory=list)
-    occupancies: np.ndarray | None = None
-    set_aside: list = field(default_factory=list)
-    notes: list = field(default_factory=list)
-    warnings: list = field(default_factory=list)
-    conflicts: list = field(default_factory=list)
-    contacts: list = field(default_factory=list)
+    bonds: NDArray[np.int64]
+    bond_images: NDArray[np.int64]
+    bond_types: list[str] | None = None
+    labels: list[str] = field(default_factory=list)
+    # Never None once `__post_init__` is through.
+    occupancies: NDArray[np.float64] = None  # type: ignore[assignment]
+    set_aside: list[SetAside] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    conflicts: list[tuple[list[int], str]] = field(default_factory=list)
+    contacts: list[Contact] = field(default_factory=list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Fill in what the source does not give."""
         if not self.labels:
             self.labels = [
@@ -109,22 +113,23 @@ class Crystal:
             self.occupancies = np.ones(len(self.atoms))
 
     @cached_property
-    def graph(self):
+    def graph(self) -> BondGraph:
         """BondGraph: The atoms and bonds without coordinates."""
         return BondGraph(len(self.atoms), self.bonds, self.bond_images)
 
     @cached_property
-    def bond_vectors(self):
+    def bond_vectors(self) -> NDArray[np.float64]:
         """numpy.ndarray of shape (m, 3): First to second atom of each bond."""
         i, j = self.bonds.T
         positions = self.atoms.positions
-        return (
+        vectors: NDArray[np.float64] = (
             positions[j]
             + self.bond_images @ self.atoms.cell.array
             - positions[i]
         )
+        return vectors
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return the name, the formula and the number of bonds."""
         return (
             f"Crystal: {self.name}, {self.atoms.symbols.get_chemical_formula()}"
@@ -132,7 +137,13 @@ class Crystal:
         )
 
 
-def read_crystal(source, *, block=None, bonds="auto", name=None):
+def read_crystal(
+    source: str | Path | ase.Atoms | Framework | Crystal,
+    *,
+    block: str | int | None = None,
+    bonds: str = "auto",
+    name: str | None = None,
+) -> Crystal:
     """Read a crystal and find its bonds.
 
     Parameters
@@ -181,19 +192,21 @@ def read_crystal(source, *, block=None, bonds="auto", name=None):
     )
 
 
-def _right_handed(crystal):
+def _right_handed(crystal: Crystal) -> Crystal:
     """Turn around the cell vectors of a crystal if they are left-handed."""
     if np.linalg.det(crystal.atoms.cell.array) < 0:
         crystal.atoms.set_cell(-crystal.atoms.cell.array)
         crystal.bond_images = -crystal.bond_images
         crystal.contacts = [
-            (i, j, tuple(-x for x in image), distance)
+            (i, j, subtract(HOME, image), distance)
             for i, j, image, distance in crystal.contacts
         ]
     return crystal
 
 
-def _from_framework(framework, bonds, name):
+def _from_framework(
+    framework: Framework, bonds: str, name: str | None
+) -> Crystal:
     """Return a framework built by PORMAKE as a crystal."""
     atoms = framework.atoms.copy()
     if bonds == "distances" or framework.bond_images is None:
@@ -207,7 +220,7 @@ def _from_framework(framework, bonds, name):
     )
 
 
-def _from_atoms(atoms, bonds, name):
+def _from_atoms(atoms: ase.Atoms, bonds: str, name: str | None) -> Crystal:
     """Return a periodic structure as a crystal."""
     if bonds == "file":
         raise DecompositionError("ase.Atoms have no bonds to be taken over")
@@ -256,22 +269,22 @@ class _Arrangement:
         See :class:`Crystal`.
     """
 
-    kept: np.ndarray
-    set_aside: list
-    warnings: list
-    conflicts: list
+    kept: NDArray[np.int64]
+    set_aside: list[SetAside]
+    warnings: list[str]
+    conflicts: list[tuple[list[int], str]]
 
 
 def _arrange(
-    numbers,
-    fractional,
-    cell,
-    occupancies,
-    groups,
-    labels,
-    copies=None,
-    symmetry=None,
-):
+    numbers: NDArray[np.int64],
+    fractional: NDArray[np.float64],
+    cell: NDArray[np.float64],
+    occupancies: NDArray[np.float64],
+    groups: Sequence[tuple[str, int] | None],
+    labels: Sequence[str],
+    copies: Sequence[set[int]] | None = None,
+    symmetry: PositionSymmetry | None = None,
+) -> _Arrangement:
     """Choose one arrangement, see :func:`choose_arrangement`."""
     choice = choose_arrangement(
         numbers,
@@ -303,7 +316,9 @@ def _arrange(
     )
 
 
-def _from_cif(path, block, bonds, name):
+def _from_cif(
+    path: Path, block: str | int | None, bonds: str, name: str | None
+) -> Crystal:
     """Return the content of a CIF file as a crystal."""
     content = read_cif(path, block)
     site, fractional, copies, warnings, operations = _expand(content)
@@ -373,7 +388,15 @@ def _from_cif(path, block, bonds, name):
 # Symmetry.
 
 
-def _expand(content):
+def _expand(
+    content: CifStructure,
+) -> tuple[
+    list[int],
+    NDArray[np.float64],
+    list[set[int]],
+    list[str],
+    SymmetryOperations,
+]:
     """Apply the symmetry of a file to its atoms.
 
     Returns
@@ -421,7 +444,12 @@ def _expand(content):
     return site, fractional, copies, warnings, operations
 
 
-def _apply(sites, cell, rotations, translations):
+def _apply(
+    sites: Sequence[Site],
+    cell: NDArray[np.float64],
+    rotations: NDArray[np.int64],
+    translations: NDArray[np.float64],
+) -> tuple[list[int], NDArray[np.float64], list[set[int]], list[str]]:
     """Return the copies of all atoms under some operations."""
     owners, positions, sources, warnings = [], [], [], []
     for k, site in enumerate(sites):
@@ -448,7 +476,9 @@ def _apply(sites, cell, rotations, translations):
     return owners, np.concatenate(positions), sources, warnings
 
 
-def _merge_copies(copies, cell, is_full):
+def _merge_copies(
+    copies: NDArray[np.float64], cell: NDArray[np.float64], is_full: bool
+) -> tuple[NDArray[np.float64], list[set[int]], float]:
     """Unite copies of one atom that symmetry puts at the same place.
 
     Returns
@@ -480,6 +510,6 @@ def _merge_copies(copies, cell, is_full):
         merged.append(copies[k] - deltas[k, same].mean(axis=0))
         united.append(set(np.flatnonzero(same).tolist()))
         moved = max(moved, distances[np.ix_(same, same)].max())
-    merged = np.array(merged)
-    merged -= np.floor(merged + 1e-9)
-    return merged, united, moved
+    places = np.array(merged)
+    places -= np.floor(places + 1e-9)
+    return places, united, moved

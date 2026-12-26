@@ -7,24 +7,33 @@ can balance tells that something is missing in the file.
 """
 
 from collections import Counter, defaultdict
+from collections.abc import Collection, Hashable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
 from ase.data import atomic_numbers, chemical_symbols
+from numpy.typing import NDArray
 
+from .bonding import Contact
 from .crystal import Crystal, SetAside
 from .elements import CARBON, HYDROGEN, formula, is_metal
 from .errors import DecompositionError
-from .graph import BondGraph, copies_per_cell
+from .graph import BondGraph, Copy, Piece, add, copies_per_cell
 from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
-from .valence import OXYGEN, find_missing_hydrogen, formal_charge
+from .valence import (
+    OXYGEN,
+    Charge,
+    MissingHydrogen,
+    find_missing_hydrogen,
+    formal_charge,
+)
 
 # Bonds from metal atoms to oxygen that are longer than this (angstrom) are no
 # double bonds, so that the oxygen atom carries hydrogen.
 _SINGLE_METAL_OXYGEN = 1.9
 
 # Names by formula and charge.
-_NAMES = {
+_NAMES: dict[tuple[str, int | None], str] = {
     ("H2O", 0): "water",
     ("HO", -1): "hydroxide",
     ("H3O", 1): "hydronium",
@@ -71,7 +80,7 @@ _NAMES = {
 }
 
 # Lowest and highest usual charge of a metal ion in frameworks.
-_OXIDATION_STATES = {
+_SYMBOLS_BY_STATES = {
     (1, 1): "Li Na K Rb Cs Ag",
     (2, 2): "Be Mg Ca Sr Ba Zn Cd",
     (3, 3): "Al Ga Sc Y La Pr Nd Pm Gd Tb Dy Ho Er Tm Lu",
@@ -89,7 +98,7 @@ _OXIDATION_STATES = {
 }
 _OXIDATION_STATES = {
     atomic_numbers[symbol]: states
-    for states, symbols in _OXIDATION_STATES.items()
+    for states, symbols in _SYMBOLS_BY_STATES.items()
     for symbol in symbols.split()
 }
 
@@ -124,10 +133,10 @@ class Content:
     name: str
     count: int
     charge: int | None
-    atoms: tuple
+    atoms: tuple[int, ...]
     note: str = ""
 
-    def __str__(self):
+    def __str__(self) -> str:
         """Return one line for a summary."""
         text = f"{self.count} {self.formula}"
         if self.name:
@@ -155,14 +164,14 @@ class Inventory:
         What is doubtful, in sentences.
     """
 
-    contents: list
-    frameworks: list
-    solvent: tuple = ()
-    missing_hydrogen: list = field(default_factory=list)
-    warnings: list = field(default_factory=list)
+    contents: list[Content]
+    frameworks: list[Piece]
+    solvent: tuple[int, ...] = ()
+    missing_hydrogen: list[MissingHydrogen] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
-def take_stock(crystal, *, certain=True):
+def take_stock(crystal: Crystal, *, certain: bool = True) -> Inventory:
     """Sort all atoms of a crystal.
 
     Parameters
@@ -214,7 +223,9 @@ def take_stock(crystal, *, certain=True):
             )
         raise DecompositionError(text)
 
-    ligands, solvent, charges = [], [], []
+    ligands: list[Content] = []
+    solvent: list[int] = []
+    charges: list[NDArray[np.int64] | None] = []
     contents = []
     for piece in frameworks:
         ends, charge = _ligands(crystal, piece, judge)
@@ -247,16 +258,19 @@ def take_stock(crystal, *, certain=True):
         None if guest.charge is None else np.full(2, guest.count * guest.charge)
         for guest in guests
     ]
-    if certain and not warnings and all(c is not None for c in charges):
-        warnings += _balance(crystal, frameworks, *sum(charges).tolist())
+    known = [charge for charge in charges if charge is not None]
+    if certain and not warnings and len(known) == len(charges):
+        likely, highest = np.sum(known, axis=0).tolist()
+        warnings += _balance(crystal, frameworks, likely, highest)
     return Inventory(contents, frameworks, tuple(solvent), missing, warnings)
 
 
-def _hint_at_disorder(crystal):
+def _hint_at_disorder(crystal: Crystal) -> str:
     """Name the atoms that were left out, which can take a framework apart."""
     if crystal.conflicts:
         return f" That is probably due to disorder. {crystal.conflicts[0][1]}"
-    left, labels = Counter(), defaultdict(list)
+    left: Counter[tuple[str, str]] = Counter()
+    labels = defaultdict(list)
     for each in crystal.set_aside:
         if each.symbol and each.symbol != "H" and each.count:
             # The atom that took the place is another one every time.
@@ -281,7 +295,7 @@ def _hint_at_disorder(crystal):
     )
 
 
-def _hint_at_hydrogen_bonds(crystal):
+def _hint_at_hydrogen_bonds(crystal: Crystal) -> str:
     """Say whether hydrogen bonds join the molecules to a framework."""
     found = find_hydrogen_bonds(crystal)
     if not found:
@@ -291,25 +305,27 @@ def _hint_at_hydrogen_bonds(crystal):
     )
     if not rank:
         return ""
-    d, h, a, _, length = min(found, key=lambda bond: bond[4])
-    labels = crystal.labels
+    shortest = min(found, key=lambda bond: bond.length)
+    donor, hydrogen, acceptor = (crystal.labels[i] for i in shortest[:3])
     return (
         f" The molecules are linked in {rank} direction{'s' * (rank > 1)} by "
-        f"hydrogen bonds, the shortest one is {labels[d]}-{labels[h]}...{labels[a]} "
-        f"with {length:.2f} Å."
+        f"hydrogen bonds, the shortest one is {donor}-{hydrogen}...{acceptor} "
+        f"with {shortest.length:.2f} Å."
     )
 
 
 class _Judge:
     """Names and charges of molecules and ligands."""
 
-    def __init__(self, crystal, missing):
+    def __init__(
+        self, crystal: Crystal, missing: Sequence[MissingHydrogen]
+    ) -> None:
         self.crystal = crystal
         self.incomplete = {m.atom for m in missing}
-        self._known = {}
-        self._names = {}
+        self._known: dict[tuple[int, ...], Charge | None] = {}
+        self._names: dict[Hashable, int] = {}
 
-    def charge(self, atoms):
+    def charge(self, atoms: tuple[int, ...]) -> Charge | None:
         """Return the ``Charge`` of a part without metal atoms, or None."""
         if self.incomplete.intersection(atoms):
             return None
@@ -352,7 +368,7 @@ class _Judge:
             self._known[key] = result
         return self._known[key]
 
-    def free(self, piece):
+    def free(self, piece: Piece) -> Content:
         """Describe a part of the crystal that is bonded to nothing else."""
         atoms = tuple(piece.cells)
         numbers = self.crystal.atoms.numbers[list(atoms)]
@@ -386,13 +402,18 @@ class _Judge:
         return Content(kind, text, name, 1, charge, atoms, note)
 
 
-def _fingerprint(numbers, bonds, lengths, names):
+def _fingerprint(
+    numbers: Sequence[int],
+    bonds: Sequence[tuple[int, int]],
+    lengths: Sequence[float],
+    names: dict[Hashable, int],
+) -> tuple[int, ...]:
     """Return a value that is equal for equal molecules.
 
     `names` numbers the surroundings of atoms. Fingerprints with the same `names`
     can be compared, which grows with new surroundings.
     """
-    near = [[] for _ in numbers]
+    near: list[list[tuple[int, float]]] = [[] for _ in numbers]
     for (i, j), length in zip(bonds, lengths, strict=True):
         near[i].append((j, length))
         near[j].append((i, length))
@@ -408,7 +429,9 @@ def _fingerprint(numbers, bonds, lengths, names):
     return tuple(sorted(colors))
 
 
-def _ligands(crystal, piece, judge):
+def _ligands(
+    crystal: Crystal, piece: Piece, judge: _Judge
+) -> tuple[list[Content], NDArray[np.int64] | None]:
     """Return the ligands that end on one metal atom, and the charge of all.
 
     Returns
@@ -423,15 +446,16 @@ def _ligands(crystal, piece, judge):
     others = [i for i in piece.cells if not is_metal(numbers[i])]
     if len(others) == len(piece.cells):
         return [], None
-    ends, total = [], np.zeros(2, dtype=int)
+    ends = []
+    total: NDArray[np.int64] | None = np.zeros(2, dtype=int)
     for ligand in graph.pieces(others):
         atoms = tuple(ligand.cells)
-        metals, lengths = set(), []
+        metals: set[Copy] = set()
+        lengths = []
         for i in atoms:
             for j, image, bond in graph.neighbors[i]:
                 if is_metal(numbers[j]):
-                    cell = tuple(np.add(ligand.cells[i], image).tolist())
-                    metals.add((j, cell))
+                    metals.add((j, add(ligand.cells[i], image)))
                     lengths.append(np.linalg.norm(crystal.bond_vectors[bond]))
         found = None if ligand.rank else judge.charge(atoms)
         charge = None if found is None else found.value
@@ -441,7 +465,7 @@ def _ligands(crystal, piece, judge):
         if lone and len(metals) == 1 and min(lengths) > _SINGLE_METAL_OXYGEN:
             note = "water or hydroxide, its hydrogen atoms are not in the file"
             charge = None
-        if charge is None or total is None:
+        if found is None or charge is None or total is None:
             total = None
         else:
             total += (charge, found.highest)
@@ -451,7 +475,7 @@ def _ligands(crystal, piece, judge):
     return ends, total
 
 
-def _group(contents):
+def _group(contents: Iterable[Content]) -> list[Content]:
     """Unite equal entries and count them, the most frequent ones first."""
     groups = defaultdict(list)
     for content in contents:
@@ -470,9 +494,9 @@ def _group(contents):
     return sorted(united, key=lambda c: (c.kind != "ligand", -len(c.atoms)))
 
 
-def _left_out(crystal):
+def _left_out(crystal: Crystal) -> list[Content]:
     """Return an entry for all positions that were left out on reading."""
-    groups = defaultdict(Counter)
+    groups: defaultdict[str, Counter[str]] = defaultdict(Counter)
     for entry in crystal.set_aside:
         groups[entry.reason][entry.symbol or entry.label] += entry.count
     return [
@@ -492,7 +516,11 @@ def _left_out(crystal):
     ]
 
 
-def _hydrogen_warnings(crystal, frameworks, missing):
+def _hydrogen_warnings(
+    crystal: Crystal,
+    frameworks: Sequence[Piece],
+    missing: Sequence[MissingHydrogen],
+) -> list[str]:
     """Say which hydrogen atoms of the frameworks are missing."""
     numbers = crystal.atoms.numbers
     members = {i for piece in frameworks for i in piece.cells}
@@ -531,7 +559,7 @@ def _hydrogen_warnings(crystal, frameworks, missing):
     return warnings
 
 
-def _shows_hydroxide(crystal, members):
+def _shows_hydroxide(crystal: Crystal, members: Iterable[int]) -> bool:
     """Return whether the file shows hydrogen atoms on some of its oxygen."""
     numbers = crystal.atoms.numbers
     return any(
@@ -541,7 +569,9 @@ def _shows_hydroxide(crystal, members):
     )
 
 
-def _contact_warnings(crystal, frameworks):
+def _contact_warnings(
+    crystal: Crystal, frameworks: Sequence[Piece]
+) -> list[str]:
     """Name contacts that would change the frameworks if they were bonds."""
     owner = {
         i: k for k, piece in enumerate(crystal.graph.whole) for i in piece.cells
@@ -581,9 +611,9 @@ def _contact_warnings(crystal, frameworks):
     return warnings
 
 
-def _list_contacts(crystal, contacts):
+def _list_contacts(crystal: Crystal, contacts: Iterable[Contact]) -> str:
     """Name the shortest contacts, each pair of sites once."""
-    found = {}
+    found: dict[tuple[str, str], float] = {}
     for i, j, _, distance in contacts:
         key = crystal.labels[i], crystal.labels[j]
         found[key] = min(distance, found.get(key, 9.0))
@@ -593,7 +623,9 @@ def _list_contacts(crystal, contacts):
     )
 
 
-def _balance(crystal, frameworks, likely, highest):
+def _balance(
+    crystal: Crystal, frameworks: Sequence[Piece], likely: int, highest: int
+) -> list[str]:
     """Compare the charges with what the metal atoms can balance."""
     numbers = crystal.atoms.numbers
     metals = Counter(
@@ -623,13 +655,14 @@ def _balance(crystal, frameworks, likely, highest):
     ]
 
 
-def _range(low, high, count):
+def _range(low: int, high: int, count: int) -> str:
     """Write the usual mean charges of metal atoms."""
-    low, high = low / count, high / count
-    return f"{low:+.2g}" if low == high else f"{low:+.2g} to {high:+.2g}"
+    if low == high:
+        return f"{low / count:+.2g}"
+    return f"{low / count:+.2g} to {high / count:+.2g}"
 
 
-def without(crystal, atoms, reason):
+def without(crystal: Crystal, atoms: Collection[int], reason: str) -> Crystal:
     """Return the crystal without some of its atoms.
 
     Parameters

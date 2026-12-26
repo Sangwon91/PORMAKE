@@ -1,11 +1,17 @@
 """Read the index of a library, one line of JSON for each file."""
 
 import json
+from pathlib import Path
+from typing import Any
+
+# What is known about a file, as JSON holds it. Its keys depend on the ``status``, and
+# an index may come from another version of PORMAKE.
+type Entry = dict[str, Any]
 
 _UNIT_KEYS = {"name", "count", "block", "distance", "known_as"}
 
 
-def read_index(path):
+def read_index(path: Path) -> tuple[dict[str, Entry], int]:
     """Read the entries that are whole.
 
     A program that was stopped while it wrote, or an editor, can leave lines that are
@@ -39,7 +45,7 @@ def read_index(path):
     return entries, n_damaged
 
 
-def _is_entry(entry):
+def _is_entry(entry: object) -> bool:
     """Return whether the content of a line describes a file."""
     if not (
         isinstance(entry, dict)

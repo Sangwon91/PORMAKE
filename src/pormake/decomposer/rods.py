@@ -9,16 +9,23 @@ that a framework of rods is named after. For frameworks without it see
 """
 
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
+from ..assembly.framework import Framework
 from ..database.net_identity import topology_from_graph
 from ..nets.periodic_graph import PeriodicGraph
+from ..nets.topology import Topology
+from ..rods_sheets.block_net import Block
 from ..rods_sheets.periodic_builder import PeriodicBuilder, PeriodicBuildError
+from .crystal import Crystal
 from .errors import DecompositionError
 from .graph import unimodular_basis
-from .units import shape_of
+from .network import NetEdge, Network
+from .units import UnitCopy, shape_of
 
 # Cell vectors (angstrom) along which the net of a stack of sheets is given room.
 _SPACING = 10.0
@@ -45,15 +52,15 @@ class RodNet:
         rows are the period of the blocks.
     """
 
-    network: object
+    network: Network
     rank: int
-    ends: list
-    images: list
-    bundles: list
-    basis: np.ndarray
+    ends: list[tuple[int, int]]
+    images: list[tuple[int, ...]]
+    bundles: list[list[NetEdge]]
+    basis: NDArray[np.int64]
 
     @property
-    def graph(self):
+    def graph(self) -> PeriodicGraph:
         """PeriodicGraph: Vertices and edges without coordinates."""
         images = np.zeros((len(self.images), 3), dtype=int)
         free = 3 - self.rank
@@ -62,7 +69,7 @@ class RodNet:
         return PeriodicGraph(len(self.network.vertices), ends, images)
 
 
-def shrink(network):
+def shrink(network: Network) -> RodNet:
     """Return the net between the rods or sheets of a framework.
 
     Parameters
@@ -131,14 +138,16 @@ def shrink(network):
     return RodNet(
         network,
         rank,
-        [key[:2] for key in keys],
+        [(key[0], key[1]) for key in keys],
         [key[2:] for key in keys],
         [bundles[key] for key in keys],
         basis,
     )
 
 
-def blocks_of_rods(net, units):
+def blocks_of_rods(
+    net: RodNet, units: Sequence[UnitCopy]
+) -> list[Block | None]:
     """Return the blocks for the net between rods or sheets.
 
     Parameters
@@ -158,7 +167,9 @@ def blocks_of_rods(net, units):
     DecompositionError
         If PORMAKE has no place for all linkers, with the reason.
     """
-    blocks = [units[f][0].block for f in net.network.vertices]
+    blocks: list[Block | None] = [
+        units[f][0].block for f in net.network.vertices
+    ]
     for bundle in net.bundles:
         linkers = {}
         for edge in bundle:
@@ -181,7 +192,12 @@ def blocks_of_rods(net, units):
     return blocks
 
 
-def build_rods(crystal, net, units, seconds=None):
+def build_rods(
+    crystal: Crystal,
+    net: RodNet,
+    units: Sequence[UnitCopy],
+    seconds: float | None = None,
+) -> list[Framework]:
     """Build a framework of rods or sheets again.
 
     Parameters
@@ -216,7 +232,7 @@ def build_rods(crystal, net, units, seconds=None):
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
 
 
-def net_between_rods(crystal, net, name):
+def net_between_rods(crystal: Crystal, net: RodNet, name: str) -> Topology:
     """Return the net between rods or sheets in the geometry of the crystal.
 
     Parameters
@@ -237,7 +253,9 @@ def net_between_rods(crystal, net, name):
     return topology_from_graph(*place_rods(crystal, net), name)
 
 
-def place_rods(crystal, net):
+def place_rods(
+    crystal: Crystal, net: RodNet
+) -> tuple[PeriodicGraph, NDArray[np.float64], NDArray[np.float64]]:
     """Return the net between rods or sheets with coordinates.
 
     Parameters
@@ -267,12 +285,13 @@ def place_rods(crystal, net):
     side = side / np.linalg.norm(side)
     frame = np.array([side, np.cross(axis, side), axis])
 
-    centers = []
+    places = []
     for f in network.vertices:
         shape = shape_of(crystal, network.part.fragments[f])
         center = shape.positions[shape.numbers == 0].mean(axis=0)
-        centers.append(frame @ center)
-    centers, vectors = np.array(centers), vectors @ frame.T
+        places.append(frame @ center)
+    centers, vectors = np.array(places), vectors @ frame.T
+    images = net.images
     if rank == 1:
         centers[:, 2] = 0.0
         cell = np.zeros((3, 3))
@@ -282,7 +301,6 @@ def place_rods(crystal, net):
             # Look at the layer from the other side.
             cell[:2, 1] *= -1
             centers[:, 1] *= -1
-        images = net.images
     else:
         centers[:, :2] = 0.0
         height = vectors[2, 2]

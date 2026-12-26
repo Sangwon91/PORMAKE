@@ -8,14 +8,16 @@ may come close to more than one atom. Such pairs are taken out again.
 """
 
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 from ase.data import covalent_radii
+from numpy.typing import NDArray
 
 from ..assembly.contacts import touching_pairs
 from .elements import CARBON, HYDROGEN, is_metal
-from .graph import add, subtract
+from .graph import Cell, Copy, add, subtract
 
 # Atoms closer than this multiple of the sum of their radii are bonded.
 BOND_SCALE = 1.2
@@ -46,6 +48,14 @@ _BEHIND = 1.05
 _DONORS = frozenset({7, 8, 9, 15, 16, 17, 34, 35, 53})
 
 
+# A pair of atoms that are a little too far apart for a bond: both, the image of the
+# second one, and the distance (angstrom).
+type Contact = tuple[int, int, Cell, float]
+# For every atom the atoms bonded to it with their images, and how long the bonds are in
+# units of the sum of the radii.
+type _Near = Mapping[int, dict[Copy, float]]
+
+
 @dataclass(frozen=True)
 class Bonds:
     """Bonded pairs of atoms with the image of the second one.
@@ -62,12 +72,16 @@ class Bonds:
         count together with donors and with each other.
     """
 
-    ends: np.ndarray
-    images: np.ndarray
-    contacts: list
+    ends: NDArray[np.int64]
+    images: NDArray[np.int64]
+    contacts: list[Contact]
 
 
-def find_bonds(numbers, positions, cell):
+def find_bonds(
+    numbers: NDArray[np.integer],
+    positions: NDArray[np.float64],
+    cell: NDArray[np.float64],
+) -> Bonds:
     """Return the bonds of a periodic structure.
 
     Parameters
@@ -90,8 +104,8 @@ def find_bonds(numbers, positions, cell):
         np.asarray(positions, dtype=float), cell, CONTACT_SCALE * radii
     )
     ratios = distances / (radii[first] + radii[second])
-    near = defaultdict(dict)
-    contacts = []
+    near: defaultdict[int, dict[Copy, float]] = defaultdict(dict)
+    contacts: list[Contact] = []
     metal = [is_metal(n) for n in numbers.tolist()]
     for i, j, image, distance, ratio in zip(
         first.tolist(),
@@ -143,13 +157,15 @@ def find_bonds(numbers, positions, cell):
     )
 
 
-def _remove(near, i, j, image):
+def _remove(near: _Near, i: int, j: int, image: Cell) -> None:
     """Take out a bond in both directions."""
     near[i].pop((j, image), None)
     near[j].pop((i, subtract((0, 0, 0), image)), None)
 
 
-def _keep_one_bond_per_hydrogen(numbers, near, metal):
+def _keep_one_bond_per_hydrogen(
+    numbers: NDArray[np.integer], near: _Near, metal: Sequence[bool]
+) -> None:
     """Leave every hydrogen atom the bond that is shortest for its partner.
 
     Metal atoms and other hydrogen atoms count only without anything else. A
@@ -173,10 +189,12 @@ def _keep_one_bond_per_hydrogen(numbers, near, metal):
                 _remove(near, i, j, image)
 
 
-def _drop_atoms_behind_others(numbers, near, metal):
+def _drop_atoms_behind_others(
+    numbers: NDArray[np.integer], near: _Near, metal: Sequence[bool]
+) -> None:
     """Take out bonds from metal atoms to atoms behind the bonded ones."""
     for i in [i for i in near if metal[i]]:
-        behind = []
+        behind: list[Copy] = []
         for (b, cell_b), far in near[i].items():
             if metal[b]:
                 continue
@@ -195,7 +213,7 @@ def _drop_atoms_behind_others(numbers, near, metal):
             _remove(near, i, b, cell_b)
 
 
-def _shares_neighbor(near, i, j, image):
+def _shares_neighbor(near: _Near, i: int, j: int, image: Cell) -> bool:
     """Return whether two atoms are already joined through a third one.
 
     This is so for the second oxygen atom of a carboxylate that holds a metal

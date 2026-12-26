@@ -242,7 +242,7 @@ def _decompose(
                     error.reason.replace(path.name, filename),
                     Path(filename).stem,
                 ),
-                error.options,
+                dict(error.options),
             ) from error
     n_atoms = len(parts.crystal.atoms)
     if n_atoms > max_atoms:
