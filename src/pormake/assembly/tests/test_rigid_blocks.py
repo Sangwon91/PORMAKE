@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import scipy.sparse
 
+from pormake.assembly import relaxation
 from pormake.assembly.contacts import CLASH_FRACTION, total_overlap
 from pormake.assembly.edge_ends import resolve_edge_ends
 from pormake.assembly.relaxation import PACE_STEPS
@@ -68,6 +69,22 @@ def test_closest_atoms_are_those_of_the_builder(case):
     closest = model.closest(model.placed)
     # Farther ones are not listed.
     assert closest == pytest.approx(contact) or min(closest, contact) > 1.1
+
+
+def test_overlap_is_what_atoms_add_to_the_strain():
+    model = model_of(ZIF8)
+    start = disturbed(model, 0.1)
+    overlaps = []
+    for steps in (0, 1, 3):
+        end = model.descend(start, None, steps).arrangement
+        overlaps.append(model.overlap(end))
+        with_atoms = model.strain(end)
+        model.clearance = 0.0
+        assert model.overlap(model.descend(end, None, 0).arrangement) == 0
+        without = model.strain(end)
+        assert overlaps[-1] == pytest.approx(with_atoms - without)
+        model.clearance = 1.0
+    assert overlaps[0] > 1
 
 
 def test_clearance_keeps_atoms_farther_apart():
@@ -207,6 +224,17 @@ def test_motions_restrict_the_relaxation():
     arrangement, _ = model.relax(start, scipy.sparse.csr_matrix(swelling))
     np.testing.assert_array_equal(arrangement.rotations, start.rotations)
     np.testing.assert_allclose(arrangement.cell, model.placed.cell, atol=1e-6)
+
+
+def test_how_motions_are_stored_does_not_matter(monkeypatch):
+    model = model_of(ZIF8)
+    start = disturbed(model, 0.1)
+    motions = scipy.sparse.identity(model.n_motions, format="csr")[:, :60]
+    full = model.descend(start, motions, 5)
+    monkeypatch.setattr(relaxation, "MAX_FULL", 0)
+    sparse = model.descend(start, motions, 5)
+    assert full.strains[-1] < full.strains[0]
+    np.testing.assert_allclose(sparse.strains, full.strains, rtol=1e-6)
 
 
 def test_a_cell_is_held_at_its_smallest_volume():
@@ -361,6 +389,13 @@ class TestDescent:
         assert rough.is_done
         assert len(rough.strains) < len(exact.strains)
         assert rough.strains[-1] == pytest.approx(exact.strains[-1], rel=1e-3)
+
+    def test_it_is_exact_as_long_as_it_is_the_best(self, model):
+        exact = self.descend(model)
+        goals = 0.5 * exact.strains[-1], 2 * exact.strains[-1]
+        worse, best = (self.descend(model, goal=goal) for goal in goals)
+        assert len(worse.strains) <= len(best.strains) <= len(exact.strains)
+        assert worse.strains[-1] == pytest.approx(best.strains[-1], rel=1e-3)
 
     def test_it_ends_far_from_a_goal(self, model):
         """How long it goes on depends on steps and never on time."""

@@ -32,7 +32,8 @@ Starts
     behind them. So every start is relaxed for some steps with and without
     contacts, and goes on from the better of the two arrangements. Where
     contacts change nothing, one way is enough, and what several starts lead
-    to is followed once.
+    to is followed once. A start that is worse than another one even without
+    contacts is given up.
 
 Ridges
     The least strain that a symmetry allows can be a ridge between two better
