@@ -153,7 +153,7 @@ methods are the same as well. Please check these points:
   stretches the nets with the right numbers of neighbors to the sizes of the blocks, builds the
   best ones, and sorts them by the strain of the structures. For the blocks of 22 crystals, the net of the
   crystal comes first in 19 cases and is among the first three in all.
-  `pormake nets N16 --linker E14` and the web page do the same.
+  `pormake nets N16 --linker E14` and the web page do the same, also for block files of your own.
 - `Builder.build` takes the saved `framework.info["permutations"]` as they are, without
   turning the list into a dictionary first.
 - Warnings that say what to do: when a block fits its slots poorly, and when
