@@ -355,6 +355,7 @@ NOT_NEEDED = {
     "PeriodicBuilder.build_all(wrap)": _WRAPPED,
     "from_name": "Database.get_building_block calls it",
     "single_atom(arm)": "an added file can have any distance",
+    "usual_arm": "single_atom calls it",
     "nearest": _PART_OF_BUILD,
     "rotation": _PART_OF_BUILD,
     "sheet_symmetries": _PART_OF_BUILD,
