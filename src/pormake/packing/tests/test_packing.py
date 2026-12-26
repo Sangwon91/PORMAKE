@@ -399,23 +399,27 @@ def test_copies_are_related_by_fractions_of_the_net_not_of_the_cell(
     assert packed.info["packing"]["room"] == pytest.approx(
         small.info["packing"]["room"], abs=1e-3
     )
-    assert pm.max_interpenetration(large) == pm.max_interpenetration(pcu)
+    assert pm.max_interpenetration(large) == pytest.approx(
+        pm.max_interpenetration(pcu), abs=1e-3
+    )
 
 
 def test_as_many_copies_as_have_room(pcu):
-    most = pm.max_interpenetration(pcu)
+    most, inverted, space = pm.max_interpenetration(pcu)
     assert most > 2
+    assert not inverted
     packed = pm.interpenetrate(pcu, most)
-    assert room(packed) >= CLASH_FRACTION
+    assert room(packed) == pytest.approx(space)
+    assert space >= CLASH_FRACTION
     with pytest.raises(ValueError, match=f"largest number with room is {most}"):
         pm.interpenetrate(pcu, most + 1)
-    assert pm.max_interpenetration(pcu, limit=2) == 2
-    assert pm.max_interpenetration(pcu, limit=1) == 1
+    assert pm.max_interpenetration(pcu, limit=2).copies == 2
+    assert pm.max_interpenetration(pcu, limit=1).copies == 1
 
 
 def test_a_net_without_room_says_so(database, cross):
     dense = build(database.get_topo("pcu"), cross)
-    assert pm.max_interpenetration(dense) == 1
+    assert pm.max_interpenetration(dense) == (1, False, np.inf)
     with pytest.raises(ValueError, match="nor for any other number"):
         pm.interpenetrate(dense)
 

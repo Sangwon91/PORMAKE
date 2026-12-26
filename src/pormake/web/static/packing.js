@@ -102,7 +102,7 @@ async function countRoom() {
     let answer;
     for await (const line of readLines(response)) answer = line;
     signal.throwIfAborted();
-    $("room-answer").textContent = answer?.room_for ? describeRoom(answer.room_for) : "";
+    $("room-answer").textContent = answer?.room_for ? describeRoom(answer) : "";
     if (!answer?.room_for) throw new Error(answer?.error ?? "The search stopped without a result.");
   });
   if (signal.aborted) return;
@@ -110,17 +110,27 @@ async function countRoom() {
   $("room").disabled = false;
 }
 
-function describeRoom(n) {
-  if (n === 1) return "There is no room for a second net. An inverted one may have room; build it to see.";
+// The nets of real crystals are rarely closer than this part of the van der Waals distance.
+const USUAL_ROOM = 0.95;
+
+function describeRoom({ room_for: n, inverted, room }) {
+  if (n === 1) return "There is no room for a second net, inverted or not.";
+  if (room < USUAL_ROOM) {
+    const which = inverted ? "A second net has room if it is inverted" : `${plural(n, "net")} have room`;
+    return `${which}, but only just: their atoms come as close as ${Math.round(100 * room)}% of the van der Waals distance.`;
+  }
+  if (inverted) return "A second net has room if it is inverted. Real materials often have one only.";
   const most = n < MAX_NETS ? `Up to ${plural(n, "net")}` : `${n} nets or more`;
   return `${most} have room. Real materials often have fewer.`;
 }
 
+let offered = {}; // the nets that have room after a build without
+
 // Offers the number of nets that has room after a build without.
-export function offerNets(nets) {
+export function offerNets({ nets, inverted = false } = {}) {
+  offered = { nets, inverted };
   $("fewer-nets").hidden = !nets;
-  if (nets) $("fewer-nets").textContent = `Use ${plural(nets, "net")}`;
-  $("fewer-nets").value = nets ?? "";
+  if (nets) $("fewer-nets").textContent = `Use ${plural(nets, "net")}${inverted ? ", one inverted" : ""}`;
 }
 
 export function connectPacking(callbacks) {
@@ -131,6 +141,6 @@ export function connectPacking(callbacks) {
   $("inverted").addEventListener("change", () => choose({ inverted: $("inverted").checked }));
   $("room").addEventListener("click", countRoom);
   $("fewer-nets").addEventListener("click", () => {
-    chooseNets(Number($("fewer-nets").value), { inverted: false });
+    chooseNets(offered.nets, { inverted: offered.inverted });
   });
 }

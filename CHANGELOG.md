@@ -226,7 +226,8 @@ methods are the same as well. Please check these points:
   take out a number or a share of the linkers at random, always the same ones for the same
   seed; `pormake.assembly.draws.draw_linkers` chooses them in Python.
 - `interpenetrate` puts copies of a finished framework into each other, where they have the
-  most room, and `max_interpenetration` tells how many fit. `stack_layers` stacks the layers
+  most room. `max_interpenetration` tells how many fit, whether every second one has to be
+  inverted for that, as on `lon`, and how much room they have. `stack_layers` stacks the layers
   of a 2D framework in another way: eclipsed, inclined, serrated, staggered or with an offset
   of your own. The command has `--interpenetrate`, `--inverted` and `--stacking` for this.
 - `pormake.database.net_identity.identify` finds the names of a net that has none, for example of one

@@ -188,7 +188,7 @@ def count_room(
     kept: bytes | None,
     arrangement: int,
 ) -> Facts:
-    """Tell as ``room_for`` how many nets like the structure have room.
+    """Tell how many nets like the structure have room, see :func:`count_nets`.
 
     ``arrangement`` is the way to join rods or sheets, counted from 1. For the
     others see :func:`build_or_pack`.
@@ -197,7 +197,7 @@ def count_room(
     def count(built: Built) -> Facts:
         last = len(built.frameworks)
         framework = built.frameworks[min(arrangement, last) - 1]
-        return {"room_for": count_nets(framework)}
+        return count_nets(framework)
 
     return _with_built(count, selection, topology, blocks, max_atoms, kept)
 

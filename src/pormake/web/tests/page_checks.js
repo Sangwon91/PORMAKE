@@ -166,7 +166,7 @@ function normalAnswer({ path, body }) {
   if (path === "/api/code" && (body.removed || body.drawn)) return { code: "", missing: describeMissing(body) };
   if (path === "/api/code") return { code: `code for ${body.topology}` };
   if (path.startsWith("/api/building-blocks/")) return { atoms: [], bonds: [] };
-  if (path === "/api/builds/room") return [{ room_for: 4 }];
+  if (path === "/api/builds/room") return [body.nodes[0] === "N2" ? { room_for: 2, inverted: true, room: 0.81 } : { room_for: 4, inverted: false, room: 1.2 }];
   if (path === "/api/turns") return { turns: [[0, 1, 2], [1, 2, 0], [2, 0, 1]] };
   if (path.startsWith("/api/topologies/subgroups")) return { subgroups: [{ step: "0", label: "P1", splits: true }] };
   if (path.startsWith("/api/topologies/fits")) return FITS;
@@ -1448,7 +1448,13 @@ const CHECKS = {
     await until(() => requests.findLast((r) => r.path === "/api/builds").body.nets === 9, "the build of 9");
     equal(requests.findLast((r) => r.body?.nets === 3 && r.path === "/api/builds").signal.aborted, true, "end of the build of 3");
     await next();
-    await finish({ error: "There is no room.", choices: { nets: 4 } });
+    await finish({ error: "There is no room.", choices: { nets: 2, inverted: true } });
+    equal($("fewer-nets").textContent, "Use 2 nets, one inverted", "the offer of an inverted net");
+    $("fewer-nets").click();
+    await until(() => requests.findLast((r) => r.path === "/api/builds").body.inverted, "the build with an inverted net");
+    equal($("inverted").checked, true, "the choice of an inverted net");
+    await next();
+    await finish({ error: "There is no room.", choices: { nets: 4, inverted: false } });
     equal($("build-message").textContent, "There is no room.", "the message");
     equal($("fewer-nets").textContent, "Use 4 nets", "the offer");
     $("fewer-nets").click();
@@ -1475,6 +1481,9 @@ const CHECKS = {
     equal($("room-answer").textContent.startsWith("Up to 4"), true, "the answer for the same structure");
     row("N2").click();
     equal($("room-answer").textContent, "", "the answer for another one");
+    $("room").click();
+    await until(() => $("room-answer").textContent.startsWith("A second net has room if it is inverted, but only just"), "a tight one");
+    equal($("room-answer").textContent.includes("81%"), true, "how tight it is");
     history.pushState(null, "", "?net=one&node.0=N1&nets=3&inverted=true&stacking=abc");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await until(() => lastCode().nets === 3, "the choice in an address");

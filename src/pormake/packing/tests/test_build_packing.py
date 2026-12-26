@@ -178,7 +178,7 @@ def test_cubic_nets_of_zinc_carboxylates(database, linker, cell, most):
     np.testing.assert_allclose(
         packed.info["packing"]["shifts"], [[0.25] * 3], atol=1e-6
     )
-    assert pm.max_interpenetration(single) == most
+    assert pm.max_interpenetration(single)[:2] == (most, False)
     with pytest.raises(ValueError, match=f"with room is {most}"):
         pm.interpenetrate(single, most + 1)
 
@@ -279,7 +279,61 @@ def test_mof_5_without_a_net_has_room_for_two():
     """Neighboring nodes are mirror images, so half a cell has to be tried."""
     single, _, found = one_net(CRYSTALS / "MOF-5.cif")
     assert found == 1
-    assert pm.max_interpenetration(single) == 2
+    assert pm.max_interpenetration(single)[:2] == (2, False)
+
+
+def test_a_tight_second_net_can_be_told_from_a_loose_one():
+    """The nets of crystals are at their van der Waals distance.
+
+    HKUST-1 has a single one, and a second one would press its rings against
+    those of the first. Still, a limit cannot forbid it: nine rigid nets of
+    COF-320, which are known, are as tight.
+    """
+    rooms = {}
+    for name in ("HKUST-1", "MOF-5", "COF-320"):
+        single, _, n_nets = one_net(CRYSTALS / f"{name}.cif")
+        most = pm.max_interpenetration(single)
+        assert most.copies >= n_nets
+        rooms[name] = most.room
+    assert rooms["HKUST-1"] < 0.9 < rooms["COF-320"] < rooms["MOF-5"]
+
+
+def test_a_net_that_its_blocks_have_bent_still_repeats(database):
+    """Naphthalene pulls the corners of the cubic net 0.7 angstrom aside.
+
+    The second net goes into the middle of the pores all the same, as in IRMOF-9
+    and the other cubic zinc carboxylates with two nets.
+    """
+    single = build(
+        database.get_topo("pcu"), database.get_bb("N16"), database.get_bb("E11")
+    )
+    assert pm.max_interpenetration(single)[:2] == (2, False)
+    packed = pm.interpenetrate(single, 2)
+    assert_packed(single, packed)
+    np.testing.assert_allclose(
+        np.abs(packed.info["packing"]["shifts"]), [[0.25] * 3], atol=1e-6
+    )
+
+
+def test_inverted_copies_are_tried_where_no_other_has_room(database):
+    """Lonsdaleite has mirror planes across c, where diamond is staggered.
+
+    No translation leads from the nodes of one net into the pores between them.
+    """
+    single = build(
+        database.get_topo("lon"),
+        database.get_bb("N600"),
+        database.get_bb("E14"),
+    )
+    with pytest.raises(ValueError, match=r"is 2, with .* \(inverted=True\)"):
+        pm.interpenetrate(single, 2)
+    copies, inverted, space = pm.max_interpenetration(single)
+    assert (copies, inverted) == (2, True)
+    packed = pm.interpenetrate(single, copies, inverted=inverted)
+    assert_packed(single, packed)
+    assert room(packed) == pytest.approx(space)
+    assert space > 1
+    assert pm.max_interpenetration(single, limit=1).copies == 1
 
 
 def test_nets_that_interpenetrate_take_further_copies(tmp_path, monkeypatch):
