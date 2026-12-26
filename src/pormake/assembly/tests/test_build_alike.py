@@ -12,7 +12,7 @@ import pytest
 import spglib
 
 from pormake import BuildingBlock
-from pormake.assembly import builder as builder_module
+from pormake.assembly import cells
 from pormake.assembly import scaler as scaler_module
 from pormake.assembly.equivalence import Linkers
 from pormake.nets.subgroups import lower_symmetry, maximal_subgroups
@@ -227,9 +227,7 @@ def test_linkers_between_different_nodes_keep_their_direction(
     """Which end goes to which node is asked for by their types."""
     nodes = ["N_square_Pt", "N_tetrahedral_Zn"]
     alike = build(builder, database, "pts", nodes, "E142")
-    monkeypatch.setattr(
-        builder_module, "_turn_alike", lambda topology, draft, *_: draft
-    )
+    monkeypatch.setattr(cells, "turn_alike", lambda task, draft: draft)
     apart = build(builder, database, "pts", nodes, "E142")
     for slot in alike.info["topology"].edge_indices:
         np.testing.assert_array_equal(
@@ -241,9 +239,7 @@ def test_atoms_do_not_overlap_much_more_for_it(builder, database, monkeypatch):
     """Four bromine atoms on each ring leave no room for the full symmetry."""
     crowded = ("dia", ["N_tetrahedral_Zn"], "E185")
     alike = build(builder, database, *crowded).info
-    monkeypatch.setattr(
-        builder_module, "_turn_alike", lambda topology, draft, *_: draft
-    )
+    monkeypatch.setattr(cells, "turn_alike", lambda task, draft: draft)
     apart = build(builder, database, *crowded).info
     assert alike["strain"] < 1.2 * apart["strain"] + 0.3
 
@@ -278,9 +274,7 @@ def test_linkers_that_are_alike_already_are_left_alone(
     builder, database, monkeypatch, net, node
 ):
     alike = build(builder, database, net, [node], "E14")
-    monkeypatch.setattr(
-        builder_module, "_turn_alike", lambda topology, draft, *_: draft
-    )
+    monkeypatch.setattr(cells, "turn_alike", lambda task, draft: draft)
     apart = build(builder, database, net, [node], "E14")
     np.testing.assert_array_equal(alike.atoms.positions, apart.atoms.positions)
 
@@ -361,9 +355,7 @@ def test_empty_edges_do_not_make_it_worse(
     net = database.get_topology(net) * repeats
     linkers = ["E14" if n % 4 else None for n in range(net.n_edges)]
     alike = build_slots(builder, database, net, node, linkers)
-    monkeypatch.setattr(
-        builder_module, "_turn_alike", lambda topology, draft, *_: draft
-    )
+    monkeypatch.setattr(cells, "turn_alike", lambda task, draft: draft)
     apart = build_slots(builder, database, net, node, linkers)
     assert alike.info["strain"] <= apart.info["strain"] + 1e-6
     assert alike.info["min_contact"] >= apart.info["min_contact"] - 1e-6
@@ -373,8 +365,6 @@ def test_strain_does_not_rise_for_nothing(builder, database, monkeypatch):
     """Here another arrangement is as regular as the first one."""
     nodes = ["N282", "N419"]
     alike = build(builder, database, "edc", nodes, "E139")
-    monkeypatch.setattr(
-        builder_module, "_turn_alike", lambda topology, draft, *_: draft
-    )
+    monkeypatch.setattr(cells, "turn_alike", lambda task, draft: draft)
     apart = build(builder, database, "edc", nodes, "E139")
     assert alike.info["strain"] <= apart.info["strain"] + 1e-6

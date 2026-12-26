@@ -1,0 +1,124 @@
+"""Give every slot of a net the block that belongs to its type.
+
+Whoever describes a structure names one block for each type of node and edge. The
+builder needs a list with a block for every slot.
+"""
+
+from numbers import Integral
+
+from ..platform.log import logger
+
+
+def blocks_by_slot(topology, node_bbs, edge_bbs):
+    """Return a copy of the block of its type for every slot.
+
+    The arguments, the result and the errors are those of
+    :meth:`~pormake.assembly.builder.Builder.make_bbs_by_type`.
+    """
+    bbs = [None] * topology.n_slots
+
+    node_types = topology.unique_node_types.tolist()
+    absent = [t for t in node_types if _lookup(node_bbs, t) is None]
+    if absent:
+        raise ValueError(
+            f"{topology.name} has nodes of the types {node_types}, but "
+            f"node_bbs holds no building block for {absent}"
+        )
+    for i in topology.node_indices:
+        bbs[i] = node_bbs[topology.node_types[i]].copy()
+
+    edge_bbs = _normalize_edge_types(edge_bbs or {})
+    undefined = _find_undefined_edges(topology, edge_bbs)
+
+    types = set()
+    for i in topology.edge_indices:
+        t, pair = _types_of_edge(topology, i)
+        types |= {t, pair}
+        bb = edge_bbs.get(t if t in edge_bbs else pair)
+        if bb is not None:
+            bbs[i] = bb.copy()
+
+    missing = [
+        t for t, bb in edge_bbs.items() if t not in types and bb is not None
+    ]
+    if undefined and missing:
+        raise ValueError(
+            f"{topology.name} has no edges of type {missing}, for which "
+            f"edge_bbs holds linkers, but edges of type "
+            f"{sorted(undefined)}, for which it holds none. Use None as "
+            "the value to leave edges empty."
+        )
+    for t in undefined:
+        logger.info("No edge building block for type %s in edge_bbs.", t)
+
+    return bbs
+
+
+def warn_missing_linkers(topology, edge_bbs):
+    """Tell the user about nodes that are bonded to others of their type."""
+    edge_bbs = _normalize_edge_types(edge_bbs or {})
+    for pair in _find_undefined_edges(topology, edge_bbs):
+        if pair[0] == pair[1]:
+            logger.warning(
+                "The nodes of type %d of %s are bonded to each other, because "
+                "edge_bbs holds no linker for %s. If that is right, say so "
+                "with edge_bbs={%s: None}.",
+                pair[0],
+                topology.name,
+                pair,
+                pair,
+            )
+
+
+def _normalize_edge_types(edge_bbs):
+    """Return linkers by edge class or by sorted pair of node types."""
+    normalized = {}
+    for key, bb in edge_bbs.items():
+        if isinstance(key, Integral) and key < 0:
+            t = int(key)
+        elif (
+            isinstance(key, tuple)
+            and len(key) == 2
+            and all(isinstance(n, Integral) for n in key)
+        ):
+            t = tuple(sorted(map(int, key)))
+        else:
+            raise ValueError(
+                f"The keys of edge_bbs must be pairs of node types like "
+                f"(0, 1), or negative edge classes, not {key!r}"
+            )
+        if normalized.get(t, bb) is not bb:
+            raise ValueError(
+                f"edge_bbs holds different linkers for both orders of {t}"
+            )
+        normalized[t] = bb
+    return normalized
+
+
+def _lookup(blocks, node_type):
+    """Return the block for a node type, None if there is none.
+
+    A list serves as well as a dictionary, since types count from 0.
+    """
+    try:
+        return blocks[node_type]
+    except LookupError:
+        return None
+
+
+def _types_of_edge(topology, slot):
+    """Return the class of an edge and the sorted types of its nodes."""
+    pair = tuple(sorted(int(n) for n in topology.edge_types[slot]))
+    return int(topology.node_types[slot]), pair
+
+
+def _find_undefined_edges(topology, edge_bbs):
+    """Return the pairs of node types that normalized linkers leave out."""
+    kinds = {_types_of_edge(topology, i) for i in topology.edge_indices}
+    return sorted(
+        {
+            pair
+            for t, pair in kinds
+            if t not in edge_bbs and pair not in edge_bbs
+        }
+    )
