@@ -15,6 +15,7 @@ apart, because building blocks could not be put there.
 import itertools
 
 import numpy as np
+from numpy.typing import NDArray
 from scipy.optimize import minimize
 from scipy.sparse import coo_array
 from scipy.sparse.linalg import spsolve
@@ -49,8 +50,8 @@ _OFFSETS = 200
 
 
 def standard_cell(
-    graph: PeriodicGraph, cell: np.ndarray | None = None
-) -> np.ndarray:
+    graph: PeriodicGraph, cell: NDArray[np.float64] | None = None
+) -> NDArray[np.int64]:
     """Find a cell whose vectors are those along which a graph repeats.
 
     Parameters
@@ -98,7 +99,7 @@ def standard_cell(
     return basis
 
 
-def _orthogonal(vectors: np.ndarray) -> np.ndarray:
+def _orthogonal(vectors: NDArray[np.int64]) -> NDArray[np.int64]:
     """Return a basis of all integer vectors that ends with orthogonal ones.
 
     The last rows are a basis of all integer vectors that are orthogonal to
@@ -106,12 +107,13 @@ def _orthogonal(vectors: np.ndarray) -> np.ndarray:
     """
     units = np.eye(3, dtype=int)
     rows = lattice_basis(np.hstack([units @ vectors.T, units]))
-    return rows[:, len(vectors) :]
+    basis: NDArray[np.int64] = rows[:, len(vectors) :]
+    return basis
 
 
 def _shortened(
-    basis: np.ndarray, metric: np.ndarray, repeating: list[int]
-) -> np.ndarray:
+    basis: NDArray[np.int64], metric: NDArray[np.float64], repeating: list[int]
+) -> NDArray[np.int64]:
     """Subtract vectors of a basis from each other while this shortens them.
 
     Parameters
@@ -145,7 +147,7 @@ def _shortened(
     return basis
 
 
-def in_cell(graph: PeriodicGraph, basis: np.ndarray) -> PeriodicGraph:
+def in_cell(graph: PeriodicGraph, basis: NDArray[np.int64]) -> PeriodicGraph:
     """Describe a graph in another cell of the same lattice.
 
     Parameters
@@ -159,7 +161,9 @@ def in_cell(graph: PeriodicGraph, basis: np.ndarray) -> PeriodicGraph:
     return PeriodicGraph(graph.n_vertices, graph.ends, graph.images @ inverse)
 
 
-def place(graph: PeriodicGraph) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def place(
+    graph: PeriodicGraph,
+) -> tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.float64]]:
     """Draw a graph.
 
     Parameters
@@ -202,8 +206,8 @@ def place(graph: PeriodicGraph) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def _equilibrium(
-    graph: PeriodicGraph, pieces: np.ndarray, cells: np.ndarray
-) -> np.ndarray:
+    graph: PeriodicGraph, pieces: NDArray[np.int64], cells: NDArray[np.int64]
+) -> NDArray[np.float64]:
     """Put every vertex at the center of its neighbors.
 
     The first vertex of every piece is at the origin.
@@ -229,8 +233,10 @@ def _equilibrium(
 
 
 def _even_cell(
-    graph: PeriodicGraph, positions: np.ndarray, cycles: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
+    graph: PeriodicGraph,
+    positions: NDArray[np.float64],
+    cycles: NDArray[np.int64],
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
     """Find the cell in which the edges point in all directions evenly.
 
     Returns
@@ -259,8 +265,10 @@ def _even_cell(
 
 
 def _separated(
-    places: np.ndarray, cell: np.ndarray, pieces: np.ndarray
-) -> np.ndarray:
+    places: NDArray[np.float64],
+    cell: NDArray[np.float64],
+    pieces: NDArray[np.int64],
+) -> NDArray[np.float64]:
     """Move the pieces of a graph relative to each other to avoid contacts."""
     places = places.copy()
     rng = np.random.default_rng(0)
@@ -276,13 +284,15 @@ def _separated(
     return places
 
 
-def _wrapped(places: np.ndarray, cell: np.ndarray) -> np.ndarray:
+def _wrapped(
+    places: NDArray[np.float64], cell: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Move points into the cell."""
     fractional = places @ np.linalg.inv(cell)
     return (fractional - np.floor(fractional)) @ cell
 
 
-def _tree(places: np.ndarray, cell: np.ndarray) -> cKDTree:
+def _tree(places: NDArray[np.float64], cell: NDArray[np.float64]) -> cKDTree:
     """Index points and their images within unit distance of the cell.
 
     Image ``k`` of point ``i`` has the number ``k * len(places) + i``.
@@ -296,19 +306,19 @@ def _tree(places: np.ndarray, cell: np.ndarray) -> cKDTree:
     return cKDTree(copies.reshape(-1, 3))
 
 
-def _closest(places: np.ndarray, cell: np.ndarray) -> float:
+def _closest(places: NDArray[np.float64], cell: NDArray[np.float64]) -> float:
     """Return the shortest distance between two points, images included.
 
     It is right if it is less than 1.
     """
     # The nearest point of the tree is the point itself.
     distances, _ = _tree(places, cell).query(_wrapped(places, cell), k=2)
-    return distances[:, 1].min()
+    return float(distances[:, 1].min())
 
 
 def _contacts(
-    places: np.ndarray, cell: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    places: NDArray[np.float64], cell: NDArray[np.float64]
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
     """Find the pairs of points, images included, that repel each other.
 
     Returns
@@ -335,8 +345,8 @@ def _contacts(
 
 
 def _pushed_apart(
-    graph: PeriodicGraph, places: np.ndarray, cell: np.ndarray
-) -> np.ndarray:
+    graph: PeriodicGraph, places: NDArray[np.float64], cell: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Move colliding vertices apart.
 
     Edges act as springs of unit length, and vertices that are close repel
@@ -350,7 +360,7 @@ def _pushed_apart(
     starts, stops = graph.ends.T
     offsets = graph.images @ cell
 
-    def energy(flat: np.ndarray) -> tuple[float, np.ndarray]:
+    def energy(flat: NDArray[np.float64]) -> tuple[float, NDArray[np.float64]]:
         points = flat.reshape(-1, 3)
         edges = points[stops] - points[starts] + offsets
         first, second, away = _contacts(points, cell)
@@ -380,7 +390,7 @@ def _pushed_apart(
             method="L-BFGS-B",
             options={"maxiter": _MAX_ITERATIONS},
         )
-        moved = result.x.reshape(-1, 3)
+        moved: NDArray[np.float64] = result.x.reshape(-1, 3)
         if _closest(moved, cell) >= _TOO_CLOSE:
             return moved
     raise ValueError("found no way to draw the graph with separate vertices")

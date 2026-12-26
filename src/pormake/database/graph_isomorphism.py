@@ -42,10 +42,11 @@ long, :class:`SearchLimitError` says that nothing is known.
 import dataclasses
 import operator
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..nets.periodic_graph import (
     Component,
@@ -82,6 +83,12 @@ _LEAST_SURROUNDINGS = 500
 _MULTIPLES = range(1, 13)
 
 
+# A vertex of a net, and the cell in which it is.
+type _Place = tuple[int, tuple[int, ...]]
+# A vertex of a supercell: its number, or also the cell in which it is.
+type _Vertex = int | _Place
+
+
 class SearchLimitError(Exception):
     """The search was stopped before it could decide."""
 
@@ -107,12 +114,12 @@ class Isomorphism:
         the cell of either graph.
     """
 
-    first: np.ndarray
-    first_cells: np.ndarray
-    second: np.ndarray
-    second_cells: np.ndarray
-    first_periods: np.ndarray
-    second_periods: np.ndarray
+    first: NDArray[np.int64]
+    first_cells: NDArray[np.int64]
+    second: NDArray[np.int64]
+    second_cells: NDArray[np.int64]
+    first_periods: NDArray[np.int64]
+    second_periods: NDArray[np.int64]
 
 
 @dataclass(frozen=True, eq=False)
@@ -126,11 +133,11 @@ class EdgeMatching:
     the vertices.
     """
 
-    first: np.ndarray
-    first_cells: np.ndarray
-    second: np.ndarray
-    second_cells: np.ndarray
-    flipped: np.ndarray
+    first: NDArray[np.int64]
+    first_cells: NDArray[np.int64]
+    second: NDArray[np.int64]
+    second_cells: NDArray[np.int64]
+    flipped: NDArray[np.bool_]
 
 
 class _Net:
@@ -143,7 +150,7 @@ class _Net:
     Parallel edges are one half-edge with a count.
     """
 
-    def __init__(self, component: Component):
+    def __init__(self, component: Component) -> None:
         """Express the edges of a component in the basis of its lattice."""
         graph, steps = component.graph, component.steps
         starts, stops = graph.ends.T
@@ -178,7 +185,7 @@ class _PlacedNet:
         many edges it stands for, and the color of the vertex it leads to.
     """
 
-    def __init__(self, net: _Net, prime: int):
+    def __init__(self, net: _Net, prime: int) -> None:
         """Place the vertices; raises ``ZeroDivisionError`` if impossible."""
         self.net = net
         self.prime = prime
@@ -268,7 +275,7 @@ def isomorphisms(
     color = min(set(b.colors), key=b.colors.count)
     search = _Search(a, b, a.colors.index(color), max_steps)
     found = False
-    doubt = None
+    doubt: Exception | None = None
     try:
         for target in range(b.net.n):
             if b.colors[target] != color:
@@ -310,7 +317,7 @@ def _place(a: _Net, b: _Net) -> tuple[_PlacedNet, _PlacedNet]:
     raise SearchLimitError("the equilibrium placement cannot be computed")
 
 
-def _equilibrium(net: _Net, prime: int) -> np.ndarray:
+def _equilibrium(net: _Net, prime: int) -> NDArray[np.int64]:
     """Put every vertex at the center of its neighbors, modulo a prime."""
     matrix = np.zeros((net.n, net.n), dtype=np.int64)
     right = np.zeros((net.n, net.steps.shape[1]), dtype=np.int64)
@@ -323,7 +330,9 @@ def _equilibrium(net: _Net, prime: int) -> np.ndarray:
     return places
 
 
-def _solve(matrix: np.ndarray, right: np.ndarray, prime: int) -> np.ndarray:
+def _solve(
+    matrix: NDArray[np.int64], right: NDArray[np.int64], prime: int
+) -> NDArray[np.int64]:
     """Solve symmetric linear equations modulo a prime, using their zeros.
 
     The unknown that occurs in the fewest equations is eliminated first. The
@@ -367,7 +376,7 @@ def _inverse_number(value: int, prime: int) -> int:
     return pow(value, -1, prime)
 
 
-def _inverse(matrix: np.ndarray, prime: int) -> np.ndarray:
+def _inverse(matrix: NDArray[np.int64], prime: int) -> NDArray[np.int64]:
     """Invert a small matrix modulo a prime."""
     n = len(matrix)
     rows = [
@@ -391,12 +400,16 @@ def _inverse(matrix: np.ndarray, prime: int) -> np.ndarray:
     return np.array([row[n:] for row in rows], dtype=np.int64)
 
 
-def _product(a: np.ndarray, b: np.ndarray, prime: int) -> np.ndarray:
+def _product(
+    a: NDArray[np.int64], b: NDArray[np.int64], prime: int
+) -> NDArray[np.int64]:
     """Multiply matrices of residues without overflow."""
-    return (a[:, :, np.newaxis] * b[np.newaxis] % prime).sum(axis=1) % prime
+    products = a[:, :, np.newaxis] * b[np.newaxis] % prime
+    product: NDArray[np.int64] = products.sum(axis=1) % prime
+    return product
 
 
-def _colors(net: _Net, lengths: np.ndarray) -> list[int]:
+def _colors(net: _Net, lengths: NDArray[np.int64]) -> list[int]:
     """Give the same number to vertices whose surroundings look the same.
 
     The number combines the lengths of the edges of a vertex and, repeatedly,
@@ -412,12 +425,15 @@ def _colors(net: _Net, lengths: np.ndarray) -> list[int]:
     return colors.tolist()
 
 
-def _mixed(values: np.ndarray) -> np.ndarray:
+def _mixed(
+    values: NDArray[np.int64] | NDArray[np.uint64],
+) -> NDArray[np.uint64]:
     """Scramble 64-bit numbers one to one (the finalizer of SplitMix64)."""
     x = values.astype(np.uint64) + np.uint64(0x9E3779B97F4A7C15)
     x = (x ^ (x >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
     x = (x ^ (x >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
-    return x ^ (x >> np.uint64(31))
+    mixed: NDArray[np.uint64] = x ^ (x >> np.uint64(31))
+    return mixed
 
 
 def _have_equal_colors(a: _PlacedNet, b: _PlacedNet) -> bool:
@@ -480,6 +496,7 @@ def _reduced(
     vector: list[int], echelon: list[tuple[int, list[int]]], prime: int
 ) -> tuple[int, list[int]] | None:
     """Return what is new in a vector and where, or None if nothing is."""
+    pivot: int | None
     for pivot, row in echelon:
         factor = vector[pivot]
         vector = [
@@ -499,7 +516,7 @@ def _pruned(rays: list[_Ray]) -> list[_Ray]:
         if rays[k].independent or k in needed:
             needed |= {k, rays[k].start}
     numbers = {-1: -1}
-    kept = []
+    kept: list[_Ray] = []
     for k in sorted(needed - {-1}):
         numbers[k] = len(kept)
         kept.append(dataclasses.replace(rays[k], start=numbers[rays[k].start]))
@@ -525,16 +542,16 @@ class _Supercell:
         By how many vectors of the basis it leaves the cell.
     """
 
-    basis: np.ndarray
-    vertices: np.ndarray
-    cells: np.ndarray
+    basis: NDArray[np.int64]
+    vertices: NDArray[np.int64]
+    cells: NDArray[np.int64]
     first: list[int]
     half_edges: list[int]
     heads: list[int]
-    shifts: np.ndarray
+    shifts: NDArray[np.int64]
 
 
-def _supercell(net: _Net, basis: np.ndarray) -> _Supercell:
+def _supercell(net: _Net, basis: NDArray[np.int64]) -> _Supercell:
     """Describe a net in the cell with the given triangular basis."""
     shape = tuple(basis.diagonal())
     cells = np.indices(shape).reshape(len(shape), -1).T
@@ -565,7 +582,9 @@ def _supercell(net: _Net, basis: np.ndarray) -> _Supercell:
 class _Search:
     """What the steps of one search share, and how long it may go on."""
 
-    def __init__(self, a: _PlacedNet, b: _PlacedNet, root: int, max_steps: int):
+    def __init__(
+        self, a: _PlacedNet, b: _PlacedNet, root: int, max_steps: int
+    ) -> None:
         """Prepare the search for images of ``root``."""
         self.a = a
         self.b = b
@@ -603,7 +622,7 @@ class _Search:
         if self.steps_left < 0:
             raise SearchLimitError("too many possibilities")
 
-    def supercell(self, basis: np.ndarray) -> _Supercell:
+    def supercell(self, basis: NDArray[np.int64]) -> _Supercell:
         """Return the first net in a larger cell."""
         key = basis.tobytes()
         if key not in self._supercells:
@@ -629,7 +648,7 @@ class _Search:
         return self._surroundings
 
 
-def _affine_maps(search: _Search, target: int) -> Iterator[np.ndarray]:
+def _affine_maps(search: _Search, target: int) -> Iterator[NDArray[np.int64]]:
     """Find the linear maps that may belong to an isomorphism.
 
     Parameters
@@ -676,7 +695,7 @@ def _affine_maps(search: _Search, target: int) -> Iterator[np.ndarray]:
 
 
 def _extend(
-    search: _Search, target: int, change: np.ndarray, thorough: bool
+    search: _Search, target: int, change: NDArray[np.int64], thorough: bool
 ) -> Isomorphism | None:
     """Find an isomorphism with a given affine map.
 
@@ -716,8 +735,8 @@ def _extend(
     numerators, denominator = fractions
     if abs(determinant(numerators)) * b.n != denominator ** len(change) * a.n:
         return None  # The densities of the vertices would not match.
-    vectors = _product(search.a.vectors, change, search.a.prime)
-    vectors = [tuple(vector) for vector in vectors.tolist()]
+    products = _product(search.a.vectors, change, search.a.prime)
+    vectors = [tuple(vector) for vector in products.tolist()]
     common = _common_translations(numerators, denominator)
     for multiple in _MULTIPLES:
         if multiple > search.multiple and not thorough:
@@ -739,7 +758,9 @@ def _extend(
     raise _UndecidedError("colliding vertices")
 
 
-def _fractions(matrix: np.ndarray, prime: int) -> tuple[np.ndarray, int] | None:
+def _fractions(
+    matrix: NDArray[np.int64], prime: int
+) -> tuple[NDArray[np.int64], int] | None:
     """Find the small common denominator that residues stand for.
 
     Two fractions with small numerators and denominators are never equal
@@ -759,8 +780,8 @@ def _fractions(matrix: np.ndarray, prime: int) -> tuple[np.ndarray, int] | None:
 
 
 def _common_translations(
-    numerators: np.ndarray, denominator: int
-) -> np.ndarray:
+    numerators: NDArray[np.int64], denominator: int
+) -> NDArray[np.int64]:
     """Find the integer vectors that a rational matrix maps to such vectors.
 
     They are the dual lattice of the one that the unit vectors and the columns
@@ -782,8 +803,8 @@ def _spread(
     target: int,
     vectors: list[tuple[int, ...]],
     supercell: _Supercell | None = None,
-    periods: np.ndarray | None = None,
-) -> tuple[dict, bool]:
+    periods: NDArray[np.int64] | None = None,
+) -> tuple[dict[_Vertex, _Place], bool]:
     """Follow the edges of both nets from one vertex and its image.
 
     Parameters
@@ -817,36 +838,43 @@ def _spread(
     size = len(supercell.vertices) // a.net.n
     first = supercell.first
     steps = list(map(tuple, supercell.shifts.tolist()))
-    shifts = steps if periods is None else supercell.shifts @ periods
+    shifts = steps
     if periods is not None:
-        shifts = list(map(tuple, shifts.tolist()))
+        shifts = list(map(tuple, (supercell.shifts @ periods).tolist()))
 
     origin = (0,) * len(vectors[0])
     root = search.root * size
     # A vertex is its number in the supercell or, if there is no assumption
     # about translations, that and its cell.
     start = root if folded else (root, origin)
+    # The type checker cannot follow that ``folded`` tells which one it is, so
+    # three lines below are excepted from the check.
     region = None if folded else search.surroundings()
-    images: dict = {}
-    chosen: dict[tuple, int] = {}
-    agenda: list[tuple] = []
+    images: dict[_Vertex, _Place] = {}
+    chosen: dict[tuple[_Vertex, int], int] = {}
+    agenda: list[tuple[_Vertex, int]] = []
+    records: list[dict[_Vertex, _Place] | dict[tuple[_Vertex, int], int]]
+    records = [images, chosen]
+    sizes: Iterable[int]
     certain = True
 
-    def enter(vertex, image: tuple[int, tuple[int, ...]]) -> None:
+    def enter(vertex: _Vertex, image: _Place) -> None:
         """Set the image of a vertex and plan to follow its edges."""
         images[vertex] = image
-        if folded or vertex in region:
-            number = vertex if folded else vertex[0]
+        if folded or vertex in region:  # type: ignore[operator] # see above
+            number: int
+            number = vertex if folded else vertex[0]  # type: ignore[assignment, index] # see above
             edges = range(first[number], first[number + 1])
             agenda.extend((vertex, h) for h in edges)
 
-    def head_of(vertex, h: int):
+    def head_of(vertex: _Vertex, h: int) -> tuple[_Vertex, tuple[int, ...]]:
         """Return where a half-edge leads and by how much its cell differs."""
         if folded:
             return supercell.heads[h], shifts[h]
-        return (supercell.heads[h], _sum(vertex[1], steps[h])), origin
+        cell: tuple[int, ...] = vertex[1]  # type: ignore[index] # see above
+        return (supercell.heads[h], _sum(cell, steps[h])), origin
 
-    def possible_images(vertex, h: int) -> list[int]:
+    def possible_images(vertex: _Vertex, h: int) -> list[int]:
         """List the half-edges of b that one of a may be mapped to."""
         nonlocal certain
         half_edge = supercell.half_edges[h]
@@ -872,7 +900,7 @@ def _spread(
     # A half-edge with several possible images has to wait until everything
     # that follows from the last choice is known. So a wrong choice is noticed
     # early, however the colliding vertices are joined.
-    waiting: list[tuple] = []
+    waiting: list[tuple[_Vertex, int]] = []
     choices: list[tuple] = []
     n_seen = n_done = 0
     enter(start, (target, origin))
@@ -896,7 +924,7 @@ def _spread(
                 return {}, certain
             edge, options, n_done, n_seen, n_waiting, *sizes = choices.pop()
             del agenda[n_seen:], waiting[n_waiting:]
-            for record, size in zip((images, chosen), sizes, strict=True):
+            for record, size in zip(records, sizes, strict=True):
                 while len(record) > size:
                     record.popitem()  # the last one
         if len(options) > 1:
@@ -924,8 +952,8 @@ def _difference(x: tuple[int, ...], y: tuple[int, ...]) -> tuple[int, ...]:
 def _isomorphism(
     search: _Search,
     supercell: _Supercell,
-    periods: np.ndarray,
-    images: dict[int, tuple[int, tuple[int, ...]]],
+    periods: NDArray[np.int64],
+    images: dict[_Vertex, _Place],
 ) -> Isomorphism:
     """Express the result of the search in the cells of both graphs."""
     a, b = search.a.net.component, search.b.net.component
@@ -1037,7 +1065,9 @@ def match_edges(
 
 def edge_rows(
     graph: PeriodicGraph, isomorphism: Isomorphism
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[
+    NDArray[np.int64], NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]
+]:
     """List the edges of the first graph between the rows of an isomorphism.
 
     Parameters
@@ -1093,7 +1123,9 @@ def edge_rows(
 
 
 def _numbered(
-    vertices: np.ndarray, cells: np.ndarray, periods: np.ndarray
+    vertices: NDArray[np.int64],
+    cells: NDArray[np.int64],
+    periods: NDArray[np.int64],
 ) -> dict[tuple[int, tuple[int, ...]], int]:
     """Number vertices, those that differ by a period being the same."""
     residues = reduce_modulo(cells, lattice_basis(periods))[0]

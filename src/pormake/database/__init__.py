@@ -8,8 +8,10 @@ touches: the topologies and building blocks it returns are the inputs the
 are not on disk come from RCSR through :mod:`pormake.nets.rcsr`.
 """
 
+import os
 import threading
 import warnings
+from collections.abc import Iterable
 from numbers import Integral
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from ..blocks import single_atoms
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock, is_periodic_file
 from ..blocks.periodic_index import load_periodic_block, periodic_block_names
+from ..nets.net import NetDescription
 from ..nets.rcsr import (
     RcsrClient,
     RcsrError,
@@ -25,7 +28,7 @@ from ..nets.rcsr import (
 )
 from ..nets.topology import Topology
 from ..platform.log import logger
-from .net_search import NetFiles, search
+from .net_search import NetFiles, NetSummary, search
 
 # What other folders and scripts may use: names of this module, and a module.
 __all__ = ["BuildingBlockNotFoundError", "Database", "net_identity"]
@@ -116,13 +119,16 @@ class Database:
 
     def __init__(
         self,
-        topo_dir=None,
-        bb_dir=None,
-        download=True,
+        topo_dir: str | Path | None = None,
+        bb_dir: str | Path | None = None,
+        download: bool = True,
         *,
-        rcsr_files=None,
-        repaired=True,
-    ):
+        rcsr_files: str
+        | os.PathLike[str]
+        | Iterable[str | os.PathLike[str]]
+        | None = None,
+        repaired: bool = True,
+    ) -> None:
         """Resolve and validate the topology/building-block directories."""
         db_path = Path(__file__).parent
 
@@ -133,7 +139,7 @@ class Database:
             self.topo_dir = Path(topo_dir)
             logger.debug(f"topo_dir type is changed to {type(self.topo_dir)}")
 
-        self._older_bb_dir = None
+        self._older_bb_dir: Path | None = None
         if bb_dir is None:
             self.bb_dir = db_path / "bbs"
             if not repaired:
@@ -150,19 +156,19 @@ class Database:
         self._net_files = NetFiles(self.topo_dir)
         # Others ask this whether nets of RCSR belong to the database.
         self.download = download or rcsr_files is not None
-        self._rcsr_client = None
+        self._rcsr_client: RcsrClient | None = None
         if rcsr_files is not None:
             self._rcsr_client = RcsrClient(files=rcsr_files)
 
     @property
-    def _rcsr(self):
+    def _rcsr(self) -> RcsrClient:
         """RcsrClient: Created on first use, as most sessions need none."""
         with _CREATING_CLIENT:
             if self._rcsr_client is None:
                 self._rcsr_client = RcsrClient()
             return self._rcsr_client
 
-    def _get_topology_list(self):
+    def _get_topology_list(self) -> list[str]:
         """Return the names of all topologies in ``topo_dir``.
 
         Returns
@@ -174,16 +180,16 @@ class Database:
         return sorted(p.stem for p in self.topo_dir.glob("*.cgd"))
 
     @property
-    def topology_list(self):
+    def topology_list(self) -> list[str]:
         """list of str: Names of the topologies in ``topo_dir``."""
         return self._get_topology_list()
 
     @property
-    def topo_list(self):
+    def topo_list(self) -> list[str]:
         """list of str: Convenience alias for :attr:`topology_list`."""
         return self._get_topology_list()
 
-    def _get_bb_list(self):
+    def _get_bb_list(self) -> list[str]:
         """Return the names of all building blocks in ``bb_dir``.
 
         Returns
@@ -195,17 +201,17 @@ class Database:
         return sorted(p.stem for p in self.bb_dir.glob("*.xyz"))
 
     @property
-    def building_block_list(self):
+    def building_block_list(self) -> list[str]:
         """list of str: Names of all available building blocks."""
         return self._get_bb_list()
 
     @property
-    def bb_list(self):
+    def bb_list(self) -> list[str]:
         """list of str: Convenience alias for :attr:`building_block_list`."""
         return self._get_bb_list()
 
     @property
-    def rcsr_topology_list(self):
+    def rcsr_topology_list(self) -> list[str]:
         """list of str: Names of the topologies available from RCSR.
 
         Downloads the RCSR data that is not cached yet, or lists the nets of
@@ -213,7 +219,12 @@ class Database:
         """
         return self._rcsr.names()
 
-    def find_topologies(self, coordination_numbers, *, periodicity=None):
+    def find_topologies(
+        self,
+        coordination_numbers: int | Iterable[int],
+        *,
+        periodicity: int | None = None,
+    ) -> list[NetSummary]:
         """Find the nets that building blocks can go on.
 
         A block needs a node with as many neighbors as it has connection
@@ -256,14 +267,14 @@ class Database:
         >>> [net.name for net in found[:5]]
         ['bor', 'ctn', 'mhq', 'pto', 'tbo']
         """
-        if isinstance(coordination_numbers, Integral):
-            coordination_numbers = [coordination_numbers]
-        nets = {}
+        if isinstance(coordination_numbers, Integral | int):
+            coordination_numbers = [int(coordination_numbers)]
+        nets: dict[str, NetDescription] = {}
         if self.download:
             try:
                 nets, errors = self._rcsr.descriptions(periodicity)
-            except RcsrError as error:
-                errors = [error]
+            except RcsrError as failure:
+                errors = [failure]
             for error in errors:
                 logger.warning("Not all nets of RCSR are searched: %s", error)
         # Those of the directory take the place of others with the same name.
@@ -273,7 +284,7 @@ class Database:
             periodicity,
         )
 
-    def update_topologies(self):
+    def update_topologies(self) -> None:
         """Download the RCSR data that changed since it was cached.
 
         Raises
@@ -284,7 +295,7 @@ class Database:
         """
         self._rcsr.update()
 
-    def serialize(self):
+    def serialize(self) -> None:
         """Do nothing; kept so that old scripts keep running.
 
         Topologies used to be pickled next to their ``.cgd`` files. Parsing
@@ -296,7 +307,7 @@ class Database:
             stacklevel=2,
         )
 
-    def get_topology(self, name, *, copies=None):
+    def get_topology(self, name: str, *, copies: int | None = None) -> Topology:
         """Load a topology by name.
 
         ``<name>.cgd`` in ``topo_dir`` is used if it exists, otherwise the
@@ -353,14 +364,14 @@ class Database:
             did_you_mean(name, known),
         )
 
-    def _rcsr_place(self):
+    def _rcsr_place(self) -> str:
         """Say in which data of RCSR a name was sought."""
         if self._rcsr.given is None:
             return " or in RCSR"
         files = ", ".join(self._rcsr.given) or "none"
         return f" or in the given files of RCSR ({files})"
 
-    def _get_rcsr_topology(self, name, copies):
+    def _get_rcsr_topology(self, name: str, copies: int | None) -> Topology:
         """Build the RCSR net called ``name``."""
         net = self._rcsr.get(name)
         try:
@@ -369,11 +380,11 @@ class Database:
             error.add_note(f"While building the RCSR net {name!r}")
             raise
 
-    def get_topo(self, name, *, copies=None):
+    def get_topo(self, name: str, *, copies: int | None = None) -> Topology:
         """Convenience alias for :meth:`get_topology`."""
         return self.get_topology(name, copies=copies)
 
-    def get_building_block(self, name):
+    def get_building_block(self, name: str) -> BuildingBlock | PeriodicBlock:
         """Return a building block by name.
 
         It comes from the ``.xyz`` library. Names like ``N_octahedral_Fe`` that
@@ -431,6 +442,6 @@ class Database:
             error.add_note(f"While loading the building block file {path}")
             raise
 
-    def get_bb(self, name):
+    def get_bb(self, name: str) -> BuildingBlock | PeriodicBlock:
         """Convenience alias for :meth:`get_building_block`."""
         return self.get_building_block(name)

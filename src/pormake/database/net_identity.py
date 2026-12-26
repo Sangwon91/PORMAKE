@@ -33,9 +33,11 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 import ase.cell
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import cKDTree
 
 from ..nets.net import (
@@ -139,11 +141,11 @@ class SlotMap:
         topology.
     """
 
-    elements: np.ndarray
-    cells: np.ndarray
-    slots: np.ndarray
-    slot_cells: np.ndarray
-    flipped: np.ndarray | None = None
+    elements: NDArray[np.int64]
+    cells: NDArray[np.int64]
+    slots: NDArray[np.int64]
+    slot_cells: NDArray[np.int64]
+    flipped: NDArray[np.bool_] | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -179,8 +181,8 @@ class Correspondence:
     by_edge: SlotMap
     by_node_slot: SlotMap
     by_edge_slot: SlotMap
-    periods: np.ndarray
-    slot_periods: np.ndarray
+    periods: NDArray[np.int64]
+    slot_periods: NDArray[np.int64]
     misfit: float | None = None
     mirrored: bool | None = None
 
@@ -216,7 +218,7 @@ class NetIdentity:
     names: tuple[str, ...]
     certainty: Certainty
     periodicity: int
-    coordination_sequences: np.ndarray
+    coordination_sequences: NDArray[np.int64]
     correspondences: Mapping[str, Correspondence] = field(repr=False)
     undecided: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
@@ -231,8 +233,8 @@ def identify(
     graph: PeriodicGraph,
     nets: Database | None = None,
     *,
-    cell: np.ndarray | None = None,
-    positions: np.ndarray | None = None,
+    cell: ArrayLike | None = None,
+    positions: ArrayLike | None = None,
 ) -> NetIdentity:
     """Find all known nets that are the same as a graph.
 
@@ -390,8 +392,8 @@ def graph_from_topology(topology: Topology) -> PeriodicGraph:
 
 def topology_from_graph(
     graph: PeriodicGraph,
-    cell: np.ndarray | None = None,
-    positions: np.ndarray | None = None,
+    cell: ArrayLike | None = None,
+    positions: ArrayLike | None = None,
     name: str = "unnamed",
 ) -> Topology:
     """Make a topology of any graph that repeats.
@@ -490,9 +492,9 @@ def _load(database: Database, name: str) -> tuple[Topology | None, bool]:
 
 def _geometry(
     graph: PeriodicGraph,
-    cell: np.ndarray | None,
-    positions: np.ndarray | None,
-) -> tuple[np.ndarray, np.ndarray] | None:
+    cell: ArrayLike | None,
+    positions: ArrayLike | None,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]] | None:
     """Return the cell and the positions of a crystal, if they are given."""
     if cell is None and positions is None:
         return None
@@ -512,15 +514,21 @@ def _geometry(
 
 
 def _edge_vectors(
-    graph: PeriodicGraph, cell: np.ndarray, positions: np.ndarray
-) -> np.ndarray:
+    graph: PeriodicGraph,
+    cell: NDArray[np.float64],
+    positions: NDArray[np.float64],
+) -> NDArray[np.float64]:
     """Return the vector along each edge of a crystal."""
     starts, stops = graph.ends.T
-    return (positions[stops] + graph.images - positions[starts]) @ cell
+    steps = positions[stops] + graph.images - positions[starts]
+    vectors: NDArray[np.float64] = steps @ cell
+    return vectors
 
 
 def _correspondence(
-    piece: Component, topology: Topology | None, vectors: np.ndarray | None
+    piece: Component,
+    topology: Topology | None,
+    vectors: NDArray[np.float64] | None,
 ) -> Correspondence | None:
     """Put a connected graph on a topology.
 
@@ -558,22 +566,22 @@ def _correspondence(
         return None
     # This is the proof: it raises an error if anything does not match.
     edges = match_edges(piece.graph, target, best)
-    table = [
-        (best.first, best.first_cells, best.first_periods),
-        (
+    table = (
+        _Side(best.first, best.first_cells, best.first_periods),
+        _Side(
             topology.node_indices[best.second],
             best.second_cells,
             best.second_periods,
         ),
-    ]
-    edge_table = [
-        (edges.first, edges.first_cells, best.first_periods),
-        (
+    )
+    edge_table = (
+        _Side(edges.first, edges.first_cells, best.first_periods),
+        _Side(
             topology.edge_indices[edges.second],
             edges.second_cells,
             best.second_periods,
         ),
-    ]
+    )
     return Correspondence(
         by_vertex=_by_element(*table),
         by_edge=_by_element(*edge_table, edges.flipped),
@@ -586,39 +594,53 @@ def _correspondence(
     )
 
 
-def _by_element(elements, slots, flipped=None) -> SlotMap:
+class _Side(NamedTuple):
+    """The graph or the topology in the rows of an isomorphism."""
+
+    numbers: NDArray[np.int64]
+    cells: NDArray[np.int64]
+    periods: NDArray[np.int64]
+
+
+def _by_element(
+    elements: _Side, slots: _Side, flipped: NDArray[np.bool_] | None = None
+) -> SlotMap:
     """Sort corresponding elements and slots by the elements.
 
     Parameters
     ----------
-    elements, slots : tuple of numpy.ndarray
-        Numbers, cells, and the periods of either side.
+    elements, slots : _Side
+        Both sides, row by row.
     flipped : numpy.ndarray of bool, optional
         See ``SlotMap``.
     """
     chosen, cells, slot_cells = _one_row_each(elements, slots)
     return SlotMap(
-        elements=elements[0][chosen],
+        elements=elements.numbers[chosen],
         cells=cells,
-        slots=slots[0][chosen],
+        slots=slots.numbers[chosen],
         slot_cells=slot_cells,
         flipped=None if flipped is None else flipped[chosen],
     )
 
 
-def _by_slot(elements, slots, flipped=None) -> SlotMap:
+def _by_slot(
+    elements: _Side, slots: _Side, flipped: NDArray[np.bool_] | None = None
+) -> SlotMap:
     """Sort corresponding elements and slots by the slots."""
     chosen, slot_cells, cells = _one_row_each(slots, elements)
     return SlotMap(
-        elements=elements[0][chosen],
+        elements=elements.numbers[chosen],
         cells=cells,
-        slots=slots[0][chosen],
+        slots=slots.numbers[chosen],
         slot_cells=slot_cells,
         flipped=None if flipped is None else flipped[chosen],
     )
 
 
-def _one_row_each(one_side, other_side):
+def _one_row_each(
+    one_side: _Side, other_side: _Side
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
     """Choose one row for each number that occurs on one side.
 
     The row is moved by periods so that its cell on this side is 0, if there
@@ -643,7 +665,7 @@ def _one_row_each(one_side, other_side):
 def _best_fit(
     piece: Component,
     topology: Topology,
-    vectors: np.ndarray,
+    vectors: NDArray[np.float64],
     found: Iterable[Isomorphism],
 ) -> tuple[Isomorphism | None, float, bool]:
     """Choose the isomorphism that changes the shape of a crystal the least.
@@ -661,7 +683,7 @@ def _best_fit(
     nodes = topology.atoms.get_scaled_positions(wrap=False)
     nodes = nodes[topology.node_indices]
     known_rows = {}
-    best = [(-1.0, None), (-1.0, None)]
+    best: list[tuple[float, Isomorphism | None]] = [(-1.0, None), (-1.0, None)]
     for isomorphism in itertools.islice(found, _MAX_FITS):
         key = isomorphism.first_periods.tobytes()
         if key not in known_rows:
@@ -675,11 +697,13 @@ def _best_fit(
                 best[k] = overlap, isomorphism
     # Both are equal for a topology that is its own mirror image.
     mirrored = bool(best[1][0] > best[0][0] + 1e-6)
-    overlap, isomorphism = best[mirrored]
-    return isomorphism, float(np.sqrt(max(0.0, 1 - overlap**2))), mirrored
+    overlap, chosen = best[mirrored]
+    return chosen, float(np.sqrt(max(0.0, 1 - overlap**2))), mirrored
 
 
-def _overlaps(vectors: np.ndarray, others: np.ndarray) -> tuple[float, float]:
+def _overlaps(
+    vectors: NDArray[np.float64], others: NDArray[np.float64]
+) -> tuple[float, float]:
     """Turn vectors onto others as well as possible.
 
     Returns
@@ -708,7 +732,7 @@ def _database_for(*_settings: str | None) -> Database:
 
 
 def _candidates(
-    database: Database, periodicity: int, sequences: np.ndarray
+    database: Database, periodicity: int, sequences: NDArray[np.int64]
 ) -> tuple[list[str], list[str]]:
     """Find the known nets with given coordination sequences.
 
@@ -759,11 +783,11 @@ def _unusable(names: list[str]) -> str:
 
 
 def _rcsr_candidates(
-    database: Database, periodicity: int, wanted: np.ndarray
+    database: Database, periodicity: int, sequences: NDArray[np.int64]
 ) -> tuple[list[str], list[str]]:
     """Find the RCSR nets with given sequences, and those that are unusable."""
     client = database._rcsr
-    wanted = set(map(tuple, wanted.tolist()))
+    wanted = set(map(tuple, sequences.tolist()))
     names, unusable = [], []
     for name in client.names(periodicity):
         net = client.get(name)
@@ -782,7 +806,9 @@ def _rcsr_candidates(
     return names, unusable
 
 
-def _fingerprint(sequences: Iterable[Iterable[int]]) -> str:
+def _fingerprint(
+    sequences: NDArray[np.int64] | Iterable[Iterable[int]],
+) -> str:
     """Return a short text that is equal for equal sets of sequences."""
     rows = sorted({tuple(map(int, sequence)) for sequence in sequences})
     return hashlib.blake2b(repr(rows).encode(), digest_size=8).hexdigest()

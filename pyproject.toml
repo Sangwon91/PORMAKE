@@ -132,7 +132,6 @@ module = [
     "pormake.assembly.*",
     "pormake.cli.*",
     "pormake.compat.*",
-    "pormake.database.*",
     "pormake.decomposer.*",
     "pormake.experimental.*",
     "pormake.packing.*",
