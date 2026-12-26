@@ -1301,6 +1301,61 @@ const CHECKS = {
     equal($("found-units").childElementCount, 0, "number of units of the last crystal");
   },
 
+  async units_of_a_crystal_are_left_out() {
+    const orders = () => requests.filter(({ path }) => /decompositions.builds$/.test(path)).map(({ body }) => body);
+    const left = () => [...document.querySelectorAll("#lacking li")].map((row) => row.firstChild.textContent).join();
+    const build = async (slots) => {
+      const n = orders().length;
+      held = /builds$/;
+      $("rebuild-start").click();
+      const { begin, line, end } = await until(() => orders().length > n
+        && requests.findLast(({ path }) => /decompositions.builds$/.test(path)), "the build");
+      begin();
+      line({ ...describeResult(`ring-${n}`), slots, owners: slots.map(({ slot }) => slot) });
+      end();
+      await until(() => $("result-title").textContent === `Built: ring-${n}`, "the result");
+    };
+    area("crystal").click();
+    upload("ring.cif", "crystal-file");
+    await until(() => !$("save-parts").disabled, "the parts");
+    equal([$("rebuild").hidden, $("lack-cap-choice").hidden, $("picked").hidden].join(), "true,true,true", "nothing yet");
+    enter(document.querySelector("#more-cells input"), "2");
+    equal([$("rebuild").hidden, $("rebuild-hint").textContent].join(), "false,2 × 1 × 1 cells.", "the larger cell");
+    equal([...$("lack-unit").options].map(({ value }) => value).join(), "node1,linker1", "the units");
+    enter($("lack-unit"), "linker1");
+    enter($("lack-amount"), "0");
+    $("lack").click();
+    equal([$("lack-message").textContent, left()].join("|"), "Take out more than 0 and at most 100%.|", "no such amount");
+    enter($("lack-amount"), "25");
+    $("lack").click();
+    equal(left(), "25% of linker1", "what is out");
+    $("lack-seed-next").click();
+    enter($("lack-metal-cap"), "F");
+    const slots = [{ slot: 0, type: 0, block: "node1", unit: "node1" }, { slot: 7, type: -1, block: "L", unit: "linker1" }];
+    await build(slots);
+    const { supercell, drawn, removed, seed, cap, metal_cap: metalCap } = orders().at(-1);
+    equal(text([supercell, drawn, removed, seed, cap, metalCap]), '["2x1x1",{"linker1":"25%"},[],2,"H","F"]', "the order");
+    const pick = (slot) => [...document.querySelectorAll("#slot-rows button")].find((each) => each.textContent === slot).click();
+    $("numbers").open = true;
+    await until(() => $("slot-rows").childElementCount, "the slots");
+    pick("7");
+    equal([$("picked").hidden, $("picked-name").textContent].join(), "false,Linker1 at slot 7", "the unit that was clicked");
+    $("lack-one").click();
+    equal([left(), $("lack-one").textContent].join("|"), "25% of linker1,Linker1 at slot 7|Put it back", "one more");
+    await build(slots);
+    equal(text(orders().at(-1).removed), "[7]", "the slot");
+    document.querySelector("#lacking button").click();
+    equal(left(), "Linker1 at slot 7", "what is left after putting back");
+    enter(document.querySelectorAll("#more-cells input")[1], "3");
+    equal([left(), $("picked").hidden].join(), ",true", "that slots have other numbers in another cell");
+    pick("7");
+    equal([$("picked").hidden, $("lack-message").textContent].join(),
+      "true,The blocks have other numbers now. Build it again first.", "a click on the old structure");
+    upload("next.cif", "crystal-file");
+    await until(() => !$("save-parts").disabled && $("apart-facts").textContent.startsWith("next"), "the next crystal");
+    equal([$("rebuild").hidden, document.querySelector("#more-cells input").value].join(), "true,1", "a new start");
+  },
+
   async one_or_all_frameworks_are_built() {
     area("crystal").click();
     held = /decompositions$/;

@@ -1,9 +1,10 @@
 """Draw linkers and nodes at random, to leave them out of a structure.
 
 Real frameworks lack some of them, and nobody knows which ones.
-:func:`draw_linkers` and :func:`draw_nodes` choose them, and
+:func:`draw_linkers` and :func:`draw_nodes` choose them before a net is built on, and
 :func:`~pormake.assembly.capping.remove_linkers` and
-:func:`~pormake.assembly.capping.remove_nodes` take them out.
+:func:`~pormake.assembly.capping.remove_nodes` take them out. For finished frameworks,
+there is :mod:`~pormake.assembly.framework_draws`.
 """
 
 import random
@@ -187,20 +188,20 @@ def draw_nodes(
 
 
 @dataclass(frozen=True)
-class DrawnNodes:
-    """Nodes that chance chose, and from how many.
+class Drawn[Name]:
+    """Blocks that chance chose, and from how many.
 
     Attributes
     ----------
-    units : dict of int to list of list of int
-        The slots of every node, by the type that was asked for. A rod or sheet is
-        one node and has a slot for each of its periods.
-    pools : dict of int to int
-        How many nodes there were to draw from.
+    units : dict to list of list of int
+        The slots of every block, by the type or name that was asked for. A rod or
+        sheet is one block and has a slot for each of its periods.
+    pools : dict to int
+        How many blocks there were to draw from.
     """
 
-    units: dict[int, list[list[int]]]
-    pools: dict[int, int]
+    units: dict[Name, list[list[int]]]
+    pools: dict[Name, int]
 
     @property
     def slots(self) -> list[int]:
@@ -218,7 +219,7 @@ def draw_among_nodes(
     gone: Collection[int],
     empty: Collection[int],
     endless: Collection[int],
-) -> DrawnNodes:
+) -> Drawn[int]:
     """Draw nodes if only the kind of the blocks is known, see :func:`draw_nodes`.
 
     Parameters
@@ -242,28 +243,10 @@ def draw_among_nodes(
         if asked and never.isdisjoint(unit):
             pools[asked[0]].append(unit)
 
-    wanted: dict[int, int] = {}
-    by_share: dict[Fraction, dict[int, list[int]]] = defaultdict(dict)
-    for node_type, amount in amounts.items():
-        pools[node_type].sort(key=lambda unit: lots[unit[0]])
-        number, is_share = _read_amount(amount, "nodes")
-        if is_share:
-            firsts = [unit[0] for unit in pools[node_type]]
-            by_share[number][node_type] = firsts
-        else:
-            wanted[node_type] = int(number)
-    for share, groups in by_share.items():
-        counts = _count_shares(share, [*groups.values()], lots)
-        wanted |= zip(groups, counts, strict=True)
-
+    wanted = count_wanted(amounts, pools, lots, "nodes")
     drawn: dict[int, list[list[int]]] = {t: [] for t in pools}
     removed = set(gone)
-    in_a_row = sorted(
-        (lots[unit[0]], node_type, unit)
-        for node_type, units in pools.items()
-        for unit in units
-    )
-    for _, node_type, unit in in_a_row:
+    for node_type, unit in in_a_row(pools, lots):
         after = removed.union(unit)
         if (
             wanted[node_type] > 0
@@ -276,7 +259,40 @@ def draw_among_nodes(
             removed = after
             drawn[node_type].append(unit)
     counts_of = {node_type: len(units) for node_type, units in pools.items()}
-    return DrawnNodes(drawn, counts_of)
+    return Drawn(drawn, counts_of)
+
+
+def in_a_row[Name](
+    pools: Mapping[Name, list[list[int]]], lots: Mapping[int, float]
+) -> list[tuple[Name, list[int]]]:
+    """Return the blocks of all pools in the order in which they are drawn."""
+    return sorted(
+        ((name, unit) for name, units in pools.items() for unit in units),
+        key=lambda entry: lots[entry[1][0]],
+    )
+
+
+def count_wanted[Name](
+    amounts: Mapping[Name, int | str],
+    pools: Mapping[Name, list[list[int]]],
+    lots: Mapping[int, float],
+    what: str,
+) -> dict[Name, int]:
+    """Return how many blocks to draw from each pool."""
+    wanted: dict[Name, int] = {}
+    by_share: dict[Fraction, dict[Name, list[int]]] = {}
+    for name, amount in amounts.items():
+        number, is_share = _read_amount(amount, what)
+        if is_share:
+            firsts = [unit[0] for unit in pools[name]]
+            same_share = by_share.setdefault(number, {})
+            same_share[name] = sorted(firsts, key=lots.__getitem__)
+        else:
+            wanted[name] = int(number)
+    for share, same_share in by_share.items():
+        counts = _count_shares(share, [*same_share.values()], lots)
+        wanted.update(zip(same_share, counts, strict=True))
+    return wanted
 
 
 def _units_of(topology: Topology, endless: Collection[int]) -> list[list[int]]:

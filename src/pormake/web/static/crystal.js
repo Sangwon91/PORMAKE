@@ -4,7 +4,7 @@
 // Where the cuts come from does not matter below cutsChanged().
 
 import {
-  chosenWays, codeOfParts, connectApart, forgetDecisions, pickUnit, refreshExchanges, setWays, shownParts, takeApart,
+  chosenWays, codeOfParts, connectApart, forgetDecisions, pickBuilt, pickUnit, refreshExchanges, setWays, shownParts, takeApart,
 } from "./apart.js";
 import {
   $, capitalize, formula, make, plural, readLines, reportTo, request, requestJson, revealIfNarrow, saveFile,
@@ -53,6 +53,9 @@ export function pickInCrystal(hit) {
   if (way === "auto") pickUnit(hit?.slot);
   else if (hit?.kind === "bond") pickBond(hit.atoms);
 }
+
+// A click on a structure that was built from the parts.
+export const pickInRebuilt = (slot, slots) => pickBuilt(slot, slots);
 
 function store() {
   try {

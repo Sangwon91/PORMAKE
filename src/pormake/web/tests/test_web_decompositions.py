@@ -236,12 +236,129 @@ def test_impossible_exchanges_are_explained(ask, built, change, expected):
     assert expected in answer["error"]
 
 
+def test_the_cell_of_a_crystal_can_be_larger(ask, built):
+    """Nothing else changes, and all slots are in the table."""
+    [small] = ask("/api/decompositions/builds", built("MOF-5"))
+    body = built("MOF-5") | {"supercell": "2x1x3"}
+    [large] = ask("/api/decompositions/builds", body)
+    assert large["title"] == "MOF-5-2x1x3"
+    assert large["n_atoms"] == 6 * small["n_atoms"]
+    assert len(large["slots"]) == 6 * len(small["slots"])
+    [small], [large] = small["arrangements"], large["arrangements"]
+    np.testing.assert_allclose(
+        np.divide(large["cell"][:3], small["cell"][:3]), [2, 1, 3], atol=1e-3
+    )
+
+
+def test_blocks_are_left_out_of_a_crystal(ask, built):
+    """By hand and by chance, each with a cap on every end."""
+    body = built("MOF-5") | {"supercell": "2x2x2"}
+    [whole] = ask("/api/decompositions/builds", body)
+    linkers = [s["slot"] for s in whole["slots"] if s["unit"] == "linker1"]
+    changed = body | {"removed": linkers[:1], "drawn": {"linker1": "25%"}}
+    [lacking] = ask("/api/decompositions/builds", changed)
+    assert lacking["title"] == "MOF-5-2x2x2-1-25pct-linker1-missing"
+    # Of 23 linkers that are left, 6 are drawn. C6H4 is replaced by two H.
+    assert whole["n_atoms"] - lacking["n_atoms"] == 7 * (10 - 2)
+    missing = [
+        slot["slot"]
+        for slot in lacking["slots"]
+        if slot["block"] == "linker1 replaced by 2 H"
+    ]
+    assert len(missing) == 7
+    assert linkers[0] in missing
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            {"drawn": {"linker1": "1%"}},
+            "1% of 24 linker1 is less than one, so chance takes none out.",
+        ),
+        (
+            {"supercell": "1x1x1", "drawn": {"node1": "100%"}},
+            "Chance takes out no node1, as no node would be left.",
+        ),
+        (
+            {"supercell": "1x1x1", "removed": "all", "drawn": {"linker1": "1"}},
+            "There is no linker1 left that chance could take out.",
+        ),
+    ],
+)
+def test_the_page_says_why_chance_takes_out_nothing(
+    ask, built, change, expected
+):
+    body = built("MOF-5") | {"supercell": "2x2x2"} | change
+    if change.get("removed") == "all":
+        [whole] = ask(
+            "/api/decompositions/builds", built("MOF-5") | {"supercell": "1"}
+        )
+        body["removed"] = [
+            s["slot"] for s in whole["slots"] if s["unit"] == "linker1"
+        ]
+    [result] = ask("/api/decompositions/builds", body)
+    assert any(expected in warning for warning in result["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"supercell": "9x9x9"}, "atoms. The web page builds at most"),
+        ({"removed": [9999]}, "9999"),
+        ({"drawn": {"linker7": "1"}}, "There is no block 'linker7'"),
+        ({"removed": [1], "cap": "nothing"}, "nothing"),
+        ({"removed": [1], "cap": "N16"}, "connection point"),
+    ],
+)
+def test_impossible_changes_are_explained(ask, built, change, expected):
+    [answer] = ask("/api/decompositions/builds", built("MOF-5") | change)
+    assert expected in answer["error"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"supercell": "0"},
+        {"supercell": "2x2"},
+        {"removed": 3},
+        {"removed": [-1]},
+        {"removed": ["a"]},
+        {"drawn": ["linker1"]},
+        {"drawn": {"linker1": "many"}},
+        {"drawn": {"linker1": "110%"}},
+        {"drawn": {f"linker{k}": "1" for k in range(1000)}},
+        {"seed": -1},
+        {"cap": 1},
+    ],
+)
+def test_changes_that_nobody_can_read_are_refused(ask, built, change):
+    [answer] = ask("/api/decompositions/builds", built("MOF-5") | change)
+    assert answer["error"]
+    assert "n_atoms" not in answer
+
+
 @pytest.mark.parametrize(
     ("name", "body"),
     [
         ("MOF-5", {}),
         ("MOF-5", {"blocks": {"linker1": "E34"}, "net": "crystal"}),
         ("MOF-74", {"blocks": {"linker1": "dobdc-ring"}}),
+        ("MOF-5", {"supercell": "2x1x1"}),
+        ("UiO-66", {"removed": [0, 1, 4], "cap": "C_water"}),
+        (
+            "UiO-66",
+            {
+                "supercell": "2x1x1",
+                "blocks": {"linker1": "E34"},
+                "removed": [3],
+                "drawn": {"linker1": "20%", "node1": "1"},
+                "seed": 5,
+                "cap": "F",
+                "metal_cap": "C_water",
+            },
+        ),
+        ("MOF-74", {"supercell": "2x1x1", "drawn": {"linker1": "2"}}),
     ],
 )
 def test_the_code_does_what_the_page_does(

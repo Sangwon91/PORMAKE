@@ -546,3 +546,153 @@ def test_atoms_without_a_net_can_be_packed(hcb, pcu, tmp_path):
         packed.write_cif(tmp_path / "plain.cif")
         summary = packed.info["packing"]["summary"]
         assert f"Packing: {summary}" in (tmp_path / "plain.cif").read_text()
+
+
+# --- Larger cells ------------------------------------------------------------
+
+
+def assert_repeated(small, large, repeats):
+    """Check that a packing is the same in a larger cell."""
+    packing = large.info["packing"]
+    copies = packing["copy_of_atom"]
+    # Bonds lead to the same copy, also where a layer was folded.
+    i, j = large.bonds.T
+    np.testing.assert_array_equal(copies[i], copies[j])
+    assert len(set(np.bincount(copies))) == 1
+    assert copies.max() + 1 == packing["copies"] == len(pieces(large))
+    assert packing["room"] == small.info["packing"]["room"]
+    if packing["room"] < 1.5:
+        assert room(large) == pytest.approx(packing["room"], abs=1e-6)
+    np.testing.assert_allclose(
+        large.atoms.cell.array, np.diag(repeats) @ small.atoms.cell.array
+    )
+
+
+def assert_same_copies(framework, other, repeats):
+    """Check that two packings are the same.
+
+    The atoms may be listed in any order, and the third cell vector may lead to
+    another of the cells that were put together.
+    """
+    cell = framework.atoms.cell.array
+    change = other.atoms.cell.array @ np.linalg.inv(cell)
+    steps = change * repeats
+    np.testing.assert_allclose(np.tril(np.rint(steps)), steps, atol=1e-6)
+    np.testing.assert_allclose(np.diag(change), 1)
+    moves = (framework.atoms.positions[:, None] - other.atoms.positions) @ (
+        np.linalg.inv(cell)
+    )
+    distances = np.linalg.norm((moves - np.rint(moves)) @ cell, axis=2)
+    partners = distances.argmin(axis=1)
+    assert distances.min(axis=1).max() < 1e-6
+    assert len(set(partners)) == len(framework.atoms)
+    np.testing.assert_array_equal(
+        framework.info["packing"]["copy_of_atom"],
+        other.info["packing"]["copy_of_atom"][partners],
+    )
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("repeats", [(2, 1, 1), (1, 2, 3)])
+@pytest.mark.parametrize("stacking", STACKINGS)
+def test_stacked_layers_in_a_larger_cell(hcb, stacking, repeats, known):
+    """There are more layers, and their offsets still give the same structure."""
+    given = hcb.atoms.copy()
+    given.positions[:, 2] += 0.02 * (-1) ** np.arange(len(given))
+    layer = Framework(
+        given, hcb.bonds, hcb.bond_types, hcb.info if known else {}
+    )
+    offsets = pm.stack_layers(hcb, stacking).info["packing"]["offsets"]
+    small = pm.stack_layers(layer, offsets)
+    # The first layer goes to both sides of the bottom of the cell.
+    lowest = small.info["packing"]["copy_of_atom"] == 0
+    height = small.atoms.get_scaled_positions(wrap=False)[lowest, 2].mean()
+    down = (0.001 - height) * small.atoms.cell.array[2]
+    small.atoms.positions += down
+    small.wrap()
+    assert np.ptp(small.atoms.get_scaled_positions()[lowest, 2]) > 0.9
+    large = pm.make_supercell(small, repeats)
+    assert_repeated(small, large, repeats)
+
+    packing = large.info["packing"]
+    n = small.info["packing"]["copies"] * repeats[2]
+    assert packing["copies"] == n
+    assert packing["summary"].split(", ")[1].startswith(f"{n} layer")
+    again = pm.stack_layers(
+        pm.make_supercell(layer, (*repeats[:2], 1)), packing["offsets"]
+    )
+    again.atoms.positions += down
+    assert_same_copies(large, again, repeats)
+
+
+@pytest.mark.parametrize("inverted", [False, True])
+@pytest.mark.parametrize("copies", [2, 3])
+def test_interpenetrated_nets_in_a_larger_cell(pcu, copies, inverted):
+    """There are as many nets as before, moved as before."""
+    repeats = (2, 1, 3)
+    small = pm.interpenetrate(pcu, copies, inverted=inverted)
+    large = pm.make_supercell(small, repeats)
+    assert_repeated(small, large, repeats)
+    packing = large.info["packing"]
+    assert packing["copies"] == copies
+    again = pm.interpenetrate(
+        pm.make_supercell(pcu, repeats),
+        copies,
+        shift=packing["shifts"],
+        inverted=inverted,
+    )
+    assert again.info["packing"]["room"] == pytest.approx(packing["room"])
+    assert_same_copies(large, again, repeats)
+
+
+def test_a_packing_remembers_what_is_missing(hcb, pcu):
+    """Slots that are empty stay empty in every copy, and in larger cells."""
+    for given, pack in [
+        (hcb, lambda framework: pm.stack_layers(framework, "serrated")),
+        (pcu, lambda framework: pm.interpenetrate(framework, 2)),
+    ]:
+        slot = int(given.info["topology"].edge_indices[0])
+        lacking = pm.remove_blocks(given, slot)
+        packed = pack(lacking)
+        n = given.info["topology"].n_slots
+        large = pm.make_supercell(packed, (1, 1, 2))
+        for framework in (packed, large):
+            blocks = framework.info["located_bbs"]
+            empty = [
+                k
+                for k, block in enumerate(blocks)
+                if block is None or block.replaces is not None
+            ]
+            assert empty == [*range(slot, len(blocks), n)]
+            assert_owned(framework)
+        # They can also be taken out afterwards.
+        after = pm.remove_blocks(pack(given), empty[:2])
+        assert_owned(after)
+        copies = after.info["packing"]["copy_of_atom"]
+        i, j = after.bonds.T
+        np.testing.assert_array_equal(copies[i], copies[j])
+
+
+def test_layers_that_slipped_stay_whole_in_a_larger_cell(hcb):
+    """Half a cell is neither here nor there, but it is for all atoms of a block."""
+    small = pm.stack_layers(hcb, [(0, 0), (0, 0)])
+    upper = small.info["packing"]["copy_of_atom"] == 1
+    noise = np.random.default_rng(2).normal(0, 0.03, (upper.sum(), 3))
+    small.atoms.positions[upper] += small.atoms.cell.array[0] / 2 + noise
+    large = pm.make_supercell(small, (2, 1, 1))
+    np.testing.assert_array_equal(large.atom_slots, np.sort(large.atom_slots))
+    assert_owned(large)
+
+
+def assert_owned(framework):
+    """Check that the atoms of every slot are those of its block."""
+    numbers = [
+        framework.atoms.numbers[framework.atom_slots == k].tolist()
+        for k in range(framework.info["topology"].n_slots)
+    ]
+    assert numbers == [
+        []
+        if block is None
+        else block.atoms.numbers[block.atoms.numbers != 0].tolist()
+        for block in framework.info["located_bbs"]
+    ]

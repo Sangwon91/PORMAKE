@@ -39,6 +39,7 @@ from pormake.web import (
 from pormake.web.app import Application, Limits
 from pormake.web.assets import STATIC_FILES
 from pormake.web.catalog import describe_block
+from pormake.web.changes import Changes
 from pormake.web.messages import SelectionError
 from pormake.web.nets import Net
 from pormake.web.request_body import MAX_BODY_BYTES
@@ -1866,7 +1867,7 @@ def test_large_crystals_are_not_taken_apart(client):
     [mof_5] = client.post("/api/builds", MOF_5).lines
     for task, arguments in (
         (decompositions.take_apart, (1, 1)),
-        (decompositions.rebuild, ({}, "ideal", 0)),
+        (decompositions.rebuild, ({}, "ideal", 0, Changes(), ("H", None))),
     ):
         answer = task(
             "a.cif", mof_5["cif"], decompositions.Options(), 423, *arguments
@@ -1876,7 +1877,10 @@ def test_large_crystals_are_not_taken_apart(client):
         assert "--max-atoms" in answer["error"]
 
 
-def test_exchange_for_large_blocks_is_limited(client):
+@pytest.mark.parametrize(
+    ("cells", "expected"), [((1, 1, 1), 664), ((2, 1, 3), 6 * 664)]
+)
+def test_exchange_for_large_blocks_is_limited(client, cells, expected):
     """The size is known before anything is built."""
     [mof_5] = client.post("/api/builds", MOF_5).lines
     linker = pormake.Database().get_building_block("E34")
@@ -1888,5 +1892,7 @@ def test_exchange_for_large_blocks_is_limited(client):
         {"linker1": linker},
         "ideal",
         0,
+        Changes(cells=cells),
+        ("H", None),
     )
-    assert "about 664 atoms" in answer["error"]
+    assert f"about {expected} atoms" in answer["error"]

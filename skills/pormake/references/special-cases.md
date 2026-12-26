@@ -48,6 +48,14 @@ framework = builder.build(net, pm.remove_linkers(net, blocks, places))
 
 `remove_nodes(net, blocks, slots)` takes numbers from `net.node_indices` or from `pm.draw_nodes(net, blocks, {0: "10%"}, seed=1)`, and the linkers around a node go with it. A removed linker leaves its carboxylates behind as formate, since they belong to the metal block. Defects in rods and sheets work in the same way: `sql * (2, 1, 3)` has two rods next to each other with three periods each, and a rod is always taken out as a whole. Report the seed and how many blocks are missing.
 
+A framework that is finished, such as a crystal from `pm.decompose` or a stack of layers, needs no new build. Names are those of the blocks, or of the units of the crystal (`linker1`):
+
+```python
+large = pm.make_supercell(pm.decompose("known.cif").build(), (2, 1, 1))
+places = pm.draw_blocks(large, {"linker1": "10%"}, seed=1)
+framework = pm.remove_blocks(large, places)
+```
+
 ## Layers
 
 Build the sheet on a flat net (`hcb`, `sql`, `kgm`, `hxl`), then stack it.

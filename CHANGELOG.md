@@ -359,6 +359,12 @@ methods are the same as well. Please check these points:
   `net="ideal"` uses the regular geometry of the net, and `info["units"]` names the unit
   for every slot. Linkers with several bonds at a time to a node can be exchanged as well, and so
   can those in chains and in layers of rods.
+- Defects and larger cells in finished frameworks: crystals that were built from their parts, stacked
+  layers, interpenetrating nets, and structures whose atoms were relaxed. `make_supercell` repeats
+  the cell, `draw_blocks` chooses blocks at random by their names, such as `linker1`, and `remove_blocks`
+  takes them out and puts caps on the ends. No other atom moves. For UiO-66, MOF-5, HKUST-1 and
+  MIL-53, the result is what the builders give for the same missing blocks. The web page has this
+  under **Crystal to blocks**, as **Larger cell and defects**.
 - `pormake.decomposer.Library` does this for many files, with limits on time and memory for
   each, and collects their distinct blocks. Files that were read by another version of
   PORMAKE are read again when they are added. `Library.merge` puts libraries together that

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import pormake as pm
-from pormake.assembly import capping
+from pormake.assembly import cap_places
 from pormake.assembly.capping import (
     cap_ends,
     remove_linkers,
@@ -148,28 +148,77 @@ def test_a_molecule_can_be_the_cap(database, methyl):
         np.testing.assert_allclose(found, shape, atol=1e-6)
 
 
-def test_the_plane_of_a_cap_is_that_of_the_linker(database):
-    """A formate in place of a carboxylate lies as the ring did."""
-    formyl = pm.BuildingBlock.from_atoms(
+@pytest.fixture
+def carboxylate():
+    """Return a flat cap whose oxygen atoms reach far to its sides."""
+    return pm.BuildingBlock.from_atoms(
         ase.Atoms(
             "CO2X", [[0, 0, 0], [0.6, 0, 1.1], [0.6, 0, -1.1], [-0.75, 0, 0]]
         ),
         "carboxylate",
         [(0, 1), (0, 2), (0, 3)],
     )
+
+
+def test_the_plane_of_a_cap_is_that_of_the_linker(database, carboxylate):
+    """A formate in place of a carboxylate lies as the ring did."""
     linker = database.get_bb("E14")  # benzene in the plane of its hydrogens
     ring = linker.atoms.positions[linker.atoms.numbers > 0]
     normal = np.linalg.svd(ring - ring.mean(axis=0))[2][2]
-    capped = cap_ends(linker, formyl)
+    capped = cap_ends(linker, carboxylate, ends=[1])
     across = (capped.atoms.positions - linker.centroid) @ normal
     assert np.abs(across).max() < 0.05
 
 
+def test_caps_that_overlap_are_turned_together(database, carboxylate):
+    """Two of them are too large for the place of a benzene ring in one plane.
+
+    The oxygen atoms would be 1.6 angstrom apart there. One of the two is upright, so
+    that they are as far from each other as they can be.
+    """
+    linker = database.get_bb("E14")
+    alone = [cap_ends(linker, carboxylate, ends=[end]).atoms for end in (0, 1)]
+    first, second = (each.positions[each.numbers == 8] for each in alone)
+    in_plane = np.linalg.norm(first[:, None] - second, axis=2).min()
+    assert in_plane == pytest.approx(1.6, abs=0.1)
+
+    capped = cap_ends(linker, carboxylate)
+    parts = capped.parts[capped.atoms.numbers == 8]
+    oxygen = capped.atoms.positions[capped.atoms.numbers == 8]
+    first, second = (oxygen[parts == part] for part in np.unique(parts))
+    assert np.linalg.norm(first[:, None] - second, axis=2).min() > 2.1
+    axis = np.subtract(*linker.connection_points)
+    for each in (first, second):
+        assert abs(np.subtract(*each) @ axis) < 0.05
+    assert abs(np.subtract(*first) @ np.subtract(*second)) < 0.05
+
+
+def test_caps_of_neighboring_periods_are_turned_together(database, carboxylate):
+    """In a rod, the cap that is too close may be that of the next period."""
+    linker = database.get_bb("E34")  # as above, but there is room in one period
+    first, second = linker.connection_points
+    [start, stop] = database.get_bb("E14").connection_points
+    axis = second - first
+    left = axis / np.linalg.norm(axis) * np.linalg.norm(stop - start)
+    period = axis - left
+
+    def closest(lattice):
+        """Return how close oxygen atoms of different periods come."""
+        placed = cap_places.place_caps(
+            [carboxylate] * 2, linker, [0, 1], np.reshape(lattice, (-1, 3))
+        )
+        one, other = (each[carboxylate.atoms.numbers == 8] for each in placed)
+        return np.linalg.norm(one[:, None] + period - other, axis=2).min()
+
+    assert closest([]) < 1.9
+    assert closest(period) > 2.1
+
+
 def turn_normals(monkeypatch, block):
     """Give the normals of a block the other sign, which is one of rounding."""
-    normals = capping.connection_normals
+    normals = cap_places.connection_normals
     monkeypatch.setattr(
-        capping,
+        cap_places,
         "connection_normals",
         lambda bb: -normals(bb) if bb is block else normals(bb),
     )

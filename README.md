@@ -193,7 +193,7 @@ Click a node or an edge in the 3D view to give it a block of its own, to turn it
 
 **Many structures** builds every combination of the blocks that you tick. A table shows the numbers of each structure and why one failed. You can sort and filter it, look at each structure, and download the table (CSV) and the CIF files (ZIP).
 
-**Crystal to blocks** takes the CIF file of a known structure apart, see [this example](#14-taking-a-crystal-apart). It shows the net, the building blocks and what is in the pores, and then builds the crystal again as a proof. You can exchange a block and build, or go on with net and blocks under **One structure**. With **Cut by hand** you click the bonds between the units yourself.
+**Crystal to blocks** takes the CIF file of a known structure apart, see [this example](#14-taking-a-crystal-apart). It shows the net, the building blocks and what is in the pores, and then builds the crystal again as a proof. You can exchange a block and build, repeat the cell and leave blocks out under **Larger cell and defects**, or go on with net and blocks under **One structure**. With **Cut by hand** you click the bonds between the units yourself.
 
 **Save work** writes all your choices and files to one file, which **Open work** reads again.
 
@@ -1151,6 +1151,27 @@ C90H58Al12O60 [21.35 11.18 19.89]
 C30H24Al6O30 [21.35 11.18 19.89]
 ```
 
+`remove_blocks` takes blocks out of a framework that is finished: a crystal that was [built from its parts](#14-taking-a-crystal-apart), stacked layers, nets that are put into each other, or a structure whose atoms another program has relaxed. Nothing else moves, and the caps are placed by the atoms as they lie. `make_supercell` makes room for a defect that is not in every cell, and `draw_blocks` chooses by the names of the blocks:
+
+```python
+large = pm.make_supercell(UiO66, (2, 1, 1))
+slots = pm.draw_blocks(large, {"E14": "10%"}, seed=1)
+no_linkers = pm.remove_blocks(large, slots)
+
+print(slots)
+for framework in (large, no_linkers):
+    print(
+        framework.atoms.get_chemical_formula(),
+        framework.atoms.cell.lengths().round(2),
+    )
+```
+
+```text
+[13, 17, 24, 34, 43]
+C384H224O256Zr48 [41.44 20.72 20.72]
+C354H214O256Zr48 [41.44 20.72 20.72]
+```
+
 ### 13. Bent linkers: ZIF-8
 
 An edge of a net is a straight line, but the two bonds of an imidazolate or of the oxygen in a zeolite are at an angle. So `Builder` lets all blocks settle in the end: they move and turn as a whole, and the cell changes with them, until the bonds between them have the right length and direction. `settle=False` leaves them on the lines.
@@ -1278,6 +1299,19 @@ for framework in (seven_nets, one_net):
 Here the seven nets of COF-300 come too close to each other with the shorter linker, and a warning says so.
 
 `build(net="ideal")` leaves the crystal aside and puts the blocks on the regular net.
+
+Real crystals often lack some of their linkers or clusters. The functions of [example 12](#12-missing-linkers-and-clusters) take them out of a crystal by the same names:
+
+```python
+crystal = pm.make_supercell(parts.build(), (2, 1, 1))
+slots = pm.draw_blocks(crystal, {"linker1": "25%"}, seed=1)
+defective = pm.remove_blocks(crystal, slots)
+print(len(slots), defective.atoms.get_chemical_formula())
+```
+
+```text
+12 C312H168O208Zn64
+```
 
 `write` puts the blocks, the net and the summary into a folder. PORMAKE can read the blocks and the net again.
 

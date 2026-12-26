@@ -105,11 +105,11 @@ details > * + * { margin-top: 0.4rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; margin-top: 0.5rem; }
 .actions details { flex-basis: 100%; margin: 0; }
 .actions input[type="number"] { width: 5rem; }
-#draw-row > input { flex: 0 0 4.5rem; }
-#draw-row > select { flex: 1; min-width: 0; }
-#seed-choice .buttons { display: flex; gap: 0.25rem; }
-#taken-out { max-height: 11rem; padding: 0; overflow-y: auto; list-style: none; }
-#taken-out li { display: flex; gap: 0.5rem; justify-content: space-between; padding: 0.2rem 0; border-bottom: 1px solid var(--line); }
+.draw-row > input { flex: 0 0 4.5rem; }
+.draw-row > select { flex: 1; min-width: 0; }
+#seed-choice .buttons, #lack-seed-choice .buttons { display: flex; gap: 0.25rem; }
+.taken-out { max-height: 11rem; padding: 0; overflow-y: auto; list-style: none; }
+.taken-out li { display: flex; gap: 0.5rem; justify-content: space-between; padding: 0.2rem 0; border-bottom: 1px solid var(--line); }
 #stackings { display: grid; }
 #stackings label { display: flex; gap: 0.6rem; align-items: center; margin: 0; padding: 0.15rem 0; font-weight: 400; cursor: pointer; }
 #stackings label + label { border-top: 1px solid var(--line); }

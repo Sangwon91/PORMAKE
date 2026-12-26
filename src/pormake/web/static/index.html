@@ -136,7 +136,7 @@
             <label for="draw-type">At random, of</label>
             <select id="draw-type"></select>
           </div>
-          <div class="row" id="draw-row" role="group" aria-label="Take out linkers or nodes at random">
+          <div class="row draw-row" id="draw-row" role="group" aria-label="Take out linkers or nodes at random">
             <input id="draw-amount" type="number" min="0" step="any" value="10" aria-label="How many">
             <select id="draw-unit" aria-label="Unit">
               <option value="%">% of linkers</option>
@@ -144,7 +144,7 @@
             </select>
             <button id="draw" type="button">Take out</button>
           </div>
-          <ul id="taken-out"></ul>
+          <ul id="taken-out" class="taken-out"></ul>
           <div id="seed-choice" class="choice-row" hidden>
             <label for="seed" title="The same number always takes out the same linkers and nodes">Random seed</label>
             <span class="buttons">
@@ -400,6 +400,52 @@
         <p id="found-hint" class="hint">Open a crystal first.</p>
         <ul id="found-units" class="kinds"></ul>
         <div id="go-on" class="bar" hidden>
+          <details id="changes">
+            <summary>Larger cell and defects</summary>
+            <p class="hint">Repeats the cell of the crystal and leaves units out, as real crystals lack them. The rest
+              stays where it is and gets caps where it was bonded.</p>
+            <fieldset id="more-cells">
+              <legend>Unit cells along a, b, c</legend>
+              <div class="row">
+                <input type="number" min="1" max="9" value="1" aria-label="Cells along a">
+                <input type="number" min="1" max="9" value="1" aria-label="Cells along b">
+                <input type="number" min="1" max="9" value="1" aria-label="Cells along c">
+              </div>
+            </fieldset>
+            <p class="hint">At random, or one by one: click a unit in the structure that was built.</p>
+            <div id="lack-row" class="row draw-row" role="group" aria-label="Take out units at random">
+              <input id="lack-amount" type="number" min="0" step="any" value="10" aria-label="How many">
+              <select id="lack-share" aria-label="Number or share">
+                <option value="%">% of</option>
+                <option value="">of</option>
+              </select>
+              <select id="lack-unit" aria-label="Unit to take out"></select>
+              <button id="lack" type="button">Take out</button>
+            </div>
+            <div id="picked" class="choice-row" hidden>
+              <span id="picked-name"></span>
+              <button id="lack-one" type="button"></button>
+            </div>
+            <ul id="lacking" class="taken-out"></ul>
+            <div id="lack-seed-choice" class="choice-row" hidden>
+              <label for="lack-seed" title="The same number always takes out the same units">Random seed</label>
+              <span class="buttons">
+                <input id="lack-seed" type="number" min="0" max="999999" step="1" value="1">
+                <button id="lack-seed-next" type="button" aria-label="Next seed for the crystal">&gt;</button>
+              </span>
+            </div>
+            <div id="lack-cap-choice" class="choice-row" hidden>
+              <label for="lack-cap">Cap</label>
+              <select id="lack-cap"></select>
+              <button id="lack-cap-add" type="button">Add .xyz file</button>
+              <input id="lack-cap-file" type="file" accept=".xyz" hidden>
+            </div>
+            <div id="lack-metal-cap-choice" class="choice-row" hidden>
+              <label for="lack-metal-cap" title="What closes the ends at metal atoms, such as water">Cap at metal atoms</label>
+              <select id="lack-metal-cap"></select>
+            </div>
+            <p id="lack-message" class="message" role="alert"></p>
+          </details>
           <div id="rebuild" hidden>
             <p id="rebuild-hint"></p>
             <div class="choice-row">

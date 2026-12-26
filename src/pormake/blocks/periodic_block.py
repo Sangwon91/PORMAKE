@@ -139,6 +139,7 @@ class PeriodicBlock:
         bond_types: Sequence[str] | None = None,
         *,
         may_be_open: bool = False,
+        as_it_lies: bool = False,
     ) -> Self:
         """Make a block from atoms instead of a file.
 
@@ -155,6 +156,9 @@ class PeriodicBlock:
         may_be_open : bool, optional
             Whether a connection point may have no atom. Such a block can only
             take the place of a missing one.
+        as_it_lies : bool, optional
+            Whether to leave a rod or sheet in its direction, which is for blocks
+            that were placed in a framework. By default it is laid along the axes.
 
         Returns
         -------
@@ -162,7 +166,9 @@ class PeriodicBlock:
             The block.
         """
         block = cls.__new__(cls)
-        block._set(name, atoms.copy(), bonds, bond_types, may_be_open)
+        block._set(
+            name, atoms.copy(), bonds, bond_types, may_be_open, as_it_lies
+        )
         return block
 
     def _set(
@@ -172,6 +178,7 @@ class PeriodicBlock:
         bonds: ArrayLike | None,
         bond_types: Sequence[str] | None,
         may_be_open: bool = False,
+        as_it_lies: bool = False,
     ) -> None:
         """Bring ``atoms`` into the standard orientation and find bonds."""
         self.name = name
@@ -183,7 +190,9 @@ class PeriodicBlock:
         lattice = atoms.cell.array[atoms.pbc]
         if np.linalg.matrix_rank(lattice, tol=1e-3) < len(lattice):
             raise ValueError(f"{name}: the lattice vectors vanish or coincide")
-        if atoms.pbc[2]:
+        if as_it_lies:
+            pass
+        elif atoms.pbc[2]:
             atoms.rotate(lattice[0], "z", rotate_cell=True)
         else:
             atoms.rotate(np.cross(*lattice), "z", rotate_cell=True)

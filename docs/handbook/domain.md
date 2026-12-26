@@ -184,6 +184,13 @@ slot can overlap, unlike the atoms of any other block.
 In a real crystal, the atoms next to a defect relax a little; this is left to the programs
 that relax the whole structure.
 
+A finished framework has no stage in which blocks could be exchanged, and it may not lie on the net
+any more. There, `remove_blocks` cuts the bonds of the atoms themselves and puts the caps along the
+bonds that it cut. Blocks from crystals are cut in the middle of a bond. Where that led from oxygen or
+nitrogen to a metal atom, it was longer than a bond to hydrogen, so the cap comes closer. An oxygen or
+nitrogen atom that was bonded to several metal atoms gets one cap only, since it can bind no more than
+one hydrogen atom instead of them.
+
 A linker can also be a pair of molecules held by **hydrogen bonds**, such as two carboxylic
 acids. They are no bonds in `Framework.bonds` nor in the CIF file: simulation programs
 take every listed bond for a covalent one and leave out the forces between its atoms, which

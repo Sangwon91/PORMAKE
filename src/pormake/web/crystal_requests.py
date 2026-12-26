@@ -17,6 +17,7 @@ from .messages import BusyError, Facts, Failure, SelectionError
 from .processes import Events, Runner
 from .request_body import (
     Body,
+    read_changes,
     read_crystal_name,
     read_cuts,
     read_exchange,
@@ -26,7 +27,7 @@ from .request_body import (
     read_uploads,
     read_ways,
 )
-from .selection import parse_slot
+from .selection import parse_slot, resolve_cap
 
 #: Crystals that are read or cut at the same time.
 MAX_CONCURRENT_CRYSTALS = 3
@@ -158,6 +159,11 @@ class CrystalRequests:
             for name, reference in read_exchange(body).items()
         }
         net, framework = read_target(body)
+        changes = read_changes(body)
+        caps = (
+            resolve_cap(changes.cap, load),
+            resolve_cap(changes.metal_cap, load) if changes.metal_cap else None,
+        )
         return self._answer_about(
             body,
             lambda name, text, options, max_atoms: self._decompositions.start(
@@ -169,6 +175,8 @@ class CrystalRequests:
                 blocks,
                 net,
                 framework,
+                changes,
+                caps,
             ),
         )
 
@@ -201,6 +209,7 @@ class CrystalRequests:
             read_ways(body),
             read_exchange(body),
             *read_target(body),
+            read_changes(body),
             database=self._database,
         )
         return json_response({"code": code})
