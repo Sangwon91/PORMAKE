@@ -69,8 +69,10 @@ lint: ## Search for mistakes with ruff
 format-check: ## Tell what is not formatted
 	uv run ruff format --check --diff
 
+# One thread only. With several, the files come in another order every time, and some errors
+# about lists that become arrays show up in some orders only.
 types: ## Compare the annotations with the code
-	uv run basedpyright --threads 4
+	uv run basedpyright
 
 architecture: ## Test which part may use which, and that the Handbook is true
 	$(PYTEST) tests/test_folders.py tests/test_libraries.py tests/test_outside_world.py \

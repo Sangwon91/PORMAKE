@@ -130,7 +130,7 @@ def single_atom(
     return BuildingBlock.from_atoms(
         ase.Atoms([symbol] + ["X"] * n, np.vstack([np.zeros(3), points])),
         f"N_{geometry}_{symbol}",
-        bonds=[(0, i) for i in range(1, n + 1)],
+        bonds=np.array([[0, i] for i in range(1, n + 1)]),
     )
 
 

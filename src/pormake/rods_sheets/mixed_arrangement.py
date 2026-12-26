@@ -219,7 +219,7 @@ class Arrangement:
                 axis=0,
             )
             # On the rod itself, in the period of the node.
-            shift = np.mean([q.image for q in points], axis=0) @ cell
+            shift = np.array([q.image for q in points]).mean(axis=0) @ cell
             places[node] = middle + shift + (place - middle - shift) @ along
         return lay_net(
             topology,
