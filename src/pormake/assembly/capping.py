@@ -38,7 +38,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import cdist
 
 from ..blocks.building_block import BuildingBlock, Caps, number_caps
-from ..blocks.metals import needs_donor
+from ..blocks.metals import is_metal, needs_donor
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.repeats import find_all_layers
 from ..nets.topology import Topology
@@ -250,7 +250,9 @@ def suit_caps[Kind: Block](
     metal_ends = [
         end
         for end in ends
-        if caps.metal is not None and needs_donor(neighbors.get(end, ""))
+        if caps.metal is not None
+        and end in neighbors
+        and _is_metal_end(neighbors[end], _end_atoms(original, [end]))
     ]
     if ends == own and caps.on_metal == tuple(end in metal_ends for end in own):
         return block
@@ -400,7 +402,10 @@ def remove_nodes[Kind: Block](
             assert node.caps is not None
             usual, metal = node.caps.usual, node.caps.metal
             ends = range(len(left))
-        all_metal = all(_ends_in_metal(filled(bbs, other)) for other in left)
+        old = node.replaces or node
+        all_metal = all(
+            _ends_in_metal(filled(bbs, other), old) for other in left
+        )
         result[slot] = cap_ends(
             node, usual, ends, metal, ends if all_metal else ()
         )
@@ -454,10 +459,11 @@ def _warn_of_hydrides(
         for node in beside:
             neighbor = filled(after, node)
             ends = _end_atoms(neighbor)
-            found = {symbol for symbol in ends if needs_donor(symbol)}
-            if not is_gone(neighbor) and (
-                found == ends or "C" not in _end_atoms(new.replaces)
-            ):
+            missing = _end_atoms(new.replaces)
+            found = {
+                symbol for symbol in ends if _is_metal_end(symbol, missing)
+            }
+            if not is_gone(neighbor) and (found == ends or "C" not in missing):
                 metals |= found
     if metals:
         logger.warning(
@@ -468,15 +474,27 @@ def _warn_of_hydrides(
         )
 
 
-def _end_atoms(block: Block) -> set[str]:
-    """Return the elements of the atoms at the connection points of a block."""
-    return {block.atoms.symbols[i] for i in block.anchors if i >= 0}
+def _end_atoms(block: Block, ends: Sequence[int] | None = None) -> set[str]:
+    """Return the elements of the atoms at some or all connection points."""
+    anchors = block.anchors if ends is None else block.anchors[ends]
+    return {block.atoms.symbols[i] for i in anchors if i >= 0}
 
 
-def _ends_in_metal(block: Block) -> bool:
-    """Return whether all atoms at the ends of a block are metal atoms."""
-    ends = _end_atoms(block)
-    return bool(ends) and all(map(needs_donor, ends))
+def _is_metal_end(symbol: str, before: AbstractSet[str]) -> bool:
+    """Return whether an atom needs the cap for metal atoms.
+
+    Tin, lead, mercury and a few others form ordinary bonds to carbon as well. For
+    them, the elements that were bonded there ``before`` tell.
+    """
+    return needs_donor(symbol) or (
+        is_metal(atomic_numbers[symbol]) and not before & {"C", "H"}
+    )
+
+
+def _ends_in_metal(block: Block, before: Block) -> bool:
+    """Return whether all ends of a block are metal atoms without another one."""
+    ends, others = _end_atoms(block), _end_atoms(before)
+    return bool(ends) and all(_is_metal_end(end, others) for end in ends)
 
 
 def whole_rods(
@@ -641,7 +659,8 @@ def _cap_towards_neighbors[Kind: Block](
                 "node that is removed is not known before the build"
             )
         both_metal = all(
-            _ends_in_metal(filled(bbs, node)) for node in (first, second)
+            _ends_in_metal(filled(bbs, node), linker)
+            for node in (first, second)
         )
         ends = range(linker.n_connection_points)
         bbs[slot] = cap_ends(
@@ -658,7 +677,11 @@ def _cap_towards_neighbors[Kind: Block](
         cap,
         [end for end, node in enumerate(beyond) if not is_gone(node)],
         metal_cap,
-        [end for end, node in enumerate(beyond) if _ends_in_metal(node)],
+        [
+            end
+            for end, node in enumerate(beyond)
+            if _ends_in_metal(node, linker)
+        ],
     )
 
 

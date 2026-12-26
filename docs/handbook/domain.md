@@ -167,7 +167,8 @@ formate. On a metal atom it would be a hydride, and a warning says so. Metal ato
 a linker mostly bind water, for which there is the block `C_water`. So metal atoms can have a
 cap of their own, `metal_cap`. What decides is the atom that the cap is bonded to, not the
 block that is missing: a linker between a zinc atom and a carbon atom leaves water on one side
-and hydrogen on the other. Where a linker was cut out
+and hydrogen on the other. Tin, lead, bismuth, mercury and their like bind carbon as well. They count as
+metal atoms here unless carbon was bonded to them before. Where a linker was cut out
 of a crystal in the middle of its bond to a metal, as `dabco` was, the cap keeps the longer
 distance. Two water molecules have no room in the place of a linker as short as
 `E_imidazolate`, which is refused, and little in that of `E_pyrazine` or `dabco`, where a
