@@ -95,7 +95,9 @@ def _periodic_bonds(
                 k = order[0]
             a, b = (int(v) for v in pairs[n])
             x, y, z = (images[k] if a == i else -images[k]).tolist()
-            bonds[n] = cif.Bond(a, b, float(lengths[k]), (x, y, z), types[n])
+            bonds[n] = cif.Bond(
+                a, b, float(lengths[k]), (x, y, z), types[int(n)]
+            )
     return bonds
 
 
@@ -162,9 +164,11 @@ class Framework:
     """
 
     # The bonds and, in fractional coordinates, the vectors between their atoms
-    # when the images were given. Frameworks pickled by version 0.2 lack them.
+    # when the images were given, and how many atoms there were. Frameworks
+    # pickled by version 0.2 lack them.
     _imaged_bonds: NDArray[np.int64] | None = None
     _bond_vectors: NDArray[np.float64] | None = None
+    _n_imaged_atoms: int | None = None
 
     def __init__(
         self,
@@ -181,7 +185,7 @@ class Framework:
         self.bonds = bonds.copy()
         self.bond_types = [*bond_types]
         self.info = copy.deepcopy(info)
-        self.bond_images = bond_images
+        self._keep_images(bond_images)
 
         if wrap:
             self.wrap()
@@ -199,10 +203,14 @@ class Framework:
         """
         if self._bond_vectors is None:
             return None
-        return self._images(self.atoms.get_scaled_positions(wrap=False))
+        return self.images_at(self.atoms.get_scaled_positions(wrap=False))
 
     @bond_images.setter
-    def bond_images(self, images: ArrayLike | None) -> None:
+    def bond_images(self, images: NDArray[np.int64] | None) -> None:
+        self._keep_images(images)
+
+    def _keep_images(self, images: ArrayLike | None) -> None:
+        """Remember the images of the bonds with the vectors that they make."""
         if images is None:
             self._imaged_bonds = self._bond_vectors = None
             return
@@ -218,8 +226,11 @@ class Framework:
         self._bond_vectors = fractional[j] - fractional[i] + images
         self._n_imaged_atoms = len(self.atoms)
 
-    def _images(self, fractional: NDArray[np.float64]) -> NDArray[np.int64]:
-        """Return the images of all bonds for given fractional coordinates."""
+    def images_at(self, fractional: NDArray[np.float64]) -> NDArray[np.int64]:
+        """Return the images of all bonds for given fractional coordinates.
+
+        They are guessed where none were given.
+        """
         bonds = np.reshape(self.bonds, (-1, 2))
         wanted = self._wanted_vectors(bonds)
         i, j = bonds.T
@@ -325,7 +336,7 @@ class Framework:
             return _periodic_bonds(
                 cell, fractional, self.bonds, self.bond_types
             )
-        images = self._images(fractional)
+        images = self.images_at(fractional)
         i, j = np.reshape(self.bonds, (-1, 2)).T
         vectors = (fractional[j] + images - fractional[i]) @ cell
         return [
@@ -408,7 +419,7 @@ class Framework:
                 comments.append(f"{name}: {info[key]:.3f}")
         return comments
 
-    def view(self, *args: object, **kwargs: object) -> None:
+    def view(self, *args: Any, **kwargs: Any) -> None:
         """Open the framework atoms in an ASE viewer.
 
         Thin convenience wrapper around :func:`ase.visualize.view` for
@@ -421,5 +432,4 @@ class Framework:
 def bond_images_of(framework: Framework) -> NDArray[np.int64]:
     """Return the images of all bonds, guessed if none were given."""
     fractional = framework.atoms.get_scaled_positions(wrap=False)
-    images: NDArray[np.int64] = framework._images(fractional)
-    return images
+    return framework.images_at(fractional)
