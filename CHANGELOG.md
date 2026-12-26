@@ -492,6 +492,10 @@ methods are the same as well. Please check these points:
   place or a coordinate is not a number, stopped the build with "Eigenvalues did not converge"
   or "matrix contains invalid numeric entries". The error now names the block and the atoms. The
   page refuses files with such blocks when they are uploaded.
+- `Locator` failed for nodes with three connection points if `max_n_slices` was 1 or 2, and
+  for those with four if it was 1, because no trial orientation was left. So did
+  `Builder.build` with such an `accuracy` where the locator decides. One orientation is always
+  tried now, and numbers below 1 are refused with a message that says why.
 
 ### Removed
 

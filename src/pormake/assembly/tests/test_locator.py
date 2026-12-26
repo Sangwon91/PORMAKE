@@ -205,3 +205,29 @@ def test_a_block_with_another_number_of_arms_is_refused(database):
         locator.calculate_rmsd(target, block)
     with pytest.raises(ValueError, match=message):
         locator.locate_with_permutation(target, block, [0, 1, 2])
+
+
+@pytest.mark.parametrize(("net", "block"), [("srs", "N10"), ("dia", "N3")])
+@pytest.mark.parametrize("n_slices", [1, 2])
+def test_the_coarsest_search_tries_one_orientation(
+    database, locator, net, block, n_slices
+):
+    """Few points get fewer trial orientations than others, but not none."""
+    target = make_topology(database, net).unique_local_structures[0]
+    bb = database.get_bb(block)
+    _, permutation, rmsd = locator.locate(target, bb, n_slices)
+    assert sorted(permutation) == list(range(bb.n_connection_points))
+    assert np.isfinite(rmsd)
+    together = locator.calculate_rmsds(target, [bb], n_slices)
+    assert together == pytest.approx([rmsd])
+
+
+@pytest.mark.parametrize("n_slices", [0, -1])
+def test_a_search_without_orientations_is_refused(database, locator, n_slices):
+    target = make_topology(database, "pcu").unique_local_structures[0]
+    bb = database.get_bb("N16")
+    message = f"at least one value for every angle, not {n_slices}"
+    with pytest.raises(ValueError, match=message):
+        locator.locate(target, bb, n_slices)
+    with pytest.raises(ValueError, match=message):
+        locator.calculate_rmsds(target, [bb], n_slices)

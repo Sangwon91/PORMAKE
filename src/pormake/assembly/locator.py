@@ -127,8 +127,13 @@ def _trial_rotations(n_slices: int) -> "list[Rotation]":
 
 def _n_slices(n_points: int, max_n_slices: int) -> int:
     """Return the slices per angle. Few points need few trial orientations."""
+    if max_n_slices < 1:
+        raise ValueError(
+            "The search for the best fit needs at least one value for every "
+            f"angle, not {max_n_slices}"
+        )
     reduction = {2: max_n_slices - 1, 3: 2, 4: 1}
-    return max_n_slices - reduction.get(n_points, 0)
+    return max(1, max_n_slices - reduction.get(n_points, 0))
 
 
 @functools.lru_cache(maxsize=16)
@@ -275,7 +280,8 @@ class Locator:
             Controls the Euler-angle grid resolution. The effective
             number of slices per angle is reduced for slots with few
             connection points (2, 3, or 4) and equals ``max_n_slices``
-            otherwise. Larger values trade speed for accuracy.
+            otherwise. It is at least 1. Larger values trade speed for
+            accuracy.
 
         Returns
         -------
