@@ -258,7 +258,8 @@ class Database:
             then of edges come first, since most materials have such nets.
             Nets that RCSR names after another one, such as ``pcu-a``, follow,
             and at the end those that need the option ``copies`` of
-            :meth:`get_topology`.
+            :meth:`get_topology`. A net with two names, such as ``raf`` and
+            ``raa``, is there once, by the name that RCSR uses.
 
         Raises
         ------
@@ -269,7 +270,7 @@ class Database:
         --------
         >>> found = Database().find_topologies([3, 4], periodicity=3)
         >>> [net.name for net in found[:5]]
-        ['bor', 'ctn', 'mhq', 'pto', 'tbo']
+        ['bor', 'ctn', 'pto', 'tbo', 'dmd']
         """
         if isinstance(coordination_numbers, Integral | int):
             coordination_numbers = [int(coordination_numbers)]

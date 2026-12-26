@@ -13,7 +13,7 @@
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
 | Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 235 | XYZ with `X` atoms and a bond list |
 | Older files of 53 of them | `src/pormake/database/bbs_before_repair/` | 53 | The same, see [below](#blocks-that-lacked-atoms) |
-| Rods, sheets and three linkers for them | `src/pormake/database/periodic_bbs/` | 1,704 rods, 407 sheets | The same, rods and sheets as extended XYZ with a lattice, and `index.tsv`, see [below](#rods-and-sheets-from-crystals) |
+| Rods, sheets and three linkers for them | `src/pormake/database/periodic_bbs/` | 1,695 rods, 406 sheets | The same, rods and sheets as extended XYZ with a lattice, and `index.tsv`, see [below](#rods-and-sheets-from-crystals) |
 | Symmetry operations | `src/pormake/nets/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
 
 `Database` finds the first two by file name. `load_periodic_block` in
@@ -49,7 +49,9 @@ a `KeyError`. If RCSR is needed but cannot be reached, the error is a
 `Database.find_topologies(coordination_numbers)` searches the same places, but does not need
 RCSR: without a network, it warns and searches the files at hand. It reads descriptions, and
 builds a `Topology` only for rods and for records that list no edges, to leave out those that
-contradict themselves. Three nets are listed although they do not load, because finding
+contradict themselves. Six bundled nets are there twice, with an old name and with that of RCSR, and nine more
+as soon as RCSR is at hand (`RCSR_NAMES` in `src/pormake/database/net_search.py`). Both names load, but the search gives
+only the one of RCSR. Three nets are listed although they do not load, because finding
 out would take a second or more for each search: `kpc-a`, `laf` and `qyc`.
 
 ## RCSR
@@ -225,16 +227,19 @@ Two things to know before you use one:
 
 A crystal can be built again from its blocks and still have wrong atoms, because the blocks have the
 same mistakes. So `.github/scripts/judge_blocks.py` looks at each block by itself. It asks for composition
-and bonds, not for accuracy: a block whose atoms are right but lie a little off stays.
+and bonds, not for accuracy: a block whose atoms are right but lie a little off stays. Where they lie
+farther off than the error of a crystal, two places of an atom are mixed, and it goes.
 
 - Atoms are not nearer than any bond between them, and oxygen or fluorine atoms not nearer than
   1.7 ångström. Otherwise they are two places of one atom.
 - C, N, O, P, S and others have no more neighbours than bonds, and no angle below 75 degrees.
 - Carbon has the shape that goes with its number of neighbours. If one is missing, it is hydrogen.
+- A carboxylate has C–O from 1.08 to 1.48 ångström and an angle of at most 150 degrees. Carbon next to a
+  double bond is flat, and a ring of three atoms has single bonds.
 - Carbon on a metal atom has a triple bond, or belongs to a ring on a metal that forms such bonds.
   Otherwise it is oxygen or nitrogen.
 
-Of the first 2,240 blocks, 126 were taken out, four of them by hand. 26 only lacked hydrogen whose place
+Of the first 2,240 blocks, 136 were taken out, four of them by hand. 26 only lacked hydrogen whose place
 is certain, and got it: `note=` in the file says so. Hydrogen is certain in CH, CH2, NH2 on a metal atom and
 phosphite, but not in a methyl group, which can turn.
 
@@ -250,7 +255,8 @@ How good the rules are was measured with mistakes put into blocks that are right
 | No hydrogen on NH2 | 10 of 21 |
 | Nitrogen in the place of CH in a ring | 0 of 191 |
 
-Among the 891 ordinary blocks, nine are refused, and at least two of them, `E101` and `E141`, wrongly.
+Among the 891 ordinary blocks, nine are refused. Six of them are [doubtful](#blocks-that-are-doubtful). The
+others, `E131`, `N210` and `N546`, have the right atoms, a little farther off than the rules allow.
 If all hydrogen on C, N and P is taken from the 865 blocks that have it, 664 get it back completely,
 half of them within 0.02 ångström and 95 of 100 within 0.27. No block gets too much.
 Two things are not judged, because nothing in the file tells: hydrogen on oxygen and lost

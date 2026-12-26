@@ -1,6 +1,7 @@
 name	reason	instead
 R55	without 4 hydrogen atoms on P	R13
 R86	O-O of 1.58 Å	
+R100	C-O of 1.59 Å	
 R201	without 2 hydrogen atoms on N	R204
 R206	C in the place of N in a cyanide	
 R207	without 8 hydrogen atoms on P	R32
@@ -16,9 +17,12 @@ R375	O-O of 1.24 Å
 R379	P with too many neighbours (HHOOO); H-P-O of 74°	
 R416	O-O of 0.93 Å	
 R447	C with two neighbours that suits no group	
+R523	C-O of 1.56 Å	
+R555	C-O of 1.51 Å; C-O of 1.49 Å	
 R587	without 2 hydrogen atoms on P	R13
 R596	without 6 hydrogen atoms on N, whose places are not certain	
 R598	O-O of 1.25 Å	
+R603	O-C-O of 166°	
 R624	without 6 hydrogen atoms on N, whose places are not certain	
 R658	O with too many neighbours (HHH)	
 R664	O-O of 1.64 Å; O-O of 1.01 Å; O-O of 0.80 Å	
@@ -32,10 +36,12 @@ R727	C with two neighbours that suits no group; N with metal atoms only
 R732	without 24 hydrogen atoms on C, whose places are not certain	
 R754	C with two neighbours that suits no group	
 R789	O-O of 0.99 Å	
+R855	C-O of 1.05 Å	
 R867	O-O of 0.96 Å	
 R872	O-O of 1.29 Å; O-O of 1.40 Å; O-O of 1.66 Å	
 R879	without 10 hydrogen atoms on C, whose places are not certain	
 R906	O-O of 1.07 Å; H-O-O of 55°	
+R913	C-O of 1.01 Å	
 R939	O-O of 0.95 Å	
 R959	O-O of 1.11 Å	
 R974	O with too many neighbours (CHH)	
@@ -56,8 +62,10 @@ R1092	C-N of 0.99 Å; C with two neighbours that suits no group
 R1109	C in the place of N in a cyanide	
 R1111	hydrogen on two places of each tetrazole ring, which has one	R1006
 R1117	C-C-H of 50°	R1116
+R1170	C-O of 1.08 Å	
 R1209	O-O of 0.90 Å	
 R1221	without 4 hydrogen atoms on P	R32
+R1234	C-O of 1.04 Å	
 R1254	O-O of 1.60 Å	
 R1267	O-O of 0.97 Å	
 R1271	C with two neighbours that suits no group	
@@ -92,12 +100,14 @@ R1719	a sulfonate group without one of its O atoms	R1720
 R1722	O-O of 1.58 Å; O-O of 1.65 Å; O-O of 1.59 Å	
 R1723	O-O of 1.61 Å; O-O of 1.60 Å; B with too many neighbours (OOOOOOOO)	
 R1728	C with three neighbours that suits no group	
+R1735	ring of C, C and O with a bond of 1.30 Å	
 R1762	Si with too many neighbours (OOOOOOOO); O-Si-O of 65°; O-Si-O of 72°	
 R1776	O-O of 0.80 Å	
 R1787	C with two neighbours that suits no group	
 S19	without 8 hydrogen atoms on C and N	S14
 S40	C in the place of N in a cyanide	
 S65	without 2 hydrogen atoms on N	S14
+S84	CH next to a double bond that is not flat	
 S129	K-K of 2.84 Å	
 S161	O-O of 1.50 Å	
 S169	Cl-Cl of 1.36 Å	
