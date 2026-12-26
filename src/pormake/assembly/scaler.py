@@ -9,7 +9,7 @@ of the edges and the angles between them, and solves it with an analytic
 gradient driving SciPy's L-BFGS-B optimizer.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import combinations_with_replacement
 from typing import TYPE_CHECKING, Literal, NamedTuple, overload
@@ -23,7 +23,14 @@ from numpy.typing import NDArray
 from ..nets.topology import Topology
 from ..platform.ase_values import cell_of
 from ..platform.log import logger
-from .edge_ends import Blocks, EdgeEnds, Permutations, filled, resolve_edge_ends
+from .edge_ends import (
+    Blocks,
+    EdgeEnds,
+    Permutations,
+    filled,
+    resize,
+    resolve_edge_ends,
+)
 from .layers import finite_axes
 
 if TYPE_CHECKING:
@@ -67,7 +74,7 @@ MIN_STIFFNESS = 0.2
 type LooseCell = Literal["volume", "shape"]
 
 
-class ScalerResult(scipy.optimize.OptimizeResult):
+class _ScalerResult(scipy.optimize.OptimizeResult):
     """What the optimizer returns, and what the blocks leave open of the cell.
 
     Attributes
@@ -189,7 +196,7 @@ class Scaler:
         bbs: Blocks,
         perms: Permutations,
         return_result: Literal[True],
-    ) -> tuple[Topology, ScalerResult]: ...
+    ) -> tuple[Topology, _ScalerResult]: ...
 
     def scale(
         self,
@@ -197,7 +204,7 @@ class Scaler:
         bbs: Blocks,
         perms: Permutations,
         return_result: bool = False,
-    ) -> Topology | tuple[Topology, ScalerResult]:
+    ) -> Topology | tuple[Topology, _ScalerResult]:
         """Rescale a topology to match its assigned building blocks.
 
         Forms length/angle targets from the building blocks placed on
@@ -228,7 +235,7 @@ class Scaler:
         scaled_topology : pormake.nets.topology.Topology
             A rescaled copy of ``topology`` with updated cell, positions,
             and neighbor list.
-        result : ScalerResult
+        result : scipy.optimize.OptimizeResult
             The optimizer result, returned only when ``return_result``
             is ``True``. Its ``fun`` is the remaining misfit, and its
             ``loose_cell`` is what the building blocks do not determine of
@@ -497,7 +504,7 @@ def _minimize(
     regular: NDArray[np.float64],
     spokes: _Spokes,
     goal: _Goal,
-) -> ScalerResult:
+) -> _ScalerResult:
     """Return the result of minimizing :func:`_objective`.
 
     A symmetric net can be on the ridge between two equal optima, where
@@ -523,7 +530,7 @@ def _minimize(
         method="L-BFGS-B",
         options=SOLVER_OPTIONS,
     )
-    result = ScalerResult()
+    result = _ScalerResult()
     result.update(found)
     x[free] = result.x
     result.x = x
@@ -631,36 +638,3 @@ def _edge_lengths(
     """Return the length of every spoke for given positions and cell."""
     fractional = scaled[spokes.stop] - scaled[spokes.start] + spokes.image
     return np.linalg.norm(fractional @ cell, axis=1)
-
-
-def resize(
-    topology: Topology,
-    edges: Iterable[EdgeEnds],
-    scaled_positions: NDArray[np.float64],
-    cell: NDArray[np.float64],
-) -> Topology:
-    """Return a copy of a topology with new node positions and cell.
-
-    Edge slots are put back halfway between their nodes, and the neighbor
-    list keeps its order so that permutations found on the original
-    topology stay valid.
-    """
-    positions = scaled_positions @ cell
-    neighbors: list[list[tuple[int, NDArray[np.float64]]]] = [
-        [(0, np.zeros(3))] * len(topology.neighbor_list[slot])
-        for slot in range(topology.n_slots)
-    ]
-    for edge in edges:
-        i, j = edge.nodes
-        span = positions[j] - positions[i] + np.array(edge.image) @ cell
-
-        positions[edge.slot] = positions[i] + 0.5 * span
-        neighbors[edge.slot] = [(i, -0.5 * span), (j, 0.5 * span)]
-        neighbors[i][edge.connections[0]] = (edge.slot, 0.5 * span)
-        neighbors[j][edge.connections[1]] = (edge.slot, -0.5 * span)
-
-    scaled_topology = topology.copy()
-    scaled_topology.atoms.set_positions(positions)
-    scaled_topology.atoms.set_cell(cell)
-    scaled_topology.neighbor_list.set_data(neighbors)
-    return scaled_topology

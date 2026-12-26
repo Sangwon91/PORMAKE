@@ -26,7 +26,6 @@ single linkers, but a rod goes through all layers and is taken out of each.
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from numbers import Integral
 from typing import Literal, cast
 
 import ase
@@ -43,7 +42,7 @@ from ..nets.topology import Topology
 from ..platform.ase_values import symbols_of
 from ..platform.log import logger
 from .cap_places import place_caps, usual_radius
-from .edge_ends import filled
+from .edge_ends import filled, read_slots
 
 # Atoms closer than this many times the sum of their covalent radii are bonded.
 BOND_SCALE = 1.2
@@ -550,26 +549,6 @@ def whole_rods(
                     chosen.add(node)
                     waiting.append(node)
     return sorted(chosen)
-
-
-def read_slots(given: object) -> list[int]:
-    """Return the slots that a user named, one or several, as a list.
-
-    Parameters
-    ----------
-    given : object
-        What the user gave: a whole number, or an iterable of them.
-
-    Raises
-    ------
-    ValueError
-        If it is anything else.
-    """
-    slots = list(given) if isinstance(given, Iterable) else [given]
-    whole = [int(slot) for slot in slots if isinstance(slot, Integral)]
-    if len(whole) < len(slots):
-        raise ValueError(f"Slots must be whole numbers, not {slots}")
-    return whole
 
 
 def _check_slots(

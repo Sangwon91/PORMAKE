@@ -15,9 +15,15 @@ from ..platform.log import logger
 from . import settling
 from .contacts import CLASH_FRACTION
 from .draft import SAME_STRAIN, Draft, connect
-from .edge_ends import Blocks, EdgeEnds, Permutations, filled, list_joints
+from .edge_ends import (
+    Blocks,
+    EdgeEnds,
+    Permutations,
+    filled,
+    list_joints,
+    resize,
+)
 from .layers import finite_axes, pack
-from .scaler import resize
 from .task import Task
 
 

@@ -23,6 +23,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..platform import cif
+from ..platform.ase_values import cell_of
 from .owners import find_owners
 
 # Above this length (angstrom) a second image of a pair is no bond of its own.
@@ -99,6 +100,16 @@ def _periodic_bonds(
                 a, b, float(lengths[k]), (x, y, z), types[int(n)]
             )
     return bonds
+
+
+def _guess_images(
+    cell: NDArray[np.float64],
+    fractional: NDArray[np.float64],
+    bonds: NDArray[np.int64],
+) -> NDArray[np.int64]:
+    """Return the images of bonds of which only the atoms are known."""
+    found = _periodic_bonds(cell, fractional, bonds, ["S"] * len(bonds))
+    return np.array([bond.image for bond in found], dtype=int).reshape(-1, 3)
 
 
 class Framework:
@@ -203,7 +214,7 @@ class Framework:
         """
         if self._bond_vectors is None:
             return None
-        return self.images_at(self.atoms.get_scaled_positions(wrap=False))
+        return self._images(self.atoms.get_scaled_positions(wrap=False))
 
     @bond_images.setter
     def bond_images(self, images: NDArray[np.int64] | None) -> None:
@@ -226,25 +237,16 @@ class Framework:
         self._bond_vectors = fractional[j] - fractional[i] + images
         self._n_imaged_atoms = len(self.atoms)
 
-    def images_at(self, fractional: NDArray[np.float64]) -> NDArray[np.int64]:
-        """Return the images of all bonds for given fractional coordinates.
-
-        They are guessed where none were given.
-        """
+    def _images(self, fractional: NDArray[np.float64]) -> NDArray[np.int64]:
+        """Return the images of all bonds for given fractional coordinates."""
         bonds = np.reshape(self.bonds, (-1, 2))
         wanted = self._wanted_vectors(bonds)
         i, j = bonds.T
         images = np.rint(wanted - (fractional[j] - fractional[i]))
         if len(unknown := np.flatnonzero(np.isnan(wanted[:, 0]))):
-            images[unknown] = [
-                bond.image
-                for bond in _periodic_bonds(
-                    self.atoms.cell.array,
-                    fractional,
-                    bonds[unknown],
-                    ["S"] * len(unknown),
-                )
-            ]
+            images[unknown] = _guess_images(
+                cell_of(self.atoms), fractional, bonds[unknown]
+            )
         return images.astype(int)
 
     def _wanted_vectors(self, bonds: NDArray[np.int64]) -> NDArray[np.float64]:
@@ -336,7 +338,7 @@ class Framework:
             return _periodic_bonds(
                 cell, fractional, self.bonds, self.bond_types
             )
-        images = self.images_at(fractional)
+        images = self._images(fractional)
         i, j = np.reshape(self.bonds, (-1, 2)).T
         vectors = (fractional[j] + images - fractional[i]) @ cell
         return [
@@ -431,5 +433,9 @@ class Framework:
 
 def bond_images_of(framework: Framework) -> NDArray[np.int64]:
     """Return the images of all bonds, guessed if none were given."""
+    images = framework.bond_images
+    if images is not None:
+        return images
     fractional = framework.atoms.get_scaled_positions(wrap=False)
-    return framework.images_at(fractional)
+    bonds = np.reshape(framework.bonds, (-1, 2))
+    return _guess_images(cell_of(framework.atoms), fractional, bonds)

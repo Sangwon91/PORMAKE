@@ -26,13 +26,13 @@ from .capping import (
     as_block,
     cap_ends,
     is_at_metal,
-    read_slots,
     suit_caps,
     vacancy,
     warn_of_hydrides,
 )
 from .contacts import CLASH_FRACTION
 from .doubts import describe_overlap, measure_contact
+from .edge_ends import read_slots
 from .framework import Framework
 from .owners import blocks_of
 from .whole_framework import Cut, Whole, edges_of, inner_ends

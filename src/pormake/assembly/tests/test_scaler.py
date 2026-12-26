@@ -4,12 +4,11 @@ import numpy as np
 import pytest
 
 from pormake import Builder, Scaler, Topology
-from pormake.assembly.edge_ends import resolve_edge_ends
+from pormake.assembly.edge_ends import resize, resolve_edge_ends
 from pormake.assembly.scaler import (
     _collect_spokes,
     _pair_spokes,
     _strain,
-    resize,
 )
 from pormake.nets.net import NetDescription, NetNode
 

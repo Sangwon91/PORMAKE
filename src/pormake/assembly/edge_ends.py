@@ -8,6 +8,7 @@ once here, from slot indices, instead of being searched for in every stage.
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from numbers import Integral
 from typing import NamedTuple
 
 import numpy as np
@@ -88,6 +89,26 @@ class JointEnds(NamedTuple):
     other: int
     other_point: int
     image: Image
+
+
+def read_slots(given: object) -> list[int]:
+    """Return the slots that a user named, one or several, as a list.
+
+    Parameters
+    ----------
+    given : object
+        What the user gave: a whole number, or an iterable of them.
+
+    Raises
+    ------
+    ValueError
+        If it is anything else.
+    """
+    slots = list(given) if isinstance(given, Iterable) else [given]
+    whole = [int(slot) for slot in slots if isinstance(slot, Integral)]
+    if len(whole) < len(slots):
+        raise ValueError(f"Slots must be whole numbers, not {slots}")
+    return whole
 
 
 def filled[Item](items: Sequence[Item | None], slot: int) -> Item:
@@ -179,3 +200,36 @@ def _connection_towards(topology: Topology, slot: int, end: Neighbor) -> int:
         if neighbor.index == slot
     ]
     return min(entries)[1]
+
+
+def resize(
+    topology: Topology,
+    edges: Iterable[EdgeEnds],
+    scaled_positions: NDArray[np.float64],
+    cell: NDArray[np.float64],
+) -> Topology:
+    """Return a copy of a topology with new node positions and cell.
+
+    Edge slots are put back halfway between their nodes, and the neighbor
+    list keeps its order so that permutations found on the original
+    topology stay valid.
+    """
+    positions = scaled_positions @ cell
+    neighbors: list[list[tuple[int, NDArray[np.float64]]]] = [
+        [(0, np.zeros(3))] * len(topology.neighbor_list[slot])
+        for slot in range(topology.n_slots)
+    ]
+    for edge in edges:
+        i, j = edge.nodes
+        span = positions[j] - positions[i] + np.array(edge.image) @ cell
+
+        positions[edge.slot] = positions[i] + 0.5 * span
+        neighbors[edge.slot] = [(i, -0.5 * span), (j, 0.5 * span)]
+        neighbors[i][edge.connections[0]] = (edge.slot, 0.5 * span)
+        neighbors[j][edge.connections[1]] = (edge.slot, -0.5 * span)
+
+    scaled_topology = topology.copy()
+    scaled_topology.atoms.set_positions(positions)
+    scaled_topology.atoms.set_cell(cell)
+    scaled_topology.neighbor_list.set_data(neighbors)
+    return scaled_topology
