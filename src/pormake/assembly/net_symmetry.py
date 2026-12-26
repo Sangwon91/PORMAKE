@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 
 from ..nets.operations import NetGroup, NetSlots, subgroups_of
 from ..nets.topology import Topology
-from .joint_symmetry import _subset_elements
+from .group_elements import subset_elements
 
 # How many groups are listed at most.
 MAX_GROUPS = 60
@@ -139,7 +139,7 @@ class NetSymmetry:
             return n_sets, -len(members), next(count), group, members
 
         count = itertools.count()
-        members = _subset_elements(self.group, start)
+        members = subset_elements(self.group, start)
         largest = self.group.subgroup(np.asarray(start))
         queue = [entry(largest, members)]
         seen = {np.sort(members).tobytes()}
@@ -151,7 +151,7 @@ class NetSymmetry:
             if group.order == 1:
                 continue
             for _, elements, _ in subgroups_of(group):
-                smaller = members[_subset_elements(group, elements)]
+                smaller = members[subset_elements(group, elements)]
                 key = np.sort(smaller).tobytes()
                 if key not in seen:
                     seen.add(key)

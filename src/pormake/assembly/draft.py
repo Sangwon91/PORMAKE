@@ -19,13 +19,7 @@ from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
 from . import settling
 from .contacts import closest_contact, has_room, number_parts, total_overlap
-from .edge_ends import (
-    Blocks,
-    EdgeEnds,
-    Permutations,
-    filled,
-    list_joints,
-)
+from .edge_ends import Blocks, EdgeEnds, Permutations, filled, list_joints
 from .orientation import LONELY_WEIGHT
 from .twist import (
     CLASH_WEIGHT,

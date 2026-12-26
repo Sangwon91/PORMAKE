@@ -87,12 +87,6 @@ MAX_LINES = 1000
 # Modules that were longer already, and how many lines they may have. Lower the
 # number when a module gets shorter, and add none.
 LONG_MODULES = {
-    "assembly/equivalence.py": 1500,
-    "assembly/joint_symmetry.py": 1100,
-    "assembly/methyl_symmetry.py": 1150,
-    "assembly/rigid_blocks.py": 1950,
-    "assembly/settling.py": 1550,
-    "assembly/twist.py": 1350,
     "database/graph_isomorphism.py": 1250,
     "decomposer/disorder.py": 1200,
     "nets/connectivity.py": 1300,

@@ -16,10 +16,12 @@ from ..platform.log import logger
 from .choice import nearly
 from .draft import Draft, connect, groups_of
 from .edge_ends import Blocks, EdgeEnds, filled
-from .equivalence import Linkers, arrange_linkers, max_energy, typed_by_blocks
+from .equivalence import arrange_linkers, max_energy, typed_by_blocks
 from .fits import superimpose
+from .linker_states import Linkers
 from .methyl import turn_methyls
-from .methyl_symmetry import SAME_CONTACT, turn_together
+from .methyl_choice import SAME_CONTACT
+from .methyl_symmetry import turn_together
 from .task import Task
 from .twist import connection_groups
 

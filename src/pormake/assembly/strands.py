@@ -10,7 +10,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .contacts import row_codes, touching_pairs
-from .rigid_blocks import Arrangement, RigidBlocks
+from .moving_vectors import Arrangement
+from .rigid_blocks import RigidBlocks
 
 # In how many steps the way from one arrangement to the other is looked at.
 WAY_STEPS = 32

@@ -22,7 +22,7 @@ from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
 from .choice import SAME_COST, Problem, Rated, first_lowest, nearly
 from .edge_ends import Blocks, filled
-from .equivalence import SAME_ATOM, SAME_SHAPE
+from .linker_states import SAME_ATOM, SAME_SHAPE
 from .net_symmetry import symmetry_of
 
 # If a group leaves more combinations than this, single sets of nodes are

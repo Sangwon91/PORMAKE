@@ -16,9 +16,7 @@ Angles are measured from a direction that the other atoms of the block give, and
 never from the hydrogen atoms, since how these are drawn means nothing.
 """
 
-import heapq
-import itertools
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import NamedTuple
 
 import numpy as np
@@ -26,47 +24,51 @@ from ase.data import vdw_radii
 from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
-from ..nets.operations import NetGroup, subgroups_of
-from ..platform.time_limit import check_time
+from ..nets.operations import NetGroup
 from .atom_symmetry import PlacedAtoms, atom_kinds
 from .choice import SAME_COST, nearly
 from .contacts import CLASH_FRACTION, clash_radii, touching_pairs
 from .edge_ends import Blocks, filled
-from .joint_symmetry import _subset_elements
 from .methyl import gather_methyls, moved_blocks
+from .methyl_choice import (
+    MethylImages,
+    Ratings,
+    best_choice,
+    choose,
+    count_different,
+    leaders,
+)
 from .twist import CLASH_WEIGHT
 
 # Angles (degrees) between the turns that are compared. Mirror planes ask for
 # multiples of 30.
 STEP = 5
 N_STATES = 120 // STEP
+
 # Then every set of groups that may turn freely tries these smaller turns. The
 # first of equally good ones is taken, so they begin with none.
 SMALL_STEPS = np.array([0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0])
+
 # Where the opposite of each is.
 OPPOSITE = np.array([0, 2, 1, 4, 3, 6, 5])
+
 # Hydrogen atoms keep this much more distance than the least that is no overlap,
 # as a fraction of the van der Waals distance. Otherwise many would lie right at
 # the limit, and rounding would decide whether they overlap.
 MARGIN = 0.005
+
 # How much more an overlap counts with atoms of other blocks than within a block,
 # which is not part of the closest contact that the user sees.
 OTHER_BLOCK_WEIGHT = 4.0
+
 # Where nothing overlaps, atoms still repel each other, with the inverse
 # twelfth power of the distance. This is the weight against overlaps.
 REPULSION_WEIGHT = 0.01
-# Closest contacts that differ by no more than this are equally good.
-SAME_CONTACT = 0.002
 
-# How many groups of operations are tried at most.
-MAX_GROUPS = 100
 # With more operations times methyl groups, all copies in the smallest cell turn
 # alike, to save memory.
 MAX_IMAGES = 1_000_000
-# If more sets of groups than this can turn, not every turn of the first is
-# tried as the start of a search.
-MAX_THOROUGH = 30
-MAX_SWEEPS = 20
+
 # Pairs that are rated at once, to save memory.
 CHUNK = 256
 
@@ -74,22 +76,18 @@ CHUNK = 256
 # others count less by a factor of e for every so many angstrom.
 MIN_ARM = 0.3
 FADING = 0.3
+
 # The directions of the atoms around an axis may cancel each other to this
 # fraction and still give one.
 MIN_DIRECTION = 0.05
+
 # In radians.
 ODD_ANGLE = 0.271828
+
 # Three hydrogen atoms seen along the axis are 120 degrees apart. If they are off by
 # more than this, they are no methyl group, whatever else they are.
 MAX_UNEVEN = 30.0
 HYDROGEN = vdw_radii[1]
-
-
-#: Takes states, hands and turns, and returns the states of the images.
-type _Move = Callable[
-    [NDArray[np.int64], NDArray[np.float64], NDArray[np.float64]],
-    NDArray[np.int64],
-]
 
 
 class _Groups(NamedTuple):
@@ -141,30 +139,6 @@ class _Groups(NamedTuple):
         tops = self.centers + self.along[:, None] * self.axes
         hydrogen: NDArray[np.float64] = tops[:, None, None] + arms
         return hydrogen
-
-
-class _Images(NamedTuple):
-    """What the operations of a group do to methyl groups.
-
-    Attributes
-    ----------
-    groups : numpy.ndarray of int, shape (g, m)
-        The methyl group that each one is mapped to.
-    hands : numpy.ndarray of shape (g,)
-        -1 for operations that turn a left hand into a right one, else 1.
-    turns : numpy.ndarray of shape (g, m)
-        A group at angle ``a`` is mapped to one at angle ``hand * a + turn``.
-    """
-
-    groups: NDArray[np.integer]
-    hands: NDArray[np.float64]
-    turns: NDArray[np.float64]
-
-    def subset(self, members: NDArray[np.int64]) -> "_Images":
-        """Return the images under some of the operations."""
-        return _Images(
-            self.groups[members], self.hands[members], self.turns[members]
-        )
 
 
 class _StillAtoms(NamedTuple):
@@ -255,48 +229,6 @@ class _Neighbors(NamedTuple):
         shifts = shifts[rows] + centers[second] - centers[own[copied[second]]]
         pairs = _GroupPairs(copied[first], copied[second], shifts, away[rows])
         return _Neighbors(others, pairs, 0.5 * self.weight)
-
-
-class _Ratings(NamedTuple):
-    """What the states of single groups and of pairs cost.
-
-    The first axis of both tables has three entries: the energy, how much atoms
-    overlap, and the closest contact with another block.
-
-    Attributes
-    ----------
-    own : numpy.ndarray of shape (3, m, k)
-        For each group with the atoms that do not turn.
-    first, second : numpy.ndarray of int, shape (p,)
-        Pairs of groups that may touch.
-    pairs : numpy.ndarray of shape (3, p, k, k)
-        For these.
-    """
-
-    own: NDArray[np.float64]
-    first: NDArray[np.int64]
-    second: NDArray[np.int64]
-    pairs: NDArray[np.float64]
-
-    def of(self, states: NDArray[np.int64]) -> tuple[float, float, float]:
-        """Return the three numbers for one state of every group."""
-        own = self.own[:, np.arange(len(states)), states]
-        rows = np.arange(len(self.first))
-        pairs = self.pairs[:, rows, states[self.first], states[self.second]]
-        return (
-            float(own[0].sum() + pairs[0].sum()),
-            float(own[1].sum() + pairs[1].sum()),
-            float(min(own[2].min(), pairs[2].min(initial=1.0))),
-        )
-
-
-class _Choice(NamedTuple):
-    """States of all groups that some operations keep, and what they cost."""
-
-    states: NDArray[np.int64]
-    energy: float
-    overlap: float
-    contact: float
 
 
 def turn_together(
@@ -440,7 +372,7 @@ class _Turned(NamedTuple):
     different : int
         The number of atoms that these leave different.
     energy, overlap : float
-        See :class:`_Ratings`.
+        See :class:`Ratings`.
     starts : numpy.ndarray of shape (m, 3)
         The directions from which their angles are measured.
     angles : numpy.ndarray of shape (m,)
@@ -494,11 +426,11 @@ def _turn_by(
         return images % N_STATES
 
     fixed = placed.count_fixed(group) + _count_fixed_hydrogen(images)
-    members, choice = _best_choice(
+    members, choice = best_choice(
         group, images, fixed, _rate(groups, angles, around), coarse
     )
     images = images.subset(members)
-    lead, hands, turns = _leaders(images)
+    lead, hands, turns = leaders(images)
     chosen = angles[np.arange(m), choice.states]
     chosen = hands * chosen[lead] + turns
 
@@ -510,7 +442,7 @@ def _turn_by(
         """Return the same for small turns."""
         return np.where(hands > 0, states, OPPOSITE[states])
 
-    refined = _choose(
+    refined = choose(
         _rate(groups, chosen[:, None] + SMALL_STEPS, around),
         images,
         fine,
@@ -520,15 +452,12 @@ def _turn_by(
     assert refined is not None
     return _Turned(
         len(members),
-        _count_different(fixed, members),
+        count_different(fixed, members),
         refined.energy,
         refined.overlap,
         groups.starts,
         chosen + SMALL_STEPS[refined.states],
     )
-
-
-# --- Groups and their images ------------------------------------------------
 
 
 def _kinds_of_atoms(bbs: Sequence[BuildingBlock]) -> NDArray[np.int64]:
@@ -692,18 +621,18 @@ def _images_of(
     groups: _Groups,
     images: NDArray[np.integer],
     operations: NDArray[np.float64],
-) -> _Images:
-    """Return what operations do to methyl groups, as :class:`_Images`."""
+) -> MethylImages:
+    """Return what operations do to methyl groups, as :class:`MethylImages`."""
     moved = np.einsum("mi,gij->gmj", groups.starts, operations)
     turns = np.arctan2(
         np.einsum("gmi,gmi->gm", moved, groups.sides[images]),
         np.einsum("gmi,gmi->gm", moved, groups.starts[images]),
     )
     hands = np.sign(np.linalg.det(operations))
-    return _Images(images, hands, np.degrees(turns))
+    return MethylImages(images, hands, np.degrees(turns))
 
 
-def _count_fixed_hydrogen(images: _Images) -> NDArray[np.int64]:
+def _count_fixed_hydrogen(images: MethylImages) -> NDArray[np.int64]:
     """Return how many of their hydrogen atoms stay under each operation.
 
     A mirror plane along the axis of a group holds one of its atoms, and a
@@ -715,34 +644,6 @@ def _count_fixed_hydrogen(images: _Images) -> NDArray[np.int64]:
     fixed[1:][images.hands[1:] > 0] = 0
     fixed[0] *= 3
     return fixed
-
-
-def _count_different(
-    fixed: NDArray[np.int64], members: NDArray[np.int64]
-) -> int:
-    """Return how many different atoms some operations leave."""
-    return round(float(np.mean(fixed[members])))
-
-
-def _leaders(
-    images: _Images,
-) -> tuple[NDArray[np.integer], NDArray[np.float64], NDArray[np.float64]]:
-    """Return the first image of each methyl group and what leads back.
-
-    Returns
-    -------
-    lead : numpy.ndarray of int, shape (m,)
-        The equivalent group with the lowest number.
-    hands, turns : numpy.ndarray of shape (m,)
-        Those of an operation that maps this one to the group.
-    """
-    lead = images.groups.min(axis=0)
-    everyone = np.arange(len(lead))
-    element = np.argmax(images.groups[:, lead] == everyone, axis=0)
-    return lead, images.hands[element], images.turns[element, lead]
-
-
-# --- Costs ------------------------------------------------------------------
 
 
 def _find_neighbors(
@@ -785,8 +686,8 @@ def _find_neighbors(
 
 def _rate(
     groups: _Groups, angles: NDArray[np.float64], around: _Neighbors
-) -> _Ratings:
-    """Rate the methyl groups at some angles each, as :class:`_Ratings`."""
+) -> Ratings:
+    """Rate the methyl groups at some angles each, as :class:`Ratings`."""
     hydrogen = groups.hydrogen(angles)
     m, k = angles.shape
     number, there, radii, away = around.others
@@ -813,7 +714,7 @@ def _rate(
             steps, 2 * HYDROGEN, away[part, None, None], (-2, -1)
         )
     both[:2] *= around.weight
-    return _Ratings(own, first, second, both)
+    return Ratings(own, first, second, both)
 
 
 def _costs(
@@ -847,276 +748,3 @@ def _costs(
     repulsion = REPULSION_WEIGHT * np.sum(ratios**-12 - 1, axis=axes)
     contacts = np.where(away, ratios.min(axis=axes), 1.0)
     return wary + repulsion, overlap, contacts
-
-
-# --- Choice -----------------------------------------------------------------
-
-
-def _best_choice(
-    group: NetGroup,
-    images: _Images,
-    fixed: NDArray[np.int64],
-    ratings: _Ratings,
-    move: _Move,
-) -> tuple[NDArray[np.int64], _Choice]:
-    """Return the largest group of operations that methyl groups can follow.
-
-    Parameters
-    ----------
-    group : pormake.nets.operations.NetGroup
-        All operations.
-    images : _Images
-        What they do.
-    fixed : numpy.ndarray of int, shape (g,)
-        How many atoms stay where they are under each of them.
-    ratings : _Ratings
-    move : callable
-        See :func:`_choose`.
-
-    Returns
-    -------
-    members : numpy.ndarray of int
-        The operations.
-    choice : _Choice
-        The best states. Of several groups of that size, the one counts that
-        leaves the fewest atoms different.
-    """
-    alone: _Choice | None = None
-    found: list[tuple[NDArray[np.int64], _Choice]] = []
-    size = 0
-    count = itertools.count()
-    queue = [(-group.order, next(count), group, np.arange(group.order))]
-    seen: set[bytes] = set()
-    for _ in range(MAX_GROUPS):
-        if not queue or -queue[0][0] < size:
-            break
-        check_time()
-        order, _, parent, members = heapq.heappop(queue)
-        choice = _choose(ratings, images.subset(members), move)
-        if choice is not None:
-            if choice.overlap > SAME_COST and alone is None:
-                # The groups may need to turn one by one.
-                alone = _choose_alone(ratings, images, move, choice.states)
-            if (
-                alone is None
-                or choice.overlap <= SAME_COST
-                or order == -1
-                or (
-                    choice.overlap <= nearly(alone.overlap)
-                    and choice.contact
-                    >= min(alone.contact, CLASH_FRACTION) - SAME_CONTACT
-                )
-            ):
-                size = -order
-                found.append((members, choice))
-                continue
-        for _, elements, _ in subgroups_of(parent):
-            smaller = members[_subset_elements(parent, elements)]
-            key = np.sort(smaller).tobytes()
-            if key not in seen:
-                seen.add(key)
-                child = parent.subgroup(np.asarray(elements))
-                heapq.heappush(
-                    queue, (-child.order, next(count), child, smaller)
-                )
-    if not found:
-        choice = alone or _choose_alone(ratings, images, move)
-        return np.zeros(1, dtype=int), choice
-    different = [_count_different(fixed, members) for members, _ in found]
-    found = [
-        one
-        for one, n in zip(found, different, strict=True)
-        if n == min(different)
-    ]
-    return found[_first_low(np.array([c.energy for _, c in found]))]
-
-
-def _choose(
-    ratings: _Ratings,
-    images: _Images,
-    move: _Move,
-    start: NDArray[np.int64] | None = None,
-) -> _Choice | None:
-    """Choose a state for every methyl group so that operations are kept.
-
-    Parameters
-    ----------
-    ratings : _Ratings
-    images : _Images
-        What the operations do.
-    move : callable
-        Takes states, hands and turns, and returns the states of the images.
-    start : numpy.ndarray of int, shape (m,), optional
-        States to begin with.
-
-    Returns
-    -------
-    _Choice or None
-        None if some group cannot have the symmetry of its place.
-    """
-    m, k = ratings.own.shape[1:]
-    lead, hands, turns = _leaders(images)
-    leads, orbit = np.unique(lead, return_inverse=True)
-    all_states = np.arange(k)
-    stays = images.groups[:, leads] == leads
-    kept = move(
-        all_states,
-        images.hands[:, None, None],
-        images.turns[:, leads][..., None],
-    )
-    allowed = ((kept == all_states) | ~stays[..., None]).all(axis=0)
-    if not allowed.any(axis=1).all():
-        return None
-    # The state of each group for every state of the first one of its set.
-    states = move(all_states, hands[:, None], turns[:, None])
-    states = np.broadcast_to(states, (m, k))
-    problem = _Sets(ratings, orbit, states, allowed)
-    chosen = problem.solve(None if start is None else start[leads])
-    states = states[np.arange(m), chosen[orbit]]
-    return _Choice(states, *ratings.of(states))
-
-
-def _choose_alone(
-    ratings: _Ratings,
-    images: _Images,
-    move: _Move,
-    start: NDArray[np.int64] | None = None,
-) -> _Choice:
-    """Choose a state for every methyl group without any operation.
-
-    The parameters are those of :func:`_choose`.
-    """
-    identity = images.subset(np.zeros(1, dtype=int))
-    choice = _choose(ratings, identity, move, start)
-    # Every group can have the symmetry of the identity.
-    assert choice is not None
-    return choice
-
-
-def _first_low(costs: NDArray[np.float64]) -> int:
-    """Return the first cost that is as low as any other."""
-    return int(np.argmax(costs <= nearly(np.min(costs))))
-
-
-class _Sets:
-    """Choose one state for each set of equivalent methyl groups.
-
-    Parameters
-    ----------
-    ratings : _Ratings
-    orbit : numpy.ndarray of int, shape (m,)
-        The number of the set of each group.
-    states : numpy.ndarray of int, shape (m, k)
-        The state of each group for every state of its set.
-    allowed : numpy.ndarray of bool, shape (n, k)
-        Which states each set can have.
-    """
-
-    def __init__(
-        self,
-        ratings: _Ratings,
-        orbit: NDArray[np.int64],
-        states: NDArray[np.int64],
-        allowed: NDArray[np.bool_],
-    ) -> None:
-        """Add up what the states of the sets and of pairs of them cost."""
-        n, k = allowed.shape
-        self.allowed = allowed
-        self.own = np.where(allowed, 0.0, np.inf)
-        np.add.at(
-            self.own, orbit, np.take_along_axis(ratings.own[0], states, axis=1)
-        )
-        i, j, energies = ratings.first, ratings.second, ratings.pairs[0]
-        same = np.flatnonzero(orbit[i] == orbit[j])
-        np.add.at(
-            self.own,
-            orbit[i[same]],
-            energies[same[:, None], states[i[same]], states[j[same]]],
-        )
-        # Every pair counts for both sets.
-        other = np.flatnonzero(orbit[i] != orbit[j])
-        i, j, energies = i[other], j[other], energies[other]
-        rows = np.arange(len(other))[:, None, None]
-        tables = energies[rows, states[i][:, :, None], states[j][:, None]]
-        codes = np.append(orbit[i] * n + orbit[j], orbit[j] * n + orbit[i])
-        tables = np.concatenate([tables, np.swapaxes(tables, 1, 2)])
-        codes, place = np.unique(codes, return_inverse=True)
-        sums = np.zeros((len(codes), k, k))
-        np.add.at(sums, place, tables)
-        self.around: list[list[tuple[int, NDArray[np.float64]]]] = [
-            [] for _ in range(n)
-        ]
-        for code, table in zip(codes.tolist(), sums, strict=True):
-            self.around[code // n].append((code % n, table))
-
-    def solve(
-        self, start: NDArray[np.int64] | None = None
-    ) -> NDArray[np.int64]:
-        """Return the best states that are found, one for each set.
-
-        The states are chosen one after the other, each to suit those before,
-        and then improved one by one. This is repeated for every state of the
-        first set.
-        """
-        order = self._order()
-        states = np.flatnonzero(self.allowed[order[0]])
-        if len(order) > MAX_THOROUGH:
-            best = np.argsort(self.own[order[0], states], kind="stable")
-            states = states[best[:2]]
-        tried = [] if start is None else [self._improved(list(start))]
-        for state in states.tolist():
-            tried.append(self._improved(self._grown(order, state)))
-        costs = np.array([self._cost(chosen) for chosen in tried])
-        return np.array(tried[_first_low(costs)])
-
-    def _order(self) -> list[int]:
-        """Return all sets so that each is next to earlier ones if possible."""
-        order: list[int] = []
-        waiting: list[int] = []
-        left = dict.fromkeys(range(len(self.own)))
-        while left:
-            one = waiting.pop(0) if waiting else next(iter(left))
-            if one in left:
-                del left[one]
-                order.append(one)
-                waiting += [other for other, _ in self.around[one]]
-        return order
-
-    def _grown(self, order: list[int], state: int) -> list[int]:
-        """Return states that are chosen one after the other."""
-        chosen = {order[0]: state}
-        for one in order[1:]:
-            chosen[one] = _first_low(self._costs(one, chosen))
-        return [chosen[one] for one in range(len(order))]
-
-    def _improved(self, chosen: list[int]) -> list[int]:
-        """Return states of which no single one can be improved."""
-        for _ in range(MAX_SWEEPS):
-            before = list(chosen)
-            for one in range(len(chosen)):
-                costs = self._costs(one, chosen)
-                best = _first_low(costs)
-                if nearly(costs[best]) < costs[chosen[one]]:
-                    chosen[one] = best
-            if chosen == before:
-                break
-        return chosen
-
-    def _costs(
-        self, one: int, chosen: list[int] | dict[int, int]
-    ) -> NDArray[np.float64]:
-        """Return what each state of a set costs next to those of others."""
-        costs: NDArray[np.float64] = self.own[one].copy()
-        for other, table in self.around[one]:
-            if isinstance(chosen, list) or other in chosen:
-                costs += table[:, chosen[other]]
-        return costs
-
-    def _cost(self, chosen: list[int]) -> float:
-        """Return what the states of all sets cost together."""
-        total = 0.0
-        for one, state in enumerate(chosen):
-            total += self.own[one, state] + 0.5 * sum(
-                table[state, chosen[other]] for other, table in self.around[one]
-            )
-        return total

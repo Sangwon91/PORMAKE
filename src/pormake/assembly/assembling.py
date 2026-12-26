@@ -15,9 +15,10 @@ from ..platform.local_structure import LocalStructure
 from .draft import Draft, connect, groups_of
 from .edge_ends import Blocks, EdgeEnds, Permutations, filled
 from .layers import pack
+from .laying_linkers import lay_linkers
 from .locator import Locator
 from .task import Task
-from .twist import Groups, lay_linkers
+from .twist import Groups
 
 
 def assemble(

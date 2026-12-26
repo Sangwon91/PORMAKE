@@ -19,10 +19,10 @@ from .assembling import assemble
 from .draft import SAME_STRAIN, Draft, find_best
 from .edge_ends import Blocks, filled
 from .fits import Fit, good_fits
+from .laying_linkers import stand_up
 from .open_ends import turn_to_open_ends
 from .orientation import NodeChoice, NodeOrientations
 from .task import Task
-from .twist import stand_up
 
 # A structure with less strain per edge than this needs no further attempts to
 # improve it.

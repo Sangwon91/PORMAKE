@@ -14,7 +14,7 @@ import spglib
 from pormake import BuildingBlock
 from pormake.assembly import cells
 from pormake.assembly import scaler as scaler_module
-from pormake.assembly.equivalence import Linkers
+from pormake.assembly.linker_states import Linkers
 from pormake.nets.subgroups import lower_symmetry, maximal_subgroups
 
 

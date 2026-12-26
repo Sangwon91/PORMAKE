@@ -14,10 +14,11 @@ from .capping import cap_ends
 from .draft import Draft, connect, groups_of
 from .edge_ends import Blocks, filled
 from .fits import superimpose
+from .laying_linkers import lay_linkers
 from .methyl import find_methyls, follow_methyls
 from .open_ends import find_turned_away, turn_to_open_ends
 from .task import Task
-from .twist import SAME_ENERGY, is_straight, lay_linkers
+from .twist import SAME_ENERGY, is_straight
 
 
 def exchange(
