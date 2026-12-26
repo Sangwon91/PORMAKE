@@ -342,7 +342,7 @@ class Linkers:
         energies = np.zeros(len(twists))
         for order in np.unique(orders):
             chosen = orders == order
-            energies[chosen] = self.rods[order][n].energy(twists[chosen])
+            energies[chosen] = self.rods[order][n].energies(twists[chosen])[0]
         return energies
 
     def overlaps(

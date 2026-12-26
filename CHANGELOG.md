@@ -417,8 +417,9 @@ methods are the same as well. Please check these points:
 - `Locator.locate` is more than three times faster. With `settle=False`, a build takes as
   long as before in the median of the 58 structures above (0.20 s; 0.21 s with 0.2.3), but
   up to 2.5 s instead of 0.6 s where atoms overlap, because more arrangements are compared.
-  Settling adds 0.5 s in the median of 112 structures and up to 7 s. A cell with 5000 atoms
-  took 2.6 s longer, and one with 6500 atoms and bent linkers 6 s.
+  Settling adds 0.4 s in the median of 110 random structures, less than 3 s for nine of ten of
+  them, and 16 s for the slowest, which has 9240 atoms. Structures on `mtn`, the net of
+  MIL-101, with 4,700 to 12,800 atoms take 10 to 13 s without it.
 - `Database.serialize()` does nothing except to show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name.
