@@ -111,8 +111,8 @@ def _imports(path):
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 first, *rest = alias.name.split(".")
-                if first == "pormake" and rest:
-                    yield tuple(rest), rest[-1]
+                if first == "pormake":
+                    yield tuple(rest) or ("__init__",), alias.name
 
 
 def _crossings():
@@ -139,11 +139,15 @@ def test_all_folders_are_listed():
 
 
 def test_folders_use_only_the_listed_ones():
-    """A new dependency needs a reason in ``USES``."""
+    """A new dependency needs a reason in ``USES``.
+
+    What is no folder is wrong as well: a class of ``pormake`` itself, or an old
+    address, would hide which folder it comes from.
+    """
     wrong = {
         f"{path} uses {other}"
         for path, own, other, _ in _crossings()
-        if own in USES and other in USES and other not in USES[own]
+        if own in USES and other not in {*USES[own], *ENTRIES, "__version__"}
     }
     assert not wrong
 

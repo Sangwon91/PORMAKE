@@ -19,7 +19,15 @@ from pormake.web.app import Application
 
 #: Folders whose modules a script may import. The others offer what they have
 #: themselves.
-FOLDERS = ("nets", "blocks", "database", "assembly", "rods_sheets", "packing")
+FOLDERS = (
+    "platform",
+    "nets",
+    "blocks",
+    "database",
+    "assembly",
+    "rods_sheets",
+    "packing",
+)
 
 #: Modules that nobody has to import to build a structure.
 INTERNAL_MODULES = {
@@ -34,6 +42,7 @@ INTERNAL_MODULES = {
     "cif": "writes the files behind every write_cif",
     "cli": "the command line",
     "common_period": "stretches rods and sheets for PeriodicBuilder",
+    "compat": "addresses and helpers for scripts written for 0.2",
     "connectivity": "finds the edges of a net for Topology",
     "contacts": "judges overlaps for the builders",
     "fits": "finds the ways to put a block on a slot for Builder",
@@ -67,7 +76,6 @@ INTERNAL_MODULES = {
     "space_groups": "lists symmetry operations for Topology",
     "strands": "keeps nets linked as they are for settling",
     "twist": "turns linkers for Builder",
-    "utils": "helpers without results of their own",
     "web": "the page itself",
 }
 
