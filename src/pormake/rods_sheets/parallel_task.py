@@ -6,12 +6,14 @@ later stages look it up here and change nothing of it.
 """
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
+from numpy.typing import NDArray
 
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.repeats import (
     Task,
@@ -22,11 +24,12 @@ from ..nets.repeats import (
 )
 from ..nets.topology import Topology
 from ..platform.log import logger
-from .block_net import PeriodicBuildError
+from .block_net import Block, PeriodicBuildError
 from .common_period import with_common_period
 from .given_time import time_limit
-from .periodic_joints import NO_LINKER, Linker, block_sites
-from .poses import find_orientations
+from .periodic_joints import NO_LINKER, Linker
+from .poses import Orientation, find_orientations
+from .sites import block_sites
 
 
 @dataclass(frozen=True)
@@ -39,7 +42,7 @@ class Edge:
 
     slot: int
     nodes: tuple[int, int]
-    image: np.ndarray
+    image: NDArray[np.int64]
     ends: tuple[int, int]
 
 
@@ -88,26 +91,26 @@ class ParallelTask:
     net_axes: list[int]
     periods: list[int]
     counts: list[int]
-    slots: dict
+    slots: dict[tuple[int, int], int]
     repetition: Task
     nodes: list[int]
     edges: list[Edge]
-    directions: dict
-    blocks: dict
-    strains: dict
-    lattice: np.ndarray
-    linker_bbs: dict
+    directions: dict[int, NDArray[np.float64]]
+    blocks: dict[int, PeriodicBlock]
+    strains: dict[int, float]
+    lattice: NDArray[np.float64]
+    linker_bbs: dict[int, BuildingBlock | None]
     linkers: dict[int, Linker]
-    may_mirror: dict
+    may_mirror: dict[int, bool]
     check_time: Callable[[], None]
 
     @property
-    def steps(self):
+    def steps(self) -> NDArray[np.int64]:
         """numpy.ndarray of int: Place of every layer that is built."""
         return np.array(list(np.ndindex(*self.counts)))
 
     @cached_property
-    def poses(self):
+    def poses(self) -> dict[int, list[Orientation]]:
         """dict: The orientations to try for the block of every node."""
         return {
             i: find_orientations(
@@ -121,7 +124,12 @@ class ParallelTask:
         }
 
 
-def make_task(topology, bbs, mirror, seconds=None):
+def make_task(
+    topology: Topology,
+    bbs: Sequence[Block | None],
+    mirror: bool | None,
+    seconds: float | None = None,
+) -> ParallelTask:
     """Check the input and derive everything that does not change.
 
     Parameters
@@ -141,8 +149,8 @@ def make_task(topology, bbs, mirror, seconds=None):
     ParallelTask
     """
     check_time = time_limit(seconds)
-    d = _check_blocks(topology, bbs)
-    block_axes = [2] if d == 1 else [0, 1]
+    endless, linker_bbs = _sort_blocks(topology, bbs)
+    block_axes = [2] if topology.periodicity == 2 else [0, 1]
     net_axes = [k for k in range(3) if k not in block_axes]
 
     # Each layer of the net stands for a period of the blocks. Only the
@@ -157,16 +165,16 @@ def make_task(topology, bbs, mirror, seconds=None):
         }
         repetition = repetition.only(layers.originals.values())
     nodes = [i for i in topology.node_indices.tolist() if i in repetition.slots]
-    edges = [e for e in read_edges(topology) if e[0] in repetition.slots]
-    linker_bbs = {e: bbs[e] for e, *_ in edges}
-    blocks, strains = with_common_period({i: bbs[i] for i in nodes})
-    edges, directions = with_directions(edges, net_axes)
+    ends = [e for e in read_edges(topology) if e[0] in repetition.slots]
+    linker_bbs = {e: linker_bbs[e] for e, *_ in ends}
+    blocks, strains = with_common_period({i: endless[i] for i in nodes})
+    edges, directions = with_directions(ends, net_axes)
     return ParallelTask(
         topology=topology,
         block_axes=block_axes,
         net_axes=net_axes,
         periods=periods,
-        counts=[1] * d,
+        counts=[1] * len(block_axes),
         slots=slots,
         repetition=repetition,
         nodes=nodes,
@@ -177,22 +185,25 @@ def make_task(topology, bbs, mirror, seconds=None):
         lattice=blocks[nodes[0]].lattice,
         linker_bbs=linker_bbs,
         linkers=_read_linkers(linker_bbs),
-        may_mirror=_find_what_may_be_mirrored(bbs, nodes, mirror),
+        may_mirror=_find_what_may_be_mirrored(
+            {i: endless[i] for i in nodes}, mirror
+        ),
         check_time=check_time,
     )
 
 
-def number_of_layer(step, counts):
-    """Return the number of a layer, or of many, from its place."""
-    return np.ravel_multi_index(np.transpose(step % np.array(counts)), counts)
+def number_of_layer(step: NDArray[np.int64], counts: list[int]) -> int:
+    """Return the number of a layer from its place."""
+    return int(np.ravel_multi_index(step % np.array(counts), counts))
 
 
-def grow(task):
+def grow(task: ParallelTask) -> Iterator[tuple[int, list[Edge]]]:
     """Yield the nodes in an order in which the net grows connected.
 
     Each comes with its edges to itself and to the nodes before it.
     """
-    placed, queue = [], [task.nodes[0]]
+    placed: list[int] = []
+    queue = [task.nodes[0]]
     while queue:
         node = queue.pop(0)
         placed.append(node)
@@ -216,7 +227,10 @@ def grow(task):
         )
 
 
-def with_directions(edges, net_axes):
+def with_directions(
+    edges: list[tuple[int, int, int, NDArray[np.int64], NDArray[np.float64]]],
+    net_axes: list[int],
+) -> tuple[list[Edge], dict[int, NDArray[np.float64]]]:
     """Number the ends of all edges at every node.
 
     Parameters
@@ -247,13 +261,17 @@ def with_directions(edges, net_axes):
     return numbered, {i: np.array(v) for i, v in directions.items()}
 
 
-def _check_blocks(topology, bbs):
+def _sort_blocks(
+    topology: Topology, bbs: Sequence[Block | None]
+) -> tuple[dict[int, PeriodicBlock], dict[int, BuildingBlock | None]]:
     """Check that the blocks repeat where the net does not.
 
     Returns
     -------
-    int
-        Number of directions in which the blocks repeat.
+    endless : dict
+        The rod or sheet of every node slot.
+    linkers : dict
+        The linker of every edge slot, or ``None``.
     """
     needed = 3 - topology.periodicity
     if needed == 0:
@@ -261,60 +279,76 @@ def _check_blocks(topology, bbs):
             f"none of the blocks on {topology.name} is a rod or sheet; use "
             "pormake.Builder for finite blocks"
         )
-    for i in topology.node_indices:
-        found = bbs[i].periodicity if isinstance(bbs[i], PeriodicBlock) else 0
-        if found != needed:
+    endless: dict[int, PeriodicBlock] = {}
+    linkers: dict[int, BuildingBlock | None] = {}
+    for i in topology.node_indices.tolist():
+        block = bbs[i]
+        found = block.periodicity if isinstance(block, PeriodicBlock) else 0
+        if isinstance(block, PeriodicBlock) and found == needed:
+            endless[i] = block
+        else:
             raise PeriodicBuildError(
                 f"the net {topology.name} repeats in {topology.periodicity} "
                 f"direction(s), so its nodes have to be blocks that repeat in "
-                f"the other {needed}, but {bbs[i]!r} on node slot {i} repeats "
+                f"the other {needed}, but {block!r} on node slot {i} repeats "
                 f"in {found}"
             )
     for e in topology.edge_indices.tolist():
-        if isinstance(bbs[e], PeriodicBlock):
+        linker = bbs[e]
+        if isinstance(linker, PeriodicBlock):
             raise PeriodicBuildError(
                 f"edge slot {e} of {topology.name} holds a rod or sheet. In a "
                 "net that does not repeat in three directions, they belong on "
                 "nodes only"
             )
-    return needed
+        linkers[e] = linker
+    return endless, linkers
 
 
-def _read_linkers(linker_bbs):
+def _read_linkers(
+    linker_bbs: Mapping[int, BuildingBlock | None],
+) -> dict[int, Linker]:
     """Return how the linker of every edge slot is joined to the blocks."""
     linkers = {
         e: Linker(NO_LINKER if bb is None else block_sites(bb))
         for e, bb in linker_bbs.items()
     }
-    for e, linker in linkers.items():
-        if (n := len(linker.sites.points)) % 2 or n == 0:
+    for e, bb in linker_bbs.items():
+        if bb is None:
+            continue
+        if (n := len(linkers[e].sites.points)) % 2 or n == 0:
             raise PeriodicBuildError(
-                f"the linker {linker_bbs[e].name} on edge slot {e} "
+                f"the linker {bb.name} on edge slot {e} "
                 f"has {n} connection points; an even number is needed"
             )
     return linkers
 
 
-def _find_what_may_be_mirrored(bbs, nodes, mirror):
+def _find_what_may_be_mirrored(
+    blocks: Mapping[int, PeriodicBlock], mirror: bool | None
+) -> dict[int, bool]:
     """Return for every node slot whether its block may be mirrored."""
     if mirror is not None:
-        return dict.fromkeys(nodes, mirror)
-    centers = {i: bbs[i].stereocenters.tolist() for i in nodes}
-    _report_unused_mirror_images(bbs, centers)
+        return dict.fromkeys(blocks, mirror)
+    centers = {i: block.stereocenters.tolist() for i, block in blocks.items()}
+    _report_unused_mirror_images(blocks, centers)
     return {i: not found for i, found in centers.items()}
 
 
-def _report_unused_mirror_images(bbs, centers):
+def _report_unused_mirror_images(
+    blocks: Mapping[int, PeriodicBlock], centers: Mapping[int, list[int]]
+) -> None:
     """Name the atoms that keep blocks from being mirrored.
 
     ``centers`` maps node slots to the stereocenters of their blocks.
     """
-    messages = {}
+    messages: dict[tuple[str, str], None] = {}
     for i, found in centers.items():
         # The mirror image of a block with both hands is the block itself.
-        if found and bbs[i].is_chiral:
-            atoms = ", ".join(f"{bbs[i].atoms.symbols[k]}{k}" for k in found)
-            messages[bbs[i].name, atoms] = None
+        if found and blocks[i].is_chiral:
+            symbols = blocks[i].atoms.symbols
+            atoms = ", ".join(f"{symbols[k]}{k}" for k in found)
+            messages[blocks[i].name, atoms] = None
     for name, atoms in messages:
         logger.info(
             "The mirror image of %s is not used because of its stereocenters "

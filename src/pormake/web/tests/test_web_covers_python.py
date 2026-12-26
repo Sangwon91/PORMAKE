@@ -67,6 +67,7 @@ INTERNAL_MODULES = {
     "time_limit": "ends the search of Decomposition.verify in time",
     "poses": "turns rods and sheets for PeriodicBuilder",
     "wiring": "chooses the bonds of mixed nets for PeriodicBuilder",
+    "sites": "holds the connection points of a block for PeriodicBuilder",
     "periodic_joints": "joins rods and sheets for PeriodicBuilder",
     "rcsr_format": "reads the files of RCSR for Database",
     "repeats": "finds the periods of rods and sheets for PeriodicBuilder",

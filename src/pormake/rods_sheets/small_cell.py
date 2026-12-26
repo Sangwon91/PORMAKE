@@ -8,17 +8,18 @@ from dataclasses import replace
 import numpy as np
 
 from ..blocks.periodic_block import nearest
-from .layouts import make_cell, make_solution
-from .parallel_task import with_directions
+from ..nets.repeats import Folding
+from .layouts import LaidLink, Placement, Solution, make_cell, make_solution
+from .parallel_task import ParallelTask, with_directions
 
 
-def fold_task(task, folding):
+def fold_task(task: ParallelTask, folding: Folding) -> ParallelTask:
     """Return the same task in the smallest cell of the net.
 
     Slots keep their numbers, but only the first copy of each is left.
     """
     nodes = [i for i in task.nodes if folding.originals[i] == i]
-    edges = []
+    ends = []
     for edge in task.edges:
         if folding.originals[edge.slot] != edge.slot:
             continue
@@ -30,9 +31,16 @@ def fold_task(task, folding):
             - folding.cells[i]
         )
         first, _ = edge.ends
-        ends = [folding.originals[k] for k in edge.nodes]
-        edges.append((edge.slot, *ends, image, task.directions[i][first]))
-    edges, directions = with_directions(edges, task.net_axes)
+        ends.append(
+            (
+                edge.slot,
+                folding.originals[i],
+                folding.originals[j],
+                image,
+                task.directions[i][first],
+            )
+        )
+    edges, directions = with_directions(ends, task.net_axes)
     slots = [edge.slot for edge in edges]
     return replace(
         task,
@@ -44,7 +52,9 @@ def fold_task(task, folding):
     )
 
 
-def unfold(task, folding, solution):
+def unfold(
+    task: ParallelTask, folding: Folding, solution: Solution
+) -> Solution:
     """Repeat an arrangement of the smallest cell over the whole net."""
     axes = task.net_axes
     free = folding.vectors @ solution.cell[axes]
@@ -64,7 +74,7 @@ def unfold(task, folding, solution):
         shift = shifts[edge.nodes[0]]
         further = edge.image[axes] @ periods
         links[edge.slot] = [
-            (
+            LaidLink(
                 link.moved(further),
                 targets.moved(np.eye(3), shift),
                 matrix,
@@ -74,6 +84,4 @@ def unfold(task, folding, solution):
                 folding.originals[edge.slot]
             ]
         ]
-    return make_solution(
-        task, cell=cell, matrices=matrices, positions=positions, links=links
-    )
+    return make_solution(task, Placement(cell, matrices, positions, links))

@@ -50,13 +50,18 @@ finite blocks on some nodes, and those that repeat in three directions, where ro
 on strands, are left to :mod:`~pormake.rods_sheets.mixed_nets`.
 """
 
+from collections.abc import Mapping, Sequence
+from typing import TypedDict, Unpack
+
 from ..assembly.builder import Builder
 from ..assembly.capping import find_stand_ins
 from ..assembly.contacts import CLASH_FRACTION
+from ..assembly.framework import Framework
 from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .arrangements import find_arrangements
+from .block_net import Block
 
 # Whoever builds needs the error as well.
 from .block_net import PeriodicBuildError as PeriodicBuildError
@@ -70,7 +75,7 @@ from .parallel_task import make_task
 LARGE_BEND = 10.0
 
 
-def stack(n_sheets=1):
+def stack(n_sheets: int = 1) -> Topology:
     """Return the net for a stack of sheets.
 
     Parameters
@@ -105,6 +110,13 @@ def stack(n_sheets=1):
     )
 
 
+class _Options(TypedDict, total=False):
+    """What :meth:`PeriodicBuilder.build` takes by name."""
+
+    mirror: bool | None
+    wrap: bool
+
+
 class PeriodicBuilder:
     """Build frameworks from rods or sheets joined by linkers.
 
@@ -112,7 +124,13 @@ class PeriodicBuilder:
     :class:`~pormake.blocks.periodic_block.PeriodicBlock` instances on their nodes.
     """
 
-    def build_by_type(self, topology, node_bbs, edge_bbs=None, **kwargs):
+    def build_by_type(
+        self,
+        topology: Topology,
+        node_bbs: Mapping[int, Block],
+        edge_bbs: Mapping[tuple[int, int] | int, Block | None] | None = None,
+        **kwargs: Unpack[_Options],
+    ) -> Framework:
         """Build a framework from the blocks of each node and edge type.
 
         Parameters
@@ -137,7 +155,14 @@ class PeriodicBuilder:
         bbs = Builder().make_bbs_by_type(topology, node_bbs, edge_bbs)
         return self.build(topology, bbs, **kwargs)
 
-    def build(self, topology, bbs, *, mirror=None, wrap=True):
+    def build(
+        self,
+        topology: Topology,
+        bbs: Sequence[Block | None],
+        *,
+        mirror: bool | None = None,
+        wrap: bool = True,
+    ) -> Framework:
         """Build a framework from a block for every slot of the net.
 
         Parameters
@@ -225,7 +250,15 @@ class PeriodicBuilder:
         """
         return self._frameworks(topology, bbs, mirror, wrap, only_best=True)[0]
 
-    def build_all(self, topology, bbs, *, mirror=None, wrap=True, seconds=None):
+    def build_all(
+        self,
+        topology: Topology,
+        bbs: Sequence[Block | None],
+        *,
+        mirror: bool | None = None,
+        wrap: bool = True,
+        seconds: float | None = None,
+    ) -> list[Framework]:
         """Build every distinct way in which the blocks fit together.
 
         Rods and sheets can often be joined in several ways, for example with
@@ -261,8 +294,17 @@ class PeriodicBuilder:
             topology, bbs, mirror, wrap, only_best=False, seconds=seconds
         )
 
-    def _frameworks(self, topology, bbs, mirror, wrap, only_best, seconds=None):
+    def _frameworks(
+        self,
+        topology: Topology,
+        bbs: Sequence[Block | None],
+        mirror: bool | None,
+        wrap: bool,
+        only_best: bool,
+        seconds: float | None = None,
+    ) -> list[Framework]:
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
+        frameworks: list[Framework]
         if is_mixed(topology, find_stand_ins(bbs)[0]):
             frameworks = build_on_net(
                 topology, bbs, mirror=mirror, wrap=wrap, seconds=seconds
@@ -290,7 +332,9 @@ class PeriodicBuilder:
         return frameworks
 
     @staticmethod
-    def _report(frameworks, bbs):
+    def _report(
+        frameworks: Sequence[Framework], bbs: Sequence[Block | None]
+    ) -> None:
         """Log what speaks against the best framework, and mirror images."""
         for doubt in find_doubts(frameworks[0]):
             logger.warning("%s", doubt)
@@ -304,7 +348,7 @@ class PeriodicBuilder:
             )
 
 
-def find_doubts(framework):
+def find_doubts(framework: Framework) -> list[str]:
     """Say in words what speaks against a framework of rods or sheets.
 
     Parameters

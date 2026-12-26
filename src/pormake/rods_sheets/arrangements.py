@@ -8,19 +8,22 @@ from .block_net import PeriodicBuildError
 from .combining import search
 from .copies import distinct
 from .junctions import is_joined, measure, refuse
-from .layouts import SCORE_TOLERANCE
+from .layouts import SCORE_TOLERANCE, Solution
 from .making_room import (
     find_contact,
     make_room,
     ranked_by_room,
     without_overlap,
 )
+from .parallel_task import ParallelTask
 from .periodic_joints import SAME_MISFIT, ranked
 from .refinement import refine
 from .small_cell import fold_task, unfold
 
 
-def find_arrangements(task, every=True):
+def find_arrangements(
+    task: ParallelTask, every: bool = True
+) -> tuple[list[Solution], list[Solution]]:
     """Return the arrangements without and with overlapping atoms.
 
     Parameters
@@ -44,7 +47,8 @@ def find_arrangements(task, every=True):
     folding = fold(task.repetition, task.net_axes)
     if folding is None:
         return _own_arrangements(task)
-    free, overlapping = [], []
+    free: list[Solution] = []
+    overlapping: list[Solution] = []
     try:
         free, overlapping = (
             [unfold(task, folding, solution) for solution in found]
@@ -67,7 +71,9 @@ def find_arrangements(task, every=True):
     )
 
 
-def _own_arrangements(task):
+def _own_arrangements(
+    task: ParallelTask,
+) -> tuple[list[Solution], list[Solution]]:
     """Do the work of :func:`find_arrangements` in the cell as it is."""
     starts = search(task)
     if any(linker.has_offset for linker in task.linkers.values()):
@@ -100,7 +106,9 @@ def _own_arrangements(task):
     return _ordered(task, free, bent), overlapping
 
 
-def _ordered(task, free, bent):
+def _ordered(
+    task: ParallelTask, free: list[Solution], bent: list[Solution]
+) -> list[Solution]:
     """Rank all arrangements without overlap.
 
     Those without gaps and bends come first. Among the others, twists

@@ -10,11 +10,11 @@ from pormake.blocks.periodic_block import nearest
 from pormake.rods_sheets.periodic_joints import (
     PORT_TOLERANCE,
     Linker,
-    Sites,
     _Ports,
     ranked,
     superpose,
 )
+from pormake.rods_sheets.sites import Sites
 
 ROUNDING = 1e-12
 

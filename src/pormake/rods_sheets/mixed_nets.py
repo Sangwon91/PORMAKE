@@ -17,16 +17,22 @@ first.
 """
 
 import itertools
+from abc import ABC, abstractmethod
 from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..assembly.capping import cap_ends, find_stand_ins
 from ..assembly.contacts import CLASH_FRACTION
+from ..assembly.framework import Framework
 from ..assembly.twist import unit
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
-from ..nets.periodic_graph import PeriodicGraph, components
+from ..nets.periodic_graph import Component, PeriodicGraph, components
 from ..nets.repeats import (
     count_layers,
     describe_repetition,
@@ -34,12 +40,14 @@ from ..nets.repeats import (
     number_blocks,
     read_edges,
 )
+from ..nets.topology import Topology
 from .block_framework import Cells, Piece, lay_net, merge
-from .block_net import PeriodicBuildError, onto_lattice, solve
+from .block_net import Block, PeriodicBuildError, Solution, onto_lattice, solve
 from .common_period import MAX_REPEATS, with_common_period
 from .given_time import time_limit
 from .poses import (
     ALONG,
+    Orientation,
     as_rotation,
     find_orientations,
     find_poses,
@@ -49,10 +57,13 @@ from .wiring import (
     N_SOLVED,
     Body,
     BondStage,
+    Division,
+    End,
     Place,
     Puzzle,
     Turn,
     TurnStage,
+    Wiring,
     divide,
 )
 
@@ -78,7 +89,7 @@ SAME_CONTACT = 0.01
 SAME_STRAIN = 1e-2
 
 
-def is_mixed(topology, bbs):
+def is_mixed(topology: Topology, bbs: Sequence[Block | None]) -> bool:
     """Tell whether a net needs what this module does.
 
     Parameters
@@ -99,14 +110,22 @@ def is_mixed(topology, bbs):
     ]
     if topology.periodicity == 3:
         return any(endless)
+    linkers = [bbs[e] for e in topology.edge_indices.tolist()]
     is_uneven = any(
-        bbs[e] is not None and bbs[e].n_connection_points % 2
-        for e in topology.edge_indices.tolist()
+        linker is not None and linker.n_connection_points % 2
+        for linker in linkers
     )
     return any(endless) and (is_uneven or not all(endless))
 
 
-def build_on_net(topology, bbs, *, mirror=None, wrap=True, seconds=None):
+def build_on_net(
+    topology: Topology,
+    bbs: Sequence[Block | None],
+    *,
+    mirror: bool | None = None,
+    wrap: bool = True,
+    seconds: float | None = None,
+) -> list[Framework]:
     """Return all frameworks that are found for a net with rods or sheets.
 
     Parameters
@@ -126,7 +145,7 @@ def build_on_net(topology, bbs, *, mirror=None, wrap=True, seconds=None):
     """
     bbs, stand_ins = find_stand_ins(bbs)
     check = time_limit(seconds)
-    error = None
+    error: PeriodicBuildError | None = None
     whole = _SmallNet.of(topology, bbs, smallest=False)
     small = _SmallNet.of(topology, bbs, smallest=True)
     for net in (small, whole) if small.n_cells > whole.n_cells else (small,):
@@ -144,6 +163,25 @@ def build_on_net(topology, bbs, *, mirror=None, wrap=True, seconds=None):
         if error is not None:
             raise error
     return [each.framework(topology, stand_ins, wrap) for each in found]
+
+
+class _Edge(NamedTuple):
+    """An edge between two nodes of a net.
+
+    Attributes
+    ----------
+    first, second : int
+        The slots of the nodes.
+    image : numpy.ndarray of int, shape (3,)
+        The cell of the second one.
+    vector : numpy.ndarray of shape (3,)
+        From the first to the second one.
+    """
+
+    first: int
+    second: int
+    image: NDArray[np.int64]
+    vector: NDArray[np.float64]
 
 
 @dataclass(frozen=True, eq=False)
@@ -164,27 +202,29 @@ class _SmallNet:
     nodes : list of int
         The slots of the nodes that are arranged.
     edges : dict
-        For every edge that is arranged the slots of both nodes, the cell of the
-        second one, and the vector between them.
+        The edges that are arranged.
     cell : numpy.ndarray of shape (3, 3)
         The small cell in the units of the net.
     """
 
-    topology: object
-    originals: dict
-    steps: dict
+    topology: Topology
+    originals: dict[int, int]
+    steps: dict[int, NDArray[np.int64]]
     cells: Cells
-    nodes: list
-    edges: dict
-    cell: np.ndarray
+    nodes: list[int]
+    edges: dict[int, _Edge]
+    cell: NDArray[np.float64]
 
     @property
-    def n_cells(self):
+    def n_cells(self) -> int:
         """int: How many small cells the net has."""
-        return abs(round(np.linalg.det(self.cells.vectors)))
+        volume: float = np.linalg.det(self.cells.vectors)
+        return abs(round(volume))
 
     @classmethod
-    def of(cls, topology, bbs, smallest):
+    def of(
+        cls, topology: Topology, bbs: Sequence[Block | None], smallest: bool
+    ) -> "_SmallNet":
         """Find the cell of a net with its blocks.
 
         Each layer of a layer net stands for a period of the rods, so only the first
@@ -193,10 +233,12 @@ class _SmallNet:
         task = describe_repetition(topology, number_blocks(bbs))
         slots = range(topology.n_slots)
         originals = {i: i for i in slots}
+        steps: dict[int, NDArray[np.int64]]
         steps = {i: np.zeros(3, dtype=int) for i in slots}
         vectors = np.eye(3, dtype=int)
         rank = topology.periodicity
-        across = {3: [], 2: [2], 1: [0, 1]}[rank]
+        by_rank: dict[int, list[int]] = {3: [], 2: [2], 1: [0, 1]}
+        across = by_rank[rank]
         along = [k for k in range(3) if k not in across]
         if across:
             counts, layers = count_layers(task, across)
@@ -217,14 +259,17 @@ class _SmallNet:
             vectors[:, along[0]] *= -1
             for step in steps.values():
                 step[along[0]] *= -1
-        kept, edges = set(originals.values()), {}
+        kept = set(originals.values())
+        edges: dict[int, _Edge] = {}
         listed = {}
         for e, i, j, image, vector in read_edges(topology):
             here, there = steps[i], steps[j] + image @ vectors
             steps[e] = here
             listed[e] = originals[i], originals[j], tuple(there - here)
             if e in kept:
-                edges[e] = originals[i], originals[j], there - here, vector
+                edges[e] = _Edge(
+                    originals[i], originals[j], there - here, vector
+                )
         for e, ends in listed.items():
             if ends != listed[originals[e]]:
                 # It lists its nodes the other way round.
@@ -261,9 +306,36 @@ class _Group:
     """
 
     slot: int
-    ends: list
-    towards: np.ndarray
+    ends: list[End]
+    towards: NDArray[np.float64]
     is_endless: bool
+
+
+@dataclass(frozen=True, eq=False)
+class _Origin:
+    """Where a body of a puzzle comes from.
+
+    Attributes
+    ----------
+    slot : int
+        Its slot in the net, the first one for a strand.
+    block : BuildingBlock or PeriodicBlock
+        The block before it was turned.
+    repeats : list of int or None
+        How many periods of the block that was given it has, ``None`` for a finite
+        one.
+    is_mirrored : list of bool
+        For every variant whether it is the mirror image of ``block``.
+    strand_nodes : list of dict
+        For every variant of a rod on a strand, the places on each of its nodes.
+        Empty for all other bodies.
+    """
+
+    slot: int
+    block: Block
+    repeats: list[int] | None = None
+    is_mirrored: Sequence[bool] = (False,)
+    strand_nodes: Sequence[Mapping[int, list[Place]]] = ()
 
 
 @dataclass(frozen=True, eq=False)
@@ -274,39 +346,34 @@ class _Arrangement:
     ----------
     net : _SmallNet
     solution : Solution
-    slots : list of int
-        The slot of every body.
     joint_edges : list of (int, numpy.ndarray)
         For every joint its edge, and the cell of the first node of that edge, seen
         from the first block of the joint.
-    originals : list
-        The block of every body before it was turned.
+    origins : list of _Origin
+        Where every body comes from.
     is_mirrored : list of bool
-        For every body whether it is the mirror image of that.
-    repeats : list
-        For every body how many periods of the block that was given it has, ``None``
-        for finite ones.
+        For every body whether it is the mirror image of its original.
     strand_nodes : dict
         For the nodes of strands, the connection points of the rod that belong
         there: its body and a list of :class:`~pormake.rods_sheets.wiring.Place`.
     """
 
     net: _SmallNet
-    solution: object
-    slots: list
-    joint_edges: list
-    originals: list
-    is_mirrored: list
-    repeats: list
-    strand_nodes: dict
+    solution: Solution
+    joint_edges: list[tuple[int, NDArray[np.int64]]]
+    origins: list[_Origin]
+    is_mirrored: list[bool]
+    strand_nodes: dict[int, tuple[int, list[Place]]]
 
-    def framework(self, topology, stand_ins, wrap):
+    def framework(
+        self, topology: Topology, stand_ins: Mapping[int, Block], wrap: bool
+    ) -> Framework:
         """Return the framework in the cell of the whole net."""
         net, solution = self.net, self.solution
         small = solution.cell
         bodies = defaultdict(list)
-        for body, slot in enumerate(self.slots):
-            bodies[slot].append(body)
+        for body, origin in enumerate(self.origins):
+            bodies[origin.slot].append(body)
         order = [
             *topology.node_indices.tolist(),
             *topology.edge_indices.tolist(),
@@ -338,31 +405,38 @@ class _Arrangement:
             self._final_net(topology),
             mirrored=[
                 body
-                for body, block in enumerate(self.originals)
-                if self.is_mirrored[body] and block.is_chiral
+                for body, origin in enumerate(self.origins)
+                if self.is_mirrored[body]
+                # Finite blocks are never mirrored.
+                and isinstance(origin.block, PeriodicBlock)
+                and origin.block.is_chiral
             ],
             wrap=wrap,
         )
 
-    def _with_stand_ins(self, pieces, stand_ins):
+    def _with_stand_ins(
+        self, pieces: list[Piece], stand_ins: Mapping[int, Block]
+    ) -> list[Piece]:
         """Exchange the blocks that are missing for what takes their place."""
         cells = self.net.cells
-        at = {}
-        for k, piece in enumerate(pieces):
-            at[piece.body, cells.split(piece.step)[0]] = k
-        changed = {}
+        at = {
+            (piece.body, cells.split(piece.step)[0]): k
+            for k, piece in enumerate(pieces)
+        }
+        changed: dict[int, Block] = {}
         for k, piece in enumerate(pieces):
             if piece.slot not in stand_ins:
                 continue
             new = stand_ins[piece.slot]
             if not isinstance(new, PeriodicBlock):
                 new = self._facing(piece, new, pieces, at, stand_ins)
+            origin = self.origins[piece.body]
             changed[k] = _in_place_of(
-                self.originals[piece.body],
+                origin.block,
                 piece.block,
                 new,
                 self.is_mirrored[piece.body],
-                self.repeats[piece.body],
+                origin.repeats,
             )
         return [
             Piece(piece.slot, piece.body, piece.step, changed[k])
@@ -371,7 +445,14 @@ class _Arrangement:
             for k, piece in enumerate(pieces)
         ]
 
-    def _facing(self, piece, new, pieces, at, stand_ins):
+    def _facing(
+        self,
+        piece: Piece,
+        new: BuildingBlock,
+        pieces: list[Piece],
+        at: Mapping[tuple[int, tuple[int, ...]], int],
+        stand_ins: Mapping[int, Block],
+    ) -> BuildingBlock:
         """Return caps on those ends of a block whose neighbors are there.
 
         Which ends these are is only known now. Only their number was right before.
@@ -384,11 +465,12 @@ class _Arrangement:
             if other is None or theirs not in other.open_ends.tolist():
                 there.append(point)
         n_caps = new.n_connection_points - len(new.open_ends)
-        if new.cap is None or n_caps != len(there):
+        if new.cap is None or new.replaces is None or n_caps != len(there):
             return new
-        return cap_ends(new.replaces, new.cap, there)
+        capped: BuildingBlock = cap_ends(new.replaces, new.cap, there)
+        return capped
 
-    def _final_net(self, topology):
+    def _final_net(self, topology: Topology) -> Topology:
         """Return a copy of the whole net with its nodes on the blocks."""
         net, cell = self.net, self.solution.cell
         blocks = self.solution.blocks
@@ -396,13 +478,17 @@ class _Arrangement:
         places = {
             node: topology.atoms.positions[node] @ scale for node in net.nodes
         }
-        for body, slot in reversed(list(enumerate(self.slots))):
+        for body, origin in reversed(list(enumerate(self.origins))):
+            slot = origin.slot
             if slot in places and slot not in self.strand_nodes:
                 places[slot] = blocks[body].connection_points.mean(axis=0)
         for node, (body, points) in self.strand_nodes.items():
-            own = blocks[body].connection_points
+            rod = blocks[body]
+            if not isinstance(rod, PeriodicBlock):
+                continue
+            own = rod.connection_points
             middle = own.mean(axis=0)
-            along = np.linalg.pinv(blocks[body].lattice) @ blocks[body].lattice
+            along = np.linalg.pinv(rod.lattice) @ rod.lattice
             place = np.mean(
                 [own[q.point] + np.array(q.image) @ cell for q in points],
                 axis=0,
@@ -421,7 +507,7 @@ class _Arrangement:
         )
 
 
-def _moved(block, shift):
+def _moved(block: Block, shift: NDArray[np.float64]) -> Block:
     """Return a copy of a block that is shifted."""
     if isinstance(block, PeriodicBlock):
         return block.transformed(np.eye(3), shift)
@@ -430,7 +516,13 @@ def _moved(block, shift):
     return copy
 
 
-def _in_place_of(original, placed, new, is_mirrored, repeats):
+def _in_place_of(
+    original: Block,
+    placed: Block,
+    new: Block,
+    is_mirrored: bool,
+    repeats: list[int] | None,
+) -> Block:
     """Move a block to where another one was put that had its connection points.
 
     Parameters
@@ -447,14 +539,20 @@ def _in_place_of(original, placed, new, is_mirrored, repeats):
     start, end = original.atoms.positions, placed.atoms.positions
     centers = start.mean(axis=0), end.mean(axis=0)
     covariance = (start - centers[0]).T @ (end - centers[1])
-    if repeats is not None:
+    if isinstance(original, PeriodicBlock) and isinstance(
+        placed, PeriodicBlock
+    ):
         covariance += original.bond_vectors.T @ placed.bond_vectors
     u, _, vt = np.linalg.svd(covariance)
     if (np.linalg.det(u @ vt) < 0) != is_mirrored:
         u[:, 2] *= -1
     turn = u @ vt
     shift = centers[1] - centers[0] @ turn
-    if repeats is None:
+    if (
+        repeats is None
+        or not isinstance(new, PeriodicBlock)
+        or not isinstance(placed, PeriodicBlock)
+    ):
         moved = new.copy()
         moved.atoms.set_positions(new.atoms.positions @ turn + shift)
         return moved
@@ -473,34 +571,42 @@ def _in_place_of(original, placed, new, is_mirrored, repeats):
     return fitted
 
 
-@dataclass(eq=False)
+@dataclass(frozen=True, eq=False)
 class _Draft:
-    """The blocks of a puzzle and what became of them.
-
-    Attributes
-    ----------
-    puzzle : Puzzle
-    slots, originals, repeats : list
-        See :class:`_Arrangement`.
-    is_mirrored : list of list of bool
-        For every variant of every body.
-    strand_nodes : list of dict
-        For every variant of a rod on a strand, the places on each of its nodes.
-        Empty for all other bodies.
-    """
+    """A puzzle, and where each of its bodies comes from."""
 
     puzzle: Puzzle
-    slots: list
-    originals: list
-    repeats: list
-    is_mirrored: list
-    strand_nodes: list
+    origins: list[_Origin]
 
 
-class _Arranger:
+@dataclass(frozen=True, eq=False)
+class _Endless:
+    """A rod or sheet with the ways to turn it."""
+
+    group: _Group
+    body: Body
+    turns: list[Turn]
+    origin: _Origin
+
+
+class _Arranger(ABC):
     """What both kinds of nets have in common."""
 
-    def __init__(self, net, bbs, mirror, check):
+    @abstractmethod
+    def upright(self, solution: Solution) -> Solution:
+        """Turn a solution as a whole to where frameworks of its kind are."""
+
+    @abstractmethod
+    def drafts(self) -> list[_Draft]:
+        """Return the puzzles, each with its own way to share the bonds."""
+
+    def __init__(
+        self,
+        net: _SmallNet,
+        bbs: Sequence[Block | None],
+        mirror: bool | None,
+        check: Callable[[], None],
+    ) -> None:
         """Look up which ends of edges are joined."""
         self.net, self.bbs, self.check = net, bbs, check
         self.mirror = mirror
@@ -510,8 +616,11 @@ class _Arranger:
         }
         # How far the axis of the rod on it is from each node.
         self.off_axis = {i: np.zeros(3) for i in net.nodes}
-        self.edge_map, self.at_node = {}, defaultdict(list)
-        self.linkers = []
+        self.edge_map: dict[End, tuple[End, NDArray[np.int64]]] = {}
+        # The ends of edges at every node, with the directions to the other ones.
+        self.at_node: defaultdict[int, list[tuple[End, NDArray[np.float64]]]]
+        self.at_node = defaultdict(list)
+        self.linkers: list[_Group] = []
         for e, (i, j, image, vector) in net.edges.items():
             if e in self.strand_edges:
                 continue
@@ -534,18 +643,18 @@ class _Arranger:
             self.at_node[i].append(((e, 0), unit(vector)))
             self.at_node[j].append(((e, 1), unit(-vector)))
 
-    def may_mirror(self, block):
+    def may_mirror(self, block: PeriodicBlock) -> bool:
         """Return whether the mirror image of a rod or sheet may be used."""
         if self.mirror is None:
             return not len(block.stereocenters)
         return self.mirror
 
-    def node_group(self, slot):
+    def node_group(self, slot: int) -> _Group:
         """Return the group of a finite block on a node."""
         ends, towards = zip(*self.at_node[slot], strict=True)
         return _Group(slot, list(ends), np.array(towards), False)
 
-    def arrangements(self):
+    def arrangements(self) -> list[_Arrangement]:
         """Return the arrangements that fit, the best one first.
 
         Raises
@@ -553,14 +662,15 @@ class _Arranger:
         PeriodicBuildError
             If none does.
         """
-        found = []
+        found: list[tuple[float, int, _Draft, Wiring]] = []
         for draft in self.drafts():
             for wiring in draft.puzzle.solve():
                 found.append(
                     (round(wiring.misfit, 3), len(found), draft, wiring)
                 )
         found.sort(key=lambda item: item[:2])
-        solved, worst = [], None
+        solved: list[_Arrangement] = []
+        worst: Solution | None = None
         for _, _, draft, wiring in found[:N_SOLVED]:
             self.check()
             turns = [
@@ -588,7 +698,9 @@ class _Arranger:
             worst.check(self.name)
         return _ranked(solved)
 
-    def _arrangement(self, draft, wiring, solution):
+    def _arrangement(
+        self, draft: _Draft, wiring: Wiring, solution: Solution
+    ) -> _Arrangement:
         """Collect what it takes to make a framework of a solution."""
         joint_edges = []
         for (edge, side), image in wiring.ends:
@@ -598,54 +710,68 @@ class _Arranger:
             joint_edges.append((edge, cell))
         strand_nodes = {}
         for body, variant in enumerate(wiring.variants):
-            if draft.strand_nodes[body]:
-                for node, points in draft.strand_nodes[body][variant].items():
+            if on_nodes := draft.origins[body].strand_nodes:
+                for node, points in on_nodes[variant].items():
                     strand_nodes[node] = body, points
         return _Arrangement(
             self.net,
             solution,
-            draft.slots,
             joint_edges,
-            draft.originals,
+            draft.origins,
             [
-                kinds[variant]
-                for kinds, variant in zip(
-                    draft.is_mirrored, wiring.variants, strict=True
+                origin.is_mirrored[variant]
+                for origin, variant in zip(
+                    draft.origins, wiring.variants, strict=True
                 )
             ],
-            draft.repeats,
             strand_nodes,
         )
 
-    def reach(self, block):
+    def block_on(self, slot: int) -> Block:
+        """Return the block of a slot that is not empty."""
+        block = self.bbs[slot]
+        if block is None:
+            raise PeriodicBuildError(f"slot {slot} of {self.name} is empty")
+        return block
+
+    def reach(self, block: Block) -> float:
         """Return how far the connection points of a block are from its middle."""
         own = block.connection_points - block.connection_points.mean(axis=0)
         if isinstance(block, PeriodicBlock):
             own = own - own @ np.linalg.pinv(block.lattice) @ block.lattice
         return float(np.linalg.norm(own, axis=1).mean())
 
-    def scale(self):
+    def scale(self) -> float:
         """Return by how much the net has to grow for blocks to fit on it."""
         wanted, lengths = 0.0, 0.0
         for e, (i, j, _, vector) in self.net.edges.items():
             if e in self.strand_edges:
                 continue
-            wanted += self.reach(self.bbs[i]) + self.reach(self.bbs[j])
-            if self.bbs[e] is not None:
-                wanted += 2 * self.reach(self.bbs[e])
+            wanted += self.reach(self.block_on(i)) + self.reach(
+                self.block_on(j)
+            )
+            if (linker := self.bbs[e]) is not None:
+                wanted += 2 * self.reach(linker)
             vector = vector + self.off_axis[j] - self.off_axis[i]
             lengths += float(np.linalg.norm(vector))
         return wanted / lengths
 
-    def draft(self, endless, units, shares, *, cell, centers, loose=None):
+    def draft(
+        self,
+        endless: Sequence[_Endless],
+        units: Sequence[_Group],
+        shares: Mapping[int, list[list[int]]],
+        *,
+        cell: NDArray[np.float64],
+        centers: Mapping[int, list[NDArray[np.float64]]],
+        loose: NDArray[np.int64] | None = None,
+    ) -> _Draft:
         """Make a puzzle of blocks and the ways to turn them.
 
         Parameters
         ----------
-        endless : list of (_Group, Body, list of Turn, dict)
-            Every rod or sheet with the ways to turn it. The last one has the
-            entries ``original``, ``repeats``, ``is_mirrored`` and
-            ``strand_nodes``.
+        endless : list of _Endless
+            Every rod or sheet with the ways to turn it.
         units : list of _Group
             Every finite block.
         shares : dict
@@ -659,27 +785,25 @@ class _Arranger:
             other. By default, only the places along a rod may, where a linker
             holds on to it with several connection points.
         """
-        bodies, turns, sizes = [], [], []
-        groups, members = [], []
-        result = _Draft(None, [], [], [], [], [])
-        for group, body, options, more in endless:
-            groups.append(group)
+        bodies: list[Body] = []
+        turns: list[list[Turn]] = []
+        sizes: list[dict[End, int]] = []
+        groups: list[_Group] = []
+        members: list[list[int]] = []
+        origins: list[_Origin] = []
+        for each in endless:
+            groups.append(each.group)
             members.append([len(bodies)])
-            bodies.append(body)
-            turns.append(options)
-            sizes.append(
-                {end: len(options[0].places[end]) for end in group.ends}
-            )
-            result.slots.append(group.slot)
-            result.originals.append(more["original"])
-            result.repeats.append(more["repeats"])
-            result.is_mirrored.append(more["is_mirrored"])
-            result.strand_nodes.append(more["strand_nodes"])
+            bodies.append(each.body)
+            turns.append(each.turns)
+            places = each.turns[0].places
+            sizes.append({end: len(places[end]) for end in each.group.ends})
+            origins.append(each.origin)
         for group in units:
             groups.append(group)
             members.append([])
-            block = self.bbs[group.slot]
-            divided = {}
+            block = self.block_on(group.slot)
+            divided: dict[tuple[int, ...], list[Division]] = {}
             for counts, center in zip(
                 shares[group.slot], centers[group.slot], strict=True
             ):
@@ -708,18 +832,14 @@ class _Arranger:
                     ]
                 )
                 sizes.append(dict(zip(group.ends, counts, strict=True)))
-                result.slots.append(group.slot)
-                result.originals.append(block)
-                result.repeats.append(None)
-                result.is_mirrored.append([False])
-                result.strand_nodes.append(None)
+                origins.append(_Origin(group.slot, block))
         free = [
             body.periods
             if any(n > 1 for n in size.values())
             else np.zeros((0, 3), dtype=int)
             for body, size in zip(bodies, sizes, strict=True)
         ]
-        result.puzzle = Puzzle(
+        puzzle = Puzzle(
             bodies,
             self._stages(groups, members, turns, sizes),
             self.edge_map,
@@ -727,9 +847,15 @@ class _Arranger:
             free if loose is None else [loose] * len(bodies),
             self.check,
         )
-        return result
+        return _Draft(puzzle, origins)
 
-    def _stages(self, groups, members, turns, sizes):
+    def _stages(
+        self,
+        groups: list[_Group],
+        members: list[list[int]],
+        turns: list[list[Turn]],
+        sizes: list[dict[End, int]],
+    ) -> list[TurnStage | BondStage]:
         """Return the choices in an order in which each has much to go by.
 
         Groups are added one by one, each next to one that is there: the one with
@@ -737,7 +863,8 @@ class _Arranger:
         """
         owner = {end: g for g, group in enumerate(groups) for end in group.ends}
         partner = {end: owner[self.edge_map[end][0]] for end in owner}
-        stages, placed = [], []
+        stages: list[TurnStage | BondStage] = []
+        placed: list[int] = []
         while len(placed) < len(groups):
             left = [g for g in range(len(groups)) if g not in placed]
             joined = {
@@ -777,7 +904,7 @@ class _Arranger:
         return stages
 
 
-def _ranked(arrangements):
+def _ranked(arrangements: list[_Arrangement]) -> list[_Arrangement]:
     """Sort arrangements and leave out copies."""
     order = sorted(
         range(len(arrangements)),
@@ -789,7 +916,7 @@ def _ranked(arrangements):
             k,
         ),
     )
-    kept = []
+    kept: list[_Arrangement] = []
     for k in order:
         found = arrangements[k].solution
         if not any(_are_same(found, other.solution) for other in kept):
@@ -797,7 +924,7 @@ def _ranked(arrangements):
     return kept
 
 
-def _are_same(one, other):
+def _are_same(one: Solution, other: Solution) -> bool:
     """Return whether two solutions are most likely the same."""
     volumes = [abs(np.linalg.det(s.cell)) for s in (one, other)]
     return (
@@ -810,14 +937,25 @@ def _are_same(one, other):
 # --- Layers and chains --------------------------------------------------------
 
 
+# The ways to turn a rod that give each of its neighbors as many connection points
+# as the numbers say.
+type _Kind = tuple[tuple[int, ...], list[Orientation]]
+
+
 class _AlongBlocks(_Arranger):
     """Parallel rods or sheets with finite blocks between them."""
 
-    def __init__(self, net, bbs, mirror, check):
+    def __init__(
+        self,
+        net: _SmallNet,
+        bbs: Sequence[Block | None],
+        mirror: bool | None,
+        check: Callable[[], None],
+    ) -> None:
         """Give all rods or sheets a common period."""
         super().__init__(net, bbs, mirror, check)
         rank = net.topology.periodicity
-        self.loose = {2: (2,), 1: (0, 1)}[rank]
+        self.loose = [2] if rank == 2 else [0, 1]
         self.net_axes = [k for k in range(3) if k not in self.loose]
         if self.strand_edges:
             raise PeriodicBuildError(
@@ -825,22 +963,24 @@ class _AlongBlocks(_Arranger):
                 "rod or sheet. In a net that does not repeat in three "
                 "directions, they belong on nodes only"
             )
-        self.endless = [
-            i for i in net.nodes if isinstance(bbs[i], PeriodicBlock)
-        ]
-        for i in self.endless:
-            if bbs[i].periodicity != 3 - rank:
+        # The rods or sheets as they were given.
+        self.given = {
+            i: block
+            for i in net.nodes
+            if isinstance(block := bbs[i], PeriodicBlock)
+        }
+        self.endless = list(self.given)
+        for i, block in self.given.items():
+            if block.periodicity != 3 - rank:
                 raise PeriodicBuildError(
                     f"the net {self.name} repeats in {rank} direction(s), so "
                     f"blocks on its nodes are finite or repeat in the other "
-                    f"{3 - rank}, but {bbs[i]!r} on node slot {i} repeats in "
-                    f"{bbs[i].periodicity}"
+                    f"{3 - rank}, but {block!r} on node slot {i} repeats in "
+                    f"{block.periodicity}"
                 )
-        self.blocks, self.strains = with_common_period(
-            {i: bbs[i] for i in self.endless}
-        )
+        self.blocks, self.strains = with_common_period(self.given)
 
-    def upright(self, solution):
+    def upright(self, solution: Solution) -> Solution:
         """Turn rods along the third axis, and sheets into the plane of two."""
         cell = solution.cell
         if len(self.loose) == 1:
@@ -851,7 +991,7 @@ class _AlongBlocks(_Arranger):
             turn = np.array([x, np.cross(z, x), z]).T
         return solution.turned(turn)
 
-    def drafts(self):
+    def drafts(self) -> list[_Draft]:
         """Return a puzzle for every way to spread the bonds of the rods."""
         poses = {}
         for i in self.endless:
@@ -861,13 +1001,14 @@ class _AlongBlocks(_Arranger):
             for pose in find_orientations(
                 self.blocks[i],
                 towards,
-                mirror=self.may_mirror(self.bbs[i]),
+                mirror=self.may_mirror(self.given[i]),
                 slot=i,
                 check=self.check,
             ):
                 kinds[tuple(map(len, pose.ports))].append(pose)
             poses[i] = list(kinds.items())
-        drafts, error = [], None
+        drafts: list[_Draft] = []
+        error: PeriodicBuildError | None = None
         for spread in itertools.islice(
             itertools.product(*poses.values()), MAX_SPREADS
         ):
@@ -875,11 +1016,11 @@ class _AlongBlocks(_Arranger):
                 drafts.append(self._draft_of(spread))
             except PeriodicBuildError as reason:
                 error = error or reason
-        if not drafts:
+        if not drafts and error is not None:
             raise error
         return drafts
 
-    def _draft_of(self, spread):
+    def _draft_of(self, spread: tuple[_Kind, ...]) -> _Draft:
         """Return the puzzle for one spread of the bonds of the rods."""
         known = {
             end: size
@@ -892,7 +1033,7 @@ class _AlongBlocks(_Arranger):
         # A sheet that is repeated has cells of another shape, and nothing says
         # which.
         most = MAX_REPEATS if len(self.loose) == 1 else 1
-        error = None
+        error: PeriodicBuildError | None = None
         for times in range(1, most + 1):
             try:
                 shares = self._shares(
@@ -901,8 +1042,8 @@ class _AlongBlocks(_Arranger):
                 break
             except PeriodicBuildError as reason:
                 error = error or reason
-        else:
-            raise error
+                if times == most:
+                    raise error from None
 
         scale, topology = self.scale(), self.net.topology
         flat = np.eye(3) * scale
@@ -937,7 +1078,15 @@ class _AlongBlocks(_Arranger):
             loose=np.eye(3, dtype=int)[list(self.loose)],
         )
 
-    def _rod(self, number, slot, poses, times, lattice, center):
+    def _rod(
+        self,
+        number: int,
+        slot: int,
+        poses: list[Orientation],
+        times: int,
+        lattice: NDArray[np.float64],
+        center: NDArray[np.float64],
+    ) -> _Endless:
         """Return a rod or sheet with the ways to turn it."""
         block = self.blocks[slot]
         n = block.n_connection_points
@@ -971,21 +1120,23 @@ class _AlongBlocks(_Arranger):
                 )
             )
         ends, towards = zip(*self.at_node[slot], strict=True)
-        given = np.linalg.norm(self.bbs[slot].lattice, axis=1)
+        given = np.linalg.norm(self.given[slot].lattice, axis=1)
         common = np.linalg.norm(lattice, axis=1)
-        return (
+        return _Endless(
             _Group(slot, list(ends), np.array(towards), True),
             Body(variants, np.eye(3, dtype=int)[list(self.loose)], center),
             turns,
-            {
-                "original": block,
-                "repeats": np.rint(common / given).astype(int).tolist(),
-                "is_mirrored": is_mirrored,
-                "strand_nodes": None,
-            },
+            _Origin(
+                slot,
+                block,
+                np.rint(common / given).astype(int).tolist(),
+                is_mirrored,
+            ),
         )
 
-    def _shares(self, units, known):
+    def _shares(
+        self, units: Sequence[_Group], known: Mapping[End, int]
+    ) -> dict[int, list[list[int]]]:
         """Find out how many copies of each finite block there are per period.
 
         Parameters
@@ -1014,7 +1165,8 @@ class _AlongBlocks(_Arranger):
                     f"and {bonds[other]} connection points per period face "
                     "each other"
                 )
-        shares, left = {}, list(units)
+        shares: dict[int, list[list[int]]] = {}
+        left = list(units)
         while left:
             group = next(
                 (g for g in left if all(end in bonds for end in g.ends)), None
@@ -1042,9 +1194,9 @@ class _AlongBlocks(_Arranger):
                     )
         return shares
 
-    def _assume_even(self, group, bonds):
+    def _assume_even(self, group: _Group, bonds: dict[End, int]) -> None:
         """Give a block the same number of bonds to each of its neighbors."""
-        block = self.bbs[group.slot]
+        block = self.block_on(group.slot)
         rest = block.n_connection_points % len(group.ends)
         known = {bonds[end] for end in group.ends if end in bonds}
         if rest or len(known) > 1:
@@ -1057,9 +1209,11 @@ class _AlongBlocks(_Arranger):
         for end in group.ends:
             bonds.setdefault(end, *known)
 
-    def _share(self, group, bonds):
+    def _share(
+        self, group: _Group, bonds: Mapping[End, int]
+    ) -> list[list[int]]:
         """Divide the bonds of a finite block among its copies."""
-        block = self.bbs[group.slot]
+        block = self.block_on(group.slot)
         size, wanted = block.n_connection_points, [bonds[e] for e in group.ends]
         copies, rest = divmod(sum(wanted), size) if size else (0, 1)
         if rest or not copies:
@@ -1077,36 +1231,65 @@ class _AlongBlocks(_Arranger):
                 turn += 1
         return shares
 
-    def _arrangement(self, draft, wiring, solution):
+    def _arrangement(
+        self, draft: _Draft, wiring: Wiring, solution: Solution
+    ) -> _Arrangement:
         """Add the strain of the common period."""
         found = super()._arrangement(draft, wiring, solution)
-        for body, slot in enumerate(found.slots):
-            if slot in self.strains:
-                solution.strains[body] += self.strains[slot]
+        for body, origin in enumerate(found.origins):
+            if origin.slot in self.strains:
+                solution.strains[body] += self.strains[origin.slot]
         return found
 
 
 # --- Nets in three directions -------------------------------------------------
 
 
+class _Strand(NamedTuple):
+    """Nodes that are joined without end, and how they repeat."""
+
+    slots: list[int]
+    piece: Component
+
+
+class _LaidRod(NamedTuple):
+    """The block of a strand, and how many periods of it one of the strand has."""
+
+    strand: _Strand
+    block: PeriodicBlock
+    times: int
+
+
 class _OnStrands(_Arranger):
     """Rods on strands of a net that repeats in three directions."""
 
-    def __init__(self, net, bbs, mirror, check):
+    def __init__(
+        self,
+        net: _SmallNet,
+        bbs: Sequence[Block | None],
+        mirror: bool | None,
+        check: Callable[[], None],
+    ) -> None:
         """Find the strands."""
         if not any(isinstance(bbs[e], PeriodicBlock) for e in net.edges):
             bbs = _mark_strands(net, bbs)
         super().__init__(net, bbs, mirror, check)
-        self.held = [i for i in net.nodes if isinstance(bbs[i], PeriodicBlock)]
+        # The rods or sheets on nodes.
+        self.held = {
+            i: block
+            for i in net.nodes
+            if isinstance(block := bbs[i], PeriodicBlock)
+        }
         for e in sorted(self.strand_edges):
             for i in net.edges[e][:2]:
                 if i not in self.held:
+                    name = self.block_on(e).name
                     raise PeriodicBuildError(
-                        f"edge slot {e} of {self.name} holds {bbs[e].name}, "
+                        f"edge slot {e} of {self.name} holds {name}, "
                         f"which goes on without end, but the block on node slot "
                         f"{i} at its end is finite"
                     )
-        self.strands = _strands(net, self.held, self.strand_edges)
+        self.strands = _strands(net, list(self.held), self.strand_edges)
         for slots, piece in self.strands:
             positions = (
                 net.topology.atoms.positions[slots] + piece.cells @ net.cell
@@ -1116,22 +1299,22 @@ class _OnStrands(_Arranger):
             offsets = offsets - offsets @ np.linalg.pinv(rows) @ rows
             self.off_axis |= dict(zip(slots, offsets, strict=True))
 
-    def upright(self, solution):
+    def upright(self, solution: Solution) -> Solution:
         """Turn a solution as a whole, so that it is only stretched against the net."""
         change = np.linalg.inv(self.net.cell) @ solution.cell
         left, _, right = np.linalg.svd(change)
         return solution.turned((left @ right).T)
 
-    def drafts(self):
+    def drafts(self) -> list[_Draft]:
         """Return the puzzle, of which there is one."""
         topology = self.net.topology
-        found = [self._block_of(strand) for strand in self.strands]
+        laid = [self._block_of(strand) for strand in self.strands]
         units = [
             self.node_group(i) for i in self.net.nodes if i not in self.held
         ] + self.linkers
         shares = {}
         for group in units:
-            block = self.bbs[group.slot]
+            block = self.block_on(group.slot)
             wanted = [_bonds_on(self.bbs[end[0]]) for end in group.ends]
             if block.n_connection_points != sum(wanted):
                 raise PeriodicBuildError(
@@ -1140,7 +1323,7 @@ class _OnStrands(_Arranger):
                     f"{len(wanted)} edges need {sum(wanted)}"
                 )
             shares[group.slot] = [wanted]
-        scale = self._stretch(found)
+        scale = self._stretch(laid)
         cell = self.net.cell @ scale
         places = topology.atoms.positions @ scale
         centers = {}
@@ -1152,12 +1335,7 @@ class _OnStrands(_Arranger):
                 centers[group.slot] = [places[group.slot]]
         return [
             self.draft(
-                [
-                    self._rod(number, strand, *block, cell, places)
-                    for number, (strand, block) in enumerate(
-                        zip(self.strands, found, strict=True)
-                    )
-                ],
+                [self._rod(k, rod, cell, places) for k, rod in enumerate(laid)],
                 units,
                 shares,
                 cell=cell,
@@ -1165,19 +1343,18 @@ class _OnStrands(_Arranger):
             )
         ]
 
-    def _block_of(self, strand):
-        """Return the block of a strand and how many periods of it are needed."""
+    def _block_of(self, strand: _Strand) -> _LaidRod:
+        """Find the block of a strand and how many periods of it are needed."""
         slots, piece = strand
-        blocks = [self.bbs[i] for i in slots]
+        block = self.held[slots[0]]
         numbers = number_blocks(
-            blocks
+            [self.bbs[i] for i in slots]
             + [
                 self.bbs[e]
                 for e in self.strand_edges
                 if self.net.edges[e][0] in slots
             ]
         )
-        block = blocks[0]
         if len(set(numbers)) > 1:
             raise PeriodicBuildError(
                 f"the strand of {self.name} through node slot {slots[0]} holds "
@@ -1205,38 +1382,47 @@ class _OnStrands(_Arranger):
                 "have as many or a part of them. If it has more, repeat the net "
                 "along the strand"
             )
-        return block, times
+        return _LaidRod(strand, block, times)
 
-    def _stretch(self, found):
+    def _stretch(self, laid: list[_LaidRod]) -> NDArray[np.float64]:
         """Return the matrix that gives the net about the size it will have."""
         scale = self.scale() if self.edge_map else 1.0
         ratios, axes = [], []
-        for (_, piece), (block, times) in zip(self.strands, found, strict=True):
+        for (_, piece), block, times in laid:
             rows = piece.lattice @ self.net.cell
             lengths = times * np.linalg.norm(block.lattice, axis=1)
             ratios.append(np.mean(lengths / np.linalg.norm(rows, axis=1)))
             axes.append(np.linalg.pinv(rows) @ rows)
         if np.abs(np.array(axes) - axes[0]).max() < 1e-3:
             along = np.mean(ratios) * axes[0]
-            return scale * (np.eye(3) - axes[0]) + along
+            change: NDArray[np.float64]
+            change = scale * (np.eye(3) - axes[0]) + along
+            return change
         # Rods in all directions leave no choice.
-        return np.mean(ratios) * np.eye(3)
+        return float(np.mean(ratios)) * np.eye(3)
 
-    def _rod(self, number, strand, block, times, cell, places):
+    def _rod(
+        self,
+        number: int,
+        laid: _LaidRod,
+        cell: NDArray[np.float64],
+        places: NDArray[np.float64],
+    ) -> _Endless:
         """Return a rod with the ways to lay it on its strand."""
-        slots, piece = strand
+        (slots, piece), block, times = laid
         repeats = [times] * block.periodicity
         block = block.fitted(repeats, times * block.lattice)
-        ends, points, towards, cells, nodes = [], [], [], [], []
+        ends, points, nodes = [], [], []
+        directions, homes = [], []
         for i, home in zip(slots, piece.cells, strict=True):
             for end, vector in self.at_node[i]:
                 for _ in range(_bonds_on(self.bbs[end[0]])):
                     ends.append(end)
-                    cells.append(home)
+                    homes.append(home)
                     points.append(places[i] + home @ cell)
-                    towards.append(vector)
+                    directions.append(vector)
                     nodes.append(i)
-        towards, cells = np.array(towards), np.array(cells)
+        towards, cells = np.array(directions), np.array(homes)
         poses = find_poses(
             block,
             np.array(points),
@@ -1267,27 +1453,24 @@ class _OnStrands(_Arranger):
             for node, place in zip(nodes, offered, strict=True):
                 on_node[node].append(place)
             strand_nodes.append(dict(on_node))
-        return (
+        return _Endless(
             _Group(slots[0], list(dict.fromkeys(ends)), towards, True),
             Body([p.block for p in poses], piece.lattice, poses[0].center),
             turns,
-            {
-                "original": block,
-                "repeats": repeats,
-                "is_mirrored": [pose.is_mirrored for pose in poses],
-                "strand_nodes": strand_nodes,
-            },
+            _Origin(
+                slots[0],
+                block,
+                repeats,
+                [pose.is_mirrored for pose in poses],
+                strand_nodes,
+            ),
         )
 
 
-def _strands(net, nodes, edges):
-    """Return the strands or layers that some edges of a net form.
-
-    Returns
-    -------
-    list of (list of int, Component)
-        For each the slots of its nodes, and how it repeats.
-    """
+def _strands(
+    net: _SmallNet, nodes: list[int], edges: Iterable[int]
+) -> list[_Strand]:
+    """Return the strands or layers that some edges of a net form."""
     number = {slot: k for k, slot in enumerate(nodes)}
     ends = [
         (number[net.edges[e][0]], number[net.edges[e][1]])
@@ -1300,12 +1483,16 @@ def _strands(net, nodes, edges):
         np.array(images, dtype=int).reshape(-1, 3),
     )
     return [
-        ([nodes[k] for k in piece.vertices.tolist()], piece)
+        _Strand([nodes[k] for k in piece.vertices.tolist()], piece)
         for piece in components(graph)
     ]
 
 
-def find_strands(topology, node_types=None, periodicity=1):
+def find_strands(
+    topology: Topology,
+    node_types: Collection[int] | None = None,
+    periodicity: int = 1,
+) -> dict[tuple[int, ...], tuple[int, ...]]:
     """Find the edges of a net on which rods or sheets can lie.
 
     In a net whose nodes are points of extension, a rod lies on nodes and the edges
@@ -1356,7 +1543,9 @@ def find_strands(topology, node_types=None, periodicity=1):
     return found
 
 
-def _strands_if_all(net, nodes, edges, periodicity):
+def _strands_if_all(
+    net: _SmallNet, nodes: list[int], edges: Iterable[int], periodicity: int
+) -> list[list[int]]:
     """Return the slots of the nodes of each strand if a rod can lie on all of them.
 
     ``periodicity`` is 2 for sheets.
@@ -1370,9 +1559,11 @@ def _strands_if_all(net, nodes, edges, periodicity):
     return [slots for slots, _ in strands]
 
 
-def _bonds_beside(net, strands, edges):
+def _bonds_beside(
+    net: _SmallNet, strands: list[list[int]], edges: Collection[int]
+) -> tuple[int, ...]:
     """Return the different numbers of ends of other edges on a strand."""
-    degrees = defaultdict(int)
+    degrees: defaultdict[int, int] = defaultdict(int)
     for e, (i, j, *_) in net.edges.items():
         if e not in edges:
             degrees[i] += 1
@@ -1394,12 +1585,14 @@ class StrandChoice:
         The slots of the nodes of every strand.
     """
 
-    classes: tuple
-    node_types: tuple
-    strands: list
+    classes: tuple[int, ...]
+    node_types: tuple[int, ...]
+    strands: list[list[int]]
 
 
-def list_strands(topology, periodicity=1):
+def list_strands(
+    topology: Topology, periodicity: int = 1
+) -> list[StrandChoice]:
     """List the places for rods or sheets on a net, whichever nodes they take.
 
     :func:`find_strands` is about nodes of given types, which are all on strands.
@@ -1422,7 +1615,9 @@ def list_strands(topology, periodicity=1):
     """
     net = _SmallNet.of(topology, [None] * topology.n_slots, smallest=False)
     types = topology.node_types.tolist()
-    nodes, classes, ends = defaultdict(list), defaultdict(set), {}
+    nodes, classes = defaultdict(list), defaultdict(set)
+    ends: dict[int, set[int]] = {}
+    degrees: defaultdict[int, NDArray[np.int64]]
     degrees = defaultdict(lambda: np.zeros(topology.n_slots, dtype=int))
     for i in net.nodes:
         nodes[types[i]].append(i)
@@ -1432,15 +1627,17 @@ def list_strands(topology, periodicity=1):
         degrees[types[e]][i] += 1
         degrees[types[e]][j] += 1
     names = sorted(classes, reverse=True)
-    found, looked_at = [], 0
+    found: list[StrandChoice] = []
+    looked_at = 0
     for size in range(1, len(names) + 1):
         for chosen in itertools.combinations(names, size):
             looked_at += size
             if looked_at > MAX_LOOKED_AT:
                 return found
-            held = set().union(*(ends[name] for name in chosen))
+            held = set[int]().union(*(ends[name] for name in chosen))
             slots = sorted(i for t in held for i in nodes[t])
-            if sum(degrees[name] for name in chosen)[slots].min() < 2:
+            joined = np.sum([degrees[name] for name in chosen], axis=0)
+            if joined[slots].min() < 2:
                 continue
             if any(
                 set(each.classes) < set(chosen)
@@ -1452,7 +1649,7 @@ def list_strands(topology, periodicity=1):
                 for each in found
             ):
                 continue
-            edges = set().union(*(classes[name] for name in chosen))
+            edges = set[int]().union(*(classes[name] for name in chosen))
             looked_at += len(edges)
             strands = _strands_if_all(net, slots, edges, periodicity)
             if strands:
@@ -1460,13 +1657,19 @@ def list_strands(topology, periodicity=1):
     return found
 
 
-def _mark_strands(net, bbs):
+def _mark_strands(
+    net: _SmallNet, bbs: Sequence[Block | None]
+) -> list[Block | None]:
     """Put rods on the edges between their nodes if there is one way to do so."""
     topology = net.topology
     types = topology.node_types
-    held = [i for i in net.nodes if isinstance(bbs[i], PeriodicBlock)]
-    labels = dict(zip(held, number_blocks([bbs[i] for i in held]), strict=True))
-    block = bbs[held[0]]
+    held = {
+        i: block
+        for i in net.nodes
+        if isinstance(block := bbs[i], PeriodicBlock)
+    }
+    labels = dict(zip(held, number_blocks(held.values()), strict=True))
+    block = next(iter(held.values()))
     choices = find_strands(
         topology, {int(types[i]) for i in held}, block.periodicity
     )
@@ -1480,11 +1683,11 @@ def _mark_strands(net, bbs):
         edges = {e for e in net.edges if types[e] in chosen}
         if edges <= empty and all(
             len({labels[i] for i in slots}) == 1
-            and piece.periodicity == bbs[slots[0]].periodicity
+            and piece.periodicity == held[slots[0]].periodicity
             and _n_bonds(net, bbs, slots, edges)
-            % bbs[slots[0]].n_connection_points
+            % held[slots[0]].n_connection_points
             == 0
-            for slots, piece in _strands(net, held, edges)
+            for slots, piece in _strands(net, list(held), edges)
         ):
             fitting.append(edges)
     if len(fitting) > 1:
@@ -1507,13 +1710,18 @@ def _mark_strands(net, bbs):
                 f"{block.periodicity} direction(s) only"
             )
         )
-    bbs = list(bbs)
+    marked = list(bbs)
     for e in fitting[0]:
-        bbs[e] = bbs[net.edges[e][0]]
-    return bbs
+        marked[e] = marked[net.edges[e].first]
+    return marked
 
 
-def _n_bonds(net, bbs, slots, strand):
+def _n_bonds(
+    net: _SmallNet,
+    bbs: Sequence[Block | None],
+    slots: Collection[int],
+    strand: Collection[int],
+) -> int:
     """Return how many bonds the edges beside a strand have per period."""
     return sum(
         ((i in slots) + (j in slots)) * _bonds_on(bbs[e])
@@ -1522,7 +1730,7 @@ def _n_bonds(net, bbs, slots, strand):
     )
 
 
-def _bonds_on(linker):
+def _bonds_on(linker: Block | None) -> int:
     """Return how many bonds an edge with a linker has at each of its ends.
 
     A linker may hold on to a block with more than one connection point.

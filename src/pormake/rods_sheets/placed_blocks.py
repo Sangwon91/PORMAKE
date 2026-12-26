@@ -5,15 +5,79 @@ and some of its blocks can be missing. Which atoms are bonded shows only when bo
 taken into account.
 """
 
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import NamedTuple
+
 import numpy as np
+from numpy.typing import NDArray
 
 from ..assembly.capping import cap_ends
-from .block_net import PeriodicBuildError
-from .parallel_task import number_of_layer
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import PeriodicBlock
+from .block_net import Block, PeriodicBuildError
+from .layouts import Solution
+from .parallel_task import Edge, ParallelTask
+from .periodic_joints import Link
 
 
-def locate(task, solution, stand_ins=None):
-    """Return the placed block, or tuple of linkers, for every slot.
+@dataclass(frozen=True)
+class Located:
+    """The placed blocks of a framework.
+
+    Attributes
+    ----------
+    nodes : dict
+        The rod or sheet in every node slot.
+    linkers : dict
+        The linkers in every edge slot that has some.
+    """
+
+    nodes: dict[int, PeriodicBlock]
+    linkers: dict[int, tuple[BuildingBlock, ...]]
+
+    def by_slot(
+        self, n_slots: int
+    ) -> list[PeriodicBlock | tuple[BuildingBlock, ...] | None]:
+        """Return them as ``info["located_bbs"]`` has them, ``None`` for none."""
+        return [
+            self.nodes.get(slot) or self.linkers.get(slot)
+            for slot in range(n_slots)
+        ]
+
+
+class Meeting(NamedTuple):
+    """The atoms that a linker is to be bonded to, and its own.
+
+    All are in the order of the link, one for every connection point.
+
+    Attributes
+    ----------
+    own : numpy.ndarray of int, shape (n,)
+        The atom in the linker, -1 at open ends.
+    own_places : numpy.ndarray of shape (n, 3)
+        Where this atom is.
+    others : numpy.ndarray of int, shape (n,)
+        The atom in the block at the node, -1 at open ends.
+    layers : numpy.ndarray of int, shape (n,)
+        The layer in which that one lies.
+    places : numpy.ndarray of shape (n, 3)
+        Where it is.
+    """
+
+    own: NDArray[np.int64]
+    own_places: NDArray[np.float64]
+    others: NDArray[np.int64]
+    layers: NDArray[np.int64]
+    places: NDArray[np.float64]
+
+
+def locate(
+    task: ParallelTask,
+    solution: Solution,
+    stand_ins: Mapping[int, Block] | None = None,
+) -> Located:
+    """Put the blocks into their slots.
 
     Parameters
     ----------
@@ -24,11 +88,12 @@ def locate(task, solution, stand_ins=None):
     stand_ins : dict, optional
         Blocks by slot to put in the place of those that were arranged.
     """
-    located = [None] * task.topology.n_slots
+    stand_ins = stand_ins or {}
+    nodes: dict[int, PeriodicBlock] = {}
     shifts = task.steps @ task.lattice
     for i in task.nodes:
         slots = [task.slots[i, k] for k in range(len(shifts))]
-        missing = [slot for slot in slots if slot in (stand_ins or {})]
+        missing = [slot for slot in slots if slot in stand_ins]
         if missing and missing != slots:
             raise PeriodicBuildError(
                 f"{task.blocks[i].name} goes through the node slots "
@@ -36,9 +101,8 @@ def locate(task, solution, stand_ins=None):
             )
         for slot, shift in zip(slots, shifts, strict=True):
             place = solution.matrices[i], solution.positions[i] + shift
-            located[slot] = task.blocks[i].transformed(*place)
-            if missing:
-                block = stand_ins[slot]
+            nodes[slot] = task.blocks[i].transformed(*place)
+            if isinstance(block := stand_ins.get(slot), PeriodicBlock):
                 repeats = np.rint(
                     np.linalg.norm(task.lattice, axis=1)
                     / np.linalg.norm(block.lattice, axis=1)
@@ -46,8 +110,9 @@ def locate(task, solution, stand_ins=None):
                 block = block.fitted(
                     repeats.astype(int).tolist(), task.lattice
                 ).transformed(*place)
-                block.replaces, located[slot] = located[slot], block
+                block.replaces, nodes[slot] = nodes[slot], block
 
+    linkers: dict[int, tuple[BuildingBlock, ...]] = {}
     for edge in task.edges:
         if (bb := task.linker_bbs[edge.slot]) is None:
             continue
@@ -59,20 +124,28 @@ def locate(task, solution, stand_ins=None):
                 placed.atoms.set_positions(
                     bb.atoms.positions @ matrix + shift + step
                 )
-                copies.append(placed)
-                if slot not in (stand_ins or {}):
+                stand_in = stand_ins.get(slot)
+                if not isinstance(stand_in, BuildingBlock):
+                    copies.append(placed)
                     continue
-                block = _suited(task, stand_ins[slot], edge, link, located)
-                copies[-1] = block.copy()
-                copies[-1].atoms.set_positions(
-                    block.atoms.positions @ matrix + shift + step
+                suited = _suited(task, stand_in, edge, link, nodes)
+                left = suited.copy()
+                left.atoms.set_positions(
+                    suited.atoms.positions @ matrix + shift + step
                 )
-                copies[-1].replaces = placed
-            located[slot] = tuple(copies)
-    return located
+                left.replaces = placed
+                copies.append(left)
+            linkers[slot] = tuple(copies)
+    return Located(nodes, linkers)
 
 
-def _suited(task, block, edge, link, located):
+def _suited(
+    task: ParallelTask,
+    block: BuildingBlock,
+    edge: Edge,
+    link: Link,
+    nodes: Mapping[int, PeriodicBlock],
+) -> BuildingBlock:
     """Return what is left of a missing linker, with its caps in place.
 
     They belong where a neighbor is left. Which end of the linker that is
@@ -83,18 +156,25 @@ def _suited(task, block, edge, link, located):
     closed = [
         link.order[k]
         for k in range(2 * q)
-        if points[k] not in located[edge.nodes[k // q]].open_ends
+        if points[k] not in nodes[edge.nodes[k // q]].open_ends
     ]
     if (
         block.cap is None
+        or block.replaces is None
         or len(closed) == 2 * q
         or len(closed) + len(block.open_ends) != 2 * q
     ):
         return block
-    return cap_ends(block.replaces, block.cap, closed)
+    capped: BuildingBlock = cap_ends(block.replaces, block.cap, closed)
+    return capped
 
 
-def layers_of(task, block, atoms, places):
+def layers_of(
+    task: ParallelTask,
+    block: PeriodicBlock,
+    atoms: NDArray[np.int64] | Sequence[int],
+    places: NDArray[np.float64] | Sequence[NDArray[np.float64]],
+) -> NDArray[np.int64]:
     """Return the layers in which some atoms of a rod or sheet lie.
 
     Parameters
@@ -110,11 +190,20 @@ def layers_of(task, block, atoms, places):
     """
     apart = places - block.atoms.positions[atoms]
     steps = np.rint(apart @ np.linalg.pinv(task.lattice)).astype(int)
-    return number_of_layer(steps, task.counts)
+    layers = np.transpose(steps % np.array(task.counts))
+    numbers: NDArray[np.int64] = np.ravel_multi_index(layers, task.counts)
+    return numbers
 
 
-def find_ends(task, edge, n, step, solution, located):
-    """Return the atoms that one linker is to be bonded to.
+def find_ends(
+    task: ParallelTask,
+    edge: Edge,
+    n: int,
+    step: int,
+    solution: Solution,
+    located: Located,
+) -> Meeting:
+    """Find out which atoms one linker is to be bonded to.
 
     Parameters
     ----------
@@ -126,15 +215,6 @@ def find_ends(task, edge, n, step, solution, located):
         Which of its linkers in one layer.
     step : int
         The layer.
-
-    Returns
-    -------
-    own : tuple of numpy.ndarray
-        For every connection point, in the order of the link, its atom in
-        the linker, -1 at open ends, and where this atom is.
-    others : tuple of numpy.ndarray
-        The same for the blocks at the nodes, and the layers in which
-        their atoms lie in between.
     """
     link, targets, matrix, shift = solution.links[edge.slot][n]
     linker = task.linkers[edge.slot]
@@ -143,7 +223,7 @@ def find_ends(task, edge, n, step, solution, located):
     anchors, places = targets.anchors.copy(), targets.anchor_points
     layers = np.zeros(len(points), dtype=int)
     for end, node in enumerate(edge.nodes):
-        block = located[node]
+        block = located.nodes[node]
         mine = np.arange(len(points)) // linker.size == end
         if block.replaces is not None:
             mine_points = np.array(points)[mine]
@@ -157,12 +237,13 @@ def find_ends(task, edge, n, step, solution, located):
             task, block, anchors[mine], places[mine] + shift_of_layer - image
         )
     places = places + shift_of_layer
-    if (blocks := located[task.slots[edge.slot, step]]) is None:
-        return (anchors[::-1], places[::-1]), (anchors, layers, places)
+    blocks = located.linkers.get(task.slots[edge.slot, step])
+    if blocks is None:
+        return Meeting(anchors[::-1], places[::-1], anchors, layers, places)
     if blocks[n].replaces is None:
-        own = linker.sites.ordered(link.order).moved(matrix, shift)
-        own_places = own.anchor_points + shift_of_layer
-        return (own.anchors, own_places), (anchors, layers, places)
+        sites = linker.sites.ordered(link.order).moved(matrix, shift)
+        own_places = sites.anchor_points + shift_of_layer
+        return Meeting(sites.anchors, own_places, anchors, layers, places)
     own = blocks[n].anchors[list(link.order)]
     own_places = blocks[n].atoms.positions[own]
-    return (own, own_places), (anchors, layers, places)
+    return Meeting(own, own_places, anchors, layers, places)

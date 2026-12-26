@@ -4,11 +4,13 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 import scipy.optimize
+from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from ..blocks.periodic_block import nearest
-from .layouts import lay, make_cell, make_solution
-from .periodic_joints import BEND_LENGTH, TWIST_WEIGHT, joined
+from .layouts import Solution, Start, lay, make_cell, make_solution
+from .parallel_task import ParallelTask
+from .periodic_joints import BEND_LENGTH, TWIST_WEIGHT, Link, joined
 
 # Pull towards the start of a refinement, as a gap in angstrom per angstrom.
 # Bent linkers often fit equally well over a wide range. The result is then the
@@ -20,7 +22,7 @@ START_WEIGHT = 3e-4
 MAX_STEPS = 100
 
 
-def refine(task, start):
+def refine(task: ParallelTask, start: Start) -> Solution:
     """Move the blocks and change the cell until the joints fit best."""
     task.check_time()
     poses = start.poses
@@ -31,12 +33,13 @@ def refine(task, start):
         shifts=positions[1:],
         turns=task.block_axes == [2],
     )
-    free, shifts, angles, matrices = refinement.solve()
+    free, shifts, angles, turned = refinement.solve()
 
     # A cell vector may be exchanged for one that is a period further.
     periods = nearest(free @ np.linalg.pinv(task.lattice))
     free = free - periods @ task.lattice
-    links, matrices = {}, iter(matrices)
+    links: dict[int, list[Link]] = {}
+    matrices = iter(turned)
     for edge in task.edges:
         shift = edge.image[task.net_axes] @ periods
         links[edge.slot] = [
@@ -45,11 +48,13 @@ def refine(task, start):
         ]
 
     return make_solution(
-        task, **lay(task, poses, angles, shifts, make_cell(task, free), links)
+        task, lay(task, poses, angles, shifts, make_cell(task, free), links)
     )
 
 
-def _rows(task, start):
+def _rows(
+    task: ParallelTask, start: Start
+) -> "tuple[Rows, Rows, NDArray[np.float64]]":
     """List what has to match at the joints, for the refinement.
 
     A straight linker may turn about its axis to be coplanar with its
@@ -63,7 +68,8 @@ def _rows(task, start):
         The rotations of the linkers at the start.
     """
     sites = [task.poses[i][start.poses[i]].sites for i in task.nodes]
-    points, directions, matrices = [], [], []
+    points, directions = [], []
+    matrices: list[NDArray[np.float64]] = []
     for edge in task.edges:
         i, j = (task.nodes.index(node) for node in edge.nodes)
         linker = task.linkers[edge.slot]
@@ -121,11 +127,11 @@ class Rows:
         Vectors of the block and of the linker, each in its own frame.
     """
 
-    links: np.ndarray
-    nodes: np.ndarray
-    images: np.ndarray
-    targets: np.ndarray
-    own: np.ndarray
+    links: NDArray[np.int64]
+    nodes: NDArray[np.int64]
+    images: NDArray[np.int64]
+    targets: NDArray[np.float64]
+    own: NDArray[np.float64]
 
 
 class Refinement:
@@ -151,7 +157,16 @@ class Refinement:
         Whether the blocks may turn.
     """
 
-    def __init__(self, points, directions, matrices, *, vectors, shifts, turns):
+    def __init__(
+        self,
+        points: Rows,
+        directions: Rows,
+        matrices: NDArray[np.float64],
+        *,
+        vectors: NDArray[np.float64],
+        shifts: NDArray[np.float64],
+        turns: bool,
+    ) -> None:
         """Prepare the arrays that do not change."""
         self.points, self.directions = points, directions
         self.matrices = matrices
@@ -165,7 +180,14 @@ class Refinement:
         same = points.links[:, np.newaxis] == points.links
         self.centering = np.eye(len(same)) - same / same.sum(axis=1)
 
-    def solve(self):
+    def solve(
+        self,
+    ) -> tuple[
+        NDArray[np.float64],
+        NDArray[np.float64],
+        NDArray[np.float64],
+        NDArray[np.float64],
+    ]:
         """Return the best cell vectors, positions, angles and rotations."""
         result = scipy.optimize.least_squares(
             self._residuals,
@@ -179,7 +201,14 @@ class Refinement:
         vectors, shifts, angles, turns = self._unpack(result.x)
         return vectors, shifts, angles, self.matrices @ _rotations(turns)
 
-    def _unpack(self, x):
+    def _unpack(
+        self, x: NDArray[np.float64]
+    ) -> tuple[
+        NDArray[np.float64],
+        NDArray[np.float64],
+        NDArray[np.float64],
+        NDArray[np.float64],
+    ]:
         """Return the variables, including the block that is kept in place."""
         vectors, shifts, angles, turns = np.split(x, self.splits[:-1])
         return (
@@ -191,7 +220,12 @@ class Refinement:
             turns.reshape(-1, 3),
         )
 
-    def _moved(self, rows, angles, turns):
+    def _moved(
+        self,
+        rows: Rows,
+        angles: NDArray[np.float64],
+        turns: NDArray[np.float64],
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Return the vectors of blocks and linkers after their rotations."""
         cos, sin = np.cos(angles)[rows.nodes], np.sin(angles)[rows.nodes]
         x, y, z = rows.targets.T
@@ -201,7 +235,7 @@ class Refinement:
             np.einsum("nx,nxy->ny", rows.own, matrices[rows.links]),
         )
 
-    def _residuals(self, x):
+    def _residuals(self, x: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return gaps, bends and the distance from the start."""
         vectors, shifts, angles, turns = self._unpack(x)
         rows = self.points
@@ -216,7 +250,7 @@ class Refinement:
             ]
         )
 
-    def _jacobian(self, x):
+    def _jacobian(self, x: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return the derivatives of all residuals."""
         _, _, angles, turns = self._unpack(x)
         axes = _rotation_axes(turns)
@@ -246,12 +280,13 @@ class Refinement:
         return np.vstack([*blocks, START_WEIGHT * np.eye(len(x))])
 
 
-def _rotations(vectors):
+def _rotations(vectors: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return the matrices, for row vectors, of some rotation vectors."""
-    return Rotation.from_rotvec(vectors).as_matrix().swapaxes(1, 2)
+    matrices: NDArray[np.float64] = Rotation.from_rotvec(vectors).as_matrix()
+    return matrices.swapaxes(1, 2)
 
 
-def _rotation_axes(vectors):
+def _rotation_axes(vectors: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return about which axes a change of rotation vectors turns.
 
     Returns

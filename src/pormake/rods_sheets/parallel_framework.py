@@ -5,17 +5,29 @@ missing are exchanged for what is left of them.
 """
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import replace
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..assembly.framework import Framework
+from ..nets.topology import Topology
+from .block_framework import PeriodicInfo
+from .block_net import Block
 from .fusing import closest, full_cell, fuse
 from .junctions import measure
+from .layouts import Solution
+from .parallel_task import ParallelTask
 from .placed_blocks import locate
 
 
-def make_framework(task, solution, wrap, stand_ins):
+def make_framework(
+    task: ParallelTask,
+    solution: Solution,
+    wrap: bool,
+    stand_ins: Mapping[int, Block],
+) -> Framework:
     """Turn a refined arrangement into a framework.
 
     ``stand_ins`` maps slots to the blocks that take the place of those
@@ -30,9 +42,9 @@ def make_framework(task, solution, wrap, stand_ins):
     for junction in junctions:
         gaps[junction.edge].append(junction.gap)
     rmsds = [np.sqrt(np.mean(np.square(g))) for g in gaps.values()]
-    info = {
+    info: PeriodicInfo = {
         "topology": _final_net(whole, solution),
-        "located_bbs": located,
+        "located_bbs": located.by_slot(whole.topology.n_slots),
         "junctions": junctions,
         "max_gap": max((j.gap for j in junctions), default=0.0),
         "max_bend": max((j.bend for j in junctions), default=0.0),
@@ -53,7 +65,7 @@ def make_framework(task, solution, wrap, stand_ins):
     )
 
 
-def _mirrored(task, solution):
+def _mirrored(task: ParallelTask, solution: Solution) -> tuple[int, ...]:
     """Return the nodes with a block that differs from the original."""
     return tuple(
         sorted(
@@ -66,11 +78,13 @@ def _mirrored(task, solution):
     )
 
 
-def _final_net(task, solution):
+def _final_net(task: ParallelTask, solution: Solution) -> Topology:
     """Return a copy of the net with its nodes on the blocks."""
     net = task.topology.copy()
     positions = net.atoms.positions.copy()
-    records = [[] for _ in range(net.n_slots)]
+    records: list[list[tuple[int, NDArray[np.float64]]]] = [
+        [] for _ in range(net.n_slots)
+    ]
     for k, shift in enumerate(task.steps @ task.lattice):
         for i, position in solution.positions.items():
             positions[task.slots[i, k]] = position + shift
