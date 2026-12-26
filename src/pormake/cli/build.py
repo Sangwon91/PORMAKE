@@ -1,15 +1,24 @@
 """``pormake build``: build a structure and write it as CIF."""
 
 import argparse
-import math
+import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import arguments
 from .build_report import print_report
 from .messages import UsageError, explain, show_only_warnings
 
+if TYPE_CHECKING:
+    from ..assembly.framework import Framework
+    from ..blocks.building_block import BuildingBlock
+    from ..blocks.periodic_block import PeriodicBlock
+    from ..nets.topology import Topology
+    from ..web.defects import Defects
+    from ..web.packings import Packing
 
-def add_to(commands) -> None:
+
+def add_to(commands: arguments.Commands) -> None:
     """Describe ``pormake build`` and its options to the parser of the commands."""
     build = commands.add_parser(
         "build",
@@ -268,7 +277,7 @@ def run(args: argparse.Namespace) -> None:
     )
 
 
-def _read_defects(args: argparse.Namespace):
+def _read_defects(args: argparse.Namespace) -> "Defects":
     """Read what is to be left out."""
     from ..web.defects import Defects, parse_amount
     from ..web.selection import parse_edge_type, parse_slot
@@ -289,7 +298,7 @@ def _read_defects(args: argparse.Namespace):
     )
 
 
-def _read_packing(args: argparse.Namespace):
+def _read_packing(args: argparse.Namespace) -> "Packing":
     """Read how the structure is to be packed."""
     from ..web.packings import SLIP, Packing
 
@@ -303,18 +312,22 @@ def _read_packing(args: argparse.Namespace):
     )
 
 
-def _pack(framework, packing):
+def _pack(framework: "Framework", packing: "Packing") -> "Framework":
     """Pack the structure that the builder returned."""
     from ..web.messages import SelectionError
 
     try:
         # Whoever types a command may use all of the computer.
-        return packing.apply(framework, max_atoms=math.inf)
+        return packing.apply(framework, max_atoms=sys.maxsize)
     except SelectionError as error:
         raise explain(error) from error
 
 
-def _arrange(topology, bbs, mirror: str) -> list:
+def _arrange(
+    topology: "Topology",
+    bbs: "list[BuildingBlock | PeriodicBlock | None]",
+    mirror: str,
+) -> "list[Framework]":
     """Join rods or sheets in every way that fits."""
     from ..rods_sheets.periodic_builder import (
         PeriodicBuilder,
@@ -323,6 +336,9 @@ def _arrange(topology, bbs, mirror: str) -> list:
     from ..web.selection import MIRROR
 
     try:
-        return PeriodicBuilder().build_all(topology, bbs, mirror=MIRROR[mirror])
+        frameworks: list[Framework] = PeriodicBuilder().build_all(
+            topology, bbs, mirror=MIRROR[mirror]
+        )
     except PeriodicBuildError as error:
         raise UsageError(error) from error
+    return frameworks

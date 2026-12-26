@@ -6,7 +6,7 @@ from . import arguments
 from .messages import show_only_warnings
 
 
-def add_to(commands) -> None:
+def add_to(commands: arguments.Commands) -> None:
     """Describe ``pormake nets`` and its options to the parser of the commands."""
     nets = commands.add_parser(
         "nets",

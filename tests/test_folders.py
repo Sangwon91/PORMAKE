@@ -65,6 +65,7 @@ USES = {
     },
     "cli": {
         "platform": "it sets which messages the terminal shows",
+        "nets": "it describes nets",
         "blocks": "it lists rods and sheets",
         "database": "it finds nets and blocks by name",
         "assembly": "it builds",

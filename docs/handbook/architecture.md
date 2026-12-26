@@ -198,7 +198,7 @@ less.
 | `packing/` | Stacks layers, and puts copies of a framework into each other | All above except `rods_sheets` |
 | `decomposer/` | Takes a crystal apart into blocks and a net | All above except `packing` |
 | `web/` | The local page | All above |
-| `cli/` | The command `pormake` | `platform`, `blocks`, `database`, `assembly`, `rods_sheets`, `web` |
+| `cli/` | The command `pormake` | `platform`, `nets`, `blocks`, `database`, `assembly`, `rods_sheets`, `web` |
 | `experimental/` | The older decomposer, for old scripts | `nets`, `blocks` |
 | `compat/` | What only scripts for version 0.2 need | `platform`, `nets`, `blocks` |
 

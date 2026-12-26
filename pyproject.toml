@@ -130,7 +130,6 @@ strict_equality = true
 [[tool.mypy.overrides]]
 module = [
     "pormake.assembly.*",
-    "pormake.cli.*",
     "pormake.decomposer.*",
     "pormake.experimental.*",
     "pormake.packing.*",
