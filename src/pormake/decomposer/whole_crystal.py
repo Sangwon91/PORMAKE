@@ -18,7 +18,6 @@ from numpy.typing import NDArray
 from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
 from ..assembly.resting_blocks import Newcomer, compare_ends
-from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..rods_sheets.block_framework import (
     Edge,
@@ -36,7 +35,7 @@ from .framework_net import FrameworkNet
 from .graph import Cell, lattice_basis
 from .network import Network
 from .rebuild import with_single_edges
-from .taking_places import take_place
+from .taking_places import take_place, take_rod_place
 from .units import Fragment, Member, Unit, finite, periodic, shape_of
 
 logger = logging.getLogger(__name__)
@@ -56,7 +55,7 @@ class _Placed:
     names : list of str
         The unit that is, or was, at the place of each.
     is_mirrored : list of bool
-        Whether each is the mirror image of its unit.
+        Whether each is the mirror image of its unit, or of the new block.
     """
 
     blocks: list[AtPlace]
@@ -141,7 +140,7 @@ def build_in_crystal(
         raise DecompositionError(reason) from error
 
     has_rods = any(one.has_rods for one in frameworks)
-    slots = slots_of(net) if has_rods else _slots_of_nets(frameworks, in_cells)
+    slots = slots_of(net) if has_rods else slots_of_nets(frameworks, in_cells)
     centers = np.array(
         [block.connection_points.mean(axis=0) for block in solution.blocks]
     )
@@ -156,30 +155,14 @@ def build_in_crystal(
         # Atoms that the crystal has too close to each other count here.
         measures_contact=True,
     )
-    held = [
-        *([body] for body in slots.vertices),
-        *(list(edge.linkers) for edge in slots.edges),
-    ]
-    framework.info["units"] = [
-        _of_slot([placed.names[body] for body in bodies]) for bodies in held
-    ]
+    framework.info["units"] = slots.holding(placed.names)
     if not has_rods:
         # As the finite builder has it.
-        framework.info["located_bbs"] = [
-            _of_slot([solution.blocks[body] for body in bodies])
-            for bodies in held
-        ]
+        framework.info["located_bbs"] = slots.holding(solution.blocks)
     if replacements:
         for doubt in find_doubts(framework):
             logger.warning("%s", doubt)
     return framework
-
-
-def _of_slot[T](held: Sequence[T]) -> T | tuple[T, ...] | None:
-    """Return what a slot holds: one thing, several from end to end, or nothing."""
-    if not held:
-        return None
-    return held[0] if len(held) == 1 else tuple(held)
 
 
 def _place_blocks(
@@ -198,11 +181,8 @@ def _place_blocks(
             block, newcomer = make(crystal, fragment, unit, member), None
             if new is not None:
                 old, own = block.block, block.ends
-                if unit.is_periodic:
-                    block = rod_at(crystal, fragment, unit, member, new)
-                    turn = np.eye(3)
-                else:
-                    block, turn = _new_block(finite(new), block)
+                take = _new_rod if unit.is_periodic else _new_block
+                block, turn = take(new, block)
                 points = np.empty(len(own), dtype=int)
                 for (before, _), (after, _) in zip(
                     own, block.ends, strict=True
@@ -212,7 +192,7 @@ def _place_blocks(
             placed.blocks.append(block)
             placed.newcomers.append(newcomer)
             placed.names.append(unit.name)
-            placed.is_mirrored.append(new is None and member.is_mirrored)
+            placed.is_mirrored.append(block.is_mirrored)
     return placed
 
 
@@ -231,6 +211,8 @@ def _own_block(
         np.zeros((0, 3), dtype=int),
         block.connection_points.mean(axis=0),
         [(int(p), still) for p in np.argsort(member.points)],
+        None,
+        member.is_mirrored,
     )
 
 
@@ -258,6 +240,8 @@ def _own_rod(
             (int(p), steps[block.connection_point_indices[p]] @ lattice)
             for p in np.argsort(member.points)
         ],
+        None,
+        member.is_mirrored,
     )
 
 
@@ -280,13 +264,39 @@ def _moved_rod(
     return moved
 
 
-def _new_block(
-    new: BuildingBlock, old: AtPlace
-) -> tuple[AtPlace, NDArray[np.float64]]:
+def _new_block(new: Block, old: AtPlace) -> tuple[AtPlace, NDArray[np.float64]]:
     """Return a block that takes the place of a finite unit, and how it is turned."""
-    block, points, turn = take_place(new, finite(old.block))
-    ends = [(int(points[p]), step) for p, step in old.ends]
-    return AtPlace(block, old.periods, old.center, ends), turn
+    placed = take_place(finite(new), finite(old.block))
+    ends = [(int(placed.points[p]), step) for p, step in old.ends]
+    return (
+        AtPlace(
+            placed.block,
+            old.periods,
+            old.center,
+            ends,
+            None,
+            placed.is_mirrored,
+        ),
+        placed.turn,
+    )
+
+
+def _new_rod(new: Block, old: AtPlace) -> tuple[AtPlace, NDArray[np.float64]]:
+    """Do so for a rod or sheet."""
+    try:
+        pose = take_rod_place(periodic(new), periodic(old.block))
+    except PeriodicBuildError as error:
+        raise DecompositionError(str(error)) from error
+    ends = [
+        (pose.points[p], step + pose.steps[p] @ old.periods)
+        for p, step in old.ends
+    ]
+    return (
+        AtPlace(
+            pose.block, old.periods, pose.center, ends, None, pose.is_mirrored
+        ),
+        pose.turn,
+    )
 
 
 def _choose_cell(
@@ -396,7 +406,7 @@ def _short_pair(vectors: NDArray[np.float64]) -> NDArray[np.int64]:
     return pair
 
 
-def _slots_of_nets(
+def slots_of_nets(
     frameworks: Sequence[FrameworkNet],
     in_cells: Callable[[NDArray[np.int64]], NDArray[np.int64]],
 ) -> Slots:

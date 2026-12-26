@@ -14,6 +14,7 @@ from functools import cached_property
 import numpy as np
 import scipy.sparse
 import scipy.sparse.csgraph
+from ase.geometry import find_mic, minkowski_reduce
 from numpy.typing import NDArray
 
 from ..assembly.resting_blocks import Newcomer, RestingBlocks
@@ -27,6 +28,12 @@ from .block_net import (
     relax,
     with_moved_points,
 )
+
+# The vectors of the cell along which layers and chains do not repeat.
+_OPEN_VECTORS = {3: [], 2: [2], 1: [0, 1]}
+
+# Ways that lay a layer on the next one equally well, but for this (angstrom).
+_SAME_PLACE = 0.1
 
 
 @dataclass(frozen=True, eq=False)
@@ -64,23 +71,131 @@ class Places:
         return [np.flatnonzero(labels == k) for k in range(n_pieces)]
 
     @cached_property
-    def _steps(self) -> list[tuple[NDArray[np.int64], NDArray[np.float64]]]:
-        """Every layer from below to above, and the way from it to the next one.
+    def _steps(self) -> list["_Step"]:
+        """The way from every layer to the next one above it.
 
-        The way is that between the middles. It leads from the last layer to the first
-        one of the next cell.
+        The last one leads to the first layer of the next cell.
         """
-        middles = [self.centers[piece].mean(axis=0) for piece in self.pieces]
         normal = _normal(self.cell)
-        order = sorted(
-            range(len(middles)), key=lambda k: float(middles[k] @ normal)
-        )
-        ways = [middles[k] for k in order]
-        ways.append(ways[0] + self.cell[2])
+        period = self.cell[2] @ normal
+        # The blocks of a layer may be given in any cell.
+        found = []
+        for piece in self.pieces:
+            height = self.centers[piece].mean(axis=0) @ normal / period
+            level = int(np.floor(height + 1e-6))
+            found.append((round(float(height - level), 6), level, piece))
+        found.sort(key=lambda one: (one[0], one[2].min()))
+        following = [*found[1:], found[0]]
         return [
-            (self.pieces[k], after - before)
-            for k, before, after in zip(order, ways[:-1], ways[1:], strict=True)
+            self._step(
+                piece,
+                level,
+                after,
+                next_level - (after is found[0][2]),
+            )
+            for (_, level, piece), (_, next_level, after) in zip(
+                found, following, strict=True
+            )
         ]
+
+    def _step(
+        self,
+        below: NDArray[np.int64],
+        level: int,
+        above: NDArray[np.int64],
+        next_level: int,
+    ) -> "_Step":
+        """Return the shortest way that lays a layer on the next one.
+
+        Equal layers have such a way from every block to the one like it. It is
+        ambiguous only by the lattice of the layers. Of other ones, as many blocks as
+        possible are laid close to one with the same name.
+
+        Parameters
+        ----------
+        below, above : numpy.ndarray of int
+            The blocks of two layers.
+        level, next_level : int
+            In which cell along the third vector they are.
+        """
+        names = np.array([block.name for block in self.net.blocks])
+        common = [
+            name for name in dict.fromkeys(names[below]) if name in names[above]
+        ]
+        here = self.centers[below] - level * self.cell[2]
+        there = self.centers[above] - next_level * self.cell[2]
+        ways = there[np.newaxis] - here[:, np.newaxis]
+        is_like = names[below][:, np.newaxis] == names[above]
+        if not common:
+            is_like[:] = True
+        # The fewer there are of a kind, the fewer ways have to be compared.
+        rare = min(
+            common,
+            key=lambda name: (np.sum(names[below] == name), name),
+            default=None,
+        )
+        starts, ends = np.nonzero(
+            is_like
+            if rare is None
+            else is_like & (names[below] == rare)[:, np.newaxis]
+        )
+        misfits = np.array(
+            [self._misfit(ways - way, is_like) for way in ways[starts, ends]]
+        )
+        shortest = self._shortest(ways[starts, ends])
+        lengths = np.linalg.norm(shortest, axis=1)
+        good = np.flatnonzero(misfits <= misfits.min() + _SAME_PLACE)
+        best = good[np.argmin(lengths[good].round(3))]
+        return _Step(
+            below,
+            level,
+            int(starts[best]),
+            int(ends[best]),
+            ways[starts[best], ends[best]],
+            shortest[best],
+        )
+
+    def _misfit(
+        self, ways: NDArray[np.float64], is_like: NDArray[np.bool_]
+    ) -> float:
+        """Return how far blocks are from the next ones of their kind.
+
+        Parameters
+        ----------
+        ways : numpy.ndarray of shape (n, m, 3)
+            From the blocks of a layer that was moved to those of the next one.
+        is_like : numpy.ndarray of bool, shape (n, m)
+            Which of them have the same name.
+        """
+        plane, to_plane = self._plane
+        # Short ones are as short as they can be, and nothing else counts here.
+        rest = ways - np.rint(ways @ to_plane) @ plane
+        squares = np.where(is_like, np.sum(rest**2, axis=2), np.inf)
+        nearest = squares.min(axis=1)
+        return float(np.sqrt(np.mean(nearest[np.isfinite(nearest)])))
+
+    @cached_property
+    def _plane(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Two short vectors of the lattice of the layers, and their inverse."""
+        reduced = minkowski_reduce(self._upright, pbc=[True, True, False])[0][
+            :2
+        ]
+        return reduced, np.linalg.pinv(reduced)
+
+    @cached_property
+    def _upright(self) -> NDArray[np.float64]:
+        """The lattice of the layers with their normal as the third vector.
+
+        That of the crystal may lean by many steps along the layers.
+        """
+        return np.vstack([self.cell[:2], _normal(self.cell)])
+
+    def _shortest(self, ways: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Make vectors as short as steps along the layers can make them."""
+        found: NDArray[np.float64] = find_mic(
+            ways, self._upright, pbc=[True, True, False]
+        )[0]
+        return found
 
     def follow(
         self, cell: NDArray[np.float64]
@@ -129,24 +244,55 @@ class Places:
         inside = np.linalg.pinv(own) @ new
         across = np.outer(first[2], second[2])
 
+        matrix = inside + across
         centers = np.empty_like(self.centers)
-        steps = self._steps
-        middle = self.centers[steps[0][0]].mean(axis=0) @ (inside + across)
-        start = middle
-        for piece, way in steps:
-            here = self.centers[piece]
-            centers[piece] = middle + (here - here.mean(axis=0)) @ (
-                inside + across
+        # Where a layer goes follows from the place of one of its blocks.
+        body, place = 0, self.centers[self._steps[0].below[0]] @ matrix
+        for step in self._steps:
+            here = self.centers[step.below]
+            centers[step.below] = place + (here - here[body]) @ matrix
+            along = step.shortest - (step.shortest @ first[2]) * first[2]
+            is_slip = np.linalg.norm(along) < abs(step.shortest @ first[2])
+            slip = along if is_slip else np.zeros(3)
+            place = (
+                centers[step.below[step.start]]
+                + (step.way - slip) @ matrix
+                + slip @ turn
             )
-            whole = np.rint(way @ np.linalg.pinv(own)) @ own
-            slip = way - whole - (way @ first[2]) * first[2]
-            is_slip = np.linalg.norm(slip) < abs(way @ first[2])
-            middle = (
-                middle
-                + (way - slip) @ (inside + across)
-                + slip @ (turn if is_slip else inside)
-            )
-        return centers, np.vstack([size * own @ turn, middle - start])
+            body = step.end
+        # The place of a block of the first layer, one cell further.
+        first_layer = self._steps[0].below
+        beyond = place - centers[first_layer[body]]
+        for step in self._steps:
+            centers[step.below] += step.level * beyond
+        return centers, np.vstack([size * own @ turn, beyond])
+
+
+@dataclass(frozen=True, eq=False)
+class _Step:
+    """The way from one layer to the next.
+
+    Attributes
+    ----------
+    below : numpy.ndarray of int
+        The blocks of the lower layer.
+    level : int
+        How many cells along the third vector it is from the cell in which the layers are
+        in order.
+    start, end : int
+        Two blocks, by their numbers in the lower and the upper layer.
+    way : numpy.ndarray of shape (3,)
+        From one to the other.
+    shortest : numpy.ndarray of shape (3,)
+        The same but for steps along the lattice of the layers.
+    """
+
+    below: NDArray[np.int64]
+    level: int
+    start: int
+    end: int
+    way: NDArray[np.float64]
+    shortest: NDArray[np.float64]
 
 
 def _normal(cell: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -233,10 +379,12 @@ def change(
         [block.connection_points.mean(axis=0) for block in reaching.blocks]
     )
     centers = start.centers + np.einsum("ni,nij->nj", offsets, start.turns)
+    first = Arrangement(centers, start.turns, start.cell)
+    model.hold(first, places.pieces, _OPEN_VECTORS[places.rank])
     return relax(
         net,
         moves,
         model,
-        Arrangement(centers, start.turns, start.cell),
+        first,
         [k for k, stays in enumerate(at_rest) if not stays],
     )

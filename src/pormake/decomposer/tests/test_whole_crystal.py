@@ -1,14 +1,17 @@
 """Building in the crystal itself: all of its nets, layers, turns and twists."""
 
+import ase.build
 import numpy as np
 import pytest
+from ase.geometry import find_mic
 from scipy.spatial import cKDTree
 
 import pormake as pm
 from pormake.assembly.contacts import CLASH_FRACTION
+from pormake.assembly.owners import blocks_of
 from pormake.decomposer import DecompositionError
 
-from .reference_crystals import crystals, taken_apart
+from .reference_crystals import ANSWERS, crystals, taken_apart
 
 
 def linkers_of(name):
@@ -105,37 +108,47 @@ def test_the_linker_of_another_crystal_gives_its_cell(name, other):
     )
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        # Seven nets in each other, whose rings are twisted against each other.
-        "COF-300",
-        # A cluster with less symmetry than its place.
-        "soc-MOF-Fe",
-        "PCN-225",
-        # Linkers that are bent.
-        "ZIF-8",
-        # Rods whose linkers bind with single atoms.
-        "CPO-27-Mg",
-        "MIL-88B-4CH3",
-    ],
-)
-def test_new_blocks_equal_to_the_old_ones_change_nothing(name):
-    parts = taken_apart(name)
-    own = {
-        unit.name: unit.block
-        for one in parts.frameworks
-        for unit, _ in one.units
-        if not unit.is_periodic
-    }
-    framework = parts.replace(own).build()
+# The copies of a unit are not equal in these crystals, or the unit has a connection point
+# that is not along a bond. So its block at the place of all of them moves something, by
+# at most so many angstrom.
+UNEQUAL_COPIES = {
+    "CFA-7": 0.4,
+    "Cd-CN2": 0.1,
+    "Co-BDP": 0.2,
+    "MIL-68-In": 0.1,
+    "MOF-177-NH2": 0.35,
+    "MOF-801": 0.05,
+    "STA-12-Ni": 0.02,
+    "Zn-bdc-dmf": 0.1,
+    "bio-MOF-1": 0.2,
+    "rho-ZMOF-Mg": 0.3,
+}
 
-    crystal = parts.frameworks[0].crystal.atoms
-    np.testing.assert_allclose(
-        framework.atoms.cell.cellpar(), crystal.cell.cellpar(), rtol=1e-3
+
+def with_own_blocks(name):
+    """Exchange all units of a crystal for the blocks that were made of them."""
+    parts = taken_apart(name)
+    return parts.replace({unit.name: unit.block for unit in parts.units})
+
+
+# The rings of qtz-Zn-mIm2 are half as far from each other as others are, and no other
+# ones fit there. Those of MIL-100-Fe differ a lot, and it is by far the largest crystal.
+NOT_FROM_EQUAL_BLOCKS = {"qtz-Zn-mIm2", "MIL-100-Fe"}
+
+
+@pytest.mark.parametrize("name", sorted(ANSWERS.keys() - NOT_FROM_EQUAL_BLOCKS))
+def test_new_blocks_equal_to_the_old_ones_change_nothing(name):
+    """Hands, turns and places of all blocks have to be those of the crystal."""
+    parts = taken_apart(name)
+    framework = with_own_blocks(name).build()
+
+    far = UNEQUAL_COPIES.get(name, 0.01)
+    assert farthest_from_crystal(framework, parts) < far
+    before, after = parts.build(), framework
+    assert after.atoms.cell.volume == pytest.approx(
+        before.atoms.cell.volume, rel=0.03 if name in UNEQUAL_COPIES else 1e-3
     )
-    # The copies in the crystal are not quite equal to each other.
-    assert farthest_from_crystal(framework, parts) < 0.3
+    assert after.info["min_contact"] > before.info["min_contact"] - 0.02
 
 
 @pytest.mark.parametrize("name", ["CFA-7", "MFU-4-Co"])
@@ -169,6 +182,17 @@ def test_nets_keep_their_places_in_each_other(linker, database):
     moved -= moved[0]
     np.testing.assert_allclose(moved - np.rint(moved), 0, atol=0.02)
     assert framework.info["max_gap"] < 0.05
+
+
+def disguised(atoms, whole, seed):
+    """Describe a crystal by another cell, with its atoms in any order and cell."""
+    rng = np.random.default_rng(seed)
+    larger = ase.build.make_supercell(atoms, np.array(whole), wrap=False)
+    larger = larger[rng.permutation(len(larger))]
+    larger.positions += rng.integers(-2, 3, (len(larger), 3)) @ larger.cell
+    larger.positions += 10 * rng.random(3)
+    larger.info.clear()
+    return larger
 
 
 def between_layers(framework, layers=1):
@@ -280,6 +304,121 @@ def test_a_layer_of_rods_is_built(database):
     assert longer.atoms.cell.lengths().min() == pytest.approx(period, abs=0.01)
 
 
+def steps_between_layers(framework):
+    """Return how far aside and above each layer of nodes the next one is.
+
+    Aside is the least way between two nodes along the layers.
+    """
+    cell = framework.atoms.cell.array
+    normal = np.cross(cell[0], cell[1])
+    normal /= np.linalg.norm(normal)
+    blocks = framework.info["located_bbs"]
+    nodes = np.array(
+        [
+            blocks[k].connection_points.mean(axis=0)
+            for k in framework.info["topology"].node_indices
+        ]
+    )
+    period = abs(cell[2] @ normal)
+    heights = np.mod(nodes @ normal, period)
+    # Nodes of the same layer, also if it is where the cell begins.
+    order = np.argsort(heights)
+    ends = np.flatnonzero(
+        np.diff(heights[order], append=heights[order[0]] + period) > 1.0
+    )
+    layers = np.split(order, ends + 1)
+    if len(layers[-1]):
+        layers[0] = np.concatenate([layers[-1], layers[0]])
+    layers = layers[: len(ends)]
+    steps = []
+    upright = np.vstack([cell[:2], normal])
+    for lower, upper in zip(layers, [*layers[1:], layers[0]], strict=True):
+        ways = nodes[upper] - nodes[lower][:, np.newaxis]
+        # As many cells higher as it takes to be the next one.
+        above = np.mod(ways @ normal - 1e-3, period) + 1e-3
+        cells = np.rint((above - ways @ normal) / (cell[2] @ normal))
+        ways = (ways + cells[..., np.newaxis] * cell[2]).reshape(-1, 3)
+        along = ways - (ways @ normal)[:, np.newaxis] * normal
+        shortest = find_mic(along, upright, pbc=[True, True, False])[1]
+        steps.append((shortest.min(), above.mean()))
+    return np.array(sorted(steps))
+
+
+@pytest.mark.parametrize(
+    "whole",
+    [
+        np.eye(3, dtype=int),
+        # The third vector leans by several steps along the layers.
+        [[1, 0, 0], [0, 1, 0], [3, 1, 1]],
+        # The layers are not along two vectors of the cell.
+        [[1, 0, 1], [0, 1, 1], [0, 0, 1]],
+        # The two vectors along the layers are nearly parallel.
+        [[1, 4, 0], [1, 5, 0], [0, 0, 1]],
+    ],
+    ids=["as stacked", "leaning", "tilted", "skewed"],
+)
+@pytest.mark.parametrize(
+    "stacking, slip",
+    [
+        ("eclipsed", 0.0),
+        ("inclined", 1.7),
+        ("serrated", 1.7),
+        ("staggered", 0.0),
+    ],
+)
+def test_a_stack_is_the_same_however_a_file_describes_it(
+    flat_layers, database, stacking, slip, whole
+):
+    """Which atom comes first, and in which cell, says nothing about the layers."""
+    options = {"slip": slip} if slip else {}
+    _, stacked = flat_layers(stacking, **options)
+    larger = {"linker1": database.get_bb("E34")}
+    for seed in range(2):
+        parts = pm.decompose(disguised(stacked.atoms, whole, seed))
+        steps = steps_between_layers(parts.replace(larger).build())
+        assert len(steps) == (2 if stacking in ("serrated", "staggered") else 1)
+        np.testing.assert_allclose(steps[:, 0], slip, atol=0.03)
+        np.testing.assert_allclose(steps[:, 1], 3.4, atol=0.05)
+
+
+def test_layers_of_a_crystal_do_not_depend_on_the_order_of_its_atoms(database):
+    """With two layers per cell, each one could be taken for the other."""
+    crystal = taken_apart("Zn-bdc-dmf").build()
+    twice = [[1, 0, 0], [0, 1, 0], [0, 0, 2]]
+    expected = steps_between_layers(crystal)
+    for seed in range(3):
+        parts = pm.decompose(
+            disguised(crystal.atoms, twice, seed), ambiguous="accept"
+        )
+        same = parts.replace({"linker1": database.get_bb("E14")}).build()
+        np.testing.assert_allclose(
+            steps_between_layers(same), np.tile(expected, (2, 1)), atol=0.06
+        )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        # Linkers, a node and rods, half of which are mirror images of the others.
+        "COF-320",
+        "DUT-64",
+        "CPO-27-Mg",
+        "STA-12-Ni",
+    ],
+)
+def test_mirror_images_of_new_blocks_are_told(name):
+    before = taken_apart(name).build().info
+    after = with_own_blocks(name).build().info
+    assert before["mirrored"]
+    # A linker whose two halves differ from their mirror images by nothing counts as
+    # neither, so some that were mirrored need not be.
+    changed = {
+        after["units"][slot]
+        for slot in set(before["mirrored"]) ^ set(after["mirrored"])
+    }
+    assert not changed
+
+
 def test_every_slot_says_whose_place_it_is(database):
     parts = taken_apart("Zn2-bdc2-dabco")
     longer, shorter = database.get_bb("E14"), database.get_bb("E1")
@@ -295,6 +434,23 @@ def test_every_slot_says_whose_place_it_is(database):
     for unit, block in zip(units, blocks, strict=True):
         if unit in names:
             assert block.name == names[unit].name
+
+
+@pytest.mark.parametrize("name", ["MOF-5", "Zn2-bdc2-dabco", "MIL-53-Cr"])
+def test_the_regular_net_says_so_as_well(name):
+    """The last one has rods."""
+    parts = taken_apart(name)
+    framework = with_own_blocks(name).build(net="ideal")
+
+    units, blocks = (framework.info[key] for key in ("units", "located_bbs"))
+    assert len(units) == framework.info["topology"].n_slots
+    for unit, on_slot in zip(units, blocks, strict=True):
+        assert (unit is None) == (not blocks_of(on_slot))
+        for block in blocks_of(on_slot):
+            (own,) = parts.find(unit)
+            assert (
+                block.atoms.symbols.formula == own.block.atoms.symbols.formula
+            )
 
 
 def test_nothing_is_between_nodes_that_are_bonded_to_each_other():

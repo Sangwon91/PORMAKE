@@ -65,7 +65,8 @@ class PlacedNet:
         For every block that was not exchanged the atoms of the crystal in the order
         of its own.
     mirrored : list of int
-        The blocks that are mirror images of their unit.
+        The blocks that are mirror images of their unit, or of the block that was
+        chosen instead.
     """
 
     net: BlockNet
@@ -139,11 +140,7 @@ def net_of_blocks(
         np.array([one.center for one in found]),
         [one.turn for one in found],
         [member.atoms for _, member in units],
-        [
-            k
-            for k, (unit, member) in enumerate(units)
-            if member.is_mirrored and unit.name not in chosen
-        ],
+        [k for k, one in enumerate(found) if one.is_mirrored],
     )
 
 
@@ -191,7 +188,8 @@ class AtPlace:
 
     ``periods`` are its lattice vectors in cells of the crystal. ``ends`` has for
     every end of the fragment the connection point of the block, and how many cells
-    away from the end it is. ``turn`` is that of the unit in the crystal.
+    away from the end it is. ``turn`` is that of the unit in the crystal, and
+    ``is_mirrored`` tells whether it is the mirror image of the block that was asked for.
     """
 
     block: Block
@@ -199,6 +197,7 @@ class AtPlace:
     center: NDArray[np.float64]
     ends: list[tuple[int, NDArray[np.int64]]]
     turn: NDArray[np.float64] | None = None
+    is_mirrored: bool = False
 
 
 def in_order(
@@ -228,10 +227,10 @@ def _block_at(
         return rod_at(crystal, fragment, unit, member, new)
     shape = shape_of(crystal, fragment)
     ends = shape.positions[shape.numbers == 0]
-    turn = None
+    turn, is_mirrored = None, member.is_mirrored
     if new is None:
         block, points = finite(unit.block), np.argsort(member.points)
-        if member.is_mirrored:
+        if is_mirrored:
             block = block.make_chiral_building_block()
         targets = shape.positions[in_order(fragment, member, block)]
         turn = fit(block.atoms.positions, targets)[0]
@@ -241,8 +240,8 @@ def _block_at(
             x - x.mean(axis=0) for x in (ends, new.connection_points)
         )
         best = good_fits(target, own, mirror_gain(new))[0]
-        block, points = new, best.permutation
-        if best.mirrored:
+        block, points, is_mirrored = new, best.permutation, best.mirrored
+        if is_mirrored:
             block = new.make_chiral_building_block()
     return AtPlace(
         block,
@@ -250,6 +249,7 @@ def _block_at(
         ends.mean(axis=0),
         [(int(p), np.zeros(3, dtype=int)) for p in points],
         turn,
+        is_mirrored,
     )
 
 
@@ -279,7 +279,9 @@ def rod_at(
             (pose.points[k], pose.steps[k] @ lattice)
             for k in np.argsort(member.points).tolist()
         ]
-        return AtPlace(pose.block, lattice, pose.center, ends)
+        return AtPlace(
+            pose.block, lattice, pose.center, ends, None, pose.is_mirrored
+        )
     whole = block.lattice @ matrix @ np.linalg.pinv(shape.lattice)
     if member.is_mirrored:
         mirror = np.diag([1.0, 1.0, -1.0])
@@ -291,6 +293,7 @@ def rod_at(
         (places + steps @ shape.lattice).mean(axis=0),
         [(int(p), steps[p] @ lattice) for p in np.argsort(member.points)],
         matrix,
+        member.is_mirrored,
     )
 
 
@@ -357,6 +360,7 @@ def build_any(
     framework = framework_of(
         solution, slots, topology, mirrored=placed.mirrored, wrap=wrap
     )
+    framework.info["units"] = slots.holding([unit.name for unit, _ in units])
     if replacements:
         return framework, np.zeros(0, dtype=int)
     return framework, np.concatenate([placed.atoms[k] for k in slots.order])

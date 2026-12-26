@@ -145,6 +145,28 @@ class Slots:
             *(b for edge in self.edges for b in edge.linkers),
         ]
 
+    def holding[T](self, things: Sequence[T]) -> list[T | tuple[T, ...] | None]:
+        """Return what every slot holds.
+
+        Parameters
+        ----------
+        things : list
+            One thing for every block.
+
+        Returns
+        -------
+        list
+            A tuple stands for several from end to end, and ``None`` for nothing.
+        """
+        held: list[T | tuple[T, ...] | None] = [
+            things[k] for k in self.vertices
+        ]
+        for edge in self.edges:
+            several = tuple(things[k] for k in edge.linkers)
+            one = several[0] if several else None
+            held.append(several if len(several) > 1 else one)
+        return held
+
 
 def slots_of(net: BlockNet) -> Slots:
     """Give every block of a net a slot.

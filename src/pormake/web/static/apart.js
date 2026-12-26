@@ -43,6 +43,7 @@ let archive = null; // all parts as a ZIP file
 let running = new AbortController();
 let building = new AbortController();
 const exchanged = new Map(); // name of a unit -> the block to take instead
+let wantsAll = true; // whether to build all frameworks, wherever that is possible
 
 // ---------------------------------------------------------------- options
 
@@ -69,6 +70,7 @@ export async function takeApart(crystal) {
   page.forget();
   parts = null;
   exchanged.clear();
+  wantsAll = true;
   await run();
 }
 
@@ -364,6 +366,7 @@ function drawGoingOn() {
       ...nets.map((_, i) => make("option", { value: i, textContent: nets.length > 1 ? `only number ${i + 1}` : "only one" })),
     );
   }
+  if (wantsAll) $("rebuild-framework").value = "";
   // Rods take only the connections from a net, and no name means no regular shape.
   const [, regular] = $("rebuild-net").options;
   regular.disabled = !needsNet().names.length || parts.units.some(isRepeating);
@@ -450,6 +453,7 @@ export function connectApart(callbacks) {
   $("rebuild-cancel").addEventListener("click", () => building.abort());
   for (const id of ["rebuild-net", "rebuild-framework"]) {
     $(id).addEventListener("change", () => {
+      if (id === "rebuild-framework") wantsAll = chosenFramework() === null;
       drawGoingOn();
       page.changed();
     });

@@ -110,6 +110,17 @@ def test_room_in_a_cell(cell, n_atoms, enough):
     assert has_room(n_atoms, cell) == enough
 
 
+def test_the_description_of_a_lattice_says_nothing_about_its_room():
+    """The planes of a skewed cell are close to each other, but its atoms are not."""
+    atoms = ase.Atoms("HeO", [[0, 0, 0], [2.0, 0, 0]], cell=[8] * 3, pbc=True)
+    expected = closest_contact(atoms, NO_BONDS, NO_IMAGES)
+    skewed = np.array([[1, 0, 0], [7, 1, 0], [5, -9, 1]]) @ atoms.cell.array
+    assert has_room(len(atoms), skewed)
+    atoms.set_cell(skewed)
+    contact = closest_contact(atoms, NO_BONDS, NO_IMAGES)
+    assert contact == pytest.approx(expected) == pytest.approx(2.0 / 2.92)
+
+
 def test_collapsed_cell_is_not_searched(monkeypatch):
     """The number of neighbors is unlimited there, and so is the memory."""
 

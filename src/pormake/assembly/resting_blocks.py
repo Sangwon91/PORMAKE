@@ -7,6 +7,10 @@ exchanges one block of a crystal does not want the others to become ideal. So he
 joints between blocks of the crystal are without strain as they are, and pull back when
 something moves them.
 
+Joints say nothing about how separate nets lie in each other and how far apart layers are, so
+a search that makes the joints ideal may move them anywhere. :meth:`RestingBlocks.hold` ties them
+to their places by threads that are much weaker than atoms that touch.
+
 A new block can take over a part of this. If a ring takes the place of a ring, it is best
 turned against its neighbor by the same angle.
 """
@@ -20,9 +24,20 @@ from numpy.typing import ArrayLike, NDArray
 
 from .block_periods import finite_around
 from .edge_ends import Block
-from .moving_vectors import Ends, lengths_of
-from .rigid_blocks import RigidBlocks
+from .moving_vectors import (
+    Arrangement,
+    Change,
+    Ends,
+    Moving,
+    Residuals,
+    lengths_of,
+)
+from .rigid_blocks import STRAINED, RigidBlocks
 from .twist import Groups, connection_groups, cross, cross_rows, unit
+
+# Weight of the squared way (angstrom) of a net or layer from its place. It is small enough
+# not to push atoms together, and large enough for the search to notice.
+HOLD_WEIGHT = 1e-3
 
 
 @dataclass(frozen=True, eq=False)
@@ -144,8 +159,37 @@ class RestingBlocks(RigidBlocks):
         """Collect the interactions, and what they are at rest."""
         self.newcomers = list(newcomers)
         self.at_rest = np.array([one is None for one in newcomers], dtype=bool)
+        self._held: _Held | None = None
         super().__init__(blocks, joints, cell, periods)
         self._pairs.accept(self.placed, self.at_rest)
+
+    def hold(
+        self,
+        arrangement: Arrangement,
+        pieces: Sequence[NDArray[np.int64]],
+        open_vectors: Sequence[int],
+    ) -> None:
+        """Keep separate nets and layers where they are unless atoms push them.
+
+        Parameters
+        ----------
+        arrangement : Arrangement
+            Where they are.
+        pieces : list of numpy.ndarray of int
+            The blocks of each net or layer. The fractional coordinates of its middle
+            are kept.
+        open_vectors : list of int
+            The vectors of the cell along which nothing repeats that is joined. They
+            are kept in angstrom, but for steps along the other vectors.
+        """
+        self._held = _Held(arrangement, pieces, list(open_vectors))
+
+    def _rows(self, arrangement: Arrangement) -> Residuals:
+        """Add the threads to all other interactions."""
+        rows = super()._rows(arrangement)
+        if self._held is not None:
+            self._held.add_to(rows, arrangement)
+        return rows
 
     def _rest(self, *ends: Ends) -> NDArray[np.int64]:
         """Return the interactions of which all blocks are at rest."""
@@ -221,6 +265,80 @@ class RestingBlocks(RigidBlocks):
             arms = np.array([self.directions[k] for k in hinges[beside[rows]]])
             planes = cross_rows(arms[:, 0], arms[:, 1])
             normals.vectors[rows] = planes / lengths_of(planes)[:, None]
+
+
+class _Held:
+    """Where separate nets, layers and chains are to stay.
+
+    Parameters
+    ----------
+    arrangement, pieces, open_vectors
+        See :meth:`RestingBlocks.hold`.
+    """
+
+    def __init__(
+        self,
+        arrangement: Arrangement,
+        pieces: Sequence[NDArray[np.int64]],
+        open_vectors: list[int],
+    ) -> None:
+        """Remember the middles and the vectors."""
+        self._pieces = pieces
+        # What the open vectors are but for steps along the others.
+        cell = arrangement.cell
+        closed = np.delete(cell, open_vectors, axis=0)
+        steps = np.rint(cell[open_vectors] @ np.linalg.pinv(closed))
+        self._combined = np.eye(3)[open_vectors]
+        self._combined[:, np.delete(np.arange(3), open_vectors)] = -steps
+        self._vectors = self._combined @ cell
+        self._fractions = self._ways(arrangement.centers) @ np.linalg.inv(
+            arrangement.cell
+        )
+
+    def _ways(self, centers: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Return the ways from the middle of the first piece to the others."""
+        middles = np.array([centers[p].mean(axis=0) for p in self._pieces])
+        ways: NDArray[np.float64] = middles[1:] - middles[0]
+        return ways
+
+    def add_to(self, rows: Residuals, arrangement: Arrangement) -> None:
+        """Add how far everything is from its place."""
+        weight = HOLD_WEIGHT**0.5
+        motion = np.array([6 * len(arrangement.centers)])
+        if len(self._pieces) > 1:
+            apart = (
+                self._ways(arrangement.centers)
+                - self._fractions @ arrangement.cell
+            )
+            moving = Moving(
+                apart,
+                lambda: self._changes(apart, np.repeat(motion, len(apart))),
+            )
+            rows.add(weight * moving.value, lambda: moving.scaled(weight))
+        if len(self._vectors):
+            now = self._combined @ arrangement.cell
+            changes: Change = (
+                np.repeat(motion, len(now)),
+                weight * (now @ STRAINED).reshape(-1, 3, 6),
+            )
+            rows.add(weight * (now - self._vectors), lambda: [changes])
+
+    def _changes(
+        self, apart: NDArray[np.float64], strains: NDArray[np.int64]
+    ) -> list[Change]:
+        """Return how the ways between the middles change with all motions."""
+        changes: list[Change] = [
+            (strains, (apart @ STRAINED).reshape(-1, 3, 6))
+        ]
+        first, *others = self._pieces
+        for k in range(max(map(len, others))):
+            # The pieces need not have equally many blocks.
+            bodies = np.array([p[min(k, len(p) - 1)] for p in others])
+            shares = np.array([(k < len(p)) / len(p) for p in others])
+            changes.append((3 * bodies, shares[:, None, None] * np.eye(3)))
+        for body in first.tolist():
+            changes.append((np.full(len(others), 3 * body), -1.0 / len(first)))
+        return changes
 
 
 def _accept(

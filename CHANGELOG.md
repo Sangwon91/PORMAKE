@@ -353,7 +353,8 @@ methods are the same as well. Please check these points:
   says so if it had to start from the places in the crystal (`Check.start`), as does the web page.
 - `Decomposition.replace(...).build()` changes the crystal itself. All interpenetrating nets and
   layers are there, each unit that stays keeps its shape and its turn, and nothing moves that a new
-  block does not push or pull. With the linker of UiO-67 in UiO-66, the cell is 26.84 Å long,
+  block does not push or pull. A new block is turned like the one that was there, and mirrored
+  where that one was. With the linker of UiO-67 in UiO-66, the cell is 26.84 Å long,
   and 26.83 Å in the published crystal. `framework=0` builds one of several nets alone,
   `net="ideal"` uses the regular geometry of the net, and `info["units"]` names the unit
   for every slot. Linkers with several bonds at a time to a node can be exchanged as well, and so

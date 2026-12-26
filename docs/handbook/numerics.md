@@ -485,6 +485,7 @@ and crystals that are built again.
 | `_ARM` | 0.5 | `src/pormake/rods_sheets/block_net.py` | Converts a bend into a length in these rounds, as `BEND_LENGTH` does |
 | `_PERIOD_FACTOR`, `_STAY_FACTOR` | 30, 1e-3 | `src/pormake/rods_sheets/block_net.py` | The same as `PERIOD_WEIGHT` in these rounds, and a slight wish to stay, which decides only what no joint does |
 | `_TURN_STEP` | 30 | `src/pormake/rods_sheets/block_net.py` | Step in which linkers with two neighbours are turned about the line between them |
+| `HOLD_WEIGHT` | 1e-3 | `src/pormake/assembly/resting_blocks.py` | Weight of the squared way (square ångström) of a separate net or a layer from its place when some blocks of a crystal are exchanged. No joint says where they are. Without it, the layers of Zn-bdc-dmf slip by 0.8 ångström when its linker is exchanged for the same one. From 1e-3 to 0.1 their step stays within 0.003 ångström, and the lengths and contacts of COF-300 with other linkers do not change |
 | `NODE_DISTANCE` | 0.01 | `src/pormake/rods_sheets/block_framework.py` | Two blocks with the same middle, such as rods that wind around each other, get nodes that are this far apart (fraction of the cell). Nets are refused if two nodes are closer than 0.002. No atom moves |
 | `BEAM_WIDTH`, `FIRST_WIDTH` | 100, 400 | `src/pormake/rods_sheets/wiring.py` | Partial choices of partners that are kept, and those after the first bond of a block, which says little about its turn |
 | `N_SOLVED` | 24 | `src/pormake/rods_sheets/wiring.py` | Complete choices that are relaxed with their atoms |

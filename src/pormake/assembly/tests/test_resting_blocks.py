@@ -128,6 +128,76 @@ def test_a_ring_that_says_nothing_about_the_new_one_leaves_the_twist_free():
     )
 
 
+def two_nets_in_each_other():
+    """Return a model of two equal nets, the numbers of their blocks, and the cell."""
+    blocks, joints, cell = joined_blocks(build("pcu", "N16", "E1"))
+    n = len(blocks)
+    others = []
+    for block in blocks:
+        other = block.copy()
+        other.atoms.positions += 0.4 * cell.sum(axis=0)
+        others.append(other)
+    further = joints.copy()
+    further[:, [0, 2]] += n
+    both = [*blocks, *others]
+    model = resting(both, (np.vstack([joints, further]), cell), [None] * 2 * n)
+    return model, [np.arange(n), np.arange(n, 2 * n)]
+
+
+def middles(arrangement, pieces):
+    """Return the fractional way from the first net to the second one."""
+    first, second = (arrangement.centers[p].mean(axis=0) for p in pieces)
+    return (second - first) @ np.linalg.inv(arrangement.cell)
+
+
+def test_nets_stay_where_they_are_unless_atoms_push():
+    """Nothing else ties them to each other, so any small step would stay."""
+    model, pieces = two_nets_in_each_other()
+    place = middles(model.placed, pieces)
+    step = np.zeros(model.n_motions)
+    step[3 * pieces[1][0] : 3 * pieces[1][-1] + 3] = 0.3
+    aside = model.moved(model.placed, step)
+    assert abs(middles(aside, pieces) - place).max() > 0.01
+
+    free, _ = model.relax(aside)
+    np.testing.assert_allclose(
+        middles(free, pieces), middles(aside, pieces), atol=1e-3
+    )
+    model.hold(model.placed, pieces, [])
+    held, _ = model.relax(aside)
+    np.testing.assert_allclose(middles(held, pieces), place, atol=1e-4)
+    # These threads are too weak to strain anything.
+    assert model.strain(held) == pytest.approx(
+        model.strain(model.placed), abs=1e-4
+    )
+
+
+@pytest.mark.parametrize("open_vectors", [[], [2], [0, 1]])
+def test_derivative_with_threads_agrees_with_finite_differences(open_vectors):
+    model, pieces = two_nets_in_each_other()
+    rng = np.random.default_rng(3)
+    start = model.moved(model.placed, 0.02 * rng.normal(size=model.n_motions))
+    model.find_pairs(start)
+    without = len(model.residuals(start)[0])
+    # The pieces need not be equally large.
+    model.hold(model.placed, [pieces[0], pieces[1][:-1]], open_vectors)
+    residuals, jacobian = model.residuals(start)
+    rows = len(residuals) - without
+    assert rows == 3 + 3 * len(open_vectors)
+    for _ in range(3):
+        step = rng.normal(size=model.n_motions)
+        ahead, behind = (
+            model.residuals(model.moved(start, sign * 1e-5 * step))[0][-rows:]
+            for sign in (1, -1)
+        )
+        slope = (ahead - behind) / 2e-5
+        np.testing.assert_allclose(
+            (jacobian @ step)[-rows:],
+            slope,
+            atol=1e-6 * np.abs(slope).max(),
+        )
+
+
 def test_ends_are_compared_by_what_is_there(database):
     ring, longer = database.get_bb("E14"), database.get_bb("E34")
     direction = ring.connection_points[1] - ring.connection_points[0]

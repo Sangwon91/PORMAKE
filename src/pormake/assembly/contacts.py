@@ -13,6 +13,7 @@ from typing import NamedTuple
 import ase
 import numpy as np
 from ase.data import vdw_radii
+from ase.geometry import minkowski_reduce
 from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import cKDTree
 
@@ -97,6 +98,8 @@ def number_parts(
 def has_room(n_atoms: int, cell: NDArray[np.float64]) -> bool:
     """Return whether a unit cell is large enough for its atoms.
 
+    The answer does not depend on which vectors describe the lattice.
+
     Parameters
     ----------
     n_atoms : int
@@ -104,12 +107,20 @@ def has_room(n_atoms: int, cell: NDArray[np.float64]) -> bool:
     cell : numpy.ndarray of shape (3, 3)
         Lattice vectors as rows.
     """
+    volume = abs(np.linalg.det(cell))
+    if not volume or n_atoms > MAX_DENSITY * volume:
+        return False
+    if _smallest_height(cell) > MIN_CELL_HEIGHT:
+        return True
+    # The planes of a skewed cell are close to each other, whatever the lattice.
+    return _smallest_height(minkowski_reduce(cell)[0]) > MIN_CELL_HEIGHT
+
+
+def _smallest_height(cell: NDArray[np.float64]) -> float:
+    """Return the distance of the closest lattice planes that bound a cell."""
     faces = np.cross(cell[[1, 2, 0]], cell[[2, 0, 1]])
     volume = abs(cell[0] @ faces[0])
-    return bool(
-        volume > MIN_CELL_HEIGHT * np.linalg.norm(faces, axis=1).max()
-        and n_atoms <= MAX_DENSITY * volume
-    )
+    return float(volume / np.linalg.norm(faces, axis=1).max())
 
 
 def total_overlap(

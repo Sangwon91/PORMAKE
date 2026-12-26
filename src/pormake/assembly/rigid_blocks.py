@@ -107,7 +107,7 @@ STRAINS = np.array(
 _STRAIN_ROWS = STRAINS.reshape(6, 9)
 
 # What each of them adds to the parts of a vector, for vectors as rows.
-_STRAINED = STRAINS.transpose(1, 2, 0).reshape(3, 18)
+STRAINED = STRAINS.transpose(1, 2, 0).reshape(3, 18)
 
 
 @dataclass(frozen=True, slots=True)
@@ -663,7 +663,7 @@ class RigidBlocks(Relaxable):
                 (3 * first, -1.0),
                 (
                     np.full(len(value), 6 * self.n),
-                    (value @ _STRAINED).reshape(-1, 3, 6),
+                    (value @ STRAINED).reshape(-1, 3, 6),
                 ),
             ],
         )
@@ -718,7 +718,7 @@ class RigidBlocks(Relaxable):
             lambda: [
                 (
                     np.full(len(along), 6 * self.n),
-                    (along @ _STRAINED).reshape(-1, 3, 6),
+                    (along @ STRAINED).reshape(-1, 3, 6),
                 )
             ],
         )

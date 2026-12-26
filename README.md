@@ -1255,7 +1255,11 @@ parts.write("MOF-5")
 
 The new material is the crystal with other blocks in it. Every unit that stays keeps its shape and its turn, interpenetrating nets keep their places in each other, and layers keep their distance. Nothing moves that a new block does not push or pull, so `parts.build()` without an exchange gives the crystal itself, without what was in its pores. With the linker of UiO-67 in UiO-66, the cell gets 26.84 Å long; that of the published UiO-67 is 26.83 Å.
 
-`info["units"]` of the result tells for every slot whose place it is. If a crystal has several nets, `build(framework=0)` builds the first one alone, which often has room for a linker that all of them together have not:
+The new block is turned like the one that was there: its bonds, planes and atoms lie where the old ones were, as far as that is possible. If the crystal has mirror images of a unit, the same places get mirror images of the new block, unless it has a stereocenter. `info["mirrored"]` lists their slots.
+
+The cell is that of the file, but the primitive one if the crystal has rods or sheets. For MIL-53, whose file has a centered cell, this is the half of it.
+
+`info["units"]` tells for every slot whose place it is. If a crystal has several nets, `build(framework=0)` builds the first one alone, which often has room for a linker that all of them together have not:
 
 ```python
 new = pm.decompose("COF-300.cif").replace({"linker1": database.get_bb("E14")})

@@ -1301,6 +1301,37 @@ const CHECKS = {
     equal($("found-units").childElementCount, 0, "number of units of the last crystal");
   },
 
+  async one_or_all_frameworks_are_built() {
+    area("crystal").click();
+    held = /decompositions$/;
+    const open_ = async (filename) => {
+      upload(filename, "crystal-file");
+      const { begin, line, end } = await until(
+        () => requests.findLast(({ path, body }) => /decompositions$/.test(path) && body.filename === filename), "the crystal");
+      const answer = describeParts({ filename });
+      begin();
+      line({ ...answer, n_frameworks: 2, nets: [...answer.nets, ...answer.nets] });
+      line({ proof: PROOF });
+      line(REST);
+      end();
+      await until(() => !$("save-parts").disabled, "the parts");
+      enter(document.querySelectorAll("#found-units select")[1], "L2");
+    };
+    await open_("woven.cif");
+    const [which, shape] = [$("rebuild-framework"), $("rebuild-net")];
+    equal([$("rebuild-framework-choice").hidden, which.value].join(), "false,", "all of them");
+    enter(shape, "ideal");
+    equal([which.value, which.options[0].disabled].join(), "0,true", "the first one on a regular net");
+    enter(shape, "crystal");
+    equal([which.value, which.options[0].disabled].join(), ",false", "all of them again");
+    enter(which, "1");
+    enter(shape, "ideal");
+    enter(shape, "crystal");
+    equal(which.value, "1", "the one that somebody chose");
+    await open_("other.cif");
+    equal(which.value, "", "all of the next crystal");
+  },
+
   async own_net_is_told_which_one_it_is() {
     const said = () => $("net-identity").textContent;
     await open("one");

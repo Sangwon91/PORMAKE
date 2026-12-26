@@ -88,10 +88,12 @@ materials and takes everything from the crystal that the new blocks leave as it 
 
 ```text
 whole_crystal   for every fragment the copy that is there, or a new block in its place
-taking_places   turn a new block like the unit that was there
+taking_places   turn a new block like the unit that was there, by its bonds, planes and atoms, and
+                take its mirror image where the crystal has one
 changed_net     start from all places in the crystal; if the cell changes, nets keep their fractional
                 coordinates and layers their distance in angstrom
-resting_blocks  the strain, which is zero between blocks that stay, as they are in the crystal
+resting_blocks  the strain, which is zero between blocks that stay, as they are in the crystal;
+                weak threads keep separate nets and layers where they are, because no joint does
 block_net       find the least strain; refuse what does not close
 ```
 

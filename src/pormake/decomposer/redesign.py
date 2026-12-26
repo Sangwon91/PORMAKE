@@ -10,7 +10,7 @@ from .errors import DecompositionError
 from .framework_net import FrameworkNet
 from .rebuild import build_from_slots, fill_slots, with_single_edges
 from .units import Unit
-from .whole_crystal import build_in_crystal
+from .whole_crystal import build_in_crystal, slots_of_nets
 
 
 def _check_exchange(unit: Unit, block: Block) -> None:
@@ -124,9 +124,12 @@ class Design:
         Returns
         -------
         Framework
-            The new structure. It is not relaxed. ``info["units"]`` has the name of
-            the unit whose place it is for every slot, or a tuple of names if there
-            are several between two nodes, and ``None`` if there is none.
+            The new structure. It is not relaxed. With rods or sheets it has the
+            primitive cell, also if the file has a centered one. ``info["units"]``
+            has the name of the unit whose place it is for every slot, or a tuple
+            of names if there are several between two nodes, and ``None`` if there
+            is none. ``info["mirrored"]`` lists the slots with mirror images of a
+            unit or of the block that was chosen instead.
 
         Raises
         ------
@@ -166,7 +169,11 @@ class Design:
         topology = chosen.ideal_topology
         network = with_single_edges(network)
         slots = fill_slots(crystal, network, units, self.blocks)
-        return build_from_slots(topology, slots)
+        framework = build_from_slots(topology, slots)
+        framework.info["units"] = slots_of_nets(
+            [chosen], lambda steps: steps
+        ).holding([unit.name for unit, _ in units])
+        return framework
 
     def __repr__(self) -> str:
         """Return what is exchanged."""
