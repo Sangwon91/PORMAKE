@@ -23,8 +23,9 @@ even if nothing else holds them (two triazolates fused to one benzene ring).
 
 import itertools
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from ase.data import chemical_symbols
@@ -43,11 +44,14 @@ from .graph import (
     subtract,
 )
 from .ligands import Fragment, Framework, Hold
-from .options import check_options
+from .options import Convention, check_options
 
 # One side of a ring that links two units: the bonds to the two linking atoms, each with
 # the carbon atom at its end.
 type _Side = tuple[tuple[int, int], tuple[int, int]]
+
+# The conventions by which ligands are cut, and not only the bonds to metal atoms.
+type _InLigands = Literal["blocks", "single-node", "all-node"]
 
 
 @dataclass(frozen=True)
@@ -69,14 +73,14 @@ class Cuts:
 
     bonds: frozenset[int]
     ties: frozenset[Bond]
-    convention: str
+    convention: Convention
     warnings: tuple[str, ...]
 
 
 def find_cuts(
     graph: BondGraph,
     numbers: Iterable[int | np.integer],
-    convention: str = "blocks",
+    convention: Convention = "blocks",
 ) -> Cuts:
     """Return the bonds that separate the units of all frameworks.
 
@@ -118,20 +122,36 @@ def find_cuts(
 class _Cutting(Framework):
     """One connected framework on its way to being cut."""
 
-    def cut(self, convention: str) -> set[int]:
-        """Return the numbers of the bonds to cut."""
+    def __init__(
+        self, graph: BondGraph, numbers: Sequence[int], piece: Piece
+    ) -> None:
+        super().__init__(graph, numbers, piece)
         self.ties: set[Bond] = set()
-        if not self.metals:
-            clusters = self._cut_covalent(convention)
-        elif convention == "ligand":
-            clusters = self._cut_at_metals(resolve_rods=True)
-        else:
-            clusters = self._cut_ligands(convention)
+
+    def cut(self, convention: Convention) -> set[int]:
+        """Return the numbers of the bonds to cut."""
+        clusters = self._find_clusters(convention)
         self._absorb(clusters)
         self._check(clusters)
         bonds = self._separating(clusters)
         self._drop_needless_ties(bonds)
         return bonds
+
+    def _find_clusters(self, convention: Convention) -> Clusters:
+        """Return the units under a convention."""
+        match convention:
+            case "ligand":
+                if self.metals:
+                    return self._cut_at_metals(resolve_rods=True)
+                raise DecompositionError(
+                    f"the convention {convention!r} refers to metal atoms, and "
+                    "none hold the framework "
+                    f"{self.formula(self.piece.cells)}; use another one"
+                )
+            case "blocks" | "single-node" | "all-node":
+                if self.metals:
+                    return self._cut_ligands(convention)
+                return self._cut_covalent(convention)
 
     # Results.
 
@@ -235,25 +255,20 @@ class _Cutting(Framework):
 
     # Cuts through covalent bonds.
 
-    def _cut_covalent(self, convention: str) -> Clusters:
+    def _cut_covalent(self, convention: _InLigands) -> Clusters:
         """Separate a framework without metal atoms at its branch points."""
-        if convention == "ligand":
-            raise DecompositionError(
-                f"the convention {convention!r} refers to metal atoms, and "
-                f"none hold the framework {self.formula(self.piece.cells)}; "
-                "use another one"
-            )
         cut = self._cuts_in_ligand(self.piece, convention)
         clusters = self._clusters_without(cut)
         if self._is_too_large(clusters):
             return self._clusters_without(cut | self._cuts_in_rings(cut))
-        if convention == "single-node":
-            whole = self._clusters_without(
-                cut - self._bonds_in_molecules(cut, clusters)
-            )
-            if not self._is_too_large(whole):
-                return whole
-        return clusters
+        match convention:
+            case "blocks" | "all-node":
+                return clusters
+            case "single-node":
+                whole = self._clusters_without(
+                    cut - self._bonds_in_molecules(cut, clusters)
+                )
+                return clusters if self._is_too_large(whole) else whole
 
     def _clusters_without(self, cut: set[int]) -> Clusters:
         """Return the parts of a framework without metal atoms."""
@@ -367,7 +382,7 @@ class _Cutting(Framework):
             )
         }
 
-    def _cut_ligands(self, convention: str) -> Clusters:
+    def _cut_ligands(self, convention: _InLigands) -> Clusters:
         """Cut between donor groups and the rest of the ligands."""
         cut: set[int] = set()
         for piece in self.ligands:
@@ -382,10 +397,14 @@ class _Cutting(Framework):
                 break
             cut |= more
 
-        if convention != "blocks" and any(map(clusters.lattice, self.metals)):
-            if convention == "single-node":
-                return self._cut_at_metals(resolve_rods=True)
-            return self._resolved(cut)
+        if any(map(clusters.lattice, self.metals)):
+            match convention:
+                case "blocks":
+                    pass
+                case "single-node":
+                    return self._cut_at_metals(resolve_rods=True)
+                case "all-node":
+                    return self._resolved(cut)
         self._settle_shared(clusters, shared)
         if not self._is_too_large(clusters):
             self._tie_metals(clusters, shared)
@@ -398,28 +417,34 @@ class _Cutting(Framework):
         )
         return self._cut_at_metals(resolve_rods=False)
 
-    def _cuts_in_ligand(self, piece: Piece, convention: str) -> set[int]:
+    def _cuts_in_ligand(self, piece: Piece, convention: _InLigands) -> set[int]:
         """Return the bonds by which donor groups and branch points leave."""
         ligand = Fragment(piece, self.holds(piece), False)
         groups, held, on_ring = self.donor_groups(ligand, with_rings=True)
         skeleton = self.skeleton(piece, groups, held)
         cutting = set(held)
         cut: set[int] = set()
-        if convention == "single-node":
-            for group, bonds in self._ring_donors(ligand, groups, on_ring):
-                cutting.discard(group)
-                cut |= bonds
-        if piece.rank or convention == "all-node":
-            branches = {
-                group
-                for group, bonds in skeleton.items()
-                if group not in held and len(bonds) > 2
-            }
-            if convention != "all-node":
-                branches |= self._take_arms(
-                    skeleton, groups, held, branches, on_ring
-                )
+        branches = {
+            group
+            for group, bonds in skeleton.items()
+            if group not in held and len(bonds) > 2
+        }
+        match convention:
+            case "blocks":
+                takes_arms = piece.rank > 0
+            case "single-node":
+                takes_arms = piece.rank > 0
+                for group, bonds in self._ring_donors(ligand, groups, on_ring):
+                    cutting.discard(group)
+                    cut |= bonds
+            case "all-node":
+                takes_arms = False
+                cutting |= branches
+        if takes_arms:
             cutting |= branches
+            cutting |= self._take_arms(
+                skeleton, groups, held, branches, on_ring
+            )
         return cut | self._bonds_at(cutting, skeleton, groups)
 
     def _ring_donors(

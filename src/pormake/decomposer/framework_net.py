@@ -1,9 +1,10 @@
 """One framework of a crystal with the net its units lie on."""
 
+from abc import ABC, abstractmethod
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import override
 
 from ..database import Database
 from ..database.net_identity import Correspondence, NetIdentity, identify
@@ -23,28 +24,33 @@ from .rods import RodNet, net_between_rods, place_rods, shrink
 from .units import Unit, UnitCopy
 
 
-class NamedNet:
-    """What can be said about a net once it was compared with the known ones.
+class NamedNet(ABC):
+    """What can be said about a net once it was compared with the known ones."""
 
-    Those that inherit from it have the attributes ``identity``, ``problem``,
-    ``periodicity`` and ``coordination``.
-    """
+    @cached_property
+    @abstractmethod
+    def identity(self) -> NetIdentity | None:
+        """NetIdentity or None: Which known net this is."""
 
-    if TYPE_CHECKING:
-        # A field cannot take the place of a property that exists at run time.
-        @property
-        def identity(self) -> NetIdentity | None: ...
-        @property
-        def problem(self) -> str: ...
-        @property
-        def periodicity(self) -> int: ...
-        @property
-        def coordination(self) -> dict[tuple[str, int], int]: ...
-        @property
-        def simplified_names(self) -> tuple[str, ...]: ...
+    @cached_property
+    @abstractmethod
+    def problem(self) -> str:
+        """str: Why there is no net, empty if there is one."""
 
-    else:
-        simplified_names = ()
+    @property
+    @abstractmethod
+    def periodicity(self) -> int:
+        """int: Number of directions in which the net repeats."""
+
+    @cached_property
+    @abstractmethod
+    def coordination(self) -> dict[tuple[str, int], int]:
+        """dict: Number of vertices per cell, by what they are and by neighbors."""
+
+    @cached_property
+    def simplified_names(self) -> tuple[str, ...]:
+        """tuple of str: Names if linkers between the same nodes were one."""
+        return ()
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -123,6 +129,7 @@ class FrameworkNet(NamedNet):
         return any(unit.is_periodic for unit, _ in self.units)
 
     @cached_property
+    @override
     def problem(self) -> str:
         """str: Why the framework has no net, empty if it has one."""
         if not self.network.edges:
@@ -149,6 +156,7 @@ class FrameworkNet(NamedNet):
         return self.network.graph
 
     @cached_property
+    @override
     def identity(self) -> NetIdentity | None:
         """NetIdentity or None: Which known net this is."""
         graph = self.graph
@@ -298,6 +306,7 @@ class FrameworkNet(NamedNet):
         return graph.without_parallel_edges().n_edges < graph.n_edges
 
     @cached_property
+    @override
     def simplified_names(self) -> tuple[str, ...]:
         """tuple of str: Names if linkers between the same nodes were one."""
         if not self.has_parallel_edges:
@@ -306,12 +315,14 @@ class FrameworkNet(NamedNet):
         return tuple(identify(graph, self.database).names)
 
     @property
+    @override
     def periodicity(self) -> int:
         """int: Number of directions in which the net repeats."""
         blocks = max((len(unit.shape.lattice) for unit, _ in self.units))
         return self.network.rank - blocks
 
     @cached_property
+    @override
     def coordination(self) -> dict[tuple[str, int], int]:
         """dict: Number of vertices per cell, by unit and by neighbors."""
         ends = [edge.ends for edge in self.network.edges]
@@ -324,6 +335,7 @@ class FrameworkNet(NamedNet):
         )
         return dict(sorted(found.items()))
 
+    @override
     def __repr__(self) -> str:
         """Return the name of the net and its size."""
         return (
