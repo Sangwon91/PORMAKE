@@ -257,13 +257,15 @@ class BondGraph:
         """
         bonds = [*self.bonds, *bonds]
         return BondGraph(
-            self.n_vertices, [b[:2] for b in bonds], [b[2] for b in bonds]
+            self.n_vertices,
+            np.array([b[:2] for b in bonds], dtype=int),
+            np.array([b[2] for b in bonds], dtype=int),
         )
 
     def pieces(
         self,
         vertices: Collection[int] | None = None,
-        cut: Collection[int] = frozenset(),
+        cut: Collection[int] = (),
     ) -> list[Piece]:
         """Return the connected parts of a part of the graph.
 

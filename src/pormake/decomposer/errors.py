@@ -1,5 +1,7 @@
 """The error of the decomposer."""
 
+from typing import override
+
 from .options import DecomposeOptions
 
 
@@ -54,6 +56,7 @@ class DecompositionError(ValueError):
         passed = " and ".join(f"{k}={v!r}" for k, v in self.options.items())
         return " ".join(["Pass", passed, self._purpose]).strip() + "."
 
+    @override
     def __str__(self) -> str:
         """Return the reason and the advice."""
         return " ".join(filter(None, [self.reason, self.advice]))

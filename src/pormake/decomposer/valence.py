@@ -28,8 +28,17 @@ from .elements import CARBON, HYDROGEN, is_metal
 NITROGEN, OXYGEN = 7, 8
 
 # Usual number of bonds of an atom.
-_VALENCES = {1: 1, 5: 3, 6: 4, 7: 3, 8: 2, 9: 1, 14: 4, 15: 3, 16: 2, 17: 1}
-_VALENCES |= {33: 3, 34: 2, 35: 1, 52: 2, 53: 1}
+_ELEMENTS_BY_VALENCE = {
+    1: (1, 9, 17, 35, 53),
+    2: (8, 16, 34, 52),
+    3: (5, 7, 15, 33),
+    4: (6, 14),
+}
+_VALENCES = {
+    number: valence
+    for valence, numbers in _ELEMENTS_BY_VALENCE.items()
+    for number in numbers
+}
 # These can form more, mostly to oxygen.
 _CHALCOGENS, _PNICTOGENS, _HALOGENS = {16, 34, 52}, {15, 33}, {17, 35, 53}
 # These take up an extra bond as an anion (BF4, SiF6, PF6), nitrogen and oxygen
@@ -267,7 +276,7 @@ def _place_double_bonds(
         constraints=LinearConstraint(
             matrix, -np.inf, np.append(limits, np.zeros(len(rings)))
         ),
-        integrality=np.ones(len(gain)),
+        integrality=np.ones(len(gain), dtype=int),
         bounds=Bounds(0, np.append(np.full(n, 2), np.ones(len(rings)))),
         options={"node_limit": _MAX_BRANCHES},
     )

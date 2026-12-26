@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import override
 
 import ase
 import numpy as np
@@ -18,6 +19,7 @@ from ase.data import chemical_symbols
 from numpy.typing import NDArray
 
 from ..assembly.framework import Framework
+from ..platform.ase_values import cell_of
 from .bonding import Contact, find_bonds
 from .cif_file import CifStructure, Site, SymmetryOperations, read_cif
 from .common_symmetry import PositionSymmetry
@@ -25,7 +27,7 @@ from .disorder import choose_arrangement, count_impossible
 from .errors import DecompositionError
 from .graph import HOME, BondGraph, subtract
 from .listed_bonds import choose_bonds
-from .options import check_options
+from .options import Bonds, check_options
 from .positions import FULL
 
 # Copies of an atom this close (angstrom) are one atom on a symmetry element.
@@ -95,8 +97,9 @@ class Crystal:
     bond_images: NDArray[np.int64]
     bond_types: list[str] | None = None
     labels: list[str] = field(default_factory=list)
-    # Never None once `__post_init__` is through.
-    occupancies: NDArray[np.float64] = None  # type: ignore[assignment]
+    occupancies: NDArray[np.float64] = field(
+        default_factory=lambda: np.zeros(0)
+    )
     set_aside: list[SetAside] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -109,7 +112,7 @@ class Crystal:
             self.labels = [
                 f"{symbol}{k}" for k, symbol in enumerate(self.atoms.symbols)
             ]
-        if self.occupancies is None:
+        if not len(self.occupancies):
             self.occupancies = np.ones(len(self.atoms))
 
     @cached_property
@@ -123,12 +126,11 @@ class Crystal:
         i, j = self.bonds.T
         positions = self.atoms.positions
         vectors: NDArray[np.float64] = (
-            positions[j]
-            + self.bond_images @ self.atoms.cell.array
-            - positions[i]
+            positions[j] + self.bond_images @ cell_of(self.atoms) - positions[i]
         )
         return vectors
 
+    @override
     def __repr__(self) -> str:
         """Return the name, the formula and the number of bonds."""
         return (
@@ -137,11 +139,15 @@ class Crystal:
         )
 
 
+#: What a crystal can be read from.
+type Source = str | Path | ase.Atoms | Framework | Crystal
+
+
 def read_crystal(
-    source: str | Path | ase.Atoms | Framework | Crystal,
+    source: Source,
     *,
     block: str | int | None = None,
-    bonds: str = "auto",
+    bonds: Bonds = "auto",
     name: str | None = None,
 ) -> Crystal:
     """Read a crystal and find its bonds.
@@ -178,18 +184,25 @@ def read_crystal(
         they were asked for.
     """
     check_options({"bonds": bonds})
-    if isinstance(source, Crystal):
-        return source
-    if isinstance(source, Framework):
-        return _right_handed(_from_framework(source, bonds, name))
-    if isinstance(source, ase.Atoms):
-        return _right_handed(_from_atoms(source, bonds, name))
-    if isinstance(source, (str, Path)):
-        return _from_cif(Path(source), block, bonds, name)
-    raise TypeError(
-        "a crystal is read from a CIF file, ase.Atoms or a Framework, not "
-        f"from {type(source).__name__}"
-    )
+    _check_source(source)
+    match source:
+        case Crystal():
+            return source
+        case Framework():
+            return _right_handed(_from_framework(source, bonds, name))
+        case ase.Atoms():
+            return _right_handed(_from_atoms(source, bonds, name))
+        case str() | Path():
+            return _from_cif(Path(source), block, bonds, name)
+
+
+def _check_source(source: object) -> None:
+    """Refuse what no crystal can be read from."""
+    if not isinstance(source, Source.__value__):
+        raise TypeError(
+            "a crystal is read from a CIF file, ase.Atoms or a Framework, not "
+            f"from {type(source).__name__}"
+        )
 
 
 def _right_handed(crystal: Crystal) -> Crystal:
@@ -205,25 +218,33 @@ def _right_handed(crystal: Crystal) -> Crystal:
 
 
 def _from_framework(
-    framework: Framework, bonds: str, name: str | None
+    framework: Framework, bonds: Bonds, name: str | None
 ) -> Crystal:
     """Return a framework built by PORMAKE as a crystal."""
     atoms = framework.atoms.copy()
-    if bonds == "distances" or framework.bond_images is None:
+    match bonds:
+        case "auto" | "file":
+            images = framework.bond_images
+        case "distances":
+            images = None
+    if images is None:
         return _from_atoms(atoms, "distances", name or "framework")
     return Crystal(
         name or "framework",
         atoms,
         np.array(framework.bonds, dtype=int).reshape(-1, 2),
-        framework.bond_images.copy(),
+        images.copy(),
         list(framework.bond_types),
     )
 
 
-def _from_atoms(atoms: ase.Atoms, bonds: str, name: str | None) -> Crystal:
+def _from_atoms(atoms: ase.Atoms, bonds: Bonds, name: str | None) -> Crystal:
     """Return a periodic structure as a crystal."""
-    if bonds == "file":
-        raise DecompositionError("ase.Atoms have no bonds to be taken over")
+    match bonds:
+        case "file":
+            raise DecompositionError("ase.Atoms have no bonds to be taken over")
+        case "auto" | "distances":
+            pass
     if not atoms.pbc.all() or abs(atoms.cell.volume) < 1.0:
         raise DecompositionError(
             "the structure does not repeat in all three directions, so it is "
@@ -317,7 +338,7 @@ def _arrange(
 
 
 def _from_cif(
-    path: Path, block: str | int | None, bonds: str, name: str | None
+    path: Path, block: str | int | None, bonds: Bonds, name: str | None
 ) -> Crystal:
     """Return the content of a CIF file as a crystal."""
     content = read_cif(path, block)

@@ -18,6 +18,7 @@ type Ambiguous = Literal["raise", "accept"]
 type StartingNet = Literal["crystal", "ideal"]
 
 CONVENTIONS: tuple[Convention, ...] = get_args(Convention.__value__)
+STARTING_NETS: tuple[StartingNet, ...] = get_args(StartingNet.__value__)
 # Names a net in the results. Its vertices are no building blocks, so it is no option.
 POINTS_OF_EXTENSION = "points-of-extension"
 

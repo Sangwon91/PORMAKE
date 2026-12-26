@@ -147,9 +147,11 @@ def with_hydrogen_bonds(
     types = crystal.bond_types
     return replace(
         crystal,
-        bonds=np.vstack([crystal.bonds, [(h, a) for _, h, a, *_ in found]]),
+        bonds=np.vstack(
+            [crystal.bonds, np.array([(h, a) for _, h, a, *_ in found])]
+        ),
         bond_images=np.vstack(
-            [crystal.bond_images, [image for *_, image, _ in found]]
+            [crystal.bond_images, np.array([image for *_, image, _ in found])]
         ),
         bond_types=None if types is None else [*types, *["S"] * len(found)],
         notes=[

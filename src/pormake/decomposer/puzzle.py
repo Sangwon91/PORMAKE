@@ -117,13 +117,16 @@ class Puzzle:
             if other is not None and other < k:
                 continue
             kind, cost = positions.relation(i, j, distance, ratio)
-            if kind == "excluded":
-                clash = (k,) if other in (None, k) else (k, other)
-                problem.clashes.append(clash)
-                continue
             worth = -_COST_CLOSE * cost
-            if kind == "bonded":
-                worth += self._gain(i, j, ratio)
+            match kind:
+                case "excluded":
+                    clash = (k,) if other in (None, k) else (k, other)
+                    problem.clashes.append(clash)
+                    continue
+                case "bonded":
+                    worth += self._gain(i, j, ratio)
+                case "apart":
+                    pass
             if worth == 0.0 or other == k:
                 continue
             if other is None:
