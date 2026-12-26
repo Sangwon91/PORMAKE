@@ -184,6 +184,10 @@ Every other module can be changed without looking at the rest of the package. Th
 folder uses a module that is not declared, and if one is declared that nobody uses. Before you add a
 module to such a list, ask whether the function belongs in the folder that needs it.
 
+The same holds for classes. If a class has its base class in another folder, it may replace public
+methods and attributes only. Nobody who changes a private one looks at other folders, and what
+replaced it would be ignored without a word.
+
 No module may depend on itself through others, not even by an import inside of a function. The test
 follows these as well.
 

@@ -296,3 +296,50 @@ def test_private_names_stay_in_their_folder():
         if name.startswith("_") and not name.startswith("__")
     }
     assert not wrong
+
+
+def _private_names(node):
+    """Return the private methods and attributes that a class sets."""
+    names = set()
+    for part in node.body:
+        if isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.add(part.name)
+        elif isinstance(part, (ast.Assign, ast.AnnAssign)):
+            names |= {x.id for x in ast.walk(part) if _is_set(x, ast.Name)}
+    names |= {
+        x.attr
+        for x in ast.walk(node)
+        if _is_set(x, ast.Attribute) and ast.unparse(x.value) == "self"
+    }
+    return {n for n in names if n.startswith("_") and not n.startswith("__")}
+
+
+def _is_set(node, kind):
+    """Return whether a node of a kind gets a value there."""
+    return isinstance(node, kind) and isinstance(node.ctx, ast.Store)
+
+
+def _folder_of(module):
+    """Return the folder of a module that is given with its package."""
+    return module.split(".")[:2]
+
+
+def test_no_class_replaces_private_parts_of_another_folder():
+    """The base class would change and forget the replacement without a word."""
+    private = {
+        (f"pormake.{module}", node.name): _private_names(node)
+        for module, path in _modules().items()
+        if len(path.parts) > 1
+        for node in ast.parse((PACKAGE / path).read_text("utf-8")).body
+        if isinstance(node, ast.ClassDef)
+    }
+    wrong = {
+        f"{name} in {module} replaces {part} of {base.__module__}"
+        for (module, name), names in private.items()
+        if names
+        for base in getattr(importlib.import_module(module), name).__mro__[1:]
+        if _folder_of(module) != _folder_of(base.__module__)
+        for part in names
+        & private.get((base.__module__, base.__qualname__), set())
+    }
+    assert not wrong
