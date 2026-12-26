@@ -378,6 +378,8 @@ methods are the same as well. Please check these points:
   two atoms. If the browser takes the graphics processor away, a view gets it back with a
   new `canvas`.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
+- PORMAKE is tested on Windows. The files that it writes are the same on every system, to the
+  last byte, and files of yours with letters such as `é` or `Å` are read correctly there.
 - Type information for type checkers (`py.typed`). All functions for nets, building blocks
   and the database are annotated, and mypy checks that this is right.
 - A [Handbook](./docs/handbook/index.md) for contributors and

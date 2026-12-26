@@ -501,6 +501,6 @@ Four inputs come from outside:
   would not send. Uploaded blocks are limited in size, and their temporary file is removed
   as soon as it is read. Each build runs in a process of its own. It is stopped when it needs too
   much memory or time, and when the visitor leaves. The structures of a batch are kept
-  in files, which are removed when the page ends, also by `SIGTERM` or `SIGHUP`
+  in files, which are removed when the page ends, also by `SIGTERM`, `SIGHUP` or Ctrl+Break
   (`src/pormake/web/tests/test_web_server.py::test_nothing_is_left_on_the_disk`). Messages
   to the page name no directories.

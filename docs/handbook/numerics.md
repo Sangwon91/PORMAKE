@@ -604,6 +604,5 @@ They have no scientific meaning.
 | `MAX_CONNECTIONS` | 64 | `src/pormake/web/server.py` | Connections at the same time. A browser opens about six |
 
 A build of the web page is also stopped when it uses more than 2 GB of memory
-(`Limits.bytes` in `src/pormake/web/app.py`), except on Windows, where the memory is
-not measured. The server enforces both limits from outside of the build. The largest allowed ones need about
-0.5 GB.
+(`Limits.bytes` in `src/pormake/web/app.py`). The server enforces both limits from outside
+of the build. The largest allowed ones need about 0.5 GB.
