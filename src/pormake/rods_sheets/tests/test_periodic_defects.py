@@ -224,6 +224,17 @@ def test_a_rod_that_is_bonded_to_others_directly_can_be_missing(
     } < positions_of(whole)
 
 
+def test_rods_that_share_a_bond_cannot_both_be_missing(hcb):  # noqa: F811
+    """Nothing moves the caps of a rod to the sides that need them."""
+    net = hcb * (3, 3)
+    bbs = blocks(net, load("Zn-IRMOF-74"))
+    first, second, _ = net.get_edge_ends(int(net.edge_indices[0]))
+    with pytest.raises(ValueError, match="to a node that is removed as well"):
+        remove_nodes(net, bbs, [first, second])
+    with pytest.raises(ValueError, match="to a node that is removed as well"):
+        remove_nodes(net, remove_nodes(net, bbs, first), second)
+
+
 def test_a_missing_sheet_leaves_caps_on_the_pillars_places():
     net = stack(3)
     bbs = blocks(net, load("Zn2-bdc2"), load("dabco"))

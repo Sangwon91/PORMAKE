@@ -393,6 +393,49 @@ def test_the_node_that_is_bonded_directly(database, builder):
     )
 
 
+@pytest.mark.parametrize("name", ["tfz", "mou", "hof"])
+def test_a_node_with_and_without_linkers_can_be_missing(
+    database, builder, name
+):
+    """Some of its arms end in linkers, and the others in the next node.
+
+    Which of its connection points are which shows only in the build. The caps
+    stand where the other nodes were bonded, and the linkers get their own.
+    """
+    net = database.get_topo(name) * (2, 1, 1)
+    blocks = {3: database.get_bb("N10"), 4: database.get_bb("N409")}
+    nodes = {
+        t: blocks[len(net.neighbor_list[int(i)])]
+        for i, t in enumerate(net.node_types)
+        if t >= 0
+    }
+    linker = database.get_bb("E14")
+    bbs = builder.make_bbs_by_type(net, nodes, {(1, 1): linker})
+    whole = builder.build(net, bbs, wrap=False, max_enlarged_atoms=0)
+    gone = next(int(i) for i in net.node_indices if net.node_types[i] == 1)
+    around = beside(net, gone)
+    linked = {i for i in around if bbs[i] is not None}
+    assert linked and linked != around
+
+    changed = pm.remove_nodes(net, bbs, gone)
+    framework = builder.build(net, changed, wrap=False, max_enlarged_atoms=0)
+    # An edge to a copy of the node itself takes two arms and leaves no neighbor.
+    arms = Counter(neighbor.index for neighbor in net.neighbor_list[gone])
+    n = sum(k == 1 for k in arms.values())
+    node = bbs[gone].atoms[bbs[gone].atoms.numbers > 0].symbols.formula
+    lost = Counter(whole.atoms.symbols.formula.count())
+    lost.subtract(node.count())
+    for _ in linked:
+        lost.subtract(LINKER.count())
+    lost["H"] += n
+    check(
+        framework,
+        whole,
+        {gone} | linked,
+        Formula.from_dict({s: k for s, k in lost.items() if k}),
+    )
+
+
 @pytest.mark.parametrize("missing", ["linker", "node", "zinc only"])
 def test_zif8_settles_as_if_it_were_whole(database, builder, missing):
     """The linkers are bent, so clusters and linkers leave their slots.

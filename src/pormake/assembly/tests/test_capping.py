@@ -504,24 +504,39 @@ def test_an_edge_without_linker_cannot_be_removed(tbo):
         remove_linkers(net, bbs, slot)
 
 
-def test_removed_nodes_that_are_joined_directly_are_refused(tbo):
-    """Nobody knows before the build which ends of the block meet."""
+def test_nodes_that_are_joined_directly_can_both_be_removed(tbo, builder):
+    """Nothing is left of the bond between them, so no cap is needed there."""
     net, bbs = tbo
     node = int(net.node_indices[0])
+    n = len(net.neighbor_list[node])
     other, *_ = {
         i for i in net.get_edge_ends(ends_of(net, node)[0])[:2] if i != node
     }
-    with pytest.raises(ValueError, match="bonded without a linker"):
-        remove_nodes(net, bbs, [node, other])
-    with pytest.raises(ValueError, match="bonded without a linker"):
-        remove_nodes(net, remove_nodes(net, bbs, node), other)
+    m = len(net.neighbor_list[other])
+    at_once = remove_nodes(net, bbs, [node, other])
+    in_turn = remove_nodes(net, remove_nodes(net, bbs, node), other)
+    whole = builder.build(net, bbs).atoms.symbols
+    for changed in (at_once, in_turn):
+        framework = builder.build(net, changed)
+        lost = whole.count("H") - framework.atoms.symbols.count("H")
+        own = sum(bbs[i].atoms.symbols.count("H") for i in (node, other))
+        assert lost == own - (n - 1) - (m - 1)
 
 
-def test_a_node_that_is_bonded_to_its_own_copy_is_refused(database):
+def test_a_node_that_is_bonded_to_its_own_copy_can_be_removed(
+    database, builder, caplog
+):
+    """Four of its six bonds lead to copies of itself, which go as well."""
     net = database.get_topo("pcu") * (2, 1, 1)
     bbs = pm.Builder().make_bbs_by_type(net, {0: database.get_bb("N16")})
-    with pytest.raises(ValueError, match="or to its own copy"):
-        remove_nodes(net, bbs, net.node_indices[0])
+    changed = remove_nodes(net, bbs, net.node_indices[0])
+    framework = builder.build(net, changed, max_enlarged_atoms=0)
+    assert framework.atoms.symbols.count("H") == 2
+    # The carbon atoms of the cluster that is left are bonded to two oxygen
+    # atoms and to a hydrogen atom, or to each other.
+    n_bonds = np.bincount(framework.bonds.ravel())
+    assert set(n_bonds[framework.atoms.symbols == "C"]) == {3}
+    assert "bonded to nothing" not in caplog.text
 
 
 def test_blocks_must_belong_to_the_net(fcu):

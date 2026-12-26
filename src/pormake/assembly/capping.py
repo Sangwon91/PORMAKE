@@ -22,6 +22,7 @@ single linkers, but a rod goes through all layers and is taken out of each.
 """
 
 from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from numbers import Integral
 from typing import cast
 
@@ -270,22 +271,50 @@ def remove_nodes[Kind: Block](
     Raises
     ------
     ValueError
-        If a slot is no node, if no node would be left, or if a removed node is
-        bonded without a linker to some of its neighbors but not to all, or to
-        another removed node.
+        If a slot is no node or if no node would be left. In a net with rods or
+        sheets, also if a removed node is bonded without a linker to some of its
+        neighbors but not to all, or to another removed node.
+
+    Notes
+    -----
+    Where a node is bonded without a linker, the cap stands in its own place.
+    Which of its connection points meets which neighbor shows during the build
+    only. Until then, only the number of caps in its slot is right.
     """
     chosen = _check_slots(topology, bbs, slots, "node")
     endless = [i for i, bb in enumerate(bbs) if isinstance(bb, PeriodicBlock)]
     chosen = whole_rods(topology, endless, chosen)
     result = list(bbs)
 
-    direct = {
-        i: _is_bonded_directly(topology, result, i, chosen) for i in chosen
+    empty = {i for i in topology.edge_indices.tolist() if bbs[i] is None}
+    before = {
+        i for i in topology.node_indices.tolist() if is_gone(filled(bbs, i))
     }
+    removed = before.union(chosen)
     for slot in chosen:
+        if why := find_refusal(topology, slot, removed, empty, endless):
+            raise ValueError(
+                f"Node slot {slot} of {topology.name} {why}. Which ends of the "
+                "block those are is not known before the build. Give all edges "
+                "of this node linkers"
+            )
+    # Nodes that were removed before need no cap on the sides that are gone now.
+    beside = before.intersection(
+        other for i in chosen for other in _beyond(topology, i, empty)
+    )
+    for slot in sorted(beside.union(chosen)):
         # Without linkers, the caps stand where the node itself was.
         node = filled(result, slot)
-        result[slot] = cap_ends(node, cap) if direct[slot] else vacancy(node)
+        others = _beyond(topology, slot, empty)
+        n_caps = sum(other not in removed for other in others)
+        if slot not in chosen:
+            assert node.cap is not None
+            result[slot] = cap_ends(node, node.cap, range(n_caps))
+        elif n_caps == len(others) == len(topology.neighbor_list[slot]):
+            # A rod can have several connection points for each neighbor.
+            result[slot] = cap_ends(node, cap)
+        else:
+            result[slot] = cap_ends(node, cap, range(n_caps))
     if all(_is_left_over(filled(result, i)) for i in topology.node_indices):
         raise ValueError(
             f"This would remove every node of {topology.name}. Repeat the net, "
@@ -370,43 +399,64 @@ def _check_slots(
     return sorted(set(map(int, slots)))
 
 
-def _is_bonded_directly(
+def find_refusal(
     topology: Topology,
-    bbs: Sequence[Block | None],
     node: int,
-    removed: Collection[int],
-) -> bool:
-    """Return whether a node to be removed is bonded without linkers.
+    removed: AbstractSet[int],
+    empty: Collection[int],
+    endless: Collection[int],
+) -> str:
+    """Say why a node cannot be left out, in words, which are empty if it can.
 
     Which of its connection points meets which neighbor is only known once the
-    framework is built. So all of them must get the same.
+    framework is built. :class:`~pormake.assembly.builder.Builder` moves the
+    caps of a node to the ends that need one. Next to rods and sheets nothing
+    does, so all ends have to get the same.
+
+    Parameters
+    ----------
+    topology : Topology
+        Net of the framework.
+    node : int
+        Slot of the node.
+    removed : set of int
+        All nodes that are left out.
+    empty : collection of int
+        Edge slots without a linker.
+    endless : collection of int
+        The slots that hold rods and sheets.
     """
+    if not endless:
+        return ""
     edges = {n.index for n in topology.neighbor_list[node]}
-    empty = {edge for edge in edges if bbs[edge] is None}
-    if not empty:
-        return False
-    for edge in empty:
-        first, second, _ = topology.get_edge_ends(edge)
-        other = second if first == node else first
-        if other in removed or _is_left_over(filled(bbs, other)):
-            raise ValueError(
-                f"Node slot {node} of {topology.name} is bonded without a "
-                "linker to a node that is removed as well, or to its own copy. "
-                "It would need caps on the other sides only, and which ends "
-                "of the block that are is not known before the build. Give "
-                "these edges linkers"
-            )
-    if empty != edges:
-        raise ValueError(
-            f"Node slot {node} of {topology.name} is bonded to some nodes "
-            "with a linker and to others without. Give all its edges linkers"
+    direct = edges.intersection(empty)
+    if not removed.isdisjoint(_beyond(topology, node, direct)):
+        return (
+            "is bonded without a linker to a node that is removed as well, or "
+            "to its own copy. It would need caps on the other sides only"
         )
-    return True
+    if direct and direct != edges:
+        return "is bonded to some nodes with a linker and to others without"
+    return ""
 
 
-def _is_empty(block: Block) -> bool:
-    """Return whether a block has open ends only."""
-    return len(block.open_ends) == block.n_connection_points
+def _beyond(topology: Topology, node: int, edges: Iterable[int]) -> list[int]:
+    """Return the nodes at the other ends of some edges of a node.
+
+    An edge to its own copy counts twice, as it takes two connection points.
+    """
+    wanted = set(edges)
+    others = []
+    for neighbor in topology.neighbor_list[node]:
+        if neighbor.index in wanted:
+            first, second, _ = topology.get_edge_ends(neighbor.index)
+            others.append(second if first == node else first)
+    return others
+
+
+def is_gone(block: Block) -> bool:
+    """Return whether a block holds nothing but caps and open ends."""
+    return block.replaces is not None or _is_left_over(block)
 
 
 def _is_left_over(block: Block) -> bool:
@@ -435,7 +485,7 @@ def _cap_towards_neighbors[Kind: Block](
     linker = filled(bbs, slot)
     size, rest = divmod(linker.n_connection_points, 2)
     if rest:
-        if _is_empty(filled(bbs, first)) or _is_empty(filled(bbs, second)):
+        if is_gone(filled(bbs, first)) or is_gone(filled(bbs, second)):
             raise ValueError(
                 f"{linker.name} on edge slot {slot} of {topology.name} has "
                 f"{2 * size + 1} connection points. Which of them belong to a "
@@ -453,7 +503,7 @@ def _cap_towards_neighbors[Kind: Block](
         [
             end
             for end, node in enumerate([first] * size + [second] * size)
-            if not _is_empty(filled(bbs, node))
+            if not is_gone(filled(bbs, node))
         ],
     )
 
