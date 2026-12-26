@@ -128,7 +128,7 @@ def _lay_one(crystal, numbers, fragment, unit, member):
     order[points] = len(fragment.atoms) + member.points
     targets = places.positions[order]
     if unit.is_periodic:
-        matrix, steps = _fit_period(unit, member, targets, places.lattice)
+        matrix, steps = fit_period(unit, member, targets, places.lattice)
         targets = targets + steps @ places.lattice
     else:
         matrix, _ = fit(
@@ -195,7 +195,7 @@ def _bond_vectors(unit):
     return positions[second] - positions[first]
 
 
-def _fit_period(unit, member, targets, lattice):
+def fit_period(unit, member, targets, lattice):
     """Turn one period of a rod or sheet onto its atoms in the crystal.
 
     Returns

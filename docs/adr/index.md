@@ -13,13 +13,14 @@ derived from the records; if they disagree, the record is right.
 | [0001](0001-connectivity-from-symmetry.md) | Compute the edges of a net from its symmetry and check them | Expand edges with their ends by the space group and compare with the published coordination numbers, sequences and number of nets | Proposed | — | — |
 | [0002](0002-rcsr-as-downloaded.md) | Download the RCSR files as they are and keep them | Fetch whole files on first use, cache them unchanged, update on request | Proposed | — | — |
 | [0003](0003-orientation-as-discrete-choice.md) | Choose orientations from a finite list on the relaxed net | Combine the equally good fits so that neighbouring groups have the angle they prefer | Proposed | — | 0009, only that a larger cell is never chosen |
-| [0004](0004-periodic-blocks-as-nodes.md) | Treat rods and sheets as nodes of a net that repeats in fewer directions | A rod is a node of a layer, a sheet a node of a chain | Proposed | — | — |
+| [0004](0004-periodic-blocks-as-nodes.md) | Treat rods and sheets as nodes of a net that repeats in fewer directions | A rod is a node of a layer, a sheet a node of a chain | Proposed | — | 0012, for all but parallel rods or sheets alone |
 | [0005](0005-python-api-first.md) | Put the Python API first and serve a local web page without dependencies | Command and page are thin clients; the server is the standard library | Proposed | — | — |
 | [0006](0006-drop-jax.md) | Replace JAX with a gradient written by hand | NumPy gradient, checked against finite differences | Proposed | — | — |
 | [0007](0007-own-3d-view.md) | Draw structures with a renderer of our own | WebGL2 without a library: ray-cast spheres and cylinders in motion, path tracing at rest | Proposed | — | — |
 | [0008](0008-drop-pymatgen.md) | Keep the space groups in a table instead of asking pymatgen | A text file with the operations of every setting, in the order of pymatgen, checked against spglib | Proposed | [0006](0006-drop-jax.md): pymatgen is no longer needed | — |
 | [0009](0009-larger-cells-without-asking.md) | Give a framework the cells that its blocks need | Build on a doubled cell as well where that promises a gain, and return the better structure | Proposed | 0003: a larger cell was only named | — |
 | [0010](0010-folders-by-feature.md) | Sort the package by what it does, with the tests inside | A folder for each feature, stages inside of the assembly, and a test for the dependencies | Proposed | — | — |
+| [0012](0012-net-of-blocks.md) | Build frameworks with rods in any direction from a net of blocks | A graph in which every block has its own directions of repetition, solved like settling with the period as a condition | Proposed | [0004](0004-periodic-blocks-as-nodes.md): only parallel rods or sheets alone take the way described there | — |
 
 A proposed record takes effect when the owner merges it. The records list only
 alternatives that the design notes, commit messages or research notes of the project

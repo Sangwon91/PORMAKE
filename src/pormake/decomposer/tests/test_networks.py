@@ -130,8 +130,8 @@ def test_chains_have_no_net_to_build_on():
         parts.build()
 
 
-def test_rods_in_different_directions_are_not_built():
-    """Rods Al-O along a and along b, joined by terephthalate along c."""
+def crossed_rods():
+    """Return rods Al-O along a and along b, joined by terephthalate along c."""
     n, step = 3, 3.4
     size = n * step
     atoms = ase.Atoms()
@@ -146,11 +146,19 @@ def test_rods_in_different_directions_are_not_built():
     atoms += terephthalate((0, 0, SPAN), z, (x + y) / 2**0.5)
     atoms.set_cell([size, size, 2 * SPAN])
     atoms.pbc = True
-    parts = pm.decompose(atoms)
+    return atoms
+
+
+def test_rods_in_different_directions(disguise):
+    parts = pm.decompose(disguise(crossed_rods(), SHEARED))
     assert all(unit.is_periodic for unit in parts.nodes)
+    assert "different directions" in parts.net.describe()
     proof = parts.verify()
     assert proof.is_complete
-    assert "different directions" in str(proof)
+    assert proof.is_reproduced
+    np.testing.assert_allclose(
+        parts.build().atoms.cell.volume, (3 * 3.4) ** 2 * 2 * SPAN, rtol=0.02
+    )
 
 
 def test_small_nodes_without_linkers_are_separated():

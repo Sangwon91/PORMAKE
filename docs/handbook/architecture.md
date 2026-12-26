@@ -54,6 +54,22 @@ the blocks that take the place of missing ones are exchanged at the end, as in s
 in the large cell would take longer and miss arrangements, because it does not know that rows of
 rods have to close.
 
+This is the path for parallel rods or sheets alone. If there are finite blocks on nodes as well,
+or if rods lie on strands of a net in three directions, `mixed_nets.py` takes over:
+
+```text
+mixed_nets    Topology and blocks to a puzzle: how often each block is there per period, how
+              each may be turned, and which connection points may meet
+wiring        choose the partner of one connection point after the other, and keep the best
+              partial choices
+block_net     solve: with all bonds known, find cell, places and turns of least strain, with the
+              period of each rod as a condition; refuse what does not close
+block_framework  bonds, slots and atoms of the Framework
+```
+
+When a crystal is built again, its bonds are known, so `decomposer/any_directions.py` begins at
+`block_net`. `regular_start` finds a first cell from the bonds alone.
+
 Stage 2 exists because the connection points of a node do not decide between
 orientations that fit equally well. It has two estimates of what a choice does to the
 net: one looks at the net as a whole, the other at every edge alone. Neither is always
@@ -186,7 +202,9 @@ Inside a folder, a module imports only from the groups above it:
 | | 4. All together | `regular_nodes.py`, `orientation.py`, `equivalence.py`, `methyl.py`, `methyl_symmetry.py` | Which of the good ways |
 | | 5. Settling | `strands.py`, `settling.py` | Move all blocks with the cell |
 | | 6. The result | `owners.py`, `framework.py`, `builder.py` | The slot of every atom; the structure; run the stages |
-| `rods_sheets/` | | `periodic_joints.py`, `periodic_builder.py` | How rods and sheets meet linkers; run the stages |
+| `rods_sheets/` | 1. Joints | `periodic_joints.py`, `block_net.py` | How rods and sheets meet linkers; the arrangement of least strain for blocks whose bonds are known |
+| | 2. One block, one choice | `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | One period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
+| | 3. Nets | `mixed_nets.py`, `periodic_builder.py` | Finite blocks next to rods and sheets, rods on strands; parallel rods or sheets alone, and the entrance for all |
 
 Inside `src/pormake/decomposer/` the same rule holds, a module imports only from the
 groups above it:
@@ -197,7 +215,7 @@ groups above it:
 | 2. Reading | `cif_file.py`, `selection.py`, `common_symmetry.py`, `disorder.py`, `bonding.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds; what the bonds of an atom tell about its charge and missing hydrogen |
 | 3. Taking stock | `contents.py`, `hydrogen.py` | What every atom belongs to; charges; hydrogen atoms |
 | 4. Units | `ligands.py`, `cutting.py`, `matching.py`, `units.py`, `periods.py`, `forms.py`, `recognition.py`, `network.py` | Cuts, blocks, their names, and how they are joined |
-| 5. Building again | `comparison.py`, `closing.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `movement.py`, `framework_net.py`, `extension.py`, `blocks_by_type.py`, `laying_back.py`, `proof.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal |
+| 5. Building again | `comparison.py`, `closing.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `any_directions.py`, `movement.py`, `framework_net.py`, `extension.py`, `blocks_by_type.py`, `laying_back.py`, `proof.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal |
 | 6. Entrance | `decomposition.py`, `library_index.py`, `library.py` | One crystal; many files |
 
 `src/pormake/__init__.py` loads the public classes on first use, so `import pormake` is
@@ -228,6 +246,8 @@ of a `Topology`.
 | **Settling moves whole blocks and nothing else.** Every block keeps its shape and its hand, permutations and bonds stay the same, and nets that interpenetrate stay linked as they were. No structure gets more overlap, and none gets more strain than the accuracy of its blocks explains. | A better geometry must not be another material, and blocks are known better than anything that could be changed in them. | `src/pormake/assembly/tests/test_settling.py::TestResult`, `src/pormake/assembly/tests/test_settling.py::TestUnusualNets`, `src/pormake/assembly/tests/test_strands.py`, `src/pormake/assembly/tests/test_build_settled.py::TestChoices`, `src/pormake/assembly/tests/test_build_settled.py::TestSafety`, `src/pormake/assembly/tests/test_build_settled.py::TestCells::test_nothing_changes_where_nothing_is_gained` |
 | **A defect moves nothing else.** Blocks in slots that are neither removed nor next to a removed node have the same atoms, positions and bonds as in the whole structure. | Differences between the two structures are then due to the defect. | `src/pormake/assembly/tests/test_build_defects.py`, `src/pormake/rods_sheets/tests/test_periodic_defects.py` |
 | **A layer of a net is one period of its rods, a chain one of its sheets.** A longer or wider cell gives the same crystal as the smallest one. | Slots then name single linkers, so the same functions take blocks out of all frameworks. | `src/pormake/rods_sheets/tests/test_periodic_defects.py::test_layers_of_the_net_are_periods_of_the_blocks`, `src/pormake/rods_sheets/tests/test_periodic_defects.py::test_a_repeated_net_gives_the_same_crystal` |
+| **Rods and sheets are joined by exactly the bonds that their net has.** Every connection point has one partner, and the bonds are fixed before anything is moved. If a joint stays open by more than 0.5 ångström or bent by more than 30 degrees, or if a period is stretched by more than 2 %, the build is refused, and the error names the place and the size. | A wrong bond gives a structure that looks fine and is another material. | `src/pormake/rods_sheets/tests/test_block_net.py::test_every_connection_point_needs_one_partner`, `src/pormake/rods_sheets/tests/test_block_net.py::test_joints_that_do_not_close_are_refused`, `src/pormake/rods_sheets/tests/test_block_net.py::test_periods_that_do_not_agree_are_refused`, `src/pormake/rods_sheets/tests/test_mixed_nets.py::test_the_worst_joint_is_named` |
+| **A proof says what it took from the crystal.** `verify` builds rods and sheets from their bonds first. If it had to start from the places in the crystal, the conclusion says so. | Such a result shows that the blocks fit together there, but not that PORMAKE finds the crystal. | `src/pormake/decomposer/tests/test_any_directions.py::test_the_proof_says_that_it_started_from_the_crystal` |
 | **Chance draws linkers, not types.** Each linker has one lot, which depends only on the seed and its slot, and counts for one type only: its class, if that is drawn from, else its type of edges. A share is rounded for all types that have it together. | The number that is reported is the number that is missing, whatever the symmetry and the order of the choices, and the draws of two types are independent. | `src/pormake/web/tests/test_web_defects.py::test_no_linker_is_drawn_twice`, `src/pormake/web/tests/test_web_defects.py::test_classes_are_drawn_independently`, `src/pormake/web/tests/test_web_defects.py::test_shares_stay_when_the_symmetry_is_lowered` |
 | **An open end has no bond.** `BuildingBlock.anchors` holds -1 there, which must be tested for before it is used as an index. | -1 would mean the last atom, and a wrong bond would follow without an error. | `src/pormake/assembly/tests/test_build_open_ends.py`, `src/pormake/blocks/tests/test_building_block.py` |
 | **A bond carries the lattice image it leads to**, from the slot to the CIF file. Folding atoms into the cell moves them by whole lattice vectors only. | The nearest copy of an atom is the wrong one when a bond is stretched, and a shifted atom changes bond lengths. | `src/pormake/assembly/tests/test_build_orientation.py::TestJoints::test_bonds_lead_to_the_copies_that_the_net_joins`, `src/pormake/assembly/tests/test_framework.py::test_wrap_changes_no_distance` |

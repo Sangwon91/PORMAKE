@@ -161,7 +161,7 @@ def describe_repetition(topology, labels=None):
     )
 
 
-def fold(task, axes):
+def fold(task, axes, *, either_way=False):
     """Find the smallest cell that a net repeats with.
 
     Parameters
@@ -170,13 +170,16 @@ def fold(task, axes):
         The net.
     axes : list of int
         Cell vectors along which it may repeat within its cell.
+    either_way : bool, optional
+        Whether an edge may be a copy of one whose nodes are listed the other way
+        round.
 
     Returns
     -------
     Folding or None
         None if the cell is the smallest one already.
     """
-    shifts, maps = _find_shifts(task, axes)
+    shifts, maps = _find_shifts(task, axes, either_way)
     if len(shifts) == 1:
         return None
     basis = primitive_basis(shifts)[np.ix_(axes, axes)]
@@ -250,7 +253,7 @@ def _folding(task, axes, maps, vectors):
     )
 
 
-def _find_shifts(task, axes):
+def _find_shifts(task, axes, either_way=False):
     """Return all shifts within the cell that map a net onto itself.
 
     Returns
@@ -269,14 +272,14 @@ def _find_shifts(task, axes):
         if np.abs(across - np.rint(across)).max(initial=0.0) > SAME_SLOT:
             continue
         shift = np.where(np.isin(range(3), axes), shift, 0.0)
-        found = _copies(task, shift)
+        found = _copies(task, shift, either_way)
         if found is not None:
             shifts.append(shift - np.floor(shift + SAME_SLOT))
             maps.append(found)
     return np.array(shifts), np.array(maps)
 
 
-def _copies(task, shift):
+def _copies(task, shift, either_way):
     """Return the slot onto which each one falls when all are shifted.
 
     Returns
@@ -300,10 +303,10 @@ def _copies(task, shift):
     for e, i, j, cell in task.edges:
         first, second = places[i], places[j]
         expected = np.array(cell) + moves[second] - moves[first]
-        if ends.get(found[places[e]]) != (
-            task.slots[found[first]],
-            task.slots[found[second]],
-            tuple(expected),
-        ):
+        there = task.slots[found[first]], task.slots[found[second]]
+        options = [(*there, tuple(expected))]
+        if either_way:
+            options.append((*there[::-1], tuple(-expected)))
+        if ends.get(found[places[e]]) not in options:
             return None
     return found

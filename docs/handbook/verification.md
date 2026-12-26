@@ -55,6 +55,7 @@ uv run pytest -n auto src/pormake/packing
 | Caps, open ends or the exchange of blocks | `src/pormake/assembly/tests/test_build_defects.py`, `src/pormake/assembly/tests/test_build_open_ends.py`, `src/pormake/assembly/tests/test_capping.py` | UiO-66, MOF-5, HKUST-1 and ZIF-8 with defects equal the whole structures within 1e-6 ångström, but for the slots beside a defect |
 | Which linkers chance takes out | `src/pormake/assembly/tests/test_draws.py`, `src/pormake/web/tests/test_web_defects.py`, `src/pormake/web/tests/test_web_missing.py` | As many are missing as reported, the draws of two types are independent, and the page, the command and the Python code leave out the same ones |
 | Rods and sheets | `src/pormake/rods_sheets/tests/test_build_periodic.py`, `src/pormake/blocks/tests/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
+| Rods or sheets next to finite blocks, or rods in several directions | `src/pormake/rods_sheets/tests/test_block_net.py`, `src/pormake/rods_sheets/tests/test_mixed_nets.py`, `src/pormake/decomposer/tests/test_any_directions.py` | Cells of blocks made by hand are those that can be written down. MOF-74 on `etb` has the cell and the bonds of the crystal. Four crystals of CoRE MOF 2019 are built again from their bonds, and two of them follow from blocks and a layer net alone |
 | Longer rods, wider sheets, or what is missing there | `src/pormake/rods_sheets/tests/test_periodic_defects.py`, `src/pormake/nets/tests/test_repeats.py`, `src/pormake/web/tests/test_web_missing.py` | MOF-74, MIL-53 and pillared layers in larger cells are the same crystals with the same gaps. With a defect, exactly the atoms of the missing blocks are gone, the caps are there, and no other atom has moved |
 | Which folder uses which | `tests/test_folders.py` | Every dependency is listed with its reason |
 | The decomposer | `src/pormake/decomposer/tests/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |
@@ -149,6 +150,31 @@ twice, and `verify` says so. The 400 crystals that were used during the developm
 nearly the same shares, so the rules are not fitted to them.
 
 Do not use these 400 crystals to improve the rules. A new measurement needs a new sample.
+
+### Rods and sheets in all directions
+
+The 805 crystals of CoRE MOF 2019 that `decompose` takes apart into rods or sheets next to
+finite units, or into rods in different directions, were divided by the hash of their file names.
+One half served the development, and the other was built once, at the end.
+
+| | 395 for the development | 410 for the test |
+| --- | --- | --- |
+| Built, with exactly the bonds of the crystal | 393 | 406 |
+| Cell within 2 % / 5 % | 359 / 387 | 359 / 397 |
+| Atoms within 0.5 Å | 380 | 380 |
+| The same, if linkers may be turned about their axis | 387 | 390 |
+| Built from the bonds alone: cell within 2 % / 5 % | 356 / 384 | 355 / 392 |
+| Built from the bonds alone: atoms within 0.5 Å | 377 | 371 |
+
+The first rows are for `Decomposition.build`, which starts from the crystal. The last two take nothing
+from it but the shapes of the blocks and what is joined to what. "Cell" means the worst of the
+six lengths and angles. Of the four that were not built, three are refused: two would need bonds that
+are bent by more than 30 degrees, and one repeats in two directions only. The fourth failed because two
+rods that wind around each other had the same middle. This is corrected, and it is not counted
+above.
+
+These shares are for crystals that were taken apart. The 942 of 11,660 that `decompose` refuses are not
+among them.
 
 ## Check all nets of RCSR
 

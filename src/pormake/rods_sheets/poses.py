@@ -1,0 +1,380 @@
+"""Find how a rod or sheet lies where the directions of its neighbors are known.
+
+:func:`find_orientations` only turns it. That is all there is to say on the node of a
+layer or chain, whose edges tell nothing about the places along the block.
+
+:func:`find_poses` fits it into a place. A place for a rod is one period of a strand:
+points along a line, each with a direction in which a neighbor is. The rod can be
+turned over, mirrored, turned about its axis and shifted along it. For each of these
+ways, its connection points are paired with the points of the place, and the best
+pairing is taken. The same goes for sheets, whose lattice leaves only a few turns.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+from ..blocks.periodic_block import (
+    PeriodicBlock,
+    nearest,
+    rotation,
+    sheet_symmetries,
+)
+from .block_net import PeriodicBuildError, onto_lattice, outward
+from .periodic_joints import Sites, block_sites
+
+# Rotations about the axis of a rod that are tried, in degrees.
+ROD_ROTATION_STEP = 5
+
+# Weights of the squared distances, along the block and across it, against that of
+# directions, which are unit vectors (per square angstrom). How far the connection
+# points are from the axis says little, because blocks differ in size.
+ALONG = 1.0
+_ACROSS = 0.05
+
+# How often connection points are paired with places and moved along the block.
+_PAIRINGS = 5
+
+# Ways whose misfits differ by less than this fit equally well.
+_SAME = 1e-3
+
+
+@dataclass(frozen=True)
+class Orientation:
+    """An orientation of a block that serves every edge of its node.
+
+    Attributes
+    ----------
+    matrix : numpy.ndarray of shape (3, 3)
+        Rotation or reflection, applied to row vectors from the right.
+    sites : Sites
+        The connection points after applying it.
+    ports : tuple of list of int
+        For each edge end at the node, the connection points that serve it.
+    """
+
+    matrix: np.ndarray
+    sites: Sites
+    ports: tuple[list[int], ...]
+
+
+@dataclass(frozen=True, eq=False)
+class Pose:
+    """A rod or sheet in its place.
+
+    Attributes
+    ----------
+    block : PeriodicBlock
+        The block or its mirror image, not turned otherwise. Its lattice vectors run
+        along those of the place in the same order.
+    points : list of int
+        For every point of the place the connection point that belongs there.
+    steps : numpy.ndarray of int, shape (n, d)
+        How many periods away from its point this connection point is, when the
+        block lies as ``turn`` and ``center`` say.
+    turn : numpy.ndarray of shape (3, 3)
+        Rotation of the block, for row vectors.
+    center : numpy.ndarray of shape (3,)
+        Where the mean of its connection points is.
+    is_mirrored : bool
+        Whether ``block`` is the mirror image.
+    misfit : float
+    """
+
+    block: PeriodicBlock
+    points: list
+    steps: np.ndarray
+    turn: np.ndarray
+    center: np.ndarray
+    is_mirrored: bool
+    misfit: float
+
+
+def find_orientations(block, directions, *, mirror, slot, check=None):
+    """Return the distinct orientations of a block that serve its edges.
+
+    Parameters
+    ----------
+    block : PeriodicBlock
+        A rod along z, or a sheet in the xy plane.
+    directions : numpy.ndarray of shape (n, 3)
+        Those of the edge ends at the node.
+    mirror : bool
+        Whether the mirror image may be used.
+    slot : int
+        Node slot, for messages.
+    check : callable, optional
+        Called again and again during the search, which it can end by an error.
+
+    Returns
+    -------
+    list of Orientation
+        The one that fits best comes first.
+
+    Raises
+    ------
+    PeriodicBuildError
+        If the block cannot serve all edges.
+    """
+    is_rod = block.periodicity == 1
+    sites = block_sites(block)
+    directions = directions / np.linalg.norm(directions, axis=1, keepdims=True)
+
+    # Only the direction towards a neighbor counts, not the slope.
+    flat = sites.directions.copy()
+    flat[:, [2] if is_rod else [0, 1]] = 0.0
+    norms = np.linalg.norm(flat, axis=1, keepdims=True)
+    if norms.min(initial=1.0) < 1e-3:
+        raise PeriodicBuildError(
+            f"{block.name}: a connection point is directed along the "
+            "block instead of towards a neighbor"
+        )
+    flat = flat / norms
+
+    # Consecutive matrices that differ by a rotation of a rod.
+    n_rotations = 360 // ROD_ROTATION_STEP if is_rod else 1
+    matrices = _rod_symmetries() if is_rod else sheet_symmetries(block.lattice)
+    found = {}
+    for variant, matrix in enumerate(matrices):
+        if np.linalg.det(matrix) < 0 and not mirror:
+            continue
+        cosines = flat @ matrix @ directions.T
+        ends = np.argmax(cosines.round(6), axis=1)
+        if len(set(ends.tolist())) < len(directions):
+            continue
+        misfit = np.sum((flat @ matrix - directions[ends]) ** 2)
+        key = (variant // n_rotations, tuple(ends.tolist()))
+        if key not in found or misfit < found[key][0] - 1e-6:
+            found[key] = (misfit, matrix, ends)
+
+    poses, images = [], []
+    for _, matrix, ends in sorted(
+        found.values(), key=lambda item: item[0].round(6)
+    ):
+        if check is not None:
+            check()
+        image = block.transformed(matrix)
+        if any(image.coincides_with(other) for other in images):
+            continue
+        images.append(image)
+        poses.append(
+            Orientation(
+                matrix,
+                sites.moved(matrix),
+                tuple(
+                    np.flatnonzero(ends == end).tolist()
+                    for end in range(len(directions))
+                ),
+            )
+        )
+    if not poses:
+        raise PeriodicBuildError(
+            f"{block.name} on node slot {slot} cannot point its "
+            f"{len(sites.points)} connection points per period at "
+            f"{len(directions)} neighbors"
+        )
+    return poses
+
+
+def _rod_symmetries():
+    """Yield the rotations and reflections that keep the axis of a rod along z.
+
+    As it is, turned over, mirrored, turned over and mirrored.
+    """
+    for signs in [(1, 1, 1), (1, -1, -1), (1, -1, 1), (1, 1, -1)]:
+        for angle in range(0, 360, ROD_ROTATION_STEP):
+            yield np.diag(signs) @ rotation(np.radians(angle))
+
+
+def find_poses(block, places, directions, lattice, mirror=None, weight=ALONG):
+    """Find the ways to put a rod or sheet into a place, the best one first.
+
+    Parameters
+    ----------
+    block : PeriodicBlock
+        The rod or sheet.
+    places, directions : numpy.ndarray of shape (n, 3)
+        Where the connection points of one period belong, and unit vectors to
+        the neighbors there.
+    lattice : numpy.ndarray of shape (d, 3)
+        The period of the place. It may differ from that of the block, whose
+        connection points are then spread out or pushed together.
+    mirror : bool, optional
+        Whether the mirror image may be used. By default it may if the block has
+        no stereocenter.
+    weight : float, optional
+        That of the squared distances along the block (per square angstrom)
+        against those of the unit vectors.
+
+    Returns
+    -------
+    list of Pose
+        One for every different pairing.
+
+    Raises
+    ------
+    PeriodicBuildError
+        If the block has another number of connection points.
+    """
+    if block.n_connection_points != len(places):
+        raise PeriodicBuildError(
+            f"{block.name} has {block.n_connection_points} connection points "
+            f"per period, and its place has {len(places)}"
+        )
+    if mirror is None:
+        mirror = not len(block.stereocenters)
+    lattice = np.asarray(lattice, dtype=float)
+    onto = onto_lattice(block.lattice, lattice)
+    inverse = np.linalg.pinv(lattice)
+    own = block.connection_points - block.connection_points.mean(axis=0)
+    out = outward(block)
+    found = {}
+    for matrix in _turns(block):
+        is_mirrored = np.linalg.det(matrix) < 0
+        if is_mirrored and not mirror:
+            continue
+        turn = matrix @ onto
+        # Which of its own lattice vectors each one is turned onto.
+        whole = block.lattice @ matrix @ np.linalg.pinv(block.lattice)
+        whole = np.rint(whole).astype(int)
+        # Fractions of the own period become fractions of that of the place.
+        along = own @ np.linalg.pinv(block.lattice) @ whole
+        points = own @ turn
+        across = points - points @ inverse @ lattice
+        points = along @ lattice + across
+        for k in range(len(places)):
+            pose = _paired(
+                places, directions, lattice, points, out @ turn, k, weight
+            )
+            key = (
+                is_mirrored,
+                tuple(pose[1]),
+                pose[2].tobytes(),
+                tuple(whole.ravel().tolist()),
+            )
+            if key not in found or pose[0] < found[key][0] - _SAME:
+                found[key] = *pose, matrix, turn, whole
+    poses = []
+    for misfit, order, steps, center, matrix, turn, whole in found.values():
+        is_mirrored = bool(np.linalg.det(matrix) < 0)
+        poses.append(
+            _oriented(
+                block, order, steps, center, turn, whole, is_mirrored, misfit
+            )
+        )
+    order = sorted(
+        range(len(poses)),
+        key=lambda k: (
+            round(poses[k].misfit / _SAME),
+            poses[k].is_mirrored,
+            k,
+        ),
+    )
+    return [poses[k] for k in order]
+
+
+def _turns(block):
+    """Yield the rotations and reflections of a block that keep its lattice."""
+    if block.periodicity == 2:
+        yield from sheet_symmetries(block.lattice)
+        return
+    upright = onto_lattice(block.lattice, np.array([[0.0, 0.0, 1.0]]))
+    for matrix in _rod_symmetries():
+        yield upright @ matrix @ upright.T
+
+
+def _paired(places, directions, lattice, points, out, k, weight):
+    """Pair connection points with places after a shift of the first one.
+
+    Returns
+    -------
+    tuple of (float, list, numpy.ndarray, numpy.ndarray)
+        The misfit, the connection point and its steps for every place, and the
+        center of the block.
+    """
+    inverse = np.linalg.pinv(lattice)
+    to_line = inverse @ lattice
+    middle = places.mean(axis=0)
+    shift = (places[k] - points[0]) @ to_line + middle - middle @ to_line
+    before = None
+    for _ in range(_PAIRINGS):
+        gaps = (points + shift)[np.newaxis] - places[:, np.newaxis]
+        steps = nearest(gaps @ inverse)
+        gaps -= steps @ lattice
+        along = gaps @ to_line
+        costs = (
+            weight * np.sum(along**2, axis=-1)
+            + _ACROSS * np.sum((gaps - along) ** 2, axis=-1)
+            + np.sum(
+                (out[np.newaxis] - directions[:, np.newaxis]) ** 2, axis=-1
+            )
+        )
+        rows, columns = linear_sum_assignment(costs.round(9))
+        # The shift that is best for these pairs may suit others better.
+        chosen = along[rows, columns].mean(axis=0)
+        misfit = costs[rows, columns].sum() - weight * len(rows) * (
+            chosen @ chosen
+        )
+        shift = shift - chosen
+        found = columns.tolist(), steps[rows, columns].tolist()
+        if found == before:
+            break
+        before = found
+    return float(misfit), columns.tolist(), steps[rows, columns], shift
+
+
+def _oriented(block, order, steps, center, turn, whole, is_mirrored, misfit):
+    """Return a pose whose block has the lattice of the place in its order."""
+    block, turn = as_rotation(block, turn, whole)
+    return Pose(block, order, steps, turn, center, is_mirrored, misfit)
+
+
+def as_rotation(block, turn, whole):
+    """Return a block that only has to be rotated to lie as a matrix says.
+
+    Parameters
+    ----------
+    block : PeriodicBlock
+    turn : numpy.ndarray of shape (3, 3)
+        A rotation or reflection, for row vectors.
+    whole : numpy.ndarray of int, shape (d, d)
+        The lattice vectors of the place onto which those of the block are turned.
+
+    Returns
+    -------
+    block : PeriodicBlock
+        The block or its mirror image. Its lattice vectors run along those of the
+        place in the same order.
+    turn : numpy.ndarray of shape (3, 3)
+        Its rotation.
+    """
+    if np.linalg.det(turn) < 0:
+        mirror = np.diag([1.0, 1.0, -1.0])
+        block = block.transformed(mirror)
+        turn = mirror @ turn
+    basis = np.rint(np.linalg.inv(whole)).astype(int)
+    return with_lattice(block, basis), turn
+
+
+def with_lattice(block, basis):
+    """Return a block that names its lattice vectors otherwise.
+
+    Parameters
+    ----------
+    block : PeriodicBlock
+    basis : numpy.ndarray of int, shape (d, d)
+        The new lattice vectors in terms of the old ones.
+
+    Returns
+    -------
+    PeriodicBlock
+        The same atoms at the same places.
+    """
+    if (basis == np.eye(len(basis), dtype=int)).all():
+        return block
+    block = block.copy()
+    cell = block.atoms.cell.array.copy()
+    cell[block.atoms.pbc] = basis @ block.lattice
+    block.atoms.set_cell(cell)
+    return block

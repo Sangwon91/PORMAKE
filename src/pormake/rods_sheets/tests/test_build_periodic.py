@@ -1099,9 +1099,11 @@ def test_sheets_with_different_angles_are_refused():
 
 
 def test_blocks_have_to_repeat_where_the_net_does_not(hcb, database):
-    """Rods need a layer, sheets a chain, and finite blocks the Builder."""
-    with pytest.raises(PeriodicBuildError, match="three directions"):
+    """Rods need a layer or strands, sheets a chain, finite ones the Builder."""
+    with pytest.raises(PeriodicBuildError, match="not clear on which edges"):
         build(database.get_topo("pcu"), load("Al-MIL-53"))
+    with pytest.raises(PeriodicBuildError, match="finite blocks"):
+        build(database.get_topo("pcu"), database.get_bb("N16"))
     with pytest.raises(PeriodicBuildError, match=r"the other 1.*in 2"):
         build(hcb, load("Zn2-bdc2"))
     with pytest.raises(PeriodicBuildError, match=r"N10.*in 0"):
@@ -1122,9 +1124,9 @@ def test_connection_points_that_find_no_partner_are_refused(hcb):
         PeriodicBuilder().build(hcb, bbs)
 
 
-def test_a_linker_with_an_odd_number_of_points_is_refused(hcb, database):
-    """Half of the points have to go to each side."""
-    with pytest.raises(PeriodicBuildError, match="has 3 connection points"):
+def test_a_flat_linker_with_three_points_is_refused(hcb, database):
+    """Two of the points would have to go to one side."""
+    with pytest.raises(PeriodicBuildError, match=r"N10.*away from its partner"):
         build(hcb, load("Zn-IRMOF-74"), database.get_bb("N10"))
 
 

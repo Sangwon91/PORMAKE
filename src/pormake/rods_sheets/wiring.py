@@ -1,0 +1,693 @@
+"""Choose which connection points of rods, sheets and finite blocks are joined.
+
+A net says which blocks are neighbors. It does not say which of its connection points
+a block turns to which neighbor, nor which of the several places along a rod a linker
+takes. Both are chosen here, one bond after the other. After each choice, all blocks
+are turned and moved until the bonds made so far fit as well as they can, and only
+the best partial choices are kept (a beam search).
+
+To judge a choice takes the two steps with which
+:mod:`~pormake.rods_sheets.block_net` starts, turn and close. They are written here for
+many choices at a time, as arrays whose first axis counts the choices. Atoms play no
+part: whether they overlap is seen when :func:`~pormake.rods_sheets.block_net.solve`
+works out the best choices.
+"""
+
+import itertools
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+from scipy.spatial.transform import Rotation
+
+from .block_net import BlockNet, outward
+from .periodic_joints import BEND_LENGTH
+
+# Partial choices that are kept, and complete ones that are worked out.
+BEAM_WIDTH = 100
+N_SOLVED = 24
+# The first bond of a block says little about its turn, so more are kept after it.
+FIRST_WIDTH = 400
+# Ways to share the connection points of a finite block among its neighbors that are
+# tried, the best ones for the directions in the net.
+MAX_DIVISIONS = 24
+
+# A place on a rod is one of a row. If a linker would reach about halfway between two
+# of them, both are tried: from this part of a period on.
+HALFWAY = 0.25
+
+# Up to this many connection points, every order of them is looked at. For more,
+# the orders come from turning the block to N_TURNS directions.
+MAX_ORDERED = 6
+N_TURNS = 500
+# Two orders of the connection points differ by a symmetry of the block if they
+# are this close (angstrom, and for the unit vectors along the bonds).
+SAME_POINTS = 0.3
+
+# How often blocks are turned and joints closed after each choice.
+_ROUNDS = 5
+# The same in the end, before the best choices are taken.
+_LAST_ROUNDS = 12
+# Weights in the least-squares equations, see block_net: of a period against that of
+# a joint, and of the wish of blocks to stay where they are.
+_PERIOD_WEIGHT = 900.0
+_STAY_WEIGHT = 1e-6
+# Weight of the lattice of a rod or sheet against its joints when it is turned.
+_AXIS_WEIGHT = 1e4
+# Misfits (square angstrom) and volumes (relative) that are the same.
+_SAME_MISFIT = 1e-3
+_SAME_VOLUME = 1e-2
+
+
+@dataclass(frozen=True)
+class Place:
+    """A connection point that is free for a joint.
+
+    Attributes
+    ----------
+    body : int
+        The block that has it.
+    point : int
+        Its number there.
+    image : tuple of int
+        The unit cell of the block for which this place lies where the net says.
+    """
+
+    body: int
+    point: int
+    image: tuple = (0, 0, 0)
+
+
+@dataclass(frozen=True, eq=False)
+class Turn:
+    """One way to turn a block and to share its connection points.
+
+    Attributes
+    ----------
+    variant : int
+        Which of the variants of the block is used.
+    matrix : numpy.ndarray of shape (3, 3)
+        Its rotation at first, for row vectors.
+    places : dict
+        For every end of the block the places that it offers there.
+    misfit : float
+        How badly it suits the directions in the net. It only counts between
+        choices whose bonds fit equally well.
+    """
+
+    variant: int
+    matrix: np.ndarray
+    places: dict
+    misfit: float = 0.0
+
+
+@dataclass(frozen=True, eq=False)
+class Body:
+    """A block of the framework.
+
+    Attributes
+    ----------
+    variants : list of BuildingBlock or PeriodicBlock
+        The block, and what else may take its place: its mirror image, or the
+        same with its lattice vectors in another order.
+    periods : numpy.ndarray of int, shape (d, 3)
+        The lattice vectors of the crystal along which it repeats.
+    center : numpy.ndarray of shape (3,)
+        Where it is approximately.
+    """
+
+    variants: list
+    periods: np.ndarray
+    center: np.ndarray
+
+
+@dataclass(frozen=True, eq=False)
+class TurnStage:
+    """The choice of a turn for a block."""
+
+    body: int
+    turns: list
+
+
+@dataclass(frozen=True, eq=False)
+class BondStage:
+    """The choice of a partner for one connection point.
+
+    Attributes
+    ----------
+    end : object
+        The end of an edge on which the connection point is.
+    body : int or None
+        The block that has it. ``None`` for any block that has one left.
+    is_first : bool
+        Whether this is the first bond of the block, which is moved to its partner
+        then.
+    is_forced : bool
+        Whether only the first free partner is taken. Copies of a block are alike,
+        so that all other choices come up with another copy.
+    """
+
+    end: object
+    body: int | None
+    is_first: bool = False
+    is_forced: bool = False
+
+
+@dataclass(eq=False)
+class _State:
+    """A partial choice, and where its blocks are."""
+
+    variants: list
+    turns: np.ndarray
+    centers: np.ndarray
+    cell: np.ndarray
+    joints: list
+    ends: list
+    places: dict
+    prior: float = 0.0
+    misfit: float = 0.0
+
+
+@dataclass(frozen=True, eq=False)
+class Wiring:
+    """A complete choice, as the start for a solution.
+
+    Attributes
+    ----------
+    net : BlockNet
+    ends : list of (object, tuple of int)
+        For every joint the end of an edge at its first block, and the unit cell of
+        that block for which the end lies where the net says.
+    variants : list of int
+        Which variant of every block is used.
+    cell, centers, turns
+        As :func:`~pormake.rods_sheets.block_net.solve` takes them.
+    misfit : float
+        Sum of the squares of gaps and bends (square angstrom).
+    """
+
+    net: BlockNet
+    ends: list
+    variants: list
+    cell: np.ndarray
+    centers: np.ndarray
+    turns: list
+    misfit: float
+
+
+@dataclass(eq=False)
+class Puzzle:
+    """Blocks to be joined, and the choices that this takes.
+
+    Attributes
+    ----------
+    bodies : list of Body
+    stages : list of TurnStage or BondStage
+        In the order in which they are decided. A bond comes after the turns of
+        both blocks.
+    edges : dict
+        Maps an end to the one on the other side of its edge, and the unit cell of
+        that one. Holds every edge in both directions.
+    cell : numpy.ndarray of shape (3, 3)
+        Approximate lattice vectors.
+    loose : list of numpy.ndarray of int, shape (k, 3)
+        For every block the lattice vectors along which the net does not say which
+        image of its places is meant. The nearest one is taken.
+    check : callable
+        Called again and again during the search, which it can end by an error.
+    """
+
+    bodies: list
+    stages: list
+    edges: dict
+    cell: np.ndarray
+    loose: list
+    check: object = field(default=lambda: None)
+
+    def __post_init__(self):
+        """Collect the connection points of all blocks in arrays."""
+        n = len(self.bodies)
+        blocks = [body.variants for body in self.bodies]
+        shape = (
+            max(map(len, blocks)),
+            n,
+            max(own[0].n_connection_points for own in blocks),
+            3,
+        )
+        self._points, self._out = np.zeros(shape), np.zeros(shape)
+        self._rows, self._lattices = [], []
+        for k, body in enumerate(self.bodies):
+            for v, block in enumerate(body.variants):
+                own = block.connection_points
+                self._points[v, k, : len(own)] = own - own.mean(axis=0)
+                self._out[v, k, : len(own)] = outward(block)
+            for d, row in enumerate(body.periods):
+                self._rows.append((k, *row))
+                lattices = np.zeros((shape[0], 3))
+                for v, block in enumerate(body.variants):
+                    lattices[v] = block.lattice[d]
+                self._lattices.append(lattices)
+        self._rows = np.array(self._rows, dtype=int).reshape(-1, 4)
+
+    # --- The search --------------------------------------------------------
+
+    def solve(self):
+        """Return the best ways to join all blocks.
+
+        Returns
+        -------
+        list of Wiring
+            At most ``N_SOLVED``, the best one first.
+        """
+        n = len(self.bodies)
+        states = [
+            _State(
+                variants=[0] * n,
+                turns=np.array([np.eye(3)] * n),
+                centers=np.array([body.center for body in self.bodies], float),
+                cell=np.array(self.cell, dtype=float),
+                joints=[],
+                ends=[],
+                places={},
+            )
+        ]
+        for stage in self.stages:
+            self.check()
+            if isinstance(stage, TurnStage):
+                # Nothing tells the turns apart before the next bond.
+                states = [
+                    self._turned(state, stage.body, turn)
+                    for state in states
+                    for turn in stage.turns
+                ]
+                continue
+            grown = [
+                new for state in states for new in self._bonded(state, stage)
+            ]
+            width = FIRST_WIDTH if stage.is_first else BEAM_WIDTH
+            states = self._best(self._relaxed(grown, _ROUNDS))[:width]
+        states = self._best(self._relaxed(states, _LAST_ROUNDS))
+        return [self._wiring(state) for state in _distinct(states)[:N_SOLVED]]
+
+    @staticmethod
+    def _best(states):
+        """Return the states by their misfits, equal ones in order."""
+        order = sorted(
+            range(len(states)),
+            key=lambda k: (
+                round(states[k].misfit / _SAME_MISFIT),
+                round(states[k].prior, 3),
+                k,
+            ),
+        )
+        return [states[k] for k in order]
+
+    def _wiring(self, state):
+        """Return a complete state as the start for a solution."""
+        net = BlockNet(
+            [
+                body.variants[variant]
+                for body, variant in zip(
+                    self.bodies, state.variants, strict=True
+                )
+            ],
+            [body.periods for body in self.bodies],
+            np.array(state.joints, dtype=int),
+        )
+        return Wiring(
+            net,
+            state.ends,
+            state.variants,
+            state.cell,
+            state.centers,
+            list(state.turns),
+            state.misfit,
+        )
+
+    @staticmethod
+    def _turned(state, body, turn):
+        """Return a state in which one more block is turned."""
+        turns, variants = state.turns.copy(), list(state.variants)
+        turns[body], variants[body] = turn.matrix, turn.variant
+        places = dict(state.places)
+        for end, new in turn.places.items():
+            places[end] = places.get(end, []) + new
+        return _State(
+            variants,
+            turns,
+            state.centers,
+            state.cell,
+            state.joints,
+            state.ends,
+            places,
+            state.prior + turn.misfit,
+        )
+
+    def _bonded(self, state, stage):
+        """Return a state for every partner of a connection point."""
+        other, image = self.edges[stage.end]
+        own = state.places[stage.end]
+        first = next(p for p in own if stage.body in (None, p.body))
+        grown = []
+        for place in state.places[other]:
+            if place == first and other == stage.end:
+                continue
+            far = Place(
+                place.body,
+                place.point,
+                tuple(np.add(place.image, image).tolist()),
+            )
+            images = [far.image]
+            if not stage.is_first:
+                images = self._nearest(state, first, far)
+            for near in images:
+                grown.append(self._joined(state, stage, first, place, near))
+            if stage.is_forced:
+                break
+        return grown
+
+    def _joined(self, state, stage, first, place, image):
+        """Return a state with one more bond."""
+        other = self.edges[stage.end][0]
+        places = dict(state.places)
+        for end, used in ((stage.end, first), (other, place)):
+            places[end] = [q for q in places[end] if q != used]
+        centers = state.centers
+        if stage.is_first and not len(self.bodies[stage.body].periods):
+            centers = centers.copy()
+            centers[stage.body] += self._position(
+                state, Place(place.body, place.point, image)
+            ) - self._position(state, first)
+        step = np.subtract(image, first.image)
+        joint = [
+            first.body,
+            first.point,
+            place.body,
+            place.point,
+            *step.tolist(),
+        ]
+        return _State(
+            state.variants,
+            state.turns,
+            centers,
+            state.cell,
+            [*state.joints, joint],
+            [*state.ends, (stage.end, first.image)],
+            places,
+            state.prior,
+        )
+
+    def _position(self, state, place):
+        """Return where a place is."""
+        body = place.body
+        own = self._points[state.variants[body], body, place.point]
+        return (
+            state.centers[body]
+            + own @ state.turns[body]
+            + np.array(place.image) @ state.cell
+        )
+
+    def _nearest(self, state, first, place):
+        """Return the unit cells in which a place is next to another one."""
+        rows = self.loose[place.body]
+        if not len(rows):
+            rows = self.loose[first.body]
+        if not len(rows):
+            return [place.image]
+        gap = self._position(state, place) - self._position(state, first)
+        # Other lattice vectors are not at right angles to these in general, but
+        # blocks are shifted along the loose ones only.
+        along = np.round(gap @ np.linalg.pinv(rows @ state.cell), 6)
+        options = []
+        for part in along.tolist():
+            nearest = round(part)
+            options.append([nearest])
+            if abs(part - nearest) > HALFWAY:
+                options[-1].append(nearest + (1 if part > nearest else -1))
+        images = []
+        for steps in itertools.product(*options):
+            image = np.array(place.image) - np.array(steps) @ rows
+            images.append(tuple(image.tolist()))
+        return images
+
+    # --- Turn and close, for many states at a time -------------------------
+
+    def _relaxed(self, states, rounds):
+        """Turn and move the blocks of all states until their joints fit."""
+        n_joints = len(states[0].joints)
+        if not n_joints:
+            return states
+        size = max(1, 200_000 // (n_joints + 10) // (len(self.bodies) + 3))
+        for start in range(0, len(states), size):
+            self.check()
+            self._relax(states[start : start + size], rounds)
+        return states
+
+    def _relax(self, states, rounds):
+        """Do the same for a number of states that fits into memory."""
+        joints = np.array([state.joints for state in states], dtype=int)
+        variants = np.array([state.variants for state in states], dtype=int)
+        turns = np.array([state.turns for state in states])
+        centers = np.array([state.centers for state in states])
+        cells = np.array([state.cell for state in states])
+        a, p, b, q = np.moveaxis(joints[:, :, :4], 2, 0)
+        images = joints[:, :, 4:]
+        here = np.arange(len(states))[:, np.newaxis]
+        own = self._points[variants[here, a], a, p]
+        their = self._points[variants[here, b], b, q]
+        out, back = (
+            self._out[variants[here, a], a, p],
+            self._out[variants[here, b], b, q],
+        )
+
+        def measure():
+            """Return the ends of the joints and the gaps between them."""
+            one = np.einsum("smi,smij->smj", own, turns[here, a])
+            two = np.einsum("smi,smij->smj", their, turns[here, b])
+            ends = centers[here, a] + one
+            far = centers[here, b] + two + images @ cells
+            return one, two, ends, far
+
+        for _ in range(rounds):
+            one, two, *_ = measure()
+            centers, cells = self._closed(
+                a, b, images, one - two, variants, turns, centers, cells
+            )
+            one, two, ends, far = measure()
+            inward = -np.einsum("smi,smij->smj", back, turns[here, b])
+            onward = -np.einsum("smi,smij->smj", out, turns[here, a])
+            turns = self._turns_towards(
+                [
+                    (a, own, far, out, inward),
+                    (b, their, ends - images @ cells, back, onward),
+                ],
+                variants,
+                turns,
+                cells,
+            )
+        one, two, *_ = measure()
+        centers, cells = self._closed(
+            a, b, images, one - two, variants, turns, centers, cells
+        )
+        _, _, ends, far = measure()
+        bends = np.einsum("smi,smij->smj", out, turns[here, a]) + np.einsum(
+            "smi,smij->smj", back, turns[here, b]
+        )
+        misfits = np.sum(
+            (far - ends) ** 2, axis=(1, 2)
+        ) + BEND_LENGTH**2 * np.sum(bends**2, axis=(1, 2))
+        for k, state in enumerate(states):
+            state.turns, state.centers, state.cell = (
+                turns[k],
+                centers[k],
+                cells[k],
+            )
+            state.misfit = float(misfits[k])
+
+    def _closed(self, a, b, images, wanted, variants, turns, centers, cells):
+        """Return the centers and cells for which the gaps are smallest."""
+        n_states, n_joints = a.shape
+        n = len(self.bodies)
+        rows = np.zeros((n_states, n_joints, n + 3))
+        here, joint = np.ogrid[:n_states, :n_joints]
+        np.add.at(rows, (here, joint, b), 1.0)
+        np.add.at(rows, (here, joint, a), -1.0)
+        rows[:, :, n:] = images
+        transposed = np.swapaxes(rows, 1, 2)
+        matrix = transposed @ rows
+        right = transposed @ wanted
+        for (body, *row), lattices in zip(
+            self._rows.tolist(), self._lattices, strict=True
+        ):
+            vectors = lattices[variants[:, body]]
+            turned = np.einsum("si,sij->sj", vectors, turns[:, body])
+            matrix[:, n:, n:] += _PERIOD_WEIGHT * np.outer(row, row)
+            right[:, n:] += _PERIOD_WEIGHT * (
+                np.array(row, dtype=float)[:, np.newaxis]
+                * turned[:, np.newaxis]
+            )
+        before = np.concatenate([centers, cells], axis=1)
+        matrix += _STAY_WEIGHT * np.eye(n + 3)
+        right += _STAY_WEIGHT * before
+        found = np.linalg.solve(matrix, right)
+        # A bad choice can turn the cell inside out. It stays as it was, then.
+        flipped = np.linalg.det(found[:, n:]) * np.linalg.det(cells) <= 0
+        found[flipped] = before[flipped]
+        return found[:, :n], found[:, n:]
+
+    def _turns_towards(self, sides, variants, turns, cells):
+        """Return the rotations that bring all blocks closest to their joints.
+
+        ``sides`` has for either end of the joints the block, the connection
+        point, where that should be, the bond to it, and where that should
+        point.
+        """
+        n_states, n = variants.shape
+        size = n_states * n
+        offset = n * np.arange(n_states)[:, np.newaxis]
+        covariance = np.zeros((size, 3, 3))
+        sums, goals = np.zeros((size, 3)), np.zeros((size, 3))
+        counts = np.zeros(size)
+        for body, points, targets, out, wanted in sides:
+            index = (offset + body).ravel()
+            points, targets = points.reshape(-1, 3), targets.reshape(-1, 3)
+            np.add.at(
+                covariance,
+                index,
+                points[:, :, np.newaxis] * targets[:, np.newaxis]
+                + BEND_LENGTH**2
+                * out.reshape(-1, 3)[:, :, np.newaxis]
+                * wanted.reshape(-1, 3)[:, np.newaxis],
+            )
+            np.add.at(sums, index, points)
+            np.add.at(goals, index, targets)
+            np.add.at(counts, index, 1.0)
+        joined = counts > 0
+        covariance -= (
+            sums[:, :, np.newaxis]
+            * goals[:, np.newaxis]
+            / np.maximum(counts, 1.0)[:, np.newaxis, np.newaxis]
+        )
+        covariance += 1e-6 * turns.reshape(-1, 3, 3)
+        covariance = covariance.reshape(n_states, n, 3, 3)
+        for (body, *row), lattices in zip(
+            self._rows.tolist(), self._lattices, strict=True
+        ):
+            vectors = lattices[variants[:, body]]
+            covariance[:, body] += (
+                _AXIS_WEIGHT
+                * vectors[:, :, np.newaxis]
+                * (np.array(row) @ cells)[:, np.newaxis]
+            )
+        new = _rotations(covariance.reshape(-1, 3, 3))
+        new[~joined] = turns.reshape(-1, 3, 3)[~joined]
+        return new.reshape(n_states, n, 3, 3)
+
+
+def _rotations(covariances):
+    """Return the rotations closest to covariances (Kabsch algorithm)."""
+    u, _, vt = np.linalg.svd(covariances)
+    u[..., 2] *= np.sign(np.linalg.det(u @ vt))[..., np.newaxis]
+    return u @ vt
+
+
+# --- Finite blocks -----------------------------------------------------------
+
+
+def divide(block, counts, towards):
+    """Share the connection points of a finite block among its neighbors.
+
+    Parameters
+    ----------
+    block : BuildingBlock
+    counts : list of int
+        How many connection points belong to each neighbor.
+    towards : numpy.ndarray of shape (n, 3)
+        Unit vectors to the neighbors.
+
+    Returns
+    -------
+    list of (list of list of int, numpy.ndarray, float)
+        The connection points for every neighbor, the rotation that turns them
+        there and how badly it does so, at most ``MAX_DIVISIONS``, the best one first. Ways that differ by a
+        symmetry of the block come once.
+    """
+    out = outward(block)
+    owners = np.repeat(np.arange(len(counts)), counts)
+    wanted = np.asarray(towards)[owners]
+    symmetries = _orders(block, out, out, SAME_POINTS)
+    found, seen = [], set()
+    for order in _orders(block, out, wanted, None):
+        parts = [
+            tuple(sorted(np.array(order)[owners == k].tolist()))
+            for k in range(len(counts))
+        ]
+        if tuple(parts) in seen:
+            continue
+        for symmetry in symmetries:
+            seen.add(
+                tuple(tuple(sorted(symmetry[p] for p in q)) for q in parts)
+            )
+        covariance = out[list(order)].T @ wanted
+        # What the directions leave open is chosen in the same way every time.
+        turn = _rotations(covariance + 1e-3 * np.eye(3))
+        misfit = np.sum((out[list(order)] @ turn - wanted) ** 2)
+        found.append((round(float(misfit), 3), [list(p) for p in parts], turn))
+    found.sort(key=lambda item: item[0])
+    return [(parts, turn, m) for m, parts, turn in found[:MAX_DIVISIONS]]
+
+
+def _orders(block, out, wanted, within):
+    """Return orders of the connection points that a rotation may lead to.
+
+    With ``within``, only those are returned that map the block onto itself.
+    """
+    points = block.connection_points - block.connection_points.mean(axis=0)
+    n = len(points)
+    if n <= MAX_ORDERED:
+        orders = list(itertools.permutations(range(n)))
+    else:
+        orders = {}
+        for matrix in Rotation.random(N_TURNS, random_state=0).as_matrix():
+            for _ in range(2):
+                costs = -(wanted @ (out @ matrix).T)
+                order = linear_sum_assignment(costs.round(6))[1]
+                matrix = _rotations(out[order].T @ wanted + 1e-3 * np.eye(3))
+            orders[tuple(order.tolist())] = None
+        orders = [tuple(range(n)), *orders]
+    if within is None:
+        return orders
+    kept = []
+    for order in dict.fromkeys(orders):
+        index = list(order)
+        covariance = points.T @ points[index] + out.T @ out[index]
+        matrix = _rotations(covariance + 1e-6 * np.eye(3))
+        if (
+            np.abs(points @ matrix - points[index]).max() < within
+            and np.abs(out @ matrix - out[index]).max() < within
+        ):
+            kept.append(order)
+    return kept
+
+
+def _distinct(states):
+    """Return states without those that are most likely copies of others.
+
+    Nets and blocks have symmetries, so the same framework is found many times. The
+    misfit and the volume tell nearly all different ones apart.
+    """
+    groups = defaultdict(list)
+    kept = []
+    for state in states:
+        misfit = round(state.misfit / _SAME_MISFIT)
+        volume = abs(np.linalg.det(state.cell))
+        if any(
+            abs(volume / other - 1.0) < _SAME_VOLUME
+            for k in (misfit - 1, misfit, misfit + 1)
+            for other in groups[k]
+        ):
+            continue
+        groups[misfit].append(volume)
+        kept.append(state)
+    return kept

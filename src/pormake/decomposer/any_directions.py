@@ -1,0 +1,304 @@
+"""Build frameworks whose units repeat in different directions.
+
+Parallel rods, or parallel sheets, leave a net of points that
+:mod:`~pormake.decomposer.rods` finds. Rods that cross, and rods or sheets next to
+clusters and branched linkers, do not. But every framework is a net of blocks, see
+:mod:`~pormake.rods_sheets.block_net`, and taking the crystal apart gives all of
+it: which connection points are joined, and along which lattice vectors each block
+repeats. The geometry can be worked out from that alone. The search finds the nearest
+arrangement of least strain, though, so it may take a start from the crystal to find
+the right one, and whoever uses this has to say so.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from ..assembly.fits import good_fits, mirror_gain
+from ..rods_sheets.block_framework import (
+    framework_of,
+    net_of_slots,
+    slots_of,
+)
+from ..rods_sheets.block_net import (
+    BlockNet,
+    PeriodicBuildError,
+    outward,
+    regular_start,
+    solve,
+)
+from ..rods_sheets.poses import find_poses
+from .errors import DecompositionError
+from .graph import add, subtract
+from .laying_back import fit_period
+from .matching import fit
+from .units import End, shape_of
+
+
+@dataclass(frozen=True, eq=False)
+class PlacedNet:
+    """A framework as a net of blocks, in the cell of the framework.
+
+    Attributes
+    ----------
+    net : BlockNet
+        One block for every fragment.
+    cell : numpy.ndarray of shape (3, 3)
+        Cell of the framework in the crystal.
+    centers : numpy.ndarray of shape (n, 3)
+        Means of the connection points in the crystal.
+    turns : list of numpy.ndarray of shape (3, 3)
+        How each block is turned in the crystal, ``None`` for exchanged ones.
+    atoms : list of numpy.ndarray of int
+        For every block that was not exchanged the atoms of the crystal in the order
+        of its own.
+    mirrored : list of int
+        The blocks that are mirror images of their unit.
+    """
+
+    net: BlockNet
+    cell: np.ndarray
+    centers: np.ndarray
+    turns: list
+    atoms: list
+    mirrored: list
+
+
+def net_of_blocks(crystal, network, units, replacements=None):
+    """Return a framework as a net of blocks.
+
+    Parameters
+    ----------
+    crystal : Crystal
+        Atoms and bonds.
+    network : Network
+        The net of the framework, for its cell.
+    units : list of (Unit, Member)
+        The unit of every fragment.
+    replacements : dict, optional
+        Other blocks by the name of the unit whose place they take.
+
+    Returns
+    -------
+    PlacedNet
+
+    Raises
+    ------
+    DecompositionError
+        If a new block cannot take the place of a unit, with the reason.
+    """
+    if network.rank != 3:
+        raise DecompositionError(
+            f"its rods or sheets are joined to a structure that repeats in "
+            f"{network.rank} directions only"
+        )
+    chosen = replacements or {}
+    part = network.part
+    cell = crystal.atoms.cell.array
+    to_framework = np.linalg.inv(network.basis)
+    found = [
+        _block_at(crystal, fragment, unit, member, chosen.get(unit.name))
+        for fragment, (unit, member) in zip(part.fragments, units, strict=True)
+    ]
+    joints = []
+    for bond in sorted({end.bond for f in part.fragments for end in f.ends}):
+        (a, i), (b, j) = (
+            next(
+                (f, fragment.ends.index(End(bond, side)))
+                for f, fragment in enumerate(part.fragments)
+                if End(bond, side) in fragment.ends
+            )
+            for side in (0, 1)
+        )
+        first, second, image = crystal.graph.bonds[bond]
+        step = subtract(
+            add(part.fragments[a].cell_of[first], image),
+            part.fragments[b].cell_of[second],
+        )
+        (p, before), (q, beyond) = found[a].ends[i], found[b].ends[j]
+        joints.append((a, p, b, q, *(np.array(step) + before - beyond)))
+    joints = np.array(joints, dtype=int).reshape(-1, 7)
+
+    def in_framework(cells):
+        return np.rint(np.reshape(cells, (-1, 3)) @ to_framework).astype(int)
+
+    joints[:, 4:] = in_framework(joints[:, 4:])
+    try:
+        net = BlockNet(
+            [one.block for one in found],
+            [in_framework(one.periods) for one in found],
+            joints,
+        )
+    except PeriodicBuildError as error:
+        raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
+    return PlacedNet(
+        net,
+        network.basis @ cell,
+        np.array([one.center for one in found]),
+        [one.turn for one in found],
+        [member.atoms for _, member in units],
+        [
+            k
+            for k, (unit, member) in enumerate(units)
+            if member.is_mirrored and unit.name not in chosen
+        ],
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class _AtPlace:
+    """A block for one fragment.
+
+    ``periods`` are its lattice vectors in cells of the crystal. ``ends`` has for
+    every end of the fragment the connection point of the block, and how many cells
+    away from the end it is. ``turn`` is that of the unit in the crystal.
+    """
+
+    block: object
+    periods: np.ndarray
+    center: np.ndarray
+    ends: list
+    turn: np.ndarray | None = None
+
+
+def _in_order(fragment, member, block):
+    """Return where each atom of a block is in the shape of its fragment."""
+    index = {i: k for k, i in enumerate(fragment.atoms)}
+    is_point = block.atoms.numbers == 0
+    order = np.empty(block.n_atoms, dtype=int)
+    order[~is_point] = [index[i] for i in member.atoms.tolist()]
+    order[is_point] = len(fragment.atoms) + member.points
+    return order
+
+
+def _block_at(crystal, fragment, unit, member, new):
+    """Return the block that takes the place of a fragment.
+
+    ``new`` is the block that was chosen instead of that of the unit, if any.
+    """
+    if unit.is_periodic:
+        return _rod_at(crystal, fragment, unit, member, new)
+    shape = shape_of(crystal, fragment)
+    ends = shape.positions[shape.numbers == 0]
+    if new is None:
+        block, points = unit.block, np.argsort(member.points)
+        if member.is_mirrored:
+            block = block.make_chiral_building_block()
+        targets = shape.positions[_in_order(fragment, member, block)]
+        turn = fit(block.atoms.positions, targets)[0]
+    else:
+        target, own = (
+            x - x.mean(axis=0) for x in (ends, new.connection_points)
+        )
+        best = good_fits(target, own, mirror_gain(new))[0]
+        block, points, turn = new, best.permutation, None
+        if best.mirrored:
+            block = new.make_chiral_building_block()
+    return _AtPlace(
+        block,
+        np.zeros((0, 3), dtype=int),
+        ends.mean(axis=0),
+        [(int(p), np.zeros(3, dtype=int)) for p in points],
+        turn,
+    )
+
+
+def _rod_at(crystal, fragment, unit, member, new):
+    """Return the rod or sheet that takes the place of a fragment."""
+    shape, block = shape_of(crystal, fragment), unit.block
+    lattice = np.array(fragment.lattice, dtype=int)
+    is_point = block.atoms.numbers == 0
+    targets = shape.positions[_in_order(fragment, member, block)]
+    matrix, steps = fit_period(unit, member, targets, shape.lattice)
+    places = targets[is_point]
+    if new is not None:
+        try:
+            pose = find_poses(
+                new, places, outward(block) @ matrix, shape.lattice
+            )[0]
+        except PeriodicBuildError as error:
+            raise DecompositionError(str(error)) from error
+        ends = [None] * len(places)
+        for k, end in enumerate(member.points.tolist()):
+            ends[end] = pose.points[k], pose.steps[k] @ lattice
+        return _AtPlace(pose.block, lattice, pose.center, ends)
+    whole = block.lattice @ matrix @ np.linalg.pinv(shape.lattice)
+    if member.is_mirrored:
+        mirror = np.diag([1.0, 1.0, -1.0])
+        block, matrix = block.transformed(mirror), mirror @ matrix
+    steps = steps[is_point]
+    return _AtPlace(
+        block,
+        np.rint(whole).astype(int) @ lattice,
+        (places + steps @ shape.lattice).mean(axis=0),
+        [(int(p), steps[p] @ lattice) for p in np.argsort(member.points)],
+        matrix,
+    )
+
+
+def build_any(
+    crystal,
+    network,
+    units,
+    replacements=None,
+    *,
+    start="bonds",
+    wrap=False,
+):
+    """Build a framework from its units, whichever way these repeat.
+
+    Parameters
+    ----------
+    crystal, network, units, replacements
+        See :func:`net_of_blocks`.
+    start : str, optional
+        Where the search for the arrangement of least strain begins. ``"bonds"``
+        takes nothing from the crystal but what is joined to what, see
+        :func:`~pormake.rods_sheets.block_net.regular_start`. ``"places"`` takes the
+        cell and the places of the units as well, and ``"crystal"`` also how they
+        are turned.
+    wrap : bool, optional
+        Whether to move all atoms into the unit cell.
+
+    Returns
+    -------
+    framework : Framework
+        The structure, see
+        :func:`~pormake.rods_sheets.block_framework.framework_of`. Its net has a
+        slot for every unit.
+    atoms : numpy.ndarray of int or None
+        For every atom of the structure the one of the crystal that it stands
+        for, ``None`` if a block was exchanged.
+
+    Raises
+    ------
+    DecompositionError
+        If the blocks do not fit together, with the reason.
+    """
+    placed = net_of_blocks(crystal, network, units, replacements)
+    cell, centers = placed.cell, placed.centers
+    try:
+        if start == "bonds":
+            cell, centers = regular_start(placed.net)
+            if np.linalg.det(placed.cell) < 0:
+                cell, centers = -cell, -centers
+        solution = solve(
+            placed.net,
+            cell,
+            centers,
+            placed.turns if start == "crystal" else None,
+        )
+        solution.check("the net of the crystal")
+    except PeriodicBuildError as error:
+        raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
+    slots = slots_of(placed.net)
+    centers = np.array(
+        [block.connection_points.mean(axis=0) for block in solution.blocks]
+    )
+    topology = net_of_slots(slots, solution.cell, centers, crystal.name)
+    framework = framework_of(
+        solution, slots, topology, mirrored=placed.mirrored, wrap=wrap
+    )
+    if replacements:
+        return framework, None
+    return framework, np.concatenate([placed.atoms[k] for k in slots.order])
