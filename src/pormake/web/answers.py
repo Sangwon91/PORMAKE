@@ -30,6 +30,11 @@ class Response:
         self.status = status
 
 
+#: Method, pattern of the path, and what answers it. A POST request gives the answer its
+#: body first; the groups of the pattern follow.
+type Route = tuple[str, str, Callable[..., Response]]
+
+
 def json_response(
     value: object, status: HTTPStatus = HTTPStatus.OK
 ) -> Response:
