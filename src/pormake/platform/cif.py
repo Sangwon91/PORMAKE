@@ -164,7 +164,9 @@ def write_cif(
             f"{_site_symmetry(bond.image)} {bond.type}"
         )
 
-    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    Path(path).write_text(
+        "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
+    )
 
 
 def write_molecule_cif(

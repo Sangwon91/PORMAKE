@@ -26,9 +26,9 @@ _IDLE_SECONDS = 60
 MAX_CONNECTIONS = 64
 #: What happens when a visitor leaves or the network fails.
 _LOST_CONNECTION = (ConnectionError, TimeoutError)
-#: Signals that ask a program to end: from the system or its user, and from a
-#: terminal that is closed. Windows does not have the second one.
-_ENDING = ("SIGTERM", "SIGHUP")
+#: Signals that ask a program to end: from the system or its user, from a
+#: terminal that is closed, and from Ctrl+Break on Windows. No system has all.
+_ENDING = ("SIGTERM", "SIGHUP", "SIGBREAK")
 
 
 type _Request = socket.socket | tuple[bytes, socket.socket]

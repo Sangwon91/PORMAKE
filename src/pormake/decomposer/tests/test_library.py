@@ -1,6 +1,7 @@
 """Many crystals become one collection of distinct blocks."""
 
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -221,24 +222,32 @@ def test_files_read_by_another_version_are_read_again(
 
 
 def test_files_that_cannot_be_read_are_entered_as_failed(cifs, tmp_path):
-    missing, locked = tmp_path / "missing.cif", tmp_path / "locked.cif"
-    locked.write_bytes((cifs / "a.cif").read_bytes())
-    locked.chmod(0)
+    missing = tmp_path / "missing.cif"
     library = Library(tmp_path / "library")
-    files = [missing, locked, cifs / "a.cif"]
+    files = [missing, cifs / "a.cif"]
     library.add(files, verify=False)
 
     states = {name: e["status"] for name, e in library.entries.items()}
     assert states == {
         missing.as_posix(): "failed",
-        locked.as_posix(): "failed",
-        files[2].as_posix(): "done",
+        files[1].as_posix(): "done",
     }
     assert "cannot be read" in library.entries[missing.as_posix()]["reason"]
     assert library.add(files, verify=False) == {}
 
+
+@pytest.mark.skipif(sys.platform == "win32", reason="has no such permission")
+def test_a_file_that_becomes_readable_is_read(cifs, tmp_path):
+    locked = tmp_path / "locked.cif"
+    locked.write_bytes((cifs / "a.cif").read_bytes())
+    locked.chmod(0)
+    library = Library(tmp_path / "library")
+    (entry,) = library.add([locked], verify=False).values()
+    assert entry["status"] == "failed"
+    assert library.add([locked], verify=False) == {}
+
     locked.chmod(0o600)
-    (entry,) = library.add(files, verify=False).values()
+    (entry,) = library.add([locked], verify=False).values()
     assert entry["status"] == "done"
 
 

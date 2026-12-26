@@ -642,7 +642,9 @@ def _cached_etag(path: Path) -> tuple[str | None, str | None]:
     have been replaced by hand, or by a parallel process.
     """
     try:
-        digest, url, etag = _etag_path(path).read_text().split(maxsplit=2)
+        digest, url, etag = (
+            _etag_path(path).read_text("utf-8").split(maxsplit=2)
+        )
         content = path.read_bytes()
     except (OSError, ValueError):
         return None, None

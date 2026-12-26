@@ -106,7 +106,9 @@ def build_each(
         except Exception as error:
             result = {"error": f"The build failed: {error}"}
         text = json.dumps(result, allow_nan=False)
-        _path_of(directory, number).write_text(text, encoding="utf-8")
+        _path_of(directory, number).write_text(
+            text, encoding="utf-8", newline="\n"
+        )
         yield {"number": number, "bytes": len(text), **summarize(result)}
 
 

@@ -352,15 +352,24 @@ def test_build_command(tmp_path):
 
 def test_web_command_serves_until_interrupted(tmp_path):
     """``pormake web`` prints its address and ends cleanly on Ctrl+C."""
+    if sys.platform == "win32":
+        # Ctrl+C would end the tests, too. Ctrl+Break can be for one program.
+        interrupt = signal.CTRL_BREAK_EVENT
+        options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    else:
+        interrupt = signal.SIGINT
+        # A shell starts background jobs with SIGINT ignored, and so would
+        # the server if the tests themselves run as one.
+        options = {
+            "preexec_fn": lambda: signal.signal(interrupt, signal.SIG_DFL)
+        }
     process = subprocess.Popen(
         [sys.executable, "-m", "pormake", "web", "--no-browser", "--port=0"],
         cwd=tmp_path,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        # A shell starts background jobs with SIGINT ignored, and so would
-        # the server if the tests themselves run as one.
-        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+        **options,
     )
     try:
         match = re.search(
@@ -369,7 +378,7 @@ def test_web_command_serves_until_interrupted(tmp_path):
         status, body = ask(("127.0.0.1", int(match[1])), "GET", "/")
         assert status == 200
         assert b"<title>PORMAKE</title>" in body
-        process.send_signal(signal.SIGINT)
+        process.send_signal(interrupt)
         _, errors = process.communicate(timeout=30)
     finally:
         process.kill()

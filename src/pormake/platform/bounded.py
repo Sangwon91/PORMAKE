@@ -31,6 +31,21 @@ _PAUSE = 0.1
 # Copying this process instead would copy its threads' locks as they are.
 _PROCESSES = multiprocessing.get_context("spawn")
 
+# The right to ask Windows about a process: PROCESS_QUERY_LIMITED_INFORMATION.
+_MAY_ASK = 0x1000
+
+
+class _WindowsMemory(ctypes.Structure):
+    """What Windows tells about the memory: ``PROCESS_MEMORY_COUNTERS_EX``."""
+
+    _fields_ = (
+        ("size_of_this", ctypes.c_uint32),
+        ("page_faults", ctypes.c_uint32),
+        ("working_sets_and_pools", ctypes.c_size_t * 8),
+        # Includes what was swapped out.
+        ("private", ctypes.c_size_t),
+    )
+
 
 class TaskError(RuntimeError):
     """A task gave no result. The message says why."""
@@ -50,8 +65,8 @@ class BoundedWorker[Result]:
     seconds : float
         Longest time for one task.
     gigabytes : float
-        Most memory of the process. It is not limited on systems other than Linux
-        and macOS.
+        Most memory of the process. It is not limited on systems other than Linux,
+        macOS and Windows.
     """
 
     def __init__(
@@ -192,7 +207,7 @@ def _end_with_parent() -> None:
 def memory_of(pid: int) -> int:
     """Return the bytes of memory that a process occupies.
 
-    Only Linux and macOS tell it without a further package.
+    Linux, macOS and Windows tell it without a further package.
 
     Parameters
     ----------
@@ -220,4 +235,15 @@ def memory_of(pid: int) -> int:
         usage = (ctypes.c_uint64 * 12)()
         failed = ctypes.CDLL(None).proc_pid_rusage(pid, 0, usage)
         return 0 if failed else usage[9]
+    if sys.platform == "win32":
+        system = ctypes.WinDLL("kernel32")
+        system.OpenProcess.restype = ctypes.c_void_p
+        process = ctypes.c_void_p(system.OpenProcess(_MAY_ASK, False, pid))
+        memory = _WindowsMemory()
+        # Without the process, this fails and leaves everything at zero.
+        system.K32GetProcessMemoryInfo(
+            process, ctypes.byref(memory), ctypes.sizeof(memory)
+        )
+        system.CloseHandle(process)
+        return int(memory.private)
     return 0

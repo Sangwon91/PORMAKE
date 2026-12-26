@@ -231,7 +231,7 @@ def _decompose(
     with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
         # The name of the file comes from outside, so it names no path.
         path = Path(directory) / "crystal.cif"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         try:
             parts: Decomposition = decompose(
                 path, name=Path(filename).stem, **asdict(options)

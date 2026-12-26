@@ -45,8 +45,6 @@ def test_one_process_does_many_tasks():
     ],
 )
 def test_a_task_that_goes_wrong_does_not_stop_the_next(what, reason):
-    if what == "swell" and sys.platform not in ("linux", "darwin"):
-        pytest.skip("the memory is unknown here")
     seconds = 1.5 if what == "loop" else 30
     with BoundedWorker(work, seconds=seconds, gigabytes=0.3) as worker:
         with pytest.raises(TaskError, match=reason):
@@ -55,9 +53,6 @@ def test_a_task_that_goes_wrong_does_not_stop_the_next(what, reason):
         assert worker.run("next")[0] == "next"
 
 
-@pytest.mark.skipif(
-    sys.platform not in ("linux", "darwin"), reason="the memory is unknown"
-)
 def test_memory_of_another_process_is_known():
     """The limit depends on it, and the systems tell it in different ways."""
     code = "x = b'x' * 200_000_000; print(1, flush=True); input()"

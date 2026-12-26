@@ -483,6 +483,7 @@ def test_default_cache_dir(monkeypatch, platform, environment, expected):
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("HOME", "/home/u")
+    monkeypatch.setenv("USERPROFILE", "/home/u")
     monkeypatch.setattr(sys, "platform", platform)
 
     assert rcsr.RcsrClient().cache_dir == Path(expected)

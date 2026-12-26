@@ -32,6 +32,7 @@ BROWSER = OTHER or next(
                 "chromium",
                 "chromium-browser",
                 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "C:/Program Files/Google/Chrome/Application/chrome.exe",
             ],
         ),
     ),
