@@ -210,9 +210,14 @@ window.fetch = (url, { body: json, signal } = {}) => new Promise((resolve, rejec
   else { request.begin(); answer.forEach(request.line); request.end(); }
 });
 
+// The script of the page, if it or a file that it needs did not arrive.
+let missing = null;
+window.addEventListener("error", ({ target }) => { if (target.src) missing = target.src; }, true);
+
 async function until(condition, what) {
   const end = performance.now() + PATIENCE;
   while (performance.now() < end) {
+    if (missing) throw new Error(`${missing} or a file that it imports did not load`);
     const value = condition();
     if (value) return value;
     await sleep(10);
