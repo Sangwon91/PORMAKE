@@ -12,17 +12,12 @@ import numpy as np
 from ..nets.topology import Topology
 from .arranging import Built, arrange_nodes
 from .assembling import assemble
-from .contacts import CLASH_FRACTION
 from .draft import Draft
 from .fits import MIN_MIRROR_GAIN
 from .located_nodes import locate_nodes
 from .open_ends import turn_to_open_ends
 from .orientation import NodeOrientations
 from .task import Task
-
-# If atoms overlap, mirror images are used if they raise the closest contact by
-# this much, or remove the overlap.
-MIN_CONTACT_GAIN = 0.05
 
 
 class Found(NamedTuple):
@@ -59,8 +54,6 @@ def choose_hands(task: Task) -> Found:
     found = _find_draft(task, task.gains, built)
     if any(task.gains[id(task.bbs[i])] > 0 for i in found.draft.mirrored):
         found = _prefer_own_hand(task, found, built)
-    if task.options.optimize and found.draft.contact < CLASH_FRACTION:
-        found = _make_room(task, found, built)
     return found
 
 
@@ -114,21 +107,26 @@ def _prefer_own_hand(task: Task, found: Found, built: Built) -> Found:
     return found
 
 
-def _make_room(task: Task, found: Found, built: Built) -> Found:
-    """Return a structure with mirror images if atoms overlap less in it.
+def use_both_hands(task: Task, found: Found) -> Found | None:
+    """Assemble the best structure if mirror images cost nothing.
 
-    ``found`` and the result are what :func:`_find_draft` returns.
+    Both hands of a block without stereocenter exist.
+
+    Parameters
+    ----------
+    task : Task
+        The net and its blocks.
+    found : Found
+        What :func:`choose_hands` returned.
+
+    Returns
+    -------
+    Found or None
+        ``None`` if no block has another hand that it may have.
     """
-    # Both hands of a block without stereocenter exist, so using them
-    # is better than atoms that overlap.
     free = {
         key: gain if np.isinf(gain) else 0.0 for key, gain in task.gains.items()
     }
-    if free == task.gains:
-        return found
-    draft = found.draft
-    other = _find_draft(task, free, built, draft.net)
-    wanted = min(CLASH_FRACTION, draft.contact + MIN_CONTACT_GAIN)
-    if other.draft.contact >= wanted and other.draft.strain < draft.strain:
-        return other
-    return found
+    if free == task.gains or found.orientations is None:
+        return None
+    return _find_draft(task, free, found.built, found.draft.net)

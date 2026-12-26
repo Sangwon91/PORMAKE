@@ -89,14 +89,49 @@ def test_mirror_image_replaces_a_block_that_fits_clearly_worse(
     )
 
 
-def test_hand_is_kept_where_the_net_can_adapt_to_it(build, database):
-    """On the regular net the mirror image seems better by 0.05."""
-    block = database.get_bb("N158")
-    kept, free = (build(block, "mmt", mirror=m) for m in (None, True))
+def test_hand_is_kept_if_there_is_little_to_gain(builder, database):
+    """On ``ths`` mirror images remove the last twist, which costs next to nothing."""
+    block, linker = database.get_bb("N298"), database.get_bb("E14")
+    kept, free = (
+        builder.build_by_type(
+            database.get_topo("ths"), {0: block}, {(0, 0): linker}, mirror=m
+        )
+        for m in (None, True)
+    )
     assert kept.info["mirrored"] == mirrored_nodes(kept, block) == ()
-    # There is something to gain, but not much.
     assert len(free.info["mirrored"]) == 4
-    assert 0.01 < kept.info["max_rmsd"] - free.info["max_rmsd"] < 0.03
+    assert 0 < kept.info["strain"] - free.info["strain"] < 0.1
+
+
+@pytest.mark.parametrize(
+    ("net", "name", "linker"),
+    [
+        # Bonds that are bent by 25 degrees on average.
+        ("dia", "N616", "E14"),
+        # Rings that are twisted against each other by 43 degrees more than they prefer.
+        ("dia", "N93", "E14"),
+        # The mirror image fits the slots of half of the nodes better by 0.02.
+        ("mmt", "N158", None),
+    ],
+)
+def test_both_hands_are_used_where_one_leaves_strain(
+    builder, database, net, name, linker
+):
+    """In a crystal of a block without stereocenter, neighbors are often mirror images."""
+    linker = linker and database.get_bb(linker)
+    one, both = (
+        builder.build_by_type(
+            database.get_topo(net),
+            {0: database.get_bb(name)},
+            {(0, 0): linker},
+            mirror=mirror,
+        ).info
+        for mirror in (False, None)
+    )
+    assert one["mirrored"] == ()
+    assert len(both["mirrored"]) == 4
+    assert both["strain"] < 0.8 * one["strain"]
+    assert both["min_contact"] > 0.75
 
 
 def test_mirror_images_can_be_excluded(build, conformer, caplog):

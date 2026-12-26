@@ -25,7 +25,7 @@ from .draft import SAME_STRAIN, Draft
 from .edge_ends import Image
 from .fits import GOOD_FIT
 from .layers import gather
-from .mirroring import Found, choose_hands
+from .mirroring import Found, choose_hands, use_both_hands
 from .orientation import NodeOrientations
 from .rigid_blocks import MIN_BEND
 from .scaler import Scaler
@@ -36,9 +36,12 @@ from .twist import unit
 # A larger cell is worth trying when it promises to save at least this much
 # strain per edge, and at least this fraction of all strain. It is worth its
 # atoms when the finished structure saves as much.
-MIN_GAIN_OF_SUPERCELL = 0.1
+MIN_GAIN = 0.1
 # Closest contacts that differ by no more than this are equally good.
 SAME_CONTACT = 0.01
+# Mirror images of nodes are used if they remove an overlap, or raise the closest
+# contact by this much.
+MIN_CONTACT_GAIN = 0.05
 # So many other arrangements of the nodes may settle if the first one stays strained.
 MAX_OTHERS = 3
 
@@ -78,7 +81,7 @@ class Structure:
 
     def is_better_than(self, other: "Structure") -> bool:
         """Whether this structure is worth its larger number of atoms."""
-        gain = MIN_GAIN_OF_SUPERCELL * max(1.0, other.strain)
+        gain = MIN_GAIN * max(1.0, other.strain)
         return self.strain <= other.strain - gain and self._has_room_of(other)
 
     def settled_better_than(self, other: "Structure") -> bool:
@@ -89,6 +92,16 @@ class Structure:
         """
         limit = np.sqrt(other.strain) - np.sqrt(settling.SAME_STRAIN)
         return bool(np.sqrt(self.strain) < limit and self._has_room_of(other))
+
+    def removes_overlap_of(self, other: "Structure") -> bool:
+        """Whether atoms that overlap in another structure do not, or clearly less."""
+        contact = other.draft.contact
+        return (
+            contact < CLASH_FRACTION
+            and self.draft.contact
+            >= min(CLASH_FRACTION, contact + MIN_CONTACT_GAIN)
+            and self.draft.strain < other.draft.strain
+        )
 
     def _has_room_of(self, other: "Structure") -> bool:
         """Whether no atoms overlap that do not do so in another structure."""
@@ -175,8 +188,12 @@ def _place_on_one_cell(task: Task) -> Structure:
     found = choose_hands(task)
     supercell = _suggest_supercell(found.draft, found.orientations)
     result = _try_others(_settle(task, found.draft), found)
+    is_bent = task.options.may_settle and result.strain >= MIN_GAIN
+    if is_bent or result.draft.contact < CLASH_FRACTION:
+        result, promised = _try_both_hands(result, found)
+        supercell = supercell or promised
     draft = result.draft
-    is_strained = draft.strain >= MIN_GAIN_OF_SUPERCELL * len(task.edges)
+    is_strained = draft.strain >= MIN_GAIN * len(task.edges)
     if draft.outcome.changed and not is_strained:
         supercell = None
     elif is_strained and supercell is None and task.options.may_settle:
@@ -226,6 +243,32 @@ def _try_others(result: Structure, found: Found) -> Structure:
     return result
 
 
+def _try_both_hands(
+    result: Structure, found: Found
+) -> tuple[Structure, Image | None]:
+    """Use mirror images of node blocks if they remove strain or an overlap.
+
+    In a crystal, blocks that are chiral only by the turns of their rings often alternate
+    with their mirror images.
+
+    Returns
+    -------
+    Structure
+        The given one if it is as good.
+    tuple of int or None
+        Repeats of the net that promise a better arrangement of both hands.
+    """
+    task = result.task
+    both = use_both_hands(task, found)
+    if both is None:
+        return result, None
+    other = _try_others(_settle(task, both.draft), both)
+    is_better = task.options.may_settle and other.is_better_than(result)
+    if is_better or other.removes_overlap_of(result):
+        result = other
+    return result, _suggest_supercell(both.draft, both.orientations)
+
+
 def _suggest_supercell(
     draft: Draft, orientations: NodeOrientations | None
 ) -> Image | None:
@@ -233,7 +276,7 @@ def _suggest_supercell(
     # Blocks that do not suit their slots at all need no advice on how to
     # arrange them, and without strain there is nothing to gain.
     n_edges = len(draft.net.edge_indices)
-    min_gain = MIN_GAIN_OF_SUPERCELL * max(n_edges, draft.strain)
+    min_gain = MIN_GAIN * max(n_edges, draft.strain)
     if (
         orientations is None
         or draft.rmsds.max() > GOOD_FIT
