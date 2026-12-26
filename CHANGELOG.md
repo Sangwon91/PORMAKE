@@ -27,7 +27,7 @@ methods are the same as well. Please check these points:
   atoms and rings that are twisted by 90°. `info["supercell"]` tells how many cells there
   are. The slots of the net keep their numbers, and those of the other cells follow. *What to
   do:* nothing, or pass `max_enlarged_atoms=0` to always keep the cell of the net.
-- **652 of the 867 bundled building blocks have changed, so cells have another size.**
+- **653 of the 867 bundled building blocks have changed, so cells have another size.**
   570 of them had the error described above. 58 others were drawn by hand with 1.54 Å for
   every bond, benzene rings and triple bonds included, which made cells up to 5 % too
   large. The names, and the indices of all atoms, are the same.
@@ -45,9 +45,9 @@ methods are the same as well. Please check these points:
   | UiO-67 | 26.16, 27.99, 27.73 | 26.90 | 26.88 |
 
   The crystals are cited in the [Handbook](./docs/handbook/verification.md#check-a-build-by-hand).
-- **53 building blocks have atoms that they lacked, so the composition of their structures
+- **59 building blocks have atoms that they lacked, so the composition of their structures
   changes.** Crystal structures often omit hydrogen atoms, and these blocks were cut from such
-  ones. 51 got hydrogen atoms: on water at metal atoms, on hydroxide, on nitrogen, on
+  ones. 57 got hydrogen atoms: on water at metal atoms, on hydroxide, on nitrogen, on
   acids and alcohols, and in CH₂ and CH₃ groups. `N356` got the second oxygen atom of a
   carboxylate, and `N448` the two of the uranyl ion. The best known one is `N419` of UiO-66:
   its Zr₆ cluster has four oxides and four hydroxides now, Zr₆O₄(OH)₄ instead of Zr₆O₈.
@@ -331,7 +331,7 @@ methods are the same as well. Please check these points:
   hand.
 - `build`, `replace` and `verify` of a crystal that was taken apart work for all rods and sheets, whatever
   is between them and in whichever directions they run. Of 410 such crystals of CoRE MOF 2019 that were
-  not used in the development, 406 are built with the right bonds, and 380 with all atoms but hydrogen
+  not used in the development, 407 are built with the right bonds, and 378 with all atoms but hydrogen
   within 0.5 Å. `verify` begins with nothing but the bonds between the blocks, and
   says so if it had to start from the places in the crystal (`Check.start`), as does the web page.
 - `pormake.decomposer.Library` does this for many files, with limits on time and memory for
