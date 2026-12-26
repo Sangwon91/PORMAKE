@@ -121,7 +121,7 @@ const QUALITIES = {
 };
 
 // Width of the line around what is selected, in pixels of the page.
-const MARK_WIDTH = 2;
+const MARK_WIDTH = 3;
 // Pixels around a pointer in which things are looked for, one circle after the
 // other. What is right under it comes first, then what is close to it.
 const REACHES = [0, 5, 12];
