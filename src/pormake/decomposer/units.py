@@ -7,16 +7,20 @@ was cut. How far the other copies are from it is part of the result.
 """
 
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
 import ase
 import numpy as np
+from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
+from .crystal import Crystal
+from .cutting import Cuts
 from .elements import HYDROGEN, formula, is_metal
-from .graph import HOME, add, reduce_cell, subtract
+from .graph import HOME, BondGraph, Cell, Piece, add, reduce_cell, subtract
 from .matching import Colors, Placement, Shape, superpose
 
 # Copies of a unit of which some atom except hydrogen is farther than this
@@ -30,6 +34,9 @@ SAME_ENDS = 0.5
 _ATOMS_WITH_SHAPE = 4
 # How often a copy closer to the middle of a group is made its representative.
 _MAX_MOVES = 5
+
+# One of the fragments to compare: its part, its number there, its shape and its atoms.
+type _Copy = tuple[int, int, Shape, tuple[int, ...]]
 
 
 @dataclass(frozen=True)
@@ -66,19 +73,19 @@ class Fragment:
         Atoms that belong together although no bonds connect them.
     """
 
-    atoms: tuple
-    cells: tuple
-    lattice: tuple
-    ends: tuple
-    ties: tuple = ()
+    atoms: tuple[int, ...]
+    cells: tuple[Cell, ...]
+    lattice: tuple[Cell, ...]
+    ends: tuple[End, ...]
+    ties: tuple[tuple[int, int], ...] = ()
 
     @cached_property
-    def cell_of(self):
+    def cell_of(self) -> dict[int, Cell]:
         """dict: Cell of every atom."""
         return dict(zip(self.atoms, self.cells, strict=True))
 
     @property
-    def rank(self):
+    def rank(self) -> int:
         """int: Number of directions in which the fragment repeats."""
         return len(self.lattice)
 
@@ -99,9 +106,9 @@ class Joint:
         fragment.
     """
 
-    fragments: tuple
-    image: tuple
-    bonds: tuple
+    fragments: tuple[int, int]
+    image: Cell
+    bonds: tuple[tuple[int, int], ...]
 
 
 @dataclass(frozen=True, eq=False)
@@ -118,14 +125,14 @@ class Part:
         How they are bonded.
     """
 
-    piece: object
-    fragments: list
-    joints: list
+    piece: Piece
+    fragments: list[Fragment]
+    joints: list[Joint]
 
     @cached_property
-    def neighbors(self):
+    def neighbors(self) -> list[set[tuple[int, Cell]]]:
         """list of set: The distinct copies of fragments next to each one."""
-        near = [set() for _ in self.fragments]
+        near: list[set[tuple[int, Cell]]] = [set() for _ in self.fragments]
         for joint in self.joints:
             (a, b), image = joint.fragments, joint.image
             back = subtract(HOME, image)
@@ -133,13 +140,13 @@ class Part:
             near[b].add((a, self._reduced(back, a, b)))
         return near
 
-    def _reduced(self, image, a, b):
+    def _reduced(self, image: Cell, a: int, b: int) -> Cell:
         """Return an image up to the translations of both fragments."""
         lattice = self.fragments[a].lattice or self.fragments[b].lattice
         return reduce_cell(image, lattice)
 
 
-def take_apart(crystal, cuts):
+def take_apart(crystal: Crystal, cuts: Cuts) -> list[Part]:
     """Return the frameworks of a crystal as fragments and joints.
 
     Parameters
@@ -161,7 +168,8 @@ def take_apart(crystal, cuts):
     for piece in graph.whole:
         if piece.rank == 0:
             continue
-        fragments, owner = [], {}
+        fragments: list[Fragment] = []
+        owner = {}
         for unit in tied.pieces(piece.cells, cut):
             # Place it so that it is a part of the framework as given.
             first = next(iter(unit.cells))
@@ -192,7 +200,9 @@ def take_apart(crystal, cuts):
     return parts
 
 
-def _joints(graph, fragments, owner):
+def _joints(
+    graph: BondGraph, fragments: Sequence[Fragment], owner: Mapping[int, int]
+) -> list[Joint]:
     """Collect the cut bonds between the same two fragments."""
     points = {
         end: (f, k)
@@ -243,11 +253,11 @@ class Member:
 
     part: int
     fragment: int
-    atoms: np.ndarray
-    points: np.ndarray
+    atoms: NDArray[np.int64]
+    points: NDArray[np.int64]
     is_mirrored: bool
-    distances: np.ndarray
-    matrix: np.ndarray
+    distances: NDArray[np.float64]
+    matrix: NDArray[np.float64]
 
 
 @dataclass(eq=False)
@@ -279,36 +289,37 @@ class Unit:
 
     name: str
     kind: str
-    block: object
-    members: list
+    block: BuildingBlock | PeriodicBlock
+    members: list[Member]
     count: int
     known_as: str | None = None
     remark: str = ""
-    shape: Shape = field(default=None, repr=False)
+    # `find_units` always gives it. A block does without it in a test.
+    shape: Shape = field(default=None, repr=False)  # type: ignore[assignment]
     family: str = ""
 
     @property
-    def is_periodic(self):
+    def is_periodic(self) -> bool:
         """bool: Whether the unit is a rod or a sheet."""
         return isinstance(self.block, PeriodicBlock)
 
     @property
-    def formula(self):
+    def formula(self) -> str:
         """str: Its atoms, those of one period for rods and sheets."""
         return formula(self.block.atoms.numbers)
 
     @property
-    def n_connection_points(self):
+    def n_connection_points(self) -> int:
         """int: Number of bonds to other units, per period."""
         return self.block.n_connection_points
 
     @property
-    def has_metal(self):
+    def has_metal(self) -> bool:
         """bool: Whether it contains metal atoms."""
         return any(is_metal(n) for n in self.block.atoms.numbers)
 
     @property
-    def spread(self):
+    def spread(self) -> float:
         """float: Largest distance of an atom from its place in the block.
 
         This compares each copy in the crystal with the representative one
@@ -316,7 +327,7 @@ class Unit:
         """
         return max(float(member.distances.max()) for member in self.members)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return the name, the formula, and how often it occurs."""
         known = f" = {self.known_as}" if self.known_as else ""
         return (
@@ -326,7 +337,25 @@ class Unit:
         )
 
 
-def shape_of(crystal, fragment):
+# One fragment as a copy of its unit.
+type UnitCopy = tuple[Unit, Member]
+
+
+def finite(block: BuildingBlock | PeriodicBlock) -> BuildingBlock:
+    """Return a block that does not repeat, and refuse any other."""
+    if isinstance(block, PeriodicBlock):
+        raise TypeError(f"{block.name} is a rod or sheet")
+    return block
+
+
+def periodic(block: BuildingBlock | PeriodicBlock) -> PeriodicBlock:
+    """Return a rod or sheet, and refuse any other block."""
+    if not isinstance(block, PeriodicBlock):
+        raise TypeError(f"{block.name} is no rod or sheet")
+    return block
+
+
+def shape_of(crystal: Crystal, fragment: Fragment) -> Shape:
     """Return the atoms and connection points of a fragment in space.
 
     Parameters
@@ -356,11 +385,12 @@ def shape_of(crystal, fragment):
         }
     )
     bonds = [
-        tuple(index[k] for k in crystal.graph.bonds[bond][:2]) for bond in inner
+        (index[i], index[j])
+        for i, j, _ in (crystal.graph.bonds[bond] for bond in inner)
     ]
     points = []
     for end in fragment.ends:
-        atom = index[crystal.graph.bonds[end.bond][end.side]]
+        atom = index[crystal.graph.bonds[end.bond][:2][end.side]]
         half = 0.5 * crystal.bond_vectors[end.bond]
         points.append(positions[atom] + (-half if end.side else half))
         bonds.append((atom, len(atoms) + len(points) - 1))
@@ -373,7 +403,9 @@ def shape_of(crystal, fragment):
     )
 
 
-def block_of(name, shape, info=None):
+def block_of(
+    name: str, shape: Shape, info: dict[str, object] | None = None
+) -> BuildingBlock | PeriodicBlock:
     """Return a shape as a building block.
 
     Parameters
@@ -409,7 +441,9 @@ def block_of(name, shape, info=None):
     return PeriodicBlock.from_atoms(name, atoms, shape.bonds)
 
 
-def find_units(crystal, parts, colors=None):
+def find_units(
+    crystal: Crystal, parts: Sequence[Part], colors: Colors | None = None
+) -> list[Unit]:
     """Sort the fragments of all frameworks into units.
 
     Parameters
@@ -451,7 +485,8 @@ def find_units(crystal, parts, colors=None):
             entry[1].extent,
         )
     )
-    units, numbers = [], Counter()
+    units = []
+    numbers: Counter[str] = Counter()
     for kind, _, shapes in families:
         numbers[kind] += 1
         family = f"{kind}{numbers[kind]}"
@@ -472,7 +507,7 @@ def find_units(crystal, parts, colors=None):
     return units
 
 
-def _letters(k):
+def _letters(k: int) -> str:
     """Return a, b, ..., z, aa, ab and so on."""
     text = ""
     while k >= 0:
@@ -481,7 +516,7 @@ def _letters(k):
     return text
 
 
-def _kinds(crystal, part):
+def _kinds(crystal: Crystal, part: Part) -> list[str]:
     """Return for every fragment whether it is a node or a linker."""
     kinds = [
         "node" if fragment.rank or len(near) != 2 else "linker"
@@ -499,7 +534,9 @@ def _kinds(crystal, part):
     return ["node"] * len(kinds)
 
 
-def sort_by_shape(copies):
+def sort_by_shape(
+    copies: Iterable[_Copy],
+) -> Iterator[tuple[Shape, list[Member]]]:
     """Lay equal fragments on top of each other and pick one for all.
 
     The result depends on the shapes alone, not on the order of the copies. The
@@ -520,7 +557,9 @@ def sort_by_shape(copies):
     """
     copies = sorted(copies, key=lambda copy: copy[2].extent)
     while copies:
-        chosen, placed, rest, tried = copies[len(copies) // 2], [], [], []
+        chosen, rest = copies[len(copies) // 2], []
+        placed: list[tuple[_Copy, Placement]] = []
+        tried: list[_Copy] = []
         while len(tried) < _MAX_MOVES and all(chosen is not t for t in tried):
             tried.append(chosen)
             group, others = _lay_on(chosen, copies)
@@ -547,7 +586,7 @@ def sort_by_shape(copies):
         copies = rest
 
 
-def _middle(placed):
+def _middle(placed: Sequence[tuple[_Copy, Placement]]) -> _Copy:
     """Return the copy that is closest to the mean of a group."""
     if len(placed) < 3:
         return placed[0][0]
@@ -556,7 +595,9 @@ def _middle(placed):
     return placed[int(np.argmin(errors.round(3)))][0]
 
 
-def _lay_on(chosen, copies):
+def _lay_on(
+    chosen: _Copy, copies: Iterable[_Copy]
+) -> tuple[list[tuple[_Copy, Placement]], list[_Copy]]:
     """Lay one fragment on every copy.
 
     Returns
@@ -581,7 +622,9 @@ def _lay_on(chosen, copies):
     return placed, rest
 
 
-def lay_on(shape, other, within=SAME_SHAPE):
+def lay_on(
+    shape: Shape, other: Shape, within: float = SAME_SHAPE
+) -> Placement | None:
     """Lay a unit on another one of the same shape.
 
     Parameters
@@ -614,7 +657,7 @@ def lay_on(shape, other, within=SAME_SHAPE):
     return min(good, key=lambda p: p.rmsd + 0.02 * p.is_mirrored, default=None)
 
 
-def _keeps_bonds(a, b, order):
+def _keeps_bonds(a: Shape, b: Shape, order: Sequence[int]) -> bool:
     """Return whether corresponding atoms have corresponding neighbors."""
     return all(
         sorted(order[j] for j in near) == sorted(b.neighbors[order[i]])

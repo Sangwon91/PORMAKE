@@ -1,7 +1,9 @@
 """What the decomposer knows about elements."""
 
 from collections import Counter
+from collections.abc import Iterable
 
+import numpy as np
 from ase.data import atomic_numbers, chemical_symbols
 
 from ..blocks.metals import METAL_LIKE
@@ -19,12 +21,12 @@ METALS = frozenset(
 )
 
 
-def is_metal(number):
+def is_metal(number: int | np.integer) -> bool:
     """Return whether an atomic number belongs to a metal atom."""
     return int(number) in METALS
 
 
-def formula(numbers):
+def formula(numbers: Iterable[int | np.integer]) -> str:
     """Return a chemical formula with carbon and hydrogen first.
 
     Parameters

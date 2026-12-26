@@ -9,6 +9,7 @@ import hashlib
 import json
 import threading
 from collections import OrderedDict
+from collections.abc import Mapping
 
 #: Largest number of builds that are kept, and room for them together. One
 #: with 30,000 atoms takes about 8 MB.
@@ -27,7 +28,7 @@ _AFTER_BUILD = {
 }
 
 
-def key_of(body: dict) -> str:
+def key_of(body: Mapping[str, object]) -> str:
     """Return a text that is equal for requests with the same build."""
     before = {k: v for k, v in body.items() if k not in _AFTER_BUILD}
     text = json.dumps(before, sort_keys=True)
@@ -40,7 +41,7 @@ class Kept:
     This process never reads them, so they cost it nothing but their memory.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Start without any."""
         self._builds: OrderedDict[str, bytes] = OrderedDict()
         self._lock = threading.Lock()

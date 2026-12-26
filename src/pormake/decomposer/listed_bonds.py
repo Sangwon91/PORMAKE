@@ -8,21 +8,33 @@ atoms for which they disagree.
 """
 
 from collections import defaultdict
+from collections.abc import Collection, Iterable, Sequence
 
+import ase
 import numpy as np
 from ase.data import covalent_radii
+from numpy.typing import NDArray
 
-from .bonding import BOND_SCALE, CONTACT_SCALE, find_bonds
+from .bonding import BOND_SCALE, CONTACT_SCALE, Contact, find_bonds
+from .cif_file import CifStructure
 from .elements import CARBON, HYDROGEN, is_metal
 from .errors import DecompositionError
-from .graph import add, subtract
+from .graph import Bond, Copy, add, subtract
 from .valence import find_missing_hydrogen
 
 # Largest error (angstrom) of the bond lengths that a file gives.
 _LENGTH_ERROR = 0.1
 
 
-def choose_bonds(content, atoms, labels, wanted, warnings):
+def choose_bonds(
+    content: CifStructure,
+    atoms: ase.Atoms,
+    labels: Sequence[str],
+    wanted: str,
+    warnings: list[str],
+) -> tuple[
+    NDArray[np.int64], NDArray[np.int64], list[str] | None, list[Contact]
+]:
     """Find the bonds of a crystal from its file and the distances.
 
     Parameters
@@ -76,7 +88,7 @@ def choose_bonds(content, atoms, labels, wanted, warnings):
         if _length(atoms, bond)
         > CONTACT_SCALE * covalent_radii[atoms.numbers[list(bond[:2])]].sum()
     ]
-    colliding = []
+    colliding: list[Bond] = []
     if wanted == "auto" and lacking:
         colliding = _find_collisions(atoms, listed, lacking)
         lacking = [bond for bond in lacking if bond not in colliding]
@@ -114,7 +126,9 @@ def choose_bonds(content, atoms, labels, wanted, warnings):
     )
 
 
-def _find_collisions(atoms, listed, lacking):
+def _find_collisions(
+    atoms: ase.Atoms, listed: Collection[Bond], lacking: Iterable[Bond]
+) -> list[Bond]:
     """Return close pairs of atoms that are not bonded although they are close.
 
     Atoms of different blocks can be too close in a structure that was built. They
@@ -122,7 +136,7 @@ def _find_collisions(atoms, listed, lacking):
     its bonds, or both have a neighbor in common, so that a bond would make a ring
     of three. Metal atoms can have any number of bonds.
     """
-    around = [set() for _ in atoms]
+    around: list[set[Copy]] = [set() for _ in range(len(atoms))]
     for i, j, image in listed:
         around[i].add((j, image))
         around[j].add((i, subtract((0, 0, 0), image)))
@@ -140,7 +154,9 @@ def _find_collisions(atoms, listed, lacking):
     ]
 
 
-def _find_full_atoms(atoms, listed):
+def _find_full_atoms(
+    atoms: ase.Atoms, listed: Collection[Bond]
+) -> NDArray[np.bool_]:
     """Return which hydrogen and carbon atoms need no more bonds."""
     ends = np.array([bond[:2] for bond in listed], dtype=int).reshape(-1, 2)
     vectors = np.array([_vector(atoms, bond) for bond in listed]).reshape(-1, 3)
@@ -153,25 +169,29 @@ def _find_full_atoms(atoms, listed):
     return ~is_open
 
 
-def _one_way(i, j, image):
+def _one_way(i: int, j: int, image: Iterable[int]) -> Bond:
     """Return a bond the same way whichever of its atoms comes first."""
-    i, j, image = int(i), int(j), tuple(int(x) for x in image)
-    return min((i, j, image), (j, i, subtract((0, 0, 0), image)))
+    i, j = int(i), int(j)
+    x, y, z = (int(step) for step in image)
+    return min((i, j, (x, y, z)), (j, i, (-x, -y, -z)))
 
 
-def _vector(atoms, bond):
+def _vector(atoms: ase.Atoms, bond: Bond) -> NDArray[np.float64]:
     """Return the vector from the first to the second atom of a bond."""
     i, j, image = bond
     step = np.array(image) @ atoms.cell.array
-    return atoms.positions[j] + step - atoms.positions[i]
+    vector: NDArray[np.float64] = atoms.positions[j] + step - atoms.positions[i]
+    return vector
 
 
-def _length(atoms, bond):
+def _length(atoms: ase.Atoms, bond: Bond) -> float:
     """Return the length of a bond in angstrom."""
     return float(np.linalg.norm(_vector(atoms, bond)))
 
 
-def _name_pairs(atoms, labels, bonds):
+def _name_pairs(
+    atoms: ase.Atoms, labels: Sequence[str], bonds: Iterable[Bond]
+) -> str:
     """Name some pairs of atoms with their distances."""
     names = [
         f"{labels[bond[0]]} and {labels[bond[1]]} "
@@ -182,7 +202,9 @@ def _name_pairs(atoms, labels, bonds):
     return ", ".join(names[:4]) + more
 
 
-def _listed_bonds(content, atoms, labels):
+def _listed_bonds(
+    content: CifStructure, atoms: ase.Atoms, labels: Iterable[str]
+) -> tuple[dict[Bond, str], str | None]:
     """Return the bonds that a file lists, or why they cannot be used.
 
     Returns

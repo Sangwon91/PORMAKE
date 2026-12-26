@@ -12,16 +12,19 @@ import tempfile
 import threading
 import zipfile
 from collections import OrderedDict
-from collections.abc import Iterable, Iterator
+from collections.abc import Buffer, Iterable, Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 from ase.cell import Cell
 
 from ..nets.topology import Topology
 from ..platform.log import logger
 from . import builds
+from .blocks import Block
 from .combinations import Combinations
 from .messages import BusyError, Failure, SelectionError
+from .nets import EdgeType
 from .processes import Runner
 from .selection import Selection, resolve_blocks
 
@@ -60,13 +63,18 @@ _CELL = ["a", "b", "c", "alpha", "beta", "gamma"]
 _DENSITY = 1.66053907
 
 
+#: What is told of a structure, which is read back from its JSON. Any, because every
+#: fact has a type of its own.
+type Row = dict[str, Any]
+
+
 def build_each(
     jobs: Iterable[tuple[int, Selection]],
     topology: Topology,
-    blocks: dict,
+    blocks: Mapping[str, Block],
     max_atoms: int,
     directory: Path,
-) -> Iterator[dict]:
+) -> Iterator[Row]:
     """Build one structure after the other and yield what came out.
 
     What goes wrong with one of them does not stop the others.
@@ -102,7 +110,7 @@ def build_each(
         yield {"number": number, "bytes": len(text), **summarize(result)}
 
 
-def summarize(result: dict) -> dict:
+def summarize(result: Row) -> Row:
     """Return what the table shows of a result, without the structure."""
     if "error" in result:
         return {"error": result["error"]}
@@ -140,14 +148,16 @@ class Batch:
         The request as it came, for a page that is loaded again.
     """
 
-    def __init__(self, combinations: Combinations, order: dict):
+    def __init__(
+        self, combinations: Combinations, order: Mapping[str, object]
+    ) -> None:
         """Make room for the results."""
         self.id = secrets.token_urlsafe(12)
         self.combinations = combinations
         self._order = order
-        self._rows: list[dict] = []
+        self._rows: list[Row] = []
         self._changed = threading.Condition()
-        self._end: dict | None = None
+        self._end: Row | None = None
         self.is_stopping = False
         self._directory = tempfile.TemporaryDirectory(prefix="pormake-")
         self._n_bytes = 0
@@ -167,7 +177,7 @@ class Batch:
         """bool: Whether the structures take all room there is for them."""
         return self._n_bytes > _MAX_BATCH_BYTES
 
-    def add(self, row: dict) -> None:
+    def add(self, row: Row) -> None:
         """Take in the outcome of one combination."""
         with self._changed:
             self._n_bytes += row.pop("bytes", 0)
@@ -185,7 +195,7 @@ class Batch:
         self.is_stopping = True
         self._directory.cleanup()
 
-    def watch(self) -> Iterator[dict | None]:
+    def watch(self) -> Iterator[Row | None]:
         """Yield a description, every outcome so far, and new ones.
 
         ``None`` is a sign of life. The last one has the key ``end`` with the
@@ -213,21 +223,25 @@ class Batch:
                     self._changed.wait(_HEARTBEAT_SECONDS)
                 rows = self._rows[n_sent:]
                 end = self._end
-            yield from rows or [None]
+            if rows:
+                yield from rows
+            else:
+                yield None
             n_sent += len(rows)
             if end is not None:
                 yield end
                 return
 
-    def result(self, number: int) -> dict | None:
+    def result(self, number: int) -> Row | None:
         """Return the structure of a combination, if there is one."""
         try:
             text = _path_of(self.directory, number).read_text("utf-8")
         except FileNotFoundError:
             return None
-        return json.loads(text)
+        result: Row = json.loads(text)
+        return result
 
-    def _finished(self, numbers: list[int] | None) -> list[dict]:
+    def _finished(self, numbers: list[int] | None) -> list[Row]:
         """Return the outcomes with these numbers, in this order."""
         rows = {row["number"]: row for row in list(self._rows)}
         wanted = sorted(rows) if numbers is None else numbers
@@ -290,18 +304,19 @@ class Batch:
 class _Sink(io.RawIOBase):
     """Hand on what is written to it, so that nothing piles up."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
-        self._parts = []
+        self._parts: list[bytes] = []
 
     def writable(self) -> bool:
         """Return that one can write here."""
         return True
 
-    def write(self, data) -> int:
+    def write(self, data: Buffer) -> int:
         """Keep a part until it is taken."""
-        self._parts.append(bytes(data))
-        return len(data)
+        part = bytes(data)
+        self._parts.append(part)
+        return len(part)
 
     def take(self) -> bytes:
         """Return what was written since the last time."""
@@ -309,7 +324,7 @@ class _Sink(io.RawIOBase):
         return b"".join(parts)
 
 
-def _key_text(key) -> str:
+def _key_text(key: EdgeType | int) -> str:
     """Write the key of a place the way the page does."""
     if isinstance(key, tuple):
         return "-".join(map(str, key))
@@ -332,7 +347,9 @@ class Batches:
         Largest structure.
     """
 
-    def __init__(self, max_bytes: float, max_seconds: float, max_atoms: int):
+    def __init__(
+        self, max_bytes: float, max_seconds: float, max_atoms: int
+    ) -> None:
         """Start without any."""
         self._runner = Runner(1, max_bytes, max_seconds)
         self._max_atoms = max_atoms
@@ -343,9 +360,9 @@ class Batches:
     def start(
         self,
         combinations: Combinations,
-        order: dict,
+        order: Mapping[str, object],
         topology: Topology,
-        blocks: dict,
+        blocks: Mapping[str, Block],
     ) -> Batch:
         """Start a batch.
 
@@ -382,7 +399,9 @@ class Batches:
         """Return a batch by its identifier."""
         return self._batches.get(batch_id)
 
-    def _work(self, batch: Batch, topology: Topology, blocks: dict) -> None:
+    def _work(
+        self, batch: Batch, topology: Topology, blocks: Mapping[str, Block]
+    ) -> None:
         """Build all structures of a batch."""
         reason = "The batch ended because of an error in PORMAKE."
         try:
@@ -392,7 +411,9 @@ class Batches:
         finally:
             batch.finish(reason)
 
-    def _build_all(self, batch: Batch, topology: Topology, blocks) -> str:
+    def _build_all(
+        self, batch: Batch, topology: Topology, blocks: Mapping[str, Block]
+    ) -> str:
         """Go through the combinations; return why it ended early, or ''."""
         jobs = list(enumerate(batch.combinations.iter_selections(), 1))
         n_done = 0

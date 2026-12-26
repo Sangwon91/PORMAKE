@@ -23,15 +23,31 @@ even if nothing else holds them (two triazolates fused to one benzene ring).
 
 import itertools
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
+import numpy as np
 from ase.data import chemical_symbols
 
 from .elements import CARBON, HYDROGEN, is_metal
 from .errors import DecompositionError
-from .graph import HOME, Clusters, add, subtract
-from .ligands import Fragment, Framework
+from .graph import (
+    HOME,
+    Bond,
+    BondGraph,
+    Clusters,
+    Copy,
+    Neighbor,
+    Piece,
+    add,
+    subtract,
+)
+from .ligands import Fragment, Framework, Hold
 from .options import check_options
+
+# One side of a ring that links two units: the bonds to the two linking atoms, each with
+# the carbon atom at its end.
+type _Side = tuple[tuple[int, int], tuple[int, int]]
 
 
 @dataclass(frozen=True)
@@ -51,13 +67,17 @@ class Cuts:
         Choices that could have been made differently.
     """
 
-    bonds: frozenset
-    ties: frozenset
+    bonds: frozenset[int]
+    ties: frozenset[Bond]
     convention: str
-    warnings: tuple
+    warnings: tuple[str, ...]
 
 
-def find_cuts(graph, numbers, convention="blocks"):
+def find_cuts(
+    graph: BondGraph,
+    numbers: Iterable[int | np.integer],
+    convention: str = "blocks",
+) -> Cuts:
     """Return the bonds that separate the units of all frameworks.
 
     Parameters
@@ -82,7 +102,9 @@ def find_cuts(graph, numbers, convention="blocks"):
     """
     check_options({"convention": convention})
     numbers = [int(n) for n in numbers]
-    bonds, ties, warnings = set(), set(), []
+    bonds: set[int] = set()
+    ties: set[Bond] = set()
+    warnings: list[str] = []
     for piece in graph.whole:
         if piece.rank == 0:
             continue
@@ -96,9 +118,9 @@ def find_cuts(graph, numbers, convention="blocks"):
 class _Cutting(Framework):
     """One connected framework on its way to being cut."""
 
-    def cut(self, convention):
+    def cut(self, convention: str) -> set[int]:
         """Return the numbers of the bonds to cut."""
-        self.ties = set()
+        self.ties: set[Bond] = set()
         if not self.metals:
             clusters = self._cut_covalent(convention)
         elif convention == "ligand":
@@ -113,7 +135,7 @@ class _Cutting(Framework):
 
     # Results.
 
-    def _separating(self, clusters):
+    def _separating(self, clusters: Clusters) -> set[int]:
         """Return the bonds whose ends belong to different units."""
         return {
             bond
@@ -121,7 +143,7 @@ class _Cutting(Framework):
             if clusters.instance(i) != clusters.instance(j, image)
         }
 
-    def _drop_needless_ties(self, cut):
+    def _drop_needless_ties(self, cut: set[int]) -> None:
         """Keep only the ties between atoms that no other bonds connect."""
         connected = Clusters(self.graph.n_vertices)
         for bond, i, j, image in self.bonds():
@@ -133,14 +155,14 @@ class _Cutting(Framework):
             if connected.instance(i) != connected.instance(j, image)
         }
 
-    def _is_too_large(self, clusters):
+    def _is_too_large(self, clusters: Clusters) -> bool:
         """Return whether some unit is as endless as the whole framework."""
         return any(
             len(clusters.lattice(i)) >= self.piece.rank
             for i in self.piece.cells
         )
 
-    def _check(self, clusters):
+    def _check(self, clusters: Clusters) -> None:
         """Refuse a result with a unit that is the framework itself."""
         if not self._is_too_large(clusters):
             return
@@ -166,10 +188,10 @@ class _Cutting(Framework):
             f"taken apart: {reason}"
         )
 
-    def _absorb(self, clusters):
+    def _absorb(self, clusters: Clusters) -> None:
         """Join every unit that hangs on a single other one to that one."""
         while True:
-            around = defaultdict(dict)
+            around: defaultdict[int, dict[Copy, Bond]] = defaultdict(dict)
             for _, i, j, image in self.bonds():
                 if clusters.instance(i) == clusters.instance(j, image):
                     continue
@@ -196,9 +218,14 @@ class _Cutting(Framework):
 
     # Fragments and donor groups.
 
-    def _bonds_at(self, chosen, skeleton, groups):
+    def _bonds_at(
+        self,
+        chosen: Iterable[int],
+        skeleton: dict[int, list[tuple[int, int]]],
+        groups: Clusters,
+    ) -> set[int]:
         """Return the skeleton bonds that leave some groups."""
-        result = set()
+        result: set[int] = set()
         for group in chosen:
             for bond, _ in skeleton.get(group, ()):
                 i, j, image = self.graph.bonds[bond]
@@ -208,7 +235,7 @@ class _Cutting(Framework):
 
     # Cuts through covalent bonds.
 
-    def _cut_covalent(self, convention):
+    def _cut_covalent(self, convention: str) -> Clusters:
         """Separate a framework without metal atoms at its branch points."""
         if convention == "ligand":
             raise DecompositionError(
@@ -228,13 +255,13 @@ class _Cutting(Framework):
                 return whole
         return clusters
 
-    def _clusters_without(self, cut):
+    def _clusters_without(self, cut: set[int]) -> Clusters:
         """Return the parts of a framework without metal atoms."""
         clusters = Clusters(self.graph.n_vertices)
         self._hold_together(clusters, self.fragments(cut))
         return clusters
 
-    def _cuts_in_rings(self, cut):
+    def _cuts_in_rings(self, cut: set[int]) -> set[int]:
         """Return cuts through the rings by which fused units are linked.
 
         Two molecules can be joined by two bonds at a time, as in a dioxin or a
@@ -244,7 +271,7 @@ class _Cutting(Framework):
         rings = self._linking_rings()
         opened = {bond for ring in rings for side in ring for bond, *_ in side}
         units = self._clusters_without(cut | opened)
-        count = Counter()
+        count: Counter[int] = Counter()
         for bond in cut:
             for i in self.graph.bonds[bond][:2]:
                 count[units.find(i)[0]] += 1
@@ -252,7 +279,7 @@ class _Cutting(Framework):
         for pair in ends:
             count.update(pair)
         size = Counter(units.find(i)[0] for i in self.piece.cells)
-        cuts = set()
+        cuts: set[int] = set()
         for ring, pair in zip(rings, ends, strict=True):
             keys = [(count[k] > 2, size[k], count[k]) for k in pair]
             if max(keys)[0] and keys[0] != keys[1]:
@@ -273,7 +300,7 @@ class _Cutting(Framework):
             )
         return cuts
 
-    def _linking_rings(self):
+    def _linking_rings(self) -> list[tuple[_Side, _Side]]:
         """Return the rings of six with two opposite atoms that link the rest.
 
         Returns
@@ -283,7 +310,7 @@ class _Cutting(Framework):
             and the carbon atoms at their ends.
         """
 
-        def carbon_at(i):
+        def carbon_at(i: int) -> list[Neighbor]:
             return [
                 (j, image, bond)
                 for j, image, bond in self.graph.neighbors[i]
@@ -310,11 +337,13 @@ class _Cutting(Framework):
                 for j, image, bond in sides
             ]
             for end in ways[0].keys() & ways[1].keys():
-                ring = tuple(way[end] for way in ways)
+                ring = ways[0][end], ways[1][end]
                 rings[frozenset(b for side in ring for b, _ in side)] = ring
         return [rings[key] for key in sorted(rings, key=sorted)]
 
-    def _bonds_in_molecules(self, cut, clusters):
+    def _bonds_in_molecules(
+        self, cut: set[int], clusters: Clusters
+    ) -> set[int]:
         """Return the cuts between two branch points of the same molecule.
 
         Covalent frameworks are made by forming bonds to nitrogen, oxygen or
@@ -338,15 +367,15 @@ class _Cutting(Framework):
             )
         }
 
-    def _cut_ligands(self, convention):
+    def _cut_ligands(self, convention: str) -> Clusters:
         """Cut between donor groups and the rest of the ligands."""
-        cut = set()
+        cut: set[int] = set()
         for piece in self.ligands:
             if self.has_carbon(piece):
                 cut |= self._cuts_in_ligand(piece, convention)
         while True:
             clusters, shared = self._settle(cut)
-            more = set()
+            more: set[int] = set()
             for fragment in shared:
                 more |= self._cuts_in_shared_group(fragment, clusters)
             if not more:
@@ -369,13 +398,13 @@ class _Cutting(Framework):
         )
         return self._cut_at_metals(resolve_rods=False)
 
-    def _cuts_in_ligand(self, piece, convention):
+    def _cuts_in_ligand(self, piece: Piece, convention: str) -> set[int]:
         """Return the bonds by which donor groups and branch points leave."""
         ligand = Fragment(piece, self.holds(piece), False)
         groups, held, on_ring = self.donor_groups(ligand, with_rings=True)
         skeleton = self.skeleton(piece, groups, held)
         cutting = set(held)
-        cut = set()
+        cut: set[int] = set()
         if convention == "single-node":
             for group, bonds in self._ring_donors(ligand, groups, on_ring):
                 cutting.discard(group)
@@ -393,7 +422,9 @@ class _Cutting(Framework):
             cutting |= branches
         return cut | self._bonds_at(cutting, skeleton, groups)
 
-    def _ring_donors(self, ligand, groups, on_ring):
+    def _ring_donors(
+        self, ligand: Fragment, groups: Clusters, on_ring: set[int]
+    ) -> Iterator[tuple[int, set[int]]]:
         """Yield ring groups that hold one metal atom, and those bonds.
 
         Pyridine is an example. A metal atom that no other ligand holds, as
@@ -401,16 +432,23 @@ class _Cutting(Framework):
         """
         by_group = defaultdict(list)
         for hold in ligand.holds:
-            by_group[groups.find(hold[0])[0]].append(hold)
+            by_group[groups.find(hold.donor)[0]].append(hold)
         for group, holds in by_group.items():
             metals = {(metal, cell) for _, metal, cell, _ in holds}
-            if len(metals) > 1 or not all(h[0] in on_ring for h in holds):
+            if len(metals) > 1 or not all(h.donor in on_ring for h in holds):
                 continue
             ((metal, cell),) = metals
             if self.is_shared(metal, cell, ligand.piece):
                 yield group, {bond for *_, bond in holds}
 
-    def _take_arms(self, skeleton, groups, held, branches, on_ring):
+    def _take_arms(
+        self,
+        skeleton: dict[int, list[tuple[int, int]]],
+        groups: Clusters,
+        held: set[int],
+        branches: set[int],
+        on_ring: set[int],
+    ) -> set[int]:
         """Join single atoms that branch with the units next to them.
 
         The nitrogen atom of triphenylamine takes its three rings along, unless
@@ -436,7 +474,9 @@ class _Cutting(Framework):
             groups.join(*self.graph.bonds[bond])
         return set(joined)
 
-    def _cuts_in_shared_group(self, fragment, clusters):
+    def _cuts_in_shared_group(
+        self, fragment: Fragment, clusters: Clusters
+    ) -> set[int]:
         """Return cuts inside the chelate rings of a group between clusters.
 
         They separate the donors from the ring that they share. There are none
@@ -457,7 +497,9 @@ class _Cutting(Framework):
 
     # Joining metal atoms and donor groups to clusters.
 
-    def _hold_together(self, clusters, fragments):
+    def _hold_together(
+        self, clusters: Clusters, fragments: Iterable[Fragment]
+    ) -> None:
         """Join the atoms of every fragment."""
         for fragment in fragments:
             first = next(iter(fragment.piece.cells))
@@ -466,20 +508,22 @@ class _Cutting(Framework):
             for period in fragment.piece.lattice:
                 clusters.join(first, first, period)
 
-    def _join_metals(self, clusters):
+    def _join_metals(self, clusters: Clusters) -> None:
         """Join metal atoms that are bonded to each other."""
         for _, i, j, image in self.bonds():
             if is_metal(self.numbers[i]) and is_metal(self.numbers[j]):
                 clusters.join(i, j, image)
 
     @staticmethod
-    def _attach(clusters, fragment, holds):
+    def _attach(
+        clusters: Clusters, fragment: Fragment, holds: Iterable[Hold]
+    ) -> None:
         """Join a fragment to the metal atoms at some of its bonds."""
         first = next(iter(fragment.piece.cells))
         for _, metal, cell, _ in holds:
             clusters.join(first, metal, cell)
 
-    def _settle(self, cut):
+    def _settle(self, cut: set[int]) -> tuple[Clusters, list[Fragment]]:
         """Attach every fragment that belongs to one cluster.
 
         Returns
@@ -496,7 +540,9 @@ class _Cutting(Framework):
         self._join_metals(clusters)
         return clusters, self._attach_tied(clusters, fragments)
 
-    def _attach_tied(self, clusters, fragments):
+    def _attach_tied(
+        self, clusters: Clusters, fragments: Iterable[Fragment]
+    ) -> list[Fragment]:
         """Attach fragments that belong to one cluster, and return the rest.
 
         The metal atoms that one of the others ties together are joined without
@@ -505,7 +551,7 @@ class _Cutting(Framework):
         """
         rest = [fragment for fragment in fragments if fragment.holds]
         for fragment in rest:
-            first = {}
+            first: dict[int, Copy] = {}
             for donor, metal, cell, _ in fragment.holds:
                 known, home = first.setdefault(donor, (metal, cell))
                 clusters.join(known, metal, subtract(cell, home))
@@ -517,19 +563,21 @@ class _Cutting(Framework):
                     self._attach(clusters, fragment, fragment.holds)
                     continue
                 shared.append(fragment)
-                for (_, first, home, _), *others in sides:
-                    for _, metal, cell, _ in others:
-                        step = subtract(cell, home)
-                        if clusters.instance(first) != clusters.instance(
-                            metal, step
+                for one, *others in sides:
+                    for other in others:
+                        step = subtract(other.cell, one.cell)
+                        if clusters.instance(one.metal) != clusters.instance(
+                            other.metal, step
                         ):
-                            clusters.join(first, metal, step)
+                            clusters.join(one.metal, other.metal, step)
                             changed = True
             if len(shared) == len(rest) and not changed:
                 return shared
             rest = shared
 
-    def _settle_shared(self, clusters, shared):
+    def _settle_shared(
+        self, clusters: Clusters, shared: Iterable[Fragment]
+    ) -> None:
         """Attach groups between clusters to the one they hold best, if any."""
         chosen = []
         for fragment in shared:
@@ -546,7 +594,9 @@ class _Cutting(Framework):
         for fragment, side in chosen:
             self._attach(clusters, fragment, side)
 
-    def _tie_metals(self, clusters, shared):
+    def _tie_metals(
+        self, clusters: Clusters, shared: Iterable[Fragment]
+    ) -> None:
         """Keep the metal atoms together that groups between clusters tie."""
         for fragment in shared:
             for side in self.sides(fragment, clusters):
@@ -560,7 +610,7 @@ class _Cutting(Framework):
 
     # Cuts at the metal atoms.
 
-    def _cut_at_metals(self, resolve_rods):
+    def _cut_at_metals(self, resolve_rods: bool) -> Clusters:
         """Cut the bonds between metal atoms and ligands with carbon.
 
         Parameters
@@ -580,7 +630,7 @@ class _Cutting(Framework):
         self._attach_whole(clusters, organic)
         return clusters
 
-    def _resolved(self, cut):
+    def _resolved(self, cut: set[int]) -> Clusters:
         """Cut everything from the metal atoms that holds more than one."""
         clusters = Clusters(self.graph.n_vertices)
         fragments = self.fragments(cut)
@@ -592,7 +642,9 @@ class _Cutting(Framework):
         self._attach_whole(clusters, fragments)
         return clusters
 
-    def _attach_whole(self, clusters, fragments):
+    def _attach_whole(
+        self, clusters: Clusters, fragments: Iterable[Fragment]
+    ) -> None:
         """Attach the fragments that hold metal atoms of one cluster only."""
         single = [
             fragment

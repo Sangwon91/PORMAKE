@@ -38,9 +38,8 @@ uv run pytest -n auto src/pormake/packing
 
 ## Types
 
-`uv run mypy` compares the annotations with the code. It checks every folder of the package
-except those in one list in `pyproject.toml`, which only gets shorter. Tests are not checked.
-In a checked folder, every function needs annotations, private ones included.
+`uv run mypy` compares the annotations with the code. It checks the whole package
+without its tests. Every function needs annotations, private ones included.
 
 - Say what is true, not what silences the checker. An error often shows a real problem,
   such as a `None` that nobody handles. Write a test for it first.
@@ -54,7 +53,7 @@ In a checked folder, every function needs annotations, private ones included.
 - An import that only an annotation needs counts as a dependency between
   [folders](architecture.md#folders), too. Describe what you need with a `Protocol` instead, as
   `src/pormake/nets/repeats.py` does with blocks. Inside of a folder, put it under
-  `if TYPE_CHECKING:` if it would slow down the start or make a circle.
+  `if TYPE_CHECKING:` if it would slow down the start. Even there it must not make a circle.
 - `# type: ignore` needs the code of the error and a reason.
 
 ## Which check proves which change
@@ -79,8 +78,8 @@ In a checked folder, every function needs annotations, private ones included.
 | Rods and sheets | `src/pormake/rods_sheets/tests/test_build_periodic.py`, `src/pormake/blocks/tests/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
 | Rods or sheets next to finite blocks, or rods in several directions | `src/pormake/rods_sheets/tests/test_block_net.py`, `src/pormake/rods_sheets/tests/test_mixed_nets.py`, `src/pormake/decomposer/tests/test_any_directions.py` | Cells of blocks made by hand are those that can be written down. MOF-74 on `etb` has the cell and the bonds of the crystal. Four crystals of CoRE MOF 2019 are built again from their bonds, and two of them follow from blocks and a layer net alone |
 | Longer rods, wider sheets, or what is missing there | `src/pormake/rods_sheets/tests/test_periodic_defects.py`, `src/pormake/nets/tests/test_repeats.py`, `src/pormake/web/tests/test_web_missing.py` | MOF-74, MIL-53 and pillared layers in larger cells are the same crystals with the same gaps. With a defect, exactly the atoms of the missing blocks are gone, the caps are there, and no other atom has moved |
-| Which folder uses which, or where a file is | `tests/test_folders.py` | Every dependency is listed with its reason, folders use only the modules that others declare, no module depends on itself, and no file lies beside the folders |
-| A module or function that grows | `tests/test_folders.py`, `uv run ruff check` | No module has more than 1,000 lines and no function more branches than ruff allows (`C901`), except those that are listed. The lists only get shorter |
+| Which folder uses which, or where a file is | `tests/test_folders.py` | Every dependency is listed with its reason, folders use only the modules that others declare, no class replaces a private part of a base class from another folder, no module depends on itself, and no file lies beside the folders |
+| A module or function that grows | `tests/test_folders.py`, `uv run ruff check` | No module has more than 1,000 lines, and no function more branches than ruff allows (`C901`) |
 | Files, clock, network or processes in a calculation | `tests/test_outside_world.py` | Every module that touches them is listed with its reason, and random numbers have a seed |
 | An address that scripts for 0.2 use, or what `import pormake` loads | `src/pormake/compat/tests/test_old_addresses.py`, `tests/test_import.py` | Every way to import gives the module itself under its own name, and nothing is loaded before somebody asks for it |
 | The decomposer | `src/pormake/decomposer/tests/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |

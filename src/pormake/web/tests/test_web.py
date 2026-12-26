@@ -34,15 +34,11 @@ from pormake.web import (
     selection,
     server,
 )
-from pormake.web.app import (
-    MAX_BODY_BYTES,
-    STATIC_FILES,
-    Application,
-    Limits,
-)
+from pormake.web.app import STATIC_FILES, Application, Limits
 from pormake.web.catalog import describe_block
 from pormake.web.messages import SelectionError
 from pormake.web.nets import Net
+from pormake.web.request_body import MAX_BODY_BYTES
 from pormake.web.selection import Blocks, Selection, resolve_blocks
 
 BBS = Path(pormake.__file__).parent / "database" / "bbs"

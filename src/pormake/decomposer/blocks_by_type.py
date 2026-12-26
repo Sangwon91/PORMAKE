@@ -7,9 +7,16 @@ they cannot be given that way.
 """
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import PeriodicBlock
+from ..database.net_identity import Correspondence
+from ..nets.topology import Topology
 from .errors import DecompositionError
+from .network import NetEdge, Network
+from .units import Unit, UnitCopy
 
 
 @dataclass(frozen=True, eq=False)
@@ -36,31 +43,42 @@ class BlocksByType:
     ... )
     """
 
-    topology: object
-    nodes: dict
-    edges: dict
-    replaced: tuple = ()
+    topology: Topology
+    nodes: dict[int, Unit]
+    edges: dict[tuple[int, int], Unit]
+    replaced: tuple[Unit, ...] = ()
 
     @property
-    def node_bbs(self):
+    def node_bbs(self) -> dict[int, BuildingBlock | PeriodicBlock]:
         """dict of int to BuildingBlock: The block for every type of node."""
         return {t: unit.block for t, unit in self.nodes.items()}
 
     @property
-    def edge_bbs(self):
+    def edge_bbs(
+        self,
+    ) -> dict[tuple[int, int], BuildingBlock | PeriodicBlock | None]:
         """dict of (int, int) to BuildingBlock: Those for the types of edges.
 
         ``None`` stands for nodes that are joined without a linker.
         """
-        kinds = [tuple(t) for t in self.topology.unique_edge_types.tolist()]
-        return dict.fromkeys(kinds) | {
-            t: unit.block for t, unit in self.edges.items()
-        }
+        types = self.topology.unique_edge_types.tolist()
+        kinds = [(a, b) for a, b in types]
+        blocks: dict[tuple[int, int], BuildingBlock | PeriodicBlock | None] = (
+            dict.fromkeys(kinds)
+        )
+        blocks.update({t: unit.block for t, unit in self.edges.items()})
+        return blocks
 
 
 def units_on_net(
-    network, units, bundles, ends, *, with_rods, has_parallel_edges
-):
+    network: Network,
+    units: Sequence[UnitCopy],
+    bundles: Sequence[Sequence[NetEdge]],
+    ends: Sequence[tuple[int, int]],
+    *,
+    with_rods: bool,
+    has_parallel_edges: bool,
+) -> tuple[list[Unit], list[Unit | None]]:
     """Find the unit on every vertex and every edge of the net of a crystal.
 
     Parameters
@@ -108,7 +126,9 @@ def units_on_net(
     return vertices, edges
 
 
-def _linker_of(bundle, units):
+def _linker_of(
+    bundle: Sequence[NetEdge], units: Sequence[UnitCopy]
+) -> Unit | None:
     """Return the linker on an edge, ``None`` if there is none."""
     if any(len(edge.steps) > 1 for edge in bundle):
         raise DecompositionError(
@@ -125,12 +145,17 @@ def _linker_of(bundle, units):
     return next(iter(linkers.values()), None)
 
 
-def most_frequent(units):
+def most_frequent(units: Mapping[Unit, int]) -> Unit:
     """Return the unit with the highest count, the first name among equal ones."""
     return min(units, key=lambda unit: (-units[unit], unit.name))
 
 
-def choose_by_type(topology, correspondence, vertices, edges):
+def choose_by_type(
+    topology: Topology,
+    correspondence: Correspondence,
+    vertices: Sequence[Unit | None],
+    edges: Sequence[Unit | None],
+) -> BlocksByType:
     """Choose one unit for every type of slot of a known net.
 
     Parameters
@@ -152,40 +177,49 @@ def choose_by_type(topology, correspondence, vertices, edges):
     DecompositionError
         If slots of one type hold units that differ by more than their shape.
     """
-    nodes, linkers = defaultdict(Counter), defaultdict(Counter)
+    nodes: dict[int, Counter[Unit | None]] = defaultdict(Counter)
+    linkers: dict[tuple[int, int], Counter[Unit | None]] = defaultdict(Counter)
     places = correspondence.by_vertex
     for v, slot in zip(places.elements, places.slots, strict=True):
         nodes[int(topology.node_types[slot])][vertices[v]] += 1
     places = correspondence.by_edge
     for e, slot in zip(places.elements, places.slots, strict=True):
-        kind = tuple(int(t) for t in topology.edge_types[slot])
-        linkers[kind][edges[e]] += 1
-    for what, found in (("nodes", nodes), ("edges", linkers)):
-        for kind, units in found.items():
-            if len({unit and unit.family for unit in units}) > 1:
-                names = sorted(
-                    unit.name if unit else "no linker" for unit in units
-                )
-                raise DecompositionError(
-                    f"{topology.name} has different units on {what} of the type "
-                    f"{kind}: {', '.join(names)}."
-                )
-    chosen = [
-        {
-            kind: most_frequent(units)
-            for kind, units in sorted(found.items())
-            if set(units) != {None}
-        }
-        for found in (nodes, linkers)
-    ]
-    kept = {id(unit) for group in chosen for unit in group.values()}
+        a, b = (int(t) for t in topology.edge_types[slot])
+        linkers[a, b][edges[e]] += 1
+    on_nodes = _choose(topology, "nodes", nodes)
+    on_edges = _choose(topology, "edges", linkers)
+    kept = {id(unit) for unit in [*on_nodes.values(), *on_edges.values()]}
     replaced = {
         unit.name: unit
-        for found in (nodes, linkers)
-        for units in found.values()
+        for units in [*nodes.values(), *linkers.values()]
         for unit in units
         if unit and id(unit) not in kept
     }
     return BlocksByType(
-        topology, *chosen, tuple(replaced[k] for k in sorted(replaced))
+        topology,
+        on_nodes,
+        on_edges,
+        tuple(replaced[k] for k in sorted(replaced)),
     )
+
+
+def _choose[Kind: (int, tuple[int, int])](
+    topology: Topology, what: str, found: Mapping[Kind, Counter[Unit | None]]
+) -> dict[Kind, Unit]:
+    """Choose the most frequent unit on the slots of every type.
+
+    Types whose slots have no unit are left out.
+    """
+    for kind, units in found.items():
+        if len({unit and unit.family for unit in units}) > 1:
+            names = sorted(unit.name if unit else "no linker" for unit in units)
+            raise DecompositionError(
+                f"{topology.name} has different units on {what} of the type "
+                f"{kind}: {', '.join(names)}."
+            )
+    chosen = {}
+    for kind in sorted(found):
+        there = {unit: n for unit, n in found[kind].items() if unit}
+        if there:
+            chosen[kind] = most_frequent(there)
+    return chosen

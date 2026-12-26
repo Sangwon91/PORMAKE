@@ -9,13 +9,16 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Iterator
+from types import FrameType, TracebackType
+from typing import TypedDict, Unpack
 from wsgiref.simple_server import (
     ServerHandler,
     WSGIRequestHandler,
     WSGIServer,
 )
 
-from .app import Application
+from ..database import Database
+from .app import Application, Limits
 
 #: Seconds after which a silent connection is dropped.
 _IDLE_SECONDS = 60
@@ -28,50 +31,70 @@ _LOST_CONNECTION = (ConnectionError, TimeoutError)
 _ENDING = ("SIGTERM", "SIGHUP")
 
 
+type _Request = socket.socket | tuple[bytes, socket.socket]
+type _ExceptionInfo = (
+    tuple[type[BaseException], BaseException, TracebackType]
+    | tuple[None, None, None]
+)
+
+
+class _PageOptions(TypedDict, total=False):
+    """Arguments of :class:`~pormake.web.app.Application` besides the host."""
+
+    database: Database | None
+    limits: Limits | None
+
+
 class _Server(socketserver.ThreadingMixIn, WSGIServer):
     """Answer every request in its own thread, so that builds block nobody."""
 
     daemon_threads = True
 
-    def __init__(self, host: str, port: int, app: Application):
-        self._page = app
+    def __init__(self, host: str, port: int, app: Application) -> None:
+        self.page = app
         self._places = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.address_family, _, _, _, address = socket.getaddrinfo(
             host, port, type=socket.SOCK_STREAM
         )[0]
-        super().__init__(address, _RequestHandler)
+        # The standard library also types the addresses of Python without IPv6.
+        super().__init__(address, _RequestHandler)  # type: ignore[arg-type]
         self.set_app(app)
 
-    def server_bind(self):
+    def server_bind(self) -> None:
         """Bind without looking up the name of this computer.
 
         The standard implementation asks the DNS, which can take seconds and
         sends a request that nobody expects from a local page.
         """
         socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
+        name, self.server_port = self.server_address[:2]
+        self.server_name = str(name)
         self.setup_environ()
 
-    def server_close(self):
+    def server_close(self) -> None:
         """Stop listening and remove what the page keeps on the disk."""
         super().server_close()
-        self._page.close()
+        self.page.close()
 
-    def process_request(self, request, client_address):
+    def process_request(
+        self, request: _Request, client_address: object
+    ) -> None:
         """Serve a connection in a thread, or drop it if there are too many."""
         if self._places.acquire(blocking=False):
             super().process_request(request, client_address)
         else:
             self.shutdown_request(request)
 
-    def process_request_thread(self, request, client_address):
+    def process_request_thread(
+        self, request: _Request, client_address: object
+    ) -> None:
         """Serve a connection and make room for another one."""
         try:
             super().process_request_thread(request, client_address)
         finally:
             self._places.release()
 
-    def handle_error(self, request, client_address):
+    def handle_error(self, request: _Request, client_address: object) -> None:
         """Print a traceback, except for lost connections."""
         if not isinstance(sys.exception(), _LOST_CONNECTION):
             super().handle_error(request, client_address)
@@ -80,7 +103,9 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
 class _QuietHandler(ServerHandler):
     """Run the application for one request."""
 
-    def log_exception(self, exc_info):
+    request_handler: WSGIRequestHandler
+
+    def log_exception(self, exc_info: _ExceptionInfo) -> None:
         """Print a traceback, except for lost connections."""
         if not isinstance(exc_info[1], _LOST_CONNECTION):
             super().log_exception(exc_info)
@@ -90,11 +115,12 @@ class _RequestHandler(WSGIRequestHandler):
     """Serve one connection without logging it."""
 
     timeout = _IDLE_SECONDS
+    server: _Server
 
-    def log_message(self, format, *args):
+    def log_message(self, format: str, *args: object) -> None:
         """Stay quiet: the terminal is for errors and the address."""
 
-    def handle(self):
+    def handle(self) -> None:
         """Handle a request like the base class, but with our own handler."""
         self.raw_requestline = self.rfile.readline(65537)
         if len(self.raw_requestline) > 65536:
@@ -103,14 +129,22 @@ class _RequestHandler(WSGIRequestHandler):
             return
         if not self.parse_request():
             return
+        # The types of the standard library do not fit each other here, but its own
+        # handler makes the same call.
         handler = _QuietHandler(
-            self.rfile, self.wfile, self.get_stderr(), self.get_environ()
+            self.rfile,
+            self.wfile,  # type: ignore[arg-type]
+            self.get_stderr(),
+            self.get_environ(),
         )
         handler.request_handler = self
-        handler.run(self.server.get_app())
+        if page := self.server.get_app():
+            handler.run(page)
 
 
-def make_server(host: str, port: int, **options) -> _Server:
+def make_server(
+    host: str, port: int, **options: Unpack[_PageOptions]
+) -> _Server:
     """Create a server for the page that listens but does not answer yet.
 
     Parameters
@@ -132,7 +166,11 @@ def make_server(host: str, port: int, **options) -> _Server:
 
 
 def serve(
-    host: str, port: int, *, open_browser: bool = True, **options
+    host: str,
+    port: int,
+    *,
+    open_browser: bool = True,
+    **options: Unpack[_PageOptions],
 ) -> None:
     """Serve the page until the process is interrupted or asked to end.
 
@@ -147,7 +185,7 @@ def serve(
     """
     with _ends_on_signals(), make_server(host, port, **options) as server:
         url = f"http://{_url_host(host)}:{server.server_port}/"
-        if not _is_loopback(server.server_address[0]):
+        if not _is_loopback(str(server.server_address[0])):
             print(
                 "Warning: everyone who can reach this computer over the "
                 "network can use the page. There is no login.",
@@ -186,7 +224,7 @@ def _ends_on_signals() -> Iterator[None]:
             s for s in found if s and signal.getsignal(s) is signal.SIG_DFL
         ]
 
-    def end(number, frame):
+    def end(number: int, frame: FrameType | None) -> None:
         # A closed terminal is often followed by the other signal, which must
         # not stop the cleaning.
         for each in signals:

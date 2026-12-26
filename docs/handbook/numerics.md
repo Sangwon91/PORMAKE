@@ -443,7 +443,7 @@ and crystals that are built again.
 | `NODE_DISTANCE` | 0.01 | `src/pormake/rods_sheets/block_framework.py` | Two blocks with the same middle, such as rods that wind around each other, get nodes that are this far apart (fraction of the cell). Nets are refused if two nodes are closer than 0.002. No atom moves |
 | `BEAM_WIDTH`, `FIRST_WIDTH` | 100, 400 | `src/pormake/rods_sheets/wiring.py` | Partial choices of partners that are kept, and those after the first bond of a block, which says little about its turn |
 | `N_SOLVED` | 24 | `src/pormake/rods_sheets/wiring.py` | Complete choices that are relaxed with their atoms |
-| `MAX_DIVISIONS`, `MAX_SPREADS` | 24, 16 | `src/pormake/rods_sheets/wiring.py`, `src/pormake/rods_sheets/mixed_nets.py` | Ways to share the connection points of a finite block, and of all rods, among their neighbours. The best ones for the directions in the net are tried |
+| `MAX_DIVISIONS`, `MAX_SPREADS` | 24, 16 | `src/pormake/rods_sheets/wiring.py`, `src/pormake/rods_sheets/along_rods.py` | Ways to share the connection points of a finite block, and of all rods, among their neighbours. The best ones for the directions in the net are tried |
 | `HALFWAY` | 0.25 | `src/pormake/rods_sheets/wiring.py` | A linker that reaches a rod between two places is tried at both from this part of a period on |
 | `MAX_ORDERED`, `N_TURNS` | 6, 500 | `src/pormake/rods_sheets/wiring.py` | Up to 6 connection points, all orders of them are looked at. For more, the orders come from 500 directions |
 | `SAME_POINTS` | 0.3 | `src/pormake/rods_sheets/wiring.py` | Two orders are the same if the block is symmetric within this (ångström) |
@@ -451,13 +451,13 @@ and crystals that are built again.
 | `_PERIOD_WEIGHT`, `_STAY_WEIGHT`, `_AXIS_WEIGHT` | 900, 1e-6, 1e4 | `src/pormake/rods_sheets/wiring.py` | The squares of the factors in `block_net.py`, and the weight that keeps a rod on its axis while it is turned |
 | `_SAME_MISFIT`, `_SAME_VOLUME` | 1e-3, 1e-2 | `src/pormake/rods_sheets/wiring.py` | Two choices that agree within this (square ångström, relative) are kept once |
 | `ALONG`, `_ACROSS` | 1.0, 0.05 | `src/pormake/rods_sheets/poses.py` | Weight of the squared distances along and across a rod against that of directions, when it is laid on a strand. The distance from the axis says little, because blocks differ in size |
-| `SPREAD` | 0.2 | `src/pormake/rods_sheets/mixed_nets.py` | Replaces `ALONG` where a linker holds a rod with several connection points. They belong to one node of the net, but are spread along the rod |
+| `SPREAD` | 0.2 | `src/pormake/rods_sheets/on_strands.py` | Replaces `ALONG` where a linker holds a rod with several connection points. They belong to one node of the net, but are spread along the rod |
 | `_PAIRINGS` | 5 | `src/pormake/rods_sheets/poses.py` | How often connection points are paired with their places while the rod slides along the strand |
-| `N_POSES` | 12 | `src/pormake/rods_sheets/mixed_nets.py` | Ways to lay a rod on its strand that are tried |
-| `MAX_CLASSES` | 10 | `src/pormake/rods_sheets/mixed_nets.py` | Up to this many edge classes, every choice of them is looked at for strands |
-| `MAX_LOOKED_AT` | 20,000 | `src/pormake/rods_sheets/mixed_nets.py` | `list_strands` stops after so many edge classes, counted over all choices, and then lacks choices of many classes. This keeps it below 0.3 s |
-| `SAME_ARRANGEMENT` | 1e-3 | `src/pormake/rods_sheets/mixed_nets.py` | Two arrangements are the same if strain, contact and volume agree this well |
-| `SAME_STRAIN`, `SAME_CONTACT` | 1e-2, 0.01 | `src/pormake/rods_sheets/mixed_nets.py` | Strains within this are equally good; then the one with more room comes first, if the contacts differ by more than the second value |
+| `N_POSES` | 12 | `src/pormake/rods_sheets/on_strands.py` | Ways to lay a rod on its strand that are tried |
+| `MAX_CLASSES` | 10 | `src/pormake/rods_sheets/strand_choices.py` | Up to this many edge classes, every choice of them is looked at for strands |
+| `MAX_LOOKED_AT` | 20,000 | `src/pormake/rods_sheets/strand_choices.py` | `list_strands` stops after so many edge classes, counted over all choices, and then lacks choices of many classes. This keeps it below 0.3 s |
+| `SAME_ARRANGEMENT` | 1e-3 | `src/pormake/rods_sheets/arranger.py` | Two arrangements are the same if strain, contact and volume agree this well |
+| `SAME_STRAIN`, `SAME_CONTACT` | 1e-2, 0.01 | `src/pormake/rods_sheets/arranger.py` | Strains within this are equally good; then the one with more room comes first, if the contacts differ by more than the second value |
 
 ## Taking crystals apart
 
@@ -472,18 +472,18 @@ module. They are at the top of the modules, each with its reason.
 | `_BEHIND` | 1.05 | `bonding.py` | A metal atom that is bonded to one of two bonded atoms is not bonded to the other one if that is relatively farther by more than this. Atoms that are held side by side, as in a peroxide, a nitrate or a ring on whose face the metal atom sits, differ by up to 1.02 in 335 crystals. A carbon atom next to a bonded donor does not count as bonded at any distance |
 | `_LENGTH_ERROR` | 0.1 | `listed_bonds.py` | A list of bonds is not used if one of its lengths differs by more (angstrom) from the distance of the two atoms. PORMAKE writes three decimals. A larger error means that the list and the atoms do not belong together, or that the image of an atom is wrong |
 | `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded. For two carbon atoms it is 2.05 Å, closer than atoms of different molecules ever are |
-| `MIN_BOND`, `_MIN_BOND_DISORDERED` | 0.6, 0.82 | `disorder.py` | Shorter distances are no bonds. The second value holds for atoms that are not always there: positions of a disordered ring can be as close as the shortest real bonds |
-| `_METALS_APART` | 0.8 | `disorder.py` | The same between two metal atoms that are not always there. Those of one cluster are farther apart, those of a cluster in two orientations are closer |
-| `_APART`, `_APART_CH`, `_APART_HH` | 2.05, 1.7, 1.2 | `disorder.py` | Atoms that are not bonded are at least this far apart. Two positions that are closer exclude each other below `_AVERAGED` = 0.85 of it, in between it speaks against having both |
-| `FULL` | 0.99 | `disorder.py` | An atom with this occupancy is always there |
+| `MIN_BOND`, `_MIN_BOND_DISORDERED` | 0.6, 0.82 | `positions.py` | Shorter distances are no bonds. The second value holds for atoms that are not always there: positions of a disordered ring can be as close as the shortest real bonds |
+| `_METALS_APART` | 0.8 | `positions.py` | The same between two metal atoms that are not always there. Those of one cluster are farther apart, those of a cluster in two orientations are closer |
+| `_APART`, `_APART_CH`, `_APART_HH` | 2.05, 1.7, 1.2 | `positions.py` | Atoms that are not bonded are at least this far apart. Two positions that are closer exclude each other below `_AVERAGED` = 0.85 of it, in between it speaks against having both |
+| `FULL` | 0.99 | `positions.py` | An atom with this occupancy is always there |
 | `_MAX_BRANCHES`, `_MAX_WORK`, `_MAX_CONDITIONS` | 2000, 500,000, 20,000 | `selection.py` | Limits of the search for one disordered place: branches, branches times conditions, and conditions of the program. They count work instead of time, so the answer does not depend on the speed of the computer. In 435 crystals the longest search took 135 branches, and the one with the most unknowns, 362, took one. Atoms at random places in a box reach the limit after some seconds. A warning tells when a search was given up |
 | `_SAME_COST` | 0.01 | `common_symmetry.py` | Selections whose costs differ by less agree equally well with the file. In the 35 test crystals, a symmetric selection costs either the same as the best one or at least 0.5 more |
 | `_MAX_SUBGROUPS`, `_MAX_SEARCHES` | 400, 300 | `common_symmetry.py` | Subgroups that are looked at, and selections that are searched for, before every place is chosen by itself. The test crystals need at most 27 searches |
 | `_MAX_COMBINATIONS` | 4096 | `common_symmetry.py` | Equally symmetric combinations that are all compared. Beyond it, one place after the other is improved |
 | `_FAR` | 12 | `disorder.py` | Of equally symmetric arrangements, the one is taken whose disordered atoms are least close to each other, up to this distance (angstrom). The 6 Å between two chlorine atoms of PCN-223 have to count |
 | `_MAX_BRANCHES` | 1000 | `valence.py` | The same for the double bonds of one ligand. Beyond it, the charge is unknown |
-| `_MOST_NEIGHBORS` | 4 for C and N, 3 for O, 1 for H and F, 4 for heavier halogens | `disorder.py` | Atoms with more neighbors sit next to several positions of a disordered part. Metal atoms do not count, and atoms next to boron may have more |
-| `_ROUNDS` | 8 | `disorder.py` | Two parts are the same if their atoms have the same elements around them up to this many bonds away. Rings and small ligands are not larger |
+| `MOST_NEIGHBORS` | 4 for C and N, 3 for O, 1 for H and F, 4 for heavier halogens | `positions.py` | Atoms with more neighbors sit next to several positions of a disordered part. Metal atoms do not count, and atoms next to boron may have more |
+| `_ROUNDS` | 8 | `equal_parts.py` | Two parts are the same if their atoms have the same elements around them up to this many bonds away. Rings and small ligands are not larger |
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
 | `_MAX_OPERATIONS` | 192 | `cif_file.py` | No space group has more operations in its usual cell. A file with more is damaged and would only fill the memory |
 | `_MAX_POSITIONS` | 200,000 | `cif_file.py` | Atoms times operations. The largest frameworks have some ten thousand atoms per cell. Reading 53,000 atoms takes a second and 0.3 GB |
@@ -524,7 +524,7 @@ a carbon atom. The limits are in `valence.py`.
 
 Which positions of a disordered crystal are taken together is an integer linear program:
 none that exclude each other, and as many of every site as its occupancy says. The costs
-`_COST_COUNT`, `_COST_AROUND`, `_COST_CLOSE` and `_GAIN_BOND` in `disorder.py` have to stay
+`_COST_COUNT`, `_COST_AROUND`, `_COST_CLOSE` and `_GAIN_BOND` in `puzzle.py` have to stay
 in this order, so that the number of atoms counts more than the comfort of any one. If the
 number still disagrees by more than 0.6 atoms and 15 %, the file does not tell which atoms
 there are, and `decompose` refuses the framework.
@@ -578,14 +578,14 @@ They have no scientific meaning.
 | `READ_SECONDS` | 30 | `src/pormake/nets/rcsr.py` | Longest pause during a download |
 | `DOWNLOAD_SECONDS` | 600 | `src/pormake/nets/rcsr.py` | Time for a whole file |
 | `RETRY_SECONDS` | 300 | `src/pormake/nets/rcsr.py` | A failed download is not repeated for this long, so that a script without network does not wait again for every name |
-| `MAX_CONCURRENT_BUILDS` | 2 | `src/pormake/web/builds.py` | Builds at the same time |
-| `MAX_SLOTS` | 5000 | `src/pormake/web/builds.py` | Largest net that is built |
-| `MAX_ATOMS` | 30000 | `src/pormake/web/builds.py` | Largest framework |
-| `MAX_BUILD_SECONDS` | 300 | `src/pormake/web/builds.py` | A build is stopped after this. The largest allowed ones take about 10 seconds |
+| `MAX_CONCURRENT_BUILDS` | 2 | `src/pormake/web/app.py` | Builds at the same time |
+| `Limits.slots` | 5000 | `src/pormake/web/app.py` | Largest net that is built |
+| `Limits.atoms` | 30000 | `src/pormake/web/app.py` | Largest framework |
+| `Limits.seconds` | 300 | `src/pormake/web/app.py` | A build is stopped after this. The largest allowed ones take about 10 seconds |
 | `MAX_UPLOAD_ATOMS` | 1000 | `src/pormake/web/catalog.py` | Largest block that can be uploaded |
 | `MAX_CONNECTIONS` | 64 | `src/pormake/web/server.py` | Connections at the same time. A browser opens about six |
 
 A build of the web page is also stopped when it uses more than 2 GB of memory
-(`MAX_BUILD_BYTES` in `src/pormake/web/builds.py`), except on Windows, where the memory is
+(`Limits.bytes` in `src/pormake/web/app.py`), except on Windows, where the memory is
 not measured. The server enforces both limits from outside of the build. The largest allowed ones need about
 0.5 GB.

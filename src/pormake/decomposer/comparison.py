@@ -9,18 +9,20 @@ how much the cell had to be stretched.
 import itertools
 import time
 from collections import Counter
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import spglib
 from ase.data import chemical_symbols, covalent_radii
+from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import linear_sum_assignment
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from ..assembly.contacts import touching_pairs
 from .bonding import BOND_SCALE
-from .graph import lattice_basis, reduce_cell
+from .graph import Cell, lattice_basis, reduce_cell
 
 # Atoms farther apart (angstrom) are not partners.
 MAX_DISPLACEMENT = 3.0
@@ -62,6 +64,9 @@ _MAX_VECTORS = 3000
 # Atoms whose offset is tried as that of all others, if the partners are known.
 _MAX_FIRST_GUESSES = 50
 
+# Element of an atom, and the kinds of its neighbors.
+type _Kind = tuple[int, tuple[_Kind, ...]]
+
 
 @dataclass(frozen=True, eq=False)
 class Periodic:
@@ -77,12 +82,12 @@ class Periodic:
         Lattice vectors.
     """
 
-    numbers: np.ndarray
-    positions: np.ndarray
-    lattice: np.ndarray
+    numbers: NDArray[np.int64]
+    positions: NDArray[np.float64]
+    lattice: NDArray[np.float64]
 
     @property
-    def cell(self):
+    def cell(self) -> NDArray[np.float64]:
         """numpy.ndarray of shape (3, 3): The lattice, with empty space."""
         if len(self.lattice) == 3:
             return self.lattice
@@ -90,11 +95,13 @@ class Periodic:
         return np.vstack([self.lattice, height * self.frame[2]])
 
     @property
-    def frame(self):
+    def frame(self) -> NDArray[np.float64]:
         """numpy.ndarray of shape (3, 3): Lattice and unit normal vector."""
         return _frame(self.lattice)
 
-    def repeated(self, whole):
+    def repeated(
+        self, whole: NDArray[np.int64]
+    ) -> tuple["Periodic", NDArray[np.int64]]:
         """Return the same structure in a larger cell.
 
         Parameters
@@ -148,41 +155,46 @@ class Comparison:
         the crystal.
     """
 
-    offsets: np.ndarray
-    partners: np.ndarray
-    is_heavy: np.ndarray
-    strains: np.ndarray
-    steps: np.ndarray
-    supercell: np.ndarray
+    offsets: NDArray[np.float64]
+    partners: NDArray[np.int64]
+    is_heavy: NDArray[np.bool_]
+    strains: NDArray[np.float64]
+    steps: NDArray[np.int64]
+    supercell: NDArray[np.int64]
     is_mirrored: bool
-    positions: np.ndarray
+    positions: NDArray[np.float64]
 
     @property
-    def displacements(self):
+    def displacements(self) -> NDArray[np.float64]:
         """numpy.ndarray of shape (n,): Largest distance for every atom."""
-        return np.linalg.norm(self.offsets, axis=-1).max(axis=0)
+        largest: NDArray[np.float64] = np.linalg.norm(
+            self.offsets, axis=-1
+        ).max(axis=0)
+        return largest
 
     @property
-    def max_displacement(self):
+    def max_displacement(self) -> float:
         """float: Largest displacement (angstrom)."""
         return float(self.displacements.max())
 
     @property
-    def max_heavy_displacement(self):
+    def max_heavy_displacement(self) -> float:
         """float: Largest displacement of an atom other than hydrogen."""
         return float(self.displacements[self.is_heavy].max(initial=0.0))
 
     @property
-    def rms_displacement(self):
+    def rms_displacement(self) -> float:
         """float: Root mean square displacement (angstrom)."""
         return float(np.sqrt(np.mean(np.sum(self.offsets**2, axis=-1))))
 
     @property
-    def cell_change(self):
+    def cell_change(self) -> float:
         """float: Largest relative change of a length in the crystal."""
         return float(np.abs(self.strains).max())
 
-    def offsets_at(self, atoms, cells):
+    def offsets_at(
+        self, atoms: Sequence[int], cells: NDArray[np.int64]
+    ) -> NDArray[np.float64]:
         """Return the offsets of some copies of the atoms.
 
         Parameters
@@ -221,21 +233,23 @@ class Effort:
     is_cut: bool = False
 
     @property
-    def is_over(self):
+    def is_over(self) -> bool:
         """bool: Whether the time is over."""
         return time.monotonic() > self.deadline
 
 
-def _padded(vectors):
+def _padded(vectors: ArrayLike) -> list[Cell]:
     """Return integer vectors with three components as tuples."""
-    vectors = np.asarray(vectors, dtype=int)
-    missing = 3 - vectors.shape[1]
+    rows = np.asarray(vectors, dtype=int)
+    missing = 3 - rows.shape[1]
     return [
-        tuple(row) for row in np.pad(vectors, ((0, 0), (0, missing))).tolist()
+        (a, b, c) for a, b, c in np.pad(rows, ((0, 0), (0, missing))).tolist()
     ]
 
 
-def composition_difference(rebuilt, crystal):
+def composition_difference(
+    rebuilt: NDArray[np.int64], crystal: NDArray[np.int64]
+) -> str:
     """Say how the compositions differ, per atom of the crystal.
 
     Parameters
@@ -262,7 +276,7 @@ def composition_difference(rebuilt, crystal):
     )
 
 
-def equals_mirror_image(structure):
+def equals_mirror_image(structure: Periodic) -> bool:
     """Return whether a structure can be laid on its own mirror image.
 
     Parameters
@@ -279,25 +293,24 @@ def equals_mirror_image(structure):
     """
     is_heavy = structure.numbers != 1
     fractional = structure.positions[is_heavy] @ np.linalg.inv(structure.cell)
-    found = spglib.get_symmetry(
-        (structure.cell, fractional, structure.numbers[is_heavy]),
-        symprec=_SYMMETRY_ERROR,
-    )
+    cell = (structure.cell, fractional, structure.numbers[is_heavy])
+    # Its types name sequences only, but it makes arrays of them.
+    found = spglib.get_symmetry(cell, symprec=_SYMMETRY_ERROR)  # type: ignore[arg-type]
     return found is not None and bool(
         (np.linalg.det(found["rotations"]) < 0).any()
     )
 
 
 def compare(
-    rebuilt,
-    crystal,
-    partners=None,
-    groups=None,
-    within=None,
-    effort=None,
+    rebuilt: Periodic,
+    crystal: Periodic,
+    partners: NDArray[np.int64] | None = None,
+    groups: Sequence[NDArray[np.int64]] | None = None,
+    within: float | None = None,
+    effort: Effort | None = None,
     *,
-    may_mirror=True,
-):
+    may_mirror: bool = True,
+) -> Comparison | None:
     """Lay a rebuilt framework on the crystal and measure the difference.
 
     Parameters
@@ -340,10 +353,10 @@ def compare(
     best = None
     effort = effort or Effort()
     # The shift of a trial comes from a single atom, which can be off as well.
-    coarse, reaches = _COARSE, _REACHES
+    coarse, reaches = _COARSE, list(_REACHES)
     if within is not None:
         coarse = min(_COARSE, 2 * within)
-        reaches = (max(2 * within, _TURNED_METHYL),)
+        reaches = [max(2 * within, _TURNED_METHYL)]
     for trial in _relations(rebuilt, crystal, coarse, effort, may_mirror):
         result = _pair(rebuilt, crystal, *trial, reaches=reaches)
         if result is not None and (
@@ -355,26 +368,38 @@ def compare(
     return best
 
 
-def _common_shift(offsets, lattice):
+def _common_shift(
+    offsets: NDArray[np.float64], lattice: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the vector that all offsets have in common.
 
     They are equal to it up to lattice vectors and small displacements.
     """
     inverse = np.linalg.pinv(lattice)
-    trials = offsets[:: max(len(offsets) // _MAX_FIRST_GUESSES, 1)]
-    best = None
-    for trial in trials:
-        rest = offsets - trial
-        rest -= np.rint(rest @ inverse) @ lattice
-        size = np.linalg.norm(rest, axis=1).mean()
-        if best is None or size < best[0]:
-            best = size, trial + np.median(rest, axis=0)
-    return best[1]
+
+    def rest(trial: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Return what remains of the offsets without a common one."""
+        gaps = offsets - trial
+        return gaps - np.rint(gaps @ inverse) @ lattice
+
+    best = min(
+        offsets[:: max(len(offsets) // _MAX_FIRST_GUESSES, 1)],
+        key=lambda trial: np.linalg.norm(rest(trial), axis=1).mean(),
+    )
+    shift: NDArray[np.float64] = best + np.median(rest(best), axis=0)
+    return shift
 
 
 def _pair(
-    rebuilt, crystal, matrix, shift, ours, theirs, known=None, reaches=()
-):
+    rebuilt: Periodic,
+    crystal: Periodic,
+    matrix: NDArray[np.float64],
+    shift: NDArray[np.float64],
+    ours: NDArray[np.int64],
+    theirs: NDArray[np.int64],
+    known: tuple[NDArray[np.int64], Sequence[NDArray[np.int64]]] | None = None,
+    reaches: Sequence[float] = (),
+) -> Comparison | None:
     """Find the partners of all atoms for a relation of the cells.
 
     Parameters
@@ -404,12 +429,14 @@ def _pair(
     for attempt in range(4):
         if known is not None:
             lattice = _short_basis(crystal.lattice)
-            found = _match_groups(crystal.positions, moved, lattice, *known)
+            partners, offsets = _match_groups(
+                crystal.positions, moved, lattice, *known
+            )
         else:
             found = _match(crystal, rebuilt.numbers, moved, cell, reaches)
-        if found is None:
-            return None
-        partners, offsets = found
+            if found is None:
+                return None
+            partners, offsets = found
         drift = offsets.mean(axis=0)
         if np.linalg.norm(drift) < 1e-3 or attempt == 3:
             break
@@ -430,7 +457,13 @@ def _pair(
     )
 
 
-def _match_groups(positions, moved, lattice, partners, groups):
+def _match_groups(
+    positions: NDArray[np.float64],
+    moved: NDArray[np.float64],
+    lattice: NDArray[np.float64],
+    partners: NDArray[np.int64],
+    groups: Sequence[NDArray[np.int64]],
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
     """Let the atoms of each group exchange their partners.
 
     Returns
@@ -450,7 +483,13 @@ def _match_groups(positions, moved, lattice, partners, groups):
     return partners, offsets - np.rint(offsets @ inverse) @ lattice
 
 
-def _match(crystal, numbers, moved, cell, reaches):
+def _match(
+    crystal: Periodic,
+    numbers: NDArray[np.int64],
+    moved: NDArray[np.float64],
+    cell: NDArray[np.float64],
+    reaches: Sequence[float],
+) -> tuple[NDArray[np.int64], NDArray[np.float64]] | None:
     """Give each atom of the crystal its own partner of the same element.
 
     Returns
@@ -471,7 +510,12 @@ def _match(crystal, numbers, moved, cell, reaches):
     return None
 
 
-def _assign(n, first, second, costs):
+def _assign(
+    n: int,
+    first: NDArray[np.int64],
+    second: NDArray[np.int64],
+    costs: NDArray[np.float64],
+) -> NDArray[np.int64] | None:
     """Choose pairs so that everything is in one of them, at the lowest cost.
 
     Parameters
@@ -521,7 +565,15 @@ def _assign(n, first, second, costs):
     return chosen
 
 
-def _nearest_pairs(crystal, numbers, moved, cell, reach):
+def _nearest_pairs(
+    crystal: Periodic,
+    numbers: NDArray[np.int64],
+    moved: NDArray[np.float64],
+    cell: NDArray[np.float64],
+    reach: float,
+) -> tuple[
+    NDArray[np.int64], NDArray[np.int64], NDArray[np.float64], NDArray[np.int64]
+]:
     """Return all pairs of equal atoms near each other, sorted and once each.
 
     Returns
@@ -556,7 +608,7 @@ def _nearest_pairs(crystal, numbers, moved, cell, reach):
     return first[is_new], second[is_new], distances[order], images[order]
 
 
-def _points_in_cell(whole):
+def _points_in_cell(whole: NDArray[np.int64]) -> NDArray[np.int64]:
     """Return the lattice points inside a cell given by integer vectors."""
     whole = np.asarray(whole, dtype=int)
     k = len(whole)
@@ -564,11 +616,13 @@ def _points_in_cell(whole):
     low, high = corners.min(axis=0), corners.max(axis=0)
     ranges = [range(a, b + 1) for a, b in zip(low, high, strict=True)]
     points = np.array(list(itertools.product(*ranges)))
-    inside = points @ np.linalg.inv(whole)
-    return points[((inside > -1e-6) & (inside < 1 - 1e-6)).all(axis=1)]
+    fractional = points @ np.linalg.inv(whole)
+    is_inside = ((fractional > -1e-6) & (fractional < 1 - 1e-6)).all(axis=1)
+    inside: NDArray[np.int64] = points[is_inside]
+    return inside
 
 
-def _frame(lattice):
+def _frame(lattice: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return lattice vectors, completed by a unit normal for a layer."""
     if len(lattice) == 3:
         return lattice
@@ -576,7 +630,20 @@ def _frame(lattice):
     return np.vstack([lattice, normal / np.linalg.norm(normal)])
 
 
-def _relations(rebuilt, crystal, coarse, effort, may_mirror):
+def _relations(
+    rebuilt: Periodic,
+    crystal: Periodic,
+    coarse: float,
+    effort: Effort,
+    may_mirror: bool,
+) -> Iterator[
+    tuple[
+        NDArray[np.float64],
+        NDArray[np.float64],
+        NDArray[np.int64],
+        NDArray[np.int64],
+    ]
+]:
     """Yield likely relations between two structures, the best ones first.
 
     The rarest atoms must lie closer than ``coarse`` to others of their kind.
@@ -595,7 +662,15 @@ def _relations(rebuilt, crystal, coarse, effort, may_mirror):
     change = np.rint(short @ np.linalg.pinv(rebuilt.lattice)).astype(int)
     inverse = np.linalg.pinv(crystal.lattice)
 
-    trials, n_shifts = [], 0
+    trials: list[
+        tuple[
+            float,
+            NDArray[np.float64],
+            NDArray[np.float64],
+            tuple[NDArray[np.int64], NDArray[np.int64]],
+        ]
+    ] = []
+    n_shifts = 0
     for vectors in _similar_bases(
         short, theirs, crystal.lattice, coarse, effort
     ):
@@ -639,7 +714,13 @@ def _relations(rebuilt, crystal, coarse, effort, may_mirror):
         n_left -= len(crystal.numbers) * round(abs(np.linalg.det(in_theirs)))
 
 
-def _misfit(ours, theirs, lattice, inverse, coarse):
+def _misfit(
+    ours: NDArray[np.float64],
+    theirs: NDArray[np.float64],
+    lattice: NDArray[np.float64],
+    inverse: NDArray[np.float64],
+    coarse: float,
+) -> float | None:
     """Return the sum of the squared distances to the nearest other atoms.
 
     ``None`` if one of them is larger than ``coarse``. ``inverse`` is that of the
@@ -659,7 +740,9 @@ def _misfit(ours, theirs, lattice, inverse, coarse):
     return misfit
 
 
-def _landmarks(rebuilt, crystal):
+def _landmarks(
+    rebuilt: Periodic, crystal: Periodic
+) -> tuple[NDArray[np.float64], NDArray[np.float64]] | None:
     """Return the positions of the rarest kind of atom in both structures.
 
     Atoms are of one kind if they have the same element and the same bonds up to
@@ -682,21 +765,21 @@ def _landmarks(rebuilt, crystal):
             rare = min(
                 counts, key=lambda kind: (kind[0] == 1, counts[kind], kind)
             )
-            return tuple(
-                structure.positions[[kind == rare for kind in kinds]]
-                for structure, kinds in ((rebuilt, ours), (crystal, theirs))
+            return (
+                rebuilt.positions[[kind == rare for kind in ours]],
+                crystal.positions[[kind == rare for kind in theirs]],
             )
     return None
 
 
-def _kinds(structure, shells):
+def _kinds(structure: Periodic, shells: int) -> list[_Kind]:
     """Return for every atom its element and those of its surroundings.
 
     Kinds are compared in full, because hashes and their order are others where
     Python has 32 bits, as in a browser.
     """
     numbers = structure.numbers.tolist()
-    kinds = [(n, ()) for n in numbers]
+    kinds: list[_Kind] = [(n, ()) for n in numbers]
     if not shells:
         return kinds
     first, second, *_ = touching_pairs(
@@ -704,7 +787,7 @@ def _kinds(structure, shells):
         structure.cell,
         BOND_SCALE * covalent_radii[structure.numbers],
     )
-    around = [[] for _ in numbers]
+    around: list[list[int]] = [[] for _ in numbers]
     for i, j in zip(first.tolist(), second.tolist(), strict=True):
         around[i].append(j)
     for _ in range(shells):
@@ -715,7 +798,9 @@ def _kinds(structure, shells):
     return kinds
 
 
-def _common_cell(ratio):
+def _common_cell(
+    ratio: NDArray[np.float64],
+) -> tuple[NDArray[np.int64], NDArray[np.int64]] | None:
     """Return a cell of whole cells of both structures.
 
     Parameters
@@ -746,9 +831,9 @@ def _common_cell(ratio):
     return None
 
 
-def _short_basis(lattice):
+def _short_basis(lattice: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return a basis of short lattice vectors."""
-    basis = np.array(lattice, dtype=float)
+    basis: NDArray[np.float64] = np.array(lattice, dtype=float)
     k = len(basis)
     while True:
         order = np.argsort(np.linalg.norm(basis, axis=1), kind="stable")
@@ -763,7 +848,13 @@ def _short_basis(lattice):
             return basis
 
 
-def _similar_bases(basis, points, lattice, coarse, effort):
+def _similar_bases(
+    basis: NDArray[np.float64],
+    points: NDArray[np.float64],
+    lattice: NDArray[np.float64],
+    coarse: float,
+    effort: Effort,
+) -> Iterator[NDArray[np.float64]]:
     """Yield translations of the crystal that are similar to some vectors.
 
     The crystal may deviate a little from a structure with a smaller cell, so
@@ -794,7 +885,7 @@ def _similar_bases(basis, points, lattice, coarse, effort):
     vectors = vectors[fits]
     vectors = vectors[np.argsort(norms[fits].round(3), kind="stable")]
     effort.is_cut |= len(vectors) > _MAX_VECTORS
-    good = []
+    close = []
     for vector in vectors[:_MAX_VECTORS]:
         for some in (points[:4], points[4:]):
             if not len(some):
@@ -804,10 +895,10 @@ def _similar_bases(basis, points, lattice, coarse, effort):
             if np.sum(gaps**2, axis=-1).min(axis=1).max() > coarse**2:
                 break
         else:
-            good.append(vector)
-    if not good:
+            close.append(vector)
+    if not close:
         return
-    good = np.array(good)
+    good = np.array(close)
     norms = np.linalg.norm(good, axis=1)
     pools = []
     for length in lengths:
@@ -831,7 +922,7 @@ def _similar_bases(basis, points, lattice, coarse, effort):
                 for j, other in enumerate(chosen)
             )
         ]
-    ranked = []
+    ranked: list[tuple[float, int, NDArray[np.float64]]] = []
     for chosen in found:
         vectors = np.array(chosen)
         ours = vectors @ vectors.T
@@ -841,10 +932,10 @@ def _similar_bases(basis, points, lattice, coarse, effort):
             ranked.append((round(misfit, 3), len(ranked), vectors))
     ranked.sort(key=lambda entry: entry[:2])
     effort.is_cut |= len(ranked) > _MAX_RELATIONS
-    for *_, vectors in ranked[:_MAX_RELATIONS]:
+    for _, _, vectors in ranked[:_MAX_RELATIONS]:
         yield vectors
 
 
-def _cosine(a, b):
+def _cosine(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
     """Return the cosine of the angle between two vectors."""
-    return a @ b / np.sqrt((a @ a) * (b @ b))
+    return float(a @ b / np.sqrt((a @ a) * (b @ b)))

@@ -12,12 +12,14 @@ and the sides of double bonds.
 """
 
 from collections import Counter
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 from ase.data import covalent_radii
+from numpy.typing import NDArray
 
 from .elements import HYDROGEN, is_metal
-from .matching import isomorphism, to_nearest_image
+from .matching import Shape, isomorphism, to_nearest_image
 
 # The angle between two bonds differs by less than this (degrees) in units of the same
 # form. From a tetrahedron to a square it is 70, from an octahedron to a prism 45.
@@ -33,7 +35,7 @@ _DOUBLE_BOND = 0.93
 _ON_A_SIDE = 0.5
 
 
-def compare_forms(a, b):
+def compare_forms(a: Shape, b: Shape) -> str | None:
     """Compare the forms of two units with the same bonds.
 
     Parameters
@@ -51,7 +53,9 @@ def compare_forms(a, b):
     one, other = _Stiff(a), _Stiff(b)
     for sense, name in ((1, "same"), (-1, "mirrored")):
 
-        def agrees(i, j, partners, sense=sense):
+        def agrees(
+            i: int, j: int, partners: Mapping[int, int], sense: int = sense
+        ) -> bool:
             return _agree(one, other, i, j, partners, sense)
 
         if isomorphism(a, b, agrees=agrees) is not None:
@@ -70,8 +74,9 @@ class _Stiff:
         Bonds that do not turn, in both directions.
     """
 
-    def __init__(self, shape):
-        self.directions, self.doubles = [], set()
+    def __init__(self, shape: Shape) -> None:
+        self.directions: list[dict[int, NDArray[np.float64]]] = []
+        self.doubles: set[tuple[int, int]] = set()
         numbers = shape.numbers.tolist()
         degrees = [len(near) for near in shape.neighbors]
         for i, near in enumerate(shape.neighbors):
@@ -98,7 +103,14 @@ class _Stiff:
             self.directions.append(directions)
 
 
-def _agree(one, other, i, j, partners, sense):
+def _agree(
+    one: _Stiff,
+    other: _Stiff,
+    i: int,
+    j: int,
+    partners: Mapping[int, int],
+    sense: int,
+) -> bool:
     """Return whether an atom may correspond to another one, given the partners.
 
     Everything is checked in which the new pair of atoms takes part.
@@ -128,22 +140,30 @@ def _agree(one, other, i, j, partners, sense):
     )
 
 
-def _has_same_angles(one, other, center, near, new, known, sense):
+def _has_same_angles(
+    one: _Stiff,
+    other: _Stiff,
+    center: int,
+    near: Sequence[int],
+    new: int | None,
+    known: Mapping[int, int],
+    sense: int,
+) -> bool:
     """Compare the angles at an atom and the sense of its neighbors.
 
     With a `new` neighbor, only angles are compared in which it takes part.
     """
-    everything = near if new is None else [new, *near]
+    everything = [*near] if new is None else [new, *near]
     if len(everything) < 2:
         return True
-    ours, theirs = [], []
+    our_bonds, their_bonds = [], []
     for k in everything:
         their = other.directions[known[center]].get(known[k])
         if their is None:
             return True
-        ours.append(one.directions[center][k])
-        theirs.append(their)
-    ours, theirs = np.array(ours), np.array(theirs)
+        our_bonds.append(one.directions[center][k])
+        their_bonds.append(their)
+    ours, theirs = np.array(our_bonds), np.array(their_bonds)
     angles = [
         np.degrees(np.arccos(np.clip(x @ x.T, -1.0, 1.0)))
         for x in (ours, theirs)
@@ -158,7 +178,9 @@ def _has_same_angles(one, other, center, near, new, known, sense):
     return bool((volumes[0] * volumes[1] * sense >= 0)[has_sense].all())
 
 
-def _volumes(vectors, only_first):
+def _volumes(
+    vectors: NDArray[np.float64], only_first: bool
+) -> NDArray[np.float64]:
     """Return the volumes spanned by all triples of vectors.
 
     With `only_first`, those that contain the first vector.
@@ -172,18 +194,21 @@ def _volumes(vectors, only_first):
             for k in range(j + 1, n)
         ]
     ).T
-    return np.einsum(
+    volumes: NDArray[np.float64] = np.einsum(
         "ij,ij->i",
         vectors[first],
         np.cross(vectors[second], vectors[third]),
     )
+    return volumes
 
 
-def _has_same_sides(one, other, a, b, known):
+def _has_same_sides(
+    one: _Stiff, other: _Stiff, a: int, b: int, known: Mapping[int, int]
+) -> bool:
     """Return whether atoms are on the same sides of a double bond."""
     if (known[a], known[b]) not in other.doubles:
         return True
-    axis = one.directions[a].get(b), other.directions[known[a]][known[b]]
+    axis = one.directions[a][b], other.directions[known[a]][known[b]]
     for i, first in one.directions[a].items():
         for j, second in one.directions[b].items():
             if i in (a, b) or j in (a, b) or i not in known or j not in known:
@@ -201,7 +226,11 @@ def _has_same_sides(one, other, a, b, known):
     return True
 
 
-def _cosine_across(axis, first, second):
+def _cosine_across(
+    axis: NDArray[np.float64],
+    first: NDArray[np.float64],
+    second: NDArray[np.float64],
+) -> float:
     """Return the cosine of the angle between two vectors along an axis."""
     first = first - (first @ axis) * axis
     second = second - (second @ axis) * axis

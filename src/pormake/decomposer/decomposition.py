@@ -8,18 +8,24 @@ in the crystal. :meth:`Decomposition.verify` proves the answer, and
 
 import json
 from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Unpack
 
+import ase
 import numpy as np
 
+from ..assembly.framework import Framework
+from ..database import Database
 from ..database.net_identity import default_database
-from .contents import Inventory, take_stock, without
-from .crystal import read_crystal
+from ..rods_sheets.block_net import Block
+from .contents import Content, Inventory, take_stock, without
+from .crystal import Crystal, SetAside, read_crystal
 from .cutting import find_cuts
 from .elements import HYDROGEN
 from .errors import DecompositionError
-from .extension import find_extension_net
+from .extension import ExtensionNet, find_extension_net
 from .framework_net import FrameworkNet
 from .graph import add, copies_per_cell, reduce_cell, subtract
 from .hydrogen import with_hydrogen
@@ -28,28 +34,28 @@ from .matching import Colors
 from .network import find_network
 from .options import CONVENTIONS, POINTS_OF_EXTENSION, check_options
 from .periods import with_shortest_periods
-from .proof import prove
+from .proof import Proof, prove
 from .recognition import recognize, recognize_without_hydrogen
-from .redesign import Design
-from .units import find_units, take_apart
+from .redesign import BuildOptions, Design
+from .units import Part, Unit, UnitCopy, find_units, take_apart
 
 # Copies of a unit that differ by more than this (angstrom) are mentioned.
 _WORTH_MENTIONING = 0.1
 
 
 def decompose(
-    source,
+    source: str | Path | ase.Atoms | Framework,
     *,
-    convention="blocks",
-    block=None,
-    bonds="auto",
-    solvent="keep",
-    hydrogen="report",
-    hydrogen_bonds=False,
-    ambiguous="raise",
-    database=None,
-    name=None,
-):
+    convention: str = "blocks",
+    block: str | int | None = None,
+    bonds: str = "auto",
+    solvent: str = "keep",
+    hydrogen: str = "report",
+    hydrogen_bonds: bool = False,
+    ambiguous: str = "raise",
+    database: Database | None = None,
+    name: str | None = None,
+) -> "Decomposition":
     """Take a crystal apart into building blocks and their net.
 
     Parameters
@@ -137,7 +143,9 @@ def decompose(
     return _take_apart(crystal, stock, doubts, convention, database)
 
 
-def _judge_conflicts(crystal, stock, ambiguous):
+def _judge_conflicts(
+    crystal: Crystal, stock: Inventory, ambiguous: str
+) -> list[str]:
     """Refuse a framework whose atoms are not known, or say so.
 
     Returns
@@ -162,7 +170,7 @@ def _judge_conflicts(crystal, stock, ambiguous):
     return warnings
 
 
-def _find_name(unit, colors, with_rods):
+def _find_name(unit: Unit, colors: Colors, with_rods: bool) -> None:
     """Look for a unit among the bundled blocks and note the result."""
     known = recognize(unit.shape, colors, with_rods=with_rods)
     if known:
@@ -184,7 +192,13 @@ def _find_name(unit, colors, with_rods):
         )
 
 
-def _take_apart(crystal, stock, doubts, convention, database):
+def _take_apart(
+    crystal: Crystal,
+    stock: Inventory,
+    doubts: list[str],
+    convention: str,
+    database: Database | None,
+) -> "Decomposition":
     """Cut a crystal and describe its parts."""
     whole = crystal
     cuts = find_cuts(crystal.graph, crystal.atoms.numbers, convention)
@@ -199,22 +213,24 @@ def _take_apart(crystal, stock, doubts, convention, database):
     for unit in units:
         unit.count *= n_cells
         _find_name(unit, colors, with_rods)
-    owners = [[None] * len(part.fragments) for part in parts]
+    owners: list[dict[int, UnitCopy]] = [{} for _ in parts]
     for unit in units:
         for member in unit.members:
             owners[member.part][member.fragment] = (unit, member)
     if database is None:
         database = default_database()
-    frameworks = [
-        FrameworkNet(
-            crystal,
-            find_network(part, [unit.kind == "node" for unit, _ in owned]),
-            owned,
-            copies_per_cell(part.piece.lattice),
-            database,
+    frameworks = []
+    for part, owner in zip(parts, owners, strict=True):
+        owned = [owner[i] for i in range(len(part.fragments))]
+        frameworks.append(
+            FrameworkNet(
+                crystal,
+                find_network(part, [unit.kind == "node" for unit, _ in owned]),
+                owned,
+                copies_per_cell(part.piece.lattice),
+                database,
+            )
         )
-        for part, owned in zip(parts, owners, strict=True)
-    ]
     return Decomposition(
         whole,
         convention,
@@ -233,7 +249,7 @@ def _take_apart(crystal, stock, doubts, convention, database):
     )
 
 
-def _signs_of_defects(units):
+def _signs_of_defects(units: Sequence[Unit]) -> list[str]:
     """Name clusters that are like others but hold fewer linkers."""
     alike = defaultdict(list)
     for unit in units:
@@ -257,7 +273,9 @@ def _signs_of_defects(units):
     return found
 
 
-def _contacts_between_units(crystal, parts):
+def _contacts_between_units(
+    crystal: Crystal, parts: Sequence[Part]
+) -> list[str]:
     """Name long contacts that would change the net if they were bonds."""
     owner = {
         i: (p, fragment)
@@ -265,7 +283,7 @@ def _contacts_between_units(crystal, parts):
         for fragment in part.fragments
         for i in fragment.atoms
     }
-    found = {}
+    found: dict[tuple[str, str], float] = {}
     for i, j, image, distance in crystal.contacts:
         if i not in owner or j not in owner:
             continue
@@ -317,46 +335,46 @@ class Decomposition:
         Without ``ambiguous="accept"`` there are none.
     """
 
-    crystal: object
+    crystal: Crystal
     convention: str
-    units: list
-    frameworks: list
-    contents: list
-    warnings: list
-    proof: object = field(default=None, repr=False)
-    doubts: list = field(default_factory=list)
+    units: list[Unit]
+    frameworks: list[FrameworkNet]
+    contents: list[Content]
+    warnings: list[str]
+    proof: Proof | None = field(default=None, repr=False)
+    doubts: list[str] = field(default_factory=list)
 
     @property
-    def name(self):
+    def name(self) -> str:
         """str: Name of the crystal."""
         return self.crystal.name
 
     @property
-    def nodes(self):
+    def nodes(self) -> list[Unit]:
         """list of Unit: The units on the vertices of the net."""
         return [unit for unit in self.units if unit.kind == "node"]
 
     @property
-    def linkers(self):
+    def linkers(self) -> list[Unit]:
         """list of Unit: The units that join two others."""
         return [unit for unit in self.units if unit.kind == "linker"]
 
     @property
-    def net(self):
+    def net(self) -> FrameworkNet:
         """FrameworkNet: The net of the first framework."""
         return self.frameworks[0]
 
     @property
-    def n_frameworks(self):
+    def n_frameworks(self) -> int:
         """int: Number of separate frameworks that fill the crystal."""
         return sum(framework.copies for framework in self.frameworks)
 
     @property
-    def set_aside(self):
+    def set_aside(self) -> list[SetAside]:
         """list of SetAside: Positions in the file that are not atoms."""
         return self.crystal.set_aside
 
-    def find(self, name):
+    def find(self, name: str) -> list[Unit]:
         """Return the units with a name.
 
         Parameters
@@ -388,7 +406,7 @@ class Decomposition:
         )
         raise KeyError(f"{name!r} is no unit of {self.name}: {names}")
 
-    def verify(self, seconds=60.0):
+    def verify(self, seconds: float = 60.0) -> Proof:
         """Build the crystal again and compare every atom.
 
         Parameters
@@ -411,7 +429,7 @@ class Decomposition:
             self.proof = prove(self.frameworks, seconds)
         return self.proof
 
-    def nets(self):
+    def nets(self) -> dict[str, FrameworkNet | ExtensionNet | str]:
         """Return the net under every convention.
 
         Returns
@@ -422,7 +440,7 @@ class Decomposition:
             :class:`ExtensionNet`, by which frameworks with rods are usually
             named. There are no blocks for it.
         """
-        found = {}
+        found: dict[str, FrameworkNet | ExtensionNet | str] = {}
         for convention in CONVENTIONS:
             if convention == self.convention:
                 found[convention] = self.net
@@ -447,7 +465,7 @@ class Decomposition:
             found[POINTS_OF_EXTENSION] = str(error)
         return found
 
-    def replace(self, blocks):
+    def replace(self, blocks: Mapping[str, Block]) -> Design:
         """Exchange building units for others.
 
         Parameters
@@ -464,7 +482,7 @@ class Decomposition:
         """
         return Design(self, {}).replace(blocks)
 
-    def build(self, **options):
+    def build(self, **options: Unpack[BuildOptions]) -> Framework:
         """Build the framework from its blocks.
 
         Parameters
@@ -478,7 +496,7 @@ class Decomposition:
         """
         return Design(self, {}).build(**options)
 
-    def summary(self):
+    def summary(self) -> str:
         """Return the result as text.
 
         Returns
@@ -525,14 +543,15 @@ class Decomposition:
             lines += [f"  {line}" for line in str(self.proof).splitlines()]
         return "\n".join(lines)
 
-    def as_dict(self):
+    def as_dict(self) -> dict[str, Any]:
         """Return the result as plain data, for example for JSON.
 
         Returns
         -------
         dict
         """
-        data = {
+        # The values are what JSON knows, nested in several ways.
+        data: dict[str, Any] = {
             "name": self.name,
             "convention": self.convention,
             "units": [
@@ -601,7 +620,7 @@ class Decomposition:
             ]
         return data
 
-    def write(self, folder):
+    def write(self, folder: str | Path) -> list[Path]:
         """Write the building blocks, the nets and a summary into a folder.
 
         Parameters
@@ -635,7 +654,7 @@ class Decomposition:
         files[-1].write_text(self.summary() + "\n", encoding="utf-8")
         return files
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return units and net in one line."""
         units = ", ".join(
             f"{unit.known_as or unit.formula} ({unit.n_connection_points} X)"
@@ -644,7 +663,7 @@ class Decomposition:
         return f"Decomposition: {self.name}, {units}, {self.net.describe()}"
 
 
-def _line_of(unit):
+def _line_of(unit: Unit) -> str:
     """Return a unit as a line of the summary."""
     text = f"{unit.name}: {unit.formula}"
     if unit.known_as:
@@ -662,6 +681,6 @@ def _line_of(unit):
     return text
 
 
-def _number(value):
+def _number(value: float) -> float | None:
     """Return a number for JSON, which has no NaN."""
     return None if np.isnan(value) else round(float(value), 4)

@@ -8,16 +8,21 @@ net. A net has its name if there is a map between its edges and those of the kno
 """
 
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..database.net_identity import is_net
+from .crystal import Crystal
 from .elements import HYDROGEN
 from .errors import DecompositionError
-from .graph import HOME, add, lattice_basis, reduce_cell, subtract
+from .framework_net import FrameworkNet
+from .graph import HOME, Bond, Cell, add, lattice_basis, reduce_cell, subtract
 from .matching import fit
-from .units import shape_of
+from .network import Network
+from .units import Fragment, Member, Part, Unit, periodic, shape_of
 
 # Atoms except hydrogen, and connection points, farther than this (angstrom) from their
 # places belong to another block.
@@ -48,14 +53,14 @@ class LaidBack:
         bonds that were cut. In the order of ``ends``.
     """
 
-    atoms: np.ndarray
-    bonds: list
-    ends: list
-    offsets: np.ndarray
-    end_offsets: np.ndarray
+    atoms: NDArray[np.int64]
+    bonds: list[int]
+    ends: list[tuple[int, int]]
+    offsets: NDArray[np.float64]
+    end_offsets: NDArray[np.float64]
 
 
-def lay_back(crystal, framework):
+def lay_back(crystal: Crystal, framework: FrameworkNet) -> list[LaidBack]:
     """Lay all blocks of a framework back into the crystal.
 
     Parameters
@@ -106,7 +111,13 @@ def lay_back(crystal, framework):
     return laid
 
 
-def _lay_one(crystal, numbers, fragment, unit, member):
+def _lay_one(
+    crystal: Crystal,
+    numbers: Mapping[Bond, int],
+    fragment: Fragment,
+    unit: Unit,
+    member: Member,
+) -> LaidBack:
     """Lay one block on its place in the crystal."""
     block = unit.block
     is_real = block.atoms.numbers != 0
@@ -141,7 +152,8 @@ def _lay_one(crystal, numbers, fragment, unit, member):
 
     lattice = np.array(fragment.lattice, dtype=int).reshape(-1, 3)
     cells = np.array(fragment.cells, dtype=int)
-    held, ends = [], [None] * len(points)
+    held: list[int] = []
+    ends: dict[int, tuple[int, int]] = {}
     end_of = dict(zip(points.tolist(), member.points.tolist(), strict=True))
     atom_of = dict(zip(real.tolist(), member.atoms.tolist(), strict=True))
     for (a, b), vector in zip(
@@ -157,7 +169,7 @@ def _lay_one(crystal, numbers, fragment, unit, member):
                 raise DecompositionError(
                     f"a connection point of {unit.name} is at another atom"
                 )
-            if ends[end_of[b]] is not None:
+            if end_of[b] in ends:
                 raise DecompositionError(
                     f"a connection point of {unit.name} has several bonds"
                 )
@@ -175,27 +187,33 @@ def _lay_one(crystal, numbers, fragment, unit, member):
                 f"{unit.name} has a bond that the crystal does not have"
             )
         held.append(bond)
-    if None in ends:
+    if len(ends) < len(points):
         raise DecompositionError(f"a connection point of {unit.name} is loose")
     return LaidBack(
         member.atoms,
         held,
-        ends,
+        [ends[k] for k in range(len(points))],
         offsets[real],
         offsets[points][np.argsort(member.points)],
     )
 
 
-def _bond_vectors(unit):
+def _bond_vectors(unit: Unit) -> NDArray[np.float64]:
     """Return the vectors of all bonds of a block."""
     if unit.is_periodic:
-        return unit.block.bond_vectors
+        return periodic(unit.block).bond_vectors
     first, second = unit.block.bonds.reshape(-1, 2).T
     positions = unit.block.atoms.positions
-    return positions[second] - positions[first]
+    vectors: NDArray[np.float64] = positions[second] - positions[first]
+    return vectors
 
 
-def fit_period(unit, member, targets, lattice):
+def fit_period(
+    unit: Unit,
+    member: Member,
+    targets: NDArray[np.float64],
+    lattice: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
     """Turn one period of a rod or sheet onto its atoms in the crystal.
 
     Returns
@@ -221,7 +239,7 @@ def fit_period(unit, member, targets, lattice):
         )
         if (steps == before).all():
             break
-    moved = unit.block.lattice @ matrix
+    moved = periodic(unit.block).lattice @ matrix
     whole = np.rint(moved @ inverse)
     misfit = np.linalg.norm(moved - whole @ lattice, axis=1)
     if (
@@ -233,7 +251,14 @@ def fit_period(unit, member, targets, lattice):
     return matrix, steps
 
 
-def _judge(crystal, unit, member, offsets, real, points):
+def _judge(
+    crystal: Crystal,
+    unit: Unit,
+    member: Member,
+    offsets: NDArray[np.float64],
+    real: NDArray[np.int64],
+    points: NDArray[np.int64],
+) -> None:
     """Refuse a block that has another shape than the crystal there."""
     distances = np.linalg.norm(offsets, axis=1)
     is_hydrogen = unit.block.atoms.numbers == HYDROGEN
@@ -253,7 +278,11 @@ def _judge(crystal, unit, member, offsets, real, points):
     )
 
 
-def follow_edges(crystal, framework, laid=None):
+def follow_edges(
+    crystal: Crystal,
+    framework: FrameworkNet,
+    laid: Sequence[LaidBack] | None = None,
+) -> NDArray[np.float64]:
     """Compare the net of a framework with the bonds between its blocks.
 
     Parameters
@@ -277,7 +306,8 @@ def follow_edges(crystal, framework, laid=None):
         If the edges are others than those of the crystal, with the reason.
     """
     network, part = framework.network, framework.network.part
-    used, visited, gaps = Counter(), Counter(network.vertices), []
+    used: Counter[int] = Counter()
+    visited, gaps = Counter(network.vertices), []
     for edge in network.edges:
         here, cell = network.vertices[edge.ends[0]], HOME
         stops = [(step.fragment, step.cell) for step in edge.steps]
@@ -302,7 +332,12 @@ def follow_edges(crystal, framework, laid=None):
     return np.array(gaps)
 
 
-def _follow(crystal, part, start, goal):
+def _follow(
+    crystal: Crystal,
+    part: Part,
+    start: tuple[int, Cell, int],
+    goal: tuple[int, Cell, int],
+) -> None:
     """Check that a step of an edge is a bond between the two units."""
     (here, cell, p), (there, place, q) = start, goal
     one, other = part.fragments[here], part.fragments[there]
@@ -322,17 +357,17 @@ def _follow(crystal, part, start, goal):
         raise DecompositionError("an edge of the net leads into another cell")
 
 
-def _check_lattice(network):
+def _check_lattice(network: Network) -> None:
     """Check that the net repeats as the framework does."""
     cells = np.array([edge.cell for edge in network.edges]).reshape(-1, 3)
-    rows = network.basis[: network.rank].tolist()
+    rows = [(a, b, c) for a, b, c in network.basis[: network.rank].tolist()]
     if (network.images @ network.basis != cells).any() or lattice_basis(
         rows
     ) != lattice_basis(network.part.piece.lattice):
         raise DecompositionError("the net repeats in another way")
 
 
-def misnamed(framework):
+def misnamed(framework: FrameworkNet) -> list[str]:
     """Return the names of a framework that belong to another net.
 
     Parameters
@@ -345,10 +380,10 @@ def misnamed(framework):
     list of str
         Empty if all are right, or if there are none.
     """
-    if not framework.names:
+    names = framework.names
+    graph = framework.graph if names else None
+    if graph is None:
         return []
     return [
-        name
-        for name in framework.names
-        if not is_net(framework.graph, name, framework.database)
+        name for name in names if not is_net(graph, name, framework.database)
     ]

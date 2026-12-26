@@ -17,14 +17,16 @@ as a carboxylate and an aromatic ring, prefer to be coplanar.
 """
 
 import itertools
-from collections import defaultdict
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 
 import numpy as np
+from numpy.typing import NDArray
 
-from ..assembly.twist import MAX_CHAIN_BEND, MAX_OUT_OF_PLANE_SPREAD, unit
-from ..blocks.periodic_block import PeriodicBlock, nearest
+from ..assembly.twist import MAX_CHAIN_BEND, unit
+from ..blocks.periodic_block import nearest
+from .sites import Sites
 
 # Angstrom. Bending a bond by 0.1 rad costs roughly as much energy as
 # stretching it by 0.05 angstrom.
@@ -41,6 +43,7 @@ TWIST_WEIGHT = 0.01
 # Square angstrom. A linker may turn about its axis if the misfit changes by
 # less than this in a full turn.
 FREE_TURN = 1e-4
+
 # How strongly a linker keeps the orientation it was found in where the
 # connection points leave it free, relative to their pull (square angstrom).
 # Much more than rounding errors and much less than any real difference.
@@ -54,59 +57,6 @@ SAME_MISFIT = 1e-6
 # mutual distances differ by less than this (angstrom).
 PORT_TOLERANCE = 0.3
 
-
-@dataclass(frozen=True)
-class Sites:
-    """The connection points of a block.
-
-    Attributes
-    ----------
-    points : numpy.ndarray of shape (n, 3)
-        Positions of the ``X`` atoms.
-    directions : numpy.ndarray of shape (n, 3)
-        Unit vectors out of the block, along the bond to each ``X`` atom.
-    normals : numpy.ndarray of shape (n, 3)
-        Unit normal of the planar group at each point, zero if there is none.
-        A plane has no front, so the sign has no meaning.
-    anchors : numpy.ndarray of int, shape (n,)
-        Index of the atom each ``X`` atom is bonded to.
-    lengths : numpy.ndarray of shape (n,)
-        Length of that bond.
-    """
-
-    points: np.ndarray
-    directions: np.ndarray
-    normals: np.ndarray
-    anchors: np.ndarray
-    lengths: np.ndarray
-
-    @property
-    def anchor_points(self):
-        """numpy.ndarray of shape (n, 3): Positions of the anchors."""
-        return self.points - self.lengths[:, np.newaxis] * self.directions
-
-    def moved(self, matrix, shift=0.0):
-        """Return the sites after a rotation or reflection and a shift."""
-        return Sites(
-            self.points @ matrix + shift,
-            self.directions @ matrix,
-            self.normals @ matrix,
-            self.anchors,
-            self.lengths,
-        )
-
-    def ordered(self, order):
-        """Return some of the sites in the given order."""
-        order = list(order)
-        return Sites(
-            self.points[order],
-            self.directions[order],
-            self.normals[order],
-            self.anchors[order],
-            self.lengths[order],
-        )
-
-
 # Stands for a linker where two blocks are bonded directly: both of its ends
 # are the middle of that bond.
 NO_LINKER = Sites(
@@ -116,101 +66,6 @@ NO_LINKER = Sites(
     anchors=np.zeros(2, dtype=int),
     lengths=np.zeros(2),
 )
-
-
-def block_sites(block):
-    """Return the connection points of a finite or periodic block.
-
-    Parameters
-    ----------
-    block : BuildingBlock or PeriodicBlock
-        The block.
-
-    Returns
-    -------
-    Sites
-        In the order of ``block.connection_point_indices``.
-
-    Raises
-    ------
-    ValueError
-        If a connection point is not bonded to exactly one atom.
-    """
-    positions = block.atoms.positions
-    if isinstance(block, PeriodicBlock):
-        bonds, vectors = block.bonds, block.bond_vectors
-    else:
-        bonds, _ = distinct_bonds(block)
-        vectors = positions[bonds[:, 1]] - positions[bonds[:, 0]]
-
-    bonded = defaultdict(list)
-    for (i, j), vector in zip(bonds.tolist(), vectors, strict=True):
-        bonded[i].append((j, vector))
-        bonded[j].append((i, -vector))
-
-    directions, normals, anchors, lengths = [], [], [], []
-    for point in block.connection_point_indices:
-        if len(bonded[point]) != 1:
-            raise ValueError(
-                f"{block.name}: connection point {point} has "
-                f"{len(bonded[point])} bonds, not 1"
-            )
-        anchor, inward = bonded[point][0]
-        anchors.append(anchor)
-        lengths.append(np.linalg.norm(inward))
-        directions.append(-unit(inward))
-        normals.append(_group_normal(bonded, point))
-    return Sites(
-        positions[block.connection_point_indices],
-        np.array(directions).reshape(-1, 3),
-        np.array(normals).reshape(-1, 3),
-        np.array(anchors, dtype=int),
-        np.array(lengths),
-    )
-
-
-def distinct_bonds(bb):
-    """Return bonds and bond types of a finite block, each bond once.
-
-    Some files of the database list a bond in both directions.
-    """
-    bonds = np.sort(np.asarray(bb.bonds), axis=1)
-    bonds, first = np.unique(bonds, axis=0, return_index=True)
-    return bonds, [bb.bond_types[k] for k in first]
-
-
-def _group_normal(bonded, point):
-    """Return the unit normal of the planar group next to a connection point.
-
-    Straight chains such as an alkyne are followed to their end, since they
-    are conjugated with what comes after. The counterpart in
-    :mod:`~pormake.assembly.twist` goes by atoms instead of bonds, which cannot tell
-    the periodic images of a neighbor apart.
-    """
-    visited = {point}
-    atom, inward = bonded[point][0]
-    while atom not in visited:
-        visited.add(atom)
-        others = list(bonded[atom])
-        back = next(
-            k for k, (_, v) in enumerate(others) if np.allclose(v, -inward)
-        )
-        others.pop(back)
-        if not others:
-            break
-        bonds = np.array([unit(-inward), *(unit(v) for _, v in others)])
-        if len(others) == 1 and bonds[0] @ bonds[1] < -np.cos(
-            np.radians(MAX_CHAIN_BEND)
-        ):
-            atom, inward = others[0]
-            continue
-        spread, axes = np.linalg.eigh(bonds.T @ bonds)
-        if spread[0] < MAX_OUT_OF_PLANE_SPREAD * spread[1]:
-            normal = axes[:, 0]
-            # The library that finds it is free to return either sign.
-            return normal * np.sign(normal[np.argmax(np.abs(normal) > 1e-3)])
-        break
-    return np.zeros(3)
 
 
 @dataclass(frozen=True)
@@ -226,12 +81,12 @@ class Linker:
     sites: Sites
 
     @property
-    def size(self):
+    def size(self) -> int:
         """int: Number of connection points at each of the two ends."""
         return len(self.sites.points) // 2
 
     @cached_property
-    def is_straight(self):
+    def is_straight(self) -> bool:
         """bool: Whether it can turn about its axis without moving its ends.
 
         The bonds at both ends have to lie on the line between them. That they
@@ -248,17 +103,19 @@ class Linker:
         return bool(along[0] < -limit and along[1] > limit)
 
     @cached_property
-    def has_planes(self):
+    def has_planes(self) -> bool:
         """bool: Whether it has a planar group at both ends."""
         return bool(np.abs(self.sites.normals).max(axis=1).all())
 
     @cached_property
-    def known_ways(self):
+    def known_ways(
+        self,
+    ) -> dict[tuple[tuple[int, ...], bytes], list[list[int]]]:
         """dict: Results of the search for places of its ends."""
         return {}
 
     @cached_property
-    def splits(self):
+    def splits(self) -> list[tuple[tuple[int, ...], tuple[int, ...]]]:
         """list of tuple: All ways to divide the points into two ends."""
         if self.sites is NO_LINKER:
             return [((0,), (1,))]
@@ -269,7 +126,7 @@ class Linker:
         ]
 
     @cached_property
-    def has_offset(self):
+    def has_offset(self) -> bool:
         """bool: Whether its two ends are not in line with its bonds.
 
         If such a linker turns about its bonds, one block moves around the
@@ -277,7 +134,13 @@ class Linker:
         """
         return self.size == 1 and not self.is_straight
 
-    def orientations(self, order, targets, along, crosswise=False):
+    def orientations(
+        self,
+        order: Sequence[int],
+        targets: Sites,
+        along: NDArray[np.float64],
+        crosswise: bool = False,
+    ) -> list[NDArray[np.float64]]:
         """Return how to lay the linker between blocks that may move apart.
 
         Only the directions of the bonds count then. If those at both ends lie
@@ -327,7 +190,9 @@ class Linker:
             angles = [angle + np.pi / 2 for angle in angles]
         return [frame.T @ _turn(angle) @ new_frame for angle in angles]
 
-    def placed(self, link, targets):
+    def placed(
+        self, link: "Link", targets: Sites
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Return how to lay the linker onto connection points.
 
         Parameters
@@ -358,7 +223,13 @@ class Linker:
         shift = targets.points.mean(axis=0) - own.points.mean(axis=0) @ matrix
         return matrix, shift
 
-    def _aligned(self, own, targets, matrix, reference):
+    def _aligned(
+        self,
+        own: Sites,
+        targets: Sites,
+        matrix: NDArray[np.float64],
+        reference: NDArray[np.float64],
+    ) -> NDArray[np.float64]:
         """Return the rotation of a straight linker with its best twist.
 
         Of the two twists that make planes coplanar, it keeps the one that is
@@ -375,7 +246,13 @@ class Linker:
             (lambda option: -np.sum(option * reference), SAME_MISFIT),
         )[0]
 
-    def turned(self, order, matrix, shift, angle):
+    def turned(
+        self,
+        order: Sequence[int],
+        matrix: NDArray[np.float64],
+        shift: NDArray[np.float64],
+        angle: float,
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Return a placement turned about the line between two ends.
 
         This moves the ends of the bonds of a linker with two connection
@@ -400,13 +277,18 @@ class Linker:
         return new_matrix, shift + center @ (matrix - new_matrix)
 
 
-def _turn(angle):
+def _turn(angle: float) -> NDArray[np.float64]:
     """Return the matrix that turns row vectors about x by an angle."""
     cos, sin = np.cos(angle), np.sin(angle)
     return np.array([[1.0, 0.0, 0.0], [0.0, cos, sin], [0.0, -sin, cos]])
 
 
-def _pulls(own, targets, frame, new_frame):
+def _pulls(
+    own: Sites,
+    targets: Sites,
+    frame: NDArray[np.float64],
+    new_frame: NDArray[np.float64],
+) -> tuple[complex, complex]:
     """Return what turns a linker about its axis.
 
     Parameters
@@ -440,7 +322,7 @@ def _pulls(own, targets, frame, new_frame):
     return 2 * BEND_LENGTH**2 * bend, TWIST_WEIGHT * pull
 
 
-def _best_angles(bend, pull):
+def _best_angles(bend: complex, pull: complex) -> list[float]:
     """Return the angles from 0 to 360 degrees at which a linker lies best.
 
     These are the one or two minima of the misfit that :func:`_pulls` gives, in
@@ -453,7 +335,7 @@ def _best_angles(bend, pull):
         # A tiny leading coefficient would spoil all roots.
         pull = 0.0
 
-    def misfit(angle):
+    def misfit(angle: float) -> tuple[float, float]:
         """Return the misfit and its second derivative."""
         z = np.exp(-1j * angle)
         first, second = np.real(bend * z), np.real(pull * z**2)
@@ -468,7 +350,9 @@ def _best_angles(bend, pull):
     return ranked(sorted(minima), (lambda angle: misfit(angle)[0], SAME_MISFIT))
 
 
-def _axis_frame(axis, up=None):
+def _axis_frame(
+    axis: NDArray[np.float64], up: NDArray[np.float64] | None = None
+) -> NDArray[np.float64]:
     """Return a right-handed frame, as rows, whose first vector is an axis.
 
     The second one is at right angles to ``up``, if given and not parallel to
@@ -481,12 +365,18 @@ def _axis_frame(axis, up=None):
     return np.array([axis, side, np.cross(axis, side)])
 
 
-def _across(vectors, frame):
+def _across(
+    vectors: NDArray[np.float64], frame: NDArray[np.float64]
+) -> NDArray[np.complex128]:
     """Return the parts of vectors across an axis as complex numbers."""
-    return vectors @ frame[1] + 1j * (vectors @ frame[2])
+    real: NDArray[np.float64] = vectors @ frame[1]
+    imaginary: NDArray[np.float64] = vectors @ frame[2]
+    return real + 1j * imaginary
 
 
-def twist(normals, frame):
+def twist(
+    normals: NDArray[np.float64], frame: NDArray[np.float64]
+) -> NDArray[np.complex128]:
     """Return planes, given by their normals, as twists about an axis.
 
     A plane that contains the axis is described by the angle ``t`` of its
@@ -510,13 +400,13 @@ def twist(normals, frame):
 
 
 def superpose(
-    points,
-    directions,
-    target_points,
-    target_directions,
-    references,
-    ends=None,
-):
+    points: NDArray[np.float64],
+    directions: NDArray[np.float64],
+    target_points: NDArray[np.float64],
+    target_directions: NDArray[np.float64],
+    references: NDArray[np.float64],
+    ends: int | None = None,
+) -> NDArray[np.float64]:
     """Return the rotations that lay connection points onto others.
 
     Parameters
@@ -580,9 +470,9 @@ class Link:
     second: tuple[int, ...]
     first_shifts: tuple[tuple[int, ...], ...]
     second_shifts: tuple[tuple[int, ...], ...]
-    matrix: np.ndarray = field(compare=False)
+    matrix: NDArray[np.float64] = field(compare=False)
 
-    def moved(self, shift):
+    def moved(self, shift: NDArray[np.int64]) -> "Link":
         """Return the link to the second block ``shift`` periods further."""
         return replace(
             self,
@@ -609,20 +499,20 @@ class Joint:
     """
 
     links: tuple[Link, ...]
-    displacement: np.ndarray
+    displacement: NDArray[np.float64]
     cost: float
 
 
 def find_joints(
-    first,
-    first_ports,
-    second,
-    second_ports,
-    linker,
-    lattice,
-    crosswise=False,
-    check=None,
-):
+    first: Sites,
+    first_ports: list[int],
+    second: Sites,
+    second_ports: list[int],
+    linker: Linker,
+    lattice: NDArray[np.float64],
+    crosswise: bool = False,
+    check: Callable[[], None] | None = None,
+) -> list[Joint]:
     """Find the ways to join two blocks along one edge of the net.
 
     Every connection point listed is used exactly once per period.
@@ -662,7 +552,7 @@ def find_joints(
         crosswise,
         check,
     )
-    joints = []
+    joints: list[Joint] = []
     for reference in trials:
         check()
         if first_ports[0] not in reference.link.first:
@@ -675,7 +565,10 @@ def find_joints(
     return ranked(joints, (lambda joint: joint.cost, SAME_MISFIT))
 
 
-def ranked(items, *criteria):
+def ranked[Item](
+    items: Sequence[Item],
+    *criteria: tuple[Callable[[Item], float], float],
+) -> list[Item]:
     """Sort items such that rounding errors do not decide.
 
     Parameters
@@ -708,7 +601,7 @@ def ranked(items, *criteria):
     return result
 
 
-def _is_equivalent(joint, other):
+def _is_equivalent(joint: Joint, other: Joint) -> bool:
     """Return whether two joints differ at most by the ends of the linkers."""
     pairs, other_pairs = (
         {(frozenset(link.first), frozenset(link.second)) for link in j.links}
@@ -726,7 +619,7 @@ class _Trial:
     """A single linker between two blocks that are free to move apart."""
 
     link: Link
-    displacement: np.ndarray
+    displacement: NDArray[np.float64]
     cost: float
 
 
@@ -743,7 +636,9 @@ class _Ports:
         Lattice vectors of the block.
     """
 
-    def __init__(self, sites, ports, lattice):
+    def __init__(
+        self, sites: Sites, ports: list[int], lattice: NDArray[np.float64]
+    ) -> None:
         nearby = itertools.product((0, -1, 1), repeat=len(lattice))
         # Every port in its own period, and in those next to it.
         self.places = [(port, shift) for shift in nearby for port in ports]
@@ -755,7 +650,9 @@ class _Ports:
         # The same for a block in another orientation.
         self.key = self.distances.round(4).tobytes()
 
-    def placements(self, linker, end):
+    def placements(
+        self, linker: Linker, end: tuple[int, ...]
+    ) -> Iterator[tuple[tuple[int, ...], tuple[tuple[int, ...], ...]]]:
         """Find ports that match one end of a linker.
 
         Parameters
@@ -776,9 +673,12 @@ class _Ports:
         if key not in known:
             known[key] = self._find_ways(linker.sites.points[list(end)])
         for way in known[key]:
-            yield tuple(zip(*(self.places[c] for c in way), strict=True))
+            yield (
+                tuple(self.places[c][0] for c in way),
+                tuple(self.places[c][1] for c in way),
+            )
 
-    def _find_ways(self, points):
+    def _find_ways(self, points: NDArray[np.float64]) -> list[list[int]]:
         """Return the numbers of the places that match some points."""
         lengths = np.linalg.norm(points[:, np.newaxis] - points, axis=-1)
         ways = [[place] for place in range(self.n_home)]
@@ -792,7 +692,7 @@ class _Ports:
         ways.sort(key=lambda way: ([c % n for c in way], [c // n for c in way]))
         return ways
 
-    def _next(self, way, lengths):
+    def _next(self, way: list[int], lengths: NDArray[np.float64]) -> list[int]:
         """Return the places at some distances from those that were chosen."""
         misfit = np.abs(self.distances[way] - lengths[:, np.newaxis])
         # Points that both fit to the first one may be off by twice as much.
@@ -800,21 +700,23 @@ class _Ports:
         used = {place % self.n_home for place in way}
         return [
             place
-            for place in np.flatnonzero(misfit.max(axis=0) < PORT_TOLERANCE)
+            for place in np.flatnonzero(
+                misfit.max(axis=0) < PORT_TOLERANCE
+            ).tolist()
             if place % self.n_home not in used
         ]
 
 
 def _trials(
-    first,
-    first_ports,
-    second,
-    second_ports,
-    linker,
-    lattice,
-    crosswise,
-    check,
-):
+    first: Sites,
+    first_ports: list[int],
+    second: Sites,
+    second_ports: list[int],
+    linker: Linker,
+    lattice: NDArray[np.float64],
+    crosswise: bool,
+    check: Callable[[], None],
+) -> list[_Trial]:
     """Return all ways to put a single linker between two blocks."""
     q = linker.size
     trials = []
@@ -825,12 +727,12 @@ def _trials(
         placements = list(starts.placements(linker, one))
         if not placements:
             continue
-        placements = itertools.product(
+        pairs = itertools.product(
             placements, list(stops.placements(linker, two))
         )
         order = one + two
         own = linker.sites.ordered(order)
-        for (ports, shifts), (other_ports, other_shifts) in placements:
+        for (ports, shifts), (other_ports, other_shifts) in pairs:
             # The orientation is not known yet.
             link = Link(
                 order, ports, other_ports, shifts, other_shifts, np.eye(3)
@@ -850,7 +752,9 @@ def _trials(
     return trials
 
 
-def joined(link, first, second, lattice):
+def joined(
+    link: Link, first: Sites, second: Sites, lattice: NDArray[np.float64]
+) -> Sites:
     """Return the connection points of two blocks that a link connects."""
     one, two = first.ordered(link.first), second.ordered(link.second)
     return Sites(
@@ -867,7 +771,7 @@ def joined(link, first, second, lattice):
     )
 
 
-def joint_cost(linker, link, targets):
+def joint_cost(linker: Linker, link: Link, targets: Sites) -> float:
     """Return the misfit of a linker in square angstrom, twist included."""
     matrix, shift = linker.placed(link, targets)
     own = linker.sites.ordered(link.order).moved(matrix, shift)
@@ -876,14 +780,16 @@ def joint_cost(linker, link, targets):
     )
 
 
-def joint_misfit(own, targets):
+def joint_misfit(own: Sites, targets: Sites) -> np.float64:
     """Return the squared gaps and bends of a placed linker (angstrom)."""
     return np.sum((own.points - targets.points) ** 2) + BEND_LENGTH**2 * np.sum(
         (own.directions + targets.directions) ** 2
     )
 
 
-def twist_mismatches(linker, own, targets):
+def twist_mismatches(
+    linker: Linker, own: Sites, targets: Sites
+) -> NDArray[np.float64]:
     """Return ``1 - cos(2 * angle)`` between the planes at each joint.
 
     Without a linker, or with one that has no planes itself, the planes of
@@ -902,7 +808,13 @@ def twist_mismatches(linker, own, targets):
     return np.array(mismatches)
 
 
-def _complete(reference, trials, first_ports, second_ports, lattice):
+def _complete(
+    reference: _Trial,
+    trials: list[_Trial],
+    first_ports: list[int],
+    second_ports: list[int],
+    lattice: NDArray[np.float64],
+) -> Joint | None:
     """Extend one linker to a full set for the same displacement.
 
     Returns ``None`` if some connection points are left over.

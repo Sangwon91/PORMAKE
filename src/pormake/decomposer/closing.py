@@ -6,9 +6,11 @@ the line between its neighbors, and how it leans. This module uses that, and kno
 nothing about atoms.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, identity
 from scipy.sparse.linalg import spsolve
 from scipy.spatial.transform import Rotation
@@ -40,12 +42,14 @@ class Contact:
         Translation of the second body.
     """
 
-    bodies: tuple
-    points: tuple
-    offset: np.ndarray
+    bodies: tuple[int, int]
+    points: tuple[list[int], list[int]]
+    offset: NDArray[np.float64]
 
 
-def close_contacts(bodies, contacts):
+def close_contacts(
+    bodies: Sequence[NDArray[np.float64]], contacts: Sequence[Contact]
+) -> list[tuple[NDArray[np.float64], NDArray[np.float64]]]:
     """Return how to move bodies so that their contacts close.
 
     Parameters
@@ -66,7 +70,9 @@ def close_contacts(bodies, contacts):
     moves = [(np.eye(3), np.zeros(3)) for _ in bodies]
     placed = [np.array(points, dtype=float) for points in bodies]
 
-    def move(b, matrix, shift):
+    def move(
+        b: int, matrix: NDArray[np.float64], shift: NDArray[np.float64]
+    ) -> None:
         """Move one body."""
         placed[b] = placed[b] @ matrix + shift
         before, start = moves[b]
@@ -89,7 +95,12 @@ def close_contacts(bodies, contacts):
     return moves
 
 
-def _axles(placed, contacts):
+def _axles(
+    placed: Sequence[NDArray[np.float64]], contacts: Sequence[Contact]
+) -> dict[
+    int,
+    tuple[list[NDArray[np.float64]], NDArray[np.float64], NDArray[np.float64]],
+]:
     """Return what is known about the turn of bodies between two others.
 
     Returns
@@ -98,7 +109,9 @@ def _axles(placed, contacts):
         Maps a body to the two ends of its axis, its points, and where they
         belong. Gaps between the ends do not count.
     """
-    ends = [[] for _ in placed]
+    ends: list[list[tuple[NDArray[np.float64], NDArray[np.float64]]]] = [
+        [] for _ in placed
+    ]
     for contact in contacts:
         first, second = (
             placed[b][points]
@@ -125,7 +138,11 @@ def _axles(placed, contacts):
     return axles
 
 
-def _turn_about(axis, points, targets):
+def _turn_about(
+    axis: Sequence[NDArray[np.float64]],
+    points: NDArray[np.float64],
+    targets: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]] | None:
     """Return the turn about an axis that brings points closest to targets."""
     origin, stop = axis
     direction = (stop - origin) / np.linalg.norm(stop - origin)
@@ -142,7 +159,11 @@ def _turn_about(axis, points, targets):
     return matrix, origin - origin @ matrix
 
 
-def _step(placed, centers, contacts):
+def _step(
+    placed: Sequence[NDArray[np.float64]],
+    centers: Sequence[NDArray[np.float64]],
+    contacts: Sequence[Contact],
+) -> NDArray[np.float64]:
     """Return a small shift and turn of every body that narrows the gaps.
 
     It solves the linear least-squares problem for small turns.
@@ -180,4 +201,7 @@ def _step(placed, centers, contacts):
         shape=(n_rows, n),
     ).tocsr()
     normal = (matrix.T @ matrix + _REST * identity(n)).tocsc()
-    return spsolve(normal, matrix.T @ np.concatenate(gaps)).reshape(-1, 6)
+    steps: NDArray[np.float64] = spsolve(
+        normal, matrix.T @ np.concatenate(gaps)
+    )
+    return steps.reshape(-1, 6)

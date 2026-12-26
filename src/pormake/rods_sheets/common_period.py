@@ -4,15 +4,21 @@ Two rods that run side by side repeat together only if some number of periods of
 as long as some number of periods of the other.
 """
 
-import numpy as np
+from collections.abc import Mapping
 
+import numpy as np
+from numpy.typing import NDArray
+
+from ..blocks.periodic_block import PeriodicBlock
 from .block_net import MAX_STRAIN, PeriodicBuildError
 
 # Periods of a block that may be joined to reach one common to all blocks.
 MAX_REPEATS = 4
 
 
-def with_common_period(blocks):
+def with_common_period(
+    blocks: Mapping[int, PeriodicBlock],
+) -> tuple[dict[int, PeriodicBlock], dict[int, float]]:
     """Repeat and stretch blocks until all have the same lattice.
 
     Parameters
@@ -74,11 +80,14 @@ def with_common_period(blocks):
     return adapted, strains
 
 
-def _common_multiple(lengths, names):
+def _common_multiple(
+    lengths: NDArray[np.float64], names: list[str]
+) -> NDArray[np.int64]:
     """Return small multiples of some periods that agree with each other."""
     best = None
     for first in range(1, MAX_REPEATS + 1):
-        repeats = np.rint(first * lengths[0] / lengths).astype(int)
+        ratios = np.rint(first * lengths[0] / lengths)
+        repeats: NDArray[np.int64] = ratios.astype(int)
         if repeats.min() < 1 or repeats.max() > MAX_REPEATS:
             continue
         multiples = repeats * lengths

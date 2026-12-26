@@ -6,13 +6,16 @@ to the acceptor. A hydrogen atom with two neighbors that are no metal atoms ther
 always means a hydrogen bond.
 """
 
+from collections.abc import Sequence
 from dataclasses import replace
+from typing import NamedTuple
 
 import numpy as np
 
 from ..assembly.contacts import touching_pairs
+from .crystal import Crystal
 from .elements import HYDROGEN, is_metal
-from .graph import HOME, subtract
+from .graph import HOME, BondGraph, Cell, subtract
 
 # Largest distance (angstrom) between the heavy atoms, and smallest angle (degrees) at
 # the hydrogen atom, of strong and medium hydrogen bonds between N and O.
@@ -26,7 +29,29 @@ _DONOR_HYDROGEN = 1.0
 _NITROGEN, _OXYGEN = 7, 8
 
 
-def is_hydrogen_bonded(graph, numbers, i):
+class HydrogenBond(NamedTuple):
+    """A hydrogen bond between two molecules.
+
+    Attributes
+    ----------
+    donor, hydrogen, acceptor : int
+        Atoms of the crystal.
+    image : (int, int, int)
+        Cell of the acceptor relative to the hydrogen atom.
+    length : float
+        Distance between donor and acceptor (angstrom).
+    """
+
+    donor: int
+    hydrogen: int
+    acceptor: int
+    image: Cell
+    length: float
+
+
+def is_hydrogen_bonded(
+    graph: BondGraph, numbers: Sequence[int], i: int
+) -> bool:
     """Return whether an atom is hydrogen between two atoms but metal atoms."""
     return (
         numbers[i] == HYDROGEN
@@ -34,7 +59,7 @@ def is_hydrogen_bonded(graph, numbers, i):
     )
 
 
-def find_hydrogen_bonds(crystal):
+def find_hydrogen_bonds(crystal: Crystal) -> list[HydrogenBond]:
     """Return the hydrogen bonds between different molecules.
 
     Parameters
@@ -44,13 +69,12 @@ def find_hydrogen_bonds(crystal):
 
     Returns
     -------
-    list of (int, int, int, tuple, float)
-        Donor, hydrogen atom and acceptor, the image of the acceptor relative to
-        the hydrogen atom, and the distance between donor and acceptor.
+    list of HydrogenBond
+        One for each hydrogen atom, in the order of these.
     """
     graph, numbers = crystal.graph, crystal.atoms.numbers.tolist()
     cell, positions = crystal.atoms.cell.array, crystal.atoms.positions
-    donors = {}
+    donors: dict[int, list[tuple[int, Cell]]] = {}
     for h, number in enumerate(numbers):
         if number == HYDROGEN and len(graph.neighbors[h]) == 1:
             ((d, image, _),) = graph.neighbors[h]
@@ -67,7 +91,7 @@ def find_hydrogen_bonds(crystal):
     first, second, lengths, images = touching_pairs(
         positions[polar], cell, np.full(len(polar), MAX_LENGTH / 2)
     )
-    best = {}
+    best: dict[int, HydrogenBond] = {}
     for d, a, length, image in zip(
         polar[first].tolist(),
         polar[second].tolist(),
@@ -89,12 +113,12 @@ def find_hydrogen_bonds(crystal):
             cosine = -out @ onward / np.linalg.norm(onward) / _DONOR_HYDROGEN
             if np.degrees(np.arccos(np.clip(cosine, -1, 1))) < MIN_ANGLE:
                 continue
-            if h not in best or length < best[h][4]:
-                best[h] = d, h, a, subtract(image, step), length
+            if h not in best or length < best[h].length:
+                best[h] = HydrogenBond(d, h, a, subtract(image, step), length)
     return [best[h] for h in sorted(best)]
 
 
-def _accepts(graph, numbers, i):
+def _accepts(graph: BondGraph, numbers: Sequence[int], i: int) -> bool:
     """Return whether an atom has a pair of electrons to offer.
 
     Oxygen always has. Nitrogen has it with two neighbors, as in pyridine.
@@ -102,14 +126,16 @@ def _accepts(graph, numbers, i):
     return numbers[i] == _OXYGEN or len(graph.neighbors[i]) < 3
 
 
-def with_hydrogen_bonds(crystal, found):
+def with_hydrogen_bonds(
+    crystal: Crystal, found: Sequence[HydrogenBond]
+) -> Crystal:
     """Return a crystal in which hydrogen bonds are bonds.
 
     Parameters
     ----------
     crystal : Crystal
         Atoms and bonds.
-    found : list
+    found : list of HydrogenBond
         Result of :func:`find_hydrogen_bonds`.
 
     Returns

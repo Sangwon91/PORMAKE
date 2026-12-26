@@ -14,7 +14,7 @@ from ..packing.packing import (
     max_interpenetration,
     stack_layers,
 )
-from .messages import SelectionError, allow_more
+from .messages import Facts, SelectionError, allow_more
 
 #: Largest number of nets in each other, as far as the functions look for it.
 MAX_NETS = 20
@@ -53,7 +53,7 @@ class Packing:
     nets: int = 1
     inverted: bool = False
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Refuse what the functions would ignore."""
         if self.stacking and self.stacking not in STACKINGS:
             raise SelectionError(
@@ -132,16 +132,23 @@ class Packing:
                 f"This packing would have {n_atoms} atoms. The web page "
                 f"builds at most {max_atoms}." + allow_more("--max-atoms")
             )
+        packed: Framework
         try:
             if self.stacking:
-                return stack_layers(framework, self.stacking, **self._options())
-            return interpenetrate(framework, self.nets, inverted=self.inverted)
+                packed = stack_layers(
+                    framework, self.stacking, **self._options()
+                )
+            else:
+                packed = interpenetrate(
+                    framework, self.nets, inverted=self.inverted
+                )
+            return packed
         except ValueError as error:
             raise SelectionError(
                 _as_sentences(error), self._fewer_nets(framework)
             ) from error
 
-    def _fewer_nets(self, framework: Framework) -> dict:
+    def _fewer_nets(self, framework: Framework) -> Facts:
         """Return the largest number of nets with room as a choice, if any."""
         if self.stacking:
             return {}
@@ -166,12 +173,13 @@ def count_nets(framework: Framework) -> int:
         If the framework is no net.
     """
     try:
-        return max_interpenetration(framework, MAX_NETS)
+        most: int = max_interpenetration(framework, MAX_NETS)
+        return most
     except ValueError as error:
         raise SelectionError(_as_sentences(error)) from error
 
 
-def describe_packing(framework: Framework) -> dict | None:
+def describe_packing(framework: Framework) -> Facts | None:
     """Return what the page tells of a packing, ``None`` without one.
 
     ``copy_of_atom`` follows the atoms of the CIF file.
@@ -180,7 +188,7 @@ def describe_packing(framework: Framework) -> dict | None:
     if packing is None:
         return None
     room = float(packing["room"])
-    described = {
+    described: Facts = {
         "kind": packing["kind"],
         "summary": packing["summary"],
         "copies": packing["copies"],

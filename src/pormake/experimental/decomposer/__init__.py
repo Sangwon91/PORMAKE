@@ -12,6 +12,7 @@ every atom, and proves its answer by building the crystal again.
 
 import collections
 import copy
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import ase
@@ -20,12 +21,18 @@ import ase.visualize
 import networkx as nx
 import numpy as np
 from ase.geometry import find_mic
+from numpy.typing import NDArray
 
 from ...blocks.metals import METAL_LIKE
 from ...nets.neighbor_list import covalent_neighbor_list
 
+# Pairs of atoms that are bonded.
+type _Bonds = Iterable[tuple[int, int]]
+# For every atom its neighbors, each with the cell it lies in.
+type _Shifts = Mapping[int, list[tuple[int, NDArray[np.int64]]]]
 
-def hash_atoms(atoms: ase.Atoms, complexity: int = 6):
+
+def hash_atoms(atoms: ase.Atoms, complexity: int = 6) -> int:
     """Hash an ase.Atoms object into a near-unique integer fingerprint.
 
     The fingerprint is built from the covalent-bond adjacency matrix and
@@ -57,12 +64,12 @@ def hash_atoms(atoms: ase.Atoms, complexity: int = 6):
     H = X
     for _ in range(complexity):
         H = A @ H
-    H = np.sum(np.mean(np.sqrt(H), axis=1))
+    total = np.sum(np.mean(np.sqrt(H), axis=1))
 
-    return int(np.around(H, decimals=2) * 100)
+    return int(np.around(total, decimals=2) * 100)
 
 
-def estimate_atoms_dimension(atoms: ase.Atoms):
+def estimate_atoms_dimension(atoms: ase.Atoms) -> int:
     """Estimate the periodic dimensionality (0-3) of an atoms object.
 
     Used to tell a finite molecular building block (0D) apart from a chain
@@ -101,7 +108,7 @@ def estimate_atoms_dimension(atoms: ase.Atoms):
     return vmap[ratio]
 
 
-def remove_pbc_cuts(atoms, cut_bonds=()):
+def remove_pbc_cuts(atoms: ase.Atoms, cut_bonds: _Bonds = ()) -> ase.Atoms:
     """Remove building block cuts due to periodic boundary conditions. After the
     removal, the atoms object is centered at the center of the unit cell.
 
@@ -121,13 +128,13 @@ def remove_pbc_cuts(atoms, cut_bonds=()):
     first, second, vectors = covalent_neighbor_list(atoms)
 
     cut = {frozenset(bond) for bond in cut_bonds}
-    nl = [[] for _ in atoms]
+    nl: list[list[tuple[int, NDArray[np.float64]]]] = [[] for _ in atoms]
     for i, j, d in zip(first, second, vectors, strict=True):
         if frozenset((i, j)) not in cut:
             nl[i].append((j, d))
 
     visited = [False for _ in atoms]
-    q = collections.deque()
+    q: collections.deque[tuple[int, NDArray[np.float64]]] = collections.deque()
 
     # Center of the unit cell.
     abc_half = np.sum(atoms.get_cell(), axis=0) * 0.5
@@ -203,14 +210,15 @@ class MOFDecomposer:
         * Custom bond information (connectivity and bond types).
     """
 
-    def __init__(self, cif, X_type="X"):
+    def __init__(self, cif: str | Path, X_type: str = "X") -> None:
         """Read the MOF from a CIF file."""
-        self.atoms = ase.io.read(cif)
+        # One structure, unless a list of them is asked for.
+        self.atoms: ase.Atoms = ase.io.read(cif)  # type: ignore[assignment]
         self.name = Path(cif).stem
         self.bb_found = False
         self.X_type = X_type
 
-    def view(self, *args, **kwargs):
+    def view(self, *args: object, **kwargs: object) -> None:
         """Open the MOF structure in an interactive ASE viewer.
 
         Convenience helper for visually inspecting the loaded
@@ -223,7 +231,7 @@ class MOFDecomposer:
         """
         ase.visualize.view(self.atoms, *args, **kwargs)
 
-    def cleanup(self, remove_interpenetration=True):
+    def cleanup(self, remove_interpenetration: bool = True) -> None:
         """Remove interpenetration and isolated molecules from the MOF.
 
         A clean single framework is a precondition for reliable
@@ -261,7 +269,7 @@ class MOFDecomposer:
         self.atoms = self.atoms[indices]
 
     @property
-    def building_block_atom_indices(self):
+    def building_block_atom_indices(self) -> list[set[int]]:
         """Group the MOF's atoms into the fragments to be extracted.
 
         This is the core decomposition result: each set is one building
@@ -279,7 +287,7 @@ class MOFDecomposer:
         return self._building_block_atom_indices
 
     @property
-    def connecting_sites(self):
+    def connecting_sites(self) -> list[int]:
         """Return the atom indices that lie on a connecting bond.
 
         These are the atoms at the seams between fragments, i.e. the
@@ -293,10 +301,11 @@ class MOFDecomposer:
             Sorted, de-duplicated atom indices appearing in any
             connecting bond.
         """
-        return np.unique(self.connecting_bonds).tolist()
+        sites: list[int] = np.unique(self.connecting_bonds).tolist()
+        return sites
 
     @property
-    def connecting_bonds(self):
+    def connecting_bonds(self) -> list[tuple[int, int]]:
         """Return the node-linker bonds that are cut to separate fragments.
 
         These are the seams of the MOF: severing them splits the structure
@@ -314,7 +323,7 @@ class MOFDecomposer:
             self._find_building_block_atom_indices()
         return self._connecting_bonds
 
-    def extract_building_blocks(self):
+    def extract_building_blocks(self) -> None:
         """Extract every building block and cache them for reuse.
 
         Materializes a capped fragment for each detected building block and
@@ -326,7 +335,7 @@ class MOFDecomposer:
         ]
 
     @property
-    def building_blocks(self):
+    def building_blocks(self) -> list[ase.Atoms]:
         """Return the extracted building blocks, computing them on demand.
 
         This is the decomposer's payoff: the capped fragments that PORMAKE
@@ -342,7 +351,7 @@ class MOFDecomposer:
             self.extract_building_blocks()
         return self._building_blocks
 
-    def make_building_block_atoms(self, i):
+    def make_building_block_atoms(self, i: int) -> ase.Atoms:
         """Assemble the ``i``-th building block as a capped fragment.
 
         Gathers the atoms of the requested fragment, undoes any
@@ -391,13 +400,14 @@ class MOFDecomposer:
                 if inside not in number:
                     continue
                 vec, _ = find_mic(
-                    self.atoms[outside].position - self.atoms[inside].position,
+                    self.atoms.positions[outside]
+                    - self.atoms.positions[inside],
                     atoms.cell,
                 )
                 atoms.append(
                     ase.Atom(
                         self.X_type,
-                        atoms[number[inside]].position + vec / 2,
+                        atoms.positions[number[inside]] + vec / 2,
                     )
                 )
 
@@ -406,7 +416,7 @@ class MOFDecomposer:
 
         return atoms
 
-    def _find_building_block_atom_indices(self):  # noqa: C901
+    def _find_building_block_atom_indices(self) -> None:  # noqa: C901
         """Partition the MOF atoms into building-block fragments.
 
         Core of the decomposition. Builds the covalent-bond graph,
@@ -423,7 +433,7 @@ class MOFDecomposer:
         """
         # Get full bond information.
         first, second, vectors = covalent_neighbor_list(self.atoms)
-        bond_list = [[] for _ in range(len(self.atoms))]
+        bond_list: list[list[int]] = [[] for _ in range(len(self.atoms))]
 
         # Build neighbor list as a list form.
         for i, j in zip(first, second, strict=True):
@@ -431,7 +441,7 @@ class MOFDecomposer:
 
         # Get indices of metal atoms.
         metal_indices = [
-            i for i, a in enumerate(self.atoms) if a.symbol in METAL_LIKE
+            i for i, a in enumerate(self.atoms.symbols) if a in METAL_LIKE
         ]
 
         # Mark liking atom indices.
@@ -447,7 +457,7 @@ class MOFDecomposer:
 
         test_graph = graph.copy()
         test_graph.remove_edges_from(metal_containing_edges)
-        result = []
+        first_level_bridges: list[tuple[int, int]] = []
         for cc in list(nx.connected_components(test_graph)):
             # Neglect single node components.
             if len(cc) == 1:
@@ -488,14 +498,12 @@ class MOFDecomposer:
                 if set(liking_atom_indices) & test_cc:
                     liking_ccs.append(test_cc)
 
-            first_level_bridges = set()
+            found = set()
             for liking_cc in liking_ccs:
                 for b in filtered_bridges:
                     if set(b) & liking_cc:
-                        first_level_bridges.add(b)
-            first_level_bridges = list(first_level_bridges)
-            result += first_level_bridges
-        first_level_bridges = result
+                        found.add(b)
+            first_level_bridges += list(found)
 
         # Remove self liking ligands (like a ring).
         test_graph = graph.copy()
@@ -562,7 +570,7 @@ class MOFDecomposer:
             for j in bb:
                 index_to_bb[j] = i
 
-        def is_valid(bridge):
+        def is_valid(bridge: tuple[int, int]) -> bool:
             """Keep only bridges that still leave their fragment.
 
             After fragment merging some bridges become internal; reads the
@@ -577,7 +585,12 @@ class MOFDecomposer:
         self._building_block_atom_indices = new_bb
         self.bb_found = True
 
-    def _bond_shifts(self, first, second, vectors):
+    def _bond_shifts(
+        self,
+        first: NDArray[np.int64],
+        second: NDArray[np.int64],
+        vectors: NDArray[np.float64],
+    ) -> _Shifts:
         """Return the cells that each bond crosses, by pair of atoms.
 
         Parameters
@@ -602,7 +615,9 @@ class MOFDecomposer:
         return shifts
 
     @staticmethod
-    def _bonds_to_own_image(fragments, bonds, shifts):
+    def _bonds_to_own_image(
+        fragments: list[set[int]], bonds: list[tuple[int, int]], shifts: _Shifts
+    ) -> set[tuple[int, int]]:
         """Return those of ``bonds`` that join a fragment to its own image.
 
         Parameters
@@ -636,7 +651,9 @@ class MOFDecomposer:
         return result
 
 
-def _walk(fragment, shifts, cut_bonds):
+def _walk(
+    fragment: set[int], shifts: _Shifts, cut_bonds: _Bonds
+) -> tuple[dict[int, NDArray[np.int64]], list[NDArray[np.int64]]]:
     """Unwrap a fragment along its bonds, except those that are cut.
 
     Returns
@@ -666,13 +683,15 @@ def _walk(fragment, shifts, cut_bonds):
     return cells, loops
 
 
-def _rank(translations):
+def _rank(translations: list[NDArray[np.int64]]) -> int:
     """Return the number of independent directions among translations."""
     if not translations:
         return 0
     return int(np.linalg.matrix_rank(np.array(translations)))
 
 
-def _count_directions(fragment, shifts, cut_bonds):
+def _count_directions(
+    fragment: set[int], shifts: _Shifts, cut_bonds: _Bonds
+) -> int:
     """Return in how many directions a fragment repeats without the cuts."""
     return _rank(_walk(fragment, shifts, cut_bonds)[1])

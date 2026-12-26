@@ -6,6 +6,7 @@ from ..database import Database
 from ..database.net_identity import components, graph_from_topology, identify
 from ..nets.rcsr import RcsrError
 from ..nets.topology import Topology
+from .messages import Facts
 
 
 def known_nets(database: Database) -> Database:
@@ -24,7 +25,7 @@ def known_nets(database: Database) -> Database:
     return database
 
 
-def describe_identity(topology: Topology, database: Database) -> dict:
+def describe_identity(topology: Topology, database: Database) -> Facts:
     """Name the separate nets that a net consists of.
 
     Comparing takes seconds, and longer for large nets, so call this in a
@@ -38,7 +39,7 @@ def describe_identity(topology: Topology, database: Database) -> dict:
         and the names of nets that could not be ruled out (``undecided``).
         ``rcsr`` tells whether the nets of RCSR were among the known ones.
     """
-    counts = Counter()
+    counts = Counter[tuple[tuple[str, ...], tuple[str, ...]]]()
     for piece in components(graph_from_topology(topology)):
         known = identify(piece.graph, database)
         counts[known.names, known.undecided] += piece.copies

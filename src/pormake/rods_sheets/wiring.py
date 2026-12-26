@@ -15,13 +15,17 @@ works out the best choices.
 
 import itertools
 from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.transform import Rotation
 
-from .block_net import BlockNet, outward
+from ..blocks.periodic_block import PeriodicBlock
+from .block_net import Block, BlockNet, outward
 from .periodic_joints import BEND_LENGTH
 
 # Partial choices that are kept, and complete ones that are worked out.
@@ -60,6 +64,10 @@ _SAME_MISFIT = 1e-3
 _SAME_VOLUME = 1e-2
 
 
+# An end of an edge of the net: the slot of the edge, and which of its ends.
+type End = tuple[int, int]
+
+
 @dataclass(frozen=True)
 class Place:
     """A connection point that is free for a joint.
@@ -76,7 +84,7 @@ class Place:
 
     body: int
     point: int
-    image: tuple = (0, 0, 0)
+    image: tuple[int, ...] = (0, 0, 0)
 
 
 @dataclass(frozen=True, eq=False)
@@ -97,8 +105,8 @@ class Turn:
     """
 
     variant: int
-    matrix: np.ndarray
-    places: dict
+    matrix: NDArray[np.float64]
+    places: Mapping[End, list[Place]]
     misfit: float = 0.0
 
 
@@ -117,9 +125,9 @@ class Body:
         Where it is approximately.
     """
 
-    variants: list
-    periods: np.ndarray
-    center: np.ndarray
+    variants: Sequence[Block]
+    periods: NDArray[np.int64]
+    center: NDArray[np.float64]
 
 
 @dataclass(frozen=True, eq=False)
@@ -127,7 +135,7 @@ class TurnStage:
     """The choice of a turn for a block."""
 
     body: int
-    turns: list
+    turns: list[Turn]
 
 
 @dataclass(frozen=True, eq=False)
@@ -136,7 +144,7 @@ class BondStage:
 
     Attributes
     ----------
-    end : object
+    end : (int, int)
         The end of an edge on which the connection point is.
     body : int or None
         The block that has it. ``None`` for any block that has one left.
@@ -148,7 +156,7 @@ class BondStage:
         so that all other choices come up with another copy.
     """
 
-    end: object
+    end: End
     body: int | None
     is_first: bool = False
     is_forced: bool = False
@@ -158,13 +166,13 @@ class BondStage:
 class _State:
     """A partial choice, and where its blocks are."""
 
-    variants: list
-    turns: np.ndarray
-    centers: np.ndarray
-    cell: np.ndarray
-    joints: list
-    ends: list
-    places: dict
+    variants: list[int]
+    turns: NDArray[np.float64]
+    centers: NDArray[np.float64]
+    cell: NDArray[np.float64]
+    joints: list[list[int]]
+    ends: list[tuple[End, tuple[int, ...]]]
+    places: dict[End, list[Place]]
     prior: float = 0.0
     misfit: float = 0.0
 
@@ -176,7 +184,7 @@ class Wiring:
     Attributes
     ----------
     net : BlockNet
-    ends : list of (object, tuple of int)
+    ends : list of ((int, int), tuple of int)
         For every joint the end of an edge at its first block, and the unit cell of
         that block for which the end lies where the net says.
     variants : list of int
@@ -188,12 +196,32 @@ class Wiring:
     """
 
     net: BlockNet
-    ends: list
-    variants: list
-    cell: np.ndarray
-    centers: np.ndarray
-    turns: list
+    ends: list[tuple[End, tuple[int, ...]]]
+    variants: list[int]
+    cell: NDArray[np.float64]
+    centers: NDArray[np.float64]
+    turns: list[NDArray[np.float64]]
     misfit: float
+
+
+class _Side(NamedTuple):
+    """The connection points on one side of all joints, for many states.
+
+    Attributes
+    ----------
+    bodies : numpy.ndarray of int, shape (s, m)
+        The block of each.
+    points, targets : numpy.ndarray of shape (s, m, 3)
+        Where it is in the block, and where it should be in space.
+    directions, wanted : numpy.ndarray of shape (s, m, 3)
+        The bond to it in the block, and where that should point.
+    """
+
+    bodies: NDArray[np.int64]
+    points: NDArray[np.float64]
+    targets: NDArray[np.float64]
+    directions: NDArray[np.float64]
+    wanted: NDArray[np.float64]
 
 
 @dataclass(eq=False)
@@ -218,14 +246,14 @@ class Puzzle:
         Called again and again during the search, which it can end by an error.
     """
 
-    bodies: list
-    stages: list
-    edges: dict
-    cell: np.ndarray
-    loose: list
-    check: object = field(default=lambda: None)
+    bodies: list[Body]
+    stages: list[TurnStage | BondStage]
+    edges: Mapping[End, tuple[End, NDArray[np.int64]]]
+    cell: NDArray[np.float64]
+    loose: list[NDArray[np.int64]]
+    check: Callable[[], None] = field(default=lambda: None)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Collect the connection points of all blocks in arrays."""
         n = len(self.bodies)
         blocks = [body.variants for body in self.bodies]
@@ -236,23 +264,24 @@ class Puzzle:
             3,
         )
         self._points, self._out = np.zeros(shape), np.zeros(shape)
-        self._rows, self._lattices = [], []
+        rows, self._lattices = [], []
         for k, body in enumerate(self.bodies):
             for v, block in enumerate(body.variants):
                 own = block.connection_points
                 self._points[v, k, : len(own)] = own - own.mean(axis=0)
                 self._out[v, k, : len(own)] = outward(block)
             for d, row in enumerate(body.periods):
-                self._rows.append((k, *row))
+                rows.append((k, *row))
                 lattices = np.zeros((shape[0], 3))
                 for v, block in enumerate(body.variants):
-                    lattices[v] = block.lattice[d]
+                    if isinstance(block, PeriodicBlock):
+                        lattices[v] = block.lattice[d]
                 self._lattices.append(lattices)
-        self._rows = np.array(self._rows, dtype=int).reshape(-1, 4)
+        self._rows = np.array(rows, dtype=int).reshape(-1, 4)
 
     # --- The search --------------------------------------------------------
 
-    def solve(self):
+    def solve(self) -> list[Wiring]:
         """Return the best ways to join all blocks.
 
         Returns
@@ -291,7 +320,7 @@ class Puzzle:
         return [self._wiring(state) for state in _distinct(states)[:N_SOLVED]]
 
     @staticmethod
-    def _best(states):
+    def _best(states: list[_State]) -> list[_State]:
         """Return the states by their misfits, equal ones in order."""
         order = sorted(
             range(len(states)),
@@ -303,7 +332,7 @@ class Puzzle:
         )
         return [states[k] for k in order]
 
-    def _wiring(self, state):
+    def _wiring(self, state: _State) -> Wiring:
         """Return a complete state as the start for a solution."""
         net = BlockNet(
             [
@@ -326,7 +355,7 @@ class Puzzle:
         )
 
     @staticmethod
-    def _turned(state, body, turn):
+    def _turned(state: _State, body: int, turn: Turn) -> _State:
         """Return a state in which one more block is turned."""
         turns, variants = state.turns.copy(), list(state.variants)
         turns[body], variants[body] = turn.matrix, turn.variant
@@ -344,7 +373,7 @@ class Puzzle:
             state.prior + turn.misfit,
         )
 
-    def _bonded(self, state, stage):
+    def _bonded(self, state: _State, stage: BondStage) -> list[_State]:
         """Return a state for every partner of a connection point."""
         other, image = self.edges[stage.end]
         own = state.places[stage.end]
@@ -367,16 +396,24 @@ class Puzzle:
                 break
         return grown
 
-    def _joined(self, state, stage, first, place, image):
+    def _joined(
+        self,
+        state: _State,
+        stage: BondStage,
+        first: Place,
+        place: Place,
+        image: tuple[int, ...],
+    ) -> _State:
         """Return a state with one more bond."""
         other = self.edges[stage.end][0]
         places = dict(state.places)
         for end, used in ((stage.end, first), (other, place)):
             places[end] = [q for q in places[end] if q != used]
         centers = state.centers
-        if stage.is_first and not len(self.bodies[stage.body].periods):
+        body = first.body
+        if stage.is_first and not len(self.bodies[body].periods):
             centers = centers.copy()
-            centers[stage.body] += self._position(
+            centers[body] += self._position(
                 state, Place(place.body, place.point, image)
             ) - self._position(state, first)
         step = np.subtract(image, first.image)
@@ -398,17 +435,20 @@ class Puzzle:
             state.prior,
         )
 
-    def _position(self, state, place):
+    def _position(self, state: _State, place: Place) -> NDArray[np.float64]:
         """Return where a place is."""
         body = place.body
         own = self._points[state.variants[body], body, place.point]
-        return (
+        position: NDArray[np.float64] = (
             state.centers[body]
             + own @ state.turns[body]
             + np.array(place.image) @ state.cell
         )
+        return position
 
-    def _nearest(self, state, first, place):
+    def _nearest(
+        self, state: _State, first: Place, place: Place
+    ) -> list[tuple[int, ...]]:
         """Return the unit cells in which a place is next to another one."""
         rows = self.loose[place.body]
         if not len(rows):
@@ -433,7 +473,7 @@ class Puzzle:
 
     # --- Turn and close, for many states at a time -------------------------
 
-    def _relaxed(self, states, rounds):
+    def _relaxed(self, states: list[_State], rounds: int) -> list[_State]:
         """Turn and move the blocks of all states until their joints fit."""
         n_joints = len(states[0].joints)
         if not n_joints:
@@ -444,7 +484,7 @@ class Puzzle:
             self._relax(states[start : start + size], rounds)
         return states
 
-    def _relax(self, states, rounds):
+    def _relax(self, states: list[_State], rounds: int) -> None:
         """Do the same for a number of states that fits into memory."""
         joints = np.array([state.joints for state in states], dtype=int)
         variants = np.array([state.variants for state in states], dtype=int)
@@ -461,7 +501,12 @@ class Puzzle:
             self._out[variants[here, b], b, q],
         )
 
-        def measure():
+        def measure() -> tuple[
+            NDArray[np.float64],
+            NDArray[np.float64],
+            NDArray[np.float64],
+            NDArray[np.float64],
+        ]:
             """Return the ends of the joints and the gaps between them."""
             one = np.einsum("smi,smij->smj", own, turns[here, a])
             two = np.einsum("smi,smij->smj", their, turns[here, b])
@@ -479,8 +524,8 @@ class Puzzle:
             onward = -np.einsum("smi,smij->smj", out, turns[here, a])
             turns = self._turns_towards(
                 [
-                    (a, own, far, out, inward),
-                    (b, their, ends - images @ cells, back, onward),
+                    _Side(a, own, far, out, inward),
+                    _Side(b, their, ends - images @ cells, back, onward),
                 ],
                 variants,
                 turns,
@@ -505,7 +550,17 @@ class Puzzle:
             )
             state.misfit = float(misfits[k])
 
-    def _closed(self, a, b, images, wanted, variants, turns, centers, cells):
+    def _closed(
+        self,
+        a: NDArray[np.int64],
+        b: NDArray[np.int64],
+        images: NDArray[np.int64],
+        wanted: NDArray[np.float64],
+        variants: NDArray[np.int64],
+        turns: NDArray[np.float64],
+        centers: NDArray[np.float64],
+        cells: NDArray[np.float64],
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Return the centers and cells for which the gaps are smallest."""
         n_states, n_joints = a.shape
         n = len(self.bodies)
@@ -536,12 +591,16 @@ class Puzzle:
         found[flipped] = before[flipped]
         return found[:, :n], found[:, n:]
 
-    def _turns_towards(self, sides, variants, turns, cells):
+    def _turns_towards(
+        self,
+        sides: Iterable[_Side],
+        variants: NDArray[np.int64],
+        turns: NDArray[np.float64],
+        cells: NDArray[np.float64],
+    ) -> NDArray[np.float64]:
         """Return the rotations that bring all blocks closest to their joints.
 
-        ``sides`` has for either end of the joints the block, the connection
-        point, where that should be, the bond to it, and where that should
-        point.
+        ``sides`` has either end of the joints.
         """
         n_states, n = variants.shape
         size = n_states * n
@@ -549,16 +608,17 @@ class Puzzle:
         covariance = np.zeros((size, 3, 3))
         sums, goals = np.zeros((size, 3)), np.zeros((size, 3))
         counts = np.zeros(size)
-        for body, points, targets, out, wanted in sides:
-            index = (offset + body).ravel()
-            points, targets = points.reshape(-1, 3), targets.reshape(-1, 3)
+        for side in sides:
+            index = (offset + side.bodies).ravel()
+            points = side.points.reshape(-1, 3)
+            targets = side.targets.reshape(-1, 3)
             np.add.at(
                 covariance,
                 index,
                 points[:, :, np.newaxis] * targets[:, np.newaxis]
                 + BEND_LENGTH**2
-                * out.reshape(-1, 3)[:, :, np.newaxis]
-                * wanted.reshape(-1, 3)[:, np.newaxis],
+                * side.directions.reshape(-1, 3)[:, :, np.newaxis]
+                * side.wanted.reshape(-1, 3)[:, np.newaxis],
             )
             np.add.at(sums, index, points)
             np.add.at(goals, index, targets)
@@ -585,17 +645,38 @@ class Puzzle:
         return new.reshape(n_states, n, 3, 3)
 
 
-def _rotations(covariances):
+def _rotations(covariances: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return the rotations closest to covariances (Kabsch algorithm)."""
     u, _, vt = np.linalg.svd(covariances)
     u[..., 2] *= np.sign(np.linalg.det(u @ vt))[..., np.newaxis]
-    return u @ vt
+    turns: NDArray[np.float64] = u @ vt
+    return turns
 
 
 # --- Finite blocks -----------------------------------------------------------
 
 
-def divide(block, counts, towards):
+class Division(NamedTuple):
+    """A way to share the connection points of a block among its neighbors.
+
+    Attributes
+    ----------
+    parts : list of list of int
+        The connection points for every neighbor.
+    matrix : numpy.ndarray of shape (3, 3)
+        The rotation that turns them there, for row vectors.
+    misfit : float
+        How badly it does so.
+    """
+
+    parts: list[list[int]]
+    matrix: NDArray[np.float64]
+    misfit: float
+
+
+def divide(
+    block: Block, counts: Sequence[int], towards: ArrayLike
+) -> list[Division]:
     """Share the connection points of a finite block among its neighbors.
 
     Parameters
@@ -608,16 +689,16 @@ def divide(block, counts, towards):
 
     Returns
     -------
-    list of (list of list of int, numpy.ndarray, float)
-        The connection points for every neighbor, the rotation that turns them
-        there and how badly it does so, at most ``MAX_DIVISIONS``, the best one first. Ways that differ by a
+    list of Division
+        At most ``MAX_DIVISIONS``, the best one first. Ways that differ by a
         symmetry of the block come once.
     """
     out = outward(block)
     owners = np.repeat(np.arange(len(counts)), counts)
     wanted = np.asarray(towards)[owners]
     symmetries = _orders(block, out, out, SAME_POINTS)
-    found, seen = [], set()
+    found: list[Division] = []
+    seen: set[tuple[tuple[int, ...], ...]] = set()
     for order in _orders(block, out, wanted, None):
         parts = [
             tuple(sorted(np.array(order)[owners == k].tolist()))
@@ -633,12 +714,19 @@ def divide(block, counts, towards):
         # What the directions leave open is chosen in the same way every time.
         turn = _rotations(covariance + 1e-3 * np.eye(3))
         misfit = np.sum((out[list(order)] @ turn - wanted) ** 2)
-        found.append((round(float(misfit), 3), [list(p) for p in parts], turn))
-    found.sort(key=lambda item: item[0])
-    return [(parts, turn, m) for m, parts, turn in found[:MAX_DIVISIONS]]
+        found.append(
+            Division([list(p) for p in parts], turn, round(float(misfit), 3))
+        )
+    found.sort(key=lambda division: division.misfit)
+    return found[:MAX_DIVISIONS]
 
 
-def _orders(block, out, wanted, within):
+def _orders(
+    block: Block,
+    out: NDArray[np.float64],
+    wanted: NDArray[np.float64],
+    within: float | None,
+) -> list[tuple[int, ...]]:
     """Return orders of the connection points that a rotation may lead to.
 
     With ``within``, only those are returned that map the block onto itself.
@@ -648,14 +736,14 @@ def _orders(block, out, wanted, within):
     if n <= MAX_ORDERED:
         orders = list(itertools.permutations(range(n)))
     else:
-        orders = {}
+        found: dict[tuple[int, ...], None] = {}
         for matrix in Rotation.random(N_TURNS, random_state=0).as_matrix():
             for _ in range(2):
                 costs = -(wanted @ (out @ matrix).T)
                 order = linear_sum_assignment(costs.round(6))[1]
                 matrix = _rotations(out[order].T @ wanted + 1e-3 * np.eye(3))
-            orders[tuple(order.tolist())] = None
-        orders = [tuple(range(n)), *orders]
+            found[tuple(order.tolist())] = None
+        orders = [tuple(range(n)), *found]
     if within is None:
         return orders
     kept = []
@@ -671,13 +759,13 @@ def _orders(block, out, wanted, within):
     return kept
 
 
-def _distinct(states):
+def _distinct(states: list[_State]) -> list[_State]:
     """Return states without those that are most likely copies of others.
 
     Nets and blocks have symmetries, so the same framework is found many times. The
     misfit and the volume tell nearly all different ones apart.
     """
-    groups = defaultdict(list)
+    groups: defaultdict[int, list[float]] = defaultdict(list)
     kept = []
     for state in states:
         misfit = round(state.misfit / _SAME_MISFIT)

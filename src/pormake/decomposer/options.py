@@ -1,6 +1,8 @@
 """The options of the decomposer and the values that they take."""
 
 import inspect
+from collections.abc import Callable, Iterable, Mapping
+from typing import TypedDict
 
 # Where linkers and nodes are separated.
 CONVENTIONS = ("blocks", "single-node", "all-node", "ligand")
@@ -17,7 +19,20 @@ _CHOICES = {
 _SWITCHES = ("hydrogen_bonds",)
 
 
-def check_options(options):
+class DecomposeOptions(TypedDict, total=False):
+    """The options of :func:`decompose` that can be written down, but its source."""
+
+    convention: str
+    block: str | int | None
+    bonds: str
+    solvent: str
+    hydrogen: str
+    hydrogen_bonds: bool
+    ambiguous: str
+    name: str | None
+
+
+def check_options(options: Mapping[str, object]) -> None:
     """Refuse options with a value that does not exist.
 
     Parameters
@@ -47,7 +62,9 @@ def check_options(options):
             raise ValueError(f"{name} must be True or False, not {value!r}")
 
 
-def check_names(options, function):
+def check_names(
+    options: Iterable[str], function: Callable[..., object]
+) -> None:
     """Refuse options that a function does not have.
 
     Parameters

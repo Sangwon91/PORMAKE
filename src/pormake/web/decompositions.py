@@ -10,9 +10,10 @@ import io
 import tempfile
 import zipfile
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -21,9 +22,12 @@ from .blocks import Block, short_name
 from .builds import describe_alone
 from .catalog import block_files, block_structure, describe_block, net_cgd
 from .crystals import crystal_cif
-from .messages import SelectionError, allow_more, collect_warnings
+from .messages import Facts, SelectionError, allow_more, collect_warnings
 from .nets import format_edge_type
 from .python_code import quote, write_load
+
+if TYPE_CHECKING:
+    from ..decomposer import Decomposition
 
 #: Values of the options of :func:`pormake.decompose`, the default first.
 CHOICES = {
@@ -73,7 +77,7 @@ def take_apart(
     max_atoms: int,
     seconds: float,
     most_seconds: float,
-) -> Iterator[dict]:
+) -> Iterator[Facts]:
     """Yield the parts of a crystal, then the proof, and then the rest.
 
     Parameters
@@ -109,7 +113,7 @@ def rebuild(
     blocks: dict[str, Block],
     net: str,
     framework: int,
-) -> dict:
+) -> Facts:
     """Build a crystal with other blocks in the place of some units.
 
     Parameters
@@ -133,7 +137,7 @@ def rebuild(
             )
         with collect_warnings() as warnings:
             design = parts.replace(blocks)
-            _check_size(parts.frameworks[framework], blocks, max_atoms)
+            _check_size(parts, framework, blocks, max_atoms)
             built = design.build(net=net, framework=framework)
     except SelectionError as error:
         return {"error": str(error), "choices": error.choices}
@@ -146,14 +150,8 @@ def rebuild(
     except (KeyError, ValueError) as error:
         return {"error": _sentence(str(error.args[0])), "choices": {}}
     names = [block.name for block in blocks.values()]
-    result = describe_alone(built, _title(filename, names))
-    told = {
-        warning
-        for each in [result, *result.get("arrangements", [])]
-        for warning in each["warnings"]
-    }
-    result["warnings"] += [w for w in dict.fromkeys(warnings) if w not in told]
-    return result
+    title = _title(filename, names)
+    return describe_alone(built, title, list(dict.fromkeys(warnings)))
 
 
 def decomposition_code(
@@ -217,7 +215,9 @@ def _title(filename: str, blocks: Iterable[str]) -> str:
     return "-".join([Path(filename).stem, *blocks])[:100]
 
 
-def _decompose(filename, text, options, max_atoms):
+def _decompose(
+    filename: str, text: str, options: Options, max_atoms: int
+) -> "Decomposition":
     """Take the crystal in a file apart.
 
     Raises
@@ -233,14 +233,16 @@ def _decompose(filename, text, options, max_atoms):
         path = Path(directory) / "crystal.cif"
         path.write_text(text, encoding="utf-8")
         try:
-            parts = decompose(path, name=Path(filename).stem, **asdict(options))
+            parts: Decomposition = decompose(
+                path, name=Path(filename).stem, **asdict(options)
+            )
         except DecompositionError as error:
             raise SelectionError(
                 _sentence(
                     error.reason.replace(path.name, filename),
                     Path(filename).stem,
                 ),
-                error.options,
+                dict(error.options),
             ) from error
     n_atoms = len(parts.crystal.atoms)
     if n_atoms > max_atoms:
@@ -262,7 +264,7 @@ def _sentence(text: str, name: str = "") -> str:
 # --- What the crystal consists of --------------------------------------------
 
 
-def _describe(parts) -> dict:
+def _describe(parts: "Decomposition") -> Facts:
     """Return the parts of a crystal, and what the 3D view needs of them."""
     told = parts.as_dict()
     shown = parts.units[:MAX_UNITS]
@@ -297,7 +299,7 @@ def _describe(parts) -> dict:
     }
 
 
-def _color_by_unit(parts) -> dict:
+def _color_by_unit(parts: "Decomposition") -> Facts:
     """Return the crystal with the unit of every atom.
 
     Frameworks with rods or sheets are described in a cell of their own, which
@@ -308,7 +310,7 @@ def _color_by_unit(parts) -> dict:
     crystal = parts.net.crystal
     numbers = {id(unit): k for k, unit in enumerate(parts.units)}
     owners = np.full(len(crystal.atoms), -1)
-    kinds = []
+    kinds: list[int | None] = []
     for framework in parts.frameworks:
         for fragment, (unit, _) in zip(
             framework.network.part.fragments, framework.units, strict=True
@@ -321,15 +323,16 @@ def _color_by_unit(parts) -> dict:
             owners[atoms] = len(kinds)
             kinds.append(None)
     return {
-        "cif": crystal_cif(crystal.atoms, _list_bonds(crystal)),
+        "cif": crystal_cif(crystal.atoms, _list_bonds(parts)),
         "owners": owners.tolist(),
         "kinds": kinds,
         "is_whole": len(crystal.atoms) == len(parts.crystal.atoms),
     }
 
 
-def _list_bonds(crystal) -> list[Bond]:
-    """Return the bonds of a crystal as a CIF file lists them."""
+def _list_bonds(parts: "Decomposition") -> list[Bond]:
+    """Return the bonds between the units as a CIF file lists them."""
+    crystal = parts.net.crystal
     positions, cell = crystal.atoms.positions, crystal.atoms.cell.array
     return [
         Bond(i, j, float(np.linalg.norm(vector)), image)
@@ -338,7 +341,7 @@ def _list_bonds(crystal) -> list[Bond]:
     ]
 
 
-def _list_nets(parts) -> list[dict]:
+def _list_nets(parts: "Decomposition") -> list[Facts]:
     """Return the net under every convention, or why there is none."""
     return [
         {
@@ -350,7 +353,9 @@ def _list_nets(parts) -> list[dict]:
     ]
 
 
-def _prove(parts, seconds: float, most_seconds: float) -> dict:
+def _prove(
+    parts: "Decomposition", seconds: float, most_seconds: float
+) -> Facts:
     """Build the crystal again and tell how close that comes."""
     proof = parts.verify(seconds=seconds)
     conclusion, *checks = str(proof).splitlines()
@@ -378,7 +383,7 @@ def _prove(parts, seconds: float, most_seconds: float) -> dict:
     }
 
 
-def _pack(parts) -> str:
+def _pack(parts: "Decomposition") -> str:
     """Return everything as a ZIP file, in the letters of base64."""
     data = io.BytesIO()
     with (
@@ -393,7 +398,7 @@ def _pack(parts) -> str:
 # --- The same on the page for one structure ----------------------------------
 
 
-def _find_selection(parts) -> dict:
+def _find_selection(parts: "Decomposition") -> Facts:
     """Return the net and the blocks as somebody would choose them.
 
     Blocks are given by their place in the list of units. If there is no such
@@ -405,21 +410,21 @@ def _find_selection(parts) -> dict:
         return {"problem": "There are too many different units."}
     numbers = {id(unit): k for k, unit in enumerate(parts.units)}
     try:
-        return _choose_known_net(parts.net, numbers)
+        return _choose_known_net(parts, numbers)
     except DecompositionError:
         # Without a name, or with different units on slots of one type.
         pass
     try:
-        return _choose_own_net(parts.net, numbers)
+        return _choose_own_net(parts, numbers)
     except (DecompositionError, SelectionError) as error:
         return {"problem": _sentence(str(error))}
 
 
-def _choose_known_net(framework, numbers) -> dict:
+def _choose_known_net(parts: "Decomposition", numbers: dict[int, int]) -> Facts:
     """Return the blocks by the types of a known net."""
-    choice = framework.blocks_by_type
+    choice = parts.net.blocks_by_type
     return {
-        "topology": framework.name,
+        "topology": parts.net.name,
         "nodes": {
             str(t): numbers[id(unit)] for t, unit in choice.nodes.items()
         },
@@ -427,12 +432,12 @@ def _choose_known_net(framework, numbers) -> dict:
             format_edge_type(t): numbers[id(unit)]
             for t, unit in choice.edges.items()
         },
-    } | _name_replaced(choice.replaced)
+    } | _name_replaced({unit.name for unit in choice.replaced})
 
 
-def _choose_own_net(framework, numbers) -> dict:
+def _choose_own_net(parts: "Decomposition", numbers: dict[int, int]) -> Facts:
     """Return the blocks on the net as it is in the crystal."""
-    units, topology = framework.units_by_slot, framework.topology
+    units, topology = parts.net.units_by_slot, parts.net.topology
     n = topology.n_nodes
     if n > _MAX_OWN_NODES:
         raise SelectionError(
@@ -440,16 +445,22 @@ def _choose_own_net(framework, numbers) -> dict:
             "many to choose blocks one by one."
         )
     # Reading the file gives every node a type of its own.
-    types = [
-        format_edge_type(sorted(topology.get_edge_ends(e)[:2]))
-        for e in topology.edge_indices
+    types = []
+    for e in topology.edge_indices.tolist():
+        first, second = sorted(topology.get_edge_ends(e)[:2])
+        types.append(format_edge_type((first, second)))
+    # By their place in the list of units, or None without a linker.
+    linkers = [
+        None if unit is None else numbers[id(unit)] for unit in units[n:]
     ]
-    linkers = units[n:]
-    found = defaultdict(Counter)
-    for name, unit in zip(types, linkers, strict=True):
-        found[name][unit] += 1
+    found: defaultdict[str, Counter[int | None]] = defaultdict(Counter)
+    for name, linker in zip(types, linkers, strict=True):
+        found[name][linker] += 1
     edges = {
-        name: min(set(each) - {None}, key=lambda u: (-each[u], u.name))
+        name: min(
+            (k for k in each if k is not None),
+            key=lambda k: (-each[k], parts.units[k].name),
+        )
         for name, each in found.items()
         if set(each) != {None}
     }
@@ -457,11 +468,11 @@ def _choose_own_net(framework, numbers) -> dict:
     mixed = {
         name
         for name, each in found.items()
-        if len({unit and unit.family for unit in each}) > 1
+        if len({None if k is None else parts.units[k].family for k in each}) > 1
     }
     slots = {
-        str(n + k): None if unit is None else numbers[id(unit)]
-        for k, (name, unit) in enumerate(zip(types, linkers, strict=True))
+        str(n + k): linker
+        for k, (name, linker) in enumerate(zip(types, linkers, strict=True))
         if name in mixed
     }
     name = "".join(c if c.isalnum() else "-" for c in topology.name)
@@ -472,32 +483,38 @@ def _choose_own_net(framework, numbers) -> dict:
         "nodes": {
             str(v): numbers[id(unit)] for v, unit in enumerate(units[:n])
         },
-        "edges": {name: numbers[id(unit)] for name, unit in edges.items()},
+        "edges": edges,
     } | _name_replaced(
         {
-            unit
-            for name, unit in zip(types, linkers, strict=True)
-            if unit and name not in mixed and unit is not edges[name]
+            parts.units[linker].name
+            for name, linker in zip(types, linkers, strict=True)
+            if linker is not None
+            and name not in mixed
+            and linker != edges[name]
         }
     )
 
 
-def _name_replaced(units) -> dict:
-    """Return a note about units whose shape is not on the net."""
-    if not units:
+def _name_replaced(names: Collection[str]) -> Facts:
+    """Return a note about units, by name, whose shape is not on the net."""
+    if not names:
         return {}
-    names = ", ".join(sorted(unit.name for unit in units))
     return {
         "note": "Units that differ only in their shape are replaced by the "
-        f"most frequent one: {names}."
+        f"most frequent one: {', '.join(sorted(names))}."
     }
 
 
-def _check_size(framework, blocks: dict[str, Block], max_atoms: int) -> None:
+def _check_size(
+    parts: "Decomposition",
+    framework: int,
+    blocks: dict[str, Block],
+    max_atoms: int,
+) -> None:
     """Refuse a structure that would keep the server busy for too long."""
     n_atoms = sum(
         np.count_nonzero(blocks.get(unit.name, unit.block).atoms.numbers)
-        for unit, _ in framework.units
+        for unit, _ in parts.frameworks[framework].units
     )
     if n_atoms > max_atoms:
         raise SelectionError(

@@ -1113,6 +1113,15 @@ def test_blocks_have_to_repeat_where_the_net_does_not(hcb, database):
         build(hcb, database.get_bb("N10"))
 
 
+def test_rods_and_sheets_on_the_edges_of_a_layer_are_refused(sql):
+    """An edge between two rods is for finite linkers."""
+    for name in ("Al-MIL-53", "Zn2-bdc2"):
+        with pytest.raises(
+            PeriodicBuildError, match=r"edge slot 1.*nodes only"
+        ):
+            build(sql, load("Al-MIL-53"), load(name))
+
+
 def test_too_few_connection_points_are_refused(sql):
     """Three arms cannot reach four neighbors."""
     with pytest.raises(PeriodicBuildError, match="its 3 connection points"):

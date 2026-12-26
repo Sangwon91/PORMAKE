@@ -7,13 +7,20 @@ related by a translation of the crystal are each one framework in a cell of twic
 the size.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..nets.periodic_graph import PeriodicGraph
-from .graph import HOME, add, subtract
+from .graph import HOME, Cell, add, subtract
+from .units import Part
+
+# A joint seen from one of its fragments: its number, the other fragment, the cell of
+# that, and the bonds as pairs of connection points.
+type _Way = tuple[int, int, Cell, tuple[tuple[int, int], ...]]
 
 
 @dataclass(frozen=True, eq=False)
@@ -29,7 +36,7 @@ class Step:
     """
 
     fragment: int
-    cell: tuple
+    cell: Cell
 
 
 @dataclass(frozen=True, eq=False)
@@ -49,10 +56,10 @@ class NetEdge:
         of the fragments before and after it.
     """
 
-    ends: tuple
-    cell: tuple
-    steps: tuple
-    bonds: tuple
+    ends: tuple[int, int]
+    cell: Cell
+    steps: tuple[Step, ...]
+    bonds: tuple[tuple[tuple[int, int], ...], ...]
 
 
 @dataclass(frozen=True, eq=False)
@@ -72,31 +79,32 @@ class Network:
         layers only the first one or two rows are translations of it.
     """
 
-    part: object
-    vertices: list
-    edges: list
-    basis: np.ndarray
+    part: Part
+    vertices: list[int]
+    edges: list[NetEdge]
+    basis: NDArray[np.int64]
 
     @property
-    def rank(self):
+    def rank(self) -> int:
         """int: Number of directions in which the framework repeats."""
         return self.part.piece.rank
 
     @cached_property
-    def images(self):
+    def images(self) -> NDArray[np.int64]:
         """numpy.ndarray of int: Cells of the edges in units of ``basis``."""
         cells = np.array([edge.cell for edge in self.edges]).reshape(-1, 3)
-        images = cells @ np.linalg.inv(self.basis)
-        return np.rint(images).astype(int)
+        images = np.rint(cells @ np.linalg.inv(self.basis))
+        whole: NDArray[np.int64] = images.astype(int)
+        return whole
 
     @property
-    def graph(self):
+    def graph(self) -> PeriodicGraph:
         """PeriodicGraph: Vertices and edges without coordinates."""
         ends = np.array([edge.ends for edge in self.edges]).reshape(-1, 2)
         return PeriodicGraph(len(self.vertices), ends, self.images)
 
 
-def find_network(part, is_node):
+def find_network(part: Part, is_node: Sequence[bool]) -> Network:
     """Return the net of a framework.
 
     Parameters
@@ -114,7 +122,7 @@ def find_network(part, is_node):
     """
     vertices = [f for f in range(len(part.fragments)) if is_node[f]]
     number = {f: v for v, f in enumerate(vertices)}
-    around = [[] for _ in part.fragments]
+    around: list[list[_Way]] = [[] for _ in part.fragments]
     for k, joint in enumerate(part.joints):
         a, b = joint.fragments
         around[a].append((k, b, joint.image, joint.bonds))
@@ -123,7 +131,7 @@ def find_network(part, is_node):
                 k,
                 a,
                 subtract(HOME, joint.image),
-                tuple(pair[::-1] for pair in joint.bonds),
+                tuple((j, i) for i, j in joint.bonds),
             )
         )
 
@@ -160,7 +168,7 @@ def find_network(part, is_node):
     return Network(part, vertices, edges, complete_basis(part.piece.lattice))
 
 
-def complete_basis(lattice):
+def complete_basis(lattice: Sequence[Cell]) -> NDArray[np.int64]:
     """Add vectors to one or two independent ones until there are three.
 
     Parameters
@@ -174,13 +182,11 @@ def complete_basis(lattice):
         The given vectors, followed by unit vectors, in a right-handed order
         if the unit cell is right-handed.
     """
-    basis = [list(v) for v in lattice]
+    rows = [list(v) for v in lattice]
     for unit in np.eye(3, dtype=int).tolist():
-        if len(basis) < 3 and np.linalg.matrix_rank([*basis, unit]) > len(
-            basis
-        ):
-            basis.append(unit)
-    basis = np.array(basis, dtype=int)
+        if len(rows) < 3 and np.linalg.matrix_rank([*rows, unit]) > len(rows):
+            rows.append(unit)
+    basis = np.array(rows, dtype=int)
     if np.linalg.det(basis) < 0:
         basis[2] *= -1
     return basis

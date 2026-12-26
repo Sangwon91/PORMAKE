@@ -1,36 +1,71 @@
 """Lay blocks and linkers in a unit cell, and say how well they meet there."""
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..blocks.periodic_block import rotation
+from .parallel_task import ParallelTask
 from .periodic_joints import (
     TWIST_WEIGHT,
+    Link,
     joined,
     joint_misfit,
     twist_mismatches,
 )
+from .sites import Sites
 
 # Two arrangements fit equally well, and one has no gaps and bends, within this
 # (square angstrom).
 SCORE_TOLERANCE = 1e-4
 
 
+class LaidLink(NamedTuple):
+    """A linker at its place between two blocks.
+
+    Attributes
+    ----------
+    link : Link
+        Which connection points it joins.
+    targets : Sites
+        Those of the blocks.
+    matrix : numpy.ndarray of shape (3, 3)
+        Rotation of the linker, for row vectors.
+    shift : numpy.ndarray of shape (3,)
+        Translation applied afterwards.
+    """
+
+    link: Link
+    targets: Sites
+    matrix: NDArray[np.float64]
+    shift: NDArray[np.float64]
+
+
 @dataclass(frozen=True)
-class Layout:
+class Placement:
     """Blocks and linkers placed in a unit cell.
 
     ``matrices`` and ``positions`` place the block of every node, and
-    ``links`` holds the linkers of every edge slot as ``(link, targets,
-    matrix, shift)``. ``score`` is the misfit of all joints including a small
-    contribution of their twists (square angstrom).
+    ``links`` holds the linkers of every edge slot.
     """
 
-    cell: np.ndarray
-    matrices: dict
-    positions: dict
-    links: dict
+    cell: NDArray[np.float64]
+    matrices: dict[int, NDArray[np.float64]]
+    positions: dict[int, NDArray[np.float64]]
+    links: dict[int, list[LaidLink]]
+
+
+@dataclass(frozen=True)
+class Layout(Placement):
+    """Placed blocks and linkers with a number that says how well they meet.
+
+    ``score`` is the misfit of all joints including a small contribution of
+    their twists (square angstrom).
+    """
+
     score: float
 
 
@@ -38,7 +73,7 @@ class Layout:
 class Start(Layout):
     """The start of a refinement, which needs to know the poses."""
 
-    poses: dict
+    poses: dict[int, int]
 
 
 @dataclass(frozen=True)
@@ -48,7 +83,14 @@ class Solution(Layout):
     misfit: float
 
 
-def lay(task, poses, angles, positions, cell, links):
+def lay(
+    task: ParallelTask,
+    poses: Mapping[int, int],
+    angles: NDArray[np.float64],
+    positions: NDArray[np.float64],
+    cell: NDArray[np.float64],
+    links: Mapping[int, Iterable[Link]],
+) -> Placement:
     """Place all blocks, and linkers between them.
 
     Parameters
@@ -66,16 +108,15 @@ def lay(task, poses, angles, positions, cell, links):
 
     Returns
     -------
-    dict
-        Fields of a :class:`Layout` except for the score.
+    Placement
     """
     turns = dict(zip(task.nodes, map(rotation, angles), strict=True))
-    positions = dict(zip(task.nodes, positions, strict=True))
-    poses = {i: task.poses[i][poses[i]] for i in task.nodes}
+    places = dict(zip(task.nodes, positions, strict=True))
+    chosen = {i: task.poses[i][poses[i]] for i in task.nodes}
     placed = {
-        i: pose.sites.moved(turns[i], positions[i]) for i, pose in poses.items()
+        i: pose.sites.moved(turns[i], places[i]) for i, pose in chosen.items()
     }
-    laid = {}
+    laid: dict[int, list[LaidLink]] = {}
     for edge in task.edges:
         i, j = edge.nodes
         linker = task.linkers[edge.slot]
@@ -84,31 +125,34 @@ def lay(task, poses, angles, positions, cell, links):
         for link in links[edge.slot]:
             targets = joined(link, placed[i], far, task.lattice)
             laid[edge.slot].append(
-                (link, targets, *linker.placed(link, targets))
+                LaidLink(link, targets, *linker.placed(link, targets))
             )
-    return {
-        "cell": cell,
-        "matrices": {i: p.matrix @ turns[i] for i, p in poses.items()},
-        "positions": positions,
-        "links": laid,
-    }
+    matrices = {i: pose.matrix @ turns[i] for i, pose in chosen.items()}
+    return Placement(cell, matrices, places, laid)
 
 
-def make_solution(task, **layout):
-    """Return a layout with its misfit."""
+def make_solution(task: ParallelTask, placed: Placement) -> Solution:
+    """Return placed blocks and linkers with their misfit."""
     misfit, twist = 0.0, 0.0
-    for slot, laid in layout["links"].items():
+    for slot, laid in placed.links.items():
         linker = task.linkers[slot]
         for link, targets, matrix, shift in laid:
             own = linker.sites.ordered(link.order).moved(matrix, shift)
             misfit += float(joint_misfit(own, targets))
             twist += float(np.sum(twist_mismatches(linker, own, targets)))
     return Solution(
-        **layout, score=misfit + TWIST_WEIGHT * twist, misfit=misfit
+        placed.cell,
+        placed.matrices,
+        placed.positions,
+        placed.links,
+        score=misfit + TWIST_WEIGHT * twist,
+        misfit=misfit,
     )
 
 
-def make_cell(task, free):
+def make_cell(
+    task: ParallelTask, free: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the unit cell with the given free vectors."""
     cell = np.zeros((3, 3))
     cell[task.net_axes] = free

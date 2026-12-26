@@ -5,16 +5,19 @@ comes out are starts for :mod:`~pormake.rods_sheets.refinement`.
 """
 
 import itertools
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import NoReturn
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..blocks.periodic_block import nearest
 from .block_net import PeriodicBuildError
 from .copies import distinct
 from .layouts import Start, lay, make_cell
-from .parallel_task import grow
-from .periodic_joints import SAME_MISFIT, find_joints, ranked
+from .parallel_task import Edge, ParallelTask, grow
+from .periodic_joints import SAME_MISFIT, Joint, Link, find_joints, ranked
 
 # Combinations of orientations kept during the search, and refined after it.
 # In 114 builds with database linkers, a search that was four times wider found
@@ -29,12 +32,12 @@ MAX_JOINTS = 4
 class _State:
     """A choice of a pose for every node and a joint for every edge."""
 
-    poses: dict
-    joints: dict
+    poses: dict[int, int]
+    joints: dict[int, Joint]
     cost: float
 
 
-def search(task, crosswise=False):
+def search(task: ParallelTask, crosswise: bool = False) -> list[Start]:
     """Return the most promising combinations of poses and joints.
 
     Nodes are added one by one, each next to one that is already placed,
@@ -48,13 +51,13 @@ def search(task, crosswise=False):
         Whether linkers that may turn about their bonds are laid at right
         angles to their preferred orientation.
     """
-    cache = {}
+    cache: dict[tuple[int, int, int], list[Joint]] = {}
     mirrored = {
         i: [np.linalg.det(pose.matrix) < 0 for pose in poses]
         for i, poses in task.poses.items()
     }
 
-    def joints(edge, pose, other_pose):
+    def joints(edge: Edge, pose: int, other_pose: int) -> list[Joint]:
         """Return the joints of an edge for two poses, given by index."""
         task.check_time()
         key = (edge.slot, pose, other_pose)
@@ -116,7 +119,7 @@ def search(task, crosswise=False):
     return distinct(task, starts, N_REFINED)
 
 
-def _raise_unpaired(task, edges):
+def _raise_unpaired(task: ParallelTask, edges: list[Edge]) -> NoReturn:
     """Report why no joint was found on any of some edges."""
     for edge in edges:
         i, j = edge.nodes
@@ -146,7 +149,7 @@ def _raise_unpaired(task, edges):
     )
 
 
-def _period_text(task):
+def _period_text(task: ParallelTask) -> str:
     """Return the size of the common period for messages."""
     return (
         " x ".join(f"{v:.2f}" for v in np.linalg.norm(task.lattice, axis=1))
@@ -154,7 +157,7 @@ def _period_text(task):
     )
 
 
-def _close(task, state):
+def _close(task: ParallelTask, state: _State) -> Start:
     """Fit positions and cell to the displacements across all edges.
 
     Displacements are known up to a period of the blocks. The free
@@ -170,7 +173,7 @@ def _close(task, state):
     # Follow the net from node to node, without wrapping into the cell.
     positions = {task.nodes[0]: np.zeros(3)}
     cells = {task.nodes[0]: np.zeros(3, dtype=int)}
-    loops = []
+    loops: list[Edge] = []
     remaining = list(task.edges)
     while remaining:
         for edge in list(remaining):
@@ -188,7 +191,7 @@ def _close(task, state):
                 continue
             remaining.remove(edge)
 
-    def crossing(edge):
+    def crossing(edge: Edge) -> NDArray[np.int64]:
         """Return the free cell vectors an edge crosses."""
         i, j = edge.nodes
         return (edge.image + cells[i] - cells[j])[task.net_axes]
@@ -214,7 +217,8 @@ def _close(task, state):
         ),
     )
 
-    links, rows, displacements = {}, [], []
+    links: dict[int, list[Link]] = {}
+    equations, wanted = [], []
     n_free = len(task.nodes) - 1
     for edge in task.edges:
         i, j = edge.nodes
@@ -222,17 +226,17 @@ def _close(task, state):
         actual = positions[j] + crossing(edge) @ vectors - positions[i]
         shift = nearest((joint.displacement - actual) @ inverse)
         links[edge.slot] = [link.moved(shift) for link in joint.links]
-        displacements.append(joint.displacement - shift @ task.lattice)
+        wanted.append(joint.displacement - shift @ task.lattice)
         row = np.zeros(n_free + len(task.net_axes))
         for node, sign in ((i, -1.0), (j, 1.0)):
             if node != task.nodes[0]:
                 row[task.nodes.index(node) - 1] += sign
         row[n_free:] = edge.image[task.net_axes]
-        rows.append(row)
-    rows, displacements = np.array(rows), np.array(displacements)
+        equations.append(row)
+    rows, displacements = np.array(equations), np.array(wanted)
     solution = np.linalg.lstsq(rows, displacements, rcond=None)[0]
     misfit = np.sum((rows @ solution - displacements) ** 2)
-    layout = lay(
+    placed = lay(
         task,
         state.poses,
         np.zeros(len(task.nodes)),
@@ -240,9 +244,17 @@ def _close(task, state):
         make_cell(task, solution[n_free:]),
         links,
     )
-    return Start(**layout, score=state.cost + misfit, poses=state.poses)
+    return Start(
+        placed.cell,
+        placed.matrices,
+        placed.positions,
+        placed.links,
+        score=state.cost + misfit,
+        poses=state.poses,
+    )
 
 
-def _volume(vectors):
+def _volume(vectors: Sequence[NDArray[np.int64]]) -> int:
     """Return the volume spanned by integer vectors, as an integer."""
-    return abs(round(np.linalg.det(np.array(vectors))))
+    volume: float = np.linalg.det(np.array(vectors))
+    return abs(round(volume))

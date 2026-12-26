@@ -6,9 +6,11 @@ is bounded by the size of the program and the number of branches, never by a tim
 that the answer does not depend on the speed of the computer.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
+from numpy.typing import NDArray
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import coo_matrix
 
@@ -46,15 +48,17 @@ class Problem:
         The first thing is only there with at least one of the others.
     """
 
-    value: np.ndarray
-    counts: list = field(default_factory=list)
-    pairs: dict = field(default_factory=dict)
-    clashes: list = field(default_factory=list)
-    limits: list = field(default_factory=list)
-    needs: list = field(default_factory=list)
+    value: NDArray[np.float64]
+    counts: list[tuple[list[int], float, float]] = field(default_factory=list)
+    pairs: dict[tuple[int, int], float] = field(default_factory=dict)
+    clashes: list[tuple[int, ...]] = field(default_factory=list)
+    limits: list[tuple[int | None, list[int], int]] = field(
+        default_factory=list
+    )
+    needs: list[tuple[int, list[int]]] = field(default_factory=list)
 
 
-def select(problem):
+def select(problem: Problem) -> tuple[NDArray[np.bool_], bool]:
     """Return the best selection.
 
     Parameters
@@ -89,7 +93,7 @@ def select(problem):
     return result.x[:n] > 0.5, result.status == 0
 
 
-def cost_of(problem, chosen):
+def cost_of(problem: Problem, chosen: NDArray[np.bool_]) -> float:
     """Return what a selection costs, infinity if it is not allowed.
 
     Parameters
@@ -119,7 +123,7 @@ def cost_of(problem, chosen):
     return float(cost)
 
 
-def merge(problem, groups):
+def merge(problem: Problem, groups: NDArray[np.int64]) -> Problem:
     """Return the problem in which the things of a group are there together.
 
     Parameters
@@ -136,13 +140,13 @@ def merge(problem, groups):
     """
     group = groups.tolist()
     value = np.bincount(groups, weights=problem.value)
-    pairs = {}
+    pairs: dict[tuple[int, int], float] = {}
     for (i, j), worth in problem.pairs.items():
-        pair = tuple(sorted((group[i], group[j])))
-        if pair[0] == pair[1]:
-            value[pair[0]] += worth
+        a, b = sorted((group[i], group[j]))
+        if a == b:
+            value[a] += worth
         else:
-            pairs[pair] = pairs.get(pair, 0.0) + worth
+            pairs[a, b] = pairs.get((a, b), 0.0) + worth
     # A thing that is listed several times counts as often.
     return Problem(
         value,
@@ -185,8 +189,8 @@ class _Rows:
     and then every pair.
     """
 
-    def __init__(self, problem):
-        n, m, p = map(len, (problem.value, problem.counts, problem.pairs))
+    def __init__(self, problem: Problem) -> None:
+        n, m, p = len(problem.value), len(problem.counts), len(problem.pairs)
         order = _FIRST * np.arange(n) / n
         worth = np.array(list(problem.pairs.values()), dtype=float)
         cost = np.array([cost for *_, cost in problem.counts])
@@ -194,7 +198,9 @@ class _Rows:
         self.integrality = np.zeros(n + 2 * m + p)
         self.integrality[:n] = 1
         self.upper = np.concatenate([np.ones(n), np.full(2 * m, n), np.ones(p)])
-        self._entries, self._low, self._high = [], [], []
+        self._entries: list[tuple[int, int, float]] = []
+        self._low: list[float] = []
+        self._high: list[float] = []
 
         for g, (things, expected, _) in enumerate(problem.counts):
             row = [(i, 1.0) for i in things]
@@ -208,33 +214,35 @@ class _Rows:
             else:
                 row = [(i, 1.0), (j, 1.0), (both, -1.0)]
                 self._add(row, -np.inf, 1.0)
-        for things in problem.clashes:
-            row = [(i, 1.0) for i in things]
-            self._add(row, -np.inf, len(things) - 1.0)
-        for i, others, limit in problem.limits:
+        for clash in problem.clashes:
+            row = [(i, 1.0) for i in clash]
+            self._add(row, -np.inf, len(clash) - 1.0)
+        for first, others, limit in problem.limits:
             row = [(j, 1.0) for j in others]
-            if i is None:
+            if first is None:
                 self._add(row, -np.inf, limit)
             else:
                 # Without the first thing there is no limit.
                 slack = len(others) - limit
-                self._add([*row, (i, slack)], -np.inf, len(others))
+                self._add([*row, (first, slack)], -np.inf, len(others))
         for i, others in problem.needs:
             row = [(j, 1.0) for j in others]
             self._add([*row, (i, -1.0)], 0.0, np.inf)
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Return the number of conditions."""
         return len(self._low)
 
-    def _add(self, row, low, high):
+    def _add(
+        self, row: Iterable[tuple[int, float]], low: float, high: float
+    ) -> None:
         """Add an inequality, given by pairs of a variable and its factor."""
         k = len(self._low)
         self._entries += [(k, variable, factor) for variable, factor in row]
         self._low.append(low)
         self._high.append(high)
 
-    def constraints(self):
+    def constraints(self) -> LinearConstraint:
         """Return all inequalities."""
         rows, columns, factors = zip(*self._entries, strict=True)
         shape = (len(self._low), len(self.costs))
@@ -242,24 +250,26 @@ class _Rows:
         return LinearConstraint(table, self._low, self._high)
 
 
-def _one_by_one(problem):
+def _one_by_one(problem: Problem) -> NDArray[np.bool_]:
     """Take one thing after the other as long as nothing collides."""
     n = len(problem.value)
     chosen = np.zeros(n, dtype=bool)
-    most = [[] for _ in range(n)]
+    most: list[list[tuple[list[int], float]]] = [[] for _ in range(n)]
     for things, expected, _ in problem.counts:
         for i in things:
             most[i].append((things, expected))
-    clashes = [[] for _ in range(n)]
-    for things in problem.clashes:
-        for i in things:
-            clashes[i].append([j for j in things if j != i])
-    limits = [[] for _ in range(n)]
-    for i, others, limit in problem.limits:
-        for j in [*others] if i is None else [i, *others]:
-            limits[j].append((i, others, limit))
+    clashes: list[list[list[int]]] = [[] for _ in range(n)]
+    for clash in problem.clashes:
+        for i in clash:
+            clashes[i].append([j for j in clash if j != i])
+    limits: list[list[tuple[int | None, list[int], int]]] = [
+        [] for _ in range(n)
+    ]
+    for first, others, limit in problem.limits:
+        for j in [*others] if first is None else [first, *others]:
+            limits[j].append((first, others, limit))
 
-    def fits(i):
+    def fits(i: int) -> bool:
         """Return whether a thing can be added."""
         if any(chosen[others].all() for others in clashes[i]):
             return False

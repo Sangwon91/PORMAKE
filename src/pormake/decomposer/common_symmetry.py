@@ -15,9 +15,12 @@ only by their numbers. What makes a selection good is said by a
 
 import heapq
 import itertools
-from functools import cached_property
+from collections.abc import Collection, Sequence
+from functools import cached_property, partial
+from typing import TYPE_CHECKING
 
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 
 from ..nets.operations import (
     NetGroup,
@@ -26,7 +29,10 @@ from ..nets.operations import (
     subgroups_of,
     wrap_into_cell,
 )
-from .selection import cost_of, merge, select
+from .selection import Problem, cost_of, merge, select
+
+if TYPE_CHECKING:
+    from scipy.sparse import csr_array
 
 # Translations are equal up to this fraction of the cell.
 _SAME_SHIFT = 1e-2
@@ -53,13 +59,19 @@ class PositionSymmetry:
         Numbers of the operations that lead from the entry to each position.
     """
 
-    def __init__(self, rotations, translations, sites, copies):
+    def __init__(
+        self,
+        rotations: ArrayLike,
+        translations: ArrayLike,
+        sites: ArrayLike,
+        copies: Sequence[Collection[int]],
+    ) -> None:
         self._rotations = np.rint(rotations).astype(int)
         self._translations = wrap_into_cell(np.asarray(translations))
         self._sites = np.asarray(sites)
         self._copies = copies
 
-    def is_kept_by(self, chosen):
+    def is_kept_by(self, chosen: NDArray[np.bool_]) -> bool:
         """Return whether all copies of an atom are chosen, or none."""
         n = self._sites.max(initial=-1) + 1
         some = np.zeros(n, dtype=bool)
@@ -67,7 +79,7 @@ class PositionSymmetry:
         return bool((some[self._sites] == chosen).all())
 
     @cached_property
-    def group(self):
+    def group(self) -> NetGroup | None:
         """NetGroup or None: The operations, if they are a group.
 
         Its slots are its own elements, so the elements of a subgroup are the
@@ -77,10 +89,10 @@ class PositionSymmetry:
         is_shift = (self._rotations == identity).all(axis=(1, 2))
         shifts = _distinct([np.zeros(3), *self._translations[is_shift]])
         _, first = np.unique(self._rotations, axis=0, return_index=True)
-        first = [k for k in sorted(first) if not is_shift[k]]
+        others = [k for k in sorted(first) if not is_shift[k]]
         operations = Operations(
-            np.concatenate([[identity], self._rotations[first]]),
-            np.concatenate([np.zeros((1, 3)), self._translations[first]]),
+            np.concatenate([[identity], self._rotations[others]]),
+            np.concatenate([np.zeros((1, 3)), self._translations[others]]),
             shifts,
         )
         try:
@@ -93,18 +105,19 @@ class PositionSymmetry:
         return NetGroup(operations, None, (rotate, translate))
 
     @cached_property
-    def table(self):
+    def table(self) -> NDArray[np.integer]:
         """numpy.ndarray: Number of the product of any two elements."""
-        return self.group.slot_permutations
+        return _known(self.group).slot_permutations
 
     @cached_property
-    def conjugates(self):
+    def conjugates(self) -> NDArray[np.integer]:
         """numpy.ndarray: Element ``g h g^-1`` in row g and column h."""
         inverse = np.argmin(self.table, axis=1)
-        return self.table[self.table, inverse[:, None]]
+        products: NDArray[np.integer] = self.table[self.table, inverse[:, None]]
+        return products
 
     @cached_property
-    def images(self):
+    def images(self) -> NDArray[np.int64] | None:
         """numpy.ndarray or None: Position to which an element moves another.
 
         ``None`` if the operations do not map the positions onto each other.
@@ -132,9 +145,9 @@ class PositionSymmetry:
                 return None
         return images if (images >= 0).all() else None
 
-    def _number_operations(self):
+    def _number_operations(self) -> NDArray[np.int64] | None:
         """Return the element of the group for every operation of the file."""
-        group = self.group
+        group = _known(self.group)
         rotations, offsets, shifts = group.operations
         index = {r.tobytes(): p for p, r in enumerate(rotations)}
         found = []
@@ -147,12 +160,21 @@ class PositionSymmetry:
         return np.array(found)
 
 
-def _distance_to_cell_vector(shifts):
+def _known[Item](item: Item | None) -> Item:
+    """Return what there is of operations that are a group."""
+    if item is None:
+        raise ValueError("the symmetry operations are no group")
+    return item
+
+
+def _distance_to_cell_vector(
+    shifts: NDArray[np.float64],
+) -> NDArray[np.float64]:
     """Return how far translations are from whole cells, as fractions."""
     return np.linalg.norm(shifts - np.rint(shifts), axis=-1)
 
 
-def _distinct(shifts):
+def _distinct(shifts: list[NDArray[np.float64]]) -> NDArray[np.float64]:
     """Leave out translations that are listed twice."""
     kept = shifts[:1]
     for shift in shifts[1:]:
@@ -161,7 +183,7 @@ def _distinct(shifts):
     return np.array(kept)
 
 
-def _multiply(group):
+def _multiply(group: NetGroup) -> NDArray[np.int64]:
     """Return the multiplication table of a group with its translations."""
     n_t = group.n_t
     add = group.translation_index(group.t[:, None] + group.t[None])
@@ -192,11 +214,17 @@ class Place:
         What a selection may cost.
     """
 
-    def __init__(self, symmetry, positions, problem):
+    def __init__(
+        self,
+        symmetry: PositionSymmetry,
+        positions: Sequence[int],
+        problem: Problem,
+    ) -> None:
         self.positions = np.array(positions)
         self.problem = problem
-        images = symmetry.images[:, self.positions]
-        index = np.full(symmetry.images.shape[1], -1)
+        moved = _known(symmetry.images)
+        images = moved[:, self.positions]
+        index = np.full(moved.shape[1], -1)
         index[self.positions] = np.arange(len(self.positions))
         # Operations that map the set onto itself, and how they do it.
         self.stabilizer = np.flatnonzero((index[images] >= 0).all(axis=1))
@@ -213,9 +241,11 @@ class Place:
         self.searches = 0
         chosen, self.is_best = select(problem)
         self.limit = cost_of(problem, chosen) + _SAME_COST
-        self._good, self._bad = [], []
+        # What was found for subgroups: a selection that they keep, or none.
+        self._good: list[tuple[NDArray[np.bool_], NDArray[np.bool_]]] = []
+        self._bad: list[NDArray[np.bool_]] = []
 
-    def selection(self, members):
+    def selection(self, members: NDArray[np.bool_]) -> NDArray[np.bool_] | None:
         """Return one of the best selections that a subgroup keeps.
 
         Parameters
@@ -259,7 +289,7 @@ class Place:
                 self._bad.append(other)
         return chosen if works else None
 
-    def suits(self, inside):
+    def suits(self, inside: NDArray[np.bool_]) -> bool:
         """Return whether a subgroup leaves one of the best selections.
 
         Parameters
@@ -272,7 +302,9 @@ class Place:
         order = np.argsort(-stabilizers.sum(axis=1), kind="stable")
         return all(self.selection(stabilizers[k]) is not None for k in order)
 
-    def options(self, symmetry, inside):
+    def options(
+        self, symmetry: PositionSymmetry, inside: NDArray[np.bool_]
+    ) -> list[NDArray[np.bool_]]:
         """Return the equivalent ways to arrange the place and its copies.
 
         Returns
@@ -281,7 +313,7 @@ class Place:
             For each set of copies that the subgroup maps onto each other, all
             `m` choices among the `n` positions of the crystal.
         """
-        images, members = symmetry.images, np.flatnonzero(inside)
+        images, members = _known(symmetry.images), np.flatnonzero(inside)
         firsts = images[:, self.positions].min(axis=1)
         done, found = set(), []
         for g in self.cosets.tolist():
@@ -289,8 +321,8 @@ class Place:
                 continue
             done.update(firsts[symmetry.table[members, g]].tolist())
             here = inside[self.turned[g]]
-            chosen = self.selection(here)
-            ways = {}
+            chosen = _known(self.selection(here))
+            ways: dict[bytes, NDArray[np.bool_]] = {}
             for conjugates, moves in zip(
                 self._conjugates, self._moves, strict=True
             ):
@@ -308,7 +340,12 @@ class _GivenUp(Exception):
     """The search takes too much work."""
 
 
-def arrange(symmetry, places, closeness, cell):
+def arrange(
+    symmetry: PositionSymmetry,
+    places: list[Place],
+    closeness: "csr_array",
+    cell: NDArray[np.float64],
+) -> tuple[NDArray[np.bool_], list[Place]] | None:
     """Choose positions at all places so that much symmetry is left.
 
     Parameters
@@ -363,16 +400,22 @@ def arrange(symmetry, places, closeness, cell):
     return candidates[0][0], places
 
 
-def _space_group(symmetry, inside, cell):
+def _space_group(
+    symmetry: PositionSymmetry,
+    inside: NDArray[np.bool_],
+    cell: NDArray[np.float64],
+) -> int:
     """Return the number of the space group of a subgroup."""
-    operations = symmetry.group.subset(np.flatnonzero(inside))
+    operations = _known(symmetry.group).subset(np.flatnonzero(inside))
     try:
         return name_space_group(cell, operations)[1]
     except RuntimeError:
         return 0
 
 
-def _largest(symmetry, places):
+def _largest(
+    symmetry: PositionSymmetry, places: Sequence[Place]
+) -> list[NDArray[np.bool_]]:
     """Return the largest subgroups that suit all places.
 
     Of subgroups with the same number of operations, those with the most
@@ -384,7 +427,7 @@ def _largest(symmetry, places):
     list of numpy.ndarray of bool
         The elements of each, up to equivalence.
     """
-    group = symmetry.group
+    group = _known(symmetry.group)
     whole = np.arange(group.order)
     queue = [(_rank(group, whole), 0, whole)]
     seen, found, best = set(), [], None
@@ -419,13 +462,15 @@ def _largest(symmetry, places):
     return found
 
 
-def _rank(group, members):
+def _rank(group: NetGroup, members: NDArray[np.int64]) -> tuple[int, bool, int]:
     """Return a key that sorts subgroups, the most symmetric ones first."""
     n_shifts = int((members < group.n_t).sum())
     return -len(members), n_shifts == len(members), -n_shifts
 
 
-def _least_crowded(options, closeness):
+def _least_crowded(
+    options: list[NDArray[np.bool_]], closeness: "csr_array"
+) -> tuple[NDArray[np.bool_], float]:
     """Return the combination of options in which positions are least close.
 
     Returns
@@ -443,7 +488,7 @@ def _least_crowded(options, closeness):
         for end, some in zip(ends.tolist(), options, strict=True)
     ]
 
-    def score(chosen):
+    def score(chosen: Sequence[int]) -> float:
         return float(f"{table[np.ix_(chosen, chosen)].sum():.8g}")
 
     if np.prod([float(len(r)) for r in ranges]) <= _MAX_COMBINATIONS:
@@ -451,13 +496,15 @@ def _least_crowded(options, closeness):
     else:
         # Improve one after the other until nothing gets better.
         best = [r[0] for r in ranges]
+
+        def score_with(k: int, i: int) -> float:
+            """Return the score with another option of one kind."""
+            return score([*best[:k], i, *best[k + 1 :]])
+
         while True:
             before = list(best)
             for k, r in enumerate(ranges):
-                best[k] = min(
-                    [best[k], *r],
-                    key=lambda i, k=k: score([*best[:k], i, *best[k + 1 :]]),
-                )
+                best[k] = min([best[k], *r], key=partial(score_with, k))
             if best == before:
                 break
     return ways[best].any(axis=0), score(best)

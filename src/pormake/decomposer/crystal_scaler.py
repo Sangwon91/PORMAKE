@@ -5,11 +5,17 @@ the straight lines to its neighbors. In a crystal they often do not, because lin
 are bent and nodes tilted. The lengths and angles of its net are known, however.
 """
 
+from collections.abc import Sequence
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
+from ..assembly.edge_ends import EdgeEnds
 from ..assembly.scaler import Scaler
+from ..blocks.building_block import BuildingBlock
+from ..nets.topology import Topology
 
 
 class CrystalScaler(Scaler):
@@ -21,20 +27,33 @@ class CrystalScaler(Scaler):
 
     Parameters
     ----------
-    slots : list of Slot
+    blocks : list of BuildingBlock or None
         The blocks of the crystal for all slots of its net.
+    permutations : list of numpy.ndarray of int or None
+        How each of them lies on its slot.
     is_kept : sequence of bool
         For every slot whether its block is still that of the crystal.
     """
 
-    def __init__(self, slots, is_kept):
+    def __init__(
+        self,
+        blocks: Sequence[BuildingBlock | None],
+        permutations: Sequence[NDArray[np.int64] | None],
+        is_kept: Sequence[bool],
+    ) -> None:
         """Store the blocks of the crystal."""
         super().__init__()
         self.is_kept = np.array(is_kept, dtype=bool)
-        self.blocks = [slot.block for slot in slots]
-        self.permutations = [slot.permutation for slot in slots]
+        self.blocks = blocks
+        self.permutations = permutations
 
-    def collect_spokes(self, topology, edges, bbs, perms):
+    def collect_spokes(
+        self,
+        topology: Topology,
+        edges: Sequence[EdgeEnds],
+        bbs: Sequence[BuildingBlock | None],
+        perms: Sequence[NDArray[np.int64] | None],
+    ) -> Any:
         """Return the edges as seen from their nodes, with their targets."""
         new = super().collect_spokes(topology, edges, bbs, perms)
         old = super().collect_spokes(

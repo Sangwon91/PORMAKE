@@ -25,14 +25,18 @@ approximate places and goes to the nearest arrangement of least strain:
 """
 
 from collections import Counter
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
+from typing import NamedTuple
 
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.rigid_blocks import Arrangement, RigidBlocks
 from ..assembly.twist import unit
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 
 # Joints that fit worse than this are not bonds any more (angstrom, degrees).
@@ -60,8 +64,30 @@ _STAY_FACTOR = 1e-3
 _TURN_STEP = 30
 
 
+# What a net is made of.
+type Block = BuildingBlock | PeriodicBlock
+
+
 class PeriodicBuildError(ValueError):
     """The blocks cannot be joined on the net."""
+
+
+class Partner(NamedTuple):
+    """The other side of a joint, as seen from a connection point.
+
+    Attributes
+    ----------
+    body : int
+        The other block.
+    point : int
+        The number of its connection point.
+    image : numpy.ndarray of int, shape (3,)
+        Its unit cell.
+    """
+
+    body: int
+    point: int
+    image: NDArray[np.int64]
 
 
 @dataclass(frozen=True, eq=False)
@@ -80,11 +106,11 @@ class BlockNet:
         its connection point, and the unit cell of the other one.
     """
 
-    blocks: list
-    periods: list
-    joints: np.ndarray
+    blocks: list[Block]
+    periods: list[NDArray[np.int64]]
+    joints: NDArray[np.int64]
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Refuse a graph that leaves something open.
 
         Raises
@@ -101,7 +127,7 @@ class BlockNet:
         for k, (block, rows) in enumerate(
             zip(self.blocks, self.periods, strict=True)
         ):
-            rank = getattr(block, "periodicity", 0)
+            rank = block.periodicity if isinstance(block, PeriodicBlock) else 0
             # NumPy 1.26 has no rank for a matrix without rows.
             if len(rows) != rank or (
                 rank and np.linalg.matrix_rank(np.reshape(rows, (-1, 3))) < rank
@@ -123,16 +149,16 @@ class BlockNet:
             )
 
     @cached_property
-    def ends(self):
-        """list of list: For every connection point of a block its partner.
-
-        Each is a block, its connection point and its unit cell.
-        """
-        ends = [[None] * b.n_connection_points for b in self.blocks]
+    def ends(self) -> list[list[Partner]]:
+        """list of list of Partner: That of every connection point of a block."""
+        partners = {}
         for a, p, b, q, *image in np.asarray(self.joints).tolist():
-            ends[a][p] = b, q, np.array(image)
-            ends[b][q] = a, p, -np.array(image)
-        return ends
+            partners[a, p] = Partner(b, q, np.array(image))
+            partners[b, q] = Partner(a, p, -np.array(image))
+        return [
+            [partners[k, p] for p in range(block.n_connection_points)]
+            for k, block in enumerate(self.blocks)
+        ]
 
 
 @dataclass(frozen=True)
@@ -189,16 +215,16 @@ class Solution:
     """
 
     net: BlockNet
-    cell: np.ndarray
-    blocks: list
+    cell: NDArray[np.float64]
+    blocks: list[Block]
     strain: float
-    strains: list
+    strains: list[float]
     min_contact: float
-    gaps: np.ndarray = field(repr=False)
-    bends: np.ndarray = field(repr=False)
+    gaps: NDArray[np.float64] = field(repr=False)
+    bends: NDArray[np.float64] = field(repr=False)
 
     @property
-    def is_joined(self):
+    def is_joined(self) -> bool:
         """bool: Whether all joints fit well enough to be bonds."""
         return bool(
             (self.gaps <= MAX_GAP).all()
@@ -206,18 +232,19 @@ class Solution:
             and max(self.strains, default=0.0) <= MAX_STRAIN
         )
 
-    def turned(self, turn):
+    def turned(self, turn: NDArray[np.float64]) -> "Solution":
         """Return the solution after a rotation of the whole crystal."""
-        blocks = []
+        blocks: list[Block] = []
         for block in self.blocks:
             if isinstance(block, PeriodicBlock):
                 blocks.append(block.transformed(turn))
                 continue
-            blocks.append(block.copy())
-            blocks[-1].atoms.set_positions(block.atoms.positions @ turn)
+            moved = block.copy()
+            moved.atoms.set_positions(block.atoms.positions @ turn)
+            blocks.append(moved)
         return replace(self, cell=self.cell @ turn, blocks=blocks)
 
-    def check(self, name):
+    def check(self, name: str) -> None:
         """Raise an error that names the worst joint if the blocks do not fit.
 
         Parameters
@@ -255,7 +282,9 @@ class Solution:
         )
 
 
-def regular_start(net):
+def regular_start(
+    net: BlockNet,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Find a cell and places for blocks that follow from their bonds alone.
 
     Every block is put in the middle of its neighbors, and the cell is the one in
@@ -295,9 +324,9 @@ def regular_start(net):
     for body, (block, rows) in enumerate(
         zip(net.blocks, net.periods, strict=True)
     ):
-        for row, vector in zip(
-            rows, getattr(block, "lattice", ()), strict=False
-        ):
+        if not isinstance(block, PeriodicBlock):
+            continue
+        for row, vector in zip(rows, block.lattice, strict=False):
             edges.append((body, body, row, np.linalg.norm(vector)))
     ends = np.zeros((len(edges), n))
     for k, (a, b, *_) in enumerate(edges):
@@ -313,11 +342,17 @@ def regular_start(net):
             "how large their cell is"
         )
     size = sum(length**2 for *_, length in edges) / 3
+    cell: NDArray[np.float64]
     cell = np.linalg.cholesky(size * np.linalg.inv(spread))
     return cell, places @ cell
 
 
-def solve(net, cell, centers, turns=None):
+def solve(
+    net: BlockNet,
+    cell: ArrayLike,
+    centers: ArrayLike,
+    turns: Sequence[NDArray[np.float64] | None] | None = None,
+) -> Solution:
     """Find the arrangement of least strain next to an approximate one.
 
     Parameters
@@ -369,7 +404,13 @@ class _Start:
         As for :func:`solve`.
     """
 
-    def __init__(self, net, cell, centers, turns):
+    def __init__(
+        self,
+        net: BlockNet,
+        cell: NDArray[np.float64],
+        centers: NDArray[np.float64],
+        turns: Sequence[NDArray[np.float64] | None],
+    ) -> None:
         """Turn the blocks towards each other and close the joints."""
         self.net, self.cell, self.centers = net, cell, centers
         self._sites = [
@@ -379,6 +420,12 @@ class _Start:
             )
             for block in net.blocks
         ]
+        # Those of all rods and sheets.
+        self._lattices = {
+            k: block.lattice
+            for k, block in enumerate(net.blocks)
+            if isinstance(block, PeriodicBlock)
+        }
         n = len(net.blocks)
         self.turns = np.tile(np.eye(3), (n, 1, 1))
         known = {k for k, turn in enumerate(turns) if turn is not None}
@@ -396,14 +443,18 @@ class _Start:
                 self._turn_to_partners(body)
         self._close()
 
-    def _axes(self, body):
+    def _axes(
+        self, body: int
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Return the lattice of a rod or sheet, in the block and in space."""
         return (
-            self.net.blocks[body].lattice,
+            self._lattices[body],
             np.asarray(self.net.periods[body]) @ self.cell,
         )
 
-    def _best_turn(self, body, own, targets):
+    def _best_turn(
+        self, body: int, own: NDArray[np.float64], targets: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
         """Return the rotation that brings vectors closest to others."""
         covariance = own.T @ targets
         if not len(self.net.periods[body]):
@@ -422,17 +473,17 @@ class _Start:
             return first
         return first @ _about(axis, np.arctan2(sine, cosine))
 
-    def _turn_to_centers(self, body, known):
+    def _turn_to_centers(self, body: int, known: Collection[int]) -> None:
         """Turn a block towards its neighbors, wherever these have their ends."""
-        targets = []
+        towards = []
         for partner, point, image in self.net.ends[body]:
             place = self.centers[partner] + image @ self.cell
             if partner in known:
                 place = (
                     place + self._sites[partner][0][point] @ self.turns[partner]
                 )
-            targets.append(place - self.centers[body])
-        targets = np.array(targets)
+            towards.append(place - self.centers[body])
+        targets = np.array(towards)
         # A finite block between two known ones is where these meet.
         if not len(self.net.periods[body]):
             targets = targets - targets.mean(axis=0)
@@ -443,27 +494,27 @@ class _Start:
             targets / np.maximum(lengths, 1e-9),
         )
 
-    def _turn_to_partners(self, body):
+    def _turn_to_partners(self, body: int) -> None:
         """Turn a block such that its joints fit best where the others are."""
         points, directions = self._sites[body]
-        places, towards = [], []
+        ends, towards = [], []
         for partner, point, image in self.net.ends[body]:
             theirs = self._sites[partner]
             turn = self.turns[partner]
-            places.append(
+            ends.append(
                 self.centers[partner]
                 + image @ self.cell
                 + theirs[0][point] @ turn
             )
             towards.append(-theirs[1][point] @ turn)
-        places = np.array(places)
+        places = np.array(ends)
         self.turns[body] = self._best_turn(
             body,
             np.vstack([points, _ARM * directions]),
             np.vstack([places - places.mean(axis=0), _ARM * np.array(towards)]),
         )
 
-    def _close(self):
+    def _close(self) -> None:
         """Move the blocks and change the cell until the gaps are smallest."""
         n = len(self.net.blocks)
         rows, targets = [], []
@@ -477,11 +528,9 @@ class _Start:
                 self._sites[a][0][p] @ self.turns[a]
                 - self._sites[b][0][q] @ self.turns[b]
             )
-        for body, periods in enumerate(self.net.periods):
-            if not len(periods):
-                continue
+        for body, lattice in self._lattices.items():
             for period, vector in zip(
-                periods, self.net.blocks[body].lattice, strict=True
+                self.net.periods[body], lattice, strict=True
             ):
                 row = np.zeros(n + 3)
                 row[n:] = period
@@ -497,12 +546,13 @@ class _Start:
             self.centers, self.cell = found[:n], found[n:]
 
 
-def outward(block):
+def outward(block: Block) -> NDArray[np.float64]:
     """Return the unit vectors along the bonds to all connection points."""
     points = block.connection_point_indices.tolist()
     if not isinstance(block, PeriodicBlock):
         held = block.atoms.positions[block.anchors]
-        return unit(block.connection_points - held)
+        bonds: NDArray[np.float64] = unit(block.connection_points - held)
+        return bonds
     directions = np.zeros((len(points), 3))
     for (i, j), vector in zip(
         block.bonds.tolist(), block.bond_vectors, strict=True
@@ -514,14 +564,17 @@ def outward(block):
     return directions
 
 
-def _rotation(covariance):
+def _rotation(covariance: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return the rotation closest to a covariance (Kabsch algorithm)."""
     u, _, vt = np.linalg.svd(covariance)
     u[:, 2] *= np.sign(np.linalg.det(u @ vt))
-    return u @ vt
+    turn: NDArray[np.float64] = u @ vt
+    return turn
 
 
-def onto_lattice(lattice, wanted):
+def onto_lattice(
+    lattice: NDArray[np.float64], wanted: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the rotation that lays the lattice of a block onto vectors."""
     if len(lattice) == 2:
         lattice, wanted = (
@@ -534,7 +587,8 @@ def onto_lattice(lattice, wanted):
     if cosine < -1 + 1e-9:
         # Turned over about the axis farthest from its own.
         side = unit(np.cross(axis, np.eye(3)[np.argmin(np.abs(axis).round(6))]))
-        return 2 * np.outer(side, side) - np.eye(3)
+        half_turn: NDArray[np.float64] = 2 * np.outer(side, side) - np.eye(3)
+        return half_turn
     skew = np.array(
         [
             [0.0, cross[2], -cross[1]],
@@ -542,17 +596,23 @@ def onto_lattice(lattice, wanted):
             [cross[1], -cross[0], 0.0],
         ]
     )
-    return np.eye(3) + skew + skew @ skew / (1 + cosine)
+    turn: NDArray[np.float64] = np.eye(3) + skew + skew @ skew / (1 + cosine)
+    return turn
 
 
-def _about(axis, angle):
+def _about(axis: NDArray[np.float64], angle: float) -> NDArray[np.float64]:
     """Return the matrix that turns row vectors about an axis."""
     x, y, z = axis
     skew = np.array([[0.0, z, -y], [-z, 0.0, x], [y, -x, 0.0]])
-    return np.eye(3) + np.sin(angle) * skew + (1 - np.cos(angle)) * skew @ skew
+    turn: NDArray[np.float64] = (
+        np.eye(3) + np.sin(angle) * skew + (1 - np.cos(angle)) * skew @ skew
+    )
+    return turn
 
 
-def _lay_linkers(model, arrangement, bodies):
+def _lay_linkers(
+    model: RigidBlocks, arrangement: Arrangement, bodies: list[int]
+) -> Arrangement:
     """Turn those of some blocks with two neighbors about the line between these.
 
     Nothing holds a straight linker in its turn but the planes and the atoms around
@@ -566,25 +626,28 @@ def _lay_linkers(model, arrangement, bodies):
     for body in movable:
         points = model.points[body]
         axis = unit(points[1] - points[0]) @ arrangement.rotations[body]
-        best = None
+        least: float | None = None
+        best = arrangement
         for angle in range(0, 360, _TURN_STEP):
             rotations = arrangement.rotations.copy()
             rotations[body] = rotations[body] @ _about(axis, np.radians(angle))
             trial = arrangement._replace(rotations=rotations)
             strain = model.strain(trial)
-            if best is None or strain < best[0] - 1e-3 * max(1.0, best[0]):
-                best = strain, trial
-        arrangement = best[1]
+            if least is None or strain < least - 1e-3 * max(1.0, least):
+                least, best = strain, trial
+        arrangement = best
     return arrangement
 
 
-def _finished(net, model, arrangement, strain):
+def _finished(
+    net: BlockNet, model: RigidBlocks, arrangement: Arrangement, strain: float
+) -> Solution:
     """Return the solution with rods and sheets that repeat exactly."""
     cell = arrangement.cell
     placed = model.placed_blocks(arrangement)
     strains = []
     for k, (block, rows) in enumerate(zip(placed, net.periods, strict=True)):
-        if not len(rows):
+        if not len(rows) or not isinstance(block, PeriodicBlock):
             strains.append(0.0)
             continue
         wanted = np.asarray(rows) @ cell
@@ -601,7 +664,9 @@ def _finished(net, model, arrangement, strain):
     return Solution(net, cell, placed, strain, strains, contact, gaps, bends)
 
 
-def _measure(net, placed, cell):
+def _measure(
+    net: BlockNet, placed: list[Block], cell: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Return the gap (angstrom) and the bend (degrees) of every joint."""
     directions = [outward(block) for block in placed]
     points = [block.connection_points for block in placed]

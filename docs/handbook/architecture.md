@@ -65,12 +65,18 @@ This is the path for parallel rods or sheets alone. If there are finite blocks o
 or if rods lie on strands of a net in three directions, `mixed_nets.py` takes over:
 
 ```text
-mixed_nets    Topology and blocks to a puzzle: how often each block is there per period, how
-              each may be turned, and which connection points may meet
+small_net     the smallest cell in which the net repeats with its blocks
+along_rods, on_strands
+              Topology and blocks to a puzzle: how often each block is there per period, how
+              each may be turned, and which connection points may meet; the first for layers
+              and chains, the second for nets in three directions
 wiring        choose the partner of one connection point after the other, and keep the best
               partial choices
 block_net     solve: with all bonds known, find cell, places and turns of least strain, with the
               period of each rod as a condition; refuse what does not close
+arranger      run these for every puzzle, and sort what fits
+mixed_arrangement
+              missing blocks in their places, and the nodes of the net on the blocks
 block_framework  bonds, slots and atoms of the Framework
 ```
 
@@ -178,14 +184,17 @@ Every other module can be changed without looking at the rest of the package. Th
 folder uses a module that is not declared, and if one is declared that nobody uses. Before you add a
 module to such a list, ask whether the function belongs in the folder that needs it.
 
+The same holds for classes. If a class has its base class in another folder, it may replace public
+methods and attributes only. Nobody who changes a private one looks at other folders, and what
+replaced it would be ignored without a word.
+
 No module may depend on itself through others, not even by an import inside of a function. The test
 follows these as well.
 
-Two limits can only shrink. A module has at most 1,000 lines, and the test lists the longer ones with a
-number of lines that they may have. If one gets shorter, the test asks for a lower number. Ruff refuses a
-function whose complexity, which is about its number of branches, is above 12 (`C901`). Those that have more carry a `noqa`, and ruff reports each one
-that is no longer needed. Do not add to either list: give the module or function that grows one task
-less.
+Two limits keep the parts small. A module has at most 1,000 lines, without exception. Ruff refuses a
+function whose complexity, which is about its number of branches, is above 12 (`C901`). The two older
+functions that have more carry a `noqa`, and ruff reports each one that is no longer needed. Do not add
+one: give the module or function that grows one task less.
 
 | Folder | What it does | May use |
 | --- | --- | --- |
@@ -223,7 +232,7 @@ Inside a folder, a module imports only from the groups above it:
 | | 2. Readers | `cgd.py`, `rcsr_format.py`, `rcsr.py` | Text to `NetDescription`, without symmetry and slots; download and cache |
 | | 3. Slots | `expanded_net.py`, `unit_cell.py`, `missing_edges.py`, `connectivity.py`; `net_slots.py`, `topology.py`; `operations.py`, `subgroups.py`, `repeats.py` | Description to a full cell with checked edges, also where the source leaves edges out; slots and types; groups of symmetry operations; lower symmetry; the smallest cell and equal layers |
 | `blocks/` | | `metals.py`, `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | What a metal is; files; point groups; molecules; rods and sheets; finding and loading the bundled ones; nodes of one atom |
-| `database/` | | `__init__.py`; `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py`; `net_search.py` | Names to objects; which known net a graph is, with proof, and a `Topology` for any graph; which nets suit blocks with given numbers of connection points. No chemistry |
+| `database/` | | `__init__.py`; `equilibrium.py`, `graph_walk.py`, `edge_matching.py`, `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py`; `net_search.py` | Names to objects; which known net a graph is, with proof, and a `Topology` for any graph; which nets suit blocks with given numbers of connection points. No chemistry |
 | `assembly/` | 1. One block, one choice | `contacts.py`, `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `laying_linkers.py`, `fits.py`, `locator.py`, `capping.py`, `draws.py` | Which atoms overlap; which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocentres; the angle between neighbours; linkers turned by it; good ways to place a node; what to leave out |
 | | 2. The net | `layers.py`, `scaler.py` | Cell and nodes for the sizes of the blocks |
 | | 3. Joints and symmetry | `block_periods.py`, `moving_vectors.py`, `atom_pairs.py`, `relaxation.py`, `rigid_blocks.py`; `group_elements.py`, `block_images.py`, `joint_net.py`, `joint_symmetry.py`, `net_symmetry.py`, `atom_symmetry.py` | The strain between blocks, its derivative and its minimum; products of operations, what they do to blocks, and which of them the joints or the net allow, or placed atoms have |
@@ -232,9 +241,9 @@ Inside a folder, a module imports only from the groups above it:
 | | 6. Input | `typed_blocks.py`, `build_input.py`, `task.py`, `open_ends.py`, `located_nodes.py` | A block for every slot; what cannot be right; what stays the same during a build; ends without a neighbour; what the `Locator` alone would choose |
 | | 7. Whole structures | `draft.py`, `assembling.py`, `alike.py`, `arranging.py`, `mirroring.py`, `settled_draft.py`, `cells.py`, `exchange.py` | A structure and its strain; put it together; make equivalent linkers and methyl groups alike in it; compare several; with or without mirror images; let it settle; on one or more cells of the net; caps and vacancies |
 | | 8. The result | `owners.py`, `framework.py`, `report.py`, `builder.py` | The slot of every atom; the structure for the user; `info` and warnings; run the stages |
-| `rods_sheets/` | 1. Joints | `periodic_joints.py`, `block_net.py` | How rods and sheets meet linkers; the arrangement of least strain for blocks whose bonds are known |
+| `rods_sheets/` | 1. Joints | `sites.py`, `periodic_joints.py`, `block_net.py` | The connection points of a block; how rods and sheets meet linkers; the arrangement of least strain for blocks whose bonds are known |
 | | 2. One block, one choice | `given_time.py`, `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | Give up after a while; one period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
-| | 3. All nets | `mixed_nets.py` | Finite blocks next to rods and sheets, rods on strands |
+| | 3. All nets | `small_net.py`, `strand_choices.py`, `mixed_arrangement.py`, `arranger.py`, `along_rods.py`, `on_strands.py`, `mixed_nets.py` | The cell in which a net is arranged and its strands; which strands rods can take; from joined blocks to a `Framework`; join the blocks of any net; finite blocks next to parallel rods and sheets; rods on strands; choose between these two |
 | | 4. Parallel rods or sheets: search | `parallel_task.py`, `layouts.py`, `copies.py`, `refinement.py`, `combining.py`, `small_cell.py` | What stays the same during a build; blocks in a cell and how well they meet; which arrangements are one crystal; least squares; combine the orientations of all blocks; from the net to its smallest cell and back |
 | | 5. Parallel rods or sheets: atoms | `placed_blocks.py`, `junctions.py`, `fusing.py`, `making_room.py`, `arrangements.py`, `parallel_framework.py` | Blocks in their slots; the fit of every bond; one crystal and its closest contact; turn linkers away from each other; all arrangements in order; the `Framework` |
 | | 6. Entrance | `periodic_builder.py` | Choose the path by the net, and run it |
@@ -251,7 +260,7 @@ groups above it:
 | Group | Modules in `src/pormake/decomposer/` | Responsibility |
 | --- | --- | --- |
 | 1. Base | `errors.py`, `options.py`, `elements.py`, `graph.py` | The error; the options and their values; what is a metal; graphs whose bonds carry an image |
-| 2. Reading | `cif_file.py`, `selection.py`, `common_symmetry.py`, `disorder.py`, `bonding.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds; what the bonds of an atom tell about its charge and missing hydrogen |
+| 2. Reading | `cif_file.py`, `selection.py`, `common_symmetry.py`, `positions.py`, `puzzle.py`, `equal_parts.py`, `disorder.py`, `bonding.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds; what the bonds of an atom tell about its charge and missing hydrogen |
 | 3. Taking stock | `contents.py`, `hydrogen.py` | What every atom belongs to; charges; hydrogen atoms |
 | 4. Units | `ligands.py`, `cutting.py`, `matching.py`, `units.py`, `periods.py`, `forms.py`, `recognition.py`, `network.py` | Cuts, blocks, their names, and how they are joined |
 | 5. Building again | `comparison.py`, `closing.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `any_directions.py`, `movement.py`, `framework_net.py`, `extension.py`, `blocks_by_type.py`, `laying_back.py`, `proof.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal |
@@ -451,8 +460,9 @@ Four inputs come from outside:
   cannot use the browser of the user to reach the page. Requests to `/api/` also need
   the header `X-Pormake: 1`, which a page of another site cannot send
   (`src/pormake/web/tests/test_web.py::test_requests_without_the_mark_of_the_page_are_refused`).
-  Uploaded blocks are limited in size, and their temporary file is removed as soon as
-  it is read. Each build runs in a process of its own. It is stopped when it needs too
+  `src/pormake/web/request_body.py` reads what a request says and refuses what the page
+  would not send. Uploaded blocks are limited in size, and their temporary file is removed
+  as soon as it is read. Each build runs in a process of its own. It is stopped when it needs too
   much memory or time, and when the visitor leaves. The structures of a batch are kept
   in files, which are removed when the page ends, also by `SIGTERM` or `SIGHUP`
   (`src/pormake/web/tests/test_web_server.py::test_nothing_is_left_on_the_disk`). Messages

@@ -15,10 +15,12 @@ metal atom look the same without hydrogen. A nitrogen or oxygen atom that lacks 
 bond although no metal atom is next to it raises the highest charge, too.
 """
 
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from functools import partial
 
 import numpy as np
+from numpy.typing import NDArray
 from scipy.optimize import Bounds, LinearConstraint, milp
 
 from .elements import CARBON, HYDROGEN, is_metal
@@ -82,7 +84,12 @@ class Charge:
     n_open_nitrogen: int = 0
 
 
-def formal_charge(numbers, bonds, lengths=None, bound=None):
+def formal_charge(
+    numbers: Iterable[int | np.integer],
+    bonds: Iterable[tuple[int, int]],
+    lengths: Iterable[float] | None = None,
+    bound: Collection[int] | None = None,
+) -> Charge | None:
     """Return the charge of a molecule or of a ligand without its metal atoms.
 
     Parameters
@@ -104,17 +111,18 @@ def formal_charge(numbers, bonds, lengths=None, bound=None):
         ``None`` if the valences of the atoms do not tell.
     """
     numbers = [int(n) for n in numbers]
-    bonds = [tuple(bond) for bond in bonds]
+    bonds = [(i, j) for i, j in bonds]
     if len(numbers) > _MAX_ATOMS:
         return None
     if sorted(numbers) == [CARBON, OXYGEN] and bonds:
         return Charge(0, 0, 0)  # Carbon monoxide has a triple bond.
-    near = [[] for _ in numbers]
+    near: list[list[int]] = [[] for _ in numbers]
     for i, j in bonds:
         near[i].append(j)
         near[j].append(i)
 
-    charge, lacking = 0, []
+    charge = 0
+    lacking: list[int] = []
     for i, number in enumerate(numbers):
         if number not in _VALENCES:
             return None
@@ -129,9 +137,8 @@ def formal_charge(numbers, bonds, lengths=None, bound=None):
 
     single = _single_bonds_to_oxygen(numbers, bonds, near, lengths)
     rings = _rings_of_carbon(numbers, near, lacking)
-    place = partial(
-        _place_double_bonds, numbers, bonds, lacking, single, bound or ()
-    )
+    held = bound or ()
+    place = partial(_place_double_bonds, numbers, bonds, lacking, single, held)
     left = place(rings)
     if left is None:
         return None
@@ -143,7 +150,7 @@ def formal_charge(numbers, bonds, lengths=None, bound=None):
         on_carbon = any(
             numbers[j] == CARBON and len(near[j]) > 2 for j in near[i]
         )
-        if i in bound or numbers[i] == CARBON or not on_carbon:
+        if i in held or numbers[i] == CARBON or not on_carbon:
             continue
         # An amine can take up one more as a cation.
         highest += left[i] + (numbers[i] == NITROGEN)
@@ -154,7 +161,7 @@ def formal_charge(numbers, bonds, lengths=None, bound=None):
     return Charge(value, n_open_carbon, highest, n_open_nitrogen)
 
 
-def _valence(number, n, ends):
+def _valence(number: int, n: int, ends: set[int]) -> int:
     """Return how many bonds an atom forms, double bonds counted twice.
 
     Parameters
@@ -179,7 +186,12 @@ def _valence(number, n, ends):
     return _VALENCES[number]
 
 
-def _single_bonds_to_oxygen(numbers, bonds, near, lengths):
+def _single_bonds_to_oxygen(
+    numbers: Sequence[int],
+    bonds: Sequence[tuple[int, int]],
+    near: Sequence[Sequence[int]],
+    lengths: Iterable[float] | None,
+) -> set[int]:
     """Return the bonds from carbon to oxygen that are too long to be double."""
     single = set()
     for k, length in enumerate(() if lengths is None else lengths):
@@ -192,12 +204,16 @@ def _single_bonds_to_oxygen(numbers, bonds, near, lengths):
     return single
 
 
-def _rings_of_carbon(numbers, near, lacking):
+def _rings_of_carbon(
+    numbers: Sequence[int],
+    near: Sequence[Sequence[int]],
+    lacking: Sequence[int],
+) -> list[tuple[int, ...]]:
     """Return the rings of six carbon atoms that all lack a bond."""
     open_carbon = {
         i for i, n in enumerate(numbers) if n == CARBON and lacking[i]
     }
-    paths = [(i,) for i in open_carbon]
+    paths: list[tuple[int, ...]] = [(i,) for i in open_carbon]
     for _ in range(5):
         paths = [
             (*path, j)
@@ -208,7 +224,14 @@ def _rings_of_carbon(numbers, near, lacking):
     return sorted({tuple(sorted(p)) for p in paths if p[0] in near[p[-1]]})
 
 
-def _place_double_bonds(numbers, bonds, lacking, single, bound, rings):
+def _place_double_bonds(
+    numbers: Sequence[int],
+    bonds: Sequence[tuple[int, int]],
+    lacking: list[int],
+    single: Collection[int],
+    bound: Collection[int],
+    rings: Sequence[tuple[int, ...]],
+) -> list[int] | None:
     """Return how many bonds every atom lacks after placing double bonds.
 
     Carbon atoms come first, and then as many are placed as possible. Bonds
@@ -250,8 +273,9 @@ def _place_double_bonds(numbers, bonds, lacking, single, bound, rings):
     )
     if result.x is None or not result.success:
         return None
-    left = limits - matrix[: len(numbers), :n] @ np.rint(result.x[:n])
-    return np.rint(left).astype(int).tolist()
+    rest = limits - matrix[: len(numbers), :n] @ np.rint(result.x[:n])
+    left: list[int] = np.rint(rest).astype(int).tolist()
+    return left
 
 
 @dataclass(frozen=True, eq=False)
@@ -271,10 +295,14 @@ class MissingHydrogen:
 
     atom: int
     count: int
-    directions: np.ndarray | None
+    directions: NDArray[np.float64] | None
 
 
-def find_missing_hydrogen(numbers, bonds, bond_vectors):
+def find_missing_hydrogen(
+    numbers: NDArray[np.integer],
+    bonds: NDArray[np.int64],
+    bond_vectors: NDArray[np.float64],
+) -> list[MissingHydrogen]:
     """Find the carbon atoms whose shape asks for more hydrogen atoms.
 
     Parameters
@@ -291,8 +319,8 @@ def find_missing_hydrogen(numbers, bonds, bond_vectors):
     list of MissingHydrogen
         In the order of the atoms.
     """
-    vectors = [[] for _ in numbers]
-    near = [[] for _ in numbers]
+    vectors: list[list[NDArray[np.float64]]] = [[] for _ in numbers]
+    near: list[list[int]] = [[] for _ in numbers]
     for (i, j), vector in zip(bonds.tolist(), bond_vectors, strict=True):
         vectors[i].append(vector)
         vectors[j].append(-vector)
@@ -310,7 +338,9 @@ def find_missing_hydrogen(numbers, bonds, bond_vectors):
     return missing
 
 
-def _hydrogen_of_carbon(vectors, others):
+def _hydrogen_of_carbon(
+    vectors: NDArray[np.float64], others: list[int]
+) -> tuple[int, NDArray[np.float64] | None] | None:
     """Return number and directions of the hydrogen atoms carbon lacks."""
     lengths = np.linalg.norm(vectors, axis=1)
     units = vectors / lengths[:, np.newaxis]
@@ -344,7 +374,9 @@ def _hydrogen_of_carbon(vectors, others):
     return None
 
 
-def _pair_across(units, middle):
+def _pair_across(
+    units: NDArray[np.float64], middle: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the directions of the two hydrogen atoms of a CH2 group."""
     across = np.cross(units[0], units[1])
     across /= np.linalg.norm(across)

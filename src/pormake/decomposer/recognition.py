@@ -7,19 +7,21 @@ crystal, so that both sides err in the same way.
 """
 
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
 
 from ..blocks.block_file import read_building_block_xyz
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..blocks.periodic_index import load_periodic_block, periodic_block_index
 from ..database import Database
 from .bonding import find_bonds
 from .elements import HYDROGEN
 from .forms import compare_forms
-from .matching import Shape, isomorphism, superpose
+from .matching import Colors, Shape, isomorphism, superpose
 
 # Empty space (angstrom) around a block that does not repeat.
 _MARGIN = 15.0
@@ -31,6 +33,11 @@ _SAME_FIT = 0.25
 # If an atom except hydrogen is farther than this (angstrom) from its place in the block,
 # parts of the unit are turned about single bonds.
 _SAME_CONFORMATION = 0.5
+
+
+# What equal blocks share: how many directions they repeat in, and the number of atoms
+# of every element.
+type _Composition = tuple[int, tuple[tuple[int, int], ...]]
 
 
 @dataclass(frozen=True)
@@ -52,7 +59,7 @@ class Match:
     is_turned: bool = False
 
 
-def shape_of_block(block):
+def shape_of_block(block: BuildingBlock | PeriodicBlock) -> Shape:
     """Return a building block as a shape, with bonds from its distances.
 
     Parameters
@@ -94,20 +101,22 @@ def shape_of_block(block):
     return Shape(atoms.numbers.copy(), atoms.positions.copy(), bonds, lattice)
 
 
-def _composition(numbers, lattice_rank=0):
+def _composition(
+    numbers: Iterable[int | np.integer], lattice_rank: int = 0
+) -> _Composition:
     """Return a key that equal blocks share: their elements and rank."""
     return _key(Counter(map(int, numbers)), lattice_rank)
 
 
-def _key(counts, lattice_rank):
+def _key(counts: Mapping[int, int], lattice_rank: int) -> _Composition:
     """Return the same from the number of atoms of each element."""
     return lattice_rank, tuple(sorted(counts.items()))
 
 
 @lru_cache(maxsize=1)
-def _bundled():
+def _bundled() -> dict[_Composition, list[str]]:
     """Return the names of all bundled blocks by composition."""
-    names = defaultdict(list)
+    names: defaultdict[_Composition, list[str]] = defaultdict(list)
     database = Database(download=False)
     for name in database.bb_list:
         atoms = read_building_block_xyz(database.bb_dir / f"{name}.xyz")
@@ -118,13 +127,13 @@ def _bundled():
 
 
 @lru_cache(maxsize=256)
-def _load(name):
+def _load(name: str) -> Shape:
     """Return the shape of a bundled block."""
     return shape_of_block(_block(name))
 
 
 @lru_cache(maxsize=256)
-def _load_as_listed(name):
+def _load_as_listed(name: str) -> Shape:
     """Return the shape of a bundled block with the bonds of its file.
 
     Frameworks built by PORMAKE have these bonds.
@@ -133,19 +142,21 @@ def _load_as_listed(name):
     return Shape(
         shape.numbers.copy(),
         shape.positions.copy(),
-        [tuple(pair) for pair in block.bonds.tolist()],
+        [(i, j) for i, j in block.bonds.tolist()],
         shape.lattice,
     )
 
 
-def _block(name):
+def _block(name: str) -> BuildingBlock | PeriodicBlock:
     """Return a bundled block."""
     if name in periodic_block_index():
         return load_periodic_block(name)
     return Database(download=False).get_bb(name)
 
 
-def recognize(shape, colors, *, with_rods=False):
+def recognize(
+    shape: Shape, colors: Colors, *, with_rods: bool = False
+) -> list[Match]:
     """Return the bundled blocks with the bonds of a unit.
 
     Parameters
@@ -184,7 +195,7 @@ def recognize(shape, colors, *, with_rods=False):
     return [match for *_, match in found]
 
 
-def _judge(name, shape, other):
+def _judge(name: str, shape: Shape, other: Shape) -> tuple[float, Match]:
     """Compare a unit with a bundled block that has the same bonds.
 
     Returns
@@ -207,7 +218,9 @@ def _judge(name, shape, other):
     )
 
 
-def recognize_without_hydrogen(shape, colors):
+def recognize_without_hydrogen(
+    shape: Shape, colors: Colors
+) -> list[tuple[str, int]]:
     """Return bundled blocks that differ from a unit by hydrogen atoms only.
 
     Parameters
@@ -238,7 +251,7 @@ def recognize_without_hydrogen(shape, colors):
     return sorted(found, key=lambda entry: (abs(entry[1]), entry[0]))
 
 
-def _without_hydrogen(shape):
+def _without_hydrogen(shape: Shape) -> Shape:
     """Return a shape without its hydrogen atoms."""
     kept = np.flatnonzero(shape.numbers != HYDROGEN)
     index = {int(i): k for k, i in enumerate(kept)}

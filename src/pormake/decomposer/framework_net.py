@@ -3,17 +3,24 @@
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
+from typing import TYPE_CHECKING
 
-from ..database.net_identity import identify
-from .blocks_by_type import choose_by_type, units_on_net
+from ..database import Database
+from ..database.net_identity import Correspondence, NetIdentity, identify
+from ..nets.periodic_graph import PeriodicGraph
+from ..nets.topology import Topology
+from .blocks_by_type import BlocksByType, choose_by_type, units_on_net
+from .crystal import Crystal
 from .errors import DecompositionError
+from .network import Network
 from .rebuild import (
     ideal_net,
     net_of_crystal,
     place_vertices,
     with_single_edges,
 )
-from .rods import net_between_rods, place_rods, shrink
+from .rods import RodNet, net_between_rods, place_rods, shrink
+from .units import Unit, UnitCopy
 
 
 class NamedNet:
@@ -23,31 +30,45 @@ class NamedNet:
     ``periodicity`` and ``coordination``.
     """
 
-    simplified_names = ()
+    if TYPE_CHECKING:
+        # A field cannot take the place of a property that exists at run time.
+        @property
+        def identity(self) -> NetIdentity | None: ...
+        @property
+        def problem(self) -> str: ...
+        @property
+        def periodicity(self) -> int: ...
+        @property
+        def coordination(self) -> dict[tuple[str, int], int]: ...
+        @property
+        def simplified_names(self) -> tuple[str, ...]: ...
+
+    else:
+        simplified_names = ()
 
     @property
-    def names(self):
+    def names(self) -> tuple[str, ...]:
         """tuple of str: All names of the net, the most common one first."""
         return () if self.identity is None else tuple(self.identity.names)
 
     @property
-    def name(self):
+    def name(self) -> str | None:
         """str or None: The most common name of the net."""
         return self.names[0] if self.names else None
 
     @property
-    def certainty(self):
+    def certainty(self) -> str:
         """str: What the name, or that there is none, is worth."""
         if self.identity is None:
             return self.problem
         return str(self.identity.certainty)
 
     @property
-    def notes(self):
+    def notes(self) -> tuple[str, ...]:
         """tuple of str: What limits the search for the name."""
         return () if self.identity is None else tuple(self.identity.notes)
 
-    def describe(self):
+    def describe(self) -> str:
         """Return the net in a few words."""
         if self.name:
             text = f"{self.name} ({self.certainty})"
@@ -90,19 +111,19 @@ class FrameworkNet(NamedNet):
         Known nets.
     """
 
-    crystal: object
-    network: object
-    units: list
+    crystal: Crystal
+    network: Network
+    units: list[UnitCopy]
     copies: int
-    database: object = field(repr=False)
+    database: Database = field(repr=False)
 
     @property
-    def has_rods(self):
+    def has_rods(self) -> bool:
         """bool: Whether some units are rods or sheets."""
         return any(unit.is_periodic for unit, _ in self.units)
 
     @cached_property
-    def problem(self):
+    def problem(self) -> str:
         """str: Why the framework has no net, empty if it has one."""
         if not self.network.edges:
             return "it has no edges"
@@ -114,12 +135,12 @@ class FrameworkNet(NamedNet):
         return ""
 
     @cached_property
-    def _shrunk(self):
+    def _shrunk(self) -> RodNet:
         """The net between rods or sheets."""
         return shrink(self.network)
 
     @property
-    def graph(self):
+    def graph(self) -> PeriodicGraph | None:
         """PeriodicGraph or None: The net without coordinates, if any."""
         if self.problem:
             return None
@@ -128,18 +149,20 @@ class FrameworkNet(NamedNet):
         return self.network.graph
 
     @cached_property
-    def identity(self):
+    def identity(self) -> NetIdentity | None:
         """NetIdentity or None: Which known net this is."""
         graph = self.graph
         return None if graph is None else identify(graph, self.database)
 
     @cached_property
-    def _correspondence(self):
+    def _correspondence(self) -> Correspondence | None:
         """Correspondence or None: How the units lie on the net called ``name``.
 
         A symmetric net can be laid on itself in many ways. This is the one that
         is closest to the crystal. To find it takes much longer than the name.
         """
+        if self.name is None:
+            return None
         cell, positions = place_vertices(self.crystal, self.network)
         identity = identify(
             self.network.graph, self.database, cell=cell, positions=positions
@@ -147,7 +170,7 @@ class FrameworkNet(NamedNet):
         return identity.correspondences.get(self.name)
 
     @cached_property
-    def topology(self):
+    def topology(self) -> Topology:
         """Topology: The net in the geometry of the crystal.
 
         Raises
@@ -168,7 +191,7 @@ class FrameworkNet(NamedNet):
             raise DecompositionError(f"There is no net, {error}.") from error
 
     @cached_property
-    def ideal_topology(self):
+    def ideal_topology(self) -> Topology:
         """Topology: The same slots as in :attr:`topology`, but regular.
 
         Its geometry is that of the known net with the first name.
@@ -205,7 +228,7 @@ class FrameworkNet(NamedNet):
             raise DecompositionError(str(error.args[0])) from error
 
     @cached_property
-    def _placed_units(self):
+    def _placed_units(self) -> tuple[list[Unit], list[Unit | None]]:
         """The units on the vertices and on the edges, in order."""
         if self.has_rods:
             bundles, ends = self._shrunk.bundles, self._shrunk.ends
@@ -222,7 +245,7 @@ class FrameworkNet(NamedNet):
         )
 
     @property
-    def units_by_slot(self):
+    def units_by_slot(self) -> list[Unit | None]:
         """list of Unit or None: What is on each slot of :attr:`topology`.
 
         ``None`` where two nodes are joined without a linker. The blocks of these
@@ -237,7 +260,7 @@ class FrameworkNet(NamedNet):
         return [*vertices, *edges]
 
     @cached_property
-    def blocks_by_type(self):
+    def blocks_by_type(self) -> BlocksByType:
         """BlocksByType: The net called :attr:`name` and the units for its types.
 
         With them, :meth:`Builder.build_by_type` builds a framework of the same
@@ -252,7 +275,7 @@ class FrameworkNet(NamedNet):
             slots of one type hold different units, with the reason.
         """
         vertices, edges = self._placed_units
-        if self.name is None:
+        if self.name is None or self.identity is None:
             raise DecompositionError("The net has no known name.")
         correspondence = self.identity.correspondences.get(self.name)
         if correspondence is None:
@@ -267,7 +290,7 @@ class FrameworkNet(NamedNet):
         )
 
     @property
-    def has_parallel_edges(self):
+    def has_parallel_edges(self) -> bool:
         """bool: Whether several linkers join the same two nodes."""
         if self.has_rods:
             return False
@@ -275,7 +298,7 @@ class FrameworkNet(NamedNet):
         return graph.without_parallel_edges().n_edges < graph.n_edges
 
     @cached_property
-    def simplified_names(self):
+    def simplified_names(self) -> tuple[str, ...]:
         """tuple of str: Names if linkers between the same nodes were one."""
         if not self.has_parallel_edges:
             return ()
@@ -283,13 +306,13 @@ class FrameworkNet(NamedNet):
         return tuple(identify(graph, self.database).names)
 
     @property
-    def periodicity(self):
+    def periodicity(self) -> int:
         """int: Number of directions in which the net repeats."""
         blocks = max((len(unit.shape.lattice) for unit, _ in self.units))
         return self.network.rank - blocks
 
     @cached_property
-    def coordination(self):
+    def coordination(self) -> dict[tuple[str, int], int]:
         """dict: Number of vertices per cell, by unit and by neighbors."""
         ends = [edge.ends for edge in self.network.edges]
         if self.has_rods and not self.problem:
@@ -301,7 +324,7 @@ class FrameworkNet(NamedNet):
         )
         return dict(sorted(found.items()))
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return the name of the net and its size."""
         return (
             f"FrameworkNet: {self.describe()}, "

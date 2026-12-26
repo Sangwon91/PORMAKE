@@ -20,6 +20,7 @@ from ..nets.topology import Topology
 from ..rods_sheets.mixed_nets import list_strands
 from ..rods_sheets.periodic_builder import stack
 from .messages import (
+    Facts,
     NetUnavailableError,
     SelectionError,
     UnknownNameError,
@@ -138,9 +139,10 @@ def load_topology(
         If the net exists but cannot be used. It has ``choices`` if a number
         of ``copies`` is needed.
     """
-    options = {} if copies is None else {"copies": copies}
     try:
-        return database.get_topology(name, **options)
+        if copies is None:
+            return database.get_topology(name)
+        return database.get_topology(name, copies=copies)
     # The messages of the database name directories of this computer, which
     # visitors of the web page should not see.
     except TopologyNotFoundError as error:
@@ -170,7 +172,9 @@ def load_base(database: Database, net: Net) -> Topology:
     return load_topology(database, net.name, net.copies)
 
 
-def _unusable(name: str, error: ValueError, directory: str = ""):
+def _unusable(
+    name: str, error: ValueError, directory: str = ""
+) -> SelectionError:
     """Explain why a net cannot be used, and offer the choices there are."""
     reason = str(error)
     if directory:
@@ -243,7 +247,7 @@ def take_steps(
         topology = topology * net.supercell
     steps = []
     for step in net.symmetry:
-        if step == P1:
+        if isinstance(step, str):
             topology = to_p1(topology)
             steps.append(f"{P1}: every node and edge has a type of its own")
             continue
@@ -269,14 +273,14 @@ def take_steps_apart(
         return error
 
 
-def describe_subgroups(topology: Topology) -> list[dict]:
+def describe_subgroups(topology: Topology) -> list[Facts]:
     """List the next steps down in symmetry.
 
     ``step`` is what :attr:`Net.symmetry` takes. The search takes time that
     grows steeply with the size of the cell, so call this in a process with
     limits.
     """
-    steps = [
+    steps: list[Facts] = [
         {
             "step": str(number),
             "space_group": subgroup.space_group,
@@ -320,7 +324,7 @@ def format_edge_type(edge_type: EdgeType | int) -> str:
     return f"{edge_type[0]}-{edge_type[1]}"
 
 
-def describe_topology(opened: OpenNet) -> dict:
+def describe_topology(opened: OpenNet) -> Facts:
     """Return the types of a net and its geometry for the 3D view.
 
     Slots are numbered as in Python. An end of an edge may lie outside the
@@ -379,15 +383,16 @@ def describe_topology(opened: OpenNet) -> dict:
     }
 
 
-def _describe_edge_types(topology: Topology) -> list[dict]:
+def _describe_edge_types(topology: Topology) -> list[Facts]:
     """Count the edges of every type, also by their class of symmetry."""
     slots = topology.edge_indices
-    pairs = [tuple(pair) for pair in topology.edge_types[slots].tolist()]
-    classes = {pair: Counter() for pair in list_edge_types(topology)}
-    for pair, symmetry_type in zip(
-        pairs, topology.node_types[slots].tolist(), strict=True
+    classes = {pair: Counter[int]() for pair in list_edge_types(topology)}
+    for (first, second), symmetry_type in zip(
+        topology.edge_types[slots].tolist(),
+        topology.node_types[slots].tolist(),
+        strict=True,
     ):
-        classes[pair][symmetry_type] += 1
+        classes[first, second][symmetry_type] += 1
     return [
         {
             "type": format_edge_type(pair),
@@ -401,7 +406,7 @@ def _describe_edge_types(topology: Topology) -> list[dict]:
     ]
 
 
-def _describe_strands(topology: Topology) -> list[dict]:
+def _describe_strands(topology: Topology) -> list[Facts]:
     """Tell where rods and sheets can lie on a net in three directions."""
     if topology.periodicity != 3:
         return []

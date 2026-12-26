@@ -1,0 +1,215 @@
+"""Say which of some positions exclude each other, and what the others are worth.
+
+This puts the chemistry into a :class:`~pormake.decomposer.selection.Problem`, which knows
+nothing about atoms.
+"""
+
+import itertools
+from collections import defaultdict
+from collections.abc import Sequence
+
+import numpy as np
+
+from .elements import HYDROGEN, is_metal
+from .graph import Copy, add
+from .positions import COUNT_METALS, FULL, MAX_BOND, MOST_NEIGHBORS, Positions
+from .selection import Problem
+
+# What a selection of positions costs: an atom more or less than the occupancy
+# of its site says, the same among the neighbors of an atom that is always there,
+# two atoms as close as they can just be without excluding each other. Hydrogen
+# atoms count for a share of that. Bonds between chosen atoms are worth something,
+# but less if the occupancies of the two differ.
+_COST_COUNT = 10.0
+_COST_AROUND = 3.0
+_HYDROGEN = 0.1
+_COST_CLOSE = 5.0
+_GAIN_BOND = 0.5
+_GAIN_UNEQUAL = 0.3
+# Bonds longer than this multiple of the radii count less, down to nothing.
+_LONG_BOND = 1.05
+# Occupancies that differ by less are equal.
+_SAME_SHARE = 0.02
+# So many more positions than atoms leave a choice.
+_SURPLUS = 0.7
+
+
+class Puzzle:
+    """A set of positions of which some exclude each other.
+
+    Parameters
+    ----------
+    positions : Positions
+        All positions that are still there.
+    region : list of int
+        The positions to choose from.
+
+    Attributes
+    ----------
+    problem : Problem
+        The same with numbers from zero.
+    has_choice : bool
+        Whether not all of them can stay.
+    """
+
+    def __init__(self, positions: Positions, region: Sequence[int]) -> None:
+        self.positions = positions
+        self.index = {i: k for k, i in enumerate(region)}
+        self._bonds: dict[int, list[Copy]] = {}
+        self.problem = Problem(np.zeros(len(region)))
+        sites = defaultdict(list)
+        for i in region:
+            sites[positions.labels[i]].append(i)
+        for atoms in sites.values():
+            self._expect(atoms, _COST_COUNT)
+        # The most positions of a site that are too many.
+        self.surplus = max(
+            len(atoms) - positions.shares[atoms].sum()
+            for atoms in sites.values()
+        )
+        for i in region:
+            self._add_neighbors(i)
+        self._add_rings(region)
+        self._add_limits(region)
+        self.has_choice = self._collides()
+
+    def take_one_of_each(self, ends: Sequence[list[int]]) -> None:
+        """Demand that one atom of each set is there."""
+        for atoms in ends:
+            things = sorted({self.index[i] for i in atoms})
+            self.problem.clashes += itertools.combinations(things, 2)
+            self.problem.counts.append((things, 1.0, _COST_COUNT))
+            self.has_choice = True
+
+    def _expect(self, atoms: Sequence[int], cost: float) -> None:
+        """Ask for as many of some atoms as their occupancies say."""
+        positions = self.positions
+        if positions.numbers[atoms[0]] == HYDROGEN:
+            cost *= _HYDROGEN
+        self.problem.counts.append(
+            (
+                [self.index[i] for i in atoms],
+                float(positions.shares[atoms].sum()),
+                cost,
+            )
+        )
+
+    def _bonds_of(self, i: int) -> list[Copy]:
+        """Return the bonds of an atom to positions that are still there."""
+        if i not in self._bonds:
+            positions = self.positions
+            self._bonds[i] = [
+                (j, image)
+                for j, image, distance, ratio in positions.near[i]
+                if positions.kept[j]
+                and (j in self.index or j not in positions.open)
+                and positions.relation(i, j, distance, ratio)[0] == "bonded"
+            ]
+        return self._bonds[i]
+
+    def _add_neighbors(self, i: int) -> None:
+        """Add what one position has to do with those around it."""
+        positions, problem, k = self.positions, self.problem, self.index[i]
+        for j, _, distance, ratio in positions.near[i]:
+            other = self.index.get(j)
+            if not positions.kept[j] or (other is None and j in positions.open):
+                continue
+            if other is not None and other < k:
+                continue
+            kind, cost = positions.relation(i, j, distance, ratio)
+            if kind == "excluded":
+                clash = (k,) if other in (None, k) else (k, other)
+                problem.clashes.append(clash)
+                continue
+            worth = -_COST_CLOSE * cost
+            if kind == "bonded":
+                worth += self._gain(i, j, ratio)
+            if worth == 0.0 or other == k:
+                continue
+            if other is None:
+                problem.value[k] += worth
+            else:
+                pair = (k, other)
+                problem.pairs[pair] = problem.pairs.get(pair, 0.0) + worth
+
+    def _gain(self, i: int, j: int, ratio: float) -> float:
+        """Return what a bond is worth."""
+        positions = self.positions
+        if HYDROGEN in (positions.numbers[i], positions.numbers[j]):
+            return 0.0
+        shares = positions.occupancies[[i, j]]
+        partial = max(shares) < FULL
+        gain = _GAIN_BOND
+        if partial and abs(shares[0] - shares[1]) > _SAME_SHARE:
+            gain = _GAIN_UNEQUAL
+        return gain * min(1.0, (MAX_BOND - ratio) / (MAX_BOND - _LONG_BOND))
+
+    def _add_rings(self, region: Sequence[int]) -> None:
+        """Exclude rings of three atoms."""
+        numbers = self.positions.numbers
+        for i in region:
+            bonds = [
+                (j, image)
+                for j, image in self._bonds_of(i)
+                if not is_metal(numbers[j])
+            ]
+            if is_metal(numbers[i]):
+                continue
+            around = set(bonds)
+            for j, image in bonds:
+                for m, there in self._bonds_of(j):
+                    if (m, add(image, there)) not in around or m <= j:
+                        continue
+                    ring = {self.index[x] for x in (i, j, m) if x in self.index}
+                    self.problem.clashes.append(tuple(sorted(ring)))
+
+    def _add_limits(self, region: Sequence[int]) -> None:
+        """Limit the neighbors of every atom, and leave none alone."""
+        numbers = self.positions.numbers
+        around = {j for i in region for j, _ in self._bonds_of(i)}
+        for i in sorted(around | set(region)):
+            if is_metal(numbers[i]):
+                continue
+            element = int(numbers[i])
+            bonds = [j for j, _ in self._bonds_of(i)]
+            counted = [
+                j
+                for j in bonds
+                if element in COUNT_METALS or not is_metal(numbers[j])
+            ]
+            open_ones = [self.index[j] for j in counted if j in self.index]
+            most = MOST_NEIGHBORS.get(element, 6)
+            left = most - (len(counted) - len(open_ones))
+            if len(open_ones) > left:
+                here = self.index.get(i)
+                if here is not None and left < 0:
+                    self.problem.clashes.append((here,))
+                else:
+                    self.problem.limits.append((here, open_ones, max(left, 0)))
+            if i not in self.index:
+                elements = defaultdict(list)
+                for j in dict.fromkeys(bonds):
+                    if j in self.index:
+                        elements[int(numbers[j])].append(j)
+                for atoms in elements.values():
+                    if len(atoms) > 1:
+                        self._expect(atoms, _COST_AROUND)
+            else:
+                carriers = [j for j in bonds if numbers[j] != HYDROGEN]
+                if carriers and all(j in self.index for j in carriers):
+                    self.problem.needs.append(
+                        (self.index[i], [self.index[j] for j in carriers])
+                    )
+
+    def _collides(self) -> bool:
+        """Return whether something is wrong with keeping all positions."""
+        problem = self.problem
+        if problem.clashes or any(
+            len(others) > limit for _, others, limit in problem.limits
+        ):
+            return True
+        # Positions that are just possible together, but too many of them.
+        return (
+            self.surplus > _SURPLUS
+            and min(problem.pairs.values(), default=0.0) < 0.0
+        )

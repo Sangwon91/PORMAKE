@@ -4,14 +4,22 @@ Straight linkers turn about their axes, which costs nothing. Turning a bent one 
 its joints, so this is done only where nothing else helps.
 """
 
+from collections.abc import Callable, Collection, Sequence
+
 import numpy as np
 
 from ..assembly.contacts import CLASH_FRACTION, has_room
 from ..assembly.twist import CLASH_WEIGHT, STRETCH_WEIGHT
 from .fusing import closest, contacts, fuse
 from .junctions import is_joined, measure
-from .layouts import SCORE_TOLERANCE, make_solution
-from .parallel_task import grow
+from .layouts import (
+    SCORE_TOLERANCE,
+    LaidLink,
+    Placement,
+    Solution,
+    make_solution,
+)
+from .parallel_task import ParallelTask, grow
 from .periodic_joints import NO_LINKER, SAME_MISFIT, ranked
 from .placed_blocks import locate
 
@@ -25,7 +33,7 @@ BENT_TURN_STEP = 5
 SAME_CONTACT = 0.01
 
 
-def without_overlap(task, solution):
+def without_overlap(task: ParallelTask, solution: Solution) -> Solution:
     """Turn straight linkers about their axes where atoms overlap.
 
     All turn by the same angle, so that rotations and inversions of the
@@ -58,7 +66,9 @@ def without_overlap(task, solution):
     return best
 
 
-def make_room(task, tight, vital):
+def make_room(
+    task: ParallelTask, tight: Sequence[tuple[Solution, Solution]], vital: bool
+) -> tuple[list[Solution], list[Solution]]:
     """Bend the joints of arrangements that overlap otherwise.
 
     Parameters
@@ -91,13 +101,17 @@ def make_room(task, tight, vital):
     return bent, overlapping
 
 
-def find_contact(task, solution):
+def find_contact(task: ParallelTask, solution: Solution) -> float:
     """Return the closest contact, see :func:`closest`."""
     task.check_time()
     return closest(task, fuse(task, solution, locate(task, solution)))
 
 
-def ranked_by_room(task, solutions, *criteria):
+def ranked_by_room(
+    task: ParallelTask,
+    solutions: Sequence[Solution],
+    *criteria: tuple[Callable[[Solution], float], float],
+) -> list[Solution]:
     """Sort arrangements as :func:`ranked` does, equal ones by their room.
 
     Any of them would do if that is equal, too, but not a different one
@@ -111,7 +125,7 @@ def ranked_by_room(task, solutions, *criteria):
     )
 
 
-def _bent_to_fit(task, solution):
+def _bent_to_fit(task: ParallelTask, solution: Solution) -> Solution | None:
     """Turn all linkers, bent ones too, until no atoms overlap.
 
     A turn about the line between the ends of a bent linker bends its
@@ -132,7 +146,7 @@ def _bent_to_fit(task, solution):
         turned = [
             _turned(task, solution, _turnable(task), angle) for angle in angles
         ]
-        roomy = []
+        roomy: list[Solution] = []
         for option in ranked(turned, (lambda s: s.misfit, SAME_MISFIT)):
             if roomy and option.misfit > roomy[0].misfit + SAME_MISFIT:
                 break
@@ -149,14 +163,14 @@ def _bent_to_fit(task, solution):
     return solution
 
 
-def _strain(task, solution):
+def _strain(task: ParallelTask, solution: Solution) -> float:
     """Return the misfit and overlap on the scale of the finite builder."""
     return STRETCH_WEIGHT * solution.misfit + CLASH_WEIGHT * _overlap(
         task, solution
     )
 
 
-def _overlap(task, solution):
+def _overlap(task: ParallelTask, solution: Solution) -> float:
     """Return how much atoms overlap, 0 if the closest have room."""
     merged = fuse(task, solution, locate(task, solution))
     if not has_room(len(merged.atoms), merged.atoms.cell.array):
@@ -166,7 +180,7 @@ def _overlap(task, solution):
     return 0.5 * float(np.sum(depths**2))
 
 
-def _turnable(task):
+def _turnable(task: ParallelTask) -> list[int]:
     """Return the edge slots of linkers with one point at each end.
 
     Others cannot turn about a line through their connection points.
@@ -178,14 +192,16 @@ def _turnable(task):
     ]
 
 
-def _turned(task, solution, slots, angle):
+def _turned(
+    task: ParallelTask, solution: Solution, slots: Collection[int], angle: float
+) -> Solution:
     """Return a solution with the linkers of some edges turned.
 
     Around every node, all turn in the same sense if the net can be
     divided into two kinds of nodes that are neighbors of each other only.
     The angle is in degrees.
     """
-    kinds = {}
+    kinds: dict[int, int] = {}
     for node, edges in grow(task):
         others = [i for edge in edges for i in edge.nodes if i != node]
         kinds[node] = 1 - kinds[others[0]] if others else 0
@@ -198,7 +214,7 @@ def _turned(task, solution, slots, angle):
         i, j = edge.nodes
         signed = np.radians(-angle if kinds[i] > kinds[j] else angle)
         links[edge.slot] = [
-            (
+            LaidLink(
                 link,
                 targets,
                 *linker.turned(link.order, matrix, shift, signed),
@@ -207,8 +223,5 @@ def _turned(task, solution, slots, angle):
         ]
     return make_solution(
         task,
-        cell=solution.cell,
-        matrices=solution.matrices,
-        positions=solution.positions,
-        links=links,
+        Placement(solution.cell, solution.matrices, solution.positions, links),
     )

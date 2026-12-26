@@ -8,11 +8,12 @@ gives the same titles.
 import functools
 import itertools
 import math
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 
 from .blocks import short_name
 from .defects import Missing
+from .nets import EdgeType
 from .selection import Selection, edge_order, plain_text
 
 #: Longest name of a structure, and longest part of it for one block.
@@ -21,7 +22,9 @@ _MAX_LABEL = 24
 #: What stands for an edge without a linker.
 NO_LINKER = "none"
 
-_GROUPS = ("nodes", "edges", "slots")
+#: A group of places, which is nodes, edges or slots, and one in it: a type of
+#: nodes, a type or class of edges, or a slot.
+type Place = tuple[str, EdgeType | int]
 
 
 @dataclass(frozen=True)
@@ -42,10 +45,12 @@ class Combinations:
     """
 
     selection: Selection
-    nodes: dict = field(default_factory=dict)
-    edges: dict = field(default_factory=dict)
-    slots: dict = field(default_factory=dict)
-    follows: dict = field(default_factory=dict)
+    nodes: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
+    edges: Mapping[EdgeType | int, tuple[str, ...]] = field(
+        default_factory=dict
+    )
+    slots: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
+    follows: Mapping[Place, int] = field(default_factory=dict)
 
     @property
     def first(self) -> Selection:
@@ -55,39 +60,50 @@ class Combinations:
     @property
     def with_most_linkers(self) -> Selection:
         """Selection: Has a linker wherever one of the combinations has."""
-        return replace(
-            self.selection,
-            **self._with_followers(
-                {
-                    group: {
-                        key: next(filter(None, references), "")
-                        for key, references in getattr(self, group).items()
-                    }
-                    for group in _GROUPS
-                }
-            ),
+        return self._select(
+            [next(filter(None, found), "") for found in self.references],
+            self.selection.name,
         )
 
-    def _with_followers(self, groups: dict[str, dict]) -> dict[str, dict]:
-        """Add the places that share the block of a node type."""
-        for (group, key), node_type in self.follows.items():
-            groups[group][key] = groups["nodes"][node_type]
-        return groups
+    def _select(self, references: Iterable[str], name: str) -> Selection:
+        """Return the selection with one block for every place."""
+        chosen = dict(zip(self.places, references, strict=True))
+        for place, node_type in self.follows.items():
+            chosen[place] = chosen["nodes", node_type]
+        nodes, slots = (
+            {
+                key: reference
+                for (each, key), reference in chosen.items()
+                if each == group and isinstance(key, int)
+            }
+            for group in ("nodes", "slots")
+        )
+        edges = {
+            key: reference
+            for (group, key), reference in chosen.items()
+            if group == "edges"
+        }
+        return replace(
+            self.selection, name=name, nodes=nodes, edges=edges, slots=slots
+        )
 
     @functools.cached_property
-    def places(self) -> list[tuple[str, object]]:
+    def places(self) -> list[Place]:
         """list: Group and key of every place, in the order of the names."""
-        orders = {"nodes": None, "edges": edge_order, "slots": None}
         return [
-            (group, key)
-            for group in _GROUPS
-            for key in sorted(getattr(self, group), key=orders[group])
+            *(("nodes", key) for key in sorted(self.nodes)),
+            *(("edges", key) for key in sorted(self.edges, key=edge_order)),
+            *(("slots", key) for key in sorted(self.slots)),
         ]
 
     @functools.cached_property
     def references(self) -> list[tuple[str, ...]]:
         """list: The blocks to choose from at every place."""
-        return [getattr(self, group)[key] for group, key in self.places]
+        return [
+            *(self.nodes[key] for key in sorted(self.nodes)),
+            *(self.edges[key] for key in sorted(self.edges, key=edge_order)),
+            *(self.slots[key] for key in sorted(self.slots)),
+        ]
 
     def without_idle(self, missing: Missing | None) -> "Combinations":
         """Return the same with titles that name only what is really out.
@@ -106,7 +122,7 @@ class Combinations:
 
         Underscores are for joining them, so a title is never ambiguous.
         """
-        labels = {}
+        labels: dict[str, str] = {}
         taken = {NO_LINKER}
         for reference in dict.fromkeys(itertools.chain(*self.references)):
             if not reference:
@@ -145,16 +161,7 @@ class Combinations:
     def iter_selections(self) -> Iterator[Selection]:
         """Yield every combination as a selection with a title."""
         for number, references in enumerate(self.iter_references(), 1):
-            groups = {group: {} for group in _GROUPS}
-            for (group, key), reference in zip(
-                self.places, references, strict=True
-            ):
-                groups[group][key] = reference
-            yield replace(
-                self.selection,
-                name=self.title(number, references),
-                **self._with_followers(groups),
-            )
+            yield self._select(references, self.title(number, references))
 
 
 def _unused(name: str, taken: Collection[str]) -> str:

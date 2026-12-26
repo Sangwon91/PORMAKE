@@ -10,9 +10,11 @@ import json
 import os
 import time
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 from pathlib import Path
+from typing import Unpack
 
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
@@ -21,11 +23,12 @@ from ..database import Database
 from ..platform.bounded import BoundedWorker, TaskError
 from ..platform.log import logger
 from ..platform.version import package_version
+from ..rods_sheets.block_net import Block
 from .decomposition import decompose
 from .elements import formula
-from .library_index import read_index
-from .matching import Colors
-from .options import check_names, check_options
+from .library_index import Entry, read_index
+from .matching import Colors, Shape
+from .options import DecomposeOptions, check_names, check_options
 from .recognition import shape_of_block
 from .units import lay_on
 
@@ -37,7 +40,10 @@ _SAME_BLOCK = 1.0
 _SHARE_OF_TIME = 0.7
 
 _INDEX = "index.jsonl"
-_FOLDERS = {BuildingBlock: "blocks", PeriodicBlock: "periodic_blocks"}
+_FOLDERS: dict[type[BuildingBlock] | type[PeriodicBlock], str] = {
+    BuildingBlock: "blocks",
+    PeriodicBlock: "periodic_blocks",
+}
 
 
 @dataclass(frozen=True)
@@ -80,10 +86,10 @@ class LibraryBlock:
 
     name: str
     path: Path | None
-    sources: list = field(default_factory=list)
+    sources: list[Source] = field(default_factory=list)
 
     @cached_property
-    def block(self):
+    def block(self) -> Block:
         """BuildingBlock or PeriodicBlock: The block."""
         if self.path is None:
             if self.name in periodic_block_names():
@@ -93,21 +99,21 @@ class LibraryBlock:
         return kinds[self.path.parent.name](self.path)
 
     @cached_property
-    def shape(self):
+    def shape(self) -> Shape:
         """Shape: Its atoms with their bonds."""
         return shape_of_block(self.block)
 
     @property
-    def is_bundled(self):
+    def is_bundled(self) -> bool:
         """bool: Whether it is a block that comes with PORMAKE."""
         return self.path is None
 
     @property
-    def files(self):
+    def files(self) -> list[str]:
         """list of str: The files in which it was found."""
         return sorted({source.file for source in self.sources})
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return the name and how often it was found."""
         return f"LibraryBlock: {self.name}, in {len(self.files)} files"
 
@@ -143,15 +149,17 @@ class Library:
     >>> library["E14"].files
     """
 
-    def __init__(self, folder):
+    def __init__(self, folder: str | Path) -> None:
         """Read the index if there is one."""
         self.folder = Path(folder)
-        self.entries = {}
-        self._blocks = {}
+        self.entries: dict[str, Entry] = {}
+        self._blocks: dict[str, LibraryBlock] = {}
         # In lower case, since many file systems take Co-1 and CO-1 for the same.
-        self._taken = set()
+        self._taken: set[str] = set()
         self._colors = Colors()
-        self._by_signature = defaultdict(list)
+        self._by_signature: defaultdict[
+            tuple[tuple[int, int], ...], list[LibraryBlock]
+        ] = defaultdict(list)
         path = self.folder / _INDEX
         if path.exists():
             self.entries, n_damaged = read_index(path)
@@ -177,29 +185,29 @@ class Library:
             )
 
     @property
-    def blocks(self):
+    def blocks(self) -> list[LibraryBlock]:
         """list of LibraryBlock: All blocks, the most common ones first."""
         found = [block for block in self._blocks.values() if block.sources]
         return sorted(found, key=lambda b: (-len(b.files), b.name))
 
-    def __getitem__(self, name):
+    def __getitem__(self, name: str) -> LibraryBlock:
         """Return the block with a name."""
         return self._blocks[name]
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Return the number of distinct blocks."""
         return len(self.blocks)
 
     def add(
         self,
-        files,
+        files: str | Path | Iterable[str | Path],
         *,
-        seconds=120.0,
-        gigabytes=2.0,
-        verify=True,
-        again=False,
-        **options,
-    ):
+        seconds: float = 120.0,
+        gigabytes: float = 2.0,
+        verify: bool = True,
+        again: bool = False,
+        **options: Unpack[DecomposeOptions],
+    ) -> dict[str, Entry]:
         """Take crystals apart and keep their blocks.
 
         One file is read after the other, in a separate process that is stopped
@@ -246,7 +254,8 @@ class Library:
             raise TypeError(
                 f"only options that the index can hold are possible: {error}"
             ) from error
-        new, version = {}, package_version()
+        new: dict[str, Entry] = {}
+        version = package_version()
         paths = list(_all_files(files))
         given = {path.as_posix() for path in paths}
         if outdated := given.intersection(self._outdated):
@@ -275,7 +284,8 @@ class Library:
                 ):
                     continue
                 start = time.monotonic()
-                blocks = []
+                blocks: list[Block] = []
+                entry: Entry
                 if problem:
                     entry = {"status": "failed", "reason": problem}
                 else:
@@ -314,7 +324,7 @@ class Library:
                 )
         return new
 
-    def merge(self, other):
+    def merge(self, other: "Library | str | Path") -> dict[str, Entry]:
         """Take over what another library has found.
 
         Several programs can each fill a library of their own at the same time, and
@@ -341,7 +351,8 @@ class Library:
             if not (Path(other) / _INDEX).exists():
                 raise FileNotFoundError(f"there is no library in {other}")
             other = Library(other)
-        new, places = {}, {}
+        new: dict[str, Entry] = {}
+        places: dict[str, tuple[str, float]] = {}
         for name, entry in other.entries.items():
             if name in self.entries:
                 continue
@@ -361,7 +372,7 @@ class Library:
             new[name] = entry
         return new
 
-    def summary(self):
+    def summary(self) -> str:
         """Return the content as text.
 
         Returns
@@ -409,7 +420,7 @@ class Library:
         return "\n".join(lines)
 
     @property
-    def _outdated(self):
+    def _outdated(self) -> list[str]:
         """list of str: Files that another version of PORMAKE has read."""
         version = package_version()
         return [
@@ -418,21 +429,21 @@ class Library:
             if entry.get("version") != version
         ]
 
-    def _has_blocks_of(self, entry):
+    def _has_blocks_of(self, entry: Entry) -> bool:
         """Return whether all blocks that an entry names can be loaded."""
         return all(
             unit["block"] in self._blocks or unit["block"] in _bundled_names()
             for unit in entry.get("units", ())
         )
 
-    def _remember(self, block):
+    def _remember(self, block: LibraryBlock) -> None:
         """Make a block known, so that equal ones are found."""
         shape = self._colors.paint(block.shape)
         self._blocks[block.name] = block
         self._taken.add(block.name.lower())
         self._by_signature[shape.signature].append(block)
 
-    def _keep(self, block, known_as):
+    def _keep(self, block: Block, known_as: str | None) -> tuple[str, float]:
         """Return the name of an equal block, after adding it if necessary.
 
         Returns
@@ -459,14 +470,14 @@ class Library:
         return name, 0.0
 
     @staticmethod
-    def _write_block(block, path):
+    def _write_block(block: Block, path: Path) -> None:
         """Write a block so that an interruption leaves no half of it."""
         path.parent.mkdir(parents=True, exist_ok=True)
         unfinished = path.with_suffix(".part")
         block.write(unfinished)
         unfinished.replace(path)
 
-    def _write(self, entry):
+    def _write(self, entry: Entry) -> None:
         """Add a line to the index."""
         self.folder.mkdir(parents=True, exist_ok=True)
         path = self.folder / _INDEX
@@ -486,7 +497,7 @@ class Library:
         self.entries[entry["file"]] = entry
         self._note_sources(entry)
 
-    def _note_sources(self, entry):
+    def _note_sources(self, entry: Entry) -> None:
         """Tell the blocks of a file where they come from."""
         for unit in entry.get("units", ()):
             name = unit["block"]
@@ -498,7 +509,7 @@ class Library:
                 )
             )
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """Return the size of the library."""
         return (
             f"Library: {len(self.entries)} files, {len(self)} distinct blocks"
@@ -506,12 +517,12 @@ class Library:
 
 
 @lru_cache(maxsize=1)
-def _bundled_names():
+def _bundled_names() -> set[str]:
     """Return the names of the blocks that come with PORMAKE."""
     return {*periodic_block_names(), *Database(download=False).bb_list}
 
 
-def _fingerprint(path):
+def _fingerprint(path: Path) -> tuple[str, None] | tuple[None, str]:
     """Return a hash of the content of a file, or why it cannot be read."""
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest(), None
@@ -519,15 +530,15 @@ def _fingerprint(path):
         return None, f"the file cannot be read: {error.strerror or error}"
 
 
-def _deserves_more(entry, seconds, gigabytes):
+def _deserves_more(entry: Entry, seconds: float, gigabytes: float) -> bool:
     """Return whether less time or memory than this was not enough for a file."""
     if "limits" not in entry:
         return False
-    time_then, memory_then = entry["limits"]
+    time_then, memory_then = map(float, entry["limits"])
     return seconds > time_then or gigabytes > memory_then
 
 
-def _all_files(files):
+def _all_files(files: str | Path | Iterable[str | Path]) -> Iterator[Path]:
     """Yield single files and those in folders."""
     for path in map(Path, [files] if isinstance(files, (str, Path)) else files):
         if path.is_dir():
@@ -538,7 +549,9 @@ def _all_files(files):
             yield path
 
 
-def _analyze(path, verify, options, seconds):
+def _analyze(
+    path: str, verify: bool, options: DecomposeOptions, seconds: float
+) -> tuple[Entry, list[Block]]:
     """Take one crystal apart, in the process of the worker.
 
     The check ends before the process is stopped after `seconds`, so that the

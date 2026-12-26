@@ -5,15 +5,18 @@ others, moved or mirrored as a whole.
 """
 
 import itertools
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
 from ase.geometry import minkowski_reduce
+from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
 from ..blocks.periodic_block import SAME_PLACE
-from .layouts import SCORE_TOLERANCE
+from .layouts import SCORE_TOLERANCE, Layout
+from .parallel_task import ParallelTask
 
 # Lattices are the same if their vectors agree this well (relative).
 LATTICE_TOLERANCE = 5e-3
@@ -31,28 +34,29 @@ FLAT_CELL = 1e-6
 class Crystal:
     """A periodic arrangement of atoms that can be compared with another."""
 
-    cell: np.ndarray
-    numbers: np.ndarray
-    positions: np.ndarray
+    cell: NDArray[np.float64]
+    numbers: NDArray[np.int64]
+    positions: NDArray[np.float64]
 
     @cached_property
-    def reduced_cell(self):
+    def reduced_cell(self) -> NDArray[np.float64]:
         """numpy.ndarray of shape (3, 3): The shortest lattice vectors."""
-        return minkowski_reduce(self.cell)[0]
+        reduced: NDArray[np.float64] = minkowski_reduce(self.cell)[0]
+        return reduced
 
     @cached_property
-    def tree(self):
+    def tree(self) -> cKDTree:
         """scipy.spatial.cKDTree: Finds atoms by fractional coordinates."""
         return cKDTree(self._wrapped(self.positions), boxsize=1.0)
 
-    def _wrapped(self, positions):
+    def _wrapped(self, positions: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return fractional coordinates from 0 to below 1."""
         x = positions @ np.linalg.inv(self.cell)
         x -= np.floor(x)
         # A tiny negative number is rounded up to exactly 1.
         return np.where(x >= 1.0, 0.0, x)
 
-    def is_copy_of(self, other):
+    def is_copy_of(self, other: "Crystal") -> bool:
         """Return whether this is the other crystal, moved or mirrored.
 
         Both must have the same atoms per unit cell.
@@ -68,12 +72,16 @@ class Crystal:
         moved = (self.positions[few] @ matrices)[:, np.newaxis]
         points = moved + shifts[:, :, np.newaxis]
         return any(
-            other._holds(self.numbers, self.positions @ matrices[k] + shift)
+            other._holds(
+                self.numbers, (self.positions @ matrices[k] + shift)[np.newaxis]
+            )[0]
             for k, found in enumerate(other._holds(self.numbers[few], points))
             for shift in shifts[k, found]
         )
 
-    def _holds(self, numbers, points):
+    def _holds(
+        self, numbers: NDArray[np.int64], points: NDArray[np.float64]
+    ) -> NDArray[np.bool_]:
         """Return whether all points of each group fall on its atoms.
 
         Parameters
@@ -82,15 +90,24 @@ class Crystal:
             Atomic numbers of the points.
         points : numpy.ndarray of shape (..., n, 3)
             Any number of groups of points.
+
+        Returns
+        -------
+        numpy.ndarray of bool, shape (...)
         """
         _, found = self.tree.query(self._wrapped(points))
         offsets = (points - self.positions[found]) @ np.linalg.inv(self.cell)
         offsets = (offsets - np.rint(offsets)) @ self.cell
         close = np.linalg.norm(offsets, axis=-1) < SAME_PLACE
-        return (close & (self.numbers[found] == numbers)).all(axis=-1)
+        is_held: NDArray[np.bool_] = (
+            close & (self.numbers[found] == numbers)
+        ).all(axis=-1)
+        return is_held
 
 
-def _isometries(cell, other):
+def _isometries(
+    cell: NDArray[np.float64], other: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Return the rotations and reflections between two reduced lattices."""
     # The reduced vectors of one lattice are short vectors of the other.
     steps = np.array(list(itertools.product((-1, 0, 1), repeat=3))) @ other
@@ -103,16 +120,20 @@ def _isometries(cell, other):
     matrices = np.linalg.inv(cell) @ images.reshape(-1, 3, 3)
     u, stretches, vt = np.linalg.svd(matrices)
     rigid = np.abs(stretches - 1.0).max(axis=1) < LATTICE_TOLERANCE
-    return u[rigid] @ vt[rigid]
+    rotations: NDArray[np.float64] = u[rigid] @ vt[rigid]
+    return rotations
 
 
-def distinct(task, layouts, limit=None):
+def distinct[Kind: Layout](
+    task: ParallelTask, layouts: Iterable[Kind], limit: int | None = None
+) -> list[Kind]:
     """Return layouts without those that are copies of earlier ones.
 
     A copy may be mirrored as a whole. Layouts with a flat cell, which
     holds no crystal, are left out, too.
     """
-    kept, crystals = [], []
+    kept: list[Kind] = []
+    crystals: list[Crystal] = []
     for layout in layouts:
         if len(kept) == limit:
             break
@@ -133,12 +154,12 @@ def distinct(task, layouts, limit=None):
     return kept
 
 
-def _crystal_of(task, layout):
+def _crystal_of(task: ParallelTask, layout: Layout) -> Crystal:
     """Return all atoms of a layout, linkers included."""
-    numbers, positions = [], []
+    elements, positions = [], []
     for i in task.nodes:
         atoms = task.blocks[i].atoms
-        numbers.append(atoms.numbers)
+        elements.append(atoms.numbers)
         positions.append(
             atoms.positions @ layout.matrices[i] + layout.positions[i]
         )
@@ -146,8 +167,8 @@ def _crystal_of(task, layout):
         if (bb := task.linker_bbs[slot]) is None:
             continue
         for _, _, matrix, shift in laid:
-            numbers.append(bb.atoms.numbers)
+            elements.append(bb.atoms.numbers)
             positions.append(bb.atoms.positions @ matrix + shift)
-    numbers = np.concatenate(numbers)
+    numbers = np.concatenate(elements)
     real = numbers != 0
     return Crystal(layout.cell, numbers[real], np.concatenate(positions)[real])

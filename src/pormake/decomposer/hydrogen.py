@@ -1,13 +1,17 @@
 """Add the hydrogen atoms whose places follow from the shape of a carbon atom."""
 
+from collections.abc import Sequence
+
 import ase
 import numpy as np
 
 from .crystal import Crystal
-from .valence import CH_BOND
+from .valence import CH_BOND, MissingHydrogen
 
 
-def with_hydrogen(crystal, missing):
+def with_hydrogen(
+    crystal: Crystal, missing: Sequence[MissingHydrogen]
+) -> Crystal:
     """Return a crystal with more hydrogen atoms.
 
     Parameters
@@ -27,7 +31,9 @@ def with_hydrogen(crystal, missing):
     if not defined:
         return crystal
     owners = np.repeat([m.atom for m in defined], [m.count for m in defined])
-    directions = np.vstack([m.directions for m in defined])
+    directions = np.vstack(
+        [m.directions for m in defined if m.directions is not None]
+    )
     n, n_new = len(crystal.atoms), len(owners)
     hydrogen = ase.Atoms(
         f"H{n_new}",

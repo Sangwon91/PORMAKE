@@ -3,9 +3,9 @@
 import math
 import pickle
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
 from ..assembly.contacts import CLASH_FRACTION
@@ -21,7 +21,7 @@ from ..rods_sheets.periodic_builder import (
     find_doubts,
 )
 from .blocks import Block
-from .messages import SelectionError, allow_more, collect_warnings
+from .messages import Facts, SelectionError, allow_more, collect_warnings
 from .packings import count_nets, describe_packing
 from .selection import (
     MIRROR,
@@ -55,7 +55,7 @@ def check_size(
         If the structure has too many atoms.
     """
     counts = _count_copies(topology, blocks)
-    n_atoms = 0
+    n_atoms = 0.0
     for i, block in iter_blocks(topology, blocks):
         if block is None:
             continue
@@ -65,10 +65,10 @@ def check_size(
             n_cap = cap.n_atoms - 1 if isinstance(cap, BuildingBlock) else 1
             size = block.n_connection_points * n_cap
         n_atoms += size * counts.get(i, 1)
-    n_atoms = round(n_atoms * copies)
-    if n_atoms > max_atoms:
+    total = round(n_atoms * copies)
+    if total > max_atoms:
         raise SelectionError(
-            f"This structure would have about {n_atoms} atoms. The web page "
+            f"This structure would have about {total} atoms. The web page "
             f"builds at most {max_atoms}." + allow_more("--max-atoms")
         )
 
@@ -82,34 +82,39 @@ def _count_copies(topology: Topology, blocks: Blocks) -> dict[int, float]:
     if not blocks.are_periodic:
         return {}
     chosen = dict(iter_blocks(topology, blocks))
-    endless = {i for i, b in chosen.items() if isinstance(b, PeriodicBlock)}
+    endless = {i: b for i, b in chosen.items() if isinstance(b, PeriodicBlock)}
     neighbors = topology.neighbor_list
-    counts = {}
+    counts: dict[int, float] = {}
     if topology.periodicity == 3:
         # What lies on a strand is as long as all of its nodes together ask.
-        for i in endless:
+        for i, rod in endless.items():
             bonds = sum(
-                1 if chosen[n.index] is None else _n_bonds(chosen[n.index])
-                for n in neighbors[i]
-                if n.index not in endless
+                1 if linker is None else _n_bonds(linker)
+                for linker in (chosen[n.index] for n in neighbors[i])
+                if not isinstance(linker, PeriodicBlock)
             )
             is_node = topology.node_types[i] >= 0
-            counts[i] = is_node * bonds / chosen[i].n_connection_points
+            counts[i] = is_node * bonds / rod.n_connection_points
         return counts
     # Rods share their connection points among their neighbors.
     shares = {
-        i: chosen[i].n_connection_points / len(neighbors[i]) for i in endless
+        i: rod.n_connection_points / len(neighbors[i])
+        for i, rod in endless.items()
     }
     usual = sum(shares.values()) / len(shares)
     repeats, on_edge = 1, {}
     for e in topology.edge_indices.tolist():
         ends = [shares[n.index] for n in neighbors[e] if n.index in shares]
         on_edge[e] = max(ends, default=usual)
-        if chosen[e] is not None:
-            counts[e] = max(1, round(on_edge[e] / _n_bonds(chosen[e])))
-    for i in set(topology.node_indices.tolist()) - endless:
+        linker = chosen[e]
+        if linker is not None:
+            counts[e] = max(1, round(on_edge[e] / _n_bonds(linker)))
+    for i in topology.node_indices.tolist():
+        node = chosen[i]
+        if node is None or i in endless:
+            continue
         bonds = sum(on_edge[n.index] for n in neighbors[i])
-        counts[i] = bonds / chosen[i].n_connection_points
+        counts[i] = bonds / node.n_connection_points
         # The period grows until there is a whole number of blocks.
         wanted = [
             n for n in range(1, MAX_REPEATS + 1) if (n * counts[i]).is_integer()
@@ -147,7 +152,7 @@ def build(
     blocks: Blocks,
     max_atoms: int,
     max_arrangements: int | None = None,
-) -> dict:
+) -> Facts:
     """Build a structure, pack it and describe it for the page."""
     try:
         built = _run_builder(selection, topology, blocks, max_atoms)
@@ -162,14 +167,14 @@ def build_or_pack(
     blocks: Blocks,
     max_atoms: int,
     kept: bytes | None,
-) -> dict:
+) -> Facts:
     """Do what :func:`build` does, but build only if nothing was kept.
 
     What was built is the entry ``kept`` of the result, to be passed in next
     time.
     """
 
-    def describe(built):
+    def describe(built: Built) -> Facts:
         return _describe(selection, built, blocks, max_atoms)
 
     return _with_built(describe, selection, topology, blocks, max_atoms, kept)
@@ -182,14 +187,14 @@ def count_room(
     max_atoms: int,
     kept: bytes | None,
     arrangement: int,
-) -> dict:
+) -> Facts:
     """Tell as ``room_for`` how many nets like the structure have room.
 
     ``arrangement`` is the way to join rods or sheets, counted from 1. For the
     others see :func:`build_or_pack`.
     """
 
-    def count(built):
+    def count(built: Built) -> Facts:
         last = len(built.frameworks)
         framework = built.frameworks[min(arrangement, last) - 1]
         return {"room_for": count_nets(framework)}
@@ -198,15 +203,15 @@ def count_room(
 
 
 def _with_built(
-    task: Callable[[Built], dict],
+    task: Callable[[Built], Facts],
     selection: Selection,
     topology: Topology,
     blocks: Blocks,
     max_atoms: int,
     kept: bytes | None,
-) -> dict:
+) -> Facts:
     """Run a task with what was built before, or is built now."""
-    new = {}
+    new: Facts = {}
     try:
         if kept is None:
             built = _run_builder(selection, topology, blocks, max_atoms)
@@ -269,28 +274,30 @@ def _describe(
     blocks: Blocks,
     max_atoms: int,
     max_arrangements: int | None = None,
-) -> dict:
+) -> Facts:
     """Pack what was built and put it into words."""
+    notes = blocks.missing.notes if blocks.missing else []
     if blocks.are_periodic:
-        described = _describe_arrangements(
-            selection, built, max_atoms, max_arrangements
+        return _describe_arrangements(
+            selection, built, max_atoms, max_arrangements, notes
         )
-        if blocks.missing:
-            described["warnings"] += blocks.missing.notes
-        return described
     [framework] = built.frameworks
     with collect_warnings() as warnings:
         packed = selection.packing.apply(framework, max_atoms)
-    result = describe_framework(packed, selection.title(), framework)
     repeats = framework.info["supercell"]
-    result["cells"] = write_cells(selection.net, repeats)
-    result["is_enlarged"] = repeats != (1, 1, 1)
-    result["larger_cell"] = larger_cell(
-        selection.net, framework.info["better_supercell"]
-    )
-    notes = blocks.missing.notes if blocks.missing else []
-    result["warnings"] += [*notes, *built.warnings, *warnings]
-    return result
+    return {
+        **describe_framework(
+            packed,
+            selection.title(),
+            framework,
+            [*notes, *built.warnings, *warnings],
+        ),
+        "cells": write_cells(selection.net, repeats),
+        "is_enlarged": repeats != (1, 1, 1),
+        "larger_cell": larger_cell(
+            selection.net, framework.info["better_supercell"]
+        ),
+    }
 
 
 def _describe_arrangements(
@@ -298,12 +305,18 @@ def _describe_arrangements(
     built: Built,
     max_atoms: int,
     max_arrangements: int | None,
-) -> dict:
+    notes: list[str],
+) -> Facts:
     """Pack and describe every way to join rods or sheets.
 
-    Those without room for the packing are left out, unless all are.
+    Those without room for the packing are left out, unless all are. ``notes`` are
+    warnings to add to those of the builder.
     """
-    shown, arrangements, refusals = [], [], []
+    shown: list[tuple[Framework, Framework]] = []
+    arrangements: list[Facts] = []
+    refusals = []
+    # What stands at an arrangement already.
+    told: set[str] = set()
     n_atoms = len(built.frameworks[0].atoms) * selection.packing.most_copies
     n_shown = max(1, max_atoms // n_atoms)
     for number, framework in enumerate(built.frameworks, 1):
@@ -315,19 +328,19 @@ def _describe_arrangements(
         except SelectionError as error:
             refusals.append(error)
             continue
-        title = selection.title(number)
-        described = describe_arrangement(packed, title) | {"number": number}
-        described["warnings"] += warnings
-        arrangements.append(described)
+        doubts = [*find_doubts(packed), *warnings]
+        told.update(doubts)
+        described = describe_arrangement(
+            packed, selection.title(number), doubts
+        )
+        arrangements.append(described | {"number": number})
         shown.append((packed, framework))
     if not shown:
         raise refusals[0]
-    # What the builder says of the best arrangement stands there already.
-    told = {w for each in arrangements for w in each["warnings"]}
     return {
         "title": selection.title(),
         **_describe_atoms(*shown[0]),
-        "warnings": [w for w in built.warnings if w not in told],
+        "warnings": [*(w for w in built.warnings if w not in told), *notes],
         "n_arrangements": built.n_found,
         # The builder follows up no more than this many.
         "may_have_more": built.n_found >= N_REFINED,
@@ -336,7 +349,7 @@ def _describe_arrangements(
     }
 
 
-def _describe_atoms(packed: Framework, framework: Framework) -> dict:
+def _describe_atoms(packed: Framework, framework: Framework) -> Facts:
     """Return what is in a cell, and on which slots of the chosen net.
 
     ``owners`` holds the slot of every atom, or nothing if the packing has
@@ -375,7 +388,9 @@ def _total_charge(framework: Framework) -> float | None:
     return round(float(charges.sum()), 4) + 0.0 if charges.any() else None
 
 
-def describe_arrangement(framework: Framework, title: str) -> dict:
+def describe_arrangement(
+    framework: Framework, title: str, warnings: list[str]
+) -> Facts:
     """Return the CIF text and the fit of one way to join rods or sheets."""
     info = framework.info
     return {
@@ -391,33 +406,39 @@ def describe_arrangement(framework: Framework, title: str) -> dict:
         "relax_obj": round(float(info["relax_obj"]), 4),
         "max_rmsd": round(float(info["max_rmsd"]), 4),
         "mean_rmsd": round(float(info["mean_rmsd"]), 4),
-        "warnings": find_doubts(framework),
+        "warnings": warnings,
     }
 
 
-def describe_alone(framework: Framework, title: str) -> dict:
-    """Describe a structure that was not built from a selection."""
+def describe_alone(
+    framework: Framework, title: str, warnings: list[str]
+) -> Facts:
+    """Describe a structure that was not built from a selection.
+
+    ``warnings`` are those of the builder.
+    """
     if "junctions" not in framework.info:
-        described = describe_framework(framework, title)
+        described = describe_framework(framework, title, warnings=warnings)
         return described | {"larger_cell": None}
-    arrangement = describe_arrangement(framework, title) | {"number": 1}
+    doubts = find_doubts(framework)
+    arrangement = describe_arrangement(framework, title, doubts)
     return {
         "title": title,
         **_describe_atoms(framework, framework),
-        "warnings": [],
+        "warnings": [w for w in warnings if w not in doubts],
         "n_arrangements": 1,
         "may_have_more": False,
         "n_without_room": 0,
-        "arrangements": [arrangement],
+        "arrangements": [arrangement | {"number": 1}],
     }
 
 
-def _describe_contacts(info: dict) -> dict:
+def _describe_contacts(info: Mapping[str, Any]) -> Facts:
     """Return how close atoms come and which blocks are mirrored.
 
     Builder does not tell this in every version.
     """
-    described = {}
+    described: Facts = {}
     if "min_contact" in info:
         contact = float(info["min_contact"])
         # Atoms that are far apart from all others have no contact.
@@ -430,7 +451,7 @@ def _describe_contacts(info: dict) -> dict:
     return described
 
 
-def _describe_settling(info: dict) -> dict:
+def _describe_settling(info: Mapping[str, Any]) -> Facts:
     """Return whether the blocks settled and what it did to their bonds."""
     return {
         "settled": bool(info["settled"]),
@@ -441,7 +462,7 @@ def _describe_settling(info: dict) -> dict:
     }
 
 
-def _describe_exact_blocks(info: dict) -> list[dict]:
+def _describe_exact_blocks(info: Mapping[str, Any]) -> list[Facts]:
     """Return the point groups of blocks that were made symmetric for it."""
     return [
         {"block": name, "group": group, "shift": _finite(shift, 3)}
@@ -450,8 +471,11 @@ def _describe_exact_blocks(info: dict) -> list[dict]:
 
 
 def describe_framework(
-    framework: Framework, title: str, unpacked: Framework | None = None
-) -> dict:
+    framework: Framework,
+    title: str,
+    unpacked: Framework | None = None,
+    warnings: Sequence[str] = (),
+) -> Facts:
     """Return the CIF text of a structure and the facts to judge it by.
 
     ``unpacked`` is what the builder returned, if that was packed afterwards.
@@ -471,20 +495,20 @@ def describe_framework(
         **_describe_settling(framework.info),
         "exact_blocks": _describe_exact_blocks(framework.info),
         **_describe_contacts(framework.info),
-        "warnings": [],
+        "warnings": list(warnings),
     }
 
 
-def _describe_slots(framework: Framework) -> list[dict]:
+def _describe_slots(framework: Framework) -> list[Facts]:
     """Return which block every slot got and how it was put there."""
     info = framework.info
     net = info["topology"]
     turns = info.get("permutations")
     twists = info.get("twist_residuals")
-    described = []
+    described: list[Facts] = []
     for i, block in enumerate(info["located_bbs"]):
         copies = block if isinstance(block, tuple) else (block,)
-        entry = {
+        entry: Facts = {
             "slot": i,
             "type": int(net.node_types[i]),
             "block": None if copies[0] is None else copies[0].name,
