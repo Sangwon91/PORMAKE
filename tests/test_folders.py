@@ -95,7 +95,6 @@ LONG_MODULES = {
     "nets/connectivity.py": 1300,
     "nets/topology.py": 1100,
     "packing/packing.py": 1850,
-    "rods_sheets/mixed_nets.py": 1750,
     "web/app.py": 1350,
 }
 # So much shorter than its number a listed module may be.

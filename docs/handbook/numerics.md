@@ -442,7 +442,7 @@ and crystals that are built again.
 | `NODE_DISTANCE` | 0.01 | `src/pormake/rods_sheets/block_framework.py` | Two blocks with the same middle, such as rods that wind around each other, get nodes that are this far apart (fraction of the cell). Nets are refused if two nodes are closer than 0.002. No atom moves |
 | `BEAM_WIDTH`, `FIRST_WIDTH` | 100, 400 | `src/pormake/rods_sheets/wiring.py` | Partial choices of partners that are kept, and those after the first bond of a block, which says little about its turn |
 | `N_SOLVED` | 24 | `src/pormake/rods_sheets/wiring.py` | Complete choices that are relaxed with their atoms |
-| `MAX_DIVISIONS`, `MAX_SPREADS` | 24, 16 | `src/pormake/rods_sheets/wiring.py`, `src/pormake/rods_sheets/mixed_nets.py` | Ways to share the connection points of a finite block, and of all rods, among their neighbours. The best ones for the directions in the net are tried |
+| `MAX_DIVISIONS`, `MAX_SPREADS` | 24, 16 | `src/pormake/rods_sheets/wiring.py`, `src/pormake/rods_sheets/along_rods.py` | Ways to share the connection points of a finite block, and of all rods, among their neighbours. The best ones for the directions in the net are tried |
 | `HALFWAY` | 0.25 | `src/pormake/rods_sheets/wiring.py` | A linker that reaches a rod between two places is tried at both from this part of a period on |
 | `MAX_ORDERED`, `N_TURNS` | 6, 500 | `src/pormake/rods_sheets/wiring.py` | Up to 6 connection points, all orders of them are looked at. For more, the orders come from 500 directions |
 | `SAME_POINTS` | 0.3 | `src/pormake/rods_sheets/wiring.py` | Two orders are the same if the block is symmetric within this (ångström) |
@@ -450,13 +450,13 @@ and crystals that are built again.
 | `_PERIOD_WEIGHT`, `_STAY_WEIGHT`, `_AXIS_WEIGHT` | 900, 1e-6, 1e4 | `src/pormake/rods_sheets/wiring.py` | The squares of the factors in `block_net.py`, and the weight that keeps a rod on its axis while it is turned |
 | `_SAME_MISFIT`, `_SAME_VOLUME` | 1e-3, 1e-2 | `src/pormake/rods_sheets/wiring.py` | Two choices that agree within this (square ångström, relative) are kept once |
 | `ALONG`, `_ACROSS` | 1.0, 0.05 | `src/pormake/rods_sheets/poses.py` | Weight of the squared distances along and across a rod against that of directions, when it is laid on a strand. The distance from the axis says little, because blocks differ in size |
-| `SPREAD` | 0.2 | `src/pormake/rods_sheets/mixed_nets.py` | Replaces `ALONG` where a linker holds a rod with several connection points. They belong to one node of the net, but are spread along the rod |
+| `SPREAD` | 0.2 | `src/pormake/rods_sheets/on_strands.py` | Replaces `ALONG` where a linker holds a rod with several connection points. They belong to one node of the net, but are spread along the rod |
 | `_PAIRINGS` | 5 | `src/pormake/rods_sheets/poses.py` | How often connection points are paired with their places while the rod slides along the strand |
-| `N_POSES` | 12 | `src/pormake/rods_sheets/mixed_nets.py` | Ways to lay a rod on its strand that are tried |
-| `MAX_CLASSES` | 10 | `src/pormake/rods_sheets/mixed_nets.py` | Up to this many edge classes, every choice of them is looked at for strands |
-| `MAX_LOOKED_AT` | 20,000 | `src/pormake/rods_sheets/mixed_nets.py` | `list_strands` stops after so many edge classes, counted over all choices, and then lacks choices of many classes. This keeps it below 0.3 s |
-| `SAME_ARRANGEMENT` | 1e-3 | `src/pormake/rods_sheets/mixed_nets.py` | Two arrangements are the same if strain, contact and volume agree this well |
-| `SAME_STRAIN`, `SAME_CONTACT` | 1e-2, 0.01 | `src/pormake/rods_sheets/mixed_nets.py` | Strains within this are equally good; then the one with more room comes first, if the contacts differ by more than the second value |
+| `N_POSES` | 12 | `src/pormake/rods_sheets/on_strands.py` | Ways to lay a rod on its strand that are tried |
+| `MAX_CLASSES` | 10 | `src/pormake/rods_sheets/strand_choices.py` | Up to this many edge classes, every choice of them is looked at for strands |
+| `MAX_LOOKED_AT` | 20,000 | `src/pormake/rods_sheets/strand_choices.py` | `list_strands` stops after so many edge classes, counted over all choices, and then lacks choices of many classes. This keeps it below 0.3 s |
+| `SAME_ARRANGEMENT` | 1e-3 | `src/pormake/rods_sheets/arranger.py` | Two arrangements are the same if strain, contact and volume agree this well |
+| `SAME_STRAIN`, `SAME_CONTACT` | 1e-2, 0.01 | `src/pormake/rods_sheets/arranger.py` | Strains within this are equally good; then the one with more room comes first, if the contacts differ by more than the second value |
 
 ## Taking crystals apart
 

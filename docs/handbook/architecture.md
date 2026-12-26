@@ -65,12 +65,18 @@ This is the path for parallel rods or sheets alone. If there are finite blocks o
 or if rods lie on strands of a net in three directions, `mixed_nets.py` takes over:
 
 ```text
-mixed_nets    Topology and blocks to a puzzle: how often each block is there per period, how
-              each may be turned, and which connection points may meet
+small_net     the smallest cell in which the net repeats with its blocks
+along_rods, on_strands
+              Topology and blocks to a puzzle: how often each block is there per period, how
+              each may be turned, and which connection points may meet; the first for layers
+              and chains, the second for nets in three directions
 wiring        choose the partner of one connection point after the other, and keep the best
               partial choices
 block_net     solve: with all bonds known, find cell, places and turns of least strain, with the
               period of each rod as a condition; refuse what does not close
+arranger      run these for every puzzle, and sort what fits
+mixed_arrangement
+              missing blocks in their places, and the nodes of the net on the blocks
 block_framework  bonds, slots and atoms of the Framework
 ```
 
@@ -234,7 +240,7 @@ Inside a folder, a module imports only from the groups above it:
 | | 8. The result | `owners.py`, `framework.py`, `report.py`, `builder.py` | The slot of every atom; the structure for the user; `info` and warnings; run the stages |
 | `rods_sheets/` | 1. Joints | `sites.py`, `periodic_joints.py`, `block_net.py` | The connection points of a block; how rods and sheets meet linkers; the arrangement of least strain for blocks whose bonds are known |
 | | 2. One block, one choice | `given_time.py`, `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | Give up after a while; one period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
-| | 3. All nets | `mixed_nets.py` | Finite blocks next to rods and sheets, rods on strands |
+| | 3. All nets | `small_net.py`, `strand_choices.py`, `mixed_arrangement.py`, `arranger.py`, `along_rods.py`, `on_strands.py`, `mixed_nets.py` | The cell in which a net is arranged and its strands; which strands rods can take; from joined blocks to a `Framework`; join the blocks of any net; finite blocks next to parallel rods and sheets; rods on strands; choose between these two |
 | | 4. Parallel rods or sheets: search | `parallel_task.py`, `layouts.py`, `copies.py`, `refinement.py`, `combining.py`, `small_cell.py` | What stays the same during a build; blocks in a cell and how well they meet; which arrangements are one crystal; least squares; combine the orientations of all blocks; from the net to its smallest cell and back |
 | | 5. Parallel rods or sheets: atoms | `placed_blocks.py`, `junctions.py`, `fusing.py`, `making_room.py`, `arrangements.py`, `parallel_framework.py` | Blocks in their slots; the fit of every bond; one crystal and its closest contact; turn linkers away from each other; all arrangements in order; the `Framework` |
 | | 6. Entrance | `periodic_builder.py` | Choose the path by the net, and run it |

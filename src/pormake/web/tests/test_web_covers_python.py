@@ -104,6 +104,11 @@ INTERNAL_MODULES = {
     "making_room": "turns linkers out of the way for PeriodicBuilder",
     "arrangements": "lists all arrangements for PeriodicBuilder",
     "parallel_framework": "makes the Framework for PeriodicBuilder",
+    "small_net": "chooses the cell of a mixed net for PeriodicBuilder",
+    "mixed_arrangement": "makes the Framework of a mixed net",
+    "arranger": "joins the blocks of a mixed net for PeriodicBuilder",
+    "along_rods": "joins blocks to parallel rods for PeriodicBuilder",
+    "on_strands": "lays rods on strands for PeriodicBuilder",
     "web": "the page itself",
     "version": "knows the version of the package for the command and Library",
 }
