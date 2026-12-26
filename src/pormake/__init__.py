@@ -60,8 +60,10 @@ import importlib
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
+from .compat.old_addresses import install as _install_old_addresses
+
 if TYPE_CHECKING:
-    from . import log, utils
+    from . import log
     from .assembly.builder import Builder
     from .assembly.capping import (
         cap_ends,
@@ -79,6 +81,7 @@ if TYPE_CHECKING:
     )
     from .blocks.periodic_index import find_periodic_blocks
     from .blocks.single_atoms import single_atom
+    from .compat import utils
     from .database import Database
     from .decomposer import decompose
     from .nets.topology import Topology
@@ -93,6 +96,8 @@ try:
     __version__ = version("pormake")
 except PackageNotFoundError:  # a source tree on sys.path, not installed
     __version__ = "0+unknown"
+
+_install_old_addresses()
 
 _MODULE_OF = {
     "Builder": "assembly.builder",

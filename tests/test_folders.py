@@ -7,8 +7,6 @@ import ast
 from graphlib import TopologicalSorter
 from pathlib import Path
 
-import pytest
-
 import pormake
 
 PACKAGE = Path(pormake.__file__).parent
@@ -54,20 +52,13 @@ USES = {
         "decomposer": "and takes crystals apart",
     },
     "experimental": {},
+    "compat": {
+        "nets": "scripts for 0.2 read nets with it",
+        "blocks": "and building blocks",
+    },
 }
-# These put the parts together, or keep the addresses of version 0.2.
-ENTRIES = {
-    "__init__",
-    "__main__",
-    "builder",
-    "building_block",
-    "cli",
-    "framework",
-    "locator",
-    "scaler",
-    "topology",
-    "utils",
-}
+# These put the parts together.
+ENTRIES = {"__init__", "__main__", "cli"}
 
 
 def _files():
@@ -158,13 +149,3 @@ def test_private_names_stay_in_their_folder():
         if name.startswith("_") and not name.startswith("__")
     }
     assert not wrong
-
-
-@pytest.mark.parametrize("name", ["builder", "locator", "scaler", "topology"])
-def test_old_addresses_are_the_same_modules(name):
-    """Scripts for 0.2 import from them, and may replace something in them."""
-    namespace = {}
-    exec(f"import pormake.{name} as old", namespace)
-    folder = "nets" if name == "topology" else "assembly"
-    exec(f"import pormake.{folder}.{name} as new", namespace)
-    assert namespace["old"] is namespace["new"]

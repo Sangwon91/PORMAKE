@@ -6,10 +6,13 @@ the modules below, which hold what this one used to.
 
 import numpy as np
 
-from .blocks.block_file import read_building_block_xyz, write_building_block_xyz
-from .cif import write_molecule_cif
-from .metals import METAL_LIKE
-from .neighbor_list import covalent_neighbor_list
+from ..blocks.block_file import (
+    read_building_block_xyz,
+    write_building_block_xyz,
+)
+from ..cif import write_molecule_cif
+from ..metals import METAL_LIKE
+from ..neighbor_list import covalent_neighbor_list
 
 __all__ = [
     "METAL_LIKE",
@@ -74,8 +77,8 @@ def read_cgd(filename, node_symbol="C", edge_center_symbol="O"):
         type (``< 0``) and ``info`` holding ``"spacegroup"``, ``"name"``
         and the per-site coordination numbers ``"cn"``.
     """
-    # Deferred because topology depends on this module.
-    from .nets.topology import Topology
+    # Deferred, as scripts that only want the other helpers need no nets.
+    from ..nets.topology import Topology
 
     atoms = Topology(filename).atoms
     atoms.set_chemical_symbols(
