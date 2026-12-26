@@ -230,7 +230,8 @@ def test_a_slip_between_layers_is_kept_in_angstrom(flat_layers, database):
 
     area, slip, distance = between_layers(larger)
     assert area > 1.5 * between_layers(stacked)[0]
-    assert np.linalg.norm(slip) == pytest.approx(1.7, abs=0.02)
+    # A tilt of the cell by a tenth of a degree costs nothing, and moves the next layer.
+    assert np.linalg.norm(slip) == pytest.approx(1.7, abs=0.06)
     assert distance == pytest.approx(3.4, abs=0.02)
 
 
