@@ -762,7 +762,8 @@ const CHECKS = {
     const bluer = (a, b) => Array.from({ length: a.length / 4 }, (_, i) => a[4 * i + 2] - a[4 * i] - b[4 * i + 2] + b[4 * i]);
     const blue = bluer(marked, plain);
     const [strong, weak] = [blue.filter((v) => v > 160).length, blue.filter((v) => v > 20 && v < 160).length];
-    equal(strong > 60 && weak > 0.15 * strong, true, `pixels of the line: ${strong} full, ${weak} at its sides`);
+    // Its sides are one pixel wide on every screen, and it is wider if there are more of them.
+    equal(strong > 60 && weak > (0.15 / window.devicePixelRatio) * strong, true, `pixels of the line: ${strong} full, ${weak} at its sides`);
     // Each frame takes its samples at other places in the pixels. The line stays
     // where it is, or it would tremble.
     const { width } = viewer.raster.screens;
@@ -1038,7 +1039,7 @@ for (const [name, check] of Object.entries(CHECKS)) {
     const error = gpu.gl.getError();
     if (error) result = `WebGL error ${error}`;
   } catch (error) {
-    result = error.stack;
+    result = `${error.message}\n${error.stack}`; // not every browser has both in one
   }
   console.log(name, (performance.now() - started).toFixed(0), result);
   await fetch("/results", { method: "POST", body: JSON.stringify([name, result]) });
