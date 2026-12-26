@@ -62,6 +62,10 @@ the blocks that take the place of missing ones are exchanged at the end, as in s
 in the large cell would take longer and miss arrangements, because it does not know that rows of
 rods have to close.
 
+If the blocks do not suit each other there, `larger_cells.py` runs the same search on two cells of
+the net, and then on four. It gives the search a task like any other, which shares what is known about
+nodes and edges that look alike (`shared.py`). See [ADR 0015](../adr/0015-larger-cells-for-rods.md).
+
 This is the path for parallel rods or sheets alone. If there are finite blocks on nodes as well,
 or if rods lie on strands of a net in three directions, `mixed_nets.py` takes over:
 
@@ -265,8 +269,8 @@ Inside a folder, a module imports only from the groups above it:
 | `rods_sheets/` | 1. Joints | `joint_lengths.py`, `sites.py`, `periodic_joints.py`, `block_net.py`, `changed_net.py`, `joint_doubts.py` | How long a bond between two blocks is; the connection points of a block; how rods and sheets meet linkers; the arrangement of least strain for blocks whose bonds are known; the same for some new blocks in a crystal; warnings about bonds |
 | | 2. One block, one choice | `given_time.py`, `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | Give up after a while; one period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
 | | 3. All nets | `small_net.py`, `strand_choices.py`, `mixed_arrangement.py`, `arranger.py`, `along_rods.py`, `on_strands.py`, `mixed_nets.py` | The cell in which a net is arranged and its strands; which strands rods can take; from joined blocks to a `Framework`; join the blocks of any net; finite blocks next to parallel rods and sheets; rods on strands; choose between these two |
-| | 4. Parallel rods or sheets: search | `parallel_task.py`, `layouts.py`, `copies.py`, `refinement.py`, `combining.py`, `small_cell.py` | What stays the same during a build; blocks in a cell and how well they meet; which arrangements are one crystal; least squares; combine the orientations of all blocks; from the net to its smallest cell and back |
-| | 5. Parallel rods or sheets: atoms | `placed_blocks.py`, `junctions.py`, `fusing.py`, `making_room.py`, `arrangements.py`, `parallel_framework.py` | Blocks in their slots; the fit of every bond; one crystal and its closest contact; turn linkers away from each other; all arrangements in order; the `Framework` |
+| | 4. Parallel rods or sheets: search | `shared.py`, `parallel_task.py`, `layouts.py`, `copies.py`, `refinement.py`, `combining.py`, `small_cell.py` | What equal nodes and edges have in common; what stays the same during a build; blocks in a cell and how well they meet; which arrangements are one crystal; least squares; combine the orientations of all blocks; from the net to its smallest cell and back |
+| | 5. Parallel rods or sheets: atoms | `placed_blocks.py`, `junctions.py`, `fusing.py`, `making_room.py`, `arrangements.py`, `larger_cells.py`, `parallel_framework.py` | Blocks in their slots; the fit of every bond; one crystal and its closest contact; turn linkers away from each other; all arrangements in order; the same on more cells of the net; the `Framework` |
 | | 6. Entrance | `periodic_builder.py` | Choose the path by the net, and run it |
 | `packing/` | 1. Pieces | `pieces.py`, `surroundings.py`, `copying.py` | What bonds and blocks hold together; the room between a piece and copies of it; a `Framework` of moved copies |
 | | 2. Arrangements | `stacked_layers.py`, `interpenetration.py` | Which layer a structure has, and how it can be moved; where further nets have room |

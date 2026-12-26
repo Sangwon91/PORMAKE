@@ -18,6 +18,7 @@ as a carboxylate and an aromatic ring, prefer to be coplanar.
 """
 
 import itertools
+import math
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
@@ -37,6 +38,10 @@ BEND_LENGTH = 0.5
 # Unit vectors with a smaller cross product are parallel. The ends of a bent but
 # symmetric linker lie exactly along the difference of its bonds.
 PARALLEL = 1e-3
+
+# The two ends of a linker are equal if a turn lays one on the other this well (angstrom,
+# or parts of a unit vector).
+EQUAL_ENDS = 1e-3
 
 # Square angstrom. Decides between arrangements that fit equally well, but
 # weighs no more than a gap of 0.1 angstrom.
@@ -119,14 +124,50 @@ class Linker:
 
     @cached_property
     def splits(self) -> list[tuple[tuple[int, ...], tuple[int, ...]]]:
-        """list of tuple: All ways to divide the points into two ends."""
-        if self.sites is NO_LINKER:
+        """list of tuple: All ways to divide the points into two ends.
+
+        If a linker is the same after its two ends were exchanged, there is one.
+        """
+        if self.sites is NO_LINKER or self.has_equal_ends:
             return [((0,), (1,))]
         everything = range(2 * self.size)
         return [
             (first, tuple(k for k in everything if k not in first))
             for first in itertools.combinations(everything, self.size)
         ]
+
+    @cached_property
+    def has_equal_ends(self) -> bool:
+        """bool: Whether a turn exchanges its two connection points."""
+        if self.size != 1:
+            return False
+        own, other = self.sites, self.sites.ordered((1, 0))
+        # The directions of a joint are opposite to each other, and here they are equal.
+        [matrix] = superpose(
+            own.points[np.newaxis],
+            own.directions[np.newaxis],
+            other.points[np.newaxis],
+            -other.directions[np.newaxis],
+            np.eye(3)[np.newaxis],
+        )
+        shift = other.points.mean(axis=0) - own.points.mean(axis=0) @ matrix
+        turned = own.moved(matrix, shift)
+        # A plane has no front or back.
+        signs = np.sign(np.sum(turned.normals * other.normals, axis=1))
+        return (
+            np.allclose(own.lengths, other.lengths, atol=EQUAL_ENDS)
+            and [arm.number for arm in own.arms]
+            == [arm.number for arm in other.arms]
+            and np.allclose(turned.points, other.points, atol=EQUAL_ENDS)
+            and np.allclose(
+                turned.directions, other.directions, atol=EQUAL_ENDS
+            )
+            and np.allclose(
+                turned.normals * signs[:, np.newaxis],
+                other.normals,
+                atol=EQUAL_ENDS,
+            )
+        )
 
     @cached_property
     def has_offset(self) -> bool:
@@ -403,11 +444,39 @@ def _axis_frame(
     The second one is at right angles to ``up``, if given and not parallel to
     the axis.
     """
-    if up is None or np.linalg.norm(np.cross(axis, unit(up))) < PARALLEL:
+    x, y, z = axis.tolist()
+    side = None if up is None else _across_both((x, y, z), up.tolist())
+    if side is None:
         # Rounding: nearly parallel axes must not flip between references.
-        up = np.eye(3)[np.argmin(np.abs(axis).round(3))]
-    side = unit(np.cross(axis, up))
-    return np.array([axis, side, np.cross(axis, side)])
+        sizes = [round(abs(x), 3), round(abs(y), 3), round(abs(z), 3)]
+        k = sizes.index(min(sizes))
+        side = _across_both((x, y, z), [float(i == k) for i in range(3)])
+        assert side is not None
+    a, b, c = side
+    return np.array(
+        [
+            [x, y, z],
+            [a, b, c],
+            [y * c - z * b, z * a - x * c, x * b - y * a],
+        ]
+    )
+
+
+def _across_both(
+    axis: tuple[float, float, float], other: Sequence[float]
+) -> tuple[float, float, float] | None:
+    """Return the unit vector at right angles to two vectors, None if parallel.
+
+    The axis is a unit vector. This is called so often that arrays would take most of the
+    time of a search.
+    """
+    x, y, z = axis
+    a, b, c = other
+    p, q, r = y * c - z * b, z * a - x * c, x * b - y * a
+    norm = math.sqrt(p * p + q * q + r * r)
+    if norm < PARALLEL * math.sqrt(a * a + b * b + c * c):
+        return None
+    return p / norm, q / norm, r / norm
 
 
 def _across(

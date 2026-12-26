@@ -12,7 +12,7 @@ import pytest
 
 import pormake
 
-from .cif_tools import assert_same_file
+from .cif_tools import assert_same_file, best_of
 
 PCU = {"topology": "pcu", "nodes": {"0": "N16"}, "edges": {"0-0": "E14"}}
 TBO = {
@@ -407,9 +407,8 @@ def test_choices_change_the_structure(build):
 @pytest.mark.parametrize("name", ["single slots", "a rod at one slot"])
 def test_atoms_know_their_slots(build, name):
     """A click on an atom has to lead to the block that it belongs to."""
-    result = build(SELECTIONS[name])
-    shown = result.get("arrangements", [result])[0]
-    lines = shown["cif"].split("\n")
+    result = best_of(build(SELECTIONS[name]))
+    lines = result["cif"].split("\n")
     first = lines.index("_atom_type_partial_charge") + 1
     symbols = [
         line.split()[1] for line in lines[first : first + result["n_atoms"]]

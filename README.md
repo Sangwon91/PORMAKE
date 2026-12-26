@@ -1023,6 +1023,21 @@ X-rays hardly see hydrogen, so some crystals lack it. `R11` and `R52` are the sa
 
 Rods can fit together in several ways that are equally good. `build` returns one of them and says so on the screen; `build_all` returns all that were found. A search that takes long can be limited with `seconds=60`, which raises an error after that time.
 
+In many crystals, neighboring rods are turned in different ways, for example every other one upside down. One cell of `sql` has only one rod. If the rods do not fit there, or if a bond is bent by more than 10°, PORMAKE tries up to four cells and takes them if the blocks fit much better. `info["supercell"]` tells how many there are, as for other frameworks, and `max_enlarged_atoms=0` keeps the cell of the net:
+
+```python
+SBMOF = periodic_builder.build_by_type(
+    topology=database.get_topo("sql"),
+    node_bbs={0: pm.load_periodic_block("R5")},
+    edge_bbs={(0, 0): database.get_bb("E14")},
+)
+print(SBMOF.info["supercell"], "largest bend: %.0f" % SBMOF.info["max_bend"])
+```
+
+```text
+(1, 2, 1) largest bend: 3
+```
+
 A rod can also be a helix. The crystal of MOF-74 contains helices of both hands, so `PeriodicBuilder` may use the mirror image of a rod. `mirror=False` prevents that. Rods and sheets with a stereocenter are mirrored only if you pass `mirror=True`; otherwise, a message names the stereocenters. `info["mirrored"]` lists the nodes where the mirror image was used:
 
 ```python

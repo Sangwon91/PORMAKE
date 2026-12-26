@@ -7,7 +7,8 @@ from ..nets.repeats import fold
 from .block_net import PeriodicBuildError
 from .combining import search
 from .copies import distinct
-from .junctions import is_joined, measure, refuse
+from .joint_doubts import LARGE_BEND
+from .junctions import is_joined, largest_bend, measure, refuse
 from .layouts import SCORE_TOLERANCE, Solution
 from .making_room import (
     find_contact,
@@ -32,7 +33,7 @@ def find_arrangements(
         The net and its blocks.
     every : bool, optional
         Whether to look for arrangements that repeat less often than the
-        net does although one that repeats as often has room.
+        net does although one that repeats as often has room and suits.
 
     Returns
     -------
@@ -46,32 +47,39 @@ def find_arrangements(
     """
     folding = fold(task.repetition, task.net_axes)
     if folding is None:
-        return _own_arrangements(task)
+        return arrange_in_cell(task)
     free: list[Solution] = []
     overlapping: list[Solution] = []
     try:
         free, overlapping = (
             [unfold(task, folding, solution) for solution in found]
-            for found in _own_arrangements(fold_task(task, folding))
+            for found in arrange_in_cell(fold_task(task, folding))
         )
     except PeriodicBuildError:
         task.check_time()
-    if free and not every:
+    is_good = bool(free) and suits(task, free[0])
+    if is_good and not every:
         return free, overlapping
     try:
-        others = _own_arrangements(task)
+        others = arrange_in_cell(task)
     except PeriodicBuildError:
         task.check_time()
         if not free and not overlapping:
             raise
         others = [], []
-    return (
-        distinct(task, free + others[0]),
-        distinct(task, overlapping + others[1]),
-    )
+    if free and not is_good:
+        free = _ordered(task, free + others[0], [])
+    else:
+        free += others[0]
+    return distinct(task, free), distinct(task, overlapping + others[1])
 
 
-def _own_arrangements(
+def suits(task: ParallelTask, solution: Solution) -> bool:
+    """Return whether no bond is bent so much that it is a doubt."""
+    return largest_bend(task, solution) <= LARGE_BEND
+
+
+def arrange_in_cell(
     task: ParallelTask,
 ) -> tuple[list[Solution], list[Solution]]:
     """Do the work of :func:`find_arrangements` in the cell as it is."""

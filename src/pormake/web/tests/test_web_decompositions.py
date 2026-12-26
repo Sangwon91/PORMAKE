@@ -16,6 +16,8 @@ from pormake.decomposer import DecompositionError
 from pormake.decomposer import proof as proof_module
 from pormake.decomposer.any_directions import build_any
 
+from .cif_tools import best_of
+
 CRYSTALS = DATA / "crystals"
 #: What the page builds, and which units it has to find in it.
 BUILT = {
@@ -172,16 +174,18 @@ def test_exchanging_a_linker_builds_the_longer_framework(ask, built, net):
     [result] = ask("/api/decompositions/builds", body)
     assert result["title"] == "MOF-5-E34"
     # What the crystal says about the joints is shown like the joints of rods.
-    [shown] = result["arrangements"] if net == "crystal" else [result]
+    assert ("arrangements" in result) == (net == "crystal")
+    shown = best_of(result)
     assert shown["cell"][:3] == pytest.approx([17.25] * 3, abs=0.1)
-    assert len(result["owners"]) == result["n_atoms"]
+    assert len(shown["owners"]) == shown["n_atoms"]
 
 
 def test_the_page_says_whose_place_a_block_has(ask, built):
     """Both names are in the table of the slots."""
     body = built("MOF-5") | {"blocks": {"linker1": "E34"}}
     [result] = ask("/api/decompositions/builds", body)
-    named = {(slot["block"], slot["unit"]) for slot in result["slots"]}
+    slots = best_of(result)["slots"]
+    named = {(slot["block"], slot["unit"]) for slot in slots}
     assert named == {("node1", "node1"), ("E34", "linker1")}
 
 
@@ -190,7 +194,7 @@ def test_one_of_several_frameworks_is_built_alone(ask, built):
     body = built("MOF-5") | {"blocks": {"linker1": "E34"}}
     [everything] = ask("/api/decompositions/builds", body)
     [first] = ask("/api/decompositions/builds", body | {"framework": 0})
-    assert everything["n_atoms"] == first["n_atoms"]
+    assert best_of(everything)["n_atoms"] == best_of(first)["n_atoms"]
     [code] = ask("/api/decompositions/code", body | {"framework": 0})
     assert 'build(net="crystal", framework=0)' in code["code"]
     [code] = ask("/api/decompositions/code", body)
@@ -202,7 +206,7 @@ def test_rods_are_built_again(ask, built):
     [result] = ask("/api/decompositions/builds", built("MOF-74"))
     [arrangement] = result["arrangements"]
     assert arrangement["max_gap"] < 0.1
-    assert result["n_atoms"] == 54
+    assert arrangement["n_atoms"] == 54
 
 
 def test_an_uploaded_block_can_take_a_place(ask, built, taken_apart):
@@ -218,7 +222,7 @@ def test_an_uploaded_block_can_take_a_place(ask, built, taken_apart):
     }
     [result] = ask("/api/decompositions/builds", body)
     assert result["title"] == "MOF-5-mine"
-    assert result["formula"] == "C24H12O13Zn4"
+    assert best_of(result)["formula"] == "C24H12O13Zn4"
 
 
 @pytest.mark.parametrize(
@@ -242,9 +246,9 @@ def test_the_cell_of_a_crystal_can_be_larger(ask, built):
     body = built("MOF-5") | {"supercell": "2x1x3"}
     [large] = ask("/api/decompositions/builds", body)
     assert large["title"] == "MOF-5-2x1x3"
+    [small], [large] = small["arrangements"], large["arrangements"]
     assert large["n_atoms"] == 6 * small["n_atoms"]
     assert len(large["slots"]) == 6 * len(small["slots"])
-    [small], [large] = small["arrangements"], large["arrangements"]
     np.testing.assert_allclose(
         np.divide(large["cell"][:3], small["cell"][:3]), [2, 1, 3], atol=1e-3
     )
@@ -253,10 +257,10 @@ def test_the_cell_of_a_crystal_can_be_larger(ask, built):
 def test_blocks_are_left_out_of_a_crystal(ask, built):
     """By hand and by chance, each with a cap on every end."""
     body = built("MOF-5") | {"supercell": "2x2x2"}
-    [whole] = ask("/api/decompositions/builds", body)
+    [whole] = map(best_of, ask("/api/decompositions/builds", body))
     linkers = [s["slot"] for s in whole["slots"] if s["unit"] == "linker1"]
     changed = body | {"removed": linkers[:1], "drawn": {"linker1": "25%"}}
-    [lacking] = ask("/api/decompositions/builds", changed)
+    [lacking] = map(best_of, ask("/api/decompositions/builds", changed))
     assert lacking["title"] == "MOF-5-2x2x2-1-25pct-linker1-missing"
     # Of 23 linkers that are left, 6 are drawn. C6H4 is replaced by two H.
     assert whole["n_atoms"] - lacking["n_atoms"] == 7 * (10 - 2)
@@ -295,7 +299,9 @@ def test_the_page_says_why_chance_takes_out_nothing(
             "/api/decompositions/builds", built("MOF-5") | {"supercell": "1"}
         )
         body["removed"] = [
-            s["slot"] for s in whole["slots"] if s["unit"] == "linker1"
+            slot["slot"]
+            for slot in best_of(whole)["slots"]
+            if slot["unit"] == "linker1"
         ]
     [result] = ask("/api/decompositions/builds", body)
     assert any(expected in warning for warning in result["warnings"])

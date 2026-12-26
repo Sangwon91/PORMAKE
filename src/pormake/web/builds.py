@@ -4,10 +4,11 @@ import math
 import pickle
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from itertools import accumulate
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
+from ..assembly.builder import Builder
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
@@ -24,7 +25,6 @@ from .blocks import Block
 from .messages import Facts, SelectionError, allow_more, collect_warnings
 from .packings import count_nets, describe_packing
 from .selection import (
-    MIRROR,
     Blocks,
     Selection,
     iter_blocks,
@@ -235,12 +235,19 @@ def _run_builder(
     pormake.web.messages.SelectionError
         If something cannot be taken out, or rods and sheets do not fit.
     """
+    # A larger cell must not be in the way of the chosen packing.
+    max_enlarged_atoms = min(
+        selection.options.max_enlarged_atoms,
+        max_atoms // selection.packing.most_copies,
+    )
     with collect_warnings() as warnings:
         bbs = blocks.by_slot(topology)
         if blocks.are_periodic:
+            options = selection.rods_options()
+            options["max_enlarged_atoms"] = max_enlarged_atoms
             try:
                 frameworks = PeriodicBuilder().build_all(
-                    topology, bbs, mirror=MIRROR[selection.mirror]
+                    topology, bbs, **options
                 )
             except PeriodicBuildError as error:
                 raise SelectionError(
@@ -248,11 +255,7 @@ def _run_builder(
                 ) from error
         else:
             options = selection.builder_options()
-            # A larger cell must not be in the way of the chosen packing.
-            options["max_enlarged_atoms"] = min(
-                options.get("max_enlarged_atoms", MAX_ENLARGED_ATOMS),
-                max_atoms // selection.packing.most_copies,
-            )
+            options["max_enlarged_atoms"] = max_enlarged_atoms
             frameworks = [
                 Builder().build(
                     topology,
@@ -263,11 +266,16 @@ def _run_builder(
                     **options,
                 )
             ]
-    # Together they are no larger than the largest single structure.
-    n_shown = max(1, max_atoms // len(frameworks[0].atoms))
+    n_shown = _count_shown(frameworks, max_atoms)
     return Built(
         frameworks[:n_shown], len(frameworks), list(dict.fromkeys(warnings))
     )
+
+
+def _count_shown(frameworks: Sequence[Framework], max_atoms: int) -> int:
+    """Return how many structures together are no larger than one may be."""
+    totals = accumulate(len(framework.atoms) for framework in frameworks)
+    return max(1, sum(total <= max_atoms for total in totals))
 
 
 def _describe(
@@ -286,7 +294,6 @@ def _describe(
     [framework] = built.frameworks
     with collect_warnings() as warnings:
         packed = selection.packing.apply(framework, max_atoms)
-    repeats = framework.info["supercell"]
     return {
         **describe_framework(
             packed,
@@ -294,11 +301,19 @@ def _describe(
             framework,
             [*notes, *built.warnings, *warnings],
         ),
-        "cells": write_cells(selection.net, repeats),
-        "is_enlarged": repeats != (1, 1, 1),
+        **_describe_cells(selection, framework),
         "larger_cell": larger_cell(
             selection.net, framework.info["better_supercell"]
         ),
+    }
+
+
+def _describe_cells(selection: Selection, framework: Framework) -> Facts:
+    """Return on how many cells of the net a structure was built."""
+    repeats = framework.info["supercell"]
+    return {
+        "cells": write_cells(selection.net, repeats),
+        "is_enlarged": repeats != (1, 1, 1),
     }
 
 
@@ -314,13 +329,13 @@ def _describe_arrangements(
     Those without room for the packing are left out, unless all are. ``notes`` are
     warnings to add to those of the builder.
     """
-    shown: list[tuple[Framework, Framework]] = []
     arrangements: list[Facts] = []
     refusals = []
     # What stands at an arrangement already.
     told: set[str] = set()
-    n_atoms = len(built.frameworks[0].atoms) * selection.packing.most_copies
-    n_shown = max(1, max_atoms // n_atoms)
+    n_shown = _count_shown(
+        built.frameworks, max_atoms // selection.packing.most_copies
+    )
     for number, framework in enumerate(built.frameworks, 1):
         if len(arrangements) == min(n_shown, max_arrangements or n_shown):
             break
@@ -333,15 +348,14 @@ def _describe_arrangements(
         doubts = [*find_doubts(packed), *warnings]
         told.update(doubts)
         described = describe_arrangement(
-            packed, selection.title(number), doubts
+            packed, selection.title(number), doubts, framework
         )
-        arrangements.append(described | {"number": number})
-        shown.append((packed, framework))
-    if not shown:
+        cells = _describe_cells(selection, framework)
+        arrangements.append(described | cells | {"number": number})
+    if not arrangements:
         raise refusals[0]
     return {
         "title": selection.title(),
-        **_describe_atoms(*shown[0]),
         "warnings": [*(w for w in built.warnings if w not in told), *notes],
         "n_arrangements": built.n_found,
         # The builder follows up no more than this many.
@@ -391,14 +405,21 @@ def _total_charge(framework: Framework) -> float | None:
 
 
 def describe_arrangement(
-    framework: Framework, title: str, warnings: list[str]
+    framework: Framework,
+    title: str,
+    warnings: list[str],
+    unpacked: Framework | None = None,
 ) -> Facts:
-    """Return the CIF text and the fit of one way to join rods or sheets."""
+    """Return the CIF text and the fit of one way to join rods or sheets.
+
+    ``unpacked`` is what the builder returned, if that was packed afterwards.
+    """
     info = framework.info
     return {
         "title": title,
         "cif": _cif_text(framework, title),
         "packing": describe_packing(framework),
+        **_describe_atoms(framework, unpacked or framework),
         "cell": framework.atoms.cell.cellpar().round(3).tolist(),
         "max_joint_length": round(float(info["max_joint_length"]), 3),
         "max_gap": round(float(info["max_gap"]), 4),
@@ -429,7 +450,6 @@ def describe_alone(
     arrangement = describe_arrangement(framework, title, doubts)
     return {
         "title": title,
-        **_describe_atoms(framework, framework),
         "warnings": [w for w in warnings if w not in doubts],
         "n_arrangements": 1,
         "may_have_more": False,

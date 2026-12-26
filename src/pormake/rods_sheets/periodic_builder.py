@@ -28,7 +28,8 @@ The build is a search followed by a refinement:
    :class:`~pormake.assembly.framework.Framework`.
 
 If the net and its blocks repeat within the cell, all this happens in the
-smallest cell (:mod:`~pormake.nets.repeats`). Each layer of a net stands for one
+smallest cell (:mod:`~pormake.nets.repeats`), and if the blocks do not fit there, in
+larger ones (:mod:`~pormake.rods_sheets.larger_cells`). Each layer of a net stands for one
 period of the rods, so a net that is repeated across its layers gives longer
 rods, and one that is repeated within them more rods. Blocks that are missing are
 arranged as if they were there, and exchanged in the end.
@@ -50,27 +51,28 @@ finite blocks on some nodes, and those that repeat in three directions, where ro
 on strands, are left to :mod:`~pormake.rods_sheets.mixed_nets`.
 """
 
+import math
 from collections.abc import Mapping, Sequence
-from typing import TypedDict, Unpack
+from typing import NamedTuple, TypedDict, Unpack
 
-from ..assembly.builder import Builder
+from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
 from ..assembly.capping import find_stand_ins
 from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
 from ..blocks.building_block import BuildingBlock, refuse_defects
 from ..nets.net import NetDescription, NetEdge, NetNode
+from ..nets.repeats import repeat
 from ..nets.topology import Topology
 from ..platform.log import logger
-from .arrangements import find_arrangements
 from .block_net import Block
 
 # Whoever builds needs the error as well.
 from .block_net import PeriodicBuildError as PeriodicBuildError
 from .combining import N_REFINED
+from .larger_cells import arrange
 from .layouts import SCORE_TOLERANCE
 from .mixed_nets import build_on_net, is_mixed
 from .parallel_framework import make_framework
-from .parallel_task import make_task
 
 
 def stack(n_sheets: int = 1) -> Topology:
@@ -114,6 +116,16 @@ class _Options(TypedDict, total=False):
     mirror: bool | None
     wrap: bool
     seconds: float | None
+    max_enlarged_atoms: int
+
+
+class _Search(NamedTuple):
+    """What the user wants to be tried, see :meth:`PeriodicBuilder.build`."""
+
+    mirror: bool | None
+    wrap: bool
+    seconds: float | None
+    max_enlarged_atoms: int
 
 
 class PeriodicBuilder:
@@ -162,6 +174,7 @@ class PeriodicBuilder:
         mirror: bool | None = None,
         wrap: bool = True,
         seconds: float | None = None,
+        max_enlarged_atoms: int = MAX_ENLARGED_ATOMS,
     ) -> Framework:
         """Build a framework from a block for every slot of the net.
 
@@ -200,6 +213,14 @@ class PeriodicBuilder:
         seconds : float, optional
             Longest time for the search, unlimited by default. That for an
             arrangement that does not exist can take minutes.
+        max_enlarged_atoms : int, optional
+            In crystals, neighboring rods or sheets are often turned in different
+            ways, which one cell of a net may not have room for. If the blocks do not
+            fit in it, or only with overlapping atoms or bonds that are bent by more
+            than 10 degrees, up to four cells are tried, as long as there are no more
+            atoms than this. 0 always keeps the cell of the net. A net with finite
+            blocks on nodes, or one that repeats in three directions, keeps it as
+            well.
 
         Returns
         -------
@@ -248,6 +269,11 @@ class PeriodicBuilder:
             ``doubts``
                 What speaks against the structure, in words, apart from atoms that
                 overlap. :func:`pormake.find_doubts` returns both.
+            ``supercell``
+                How many cells of the net the framework has, ``(1, 1, 1)`` unless the
+                blocks fit together better on several of them. The other entries
+                describe ``topology * supercell`` then. The first
+                ``topology.n_slots`` slots are those of the net itself.
 
         Raises
         ------
@@ -256,9 +282,8 @@ class PeriodicBuilder:
             connection points unpaired or cannot be joined without large
             gaps or bends. Also if the time is over.
         """
-        return self._frameworks(
-            topology, bbs, mirror, wrap, only_best=True, seconds=seconds
-        )[0]
+        options = _Search(mirror, wrap, seconds, max_enlarged_atoms)
+        return self._frameworks(topology, bbs, options, only_best=True)[0]
 
     def build_all(
         self,
@@ -268,6 +293,7 @@ class PeriodicBuilder:
         mirror: bool | None = None,
         wrap: bool = True,
         seconds: float | None = None,
+        max_enlarged_atoms: int = MAX_ENLARGED_ATOMS,
     ) -> list[Framework]:
         """Build every distinct way in which the blocks fit together.
 
@@ -282,6 +308,9 @@ class PeriodicBuilder:
         seconds : float, optional
             Longest time for the search, unlimited by default. Nothing is
             returned if it does not suffice.
+        max_enlarged_atoms : int, optional
+            See :meth:`build`. Arrangements on several cells of the net are returned
+            only if they fit clearly better than the best one on a single cell.
 
         Returns
         -------
@@ -292,46 +321,66 @@ class PeriodicBuilder:
             joints. One whose bonds were bent on purpose to make room comes
             after all that fit as well without. If the net and its blocks
             repeat within the cell, those that repeat in the same way come
-            before all others. The first is the result of :meth:`build`. Mirror images are left out, and a linker with two
-            different ends is placed in one direction only.
+            before all others, unless a bond in the best of them is bent by more than 10
+            degrees. The first is the result of :meth:`build`. Mirror images are left out,
+            and a linker with two different ends is placed in one direction only.
 
         Raises
         ------
         PeriodicBuildError
             See :meth:`build`. Also if the time is over.
         """
-        return self._frameworks(
-            topology, bbs, mirror, wrap, only_best=False, seconds=seconds
-        )
+        options = _Search(mirror, wrap, seconds, max_enlarged_atoms)
+        return self._frameworks(topology, bbs, options, only_best=False)
 
     def _frameworks(
         self,
         topology: Topology,
         bbs: Sequence[Block | None],
-        mirror: bool | None,
-        wrap: bool,
+        options: _Search,
+        *,
         only_best: bool,
-        seconds: float | None,
     ) -> list[Framework]:
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
         refuse_defects(bb for bb in bbs if isinstance(bb, BuildingBlock))
         frameworks: list[Framework]
         if is_mixed(topology, find_stand_ins(bbs)[0]):
             frameworks = build_on_net(
-                topology, bbs, mirror=mirror, wrap=wrap, seconds=seconds
+                topology,
+                bbs,
+                mirror=options.mirror,
+                wrap=options.wrap,
+                seconds=options.seconds,
             )
             if only_best:
                 frameworks = frameworks[:1]
             self._report(frameworks, bbs)
             return frameworks
         bbs, stand_ins = find_stand_ins(bbs)
-        task = make_task(topology, bbs, mirror, seconds)
-        free, overlapping = find_arrangements(task, every=not only_best)
-        chosen = (free + overlapping)[: 1 if only_best else N_REFINED]
+        found = arrange(
+            topology,
+            bbs,
+            options.mirror,
+            every=not only_best,
+            seconds=options.seconds,
+            max_atoms=options.max_enlarged_atoms,
+        )
+        chosen = [(each, solution) for each in found for solution in each.free]
+        chosen += [
+            (each, solution) for each in found for solution in each.overlapping
+        ]
         frameworks = [
-            make_framework(task, found, wrap, stand_ins) for found in chosen
+            make_framework(
+                each.task,
+                solution,
+                options.wrap,
+                repeat(stand_ins, topology.n_slots, math.prod(each.cells)),
+                each.cells,
+            )
+            for each, solution in chosen[: 1 if only_best else N_REFINED]
         ]
         self._report(frameworks, bbs)
+        free = found[0].free
         equal = [
             s for s in free if s.misfit <= free[0].misfit + SCORE_TOLERANCE
         ]
@@ -350,7 +399,9 @@ class PeriodicBuilder:
         for doubt in find_doubts(frameworks[0]):
             logger.warning("%s", doubt)
         if mirrored := {
-            bbs[i].name for f in frameworks for i in f.info["mirrored"]
+            bbs[i % len(bbs)].name
+            for f in frameworks
+            for i in f.info["mirrored"]
         }:
             logger.info(
                 "Contains the mirror image of %s, see info['mirrored']; pass "

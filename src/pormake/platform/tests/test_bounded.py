@@ -54,6 +54,23 @@ def test_a_task_that_goes_wrong_does_not_stop_the_next(what, reason):
         assert worker.run("next")[0] == "next"
 
 
+def test_an_end_between_two_looks_is_noticed(monkeypatch):
+    """Windows then fails when it is asked whether there is a message."""
+    pipe = type(multiprocessing.Pipe()[0])
+    look = pipe.poll
+
+    def look_too_late(self, seconds):
+        assert look(self, 30)
+        raise BrokenPipeError
+
+    with BoundedWorker(work, seconds=30, gigabytes=0.3) as worker:
+        with monkeypatch.context() as patch:
+            patch.setattr(pipe, "poll", look_too_late)
+            with pytest.raises(TaskError, match=r"crashed \(exit code 3\)"):
+                worker.run("crash")
+        assert worker.run("next")[0] == "next"
+
+
 def hold_memory(connection):
     """Fill 200 MB, and keep them until something is sent."""
     held = b"x" * 200_000_000

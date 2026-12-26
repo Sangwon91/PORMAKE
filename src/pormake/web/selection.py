@@ -49,13 +49,18 @@ from .packings import Packing
 
 #: Whether rods and sheets may be mirrored, as the builder takes it.
 MIRROR = {"auto": None, "allow": True, "forbid": False}
+#: The options of Builder that PeriodicBuilder has as well.
+RODS_OPTIONS = frozenset({"max_enlarged_atoms"})
 #: Whether Builder leaves the same choice for ordinary blocks.
 BUILDER_MIRRORS = "mirror" in inspect.signature(Builder.build).parameters
 
 
 @dataclass(frozen=True)
 class Options:
-    """Options of :meth:`pormake.Builder.build` with their defaults."""
+    """Options of :meth:`pormake.Builder.build` with their defaults.
+
+    Rods and sheets have only :data:`RODS_OPTIONS`.
+    """
 
     accuracy: int = 6
     optimize_orientation: bool = True
@@ -164,6 +169,15 @@ class Selection:
         if self.mirror != "auto":
             options["mirror"] = MIRROR[self.mirror]
         return options
+
+    def rods_options(self) -> dict[str, Any]:
+        """Return those of PeriodicBuilder.build that differ from its own."""
+        options = self.builder_options()
+        return {
+            name: value
+            for name, value in options.items()
+            if name == "mirror" or name in RODS_OPTIONS
+        }
 
     def find_missing(
         self, topology: Topology, endless: Collection[int]
@@ -581,12 +595,11 @@ def _check_periodic(
                     f"linker on a net with {kind}s needs an even number, half "
                     "of them for each side."
                 )
-    if selection.turns or selection.options.changed():
+    if selection.turns or selection.options.changed().keys() - RODS_OPTIONS:
         raise SelectionError(
             "Turns of single blocks, the accuracy, the orientation, the gap, "
-            "whether blocks settle or are made symmetric, and how large a "
-            "cell may become can only be set if all blocks are ordinary, not "
-            f"for {kind}s."
+            "and whether blocks settle or are made symmetric can only be set "
+            f"if all blocks are ordinary, not for {kind}s."
         )
 
 

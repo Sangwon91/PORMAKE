@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..nets.topology import Topology
     from ..web.defects import Defects, PlaceType
     from ..web.packings import Packing
+    from ..web.selection import Selection
 
 
 def add_to(commands: arguments.Commands) -> None:
@@ -265,7 +266,7 @@ def run(args: argparse.Namespace) -> None:
         raise explain(error) from error
 
     if periodic:
-        frameworks = _arrange(topology, bbs, selection.mirror)
+        frameworks = _arrange(topology, bbs, selection)
         if args.arrangement > len(frameworks):
             raise UsageError(
                 f"arrangement {args.arrangement} does not exist, as the "
@@ -347,18 +348,17 @@ def _pack(framework: "Framework", packing: "Packing") -> "Framework":
 def _arrange(
     topology: "Topology",
     bbs: "list[BuildingBlock | PeriodicBlock | None]",
-    mirror: str,
+    selection: "Selection",
 ) -> "list[Framework]":
     """Join rods or sheets in every way that fits."""
     from ..rods_sheets.periodic_builder import (
         PeriodicBuilder,
         PeriodicBuildError,
     )
-    from ..web.selection import MIRROR
 
     try:
         frameworks: list[Framework] = PeriodicBuilder().build_all(
-            topology, bbs, mirror=MIRROR[mirror]
+            topology, bbs, **selection.rods_options()
         )
     except PeriodicBuildError as error:
         raise UsageError(error) from error

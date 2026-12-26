@@ -136,6 +136,11 @@ def is_joined(junctions: Iterable[Junction]) -> bool:
     return all(j.gap <= MAX_GAP and j.bend <= MAX_BEND for j in junctions)
 
 
+def largest_bend(task: ParallelTask, solution: Solution) -> float:
+    """Return the angle in degrees by which the worst joint is bent."""
+    return max((j.bend for j in measure(task, solution)), default=0.0)
+
+
 def refuse(task: ParallelTask, solution: Solution) -> NoReturn:
     """Report the joint that is farthest from being a bond."""
     worst = max(

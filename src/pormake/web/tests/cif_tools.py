@@ -1,4 +1,4 @@
-"""Compare CIF files that were written by two builds of the same structure."""
+"""Get structures out of answers, and compare CIF files of the same one."""
 
 import re
 
@@ -7,6 +7,11 @@ import pytest
 # Two units of the last digit of a coordinate. With NumPy 1.26 the same
 # calculation is not rounded in the same way every time.
 TOLERANCE = 2e-5
+
+
+def best_of(result):
+    """Return the facts about a structure, or about the best way to join rods."""
+    return result | result.get("arrangements", [{}])[0]
 
 
 def assert_same_file(cif, expected):

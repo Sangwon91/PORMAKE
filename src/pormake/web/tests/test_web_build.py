@@ -163,8 +163,9 @@ def test_other_rods_and_linkers_can_be_combined(layers, address):
             "edges": {"0-0": "E14"},
         },
     )
-    assert result["n_atoms"] == 114
-    assert result["arrangements"][0]["max_bend"] < 1
+    best = result["arrangements"][0]
+    assert best["n_atoms"] == 114
+    assert best["max_bend"] < 1
 
 
 def test_every_arrangement_can_be_judged_and_reproduced(
@@ -212,12 +213,12 @@ def test_own_rod_gives_what_the_bundled_one_gives(layers, address, tmp_path):
         },
     )
     assert own["title"] == "hcb-mine-dobdc-ring"
-    assert own["formula"] == bundled["formula"]
     assert symmetry(own["arrangements"][0]["cif"])[0] == "R-3"
     for one, other in zip(
         own["arrangements"], bundled["arrangements"], strict=True
     ):
         assert one["cell"] == pytest.approx(other["cell"], abs=1e-2)
+        assert one["formula"] == other["formula"]
 
 
 def waiting_build(release, *args):
