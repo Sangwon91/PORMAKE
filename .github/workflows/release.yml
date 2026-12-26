@@ -23,15 +23,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
-      - name: The tag matches the version in pyproject.toml
-        run: |
-          version=$(uv version --short)
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in pyproject.toml."
-            exit 1
-          fi
-      - name: CHANGELOG.md describes the version
-        run: python3 .github/scripts/changelog_section.py "${GITHUB_REF_NAME#v}"
+      - name: The tag fits the version in pyproject.toml, and CHANGELOG.md describes it
+        run: make release-check TAG="$GITHUB_REF_NAME"
 
   test:
     needs: verify
@@ -75,7 +68,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 .github/scripts/changelog_section.py "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+          make changelog VERSION="${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" dist/* \
             --verify-tag \
             --title "$GITHUB_REF_NAME" \

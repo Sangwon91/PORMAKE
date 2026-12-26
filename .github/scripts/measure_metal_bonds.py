@@ -2,8 +2,8 @@
 
 It prints the table of src/pormake/blocks/metal_bonds.py from the CIF files of a folder:
 
-    uv run python .github/scripts/measure_metal_bonds.py core-mof-2019-asr \\
-        --leave-out tests/data/samples/*.txt | uv run ruff format -
+    make data-metal-bonds \\
+        ARGS="core-mof-2019-asr --leave-out tests/data/samples/*.txt"
 
 A bond counts if the metal atom has only nitrogen and oxygen atoms around it, in about one of
 the coordinations of pormake.single_atom, and if the nitrogen or oxygen atom belongs to a

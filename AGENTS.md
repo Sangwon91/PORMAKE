@@ -24,10 +24,12 @@ The [index](docs/handbook/index.md) says which other topic belongs to your chang
 
 ## Commands
 
+Every command is a target of the `Makefile`; `make help` lists them. If a command is
+missing, add a target and do not write it into a document.
+
 ```bash
-uv sync
-uv run ruff check
-uv run ruff format --check
-uv run mypy
-uv run pytest -n auto
+make setup                             # once
+make check                             # quick: lint, format, types, structure
+make test TESTS=src/pormake/packing    # the tests of one folder
+make verify                            # everything, before a pull request
 ```

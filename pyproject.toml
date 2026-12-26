@@ -93,7 +93,7 @@ dev = [
     # misidentify subgroups, e.g. R-3m as P-1.
     "spglib>=2.7.0",
 ]
-# Opt in with `uv sync --group notebook` to run the example notebooks.
+# `make notebook` opens the example notebooks with it.
 notebook = [
     "notebook>=7.3.2",
 ]

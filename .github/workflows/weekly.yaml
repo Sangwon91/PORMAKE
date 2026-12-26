@@ -25,9 +25,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
-      - run: uv sync --locked
+      - run: make install
       # pytest fails when the marker selects no test.
-      - run: uv run pytest -m network -rs
+      - run: make test-network
 
   newest-dependencies:
     runs-on: ubuntu-latest
@@ -40,16 +40,16 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: false
-      - run: uv sync --upgrade
+      - run: make install-newest
       - name: Run everything that works offline, slow tests included
         env:
           # Finds the same lines as the default, which makes the tests take a fifth
           # longer.
           COVERAGE_CORE: sysmon
-        run: uv run pytest -m "not network" -n auto --durations=20 --cov=pormake --cov-report=term
+        run: make coverage
       - name: Add the coverage table to the job summary
         run: |
           {
             echo "### Coverage"
-            uv run coverage report --format=markdown
+            make coverage-table
           } >> "$GITHUB_STEP_SUMMARY"

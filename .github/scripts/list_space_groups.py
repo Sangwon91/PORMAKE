@@ -5,7 +5,7 @@ order of the operations decides the numbers of the slots, which users write
 into their scripts. Without arguments, this script compares the tables with the
 installed pymatgen; ``--write`` replaces them.
 
-    uv run --with pymatgen python .github/scripts/list_space_groups.py
+    make data-space-groups
 """
 
 import sys

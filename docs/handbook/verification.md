@@ -6,20 +6,16 @@
 > number published by RCSR, or a value counted by hand. A test that only records
 > the current output proves nothing.
 
-## The four checks for every change
+## The checks for every change
 
-Run them in the root directory of the repository after `uv sync`:
+Run them in the root directory of the repository after `make setup`:
 
 ```bash
-uv run ruff check
-uv run ruff format --check
-uv run mypy
-uv run pytest -n auto
+make check    # lint, format-check, types and architecture, a minute or two
+make verify   # the same and all tests
 ```
 
-All four must succeed. The test suite takes 10 to 20 minutes with four processes.
-On Linux, set `OPENBLAS_NUM_THREADS=1` first, as the workflow does; otherwise it takes
-several times as long.
+Everything must succeed. The test suite takes 10 to 20 minutes with four processes.
 It needs no network: `conftest.py` gives the tests an empty cache and sets
 `PORMAKE_OFFLINE`, so that they neither use nor change the files of the developer.
 
@@ -27,18 +23,19 @@ Tests that need the network are not selected by default. Run them after a change
 of `src/pormake/nets/rcsr.py`:
 
 ```bash
-uv run pytest -m network
+make test-network
 ```
 
 While you work on one folder, its own tests are enough:
 
 ```bash
-uv run pytest -n auto src/pormake/packing
+make test TESTS=src/pormake/packing
+make test TESTS=src/pormake/packing ARGS="-x -k supercell"   # options of pytest
 ```
 
 ## Types
 
-`uv run mypy` compares the annotations with the code. It checks the whole package
+`make types` compares the annotations with the code. It checks the whole package
 without its tests. Every function needs annotations, private ones included.
 
 - Say what is true, not what silences the checker. An error often shows a real problem,
@@ -84,7 +81,7 @@ without its tests. Every function needs annotations, private ones included.
 | Rods or sheets next to finite blocks, or rods in several directions | `src/pormake/rods_sheets/tests/test_block_net.py`, `src/pormake/rods_sheets/tests/test_mixed_nets.py`, `src/pormake/decomposer/tests/test_any_directions.py` | Cells of blocks made by hand are those that can be written down. MOF-74 on `etb` has the cell and the bonds of the crystal. Four crystals of CoRE MOF 2019 are built again from their bonds, and two of them follow from blocks and a layer net alone |
 | Longer rods, wider sheets, or what is missing there | `src/pormake/rods_sheets/tests/test_periodic_defects.py`, `src/pormake/rods_sheets/tests/test_periodic_metal_caps.py`, `src/pormake/nets/tests/test_repeats.py`, `src/pormake/web/tests/test_web_missing.py` | MOF-74, MIL-53 and pillared layers in larger cells are the same crystals with the same gaps. With a defect, exactly the atoms of the missing blocks are gone, the caps are there, and no other atom has moved |
 | Which folder uses which, or where a file is | `tests/test_folders.py` | Every dependency is listed with its reason, folders use only the modules that others declare, no class replaces a private part of a base class from another folder, no module depends on itself, and no file lies beside the folders |
-| A module or function that grows | `tests/test_folders.py`, `uv run ruff check` | No module has more than 1,000 lines, and no function more branches than ruff allows (`C901`) |
+| A module or function that grows | `tests/test_folders.py`, `make lint` | No module has more than 1,000 lines, and no function more branches than ruff allows (`C901`) |
 | Files, clock, network or processes in a calculation | `tests/test_outside_world.py` | Every module that touches them is listed with its reason, and random numbers have a seed |
 | An address that scripts for 0.2 use, or what `import pormake` loads | `src/pormake/compat/tests/test_old_addresses.py`, `tests/test_import.py` | Every way to import gives the module itself under its own name, and nothing is loaded before somebody asks for it |
 | The decomposer | `src/pormake/decomposer/tests/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |
@@ -98,7 +95,8 @@ without its tests. Every function needs annotations, private ones included.
 | The names of space groups | `src/pormake/nets/tests/test_group_names.py` | The 230 groups have 230 different descriptions, and each gets its number from the table and from spglib in skewed, repeated and left-handed cells with any origin |
 | Bonds or CIF files | `src/pormake/platform/tests/test_cif.py`, `src/pormake/assembly/tests/test_framework.py`, `tests/test_cif_roundtrip.py` | Another program reads back the same atoms and cell |
 | The command or web page | `src/pormake/cli/tests/test_cli.py`, `src/pormake/web/tests/test_web.py`, `src/pormake/web/tests/test_web_build.py`, `src/pormake/web/tests/test_web_code.py`, `src/pormake/web/tests/test_web_page.py`, `src/pormake/web/tests/test_web_render.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework, also with rods on strands, with rods that cross, and with ordinary blocks between rods. `src/pormake/web/tests/test_web_covers_python.py` names the control for every option of Python, or the reason why there is none |
-| Packaging or the lazy import | `uv build`, then `.github/scripts/check_wheel.py` in a clean environment | The script prints the number of nets and blocks and the 624 atoms of HKUST-1 |
+| The commands, the workflows or a document that names a command | `tests/test_commands.py` | Every command is a target that `make help` lists, and the workflows and documents name only targets that exist |
+| Packaging or the lazy import | `make build`, then `make check-wheel`, which uses the wheel in a clean environment | The script prints the number of nets and blocks and the 624 atoms of HKUST-1 |
 | Only documentation | The code blocks, by running them | The printed text is the real output |
 
 ## Check a build by hand
@@ -336,9 +334,8 @@ page. Both browsers draw with the graphics processor, so all checks take less th
 minutes in each.
 
 ```bash
-npx playwright install webkit firefox   # says where it puts them
-export PORMAKE_TEST_BROWSER=~/Library/Caches/ms-playwright/webkit-2405/pw_run.sh
-uv run pytest src/pormake/web/tests/test_web_page.py src/pormake/web/tests/test_web_render.py
+make browsers   # downloads both and says where it puts them
+make test-page BROWSER=~/Library/Caches/ms-playwright/webkit-2405/pw_run.sh
 ```
 
 What was seen in which browser, on 2026-12-26 on an Apple M4 with macOS 26.5.1:
