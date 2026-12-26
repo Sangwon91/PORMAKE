@@ -133,14 +133,13 @@ module = [
     "pormake.cli.*",
     "pormake.compat.*",
     "pormake.decomposer.*",
-    "pormake.experimental.*",
     "pormake.packing.*",
 ]
 ignore_errors = true
 
-# SciPy comes without types, so all that it returns counts as Any.
+# SciPy and networkx come without types, so all that they return counts as Any.
 [[tool.mypy.overrides]]
-module = ["scipy.*"]
+module = ["networkx.*", "scipy.*"]
 ignore_missing_imports = true
 
 [tool.ruff]
