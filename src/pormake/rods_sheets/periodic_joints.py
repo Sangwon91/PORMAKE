@@ -6,8 +6,9 @@ best between given connection points, how well does it fit there, and in which
 ways can the connection points of two blocks be paired up through linkers?
 
 Two blocks are bonded through a pair of connection points. In a perfect joint
-the two points coincide and the bonds they belong to point in opposite
-directions. The *gap* is the distance between the points, the *bend* the
+the bonds they belong to point in opposite directions, and the two points
+coincide, or are as far apart as :mod:`~pormake.rods_sheets.joint_lengths` says
+for their elements. The *gap* is the distance missing to that, the *bend* the
 angle missing to opposite directions. Both count in one sum of squares, in
 which a bend of one radian weighs as much as a gap of ``BEND_LENGTH``.
 
@@ -26,6 +27,7 @@ from numpy.typing import NDArray
 
 from ..assembly.twist import MAX_CHAIN_BEND, unit
 from ..blocks.periodic_block import nearest
+from .joint_lengths import Arm, extension, total_strangeness
 from .sites import Sites
 
 # Angstrom. Bending a bond by 0.1 rad costs roughly as much energy as
@@ -65,6 +67,7 @@ NO_LINKER = Sites(
     normals=np.zeros((2, 3)),
     anchors=np.zeros(2, dtype=int),
     lengths=np.zeros(2),
+    arms=(Arm(0, 0.0, False),) * 2,
 )
 
 
@@ -134,6 +137,47 @@ class Linker:
         """
         return self.size == 1 and not self.is_straight
 
+    def reaching(self, order: Sequence[int], targets: Sites) -> Sites:
+        """Return the connection points moved to where a joint needs them.
+
+        Parameters
+        ----------
+        order : sequence of int
+            Which connection point of the linker belongs to each target.
+        targets : Sites
+            Connection points of the blocks to join.
+
+        Returns
+        -------
+        Sites
+            In this order. The joints are perfect if these points coincide with
+            the targets.
+        """
+        own = self.sites.ordered(order)
+        steps = [extension(*pair) for pair in self._pairs(own, targets)]
+        if self.sites is NO_LINKER:
+            # Its two ends share the bond.
+            steps = [steps[0] / 2] * 2
+        if not any(steps):
+            return own
+        moves = np.array(steps)[:, np.newaxis] * own.directions
+        return replace(own, points=own.points + moves)
+
+    def strangeness(self, order: Sequence[int], targets: Sites) -> float:
+        """Return how little its ends were made for some connection points.
+
+        See :func:`~pormake.rods_sheets.joint_lengths.strangeness`.
+        """
+        return total_strangeness(
+            self._pairs(self.sites.ordered(order), targets)
+        )
+
+    def _pairs(self, own: Sites, targets: Sites) -> list[tuple[Arm, Arm]]:
+        """Return the two sides of every bond that it makes."""
+        if self.sites is NO_LINKER:
+            return [(targets.arms[0], targets.arms[1])]
+        return list(zip(own.arms, targets.arms, strict=True))
+
     def orientations(
         self,
         order: Sequence[int],
@@ -167,7 +211,7 @@ class Linker:
         list of numpy.ndarray of shape (3, 3)
             Rotations, applied to row vectors from the right.
         """
-        own = self.sites.ordered(order)
+        own = self.reaching(order, targets)
         matrix = superpose(
             own.points[np.newaxis],
             own.directions[np.newaxis],
@@ -210,7 +254,7 @@ class Linker:
         shift : numpy.ndarray of shape (3,)
             Translation applied afterwards.
         """
-        own = self.sites.ordered(link.order)
+        own = self.reaching(link.order, targets)
         matrix = superpose(
             own.points[np.newaxis],
             own.directions[np.newaxis],
@@ -249,6 +293,7 @@ class Linker:
     def turned(
         self,
         order: Sequence[int],
+        targets: Sites,
         matrix: NDArray[np.float64],
         shift: NDArray[np.float64],
         angle: float,
@@ -260,7 +305,7 @@ class Linker:
 
         Parameters
         ----------
-        order, matrix, shift
+        order, targets, matrix, shift
             As for and from :meth:`placed`.
         angle : float
             Angle in radians, seen from the first end.
@@ -270,7 +315,7 @@ class Linker:
         matrix : numpy.ndarray of shape (3, 3)
         shift : numpy.ndarray of shape (3,)
         """
-        points = self.sites.points[list(order)]
+        points = self.reaching(order, targets).points
         frame = _axis_frame(unit(points[1] - points[0]) @ matrix)
         new_matrix = matrix @ frame.T @ _turn(angle) @ frame
         center = points.mean(axis=0)
@@ -731,13 +776,13 @@ def _trials(
             placements, list(stops.placements(linker, two))
         )
         order = one + two
-        own = linker.sites.ordered(order)
         for (ports, shifts), (other_ports, other_shifts) in pairs:
             # The orientation is not known yet.
             link = Link(
                 order, ports, other_ports, shifts, other_shifts, np.eye(3)
             )
             fixed = joined(link, first, second, lattice)
+            own = linker.reaching(order, fixed)
             for matrix in linker.orientations(
                 order, fixed, lattice[0], crosswise
             ):
@@ -768,16 +813,21 @@ def joined(
         np.vstack([one.normals, two.normals]),
         np.concatenate([one.anchors, two.anchors]),
         np.concatenate([one.lengths, two.lengths]),
+        one.arms + two.arms,
     )
 
 
 def joint_cost(linker: Linker, link: Link, targets: Sites) -> float:
-    """Return the misfit of a linker in square angstrom, twist included."""
+    """Return the misfit of a linker in square angstrom.
+
+    It includes the twist, and how little the ends were made for each other.
+    """
     matrix, shift = linker.placed(link, targets)
-    own = linker.sites.ordered(link.order).moved(matrix, shift)
-    return joint_misfit(own, targets) + TWIST_WEIGHT * np.sum(
+    own = linker.reaching(link.order, targets).moved(matrix, shift)
+    cost: float = joint_misfit(own, targets) + TWIST_WEIGHT * np.sum(
         twist_mismatches(linker, own, targets)
     )
+    return cost + linker.strangeness(link.order, targets)
 
 
 def joint_misfit(own: Sites, targets: Sites) -> np.float64:

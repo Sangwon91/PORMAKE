@@ -375,6 +375,7 @@ def test_rods_are_built_like_other_blocks(layers, tmp_path, capsys):
     assert len(ase.io.read(output)) == 54
     assert "atoms: 54 " in out
     assert "gap 0.00 Å, bend 0.0°" in out
+    assert "bonds between blocks: at most 1.52 Å" in out
     assert "contains mirror images of Zn-MOF-74" in out
     assert "arrangement 1 of " in out
     assert "RMSD" not in out
@@ -441,6 +442,7 @@ def test_impossible_rods_are_explained(
     [
         ("hcb", r"Zn-MOF-74 +C3O9Zn3 +6 connection points per 6\.80 Å", "S"),
         ("sql", r"Al-MIL-53 +C4H2Al2O10 +4 connection points per 6\.63 Å", "S"),
+        ("sql", r"R11 .* Å; lacks the H atoms of R52, R1009", "S"),
         ("stack", r"S1 +\w+ +\d+ connection points per [\d.]+ x [\d.]+ Å", "R"),
     ],
 )

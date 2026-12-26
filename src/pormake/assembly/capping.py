@@ -35,7 +35,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import cdist
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.metals import is_metal
+from ..blocks.metals import needs_donor
 from ..blocks.periodic_block import PeriodicBlock
 from ..nets.repeats import find_all_layers
 from ..nets.topology import Topology
@@ -366,7 +366,7 @@ def _warn_of_hydrides(
         for node in beside:
             neighbor = filled(after, node)
             ends = _end_atoms(neighbor)
-            found = {symbol for symbol in ends if is_metal(symbol)}
+            found = {symbol for symbol in ends if needs_donor(symbol)}
             if not is_gone(neighbor) and (
                 found == ends or "C" not in _end_atoms(new.replaces)
             ):

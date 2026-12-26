@@ -778,6 +778,32 @@ const CHECKS = {
     equal(look().join(), plain.join(), "no line is left");
   },
 
+  // Wide enough to be found in a large crystal, on a screen with any number of pixels.
+  async line_around_a_block_is_three_pixels_wide() {
+    const { viewer, rest } = theViewer();
+    viewer.showBlock({ atoms: [["Zr", 0, 0, 0]], bonds: [] });
+    await rest("one ball");
+    viewer.markSlots({ selected: [undefined] });
+    const { width, height } = viewer.canvas;
+    const target = viewer.gpu.target({ width, height, formats: ["RGBA8"] });
+    const rowOf = (marks) => {
+      const { gl } = viewer.gpu;
+      viewer.finish.develop(target, viewer.moving, { exposure: viewer.studio.exposure, marks });
+      const pixels = new Uint8Array(4 * width);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+      gl.readPixels(0, height / 2, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    };
+    // In green, which nothing else here has, from the left and the right side of the ball.
+    const plain = rowOf(null);
+    const row = rowOf({ ...viewer.marksOnPicture(), color: [0, 1, 0] });
+    let covered = 0;
+    for (let i = 0; i < row.length; i += 4) covered += (plain[i] - row[i]) / Math.max(1, plain[i]);
+    viewer.gpu.release(target);
+    viewer.markSlots({});
+    near((covered / 2) * (viewer.element.clientWidth / width), 3, 0.4, "width in pixels of the page");
+  },
+
   async blocks_away_from_the_origin_are_framed() {
     const away = [40, -25, 60];
     const moved = { ...MOLECULE, atoms: MOLECULE.atoms.map(([symbol, ...p]) => [symbol, ...p.map((v, k) => v + away[k])]) };

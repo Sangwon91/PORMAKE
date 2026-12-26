@@ -65,8 +65,7 @@ def print_report(
         return
     worst = framework.info["max_rmsd"]
     print(f"  RMSD:  {framework.info['mean_rmsd']:.3f} mean, {worst:.3f} max")
-    longest = framework.info["max_joint_length"]
-    print(f"  bonds between blocks: at most {longest:.2f} Å")
+    print(f"  {_describe_joints(framework)}")
     _report_settled(framework.info)
     _report_symmetrized(framework.info)
     if "min_contact" in framework.info:
@@ -140,6 +139,12 @@ def _report_symmetrized(info: dict) -> None:
         )
 
 
+def _describe_joints(framework: "Framework") -> str:
+    """Tell how long the bonds between blocks are."""
+    longest = framework.info["max_joint_length"]
+    return f"bonds between blocks: at most {longest:.2f} Å"
+
+
 def _report_mirrored(framework: "Framework") -> None:
     """Print which blocks were placed as their mirror images, if any."""
     info = framework.info
@@ -159,6 +164,7 @@ def _report_arrangement(
         f"  fit:   gap {info['max_gap']:.2f} Å, bend {info['max_bend']:.1f}°, "
         f"{_describe_contact(framework)}"
     )
+    print(f"  {_describe_joints(framework)}")
     _report_mirrored(framework)
     if n_found > 1:
         print(

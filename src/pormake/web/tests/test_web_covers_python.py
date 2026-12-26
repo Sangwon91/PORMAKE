@@ -117,6 +117,7 @@ INTERNAL_MODULES = {
     "interpenetration": "finds room for further nets for packing",
     "given_time": "ends the search of PeriodicBuilder in time",
     "parallel_task": "prepares parallel rods and sheets for PeriodicBuilder",
+    "joint_lengths": "knows how long bonds are for PeriodicBuilder",
     "layouts": "places rods and sheets in a cell for PeriodicBuilder",
     "copies": "finds equal arrangements for PeriodicBuilder",
     "refinement": "fits rods, sheets and linkers for PeriodicBuilder",
@@ -232,6 +233,7 @@ ON_PAGE = {
     "list_strands(periodicity)": "#strand",
     "StrandChoice": "#strand",
     "find_doubts": "#warnings",
+    "describe_carbon_on_metals": "#warnings",
     "identify": "#net-identity",
     "interpenetrate": "#pack-nets",
     "interpenetrate(copies)": "#nets",
@@ -267,8 +269,10 @@ _PART_OF_BUILD = "a step of the build, which the page runs as a whole"
 _PART_OF_SEARCH = "a step of Database.find_topologies"
 _ANOTHER_NAME = "an older name for the same thing"
 _CHECK = "a check that loading or building runs by itself"
+_HAS_A_LIMIT = "the page stops a build that takes too long by itself"
 _WRAPPED = "the CIF file holds the atoms inside the cell either way"
 _BY_OPTION = "an option of the page does it for all blocks of a structure"
+_WHY_REMOVED = "the error about an unknown name says why a block is gone"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
 _COLLECTS = "goes through many files for hours, in a folder that it keeps"
 _OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
@@ -329,6 +333,9 @@ NOT_NEEDED = {
     "PeriodicBlock.copy": _FOR_PROGRAMS,
     "PeriodicBlockEntry": _FOR_PROGRAMS,
     "PeriodicBlockEntry.load": _FOR_PROGRAMS,
+    "RemovedBlock": _WHY_REMOVED,
+    "removed_blocks": _WHY_REMOVED,
+    "why_removed": _WHY_REMOVED,
     "PeriodicBlock.find_anchors": _PART_OF_BUILD,
     "PeriodicBlock.fitted": _PART_OF_BUILD,
     "PeriodicBlock.from_atoms": "an added file gives the same block",
@@ -339,9 +346,8 @@ NOT_NEEDED = {
     "PeriodicBlock.transformed(shift)": _PART_OF_BUILD,
     "PeriodicBuilder": "the page has one",
     "PeriodicBuilder.build(wrap)": _WRAPPED,
-    "PeriodicBuilder.build_all(seconds)": (
-        "the page stops a build that takes too long by itself"
-    ),
+    "PeriodicBuilder.build(seconds)": _HAS_A_LIMIT,
+    "PeriodicBuilder.build_all(seconds)": _HAS_A_LIMIT,
     "PeriodicBuilder.build_all(wrap)": _WRAPPED,
     "from_name": "Database.get_building_block calls it",
     "single_atom(arm)": "an added file can have any distance",

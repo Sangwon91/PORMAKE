@@ -240,8 +240,8 @@ Inside a folder, a module imports only from the groups above it:
 | | 5. Settling | `strands.py`, `candidates.py`, `leaning_linkers.py`, `settling.py` | Move all blocks with the cell: which nets stay linked, which arrangement is better, and to which sides bent linkers lean |
 | | 6. Input | `typed_blocks.py`, `build_input.py`, `task.py`, `open_ends.py`, `located_nodes.py` | A block for every slot; what cannot be right; what stays the same during a build; ends without a neighbour; what the `Locator` alone would choose |
 | | 7. Whole structures | `draft.py`, `assembling.py`, `alike.py`, `arranging.py`, `mirroring.py`, `settled_draft.py`, `cells.py`, `exchange.py` | A structure and its strain; put it together; make equivalent linkers and methyl groups alike in it; compare several; with or without mirror images; let it settle; on one or more cells of the net; caps and vacancies |
-| | 8. The result | `owners.py`, `framework.py`, `report.py`, `builder.py` | The slot of every atom; the structure for the user; `info` and warnings; run the stages |
-| `rods_sheets/` | 1. Joints | `sites.py`, `periodic_joints.py`, `block_net.py` | The connection points of a block; how rods and sheets meet linkers; the arrangement of least strain for blocks whose bonds are known |
+| | 8. The result | `owners.py`, `framework.py`, `donors.py`, `report.py`, `builder.py` | The slot of every atom; the structure for the user; carbon atoms that do not bind metal atoms; `info` and warnings; run the stages |
+| `rods_sheets/` | 1. Joints | `joint_lengths.py`, `sites.py`, `periodic_joints.py`, `block_net.py` | How long a bond between two blocks is; the connection points of a block; how rods and sheets meet linkers; the arrangement of least strain for blocks whose bonds are known |
 | | 2. One block, one choice | `given_time.py`, `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | Give up after a while; one period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
 | | 3. All nets | `small_net.py`, `strand_choices.py`, `mixed_arrangement.py`, `arranger.py`, `along_rods.py`, `on_strands.py`, `mixed_nets.py` | The cell in which a net is arranged and its strands; which strands rods can take; from joined blocks to a `Framework`; join the blocks of any net; finite blocks next to parallel rods and sheets; rods on strands; choose between these two |
 | | 4. Parallel rods or sheets: search | `parallel_task.py`, `layouts.py`, `copies.py`, `refinement.py`, `combining.py`, `small_cell.py` | What stays the same during a build; blocks in a cell and how well they meet; which arrangements are one crystal; least squares; combine the orientations of all blocks; from the net to its smallest cell and back |
@@ -296,6 +296,7 @@ of a `Topology`.
 | **A defect moves nothing else.** Blocks in slots that are neither removed nor next to a removed node have the same atoms, positions and bonds as in the whole structure. | Differences between the two structures are then due to the defect. | `src/pormake/assembly/tests/test_build_defects.py`, `src/pormake/rods_sheets/tests/test_periodic_defects.py` |
 | **A layer of a net is one period of its rods, a chain one of its sheets.** A longer or wider cell gives the same crystal as the smallest one. | Slots then name single linkers, so the same functions take blocks out of all frameworks. | `src/pormake/rods_sheets/tests/test_periodic_defects.py::test_layers_of_the_net_are_periods_of_the_blocks`, `src/pormake/rods_sheets/tests/test_periodic_defects.py::test_a_repeated_net_gives_the_same_crystal` |
 | **Rods and sheets are joined by exactly the bonds that their net has.** Every connection point has one partner, and the bonds are fixed before anything is moved. If a joint stays open by more than 0.5 ångström or bent by more than 30 degrees, or if a period is stretched by more than 2 %, the build is refused, and the error names the place and the size. | A wrong bond gives a structure that looks fine and is another material. | `src/pormake/rods_sheets/tests/test_block_net.py::test_every_connection_point_needs_one_partner`, `src/pormake/rods_sheets/tests/test_block_net.py::test_joints_that_do_not_close_are_refused`, `src/pormake/rods_sheets/tests/test_block_net.py::test_periods_that_do_not_agree_are_refused`, `src/pormake/rods_sheets/tests/test_mixed_nets.py::test_the_worst_joint_is_named` |
+| **A bond to a rod or sheet is as long as its two elements ask for.** In rods and sheets, a connection point is in the middle of a bond that was cut, and in finite blocks it is at the radius of its atom. `joint_lengths.py` alone knows which of the two counts. The files keep the bonds as they were cut, and `Builder`, which has finite blocks only, adds up two radii. | Half of a Zn–N bond and the radius of nitrogen add up to 1.75 ångström instead of 2.08, and the cell is too small. | `src/pormake/rods_sheets/tests/test_joint_lengths.py::test_the_length_follows_from_what_is_joined`, `src/pormake/rods_sheets/tests/test_joint_lengths.py::test_pillars_are_as_far_from_zinc_as_in_the_crystal` |
 | **A proof says what it took from the crystal.** `verify` builds rods and sheets from their bonds first. If it had to start from the places in the crystal, the conclusion says so. | Such a result shows that the blocks fit together there, but not that PORMAKE finds the crystal. | `src/pormake/decomposer/tests/test_any_directions.py::test_the_proof_says_that_it_started_from_the_crystal` |
 | **Chance draws linkers, not types.** Each linker has one lot, which depends only on the seed and its slot, and counts for one type only: its class, if that is drawn from, else its type of edges. A share is rounded for all types that have it together. | The number that is reported is the number that is missing, whatever the symmetry and the order of the choices, and the draws of two types are independent. | `src/pormake/web/tests/test_web_defects.py::test_no_linker_is_drawn_twice`, `src/pormake/web/tests/test_web_defects.py::test_classes_are_drawn_independently`, `src/pormake/web/tests/test_web_defects.py::test_shares_stay_when_the_symmetry_is_lowered` |
 | **Every draw of nodes can be taken out.** A rod or sheet has one lot for all of its periods, and nodes that `remove_nodes` would refuse are passed over. | A draw by chance must not end in an error. | `src/pormake/rods_sheets/tests/test_periodic_defects.py::test_rods_that_can_be_missing_together_are_drawn`, `src/pormake/assembly/tests/test_draws.py::test_the_last_node_is_never_drawn` |
@@ -346,13 +347,17 @@ it, the number of strands.
 | What do other pages use? | `own.js` (scenes whose parts move), `parts.js` (molecules and structures as parts), `painter.js` (pictures without a view), `check.js` (says what is wrong with an argument) |
 | What runs beside the page? | `background.js`, `worker.js` |
 
-Five rules hold it together:
+Six rules hold it together:
 
 - **Nothing is drawn when nothing changes.** `Viewer.#go` starts the frames, and they end
   when the picture is finished.
 - **The computer stays usable.** The view measures how long its work takes and does less at
   once if needed: fewer pixels in motion, smaller steps at rest. Long calculations on the
   processor run in `worker.js`.
+- **Motion is as sharp as there is time for.** All pixels are tried again when frames are
+  smooth, and one late frame changes nothing. There are fewer pixels than an ordinary screen
+  has only if frames take more than 60 ms. The time between frames decides, not the clock of
+  the graphics processor, which told 60 ms of frames that came every 17 ms.
 - **Both pictures have the same light.** A material or lamp that changes in one of them
   changes in the other, or the picture jumps when it comes to rest.
 - **The model turns, the studio does not.** The camera, the lamps and the table stay where
@@ -395,7 +400,7 @@ the CSS variables `--page`, `--text`, `--muted`, `--accent`, `--bad` and `--sele
 
 | Name | Use |
 | --- | --- |
-| `Viewer` | A view in an element. `showParts` shows a scene of one's own, `move` moves its parts, `showNet`, `showBlock` and `showStructure` show what the web app shows. `onPick`, `onFrame` and `onRest` tell the page what happens. `destroy` gives everything back |
+| `Viewer` | A view in an element. `showParts` shows a scene of one's own, `move` moves its parts, `showNet`, `showBlock` and `showStructure` show what the web app shows. `onPick`, `onFrame`, `onDraw` and `onRest` tell the page what happens. `destroy` gives everything back |
 | `Painter` | Pictures of scenes on canvases of the page. One painter needs one WebGL context for any number of pictures; browsers allow about 16 |
 | `moleculePart`, `crystalParts`, `cellPart` | A molecule, the blocks of a structure and the edges of a cell as parts |
 | `elementLook`, `typeColor` | The look of an element, and the color of a type of node or edge |
@@ -414,6 +419,27 @@ wrong and where, and then nothing has changed.
 
 `src/pormake/web/tests/view_checks.js` uses the view as such a page does. It fails when a public
 name is missing or new, or does not do what is written here. Add a check for each new name.
+
+A page that copies the picture, for example to a canvas of its own, does so in `onDraw`.
+Browsers may empty the canvas of the view after that, and not every frame draws a new picture:
+
+```js
+viewer.onDraw = () => context.drawImage(viewer.canvas, 0, 0);
+```
+
+Every bond that `moleculePart` and `crystalParts` draw names its atoms, as there are not as
+many cylinders as bonds: atoms that overlap have none between them.
+
+```js
+for (const { cylinders } of parts) {
+  for (const { source, between } of cylinders) {
+    if (source?.kind === "bond") console.log(source.atoms, between);
+  }
+}
+```
+
+A pointer finds what is up to 12 pixels away, and first what is closest: right under it, up to
+5 pixels away, and then the rest.
 
 Two choices suit pages with many or small pictures. The quality `sharp` draws all pixels
 while something moves and traces no rays, and `drawNow` draws all frames that a picture

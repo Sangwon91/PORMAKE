@@ -535,3 +535,10 @@ class TestEndlessBlocks:
     def test_misspelled_names(self, database):
         with pytest.raises(BuildingBlockNotFoundError, match="Al-MIL-53"):
             database.get_bb("Al-MIL53")
+
+    def test_names_that_were_taken_out(self, database):
+        """The error says what was wrong and which block is right."""
+        with pytest.raises(BuildingBlockNotFoundError, match="Use 'R13'"):
+            database.get_bb("R55")
+        with pytest.raises(BuildingBlockNotFoundError, match="O-O of"):
+            database.get_bb("R664")

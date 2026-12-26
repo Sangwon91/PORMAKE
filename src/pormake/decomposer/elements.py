@@ -4,26 +4,14 @@ from collections import Counter
 from collections.abc import Iterable
 
 import numpy as np
-from ase.data import atomic_numbers, chemical_symbols
+from ase.data import chemical_symbols
 
-from ..blocks.metals import METAL_LIKE
-
-# These form covalent bonds in the linkers of a framework, like the boron of a
-# boronic ester and the silicon of a silane, and are treated like carbon.
-_COVALENT = {"B", "Si", "As"}
+from ..blocks.metals import METALS as METALS
+from ..blocks.metals import is_metal as is_metal
 
 HYDROGEN = 1
 BORON = 5
 CARBON = 6
-
-METALS = frozenset(
-    atomic_numbers[symbol] for symbol in METAL_LIKE if symbol not in _COVALENT
-)
-
-
-def is_metal(number: int | np.integer) -> bool:
-    """Return whether an atomic number belongs to a metal atom."""
-    return int(number) in METALS
 
 
 def formula(numbers: Iterable[int | np.integer]) -> str:

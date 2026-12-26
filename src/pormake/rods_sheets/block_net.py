@@ -5,7 +5,9 @@ repeat along one lattice vector of the crystal (rods), some along two (sheets), 
 these directions may differ from block to block. Every edge joins a connection
 point of one block to one of another and says in which unit cell the other one
 lies. This is all of the chemistry: whatever happens to the geometry, the bonds of
-the framework are those of the graph.
+the framework are those of the graph. Where a bond is longer or shorter than the two
+connection points say, see :mod:`~pormake.rods_sheets.joint_lengths`, they are moved
+along their bonds for the search and back to their blocks in the end.
 
 :func:`solve` finds the geometry: the cell, and the place and the turn of every
 block, such that connection points meet, bonds go on straight, and every rod and
@@ -38,6 +40,7 @@ from ..assembly.rigid_blocks import Arrangement, RigidBlocks
 from ..assembly.twist import unit
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
+from .joint_lengths import extension, find_arms, strangeness
 
 # Joints that fit worse than this are not bonds any more (angstrom, degrees).
 MAX_GAP = 0.5
@@ -173,8 +176,13 @@ class Junction:
         Node slot on this side of the bond.
     connection_point : int
         Atom index of the connection point in the block at ``node``.
+    elements : (str, str)
+        The atoms that are bonded, that of the block at ``node`` first.
+    length : float
+        Length of the bond in angstrom.
     gap : float
-        Distance in angstrom between the connection points of both blocks.
+        Distance in angstrom between the connection points of both blocks, or from
+        where they should be if a bond of the usual length keeps them apart.
     bend : float
         Angle in degrees by which the bonds to them miss a straight line.
     twist : float
@@ -185,6 +193,8 @@ class Junction:
     edge: int
     node: int
     connection_point: int
+    elements: tuple[str, str]
+    length: float
     gap: float
     bend: float
     twist: float
@@ -222,6 +232,18 @@ class Solution:
     min_contact: float
     gaps: NDArray[np.float64] = field(repr=False)
     bends: NDArray[np.float64] = field(repr=False)
+
+    @property
+    def strangeness(self) -> float:
+        """float: How little the joined ends were made for each other.
+
+        See :func:`~pormake.rods_sheets.joint_lengths.strangeness`.
+        """
+        arms = [find_arms(block) for block in self.net.blocks]
+        return sum(
+            strangeness(arms[a][p], arms[b][q])
+            for a, p, b, q, *_ in np.asarray(self.net.joints).tolist()
+        )
 
     @property
     def is_joined(self) -> bool:
@@ -379,6 +401,13 @@ def solve(
         If a limit was set with :func:`pormake.platform.time_limit.until`.
     """
     turns = [None] * len(net.blocks) if turns is None else turns
+    given, moves = net, _find_moves(net)
+    if any(move.any() for move in moves):
+        blocks = [
+            _reaching(block, move)
+            for block, move in zip(net.blocks, moves, strict=True)
+        ]
+        net = BlockNet(blocks, net.periods, net.joints)
     start = _Start(net, np.array(cell, float), np.array(centers, float), turns)
     model = RigidBlocks(net.blocks, net.joints, start.cell, net.periods)
     model.min_volume = 0.5 * abs(np.linalg.det(start.cell))
@@ -392,7 +421,52 @@ def solve(
     )
     arrangement, strain = model.relax(arrangement)
     arrangement = model.lay_hinges(arrangement)
-    return _finished(net, model, arrangement, strain)
+    solution = _finished(net, model, arrangement, strain)
+    if net is given:
+        return solution
+    blocks = [
+        _reaching(block, -move)
+        for block, move in zip(solution.blocks, moves, strict=True)
+    ]
+    return replace(solution, net=given, blocks=blocks)
+
+
+def _find_moves(net: BlockNet) -> list[NDArray[np.float64]]:
+    """Return how far out each connection point of all blocks has to be.
+
+    A finite block takes all of it at a joint with a rod or sheet, and two rods share
+    it.
+    """
+    moves = [np.zeros(block.n_connection_points) for block in net.blocks]
+    arms = [find_arms(block) for block in net.blocks]
+    for a, p, b, q, *_ in np.asarray(net.joints).tolist():
+        step = extension(arms[a][p], arms[b][q])
+        both = arms[a][p].is_cut and arms[b][q].is_cut
+        for body, point in ((a, p), (b, q)):
+            if both:
+                moves[body][point] = step / 2
+            elif not arms[body][point].is_cut:
+                moves[body][point] = step
+    return moves
+
+
+def _reaching(block: Block, moves: NDArray[np.float64]) -> Block:
+    """Return a block whose connection points are moved along their bonds."""
+    if not moves.any():
+        return block
+    points = block.connection_point_indices.tolist()
+    steps = moves[:, np.newaxis] * outward(block)
+    moved = block.copy()
+    positions = block.atoms.positions.copy()
+    positions[points] += steps
+    moved.atoms.set_positions(positions)
+    if isinstance(moved, PeriodicBlock):
+        for bond, (i, j) in enumerate(moved.bonds.tolist()):
+            if i in points:
+                moved.bond_vectors[bond] -= steps[points.index(i)]
+            elif j in points:
+                moved.bond_vectors[bond] += steps[points.index(j)]
+    return moved
 
 
 class _Start:

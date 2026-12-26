@@ -106,7 +106,7 @@ The crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/1
 | Entry | Meaning |
 | --- | --- |
 | `max_rmsd` | Largest deviation of a node from the shape its place in the net asks for (Å) |
-| `max_joint_length` | Longest bond between two blocks (Å). Far more than about 1.6 for a C–C bond means that the blocks do not suit the net. A good filter when you build many structures |
+| `max_joint_length` | Longest bond between two blocks (Å). Far more than about 1.6 for a C–C bond means that the blocks do not suit the net. Rods and sheets have it, too, and a warning names unusual bonds. A good filter when you build many structures |
 | `min_contact` | Closest contact between atoms of different blocks or caps, as a fraction of their van der Waals distance. Below about 0.75 they overlap |
 | `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
 | `strain` | What is wrong with an average bond between two blocks, `strain_before` before they settled. A bend of 15 degrees or a gap of 0.1 Å counts 1. Above 4, the blocks do not suit the net |
@@ -968,24 +968,26 @@ C24H6O18Zn6 [15.14 15.14  6.8 ] largest gap: 0.00
 C22H20N2O8Zn2 [10.94 10.94  9.62] largest gap: 0.00
 ```
 
-PORMAKE has 1,800 rods and 437 sheets from published crystals. `find_periodic_blocks` finds them by their elements, their number of connection points, and the net or linker that they have in crystals:
+PORMAKE has 1,704 rods and 407 sheets from published crystals. `find_periodic_blocks` finds them by their elements, their number of connection points, and the net or linker that they have in crystals:
 
 ```python
 import pormake as pm
 
 for entry in pm.find_periodic_blocks(kind="rod", metals="Fe", linker="E14")[:3]:
-    print(entry.name, entry.formula, entry.n_connection_points, entry.nets, entry.refcode)
+    print(entry.name, entry.formula, entry.n_connection_points, entry.nets, entry.source, entry.hydrogen)
 ```
 
 ```text
-R11 C4Fe2O10 4 ('sql',) POJTUE
-R52 C4H2Fe2O10 4 ('sql',) SADMUH
+R52 C4H2Fe2O10 4 ('sql',) SADMUH complete
+R11 C4Fe2O10 4 ('sql',) POJTUE incomplete
 R1006 C6H6Fe2N24 6 ('hxl',) ZARTAP02
 ```
 
-`database.get_bb("R1")` loads one by its name, like any other block. Each entry names the crystal that it was cut from (`refcode`, `doi`). They are from CoRE MOF 2019, where the solvent was removed, also from metal atoms.
+`database.get_bb("R1")` loads one by its name, like any other block. Each entry names the crystal that it was cut from (`source`, `doi`). They are from CoRE MOF 2019, where the solvent was removed, also from metal atoms.
 
-Rods can fit together in several ways that are equally good. `build` returns one of them and says so on the screen; `build_all` returns all that were found.
+X-rays hardly see hydrogen, so some crystals lack it. `R11` and `R52` are the same rod, but only `R52` has the hydrogen on the oxygen atoms between the iron atoms. `hydrogen` tells which one is `"complete"`, if the charge of the metal atoms tells it, and `twins` names the others. The complete one comes first.
+
+Rods can fit together in several ways that are equally good. `build` returns one of them and says so on the screen; `build_all` returns all that were found. A search that takes long can be limited with `seconds=60`, which raises an error after that time.
 
 A rod can also be a helix. The crystal of MOF-74 contains helices of both hands, so `PeriodicBuilder` may use the mirror image of a rod. `mirror=False` prevents that. Rods and sheets with a stereocenter are mirrored only if you pass `mirror=True`; otherwise, a message names the stereocenters. `info["mirrored"]` lists the nodes where the mirror image was used:
 
@@ -1143,7 +1145,7 @@ cell: 16.97, Zn-N: 1.99, strain: 0.00
 I-43m
 ```
 
-The crystal has a cell length of 17.10 Å, a Zn–N bond of 1.99 Å and the space group I-43m ([COD 7236367](https://www.crystallography.net/cod/7236367.html)). Blocks that fit already stay where they are, such as those of MOF-5 and UiO-66.
+The crystal has a cell length of 17.01 Å and the space group I-43m ([Wong-Ng et al., *Powder Diffr.* 2011, 26, 234](https://doi.org/10.1154/1.3625701)). A crystal with cobalt on half of the metal sites has 17.10 Å, with 1.99 Å from metal to nitrogen ([COD 7236367](https://www.crystallography.net/cod/7236367.html)). Blocks that fit already stay where they are, such as those of MOF-5 and UiO-66.
 
 `N_tetrahedral_Zn` is one zinc atom. The same name with another element or coordination works too, although no such file exists: `N_octahedral_Fe`, `N_square_Cu`, `N_trigonal_prismatic_Mo`. The connection points are at the covalent radius of the atom; `pm.single_atom("Zr", "cubic", arm=1.2)` sets another distance. A wrong name raises an error that lists the 14 coordinations.
 

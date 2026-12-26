@@ -398,6 +398,7 @@ def describe_arrangement(
         "cif": _cif_text(framework, title),
         "packing": describe_packing(framework),
         "cell": framework.atoms.cell.cellpar().round(3).tolist(),
+        "max_joint_length": round(float(info["max_joint_length"]), 3),
         "max_gap": round(float(info["max_gap"]), 4),
         "max_bend": round(float(info["max_bend"]), 2),
         **_describe_contacts(info),

@@ -46,6 +46,7 @@ def make_framework(
         "topology": _final_net(whole, solution),
         "located_bbs": located.by_slot(whole.topology.n_slots),
         "junctions": junctions,
+        "max_joint_length": max((j.length for j in junctions), default=0.0),
         "max_gap": max((j.gap for j in junctions), default=0.0),
         "max_bend": max((j.bend for j in junctions), default=0.0),
         "max_twist": max(twists) if twists else np.nan,

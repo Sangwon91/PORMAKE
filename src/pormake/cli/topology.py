@@ -107,6 +107,8 @@ def _print_periodic_blocks(topology: "Topology", n_shown: int) -> None:
             n = entry.n_connection_points
             periods = " x ".join(f"{period:.2f}" for period in entry.periods)
             share = "" if n % cn == 0 else ", an unequal share per edge"
+            if entry.hydrogen_note:
+                share += f"; {entry.hydrogen_note}"
             print(
                 f"  {entry.name:<14} {entry.formula:<22} {n} connection points "
                 f"per {periods} Å{share}"

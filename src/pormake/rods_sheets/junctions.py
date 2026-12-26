@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from typing import NamedTuple, NoReturn
 
 import numpy as np
+from ase.data import chemical_symbols
 from numpy.typing import NDArray
 
 from .block_net import MAX_BEND, MAX_GAP, Junction, PeriodicBuildError
@@ -16,8 +17,22 @@ from .sites import Sites
 
 
 class _Fit(NamedTuple):
-    """The gap and the bend, and the twist if any, at each point of a linker."""
+    """How well each point of a linker fits.
 
+    Attributes
+    ----------
+    lengths : numpy.ndarray of shape (n,)
+        The bonds (angstrom).
+    elements : list of (str, str)
+        What they join, the atom of the block at the node first.
+    gaps, bends : numpy.ndarray of shape (n,)
+        See :class:`~pormake.rods_sheets.block_net.Junction`.
+    twists : list of float
+        The same, NaN where there is none.
+    """
+
+    lengths: NDArray[np.float64]
+    elements: list[tuple[str, str]]
     gaps: NDArray[np.float64]
     bends: NDArray[np.float64]
     twists: list[float]
@@ -35,17 +50,33 @@ def measure(
         linker = task.linkers[edge.slot]
         measured: list[_Fit] = []
         for link, targets, matrix, shift in solution.links[edge.slot]:
-            own = linker.sites.ordered(link.order).moved(matrix, shift)
-            points, directions = own.points, own.directions
+            own = linker.reaching(link.order, targets).moved(matrix, shift)
+            facing = linker.sites.ordered(link.order).moved(matrix, shift)
+            gaps = targets.points - own.points
+            directions = own.directions
             if task.linker_bbs[edge.slot] is None:
                 # Each block faces the other one.
-                points = targets.points[::-1]
-                directions = targets.directions[::-1]
-            gaps = np.linalg.norm(points - targets.points, axis=1)
+                facing = targets.ordered([1, 0])
+                gaps = targets.points - facing.points
+                gaps = gaps - (own.points - own.points[::-1])
+                directions = facing.directions
+            gaps = np.linalg.norm(gaps, axis=1)
+            apart = facing.anchor_points - targets.anchor_points
+            lengths = np.linalg.norm(apart, axis=1)
+            elements = [
+                (chemical_symbols[one.number], chemical_symbols[other.number])
+                for one, other in zip(targets.arms, facing.arms, strict=True)
+            ]
             misses = np.linalg.norm(directions + targets.directions, axis=1)
             bends = np.degrees(2 * np.arcsin(np.clip(misses / 2, 0, 1)))
             measured.append(
-                _Fit(gaps, bends, _twist_angles(linker, own, targets))
+                _Fit(
+                    lengths,
+                    elements,
+                    gaps,
+                    bends,
+                    _twist_angles(linker, own, targets),
+                )
             )
         for step, n in itertools.product(
             range(len(task.steps)), range(len(measured))
@@ -72,6 +103,9 @@ def _junctions(
     if located is not None:
         ends = find_ends(task, edge, n, step, solution, located)
         is_bond = (ends.own >= 0) & (ends.others >= 0)
+        # Caps may be there instead of the blocks that were arranged.
+        lengths = np.linalg.norm(ends.own_places - ends.places, axis=1)
+        measured = measured._replace(lengths=lengths, elements=ends.elements)
     points = link.first + link.second
     junctions = []
     for k in np.flatnonzero(is_bond).tolist():
@@ -82,15 +116,16 @@ def _junctions(
             place = targets.points[k] + task.steps[step] @ task.lattice
             place = place - (k // q) * edge.image @ solution.cell
             [layer] = layers_of(task, block, [atom], [place]).tolist()
-        gap, bend, twist = (float(values[k]) for values in measured)
         junctions.append(
             Junction(
                 edge=task.slots[edge.slot, step],
                 node=task.slots[node, layer],
                 connection_point=atom,
-                gap=gap,
-                bend=bend,
-                twist=twist,
+                elements=measured.elements[k],
+                length=float(measured.lengths[k]),
+                gap=float(measured.gaps[k]),
+                bend=float(measured.bends[k]),
+                twist=float(measured.twists[k]),
             )
         )
     return junctions

@@ -1,5 +1,8 @@
 """The elements that count as metals when blocks are told apart."""
 
+import numpy as np
+from ase.data import atomic_numbers
+
 # Metal species.
 METAL_LIKE = [
     "Li",
@@ -89,11 +92,28 @@ METAL_LIKE = [
     "Lr",
 ]
 
-#: Elements among them that form ordinary covalent bonds with carbon and hydrogen,
-#: as in silanes, boronic acids and tetraphenyltin.
-_COVALENT = {"B", "Si", "Ge", "As", "Sb", "Te", "Sn", "Pb", "Bi", "Po", "Hg"}
+# These form covalent bonds in the linkers of a framework, like the boron of a
+# boronic ester and the silicon of a silane, and are treated like carbon.
+_COVALENT = {"B", "Si", "As"}
+
+METALS = frozenset(
+    atomic_numbers[symbol] for symbol in METAL_LIKE if symbol not in _COVALENT
+)
 
 
-def is_metal(symbol: str) -> bool:
-    """Tell whether an atom is a metal ion that needs a donor atom, such as Zn."""
-    return symbol in METAL_LIKE and symbol not in _COVALENT
+def is_metal(number: int | np.integer) -> bool:
+    """Return whether an atomic number belongs to a metal atom."""
+    return int(number) in METALS
+
+
+# More elements that form ordinary covalent bonds with carbon and hydrogen, as in
+# tetraphenyltin. Whether they do so in a crystal, their neighbors tell.
+_WITHOUT_DONORS = {*_COVALENT, "Ge", "Sb", "Te", "Sn", "Pb", "Bi", "Po", "Hg"}
+
+
+def needs_donor(symbol: str) -> bool:
+    """Return whether an element is one whose ions bind donor atoms, such as Zn.
+
+    Carbon and hydrogen on such an atom are most likely a mistake.
+    """
+    return symbol in METAL_LIKE and symbol not in _WITHOUT_DONORS

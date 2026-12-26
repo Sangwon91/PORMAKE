@@ -26,6 +26,7 @@ from scipy.spatial.transform import Rotation
 
 from ..blocks.periodic_block import PeriodicBlock
 from .block_net import Block, BlockNet, outward
+from .joint_lengths import extension, find_arms, strangeness
 from .periodic_joints import BEND_LENGTH
 
 # Partial choices that are kept, and complete ones that are worked out.
@@ -175,6 +176,7 @@ class _State:
     places: dict[End, list[Place]]
     prior: float = 0.0
     misfit: float = 0.0
+    strangeness: float = 0.0
 
 
 @dataclass(frozen=True, eq=False)
@@ -193,6 +195,9 @@ class Wiring:
         As :func:`~pormake.rods_sheets.block_net.solve` takes them.
     misfit : float
         Sum of the squares of gaps and bends (square angstrom).
+    strangeness : float
+        How little the ends that meet were made for each other, on the same scale, see
+        :func:`~pormake.rods_sheets.joint_lengths.strangeness`.
     """
 
     net: BlockNet
@@ -202,6 +207,7 @@ class Wiring:
     centers: NDArray[np.float64]
     turns: list[NDArray[np.float64]]
     misfit: float
+    strangeness: float
 
 
 class _Side(NamedTuple):
@@ -264,6 +270,18 @@ class Puzzle:
             3,
         )
         self._points, self._out = np.zeros(shape), np.zeros(shape)
+        # The kind of every connection point, and what a joint of two kinds needs.
+        # The variants of a block have the same ones in the same order.
+        arms = [find_arms(own[0]) for own in blocks]
+        kinds = list(dict.fromkeys(arm for own in arms for arm in own))
+        number = {arm: k for k, arm in enumerate(kinds)}
+        self._kinds = np.zeros(shape[1:3], dtype=int)
+        for k, held in enumerate(arms):
+            self._kinds[k, : len(held)] = [number[arm] for arm in held]
+        self._extensions, self._strangeness = (
+            np.array([[value(one, other) for other in kinds] for one in kinds])
+            for value in (extension, strangeness)
+        )
         rows, self._lattices = [], []
         for k, body in enumerate(self.bodies):
             for v, block in enumerate(body.variants):
@@ -319,14 +337,25 @@ class Puzzle:
         states = self._best(self._relaxed(states, _LAST_ROUNDS))
         return [self._wiring(state) for state in _distinct(states)[:N_SOLVED]]
 
-    @staticmethod
-    def _best(states: list[_State]) -> list[_State]:
-        """Return the states by their misfits, equal ones in order."""
+    def _best(self, states: list[_State]) -> list[_State]:
+        """Return the states by their misfits.
+
+        A net that was joined a period further along its rods is the same crystal in
+        a skewed cell. Of equal ones, that with a cell of the shape of the net's comes
+        first.
+        """
+        cells = np.array([state.cell for state in states]).reshape(-1, 3, 3)
+        stretch = np.linalg.svd(
+            np.linalg.inv(self.cell) @ cells, compute_uv=False
+        )
+        skew = np.round(stretch[:, 0] / np.maximum(stretch[:, -1], 1e-9), 2)
         order = sorted(
             range(len(states)),
             key=lambda k: (
-                round(states[k].misfit / _SAME_MISFIT),
+                round(states[k].misfit / _SAME_MISFIT)
+                + round(states[k].strangeness / _SAME_MISFIT),
                 round(states[k].prior, 3),
+                skew[k],
                 k,
             ),
         )
@@ -352,6 +381,7 @@ class Puzzle:
             state.centers,
             list(state.turns),
             state.misfit,
+            state.strangeness,
         )
 
     @staticmethod
@@ -500,6 +530,8 @@ class Puzzle:
             self._out[variants[here, a], a, p],
             self._out[variants[here, b], b, q],
         )
+        kinds = self._kinds[a, p], self._kinds[b, q]
+        own = own + self._extensions[kinds][:, :, np.newaxis] * out
 
         def measure() -> tuple[
             NDArray[np.float64],
@@ -542,6 +574,7 @@ class Puzzle:
         misfits = np.sum(
             (far - ends) ** 2, axis=(1, 2)
         ) + BEND_LENGTH**2 * np.sum(bends**2, axis=(1, 2))
+        strangeness = self._strangeness[kinds].sum(axis=1)
         for k, state in enumerate(states):
             state.turns, state.centers, state.cell = (
                 turns[k],
@@ -549,6 +582,7 @@ class Puzzle:
                 cells[k],
             )
             state.misfit = float(misfits[k])
+            state.strangeness = float(strangeness[k])
 
     def _closed(
         self,
@@ -768,7 +802,9 @@ def _distinct(states: list[_State]) -> list[_State]:
     groups: defaultdict[int, list[float]] = defaultdict(list)
     kept = []
     for state in states:
-        misfit = round(state.misfit / _SAME_MISFIT)
+        misfit = round(state.misfit / _SAME_MISFIT) + round(
+            state.strangeness / _SAME_MISFIT
+        )
         volume = abs(np.linalg.det(state.cell))
         if any(
             abs(volume / other - 1.0) < _SAME_VOLUME

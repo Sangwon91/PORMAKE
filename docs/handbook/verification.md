@@ -76,6 +76,7 @@ without its tests. Every function needs annotations, private ones included.
 | Caps, open ends or the exchange of blocks | `src/pormake/assembly/tests/test_build_defects.py`, `src/pormake/assembly/tests/test_build_open_ends.py`, `src/pormake/assembly/tests/test_capping.py` | UiO-66, MOF-5, HKUST-1 and ZIF-8 with defects equal the whole structures within 1e-6 ångström, but for the slots beside a defect |
 | Which linkers chance takes out | `src/pormake/assembly/tests/test_draws.py`, `src/pormake/web/tests/test_web_defects.py`, `src/pormake/web/tests/test_web_missing.py` | As many are missing as reported, the draws of two types are independent, and the page, the command and the Python code leave out the same ones |
 | Rods and sheets | `src/pormake/rods_sheets/tests/test_build_periodic.py`, `src/pormake/blocks/tests/test_periodic_block.py` | MOF-74 and the pillared layer, built from units of their own crystals, have the cell, bonds and arrangement of the experiment. MIL-53 has the bonds and the symmetry; one cell length is 3.7 % too long |
+| Bonds between rods, sheets and linkers | `src/pormake/rods_sheets/tests/test_joint_lengths.py` | Lengths of Zn–N, P–C, As–C and S–C bonds are those of crystals. No bond between a bundled block and carbon, nitrogen or oxygen has an unusual length. The ring of MOF-74 is the right way round for 11 rods |
 | Rods or sheets next to finite blocks, or rods in several directions | `src/pormake/rods_sheets/tests/test_block_net.py`, `src/pormake/rods_sheets/tests/test_mixed_nets.py`, `src/pormake/decomposer/tests/test_any_directions.py` | Cells of blocks made by hand are those that can be written down. MOF-74 on `etb` has the cell and the bonds of the crystal. Four crystals of CoRE MOF 2019 are built again from their bonds, and two of them follow from blocks and a layer net alone |
 | Longer rods, wider sheets, or what is missing there | `src/pormake/rods_sheets/tests/test_periodic_defects.py`, `src/pormake/nets/tests/test_repeats.py`, `src/pormake/web/tests/test_web_missing.py` | MOF-74, MIL-53 and pillared layers in larger cells are the same crystals with the same gaps. With a defect, exactly the atoms of the missing blocks are gone, the caps are there, and no other atom has moved |
 | Which folder uses which, or where a file is | `tests/test_folders.py` | Every dependency is listed with its reason, folders use only the modules that others declare, no class replaces a private part of a base class from another folder, no module depends on itself, and no file lies beside the folders |
@@ -87,6 +88,7 @@ without its tests. Every function needs annotations, private ones included.
 | Which arrangement of a disordered crystal is taken | `src/pormake/decomposer/tests/test_disorder.py`, `src/pormake/decomposer/tests/test_common_symmetry.py` | spglib, which does not know the search, finds the largest subgroup that the disorder allows, I23 for ZIF-8 with all hydrogen atoms; another order, origin or cell gives the same crystal. Compare the numbers of atoms, the warnings and the space groups of all 35 crystals before and after a change |
 | Names of nets | `src/pormake/database/tests/test_net_identity.py` | A name is given only with a proof |
 | A building block | `src/pormake/blocks/tests/test_block_data.py`, `src/pormake/assembly/tests/test_build_hkust1.py`, `src/pormake/assembly/tests/test_build_uio66.py` | Bond lengths and connection points are possible, and the cells of known materials are within 1 % of the experiment |
+| A bundled rod or sheet | `tests/test_periodic_bundle.py`, `src/pormake/blocks/tests/test_periodic_index.py` | No atom lies where none can be and no hydrogen on carbon is missing, and the index says the same as the files: composition, crystal, and which of two blocks lacks hydrogen |
 | Lowering the symmetry | `src/pormake/nets/tests/test_subgroups.py` | The subgroups equal those in International Tables A1 |
 | Bonds or CIF files | `src/pormake/platform/tests/test_cif.py`, `src/pormake/assembly/tests/test_framework.py`, `tests/test_cif_roundtrip.py` | Another program reads back the same atoms and cell |
 | The command or web page | `src/pormake/cli/tests/test_cli.py`, `src/pormake/web/tests/test_web.py`, `src/pormake/web/tests/test_web_build.py`, `src/pormake/web/tests/test_web_code.py`, `src/pormake/web/tests/test_web_page.py`, `src/pormake/web/tests/test_web_render.py`, and a look at the page in a browser | The Python code shown by the page gives the same framework, also with rods on strands, with rods that cross, and with ordinary blocks between rods. `src/pormake/web/tests/test_web_covers_python.py` names the control for every option of Python, or the reason why there is none |
@@ -104,7 +106,7 @@ blocks of the database, so the difference to the crystal shows how good the bloc
 | MOF-5 | `pcu`, `N16`, `E14` | 25.93 | 25.82 (COD 1516287) |
 | UiO-66 | `fcu`, `N419`, `E14` | 20.72 | 20.75 (COD 4512072) |
 | UiO-67 | `fcu`, `N419`, `E34` | 26.90 | 26.88 (COD 4512073) |
-| ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.10 (COD 7236367) |
+| ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.01 (Wong-Ng et al., *Powder Diffr.* 2011, 26, 234) |
 | ZIF-7 | `sod`, `N_tetrahedral_Zn`, `E_benzimidazolate` | *a* 22.86, *c* 15.70 | 22.99, 15.76 (COD 4121899) |
 | Co(nIm)₂ | `rho`, `N_tetrahedral_Co`, `E_2-nitroimidazolate` | 29.18 | 29.03 (COD 7108644) |
 | Faujasite, SiO₂ | `fau`, `N_tetrahedral_Si`, `E_oxide` | 24.35 | 24.26 (COD 7224240) |
@@ -142,8 +144,23 @@ choice of the twist and the settling. The number of atoms and bonds must be equa
 there by more than 0.01.
 
 For any other pair of blocks, look at `info["max_joint_length"]` first. Bonds between
-blocks are about 1.5 ångström long. Much longer ones mean that the blocks do not suit the
-net, even if `max_rmsd` is small.
+blocks are about 1.5 ångström long, or about 2.1 between a metal atom and a nitrogen atom.
+Much longer ones mean that the blocks do not suit the net, even if `max_rmsd` is small.
+
+Lengths of bonds between a bundled rod or sheet and a linker that it does not have in its
+crystal, next to those that are measured (most are checked by
+`src/pormake/rods_sheets/tests/test_joint_lengths.py`):
+
+| Bond | Blocks | PORMAKE (Å) | Measured (Å) |
+| --- | --- | --- | --- |
+| Zn–N | `Zn2-bdc2` with `E_pyrazine`, `E_bipyridine` | 2.08 | 2.08 in Zn2(bdc)2(dabco) |
+| P–C | All 109 blocks with such ends | 1.80 (1.75 to 1.92) | 1.80 |
+| As–C | `R423` with `E44` | 1.89 | 1.90 |
+| S–C | All 43 blocks with such ends | 1.77 (1.74 to 1.87) | 1.77 |
+| C–C | All 1,519 blocks with such ends | 1.50 (1.45 to 1.55) | 1.49 in CPO-27-Mg |
+| C–C, C–O | `R50` (Mg) with `dobdc-ring` | 1.53, 1.34 | 1.49, 1.34 in CPO-27-Mg |
+
+The crystals are in `tests/data/crystals`. The other values are the usual lengths for sp2 carbon.
 
 ## How many crystals come out right
 
@@ -298,6 +315,7 @@ graphics processor when it gets `--use-angle=metal`.
   Chrome or Chromium and checks that answers reach the right place, and the checks of the
   3D view know nothing of beauty. Without one of these browsers, these tests are skipped.
 - **The 3D view in other browsers and on other graphics processors.** It was looked at in
-  Chrome on an Apple M4 only.
+  Chrome on an Apple M4 only. How many pixels it draws in motion is tested with a clock that
+  the test sets, not on slow computers.
 - **Speed.** No test fails when a build becomes slower.
 - **Windows.**

@@ -87,7 +87,7 @@ methods are the same as well. Please check these points:
 
   | Material | On the lines (Å) | Settled (Å) | Crystal (Å) |
   | --- | --- | --- | --- |
-  | ZIF-8 | 16.78 | 16.97 | 17.10 |
+  | ZIF-8 | 16.78 | 16.97 | 17.01 |
   | ZIF-7 | 23.77, 14.56 | 22.86, 15.70 | 22.99, 15.76 |
   | Faujasite, SiO₂ | 23.57 | 24.35 | 24.26 |
 
@@ -272,6 +272,13 @@ methods are the same as well. Please check these points:
 - `Framework`, `Decomposition`, `draw_linkers`, `draw_nodes` and `find_doubts` belong to the public
   names of `pormake`, and the Python code that the web page writes uses the public names. The longer
   addresses still work.
+- Bonds between rods, sheets and linkers that have the length of their two elements. A pyridine
+  ring is 2.08 Å from the zinc atoms of `Zn2-bdc2`, as the dabco of the crystal is, and carbon is 1.80 Å
+  from the phosphorus atoms of a rod. `info["max_joint_length"]` holds the longest one, as for
+  `Builder`, and a warning names the elements if a length is unusual. The ring of MOF-74,
+  whose ends look alike, is the right way round for all metals.
+- `seconds=` for `PeriodicBuilder.build`, `build_by_type` and `build_all`: the search
+  gives up after this time with a `PeriodicBuildError`.
 - Longer rods, larger sheets and defects in them. A layer net that is repeated across its layers,
   such as `sql * (2, 1, 3)`, has a layer for each period of the rods, so every linker has a
   slot of its own; a chain does the same for sheets along `a` and `b`. `remove_linkers`,
@@ -287,10 +294,14 @@ methods are the same as well. Please check these points:
   tells their nodes as well. Defects and repeated nets work there, too. Blocks that do not fit
   are refused, and the error names the joint that is farthest from closing. The web page does all
   of this: it offers the strands of a net, and only blocks whose connection points can match.
-- 1,796 rods and 435 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each is
+- 1,700 rods and 405 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each is
   from a crystal that PORMAKE has built again from its blocks, and names it. `find_periodic_blocks`
   finds them by their elements, connection points, net or linker; the command `pormake topology` and the page
-  list those that fit on a net, and `decompose` recognizes them in crystals.
+  list those that fit on a net, and `decompose` recognizes them in crystals. Rules check every
+  block for atoms that cannot be, such as two places of one atom or carbon without its hydrogen.
+  Some numbers are missing, as wrong blocks were taken out; loading one says why. Where rods
+  differ only by hydrogen, `hydrogen` and `twins` of an entry tell which one is complete, and
+  `source` names the crystal of every block.
 - `Database.get_bb` loads the bundled rods, sheets and their linkers by name, and rods and
   sheets from the folder of your own blocks.
 - Layers can be multiplied by two numbers, `hcb * (2, 1)`, and chains by one, `chain * (2,)`.
@@ -335,6 +346,8 @@ methods are the same as well. Please check these points:
   spheres and bonds with measured colors of metals, soft shadows and reflections, and path
   tracing as soon as the picture rests. Blocks on the faces of the cell are drawn whole,
   hydrogen bonds as dashed lines, and layers or nets can each have a color of their own.
+  In motion it is as sharp as the computer has time for. A click finds atoms and bonds up to
+  12 pixels away, and the line around what is selected is wide enough for large crystals.
   You can choose the style, material and light, see coordination polyhedra, the pore
   surface and the largest sphere that fits, fly through the pores, measure distances
   and angles, and save pictures up to 4K (PNG), a film of a turn (MP4) and the model for
@@ -355,7 +368,8 @@ methods are the same as well. Please check these points:
 - Other web pages can use the 3D view: `Viewer` shows scenes whose parts move, `Painter`
   makes pictures without a view, and `destroy` gives everything back. The
   [Handbook](./docs/handbook/architecture.md#the-3d-view-for-other-pages) says what they can
-  rely on.
+  rely on. `onDraw` tells when there is a new picture to copy, and every drawn bond names its
+  two atoms.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - Type information for type checkers (`py.typed`). All functions for nets, building blocks
   and the database are annotated, and mypy checks that this is right.

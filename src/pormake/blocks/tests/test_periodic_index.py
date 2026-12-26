@@ -8,7 +8,12 @@ import numpy as np
 import pytest
 
 import pormake as pm
-from pormake.blocks.periodic_index import BLOCK_DIR, periodic_block_index
+from pormake.blocks.periodic_index import (
+    BLOCK_DIR,
+    find_periodic_blocks,
+    periodic_block_index,
+    removed_blocks,
+)
 from pormake.decomposer.matching import Colors
 from pormake.decomposer.recognition import shape_of_block
 from pormake.decomposer.units import lay_on
@@ -23,7 +28,12 @@ def names_its_source(block, entry):
     if entry.kind == "linker":
         return True
     named = re.match(r"\S+ in CoRE MOF 2019|COD \d+ ", source)
-    return named and entry.refcode in source and entry.doi in source
+    return (
+        named
+        and entry.refcode in source
+        and entry.doi in source
+        and source.startswith(entry.source)
+    )
 
 
 def test_the_index_agrees_with_every_file():
@@ -109,6 +119,74 @@ def test_blocks_are_found_by_what_they_are_made_of():
     both = pm.find_periodic_blocks(metals=["Na", "Zn"])
     assert all({"Na", "Zn"} <= set(entry.metals) for entry in both)
     assert pm.find_periodic_blocks(metals="Tc", kind="sheet") == []
+
+
+def test_every_block_names_its_crystal():
+    """Many crystals have no refcode, only the name of a file or a COD number."""
+    index = periodic_block_index()
+    assert [name for name, entry in index.items() if not entry.source] == []
+    assert index["R1"].source == index["R1"].refcode == "ASOHUL"
+    assert index["R285"].source == "ic060771psi20060614"
+    assert index["Al-MIL-53"].source == "COD 4002106"
+    assert index["dabco"].source == "COD 7038645"
+
+
+@pytest.mark.parametrize(
+    ("complete", "incomplete"),
+    [("R52", "R11"), ("R51", "R49"), ("Al-MIL-53", "R16"), ("R12", "R24")],
+)
+def test_a_rod_without_its_hydrogen_comes_after_the_complete_one(
+    complete, incomplete
+):
+    """R11 and R52 are MIL-53(Fe): without hydrogen, it would need Fe(IV)."""
+    index = periodic_block_index()
+    assert index[complete].hydrogen == "complete"
+    assert index[incomplete].hydrogen == "incomplete"
+    assert incomplete in index[complete].twins
+    assert complete in index[incomplete].hydrogen_note
+    names = [
+        entry.name
+        for entry in find_periodic_blocks(metals=index[complete].metals)
+    ]
+    assert names.index(complete) < names.index(incomplete)
+
+
+def test_vanadium_oxide_needs_no_hydrogen():
+    """MIL-47 is V(IV) oxide, R402 is V(III) hydroxide: both exist."""
+    index = periodic_block_index()
+    assert "H" not in index["R1"].composition
+    assert "R402" in index["R1"].twins
+    assert {index[n].hydrogen for n in ("R1", "R402")} == {"complete"}
+
+
+def test_where_the_charge_does_not_tell_the_index_says_so():
+    """R1550 could have Co(II) and Co(III) side by side."""
+    entry = periodic_block_index()["R1550"]
+    assert entry.hydrogen == "unknown"
+    assert "nobody knows" in entry.hydrogen_note
+
+
+def test_twins_name_each_other():
+    """And only an incomplete block has to have a complete twin."""
+    index = periodic_block_index()
+    for name, entry in index.items():
+        assert bool(entry.hydrogen) == bool(entry.twins)
+        states = {index[twin].hydrogen for twin in entry.twins}
+        assert all(name in index[twin].twins for twin in entry.twins)
+        assert entry.hydrogen != "incomplete" or "complete" in states
+
+
+def test_a_name_that_was_taken_out_says_why():
+    """A script that used R664 or R55 has to learn what to do."""
+    with pytest.raises(KeyError, match=r"wrong: O-O of 1\.64 Å"):
+        pm.load_periodic_block("R664")
+    with pytest.raises(KeyError, match="Use 'R13' instead"):
+        pm.load_periodic_block("R55")
+    index = periodic_block_index()
+    removed = removed_blocks()
+    assert not set(removed) & set(index)
+    assert all(block.reason for block in removed.values())
+    assert {b.instead for b in removed.values()} <= {"", *index}
 
 
 def test_linkers_are_only_listed_if_asked_for():

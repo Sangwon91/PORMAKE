@@ -825,9 +825,9 @@ function sortRows() {
   const measure = (name) => {
     if (hasShape(place, name)) return fitOf(place, name) ?? Infinity;
     if (repeats(name)) {
-      // Those of crystals with this net come first, and the common ones before the others.
-      const { nets = [], crystals = 0 } = factsOf(name);
-      return (isUneven(place, name) ? 2 : Number(!nets.includes(state.net.name))) - Math.min(crystals, 900) / 1000;
+      // Those of crystals with this net come first, and then the order of find_periodic_blocks.
+      const { nets = [], order = 0 } = factsOf(name);
+      return (isUneven(place, name) ? 2 : Number(!nets.includes(state.net.name))) * 10000 + order;
     }
     // Those that fit only over several periods come last.
     const { length, connection_points: n } = factsOf(name);
@@ -1191,8 +1191,9 @@ function describeShownBlock() {
   }
   const copies = Array(facts.periods.length).fill(state.structure.repeats).join(" × ");
   const from = facts.source ? ` From the crystal ${facts.source}.` : "";
+  const hydrogen = facts.hydrogen ? ` It ${facts.hydrogen}.` : "";
   return `${state.block}, ${formula} per ${periodsOf(facts)}. A ${facts.kind} that goes on along the dashed bonds; `
-    + `${copies} periods are drawn. Pink: the ${n} connection points of each.${charge}${from}`;
+    + `${copies} periods are drawn. Pink: the ${n} connection points of each.${charge}${from}${hydrogen}`;
 }
 
 function drawBlockActions() {
@@ -1422,7 +1423,9 @@ function drawShown() {
     } : {}),
     ...(shown === result ? {
       "RMSD of nodes": `${result.mean_rmsd.toFixed(3)} mean, ${result.max_rmsd.toFixed(3)} worst`,
-      "Bonds between blocks": `at most ${result.max_joint_length.toFixed(2)} Å`,
+    } : {}),
+    "Bonds between blocks": `at most ${shown.max_joint_length.toFixed(2)} Å`,
+    ...(shown === result ? {
       "Strain per bond": describeStrain(result),
     } : {
       "Largest gap, bend": `${shown.max_gap.toFixed(2)} Å, ${shown.max_bend.toFixed(1)}°`,

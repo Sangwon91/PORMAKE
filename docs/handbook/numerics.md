@@ -401,6 +401,9 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
+| `SAME_ARM` | 0.05 | `src/pormake/rods_sheets/joint_lengths.py` | Two connection points as far from their atoms (ångström) are the halves of one bond, which then has the sum of both |
+| `METAL_RANGE`, `OTHER_RANGE` | 0.8 to 1.3, 0.95 to 1.05 | `src/pormake/rods_sheets/joint_lengths.py` | A bond that was cut tells the length of a new one if it is as long as bonds of the two new elements are, relative to the sum of their covalent radii. In the bundled rods and sheets, bonds of metal atoms to N and O have 0.83 to 1.29 times this sum. Without such a bond, the radii are added up |
+| `SOUND_RANGE` | 0.82 to 1.18 | `src/pormake/rods_sheets/joint_lengths.py` | A bond outside gets a warning. For metal atoms it is `METAL_RANGE`. Double bonds have 0.87 times the sum |
 | `SAME_SLOT` | 1e-4 | `src/pormake/nets/repeats.py` | A net repeats within its cell if every slot, moved along, meets another one this closely (fraction of the cell) |
 | `MAX_STRAIN` | 0.02 | `src/pormake/rods_sheets/block_net.py` | Blocks with different periods are stretched by at most 2 % to a common one |
 | `MAX_REPEATS` | 4 | `src/pormake/rods_sheets/common_period.py` | Most periods of a block in that common period |
@@ -416,7 +419,8 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 | `SCORE_TOLERANCE` | 1e-4 | `src/pormake/rods_sheets/layouts.py` | Two arrangements fit equally well within this (square ångström), and one with a smaller misfit has no gaps and bends. Atoms are compared only within it, to find out if two arrangements are the same crystal |
 | `VOLUME_TOLERANCE` | 1e-3 | `src/pormake/rods_sheets/copies.py` | Atoms are compared only if the volumes agree this well, too (relative) |
 | `FLAT_CELL` | 1e-6 | `src/pormake/rods_sheets/copies.py` | A cell with less volume than this, relative to a box with the same edges, is flat. Joints that fit badly can span one, and no refinement opened it (92 of the 300 starts of a crystal with 16 connection points per rod). The volume is 1e-16 then |
-| `SAME_CONTACT` | 0.01 | `src/pormake/rods_sheets/making_room.py` | Closest contacts are equal within this fraction of the van der Waals distance. Of arrangements that fit equally well, the one with more room comes first, and if that is equal, the denser one |
+| `SAME_CONTACT` | 0.01 | `src/pormake/rods_sheets/making_room.py` | Closest contacts are equal within this fraction of the van der Waals distance. Of arrangements that fit equally well, the one with more room comes first, and if that is equal, the less crowded and then the denser one |
+| `SAME_CROWDING` | 0.01 | `src/pormake/rods_sheets/making_room.py` | Arrangements are crowded alike within this. It is the sum over all contacts of the square of what they lack to the van der Waals distance, relative to that distance. One more contact at 90 % counts as much. With phosphonates on both sides, the arrangement of STA-12 differs from another one in nothing else |
 | `SAME_PLACE` | 0.05 | `src/pormake/blocks/periodic_block.py` | Atoms closer than this are at the same place when blocks or crystals are compared |
 | `ROD_ROTATION_STEP` | 5 | `src/pormake/rods_sheets/poses.py` | Start angles of a rod; the refinement finds the exact one |
 | `TURN_STEP` | 15 | `src/pormake/rods_sheets/making_room.py` | Step in which straight linkers turn away from an overlap |

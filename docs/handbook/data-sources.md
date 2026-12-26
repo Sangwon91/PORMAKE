@@ -13,7 +13,7 @@
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
 | Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 235 | XYZ with `X` atoms and a bond list |
 | Older files of 53 of them | `src/pormake/database/bbs_before_repair/` | 53 | The same, see [below](#blocks-that-lacked-atoms) |
-| Rods, sheets and three linkers for them | `src/pormake/database/periodic_bbs/` | 1,800 rods, 437 sheets | The same, rods and sheets as extended XYZ with a lattice, and `index.tsv`, see [below](#rods-and-sheets-from-crystals) |
+| Rods, sheets and three linkers for them | `src/pormake/database/periodic_bbs/` | 1,704 rods, 407 sheets | The same, rods and sheets as extended XYZ with a lattice, and `index.tsv`, see [below](#rods-and-sheets-from-crystals) |
 | Symmetry operations | `src/pormake/nets/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
 
 `Database` finds the first two by file name. `load_periodic_block` in
@@ -206,7 +206,9 @@ net and linker. It reads `index.tsv`, never the blocks:
 | `nets` | In which nets its copies are joined, the most common one first. Empty if these nets have no name in RCSR |
 | `linkers` | Which bundled linkers `E…` join it to others. Most crystals have linkers that are not bundled |
 | `crystals` | In how many crystals it was found. Measurements of one compound, whose refcodes differ in the digits, count once |
-| `refcode`, `doi` | The crystal that it was cut from, and the article about it. 323 have no DOI, because no open table has it |
+| `refcode`, `doi` | The crystal that it was cut from, and the article about it. 309 have no DOI, because no open table has it |
+| `source` | The name of that crystal in its collection, for every block: a refcode, a COD number or the name of the file |
+| `hydrogen`, `twins` | Which blocks have the same atoms apart from hydrogen, and whether this one is `complete`, `incomplete` or `unknown`, see [below](#hydrogen-that-is-missing) |
 
 The DOIs are from the table of CoRE MOF 2019 and, for most crystals, from the file `doi_refcode.json` of
 FAIR-MOFs ([doi:10.5281/zenodo.13254307](https://doi.org/10.5281/zenodo.13254307), CC BY 4.0). Both licenses
@@ -216,10 +218,62 @@ Two things to know before you use one:
 
 - **Solvent is gone**, also water that was bonded to metal atoms. Such an atom has an open side.
 - **The names are for good.** Scripts of users have them. A block that turns out to be wrong is taken out, and its
-  name is not used again.
+  name is not used again. `removed.tsv` has the names, the reasons and the right block if there is
+  one. The error about such a name repeats it.
+
+### Atoms that cannot be
+
+A crystal can be built again from its blocks and still have wrong atoms, because the blocks have the
+same mistakes. So `.github/scripts/judge_blocks.py` looks at each block by itself. It asks for composition
+and bonds, not for accuracy: a block whose atoms are right but lie a little off stays.
+
+- Atoms are not nearer than any bond between them, and oxygen or fluorine atoms not nearer than
+  1.7 ångström. Otherwise they are two places of one atom.
+- C, N, O, P, S and others have no more neighbours than bonds, and no angle below 75 degrees.
+- Carbon has the shape that goes with its number of neighbours. If one is missing, it is hydrogen.
+- Carbon on a metal atom has a triple bond, or belongs to a ring on a metal that forms such bonds.
+  Otherwise it is oxygen or nitrogen.
+
+Of the first 2,240 blocks, 126 were taken out, four of them by hand. 26 only lacked hydrogen whose place
+is certain, and got it: `note=` in the file says so. Hydrogen is certain in CH, CH2, NH2 on a metal atom and
+phosphite, but not in a methyl group, which can turn.
+
+How good the rules are was measured with mistakes put into blocks that are right:
+
+| Mistake | Found |
+| --- | --- |
+| A second place for an oxygen atom, 0.7 to 1.4 ångström away | 833 of 833 |
+| No hydrogen on CH, CH2 or CH3 | 330 of 330 |
+| Carbon in the place of oxygen, in a carboxylate and between metal atoms | 730 of 746 |
+| Nitrogen in the place of oxygen between metal atoms | 76 of 109 |
+| Carbon in the place of nitrogen in a ring | 98 of 188 |
+| No hydrogen on NH2 | 10 of 21 |
+| Nitrogen in the place of CH in a ring | 0 of 191 |
+
+Among the 891 ordinary blocks, nine are refused, and at least two of them, `E101` and `E141`, wrongly.
+If all hydrogen on C, N and P is taken from the 865 blocks that have it, 664 get it back completely,
+half of them within 0.02 ångström and 95 of 100 within 0.27. No block gets too much.
+Two things are not judged, because nothing in the file tells: hydrogen on oxygen and lost
+solvent.
+
+### Hydrogen that is missing
+
+`R11` and `R52` are the rod of MIL-53(Fe), but only `R52` has hydrogen on the oxygen atoms between the iron
+atoms. `.github/scripts/hydrogen_twins.py` finds such twins by laying the blocks on each other without
+hydrogen, and compares the charge that the metal atoms need with their usual oxidation states:
+
+- `complete`: the charge is usual, as Fe(III) in `R52`. `R1` of MIL-47 has V(IV) and no hydrogen,
+  and `R402` has V(III) and hydroxide. Both exist, so both are complete.
+- `incomplete`: the charge would be too high, as Fe(IV) in `R11`, and a twin is complete.
+- `unknown`: anything else. In `R1550`, the charge could be from Co(II) and Co(III) side by side.
+
+`find_periodic_blocks` lists the complete one before the other, even if fewer crystals have it. A
+block without twins can lack hydrogen on oxygen as well, and the index does not say so.
 
 To add blocks of other crystals, fill one or several `pormake.decomposer.Library` folders and run
-`.github/scripts/add_periodic_blocks.py` with them. It keeps all names and writes the index again.
+`.github/scripts/add_periodic_blocks.py` with them. It checks new and old blocks, keeps all names and writes the index again.
+`tests/test_periodic_bundle.py` runs the same rules over all blocks. If you find a wrong block that they do
+not see, add a line to `removed.tsv` and run the script.
 
 An `X` stands on the bond that will join the two blocks, at the covalent radius of its
 atom: 0.75 ångström from a carbon atom, so that two of them make a bond of 1.50. It
