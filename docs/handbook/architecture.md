@@ -539,7 +539,11 @@ Four inputs come from outside:
   the header `X-Pormake: 1`, which a page of another site cannot send
   (`src/pormake/web/tests/test_web.py::test_requests_without_the_mark_of_the_page_are_refused`).
   `src/pormake/web/request_body.py` reads what a request says and refuses what the page
-  would not send. Uploaded blocks are limited in size, and their temporary file is removed
+  would not send. A connection answers several requests, but only after requests without a
+  body: what nobody read of a body would be taken for the next request, without the checks of
+  the browser that sent it
+  (`src/pormake/web/tests/test_web_server.py::test_connections_stay_open_where_that_is_safe`).
+  Uploaded blocks are limited in size, and their temporary file is removed
   as soon as it is read. Each build runs in a process of its own. It is stopped when it needs too
   much memory or time, and when the visitor leaves. The structures of a batch are kept
   in files, which are removed when the page ends, also by `SIGTERM`, `SIGHUP` or Ctrl+Break

@@ -11,6 +11,7 @@ import webbrowser
 from collections.abc import Generator
 from types import FrameType, TracebackType
 from typing import TypedDict, Unpack, override
+from wsgiref.headers import Headers
 from wsgiref.simple_server import (
     ServerHandler,
     WSGIRequestHandler,
@@ -22,8 +23,12 @@ from .app import Application, Limits
 
 #: Seconds after which a silent connection is dropped.
 _IDLE_SECONDS = 60
+#: Seconds for which a connection stays open for the next request.
+_KEPT_SECONDS = 15
 #: Connections served at a time, each by a thread. Browsers open about six.
 MAX_CONNECTIONS = 64
+#: Connections that may wait for another request. The rest is for new visitors.
+MAX_KEPT = MAX_CONNECTIONS // 2
 #: What happens when a visitor leaves or the network fails.
 _LOST_CONNECTION = (ConnectionError, TimeoutError)
 #: Signals that ask a program to end: from the system or its user, from a
@@ -60,6 +65,7 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
     def __init__(self, host: str, port: int, app: Application) -> None:
         self.page = app
         self._places = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.kept = threading.BoundedSemaphore(MAX_KEPT)
         self.address_family, _, _, _, address = socket.getaddrinfo(
             host, port, type=socket.SOCK_STREAM
         )[0]
@@ -115,6 +121,12 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
 class _QuietHandler(ServerHandler):
     """Run the application for one request."""
 
+    http_version = "1.1"
+    # The base class sets them when the answer begins.
+    headers: Headers  # pyright: ignore[reportUninitializedInstanceVariable]
+    # Whether the whole answer was sent, and in a way that shows where it ends.
+    is_complete = False
+
     def __init__(self, request: WSGIRequestHandler) -> None:
         # The types of the standard library do not fit each other here, but its own
         # handler makes the same call.
@@ -127,6 +139,25 @@ class _QuietHandler(ServerHandler):
         self.request_handler = request
 
     @override
+    def cleanup_headers(self) -> None:
+        """Say whether the connection stays open.
+
+        If the length of the answer is not known, only the end of the connection shows
+        where it ends.
+        """
+        super().cleanup_headers()
+        if "Content-Length" not in self.headers:
+            self.request_handler.close_connection = True
+        if self.request_handler.close_connection:
+            self.headers["Connection"] = "close"
+
+    @override
+    def finish_response(self) -> None:
+        """Send the answer."""
+        super().finish_response()
+        self.is_complete = True
+
+    @override
     def log_exception(self, exc_info: _ExceptionInfo) -> None:
         """Print a traceback, except for lost connections."""
         if not isinstance(exc_info[1], _LOST_CONNECTION):
@@ -134,11 +165,35 @@ class _QuietHandler(ServerHandler):
 
 
 class _RequestHandler(WSGIRequestHandler):
-    """Serve one connection without logging it."""
+    """Serve one connection without logging it.
 
+    The page consists of many files. A connection stays open after each, so that a
+    browser needs about six of them and not one per file. Windows refuses a new one now
+    and then, about one in 25,000, and a page without one of its scripts does nothing
+    at all.
+    """
+
+    protocol_version = "HTTP/1.1"
     timeout = _IDLE_SECONDS
     # Nothing has been read yet.
     raw_requestline = b""
+
+    @property
+    def _page_server(self) -> _Server:
+        """_Server: The server. Nothing else makes objects of this class."""
+        assert isinstance(self.server, _Server)
+        return self.server
+
+    @override
+    def setup(self) -> None:
+        """Prepare the connection for answers that are sent in several pieces."""
+        super().setup()
+        # Do not hold back the last piece until the browser has confirmed the others. This
+        # fails if the visitor has already left.
+        with contextlib.suppress(OSError):
+            self.connection.setsockopt(
+                socket.IPPROTO_TCP, socket.TCP_NODELAY, True
+            )
 
     @override
     def log_message(self, format: str, *args: object) -> None:
@@ -146,19 +201,42 @@ class _RequestHandler(WSGIRequestHandler):
 
     @override
     def handle(self) -> None:
-        """Handle a request like the base class, but with our own handler."""
+        """Answer requests until one of the two sides has enough."""
         self.raw_requestline = self.rfile.readline(65537)
+        kept = self._page_server.kept
+        while self._answer() and kept.acquire(blocking=False):
+            try:
+                self.connection.settimeout(_KEPT_SECONDS)
+                self.raw_requestline = self.rfile.readline(65537)
+            finally:
+                kept.release()
+            self.connection.settimeout(self.timeout)
+
+    def _answer(self) -> bool:
+        """Answer a request like the base class, but with our own handler.
+
+        Returns
+        -------
+        bool
+            Whether the connection can be used for another request.
+        """
         if len(self.raw_requestline) > 65536:
             self.requestline = self.request_version = self.command = ""
             self.send_error(414)
-            return
+            return False
         if not self.parse_request():
-            return
+            return False
+        # What is left of a body that nobody read would be taken for a request.
+        self.close_connection |= (
+            self.request_version != "HTTP/1.1"
+            or self.command != "GET"
+            or "Content-Length" in self.headers
+            or "Transfer-Encoding" in self.headers
+        )
         handler = _QuietHandler(self)
-        # Nothing else makes objects of this class.
-        assert isinstance(self.server, _Server)
-        if page := self.server.get_app():
+        if page := self._page_server.get_app():
             handler.run(page)
+        return handler.is_complete and not self.close_connection
 
 
 def make_server(
@@ -229,7 +307,7 @@ class _AskedToEnd(BaseException):
 
 
 @contextlib.contextmanager
-def _ends_on_signals() -> Generator[None, None, None]:
+def _ends_on_signals() -> Generator[None]:
     """End the block, with all that it cleans up, when a signal asks for it.
 
     By default these signals end a program on the spot. Only the main thread

@@ -88,7 +88,7 @@ class _WarningCollector(logging.Handler):
 
 
 @contextmanager
-def collect_warnings() -> Generator[list[str], None, None]:
+def collect_warnings() -> Generator[list[str]]:
     """Collect what PORMAKE warns about in this thread."""
     handler = _WarningCollector()
     logger.addHandler(handler)
