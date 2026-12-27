@@ -17,8 +17,9 @@ There are five checks for every framework, each of which says something else:
     left to PORMAKE. Neither blocks nor net say how a linker is turned about its axis,
     so this part of the displacements is told apart from the others.
 ``"ideal net"``
-    The same on the net that this one is named after, in its regular geometry. All
-    lengths and angles follow from the blocks.
+    The same on the net that this one is named after, in its regular geometry. A net
+    that is not among the known ones is drawn from its connections alone. All lengths
+    and angles follow from the blocks.
 ``"ideal net, blocks settled"``
     The same again, but in the end the blocks and the cell move to where the bonds
     between the blocks fit best. ``Decomposition.build(net="ideal")`` gives this.
@@ -88,6 +89,9 @@ type ProofStart = Literal["", "bonds", "places", "net"]
 # Kind of the check that lets the blocks settle.
 SETTLED: Final = "ideal net, blocks settled"
 
+# What the ideal net is called if it is no known one.
+_DRAWN = "its net as drawn from the connections alone"
+
 
 @dataclass(frozen=True, eq=False)
 class Check:
@@ -98,7 +102,9 @@ class Check:
     kind : str
         ``"parts"``, ``"net"``, ``"own net"``, ``"ideal net"`` or ``SETTLED``.
     net : str
-        Name of the net that was used, empty for ``"parts"``.
+        Name of the net that was used, empty for ``"parts"``. For the ideal net it
+        is also empty if that was drawn from the connections alone, see
+        :attr:`FrameworkNet.is_drawn`.
     reason : str
         Why the check failed or has no result, empty otherwise.
     max_displacement, max_heavy_displacement, rms_displacement : float
@@ -173,20 +179,24 @@ class Check:
             case "own net":
                 return self._explain_build("Built on the net of the crystal")
             case "ideal net":
-                return self._explain_build(
-                    f"Built on the ideal net {self.net}".rstrip()
-                )
+                return self._explain_build(f"Built on {self._ideal_net()}")
             case "ideal net, blocks settled":
-                what = " ".join(f"Built on the ideal net {self.net}".split())
                 framework = self.framework
                 has_stayed = (
                     framework is not None and not framework.info["settled"]
                 )
                 return self._explain_build(
-                    f"{what}, with the blocks settled to where the bonds "
-                    "between them fit best",
+                    f"Built on {self._ideal_net()}, with the blocks settled to "
+                    "where the bonds between them fit best",
                     " They did not have to move." if has_stayed else "",
                 )
+
+    def _ideal_net(self) -> str:
+        """Say what the ideal net is."""
+        if self.net:
+            return f"the ideal net {self.net}"
+        # Without a result there may be no net at all, as for rods.
+        return "the ideal net" if self.reason else _DRAWN
 
     def _describe_net(self) -> str:
         """Say how well the net agrees with the bonds."""
@@ -405,8 +415,9 @@ class Proof:
             c for checks in self.checks for c in checks if c.kind == SETTLED
         ]
         if settled and all(check.is_reproduced for check in settled):
+            net = "the ideal net" if all(c.net for c in settled) else _DRAWN
             text += (
-                " On the ideal net, with the blocks settled, all atoms except "
+                f" On {net}, with the blocks settled, all atoms except "
                 f"hydrogen are within {REPRODUCED} Å of the crystal."
             )
         return text
@@ -593,7 +604,7 @@ def _check_bonds(
 def _check_ideal_net(
     crystal: Crystal, framework: FrameworkNet, deadline: float
 ) -> Check:
-    """Build the framework on the net that its own is named after."""
+    """Build the framework on its net in a regular geometry."""
     return _check_net(
         "ideal net", framework.name or "", crystal, framework, deadline
     )
@@ -642,6 +653,7 @@ def _check_net(
                 topology = framework.topology
             case "ideal net" | "ideal net, blocks settled":
                 topology = framework.ideal_topology
+                name = "" if framework.is_drawn else name
         slots = fill_slots(crystal, with_single_edges(network), framework.units)
         settles = kind == SETTLED
         check_time()

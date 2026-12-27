@@ -456,12 +456,12 @@ def test_the_result_as_plain_data_says_what_the_proof_says():
 
 
 def test_reasons_are_not_told_twice(mof5):
-    """Without a known net there is neither a plain nor a settled build."""
+    """Without an ideal net there is neither a plain nor a settled build."""
     *right, own, ideal, settled = pm.decompose(mof5).verify().checks[0]
     assert "did not have to move" in settled.explain()
-    same = [replace(c, reason="its net has no name") for c in (ideal, settled)]
+    same = [replace(c, reason="it is a chain") for c in (ideal, settled)]
     text = str(Proof([[*right, own, *same]], 60.0))
-    assert text.count("its net has no name") == 1
+    assert text.count("it is a chain") == 1
     other = replace(settled, reason="rods and sheets do not settle")
     assert "do not settle" in str(Proof([[*right, own, ideal, other]], 1))
 

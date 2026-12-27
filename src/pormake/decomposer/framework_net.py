@@ -27,6 +27,7 @@ from .crystal import Crystal
 from .errors import DecompositionError
 from .network import Network, find_network
 from .rebuild import (
+    drawn_net,
     ideal_net,
     net_of_crystal,
     place_vertices,
@@ -246,38 +247,57 @@ class FrameworkNet(NamedNet):
     def ideal_topology(self) -> Topology:
         """Topology: The same slots as in :attr:`topology`, but regular.
 
-        Its geometry is that of the known net with the first name.
+        Its geometry is that of the known net with the first name. If there is
+        none that has a place for every unit, the net is drawn from its
+        connections alone, see :attr:`is_drawn`.
 
         Raises
         ------
         DecompositionError
-            If there is none, with the reason.
+            If there is no such net, with the reason.
         """
-        if self.has_parallel_edges:
-            raise DecompositionError(
-                "several linkers join the same two nodes, for which a known "
-                "net has a single edge"
-            )
-        if self.name is None:
-            raise DecompositionError("its net has no known name")
         if self.has_rods:
             raise DecompositionError(
                 "rods and sheets are built from the connections of a net "
                 "alone, so the result is that on the net of the crystal"
             )
-        if self._correspondence is None:
-            raise DecompositionError(
-                "it is not known which unit belongs into which slot"
-            )
+        if self._known_topology is not None:
+            return self._known_topology
         try:
-            return ideal_net(
-                self.network,
-                self.database.get_topology(self.name),
-                self._correspondence,
-                self.name,
-            )
+            return drawn_net(self._single, self.name or "unnamed")
+        except ValueError as error:
+            raise DecompositionError(str(error.args[0])) from error
+
+    @property
+    def is_drawn(self) -> bool:
+        """bool: Whether :attr:`ideal_topology` is no known net.
+
+        That is so if the net has no known name, if several linkers join the
+        same two nodes, for which a known net has a single edge, and if the known
+        net has two vertices at the same place. Every vertex is at the center of
+        its neighbors then, as in many known nets.
+        """
+        return not self.has_rods and self._known_topology is None
+
+    @cached_property
+    def _known_topology(self) -> Topology | None:
+        """The net in the geometry of the known one, None if that is impossible."""
+        if (
+            self.has_parallel_edges
+            or self.name is None
+            or self._correspondence is None
+        ):
+            return None
+        try:
+            known = self.database.get_topology(self.name)
         except (KeyError, ValueError) as error:
             raise DecompositionError(str(error.args[0])) from error
+        try:
+            return ideal_net(
+                self.network, known, self._correspondence, self.name
+            )
+        except ValueError:
+            return None
 
     @cached_property
     def _single(self) -> Network:

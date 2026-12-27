@@ -160,7 +160,7 @@ and `choice.edges` for negative class keys before making an exchange.
 
 `parts.rank_blocks("linker1")` finds the blocks that suit the place of a unit, the best first: `fits[0].block` goes into `replace`. It builds 20 of them, which takes seconds. Look at `fit.is_sound`, `fit.doubts` and `fit.refusal`, and at `fit.has_same_ends`: it is false if the block binds with other elements. Charges are not compared.
 
-`build` changes the crystal itself: all interpenetrating nets and layers are there, and what stays keeps its place and turn. `build(framework=0)` gives one net alone, `build(net="ideal")` the regular geometry of the net. `new.info["units"]` names the unit whose place it is for every slot.
+`build` changes the crystal itself: all interpenetrating nets and layers are there, and what stays keeps its place and turn. `build(framework=0)` gives one net alone, `build(net="ideal")` the regular geometry of the net, drawn from its connections alone if it has no known name (`parts.net.is_drawn`). `new.info["units"]` names the unit whose place it is for every slot.
 
 In phosphates and dense oxides every metal atom is a unit, and a warning says so. Such a framework is rigid: exchange a ligand only for one of about the same size. If `build` returns overlapping atoms, look whether the crystal had them already (`new.info["crystal_contact"]`).
 

@@ -8,6 +8,7 @@ import pytest
 
 import pormake as pm
 from pormake.decomposer import DecompositionError
+from pormake.decomposer.rebuild import drawn_net
 
 # Distances (angstrom) of a carboxylate that holds a metal atom with both oxygen
 # atoms, along its axis: to carbon, and to the oxygen atoms and across.
@@ -76,9 +77,67 @@ def test_two_linkers_between_the_same_nodes(disguise, whole):
     assert proof.is_complete
     own, ideal = proof.worst("own net"), proof.worst("ideal net")
     assert own.without_twist < 0.1
-    assert "several linkers join the same two nodes" in ideal.reason
+    # A known net has one edge there, so this one is drawn with two.
+    assert parts.net.is_drawn
+    assert ideal.without_twist < 0.1
     assert parts.net.names == ()
     assert "which is pcu if linkers" in parts.net.describe()
+
+
+def test_a_net_without_a_name_is_drawn_from_its_connections():
+    """The gap of one linker in three cells of pcu makes a net of its own."""
+    database = pm.Database(download=False)
+    net = database.get_topo("pcu") * (3, 1, 1)
+    blocks = [None] * net.n_slots
+    for slot in net.node_indices:
+        blocks[slot] = database.get_bb("N16")
+    for slot in net.edge_indices:
+        blocks[slot] = database.get_bb("E14")
+    blocks = pm.remove_linkers(net, blocks, int(net.edge_indices[0]))
+    crystal = pm.Builder().build(net, blocks, settle=False)
+    parts = pm.decompose(crystal.atoms)
+    assert parts.net.name is None and parts.net.is_drawn
+    proof = parts.verify()
+    settled = proof.worst("ideal net, blocks settled")
+    assert settled.is_reproduced and settled.net == ""
+    said = "its net as drawn from the connections alone"
+    assert f"Built on {said}, with the blocks settled" in settled.explain()
+    assert f"On {said}, with the blocks settled" in proof.conclusion
+    built = parts.build(net="ideal")
+    np.testing.assert_allclose(
+        built.atoms.cell.volume, crystal.atoms.cell.volume, rtol=0.01
+    )
+
+
+@pytest.mark.parametrize("hand", [1, -1])
+@pytest.mark.parametrize(("net", "node"), [("srs", "N10"), ("nbo", "N13")])
+def test_a_drawn_net_is_the_known_one(disguise, net, node, hand):
+    """Known nets of this kind have every vertex at the center of its neighbors.
+
+    A drawing of the other hand or in other cell vectors would not do: each slot
+    has its unit and each connection point its neighbor.
+    """
+    database = pm.Database()
+    topology = database.get_topo(net)
+    blocks = [None] * topology.n_slots
+    for slot in topology.node_indices:
+        blocks[slot] = database.get_bb(node)
+    for slot in topology.edge_indices:
+        blocks[slot] = database.get_bb("E14")
+    atoms = pm.Builder().build(topology, blocks, settle=False).atoms
+    atoms.set_cell(hand * atoms.cell[:], scale_atoms=True)
+    found = pm.decompose(disguise(atoms, SHEARED)).net
+    assert found.name == net and not found.is_drawn
+    known, drawn = found.ideal_topology, drawn_net(found.network, net)
+    lengths, others = (t.atoms.cell.lengths() for t in (known, drawn))
+    np.testing.assert_allclose(others / others[0], lengths / lengths[0])
+    angles, others = (t.atoms.cell.angles() for t in (known, drawn))
+    np.testing.assert_allclose(others, angles)
+    apart = (
+        drawn.atoms.get_scaled_positions() - known.atoms.get_scaled_positions()
+    )
+    apart -= apart[0]
+    np.testing.assert_allclose(apart, np.rint(apart), atol=1e-4)
 
 
 def test_two_linkers_are_exchanged_together():
@@ -108,8 +167,11 @@ def test_layers_without_metal_atoms(disguise, layer, net):
     expected[linker.name] = len(topology.edge_indices)
     assert counts == expected
     assert parts.net.periodicity == 2
-    assert parts.verify().is_complete
-    assert parts.verify().without_twist < 0.1
+    proof = parts.verify()
+    assert proof.is_complete
+    assert proof.without_twist < 0.1
+    # A layer can be drawn as well as a net can.
+    assert proof.worst("ideal net").without_twist < 0.1
 
 
 def test_chains_have_no_regular_net_but_are_built_as_they_are():
