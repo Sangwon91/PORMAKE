@@ -90,7 +90,7 @@ def test_large_integers_are_found(source, lines):
 
 def test_all_integers_have_32_bits():
     found = {
-        str(path.relative_to(PACKAGE)): lines
+        path.relative_to(PACKAGE).as_posix(): lines
         for path in PACKAGE.rglob("*.py")
         if "tests" not in path.relative_to(PACKAGE).parts
         and (lines := _too_large(path.read_text("utf-8")))
