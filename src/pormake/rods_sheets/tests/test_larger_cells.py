@@ -12,9 +12,9 @@ from pormake.assembly.capping import cap_ends
 from pormake.blocks.periodic_index import load_periodic_block
 from pormake.rods_sheets import combining, larger_cells
 from pormake.rods_sheets.block_net import PeriodicBuildError
+from pormake.rods_sheets.pairings import Side, find_joints
 from pormake.rods_sheets.parallel_task import make_task
 from pormake.rods_sheets.periodic_builder import PeriodicBuilder, stack
-from pormake.rods_sheets.periodic_joints import find_joints
 from pormake.rods_sheets.shared import JointKey
 
 
@@ -228,10 +228,10 @@ def test_equal_edges_are_joined_only_once(sql, phenylene, monkeypatch):
     """All rods of a larger cell are alike, and so are their joints."""
     n_calls = 0
 
-    def count(*args):
+    def count(firsts, seconds, pairs, *args):
         nonlocal n_calls
-        n_calls += 1
-        return find_joints(*args)
+        n_calls += len(pairs)
+        return find_joints(firsts, seconds, pairs, *args)
 
     monkeypatch.setattr(combining, "find_joints", count)
     rod = load_periodic_block("R101")
@@ -267,17 +267,18 @@ def test_joints_that_are_shared_are_those_of_the_edge(sql, phenylene):
                 linker=id(phenylene),
                 crosswise=False,
             )
-            own = find_joints(
-                task.poses[i][one].sites,
-                task.poses[i][one].ports[start],
-                task.poses[j][two].sites,
-                task.poses[j][two].ports[end],
+            first, second = task.poses[i][one], task.poses[j][two]
+            [own] = find_joints(
+                [Side(first.sites, first.ports[start])],
+                [Side(second.sites, second.ports[end])],
+                [(0, 0)],
                 task.linkers[edge.slot],
                 task.lattice,
-                False,
-                task.check_time,
-            )[: combining.MAX_JOINTS]
-            shared = task.shared.joints(key, list)
+            )
+            own = own[: combining.MAX_JOINTS]
+            [shared] = task.shared.joints(
+                [key], lambda keys: [[] for _ in keys]
+            )
             if not shared:
                 continue
             n_compared += 1

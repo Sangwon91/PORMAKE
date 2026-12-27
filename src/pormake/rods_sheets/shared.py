@@ -4,7 +4,7 @@ Copies of a node in a larger cell have the same block, and neighbors in the same
 directions. So their blocks can be turned in the same ways, and joined in the same ways.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
@@ -113,12 +113,15 @@ class Shared:
         )
 
     def joints(
-        self, key: JointKey, find: Callable[[], list[Joint]]
-    ) -> list[Joint]:
-        """Return the joints of an edge, which ``find`` works out the first time."""
-        if key not in self._joints:
-            self._joints[key] = find()
-        return self._joints[key]
+        self,
+        keys: Sequence[JointKey],
+        find: Callable[[Sequence[JointKey]], list[list[Joint]]],
+    ) -> list[list[Joint]]:
+        """Return the joints for some keys, which ``find`` works out the first time."""
+        missing = [key for key in keys if key not in self._joints]
+        if missing:
+            self._joints.update(zip(missing, find(missing), strict=True))
+        return [self._joints[key] for key in keys]
 
 
 def _match(

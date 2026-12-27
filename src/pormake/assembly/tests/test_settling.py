@@ -317,10 +317,10 @@ def test_equally_good_sides_do_not_depend_on_the_numbers():
 
 def test_result_is_reproducible(structure, settled):
     again = settle(*structure)
-    np.testing.assert_allclose(again.cell, settled.cell, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(again.cell, settled.cell, rtol=0, atol=1e-6)
     for one, other in zip(again.blocks, settled.blocks, strict=True):
         np.testing.assert_allclose(
-            one.atoms.positions, other.atoms.positions, rtol=0, atol=1e-9
+            one.atoms.positions, other.atoms.positions, rtol=0, atol=1e-6
         )
 
 

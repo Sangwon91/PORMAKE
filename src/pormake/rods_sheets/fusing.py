@@ -1,12 +1,10 @@
 """Merge placed blocks into one crystal, and find the closest contact in it."""
 
 import itertools
-from collections import defaultdict
 from dataclasses import dataclass
 from functools import cached_property
 
 import ase
-import ase.neighborlist
 import numpy as np
 from numpy.typing import NDArray
 
@@ -15,12 +13,15 @@ from ..assembly.contacts import (
     clash_radii,
     has_room,
     number_parts,
+    pairs_within_two_bonds,
+    row_codes,
+    touching_pairs,
 )
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
 from .layouts import Solution
 from .parallel_task import ParallelTask
-from .placed_blocks import Located, find_ends, layers_of
+from .placed_blocks import Located, find_ends, layers_of, locate
 from .sites import distinct_bonds
 
 
@@ -32,6 +33,9 @@ class Merged:
     tells which of its periodic images an atom is bonded to. ``owners`` numbers
     the block of every atom. Every cap has its own. ``is_endless`` marks the
     atoms of rods and sheets.
+
+    ``linkers`` lists the edge slot of each linker, its number there, and the layer.
+    ``carriers`` says to which of them every atom belongs, -1 for none.
     """
 
     atoms: ase.Atoms
@@ -40,10 +44,12 @@ class Merged:
     bond_types: list[str]
     owners: NDArray[np.int64]
     is_endless: NDArray[np.bool_]
+    linkers: list[tuple[int, int, int]]
+    carriers: NDArray[np.int64]
 
     @cached_property
-    def near(self) -> set[tuple[int, ...]]:
-        """set of tuple: Pairs of atoms at most two bonds apart.
+    def near(self) -> NDArray[np.int64]:
+        """numpy.ndarray of shape (n, 5): Pairs of atoms at most two bonds apart.
 
         Two atoms may be joined through several images, so the three numbers
         of the cell of the second atom follow the two indices.
@@ -51,20 +57,7 @@ class Merged:
         first, second = self.atoms.positions[self.bonds.T]
         inverse = np.linalg.inv(self.atoms.cell.array)
         cells = np.rint((self.vectors - second + first) @ inverse).astype(int)
-        bonded = defaultdict(list)
-        for (i, j), cell in zip(
-            self.bonds.tolist(), cells.tolist(), strict=True
-        ):
-            bonded[i].append((j, *cell))
-            bonded[j].append((i, *(-n for n in cell)))
-        pairs: set[tuple[int, ...]] = {
-            (i, *other) for i, others in bonded.items() for other in others
-        }
-        for others in bonded.values():
-            for (i, *from_i), (j, *from_j) in itertools.permutations(others, 2):
-                cell = (n - m for m, n in zip(from_i, from_j, strict=True))
-                pairs.add((i, j, *cell))
-        return pairs
+        return pairs_within_two_bonds(self.bonds, cells)
 
 
 def fuse(task: ParallelTask, solution: Solution, located: Located) -> Merged:
@@ -82,6 +75,8 @@ def fuse(task: ParallelTask, solution: Solution, located: Located) -> Merged:
         offsets[i] = np.array(starts)
 
     fused, reaches = [], []
+    linkers: list[tuple[int, int, int]] = []
+    n_blocks = len(pieces)
     for edge in task.edges:
         q = task.linkers[edge.slot].size
         for k, n in itertools.product(
@@ -101,6 +96,7 @@ def fuse(task: ParallelTask, solution: Solution, located: Located) -> Merged:
             else:
                 own = ends.own + total
                 pieces.append(placed[n])
+                linkers.append((edge.slot, n, k))
                 total += placed[n].n_atoms
             fused.append(np.column_stack([others, own])[is_bond])
             reaches.append((ends.own_places - ends.places)[is_bond])
@@ -148,6 +144,8 @@ def fuse(task: ParallelTask, solution: Solution, located: Located) -> Merged:
     pairs = renumbered[pairs]
     kept = (pairs >= 0).all(axis=1)
     owners: NDArray[np.int64] = number_parts(pieces)
+    numbers = np.maximum(np.arange(len(pieces)) - n_blocks, -1)
+    carriers = np.repeat(numbers, [piece.n_atoms for piece in pieces])
     is_endless = np.zeros(len(atoms), dtype=bool)
     for i, begins in offsets.items():
         rod_or_sheet = located.nodes[i]
@@ -163,7 +161,63 @@ def fuse(task: ParallelTask, solution: Solution, located: Located) -> Merged:
         bond_types=[t for t, k in zip(bond_types, kept, strict=True) if k],
         owners=owners[real],
         is_endless=is_endless[real],
+        linkers=linkers,
+        carriers=carriers[real],
     )
+
+
+class Crowd:
+    """The atoms of an arrangement, while its linkers turn.
+
+    What is bonded stays the same then, so the blocks are merged only once.
+
+    Parameters
+    ----------
+    task : ParallelTask
+        The net and its blocks.
+    solution : Solution
+        The arrangement before any turn.
+    """
+
+    def __init__(self, task: ParallelTask, solution: Solution) -> None:
+        """Merge the blocks."""
+        self.task = task
+        self.merged = fuse(task, solution, locate(task, solution))
+        # Without linkers, nothing turns.
+        self._matrices, self._shifts = (
+            self._places(solution)
+            if self.merged.linkers
+            else (np.zeros((0, 3, 3)), np.zeros((0, 3)))
+        )
+
+    def closest(self, turned: Solution) -> float:
+        """Return the closest contact after a turn, see :func:`closest`."""
+        self.task.check_time()
+        if not self.merged.linkers:
+            return closest(self.task, self.merged)
+        matrices, shifts = self._places(turned)
+        turns = self._matrices.swapaxes(1, 2) @ matrices
+        moves = shifts - (self._shifts[:, np.newaxis] @ turns)[:, 0]
+        of_linkers = self.merged.carriers >= 0
+        carriers = self.merged.carriers[of_linkers]
+        positions = self.merged.atoms.positions.copy()
+        positions[of_linkers] = (
+            np.einsum("na,nab->nb", positions[of_linkers], turns[carriers])
+            + moves[carriers]
+        )
+        return closest(self.task, self.merged, positions)
+
+    def _places(
+        self, solution: Solution
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Return the rotations of all linkers and their translations."""
+        laid = [solution.links[slot][n] for slot, n, _ in self.merged.linkers]
+        layers = [layer for _, _, layer in self.merged.linkers]
+        steps = self.task.steps[layers]
+        return (
+            np.array([each.matrix for each in laid]),
+            np.array([each.shift for each in laid]) + steps @ self.task.lattice,
+        )
 
 
 def full_cell(task: ParallelTask, solution: Solution) -> NDArray[np.float64]:
@@ -173,18 +227,26 @@ def full_cell(task: ParallelTask, solution: Solution) -> NDArray[np.float64]:
     return cell
 
 
-def closest(task: ParallelTask, merged: Merged) -> float:
+def closest(
+    task: ParallelTask,
+    merged: Merged,
+    positions: NDArray[np.float64] | None = None,
+) -> float:
     """Return the closest contact between blocks, 1 at most.
 
-    It is 0 if the cell is far too small for the atoms.
+    It is 0 if the cell is far too small for the atoms. The other parameters are those
+    of :func:`contacts`.
     """
     if not has_room(len(merged.atoms), merged.atoms.cell.array):
         return 0.0
-    return float(np.min(contacts(task, merged, 1.0), initial=1.0))
+    return float(np.min(contacts(task, merged, 1.0, positions), initial=1.0))
 
 
 def contacts(
-    task: ParallelTask, merged: Merged, limit: float
+    task: ParallelTask,
+    merged: Merged,
+    limit: float,
+    positions: NDArray[np.float64] | None = None,
 ) -> NDArray[np.float64]:
     """Return how close the atoms of different blocks come.
 
@@ -194,6 +256,17 @@ def contacts(
     as its images next to it. Atoms at most two bonds apart are left out,
     too.
 
+    Parameters
+    ----------
+    task : ParallelTask
+        The net and its blocks.
+    merged : Merged
+        The atoms.
+    limit : float
+        How close a pair has to be, relative to the sum of the van der Waals radii.
+    positions : numpy.ndarray of shape (n_atoms, 3), optional
+        Where the atoms are, if some have moved.
+
     Returns
     -------
     numpy.ndarray
@@ -201,20 +274,22 @@ def contacts(
         Waals radii if it is below ``limit``, in both directions.
     """
     radii = clash_radii(merged.atoms.numbers) / CLASH_FRACTION
-    first, second, distances, cells = ase.neighborlist.neighbor_list(
-        "ijdS", merged.atoms, limit * radii
+    first, second, distances, cells = touching_pairs(
+        merged.atoms.positions if positions is None else positions,
+        merged.atoms.cell.array,
+        limit * radii,
     )
     owners = merged.owners
     beyond = cells != 0
     beyond[np.ix_(merged.is_endless[first], task.block_axes)] = False
+    apart = (owners[first] != owners[second]) | beyond.any(axis=1)
     near = merged.near
-    chosen = [
-        k
-        for k in np.flatnonzero(
-            (owners[first] != owners[second]) | beyond.any(axis=1)
-        )
-        if (first[k], second[k], *cells[k]) not in near
-    ]
-    sums = radii[first[chosen]] + radii[second[chosen]]
-    relative: NDArray[np.float64] = distances[chosen] / sums
+    codes = row_codes(
+        np.vstack([near, np.column_stack([first, second, cells])])
+    )
+    apart &= ~np.isin(codes[len(near) :], codes[: len(near)])
+    first, second = first[apart], second[apart]
+    relative: NDArray[np.float64] = distances[apart] / (
+        radii[first] + radii[second]
+    )
     return relative

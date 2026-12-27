@@ -1,7 +1,6 @@
 """Measure how well the bonds between blocks and linkers fit."""
 
 import itertools
-from collections.abc import Iterable
 from typing import NamedTuple, NoReturn
 
 import numpy as np
@@ -11,7 +10,7 @@ from numpy.typing import NDArray
 from .block_net import MAX_BEND, MAX_GAP, Junction, PeriodicBuildError
 from .layouts import Solution
 from .parallel_task import Edge, ParallelTask
-from .periodic_joints import Linker
+from .periodic_joints import Linker, stacked
 from .placed_blocks import Located, find_ends, layers_of
 from .sites import Sites
 
@@ -68,7 +67,7 @@ def measure(
                 for one, other in zip(targets.arms, facing.arms, strict=True)
             ]
             misses = np.linalg.norm(directions + targets.directions, axis=1)
-            bends = np.degrees(2 * np.arcsin(np.clip(misses / 2, 0, 1)))
+            bends = _angles(misses)
             measured.append(
                 _Fit(
                     lengths,
@@ -131,14 +130,54 @@ def _junctions(
     return junctions
 
 
-def is_joined(junctions: Iterable[Junction]) -> bool:
+def is_joined(task: ParallelTask, solution: Solution) -> bool:
     """Return whether all joints fit well enough to be bonds."""
-    return all(j.gap <= MAX_GAP and j.bend <= MAX_BEND for j in junctions)
+    gaps, bends = _misses(task, solution)
+    return bool((gaps <= MAX_GAP).all() and (bends <= MAX_BEND).all())
 
 
 def largest_bend(task: ParallelTask, solution: Solution) -> float:
     """Return the angle in degrees by which the worst joint is bent."""
-    return max((j.bend for j in measure(task, solution)), default=0.0)
+    _, bends = _misses(task, solution)
+    return float(bends.max(initial=0.0))
+
+
+def _misses(
+    task: ParallelTask, solution: Solution
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return the gaps and bends alone, which is much faster than all of a fit."""
+    gaps, misses = [np.zeros(0)], [np.zeros(0)]
+    for edge in task.edges:
+        linker, laid = task.linkers[edge.slot], solution.links[edge.slot]
+        if not laid:
+            continue
+        reached = [
+            linker.reaching(link.order, there) for link, there, *_ in laid
+        ]
+        own = stacked(reached).moved(
+            np.array([each.matrix for each in laid]),
+            np.array([each.shift for each in laid]),
+        )
+        gaps_here = (
+            np.array([each.targets.points for each in laid]) - own.points
+        )
+        directions = np.array([each.targets.directions for each in laid])
+        facing = own.directions
+        if task.linker_bbs[edge.slot] is None:
+            # Each block faces the other one.
+            gaps_here = gaps_here - gaps_here[:, ::-1]
+            facing = directions[:, ::-1]
+        gaps.append(np.linalg.norm(gaps_here, axis=2).ravel())
+        misses.append(np.linalg.norm(facing + directions, axis=2).ravel())
+    return np.concatenate(gaps), _angles(np.concatenate(misses))
+
+
+def _angles(misses: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return the angles (degrees) between vectors, given how far units are apart."""
+    angles: NDArray[np.float64] = np.degrees(
+        2 * np.arcsin(np.clip(misses / 2, 0, 1))
+    )
+    return angles
 
 
 def refuse(task: ParallelTask, solution: Solution) -> NoReturn:
