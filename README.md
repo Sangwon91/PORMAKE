@@ -35,19 +35,21 @@ PORMAKE needs Python 3.12 or newer. It is tested on Linux, macOS and Windows.
 
 ### 1. With uv
 
-[uv](https://docs.astral.sh/uv/) is the recommended way. It installs Python as well if yours is too old, and writes down the exact versions, so that a study can be repeated.
+[uv](https://docs.astral.sh/uv/) is the recommended way. It writes down the exact versions, so that a study can be repeated. With `--python 3.12` it also installs that Python if you do not have it. Without the option it takes the Python that it finds, and for one that is too old it installs PORMAKE 0.2.3 without a warning.
 
 ```bash
-uv init mof-study && cd mof-study  # Or go to a project that you have.
+uv init --python 3.12 mof-study && cd mof-study
 uv add pormake
-uv run python build.py             # Runs your script with it.
+uv run python build.py  # Runs your script with it.
 ```
+
+In a project that you have, `uv add pormake` is enough if its `pyproject.toml` says `requires-python = ">=3.12"` or a later version.
 
 For the command and the web page alone, no project is needed:
 
 ```bash
-uvx pormake web           # Once, without an installation.
-uv tool install pormake   # Or for good. Then: pormake web
+uvx --python 3.12 pormake web          # Once, without an installation.
+uv tool install --python 3.12 pormake  # Or for good. Then: pormake web
 ```
 
 ### 2. With pip

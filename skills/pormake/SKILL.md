@@ -16,7 +16,7 @@ PORMAKE puts building blocks on the nodes and edges of a net and works out the c
 
 ## Setup
 
-Python 3.12 or newer. In a project of [uv](https://docs.astral.sh/uv/), run `uv add pormake`, and start every script of this skill with `uv run`. Otherwise `pip install pormake`. Check first that the version has what this skill uses:
+Python 3.12 or newer. In a project of [uv](https://docs.astral.sh/uv/) whose `requires-python` is `>=3.12` or later (`uv init --python 3.12` makes one), run `uv add pormake`, and start every script of this skill with `uv run`. Otherwise `pip install pormake`. Check first that the version has what this skill uses:
 
 ```sh
 python -c "import pormake as pm; print(hasattr(pm, 'rank_nets'))"
