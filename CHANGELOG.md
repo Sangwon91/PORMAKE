@@ -283,8 +283,11 @@ methods are the same as well. Please check these points:
   blocks cut from published crystals of MOF-74, MIL-53 and pillared-layer MOFs.
   `cut_blocks` makes others from a crystal; units that do not repeat become an ordinary
   `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
-  where, and the option `mirror=False` prevents it. Linkers are turned if atoms would
-  overlap otherwise.
+  where, and the option `mirror=False` prevents it. Linkers turn to avoid overlap.
+  Where the joints leave rings free to turn, the builder tries turning them together
+  as well as keeping their individual turns. This gives the rings between the sheets
+  of YAYPAR room in the measured cell. If no arrangement fits well, the builder
+  also tries exchanging matching ends and letting bent linkers turn with the cell.
 - `find_doubts(framework)` lists in words what speaks against a structure, the same as the
   warnings. If atoms overlap, it names the two that are closest, and says if these can be a
   hydrogen bond. For `Builder`, `info["doubts"]` has the rest.
@@ -325,8 +328,8 @@ methods are the same as well. Please check these points:
   from a crystal that PORMAKE has built again from its blocks, and names it. `find_periodic_blocks`
   finds them by their elements, connection points, net or linker; the command `pormake topology` and the page
   list those that fit on a net, and `decompose` recognizes them in crystals. Not every net and linker
-  of the crystals go together, so all 714 pairs were built: `combinations` of an entry has the 469
-  that leave no doubts, and blocks with one for the net or linker that you ask for come first. Rules check every
+  of the crystals go together. Of the 714 pairs tried, the 470 that leave no doubts are listed in
+  `combinations`. Blocks with one for the net or linker that you ask for come first. Rules check every
   block for atoms that cannot be, such as two places of one atom or carbon without its hydrogen.
   Some numbers are missing, as wrong blocks were taken out; loading one says why. Where rods
   differ only by hydrogen, `hydrogen` and `twins` of an entry tell which one is complete, and

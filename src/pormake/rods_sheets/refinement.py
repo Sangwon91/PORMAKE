@@ -70,7 +70,8 @@ def refine(task: ParallelTask, starts: Sequence[Start]) -> list[Solution]:
     Returns
     -------
     list of Solution
-        One for every start.
+        One for every start, followed by alternatives for linkers whose
+        turns the joints leave free.
     """
     if not starts:
         return []
@@ -83,9 +84,40 @@ def refine(task: ParallelTask, starts: Sequence[Start]) -> list[Solution]:
         turns=task.block_axes == [2],
     )
     vectors, shifts, angles, turned = refinement.solve(task.check_time)
-    return [
+    solutions = [
         _lay(task, start, vectors[k], shifts[k], angles[k], turned[k])
         for k, start in enumerate(starts)
+    ]
+    for k, start in enumerate(starts):
+        free = _free_turns(task, start)
+        if free:
+            together = turned[k].copy()
+            together[free] = refinement.springs.matrices[k, free]
+            solutions.append(
+                _lay(task, start, vectors[k], shifts[k], angles[k], together)
+            )
+    return solutions
+
+
+def _free_turns(task: ParallelTask, start: Start) -> list[int]:
+    """Return the indices of rings to try at their starting turns as well.
+
+    Without planes on the blocks, tiny departures from a straight line can
+    turn neighboring rings by very different angles during refinement.
+    With their original turns in the refined cell, the rings can turn
+    together to make room. The atoms decide which way is better.
+    """
+    links = (
+        (task.linkers[edge.slot], laid.targets)
+        for edge in task.edges
+        for laid in start.links[edge.slot]
+    )
+    return [
+        k
+        for k, (linker, targets) in enumerate(links)
+        if linker.is_straight
+        and linker.has_planes
+        and not targets.normals.any()
     ]
 
 
@@ -189,8 +221,13 @@ def read_springs(task: ParallelTask, starts: Sequence[Start]) -> Springs:
             i, j = edge.nodes
             springs.nodes[at] = places[i], places[j]
             springs.images[at] = edge.image[task.net_axes]
-            springs.matrices[at] = matrix
-            if not task.linkers[edge.slot].is_straight:
+            linker = task.linkers[edge.slot]
+            # The joint was first laid while the two blocks could move
+            # apart. On a second try, start there and let the cell follow
+            # the turn, with only the weak pull towards the start.
+            loose = linker.has_offset and linker.more_turns
+            springs.matrices[at] = link.matrix if loose else matrix
+            if not linker.is_straight and not loose:
                 springs.holds[at] = HOLD_WEIGHT**2
             _add_spring(springs, at, task, edge, link, sites, matrix)
     return springs
