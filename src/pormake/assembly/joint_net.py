@@ -22,7 +22,7 @@ References
 
 import itertools
 from collections.abc import Sequence
-from typing import NamedTuple
+from typing import NamedTuple, override
 
 import numpy as np
 import scipy.sparse
@@ -49,6 +49,10 @@ PART_TOLERANCES = (0.2, 0.05, 0.01)
 # are equally short.
 SAME_LENGTH = 1e-3
 
+# Blocks that are closer than this fraction of the lattice vectors are at one
+# place. Rounding errors are smaller, and other blocks are farther apart.
+SAME_PLACE = 1e-6
+
 
 class JointNet(NetSlots):
     """Blocks as nodes and joints as edges.
@@ -72,6 +76,8 @@ class JointNet(NetSlots):
     layers, connected : numpy.ndarray of shape (d, 3), (3 - d, 3)
         Reciprocal directions (fractional) along which nothing is connected,
         and those along which something is.
+    have_own_places : bool
+        Whether no two blocks are at the same place.
     """
 
     # NetSlots takes everything from a Topology, and here there is none.
@@ -118,10 +124,28 @@ class JointNet(NetSlots):
         """Set the positions and how far apart equal ones may be."""
         self.x = x
         self.tree = cKDTree(wrap_into_cell(x), boxsize=1.0)
+        self.have_own_places = not self.tree.query_pairs(SAME_PLACE)
         self.tolerance = tolerance
         self.fractional_tolerance = tolerance * np.linalg.norm(
             np.linalg.inv(self.cell), 2
         )
+
+    @override
+    def permutation(
+        self, rotation: NDArray[np.int64], offset: NDArray[np.float64]
+    ) -> NDArray[np.int32] | None:
+        """Return the slot that every slot is mapped to.
+
+        Returns
+        -------
+        numpy.ndarray or None
+            None if the operation is not a symmetry, or if two blocks are at
+            one place, such as two linkers side by side. The place does not
+            tell which of them is the image.
+        """
+        if not self.have_own_places:
+            return None
+        return super().permutation(rotation, offset)
 
     def vectors(self) -> NDArray[np.float64]:
         """Return the fractional vector of every joint."""
