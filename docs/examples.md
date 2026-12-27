@@ -1213,7 +1213,7 @@ Contents of the unit cell
   framework: 1 C192H96O104Zn32
 
 Proof
-  This result was not verified, call verify().
+  This result was not verified; call verify().
 ```
 
 `verify` builds the framework again from these parts and compares it with the crystal atom by atom. The conclusion comes first. Five steps follow, so that you can see where a difference comes from:

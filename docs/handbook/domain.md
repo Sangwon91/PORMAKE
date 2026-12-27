@@ -3,7 +3,7 @@
 > **At a glance**
 >
 > A net has slots. A building block goes on each slot. Connection points of
-> neighbouring blocks meet, and the atoms behind them are bonded.
+> neighboring blocks meet, and the atoms behind them are bonded.
 
 ## Net
 
@@ -75,7 +75,7 @@ alone.
 
 ## Lattice image
 
-A unit cell has neighbours. An edge that leaves the cell ends at a node in the
+A unit cell has neighbors. An edge that leaves the cell ends at a node in the
 next one. The **lattice image** is the integer vector `(a, b, c)` that says which
 cell the second node is in. An edge is identified by its two nodes *and* this
 vector. In `pcu`, all three edges join node 0 to itself, and only the vector
@@ -103,7 +103,7 @@ connection point is a dummy atom `X` that marks where the next block is attached
 Usually it is bonded to one real atom, its **anchor**. When two blocks are joined,
 both `X` atoms disappear and the anchors are bonded.
 
-A point may stand for several bonds to the same neighbour. In a crystal it lies
+A point may stand for several bonds to the same neighbor. In a crystal it lies
 at the mean of their midpoints. In a [bundled chelate](data-sources.md#two-donors-at-one-point)
 the bonds are divided at the covalent radii of the donors before averaging.
 `BuildingBlock.holders` lists the atoms on this side of each point, once per bond.
@@ -112,8 +112,8 @@ agree. The builder pairs the entries to minimise the sum of squared bond lengths
 Each pair can occur only once. The [file format](data-sources.md#building-block-files)
 records every entry.
 
-An `X` without an anchor is an **open end**. The block touches its neighbour there, and no
-bond is made. An atom whose neighbour has an open end loses its partner, and a warning says
+An `X` without an anchor is an **open end**. The block touches its neighbor there, and no
+bond is made. An atom whose neighbor has an open end loses its partner, and a warning says
 so. A block may consist of open ends only: as a linker it is a distance, as a node a
 **vacancy**.
 
@@ -123,13 +123,13 @@ so. A block may consist of open ends only: as a linker it is a distance, as a no
 | Edge block, or **linker** | 2 | An edge slot; `None` leaves the slot empty and joins the nodes directly | `E1`, `E2`, … |
 
 The **local structure** of a slot or block is the set of unit vectors from its
-centre to its connection points. The **RMSD** compares the two sets after the
+center to its connection points. The **RMSD** compares the two sets after the
 best rotation. Values below 0.3 usually give a reasonable structure.
 
 A **permutation** says which connection point of a block belongs to which
-neighbour of a slot: `permutation[k]` is the connection point used for the
-`k`-th neighbour of the slot. Its meaning therefore depends on the order in which
-a slot lists its neighbours, see [architecture.md](architecture.md#invariants).
+neighbor of a slot: `permutation[k]` is the connection point used for the
+`k`-th neighbor of the slot. Its meaning therefore depends on the order in which
+a slot lists its neighbors, see [architecture.md](architecture.md#invariants).
 
 ## Twist
 
@@ -172,8 +172,8 @@ the pores are gone, without any strain. Its volume is then not determined by the
 
 Real crystals lack some linkers and clusters. The net keeps all its slots, so each missing
 block is replaced by one with the same connection points and hardly any atoms. A **cap**, one
-atom or a small group, takes the place of the bond where the neighbour is still there.
-Where the neighbour is missing too, the end is open.
+atom or a small group, takes the place of the bond where the neighbor is still there.
+Where the neighbor is missing too, the end is open.
 
 Hydrogen is the usual cap. It suits carbon, nitrogen and oxygen, so a carboxylate becomes a
 formate. On a metal atom it would be a hydride, and a warning says so. Metal atoms without
@@ -190,7 +190,7 @@ warning tells of the overlap. The metal atoms do not move to make room.
 Such a block remembers the one it `replaces`. `Builder` arranges the whole structure
 without defects and exchanges these blocks at the end. So a defect moves nothing but the caps.
 Permutations given by the user say how the original linker lies, and the cap goes to
-the end that has a neighbour. The same holds for a node of which only some neighbours are
+the end that has a neighbor. The same holds for a node of which only some neighbors are
 left: which connection points face them, and which of these are metal atoms, is known only when the
 structure is arranged. The caps are chosen then. Every cap was made on its own, so two caps in one
 slot can overlap, unlike the atoms of any other block.
@@ -234,7 +234,7 @@ repeated along `a` and `b` does the same for sheets. The reasons for this model 
 Finite blocks may sit on other nodes of the same layer or chain. How many copies of them there
 are per period follows from the connection points of the rods.
 When taking a crystal apart, copies of the same finite unit held by the same
-periodic neighbours through the same joints share one projected vertex. A
+periodic neighbors through the same joints share one projected vertex. A
 bond to the next copy along the rod disappears in projection. In that case
 only the full net of blocks retains the bonds.
 
@@ -255,7 +255,7 @@ angle by which the bond is kinked.
 
 A rod can be **chiral**, which means that it differs from its mirror image. The helix
 of MOF-74 is chiral, and the crystal contains both hands. `PeriodicBuilder` therefore
-may mirror a rod or sheet, unless it has a **stereocentre**, whose hand is a property
+may mirror a rod or sheet, unless it has a **stereocenter**, whose hand is a property
 of the molecule. When the usual search fails and the bonds of a whole
 finite block are matched to rods, the same rule applies to the finite
 nodes and linkers. `mirror=False` keeps every block in its own hand.
@@ -289,7 +289,7 @@ the ligand stays whole and the cuts are at the metal atoms, as for a chelating
 oxalate or an imidazolate.
 
 All cut bonds between the same two copies of units form one joint. Another copy
-in another cell is another neighbour. Two neighbours make a linker and three or
+in another cell is another neighbor. Two neighbors make a linker and three or
 more make a node. With finite blocks each joint has one connection point, whether
 the bonds end at a metal atom or at carbon atoms. A framework with rods or sheets
 keeps a separate point for each bond because these points also identify periods.
@@ -313,7 +313,7 @@ and no blocks. It is an entry of `Decomposition.nets` and no option of `decompos
 The **own net** of a crystal has its vertices, lengths and angles. The **ideal net** has a
 regular geometry and all lengths from the blocks. It is the known net of the same name. If
 there is none, or several linkers join the same two nodes, for which a known net has one edge,
-the net is drawn from its connections alone: every vertex is at the centre of its neighbours,
+the net is drawn from its connections alone: every vertex is at the center of its neighbors,
 as in many known nets. `parts.net.is_drawn` and an empty name in the check tell so.
 
 `parts.net.blocks_by_type` first tries the known net or a stack. Units of one
@@ -330,8 +330,8 @@ saves with the blocks, so reading it needs no catalogue of nets.
 Parallel linkers become nodes of degree two. A chain of linkers gets a separate
 topology for the recipe, with a node for each linker in the chain. This leaves
 the slot of the whole chain in `parts.net.topology` intact. A build by type
-recovers neighbours, but the net alone leaves the assignment of connection
-points to neighbours open.
+recovers neighbors, but the net alone leaves the assignment of connection
+points to neighbors open.
 
 A **proof** consists of five **checks**. The first two say whether the decomposition is
 right. The blocks are laid back into the crystal, where they have to hold every atom and bond
