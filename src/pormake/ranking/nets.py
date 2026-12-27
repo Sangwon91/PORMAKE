@@ -23,6 +23,9 @@ them for given blocks, and many materials are built on one. Settling can turn bl
 they suit a net that looked wrong: the net of soc-MOF is only the 11th of 88 after step 2,
 and the best after step 3.
 
+For one rod or sheet, each neighbor may take several connection points per period.
+Compare the directions across the rod or sheet and build on the best layers or chain.
+
 The numbers count nets and not seconds, so that every computer gives the same answer.
 """
 
@@ -38,13 +41,22 @@ from numpy.typing import NDArray
 from ..assembly.builder import Builder
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.locator import Locator
+from ..assembly.twist import STRETCH_WEIGHT
 from ..blocks.building_block import BuildingBlock, refuse_defects
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..database import Database
 from ..database.net_identity import graph_from_topology
 from ..nets.net import NetConnectivityError
 from ..nets.periodic_graph import components
 from ..nets.topology import Topology
 from ..platform.log import only_messages_from
+from ..rods_sheets.block_net import outward
+from ..rods_sheets.periodic_builder import (
+    PeriodicBuilder,
+    PeriodicBuildError,
+    stack,
+)
+from ..rods_sheets.poses import ROD_ROTATION_STEP
 
 # Differences below these decide nothing: the simpler net comes first then. A strain of
 # 0.1 is a gap of 0.03 angstrom at every bond.
@@ -53,6 +65,12 @@ _SAME_STRAIN = 0.1
 _SAME_CONTACT = 0.1
 # Three or more blocks can alternate in many ways. No more than these are compared.
 _MAX_CHOICES = 1000
+_FINITE_BUILDS = 20
+_PERIODIC_BUILDS = 3
+# A cell with one or two rods may be too small for neighbors to take turns.
+_ENLARGE_UP_TO = 2
+# As in find_orientations, a bond along the axis has no direction across it.
+_MIN_PROJECTION = 1e-3
 
 
 @dataclass(frozen=True)
@@ -60,6 +78,7 @@ class NetFit:
     """How well building blocks suit a net.
 
     ``Builder().build_by_type(fit.topology, fit.nodes, fit.edges)`` builds the structure.
+    For a rod or sheet use ``PeriodicBuilder()`` in the same way.
 
     Attributes
     ----------
@@ -67,24 +86,26 @@ class NetFit:
         Name of the net.
     topology : Topology
         The net itself.
-    nodes : dict of int to BuildingBlock
+    nodes : dict of int to BuildingBlock or PeriodicBlock
         Which block suits which type of node best.
     edges : dict of (int, int) to BuildingBlock or None
         The linker, or ``None``, for every type of edge.
     rmsd : float
         By how much the connection points miss the directions of the edges, once the net
         has the size of the blocks. That of the node where it is largest.
+        For rods and sheets, the RMSD of the bond directions projected across the block
+        against the edges as drawn.
     strain, contact : float or None
         ``info["strain"]`` and ``info["min_contact"]`` of the structure, see
         :meth:`Builder.build <pormake.assembly.builder.Builder.build>`: what is wrong
         with an average bond between two blocks, and how close the closest atoms are.
-        They are ``None`` for nets that were not built, because others have a smaller
-        RMSD.
+        For rods and sheets, strain measures gaps and bends per junction, from
+        ``info["relax_obj"]``. Both values are ``None`` for nets that were not built.
     """
 
     name: str
     topology: Topology = field(repr=False)
-    nodes: dict[int, BuildingBlock] = field(repr=False)
+    nodes: dict[int, Block] = field(repr=False)
     edges: Mapping[tuple[int, int] | int, BuildingBlock | None] = field(
         repr=False
     )
@@ -94,18 +115,18 @@ class NetFit:
 
 
 def rank_nets(
-    blocks: BuildingBlock | Iterable[BuildingBlock],
-    linker: BuildingBlock | None = None,
+    blocks: Block | Iterable[Block],
+    linker: Block | None = None,
     *,
     database: Database | None = None,
     periodicity: int | None = None,
     max_slots: int = 200,
     n_stretched: int = 100,
-    n_built: int = 20,
+    n_built: int | None = None,
 ) -> list[NetFit]:
     """Find the nets that suit building blocks, the best first.
 
-    A net has to have nodes with as many neighbors as each block has connection points,
+    For finite blocks a net needs as many neighbors as each block has connection points,
     and no others. :meth:`Database.find_topologies
     <pormake.database.Database.find_topologies>` finds all of these at once. This
     function compares their shapes, too, which takes seconds to five minutes.
@@ -114,13 +135,18 @@ def rank_nets(
     several, such as ``dia-c``, are left out: :func:`interpenetrate
     <pormake.packing.packing.interpenetrate>` puts copies of a structure into each other.
 
+    For one rod, try layers of RCSR with one type of node. For one sheet, try
+    ``stack()``. A linker may use several connection points on each side.
+    The search leaves out mixed nodes and rods on strands. Build those directly
+    with ``PeriodicBuilder`` when the net is known.
+
     A net at the top can be built. It need not be the one that forms: that depends on the
     synthesis as well, and often several nets suit the same blocks.
 
     Parameters
     ----------
-    blocks : BuildingBlock or iterable of BuildingBlock
-        One block for every kind of node.
+    blocks : BuildingBlock, iterable of BuildingBlock or PeriodicBlock
+        One finite block for every kind of node, or one rod or sheet.
     linker : BuildingBlock, optional
         The block on the edges. Without it, the blocks are bonded to each other.
     database : Database, optional
@@ -132,7 +158,10 @@ def rank_nets(
     n_stretched, n_built : int, optional
         How many nets are compared after they were stretched, and how many of them are
         built. The others are not in the answer, or have no ``strain``. Nets whose edges
-        are all equivalent are stretched and built as well.
+        are all equivalent are stretched and built as well. The defaults are 100
+        and 20. For a rod or sheet there is no stretching. At most ``n_built``
+        nets are tried (default 3). Where the cell holds more than two rods,
+        only fits without doubts in that cell are kept.
 
     Returns
     -------
@@ -141,11 +170,13 @@ def rank_nets(
         the room that the atoms have. Structures whose atoms overlap are the last of
         them. The other nets follow by their RMSD. Among equal ones, nets with few types
         of nodes and edges come first.
+        For rods and sheets only built nets are returned. Fewer doubts break
+        a tie in strain before the room between atoms does.
 
     Raises
     ------
     ValueError
-        If there is no block, a block is itself a linker, or ``linker`` is none.
+        If the blocks cannot be used together, or a rod needs missing RCSR data.
 
     Examples
     --------
@@ -154,11 +185,30 @@ def rank_nets(
     >>> framework = Builder().build_by_type(best.topology, best.nodes, best.edges)
     """
     match blocks:
-        case BuildingBlock():
+        case BuildingBlock() | PeriodicBlock():
             blocks = [blocks]
         case Iterable():
             blocks = list(blocks)
-    check_blocks(blocks, linker)
+    match linker:
+        case PeriodicBlock():
+            raise ValueError("a rod or sheet does not go on an edge")
+        case BuildingBlock() | None:
+            pass
+    checked = check_blocks(blocks, linker)
+    match checked:
+        case PeriodicBlock():
+            return _periodic(
+                checked,
+                linker,
+                database or Database(),
+                periodicity,
+                max_slots,
+                _PERIODIC_BUILDS if n_built is None else n_built,
+            )
+        case list():
+            blocks = checked
+    if n_built is None:
+        n_built = _FINITE_BUILDS
     nets = _load(database or Database(), blocks, periodicity, max_slots)
     # The faults of the structures are what they are compared by.
     with only_messages_from(logging.ERROR):
@@ -172,13 +222,13 @@ def rank_nets(
 
 
 def check_blocks(
-    blocks: Sequence[BuildingBlock], linker: BuildingBlock | None
-) -> None:
-    """Raise an error if there can be no net for some blocks.
+    blocks: Sequence[Block], linker: BuildingBlock | None
+) -> list[BuildingBlock] | PeriodicBlock:
+    """Return the finite nodes or the single periodic block after checking them.
 
     Parameters
     ----------
-    blocks : sequence of BuildingBlock
+    blocks : sequence of BuildingBlock or PeriodicBlock
         Those on the nodes.
     linker : BuildingBlock or None
         The one on the edges.
@@ -186,12 +236,28 @@ def check_blocks(
     Raises
     ------
     ValueError
-        If there is no block, a block is itself a linker, ``linker`` is none, or
-        nothing can be built with one of them.
+        If a node or the linker cannot be used for the search.
     """
     if not blocks:
         raise ValueError("there is no building block to find nets for")
+    finite = []
     for block in blocks:
+        match block:
+            case PeriodicBlock():
+                if len(blocks) != 1:
+                    raise ValueError("give one rod or sheet alone on the nodes")
+                if linker is not None and (
+                    not linker.n_connection_points
+                    or linker.n_connection_points % 2
+                ):
+                    raise ValueError(
+                        f"{linker.name} needs an even number of connection "
+                        "points to join rods or sheets"
+                    )
+                refuse_defects([linker])
+                return block
+            case BuildingBlock():
+                finite.append(block)
         if block.is_edge:
             raise ValueError(
                 f"{block.name} is a linker, with two connection points. It "
@@ -202,7 +268,8 @@ def check_blocks(
             f"{linker.name} is no linker: it has "
             f"{linker.n_connection_points} connection points"
         )
-    refuse_defects([*blocks, linker])
+    refuse_defects([*finite, linker])
+    return finite
 
 
 def _load(
@@ -402,3 +469,143 @@ def _faults(fit: NetFit) -> tuple[bool, float, float]:
         round(fit.strain / _SAME_STRAIN),
         -round(fit.contact / _SAME_CONTACT),
     )
+
+
+def _periodic(
+    block: PeriodicBlock,
+    linker: BuildingBlock | None,
+    database: Database,
+    periodicity: int | None,
+    max_slots: int,
+    n_built: int,
+) -> list[NetFit]:
+    """Try one kind of rod on layers, or one kind of sheet on a chain."""
+    if periodicity not in (None, 1, 2, 3):
+        raise ValueError(f"periodicity must be 1, 2, or 3: {periodicity!r}")
+    if periodicity not in (None, 3 - block.periodicity) or n_built <= 0:
+        return []
+    width = linker.n_connection_points // 2 if linker else 1
+    if block.n_connection_points % width:
+        return []
+    nets = (
+        [stack()]
+        if block.periodicity == 2
+        else _layers(database, block.n_connection_points // width)
+    )
+    arms = outward(block)
+    trials = []
+    for net in nets:
+        if net.n_slots > max_slots:
+            continue
+        rmsd = _directions(net, arms, width)
+        if np.isfinite(rmsd):
+            trials.append(
+                NetFit(net.name, net, {0: block}, {(0, 0): linker}, rmsd)
+            )
+    trials.sort(
+        key=lambda fit: (
+            len(np.unique(fit.topology.node_types[fit.topology.edge_indices])),
+            round(fit.rmsd / np.radians(2 * ROD_ROTATION_STEP)),
+            fit.topology.n_slots,
+            fit.rmsd,
+        )
+    )
+    return _build_periodic(trials[:n_built])
+
+
+def _build_periodic(trials: Sequence[NetFit]) -> list[NetFit]:
+    """Keep only finished structures, in order of the faults of their joints."""
+    builder = PeriodicBuilder()
+    built: list[tuple[tuple[bool, float, int, float], NetFit]] = []
+    with only_messages_from(logging.ERROR):
+        for fit in trials:
+            try:
+                if len(fit.topology.node_indices) > _ENLARGE_UP_TO:
+                    # Trying four cells here can take minutes. Keep only
+                    # results for which a normal build also stops at one.
+                    info = builder.build_by_type(
+                        fit.topology, fit.nodes, fit.edges, max_enlarged_atoms=0
+                    ).info
+                    if info["doubts"] or info["min_contact"] < CLASH_FRACTION:
+                        continue
+                else:
+                    info = builder.build_by_type(
+                        fit.topology, fit.nodes, fit.edges
+                    ).info
+            except PeriodicBuildError:
+                continue
+            # The parallel builder reports the sum for the whole cell.
+            strain = STRETCH_WEIGHT * info["relax_obj"] / len(info["junctions"])
+            answer = replace(fit, strain=strain, contact=info["min_contact"])
+            clash, cost, room = _faults(answer)
+            built.append(((clash, cost, len(info["doubts"]), room), answer))
+    return [fit for _, fit in sorted(built, key=lambda pair: pair[0])]
+
+
+def _layers(database: Database, neighbors: int) -> list[Topology]:
+    """Return single layers with one node type and enough arms to reach every neighbor."""
+    if not database.download:
+        raise ValueError(
+            "Rods need the layers of RCSR (2dall.txt). "
+            "Enable downloads or supply rcsr_files."
+        )
+    descriptions, errors = database.rcsr.descriptions(2)
+    if not descriptions or errors:
+        reason = str(errors[0]) if errors else "No layers found."
+        raise ValueError(f"Rods need the layers of RCSR (2dall.txt). {reason}")
+    nets = []
+    for name, desc in descriptions.items():
+        if (
+            len(desc.nodes) != 1
+            or desc.copies not in (1, None)
+            or not 3 <= desc.nodes[0].coordination_number <= neighbors
+        ):
+            continue
+        try:
+            net = database.get_topology(name)
+        except NetConnectivityError:
+            continue
+        if (
+            net.periodicity == 2
+            and len(net.unique_node_types) == 1
+            and _is_single(net)
+        ):
+            nets.append(net)
+    return nets
+
+
+def _directions(net: Topology, arms: NDArray[np.float64], width: int) -> float:
+    """Return the least RMSD of the projected arms, or infinity if a neighbor goes bare."""
+    if net.periodicity == 1:
+        # Flipping every second sheet lets two unlike faces meet their own kind.
+        if np.any(np.abs(arms[:, 2]) < _MIN_PROJECTION):
+            return np.inf
+        for sign in (-1, 1):
+            count = np.count_nonzero(arms[:, 2] * sign > 0)
+            if not count or count % width:
+                return np.inf
+        return 0.0
+    if np.any(np.linalg.norm(arms[:, :2], axis=1) < _MIN_PROJECTION):
+        return np.inf
+    edges = np.array(
+        [n.distance_vector for n in net.neighbor_list[net.node_indices[0]]]
+    )
+    # As in find_orientations, turn the rod over as well as about its axis.
+    angles = np.arctan2(arms[:, 1], arms[:, 0])
+    turns = np.radians(np.arange(0, 360, ROD_ROTATION_STEP))
+    rotated = np.vstack((angles, -angles))[:, None, :] + turns[None, :, None]
+    delta = rotated.reshape(-1, len(arms))[:, :, None] - np.arctan2(
+        edges[:, 1], edges[:, 0]
+    )
+    cosines = np.cos(delta)
+    nearest = cosines.round(6).argmax(axis=2)
+    usable = np.ones(len(nearest), dtype=bool)
+    for i in range(len(edges)):
+        counts = np.count_nonzero(nearest == i, axis=1)
+        usable &= (counts > 0) & (counts % width == 0)
+    if not usable.any():
+        return np.inf
+    # A square can become a narrow rhombus. The angle to an edge as
+    # drawn tells which layer to try first, not how far a bond must bend.
+    squared = 2 - 2 * cosines[usable].max(axis=2)
+    return float(np.sqrt(squared.mean(axis=1).min()))

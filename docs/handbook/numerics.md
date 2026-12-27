@@ -408,13 +408,16 @@ say nothing about the fit: in a perfect ZIF-8, the connection points of zinc are
 
 ## Which nets suit blocks
 
-`rank_nets` tries nets in three steps, see `src/pormake/ranking/nets.py`. All constants are there.
+For finite blocks `rank_nets` tries nets in three steps. The limits for both searches are in `src/pormake/ranking/nets.py`.
 
 | Constant | Value | Meaning and reason |
 | --- | --- | --- |
 | `max_slots` | 200 | Nets with more nodes and edges in a cell are left out. Building one takes 5 to 15 seconds with a linker of 30 atoms |
 | `n_stretched` | 100 | So many nets are stretched, those that fit best as RCSR draws them. For the 22 crystals of the [check](verification.md#check-the-ranking-of-nets), the right one is among the first 8 |
-| `n_built` | 20 | So many of these are built, those that fit best after they were stretched. For the same crystals, the right one is among the first 11 |
+| `_FINITE_BUILDS` | 20 | Default for `n_built` with finite blocks. For the same crystals, the right net is among the first 11 after stretching |
+| `_PERIODIC_BUILDS` | 3 | Default for `n_built` with a rod or sheet. Each trial can take seconds even after comparing directions |
+| `_ENLARGE_UP_TO` | 2 | The largest number of rods in a cell for which larger cells are tried. One or two rods have little room to take turns. With more, searching four cells can take minutes |
+| `_MIN_PROJECTION` | 1e-3 | Smallest projection of a unit bond vector across the rod or sheet. As in `find_orientations`, shorter ones have no reliable direction |
 | `_SAME_RMSD` | 0.01 | Nets whose RMSD differs by less are equal, and the simpler one comes first |
 | `_SAME_STRAIN` | 0.1 | The same for the strain: a gap of 0.03 ångström at every bond. Values of 0.5 and 1 give the crystals below the same places within two |
 | `_SAME_CONTACT` | 0.1 | The same for the closest contact, which decides between equal strains |
@@ -428,6 +431,23 @@ the blocks have settled, it has the least strain of all.
 Some nets are not tried. Different blocks must alternate, so a net is left out if that is impossible on
 it: `tfz` came first for copper paddle wheels and BTC, with paddle wheels bonded to each other. Nets that
 consist of several separate ones and names with `-b` whose plain name is found are left out, too.
+
+One rod has the same period on every node. Turn it about its axis in the same 5 degree steps as
+the builder, also turned over. Project the bonds to its connection points across the axis. Assign
+each to the nearest edge, comparing cosines to six places as the builder does. Every neighbor
+needs a whole number of linker ends per period. A linker with four connection points takes two
+at a time. For a sheet each face must meet this rule, but one may have more points than the other
+because alternate sheets can turn over.
+
+For a rod, take layers with one node type. Try the fewest edge classes first. Compare the RMSD
+of the projected unit vectors in steps of twice the turn step in radians, so small differences
+favor smaller cells, then compare RMSD itself. Even a large RMSD can work because the layer can
+change shape. A square can become a narrow rhombus.
+
+For cells above the limit for enlargement, keep only results without doubts in the given cell.
+The builder would stop there too. As in the builder, multiply the sum of the squared gap and bend
+errors (`relax_obj`) by `STRETCH_WEIGHT` and divide by the number of junctions for the strain.
+Overlapping structures come last. Within the same strain prefer fewer doubts, then more room.
 
 ## Which blocks suit a place in a crystal
 
