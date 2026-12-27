@@ -60,9 +60,13 @@ class Linker:
     ----------
     sites : Sites
         Connection points, an even number. ``NO_LINKER`` for none.
+    more_turns : bool
+        Try both orders even for equal ends and let an offset linker
+        turn away from its first orientation during refinement.
     """
 
     sites: Sites
+    more_turns: bool = False
 
     @property
     def size(self) -> int:
@@ -107,9 +111,12 @@ class Linker:
     def splits(self) -> list[tuple[tuple[int, ...], tuple[int, ...]]]:
         """list of tuple: All ways to divide the points into two ends.
 
-        If a linker is the same after its two ends were exchanged, there is one.
+        If the ends match, try one order first. Exchanging them can still
+        put other atoms on the opposite side of the axis.
         """
-        if self.sites is NO_LINKER or self.has_equal_ends:
+        if self.sites is NO_LINKER or (
+            not self.more_turns and self.has_equal_ends
+        ):
             return [((0,), (1,))]
         everything = range(2 * self.size)
         return [
