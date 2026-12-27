@@ -423,9 +423,14 @@ def _normal_beside(
 
 
 def _bonded(bb: BuildingBlock) -> list[list[int]]:
-    """Return, for every atom of a block, the atoms it is bonded to."""
+    """Return, for every atom of a block, the atoms it is bonded to.
+
+    Bonds without a length, which have no direction, are left out.
+    """
     bonded: list[list[int]] = [[] for _ in range(bb.n_atoms)]
-    for i, j in bb.bonds:
+    bonds, places = bb.bonds.reshape(-1, 2), bb.atoms.positions
+    lengths = np.linalg.norm(places[bonds[:, 1]] - places[bonds[:, 0]], axis=1)
+    for i, j in bonds[lengths > SAME_SIDE]:
         bonded[i].append(int(j))
         bonded[j].append(int(i))
     return bonded
@@ -439,8 +444,11 @@ def _group_normal(
 ) -> NDArray[np.float64]:
     """Return the unit normal of the group next to a connection point.
 
-    ``atom`` is the one that ``point`` is attached to.
+    ``atom`` is the one that ``point`` is attached to. An ion in the middle of a ring
+    can be at the same place, and then there is no group next to the point.
     """
+    if np.linalg.norm(positions[point] - positions[atom]) < SAME_SIDE:
+        return np.zeros(3)
     previous = point
     others = [k for k in bonded[atom] if k != previous]
     while others:
@@ -747,16 +755,35 @@ def outward_directions(
     """Return unit vectors towards the connection points, shape (n, 3).
 
     Each starts at the middle of the atoms behind the point. At a rod or sheet
-    the anchor belongs to one period. Open ends have no direction.
+    the anchor belongs to one period. Open ends have no direction. Where there is
+    none for another reason, see :func:`have_directions`, any vector is returned.
     """
     match block:
         case BuildingBlock() if block.has_several_bonds:
-            return unit([_arm(block, k, a) for k, a in enumerate(anchors)])
+            arms = np.array([_arm(block, k, a) for k, a in enumerate(anchors)])
         case BuildingBlock() | PeriodicBlock():
-            return unit(
+            arms = (
                 block.connection_points
                 - block.atoms.positions[np.asarray(anchors, dtype=int)]
             )
+    arms[np.linalg.norm(arms, axis=1) < SAME_SIDE] = REFERENCE
+    return unit(arms)
+
+
+def have_directions(block: Block) -> NDArray[np.bool_]:
+    """Tell which connection points say where a neighbor is.
+
+    A point in the middle of the atoms behind it does not. That is so at both sides
+    of a joint between a ring and an ion in the middle of it.
+    """
+    match block:
+        case BuildingBlock():
+            places = block.atoms.positions
+            middles = [places[atoms].mean(axis=0) for atoms in block.holders]
+            arms = block.connection_points - np.reshape(middles, (-1, 3))
+            return np.asarray(np.linalg.norm(arms, axis=1) > _NO_DIRECTION)
+        case PeriodicBlock():
+            return np.ones(block.n_connection_points, dtype=bool)
 
 
 def axis_frame(axis: ArrayLike) -> NDArray[np.float64]:
