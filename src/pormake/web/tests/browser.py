@@ -43,6 +43,8 @@ BROWSER = OTHER or next(
 PATIENCE = 120
 # What the browser writes while it runs, in the folder of its settings.
 LOG = "browser.log"
+# What Chrome writes about each connection, one event per line.
+NETWORK_LOG = "network.json"
 # The 3D view draws nothing, or it draws without a graphics processor, so that
 # the pictures are the same on every computer.
 NO_DRAWING = ["--disable-gpu"]
@@ -120,6 +122,7 @@ class CheckedPage:
 
         A check gives up what it waits for by itself. If no result comes even
         so, the run ends, and the checks that are left say what the browser did.
+        A check that failed also says which files Chrome did not get, and why.
         """
         self.app = Application()
         self.asked.clear()
@@ -136,6 +139,8 @@ class CheckedPage:
                             name, result = self.results.get(
                                 timeout=2 * PATIENCE
                             )
+                            if result != "ok":
+                                result += _lost_files(folder)
                             results[name] = result
                     except queue.Empty:
                         left = [n for n in self.names if n not in results]
@@ -173,6 +178,32 @@ def _last_words(folder, n_lines=8):
     return "".join(f"\n{line[:300]}" for line in shown)
 
 
+def _lost_files(folder):
+    """Return the files that Chrome did not get until now, with its reasons.
+
+    The page only learns that a file is missing. The first line of the log says
+    which number means which error.
+    """
+    log = Path(folder, NETWORK_LOG)
+    if not log.exists():
+        return ""
+    names, files, lost = {}, {}, {}
+    with log.open(encoding="utf-8", errors="replace") as events:
+        for event in events:
+            if found := re.search(r'"netError":(\{[^}]*\})', event):
+                names = {n: name for name, n in json.loads(found[1]).items()}
+            if not (source := re.search(r'"source":\{"id":(\d+)', event)):
+                continue
+            if url := re.search(r'"url":"(http://127[^"]*)"', event):
+                files[source[1]] = url[1]
+            error = re.search(r'"net_error":(-\d+)', event)
+            if error and source[1] in files:
+                number = int(error[1])
+                reason = names.get(number, number)
+                lost[f"\n{files[source[1]]}: {reason}"] = None
+    return "".join(lost)
+
+
 @contextlib.contextmanager
 def _open(url, folder, flags):
     """Show a page in the browser, without a window, as long as it is needed.
@@ -196,6 +227,7 @@ def _open(url, folder, flags):
         options += ["--disable-background-networking"]
         # Messages of the page, and of processes that end by themselves.
         options += ["--enable-logging=stderr"]
+        options += [f"--log-net-log={Path(folder, NETWORK_LOG)}"]
         options += [f"--user-data-dir={folder}"]
     with Path(folder, LOG).open("wb") as log:
         browser = subprocess.Popen(

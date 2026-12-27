@@ -37,9 +37,11 @@ methods are the same as well. Please check these points:
   structures of this version with older ones in one study. To repeat an old result, take the
   old file from the repository, for example with
   `git show v0.2.3:src/pormake/database/bbs/E14.xyz > E14.xyz`, and load it with
-  `BuildingBlock("E14.xyz")`, or give a folder of such files to `Database(bb_dir=...)`.
+  `BuildingBlock("E14.xyz")`, or give a folder of such files to `Database(bb_dir=...)`. Then
+  build with `settle=False` and `max_enlarged_atoms=0`, because the old blocks settle in cells
+  of another size, too.
 
-  | Material | With the blocks of 0.2.3 (Å) | Now (Å) | Crystal (Å) |
+  | Material | Built by 0.2.3 (Å) | Now (Å) | Crystal (Å) |
   | --- | --- | --- | --- |
   | HKUST-1 | 27.14 | 26.37 | 26.34 |
   | MOF-5 | 26.49 | 25.93 | 25.82 |
@@ -92,7 +94,7 @@ methods are the same as well. Please check these points:
   | --- | --- | --- | --- |
   | ZIF-8 | 16.78 | 16.97 | 17.01 |
   | ZIF-7 | 23.77, 14.56 | 22.86, 15.70 | 22.99, 15.76 |
-  | Faujasite, SiO₂ | 23.57 | 24.35 | 24.26 |
+  | Faujasite, SiO₂ | 23.57 | 24.34 | 24.26 |
 
   The cells of HKUST-1, MOF-5, IRMOF-10, UiO-66 and UiO-67 do not change. Of 114 structures with
   blocks chosen at random among those that fit the nodes, 105 changed. The median of the new
