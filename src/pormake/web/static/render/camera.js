@@ -3,7 +3,7 @@
 // The camera and the light stay in the studio; what turns is the model, which
 // always lies on the table with its lowest point.
 
-import { readNumber, readObject, readPoint, readTurn } from "./check.js";
+import { demand, readNumber, readObject, readPoint, readSpot, readTurn } from "./check.js";
 import { HIDDEN } from "./scene.js";
 import {
   add, clamp, conjugate, dot, interpolate, multiply, multiplyMatrices, normalize, perspective, rotate, scale, subtract,
@@ -25,26 +25,41 @@ export const ALONG_C = turnAbout([0, 1, 0], 6 * DEGREE);
 // Where another page wants the camera to be: what is not given is left out.
 export function readPlace(place) {
   const what = "The place of the camera";
-  readObject(place, ["turn", "target", "distance", "elevation"], what);
+  readObject(place, ["turn", "target", "distance", "elevation", "offset"], what);
   const readers = {
     turn: (value) => readTurn(value, "The turn"),
     target: (value) => readPoint(value, "The target"),
     distance: (value) => readNumber(value, "The distance", { low: 0.5 }),
     elevation: (value) => readNumber(value, "The elevation", { low: 0, high: Math.PI / 2 }),
+    offset: (value) => readSpot(value, "The offset"),
   };
   return Object.fromEntries(Object.entries(place).filter(([, value]) => value !== undefined).map(([key, value]) => [key, readers[key](value)]));
+}
+
+// What hands can do, see `Viewer.allow`.
+const ALL = { turn: true, roll: true, pan: true, zoom: true, wheel: true, center: true };
+
+export function readAllowed(changes) {
+  readObject(changes, Object.keys(ALL), "What is allowed");
+  for (const [key, value] of Object.entries(changes)) {
+    const isRight = typeof value === "boolean" || (key === "wheel" && typeof value === "function");
+    demand(isRight, `"${key}" must be true or false${key === "wheel" ? ", or a function that tells it" : ""}.`);
+  }
+  return changes;
 }
 
 export class Camera {
   constructor() {
     this.turn = [0, 0, 0, 1]; // from the model to the studio
-    this.target = [0, 0, 0]; // point of the model in the middle of the picture
+    this.target = [0, 0, 0]; // point of the model that stays where it is in the picture
+    this.offset = [0, 0]; // of it from the middle of the picture, in halves of its height
     this.distance = 10;
     this.elevation = 0.23; // of the camera above the table, in radians
     this.tan = Math.tan(HALF_ANGLE);
     this.spin = [0, 0]; // speed of turning about x and y, radians per second
-    this.goal = null; // turn, target and distance to glide to
+    this.goal = null; // turn, target, distance and offset to glide to
     this.aspect = 1;
+    this.ground = null; // returns the scene that the table is below, if it is another one
   }
 
   // Directions of the camera in the studio.
@@ -53,18 +68,28 @@ export class Camera {
     return { right: [1, 0, 0], up: [0, c, -s], back: [0, s, c] };
   }
 
+  // The point of the model in the middle of the picture.
+  #middle() {
+    const inverse = conjugate(this.turn);
+    const { right, up } = this.studioAxes;
+    const [x, y] = this.offset.map((v) => v * this.distance * this.tan);
+    return subtract(this.target, rotate(inverse, add(scale(right, x), scale(up, y))));
+  }
+
   // Everything that the shaders need, in the coordinates of the model.
   view(scene, { hasTable = true, shift = [0, 0] } = {}) {
     const inverse = conjugate(this.turn);
     const { right, up, back } = this.studioAxes;
     const axes = { right: rotate(inverse, right), up: rotate(inverse, up), back: rotate(inverse, back) };
-    const eye = add(this.target, scale(axes.back, this.distance));
+    const middle = this.#middle();
+    const eye = add(middle, scale(axes.back, this.distance));
+    const ground = this.ground?.() ?? scene;
     const tan = [this.tan * this.aspect, this.tan];
     const reach = Math.abs(dot(subtract(eye, scene.center), axes.back));
     const near = Math.max(0.05, 0.6 * (reach - scene.radius));
-    const far = reach + 3 * scene.radius + 10;
+    const far = reach + 3 * Math.max(scene.radius, ground.radius) + 10;
     const skyward = rotate(inverse, [0, 1, 0]);
-    const height = hasTable ? this.#lowest(scene, skyward) : 0;
+    const height = hasTable ? this.#lowest(ground, skyward) : 0;
     const matrix = viewMatrix(eye, axes.right, axes.up, axes.back);
     return {
       ...axes,
@@ -79,7 +104,7 @@ export class Camera {
       projection: multiplyMatrices(perspective(tan[0], tan[1], near, far, shift), matrix),
       steady: multiplyMatrices(perspective(tan[0], tan[1], near, far), matrix),
       turn: this.turn,
-      target: this.target,
+      middle,
     };
   }
 
@@ -106,18 +131,19 @@ export class Camera {
     const inStudio = add(add(scale(right, x * this.tan * this.aspect), scale(up, y * this.tan)), scale(back, -1));
     const direction = rotate(inverse, inStudio);
     const length = Math.hypot(...direction);
-    return { origin: add(this.target, scale(rotate(inverse, back), this.distance)), direction: scale(direction, 1 / length) };
+    return { origin: add(this.#middle(), scale(rotate(inverse, back), this.distance)), direction: scale(direction, 1 / length) };
   }
 
   // Where a point appears, from (-1, -1) to (1, 1), and its depth.
   project(point) {
     const { right, up, back } = this.studioAxes;
-    const p = rotate(this.turn, subtract(point, this.target));
+    const p = rotate(this.turn, subtract(point, this.#middle()));
     const depth = this.distance - dot(p, back);
     return [dot(p, right) / (depth * this.tan * this.aspect), dot(p, up) / (depth * this.tan), depth];
   }
 
-  // The target and distance that fill the picture with the scene.
+  // The target and distance that fill the picture with the scene, or as much of it
+  // as there is around the place of the target.
   fit({ primitives, nSpheres, count, center, corners = [] }, { margin = 1.12, turn = this.turn } = {}) {
     const { right, up, back } = this.studioAxes;
     const [r, u, b] = [right, up, back].map((axis) => rotate(conjugate(turn), axis));
@@ -125,7 +151,9 @@ export class Camera {
     // a few rounds are needed.
     let target = center;
     let distance = 1;
-    const tan = [this.tan * this.aspect, this.tan].map((v) => v / margin);
+    const { offset } = this;
+    const space = [this.aspect, 1].map((v, k) => Math.max(0.1, v - Math.abs(offset[k])) / margin);
+    const tan = space.map((v) => v * this.tan);
     for (let round = 0; round < 6; round += 1) {
       const sides = [[-Infinity, -Infinity], [-Infinity, -Infinity]];
       const include = (point, radius) => {
@@ -133,8 +161,9 @@ export class Camera {
         const z = dot(f, b) + radius;
         [r, u].forEach((axis, k) => {
           const x = dot(f, axis);
-          sides[k][0] = Math.max(sides[k][0], (x + radius) / tan[k] + z);
-          sides[k][1] = Math.max(sides[k][1], (radius - x) / tan[k] + z);
+          const slant = offset[k] / space[k]; // the camera looks past the target
+          sides[k][0] = Math.max(sides[k][0], (x + radius) / tan[k] + (1 + slant) * z);
+          sides[k][1] = Math.max(sides[k][1], (radius - x) / tan[k] + (1 - slant) * z);
         });
       };
       for (let i = 0; i < count; i += 1) {
@@ -153,15 +182,19 @@ export class Camera {
     return { target, distance: Math.max(distance, 1), turn };
   }
 
+  // At once. What the goal does not name goes on turning or gliding.
   jump(goal) {
     Object.assign(this, goal);
-    this.goal = null;
-    this.spin = [0, 0];
+    if (goal.turn) this.spin = [0, 0];
+    this.goal &&= { ...this.goal, ...goal };
   }
 
   glide(goal) {
-    this.goal = { turn: this.turn, target: this.target, distance: this.distance, ...this.goal, ...goal };
-    this.spin = [0, 0];
+    const { turn, target, distance, offset } = this;
+    // While the model swings, no turn is its goal.
+    const isSwinging = !goal.turn && !this.goal?.turn && Math.hypot(...this.spin) > 0;
+    this.goal = { turn: isSwinging ? null : turn, target, distance, offset, ...this.goal, ...goal };
+    if (goal.turn) this.spin = [0, 0];
   }
 
   // Turns by angles about the horizontal and the upright axis of the studio.
@@ -223,14 +256,18 @@ export class Camera {
     }
     if (this.goal) {
       const share = 1 - Math.exp(-seconds / EASE);
-      const { turn, target, distance } = this.goal;
+      const { turn, target, distance, offset } = this.goal;
       if (turn) this.turn = interpolate(this.turn, turn, share);
       this.target = this.target.map((v, i) => v + share * (target[i] - v));
+      this.offset = this.offset.map((v, i) => v + share * (offset[i] - v));
       this.distance *= (distance / this.distance) ** share;
       const isThere = (!turn || Math.abs(turn.reduce((sum, v, i) => sum + v * this.turn[i], 0)) > 1 - 1e-7)
         && Math.hypot(...subtract(this.target, target)) < 2e-4 * this.distance
-        && Math.abs(this.distance / distance - 1) < 2e-4;
-      if (isThere) this.jump({ turn: turn ?? this.turn, target, distance });
+        && Math.abs(this.distance / distance - 1) < 2e-4
+        && this.offset.every((v, i) => Math.abs(v - offset[i]) < 1e-4);
+      if (isThere) {
+        Object.assign(this, { turn: turn ?? this.turn, target, distance, offset, goal: null });
+      }
       isMoving = true;
     }
     return isMoving;
@@ -238,12 +275,15 @@ export class Camera {
 }
 
 // Connects a camera with an element. `actions` holds what the page wants to
-// know: `moved()`, `picked(x, y)`, `centered(x, y)` and `reset()`.
+// know: `moved()`, `picked(x, y)`, `centered(x, y)`, `reset()`, and `zoomed(factor)`,
+// which returns whether the page does it. What `allowed` forbids is left to the
+// page: nobody hears of it here, and the browser does with it what it usually does.
 export class Controls {
   constructor(element, camera, actions) {
     Object.assign(this, { element, camera, actions });
     this.pointers = new Map();
     this.limits = [1, 1000];
+    this.allow(ALL);
     this.stop = new AbortController();
     const { signal } = this.stop;
     const on = (type, handler, options = {}) => element.addEventListener(type, handler, { signal, ...options });
@@ -256,9 +296,22 @@ export class Controls {
     // else enlarges the whole page. On a touch screen, the pointers tell it.
     on("gesturestart", (event) => this.#gesture(event), { passive: false });
     on("gesturechange", (event) => this.#gesture(event), { passive: false });
-    on("dblclick", (event) => actions.centered(...this.#place(event)));
-    on("contextmenu", (event) => event.preventDefault());
+    on("dblclick", (event) => { if (this.allowed.center) actions.centered(...this.#place(event)); });
+    on("contextmenu", (event) => { if (this.allowed.pan) event.preventDefault(); });
     on("keydown", (event) => this.#key(event));
+  }
+
+  allow(changes) {
+    this.allowed = { ...this.allowed, ...changes };
+    const { turn, roll, pan, zoom } = this.allowed;
+    this.element.classList.toggle("view-no-finger", !turn);
+    this.element.classList.toggle("view-no-fingers", !(roll || pan || zoom));
+  }
+
+  // Takes away the classes that `allow` gave.
+  end(reason) {
+    this.stop.abort(reason);
+    this.element.classList.remove("view-no-finger", "view-no-fingers");
   }
 
   get isReduced() {
@@ -292,8 +345,10 @@ export class Controls {
     if (this.pointers.size === 2) {
       this.#pinch(before, [...this.pointers.values()], height);
     } else if (event.shiftKey || event.buttons & 6) {
+      if (!this.allowed.pan) return;
       this.camera.panBy((2 * dx) / height, (-2 * dy) / height);
     } else {
+      if (!this.allowed.turn) return;
       const angles = [(dy / height) * 3.4, (dx / height) * 3.4];
       this.camera.rotateBy(...angles);
       const seconds = Math.max(0.001, (event.timeStamp - this.lastMove) / 1000);
@@ -305,20 +360,38 @@ export class Controls {
 
   #pinch([a, b], [c, d], height) {
     const [before, after] = [[b.x - a.x, b.y - a.y], [d.x - c.x, d.y - c.y]];
-    const factor = Math.hypot(...after) / Math.max(1, Math.hypot(...before));
-    this.camera.scaleBy(factor, this.limits);
-    this.camera.rollBy(Math.atan2(before[1], before[0]) - Math.atan2(after[1], after[0]));
-    this.camera.panBy((c.x + d.x - a.x - b.x) / height, -(c.y + d.y - a.y - b.y) / height);
+    this.#scale(Math.hypot(...after) / Math.max(1, Math.hypot(...before)));
+    this.#roll(Math.atan2(before[1], before[0]) - Math.atan2(after[1], after[0]));
+    if (this.allowed.pan) this.camera.panBy((c.x + d.x - a.x - b.x) / height, -(c.y + d.y - a.y - b.y) / height);
+  }
+
+  #scale(factor) {
+    if (this.allowed.zoom && !this.actions.zoomed(factor)) this.camera.scaleBy(factor, this.limits);
+  }
+
+  #zoom(factor) {
+    if (!this.actions.zoomed(factor)) this.camera.zoomBy(factor, this.limits);
+  }
+
+  #roll(angle) {
+    if (this.allowed.roll) this.camera.rollBy(angle);
+  }
+
+  // Whether the wheel, or two fingers beside the screen, are for the model.
+  #isWheelHere(event) {
+    const { wheel } = this.allowed;
+    return typeof wheel === "function" ? Boolean(wheel(event)) : wheel;
   }
 
   #gesture(event) {
+    if (!this.pointers.size && !((this.allowed.zoom || this.allowed.roll) && this.#isWheelHere(event))) return;
     event.preventDefault();
     const { scale = 1, rotation = 0 } = event;
     const last = event.type === "gesturestart" || !this.gesture ? { scale: 1, rotation: 0 } : this.gesture;
     this.gesture = { scale, rotation };
     if (this.pointers.size) return;
-    this.camera.scaleBy(scale / last.scale, this.limits);
-    this.camera.rollBy(((last.rotation - rotation) * Math.PI) / 180);
+    this.#scale(scale / last.scale);
+    this.#roll(((last.rotation - rotation) * Math.PI) / 180);
     this.actions.moved();
   }
 
@@ -336,26 +409,31 @@ export class Controls {
   }
 
   #wheel(event) {
+    if (!this.allowed.zoom || !this.#isWheelHere(event)) return;
     event.preventDefault();
     // In pixels, lines or pages.
     const unit = [1, 30, 240][event.deltaMode];
-    this.camera.zoomBy(Math.exp(clamp(-event.deltaY * unit, -240, 240) * (event.ctrlKey ? 0.01 : 0.0022)), this.limits);
+    this.#zoom(Math.exp(clamp(-event.deltaY * unit, -240, 240) * (event.ctrlKey ? 0.01 : 0.0022)));
     this.actions.moved();
   }
 
   #key(event) {
     if (event.target !== this.element || event.ctrlKey || event.metaKey || event.altKey) return;
-    const { camera } = this;
+    const { camera, allowed } = this;
     const step = (10 * Math.PI) / 180;
+    const pan = allowed.pan && ((x, y) => camera.panBy(x, y));
+    const turn = allowed.turn && ((x, y) => camera.stepBy(x, y));
+    const zoom = allowed.zoom && ((factor) => this.#zoom(factor));
+    const arrow = (x, y) => (event.shiftKey ? pan && (() => pan(0.1 * x, 0.1 * y)) : turn && (() => turn(-step * y, step * x)));
     const actions = {
-      ArrowLeft: () => (event.shiftKey ? camera.panBy(-0.1, 0) : camera.stepBy(0, -step)),
-      ArrowRight: () => (event.shiftKey ? camera.panBy(0.1, 0) : camera.stepBy(0, step)),
-      ArrowUp: () => (event.shiftKey ? camera.panBy(0, 0.1) : camera.stepBy(-step, 0)),
-      ArrowDown: () => (event.shiftKey ? camera.panBy(0, -0.1) : camera.stepBy(step, 0)),
-      "+": () => camera.zoomBy(1.2, this.limits),
-      "=": () => camera.zoomBy(1.2, this.limits),
-      "-": () => camera.zoomBy(1 / 1.2, this.limits),
-      0: () => this.actions.reset(),
+      ArrowLeft: arrow(-1, 0),
+      ArrowRight: arrow(1, 0),
+      ArrowUp: arrow(0, 1),
+      ArrowDown: arrow(0, -1),
+      "+": zoom && (() => zoom(1.2)),
+      "=": zoom && (() => zoom(1.2)),
+      "-": zoom && (() => zoom(1 / 1.2)),
+      0: (pan || turn || zoom) && (() => this.actions.reset()),
     };
     if (!actions[event.key]) return;
     event.preventDefault();

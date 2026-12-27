@@ -32,9 +32,9 @@ export class Painter {
    * @param {string|object} [options.studio] "bright", "dark", "transparent" or
    *   an object like those in `STUDIOS`
    * @param {boolean} [options.isTraced] by path tracing, which takes much longer
-   * @param {number[]} [options.turn] of the camera, like `target`, `distance` and
-   *   `elevation` in `Viewer.look`; without the target or the distance, the parts
-   *   fill the picture
+   * @param {number[]} [options.turn] of the camera, like `target`, `distance`,
+   *   `elevation` and `offset` in `Viewer.look`; without the target or the
+   *   distance, the parts fill the picture
    * @param {AbortSignal} [options.signal] can end the work
    * @returns {Promise<HTMLCanvasElement>}
    */
@@ -73,7 +73,7 @@ export class Painter {
   async #paint(scene, size, { studio, isTraced, place }) {
     const stage = this.#prepare();
     const { gpu, raster } = stage;
-    const camera = Object.assign(new Camera(), { aspect: size.width / size.height, elevation: place.elevation ?? new Camera().elevation });
+    const camera = Object.assign(new Camera(), { aspect: size.width / size.height }, place);
     Object.assign(camera, camera.fit(scene, { turn: place.turn ?? ALONG_B }), place);
     raster.setStudio(studio);
     raster.setScene(scene);

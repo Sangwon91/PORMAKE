@@ -9,6 +9,11 @@
   touch-action: none;
 }
 .view-canvas:active { cursor: grabbing; }
+/* What `Viewer.allow` leaves to the page. A rule of the page for .view-canvas wins. */
+:where(.view-no-finger) .view-canvas { cursor: auto; touch-action: pan-x pan-y; }
+:where(.view-no-finger) .view-canvas:active { cursor: auto; }
+:where(.view-no-fingers) .view-canvas { touch-action: pinch-zoom; }
+:where(.view-no-finger.view-no-fingers) .view-canvas { touch-action: auto; }
 .view-measuring .view-canvas { cursor: crosshair; }
 
 /* Distances and angles over the picture */
