@@ -345,7 +345,7 @@ centre of the linker to either X. Both are in ångström.
 | Linker | Formula | Geometry | Bite | Centre to X |
 | --- | --- | --- | ---: | ---: |
 | `E_oxalate` | C₂O₄ | CUNQOT, DUQCAU, TIQFIJ | 2.676 | 1.626 |
-| `E_dioxidobenzoquinone` | C₆H₂O₄ | Mn and Cd hydranilates | 2.633 | 2.860 |
+| `E_dioxidobenzoquinone` | C₆H₂O₄ | Mn and Cd salts | 2.633 | 2.860 |
 | `E_fluoranilate` | C₆F₂O₄ | La fluoranilate and the two Ba salts | 2.658 | 2.880 |
 | `E_chloranilate` | C₆Cl₂O₄ | Ba chloranilate | 2.644 | 2.867 |
 | `E_bromanilate` | C₆Br₂O₄ | Ba bromanilate | 2.669 | 2.881 |
@@ -373,15 +373,15 @@ of its donor, 0.66 Å from O or 0.71 Å from N. X is the mean of the two
 marks. The reference lengths of 2.10 Å for M–O and 2.12 Å for M–N are
 typical of six-coordinate metals. A change of metal can change the bite angle.
 
-In a crystal, `decompose` puts X at the mean of the actual bond midpoints.
-When exchanging a chelate there, `pormake=donor-radii` alongside
-`pormake=joint-bonds` tells `find_moves` in `src/pormake/rods_sheets/block_net.py`
-to use the metal's measured half of the distance to the donor pair for the
-other half too. This applies when both bonds go to the same metal atom.
-Only X moves in the search. Blocks cut from crystals keep their midpoints.
+In a crystal, `decompose` puts X at the mean of the actual bond midpoints, so
+the arm of the metal atom is half of its distance to the middle of the two donors.
+A linker that takes the place of another one there gets the same distance, wherever
+its own X lies: `find_moves` in `src/pormake/rods_sheets/block_net.py` moves its X
+for the search. This applies when both bonds go to the same metal atom, and to
+linkers of other crystals and of users as well.
 
 With oxalate exchanged for 2,2′-bipyrimidine in KIRFIA, Cu–N is 2.05–2.13 Å
-(2.05–2.07 in DEQFOU). With hydranilate in WECBOX, Mn–O at the new ligand
+(2.05–2.07 in DEQFOU). With `E_dioxidobenzoquinone` in WECBOX, Mn–O at the new ligand
 is about 2.18 Å (2.168 in Table V for the Mn salt). The latter build has
 an overlap elsewhere. Agreement of bond lengths alone cannot rule that out.
 

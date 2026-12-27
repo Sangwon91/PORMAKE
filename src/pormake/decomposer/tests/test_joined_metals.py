@@ -98,6 +98,20 @@ def test_praseodymium_keeps_its_coordination_distance(database, linker):
     np.testing.assert_allclose(bonds, 2.53, atol=0.12)
 
 
+def test_the_point_of_a_new_chelate_does_not_change_the_bonds(database):
+    """Linkers of other crystals and of users have it somewhere else."""
+    parts = pm.decompose(CRYSTALS / "DUQCAU.cif")
+    linker = database.get_bb("E_dioxidobenzoquinone")
+    farther = linker.copy()
+    points = linker.connection_point_indices
+    farther.atoms.positions[points] *= 1.1
+    expected, built = (
+        parts.replace({"E_oxalate": block}).build().atoms.cell.cellpar()
+        for block in (linker, farther)
+    )
+    np.testing.assert_allclose(built, expected, atol=0.01)
+
+
 def test_copper_bipyrimidine_bonds_match_another_crystal(database):
     """DEQFOU has 2.052 to 2.071 Å between Cu and bipyrimidine N."""
     parts = pm.decompose(CRYSTALS / "KIRFIA.cif")

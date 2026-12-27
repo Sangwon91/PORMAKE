@@ -11,7 +11,6 @@ from ..platform.log import logger
 
 # Older blocks may list all close atoms, even when just one is wanted.
 JOINT_BONDS = "pormake=joint-bonds"
-DONOR_RADII = "pormake=donor-radii"
 
 
 def read_building_block_xyz(bb_file: str | Path) -> ase.Atoms:
@@ -88,8 +87,6 @@ def read_building_block_xyz(bb_file: str | Path) -> ase.Atoms:
         if bonds is None:
             raise ValueError(f"{JOINT_BONDS} needs an explicit list of bonds")
         info["joint_bonds"] = True
-        if DONOR_RADII in lines[1].split():
-            info["donor_radii"] = True
     info["cpi"] = connection_point_indices
     info["name"] = name
     info["bonds"] = bonds

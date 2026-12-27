@@ -474,7 +474,6 @@ def test_chelating_linkers(
     block.write(path)
     copy = pormake.BuildingBlock(path)
     assert copy.holders == block.holders
-    assert copy.atoms.info["donor_radii"]
     assert block.find_symmetry(1e-5).symbol == "D2h"
     atoms = block.atoms
     assert atoms[atoms.numbers != 0].get_chemical_formula() == formula

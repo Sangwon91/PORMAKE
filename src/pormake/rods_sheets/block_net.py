@@ -453,13 +453,12 @@ def _shared(block: Block, point: int) -> bool:
 
 
 def _chelate_move(donor: Block, point: int, metal: Block, other: int) -> float:
-    """Match a pair of donors to the mean bond midpoint in a crystal.
+    """Return how far out a pair of donors needs its point at a metal atom.
 
-    The metal's arm is half the distance to the old pair's centre. Give
-    the new pair the same distance along the axis of the joint.
+    The metal atom was cut from a crystal, where its arm is half of the distance to
+    the middle of two donors. The new pair gets the same distance, wherever its own
+    point lies.
     """
-    if not donor.atoms.info.get("donor_radii"):
-        return 0.0
     match donor, metal:
         case BuildingBlock(), BuildingBlock():
             group = donor.holders[point]
