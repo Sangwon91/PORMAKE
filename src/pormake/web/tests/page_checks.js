@@ -43,7 +43,8 @@ const PAIR = { ...describe("P2", 2), note: "hydrogen-bonded pair" };
 const describeRod = (name, n) => ({ name, connection_points: n, formula: "Zn", kind: "rod", periods: [6.8] });
 const SPECIAL = [
   PAIR,
-  describeRod("R2", 2), describeRod("R3", 3), describeRod("R4", 4), describeRod("R6", 6),
+  describeRod("R2", 2), { ...describeRod("R3", 3), nets: ["layer"] }, describeRod("R4", 4),
+  { ...describeRod("R6", 6), nets: ["layer"], builds_on: ["layer"] },
   { name: "S2", connection_points: 2, formula: "Zn", kind: "sheet", periods: [9, 9] },
   { name: "K2", connection_points: 2, formula: "C", kind: "linker", length: 4 },
   { name: "K4", connection_points: 4, formula: "C", kind: "linker" },
@@ -504,8 +505,9 @@ const CHECKS = {
     equal(rows().join(), "N1,N2,N3", "blocks for a net");
     equal($("blocks").querySelector(".group"), null, "headings for a net");
     await open("layer");
-    // The one with an unequal share comes last, but before ordinary blocks.
-    equal(rows().join(), "R3,R6,R4,N1,N2,N3", "blocks for a layer");
+    // The one that can be built on this net comes first, and the one with an unequal
+    // share last, but before ordinary blocks.
+    equal(rows().join(), "R6,R3,R4,N1,N2,N3", "blocks for a layer");
     equal(row("R4").closest("label").textContent.includes("uneven, 4 per 6.80"), true, "mark of the uneven rod");
     await until(() => $("picker-hint").textContent.startsWith("3 rods, and 3 blocks with"), "the number of each");
     $("filter").value = "R6";
@@ -1320,6 +1322,23 @@ const CHECKS = {
     upload("next.cif", "crystal-file");
     await until(() => $("result").hidden, "the end of the result");
     equal($("found-units").childElementCount, 0, "number of units of the last crystal");
+  },
+
+  async sheets_of_a_crystal_keep_their_number() {
+    area("crystal").click();
+    held = /decompositions$/;
+    upload("ring.cif", "crystal-file");
+    const { begin, line, end } = await requested(/decompositions$/);
+    begin();
+    line({ ...describeParts({ filename: "ring.cif" }), selection: { topology: "stack", sheets: 2, nodes: { 0: 0 }, edges: {} } });
+    line({ proof: PROOF });
+    line(REST);
+    end();
+    await until(() => !$("save-parts").disabled, "the parts");
+    $("to-one").click();
+    await until(() => location.search.includes("net=stack"), "the net");
+    equal(location.search.includes("sheets=2"), true, "that there are two kinds of sheets");
+    equal([$("sheets-choice").hidden, $("sheets").value].join(), "false,2", "the choice");
   },
 
   async blocks_that_suit_the_place_of_a_unit_are_found() {

@@ -99,6 +99,7 @@ def _print_periodic_blocks(topology: "Topology", n_shown: int) -> None:
             ),
             key=lambda entry: (
                 entry.n_connection_points % cn > 0,
+                not entry.goes_with(topology.name),
                 topology.name not in entry.nets,
             ),
         )
@@ -109,6 +110,12 @@ def _print_periodic_blocks(topology: "Topology", n_shown: int) -> None:
             share = "" if n % cn == 0 else ", an unequal share per edge"
             if entry.hydrogen_note:
                 share += f"; {entry.hydrogen_note}"
+            if good := [
+                linker
+                for net, linker in entry.combinations
+                if net == topology.name
+            ]:
+                share += f"; builds with {', '.join(good)}"
             print(
                 f"  {entry.name:<14} {entry.formula:<22} {n} connection points "
                 f"per {periods} Å{share}"

@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 
 import pormake as pm
+from pormake.database.net_identity import identify_as
 from pormake.decomposer import DecompositionError
+from pormake.decomposer.blocks_by_type import choose_by_type
 from pormake.decomposer.proof import SETTLED
 from pormake.decomposer.rods import build_rods, shrink
 
@@ -125,6 +127,82 @@ def pillared_sheets():
             across = x / np.sqrt(2)
             positions.append((across, across, sign * (zn_n + z)))
     return ase.Atoms(symbols, positions, cell=[a, a, c], pbc=True)
+
+
+def with_copper(atoms):
+    """Replace the zinc of the second layer."""
+    atoms.numbers[np.flatnonzero(atoms.numbers == 30)[1]] = 29
+
+
+def with_a_turned_layer(atoms):
+    """Turn the second layer by a quarter, with the rings on both of its sides."""
+    atoms.positions[-20:, 0] *= -1
+
+
+def with_rings_across(atoms):
+    """Turn the rings below the second layer by a quarter."""
+    atoms.positions[-10:, 0] *= -1
+
+
+@pytest.mark.parametrize(
+    ("n_layers", "changed", "n_sheets"),
+    [
+        (1, None, 1),
+        (3, None, 1),
+        (2, with_a_turned_layer, 1),
+        (2, with_copper, 2),
+        (2, with_rings_across, 2),
+    ],
+    ids=["one", "three equal ones", "turned", "another metal", "another shape"],
+)
+def test_a_stack_of_sheets_has_the_net_that_builds_it(
+    n_layers, changed, n_sheets
+):
+    """The chain in RCSR winds around others, and no sheet can lie on it."""
+    atoms = pillared_sheets() * (1, 1, n_layers)
+    if changed:
+        changed(atoms)
+    parts = pm.decompose(atoms)
+    assert parts.net.names == ("stack",)
+    assert parts.net.certainty == "proven"
+    assert parts.net.is_stack
+    assert parts.verify().is_reproduced
+
+    choice = parts.net.blocks_by_type
+    assert choice.topology.n_nodes == n_sheets
+    assert choice.replaced == ()
+    again = pm.PeriodicBuilder().build_by_type(
+        choice.topology, choice.node_bbs, choice.edge_bbs
+    )
+    assert again.info["doubts"] == []
+    assert len(again.atoms) * n_layers == len(atoms) * n_sheets
+    assert again.atoms.cell.volume * n_layers == pytest.approx(
+        atoms.cell.volume * n_sheets, rel=1e-3
+    )
+
+
+def test_a_chain_of_finite_nodes_is_no_stack():
+    """It keeps the name that the databases have."""
+    chain = pillared_sheets()
+    c = chain.cell[2, 2]
+    chain.numbers[1:3] = 17
+    chain.positions[1:3] = [(2.2, 0, 0), (-2.2, 0, 0)]
+    chain.set_cell([12, 12, c])
+    net = pm.decompose(chain).net
+    assert net.periodicity == 1
+    assert not net.is_stack
+    assert "lcw_component_3" in net.names
+
+
+def test_a_net_with_a_larger_cell_gets_a_unit_for_every_type():
+    """One cell of the crystal reaches only one of two nodes."""
+    parts = pm.decompose(pillared_sheets())
+    (sheet,) = parts.units
+    net = pm.stack(2)
+    found = identify_as(parts.net.graph, net).correspondences["stack"]
+    choice = choose_by_type(net, found, [sheet], [None])
+    assert choice.nodes == {0: sheet, 1: sheet}
+    assert choice.edges == {}
 
 
 @pytest.mark.parametrize(

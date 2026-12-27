@@ -895,9 +895,11 @@ function sortRows() {
   const measure = (name) => {
     if (hasShape(place, name)) return fitOf(place, name) ?? Infinity;
     if (repeats(name)) {
-      // Those of crystals with this net come first, and then the order of find_periodic_blocks.
-      const { nets = [], order = 0 } = factsOf(name);
-      return (isUneven(place, name) ? 2 : Number(!nets.includes(state.net.name))) * 10000 + order;
+      // Those that can be built on this net come first, then others of crystals with this
+      // net, and then the order of find_periodic_blocks.
+      const { nets = [], builds_on: good = [], order = 0 } = factsOf(name);
+      const nearest = [good, nets].findIndex((list) => list.includes(state.net.name));
+      return (isUneven(place, name) ? 3 : nearest < 0 ? 2 : nearest) * 10000 + order;
     }
     // Those that fit only over several periods come last.
     const { length, connection_points: n } = factsOf(name);
@@ -1673,14 +1675,14 @@ function forgetCrystal() {
 }
 
 // Opens a net with the units of a crystal on it.
-async function openParts(topology, wanted, files) {
+async function openParts(topology, sheets, wanted, files) {
   openArea("one");
   for (const [name, text] of Object.entries(files)) {
     if (isNetFile(name)) state.netFiles.set(name, text);
     else state.uploads.set(name, { ...state.uploads.get(name), text });
   }
   storeFiles();
-  openNet(newSpec(topology), wanted);
+  openNet({ ...newSpec(topology), sheets }, wanted);
   await opening;
   $("net-form").scrollIntoView({ block: "nearest" });
 }

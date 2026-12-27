@@ -18,6 +18,7 @@ from ..nets.rcsr import RcsrError, TopologyNotFoundError
 from ..nets.subgroups import lower_symmetry, maximal_subgroups, to_p1
 from ..nets.topology import Topology
 from ..rods_sheets.mixed_nets import list_strands
+from ..rods_sheets.periodic_builder import STACK as STACK
 from ..rods_sheets.periodic_builder import stack
 from .messages import (
     Facts,
@@ -27,8 +28,6 @@ from .messages import (
     collect_warnings,
 )
 
-#: Name of the net that :func:`pormake.stack` makes. No database has it.
-STACK = "stack"
 #: The step that gives up all symmetry at once.
 P1 = "P1"
 MAX_SHEETS = 9

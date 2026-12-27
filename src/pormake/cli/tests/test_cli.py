@@ -525,10 +525,29 @@ def test_impossible_rods_are_explained(
 @pytest.mark.parametrize(
     ("net", "listed", "missing"),
     [
-        ("hcb", r"Zn-MOF-74 +C3O9Zn3 +6 connection points per 6\.80 Å", "S"),
-        ("sql", r"Al-MIL-53 +C4H2Al2O10 +4 connection points per 6\.63 Å", "S"),
-        ("sql", r"R11 .* Å; lacks the H atoms of R52, R1009", "S"),
-        ("stack", r"S1 +\w+ +\d+ connection points per [\d.]+ x [\d.]+ Å", "R"),
+        (
+            "hcb",
+            r"Zn-MOF-74 +C3O9Zn3 +6 connection points per 6\.80 Å; "
+            "builds with dobdc-ring",
+            "S",
+        ),
+        (
+            "sql",
+            r"Al-MIL-53 +C4H2Al2O10 +4 connection points per 6\.63 Å; "
+            "builds with E14, E19",
+            "S",
+        ),
+        (
+            "sql",
+            r"R11 .* Å; lacks the H atoms of R52, R1009; builds with E14",
+            "S",
+        ),
+        (
+            "stack",
+            r"S14 +\w+ +2 connection points per [\d.]+ x [\d.]+ Å; "
+            "builds with E111, E14",
+            "R",
+        ),
     ],
 )
 def test_topology_lists_the_rods_and_sheets_that_fit(
@@ -542,6 +561,15 @@ def test_topology_lists_the_rods_and_sheets_that_fit(
     assert re.search(
         r"^  and \d+ others, see pormake\.find_", out, re.MULTILINE
     )
+
+
+def test_rods_that_can_be_built_are_listed_first(layers, capsys):
+    """The others of crystals with this net may need a second linker."""
+    assert cli.main(["topology", "hcb", "--fits", "40"]) == 0
+    rods = re.findall(r"^  R\d+ .*$", capsys.readouterr().out, re.MULTILINE)
+    can_be_built = ["; builds with " in rod for rod in rods]
+    assert can_be_built == sorted(can_be_built, reverse=True)
+    assert {True, False} == set(can_be_built)
 
 
 def test_other_nets_do_not_mention_rods(capsys):

@@ -7,10 +7,21 @@ from functools import cached_property
 from typing import override
 
 from ..database import Database
-from ..database.net_identity import Correspondence, NetIdentity, identify
+from ..database.net_identity import (
+    Correspondence,
+    NetIdentity,
+    identify,
+    identify_as,
+)
 from ..nets.periodic_graph import PeriodicGraph
 from ..nets.topology import Topology
-from .blocks_by_type import BlocksByType, choose_by_type, units_on_net
+from ..rods_sheets.periodic_builder import stack
+from .blocks_by_type import (
+    BlocksByType,
+    choose_by_type,
+    choose_for_stack,
+    units_on_net,
+)
 from .crystal import Crystal
 from .errors import DecompositionError
 from .network import Network
@@ -158,9 +169,31 @@ class FrameworkNet(NamedNet):
     @cached_property
     @override
     def identity(self) -> NetIdentity | None:
-        """NetIdentity or None: Which known net this is."""
+        """NetIdentity or None: Which known net this is.
+
+        Sheets on top of each other are the net that :func:`pormake.stack` makes.
+        Databases know chains only as parts of other nets, where they wind around
+        each other as sheets cannot.
+        """
         graph = self.graph
-        return None if graph is None else identify(graph, self.database)
+        if graph is None:
+            return None
+        if self.is_stack:
+            return identify_as(graph, stack())
+        return identify(graph, self.database)
+
+    @cached_property
+    def is_stack(self) -> bool:
+        """bool: Whether this is one sheet after the other, joined by linkers."""
+        graph = self.graph
+        return (
+            graph is not None
+            and all(
+                len(self.units[f][0].shape.lattice) == 2
+                for f in self.network.vertices
+            )
+            and identify_as(graph, stack()).name is not None
+        )
 
     @cached_property
     def _correspondence(self) -> Correspondence | None:
@@ -283,6 +316,8 @@ class FrameworkNet(NamedNet):
             slots of one type hold different units, with the reason.
         """
         vertices, edges = self._placed_units
+        if self.graph is not None and self.is_stack:
+            return choose_for_stack(self.graph, vertices, edges)
         if self.name is None or self.identity is None:
             raise DecompositionError("The net has no known name.")
         correspondence = self.identity.correspondences.get(self.name)

@@ -35,7 +35,7 @@ from .catalog import block_files, block_structure, describe_block, net_cgd
 from .changes import Changes, change, write_caps, write_changes
 from .crystals import crystal_cif
 from .messages import Facts, SelectionError, allow_more, collect_warnings
-from .nets import format_edge_type
+from .nets import MAX_SHEETS, format_edge_type
 from .python_code import quote, write_load
 
 if TYPE_CHECKING:
@@ -447,7 +447,7 @@ def _find_selection(parts: "Decomposition") -> Facts:
     numbers = {id(unit): k for k, unit in enumerate(parts.units)}
     try:
         return _choose_known_net(parts, numbers)
-    except DecompositionError:
+    except (DecompositionError, SelectionError):
         # Without a name, or with different units on slots of one type.
         pass
     try:
@@ -459,8 +459,12 @@ def _find_selection(parts: "Decomposition") -> Facts:
 def _choose_known_net(parts: "Decomposition", numbers: dict[int, int]) -> Facts:
     """Return the blocks by the types of a known net."""
     choice = parts.net.blocks_by_type
+    n_sheets = choice.topology.n_nodes if parts.net.is_stack else 1
+    if n_sheets > MAX_SHEETS:
+        raise SelectionError(f"The stack has {n_sheets} different sheets.")
     return {
         "topology": parts.net.name,
+        "sheets": n_sheets,
         "nodes": {
             str(t): numbers[id(unit)] for t, unit in choice.nodes.items()
         },

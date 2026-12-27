@@ -1,8 +1,11 @@
 """Crystals from the literature have the nets that were published for them."""
 
+import functools
+
 import pytest
 
-from .reference_crystals import ANSWERS, FOLDER, crystals, taken_apart
+from .reference_crystals import ANSWERS, FOLDER, crystals
+from .reference_crystals import taken_apart as shared
 
 _CONVENTIONS = {
     "single-node": "single-node",
@@ -17,6 +20,12 @@ _EXPECTED_FAILURES = {
     ("CPO-27-Mg", "rod, points of extension"): "msf counts the phenol oxygen "
     "as a point of extension, too; etb is the older name without it",
 }
+
+
+@functools.lru_cache(maxsize=8)
+def taken_apart(*args):
+    """Return parts of its own, as they keep the names that are found here."""
+    return shared.__wrapped__(*args)
 
 
 def published(names=None):

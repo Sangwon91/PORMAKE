@@ -85,16 +85,16 @@ In MOF-74 and MIL-53 the metal atoms form chains without an end. No finite node 
 
 ```python
 for entry in pm.find_periodic_blocks(kind="rod", metals="Fe", linker="E14"):
-    print(entry.name, entry.formula, entry.nets, entry.linkers, entry.refcode, entry.doi)
+    print(entry.name, entry.formula, entry.combinations, entry.refcode, entry.doi)
 
 framework = pm.PeriodicBuilder().build_by_type(
-    database.get_topo("sql"),  # one of entry.nets
+    database.get_topo("sql"),  # the net of a combination
     {0: database.get_bb("R52")},
     {(0, 0): database.get_bb("E19")},
 )
 ```
 
-`metals`, `linker`, `net` and `n_connection_points` narrow the list, which starts with the most common ones. The linker there is the one in the known crystal, and others that end in the same atoms often fit as well. The solvent of these crystals was removed, also from metal atoms. Hydrogen on bridging oxygen is missing in some of them. `entry.hydrogen_note` names the complete rod where one is known: `R11` is an iron rod of MIL-53 that lacks the OH hydrogens of `R52`. Where the note is empty, compare `entry.formula` with the known one. Units with a known name are `Zn-MOF-74` with `dobdc-ring` on `hcb`, `Al-MIL-53` with `E14` on `sql`, and the sheet `Zn2-bdc2` with the pillar `dabco` on `pm.stack()`. A search that finds nothing can run for more than a minute; `seconds=20` ends it with a `PeriodicBuildError`. `build_all(net, blocks)`, with `blocks` from `make_bbs_by_type(...)` of the same builder, returns all arrangements that were found, the best first.
+`metals`, `linker`, `net` and `n_connection_points` narrow the list, which starts with the most common ones. `entry.combinations` has the pairs of net and linker that were built without doubts; with `net` or `linker`, blocks that have such a pair come first. `entry.nets` and `entry.linkers` are those of the known crystals, where a second linker may be necessary. Others that end in the same atoms often fit as well. The solvent of these crystals was removed, also from metal atoms. Hydrogen on bridging oxygen is missing in some of them. `entry.hydrogen_note` names the complete rod where one is known: `R11` is an iron rod of MIL-53 that lacks the OH hydrogens of `R52`. Where the note is empty, compare `entry.formula` with the known one. Units with a known name are `Zn-MOF-74` with `dobdc-ring` on `hcb`, `Al-MIL-53` with `E14` on `sql`, and the sheet `Zn2-bdc2` with the pillar `dabco` on `pm.stack()`, which is called `stack` in `entry.nets`. A search that finds nothing can run for more than a minute; `seconds=20` ends it with a `PeriodicBuildError`. `build_all(net, blocks)`, with `blocks` from `make_bbs_by_type(...)` of the same builder, returns all arrangements that were found, the best first.
 
 If neighboring rods have to be turned in different ways, the framework has 2 or 4 cells of the net, which `info["supercell"]` tells. `max_enlarged_atoms=0` keeps one cell. A `max_bend` above 10° after that means that the linker does not suit the rod.
 

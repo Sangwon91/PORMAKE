@@ -1032,6 +1032,19 @@ R11 C4Fe2O10 4 ('sql',) POJTUE incomplete
 R1006 C6H6Fe2N24 6 ('hxl',) ZARTAP02
 ```
 
+A net and a linker of the same crystals do not always go together: many crystals have a second linker, or a rod that is bent a little. `combinations` lists those that PORMAKE can build without doubts. If you ask for a net or a linker, these blocks come first, and `goes_with` tells it for one of them:
+
+```python
+rod = pm.find_periodic_blocks(kind="rod", metals="Ga", net="kgm")[0]
+print(rod.name, rod.nets, rod.linkers, rod.combinations)
+print(rod.goes_with(net="sql", linker="E14"), rod.goes_with(net="kgm"))
+```
+
+```text
+R12 ('sql', 'kgm') ('E14',) (('sql', 'E14'),)
+True False
+```
+
 `database.get_bb("R1")` loads one by its name, like any other block. Each entry names the crystal that it was cut from (`source`, `doi`). They are from CoRE MOF 2019, where the solvent was removed, also from metal atoms.
 
 X-rays hardly see hydrogen, so some crystals lack it. `R11` and `R52` are the same rod, but only `R52` has the hydrogen on the oxygen atoms between the iron atoms. `hydrogen` tells which one is `"complete"`, if the charge of the metal atoms tells it, and `twins` names the others. The complete one comes first.
@@ -1378,6 +1391,8 @@ framework = pm.Builder().build_by_type(
 ```text
 pcu {0: Unit: node1 = N16, C6O13Zn4, 6 connection points, 8 per cell} {(0, 0): Unit: linker1 = E14, C6H4, 2 connection points, 24 per cell}
 ```
+
+For a crystal with rods or sheets, `pm.PeriodicBuilder()` has the same method.
 
 If a crystal cannot be described that way, for example because two linkers join the same two nodes, this raises a `DecompositionError` with the reason. `parts.net.units_by_slot` gives the unit for each slot of `parts.net.topology` when units of one type differ.
 

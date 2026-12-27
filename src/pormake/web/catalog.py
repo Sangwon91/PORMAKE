@@ -454,7 +454,8 @@ def describe_entry(entry: PeriodicBlockEntry) -> Facts:
     """Return the same facts of a bundled rod or sheet without its file.
 
     There are too many to open all of them. ``nets`` and ``crystals`` say where it was
-    found, and ``source`` from which crystal it was cut.
+    found, ``builds_on`` on which of these nets it makes a structure without doubts, and
+    ``source`` from which crystal it was cut.
     """
     n = entry.n_crystals
     found = " ".join(
@@ -464,6 +465,7 @@ def describe_entry(entry: PeriodicBlockEntry) -> Facts:
             *([f"with {', '.join(entry.linkers)}"] if entry.linkers else []),
         ]
     )
+    good_nets = list(dict.fromkeys(net for net, _ in entry.combinations))
     facts: Facts = {
         "name": entry.name,
         "connection_points": entry.n_connection_points,
@@ -471,12 +473,21 @@ def describe_entry(entry: PeriodicBlockEntry) -> Facts:
         "kind": entry.kind,
         "periods": list(entry.periods),
         "nets": list(entry.nets),
+        "builds_on": good_nets,
         "crystals": n,
         "source": _source_of(entry),
     }
     if entry.hydrogen_note:
         facts["hydrogen"] = entry.hydrogen_note
-    if note := "; ".join(filter(None, [found, entry.hydrogen_note])):
+    good = ", ".join(
+        f"on {net} with "
+        + ", ".join(
+            linker for each, linker in entry.combinations if each == net
+        )
+        for net in good_nets
+    )
+    good = f"builds {good}" if good else ""
+    if note := "; ".join(filter(None, [found, good, entry.hydrogen_note])):
         facts["note"] = note
     return facts
 

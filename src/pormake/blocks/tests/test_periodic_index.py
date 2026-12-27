@@ -1,5 +1,6 @@
 """Bundled rods and sheets are found by what they are made of."""
 
+import dataclasses
 import itertools
 import re
 from collections import Counter, defaultdict
@@ -119,6 +120,61 @@ def test_blocks_are_found_by_what_they_are_made_of():
     both = pm.find_periodic_blocks(metals=["Na", "Zn"])
     assert all({"Na", "Zn"} <= set(entry.metals) for entry in both)
     assert pm.find_periodic_blocks(metals="Tc", kind="sheet") == []
+
+
+def test_combinations_are_among_the_nets_and_linkers_of_crystals():
+    """Those that nobody saw in a crystal were not tried."""
+    for entry in periodic_block_index().values():
+        seen = set(itertools.product(entry.nets, entry.linkers))
+        assert set(entry.combinations) <= seen
+        assert len(set(entry.combinations)) == len(entry.combinations)
+        assert entry.kind != "linker" or not entry.combinations
+
+
+def test_a_block_knows_what_it_can_be_built_with():
+    entry = dataclasses.replace(
+        periodic_block_index()["R1"],
+        combinations=(("sql", "E14"), ("hxl", "E34")),
+    )
+    assert entry.goes_with()
+    assert entry.goes_with("sql")
+    assert entry.goes_with(linker="E34")
+    assert entry.goes_with("sql", "E14")
+    assert not entry.goes_with("sql", "E34")
+    assert not entry.goes_with("hcb")
+    assert not dataclasses.replace(entry, combinations=()).goes_with()
+
+
+@pytest.mark.parametrize(
+    "given",
+    [{"net": "sql"}, {"linker": "E14"}, {"net": "sql", "linker": "E14"}],
+    ids=["net", "linker", "both"],
+)
+def test_blocks_that_can_be_built_come_first(given):
+    """The first ones are what somebody tries."""
+    found = pm.find_periodic_blocks(kind="rod", **given)
+    good = [entry.goes_with(**given) for entry in found]
+    assert good == sorted(good, reverse=True)
+    assert True in good
+    assert False in good
+
+
+def test_without_a_net_or_linker_the_order_is_that_of_the_crystals():
+    """What cannot be built with a bundled linker may be with another one."""
+    found = pm.find_periodic_blocks(kind="rod", metals="Al")
+    good = [entry.goes_with() for entry in found]
+    assert good != sorted(good, reverse=True)
+
+
+def test_sheets_are_found_by_the_net_that_builds_them():
+    """RCSR has chains only as parts of nets on which no sheet can lie."""
+    sheets = pm.find_periodic_blocks(net="stack")
+    assert {entry.kind for entry in sheets} == {"sheet"}
+    assert len(sheets) > 300
+    names = {
+        net for each in periodic_block_index().values() for net in each.nets
+    }
+    assert "qka" not in names
 
 
 def test_every_block_names_its_crystal():

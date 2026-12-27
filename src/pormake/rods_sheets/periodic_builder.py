@@ -74,6 +74,9 @@ from .layouts import SCORE_TOLERANCE
 from .mixed_nets import build_on_net, is_mixed
 from .parallel_framework import make_framework
 
+#: Name of the net that :func:`stack` makes. No database has it.
+STACK = "stack"
+
 
 def stack(n_sheets: int = 1) -> Topology:
     """Return the net for a stack of sheets.
@@ -92,7 +95,7 @@ def stack(n_sheets: int = 1) -> Topology:
     n = n_sheets
     return Topology.from_net(
         NetDescription(
-            name="stack",
+            name=STACK,
             space_group="P1",
             cell=(10.0, 10.0, float(n), 90.0, 90.0, 90.0),
             nodes=tuple(

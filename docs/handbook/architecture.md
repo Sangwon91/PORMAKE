@@ -187,7 +187,9 @@ CIF file ──> crystal.py    one arrangement of the atoms, bonds as (i, j, ima
              proof.py      build again with Builder or PeriodicBuilder, compare atoms
 ```
 
-The net is named and the crystal is built again only when the user asks for it.
+The net is named and the crystal is built again only when the user asks for it. The name is one with which
+PORMAKE can build it. So sheets on top of each other are called `stack`, as `pormake.stack()` calls them, although RCSR
+has chains too: its `qka` consists of chains that wind around each other, where no sheet can lie.
 
 Where atoms are disordered about a symmetry element, one arrangement is first chosen at every
 place by itself. If that breaks the symmetry of the file, `common_symmetry.py` looks for the

@@ -210,7 +210,7 @@ in the *other* directions only:
 | --- | --- | --- |
 | MOF-74 | Rod | `hcb`, a layer |
 | MIL-53 | Rod | `sql`, a layer |
-| Pillared layers | Sheet | `stack()`, a chain |
+| Pillared layers | Sheet | `stack()`, a chain with the name `stack` |
 
 One edge of such a net stands for all linkers between two blocks within one period. A net
 that is repeated across its layers, such as `sql * (1, 1, 3)`, has a layer for each of

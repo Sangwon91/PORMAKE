@@ -155,6 +155,14 @@ def crystal_in(path):
     return re.split(r" in | \(", source[1] if source else header)[0]
 
 
+def is_bundled_linker(name):
+    """Return whether a linker comes with PORMAKE, also with the rods and sheets."""
+    entry = periodic_block_index().get(name)
+    return bool(re.fullmatch(r"E(\d+|_.+)", name)) or (
+        entry is not None and entry.kind == "linker"
+    )
+
+
 def described(name, block, entries=(), known=None, source=("", "", "")):
     """Return what the index says about one block.
 
@@ -170,8 +178,7 @@ def described(name, block, entries=(), known=None, source=("", "", "")):
             {
                 unit["block"]
                 for unit in entry["units"]
-                if unit["kind"] == "linker"
-                and re.fullmatch(r"E\d+", unit["block"])
+                if unit["kind"] == "linker" and is_bundled_linker(unit["block"])
             }
         )
     count = len({family(entry["file"]) for entry in entries})
@@ -200,6 +207,8 @@ def described(name, block, entries=(), known=None, source=("", "", "")):
         *(tuple(found[:MOST_NAMES]) for found in names),
         count,
         *source,
+        # New nets and linkers are only tried by try_periodic_blocks.py.
+        combinations=known.combinations if known else (),
     )
 
 
@@ -222,11 +231,16 @@ def write_table(path, kind, entries):
         values = [getattr(entries[name], each) for each in names]
         lines.append(
             "\t".join(
-                " ".join(map(str, v)) if isinstance(v, tuple) else str(v)
+                " ".join(map(_written, v)) if isinstance(v, tuple) else str(v)
                 for v in values
             )
         )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def _written(value):
+    """Return a value of a column that has several, a pair with a colon."""
+    return ":".join(value) if isinstance(value, tuple) else str(value)
 
 
 def index_all_files():

@@ -450,7 +450,7 @@ function openInOne() {
   const [nodes, edges, slots] = [selection.nodes, selection.edges, selection.slots ?? {}]
     .map((group) => Object.fromEntries(Object.entries(group).map(([type, number]) => [type, blockOf(number)])));
   if (selection.net_text) files[selection.topology] = selection.net_text;
-  page.openInOne(selection.topology, { nodes, edges, slots }, files);
+  page.openInOne(selection.topology, selection.sheets ?? 1, { nodes, edges, slots }, files);
 }
 
 export async function codeOfParts() {

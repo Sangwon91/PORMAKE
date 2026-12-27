@@ -14,7 +14,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from ..database.net_identity import is_net
+from ..database.net_identity import identify_as, is_net
+from ..rods_sheets.periodic_builder import stack
 from .crystal import Crystal
 from .elements import HYDROGEN
 from .errors import DecompositionError
@@ -384,6 +385,9 @@ def misnamed(framework: FrameworkNet) -> list[str]:
     graph = framework.graph if names else None
     if graph is None:
         return []
+    if framework.is_stack:
+        right = identify_as(graph, stack()).names
+        return [name for name in names if name not in right]
     return [
         name for name in names if not is_net(graph, name, framework.database)
     ]
