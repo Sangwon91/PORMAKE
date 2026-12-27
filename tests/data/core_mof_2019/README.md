@@ -1,7 +1,10 @@
 # Crystals that PORMAKE could not take apart or build at first
 
-Thirteen crystals of CoRE MOF 2019 (all solvent removed, "ASR"), as they are
-there. In the first four, rods or sheets meet units that do not repeat, or rods run in
+Nineteen crystals of CoRE MOF 2019 (all solvent removed, "ASR"). Only line
+endings and trailing spaces have been normalised in the last six CIFs.
+For a twentieth crystal, HOVGEG, the two XYZ files hold one copy of
+each building block, extracted with PORMAKE. X marks the cut bonds.
+In the first four, rods or sheets meet units that do not repeat, or rods run in
 different directions. In the next two, single oxygen atoms join the metal atoms in all
 directions. Another two list two positions of a linker as if both were always there.
 
@@ -25,3 +28,10 @@ the database has no DOI of the original papers for the first four.
 | `QEKLUP.cif` | `QEKLUP_clean` | Two finite units at different heights between rods |
 | `AMUFEV.cif` | `AMUFEV_clean` | Parallel cobalt rods joined directly and through linkers |
 | `WENSIS.cif` | `WENSIS_clean` | Two different rods joined by oxalate |
+| `DUQCAU.cif` | `DUQCAU_clean` | Two bonds from the same atom to two different atoms of its neighbour |
+| `ZOXNEH.cif` | `ZOXNEH_clean` | Rods whose lattice vectors run in opposite directions |
+| `EHAFIE.cif` | `EHAFIE_clean` | Rods joined both directly and through a finite node |
+| `GAMTUK.cif` | `GAMTUK_clean` | A linker with two bonds to one rod and one to another |
+| `YUZSUH.cif` | `YUZSUH_clean` | A rod with direct bonds to four neighbours and linkers to two |
+| `IPICOA.cif` | `IPICOA_clean` | Two turns of the rods in two cells of kgd |
+| `HOVGEG-rod.xyz`, `HOVGEG-node.xyz` | `HOVGEG_clean` | Rods that alternate in both directions of kgd |

@@ -30,6 +30,8 @@ from .wiring import (
     Turn,
     TurnStage,
     Wiring,
+    Work,
+    WorkLimit,
     divide,
 )
 
@@ -154,6 +156,20 @@ class Arranger(ABC):
         ends, towards = zip(*self.at_node[slot], strict=True)
         return Group(slot, list(ends), np.array(towards), False)
 
+    def _work(self) -> Work | None:
+        """Limit the beam where every finite block bonds directly to rods."""
+        if self.net.topology.periodicity != 2:
+            return None
+        rods = {
+            i for i in self.net.nodes if isinstance(self.bbs[i], PeriodicBlock)
+        }
+        for edge, (i, j, _, _) in self.net.edges.items():
+            if i in rods and j in rods:
+                continue
+            if self.bbs[edge] is not None or not {i, j} & rods:
+                return None
+        return Work()
+
     def arrangements(self) -> list[Arrangement]:
         """Return the arrangements that fit, the best one first.
 
@@ -163,8 +179,17 @@ class Arranger(ABC):
             If none does.
         """
         found: list[tuple[float, int, Draft, Wiring]] = []
+        # Whole groups of cut bonds give another way to wire a layer.
+        # Keep completed drafts if the next one has too many choices.
+        work = self._work()
         for draft in self.drafts():
-            for wiring in draft.puzzle.solve():
+            try:
+                wirings = draft.puzzle.solve(work)
+            except WorkLimit:
+                if not found:
+                    raise
+                break
+            for wiring in wirings:
                 # Rounded one by one, so that rounding is the same for equal ones.
                 misfit = round(wiring.misfit, 3) + round(wiring.strangeness, 3)
                 found.append((round(misfit, 3), len(found), draft, wiring))

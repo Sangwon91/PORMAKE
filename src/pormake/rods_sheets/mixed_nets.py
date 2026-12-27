@@ -16,17 +16,20 @@ fits is turned into frameworks. A net that was repeated is built in its smallest
 first.
 """
 
-from collections.abc import Sequence
+import math
+from collections.abc import Callable, Sequence
 
 from ..assembly.capping import find_stand_ins
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.framework import Framework
 from ..blocks.periodic_block import Block, PeriodicBlock
+from ..nets.repeats import repeat
 from ..nets.topology import Topology
 from .along_rods import AlongBlocks
 from .block_net import PeriodicBuildError
 from .given_time import time_limit
 from .on_strands import OnStrands
+from .rod_neighbors import match_rods
 from .small_net import SmallNet
 from .strand_choices import StrandChoice, find_strands, list_strands
 
@@ -36,6 +39,7 @@ __all__ = [
     "find_strands",
     "is_mixed",
     "list_strands",
+    "try_groups",
 ]
 
 
@@ -114,3 +118,48 @@ def build_on_net(
     if found is None:
         raise errors[0]
     return [each.framework(topology, stand_ins, wrap) for each in found]
+
+
+def try_groups(
+    topology: Topology,
+    bbs: Sequence[Block | None],
+    mirror: bool | None,
+    wrap: bool,
+    max_atoms: int,
+    check: Callable[[], None],
+) -> list[Framework]:
+    """After refusal, look for groups of matching bonds on parallel rods."""
+    if topology.periodicity != 2:
+        return []
+    blocks, stand_ins = find_stand_ins(bbs)
+    nodes = [blocks[i] for i in topology.node_indices.tolist()]
+    if None in nodes or not any(isinstance(b, PeriodicBlock) for b in nodes):
+        return []
+    cells = [(1, 1, 1)]
+    if is_mixed(topology, blocks) and max_atoms > 0:
+        cells.extend([(2, 1, 1), (1, 2, 1)])
+    trials = [(repeats, False) for repeats in cells]
+    trials.extend((repeats, True) for repeats in cells)
+    if len(cells) > 1:
+        trials.append(((2, 2, 1), True))
+    for repeats, refine in trials:
+        n = math.prod(repeats)
+        check()
+        larger = topology if n == 1 else topology * repeats
+        net = SmallNet.of(larger, blocks * n, smallest=False)
+        try:
+            task = AlongBlocks(net, blocks * n, mirror, check)
+        except PeriodicBuildError:
+            return []
+        for found in match_rods(task, refine=refine, alternating=n == 4):
+            count = sum(
+                b.n_atoms - b.n_connection_points
+                for b in found.solution.net.blocks
+            )
+            if n > 1 and count * net.n_cells > max_atoms:
+                continue
+            missing = repeat(stand_ins, topology.n_slots, n)
+            framework = found.framework(larger, missing, wrap)
+            framework.info["supercell"] = repeats
+            return [framework]
+    return []

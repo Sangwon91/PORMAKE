@@ -254,7 +254,9 @@ angle by which the bond is kinked.
 A rod can be **chiral**, which means that it differs from its mirror image. The helix
 of MOF-74 is chiral, and the crystal contains both hands. `PeriodicBuilder` therefore
 may mirror a rod or sheet, unless it has a **stereocentre**, whose hand is a property
-of the molecule. Linkers are never mirrored.
+of the molecule. When the usual search fails and the bonds of a whole
+finite block are matched to rods, the same rule applies to the finite
+nodes and linkers. `mirror=False` keeps every block in its own hand.
 
 ## Taking a crystal apart
 

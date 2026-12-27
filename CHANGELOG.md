@@ -328,7 +328,7 @@ methods are the same as well. Please check these points:
   from a crystal that PORMAKE has built again from its blocks, and names it. `find_periodic_blocks`
   finds them by their elements, connection points, net or linker; the command `pormake topology` and the page
   list those that fit on a net, and `decompose` recognizes them in crystals. Not every net and linker
-  of the crystals go together. Of the 714 pairs tried, the 470 that leave no doubts are listed in
+  of the crystals go together. Of the 714 pairs tried, the 471 that leave no doubts are listed in
   `combinations`. Blocks with one for the net or linker that you ask for come first. Rules check every
   block for atoms that cannot be, such as two places of one atom or carbon without its hydrogen.
   Some numbers are missing, as wrong blocks were taken out; loading one says why. Where rods
@@ -503,6 +503,13 @@ methods are the same as well. Please check these points:
 
 ### Fixed
 
+- `PeriodicBuilder` could cancel opposite rod periods while choosing the first
+  bonds. It now also matches all bonds of a finite block to rods together
+  when choosing them one at a time fails. Copies can sit at different heights,
+  and a mixed layer can double along one or both axes. `max_enlarged_atoms=0`
+  keeps one cell. `mirror=False` also keeps the hand of each finite block.
+- `Builder` can pair two bonds from one atom with two different atoms even
+  when that requires reversing a linker.
 - 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of
   them, `llw-z` and `mhq`, had wrong coordinates in their files. ([#27])
 - CIF files lost bonds when two atoms were bonded through several cell boundaries, as

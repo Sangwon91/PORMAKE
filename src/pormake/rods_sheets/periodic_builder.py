@@ -69,9 +69,10 @@ from ..platform.log import logger
 # Whoever builds needs the error as well.
 from .block_net import PeriodicBuildError as PeriodicBuildError
 from .combining import N_REFINED as N_REFINED  # The page counts with it, too.
+from .given_time import time_limit
 from .larger_cells import arrange
 from .layouts import SCORE_TOLERANCE
-from .mixed_nets import build_on_net, is_mixed
+from .mixed_nets import build_on_net, is_mixed, try_groups
 from .parallel_framework import make_framework
 
 #: Name of the net that :func:`stack` makes. No database has it.
@@ -206,11 +207,12 @@ class PeriodicBuilder:
             :mod:`pormake.assembly.capping` took something out, everything
             else stays where it is in the whole framework.
         mirror : bool, optional
-            Whether rods and sheets may be placed as their mirror images. By
+            Whether blocks may be placed as their mirror images. By
             default, all but those with stereocenters may; a log message
             names the atoms if that excludes mirror images. A rod can be
             chiral without them: MOF-74 contains helices of both hands.
-            Linkers are never mirrored.
+            A finite node or linker may be mirrored when its whole set of
+            bonds is matched to rods after the usual search fails.
         wrap : bool, optional
             Whether to move all atoms into the unit cell.
         seconds : float, optional
@@ -221,9 +223,10 @@ class PeriodicBuilder:
             ways, which one cell of a net may not have room for. If the blocks do not
             fit in it, or only with overlapping atoms or bonds that are bent by more
             than 10 degrees, up to four cells are tried, as long as there are no more
-            atoms than this. 0 always keeps the cell of the net. A net with finite
-            blocks on nodes, or one that repeats in three directions, keeps it as
-            well.
+            atoms than this. With finite nodes between rods, the layer
+            can double along one or both axes if one cell fails.
+            0 always keeps the cell of the net. A net that repeats in three
+            directions keeps it as well.
 
         Returns
         -------
@@ -261,7 +264,8 @@ class PeriodicBuilder:
                 to the blocks. Such an arrangement is returned only if it fits
                 better than all that have room without.
             ``mirrored``
-                The node slots with the mirror image of a chiral block.
+                Slots with a mirrored chiral rod or sheet, or a mirrored
+                finite block.
             ``strains``
                 Per slot, the relative change of the period of a node.
             ``relax_obj``
@@ -352,6 +356,32 @@ class PeriodicBuilder:
                     f"{block.name} has several bonds at a connection point. "
                     "PeriodicBuilder needs one point per bond."
                 )
+        check = time_limit(options.seconds)
+        try:
+            return self._search(topology, bbs, options, only_best)
+        except PeriodicBuildError:
+            check()
+            found = try_groups(
+                topology,
+                bbs,
+                options.mirror,
+                options.wrap,
+                options.max_enlarged_atoms,
+                check,
+            )
+            if not found:
+                raise
+            self._report(found, bbs)
+            return found
+
+    def _search(
+        self,
+        topology: Topology,
+        bbs: Sequence[Block | None],
+        options: _Search,
+        only_best: bool,
+    ) -> list[Framework]:
+        """Search the usual orientations before trying whole groups of bonds."""
         frameworks: list[Framework]
         if is_mixed(topology, find_stand_ins(bbs)[0]):
             frameworks = build_on_net(
