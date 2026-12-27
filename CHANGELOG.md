@@ -418,7 +418,7 @@ methods are the same as well, but for the older decomposer. Please check these p
   takes them out and puts caps on the ends. No other atom moves. For UiO-66, MOF-5, HKUST-1 and
   MIL-53, the result is what the builders give for the same missing blocks. The web page has this
   under **Crystal to blocks**, as **Larger cell and defects**.
-- `pormake.decomposer.Library` does this for many files, with limits on time and memory for
+- `pormake.Library` does this for many files, with limits on time and memory for
   each, and collects their distinct blocks. Files that were read by another version of
   PORMAKE are read again when they are added. `Library.merge` puts libraries together that
   several programs have filled at the same time.
@@ -469,10 +469,13 @@ methods are the same as well, but for the older decomposer. Please check these p
   and the database are annotated, and basedpyright checks that this is right.
 - A [Handbook](./docs/handbook/index.md) for contributors and
   [records of the main decisions](./docs/adr/index.md).
-- Documented per-slot linker assignment for edges in the README: edge slots that
+- Documented per-slot linker assignment for edges in the examples: edge slots that
   share an edge type are not locked together, so individual edge slots can be
   given different linkers. ([#57])
 - `CITATION.cff` and a section in the README say how to cite PORMAKE.
+- [What PORMAKE can do, and why](./docs/features.md): every function under the question
+  that it answers. The README is one page now, and its examples are in
+  [docs/examples.md](./docs/examples.md).
 
 ### Changed
 

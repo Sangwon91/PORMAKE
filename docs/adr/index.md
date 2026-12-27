@@ -24,6 +24,7 @@ derived from the records; if they disagree, the record is right.
 | [0013](0013-rods-from-public-crystals.md) | Bundle rods and sheets that a program cut from public crystals | All of CoRE MOF 2019 from which the crystal was built again, named by numbers and found with an index | Proposed | — | — |
 | [0014](0014-nothing-loose-at-the-top.md) | Leave nothing loose at the top of the package | Shared modules go to the folder that owns them or to `platform`, the command line to `cli`, and the addresses of 0.2.3 to one table in `compat` | Proposed | [0010](0010-folders-by-feature.md): shared files stayed at the top, and every old address was a file | — |
 | [0015](0015-larger-cells-for-rods.md) | Try larger cells where rods and sheets do not fit | Join them on doubled cells as well if a bond is bent by more than 10 degrees or nothing fits, and take what is clearly better | Proposed | — | — |
+| [0016](0016-one-question-per-document.md) | Give each document one question, and each fact one owner | Six questions say why each function is there, the README keeps one example, and a test compares the list of functions with the code | Proposed | — | — |
 
 A proposed record takes effect when the owner merges it. The records list only
 alternatives that the design notes, commit messages or research notes of the project

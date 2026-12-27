@@ -19,15 +19,37 @@ The project serves two kinds of use:
 - **Scripts that build many structures.** They call the Python API, often for
   thousands of combinations. For them, slot numbers, argument names and results
   must stay the same from one release to the next.
-- **People who build one structure.** They use the README examples, the
-  `pormake` command or the local web page.
-
-The reverse is possible too: `pormake.decompose` takes a crystal apart into building
-blocks and a net, proves the answer by building the crystal again, and lets the user
-exchange parts.
+- **People who build one structure.** They use the examples, the `pormake` command or
+  the local web page.
 
 The Python API is the primary interface. The command and the web page only pass
 the choices of the user to it.
+
+## Why each part exists
+
+The idea of PORMAKE fits in one sentence and has not changed since the first version:
+
+> Choose a net and a few building blocks, and get the crystal.
+
+Every other part was made because this sentence did not hold for somebody. They got stuck
+at one of six questions:
+
+| | Question | Where it failed in version 0.2 | What answers it now |
+| --- | --- | --- | --- |
+| 1 | Can I trust the structure? | UiO-66 is cubic, but its cell came out with edges of 19.86, 21.33 and 21.11 Å | 653 corrected blocks. Linkers and nodes turn to suit their neighbors, and all blocks settle together with the cell. `strain` and `find_doubts` tell what is wrong. UiO-66 now has 20.72 Å, and the crystal 20.75 Å |
+| 2 | Can my material be built? | The endless rods of MOF-74, the bent linkers of ZIFs and the layers of COFs had no place on a net | Rods and sheets, layers, bent linkers, nodes of a single atom, hydrogen-bonded pairs |
+| 3 | Which net and which blocks? | A paddle wheel was called `N409`, and whoever did not know the net had to guess it | The nets that suit given blocks, the blocks that suit a net, and every net of RCSR by its name |
+| 4 | What if the crystal is not perfect? | A build gave one perfect framework, and real crystals have gaps, several nets in each other, or mixed linkers | Missing linkers and clusters, interpenetration, stacking of layers, different blocks on places that were equal |
+| 5 | Can I start from a crystal? | Blocks could be cut from a crystal, but nothing told whether they were right | `decompose` takes a crystal apart, proves the parts by building it again, and exchanges them |
+| 6 | Can I work without a script, or with thousands of structures? | There was only Python, and an update could break a script | A command, a web page, a skill for AI agents, tables of many structures, and names that stay the same in all versions 1.x |
+
+The answers to question 1 work without being asked for: a script for version 0.2 gets them.
+Those to the other questions wait until somebody calls them, so the basic case is still a net,
+its blocks and one call. Keep it so: a new option has a default with which nobody needs to
+know it.
+
+[What PORMAKE can do](../features.md) lists all functions under these six questions.
+A new function that answers none of them does not belong here.
 
 ## What is out of scope
 
@@ -51,8 +73,10 @@ When two places say different things, the one in this table is right.
 | Slot numbers of a net | The order in `Topology`, which follows that of the operations in `src/pormake/nets/space_groups.txt`; pinned by `src/pormake/nets/tests/data/slots.json` and `src/pormake/nets/tests/data/slot_hashes.txt` | `describe()` and the examples |
 | The space group of a net description | The file it came from | `atoms.info["spacegroup"]` |
 | Which atoms are bonded in a result | `Framework.bonds` | Bonds that another program guesses from distances |
-| Public names and arguments | `src/pormake/__init__.py` and the docstrings; pinned by `tests/data/interface.json` and `tests/data/block_names.txt` | README, web page |
+| Public names and arguments | `src/pormake/__init__.py` and the docstrings; pinned by `tests/data/interface.json` and `tests/data/block_names.txt` | README, examples, web page |
 | Version number | `pyproject.toml` | The git tag, checked by `.github/workflows/release.yml` |
+| Why a part exists | The six questions [above](#why-each-part-exists) | README, [features.md](../features.md), and every other text about PORMAKE |
+| Which functions there are, and where each is explained | [features.md](../features.md), compared with the code by `tests/test_features.py` | The table of contents of any other text |
 | What changed for users | [CHANGELOG.md](../../CHANGELOG.md) | Release notes on GitHub, copied from it |
 
 ## Known limits

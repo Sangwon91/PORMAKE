@@ -34,8 +34,8 @@ Windows, run `make` in Git Bash.
 3. Write a failing test, then the change.
 4. Run the checks in [verification.md](verification.md).
 5. Update the documentation: this Handbook if a statement in it is no longer true,
-   the README if users see something new, and
-   [CHANGELOG.md](../../CHANGELOG.md) under `Unreleased` for every change that users
+   the texts that [documents.md](documents.md#when-you-add-a-function) names if users see
+   something new, and [CHANGELOG.md](../../CHANGELOG.md) under `Unreleased` for every change that users
    can notice.
 6. Record a decision in `docs/adr/` if it was hard to make or would be hard to take
    back.
@@ -64,7 +64,7 @@ Windows, run `make` in Git Bash.
 | Add an option to the command or web page | The Python API first, then `src/pormake/web/selection.py`, which both share, and the module of the command in `src/pormake/cli/` |
 | Change what agents know about PORMAKE | `skills/pormake/`. `tests/test_skill.py` runs its code, but only a reader can tell whether the advice is good |
 | Use a module of another folder that is not declared yet | `__all__` in the `__init__.py` of that folder, see [architecture.md](architecture.md#folders) |
-| Offer another function or option to scripts | `_MODULE_OF` and `__all__` in `src/pormake/__init__.py`, then `make data-interface`. It stays until the next major version, so choose its name and the order of its arguments like those of its neighbors |
+| Offer another function or option to scripts | `_MODULE_OF` and `__all__` in `src/pormake/__init__.py`, a line in [features.md](../features.md), then `make data-interface`. It stays until the next major version, so choose its name and the order of its arguments like those of its neighbors |
 | Rename something that scripts use | Add the new name and keep the old one, which calls it. The docstring of the old one says what to use. The next major version removes it |
 | Move a module that was in a release | Enter its old address in `NEW_ADDRESSES` in `src/pormake/compat/old_addresses.py` |
 
@@ -151,12 +151,13 @@ workflow file directly (OIDC), so there is no token to keep.
 1. In a pull request, set the version with `make version VERSION=X.Y.Z`. It changes
    `pyproject.toml` and `uv.lock`. In `CHANGELOG.md`, turn `Unreleased` into
    `## [X.Y.Z] - YYYY-MM-DD`, start a new empty `Unreleased` section, and add the
-   link at the end of the file.
+   link at the end of the file. Take the note that this version is not released yet out of
+   the README, which PyPI shows. `tests/test_readme.py` fails as long as note and version disagree.
 2. Merge it after the checks have passed.
 3. Tag the merge commit as `vX.Y.Z`, with the `v`, and push the tag.
 4. In the next pull request, set the version of the coming release with `.dev0` at the
    end, such as `make version VERSION=1.1.0.dev0`. A package built from the repository is then
-   not mistaken for the one on PyPI.
+   not mistaken for the one on PyPI. Put the note back into the README with that version.
 
 Which number comes next depends on what users notice:
 

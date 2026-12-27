@@ -34,6 +34,8 @@ Decomposition
     The parts of a crystal, which :func:`decompose` returns.
 Framework
     A finished structure, which the builders return.
+Library
+    The distinct blocks of many crystals, collected in a folder.
 Locator
     Aligns building blocks onto topology slots by RMSD minimization.
 PeriodicBlock, PeriodicBuilder
@@ -103,7 +105,12 @@ if TYPE_CHECKING:
     from .blocks.single_atoms import single_atom
     from .compat import utils
     from .database import Database
-    from .decomposer import Decomposition, DecompositionError, decompose
+    from .decomposer import (
+        Decomposition,
+        DecompositionError,
+        Library,
+        decompose,
+    )
     from .nets.cgd import read_cgd_nets
     from .nets.subgroups import lower_symmetry, maximal_subgroups, to_p1
     from .nets.topology import Topology
@@ -129,6 +136,7 @@ _MODULE_OF = {
     "Decomposition": "decomposer",
     "DecompositionError": "decomposer",
     "Framework": "assembly.framework",
+    "Library": "decomposer",
     "Locator": "assembly.locator",
     "PeriodicBlock": "blocks.periodic_block",
     "PeriodicBuilder": "rods_sheets.periodic_builder",
@@ -168,6 +176,7 @@ __all__ = [
     "Decomposition",
     "DecompositionError",
     "Framework",
+    "Library",
     "Locator",
     "PeriodicBlock",
     "PeriodicBuilder",

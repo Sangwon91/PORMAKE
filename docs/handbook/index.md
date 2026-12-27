@@ -8,7 +8,7 @@ catalog_schema: 1
 This Handbook describes how PORMAKE works now: what each part is for, what must
 stay true when the code changes, and how to prove that a change is right. It is
 written for people who change the code. To use the library, start with the
-[README](../../README.md).
+[README](../../README.md) or [what PORMAKE can do, and why](../features.md).
 
 If the Handbook and the code disagree, the code shows what happens and the
 Handbook shows what was intended. One of them is wrong; fix it in the same pull
@@ -24,6 +24,7 @@ your change.
 | role | file | responsibility | read or update when |
 | --- | --- | --- | --- |
 | purpose | [purpose.md](purpose.md) | What PORMAKE is for, what it leaves out, where each kind of fact is defined, and the known limits | The scope, a source of truth or a known limit changes |
+|  | [documents.md](documents.md) | Which text answers which question, who owns each fact, and what to write when a function is added | A text is added, moved or grows, or a function is added |
 |  | [domain.md](domain.md) | The words of the project: net, slot, types, building block, permutation, twist, strain, rod, sheet, and those of the decomposer | A term is unclear, or a new concept gets a name |
 | architecture | [architecture.md](architecture.md) | The build pipeline, the modules and their dependency direction, and the invariants with the tests that protect them | A module is added or gets a new dependency, or an invariant is touched |
 |  | [data-sources.md](data-sources.md) | Bundled files, RCSR and its corrections, the cache, the block formats, and how to add a net source, a net or a block | A reader, a data file, a download or a correction changes |
@@ -46,6 +47,8 @@ your change.
 | `src/pormake/compat/` | The addresses and helpers of version 0.2 | A module that was in a release moves | The author of the change |
 | `src/pormake/*/tests/`, `tests/` | The tests of each folder; those of the package as a whole, and what tests share | Any change of behaviour | The author of the change |
 | `tests/data/`, `src/pormake/*/tests/data/` | Reference data that did not come from this code | The reference itself is shown to be wrong | The author, with the source in the commit message |
+| `docs/features.md` | Every public function, under the question that it answers | A public name, option or command is added, or its explanation moves | The author of the change |
+| `docs/examples.md` | Code to start from, and what it prints | An example no longer runs or prints something else | The author of the change |
 | `skills/pormake/` | What AI agents have to know to use PORMAKE | A name, an option or a number that it mentions changes, or an agent went wrong | The author of the change |
 | `.github/` | Checks, weekly jobs, release | The checks or the release process change | The maintainer |
 | `docs/adr/` | Why large decisions were made | A decision is made or replaced | The maintainer accepts by merging |

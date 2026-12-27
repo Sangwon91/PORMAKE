@@ -17,6 +17,7 @@ DOCUMENTS = [
     ROOT / "README.md",
     ROOT / "AGENTS.md",
     ROOT / "ROADMAP.md",
+    *sorted((ROOT / "docs").glob("*.md")),
     *sorted((ROOT / "docs/handbook").glob("*.md")),
 ]
 
