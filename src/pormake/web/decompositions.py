@@ -308,7 +308,10 @@ def _describe(parts: "Decomposition") -> Facts:
         describe_block(unit.block)
         | block_structure(unit.block)
         | entry
-        | {"text": block_files(unit.block)["xyz"]}
+        | {
+            "text": block_files(unit.block)["xyz"],
+            "has_several_bonds": unit.block.has_several_bonds,
+        }
         for unit, entry in zip(shown, told["units"], strict=False)
     ]
     doubts = set(told["doubts"])

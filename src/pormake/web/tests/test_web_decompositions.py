@@ -604,3 +604,17 @@ def test_a_file_without_a_crystal_is_explained(ask, text):
     assert "crystal.cif" not in answer["error"]
     assert "pormake-" not in answer["error"]
     assert answer["error"].endswith(".")
+
+
+def test_a_downloaded_linker_keeps_three_bonds_at_each_end(ask):
+    crystal = real("MFU-4-Co")
+    parts, *_ = ask("/api/decompositions", crystal)
+    [linker] = [u for u in parts["units"] if u["name"] == "linker1"]
+    assert linker["has_several_bonds"]
+    assert "pormake=joint-bonds" in linker["text"].splitlines()[1]
+    body = crystal | {
+        "blocks": {"linker1": "mine.xyz"},
+        "uploads": {"mine.xyz": linker["text"]},
+    }
+    [result] = ask("/api/decompositions/builds", body)
+    assert best_of(result)["cif"]
