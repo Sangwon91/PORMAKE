@@ -222,7 +222,10 @@ def _find_bend(new: Block, old: Block) -> float:
                 )
                 for hand in [ways[one.permutation] * (-1) ** one.mirrored]
             ]
-        case _:
+        case (PeriodicBlock(), BuildingBlock()) | (
+            BuildingBlock(),
+            PeriodicBlock(),
+        ):
             raise AssertionError("one block repeats and the other does not")
     cosines = [np.sum(each * wanted, axis=1).min() for each in turned]
     return math.degrees(math.acos(min(max(cosines), 1.0)))

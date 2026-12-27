@@ -432,13 +432,13 @@ consist of several separate ones and names with `-b` whose plain name is found a
 ## Which blocks suit a place in a crystal
 
 `rank_blocks` turns every block until its bonds miss those of the unit as little as possible, and builds
-the best in the crystal, see `src/pormake/decomposer/exchanges.py`. All constants are there.
+the best in the crystal, see `src/pormake/decomposer/exchanges.py`.
 
-| Constant | Value | Meaning and reason |
-| --- | --- | --- |
-| `n_built` | 20 | So many blocks are built. One takes 0.1 to 0.7 seconds in most crystals |
-| `_BEND_STEP` | 5.0 | Bends are compared in steps of this many degrees, and within a step the block comes first whose size is closer to that of the unit. The bonds of blocks in real crystals are up to 11 degrees away from those of the same bundled block. With steps of 1 degree, `N409`, `E34` and `R49` were not among the 20 in a crystal that consists of them. The block that the unit was recognized as is built in any case |
-| `_SAME_STRAIN` | 0.1 | Strains that differ by less decide nothing, as for nets |
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `n_built` | 20 | `src/pormake/decomposer/redesign.py` | So many blocks are built. One takes 0.1 to 0.7 seconds in most crystals |
+| `_BEND_STEP` | 5.0 | `src/pormake/decomposer/exchanges.py` | Bends are compared in steps of this many degrees, and within a step the block comes first whose size is closer to that of the unit. The bonds of blocks in real crystals are up to 11 degrees away from those of the same bundled block. With steps of 1 degree, `N409`, `E34` and `R49` were not among the 20 in a crystal that consists of them. The block that the unit was recognized as is built in any case |
+| `_SAME_STRAIN` | 0.1 | `src/pormake/decomposer/exchanges.py` | Strains that differ by less decide nothing, as for nets |
 
 The bend says much in a rigid crystal. In UiO-66, UiO-67 and MOF-801, these are the linkers of the
 database that were built in place of the own one:

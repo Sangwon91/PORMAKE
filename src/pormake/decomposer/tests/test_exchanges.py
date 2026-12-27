@@ -102,7 +102,7 @@ def test_a_block_and_its_mirror_image_suit_a_place_alike(database):
 
 
 def test_the_nodes_of_a_crystal_are_compared_as_well(blocks):
-    """Squares do not suit the tetrahedra of COF-300, and planar ones its nodes not."""
+    """A tetrahedron does not suit the place of a paddle wheel, which is a square."""
     fits = taken_apart("HKUST-1").rank_blocks(
         "node1", blocks("N409", "N600", "N10"), n_built=0
     )
