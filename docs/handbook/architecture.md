@@ -238,7 +238,7 @@ catches every error (`BLE`). Each exception says why in its `noqa`.
 | `assembly/` | Puts blocks on a net and lets them settle; caps and vacancies, also in finished frameworks | `platform`, `nets`, `blocks` |
 | `rods_sheets/` | The same with rods and sheets | `platform`, `nets`, `blocks`, `assembly` |
 | `packing/` | Stacks layers, puts copies of a framework into each other, and makes cells larger | All above except `rods_sheets` |
-| `ranking/` | Tells which nets suit the shapes of blocks | `platform`, `nets`, `blocks`, `database`, `assembly` |
+| `ranking/` | Tells which nets suit the shapes of blocks | `platform`, `nets`, `blocks`, `database`, `assembly`, `rods_sheets` |
 | `decomposer/` | Takes a crystal apart into blocks and a net | All above except `packing` and `ranking` |
 | `web/` | The local page | All above |
 | `cli/` | The command `pormake` | `platform`, `nets`, `blocks`, `database`, `assembly`, `rods_sheets`, `ranking`, `web` |
@@ -287,7 +287,7 @@ needs a place here:
 | `packing/` | 1. Pieces | `pieces.py`, `surroundings.py`, `copying.py` | What bonds and blocks hold together; the room between a piece and copies of it; a `Framework` of moved copies |
 | | 2. Arrangements | `stacked_layers.py`, `interpenetration.py` | Which layer a structure has, and how it can be moved; where further nets have room |
 | | 3. Entrance | `packing.py`, `supercells.py` | The functions for the user: layers and nets; larger cells |
-| `ranking/` | | `nets.py` | Compare the shapes of blocks with many nets, build the best, and sort them |
+| `ranking/` | | `nets.py` | Compare finite blocks with nets, rods with layers and sheets with a chain. Build the best and sort them |
 | `web/` | 1. Basics | `assets.py`, `kept.py`, `messages.py`, `processes.py`, `identity.py` | The files of the page; answers that are kept; what a visitor is told when something goes wrong; tasks in processes of their own; which net something is |
 | | 2. What there is | `nets.py`, `packings.py`, `blocks.py`, `defects.py`, `rankings.py`, `catalog.py`, `answers.py` | Nets, blocks and packings as the page shows them; caps and vacancies; the best nets; lists of all; how answers are sent |
 | | 3. The choice | `selection.py`, `combinations.py` | What a visitor chose, as objects of the library; several blocks in one place |

@@ -150,11 +150,11 @@ methods are the same as well. Please check these points:
 - `Database.find_topologies([3, 4])`: the nets for blocks with three and four connection points,
   the simplest first, with those of RCSR. `pormake nets 3 4` and "Find nets for your blocks" on
   the web page do the same. A net with two names, such as `raf` and `raa`, is there once.
-- `rank_nets(blocks, linker)`: which nets suit the shapes of your blocks, the best first. It
-  stretches the nets with the right numbers of neighbors to the sizes of the blocks, builds the
-  best ones, and sorts them by the strain of the structures. For the blocks of 22 crystals, the net of the
-  crystal comes first in 19 cases and is among the first three in all.
-  `pormake nets N16 --linker E14` and the web page do the same, also for block files of your own.
+- `rank_nets(blocks, linker)` finds nets for finite blocks, layers for a rod and a stack for a
+  sheet. It builds the best matches and ranks them by strain. For the finite blocks of 22
+  crystals, the net of the crystal comes first in 19 cases and is among the first three in all.
+  The command and the web page do the same, also for block files of your own. Try
+  `pormake nets N16 --linker E14` or `pormake nets Zn-MOF-74 --linker dobdc-ring`.
 - `Builder.build` takes the saved `framework.info["permutations"]` as they are, without
   turning the list into a dictionary first.
 - A [skill for AI agents](skills/pormake/SKILL.md) that tells them how to choose blocks, build with
