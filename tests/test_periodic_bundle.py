@@ -53,7 +53,7 @@ def changed(block, *, without=(), swap=None, more=(), moved=None):
     keep = [i for i in range(len(atoms)) if i not in without]
     new = {old: i for i, old in enumerate(keep)}
     bonds = [(new[i], new[j]) for i, j in bonds if i in new and j in new]
-    return PeriodicBlock.from_atoms(block.name, atoms[keep], bonds)
+    return PeriodicBlock.from_atoms(atoms[keep], block.name, bonds)
 
 
 def test_no_bundled_block_has_atoms_that_cannot_be(blocks):
@@ -163,7 +163,7 @@ def test_two_carboxylates_with_one_oxygen_atom_are_seen(blocks):
     place = rod.atoms.positions[carbon] + vector / 2 + side * 0.87
     block = changed(rod, more=[("C", place, carbon)])
     bonds = [*block.bonds.tolist(), (oxygen, len(block.atoms) - 1)]
-    block = PeriodicBlock.from_atoms("ring", block.atoms, bonds)
+    block = PeriodicBlock.from_atoms(block.atoms, "ring", bonds)
     assert "ring of C, C and O with a bond of 1.27 Å" in Judge(block).faults
     # Cyclopropane has the bonds that it should have.
     assert Judge(blocks["S403"]).faults == []

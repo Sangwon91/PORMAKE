@@ -364,7 +364,7 @@ NOT_NEEDED = {
     "Database.get_bb": _ANOTHER_NAME,
     "Database.get_topo": _ANOTHER_NAME,
     "Database.get_topo(copies)": _ANOTHER_NAME,
-    "Database.serialize": "does nothing since version 0.3",
+    "Database.serialize": "does nothing since version 1.0",
     "Framework": "the result of a build",
     "Framework(wrap)": _WRAPPED,
     "Framework(bond_images)": "the result of a build",

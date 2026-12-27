@@ -579,7 +579,7 @@ class TestGivenPermutations:
             )
         message = warnings(caplog)[0]
         assert "permutations given for 1 nodes of pcu" in message
-        assert "version 0.3" in message
+        assert "version 1.0" in message
 
 
 class TestReferenceFit:

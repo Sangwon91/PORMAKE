@@ -1,6 +1,6 @@
 """Print the CHANGELOG.md section of one version, for the release notes.
 
-Usage: make changelog VERSION=0.3.0
+Usage: make changelog VERSION=1.0.0
 """
 
 import re

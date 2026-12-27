@@ -73,7 +73,7 @@ def rod_at(*angles):
         cell=(0, 0, 5),
     )
     bonds = [(0, i + 1) for i in range(len(angles))]
-    return pm.PeriodicBlock.from_atoms("rod", atoms, bonds)
+    return pm.PeriodicBlock.from_atoms(atoms, "rod", bonds)
 
 
 def test_only_possible_neighbors_are_tried(layers, monkeypatch):

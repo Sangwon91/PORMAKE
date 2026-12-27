@@ -69,7 +69,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           make changelog VERSION="${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          # A version with letters, such as 1.0.0rc1, is for those who test it.
+          # GitHub goes on to show the last full version as the latest one.
+          case "$GITHUB_REF_NAME" in v*[a-z]*) set -- --prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* "$@" \
             --verify-tag \
             --title "$GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/notes.md"

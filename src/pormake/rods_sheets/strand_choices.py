@@ -49,8 +49,7 @@ def find_strands(
     Examples
     --------
     >>> import pormake as pm
-    >>> from pormake.rods_sheets.mixed_nets import find_strands
-    >>> find_strands(pm.Database().get_topo("pcu"))
+    >>> pm.find_strands(pm.Database().get_topo("pcu"))
     {}
     """
     net = SmallNet.of(topology, [None] * topology.n_slots, smallest=False)

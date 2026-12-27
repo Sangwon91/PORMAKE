@@ -51,7 +51,7 @@ When two places say different things, the one in this table is right.
 | Slot numbers of a net | The order in `Topology`, which follows that of the operations in `src/pormake/nets/space_groups.txt`; pinned by `src/pormake/nets/tests/data/slots.json` and `src/pormake/nets/tests/data/slot_hashes.txt` | `describe()` and the examples |
 | The space group of a net description | The file it came from | `atoms.info["spacegroup"]` |
 | Which atoms are bonded in a result | `Framework.bonds` | Bonds that another program guesses from distances |
-| Public names and arguments | `src/pormake/__init__.py` and the docstrings | README, web page |
+| Public names and arguments | `src/pormake/__init__.py` and the docstrings; pinned by `tests/data/interface.json` and `tests/data/block_names.txt` | README, web page |
 | Version number | `pyproject.toml` | The git tag, checked by `.github/workflows/release.yml` |
 | What changed for users | [CHANGELOG.md](../../CHANGELOG.md) | Release notes on GitHub, copied from it |
 

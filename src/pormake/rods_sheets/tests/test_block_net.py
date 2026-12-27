@@ -41,7 +41,7 @@ def rod(n_arms, period=PERIOD, height=0.0):
     bonds = [(0, 1), (0, 2), (1, 2)]
     bonds += [(0, 3 + k) for k in range(n_arms)]
     bonds += [(3 + k, 3 + n_arms + k) for k in range(n_arms)]
-    return pm.PeriodicBlock.from_atoms(f"rod{n_arms}", atoms, bonds)
+    return pm.PeriodicBlock.from_atoms(atoms, f"rod{n_arms}", bonds)
 
 
 def star(n_arms, radius=1.5):
