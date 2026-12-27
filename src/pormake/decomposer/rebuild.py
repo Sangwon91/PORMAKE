@@ -456,8 +456,8 @@ def build_from_slots(
         of the net are those of the crystal, but for what other blocks change.
         If not, they follow from the blocks alone.
     settle : bool, optional
-        Whether the blocks may settle in the end. They never do if the lengths
-        and angles are those of the crystal.
+        Whether the blocks may settle in the end. With the original blocks
+        the cell stays as measured.
 
     Returns
     -------
@@ -513,8 +513,9 @@ def build_again(
     keep_cell : bool
         Whether the net keeps the lengths and angles that it has.
     settle : bool, optional
-        Whether the blocks may move to where the bonds between them are best. By
-        default they stay where the net puts them.
+        Whether the blocks may move to where the bonds between them are best.
+        In the measured cell, joints with several bonds always settle. Their
+        midpoints alone do not tell how the blocks lean.
 
     Returns
     -------
@@ -523,6 +524,11 @@ def build_again(
     atoms : numpy.ndarray of int
         For every atom the one of the crystal that it stands for.
     """
+    if keep_cell and any(
+        slot.block is not None and slot.block.has_several_bonds
+        for slot in slots
+    ):
+        settle = True
     with without_messages():
         framework = build_from_slots(
             topology, slots, slots if keep_cell else None, settle=settle

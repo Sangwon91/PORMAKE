@@ -310,7 +310,9 @@ The other three build the framework again and tell the largest distance between 
 its place in the crystal: on the own net, on the ideal net, and there with the blocks
 settled, which is what `Decomposition.build(net="ideal")` returns. The first of them adds the
 angles of the joints to the differences between copies, and the second shows what the net
-alone predicts. A chiral crystal is not reproduced by its mirror image.
+alone predicts. Where a point stands for several bonds, its position alone cannot
+tell how a linker leans. On the own net the blocks then settle in the measured
+cell. A chiral crystal is not reproduced by its mirror image.
 
 ## Framework
 

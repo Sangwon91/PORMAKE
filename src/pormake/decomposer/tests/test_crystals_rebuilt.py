@@ -46,6 +46,10 @@ def test_crystal_is_built_again(name):
     assert not own.reason
     assert own.without_twist < _LIMITS.get(name, 0.3)
     assert own.cell_change < _CELL_LIMITS.get(name, 0.01)
+    if name == "rho-ZMOF-Mg":
+        # Its linkers lean away from the edge, even in the measured cell.
+        assert own.cell_change < 1e-6
+        assert own.max_heavy_displacement < 0.3
 
 
 @pytest.mark.parametrize(

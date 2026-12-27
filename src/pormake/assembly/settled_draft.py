@@ -65,7 +65,11 @@ def settle_draft(task: Task, draft: Draft) -> Draft:
     if task.options.may_settle:
         # A net that can fold up freely got its volume from the scaler.
         keep_volume = draft.loose_cell == "volume"
-        settled = settling.settle(*structure, keep_volume=keep_volume)
+        settled = settling.settle(
+            *structure,
+            keep_volume=keep_volume,
+            keep_cell=task.options.scaler.fixed_cell,
+        )
     else:
         settled = settling.unsettled(*structure)
     if not settled.changed:

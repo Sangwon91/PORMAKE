@@ -254,6 +254,7 @@ def settle(
     cell: ArrayLike,
     *,
     keep_volume: bool = False,
+    keep_cell: bool = False,
 ) -> Settled:
     """Move rigid blocks and the cell until the joints fit best.
 
@@ -271,6 +272,8 @@ def settle(
         Whether the cell must not shrink. This is for a net whose volume is
         known to be arbitrary, so that the given one was a choice. By default
         it may lose up to half of the largest volume that the joints allow.
+    keep_cell : bool, optional
+        Return the blocks to the given cell and let them settle there.
 
     Returns
     -------
@@ -301,6 +304,12 @@ def settle(
     if chosen is None:
         return unchanged
     best, arrangement, strain = chosen
+    if keep_cell:
+        # First find which way the linkers lean. Then keep the measured
+        # lattice while the blocks find their places in it.
+        arrangement, strain = _in_fixed_cell(model, arrangement)
+        if strain > before or is_relinked(model, arrangement):
+            return unchanged
     arrangement = model.lay_hinges(arrangement)
     placed = model.placed_blocks(arrangement)
     for block in placed:
@@ -311,9 +320,21 @@ def settle(
         True,
         before,
         strain,
-        best.space_group,
+        "" if keep_cell else best.space_group,
         bool(abs(np.linalg.det(arrangement.cell)) < model.min_volume),
     )
+
+
+def _in_fixed_cell(
+    model: RigidBlocks, start: Arrangement
+) -> tuple[Arrangement, float]:
+    """Keep the fractional centers and allow only shifts and turns."""
+    cell = model.placed.cell
+    centers = start.centers @ np.linalg.solve(start.cell, cell)
+    start = start._replace(cell=cell, centers=centers)
+    moves = model.n_motions - 6
+    motions = scipy.sparse.eye(model.n_motions, moves, format="csr")
+    return model.relax(start, motions)
 
 
 def _choose_improvement(
