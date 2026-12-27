@@ -7,7 +7,7 @@
 // other pages" of docs/handbook/architecture.md.
 
 import { Background } from "./render/background.js";
-import { ALONG_B, ALONG_C, ASIDE, Camera, Controls, readPlace } from "./render/camera.js";
+import { ALONG_B, ALONG_C, ASIDE, Camera, Controls, readAllowed, readPlace } from "./render/camera.js";
 import { readChoice, readNumber, readObject } from "./render/check.js";
 import { readCif, turnUpright } from "./render/cif.js";
 import { RATE, takeFilm } from "./render/film.js";
@@ -179,6 +179,8 @@ export class Viewer {
    * `onDraw()` is called when `canvas` has a new picture, which not every frame
    * brings. Only until it returns, the picture can be copied, for example with
    * `drawImage`: browsers may empty the canvas after that.
+   * `onZoom(factor)` is called instead of coming closer when the wheel, two fingers
+   * or a key want the model so many times larger. Then the page does it, with `look`.
    *
    * @type {(function(object|null): void)|null}
    */
@@ -192,6 +194,13 @@ export class Viewer {
 
   /** @type {(function(): void)|null} */
   onDraw = null;
+
+  /** @type {(function(number): void)|null} */
+  onZoom = null;
+
+  // The views whose table is where this one has it, and the one that this follows.
+  #followers = new Set();
+  #leader = null;
 
   // Everything that is added to the page or to other objects ends with this.
   #end = new AbortController();
@@ -225,7 +234,8 @@ export class Viewer {
       moved: () => this.#wake(),
       picked: (x, y) => this.#pick(x, y),
       centered: (x, y) => this.#centerAt(x, y),
-      reset: () => this.fit({ isGliding: true }),
+      reset: () => this.#reset(),
+      zoomed: (factor) => this.#isZoomedByPage(factor),
     });
     const { signal } = this.#end;
     this.dark.addEventListener("change", () => this.choose({}), { signal });
@@ -252,7 +262,8 @@ export class Viewer {
     const error = new DOMException("The 3D view was destroyed.", "AbortError");
     this.isDestroyed = true;
     this.#end.abort(error);
-    this.controls.stop.abort(error);
+    this.controls.end(error);
+    for (const view of [this, ...this.#followers]) view.shareTable(null);
     this.observer.disconnect();
     cancelAnimationFrame(this.request);
     this.request = null;
@@ -266,7 +277,7 @@ export class Viewer {
     this.element.classList.remove("view-measuring");
     this.toolbar?.destroy();
     Object.assign(this, { content: null, scene: null, traced: null, toolbar: null });
-    Object.assign(this, { onPick: null, onRest: null, onFrame: null, onDraw: null });
+    Object.assign(this, { onPick: null, onRest: null, onFrame: null, onDraw: null, onZoom: null });
   }
 
   #demandAlive() {
@@ -442,6 +453,7 @@ export class Viewer {
     if (!this.scene.move(changes)) return;
     this.exposure?.abort();
     this.isOld = true; // what the graphics processor has
+    this.#moveTables();
     if (this.ruler.atoms.length) this.measure(true);
     this.#wake();
   }
@@ -549,6 +561,7 @@ export class Viewer {
     Object.assign(this, { content: null, scene: null, traced: null });
     this.canvas.setAttribute("aria-label", "Nothing is shown.");
     if (!this.isLost) this.gpu.clear();
+    this.#moveTables();
     this.toolbar?.update();
   }
 
@@ -715,7 +728,9 @@ export class Viewer {
   // that is seen now.
   #cameraFor(aspect) {
     const camera = Object.assign(new Camera(), this.camera, { aspect, goal: null });
-    camera.tan *= Math.max(1, this.camera.aspect / aspect);
+    const wider = Math.max(1, this.camera.aspect / aspect);
+    camera.tan *= wider;
+    camera.offset = camera.offset.map((v) => v / wider); // it is as many angstrom as before
     return camera;
   }
 
@@ -811,6 +826,7 @@ export class Viewer {
     this.#mark();
     this.raster.setScene(scene);
     this.path?.stop();
+    this.#moveTables();
     this.#plantTree();
     this.patience = 1; // it may be faster than what was there before
     this.controls.limits = [0.5, 12 * scene.radius];
@@ -872,13 +888,18 @@ export class Viewer {
   }
 
   /**
-   * Moves the camera; what is left out stays as it is. `camera` holds the same
-   * numbers of now, and `camera.project(point)` tells where a point appears: x and
-   * y from -1 to 1, to the right and up, and how far away it is.
+   * Moves the camera; what is left out stays as it is, also when it is just
+   * turning or gliding. So a page can place the model in every frame while a hand
+   * turns it. `camera` holds the same numbers of now, and `camera.project(point)`
+   * tells where a point appears: x and y from -1 to 1, to the right and up, and how
+   * far away it is.
    *
    * @param {object} place
    * @param {number[]} [place.turn] of the model, as a quaternion [x, y, z, w]
-   * @param {number[]} [place.target] the point in the middle of the picture
+   * @param {number[]} [place.target] the point of the model that stays at its place in
+   *   the picture when the model turns or comes closer
+   * @param {number[]} [place.offset] this place, to the right and up from the middle,
+   *   in halves of the height of the picture. It is [0, 0] until it is given
    * @param {number} [place.distance] from there, in angstrom
    * @param {number} [place.elevation] of the camera above the table, in radians
    * @param {{isGliding?: boolean}} [options] whether it takes a moment
@@ -889,7 +910,8 @@ export class Viewer {
     if (this.isFlying) throw new Error("The camera flies through the pores and cannot be moved.");
     const { camera } = this;
     const isNew = (key) => String(goal[key]) !== String(camera[key]);
-    if (elevation === camera.elevation && !camera.goal && !Object.keys(goal).some(isNew)) return;
+    const isTurning = goal.turn && Math.hypot(...camera.spin) > 0;
+    if (elevation === camera.elevation && !camera.goal && !isTurning && !Object.keys(goal).some(isNew)) return;
     camera.elevation = elevation;
     if (isGliding && !this.controls.isReduced) camera.glide(goal);
     else camera.jump(goal);
@@ -897,7 +919,69 @@ export class Viewer {
   }
 
   /**
-   * Frames everything that is shown.
+   * Says what hands, the wheel and keys can do with the model; `allowed` holds all of
+   * it, and at first everything is true. What they cannot do is left to the page: it
+   * scrolls with the wheel, for example, and is enlarged by two fingers.
+   *
+   * @param {object} changes
+   * @param {boolean} [changes.turn] with one finger, the mouse or the arrows
+   * @param {boolean} [changes.roll] with two fingers that turn
+   * @param {boolean} [changes.pan] with two fingers, the right button, or Shift and the
+   *   mouse or arrows
+   * @param {boolean} [changes.zoom] with two fingers, the wheel, + and -
+   * @param {boolean|function(Event): boolean} [changes.wheel] whether the wheel, or two
+   *   fingers on a trackpad, are for the model, for example only at some places
+   * @param {boolean} [changes.center] by a double click on what is to be in the middle
+   */
+  allow(changes) {
+    this.#demandAlive();
+    this.controls.allow(readAllowed(changes));
+  }
+
+  get allowed() {
+    return { ...this.controls.allowed };
+  }
+
+  // The key 0. It moves only what hands could have moved.
+  #reset() {
+    if (!this.scene || this.isFlying) return;
+    const { turn, pan, center, zoom } = this.controls.allowed;
+    const goal = this.camera.fit(this.scene, { turn: this.content.home });
+    const isMoved = { turn, target: pan || center, distance: zoom && !this.onZoom };
+    this.look(Object.fromEntries(Object.entries(goal).filter(([key]) => isMoved[key])), { isGliding: true });
+  }
+
+  #isZoomedByPage(factor) {
+    if (!this.onZoom || this.isFlying) return false;
+    this.onZoom(factor);
+    return true;
+  }
+
+  /**
+   * Puts the table where another view has it, right below what that one shows. Two
+   * pictures on top of each other have one table then, although one of them shows
+   * less. Both have to look from the same place.
+   *
+   * @param {Viewer|null} other null for a table of its own again
+   */
+  shareTable(other) {
+    if (other !== null && (!(other instanceof Viewer) || other === this)) throw new Error("A table can be shared with another view, or null.");
+    other?.#demandAlive();
+    this.#leader?.#followers.delete(this);
+    this.#leader = other;
+    other?.#followers.add(this);
+    (this.landing ?? this).camera.ground = other && (() => other.scene);
+    if (!this.isDestroyed) this.#wake();
+  }
+
+  // Views that rest do not see for themselves that the table has moved.
+  #moveTables() {
+    for (const view of this.#followers) view.#wake();
+  }
+
+  /**
+   * Frames everything that is shown. With an `offset`, as much of the picture is used
+   * as there is around that place.
    *
    * @param {{turn?: number[], isGliding?: boolean}} [options] `turn` is that of the
    *   first moment if it is not given

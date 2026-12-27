@@ -542,13 +542,13 @@ function mirrorView(view) {
 // The table does not turn with the model. This is where the last frame showed
 // a point of the table that has the given coordinates now.
 function tableMotion(before, now) {
-  // now -> studio, relative to the target -> model of the last frame
+  // now -> studio, relative to the middle of the picture -> model of the last frame
   const inverse = conjugate(before.turn);
   const matrix = new Float32Array(16);
   const move = (v) => rotate(inverse, rotate(now.turn, v));
   for (let column = 0; column < 3; column += 1) {
     matrix.set(move([0, 1, 2].map((k) => Number(k === column))), 4 * column);
   }
-  matrix.set([...add(before.target, scale(move(now.target), -1)), 1], 12);
+  matrix.set([...add(before.middle, scale(move(now.middle), -1)), 1], 12);
   return multiplyMatrices(before.steady, matrix);
 }

@@ -445,7 +445,7 @@ the CSS variables `--page`, `--text`, `--muted`, `--accent`, `--bad` and `--sele
 
 | Name | Use |
 | --- | --- |
-| `Viewer` | A view in an element. `showParts` shows a scene of one's own, `move` moves its parts, `showNet`, `showBlock` and `showStructure` show what the web app shows. `onPick`, `onFrame`, `onDraw` and `onRest` tell the page what happens. `destroy` gives everything back |
+| `Viewer` | A view in an element. `showParts` shows a scene of one's own, `move` moves its parts, `showNet`, `showBlock` and `showStructure` show what the web app shows. `look` moves the camera, `allow` says what hands can do, and `shareTable` gives two views one table. `onPick`, `onFrame`, `onDraw`, `onRest` and `onZoom` tell the page what happens. `destroy` gives everything back |
 | `Painter` | Pictures of scenes on canvases of the page. One painter needs one WebGL context for any number of pictures; browsers allow about 16 |
 | `moleculePart`, `crystalParts`, `cellPart` | A molecule, the blocks of a structure and the edges of a cell as parts |
 | `elementLook`, `typeColor` | The look of an element, and the color of a type of node or edge |
@@ -464,6 +464,27 @@ wrong and where, and then nothing has changed.
 
 `src/pormake/web/tests/view_checks.js` uses the view as such a page does. It fails when a public
 name is missing or new, or does not do what is written here. Add a check for each new name.
+
+A page can place the model beside its text and still let a hand turn it. `offset` says where
+the target appears, from the middle to the right and up, in halves of the height of the picture.
+It stays there when the model turns. What `look` does not name goes on, so a page can call it in
+every frame, and the model still swings when the hand lets go:
+
+```js
+viewer.allow({ pan: false, roll: false, center: false, wheel: ({ clientX }) => clientX > 600 });
+viewer.onZoom = (factor) => { size = Math.min(4, Math.max(1, size * factor)); };
+viewer.onFrame = () => viewer.look({ target: [0, 0, 0], offset: [0.6, 0], distance: 80 / size });
+```
+
+Everything that `allow` forbids is left to the browser. The page scrolls with the wheel, and two
+fingers enlarge it. To let one finger scroll upright and turn the model otherwise, set `touch-action:
+pan-y` for `.view-canvas`.
+
+Two views on top of each other, of which one shows only a part of the model, have two tables,
+and so two shadows. `part.shareTable(whole)` puts the table of the first where the second has it.
+
+`move` is made for thousands of changes in every frame. Parts that turn and shift as a whole take
+half as long as their spheres and cylinders one by one.
 
 A page that copies the picture, for example to a canvas of its own, does so in `onDraw`.
 Browsers may empty the canvas of the view after that, and not every frame draws a new picture:

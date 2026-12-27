@@ -420,7 +420,10 @@ methods are the same as well. Please check these points:
   [Handbook](./docs/handbook/architecture.md#the-3d-view-for-other-pages) says what they can
   rely on. `onDraw` tells when there is a new picture to copy, and every drawn bond names its
   two atoms. If the browser takes the graphics processor away, a view gets it back with a
-  new `canvas`.
+  new `canvas`. `look({ offset })` keeps the model at any place of the picture while a hand turns
+  it, `allow` leaves the wheel, two fingers or double clicks to the page, `onZoom` lets the page
+  decide how close the model comes, and `shareTable` gives two views on top of each other the
+  same table.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - PORMAKE is tested on Windows. The files that it writes are the same on every system, to the
   last byte, and files of yours with letters such as `é` or `Å` are read correctly there.

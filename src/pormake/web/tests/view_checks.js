@@ -162,8 +162,9 @@ const CHECKS = {
       "turnAbout", "typeColor",
     ], "what the file exports");
     const methods = [
-      "choose", "clear", "colorBy", "destroy", "drawNow", "film", "fit", "fly", "kind", "look", "markBonds", "markSlots", "measure",
-      "model", "move", "nHydrogenBonds", "nParts", "pick", "picture", "showBlock", "showNet", "showParts", "showStructure",
+      "allow", "allowed", "choose", "clear", "colorBy", "destroy", "drawNow", "film", "fit", "fly", "kind", "look", "markBonds",
+      "markSlots", "measure", "model", "move", "nHydrogenBonds", "nParts", "pick", "picture", "shareTable", "showBlock", "showNet",
+      "showParts", "showStructure",
     ];
     const internal = ["constructor", "isFlying", "marksOnPicture", "message"]; // for the controls and the tests
     equal(Object.getOwnPropertyNames(Viewer.prototype).sort(), [...methods, ...internal].sort(), "Viewer");
@@ -172,7 +173,9 @@ const CHECKS = {
     equal(Object.keys(theViewer().choices).sort(), [
       "depthOfField", "largestSphere", "material", "poreSurface", "quality", "studio", "style",
     ], "choices");
-    equal(["onPick", "onRest", "onFrame", "onDraw"].map((name) => theViewer()[name] === null), [true, true, true, true], "what a page can set");
+    const settable = ["onPick", "onRest", "onFrame", "onDraw", "onZoom"];
+    equal(settable.filter((name) => theViewer()[name] === null), settable, "what a page can set");
+    equal(theViewer().allowed, { turn: true, roll: true, pan: true, zoom: true, wheel: true, center: true }, "what hands can do");
   },
 
   async parts_are_found_where_they_are() {
@@ -239,6 +242,185 @@ const CHECKS = {
     viewer.fit();
     equal([[3, 0, 0], [0, 0, 0]].map((point) => pickAt(viewer, point)?.part), ["right", "left"], "there again");
     shrink();
+  },
+
+  async a_page_places_the_model() {
+    const viewer = theViewer();
+    viewer.showParts(scene(), { turn: FROM_FRONT });
+    const shrink = enlarge(viewer); // 240 by 160 pixels
+    const spotOf = (point) => {
+      const [x, y] = viewer.camera.project(point);
+      return [1.5 * x, y]; // in halves of the height
+    };
+    const target = [3, 0, 0];
+    viewer.look({ target, distance: 60, offset: [0.8, -0.3], elevation: 0.2 });
+    for (const turn of [FROM_FRONT, turnAbout([0.6, 0.8, 0], 1), turnAbout([0, 0, 1], 2)]) {
+      viewer.look({ turn });
+      near(spotOf(target), [0.8, -0.3], 1e-9, "it stays at its place");
+      equal(pickAt(viewer, target)?.part, "right", "and is found there");
+    }
+    viewer.look({ distance: 40 });
+    near(spotOf(target), [0.8, -0.3], 1e-9, "also when it comes closer");
+    viewer.look({ offset: [-0.5, 0.1] }, { isGliding: true });
+    await rest(viewer, "a glide");
+    near(spotOf(target), [-0.5, 0.1], 1e-3, "it glides to another place");
+    // Around a place at the side is less room, and what is shown fills it.
+    const corners = [[-5, 0, 4], [5, 1, -6], [0, 3, 6], [2, -3, 0]];
+    viewer.showParts([{ spheres: corners.map((center) => ({ center, radius: 0.01, look: RED })) }], { turn: FROM_FRONT });
+    for (const offset of [[0, 0], [0.9, 0], [-0.4, 0.5]]) {
+      viewer.look({ offset, elevation: 0 });
+      viewer.fit();
+      const room = [1.5, 1].map((v, k) => v - Math.abs(offset[k]));
+      const used = corners.flatMap((point) => spotOf(point).map((v, k) => Math.abs(v - offset[k]) / room[k]));
+      near(Math.max(...used), 1 / 1.12, 0.01, `how much of the room around ${offset} is used`);
+    }
+    viewer.look({ offset: [0, 0] });
+    shrink();
+  },
+
+  // A hand lets go while the page places the camera in every frame.
+  async a_swing_goes_on_while_the_page_places_the_model() {
+    const viewer = theViewer();
+    viewer.showParts(scene(), { turn: FROM_FRONT });
+    const send = (type, clientX, more = {}) => {
+      viewer.element.dispatchEvent(new PointerEvent(type, { clientX, clientY: 0, pointerId: 1, buttons: 1, bubbles: true, ...more }));
+    };
+    const swing = async () => {
+      send("pointerdown", 0);
+      for (let i = 1; i <= 5; i += 1) {
+        await sleep(5);
+        send("pointermove", 6 * i);
+      }
+      send("pointerup", 30);
+      return viewer.camera.turn;
+    };
+    const turns = new Set(); // one for each frame in which the model still turned
+    let nFrames = 0;
+    viewer.onFrame = () => {
+      nFrames += 1;
+      turns.add(viewer.camera.turn.join());
+      viewer.look({ target: [0, 1, 0], distance: 30 + (nFrames % 2), offset: [0.2, 0] });
+    };
+    await swing();
+    turns.clear();
+    for (let i = 0; i < 50 && turns.size < 4; i += 1) await sleep(20);
+    viewer.onFrame = null;
+    equal(turns.size >= 4, true, `turned on in ${turns.size} of ${nFrames} frames`);
+    await rest(viewer, "after a swing");
+    // A turn that is given ends it.
+    const again = await swing();
+    viewer.look({ turn: again });
+    await rest(viewer, "after a turn");
+    near(viewer.camera.turn, again, 1e-9, "where the page stopped it");
+    viewer.look({ offset: [0, 0] });
+  },
+
+  async a_page_keeps_what_the_view_does_not_take() {
+    const viewer = theViewer();
+    viewer.showParts(scene(), { turn: FROM_FRONT });
+    viewer.look({ distance: 30 });
+    const { element, canvas } = viewer;
+    const placeNow = () => {
+      const { turn, target, distance } = viewer.camera.goal ?? viewer.camera;
+      return [...(turn ?? viewer.camera.turn), ...target, distance].map((v) => v.toFixed(6)).join();
+    };
+    // Whether the browser does nothing with it, and whether the model does something.
+    const act = (event) => {
+      const before = placeNow();
+      element.dispatchEvent(event);
+      return [event.defaultPrevented, placeNow() !== before];
+    };
+    const options = { bubbles: true, cancelable: true };
+    const wheel = (clientX = 0) => act(new WheelEvent("wheel", { deltaY: -100, clientX, ...options }));
+    const key = (name, shiftKey = false) => act(new KeyboardEvent("keydown", { key: name, shiftKey, ...options }));
+    const menu = () => act(new MouseEvent("contextmenu", options));
+    const drag = (more = {}) => {
+      const send = (type, clientX) => act(new PointerEvent(type, { clientX, clientY: 0, pointerId: 1, buttons: 1, bubbles: true, ...more }));
+      send("pointerdown", 0);
+      const [, isMoved] = send("pointermove", 20);
+      send("pointercancel", 20);
+      return isMoved;
+    };
+    const pinch = () => {
+      const send = (type, pointerId, clientX) => act(new PointerEvent(type, { clientX, clientY: 0, pointerId, buttons: 1, bubbles: true }));
+      send("pointerdown", 1, 0);
+      send("pointerdown", 2, 20);
+      const [, isMoved] = send("pointermove", 2, 40);
+      send("pointercancel", 1, 0);
+      send("pointercancel", 2, 40);
+      return isMoved;
+    };
+    const styleOf = () => getComputedStyle(canvas).touchAction;
+    const [taken, left] = [[true, true], [false, false]];
+    equal([wheel(), key("ArrowLeft"), key("+"), key("ArrowLeft", true)], [taken, taken, taken, taken], "at first the view takes everything");
+    equal([menu()[0], drag(), pinch(), styleOf()], [true, true, true, "none"], "fingers and the menu, too");
+
+    viewer.allow({ wheel: ({ clientX }) => clientX > 50 });
+    equal([wheel(10), wheel(90)], [left, taken], "the wheel at two places");
+    viewer.allow({ zoom: false });
+    equal([wheel(90), key("+"), key("ArrowLeft")], [left, left, taken], "without coming closer");
+    equal([pinch(), styleOf()], [true, "none"], "two fingers still shift");
+    viewer.allow({ pan: false, roll: false });
+    equal([pinch(), drag({ shiftKey: true }), menu()[0], key("ArrowLeft", true)], [false, false, false, left], "two fingers, Shift and the right button");
+    equal([drag(), styleOf()], [true, "pinch-zoom"], "one finger turns");
+    const center = () => act(new MouseEvent("dblclick", { ...options, clientX: placeOf(viewer, [3, 0, 0])[0], clientY: placeOf(viewer, [3, 0, 0])[1] }))[1];
+    equal(center(), true, "a double click");
+    viewer.allow({ turn: false, center: false });
+    equal([drag(), center(), key("ArrowLeft"), key("0"), styleOf()], [false, false, left, left, "auto"], "nothing");
+
+    viewer.allow({ turn: true, zoom: true, wheel: true });
+    const factors = [];
+    viewer.onZoom = (factor) => factors.push(factor);
+    const { distance } = viewer.camera;
+    equal([wheel(), key("-")], [[true, false], [true, false]], "the page is asked to come closer");
+    pinch();
+    equal([factors.length, factors[0] > 1, factors[1], factors[2]], [3, true, 1 / 1.2, 2], "by how much");
+    await rest(viewer, "before the wheel");
+    let nFrames = 0;
+    viewer.onFrame = () => { nFrames += 1; };
+    wheel();
+    await sleep(100);
+    equal(nFrames > 0, true, "frames come after the page was asked, so it can place the model there");
+    Object.assign(viewer, { onZoom: null, onFrame: null });
+    viewer.look({ turn: turnAbout([0, 1, 0], 1), target: [9, 0, 0] });
+    key("0");
+    equal(viewer.camera.goal.target, [9, 0, 0], "the key 0 moves only what hands can move");
+    viewer.look({ distance });
+    fails(() => viewer.allow({ scroll: false }), /^What is allowed has "scroll"/);
+    fails(() => viewer.allow({ turn: "no" }), /^"turn" must be true or false/);
+    viewer.allow({ pan: true, roll: true, center: true });
+    equal([Object.values(viewer.allowed).every((v) => v === true), element.className], [true, ""], "everything again");
+  },
+
+  async two_views_have_one_table() {
+    const viewer = theViewer();
+    const { viewer: over, element } = addViewer();
+    const place = { turn: FROM_FRONT, target: [0, 0, 0], distance: 40, elevation: 0.2 };
+    const [ball, low] = [[0, 0, 0], [0, -4, 0]].map((center) => ({ spheres: [{ center, radius: 1, look: RED }] }));
+    const heightOf = (one) => one.camera.view(one.scene).height;
+    try {
+      viewer.showParts([ball, { ...low, name: "low" }]);
+      over.showParts([ball]);
+      for (const one of [viewer, over]) one.look(place);
+      near([heightOf(viewer), heightOf(over)], [-5, -1], 1e-6, "each has its own");
+      over.shareTable(viewer);
+      near(heightOf(over), -5, 1e-6, "the same one");
+      await rest(over, "with the table of the other");
+      let nPictures = 0;
+      over.onDraw = () => { nPictures += 1; };
+      viewer.move([{ part: "low", shift: [0, -2, 0] }]);
+      await rest(over, "after the other moved");
+      equal([Math.abs(heightOf(over) + 7) < 1e-6, nPictures > 0], [true, true], "it follows, and is drawn again");
+      fails(() => over.shareTable(over), /^A table can be shared with another view/);
+      over.shareTable(null);
+      near(heightOf(over), -1, 1e-6, "its own again");
+      viewer.shareTable(over);
+      near(heightOf(viewer), -1, 1e-6, "the other way round");
+    } finally {
+      over.destroy();
+      element.remove();
+    }
+    near(heightOf(viewer), -7, 1e-6, "and its own when the other is gone");
   },
 
   // Atoms are a few pixels wide in a large crystal, and fingers are wider.
