@@ -52,6 +52,21 @@ places, in this order:
 
 If none of the three is possible, leave the fact out.
 
+## Words
+
+Two reviews in December 2026 found that these texts read like a literal translation. They had
+avoided the usual words of the field to stay simple, and were harder to read for it. So:
+
+- **Use the word that a chemist expects.** A rod is infinite and not "without an end". Nets
+  interpenetrate, neighbors alternate, a block is replaced. A missing linker is a defect;
+  a "gap" is a distance, or a band gap. A node has connection points, not arms.
+- **Say what a number measures.** "26.34 Å" needs "cell length" or "distance between layers" next
+  to it, and a strain or an RMSD its good and bad values.
+- **Name what "it", "this" and "one" stand for** if two things could be meant.
+- **A block or a net does nothing on purpose.** It does not ask, want or know. A message says what
+  was found, in which slot or file, and what the user can do.
+- **Keep it plain.** The usual word is not the grand one: "use", not "utilize".
+
 ## Texts outside of this repository
 
 - **An article describes one version** and names it. It is not changed when the library moves on,
