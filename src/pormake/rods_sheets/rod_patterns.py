@@ -26,6 +26,8 @@ type Indices = NDArray[np.int64]
 
 # Tolerance on unit bond directions and on projected rod centers (angstrom).
 DIRECTION = 0.002
+# A start for relaxation when copies of the same block differ slightly.
+START_DIRECTION = 0.08
 SAME_AXIS = 0.05
 
 
@@ -83,7 +85,9 @@ def _frames(a: Array, b: Array) -> Array:
     return np.stack([a, np.cross(normal, a), normal], axis=-2)
 
 
-def _turns(own: Array, wanted: Array, mirror: bool) -> Iterator[Array]:
+def _turns(
+    own: Array, wanted: Array, mirror: bool, tolerance: float
+) -> Iterator[Array]:
     """Turn the least parallel pair onto every pair with that angle."""
     angles = own @ own.T
     i, j = np.unravel_index(np.argmin(abs(angles)), angles.shape)
@@ -91,8 +95,9 @@ def _turns(own: Array, wanted: Array, mirror: bool) -> Iterator[Array]:
     if abs(cosine) >= 1 - DIRECTION:
         return
     frame = _frames(own[i], own[j])
-    differences = abs(wanted @ wanted.T - cosine)
-    a, b = np.where(differences < DIRECTION)
+    angles = wanted @ wanted.T
+    differences = abs(angles - cosine)
+    a, b = np.where((differences < tolerance) & (abs(angles) < 1 - DIRECTION))
     order = np.argsort(differences[a, b].round(6), kind="stable")
     pairs = _frames(wanted[a[order]], wanted[b[order]])
     for hand in (1, -1) if mirror else (1,):
@@ -100,14 +105,18 @@ def _turns(own: Array, wanted: Array, mirror: bool) -> Iterator[Array]:
 
 
 def _matches(
-    own: Array, wanted: Array, mirror: bool, count: Callable[[], None]
+    own: Array,
+    wanted: Array,
+    mirror: bool,
+    tolerance: float,
+    count: Callable[[], None],
 ) -> Iterator[tuple[Array, Indices]]:
     """Return orders in which all the other directions agree too."""
     seen = set()
-    for turn in _turns(own, wanted, mirror):
+    for turn in _turns(own, wanted, mirror, tolerance):
         count()
         costs = (own @ turn) @ wanted.T
-        near = costs > 1 - DIRECTION**2 / 2
+        near = costs > 1 - tolerance**2 / 2
         if not near.any(axis=1).all():
             continue
         choices = [np.flatnonzero(row).tolist() for row in near]
@@ -141,12 +150,27 @@ def _groups(offsets: Array, degree: int) -> Indices | None:
     return groups if len(axes) == degree else None
 
 
+def _orders(
+    neighbors: list[int], owners: Indices, groups: Indices
+) -> Iterator[tuple[int, ...]]:
+    """Only images of the same rod need their order guessed."""
+    required = set(neighbors)
+    if set(owners.tolist()) != required:
+        return
+    if len(required) == len(neighbors):
+        _, first = np.unique(groups, return_index=True)
+        yield tuple(neighbors.index(i) for i in owners[first].tolist())
+    else:
+        yield from itertools.permutations(range(len(neighbors)))
+
+
 def patterns(
     block: BuildingBlock,
     rods: Sequence[Sites],
     neighbors: list[int],
     vectors: Array,
     mirror: bool | None,
+    tolerance: float,
     count: Callable[[], None],
 ) -> Iterator[Pattern]:
     """Find the possible partners of a block on a node or edge."""
@@ -157,7 +181,9 @@ def patterns(
     sizes = [len(r.out) for r in rods]
     owners = np.repeat(np.arange(len(rods)), sizes)
     labels = np.concatenate([np.arange(n) for n in sizes])
-    for turn, order in _matches(own.out, wanted, mirror is not False, count):
+    for turn, order in _matches(
+        own.out, wanted, mirror is not False, tolerance, count
+    ):
         offsets = own.points @ turn - points[order]
         groups = _groups(offsets, len(neighbors))
         if groups is None:
@@ -168,7 +194,7 @@ def patterns(
             and _fixed_hand(block, numbers[order])
         ):
             continue
-        for perm in itertools.permutations(range(len(neighbors))):
+        for perm in _orders(neighbors, owners[order], groups):
             count()
             ends = np.array(perm, np.int64)[groups]
             if not np.array_equal(np.array(neighbors)[ends], owners[order]):

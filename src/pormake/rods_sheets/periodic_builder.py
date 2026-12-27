@@ -223,8 +223,8 @@ class PeriodicBuilder:
             ways, which one cell of a net may not have room for. If the blocks do not
             fit in it, or only with overlapping atoms or bonds that are bent by more
             than 10 degrees, up to four cells are tried, as long as there are no more
-            atoms than this. With finite nodes between rods, a second cell
-            along either axis of the layer is tried if one cell fails.
+            atoms than this. With finite nodes between rods, the layer
+            can double along one or both axes if one cell fails.
             0 always keeps the cell of the net. A net that repeats in three
             directions keeps it as well.
 

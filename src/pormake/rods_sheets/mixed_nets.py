@@ -16,6 +16,7 @@ fits is turned into frameworks. A net that was repeated is built in its smallest
 first.
 """
 
+import math
 from collections.abc import Callable, Sequence
 
 from ..assembly.capping import find_stand_ins
@@ -134,10 +135,15 @@ def try_groups(
     nodes = [blocks[i] for i in topology.node_indices.tolist()]
     if None in nodes or not any(isinstance(b, PeriodicBlock) for b in nodes):
         return []
-    for repeats in [(1, 1, 1), (2, 1, 1), (1, 2, 1)]:
-        n = max(repeats)
-        if n > 1 and (not is_mixed(topology, blocks) or max_atoms <= 0):
-            break
+    cells = [(1, 1, 1)]
+    if is_mixed(topology, blocks) and max_atoms > 0:
+        cells.extend([(2, 1, 1), (1, 2, 1)])
+    trials = [(repeats, False) for repeats in cells]
+    trials.extend((repeats, True) for repeats in cells)
+    if len(cells) > 1:
+        trials.append(((2, 2, 1), True))
+    for repeats, refine in trials:
+        n = math.prod(repeats)
         check()
         larger = topology if n == 1 else topology * repeats
         net = SmallNet.of(larger, blocks * n, smallest=False)
@@ -145,7 +151,7 @@ def try_groups(
             task = AlongBlocks(net, blocks * n, mirror, check)
         except PeriodicBuildError:
             return []
-        for found in match_rods(task):
+        for found in match_rods(task, refine=refine, alternating=n == 4):
             count = sum(
                 b.n_atoms - b.n_connection_points
                 for b in found.solution.net.blocks

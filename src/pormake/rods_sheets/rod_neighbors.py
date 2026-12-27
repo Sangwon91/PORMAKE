@@ -18,10 +18,18 @@ from ..assembly.moving_vectors import Arrangement as Placement
 from ..assembly.rigid_blocks import RigidBlocks
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, rotation
-from .block_net import BlockNet, find_moves, finish
+from .block_net import MAX_GAP, BlockNet, find_moves, finish, relax
 from .mixed_arrangement import Arrangement, Origin
 from .poses import as_rotation
-from .rod_patterns import DIRECTION, SAME_AXIS, Array, Sites, align, patterns
+from .rod_patterns import (
+    DIRECTION,
+    SAME_AXIS,
+    START_DIRECTION,
+    Array,
+    Sites,
+    align,
+    patterns,
+)
 
 if TYPE_CHECKING:
     from .along_rods import AlongBlocks
@@ -113,6 +121,7 @@ def _choices(
     slot: int,
     ends: list[End],
     rods: list[Sites],
+    tolerance: float,
     count: Callable[[], None],
 ) -> Iterator[Group]:
     """Require every neighbor of this slot to receive at least one bond."""
@@ -127,7 +136,9 @@ def _choices(
         return
     numbers = [e.rod for e in ends]
     vectors = np.array([e.vector for e in ends])
-    for pattern in patterns(block, rods, numbers, vectors, task.mirror, count):
+    for pattern in patterns(
+        block, rods, numbers, vectors, task.mirror, tolerance, count
+    ):
         if pattern.error < MAX_ERROR:
             yield Group(
                 slot,
@@ -175,7 +186,7 @@ def _covers(
 
 
 def _geometry(
-    rows: Array, targets: Array, length: float
+    rows: Array, targets: Array, length: float, refine: bool
 ) -> tuple[Array, NDArray[np.int64]] | None:
     """Solve for the centers and the two free cell vectors, modulo a period.
 
@@ -196,8 +207,14 @@ def _geometry(
     solution[:, 2] -= length * np.rint(solution[:, 2] / length)
     gaps = targets - rows @ solution
     steps = np.rint(gaps[:, 2] / length).astype(np.int64)
-    gaps[:, 2] -= steps * length
-    if np.abs(gaps).max() > SAME_AXIS:
+    targets[:, 2] -= steps * length
+    if refine:
+        # A small error on each bond accumulates around a cycle. Share it
+        # over all the joints once the images are known.
+        solution = np.linalg.lstsq(rows, targets, rcond=None)[0]
+    if np.abs(targets - rows @ solution).max() > (
+        MAX_GAP if refine else SAME_AXIS
+    ):
         return None
     layer = solution[-2:, :2]
     if (
@@ -209,7 +226,10 @@ def _geometry(
 
 
 def _joined(
-    task: "AlongBlocks", turns: Sequence[Array], groups: list[Group]
+    task: "AlongBlocks",
+    turns: Sequence[Array],
+    groups: list[Group],
+    refine: bool,
 ) -> Arrangement | None:
     """Make the graph, preserving the image and edge slot of every bond."""
     n = len(turns)
@@ -242,7 +262,7 @@ def _joined(
     rows = np.column_stack(
         [places[pairs[:, 2]] - places[pairs[:, 0]], pairs[:, 4:6].astype(float)]
     )
-    result = _geometry(rows, np.array(targets), length)
+    result = _geometry(rows, np.array(targets), length, refine)
     if result is None:
         return None
     solved, pairs[:, 6] = result
@@ -250,7 +270,14 @@ def _joined(
     cell = np.vstack([solved[-2:], [0, 0, length]]) @ shift
     centers = np.vstack([np.zeros(3), solved[:-2]]) @ shift
     return _measure(
-        task, slots, [m @ shift for m in matrices], pairs, edges, cell, centers
+        task,
+        slots,
+        [m @ shift for m in matrices],
+        pairs,
+        edges,
+        cell,
+        centers,
+        refine,
     )
 
 
@@ -262,6 +289,7 @@ def _measure(
     edges: list[tuple[int, NDArray[np.int64]]],
     cell: Array,
     centers: Array,
+    refine: bool,
 ) -> Arrangement | None:
     """Check the rigid placement with the usual strain and joint limits."""
     blocks: list[Block] = []
@@ -297,7 +325,11 @@ def _measure(
         middle = blocks[k].connection_points.mean(axis=0)
         centers[k] += (model.placed.centers[k] - middle) @ turns[k]
     at = Placement(centers, np.array(turns), cell)
-    solution = finish(net, moves, model, at, model.strain(at))
+    if refine:
+        at, strain = relax(model, at, [])
+    else:
+        strain = model.strain(at)
+    solution = finish(net, moves, model, at, strain)
     for k, slot in enumerate(task.endless):
         solution.strains[k] += task.strains[slot]
     if not solution.is_joined:
@@ -320,7 +352,25 @@ def _turns(task: "AlongBlocks") -> Iterator[tuple[Array, ...]]:
     yield from itertools.product(*ways)
 
 
-def match_rods(task: "AlongBlocks") -> list[Arrangement]:
+def _alternating(task: "AlongBlocks") -> Iterator[tuple[Array, ...]]:
+    """Two independent reversals in a layer doubled along both axes.
+
+    The fourth cell has both reversals. Try turning the whole layer's
+    rods through half a turn, reversing their axes or doing both. To
+    preserve handedness an axis reversal also reverses a transverse axis.
+    """
+    n = len(task.endless) // 4
+    half = np.diag([-1.0, -1.0, 1.0])
+    reverse = np.diag([1.0, 1.0, -1.0])
+    if not all(task.may_mirror(rod) for rod in task.given.values()):
+        reverse[0, 0] = -1
+    for others in itertools.permutations([reverse, half, reverse @ half]):
+        yield tuple(m for m in (np.eye(3), *others) for _ in range(n))
+
+
+def match_rods(
+    task: "AlongBlocks", *, refine: bool, alternating: bool
+) -> list[Arrangement]:
     """Try to close all joints as groups in a single common period."""
     if (
         len(task.loose) != 1
@@ -338,16 +388,22 @@ def match_rods(task: "AlongBlocks") -> list[Arrangement]:
             raise _Exhausted
 
     try:
-        return _search(task, ends, count)
+        frames = _alternating(task) if alternating else _turns(task)
+        return _search(task, ends, frames, refine, count)
     except _Exhausted:
         return []
 
 
 def _search(
-    task: "AlongBlocks", ends: dict[int, list[End]], count: Callable[[], None]
+    task: "AlongBlocks",
+    ends: dict[int, list[End]],
+    frames: Iterator[tuple[Array, ...]],
+    refine: bool,
+    count: Callable[[], None],
 ) -> list[Arrangement]:
     """For each choice of rod frames try the most accurate groups first."""
-    for turns in _turns(task):
+    tolerance = START_DIRECTION if refine else DIRECTION
+    for turns in frames:
         count()
         task.check()
         rods = [
@@ -357,7 +413,7 @@ def _search(
         choices = {}
         for slot, neighbors in ends.items():
             options = sorted(
-                _choices(task, slot, neighbors, rods, count),
+                _choices(task, slot, neighbors, rods, tolerance, count),
                 key=lambda g: round(g.error, 6),
             )
             if not options:
@@ -366,7 +422,7 @@ def _search(
         else:
             for groups in _covers(choices, rods, count):
                 task.check()
-                result = _joined(task, turns, groups)
+                result = _joined(task, turns, groups, refine)
                 if result is not None:
                     return [result]
     return []
