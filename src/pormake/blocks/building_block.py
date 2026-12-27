@@ -840,8 +840,6 @@ class BuildingBlock:
             filename, self.atoms, self.bonds, self.bond_types, comment
         )
 
-    write_xyz = write
-
     def write_cif(self, filename: str | Path) -> None:
         """Write the fragment to a CIF file.
 

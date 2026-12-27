@@ -171,7 +171,6 @@ ON_PAGE = {
     "BuildingBlock": "#upload",
     "BuildingBlock.make_chiral_building_block": "#mirror-image",
     "BuildingBlock.view": "#viewer",
-    "BuildingBlock.write_xyz": "#block-xyz",
     "BuildingBlock.write": "#block-xyz",
     "BuildingBlock.write_cif": "#block-cif",
     "Database": "#net",

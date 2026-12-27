@@ -18,7 +18,7 @@ def test_all_listed_bonds_count_only_on_request(tmp_path, marked):
     expected = [[0, 1]] if marked else [[0]]
     assert block.holders == expected
     assert block.has_several_bonds == marked
-    pickle.loads(pickle.dumps(block)).write_xyz(path)
+    pickle.loads(pickle.dumps(block)).write(path)
     assert pm.BuildingBlock(path).holders == expected
 
 
@@ -33,5 +33,5 @@ def test_one_metal_keeps_both_of_its_bonds_to_the_same_neighbour(tmp_path):
     path = tmp_path / "iron.xyz"
     path.write_text("2\npormake=joint-bonds\nFe 0 0 0\nX 0 1 0\n0 1 S\n0 1 S\n")
     block = pm.BuildingBlock(path).make_chiral_building_block()
-    block.write_xyz(path)
+    block.write(path)
     assert pm.BuildingBlock(path).holders == [[0, 0]]
