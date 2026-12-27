@@ -15,6 +15,8 @@ this order of preference:
 3. If symmetry copies of a place could be arranged in several equally good ways,
    they are arranged alike, so that as much symmetry as possible is left. See
    :mod:`~pormake.decomposer.common_symmetry`.
+4. If the choice leaves only molecules, try paths between the atoms on either
+   side of each disordered part. Such an arrangement is always uncertain.
 
 Whether the outcome is certain is measured, not assumed: the number of atoms
 that were kept has to match the sum of the occupancies, and no atom may have more
@@ -24,7 +26,7 @@ as if both were always there, one of them is left out with a warning.
 
 import copy
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Hashable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -34,6 +36,7 @@ from scipy.sparse import csr_array
 
 from ..assembly.contacts import touching_pairs
 from .common_symmetry import Place, PositionSymmetry, arrange
+from .connecting import connect, repeats
 from .elements import BORON, HYDROGEN, is_metal
 from .equal_parts import find_equal_atoms
 from .graph import Copy, add
@@ -46,7 +49,7 @@ from .positions import (
     Positions,
 )
 from .puzzle import Puzzle
-from .selection import select
+from .selection import Problem, select
 
 # Positions this close (angstrom) are the same place.
 _SAME_PLACE = 0.1
@@ -56,13 +59,22 @@ _SAME_ATOM = 0.5
 # Those of all alternatives for one place add up to 1 up to this.
 _ALL_SHARES = 0.05
 # What changes in an arrangement while atoms are left out.
-_CHANGED = {"shares", "kept", "reasons", "warnings", "surplus", "twins"}
+_CHANGED = {
+    "shares",
+    "kept",
+    "reasons",
+    "warnings",
+    "surplus",
+    "twins",
+    "overlaid",
+}
 # How far (angstrom) atoms of different places affect each other when equally
 # symmetric arrangements are compared.
 _FAR = 12.0
 
 # Elements with the number of atoms that were chosen and the sum of the occupancies.
 type _Surplus = tuple[tuple[str, int, float], ...]
+type _Selections = dict[tuple[bool, Hashable], NDArray[np.bool_]]
 
 
 @dataclass(frozen=True)
@@ -126,23 +138,27 @@ def choose_arrangement(
     Choice
         The atoms that stay.
     """
-    work = _Arrangement(
+    original = _Arrangement(
         numbers, fractional, cell, occupancies, groups, labels, copies
     )
-    work.merge_same_atoms()
-    work.choose_groups()
-    other = work.branch()
+    original.merge_same_atoms()
+    original.choose_groups()
+    work = original.branch()
     work.choose_among_ends()
     work.choose_by_geometry()
     work.finish()
+    if symmetry is not None and not symmetry.is_kept_by(work.kept):
+        other = original.branch()
+        if other.choose_by_symmetry(symmetry, work.kept):
+            other.finish()
+            if other.is_as_good_as(work):
+                work = other
     if (
-        symmetry is not None
-        and not symmetry.is_kept_by(work.kept)
-        and other.choose_by_symmetry(symmetry, work.kept)
+        len(work.reasons) > len(original.reasons)
+        and not repeats(work)
+        and original.reconnect(work.kept)
     ):
-        other.finish()
-        if other.is_as_good_as(work):
-            work = other
+        work = original
     work.report()
     return Choice(
         work.kept, work.reasons, work.warnings, work.describe_conflicts()
@@ -178,6 +194,7 @@ class _Arrangement(Positions):
         self.twins: dict[int, int] = {}
         # Atoms that the file lists although the crystal does not have them.
         self.surplus: set[int] = set()
+        self.reconnected = False
 
     def branch(self) -> "_Arrangement":
         """Return a copy in which other atoms can be left out."""
@@ -342,8 +359,56 @@ class _Arrangement(Positions):
         for i in lost:
             self.kept[i] = True
             self.reasons.pop(i, None)
+        answers: _Selections = {}
         for region in self._open(lost | self._find_overlaid(lost)):
-            self._compare(region, *self._settle(region))
+            self._compare(region, *self._settle(region, answers))
+
+    def reconnect(self, previous: NDArray[np.bool_]) -> bool:
+        """Try paths through the alternatives when only molecules remain."""
+        self.choose_among_ends()
+        opened = self._find_open()
+        if not opened:
+            return False
+        opened |= self._find_overlaid(opened)
+        # A short bond beside a split site can be the triple bond of the
+        # linker itself. Use the stricter distances only between positions
+        # for which there is direct evidence of an alternative.
+        self.overlaid = {
+            i
+            for i in opened
+            if any(
+                j in opened and ratio < MIN_BOND and self.numbers[j] != HYDROGEN
+                for j, _, _, ratio in self.near[i]
+            )
+        }
+        # A hydrogen can exclude a carbon even beyond bonding distance.
+        opened |= {
+            j
+            for i in opened
+            for j, _, distance, ratio in self.near[i]
+            if self.kept[j]
+            and self.numbers[j] == HYDROGEN
+            and self.relation(i, j, distance, ratio)[0] == "excluded"
+        }
+        for region in self._open(opened):
+            chosen = connect(self, region)
+            if chosen is None:
+                return False
+            for i in region:
+                if i not in chosen:
+                    self.drop(i, "second position of a disordered part")
+            self.open.difference_update(region)
+            self._compare(region, chosen, False)
+        self.finish()
+        # Explicit fractional occupancies can describe substitution. Do
+        # not turn a minority element into the majority to obtain a net.
+        partial = [i for i in opened if self.is_partial(i)]
+        before = Counter(int(self.numbers[i]) for i in partial if previous[i])
+        after = Counter(int(self.numbers[i]) for i in partial if self.kept[i])
+        if before != after or not repeats(self):
+            return False
+        self.reconnected = True
+        return True
 
     def _leaves_a_gap(
         self, region: Sequence[int], chosen: Collection[int]
@@ -556,7 +621,41 @@ class _Arrangement(Positions):
         }
         return self.regions(set(self.open), lambda i, j: True)
 
-    def _settle(self, region: list[int]) -> tuple[set[int], bool]:
+    def _choose_copy(
+        self, region: list[int], problem: Problem, answers: _Selections
+    ) -> tuple[NDArray[np.bool_], bool]:
+        """Solve equal problems once, including copies across cell faces.
+
+        Coordinates relative to the circular mean suggest a correspondence.
+        Only equal programs can share an answer. Keep the preference for
+        earlier atoms whenever the search finished.
+        """
+        # A shared count can stand for neighbors of a fixed atom outside
+        # this region. Matching the count does not identify that atom or
+        # the other regions touching it. Leave those choices independent.
+        if any(len(things) > 1 for things, _, _ in problem.counts):
+            return select(problem)
+        ordered = True, problem.key(np.arange(len(region), dtype=np.int64))
+        if ordered in answers:
+            return answers[ordered], True
+        x = self.fractional[region]
+        center = np.angle(np.mean(np.exp(2j * np.pi * x), axis=0)) / (2 * np.pi)
+        relative = x - center
+        relative -= np.rint(relative)
+        order = np.lexsort(relative.round(8).T).astype(np.int64)
+        key = False, problem.key(order)
+        if key in answers:
+            return answers[key][order.argsort()], False
+        chosen, best = select(problem)
+        if best:
+            answers[ordered] = chosen
+        else:
+            answers[key] = chosen[order]
+        return chosen, best
+
+    def _settle(
+        self, region: list[int], answers: _Selections | None = None
+    ) -> tuple[set[int], bool]:
         """Choose among positions that touch each other.
 
         Returns
@@ -569,7 +668,12 @@ class _Arrangement(Positions):
         puzzle = Puzzle(self, region)
         chosen, is_best = set(region), True
         if puzzle.has_choice:
-            selection, is_best = select(puzzle.problem)
+            if answers is None:
+                selection, is_best = select(puzzle.problem)
+            else:
+                selection, is_best = self._choose_copy(
+                    region, puzzle.problem, answers
+                )
             if not is_best:
                 self.given_up.append(region)
             chosen = {
@@ -680,6 +784,15 @@ class _Arrangement(Positions):
     def describe_conflicts(self) -> list[tuple[list[int], str]]:
         """Return the conflicts with a sentence or two for each kind."""
         described = []
+        if self.reconnected:
+            described.append(
+                (
+                    np.flatnonzero(self.kept).tolist(),
+                    "The first choice of positions left only molecules. "
+                    "Positions were chosen to keep the framework connected. "
+                    "The file does not establish this arrangement.",
+                )
+            )
         for (surplus, is_best), places in self.conflicts.items():
             counts = ", ".join(
                 f"{kept} {symbol} instead of {wanted:.1f}"
@@ -693,7 +806,7 @@ class _Arrangement(Positions):
             )
             if len(places) > 1:
                 text += f" There are {len(places)} such places."
-            if not is_best:
+            if not is_best and not self.reconnected:
                 text += " The search for a better selection was given up."
             atoms = [i for _, chosen in places for i in chosen if self.kept[i]]
             described.append((atoms, text))

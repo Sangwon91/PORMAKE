@@ -89,12 +89,12 @@ function placeOf(viewer, point) {
 const pickAt = (viewer, point) => viewer.pick(...placeOf(viewer, point));
 
 // What is on the canvas, from the lowest row up.
-function look(viewer) {
+function look(viewer, light = viewer.moving) {
   const { gpu, finish } = viewer;
   const { gl } = gpu;
   const { width, height } = viewer.canvas;
   const target = gpu.target({ width, height, formats: ["RGBA8"] });
-  finish.develop(target, viewer.moving, { exposure: viewer.studio.exposure });
+  finish.develop(target, light, { exposure: viewer.studio.exposure });
   const pixels = new Uint8Array(4 * width * height);
   gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
   gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -177,7 +177,7 @@ const CHECKS = {
       "turnAbout", "typeColor",
     ], "what the file exports");
     const methods = [
-      "allow", "allowed", "choose", "clear", "colorBy", "destroy", "drawNow", "film", "fit", "fly", "kind", "look", "markBonds",
+      "allow", "allowed", "choose", "clear", "colorBy", "destroy", "drawNow", "film", "fit", "fly", "kind", "light", "look", "markBonds",
       "markSlots", "measure", "model", "move", "nHydrogenBonds", "nParts", "pick", "picture", "shareTable", "showBlock", "showNet",
       "showParts", "showStructure",
     ];
@@ -419,6 +419,95 @@ const CHECKS = {
     equal([Object.values(viewer.allowed).every((v) => v === true), element.className], [true, ""], "everything again");
   },
 
+  async light_leaves_the_camera_alone() {
+    const viewer = theViewer();
+    viewer.showParts(scene(), { turn: FROM_FRONT });
+    const extent = () => {
+      viewer.fit();
+      const { near, far } = viewer.camera.view(viewer.scene);
+      return [near, far, ...viewer.controls.limits, viewer.camera.distance, ...viewer.camera.target];
+    };
+    const before = extent(), center = [-3, 0, 0];
+    viewer.light({ center, radius: 2 });
+    center[0] = 3;
+    near(extent(), before, 1e-6, "fit, clipping and zoom");
+    equal(pickAt(viewer, center).part, "right", "outside the light");
+    viewer.drawNow();
+    fails(() => viewer.light([]), /sphere.*object/);
+    fails(() => viewer.light({ centre: center, radius: 1 }), /centre/);
+    fails(() => viewer.light({ center: [0, 0, NaN], radius: 1 }), /center.*x, y, z/);
+    for (const radius of [0, -1, Infinity, "1", undefined]) fails(() => viewer.light({ center, radius }), /radius.*(positive|number)/);
+    viewer.light({ center: [-3, 0, 0], radius: 2 });
+    equal(viewer.request, null, "nothing changed");
+    viewer.light({ center, radius: 2 });
+    viewer.drawNow(1);
+    const { center: snapped, right, up } = viewer.raster.shadowAxes[0];
+    near(snapped, center, 8 / viewer.raster.shadowSize, "the main lamp follows at once");
+    for (const axis of [right, up]) {
+      const pixel = axis.reduce((v, a, i) => v + a * snapped[i], 0) * viewer.raster.shadowSize / 4;
+      near(pixel, Math.round(pixel), 1e-6, "whole shadow texels");
+    }
+    viewer.showParts(scene());
+    viewer.drawNow();
+    viewer.light(null);
+    equal(viewer.request, null, "a new scene lights everything");
+  },
+
+  async light_sharpens_the_shadow_on_the_table() {
+    const studio = structuredClone(STUDIOS.bright);
+    Object.assign(studio.boxes[0], { from: [-1, 1, 0.37], size: [0.035, 0.035], power: 1050 });
+    const viewer = theViewer({ quality: "sharp", studio });
+    const restore = enlarge(viewer);
+    try {
+      const rods = Array.from({ length: 8 }, (_, i) => ({
+        cylinders: [{ start: [11 * i, 0, -1.5], end: [11 * i, 0, 1.5], radius: 0.6, look: RED }],
+      }));
+      viewer.showParts(rods, { turn: FROM_FRONT });
+      const center = [0, 0, 0];
+      viewer.look({ target: center, distance: 7, elevation: Math.PI / 2, offset: [0, 0] });
+      // Across the long straight edge, average 40 rows to see past the noise.
+      const edge = (radius) => {
+        viewer.light(radius ? { center, radius } : null);
+        viewer.drawNow();
+        const { tableReach, cells, shadeSize } = viewer.raster;
+        if (radius) near(tableReach * cells / (radius * shadeSize), 2, 1e-6, "two underside cells per pixel of table shade");
+        const pixels = look(viewer);
+        const { width, height } = viewer.canvas;
+        const sample = (x, y) => pixels[4 * (Math.floor(y * height / 160) * width + Math.floor(x * width / 240)) + 1];
+        return Array.from({ length: 54 }, (_, i) => Array.from({ length: 40 }, (_, j) => sample(150 + i, 60 + j)).reduce((a, b) => a + b) / 40);
+      };
+      const widthOf = (line) => {
+        const at = (share) => line.findIndex((v) => v >= line[0] + share * (line.at(-1) - line[0]));
+        return at(0.8) - at(0.35);
+      };
+      const whole = edge(null), local = edge(2.5), rim = edge(1.25);
+      equal(local[0] < 150 && widthOf(local) < widthOf(whole), true, `shadow widths ${widthOf(local)}, ${widthOf(whole)}`);
+      equal(rim[0] < 150 && rim[16] > 210 && rim.every((v, i) => !i || (v >= rim[i - 1] - 2 && v < rim[i - 1] + 18)), true, "smooth rim");
+      near(edge(null), whole, 4, "the whole shadow again");
+    } finally {
+      restore();
+    }
+  },
+
+  async light_ends_shadows_on_parts_in_both_pictures() {
+    const viewer = theViewer({ quality: "auto" });
+    const ball = { center: [0, 0, 0], radius: 1, look: { color: "#cccccc" } };
+    const shade = { ...ball, center: [-0.99, 1.52, 1.88], radius: 0.85 };
+    const light = async (radius, spheres) => {
+      if (spheres) viewer.showParts([{ spheres }], { turn: FROM_FRONT });
+      viewer.look({ target: ball.center, distance: 6, elevation: 0, offset: [0, 0] });
+      if (radius) viewer.light({ center: shade.center, radius });
+      await rest(viewer, "light");
+      equal(Boolean(viewer.traced), true, "rays at rest");
+      const { width, height } = viewer.canvas;
+      return [viewer.moving, viewer.traced].map((picture) => look(viewer, picture)[4 * ((height >> 1) * width + (width >> 1)) + 1]);
+    };
+    const free = await light(null, [ball]), outside = await light(1.7, [ball, shade]), inside = await light(3);
+    near(outside, free, 8, "outside as bright as without the other ball");
+    equal(inside.every((v, i) => v < free[i] - 30), true, `shadows ${inside} against ${free}`);
+    near(inside[0], inside[1], 20, "the same shadow at rest");
+  },
+
   async two_views_have_one_table() {
     const viewer = theViewer();
     const { viewer: over, element } = addViewer();
@@ -430,6 +519,7 @@ const CHECKS = {
       over.showParts([ball]);
       for (const one of [viewer, over]) one.look(place);
       near([heightOf(viewer), heightOf(over)], [-5, -1], 1e-6, "each has its own");
+      for (const one of [viewer, over]) one.light({ center: [0, 0, 0], radius: 2 });
       over.shareTable(viewer);
       near(heightOf(over), -5, 1e-6, "the same one");
       await rest(over, "with the table of the other");

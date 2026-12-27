@@ -144,7 +144,7 @@ class PeriodicGraph:
             self._shell_sizes(shells, origins[k : k + _ORIGINS_AT_ONCE])
             for k in range(0, len(origins), _ORIGINS_AT_ONCE)
         ]
-        return np.concatenate([np.empty((0, shells), dtype=int), *counts])
+        return np.concatenate([np.empty((0, shells), dtype=np.int64), *counts])
 
     def _shell_sizes(
         self, shells: int, origins: NDArray[np.int64]
@@ -309,7 +309,7 @@ def walk(
     # Place every vertex in the cell a walk reaches it in. The edges the
     # walks did not use close cycles, which end where they began or in
     # another cell.
-    cells = np.zeros((graph.n_vertices, 3), dtype=int)
+    cells = np.zeros((graph.n_vertices, 3), dtype=np.int64)
     for number, origin in enumerate(iter(lambda: _first(components), -1)):
         components[origin] = number
         reached = [origin]
@@ -335,7 +335,7 @@ def lattice_basis(vectors: NDArray[np.int64]) -> NDArray[np.int64]:
     The first component that is not zero is positive in every row and moves to
     the right from row to row.
     """
-    left = np.unique(vectors, axis=0)
+    left = np.unique(vectors.astype(np.int64), axis=0)
     basis = []
     for axis in range(vectors.shape[1]):
         # Euclid's algorithm on one coordinate of all vectors at once.
@@ -350,7 +350,7 @@ def lattice_basis(vectors: NDArray[np.int64]) -> NDArray[np.int64]:
                 basis.append(pivot * np.sign(pivot[axis]))
                 break
             left = np.vstack([left, pivot])
-    return np.array(basis, dtype=int).reshape(-1, vectors.shape[1])
+    return np.array(basis, dtype=np.int64).reshape(-1, vectors.shape[1])
 
 
 def count_cosets(basis: NDArray[np.int64]) -> int:
@@ -387,8 +387,9 @@ def reduce_modulo(
     multiples : numpy.ndarray of int, shape (n, r)
         ``vectors == rest + multiples @ basis``.
     """
-    rest = vectors.copy()
-    multiples = np.empty((len(vectors), len(basis)), dtype=int)
+    # A basis far from reduced needs products of more than 32 bits.
+    rest, basis = vectors.astype(np.int64), basis.astype(np.int64)
+    multiples = np.empty((len(vectors), len(basis)), dtype=np.int64)
     for k, row in enumerate(basis):
         axis = np.flatnonzero(row)[0]
         multiples[:, k] = rest[:, axis] // row[axis]
@@ -435,7 +436,7 @@ def short_basis(
                 products[i] -= times * products[j]
                 products[:, i] -= times * products[:, j]
                 shorter = True
-    return basis.astype(int)
+    return basis.astype(np.int64)
 
 
 def coordinates(
@@ -459,10 +460,10 @@ def coordinates(
     change = reduce_modulo(basis, triangular)[1].astype(object)
     multiples = reduce_modulo(vectors, triangular)[1].astype(object)
     if not len(basis):
-        return multiples.astype(int)
+        return multiples.astype(np.int64)
     # The determinant is 1 or -1, as both are bases of the same lattice.
     inverse = adjugate(change) * determinant(change)
-    coordinates: NDArray[np.int64] = (multiples @ inverse).astype(int)
+    coordinates: NDArray[np.int64] = (multiples @ inverse).astype(np.int64)
     return coordinates
 
 

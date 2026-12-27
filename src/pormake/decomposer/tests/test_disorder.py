@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import pormake as pm
-from pormake.decomposer import disorder
+from pormake.decomposer import DecompositionError, disorder
 from pormake.decomposer.crystal import read_crystal
 from pormake.decomposer.selection import select
 
@@ -411,3 +411,98 @@ def test_the_order_of_the_lines_does_not_decide(tmp_path, turn):
         found.append((crystal.labels, crystal.atoms.positions.tolist()))
 
     assert found == found[:1] * len(found)
+
+
+@pytest.mark.parametrize("neighbor", ["O", "H", "partial"])
+def test_a_split_position_still_links_the_metals(tmp_path, neighbor):
+    # A chain of zinc atoms and N≡C–C–C–C≡N. Only C2 reaches C3. The
+    # alternative C5 avoids a close contact, but would break every chain.
+    rows = [
+        ("Zn1", "Zn", (0, 0, 0)),
+        ("N1", "N", (2, 0, 0)),
+        ("C1", "C", (3.14, 0, 0)),
+        ("C2", "C", (4.59, 0, 0)),
+        ("C3", "C", (6.1, 0, 0)),
+        ("C4", "C", (7.6, 0, 0)),
+        ("N2", "N", (8.74, 0, 0)),
+        ("C5", "C", (4.0, 0.6, 0)),
+    ]
+    columns = []
+    match neighbor:
+        case "O":
+            rows.append(("O1", "O", (4.59, -1.96, 0)))
+        case "H":
+            # Too far away to be bonded to C2, too close to stay with it.
+            rows += [
+                ("H1", "H", (4.59, -1.36, 0)),
+                ("C6", "C", (4.59, -2.4, 0)),
+            ]
+        case "partial":
+            # The two alternatives add up to one. The more frequent one
+            # would break the chain without leaving a count discrepancy.
+            columns = ["occupancy"]
+            shares = {"C2": 0.4, "C5": 0.6}
+            rows = [(*row, shares.get(row[0], 1.0)) for row in rows]
+    path = write(tmp_path / "chain.cif", rows, columns, size=10.74)
+
+    parts = pm.decompose(path, ambiguous="accept")
+
+    assert parts.net.periodicity == 1
+    assert "C2" in parts.crystal.labels
+    assert "C5" not in parts.crystal.labels
+    assert "H1" not in parts.crystal.labels
+    assert parts.doubts
+    with pytest.raises(DecompositionError, match="does not tell which atoms"):
+        pm.decompose(path)
+
+
+def test_a_molecule_across_a_cell_face_stays_a_molecule(tmp_path):
+    # Neither of two oxygen positions can reach the next copy of zinc.
+    rows = [
+        ("Zn1", "Zn", (0, 0, 0)),
+        ("O1", "O", (-1.9, 0, 0)),
+        ("N1", "N", (-2, 0.4, 0)),
+    ]
+    path = write(tmp_path / "finite.cif", rows, [], size=8)
+
+    with pytest.raises(DecompositionError, match="consists of molecules"):
+        pm.decompose(path, ambiguous="accept")
+
+
+@pytest.mark.parametrize("shared_count", [False, True])
+def test_when_an_expanded_region_can_share_its_solution(
+    monkeypatch, shared_count
+):
+    # Two positions of each end of a bond. The second pair is just far
+    # enough apart to look like another bond. Both positions of the first
+    # end then close a triangle, so the choice must include all four.
+    first = np.array(
+        [(-0.35, 0, 0), (0.35, 0, 0), (-0.55, 1.25, 0), (0.55, 1.25, 0)]
+    )
+    second = first[::-1] + np.array([5, 0, 0])
+    positions = np.vstack((first, second))
+    if shared_count:
+        # Each fixed atom has both positions of the first end as neighbors.
+        # A count for its neighbors does not tell the rest of its surroundings.
+        positions = np.vstack((positions, (0, -1.4, 0), (5, -1.4, 0)))
+    n = len(positions)
+    sizes = []
+
+    def limited(problem):
+        sizes.append(len(problem.value))
+        return select(problem)[0], False
+
+    monkeypatch.setattr(disorder, "select", limited)
+    choice = disorder.choose_arrangement(
+        [6] * n,
+        (positions / 10) % 1,
+        10 * np.eye(3),
+        np.ones(n),
+        [None] * n,
+        [f"C{i}" for i in range(n)],
+    )
+
+    assert sizes == ([2, 2, 4, 4] if shared_count else [2, 2, 4])
+    assert choice.kept[:4].sum() == 2
+    if not shared_count:
+        assert np.array_equal(choice.kept[:4], choice.kept[4:][::-1])

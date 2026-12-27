@@ -7,26 +7,26 @@
 // other pages" of docs/handbook/architecture.md.
 
 import { Background } from "./render/background.js";
-import { ALONG_B, ALONG_C, ASIDE, Camera, Controls, readAllowed, readPlace } from "./render/camera.js";
+import { ALONG_B, ALONG_C, Camera, Controls, LAYER, LAYERS, readAllowed, readPlace, standingOf } from "./render/camera.js";
 import { readChoice, readNumber, readObject } from "./render/check.js";
 import { readCif, turnUpright } from "./render/cif.js";
 import { RATE, takeFilm } from "./render/film.js";
 import { Finish } from "./render/finish.js";
 import { FlightCamera, cellsAround } from "./render/flight.js";
+import { FRAMES_AT_ONCE, Frames, QUALITIES } from "./render/frames.js";
 import { Gpu } from "./render/gl.js";
-import { cross, fromAxes, hexToRgb, multiply, principalAxes, quasiRandom, turnAbout } from "./render/math.js";
+import { hexToRgb, multiply, turnAbout } from "./render/math.js";
 import { makeGlb } from "./render/model.js";
 import { OwnScene } from "./render/own.js";
 import { Painter } from "./render/painter.js";
 import { cellPart, crystalParts, elementLook, moleculePart } from "./render/parts.js";
-import { PathTracer } from "./render/path.js";
 import { drawCrystal } from "./render/pieces.js";
 import { LARGEST, takePicture } from "./render/picture.js";
 import { spaceOf } from "./render/pores.js";
 import { PROBE_DIRECTIONS, Raster } from "./render/raster.js";
 import { Ruler } from "./render/ruler.js";
 import { MATERIALS, STYLES, blockScene, netScene, structureScene, typeColor } from "./render/scene.js";
-import { STUDIOS, makeStudio, readStudio } from "./render/studio.js";
+import { STUDIOS, makeStudio, readLight, readStudio } from "./render/studio.js";
 import { Tools } from "./render/tools.js";
 
 export { Painter, STUDIOS, cellPart, multiply as combineTurns, crystalParts, elementLook, moleculePart, turnAbout, typeColor };
@@ -73,53 +73,6 @@ export { Painter, STUDIOS, cellPart, multiply as combineTurns, crystalParts, ele
 const MANY_ATOMS = 6000;
 const REPEATS = { rod: [3, 3, 1], sheet: [2, 2, 2] };
 const REPEATS_OF_LAYERS = [2, 2, 2];
-// Frames without a change until the full number of pixels is drawn, and until
-// the picture for motion is smooth.
-const PAUSE_FRAMES = 3;
-const STILL_FRAMES = 24;
-// As many as these take, with those in which the atoms learn what light they get.
-const FRAMES_AT_ONCE = 48;
-// Samples of path tracing before they are shown, more of them for glass, and
-// seconds to blend over.
-const FIRST_SAMPLES = 8;
-const FIRST_GLASS_SAMPLES = 24;
-const BLEND = 0.5;
-// Milliseconds between frames in motion that are still smooth, and how many frames
-// are looked at together: fewer if they have taken so long already, but always
-// enough that a single late one does not count.
-const SMOOTH = 21;
-const WATCHED_FRAMES = 6;
-const WATCHED_TIME = 300;
-const LEAST_FRAMES = 3;
-// In motion there are at least as many pixels as an ordinary screen has. Only if
-// frames take more milliseconds than this, there are fewer, down to a share of all.
-const STANDSTILL = 60;
-const LEAST_SCALE = 0.4;
-// How much more pixels are tried when frames are smooth, and after how many times
-// that they were, at the very most.
-const GROWTH = 1.2;
-const MOST_PATIENCE = 64;
-
-// Share of a new frame in the picture in motion. Of 0.12, 0.2, 0.34 and 0.5, this
-// one comes closest to the finished picture: more of the older frames blur it, and
-// fewer leave rough edges.
-const SHARE = 0.34;
-// Frames without a change until parts that moved are taken to rest.
-const SETTLE_FRAMES = 10;
-// Frames that a sharp picture in motion consists of, if there is time for them.
-const SHARP_FRAMES = 4;
-
-// How much work a picture is worth. `scale` limits the pixels in motion
-// relative to those of the screen, `rest` those at rest. After 256 samples, one
-// pixel in 700 still changes by more than 8 of 255 steps. Sharp pictures have
-// all pixels in motion, too, and nothing in them is left from earlier frames.
-const QUALITIES = {
-  auto: { isTraced: true, scale: 1, rest: 1, samples: 256, noise: 0.03 },
-  fast: { isTraced: false, scale: 0.7, rest: 0.7, samples: 0, noise: 0 },
-  best: { isTraced: true, scale: 1, rest: 1, samples: 8192, noise: 0.004 },
-  sharp: { isTraced: false, isSharp: true, scale: 1, rest: 1, samples: 0, noise: 0 },
-};
-
 // Width of the line around what is selected, in pixels of the page.
 const MARK_WIDTH = 3;
 // Pixels around a pointer in which things are looked for, one circle after the
@@ -147,26 +100,6 @@ function readChoices(changes) {
     else readChoice(value, known[key] ?? [true, false], `"${key}"`);
   }
   return changes;
-}
-
-const DEGREE = Math.PI / 180;
-// Layers lean toward the camera: one of them a lot, so that its meshes can be
-// seen, and several a little, so that the gaps between them can be seen, too.
-const LAYER = multiply(turnAbout([1, 0, 0], 32 * DEGREE), ALONG_B);
-const LAYERS = multiply(turnAbout([1, 0, 0], 16 * DEGREE), ALONG_B);
-
-// Blocks this much thinner than long show their broad side.
-const FLAT = 0.35;
-
-// How a building block stands before anybody turns it. Rods and sheets go on
-// along the axes of their cell.
-function standingOf({ atoms, open_bonds: openBonds }) {
-  if (openBonds?.length || !atoms.length) return ALONG_B;
-  const { axes: [long, broad], spreads } = principalAxes(atoms.map(([, ...position]) => position));
-  if (spreads[2] > FLAT * spreads[0]) return ALONG_B;
-  // The same end is up and on the right, whatever the calculation gives.
-  const [right, up] = [long, broad].map((axis) => (axis.reduce((a, b) => a + b) < -1e-6 ? axis.map((v) => -v) : axis));
-  return multiply(ASIDE, fromAxes(right, up, cross(right, up)));
 }
 
 export class Viewer {
@@ -198,6 +131,10 @@ export class Viewer {
   /** @type {(function(number): void)|null} */
   onZoom = null;
 
+  #frames = new Frames(this, () => this.#settle());
+
+  #light = null;
+
   // The views whose table is where this one has it, and the one that this follows.
   #followers = new Set();
   #leader = null;
@@ -222,16 +159,11 @@ export class Viewer {
     this.marks = NO_MARKS;
     this.dark = window.matchMedia("(prefers-color-scheme: dark)");
     this.camera = new Camera();
-    this.still = 0; // frames since the last change
-    this.scale = 1; // of the picture in motion, as measured
-    this.paces = []; // milliseconds between the last frames in motion
-    this.patience = 1; // how often these have to be smooth until there are more pixels
-    this.nSmooth = 0; // how often they were
     this.#start();
     element.append(this.canvas);
     this.ruler = new Ruler(element);
     this.controls = new Controls(element, this.camera, {
-      moved: () => this.#wake(),
+      moved: () => this.#frames.wake(),
       picked: (x, y) => this.#pick(x, y),
       centered: (x, y) => this.#centerAt(x, y),
       reset: () => this.#reset(),
@@ -239,18 +171,18 @@ export class Viewer {
     });
     const { signal } = this.#end;
     this.dark.addEventListener("change", () => this.choose({}), { signal });
-    this.observer = new ResizeObserver(() => this.#resize());
+    this.observer = new ResizeObserver(() => this.#frames.resize());
     this.observer.observe(element);
     // The size stays the same when the page is enlarged or gets to another screen.
-    window.addEventListener("resize", () => this.#resize(), { signal });
-    document.addEventListener("visibilitychange", () => (this.isLost ? this.#askAgain() : this.#go()), { signal });
+    window.addEventListener("resize", () => this.#frames.resize(), { signal });
+    document.addEventListener("visibilitychange", () => (this.isLost ? this.#askAgain() : this.#frames.go()), { signal });
     element.addEventListener("pointerdown", () => {
       this.wait = ASK_AGAIN;
       this.#askAgain();
     }, { signal });
     element.addEventListener("keydown", ({ key }) => { if (key === "Escape") this.#escape(); }, { signal });
     this.toolbar = tools && new Tools(tools, this);
-    this.#resize();
+    this.#frames.resize();
   }
 
   /**
@@ -363,7 +295,7 @@ export class Viewer {
   #resume() {
     clearTimeout(this.asking);
     this.isLost = false;
-    this.#resize();
+    this.#frames.resize();
     if (this.scene) this.#useScene(this.scene);
     else this.toolbar?.update();
   }
@@ -376,27 +308,8 @@ export class Viewer {
     this.finish = new Finish(this.gpu);
     this.path = undefined;
     this.traced = null;
-    if (QUALITIES[this.choices.quality].isTraced) this.#preparePath();
+    if (QUALITIES[this.choices.quality].isTraced) this.#frames.preparePath();
     this.#setStudio();
-  }
-
-  // Its programs are large, so they are only made for those who need them. It is
-  // null where path tracing is not possible.
-  #preparePath() {
-    if (this.path === undefined) this.path = this.gpu.hasFloatTargets ? new PathTracer(this.gpu) : null;
-  }
-
-  // Whether rays can be traced, as far as the programs for it tell. If a browser
-  // cannot run them, the picture for motion has to do.
-  #canTrace() {
-    try {
-      this.path?.link();
-    } catch (error) {
-      console.warn(error.message);
-      this.path = null;
-      this.toolbar?.update();
-    }
-    return Boolean(this.path);
   }
 
   #setStudio() {
@@ -404,18 +317,6 @@ export class Viewer {
     const isUsual = studio === "auto" || (this.isFlying && studio === "transparent");
     this.studio = makeStudio(isUsual ? (this.dark.matches ? "dark" : "bright") : studio, { view: this.landing?.view });
     this.raster.setStudio(this.studio);
-  }
-
-  #resize() {
-    const ratio = window.devicePixelRatio || 1;
-    const { clientWidth, clientHeight } = this.element;
-    if (!clientWidth || !clientHeight || this.isLost || this.exposure) return;
-    const width = Math.round(clientWidth * ratio);
-    const height = Math.round(clientHeight * ratio);
-    if (this.canvas.width === width && this.canvas.height === height) return;
-    Object.assign(this.canvas, { width, height });
-    this.camera.aspect = width / height;
-    this.#wake();
   }
 
   // -------------------------------------------------------------- contents
@@ -455,7 +356,7 @@ export class Viewer {
     this.isOld = true; // what the graphics processor has
     this.#moveTables();
     if (this.ruler.atoms.length) this.measure(true);
-    this.#wake();
+    this.#frames.wake();
   }
 
   /** The net as `/api/topologies` of the web app describes it. */
@@ -523,7 +424,7 @@ export class Viewer {
     if (!this.scene.paintBonds(pairs)) return;
     this.raster.updateScene();
     this.#plantTree();
-    this.#wake();
+    this.#frames.wake();
   }
 
   /**
@@ -604,13 +505,13 @@ export class Viewer {
     this.choices = { ...before, ...readChoices(changes) };
     this.exposure?.abort();
     const isChanged = (...keys) => keys.some((key) => before[key] !== this.choices[key]);
-    if (QUALITIES[this.choices.quality].isTraced && !this.isLost) this.#preparePath();
+    if (QUALITIES[this.choices.quality].isTraced && !this.isLost) this.#frames.preparePath();
     this.#setStudio();
     const isFixed = this.kind === "parts";
     if (isChanged("style", "material", "poreSurface", "largestSphere") && this.scene && !isFixed) this.#rebuild();
     else if (this.scene) this.#plantTree();
     this.toolbar?.update();
-    this.#wake();
+    this.#frames.wake();
   }
 
   /** Whether clicks on atoms measure distances and angles instead of reporting them. */
@@ -681,8 +582,8 @@ export class Viewer {
     width = this.canvas.width, height = this.canvas.height, transparent = false, samples, report = () => {}, signal = null,
   } = {}) {
     return this.#expose({ width, height, signal }, async (exposure) => {
-      this.#preparePath();
-      const isTraced = this.#canTrace() && !this.isFlying;
+      this.#frames.preparePath();
+      const isTraced = this.#frames.canTrace() && !this.isFlying;
       const { gpu, raster, path, finish, scene } = this;
       const studio = transparent ? makeStudio("transparent") : this.studio;
       if (isTraced && !raster.tree) {
@@ -693,10 +594,10 @@ export class Viewer {
       if (transparent) raster.setStudio(studio);
       if (!raster.shadowAxes) {
         raster.resize(this.canvas.width, this.canvas.height);
-        raster.render(this.#view());
+        raster.render(this.#frames.view());
       }
       const camera = this.#cameraFor(width / height);
-      const stage = { gpu, raster, path: isTraced ? path : null, finish, scene, camera, studio, lens: this.#lens() };
+      const stage = { gpu, raster, path: isTraced ? path : null, finish, scene, camera, studio, lens: this.#frames.lens() };
       return takePicture(stage, { width, height, samples, noise: 0.02, report, signal: exposure });
     });
   }
@@ -712,7 +613,7 @@ export class Viewer {
       Object.assign(this.canvas, size);
       const { gpu, raster, finish, scene, studio } = this;
       const camera = this.isFlying ? this.camera : this.#cameraFor(size.width / size.height);
-      const stage = { gpu, raster, finish, scene, studio, camera, lens: this.#lens() };
+      const stage = { gpu, raster, finish, scene, studio, camera, lens: this.#frames.lens() };
       return takeFilm(stage, { ...camera.film(RATE), report, signal: exposure });
     });
   }
@@ -761,8 +662,8 @@ export class Viewer {
   #leaveExposure() {
     if (!this.isLost) this.raster.setStudio(this.studio);
     this.traced = null;
-    this.#resize();
-    this.#wake();
+    this.#frames.resize();
+    this.#frames.wake();
   }
 
   #show(content) {
@@ -771,6 +672,7 @@ export class Viewer {
     this.#askAgain();
     this.#land();
     this.ruler.clear();
+    this.#light = null;
     this.content = content;
     this.#useScene(scene);
     this.raster.lastView = null; // nothing of what was there before
@@ -824,7 +726,7 @@ export class Viewer {
     this.isOld = false;
     if (this.content.cuts?.length) scene.paintBonds(this.content.cuts);
     this.#mark();
-    this.raster.setScene(scene);
+    this.raster.setScene(scene, this.#light);
     this.path?.stop();
     this.#moveTables();
     this.#plantTree();
@@ -832,14 +734,14 @@ export class Viewer {
     this.controls.limits = [0.5, 12 * scene.radius];
     this.canvas.setAttribute("aria-label", scene.describe());
     this.toolbar?.update();
-    this.#wake();
+    this.#frames.wake();
   }
 
   // Path tracing and glass need to find what a ray meets. A tree that is ready
   // after something moved is of no use any more.
   async #plantTree() {
     const { scene, raster } = this;
-    if (raster.tree || !(scene.hasGlass || this.#isTraced)) return;
+    if (raster.tree || !(scene.hasGlass || this.#frames.isTraced)) return;
     const { revision } = scene;
     const isCurrent = () => scene === this.scene && raster === this.raster && revision === scene.revision && !this.isLost;
     if (this.planting?.isCurrent()) return;
@@ -849,12 +751,12 @@ export class Viewer {
       const tree = await this.#background.compute("tree", scene.solids());
       if (!isCurrent() || raster.tree) return;
       raster.setTree(tree);
-      if (scene.hasGlass) this.#wake();
+      if (scene.hasGlass) this.#frames.wake();
     } catch (error) {
       this.#ignoreEnd(error);
     } finally {
       if (this.planting === planting) this.planting = null;
-      this.#go();
+      this.#frames.go();
     }
   }
 
@@ -862,16 +764,12 @@ export class Viewer {
   #settle() {
     if (!this.scene?.isRough || this.isLost) return;
     this.scene.settle();
-    this.raster.setScene(this.scene);
+    this.raster.setScene(this.scene, this.#light);
     this.isOld = false;
     // At once, as the picture is there already and would become darker.
     this.raster.probe(PROBE_DIRECTIONS);
     this.controls.limits = [0.5, 12 * this.scene.radius];
     this.#plantTree();
-  }
-
-  get #isTraced() {
-    return Boolean(this.path) && !this.isFlying && QUALITIES[this.choices.quality].isTraced;
   }
 
   #mark() {
@@ -884,7 +782,7 @@ export class Viewer {
     if (!this.#mark()) return;
     this.raster.updateScene({ isMarkOnly: true });
     this.isStale = true;
-    this.#go();
+    this.#frames.go();
   }
 
   /**
@@ -915,7 +813,25 @@ export class Viewer {
     camera.elevation = elevation;
     if (isGliding && !this.controls.isReduced) camera.glide(goal);
     else camera.jump(goal);
-    this.#wake();
+    this.#frames.wake();
+  }
+
+  /**
+   * Fits the lamps and shadows to a sphere, leaving the camera and table in
+   * place. Shadows fade to nothing at the edge. A new scene or null lights
+   * the whole scene again. Moving parts keeps the sphere.
+   *
+   * @param {{center: number[], radius: number}|null} sphere in the coordinates
+   *   of the target of `look`, with a positive radius in angstrom
+   */
+  light(sphere) {
+    this.#demandAlive();
+    const next = readLight(sphere);
+    const before = this.#light;
+    if (next === before || (next?.radius === before?.radius && next.center.every((v, i) => v === before.center[i]))) return;
+    this.#light = next;
+    this.raster.light = next;
+    this.#frames.wake();
   }
 
   /**
@@ -971,12 +887,12 @@ export class Viewer {
     this.#leader = other;
     other?.#followers.add(this);
     (this.landing ?? this).camera.ground = other && (() => other.scene);
-    if (!this.isDestroyed) this.#wake();
+    if (!this.isDestroyed) this.#frames.wake();
   }
 
   // Views that rest do not see for themselves that the table has moved.
   #moveTables() {
-    for (const view of this.#followers) view.#wake();
+    for (const view of this.#followers) view.#frames.wake();
   }
 
   /**
@@ -992,7 +908,7 @@ export class Viewer {
     const goal = this.camera.fit(this.scene, { turn: readPlace({ turn }).turn });
     if (isGliding && !this.controls.isReduced) this.camera.glide(goal);
     else this.camera.jump(goal);
-    this.#wake();
+    this.#frames.wake();
   }
 
   // -------------------------------------------------------------- pointer
@@ -1042,7 +958,7 @@ export class Viewer {
     const { origin, direction } = this.camera.ray(x, y);
     const hit = this.scene?.pick(origin, direction);
     if (hit) this.camera.glide({ target: origin.map((v, i) => v + hit.t * direction[i]) });
-    this.#wake();
+    this.#frames.wake();
   }
 
   // --------------------------------------------------------------- picture
@@ -1060,224 +976,7 @@ export class Viewer {
     this.#demandAlive();
     readNumber(count, "The number of frames", { low: 1 });
     if (this.isDrawing || this.exposure) return;
-    this.#resize();
-    cancelAnimationFrame(this.request);
-    this.request = null;
-    this.lastTime = performance.now();
-    for (let i = 0; i < count && (i === 0 || this.request); i += 1) {
-      cancelAnimationFrame(this.request);
-      this.#frame(performance.now(), { isAtOnce: true, isLast: i === count - 1 });
-    }
-  }
-
-  // To be called after every change: draws frames until nothing changes.
-  #wake() {
-    if (this.exposure) return;
-    if (this.path?.isRunning || this.traced) this.#leaveRest();
-    this.still = 0;
-    this.#go();
-  }
-
-  // The picture for motion goes on from the traced one, so nothing jumps.
-  #leaveRest() {
-    this.path.stop();
-    if (this.traced && this.share >= 1) {
-      this.raster.continueFrom(this.traced);
-      this.trust = 2;
-    }
-    this.traced = null;
-  }
-
-  #go() {
-    if (this.request || document.hidden || this.isLost || this.exposure || this.isDestroyed) return;
-    if (this.isDrawing) {
-      this.isWanted = true;
-      return;
-    }
-    this.lastTime = performance.now();
-    this.request = requestAnimationFrame((time) => this.#frame(time));
-  }
-
-  #frame(time, { isAtOnce = false, isLast = true } = {}) {
-    this.request = null;
-    const canDraw = () => this.scene && !document.hidden && !this.isLost && !this.exposure && this.canvas.width;
-    if (!canDraw()) return;
-    this.gpu.timer.poll();
-    const seconds = Math.min(0.1, Math.max(0, time - this.lastTime) / 1000);
-    if (!isAtOnce) this.#watch(time - this.lastTime);
-    this.lastTime = time;
-    if (this.camera.advance(seconds)) {
-      if (this.path?.isRunning || this.traced) this.#leaveRest();
-      this.still = 0;
-      if (this.camera.jumped) this.raster.shiftHistory(this.camera.jumped);
-    }
-    // What the page changes now is drawn at once.
-    this.isWanted = false;
-    this.isDrawing = true;
-    let isUnfinished = true;
-    try {
-      this.onFrame?.(seconds);
-      if (!canDraw()) return;
-      this.ruler.draw(this.camera);
-      try {
-        isUnfinished = this.#draw(time);
-      } catch (error) {
-        this.trouble = error.message;
-        this.toolbar?.update();
-        throw error;
-      }
-      if (this.isNew && (isLast || !(isUnfinished || this.isWanted))) {
-        this.isNew = false;
-        this.onDraw?.();
-        if (!canDraw()) return;
-      }
-    } finally {
-      this.isDrawing = false;
-    }
-    if (isUnfinished || this.isWanted) this.request = requestAnimationFrame((t) => this.#frame(t));
-    else if (!this.planting) this.onRest?.(); // or it goes on when the tree is there
-  }
-
-  // Draws one frame. Returns whether there is more to do.
-  #draw(time) {
-    if (this.isOld) {
-      this.raster.updateScene();
-      this.isOld = false;
-    }
-    if (this.still >= SETTLE_FRAMES && this.scene.isRough) {
-      this.#settle();
-      this.still = PAUSE_FRAMES;
-    }
-    if (this.still < STILL_FRAMES) {
-      this.#drawMoving();
-      return true;
-    }
-    if (this.isStale && !this.traced) this.#develop(this.moving);
-    const quality = QUALITIES[this.choices.quality];
-    if (!this.#isTraced || !this.raster.tree) return false;
-    if (!this.path.isReady) return true;
-    if (!this.#canTrace()) return false;
-    if (this.path.isDone && this.share >= 1 && this.traced) {
-      if (this.isStale) this.#develop(this.traced);
-      return false;
-    }
-    this.#drawResting(time, quality);
-    return true;
-  }
-
-  // Light to the picture on the screen.
-  #develop(light, options = {}) {
-    this.isStale = false;
-    this.isNew = true; // for the page
-    this.finish.develop(null, light, { exposure: this.studio.exposure, marks: this.marksOnPicture(), ...options });
-  }
-
-  // One frame of the picture for motion.
-  #drawMoving() {
-    const { raster, canvas } = this;
-    const quality = QUALITIES[this.choices.quality];
-    const isFull = this.still >= PAUSE_FRAMES;
-    const measured = this.scale;
-    const scale = isFull ? quality.rest : quality.isSharp ? 1 : Math.min(quality.scale, measured);
-    raster.resize(Math.round(scale * canvas.width), Math.round(scale * canvas.height));
-    const isStill = this.still > 0;
-    this.trust = Math.max(1, (this.trust ?? 1) * 0.93);
-    // A sharp picture gets fewer frames where others get fewer pixels.
-    const nFrames = quality.isSharp && !isStill ? Math.max(1, Math.round(SHARP_FRAMES * measured ** 2)) : 1;
-    const isProbed = raster.probe(isStill ? 8 : 4);
-    let view;
-    for (let k = 0; k < nFrames; k += 1) {
-      const [jx, jy] = quasiRandom(raster.nFrames % 1024);
-      const { width, height } = raster.screens;
-      view = this.#view([(2 * jx - 1) / width, (2 * jy - 1) / height]);
-      const share = isStill ? Math.max(1 / (this.still + 1), 1 / 32) : nFrames > 1 ? 1 / (k + 1) : SHARE;
-      raster.render(view, { isStill: isStill || k > 0, share, trust: this.trust });
-    }
-    this.moving = raster.focus(view, this.#lens());
-    this.#develop(this.moving);
-    this.still = isProbed || !isStill ? this.still + 1 : this.still;
-  }
-
-  // Fewer pixels when frames come too late, and more again when they are smooth.
-  // The clock of the graphics processor does not help: it runs slower when there is
-  // little to do, and told 60 ms of frames that came every 17 ms.
-  #watch(interval) {
-    if (this.still > 1) {
-      this.paces = [];
-      return;
-    }
-    this.paces.push(interval);
-    const isLong = this.paces.length >= LEAST_FRAMES && this.paces.reduce((a, b) => a + b) > WATCHED_TIME;
-    if (this.paces.length < WATCHED_FRAMES && !isLong) return;
-    const middle = this.paces.sort((a, b) => a - b)[this.paces.length >> 1];
-    this.paces = [];
-    if (middle > SMOOTH) {
-      this.#shrink(middle);
-      return;
-    }
-    this.nSmooth += 1;
-    if (this.scale === 1 || this.nSmooth < this.patience) return;
-    this.nSmooth = 0;
-    this.scale = Math.min(1, GROWTH * this.scale);
-  }
-
-  // `time` is what a frame takes, in milliseconds. After each time that there were
-  // too many pixels, it takes longer until more are tried, or the picture would
-  // change between sharp and blurred all the time.
-  #shrink(time) {
-    // A sharp picture has fewer frames instead, which costs no pixels.
-    const isEnough = time < STANDSTILL && !QUALITIES[this.choices.quality].isSharp;
-    const least = isEnough ? Math.max(LEAST_SCALE, 1 / (window.devicePixelRatio || 1)) : LEAST_SCALE;
-    const scale = Math.max(least, this.scale * Math.max(0.6, Math.sqrt(SMOOTH / 1.3 / time)));
-    this.nSmooth = 0;
-    if (scale >= this.scale) return;
-    this.scale = scale;
-    this.patience = Math.min(MOST_PATIENCE, 2 * this.patience);
-  }
-
-  #view(shift = [0, 0]) {
-    return this.camera.view(this.scene, { hasTable: this.studio.hasTable, shift });
-  }
-
-  // Some more samples of path tracing, blended over the picture for motion.
-  #drawResting(time, { samples, noise }) {
-    const { path } = this;
-    if (!path.isRunning) {
-      path.begin(this.#traceUniforms(), { width: this.canvas.width, height: this.canvas.height, samples, noise });
-      this.share = 0;
-      this.shownSamples = 0;
-    }
-    const isComplete = path.step();
-    if (path.pass < (this.scene.hasGlass || this.scene.nFaces ? FIRST_GLASS_SAMPLES : FIRST_SAMPLES)) return;
-    if (!this.shownSamples) this.blendStart = time;
-    const share = Math.min(1, (time - this.blendStart) / 1000 / BLEND);
-    // The picture changes less and less, so it is shown less and less often.
-    const isNews = isComplete && (path.isDone || path.pass >= 1.2 * this.shownSamples);
-    if (!isNews && share === this.share && !this.isStale) return;
-    if (isNews) {
-      this.shownSamples = path.pass;
-      this.traced = path.develop();
-    }
-    this.share = share;
-    this.#develop(this.traced, { from: this.moving, share });
-  }
-
-  #traceUniforms() {
-    const view = this.#view();
-    const lens = this.#lens();
-    return {
-      ...this.raster.lightUniforms(view), uEye: view.eye, uRight: view.right, uUp: view.up, uBack: view.back,
-      uTan: view.tan, uShift: [0, 0], uParallel: false, uAperture: lens.aperture, uFocus: lens.focus,
-    };
-  }
-
-  #lens() {
-    if (this.isFlying) return { focus: 1, aperture: 0 };
-    const { distance } = this.camera;
-    const { radius } = this.scene;
-    // Sharp in the front third, and a little soft at the far end.
-    const focus = Math.max(0.3 * distance, distance - 0.35 * radius);
-    return { focus, aperture: this.choices.depthOfField ? 0.0055 * focus : 0 };
+    this.#frames.drawNow(count);
   }
 
   // What the line around the selected slots needs.

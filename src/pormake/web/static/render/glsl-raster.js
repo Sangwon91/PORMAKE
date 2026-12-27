@@ -402,7 +402,7 @@ void main() {
     vec2 at = vec2(i & 1, i >> 1) - 0.5;
     vec3 p = sphere.xyz + sphere.w * (uToward * 0.75 + at.x * uRight + at.y * uUp);
     vec3 q = 0.5 + 0.5 * (uProjection * vec4(p + uBias * uToward, 1.0)).xyz;
-    if (textureLod(uDepth, q.xy, 0.0).r >= q.z) seen += 0.25;
+    if (any(lessThan(q, vec3(0))) || any(greaterThan(q, vec3(1))) || textureLod(uDepth, q.xy, 0.0).r >= q.z) seen += 0.25;
     else color += 0.25 * vec4(toLight(textureLod(uColors, q.xy, 0.0).rgb), 1.0);
   }
   open = seen * vec4(0.282095, 0.488603 * uToward);
@@ -459,8 +459,7 @@ uniform sampler2DArray uStudioMap;
 uniform sampler2DArray uShadows; // of the three boxes, and smaller ones side by side
 const float SMALLER = ${SMALLER}.0;
 uniform vec3 uShadowRight[3], uShadowUp[3], uShadowToward[3]; // in the model
-uniform vec3 uCenter;   // of the model
-uniform float uRadius;
+uniform vec4 uShadowSphere[3]; // center and radius when the map was drawn
 uniform sampler2D uOpen, uClosed; // of the probes
 uniform float uProbeWeight;
 uniform vec3 uRoomTint, uMeanLight;
@@ -480,11 +479,11 @@ vec4 studioAt(vec3 w, float roughness) {
 // there is nothing. The smaller map serves for wide looks, which would be slow
 // in the large one. Number 3 is the lowest part under the main light, which has
 // a smaller map only.
-float topAt(int i, vec2 place, bool isWide) {
-  if (any(greaterThan(abs(place), vec2(uRadius)))) return -1e6;
-  vec2 at = 0.5 + 0.5 * place / uRadius;
+float topAt(int i, vec2 place, bool isWide, float radius) {
+  if (any(greaterThanEqual(abs(place), vec2(radius)))) return -1e6;
+  vec2 at = 0.5 + 0.5 * place / radius;
   float depth = textureLod(uShadows, isWide ? vec3((at + vec2(i, 0)) / SMALLER, 3) : vec3(at, i), 0.0).r;
-  return depth > 0.0 && depth < 1.0 ? uRadius * (1.0 - 2.0 * depth) : -1e6;
+  return depth > 0.0 && depth < 1.0 ? radius * (1.0 - 2.0 * depth) : -1e6;
 }
 
 // Which of the 5 x 5 parts of a light lie within a rectangle.
@@ -508,13 +507,14 @@ int countBits(int v) {
 // same part of the light do not count twice. On the table, the lowest parts of
 // the model hide the main light too, where higher ones cover them.
 float litShare(int i, vec3 p, vec3 normal, float turn, bool isTable) {
-  float texel = 2.0 * uRadius / float(textureSize(uShadows, 0).x);
-  vec3 f = p + 1.5 * texel * normal - uCenter;
+  float radius = uShadowSphere[i].w;
+  float texel = 2.0 * radius / float(textureSize(uShadows, 0).x);
+  vec3 f = p + 1.5 * texel * normal - uShadowSphere[i].xyz;
   vec3 q = vec3(dot(f, uShadowRight[i]), dot(f, uShadowUp[i]), dot(f, uShadowToward[i]));
-  float height = uRadius - q.z;
+  float height = radius - q.z;
   if (height <= 0.0) return 1.0;
   vec2 size = 0.92 * uBoxSize[i]; // the light is weak at its edges
-  if (any(greaterThan(abs(q.xy) - size * height, vec2(uRadius)))) return 1.0;
+  if (any(greaterThan(abs(q.xy) - size * height, vec2(radius)))) return 1.0;
   vec2 shift = fract(turn * vec2(13.7, 31.3));
   int hidden = 0;
   float wide = height;
@@ -526,7 +526,7 @@ float litShare(int i, vec3 p, vec3 normal, float turn, bool isTable) {
       vec2 square_ = wide * vec2(2 * (k % 3) - 2, 2 * (k / 3) - 2);
       vec2 at = square_ + wide * (2.0 * fract(turn * vec2(5.3, 17.9) + float(9 * ring + k) * vec2(0.754878, 0.569840)) - 1.0);
       for (int one = i; one < 4; one += 3) {
-        float above = topAt(one, q.xy + at * size, ring < 3 || one == 3) - q.z;
+        float above = topAt(one, q.xy + at * size, ring < 3 || one == 3, radius) - q.z;
         if (above > 1.5 * texel) hidden |= partsWithin((square_ - wide) / above, (square_ + wide) / above, shift);
         if (!isTable) break;
       }
@@ -538,13 +538,14 @@ float litShare(int i, vec3 p, vec3 normal, float turn, bool isTable) {
 #ifdef TINT
 uniform sampler2DArray uTints; // what glass keeps from the light of each box
 vec3 tintAt(int i, vec3 p, float turn) {
-  vec3 f = p - uCenter;
+  float radius = uShadowSphere[i].w;
+  vec3 f = p - uShadowSphere[i].xyz;
   vec2 at = vec2(dot(f, uShadowRight[i]), dot(f, uShadowUp[i]));
   // It is not known how high the glass is; half of what is above is likely.
-  vec2 wide = 0.85 * uBoxSize[i] * max(0.02 * uRadius, 0.5 * (uRadius - dot(f, uShadowToward[i])));
+  vec2 wide = 0.85 * uBoxSize[i] * max(0.02 * radius, 0.5 * (radius - dot(f, uShadowToward[i])));
   vec3 sum = vec3(0.0);
   for (int k = 0; k < 8; k += 1) {
-    vec2 q = (at + spiral(k, 8, turn) * wide) / uRadius;
+    vec2 q = (at + spiral(k, 8, turn) * wide) / radius;
     sum += all(lessThan(abs(q), vec2(1.0))) ? exp(-textureLod(uTints, vec3(0.5 + 0.5 * q, i), 0.0).rgb) : vec3(1.0);
   }
   return sum / 8.0;
@@ -574,12 +575,15 @@ Probe probeAt(int id, vec3 p) {
 // The light of each box that gets to a point, in the columns. Points inside of
 // the model have only some of the glass above them.
 mat3 litAt(vec3 p, vec3 normal, vec3 isNeeded, float turn, bool isTable) {
+  float weight = shadowWeight(p);
+  if (weight == 0.0) return mat3(uBoxColor[0], uBoxColor[1], uBoxColor[2]);
   mat3 lit;
   for (int i = 0; i < 3; i += 1) {
     lit[i] = isNeeded[i] > 0.0 ? litShare(i, p, normal, turn, isTable) * uBoxColor[i] : vec3(0.0);
 #ifdef TINT
     if (isNeeded[i] > 0.0) lit[i] *= pow(tintAt(i, p, turn), vec3(isTable ? 1.0 : 0.5));
 #endif
+    lit[i] = mix(uBoxColor[i], lit[i], weight);
   }
   return lit;
 }
@@ -602,7 +606,10 @@ vec3 shade(Surface s, Probe probe, vec3 p, vec3 v, vec3 flatNormal, float ao, fl
   // The room, as far as it is visible, and light from the parts in its way.
   float open = clamp(0.282095 * probe.open.x + 0.325735 * dot(probe.open.yzw, n), 0.0, 1.0);
   float openThere = clamp(0.282095 * probe.open.x + 0.55 * dot(probe.open.yzw, r), 0.0, 1.0);
-  float corner = mix(ao, 1.0, 0.35);
+  float weight = shadowWeight(p);
+  open = mix(1.0, open, weight);
+  openThere = mix(1.0, openThere, weight);
+  float corner = mix(1.0, ao, 0.65 * weight);
   float around = clamp(0.282095 * probe.open.x, 0.05, 1.0);
   vec3 bounce = probe.color * uMeanLight * around / (1.0 - probe.color * (1.0 - around));
   vec3 fromRoom = mix(bounce, uRoomTint * matte.r, open) * corner;
@@ -703,6 +710,7 @@ uniform vec3 uPaint, uModelColor;
 uniform float uTableRoughness, uTableIndex;
 uniform sampler2D uTableShade;
 uniform float uTableReach;
+uniform vec3 uShadePlace;
 uniform vec3 uTablePlace; // below the middle of the model
 uniform bool uIsTransparent;
 #ifdef INSIDE
@@ -763,13 +771,13 @@ vec2 placeOf(vec3 p) {
 vec3 tableLight(vec3 p, vec3 d, vec2 place, float t, float ao, float turn, vec3 behind) {
   vec3 n = uTable.xyz;
   vec3 f = p - uTablePlace;
-  float fade = smoothstep(5.0 * uRadius, 14.0 * uRadius, length(f));
+  float fade = smoothstep(5.0 * uTableRadius, 14.0 * uTableRadius, length(f));
   if (fade >= 1.0) return behind;
   vec4 matte = textureLod(uStudioMap, vec3(toSquare(vec3(0, 1, 0)), ${MATTE_LAYER}.0), 0.0);
-  vec3 inStudio = uStudio * f;
+  vec3 inStudio = uStudio * (p - uShadePlace);
   float shaded = textureLod(uTableShade, 0.5 + 0.5 * inStudio.xz / uTableReach, 0.0).r
     * (1.0 - smoothstep(0.7, 1.0, max(abs(inStudio.x), abs(inStudio.z)) / uTableReach));
-  float open = (1.0 - shaded) * ao;
+  float open = mix(1.0, (1.0 - shaded) * ao, shadowWeight(p));
   mat3 lit = litAt(p, n, vec3(1.0), turn, true);
   vec3 color = uPaint * (mix(0.6 * uModelColor * uMeanLight, uRoomTint * matte.r, open) + lit * matte.gba);
   if (uTableIndex > 1.0) {
@@ -822,6 +830,8 @@ vec3 tableLight(vec3 p, vec3 d, vec2 place, float t, float ao, float turn, vec3 
     model /= max(sum, 1e-4);
     vec3 mirrored = model.rgb + uRoomTint * there.r * (1.0 - model.a);
     for (int i = 0; i < 3; i += 1) mirrored += there[i + 1] * (boxes[i] > 1e-4 ? uBoxColor[i] * free[i] / boxes[i] : lit[i]);
+    vec3 unobstructed = uRoomTint * there.r + mat3(uBoxColor[0], uBoxColor[1], uBoxColor[2]) * there.gba;
+    mirrored = mix(unobstructed, mirrored, shadowWeight(p));
 #else
     vec3 mirrored = uRoomTint * there.r + lit * there.gba;
 #endif

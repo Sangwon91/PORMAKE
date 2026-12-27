@@ -357,8 +357,11 @@ methods are the same as well. Please check these points:
   extension by which frameworks with rods are usually named, and `write` saves
   everything. Rods, sheets, frameworks without metal atoms, interpenetrating frameworks
   and, as an option, frameworks held by hydrogen bonds are included. Of a disordered
-  crystal it takes the arrangement that agrees with the occupancies, and refuses the file
-  if there is none. Of those that agree equally well, it takes one with the highest symmetry:
+  crystal it takes the arrangement that agrees with the occupancies, and refuses an
+  ambiguous framework by default. With `ambiguous="accept"` it can try to keep a
+  linker intact when the first choice leaves only molecules. It reports the doubt
+  and any difference in composition. Of arrangements that agree equally well, it
+  takes one with the highest symmetry:
   ZIF-8 has the space group I23 with one position of each methyl group, not P1.
   `parts.net.blocks_by_type` gives a net with the units for its types, to go on with
   `build_by_type` of `Builder`, or of `PeriodicBuilder` for rods and sheets. Tests compare the nets and units of 35 crystals with the publications.
@@ -434,7 +437,8 @@ methods are the same as well. Please check these points:
   new `canvas`. `look({ offset })` keeps the model at any place of the picture while a hand turns
   it, `allow` leaves the wheel, two fingers or double clicks to the page, `onZoom` lets the page
   decide how close the model comes, and `shareTable` gives two views on top of each other the
-  same table.
+  same table. With `light({ center, radius })` a page can give one crystal in a row the full
+  detail of the shadows while the camera can still show the whole row.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - PORMAKE is tested on Windows. The files that it writes are the same on every system, to the
   last byte, and files of yours with letters such as `é` or `Å` are read correctly there.

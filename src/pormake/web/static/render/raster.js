@@ -93,7 +93,8 @@ export class Raster {
     this.tree = null;
   }
 
-  setScene(scene) {
+  setScene(scene, light = null) {
+    this.light = light;
     const { gpu } = this;
     gpu.release(this.primitives, this.palette, this.probes, this.faces);
     this.scene = scene;
@@ -108,12 +109,25 @@ export class Raster {
     this.probes = gpu.target({
       width: 2048, height: Math.max(1, Math.ceil(scene.nSpheres / 2048)), formats: ["RGBA16F", "RGBA16F"],
     });
+    this.#clearProbes();
+  }
+
+  #clearProbes() {
+    const { gpu } = this;
+    this.probedLight = this.light;
     gpu.bind(this.probes);
     gpu.gl.clearColor(0, 0, 0, 0);
     gpu.gl.clear(gpu.gl.COLOR_BUFFER_BIT);
     this.nProbed = 0;
-    const wanted = this.shadowSize < 1024 ? this.shadowSize : scene.radius > 40 ? 2048 : 1024;
+  }
+
+  // Choose the resolution on the first frame and at rest. Crossing the size
+  // limit back and forth during a drag must not allocate a texture per frame.
+  #sizeShadows() {
+    if (this.shadowSize < 1024) return;
+    const wanted = (this.light ?? this.scene).radius > 40 ? 2048 : 1024;
     if (wanted !== this.shadowSize) {
+      this.shadowAxes = null;
       this.shadowSize = wanted;
       this.#makeShadows();
     }
@@ -212,14 +226,23 @@ export class Raster {
     gl.disable(gl.CULL_FACE);
   }
 
-  // A camera without perspective that sees the whole model from a direction.
-  #from(toward, right = null) {
-    const { center, radius } = this.scene;
+  // A camera without perspective that sees the lit part from a direction.
+  #from(toward, right = null, pixels = this.shadowSize / SMALLER, light = this.light) {
+    let { center, radius } = light ?? this.scene;
     const [x, y] = right ? [right, null] : basis(toward);
     const up = y ?? cross(toward, x);
+    // The small and large maps must both move by whole texels. Keep the
+    // snapped center with each map, since the weaker lamps take turns.
+    if (light) {
+      const step = 2 * radius / pixels;
+      for (const axis of [x, up]) {
+        const at = dot(center, axis);
+        center = add(center, scale(axis, Math.round(at / step) * step - at));
+      }
+    }
     const matrix = viewMatrix(center, x, up, toward);
     return {
-      toward,
+      center, radius, toward,
       right: x,
       up,
       projection: multiplyMatrices(orthographic(radius, radius, -radius, radius), matrix),
@@ -234,7 +257,12 @@ export class Raster {
 
   // Looks at the model from some more directions, to learn how much of the
   // sky each atom sees. Returns whether that is done.
-  probe(count) {
+  probe(count, isMoving = false) {
+    if (!isMoving) this.#sizeShadows();
+    // Reuse the sky seen by each atom through a drag. Take a fresh set of
+    // directions only when the sphere stops, or before the very first one.
+    if (!this.nProbed) this.probedLight = this.light;
+    else if (!isMoving && this.probedLight !== this.light) this.#clearProbes();
     if (this.nProbed >= PROBE_DIRECTIONS || !this.scene.nSpheres || this.studio.isInside) return true;
     const { gpu } = this;
     const { gl } = gpu;
@@ -244,7 +272,7 @@ export class Raster {
       const [u, v] = quasiRandom(this.nProbed);
       const z = 1 - 2 * u;
       const s = Math.sqrt(1 - z * z);
-      const view = this.#from([s * Math.cos(2 * Math.PI * v), s * Math.sin(2 * Math.PI * v), z]);
+      const view = this.#from([s * Math.cos(2 * Math.PI * v), s * Math.sin(2 * Math.PI * v), z], null, size, this.probedLight);
       gpu.bind(this.probeView);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -254,7 +282,7 @@ export class Raster {
       gpu.fill(this.probes, this.programs.probes, {
         uPrimitives: this.primitives, uSpheres: this.scene.nSpheres, uDepth: this.probeView.depth,
         uColors: this.probeView.texture, uProjection: view.projection, uToward: view.toward, uRight: view.right,
-        uUp: view.up, uBias: (3 * this.scene.radius) / size,
+        uUp: view.up, uBias: (3 * view.radius) / size,
       });
       gl.disable(gl.BLEND);
       this.nProbed += 1;
@@ -276,7 +304,7 @@ export class Raster {
   // only the main light has a new one in every frame; the others take turns,
   // which nobody sees.
   #castShadows(view, isAll) {
-    const { gpu, studio, scene } = this;
+    const { gpu, studio } = this;
     const { gl } = gpu;
     const inverse = conjugate(view.turn);
     const isDue = (k) => isAll || this.nFrames % 3 === k;
@@ -298,19 +326,23 @@ export class Raster {
       if (this.hasTint) this.#castTint(this.tintLayers[i], from);
       this.shadowAxes[i] = from;
     });
-    this.tableReach = 3 * scene.radius;
     if (!studio.hasTable || !isDue(0)) return;
-    const below = this.#from(scale(view.skyward, -1), rotate(inverse, [1, 0, 0]));
+    // In a moving sphere one pixel of the shade spans exactly two cells of
+    // the underside. Both grids then stay put as the sphere moves.
+    const below = this.#from(scale(view.skyward, -1), rotate(inverse, [1, 0, 0]), this.cells / 2);
+    const { center, radius } = below;
+    this.tableReach = this.light ? 2 * radius * this.shadeSize / this.cells : 3 * radius;
+    this.tableCenter = center;
     gpu.bind(this.underDepth);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     this.#draw(this.programs.depths, below.uniforms(this.underDepth.width));
-    const middle = dot(view.skyward, scene.center);
+    const middle = dot(view.skyward, center);
     gpu.fill(this.underside, this.programs.underside, {
-      uDepth: this.underDepth.depth, uCell: 4, uSpan: 2 * scene.radius,
-      uLowest: view.height - (middle - scene.radius),
+      uDepth: this.underDepth.depth, uCell: 4, uSpan: 2 * radius,
+      uLowest: view.height - (middle - radius),
     });
     gpu.fill(this.tableShade, this.programs.tableShade, {
-      uUnderside: this.underside.texture, uHalf: scene.radius, uReach: this.tableReach,
+      uUnderside: this.underside.texture, uHalf: radius, uReach: this.tableReach,
       uSize: [this.shadeSize, this.shadeSize],
     });
   }
@@ -375,6 +407,8 @@ export class Raster {
 
   lightUniforms(view) {
     const { scene, studio } = this;
+    const { center, radius } = this.light ?? scene;
+    const below = (p) => add(p, scale(view.skyward, view.height - dot(view.skyward, p)));
     return {
       ...studio.uniforms(),
       uStudio: view.studio,
@@ -387,8 +421,10 @@ export class Raster {
       uShadowRight: this.shadowAxes.map((axes) => axes.right),
       uShadowUp: this.shadowAxes.map((axes) => axes.up),
       uShadowToward: this.shadowAxes.map((axes) => axes.toward),
-      uCenter: scene.center,
-      uRadius: scene.radius,
+      uShadowSphere: this.shadowAxes.map((axes) => [...axes.center, axes.radius]),
+      uLocal: Boolean(this.light),
+      uCenter: center,
+      uRadius: radius,
       uOpen: this.probes.textures[0],
       uClosed: this.probes.textures[1],
       uProbeWeight: this.nProbed ? (4 * Math.PI) / this.nProbed : 0,
@@ -401,8 +437,10 @@ export class Raster {
       ...(this.tree ? { uNodes: this.tree.nodes, uSolids: this.tree.solids } : {}),
       uTable: [...view.skyward, view.height],
       uTableShade: this.tableShade.texture,
-      uTableReach: this.tableReach,
-      uTablePlace: add(scene.center, scale(view.skyward, view.height - dot(view.skyward, scene.center))),
+      uTableReach: this.tableReach ?? 3 * radius,
+      uShadePlace: below(this.tableCenter ?? center),
+      uTablePlace: below(scene.center),
+      uTableRadius: scene.radius,
     };
   }
 
@@ -414,6 +452,7 @@ export class Raster {
     this.nFrames += 1;
     this.shift = view.shift; // of what `screens` holds against the picture
     const isFirst = !this.shadowAxes;
+    if (isFirst) this.#sizeShadows();
     if (isFirst || (!studio.isInside && (!isStill || this.isShadowOld))) this.#castShadows(view, isStill || isFirst);
     this.isShadowOld = !isStill && !isFirst;
     const light = this.lightUniforms(view);

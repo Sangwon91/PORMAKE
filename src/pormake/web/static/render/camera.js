@@ -6,7 +6,7 @@
 import { demand, readNumber, readObject, readPoint, readSpot, readTurn } from "./check.js";
 import { HIDDEN } from "./scene.js";
 import {
-  add, clamp, conjugate, dot, interpolate, multiply, multiplyMatrices, normalize, perspective, rotate, scale, subtract,
+  add, clamp, conjugate, cross, dot, fromAxes, interpolate, multiply, multiplyMatrices, normalize, perspective, principalAxes, rotate, scale, subtract,
   turnAbout, viewMatrix,
 } from "./math.js";
 
@@ -21,6 +21,25 @@ const DEGREE = Math.PI / 180;
 export const ASIDE = turnAbout([0, 1, 0], 18 * DEGREE);
 export const ALONG_B = multiply(ASIDE, turnAbout([1, 0, 0], -90 * DEGREE));
 export const ALONG_C = turnAbout([0, 1, 0], 6 * DEGREE);
+
+// Layers lean toward the camera: one of them a lot, so that its meshes can be
+// seen, and several a little, so that the gaps between them can be seen, too.
+export const LAYER = multiply(turnAbout([1, 0, 0], 32 * DEGREE), ALONG_B);
+export const LAYERS = multiply(turnAbout([1, 0, 0], 16 * DEGREE), ALONG_B);
+
+// Blocks this much thinner than long show their broad side.
+const FLAT = 0.35;
+
+// How a building block stands before anybody turns it. Rods and sheets go on
+// along the axes of their cell.
+export function standingOf({ atoms, open_bonds: openBonds }) {
+  if (openBonds?.length || !atoms.length) return ALONG_B;
+  const { axes: [long, broad], spreads } = principalAxes(atoms.map(([, ...position]) => position));
+  if (spreads[2] > FLAT * spreads[0]) return ALONG_B;
+  // The same end is up and on the right, whatever the calculation gives.
+  const [right, up] = [long, broad].map((axis) => (axis.reduce((a, b) => a + b) < -1e-6 ? axis.map((v) => -v) : axis));
+  return multiply(ASIDE, fromAxes(right, up, cross(right, up)));
+}
 
 // Where another page wants the camera to be: what is not given is left out.
 export function readPlace(place) {

@@ -235,6 +235,14 @@ each methyl group. A selection that costs more is never taken for the sake of sy
 subgroup suits all places, the one in the way is chosen as before. So is everything if the
 search is given up, or if the numbers of atoms would change.
 
+When a choice leaves a gap, `disorder.py` considers nearby positions too. Copies
+can share a solution only if all the costs and conditions agree and no count
+groups several positions around an atom outside the region. If the file is
+ambiguous and the choice leaves only molecules, `connecting.py` tries paths
+through the disordered positions between the atoms around them. It checks for
+repetition with the bonds of the resulting crystal, including their cell images.
+Such a choice is always a doubt. Only `ambiguous="accept"` takes it.
+
 ## Folders
 
 Each folder in `src/pormake/` does one thing for the user and has its tests in `tests/`.
@@ -342,7 +350,7 @@ groups above it:
 | Group | Modules in `src/pormake/decomposer/` | Responsibility |
 | --- | --- | --- |
 | 1. Base | `errors.py`, `options.py`, `elements.py`, `graph.py` | The error; the options and their values; what is a metal; graphs whose bonds carry an image |
-| 2. Reading | `cif_file.py`, `selection.py`, `common_symmetry.py`, `positions.py`, `puzzle.py`, `equal_parts.py`, `disorder.py`, `bonding.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds; what the bonds of an atom tell about its charge and missing hydrogen |
+| 2. Reading | `cif_file.py`, `selection.py`, `common_symmetry.py`, `positions.py`, `puzzle.py`, `equal_parts.py`, `bonding.py`, `connecting.py`, `disorder.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds and what the bonds of an atom tell about its charge and missing hydrogen |
 | 3. Taking stock | `contents.py`, `hydrogen.py` | What every atom belongs to; charges; hydrogen atoms |
 | 4. Units | `ligands.py`, `cutting.py`, `matching.py`, `units.py`, `periods.py`, `forms.py`, `recognition.py`, `network.py` | Cuts, blocks, their names, and how they are joined |
 | 5. Building again | `comparison.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `any_directions.py`, `movement.py`, `framework_net.py`, `extension.py`, `blocks_by_type.py`, `laying_back.py`, `proof.py`, `taking_places.py`, `whole_crystal.py`, `exchanges.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal; which blocks suit the place of a unit |
@@ -373,6 +381,7 @@ of a `Topology`.
 | **The same input gives the same result.** Nothing is random; ties are broken by order, and linkers are drawn with a seed. Errors of the size by which computers differ change no choice. With NumPy 1.26, whose rounding is not the same every time, positions may differ by about 1e-7 ångström. | Results in publications must be repeatable. | `src/pormake/assembly/tests/test_build_orientation.py::TestInterface::test_builds_are_reproducible`, `src/pormake/rods_sheets/tests/test_build_periodic.py::test_two_builds_are_identical`, `src/pormake/assembly/tests/test_build_alike.py::test_rounding_does_not_decide_between_equal_arrangements`, `src/pormake/assembly/tests/test_build_noise.py`, `src/pormake/decomposer/tests/test_whole_crystal.py::test_rounding_errors_decide_nothing` |
 | **Edges are computed from symmetry and checked.** The expanded net must reproduce every coordination number and, where the source has them, multiplicities, coordination sequences and the number of interpenetrating nets. Otherwise it is refused. If the source leaves room for two answers, the user is asked. See [what this does not show](#what-the-check-of-a-net-does-not-show). | A wrong edge gives a structure that looks fine and is another material. | `src/pormake/nets/tests/test_connectivity.py::test_a_wrong_sequence_is_never_accepted`, `src/pormake/nets/tests/test_connectivity.py::test_contradictory_records_are_refused`, `src/pormake/nets/tests/test_connectivity.py::test_nets_that_sequences_cannot_tell_apart`, `src/pormake/nets/tests/test_connectivity.py::test_a_choice_between_numbers_of_copies_is_not_made_silently` |
 | **An edge is two nodes and a lattice image**, never a position or a distance. | Two edges can share a midpoint, and two nodes can be joined several times. | `src/pormake/nets/tests/test_topology.py::test_supercell_keeps_edges_that_cross_at_their_midpoints`, `src/pormake/assembly/tests/test_edge_ends.py` |
+| **Lattice arithmetic and the numbers of pairs and places must work with 32-bit default integers.** | Overflow in a browser can merge two different pairs or keep a search from ending. | [`make test-browser`](verification.md#integers-in-a-browser), `tests/test_small_integers.py` |
 | **Bonds come from the slots, never from the orientation of the blocks.** Turning blocks changes neither the atoms nor the number of bonds of any atom, and makes the fit at most a little worse, by the limits in [numerics.md](numerics.md#placing-nodes-and-scaling). | Orientation is an improvement of the geometry. It must not change the material. | `src/pormake/assembly/tests/test_build_orientation.py::test_everything_but_the_twist_stays_as_good` |
 | **Settling moves whole blocks and nothing else.** Every block keeps its shape and its hand, permutations and bonds stay the same, and nets that interpenetrate stay linked as they were. No structure gets more overlap, and none gets more strain than the accuracy of its blocks explains. | A better geometry must not be another material, and blocks are known better than anything that could be changed in them. | `src/pormake/assembly/tests/test_settling.py::TestResult`, `src/pormake/assembly/tests/test_settling.py::TestUnusualNets`, `src/pormake/assembly/tests/test_strands.py`, `src/pormake/assembly/tests/test_build_settled.py::TestChoices`, `src/pormake/assembly/tests/test_build_settled.py::TestSafety`, `src/pormake/assembly/tests/test_build_settled.py::TestCells::test_nothing_changes_where_nothing_is_gained` |
 | **A defect moves nothing else.** Blocks in slots that are neither removed nor next to a removed node have the same atoms, positions and bonds as in the whole structure. This holds whether they are left out before a build or taken out of the finished framework. | Differences between the two structures are then due to the defect. | `src/pormake/assembly/tests/test_build_defects.py`, `src/pormake/rods_sheets/tests/test_periodic_defects.py`, `src/pormake/assembly/tests/test_defects.py` |
@@ -427,6 +436,7 @@ checks both, and that no script depends on itself.
 | Question | Files |
 | --- | --- |
 | What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `faces.js` (which of them are on a face of the cell), `hydrogen.js` (hydrogen bonds, which no file lists), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
+| When is a frame drawn? | `frames.js` starts and stops the frames, chooses how many pixels to draw and blends in the traced picture |
 | How does it look in motion? | `raster.js` with `glsl-raster.js`: visible surfaces, shadows, occlusion, light, smooth edges, depth of field |
 | How does it look at rest? | `path.js` with `glsl-path.js`: path tracing and its denoiser; `bvh.js` finds what a ray meets |
 | What do both share? | `glsl-common.js` (shapes, materials, camera), `studio.js` (lamps, table, backdrop), `albedo.js`, `finish.js` with `glsl-finish.js` (glare and film), `gl.js` (programs and textures), `math.js` |
@@ -438,7 +448,7 @@ checks both, and that no script depends on itself.
 
 Six rules hold it together:
 
-- **Nothing is drawn when nothing changes.** `Viewer.#go` starts the frames, and they end
+- **Nothing is drawn when nothing changes.** `Frames.go` starts the frames, and they end
   when the picture is finished.
 - **The computer stays usable.** The view measures how long its work takes and does less at
   once if needed: fewer pixels in motion, smaller steps at rest. Long calculations on the
@@ -526,6 +536,23 @@ pan-y` for `.view-canvas`.
 
 Two views on top of each other, of which one shows only a part of the model, have two tables,
 and so two shadows. `part.shareTable(whole)` puts the table of the first where the second has it.
+
+When one crystal in a row fills the picture, `light` can give it the full detail of the
+shadows. Give the sphere in the same coordinates as the target of `look`, with a positive
+radius in ångström. Both calls can go in `onFrame`. Repeating the same values draws nothing.
+
+```js
+const center = [36, 0, 0];
+viewer.look({ target: center, distance: 80 });
+viewer.light({ center, radius: 24 });
+```
+
+Leave room for the shadow on the table. Shadows fade over the outer fifth of the radius
+and disappear at its edge, both in motion and when rays take over. The lamps move their
+maps by whole pixels so that a shadow stays on the same atoms as the center moves.
+The camera still takes the whole scene into account for clipping, zoom and `fit`. Picking
+works everywhere. Each view chooses its own sphere, even with a shared table. Moving
+parts keeps it. `viewer.light(null)` or showing a new scene lights the whole scene again.
 
 `move` is made for thousands of changes in every frame. Parts that turn and shift as a whole take
 half as long as their spheres and cylinders one by one.

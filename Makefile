@@ -26,7 +26,7 @@ PYTEST := uv run pytest
 
 .PHONY: help setup install install-lowest install-newest lock add \
 	check verify format lint format-check types architecture \
-	test test-network test-page browsers coverage coverage-table \
+	test test-browser test-network test-page browsers coverage coverage-table \
 	web notebook data-nets data-rods data-combinations check-combinations \
 	data-metal-bonds data-space-groups \
 	build check-wheel version changelog release-check ci
@@ -58,7 +58,7 @@ add: ## Add a dependency: make add ARGS="--group dev NAME"
 ##@ Prove a change
 check: lint format-check types architecture ## All that takes a minute or two
 
-verify: check test ## Everything that a pull request has to pass
+verify: check test ## All local checks that need no network after setup
 
 format: ## Correct what ruff can correct, and format the code
 	uv run ruff check --fix
@@ -82,6 +82,10 @@ architecture: ## Test which part may use which, and that the Handbook is true
 
 test: ## Run the tests that need no network (TESTS=folder PART=1/3 ARGS=options)
 	$(PYTEST) -n auto $(if $(PART),--part $(PART)) $(ARGS) $(TESTS)
+
+test-browser: ## Test 32-bit integers in Pyodide under Node
+	npm --prefix $(SCRIPTS)/browser ci --ignore-scripts --no-audit --no-fund
+	node $(SCRIPTS)/browser/run.mjs
 
 test-network: ## Run the tests that fetch files of RCSR
 	$(PYTEST) -m network -rs $(ARGS)

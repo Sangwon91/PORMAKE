@@ -42,6 +42,16 @@ function freeze(value) {
   Object.freeze(value);
 }
 
+// Where a page wants the shadows, in the coordinates of the model.
+export function readLight(sphere) {
+  if (sphere === null) return null;
+  readObject(sphere, ["center", "radius"], "The sphere for the light");
+  const center = readPoint(sphere.center, "The center of the sphere for the light");
+  const radius = readNumber(sphere.radius, "The radius of the sphere for the light");
+  demand(radius > 0, "The radius of the sphere for the light must be positive.");
+  return { center, radius };
+}
+
 // A studio of another page: the name of one, or an object like those above.
 export function readStudio(studio, names) {
   if (typeof studio === "string") return readChoice(studio, names, "The studio");
