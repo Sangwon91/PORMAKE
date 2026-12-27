@@ -328,7 +328,7 @@ methods are the same as well. Please check these points:
   from a crystal that PORMAKE has built again from its blocks, and names it. `find_periodic_blocks`
   finds them by their elements, connection points, net or linker; the command `pormake topology` and the page
   list those that fit on a net, and `decompose` recognizes them in crystals. Not every net and linker
-  of the crystals go together. Of the 714 pairs tried, the 470 that leave no doubts are listed in
+  of the crystals go together. Of the 714 pairs tried, the 471 that leave no doubts are listed in
   `combinations`. Blocks with one for the net or linker that you ask for come first. Rules check every
   block for atoms that cannot be, such as two places of one atom or carbon without its hydrogen.
   Some numbers are missing, as wrong blocks were taken out; loading one says why. Where rods
