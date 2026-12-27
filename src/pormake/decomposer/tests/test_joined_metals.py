@@ -96,3 +96,24 @@ def test_praseodymium_keeps_its_coordination_distance(database, linker):
     bonds = lengths[pr[i] | pr[j]]
     assert len(bonds) == 28
     np.testing.assert_allclose(bonds, 2.53, atol=0.12)
+
+
+def test_copper_bipyrimidine_bonds_match_another_crystal(database):
+    """DEQFOU has 2.052 to 2.071 Å between Cu and bipyrimidine N."""
+    parts = pm.decompose(CRYSTALS / "KIRFIA.cif")
+    linker = database.get_bb("E_bipyrimidine")
+    built = parts.replace({"E_oxalate": linker}).build()
+    assert not pm.find_doubts(built)
+    atoms = built.atoms
+    i, j = built.bonds.T
+    copper = atoms.symbols == "Cu"
+    nitrogen = atoms.symbols == "N"
+    pairs = (copper[i] & nitrogen[j]) | (nitrogen[i] & copper[j])
+    assert pairs.sum() == 6 * copper.sum() > 0
+    steps = (
+        atoms.positions[j]
+        - atoms.positions[i]
+        + built.bond_images @ atoms.cell[:]
+    )
+    lengths = np.linalg.norm(steps[pairs], axis=1)
+    np.testing.assert_allclose(lengths, 2.06, atol=0.08)

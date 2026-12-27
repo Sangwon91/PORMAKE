@@ -1,8 +1,8 @@
 # Crystals that PORMAKE could not take apart or build at first
 
-Nineteen crystals of CoRE MOF 2019 (all solvent removed, "ASR"). Only line
-endings and trailing spaces have been normalised in the last six CIFs.
-For a twentieth crystal, HOVGEG, the two XYZ files hold one copy of
+Twenty crystals of CoRE MOF 2019 (all solvent removed, "ASR"). Only line
+endings and trailing spaces have been normalised in the last seven CIFs.
+For a twenty-first crystal, HOVGEG, the two XYZ files hold one copy of
 each building block, extracted with PORMAKE. X marks the cut bonds.
 In the first four, rods or sheets meet units that do not repeat, or rods run in
 different directions. In the next two, single oxygen atoms join the metal atoms in all
@@ -34,4 +34,5 @@ the database has no DOI of the original papers for the first four.
 | `GAMTUK.cif` | `GAMTUK_clean` | A linker with two bonds to one rod and one to another |
 | `YUZSUH.cif` | `YUZSUH_clean` | A rod with direct bonds to four neighbours and linkers to two |
 | `IPICOA.cif` | `IPICOA_clean` | Two turns of the rods in two cells of kgd |
+| `KIRFIA.cif` | `KIRFIA_clean` | Three oxalates around each copper atom, for exchange with bipyrimidine |
 | `HOVGEG-rod.xyz`, `HOVGEG-node.xyz` | `HOVGEG_clean` | Rods that alternate in both directions of kgd |
