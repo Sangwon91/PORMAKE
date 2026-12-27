@@ -20,6 +20,7 @@ ROOT = Path(__file__).parents[1]
 HANDBOOK = ROOT / "docs/handbook"
 RECORDS = ROOT / "docs/adr"
 DOCUMENTS = [
+    *sorted((ROOT / "docs").glob("*.md")),
     *sorted(HANDBOOK.glob("*.md")),
     *sorted(RECORDS.glob("*.md")),
     *sorted(ROOT.glob("*.md")),
@@ -32,6 +33,11 @@ PRESENT = [
     for path in DOCUMENTS
     if path.parent != RECORDS and path.name != "CHANGELOG.md"
 ]
+# The README names files by their address, so that its links work on PyPI as well.
+ADDRESS = re.compile(
+    r"https://(?:raw\.githubusercontent\.com/Sangwon91/PORMAKE"
+    r"|github\.com/Sangwon91/PORMAKE/(?:blob|tree))/main/"
+)
 NUMBER = re.compile(r"(?<![\w.-])-?\d+(?:[,_]\d{3})*(?:\.\d+)?(?:e-?\d+)?")
 
 
@@ -232,10 +238,12 @@ def test_links_lead_somewhere(path):
     text = re.sub(r"```.*?```", "", path.read_text("utf-8"), flags=re.S)
     wrong = set()
     for link in re.findall(r"\]\(<?([^)>\s]+)>?\)", text):
-        if re.match(r"[a-z]+:", link):
+        own = ADDRESS.match(link)
+        if re.match(r"[a-z]+:", link) and not own:
             continue
-        file, _, anchor = link.partition("#")
-        target = (path.parent / file).resolve() if file else path
+        file, _, anchor = link[own.end() if own else 0 :].partition("#")
+        folder = ROOT if own else path.parent
+        target = (folder / file).resolve() if file else path
         if not target.exists() or (
             anchor and target.suffix == ".md" and anchor not in _anchors(target)
         ):
