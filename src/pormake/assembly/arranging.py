@@ -10,6 +10,8 @@ from dataclasses import replace
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.optimize import linprog
+from scipy.sparse import coo_matrix
 
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
@@ -17,7 +19,7 @@ from ..platform.log import logger
 from .alike import typed_net
 from .assembling import assemble
 from .draft import SAME_STRAIN, Draft, find_best
-from .edge_ends import Blocks, filled
+from .edge_ends import Blocks, filled, list_joints
 from .fits import Fit, good_fits
 from .laying_linkers import stand_up
 from .open_ends import turn_to_open_ends
@@ -44,7 +46,7 @@ type Built = dict[tuple[tuple[bool, tuple[int, ...]], ...], Draft]
 
 def arrange_nodes(
     task: Task, gains: Mapping[int, float], built: Built, net: Topology
-) -> tuple[Draft, NodeOrientations]:
+) -> tuple[Draft, NodeOrientations | None]:
     """Assemble the framework with the best orientations of its nodes.
 
     The orientations are chosen with simple models of the net, and then
@@ -67,7 +69,7 @@ def arrange_nodes(
     draft : Draft
         The best structure.
     orientations : NodeOrientations
-        Those that the nodes could have.
+        Those that the nodes could have, or None for a forced bond count.
     """
     if task.options.keeps_given_hands:
         nodes = map(int, task.topology.node_indices)
@@ -76,14 +78,27 @@ def arrange_nodes(
             **{id(task.bbs[i]): math.inf for i in nodes if i in task.given},
         }
     task = replace(task, bbs=_stand_linkers_up(task))
+    topology = typed_net(task.topology, task.bbs, task.given)
+    fits = _list_fits(task.topology, task.bbs, task.given, gains)
     orientations = NodeOrientations(
-        typed_net(task.topology, task.bbs, task.given),
-        task.edges,
-        task.bbs,
-        task.permutations,
-        _list_fits(task.topology, task.bbs, task.given, gains),
+        topology, task.edges, task.bbs, task.permutations, fits
     )
-    best = _Trials(task, built).search(orientations, net)
+    try:
+        best = _Trials(task, built).search(orientations, net)
+    except IncompatibleJoint:
+        fits = _list_fits(
+            task.topology, task.bbs, task.given, gains, split=True
+        )
+        paired = _pair_bonds(task, fits)
+        if paired is None:
+            raise
+        task, fits = paired
+        forced = NodeOrientations(
+            topology, task.edges, task.bbs, task.permutations, fits
+        )
+        best = _Trials(task, {}).search(forced, net)
+        # A change of node orientation could also require reversing linkers.
+        orientations = None
     if best.has_room and best.strain > best.joints.strain:
         # Closing the gaps may have pushed blocks into each other.
         unshifted = assemble(
@@ -160,6 +175,8 @@ def _list_fits(
     bbs: Blocks,
     given: Mapping[int, NDArray[np.int64]],
     gains: Mapping[int, float],
+    *,
+    split: bool = False,
 ) -> dict[int, list[Fit]]:
     """Return the good fits of every node slot. Equal slots share a list."""
     known = {}
@@ -177,12 +194,100 @@ def _list_fits(
             points = bb.local_structure().positions
             widths = None
             if bb.has_several_bonds:
-                widths = np.array(list(map(len, bb.holders)))
+                widths = (
+                    _signed_counts(bb)
+                    if split
+                    else np.array(list(map(len, bb.holders)))
+                )
             known[key] = good_fits(
                 target, points, gains[id(bb)], order, widths=widths
             )
         fits[i] = known[key]
     return fits
+
+
+def _signed_counts(block: BuildingBlock) -> NDArray[np.int64]:
+    """Mark which ends must supply several partners.
+
+    A repeated atom needs as many distinct atoms at the other end. Give it
+    a negative count, the partners a positive one and single bonds zero.
+    """
+    return np.array(
+        [
+            0 if len(h) == 1 else -len(h) if len(set(h)) == 1 else len(h)
+            for h in block.holders
+        ],
+        np.int64,
+    )
+
+
+def _counts(
+    task: Task, slot: int, fits: list[Fit]
+) -> dict[tuple[int, ...], list[Fit]]:
+    """Group fits that give every neighbor the same signed count."""
+    counts = _signed_counts(filled(task.bbs, slot))
+    groups: dict[tuple[int, ...], list[Fit]] = {}
+    for fit in fits:
+        groups.setdefault(tuple(counts[fit.permutation].tolist()), []).append(
+            fit
+        )
+    return groups
+
+
+def _pair_bonds(
+    task: Task, nodes: dict[int, list[Fit]]
+) -> tuple[Task, dict[int, list[Fit]]] | None:
+    """Retry an impossible pairing with the bond counts as constraints.
+
+    Look for one pattern per block such that the signed counts cancel at
+    every joint. A linker, too, can have two different ends. Prefer the
+    patterns whose best fits have the least squared error on the net.
+    """
+    fits = nodes.copy()
+    for edge in task.edges:
+        i = edge.slot
+        order = task.permutations[i]
+        if order is not None:
+            fits[i] = [Fit(order, False, 0.0)]
+            if i not in task.given:
+                fits[i].append(Fit(order[::-1], False, 0.0))
+    natural = [
+        None
+        if bb is None
+        else np.arange(bb.n_connection_points, dtype=np.int64)
+        for bb in task.bbs
+    ]
+    joints = list_joints(task.edges, task.bbs, natural)
+    rows = {}
+    for k, (a, p, b, q, _) in enumerate(joints):
+        rows[a, p] = rows[b, q] = k
+    entries = []
+    options = []
+    costs = []
+    for row, (slot, choices) in enumerate(fits.items(), start=len(joints)):
+        for pattern, group in _counts(task, slot, choices).items():
+            column = len(options)
+            options.append((slot, group))
+            costs.append(min(f.rmsd for f in group) ** 2)
+            entries.append((row, column, 1))
+            for p, width in enumerate(pattern):
+                if width:
+                    entries.append((rows[slot, p], column, width))
+    x, y, v = zip(*entries, strict=True)
+    rhs = [0] * len(joints) + [1] * len(fits)
+    matrix = coo_matrix((v, (x, y)), shape=(len(rhs), len(options)))
+    result = linprog(costs, A_eq=matrix, b_eq=rhs, bounds=(0, 1), integrality=1)
+    if not result.success or result.x is None:
+        return None
+    orders = task.permutations.copy()
+    restricted = {}
+    for rank in np.flatnonzero(np.rint(result.x)).tolist():
+        slot, group = options[rank]
+        if slot in nodes:
+            restricted[slot] = group
+        else:
+            orders[slot] = group[0].permutation
+    return replace(task, permutations=orders), restricted
 
 
 class _Trials:
