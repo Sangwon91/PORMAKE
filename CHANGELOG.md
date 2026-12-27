@@ -107,9 +107,9 @@ methods are the same as well. Please check these points:
   the connection points alone left its volume free.
   When two rigid fits are found, the one with less strain wins.
   A ring free to turn on two collinear bonds still takes its angle
-  from the surrounding atoms. Letting the joints close
-  first can also put two side groups on the right sides of one another
-  when the initial cell was too short.
+  from the surrounding atoms. Even with straight linkers, letting
+  the joints close first can put two side groups on the right sides
+  of one another when the initial cell was too short.
 - **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with
   the wrong number of connection points, a missing node block, a linker for a type of edge
   that the net does not have, or a permutation that is not an order of the connection

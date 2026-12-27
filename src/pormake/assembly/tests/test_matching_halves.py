@@ -65,6 +65,17 @@ def test_collinear_bonds_leave_the_ring_free_to_turn(tmp_path):
     assert np.max(np.abs(pdist(positions) - pdist(target))) > 0.5
 
 
+def test_disagreeing_half_lengths_are_not_a_midpoint_cut(tmp_path):
+    """A gap can vanish even though one end gives a different length."""
+    node, linker, joints, cell = ring_and_node(tmp_path, 0.15)
+    # Move one carbon along its bond. All directions still agree.
+    node.atoms.positions[1] += [0.0005, -0.0001, 0]
+    linker.atoms.translate([0.4, 0, 0])
+    result = settle([node, linker], joints, cell)
+    assert result.changed
+    assert not result.fixed_by_joints
+
+
 def test_inclined_bonds_fix_a_volume_that_was_arbitrary(tmp_path):
     """The scale from point positions misses the directions of the bonds."""
     node, linker, joints, cell = ring_and_node(tmp_path, 0.15)

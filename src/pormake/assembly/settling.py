@@ -87,7 +87,7 @@ import scipy.sparse
 from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.building_block import BuildingBlock
-from .block_images import EXACT, Action, Comparison
+from .block_images import Action, Comparison
 from .candidates import (
     LAST_STEPS,
     TURN_LIMITS,
@@ -114,6 +114,7 @@ from .moving_vectors import Arrangement, Residuals
 from .relaxation import MAX_DENSE, MAX_STEPS
 from .rigid_blocks import RigidBlocks
 from .strands import is_relinked
+from .twist import STRETCH_WEIGHT
 
 # Strain per joint that the shapes of blocks can cause alone, since they are
 # not known better: that of a gap of 0.01 angstrom or a bend of 1.5 degrees.
@@ -123,7 +124,7 @@ SAME_STRAIN = 0.01
 # fraction, which corresponds to 0.06 degrees.
 SAME_CELL = 1e-3
 
-# Norm of all weighted gaps and bends at a closed fit. A motion of one
+# Norm of weighted gaps, half-length differences and bends. A motion of one
 # angstrom or radian must change them by more than this to count as fixed.
 JOINT_PRECISION = 1e-3
 
@@ -343,7 +344,9 @@ def _search(
     if not any(c.strain <= same for c in candidates):
         candidates += _settle_as_placed(given, freely=not candidates)
         candidates = _leave_ridges(given, candidates, same)
-        if fit is not None:
+        # The starts of bent and stepped linkers already try moving
+        # through obstacles before turning on contacts.
+        if not leaning and fit is not None:
             candidates += _from_joints(given, fit, candidates, same)
     candidates += _with_hidden_symmetry(given, candidates, same)
     return _choose_improvement(given, candidates, before, same)
@@ -387,16 +390,16 @@ class _Halves(RigidBlocks):
         return rows
 
 
-def _same_lengths(model: RigidBlocks) -> bool:
-    """Do the two ends of every joint agree on the length of the bond?"""
+def _length_error(model: RigidBlocks) -> float:
+    """Count each difference of half lengths as a gap of that size."""
     lengths = [
         np.linalg.norm(
             b.connection_points - b.atoms.positions[g.attached], axis=1
         )
         for b, g in zip(model.blocks, model.groups, strict=True)
     ]
-    return all(
-        abs(lengths[a][i] - lengths[b][j]) <= EXACT
+    return STRETCH_WEIGHT * sum(
+        (lengths[a][i] - lengths[b][j]) ** 2
         for (a, i), (b, j) in zip(model.first, model.second, strict=True)
     )
 
@@ -429,7 +432,7 @@ def _join_halves(
         cost > JOINT_PRECISION**2
         or 5 * len(model.first) < free
         or any(b.has_several_bonds for b in model.blocks)
-        or not _same_lengths(model)
+        or cost + _length_error(model) > JOINT_PRECISION**2
     ):
         return fit, False
     # Fix the first centre. Any remaining freedom, including a free twist

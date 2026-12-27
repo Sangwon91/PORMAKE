@@ -265,7 +265,7 @@ derivative.
 | --- | --- | --- | --- |
 | `SAME_STRAIN` | 0.01 | `src/pormake/assembly/settling.py` | What errors in the shapes of the blocks can add to the strain of a joint without any: that of a gap of 0.01 ångström or a bend of 1.5 degrees. [Below](#which-of-two-arrangements-is-taken) is what follows from it. The given arrangement is kept if less than this is gained, so MOF-5 stays as it is |
 | `SAME_CELL` | 1e-3 | `src/pormake/assembly/settling.py` | A cell whose vectors are within this fraction of a symmetric one has the symmetry already |
-| `JOINT_PRECISION` | 1e-3 | `src/pormake/assembly/settling.py` | Largest norm of all weighted gaps and bends together for an exact fit. This allows a single gap of 0.0001 Å or a bend of 0.015 degrees, below the accuracy of the blocks and above the stopping error of the solver. A singular value this small can hide a motion of a whole angstrom or radian in that error. |
+| `JOINT_PRECISION` | 1e-3 | `src/pormake/assembly/settling.py` | Largest norm of all weighted gaps, bends and differences of half lengths together for an exact fit. This allows a single gap or length difference of 0.0001 Å or a bend of 0.015 degrees, below the accuracy of the blocks and above the stopping error of the solver. A singular value this small can hide a motion of a whole angstrom or radian in that error. |
 | `TURN_LIMITS` | 20, 5, 1 | `src/pormake/assembly/candidates.py` | Largest turn (degrees) of a block when an arrangement is made symmetric. The first value that gives a symmetry is used, and the others as alternatives |
 | `MAX_ASYMMETRY` | 0.2 | `src/pormake/assembly/block_images.py` | A block has a symmetry if its connection points deviate by less than this (ångström). Paddle wheels from crystals are no exact squares, and the cell of HKUST-1 with such a one is cubic nevertheless |
 | `MAX_ATOM_SHIFT` | 0.6 | `src/pormake/assembly/block_images.py` | The same for its atoms |
@@ -301,9 +301,11 @@ derivative.
 
 ### When the bonds fix the turns
 
-A cut through the middle of a bond leaves two equal lengths. If they
-agree within `EXACT` at every joint, try closing the gaps and continuing
-the bonds without pulling neighbouring planes together. Keep the result
+A cut through the middle of a bond leaves two equal lengths. If one end
+is longer, the gap that would remain on making the lengths equal counts
+with `STRETCH_WEIGHT`, just as a gap between the connection points does.
+Try closing the gaps and continuing the bonds without pulling
+neighbouring planes together. Keep the result
 only if the fit is rigid to first order. One joint fixes at most five
 coordinates. For *n* blocks the cell and the blocks have 6*n* + 6
 motions, of which three translate the structure. Fix the first centre
@@ -345,7 +347,8 @@ that leaves out only rule 1. One, zinc benzimidazolate on `rho`, ended with less
 ### Which of two arrangements is taken
 
 For a three-dimensional framework without hinges, the fit of the joints
-alone gives another start. This costs at most `MAX_STEPS` for the joints
+alone gives another start unless bent or stepped linkers already have
+starts without contacts. This costs at most `MAX_STEPS` for the joints
 and as many with all interactions, only for models within `MAX_DENSE`.
 The extra start enters the comparison only if it beats even the least
 strain found so far by more than the uncertainty in rule 1. A small
@@ -437,9 +440,9 @@ ends with a strain between 7.6 and 9.1, although there is an arrangement with 1.
 A net that can fold up keeps the volume that the scaler gave it. For other
 nets the limit is half the largest volume that the lengths of the joints
 allow. Several nets have to shrink to it before their strain is small.
-Both limits prevent free folding. Neither applies when the two halves
-of every bond agree in length within `EXACT` and the gaps and bends
-vanish to `JOINT_PRECISION` with full rank after removing translations.
+Both limits prevent free folding. Neither applies when the gaps, bends
+and differences of half lengths vanish to `JOINT_PRECISION` with full
+rank after removing translations.
 Then even a small change in volume would open or bend a joint.
 The scaler measures the positions of the connection points alone and
 can miss this constraint.

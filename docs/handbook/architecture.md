@@ -191,7 +191,9 @@ cells. A check of the derivatives sees only one cell at a time.
 So the builder also closes the joints from the best arrangement
 of the ordinary search and compares the full strains of the fits.
 
-The same fit can also give a starting place for the ordinary search.
+When no linker is bent or stepped, the same fit can also give a starting
+place for the ordinary search. Bent and stepped linkers have their own
+starts without contacts.
 Two side groups that belong on opposite sides of each other can pass
 while only the joints count. The full strain then decides whether the
 blocks fit better there. The test with a short cell in the same file
